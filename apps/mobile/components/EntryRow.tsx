@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { memo, useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Button } from "./Button";
 import { InitialAvatar } from "./InitialAvatar";
 import { SelectionMark } from "./SelectionMark";
@@ -105,6 +105,10 @@ export const EntryRow = memo(function EntryRow(props: {
   const showFullNote = props.showFullNote || fontScale > 1.2;
   const voided = tab?.voided === true;
   const excluded = voided || tab?.status === "disputed";
+  // Android's native text decoration can read past a clamped multiline note's
+  // layout and crash the process. Keep the note muted; the amount carries the
+  // rejection strike. iOS can retain its existing note decoration.
+  const excludedNoteStyle = Platform.OS === "android" ? styles.voidedNote : styles.voidedAmount;
   const isGave = entry.type === "debt";
   const icon = isGave ? "arrow-up-outline" : "arrow-down-outline";
   const verb = isGave ? t("person.action.iGave") : t("person.action.iReceived");
@@ -404,7 +408,7 @@ export const EntryRow = memo(function EntryRow(props: {
                 // multi-line flex child under alignItems:'baseline' also clipped the
                 // text on Android). A plain block <Text> wraps cleanly, every line.
                 <Text
-                  style={[styles.noteBlock, textDir(isRTL), excluded && styles.voidedAmount]}
+                  style={[styles.noteBlock, textDir(isRTL), excluded && excludedNoteStyle]}
                   accessibilityLabel={note}
                 >
                   {note}
@@ -426,7 +430,7 @@ export const EntryRow = memo(function EntryRow(props: {
                 <View style={[styles.noteRow, rowDir(isRTL)]}>
                   <View style={styles.noteFlex}>
                     <Text
-                      style={[styles.note, textDir(isRTL), excluded && styles.voidedAmount]}
+                      style={[styles.note, textDir(isRTL), excluded && excludedNoteStyle]}
                       numberOfLines={measured && !showFullNote ? 1 : undefined}
                       // Full note for screen readers, regardless of the visual clamp.
                       accessibilityLabel={note}
@@ -657,6 +661,7 @@ const styles = StyleSheet.create({
   // textMuted, not textSubtle: the strike already says "gone"; the colour
   // only has to stop the number competing with the live ones around it.
   voidedAmount: { textDecorationLine: "line-through", color: colors.textMuted },
+  voidedNote: { color: colors.textMuted },
   byName: { fontFamily: fonts.sansSemi, color: colors.textDefault },
   middle: { flex: 1, minWidth: 0 },
   topRow: {

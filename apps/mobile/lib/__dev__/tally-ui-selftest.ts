@@ -66,7 +66,7 @@ const mocks: Record<string, any> = {
       },
       hairlineWidth: 1,
     },
-    Platform: { select: (s: any) => s.ios },
+    Platform: { OS: "ios", select: (s: any) => s.ios ?? s.default },
   },
   "@expo/vector-icons": { Ionicons: "Icon" },
   // Opaque on purpose: the row's contract is WHICH button it renders (size,
@@ -453,6 +453,98 @@ for (const [isRTL, short, multiline, shortAgain] of [
   tree = render(props(multiline));
   assert.equal(noteText(tree, multiline).props.numberOfLines, 1);
 }
+// The Android release crashed in ReactStrikethroughSpan.onDraw for this
+// synthetic shape: a rejected 71-character Dari note with an explicit newline.
+// Native layout is covered by the emulator repro. Here we pin the real row's
+// safe text props through first measurement, clamping, expansion, and search.
+const rejectedMultilineNote =
+  "این یادداشت آزمایشی برای بررسی نمایش ردیف ردشده و نمونه ساخته شد..\n1234";
+assert.equal(rejectedMultilineNote.length, 71);
+assert.equal(rejectedMultilineNote.split("\n").length, 2);
+for (const platform of ["android", "ios"] as const) {
+  const PlatformEntryRow = compile(
+    readFileSync(require.resolve("../../components/EntryRow"), "utf8"),
+    {
+      "react-native": {
+        ...mocks["react-native"],
+        Platform: {
+          OS: platform,
+          select: (options: any) => options[platform] ?? options.default,
+        },
+      },
+    },
+  ).EntryRow;
+  for (const status of ["disputed", "accepted"] as const) {
+    rtl = true;
+    slots = [];
+    const props = {
+      ...base,
+      entry: { ...base.entry, amount_afn: 12.34, note: rejectedMultilineNote },
+      tab: {
+        by: "me",
+        status,
+        kind: "entry",
+        local_pending: false,
+        voided: false,
+        recording_mode: "review",
+      },
+    };
+    const renderPlatform = (showFullNote = false) => {
+      cursor = 0;
+      return PlatformEntryRow({ ...props, showFullNote });
+    };
+    const noteOf = (tree: any) => {
+      const note = nodes(tree).find(
+        (node) => node.type === "Text" && node.props.accessibilityLabel === rejectedMultilineNote,
+      );
+      assert.ok(note, `${platform} ${status}: the complete note stays accessible`);
+      return note;
+    };
+    const check = (tree: any, state: string, numberOfLines: number | undefined) => {
+      const note = noteOf(tree);
+      const amount = nodes(tree).find(
+        (node) => node.type === "Text" && node.props.children === "12.34",
+      );
+      assert.ok(amount, `${platform} ${status} ${state}: the amount remains visible`);
+      const rejected = status === "disputed";
+      assert.equal(note.props.numberOfLines, numberOfLines, `${platform} ${status} ${state}`);
+      assert.equal(
+        ownStyle(note).textDecorationLine,
+        rejected && platform === "ios" ? "line-through" : undefined,
+        `${platform} ${status} ${state}: Android notes never create the crashing strike span`,
+      );
+      assert.equal(
+        ownStyle(note).color,
+        rejected ? colors.textMuted : colors.textDefault,
+        `${platform} ${status} ${state}: rejected notes remain muted and accepted notes normal`,
+      );
+      assert.equal(
+        ownStyle(amount).textDecorationLine,
+        rejected ? "line-through" : undefined,
+        `${platform} ${status} ${state}: the rejected amount keeps its exclusion cue`,
+      );
+      assert.equal(ownStyle(amount).color, rejected ? colors.textMuted : colors.textEmphasis);
+      assert.ok(words(note).startsWith(rejectedMultilineNote), "authored newlines remain intact");
+    };
+    let tree = renderPlatform();
+    check(tree, "first paint", undefined);
+    noteOf(tree).props.onTextLayout({ nativeEvent: { lines: [{}, {}, {}] } });
+    tree = renderPlatform();
+    check(tree, "collapsed", 1);
+    assert.ok(words(tree).includes("common.more"));
+    body(tree)?.props.onPress();
+    tree = renderPlatform();
+    check(tree, "expanded", undefined);
+    assert.ok(words(tree).includes("common.less"));
+    if (status === "disputed") assert.ok(words(tree).includes("در ماندهٔ حساب حساب نمی‌شود."));
+    body(tree)?.props.onPress();
+    tree = renderPlatform(true);
+    check(tree, "search full note", undefined);
+    assert.equal(words(tree).includes("common.more"), false);
+  }
+}
+console.log("PASS: rejected multiline notes avoid Android native strike spans in every row state");
+
 for (const isRTL of [false, true]) {
   rtl = isRTL;
   const start = rtl ? "right" : "left";
