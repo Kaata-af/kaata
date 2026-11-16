@@ -14,10 +14,15 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import okhttp3.Authenticator
 import okhttp3.Cache
 import okhttp3.CookieJar
@@ -50,6 +55,7 @@ object KaataDnsFallback {
 
 internal const val API_HOST = "api.kaata.af"
 internal const val FALLBACK_BUDGET_MS = 4000L
+internal const val SYSTEM_LOOKUP_BUDGET_MS = 1000L
 private const val MAX_CACHE_SECONDS = 300L
 
 internal data class DnsPolicy(
@@ -106,30 +112,46 @@ internal class RecoveringDns(
   private val resolver: FallbackResolver = DohResolver(),
   private val nanoTime: () -> Long = System::nanoTime,
 ) : Dns {
+  companion object {
+    // InetAddress can ignore interruption. Bound work to one active lookup and
+    // one handoff slot; remove timed-out queued work. A zero-size queue races
+    // the worker returning to idle and can reject a healthy sequential lookup.
+    // DoH has its own separate worker pool, so a stuck primary cannot starve it.
+    private val systemWorker = ThreadPoolExecutor(
+      1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue<Runnable>(1),
+      { work -> Thread(work, "Kaata system DNS").apply { isDaemon = true } },
+      ThreadPoolExecutor.AbortPolicy(),
+    )
+  }
   private class Flight(val policy: DnsPolicy, val deadline: Long) {
     var complete = false
     var answer: DnsAnswer? = null
+    var systemFailure: UnknownHostException? = null
   }
   private val lock = Object()
   private var flight: Flight? = null
   private var cached: Pair<DnsPolicy, DnsAnswer>? = null
 
   override fun lookup(hostname: String): List<InetAddress> {
-    val original = try {
-      return systemDns.lookup(hostname)
-    } catch (failure: UnknownHostException) {
-      failure
-    }
-    if (!hostname.equals(API_HOST, ignoreCase = true)) throw original
+    if (!hostname.equals(API_HOST, ignoreCase = true)) return systemDns.lookup(hostname)
     val initialPolicy = policy()
+    // Explicit network policy always keeps Android's normal resolver behavior.
+    // In particular, a healthy VPN/Private DNS answer must still work.
+    if (initialPolicy.blockedReason != null) {
+      try { return systemDns.lookup(hostname) } catch (failure: UnknownHostException) {
+        throw UnknownHostException(initialPolicy.blockedReason).apply { initCause(failure) }
+      }
+    }
+    var original: UnknownHostException? = null
     fun unavailable(reason: String? = null): UnknownHostException =
-      UnknownHostException(reason ?: "KAATA_DNS_UNAVAILABLE").apply { initCause(original) }
+      UnknownHostException(reason ?: "KAATA_DNS_UNAVAILABLE").apply {
+        original?.let { initCause(it) }
+      }
     fun checkPolicy() {
       val current = policy()
       if (current.blockedReason != null) throw unavailable(current.blockedReason)
       if (current != initialPolicy) throw unavailable("KAATA_DNS_NETWORK_POLICY")
     }
-    if (initialPolicy.blockedReason != null) throw unavailable(initialPolicy.blockedReason)
     val selected: Flight
     var leader = false
     synchronized(lock) {
@@ -145,7 +167,8 @@ internal class RecoveringDns(
         existing.deadline > nanoTime()) {
         selected = existing
       } else {
-        selected = Flight(initialPolicy, nanoTime() + TimeUnit.MILLISECONDS.toNanos(FALLBACK_BUDGET_MS))
+        selected = Flight(initialPolicy, nanoTime() + TimeUnit.MILLISECONDS.toNanos(
+          SYSTEM_LOOKUP_BUDGET_MS + FALLBACK_BUDGET_MS))
         flight = selected
         leader = true
       }
@@ -154,8 +177,22 @@ internal class RecoveringDns(
       var answer: DnsAnswer? = null
       try {
         checkPolicy()
-        answer = resolver.resolve(API_HOST, selected.deadline, initialPolicy.ipv6Only)
-          .takeIf { it.addresses.isNotEmpty() && nanoTime() <= selected.deadline }
+        try {
+          // Include the primary lookup in the shared flight. A failed carrier
+          // resolver must not consume the JS request deadline before recovery,
+          // nor delay an already-cached same-network fallback answer above.
+          val addresses = lookupSystemBounded(hostname)
+          // Android owns the TTL for its answers; only DoH answers enter our cache.
+          answer = DnsAnswer(addresses, nanoTime())
+        } catch (failure: UnknownHostException) {
+          original = failure
+          selected.systemFailure = failure
+          checkPolicy()
+          val fallbackDeadline = minOf(selected.deadline,
+            nanoTime() + TimeUnit.MILLISECONDS.toNanos(FALLBACK_BUDGET_MS))
+          answer = resolver.resolve(API_HOST, fallbackDeadline, initialPolicy.ipv6Only)
+            .takeIf { it.addresses.isNotEmpty() && nanoTime() <= fallbackDeadline }
+        }
         checkPolicy()
       } catch (_: Exception) {
         // Resolver TLS/HTTP failures are not API TLS failures. Keep only the
@@ -189,8 +226,30 @@ internal class RecoveringDns(
         }
       }
     }
+    original = selected.systemFailure
     checkPolicy()
     return selected.answer?.addresses?.toList() ?: throw unavailable()
+  }
+
+  private fun lookupSystemBounded(hostname: String): List<InetAddress> {
+    val task = try {
+      systemWorker.submit(Callable { systemDns.lookup(hostname) })
+    } catch (_: RejectedExecutionException) {
+      throw UnknownHostException("System DNS lookup is still busy")
+    }
+    try {
+      return task.get(SYSTEM_LOOKUP_BUDGET_MS, TimeUnit.MILLISECONDS)
+    } catch (_: TimeoutException) {
+      throw UnknownHostException("System DNS lookup timed out")
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+      throw UnknownHostException("System DNS lookup interrupted")
+    } catch (failure: ExecutionException) {
+      throw failure.cause ?: failure
+    } finally {
+      task.cancel(true)
+      systemWorker.remove(task as Runnable)
+    }
   }
 }
 

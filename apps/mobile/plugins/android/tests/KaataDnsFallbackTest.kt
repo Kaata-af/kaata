@@ -34,6 +34,7 @@ fun main() {
     try { block() } catch (_: Exception) { return }
     error("Expected rejection")
   }
+  runDnsLatencyTests(::verify)
   val address = listOf(numericAddress("8.8.8.8"))
   val ordinary = DnsPolicy(41)
   val untouched = AtomicInteger()

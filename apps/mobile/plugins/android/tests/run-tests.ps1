@@ -1,11 +1,14 @@
 param(
   [string]$GradleCache,
   [string]$AndroidSdk,
-  [string]$Java
+  [string]$Java,
+  [string]$OutputDirectory,
+  [string]$NativeSource
 )
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../../..'))
-$output = Join-Path $repo 'build/android-dns-tests'
+$output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $repo 'build/android-dns-tests' }
+if (!$NativeSource) { $NativeSource = Join-Path $PSScriptRoot '../KaataDnsFallback.kt' }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 if (!$GradleCache) {
   $gradleRoot = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path $env:USERPROFILE '.gradle' }
@@ -54,7 +57,7 @@ $compiler = @(
 ) -join [IO.Path]::PathSeparator
 $classpath = @($json, $android, $stdlib, $annotations, $okhttp, $okio, $react) -join [IO.Path]::PathSeparator
 $compiled = Join-Path $output 'dns-tests.jar'
-& $Java -Xmx512m -cp $compiler org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -jvm-target 1.8 -no-stdlib -no-reflect -classpath $classpath -d $compiled (Join-Path $PSScriptRoot '../KaataDnsFallback.kt') (Join-Path $PSScriptRoot 'KaataDnsFallbackTest.kt')
+& $Java -Xmx512m -cp $compiler org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -jvm-target 1.8 -no-stdlib -no-reflect -classpath $classpath -d $compiled $NativeSource (Join-Path $PSScriptRoot 'KaataDnsFallbackTest.kt') (Join-Path $PSScriptRoot 'KaataDnsLatencyTest.kt')
 if ($LASTEXITCODE -ne 0) { throw 'DNS regression compilation failed.' }
 & $Java -cp "$compiled$([IO.Path]::PathSeparator)$classpath" af.kaata.app.network.KaataDnsFallbackTestKt
 if ($LASTEXITCODE -ne 0) { throw 'DNS regressions failed.' }
