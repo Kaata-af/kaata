@@ -1,0 +1,1 @@
+Fixed a crash when opening shared customer accounts with rejected tallies containing multiline notes.
