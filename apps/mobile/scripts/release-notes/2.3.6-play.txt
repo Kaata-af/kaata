@@ -1,0 +1,1 @@
+Improved Android syncing on networks with slow or unreliable DNS.
