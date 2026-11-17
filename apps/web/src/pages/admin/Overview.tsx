@@ -8,6 +8,7 @@ import { ActivityInsights, RecentInstalls, type ActivityView } from "./ActivityI
 import { DeviceEstimateCard } from "./DeviceEstimateCard";
 import { UserGoalCard } from "./UserGoalCard";
 import { WebUsageSection } from "./WebUsageCard";
+import { FeatureUsageSection } from "./FeatureUsageCard";
 import { hasRecognizedDeviceCounts } from "./hourly-activity";
 
 export { WebAccounts } from "./WebUsageCard";
@@ -53,6 +54,9 @@ export function Overview() {
       )}
       <div className="mt-4 min-w-0 sm:mt-5">
         <WebUsageSection stats={stats.data} />
+      </div>
+      <div className="mt-4 min-w-0 sm:mt-5">
+        <FeatureUsageSection />
       </div>
       {stats.data ? (
         <div className="mt-4 min-w-0 sm:mt-5">
@@ -111,7 +115,7 @@ export function Overview() {
           <SkeletonCard lines={6} />
         ) : growth.isError || stats.isError ? (
           <ErrorCard
-            message="Feature usage couldn't be loaded."
+            message="App adoption couldn't be loaded."
             onRetry={() => {
               void growth.refetch();
               void stats.refetch();
@@ -279,10 +283,10 @@ function GrowthAccountingCard({ growth }: { growth: Growth | null }) {
 function AdoptionCard({ growth, stats }: { growth: Growth | null; stats: Stats }) {
   const a = growth?.adoption;
   return (
-    <Card title="Feature usage" sub={`Reported across ${fmtInt(stats.installs_total)} installs`}>
+    <Card title="App adoption" sub={`Reported across ${fmtInt(stats.installs_total)} installs`}>
       {!a ? (
         <p className="py-8 text-center text-sm text-brand-sub sm:py-12">
-          Feature usage is currently unavailable.
+          App adoption is currently unavailable.
         </p>
       ) : (
         <div className="min-w-0 space-y-4 sm:space-y-5">
@@ -298,13 +302,7 @@ function AdoptionCard({ growth, stats }: { growth: Growth | null; stats: Stats }
             total={stats.installs_total}
             color={C.green}
           />
-          <div className="grid min-w-0 grid-cols-2 gap-3 border-t border-brand-border pt-4 sm:gap-5">
-            <div className="min-w-0">
-              <p className="break-words text-2xl font-semibold tabular-nums text-brand-ink [overflow-wrap:anywhere]">
-                {fmtInt(a.multi_member)}
-              </p>
-              <p className="mt-1 text-xs leading-5 text-brand-sub">Accounts in shared kaatas</p>
-            </div>
+          <div className="min-w-0 border-t border-brand-border pt-4">
             <div className="min-w-0">
               <p className="break-words text-2xl font-semibold tabular-nums text-brand-ink [overflow-wrap:anywhere]">
                 {fmtInt(a.with_settlements)}

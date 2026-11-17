@@ -48,6 +48,26 @@ func (h *Handler) Growth(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, g)
 }
 
+// FeatureUsage — GET /v1/admin/feature-usage?days=7|30.
+func (h *Handler) FeatureUsage(w http.ResponseWriter, r *http.Request) {
+	days := 7
+	query := r.URL.Query()
+	if query.Has("days") {
+		var err error
+		days, err = strconv.Atoi(query.Get("days"))
+		if err != nil || len(query["days"]) != 1 || (days != 7 && days != 30) {
+			httpx.Error(w, http.StatusBadRequest, ErrFeatureUsageWindow.Error())
+			return
+		}
+	}
+	usage, err := h.svc.GetFeatureUsage(r.Context(), days)
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "feature usage query failed")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, usage)
+}
+
 // DayComparison — GET /v1/admin/day-comparison. Uses completed Kabul hours.
 func (h *Handler) DayComparison(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()

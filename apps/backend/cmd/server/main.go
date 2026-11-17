@@ -509,6 +509,7 @@ func main() {
 		pr.Put("/v1/admin/acquisition/apple-downloads", adminH.ImportAppleAcquisition)
 		pr.Get("/v1/admin/day-comparison", adminH.DayComparison)
 		pr.Get("/v1/admin/growth", adminH.Growth)
+		pr.Get("/v1/admin/feature-usage", adminH.FeatureUsage)
 		pr.Get("/v1/admin/users", adminH.Users)
 		pr.Get("/v1/admin/web-usage", adminH.WebUsage)
 		pr.Get("/v1/admin/users/{account_id}/pro", webProH.AdminStatus)

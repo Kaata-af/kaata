@@ -380,6 +380,56 @@ mounted. Checks around the request prevent a replaced install from applying its
 response to the new profile. This client fix takes effect with the next mobile
 release; deploying the admin report does not update installed mobile binaries.
 
+## Friends and collaboration feature usage
+
+Overview's **Friends & collaboration** card reads `GET /v1/admin/feature-usage?days=7`
+(`days=30` is also supported). This is a read-only aggregate of records the
+backend already stores. Deploying the backend and dashboard is sufficient;
+there is no mobile change, store build, schema migration or additional telemetry.
+
+Counts represent signed-in accounts across mobile and web, not installations,
+verified distinct people, screen views or time spent. One account counts once
+within each feature; the same account can appear in several features. The
+selected period includes today and the preceding 6 or 29 Kabul calendar days,
+through the response's server snapshot time.
+
+- **Friends** shows accounts with a current accepted friendship, accepted pairs
+  and pending unexpired requests. New connections in the selected period are
+  pairs accepted during that period that remain connected. Friendship rows are
+  mutable and replaced on a new request; these are not lifetime request or
+  acceptance totals.
+- **Shared tallies** shows accounts participating in open, joined shared
+  relationships, joined relationships and pending invitations. A relationship
+  spanning several currencies counts once. Recent entry totals count ordinary
+  server-recorded entries with known eligible authors, excluding opening
+  balances and void records; recent recording accounts use recorded individual
+  author evidence, never today's party owner. Recently used tallies can be
+  closed by the snapshot time.
+- **Shared kaatas** shows accounts in current shared books, books with at least
+  two eligible accepted members, and outstanding unexpired member invitations.
+- **Tally notes** shows accounts adding notes, note additions and affected books
+  during the selected period, using server receipt time and nonredacted events
+  with known eligible authors. This measures additions, not the number of notes
+  currently visible.
+
+The report applies account, installation and book exclusions where corresponding
+evidence exists, and leaves out disabled accounts and accounts pending deletion.
+Deleted, redacted and replaced records can change historical aggregates; this is
+retained server evidence rather than a complete lifetime event history. Local
+actions that have not synced are not yet visible. Missing individual authors
+remain unknown instead of being assigned to a book owner.
+
+The card shares the dashboard's live invalidation, polling, focus and midnight
+refreshes. Query keys separate the 7- and 30-day reports. An older backend without
+the endpoint shows unavailable; loading, failed or malformed reports never become
+invented zeroes. Successful empty reports display genuine zeroes.
+
+Verification: `go test ./internal/admin -count=1` passed against an isolated
+PostgreSQL 18 database with no skips; `go build ./...`, all 201 frontend admin
+tests and `bun run build` passed. The narrow browser preview used synthetic
+counts. Focused feature tests cover Kabul boundaries, exclusions, relationship
+deduplication, invitation expiry and recorded author evidence.
+
 ## Test data and frozen weeks
 
 One definition of test data applies to every install metric: the Overview KPIs
@@ -396,9 +446,10 @@ left out when:
   `account_id`), so deleting a reviewer or operator account never puts its
   devices back.
 
-A vault exclusion is not an install; it only removes the vault from the
-"kaatas using settle-up" adoption count (as do vaults owned by an excluded
-account). Excluded accounts also leave the "accounts in shared kaatas" count.
+A vault exclusion leaves install totals unchanged. It removes the vault from
+the "kaatas using settle-up" adoption count and the collaboration report's
+shared-tally, shared-kaata and note metrics, as do vaults owned by an excluded
+account. Excluded accounts also leave collaboration account counts.
 
 How to exclude: in Users, expand a row and press "Exclude from reports" (a
 device) or "Exclude account from reports", with a one-line reason; in
