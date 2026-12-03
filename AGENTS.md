@@ -25,6 +25,12 @@ the file contents immediately, as in `apps/mobile/lib/export/data.ts`.
 
 Toolchain floors: **Node >= 22.13**, iOS >= 16.4, Xcode >= 26.4, Android 7+.
 
+## Kaata visual direction
+
+- Current direction, confirmed by Matee on 2026-12-03: soft red and green tones, blurred gradients/glows, and frosted-glass blur. Do not describe Kaata as purple/Aubergine or reuse the old Aubergine/Saffron palette for new work.
+- The app keeps neutral reading surfaces and black primary actions. Red/garnet and green/emerald carry the give/pay and receive/collect meanings; keep labels and arrows so color is not the only cue. Use the glass treatment on decorative surfaces without blurring important text or controls, and respect reduced-transparency settings.
+- For implementation values, follow `apps/mobile/lib/colors.ts`, `apps/mobile/components/BalanceCardGlass.tsx`, and `apps/web/src/theme.ts`. `apps/_shared/brand-palette.json`, its Aubergine marketing logo, and the existing flyer/social generators are legacy assets; use them only to reproduce old artwork. Older Canva work (including a blue-and-glass release post) is historical and does not override this newer direction.
+
 # Git workflow
 
 Commit and push directly to `main` by default. Use another branch only when

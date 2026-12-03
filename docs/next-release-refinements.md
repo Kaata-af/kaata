@@ -108,14 +108,12 @@ tracks as they are. The working checkout returns to `main` after the merge.
   Busy hours with completed-hour averages and peak times, and the ten latest
   installs with second-resolution timestamps. Earlier work only exposed times
   on individual records. See [admin-analytics.md](admin-analytics.md#clock-times-and-busy-hours).
-- **Product and marketing colors:** app/web controls, onboarding and PDF/email
-  chrome use black, white and neutral grays, with the original black identity
-  assets restored from Git. Android adaptive and notification accents are black;
-  the website adopts actual neutral shadcn controls. Detailed ledger rows stay
-  white, and financial, destructive, attribution and review-state colors keep
-  their meanings. The Aubergine/Saffron/Ivory/Charcoal/White palette remains for
-  flyers, posts and other marketing, with its own colored logo and generators
-  that cannot overwrite product assets. See [brand-language.md](brand-language.md).
+- **Product and marketing colors (historical October 2026 state):** app/web
+  controls, onboarding and PDF/email chrome used black, white and neutral grays;
+  the Aubergine/Saffron palette remained in the flyer and social generators at
+  that point. This describes the state when these release refinements shipped,
+  not the current design direction. Current guidance is in
+  [brand-language.md](brand-language.md): soft red/green with glass blur.
 - **Weekly growth:** Admin Overview shows the latest completed week's active
   device growth, a 7% verdict, the exact whole-device target and a completed-week
   history. The current week has a provisional count/target/progress, with no
