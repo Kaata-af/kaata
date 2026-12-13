@@ -55,6 +55,7 @@ import { SharedInvitation, sharedInvitationTitle } from "./SharedInvitation";
 import { CustomerGroupsDialog, customerGroupCopy } from "./CustomerGroups";
 import { PersonLifecycle } from "./PersonLifecycle";
 import { WebBillShare } from "./WebBillShare";
+import { WhatsAppReminder } from "./WhatsAppReminder";
 import { WebVaultSettings } from "./WebVaultSettings";
 import { canRenameWebVault, renameLegacyWebVault } from "../../lib/web-vault-settings";
 import { clearSharedInvitation, pendingSharedInvitation } from "../../lib/web-shared-invite";
@@ -866,6 +867,12 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                       </button>
                     </div>
                     <div className="workspace-person-tools">
+                      <WhatsAppReminder
+                        ledger={ledger}
+                        person={person}
+                        balances={selectedBalances}
+                        ready={online && !error && !pending}
+                      />
                       <WebBillShare
                         key={`bill:${ledger.vault_id}:${person.relationship_id}`}
                         ledger={ledger}

@@ -324,6 +324,21 @@
 .workspace-button.received:hover:not(:disabled) {
   background: var(--workspace-received-border);
 }
+.workspace-button.workspace-whatsapp {
+  color: #176b4f;
+  background: #edf6ef;
+  border-color: #cfe4d4;
+}
+.workspace-button.workspace-whatsapp:hover:not(:disabled) {
+  background: #e2f0e6;
+  border-color: #b5d5be;
+}
+.workspace-button.workspace-whatsapp:disabled {
+  color: #74877a;
+  background: #f3f6f3;
+  border-color: #dce4de;
+  cursor: not-allowed;
+}
 .workspace-button.danger {
   color: white;
   background: #a3203a;
