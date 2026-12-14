@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, {
   ReduceMotion,
@@ -7,6 +7,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
+import { ltrIsolate } from "../lib/bidi";
 import { colors } from "../lib/colors";
 import { getCurrentCurrencySymbol, getCurrencyLabel } from "../lib/currency";
 import { rowDir } from "../lib/direction";
@@ -21,8 +22,15 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 export type TallyFlowDirection = "received" | "gave";
 
-/** Confirmed handovers, kept separate from the customer's net balance.
- *  Inline stays within half the balance header; footer uses two columns. */
+function flowAccessibilityHint(direction: TallyFlowDirection, carryover = 0, selected = false) {
+  const includesCarryover = direction === "gave" ? carryover > 0 : carryover < 0;
+  if (!includesCarryover)
+    return t(selected ? "customers.balanceFilter.clear" : "person.flows.hint");
+  const hint = t("person.flows.carryoverHint");
+  return selected ? `${hint} ${t("customers.balanceFilter.clear")}` : hint;
+}
+
+/** Handovers and any carried balance needed to reconcile the two amounts. */
 export function TallyFlowSummary({
   summary,
   isRTL,
@@ -43,8 +51,25 @@ export function TallyFlowSummary({
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale > 1.3;
   const interactive = variant === "footer" && onDirectionChange;
-  if (summary.gave.count === 0 && summary.received.count === 0 && !interactive) return null;
+  const carryover = summary.carryover ?? 0;
+  if (summary.gave.count === 0 && summary.received.count === 0 && carryover === 0 && !interactive)
+    return null;
   const currency = currencyCode ? getCurrencyLabel(currencyCode) : getCurrentCurrencySymbol();
+  const carryoverNote =
+    carryover === 0 ? null : (
+      <Text
+        testID="tally-flow-carryover"
+        style={[
+          styles.footerLabel,
+          interactive && styles.interactiveCarryover,
+          { textAlign: isRTL ? "right" : "left", writingDirection: isRTL ? "rtl" : "ltr" },
+        ]}
+      >
+        {t("person.flows.carryover", {
+          amount: ltrIsolate(`${carryover > 0 ? "+" : "−"}${formatAmount(carryover)} ${currency}`),
+        })}
+      </Text>
+    );
   if (interactive)
     return (
       <TallyFlowFilterFooter
@@ -54,6 +79,7 @@ export function TallyFlowSummary({
         filter={filter}
         onDirectionChange={interactive}
         interactionEnabled={interactionEnabled}
+        carryoverNote={carryoverNote}
       />
     );
   if (variant === "footer") {
@@ -70,7 +96,7 @@ export function TallyFlowSummary({
                 key={direction}
                 accessible
                 accessibilityLabel={`${label}, ${formatAmount(flow.amount)} ${currency}`}
-                accessibilityHint={t("person.flows.hint")}
+                accessibilityHint={flowAccessibilityHint(direction, carryover)}
                 style={[
                   styles.footerColumn,
                   direction === "received" ? styles.footerReceived : styles.footerGave,
@@ -93,6 +119,7 @@ export function TallyFlowSummary({
             );
           })}
         </View>
+        {carryoverNote}
       </View>
     );
   }
@@ -111,7 +138,7 @@ export function TallyFlowSummary({
             accessible
             accessibilityLabel={`${label}, ${formatAmount(flow.amount)} ${currency}`}
             // On each row: a hint on the non-accessible container was never read.
-            accessibilityHint={t("person.flows.hint")}
+            accessibilityHint={flowAccessibilityHint(direction, carryover)}
             style={[styles.line, rowDir(isRTL), largeText && styles.largeLine]}
           >
             <Text
@@ -131,6 +158,7 @@ export function TallyFlowSummary({
           </View>
         );
       })}
+      {carryoverNote}
     </View>
   );
 }
@@ -142,6 +170,7 @@ function TallyFlowFilterFooter({
   filter,
   onDirectionChange,
   interactionEnabled,
+  carryoverNote,
 }: {
   summary: FlowSummary;
   isRTL: boolean;
@@ -149,6 +178,7 @@ function TallyFlowFilterFooter({
   filter: "all" | TallyFlowDirection;
   onDirectionChange: (direction: TallyFlowDirection) => void;
   interactionEnabled: boolean;
+  carryoverNote: ReactNode;
 }) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const largeText = fontScale > 1.3;
@@ -236,9 +266,7 @@ function TallyFlowFilterFooter({
               accessible
               accessibilityRole="button"
               accessibilityLabel={`${label}, ${formatAmount(flow.amount)} ${currency}`}
-              accessibilityHint={
-                selected ? t("customers.balanceFilter.clear") : t("person.flows.hint")
-              }
+              accessibilityHint={flowAccessibilityHint(direction, summary.carryover, selected)}
               accessibilityState={{ selected, disabled: !interactionEnabled }}
               disabled={!interactionEnabled}
               onPress={() => {
@@ -309,6 +337,7 @@ function TallyFlowFilterFooter({
           );
         })}
       </View>
+      {carryoverNote}
     </View>
   );
 }
@@ -353,6 +382,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.borderDefault,
   },
   interactiveFooter: { paddingHorizontal: 0, paddingVertical: 0, gap: 0 },
+  interactiveCarryover: { marginHorizontal: 12, marginBottom: 10 },
   flowButton: {
     flexShrink: 0,
     minWidth: 0,

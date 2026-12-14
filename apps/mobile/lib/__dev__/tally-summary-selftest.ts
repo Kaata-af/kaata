@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { formatMoneyAmount } from "../money";
-import { summarizeTallyFlows } from "../tally-summary";
+import { ltrIsolate } from "../bidi";
+import { addAmounts, formatMoneyAmount } from "../money";
+import { summarizeTallyFlows, type TallyFlowSummary as FlowSummary } from "../tally-summary";
 import type { Entry } from "../types";
 
 const tally = (
@@ -61,8 +62,9 @@ const entries = [
 ];
 const before = JSON.stringify(entries);
 assert.deepEqual(summarizeTallyFlows(entries), {
-  gave: { count: 3, amount: 7.3 },
+  gave: { count: 3, amount: 507.3 },
   received: { count: 2, amount: 22.35 },
+  carryover: 500,
 });
 assert.equal(JSON.stringify(entries), before, "summary cannot mutate ledger evidence");
 assert.throws(
@@ -71,8 +73,68 @@ assert.throws(
   "never round a corrupt sub-cent tally",
 );
 console.log(
-  "PASS flow totals: exact cents, known pre-link and acknowledged shared handovers; pending repayments, unacked acceptances, rejected/cancelled/opening/deleted and duplicates excluded",
+  "PASS flow totals: exact cents, settled and acknowledged handovers; pending, rejected, cancelled and deleted entries excluded; opening counted only as money",
 );
+
+{
+  const opening = tally("opening", 100.01, "debt", {
+    tab: { ...entryMeta, kind: "opening" },
+  });
+  const current = [opening, tally("payment", 5.02, "payment", { tab: entryMeta })];
+  const gaveBefore = tally("before-gave", 120.2);
+  const receivedBefore = tally("before-received", 20.19, "payment");
+  const complete = summarizeTallyFlows(current, [gaveBefore, receivedBefore]);
+  assert.deepEqual(complete, {
+    gave: { count: 1, amount: 120.2 },
+    received: { count: 2, amount: 25.21 },
+  });
+  assert.equal(addAmounts(complete.gave.amount, -complete.received.amount), 94.99);
+
+  const partial = summarizeTallyFlows(current, [
+    receivedBefore,
+    opening,
+    current[1],
+    tally("old-opening", 40, "debt", { tab: opening.tab }),
+  ]);
+  assert.deepEqual(partial, {
+    gave: { count: 0, amount: 100.01 },
+    received: { count: 1, amount: 5.02 },
+    carryover: 100.01,
+  });
+  assert.equal(addAmounts(partial.gave.amount, -partial.received.amount), 94.99);
+
+  const recipientOpening = tally("opening", 100.01, "payment", {
+    tab: { ...entryMeta, kind: "opening", status: "recorded" },
+  });
+  const recipientSummary = {
+    gave: { count: 0, amount: 0 },
+    received: { count: 0, amount: 100.01 },
+    carryover: -100.01,
+  };
+  assert.deepEqual(summarizeTallyFlows([recipientOpening]), recipientSummary);
+  assert.deepEqual(
+    summarizeTallyFlows([recipientOpening], [gaveBefore]),
+    recipientSummary,
+    "joining with different private amounts cannot inflate the amount carried forward",
+  );
+  for (const tab of [
+    { ...entryMeta, kind: "opening", status: "pending" },
+    { ...entryMeta, kind: "opening", local_pending: true },
+    { ...entryMeta, kind: "opening", status: "disputed" },
+    { ...entryMeta, kind: "opening", voided: true },
+  ] as const) {
+    assert.deepEqual(
+      summarizeTallyFlows([tally("opening", 100.01, "debt", { tab }), current[1]], [gaveBefore]),
+      { gave: { count: 0, amount: 0 }, received: { count: 1, amount: 5.02 } },
+      "an inactive opening cannot bring earlier net debt into the financial summary",
+    );
+  }
+  assert.deepEqual(
+    summarizeTallyFlows([], [gaveBefore, tally("before-offset", 120.2, "payment")]),
+    { gave: { count: 1, amount: 120.2 }, received: { count: 1, amount: 120.2 } },
+    "sharing a balanced ledger retains the known gross handovers",
+  );
+}
 
 // Audit #23: the summary beside the balance stays as small as the balance side.
 // One line per direction, the app's own "I gave / I received" words, nothing
@@ -102,6 +164,7 @@ console.log(
     },
     "./SheetBackdrop": { useSheetMotionPreference: () => false },
     "./CustomerBalanceCarousel": { useCustomerBalancePageMotion: () => true },
+    "../lib/bidi": { ltrIsolate },
     "../lib/tokens": { TOUCH_MIN: 44 },
     "../lib/colors": { colors: { textEmphasis: "neutral", borderDefault: "separator" } },
     "../lib/currency": {
@@ -168,7 +231,8 @@ console.log(
     );
     assert.equal(footer.props.style.width, "100%", "the footer uses the complete card width");
     assert.equal(footer.props.style.maxWidth, "100%");
-    const columns = footer.props.children;
+    const [columns, note] = footer.props.children;
+    assert.equal(note, null, "a fully explained balance has no carryover note");
     assert.equal(flattenStyle(columns.props.style).direction, "ltr");
     assert.equal(flattenStyle(columns.props.style).flexDirection, "row");
     const flows = nodes(columns).filter((node) => node.props.accessible === true);
@@ -215,6 +279,24 @@ console.log(
       assert.equal(flattenStyle(amountNode.props.style).textAlign, "left");
       assert.equal(flattenStyle(amountNode.props.style).color, "neutral");
     }
+    const openingOnly = TallyFlowSummary({
+      summary: { ...empty, gave: { count: 0, amount: 19.01 }, carryover: 19.01 },
+      isRTL: locale !== "en",
+      currency: "USD",
+      variant: "footer",
+    });
+    const carryNote = nodes(openingOnly).find(
+      (node) => node.props.testID === "tally-flow-carryover",
+    );
+    assert.equal(
+      carryNote?.props.children,
+      language.t("person.flows.carryover", { amount: ltrIsolate("+19.01 USD") }),
+    );
+    assert.equal(
+      nodes(openingOnly).filter((node) => node.props.accessible === true)[1].props
+        .accessibilityHint,
+      language.t("person.flows.carryoverHint"),
+    );
   }
   language.setLocale("en");
   const oneDirection = TallyFlowSummary({
@@ -262,7 +344,7 @@ console.log(
       summary: {
         received: { count: 2, amount: 90_000_000_000_000.25 },
         gave: { count: 1_234_567, amount: 12.34 },
-      },
+      } as FlowSummary,
       isRTL: locale !== "en",
       currency: "USD",
       variant: "footer" as const,
@@ -323,6 +405,7 @@ console.log(
       "./CustomerBalanceCarousel": {
         useCustomerBalancePageMotion: () => animationEnabled,
       },
+      "../lib/bidi": { ltrIsolate },
       "../lib/tokens": { TOUCH_MIN: 44 },
       "../lib/colors": require("../colors"),
       "../lib/currency": {
@@ -591,6 +674,24 @@ console.log(
     })!;
   }
   language.setLocale("en");
+  const openingOnly = filterFooter("en");
+  openingOnly.update({
+    summary: {
+      received: { count: 0, amount: 100.01 },
+      gave: { count: 0, amount: 0 },
+      carryover: -100.01,
+    },
+  });
+  const [received, gave] = openingOnly.buttons();
+  assert.equal(received.props.accessibilityLabel, "I received (0), 100.01 USD");
+  assert.equal(received.props.accessibilityHint, language.t("person.flows.carryoverHint"));
+  assert.equal(gave.props.accessibilityHint, language.t("person.flows.hint"));
+  const note = nodes(openingOnly.hooks.tree).find(
+    (node) => node.props.testID === "tally-flow-carryover",
+  );
+  assert.equal(note?.props.children, `Includes ${ltrIsolate("−100.01 USD")} carried forward`);
+  assert.ok(!nodes(received).includes(note!), "the carryover note is outside the filter button");
+  openingOnly.hooks.unmount();
 }
 console.log(
   "PASS flow filter footer: accessible LTR received/gave controls, independent expansion, exact totals, live disable guard, large text, reduced motion and cleanup in EN/FA/PS",

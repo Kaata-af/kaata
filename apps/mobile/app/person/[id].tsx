@@ -102,7 +102,7 @@ import {
   getPersonNoteHistory,
   type PersonNoteDetails,
 } from "../../lib/person-note";
-import { balanceContribution } from "../../lib/export/shared-record";
+import { balanceContribution, countsTowardBalance } from "../../lib/export/shared-record";
 import {
   bidiIsolate,
   ltrIsolate,
@@ -128,7 +128,10 @@ import {
   formatDateRangeLabel,
   type TallyDateRange,
 } from "../../lib/tally-date-filter";
-import { summarizeTallyFlows } from "../../lib/tally-summary";
+import {
+  summarizeTallyFlows,
+  type TallyFlowSummary as TallyFlowAmounts,
+} from "../../lib/tally-summary";
 import {
   DEFAULT_TALLY_LIST_FILTER,
   filterTallyEntries,
@@ -333,13 +336,41 @@ function liveSourceLinks(period: CurrencyPeriod): TabLink[] {
   );
 }
 
+function isCurrencyBalanceUnknown(person: PersonWithBalance): boolean {
+  return person.tab_unsynced === 1 || !Number.isFinite(person.balance);
+}
+
+function summarizeCurrencyTallyFlows(period: CurrencyPeriod): TallyFlowAmounts {
+  const priorSharedEntries = period.priorPeriods.flatMap(({ entries }) => entries);
+  if (isCurrencyBalanceUnknown(period.person)) {
+    return summarizeTallyFlows(
+      [...period.entries, ...period.before, ...priorSharedEntries].filter(
+        (entry) => entry.tab?.kind !== "opening",
+      ),
+    );
+  }
+
+  const opening = period.entries.find(
+    (entry) => entry.tab?.kind === "opening" && countsTowardBalance(entry),
+  );
+  const openingTabId = opening?.tab?.tab_id;
+  const cutover = openingTabId
+    ? period.sourceLinks.find((link) => link.tab_id === openingTabId)?.linked_at
+    : undefined;
+  // A pending relink may have a later cutoff than the opening still in effect.
+  const carriedPrivateEntries = opening
+    ? period.before.filter((entry) => cutover != null && entryRecordedAt(entry) <= cutover)
+    : period.before;
+  return summarizeTallyFlows(period.entries, [...carriedPrivateEntries, ...priorSharedEntries]);
+}
+
 // Currency links may exist before they have a ledger. Keep those links in the
 // screen's periods for invitations, writes and sync, without giving each unused
 // denomination its own zero balance or an inherited settlement status.
 function currencyBalanceState(person: PersonWithBalance, period?: CurrencyPeriod) {
   const entries = period?.entries ?? [];
   const chapter = period ? currencyChapter(period) : [];
-  const unknown = person.tab_unsynced === 1 || !Number.isFinite(person.balance);
+  const unknown = isCurrencyBalanceUnknown(person);
   const unresolved =
     unknown ||
     person.tab_close_pending === 1 ||
@@ -884,7 +915,10 @@ export default function PersonDetailScreen() {
   const [preLinkOpen, setPreLinkOpen] = useState(false);
   const [failedTallies, setFailedTallies] = useState<Entry[]>([]);
   const [failedTalliesOpen, setFailedTalliesOpen] = useState(false);
-  const [flowHistory, setFlowHistory] = useState<{ scope: string; entries: Entry[] } | null>(null);
+  const [flowHistory, setFlowHistory] = useState<{
+    scope: string;
+    summaries: ReadonlyMap<string, TallyFlowAmounts>;
+  } | null>(null);
   const loadGeneration = useRef(0),
     loadMounted = useRef(true);
   useEffect(() => {
@@ -1025,16 +1059,7 @@ export default function PersonDetailScreen() {
   // Shared chapters use server sequence, so backdating a new tally can never
   // tuck it behind an old settlement. Local boundaries only apply locally.
   const displayedEntries = useMemo(() => entries.filter(visibleTally), [entries]);
-  const flowSummaries = useMemo(() => {
-    const groups = new Map<string, Entry[]>();
-    for (const entry of flowHistory?.scope === flowScope ? flowHistory.entries : []) {
-      const code = entry.currency ?? person?.currency ?? selectedCurrency;
-      const group = groups.get(code) ?? [];
-      group.push(entry);
-      groups.set(code, group);
-    }
-    return new Map([...groups].map(([code, entries]) => [code, summarizeTallyFlows(entries)]));
-  }, [flowHistory, flowScope]);
+  const flowSummaries = flowHistory?.scope === flowScope ? flowHistory.summaries : undefined;
   const tallyCurrencyCodes = useMemo(
     () =>
       normalizeTallyCurrencies([
@@ -1989,7 +2014,6 @@ export default function PersonDetailScreen() {
         before,
         refused,
         sharedMarkers,
-        priorPeriods,
         periods,
         writableCurrencies,
         note,
@@ -2093,7 +2117,6 @@ export default function PersonDetailScreen() {
           before: details.flatMap((detail) => detail.before),
           refused: details.flatMap((detail) => detail.refused),
           sharedMarkers: primary?.sharedSettlements ?? [],
-          priorPeriods: details.flatMap((detail) => detail.priorPeriods),
           periods: details,
           writableCurrencies: enabledCurrencies.filter((code) => {
             const tab =
@@ -2105,11 +2128,11 @@ export default function PersonDetailScreen() {
         };
       });
       if (!current()) return null;
-      // Earlier closed tabs remain known handovers, even after a new opening
-      // carries their net balance. Keep them out of current money and rows.
       setFlowHistory({
         scope,
-        entries: [...list, ...before, ...priorPeriods.flatMap((period) => period.entries)],
+        summaries: new Map(
+          periods.map((period) => [period.currency, summarizeCurrencyTallyFlows(period)]),
+        ),
       });
       setPerson(p);
       setCustomerNote({ scope, value: note });
@@ -3492,12 +3515,14 @@ export default function PersonDetailScreen() {
                               ? meaningfulBalances
                                   .map((state) => state.row)
                                   .filter((row) => {
-                                    const summary = flowSummaries.get(
+                                    const summary = flowSummaries?.get(
                                       row.currency ?? selectedCurrency,
                                     );
                                     return (
                                       !!summary &&
-                                      (summary.gave.count > 0 || summary.received.count > 0)
+                                      (summary.gave.count > 0 ||
+                                        summary.received.count > 0 ||
+                                        !!summary.carryover)
                                     );
                                   })
                               : [person];
@@ -3730,7 +3755,7 @@ export default function PersonDetailScreen() {
                                       ) : null}
                                       <TallyFlowSummary
                                         summary={
-                                          flowSummaries.get(flowCode) ?? summarizeTallyFlows([])
+                                          flowSummaries?.get(flowCode) ?? summarizeTallyFlows([])
                                         }
                                         currency={flowCode}
                                         isRTL={isRTL}

@@ -6267,10 +6267,10 @@ async function main() {
   assert.deepEqual(
     find("TallyFlowSummary")?.props.summary,
     {
-      gave: { count: 3, amount: 511 },
+      gave: { count: 1, amount: 10 },
       received: { count: 1, amount: 10 },
     },
-    "known pre-link handovers count once; pending, rejected/cancelled and failed intents do not count",
+    "folded pre-link debt without an opening, pending, rejected/cancelled and failed intents stay outside current totals",
   );
   console.log(
     "PASS: amount search and explicit date ranges span shared, pre-link and failed tallies; selected dates survive calendar preferences",
@@ -6609,10 +6609,10 @@ async function main() {
       { seq: 1, status: "accepted", kind: "entry", by: "them", voided: false, ...overrides },
       entryTypeFor(role, direction),
     );
-  link = { ...link, tab_id: "relinked", role: "b", rev: 2 };
+  link = { ...link, tab_id: "relinked", role: "b", rev: 2, linked_at: 200 };
   entries = [
-    shared("current-opening", 500, "b", "b_to_a", { kind: "opening" }),
-    shared("current-received", 7, "b", "a_to_b", { seq: 2 }),
+    shared("current-opening", 500, "b", "b_to_a", { kind: "opening", tab_id: "relinked" }),
+    shared("current-received", 7, "b", "a_to_b", { seq: 2, tab_id: "relinked" }),
   ];
   preLink = [tally("local-before-first-link", "old local", 10, 1)];
   priorPeriods = [
@@ -6638,8 +6638,8 @@ async function main() {
   await flush();
   assert.deepEqual(
     find("TallyFlowSummary")?.props.summary,
-    { gave: { count: 3, amount: 17 }, received: { count: 3, amount: 14 } },
-    "re-link preserves known handovers from every earlier shared period with each party's perspective",
+    { gave: { count: 0, amount: 500 }, received: { count: 1, amount: 7 }, carryover: 500 },
+    "unmatched history stays out of the relinked card while the opening still explains its balance",
   );
   assert.deepEqual(
     rowIds(),
@@ -6713,14 +6713,20 @@ async function main() {
   tabListeners.forEach((fn) => fn({ relationshipId: "relationship", origin: "pull" }));
   await flush();
   assert.deepEqual(find("TallyFlowSummary")?.props.summary, {
-    gave: { count: 1, amount: 10 },
+    gave: { count: 0, amount: 500 },
     received: { count: 1, amount: 7 },
+    carryover: 500,
   });
-  release([{ entries: [shared("stale-gave", 9999, "a", "a_to_b")] }]);
+  release([
+    {
+      link: { ...link, tab_id: "stale", linked_at: 100, last_synced_at: 1 },
+      entries: [shared("stale-gave", 490, "a", "a_to_b", { tab_id: "stale" })],
+    },
+  ]);
   await flush();
   assert.deepEqual(
     find("TallyFlowSummary")?.props.summary,
-    { gave: { count: 1, amount: 10 }, received: { count: 1, amount: 7 } },
+    { gave: { count: 0, amount: 500 }, received: { count: 1, amount: 7 }, carryover: 500 },
     "older deferred history cannot overwrite a newer load",
   );
   accountId = "another-account";
@@ -6741,8 +6747,61 @@ async function main() {
     "kaata switch immediately gates old summary",
   );
   console.log(
-    "PASS: closed/relinked known flow history keeps role perspective, excludes openings/rejected/cancelled, stays outside current money and resists stale/account/kaata paints",
+    "PASS: closed/relinked flow history explains the opening once and resists stale/account/kaata paints",
   );
+
+  fixture(true);
+  link = { ...link, role: "b", linked_at: 100 };
+  preLink = [];
+  entries = [
+    shared("received-opening", 120.25, "b", "a_to_b", {
+      kind: "opening",
+      status: "recorded",
+      tab_id: "tab",
+    }),
+    shared("pending-gave", 200, "b", "b_to_a", { status: "pending", seq: 2, tab_id: "tab" }),
+  ];
+  person.balance = -120.25;
+  await flush();
+  assert.ok(words(tree).includes("amount:120.25"));
+  assert.deepEqual(
+    find("TallyFlowSummary")?.props.summary,
+    { gave: { count: 0, amount: 0 }, received: { count: 0, amount: 120.25 }, carryover: -120.25 },
+    "a recipient's opening balance appears on the received side without a new handover count",
+  );
+  person.tab_unsynced = 1;
+  tabListeners.forEach((fn) => fn({ relationshipId: "relationship", origin: "pull" }));
+  await flush();
+  assert.deepEqual(
+    find("TallyFlowSummary")?.props.summary,
+    { gave: { count: 0, amount: 0 }, received: { count: 0, amount: 0 } },
+    "an unsynced balance shows no derived carry",
+  );
+
+  fixture(true);
+  link = { ...link, role: "a", linked_at: 200 };
+  tabLinksById.set("previous", { ...link, tab_id: "previous", linked_at: 100, closed_at: 110 });
+  entries = [
+    shared("pending-relink", 520, "a", "a_to_b", {
+      kind: "opening",
+      status: "pending",
+      tab_id: "tab",
+    }),
+    shared("acknowledged-opening", 500, "a", "a_to_b", { kind: "opening", tab_id: "previous" }),
+  ];
+  preLink = [
+    tally("original-private-gave", "original source", 520, 20),
+    tally("original-private-received", "original repayment", 20, 30, undefined, "payment"),
+    { ...tally("backdated-private", "later private tally", 20, 10), recorded_at_ms: 150 },
+  ];
+  person.balance = 500;
+  await flush();
+  assert.deepEqual(
+    find("TallyFlowSummary")?.props.summary,
+    { gave: { count: 1, amount: 520 }, received: { count: 1, amount: 20 } },
+    "the matching earlier give and receipt explain the current opening at its original cutover",
+  );
+  console.log("PASS: opening-only and pending relink cards reconcile their known balance");
 }
 main().catch((error) => {
   console.error(error);

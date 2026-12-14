@@ -910,6 +910,9 @@ const en = {
   "person.flows.received": "I received ({count})",
   "person.flows.hint":
     "Recorded gives and receives across available history. Opening balances are not counted as new handovers.",
+  "person.flows.carryover": "Includes {amount} carried forward",
+  "person.flows.carryoverHint":
+    "The amount includes a balance carried forward. The count is for recorded tallies.",
   "onboardingCalendar.title": "Choose your calendar",
   "onboardingCalendar.subtitle": "Use the dates you know. You can change this later in Account.",
   "person.search.result": "{count} matching tally",
@@ -3735,6 +3738,9 @@ const fa: Partial<Record<Key, string>> = {
   "person.flows.received": "گرفتم ({count})",
   "person.flows.hint":
     "ثبت‌های داد و گرفت در تاریخچهٔ موجود. بیلانس آغازین به‌عنوان داد و گرفت جدید حساب نمی‌شود.",
+  "person.flows.carryover": "شامل {amount} از باقی‌ماندهٔ قبلی است",
+  "person.flows.carryoverHint":
+    "مبلغ شامل باقی‌ماندهٔ قبلی است. تعداد فقط ثبت‌های داد و گرفت را نشان می‌دهد.",
   "onboardingCalendar.title": "تقویم خود را انتخاب کنید",
   "onboardingCalendar.subtitle":
     "تاریخ‌ها را به شیوه‌ای که می‌شناسید ببینید. بعداً می‌توانید آن را در حساب تغییر دهید.",
@@ -6439,6 +6445,9 @@ const ps: Record<Key, string> = {
   "person.flows.received": "ترلاسه کړل ({count})",
   "person.flows.hint":
     "په شته تاریخ کې ثبت شوې ورکړې او ترلاسه شوې پیسې یا توکي. لومړني پاتې حسابونه نوې راکړې ورکړې نه شمېرل کېږي.",
+  "person.flows.carryover": "د مخکیني پاتې حساب {amount} هم پکې شامل دي",
+  "person.flows.carryoverHint":
+    "په مبلغ کې مخکینی پاتې حساب هم شامل دی. شمېر یوازې ثبت شوې راکړې ورکړې ښيي.",
   "person.search.result": "{count} اړونده راکړه ورکړه",
   "person.search.results": "{count} اړوندې راکړې ورکړې",
   "person.search.balanceHint": "په پاتې حساب کې ټولې راکړې ورکړې شاملې دي",
