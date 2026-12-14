@@ -1,11 +1,9 @@
 import type { TextInputInstance } from "react-native";
-// Account → Sign-in → Password (docs/kaata-accounts.md §6.7-6.9, §7).
+// Account → Sign-in → Add email sign-in or Change password (docs/kaata-accounts.md §6.7-6.9, §7).
 //
-// "Set a password": a Google or Apple account's FIRST Kaata password, which
-// only a signed-in account can add (principle 1). A code goes to an address the
-// user proves, prefilled with the account's own email unless that is an Apple
-// relay address (which nobody can read); the code and the new password then set
-// it, and this session stays signed in.
+// "Add email sign-in": a signed-in Google or Apple account verifies an email
+// address and sets a Kaata password as a second way to sign in. The existing
+// session stays signed in.
 // "Change password": the current one and a new one. Every OTHER phone signed in
 // to the account is signed out.
 //
@@ -75,9 +73,8 @@ type Field = "email" | "code" | "current" | "newPassword";
 /** The resend wait when the server names none. */
 const RESEND_AFTER_S = 60;
 
-// The address a first-password code goes to: the server's fixed one when it
-// gives one; otherwise the account's own, unless that is an Apple relay
-// address nobody can read (then the user types one).
+// Prefer the fixed address supplied by the server. Otherwise prefill the
+// account's email if it is usable for Kaata email sign-in.
 function setupAddress(account: AccountMe): string {
   if (account.setupEmail) return account.setupEmail;
   return isAppleRelayAddress(account.email) ? "" : account.email;

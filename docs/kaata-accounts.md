@@ -512,14 +512,17 @@ providers: ["google","apple","email"...], name, setup_email}`. `setup_email` is 
   in" directly under its title, above the fields; the sign-up code step repeats it,
   because a returning user who typed into sign-up receives a notice, not a code. On the sign-up step, a typed @gmail.com address shows "Continue with Google: no
   password needed" when Google is available. Under invalid_credentials: "Joined with
-  Google or Apple? Use that button." Every password field has a show/hide toggle.
+  Google or Apple? Use that button." The forgot and reset steps also let people
+  continue with Google or Apple where available. The options are the same for
+  every address. Every password field has a show/hide toggle.
   Email, username, password and code fields are LTR in both languages. Results and
   failures go back to AuthScreen (completeSignIn, showSignInFailure, the retired
   notice).
 - **Account settings**, signed in: a "Sign-in" section with Email (read-only),
-  Password ("Set a password" via setup start/verify, or "Change password"), and
-  Username. Set a password shows `setup_email` read-only when the server gives
-  one (the field only for accounts that must name an address). In a
+  "Add email sign-in" for an optional backup (setup start/verify) or "Change
+  password", and Username. During backup setup, the screen shows `setup_email`
+  read-only when the server provides it. People using an Apple relay address can
+  verify an address they can access. In a
   Google or Apple session with a password, a destructive "Remove password" (a
   ConfirmDialog) calls `DELETE /v1/account/password`. Screens `app/account-password.tsx` and
   `app/account-username.tsx`, each with `KeyboardAvoidingView behavior="height"

@@ -4,7 +4,7 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 
 ## First release
 
-- Google, Apple, and email sign-in using the same accounts as mobile. The quieter email button opens a separate screen for email/username plus password, account creation with a six-digit email code, and password reset.
+- Google, Apple, and email sign-in using the same accounts as mobile. The quieter email button opens a separate screen for email/username plus password, account creation with a six-digit email code, and password reset. The reset screens also offer the available Google and Apple sign-in options.
 - List and switch kaatas; create a kaata.
 - Search people, add a person, and edit name/phone.
 - All currency balances shown together, with separate totals for each currency and collect/pay/settled filters across currencies. No page currency selector; a person's history includes every currency.

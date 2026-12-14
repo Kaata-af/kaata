@@ -684,6 +684,63 @@ export function AuthScreen({
     </>
   );
 
+  // Keep platform order, branding and busy indicators identical on the
+  // selector and when someone returns to their provider from password reset.
+  const availableProviders = (
+    Platform.OS === "ios" ? (["apple", "google"] as const) : (["google", "apple"] as const)
+  ).filter((provider) => (provider === "google" ? googleAvailable : appleAvailable));
+  const providerButtons = availableProviders.length
+    ? availableProviders.map((provider, idx) => {
+        const isGoogle = provider === "google";
+        const signIn = isGoogle ? onSignIn : onAppleSignIn;
+        const spinning = busy === provider;
+        return (
+          <View key={provider}>
+            {idx > 0 ? <View style={styles.gap} /> : null}
+            <Pressable
+              onPress={
+                inEmailMode
+                  ? () => {
+                      if (busyRef.current || !focusedRef.current) return;
+                      Keyboard.dismiss();
+                      return signIn();
+                    }
+                  : signIn
+              }
+              disabled={busy !== null}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: busy !== null, busy: spinning }}
+              accessibilityLabel={t(
+                isGoogle ? "onboardingMode.google.title" : "onboardingMode.apple.title",
+              )}
+              style={({ pressed }) => [
+                styles.card,
+                rowDir(isRTL),
+                isGoogle ? styles.cardGoogle : styles.cardPrimary,
+                pressed && { opacity: 0.85 },
+                busy !== null && !spinning && { opacity: 0.5 },
+              ]}
+            >
+              <View style={styles.cardIcon}>
+                {spinning ? (
+                  <ActivityIndicator color={isGoogle ? colors.textEmphasis : colors.textInverted} />
+                ) : isGoogle ? (
+                  <GoogleGIcon size={20} />
+                ) : (
+                  <Ionicons name="logo-apple" size={22} color={colors.textInverted} />
+                )}
+              </View>
+              <Text
+                style={[styles.cardTitle, !isGoogle && styles.cardTitlePrimary, textDir(isRTL)]}
+              >
+                {t(isGoogle ? "onboardingMode.google.title" : "onboardingMode.apple.title")}
+              </Text>
+            </Pressable>
+          </View>
+        );
+      })
+    : null;
+
   const providerChoices = (
     <>
       <OnboardingIntro
@@ -698,61 +755,7 @@ export function AuthScreen({
       <Text style={[styles.groupLabel, textDir(isRTL)]}>{t("onboardingMode.account.label")}</Text>
       <Text style={[styles.groupBody, textDir(isRTL)]}>{t("onboardingMode.account.body")}</Text>
 
-      {/* BOTH providers on BOTH platforms (one account, any device — the
-          email-linking backend makes them land on the same kaatas), each
-          wearing its OWN brand: Apple = black card + white Apple mark
-          (Apple's canonical form), Google = white card + the multicolor G
-          (Google's light-surface guidance). The platform's home-team
-          provider leads. Google hides on iOS builds without the iOS OAuth
-          client baked in (isGoogleSignInAvailable — configure() would
-          crash); Apple on Android runs the web OAuth flow inside lib/auth.
-          Guideline 4.8 stays satisfied on iOS either way. While EITHER
-          handshake runs both cards disable, but only the tapped one shows
-          the spinner. */}
-      {(Platform.OS === "ios" ? (["apple", "google"] as const) : (["google", "apple"] as const))
-        .filter((p) => (p !== "google" || googleAvailable) && (p !== "apple" || appleAvailable))
-        .map((provider, idx) => {
-          const isGoogle = provider === "google";
-          const spinning = busy === provider;
-          return (
-            <View key={provider}>
-              {idx > 0 ? <View style={styles.gap} /> : null}
-              <Pressable
-                onPress={isGoogle ? onSignIn : onAppleSignIn}
-                disabled={busy !== null}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: busy !== null, busy: spinning }}
-                accessibilityLabel={t(
-                  isGoogle ? "onboardingMode.google.title" : "onboardingMode.apple.title",
-                )}
-                style={({ pressed }) => [
-                  styles.card,
-                  rowDir(isRTL),
-                  isGoogle ? styles.cardGoogle : styles.cardPrimary,
-                  pressed && { opacity: 0.85 },
-                  busy !== null && !spinning && { opacity: 0.5 },
-                ]}
-              >
-                <View style={styles.cardIcon}>
-                  {spinning ? (
-                    <ActivityIndicator
-                      color={isGoogle ? colors.textEmphasis : colors.textInverted}
-                    />
-                  ) : isGoogle ? (
-                    <GoogleGIcon size={20} />
-                  ) : (
-                    <Ionicons name="logo-apple" size={22} color={colors.textInverted} />
-                  )}
-                </View>
-                <Text
-                  style={[styles.cardTitle, !isGoogle && styles.cardTitlePrimary, textDir(isRTL)]}
-                >
-                  {t(isGoogle ? "onboardingMode.google.title" : "onboardingMode.apple.title")}
-                </Text>
-              </Pressable>
-            </View>
-          );
-        })}
+      {providerButtons}
 
       {/* Kaata's own accounts, on both platforms: outlined and flat, so it
           reads as the quieter third way in under the two provider cards. */}
@@ -889,6 +892,7 @@ export function AuthScreen({
                 onSignedIn={(user) => completeSignIn(user, "email")}
                 onFailure={(err) => showSignInFailure("email", err)}
                 onGoogle={onSignIn}
+                recoveryProviders={providerButtons}
                 onExit={leaveEmailMode}
                 promptDifferentAccount={promptDifferentAccount}
                 notice={failureNotice}

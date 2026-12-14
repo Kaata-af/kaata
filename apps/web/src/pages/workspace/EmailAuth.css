@@ -46,6 +46,12 @@
 .web-email-hint {
   margin-top: 12px;
 }
+.web-auth-recovery-providers {
+  margin-top: 20px;
+}
+.web-auth-recovery-providers > .web-email-hint {
+  margin-top: 0;
+}
 .web-email-password {
   position: relative;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -48,7 +48,7 @@ function readPending(): Pending | null {
   return null;
 }
 
-function forgetPending() {
+export function clearWebEmailAuthPending() {
   try {
     sessionStorage.removeItem(PENDING_KEY);
   } catch {
@@ -59,9 +59,15 @@ function forgetPending() {
 export function EmailAuth({
   onSignedIn,
   onBusyChange,
+  isSignInBusy,
+  providerPending,
+  recoveryProviders,
 }: {
   onSignedIn: (session: WebSession) => void;
   onBusyChange: (busy: boolean) => void;
+  isSignInBusy: () => boolean;
+  providerPending: boolean;
+  recoveryProviders: ReactNode;
 }) {
   const { lang } = useI18n();
   const c = emailAuthCopy[lang];
@@ -87,14 +93,14 @@ export function EmailAuth({
   const [resendAt, setResendAt] = useState(initial?.resendAt ?? 0);
   const [retryAt, setRetryAt] = useState(0);
   const [now, setNow] = useState(Date.now());
-  const working = useRef(false);
   const active = useRef(true);
   const afterTimeout = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const latest = useRef({ onSignedIn, onBusyChange });
   latest.current = { onSignedIn, onBusyChange };
   const countdown = Math.max(0, Math.ceil((Math.max(resendAt, retryAt) - now) / 1000));
-  const blocked = busy || now < retryAt;
+  const disabled = busy || providerPending;
+  const blocked = disabled || now < retryAt;
 
   useEffect(() => {
     active.current = true;
@@ -122,7 +128,7 @@ export function EmailAuth({
     afterTimeout.current = false;
   }
   function go(next: Step) {
-    if (working.current) return;
+    if (isSignInBusy()) return;
     clearMessage();
     setCode("");
     setVisiblePassword(false);
@@ -134,9 +140,9 @@ export function EmailAuth({
     setHistory((value) => [...value, next]);
   }
   function back() {
-    if (working.current) return;
+    if (isSignInBusy()) return;
     clearMessage();
-    forgetPending();
+    clearWebEmailAuthPending();
     setCode("");
     setPassword("");
     setVisiblePassword(false);
@@ -144,14 +150,14 @@ export function EmailAuth({
     else navigate(WEB_ROUTES.signin);
   }
   function providers() {
-    if (working.current) return;
-    forgetPending();
+    if (isSignInBusy()) return;
+    clearWebEmailAuthPending();
     cancelPendingWebSignIn();
     navigate(WEB_ROUTES.signin);
   }
   function signInInstead() {
-    if (working.current) return;
-    forgetPending();
+    if (isSignInBusy()) return;
+    clearWebEmailAuthPending();
     clearMessage();
     setIdentifier(email);
     setPassword("");
@@ -185,8 +191,7 @@ export function EmailAuth({
     }
   }
   async function run(task: () => Promise<void>) {
-    if (working.current || Date.now() < retryAt) return;
-    working.current = true;
+    if (isSignInBusy() || Date.now() < retryAt) return;
     setBusy(true);
     latest.current.onBusyChange(true);
     setError("");
@@ -204,7 +209,6 @@ export function EmailAuth({
       }
       setError(message(reason));
     } finally {
-      working.current = false;
       if (active.current) {
         setBusy(false);
         latest.current.onBusyChange(false);
@@ -243,14 +247,14 @@ export function EmailAuth({
     }
   }
   function complete(session: WebSession) {
-    forgetPending();
+    clearWebEmailAuthPending();
     setPassword("");
     setCode("");
     if (active.current) latest.current.onSignedIn(session);
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (working.current || Date.now() < retryAt) return;
+    if (isSignInBusy() || Date.now() < retryAt) return;
     if (step === "signin") {
       if (!identifier.trim() || !password.trim()) {
         setError(c.required);
@@ -307,6 +311,7 @@ export function EmailAuth({
   }
 
   const codeStep = step === "code" || step === "reset";
+  const recoveryStep = step === "forgot" || step === "reset";
   const passwordStep =
     step === "signin" ||
     step === "signup" ||
@@ -340,7 +345,7 @@ export function EmailAuth({
         size="sm"
         className="web-email-back"
         onClick={back}
-        disabled={busy}
+        disabled={disabled}
       >
         <span aria-hidden="true">{lang === "en" ? "←" : "→"}</span>
         {c.back}
@@ -357,10 +362,11 @@ export function EmailAuth({
           </>
         )}
       </p>
+      {recoveryStep && recoveryProviders}
       {step === "code" && <p className="web-email-hint">{c.signupCodeHelp}</p>}
       {step === "reset" && <p className="web-email-hint">{c.resetSessions}</p>}
       <form onSubmit={submit} className="web-email-form" noValidate>
-        <fieldset disabled={busy}>
+        <fieldset disabled={disabled}>
           {step === "signin" && (
             <label htmlFor="web-email-identifier">
               {c.identifier}
@@ -492,16 +498,16 @@ export function EmailAuth({
       <div className="web-email-actions">
         {step === "signin" && (
           <>
-            <Button type="button" variant="link" disabled={busy} onClick={() => go("forgot")}>
+            <Button type="button" variant="link" disabled={disabled} onClick={() => go("forgot")}>
               {c.forgotPassword}
             </Button>
-            <Button type="button" variant="link" disabled={busy} onClick={() => go("signup")}>
+            <Button type="button" variant="link" disabled={disabled} onClick={() => go("signup")}>
               {c.noAccount}
             </Button>
           </>
         )}
         {step === "signup" && (
-          <Button type="button" variant="link" disabled={busy} onClick={signInInstead}>
+          <Button type="button" variant="link" disabled={disabled} onClick={signInInstead}>
             {c.haveAccount}
           </Button>
         )}
@@ -515,25 +521,27 @@ export function EmailAuth({
             >
               {countdown > 0 ? c.resendIn.replace("{seconds}", String(countdown)) : c.resend}
             </Button>
-            <Button type="button" variant="link" disabled={busy} onClick={back}>
+            <Button type="button" variant="link" disabled={disabled} onClick={back}>
               {c.changeEmail}
             </Button>
             {step === "code" && (
-              <Button type="button" variant="link" disabled={busy} onClick={signInInstead}>
+              <Button type="button" variant="link" disabled={disabled} onClick={signInInstead}>
                 {c.haveAccount}
               </Button>
             )}
           </>
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={busy}
-          className="w-full rounded-full"
-          onClick={providers}
-        >
-          {c.providers}
-        </Button>
+        {!recoveryStep && (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={disabled}
+            className="w-full rounded-full"
+            onClick={providers}
+          >
+            {c.providers}
+          </Button>
+        )}
       </div>
     </div>
   );

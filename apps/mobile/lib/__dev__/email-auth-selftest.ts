@@ -2940,6 +2940,7 @@ function spy(fn: string) {
 }
 
 const flowHooks = hookStore();
+let flowKeyboardDismissals = 0;
 const flowModule = load<{ EmailAuthFlow: (props: Record<string, unknown>) => unknown }>(
   "../../components/EmailAuthFlow",
   {
@@ -2948,6 +2949,11 @@ const flowModule = load<{ EmailAuthFlow: (props: Record<string, unknown>) => unk
     react: flowHooks.react,
     "react-native": {
       ActivityIndicator: "Spinner",
+      Keyboard: {
+        dismiss: () => {
+          flowKeyboardDismissals++;
+        },
+      },
       Pressable: "Pressable",
       StyleSheet: { create: (x: unknown) => x },
       Text: "Text",
@@ -2999,6 +3005,7 @@ const renderFlow = () => flowHooks.render(() => flowModule.EmailAuthFlow(flowPro
 
 function mountFlow(over: Record<string, unknown> = {}): Node[] {
   flowHooks.reset();
+  flowKeyboardDismissals = 0;
   authCalls = [];
   authAnswers = [];
   flowEvents = [];
@@ -3328,6 +3335,50 @@ componentTest("flow, forgot → reset: a code and a new password, then signed in
   assert.ok(field(tree, "auth.email.email"), "the forgot step");
   assert.ok(authCalls.some((c) => c.fn === "clearEmailFlowPending"));
 });
+
+componentTest(
+  "flow: recovery provider shortcuts appear before the inputs without requesting a code",
+  async () => {
+    const labels = ["onboardingMode.google.title", "onboardingMode.apple.title"];
+    const recoveryProviders = labels.map((label) =>
+      jsx("Pressable", {
+        accessibilityLabel: label,
+        onPress: () => flowEvents.push(label),
+      }),
+    );
+    let tree = mountFlow({ entry: "signin", recoveryProviders });
+    for (const label of labels) assert.equal(control(tree, label), undefined);
+    type("auth.email.identifier", "a@example.com");
+    tree = await press("auth.email.forgot");
+    const emailInput = field(tree, "auth.email.email");
+    for (const label of labels) {
+      const button = control(tree, label);
+      assert.ok(button && tree.indexOf(button) < tree.indexOf(emailInput));
+    }
+    assert.ok(texts(tree).includes("auth.email.recovery.providerHint"));
+    assert.equal(flowKeyboardDismissals, 1);
+    await press(labels[0]);
+    assert.deepEqual(authCalls, [], "using a provider does not ask for any email code");
+    assert.deepEqual(flowEvents, [labels[0]]);
+
+    authAnswers = [answer({ resendAfterS: 60 })];
+    tree = await submit();
+    const codeInput = field(tree, "auth.email.code.label");
+    for (const label of labels) {
+      const button = control(tree, label);
+      assert.ok(button && tree.indexOf(button) < tree.indexOf(codeInput));
+    }
+    assert.equal(flowKeyboardDismissals, 2);
+    assert.ok(!timers.some((timer) => !timer.repeat && timer.ms === 280 && !timer.cleared));
+    await press(labels[1]);
+    assert.deepEqual(
+      authCalls.map(({ fn }) => fn),
+      ["emailResetStart"],
+      "the separate password reset stays available after trying a provider",
+    );
+    assert.deepEqual(flowEvents, [labels[0], "run", labels[1]]);
+  },
+);
 
 componentTest("flow: Back retraces the steps; leaving a code step forgets it", async () => {
   await toCodeStep();
@@ -4620,6 +4671,9 @@ const screenMeta = new Map<string, string>();
 let screenWrites: [string, string][] = [];
 let platform = "android";
 let screenFocused = true;
+let screenGoogleAvailable = true;
+let screenAppleAvailable = true;
+let screenProviderCalls: string[] = [];
 const screen = load<{
   AuthScreen: (props: {
     redirected?: boolean;
@@ -4689,20 +4743,24 @@ const screen = load<{
   "../../lib/account-rules": keyRules,
   "../../lib/sync/reconcile": { reconcileVaultRegistrations: async () => {} },
   "../../lib/auth": {
-    isGoogleSignInAvailable: () => true,
-    isAppleSignInAvailable: () => true,
-    refreshAppleSignInAvailability: async () => true,
+    isGoogleSignInAvailable: () => screenGoogleAvailable,
+    isAppleSignInAvailable: () => screenAppleAvailable,
+    refreshAppleSignInAvailability: async () => screenAppleAvailable,
     isCancellation: auth.isCancellation,
     SignInFailedError: auth.SignInFailedError,
     InstallRetiredError: auth.InstallRetiredError,
     readEmailFlowPending: async () => screenPending,
     // The server asks "different account?"; the screen's dialog answers.
     signInWithGoogle: async (prompt: (args: PromptArgs) => Promise<string>) => {
+      screenProviderCalls.push("google");
       const choice = await prompt({ cachedEmail: "old@example.com", newEmail: "new@example.com" });
       if (choice === "cancel") throw new auth.SignInCancelledByUserError();
       return { email: "new@example.com" };
     },
-    signInWithApple: async () => ({}),
+    signInWithApple: async () => {
+      screenProviderCalls.push("apple");
+      return {};
+    },
     resetRetiredInstall: async () => {},
   },
   "../../lib/crash-report": { queueCrashReport: async () => {} },
@@ -4741,6 +4799,7 @@ function mountScreen(props: typeof screenProps = {}, pending: unknown = null): N
   screenHooks.reset();
   backHandlers = [];
   screenRoutes = [];
+  screenProviderCalls = [];
   screenMeta.clear();
   screenWrites = [];
   screenPending = pending;
@@ -4810,6 +4869,53 @@ componentTest("screen: email loads when the pending-code read finishes before fo
     screenFocused = true;
   }
 });
+
+componentTest(
+  "screen: reset shortcuts share provider availability, busy guards, and sign-in outcome",
+  async () => {
+    const googleLabel = "onboardingMode.google.title";
+    const appleLabel = "onboardingMode.apple.title";
+    const pending = { purpose: "reset", email: "a@example.com", sentAt: Date.now() };
+    const shortcuts = (tree: Node[]) => nodes(flowIn(tree)?.props.recoveryProviders);
+    try {
+      screenGoogleAvailable = false;
+      screenAppleAvailable = false;
+      assert.deepEqual(shortcuts(await mountEmailScreen({}, pending)), []);
+      screenAppleAvailable = true;
+      let tree = await mountEmailScreen({}, pending);
+      assert.equal(control(shortcuts(tree), googleLabel), undefined);
+      assert.ok(control(shortcuts(tree), appleLabel));
+
+      screenGoogleAvailable = true;
+      tree = await mountEmailScreen({}, pending);
+      const signingIn = control(shortcuts(tree), googleLabel)!.props.onPress();
+      tree = renderScreen();
+      const appleWhileBusy = control(shortcuts(tree), appleLabel)!;
+      assert.equal(appleWhileBusy.props.disabled, true);
+      assert.equal(control(shortcuts(tree), googleLabel)?.props.accessibilityState.busy, true);
+      await appleWhileBusy.props.onPress();
+      assert.deepEqual(screenProviderCalls, ["google"], "a second provider cannot start");
+      tree.find((node) => node.type === "Dialog" && node.props.visible)!.props.onCancel();
+      await signingIn;
+      assert.deepEqual(screenRoutes, [], "cancelling returns to the same reset screen");
+
+      const apple = control(shortcuts(renderScreen()), appleLabel)!;
+      screenFocused = false;
+      renderScreen();
+      await apple.props.onPress();
+      assert.deepEqual(screenProviderCalls, ["google"], "a departed screen cannot start sign-in");
+      screenFocused = true;
+      tree = renderScreen();
+      await control(shortcuts(tree), appleLabel)!.props.onPress();
+      assert.deepEqual(screenProviderCalls, ["google", "apple"]);
+      assert.deepEqual(screenRoutes, [{ dismissTo: "/onboarding/auth" }, "/onboarding/restore"]);
+    } finally {
+      screenGoogleAvailable = true;
+      screenAppleAvailable = true;
+      screenFocused = true;
+    }
+  },
+);
 
 componentTest("screen: Back, hardware or on-screen, walks the flow, then out of it", async () => {
   let tree = await mountEmailScreen({ redirected: true });

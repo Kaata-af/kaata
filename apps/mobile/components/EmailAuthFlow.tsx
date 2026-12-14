@@ -1,7 +1,15 @@
 import type { TextInputInstance } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, type TextInput, View } from "react-native";
+import {
+  ActivityIndicator,
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  Text,
+  type TextInput,
+  View,
+} from "react-native";
 import {
   accountRefusal,
   CODE_LENGTH,
@@ -96,6 +104,8 @@ export type EmailAuthFlowProps = {
   onFailure: (err: unknown) => void;
   /** "Continue with Google": AuthScreen's Google sign-in. */
   onGoogle: () => void;
+  /** AuthScreen's available provider buttons, offered during password recovery. */
+  recoveryProviders?: ReactNode;
   /** Back to the Google and Apple choices. */
   onExit: () => void;
   promptDifferentAccount: DifferentAccountPrompt;
@@ -151,18 +161,22 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
   const codeRef = useRef<TextInputInstance>(null);
 
   const disabled = props.busy;
+  const showRecoveryProviders =
+    !!props.recoveryProviders && (step === "forgot" || step === "reset");
   const remaining = Math.max(0, Math.ceil((resendAt - now) / 1000));
 
-  // The step's first field, once the step is on screen. Never on the FIRST
-  // step (the one the flow opened on, or the bottom of the stack after Back):
-  // a keyboard that opens by itself hides the step, its words and its other
-  // way in, which is what Play's reviewer met. A step the user moved to on
-  // purpose is focused.
-  const focusArmed = useRef(false);
+  // Moving to a form normally focuses its first field. Let the user see
+  // the available sign-in choices on password recovery and the first step.
+  const lastStep = useRef<EmailAuthStep | null>(null);
   useEffect(() => {
-    const opening = !focusArmed.current;
-    focusArmed.current = true;
-    if (opening || history.length === 1) return;
+    const opening = lastStep.current === null;
+    const enteredStep = lastStep.current !== step;
+    lastStep.current = step;
+    if (showRecoveryProviders) {
+      if (enteredStep) Keyboard.dismiss();
+      return;
+    }
+    if (!enteredStep || opening || history.length === 1) return;
     const target =
       step === "signin"
         ? identifier
@@ -175,7 +189,7 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
     return () => clearTimeout(timer);
     // Only a new step moves the focus; typing must not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step]);
+  }, [step, history.length, showRecoveryProviders]);
 
   // The resend countdown ticks only while it runs.
   useEffect(() => {
@@ -459,6 +473,15 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
     return <OnboardingIntro title={t(title)} description={body} />;
   }
 
+  const recoveryOptions = showRecoveryProviders ? (
+    <View style={styles.recoveryProviders}>
+      <Text style={[styles.recoveryHint, textDir(isRTL)]}>
+        {t("auth.email.recovery.providerHint")}
+      </Text>
+      {props.recoveryProviders}
+    </View>
+  ) : null;
+
   // A quiet text button. Every one carries its label as accessibilityLabel.
   function link(label: string, onPress: () => void, spinning = false) {
     return (
@@ -741,6 +764,7 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
     return (
       <>
         {header("auth.email.forgot.title", t("auth.email.forgot.subtitle"))}
+        {recoveryOptions}
         {emailField(submitForgot, false)}
         {messages()}
         {submitButton("auth.email.sendCode", submitForgot)}
@@ -752,6 +776,7 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
   return (
     <>
       {header("auth.email.reset.title", t("auth.email.reset.sent", { email: ltrIsolate(email) }))}
+      {recoveryOptions}
       {codeField(submitReset, true)}
       {newPasswordField("auth.email.reset.newPassword", submitReset)}
       {messages()}
@@ -764,6 +789,13 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
 const styles = StyleSheet.create({
   input: { minHeight: 52, borderRadius: 12 },
   gap: { height: 4 },
+  recoveryProviders: { gap: 8, marginBottom: 20 },
+  recoveryHint: {
+    fontSize: 13,
+    fontFamily: fonts.sansRegular,
+    color: colors.textSubtle,
+    lineHeight: sansLineHeight(13, 19),
+  },
   helperRow: {
     flexDirection: "row",
     alignItems: "flex-start",
