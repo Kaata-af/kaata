@@ -790,8 +790,7 @@ export default function AccountScreen() {
 
           {/* ============ SIGN-IN (signed in only) ============
               How this account signs in: its email (read-only), a Kaata
-              password to set or change, and once a password exists the
-              optional username that can stand in for the email. */}
+              password to set or change, and an optional username. */}
           {hasSession ? (
             <>
               <SectionHeader label={t("account.signin.section")} isRTL={isRTL} />
@@ -832,21 +831,18 @@ export default function AccountScreen() {
                     hint={me.hasPassword ? undefined : t("account.signin.password.setHint")}
                     onPress={() => router.push("/account-password")}
                     isRTL={isRTL}
-                    isLast={!me.hasPassword}
                   />
-                  {me.hasPassword ? (
-                    <NavRow
-                      icon="at-outline"
-                      label={t("account.signin.username")}
-                      hint={t("account.signin.username.hint")}
-                      trailing={
-                        me.username ? ltrIsolate(me.username) : t("account.signin.username.none")
-                      }
-                      onPress={() => router.push("/account-username")}
-                      isRTL={isRTL}
-                      isLast={sessionKind !== "provider"}
-                    />
-                  ) : null}
+                  <NavRow
+                    icon="at-outline"
+                    label={t("account.signin.username")}
+                    hint={t("account.signin.username.hint")}
+                    trailing={
+                      me.username ? ltrIsolate(me.username) : t("account.signin.username.none")
+                    }
+                    onPress={() => router.push("/account-username")}
+                    isRTL={isRTL}
+                    isLast={!me.hasPassword || sessionKind !== "provider"}
+                  />
                   {/* Only from a Google or Apple session (the server refuses an
                       email session): the way out when someone else added a
                       password to this account. */}

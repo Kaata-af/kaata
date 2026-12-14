@@ -7,8 +7,8 @@ Play internal code 52 do not contain them. Owner decisions (Matee, 2026-10-10):
 
 - Kaata has its own accounts for everyone, next to Google and Apple: sign up with
   email + password; the email is verified with an emailed 6-digit code.
-- Sign-up asks for email and password only. A username is optional, added in Account
-  settings, and then also works for sign-in ("email or username + password").
+- Sign-up asks for email and password only. A username is optional and can also
+  be used with a password to sign in.
 - It ships in this release. Play's reviewers use an ordinary email account. The
   unshipped review-only login (REVIEW*LOGIN*\*, POST /v1/auth/review, provider
   'review', scripts/review-login.mjs) is removed.
@@ -407,8 +407,9 @@ providers: ["google","apple","email"...], name, setup_email}`. `setup_email` is 
     - trim, `^[a-z][a-z0-9_.]{2,29}$`, no "..", no trailing ".", no reserved
       substring (kaata, admin, support, help, official, verified, staff, team, security,
       moderator, system, root); 400 `invalid_username` + reason; 409 `username_taken`;
-      10 per hour per account. Allowed only when the account has a password (409
-      `no_password`), since a username alone cannot sign in.
+      10 per hour per account. The active session authorizes the change, including
+      for Google or Apple accounts without a Kaata password. The endpoint sends
+      no email code. Username sign-in still requires a password.
 11. `PUT /v1/account/name {name}` → `200 {name}`: for accounts with no Google or Apple
     identity only (their provider asserts the name); NFC, bidi controls and
     invisible characters (zero-width space, word joiner, BOM) stripped, ZWNJ and ZWJ
@@ -431,10 +432,10 @@ providers: ["google","apple","email"...], name, setup_email}`. `setup_email` is 
 12. `DELETE /v1/account/password` → `200 {has_password:false}`, also when there is
     none. Only from a Google or Apple session (403 `provider_session_required` from an
     email session), so whoever removes it controls the account's Google or Apple
-    sign-in. Deletes the password, the 'email' identity, the username and every
-    email-provider session of the account, and mails a "password sign-in removed"
-    notice to the old sign-in address. This is the way out when someone else added a
-    password.
+    sign-in. Deletes the password, the 'email' identity and every email-provider
+    session of the account, and mails a "password sign-in removed" notice to the
+    old sign-in address. The account keeps its username for discovery. This is
+    the way out when someone else added a password.
 
 ## 7. Mobile
 
@@ -516,9 +517,9 @@ providers: ["google","apple","email"...], name, setup_email}`. `setup_email` is 
   failures go back to AuthScreen (completeSignIn, showSignInFailure, the retired
   notice).
 - **Account settings**, signed in: a "Sign-in" section with Email (read-only),
-  Password ("Set a password" via setup start/verify, or "Change password") and, once a
-  password exists, Username. Set a password shows `setup_email` read-only when the
-  server gives one (the field only for accounts that must name an address). In a
+  Password ("Set a password" via setup start/verify, or "Change password"), and
+  Username. Set a password shows `setup_email` read-only when the server gives
+  one (the field only for accounts that must name an address). In a
   Google or Apple session with a password, a destructive "Remove password" (a
   ConfirmDialog) calls `DELETE /v1/account/password`. Screens `app/account-password.tsx` and
   `app/account-username.tsx`, each with `KeyboardAvoidingView behavior="height"

@@ -2,7 +2,10 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"sync"
@@ -674,10 +677,6 @@ func TestChangePasswordUsernameAndName(t *testing.T) {
 		t.Fatalf("remove: %v", err)
 	}
 	google := seedGoogleAccount(t, pool, "named@gmail.com", "g-sub-7")
-	if _, err := svc.SetUsername(ctx, google, "named_user"); !errors.Is(err, ErrNoPassword) {
-		t.Fatalf("a username needs a password: %v", err)
-	}
-
 	if name, err := svc.SetAccountName(ctx, res.AccountID, "  Ahmad‮  Store ​ "); err != nil || name != "Ahmad Store" {
 		t.Fatalf("name %q %v", name, err)
 	}
@@ -686,6 +685,62 @@ func TestChangePasswordUsernameAndName(t *testing.T) {
 	}
 	if _, err := svc.SetAccountName(ctx, google, "Someone Else"); !errors.Is(err, ErrProviderName) {
 		t.Fatalf("a Google account's name: %v", err)
+	}
+}
+
+func TestGoogleSessionSetsUsernameWithoutPasswordOrEmailCode(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	svc := newEmailService(t, pool)
+	const email, sub = "named@gmail.com", "google-username"
+	accountID := seedGoogleAccount(t, pool, email, sub)
+	installID := uuid.NewString()
+	seedSession(t, pool, installID, ProviderGoogle, sub, accountID)
+	token, err := SignSession(emailTestSecret, accountID, installID, ProviderGoogle, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewSessionAuthenticator(svc, emailTestSecret).Middleware()(
+		http.HandlerFunc(NewHandler(svc).SetUsername),
+	)
+	request := func(token, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/v1/account/username", strings.NewReader(body))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	if w := request("", `{"username":"signed_out"}`); w.Code != http.StatusUnauthorized {
+		t.Fatalf("signed-out username update: status=%d body=%s", w.Code, w.Body.String())
+	}
+	if me, err := svc.AccountMe(t.Context(), accountID); err != nil || me.Username != "" {
+		t.Fatalf("signed-out request changed username: %+v %v", me, err)
+	}
+	w := request(token, `{"username":"  Named_User "}`)
+	var response struct {
+		Username string `json:"username"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Username != "named_user" {
+		t.Fatalf("username update: status=%d body=%s", w.Code, w.Body.String())
+	}
+	if me, err := svc.AccountMe(t.Context(), accountID); err != nil || me.Username != "named_user" || me.HasPassword {
+		t.Fatalf("account after username update: %+v %v", me, err)
+	}
+	if n := dbCount(t, pool, `SELECT COUNT(*) FROM email_codes`); n != 0 {
+		t.Fatalf("username update created %d email codes", n)
+	}
+	if n := dbCount(t, pool, `SELECT COUNT(*) FROM email_outbox`); n != 0 {
+		t.Fatalf("username update queued %d emails", n)
+	}
+	if _, err := svc.EmailSignIn(t.Context(), uuid.NewString(), "named_user", goodPassword, SwitchOptions{}); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("username alone supplied password access: %v", err)
+	}
+
+	setPassword(t, svc, pool, accountID, installID, email)
+	result, err := svc.EmailSignIn(t.Context(), uuid.NewString(), "named_user", goodPassword, SwitchOptions{})
+	if err != nil || result.AccountID != accountID {
+		t.Fatalf("username sign-in after password setup: account=%q err=%v", result.AccountID, err)
 	}
 }
 

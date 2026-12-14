@@ -1610,7 +1610,7 @@ const en = {
   "account.signin.password.removeHint": "Sign in with Google or Apple only",
   "account.signin.username": "Username",
   "account.signin.username.none": "Not set",
-  "account.signin.username.hint": "Use it instead of your email to sign in",
+  "account.signin.username.hint": "Helps people find your account",
   "account.signin.loading": "Loading sign-in details…",
   "account.signin.failed": "Couldn't load sign-in details. Tap to try again.",
   "account.signin.network": "Couldn't reach Kaata. Check your connection and try again.",
@@ -1638,14 +1638,13 @@ const en = {
   "accountPassword.remove.done": "Password removed",
   "accountUsername.title": "Username",
   "accountUsername.body":
-    "Use your username instead of your email to sign in with a password. People can find it while Let people find me is on. You can turn this off in Account settings.",
+    "People can find you by your username while Let people find me is on. With a password, you can also use your username to sign in.",
   "accountUsername.rules":
     "3 to 30 characters: lowercase letters, numbers, _ and ., starting with a letter.",
   "accountUsername.save": "Save username",
   "accountUsername.remove": "Remove username",
   "accountUsername.saved": "Username saved",
   "accountUsername.removed": "Username removed",
-  "accountUsername.needsPassword": "Set a password first: a username only works with a password.",
   // Phase 7 UX critique #6 — sign-out is destructive (kills server sync
   // until next sign-in), so it gets a ConfirmDialog gate per the
   // documented contract in design-tokens.ts. The body interpolates the
@@ -4338,7 +4337,7 @@ const fa: Partial<Record<Key, string>> = {
   "account.signin.password.removeHint": "تنها با گوگل یا اپل وارد شوید",
   "account.signin.username": "نام کاربری",
   "account.signin.username.none": "گذاشته نشده",
-  "account.signin.username.hint": "به جای ایمیل برای ورود به کار ببرید",
+  "account.signin.username.hint": "به دیگران کمک می‌کند حساب شما را پیدا کنند",
   "account.signin.loading": "در حال بارگیری جزئیات ورود…",
   "account.signin.failed": "جزئیات ورود بار نشد. برای تلاش دوباره بزنید.",
   "account.signin.network": "به کاتا وصل نشد. اتصال را بررسی کنید و دوباره امتحان کنید.",
@@ -4365,14 +4364,13 @@ const fa: Partial<Record<Key, string>> = {
   "accountPassword.remove.done": "رمز حذف شد",
   "accountUsername.title": "نام کاربری",
   "accountUsername.body":
-    "نام کاربری هنگام ورود با رمز به جای ایمیل کار می‌کند. وقتی «دیگران مرا پیدا کنند» روشن باشد، دیگران می‌توانند آن را پیدا کنند. می‌توانید این گزینه را در تنظیمات حساب خاموش کنید.",
+    "وقتی «دیگران مرا پیدا کنند» روشن باشد، دیگران می‌توانند شما را با نام کاربری پیدا کنند. اگر رمز داشته باشید، می‌توانید با نام کاربری و رمز هم وارد شوید.",
   "accountUsername.rules":
     "3 تا 30 حرف، عدد یا نشانه؛ فقط حرف‌های کوچک انگلیسی، عدد، _ و .؛ با یک حرف شروع شود.",
   "accountUsername.save": "ذخیرهٔ نام کاربری",
   "accountUsername.remove": "حذف نام کاربری",
   "accountUsername.saved": "نام کاربری ذخیره شد",
   "accountUsername.removed": "نام کاربری حذف شد",
-  "accountUsername.needsPassword": "اول یک رمز بگذارید: نام کاربری تنها با رمز کار می‌کند.",
   "menu.account.signOut.confirm.title": "خارج می‌شوید؟",
   "menu.account.signOut.confirm.body":
     "از حساب {email} خارج می‌شوید. کاتاهای محلی روی تلفون می‌مانند، اما تا ورود دوباره همگام‌سازی و بازیابی کلاد کار نمی‌کند.",
@@ -5905,14 +5903,13 @@ const ps: Record<Key, string> = {
   "accountPassword.remove.done": "پټنوم لرې شو",
   "accountUsername.title": "کارن‌نوم",
   "accountUsername.body":
-    "کله چې په پټنوم ننوځئ، د خپل برېښنالیک پر ځای کارن‌نوم کارولی شئ. کله چې «خلک مې ومومي» فعال وي، خلک یې موندلی شي. دا د حساب په امستنو کې بندولی شئ.",
+    "کله چې «خلک مې ومومي» فعال وي، خلک مو په کارن‌نوم موندلی شي. که پټنوم لرئ، په کارن‌نوم او پټنوم هم ننوتلی شئ.",
   "accountUsername.rules":
     "له ۳ تر ۳۰ تورو: د انګلیسي واړه توري، شمېرې، _ او .؛ په توري دې پیل شي.",
   "accountUsername.save": "کارن‌نوم خوندي کړئ",
   "accountUsername.remove": "کارن‌نوم لرې کړئ",
   "accountUsername.saved": "کارن‌نوم خوندي شو",
   "accountUsername.removed": "کارن‌نوم لرې شو",
-  "accountUsername.needsPassword": "لومړی پټنوم وټاکئ؛ کارن‌نوم یوازې له پټنوم سره کار کوي.",
   "auth.redirect.title": "د دوام لپاره ننوځئ",
   "auth.redirect.subtitle": "خپل کاټه حساب وکاروئ. پخوانۍ کاټې به مو په خپله بېرته راوګرځي.",
   "account.differentAccount.title": "په دې ټیلیفون کې بل کارن حساب شته",
@@ -6097,7 +6094,7 @@ const ps: Record<Key, string> = {
   "account.signin.password.removeHint": "یوازې د ګوګل یا اپل له لارې ننوځئ",
   "account.signin.username": "کارن‌نوم",
   "account.signin.username.none": "نه دی ټاکل شوی",
-  "account.signin.username.hint": "د ننوتلو پر مهال یې د برېښنالیک پر ځای وکاروئ",
+  "account.signin.username.hint": "له خلکو سره مرسته کوي چې ستاسې حساب ومومي",
   "account.signin.loading": "د ننوتلو معلومات راوړل کېږي…",
   "account.signin.failed": "د ننوتلو معلومات راوړل نه شول. د بیا هڅې لپاره ووهئ.",
   "account.signin.network": "له کاټې سره اړیکه ټینګه نه شوه. خپله اړیکه وګورئ او بیا هڅه وکړئ.",

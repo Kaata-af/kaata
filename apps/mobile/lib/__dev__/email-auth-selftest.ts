@@ -4192,6 +4192,137 @@ const accountMeOf = (providers: string[]) => ({
   setupEmail: null,
 });
 
+componentTest("account: a Google account can open Username before setting a password", async () => {
+  const tree = await openAccount({
+    me: { ...accountMeOf(["google"]), hasPassword: false, loginEmail: null },
+    session: "provider",
+  });
+  const usernameRow = tree.find(
+    (node) => node.type === "NavRow" && node.props.label === "account.signin.username",
+  );
+  assert.ok(usernameRow, "Username is available on a passwordless account");
+  assert.equal(usernameRow.props.trailing, "account.signin.username.none");
+  assert.equal(usernameRow.props.isLast, true);
+  assert.ok(
+    tree.some(
+      (node) => node.type === "NavRow" && node.props.label === "account.signin.password.set",
+    ),
+  );
+  usernameRow.props.onPress();
+  assert.deepEqual(accountRoutes, ["/account-username"]);
+});
+
+componentTest(
+  "account username: a Google session saves directly without email verification",
+  async () => {
+    freshPhone();
+    accountCache = "account-google";
+    signedIn("jwt.google");
+    const accountReply = reply(200, {
+      email: "a@gmail.com",
+      username: null,
+      has_password: false,
+      providers: ["google"],
+    });
+    script = [
+      accountReply,
+      reply(409, { error_code: "username_taken" }),
+      reply(200, { username: "ahmad_shop" }),
+    ];
+    const hooks = hookStore();
+    const routes: string[] = [];
+    const toasts: Array<[string, string]> = [];
+    const screen = load<{ default: () => unknown }>("../../app/account-username", {
+      "react/jsx-runtime": jsxRuntime,
+      react: hooks.react,
+      "expo-router": {
+        useRouter: () => ({
+          back: () => routes.push("back"),
+          replace: (route: string) => routes.push(route),
+        }),
+      },
+      "react-native": {
+        ActivityIndicator: "ActivityIndicator",
+        KeyboardAvoidingView: "KeyboardAvoidingView",
+        Platform: { OS: "android" },
+        ScrollView: "ScrollView",
+        StyleSheet: { create: (value: unknown) => value },
+        Text: "Text",
+        View: "View",
+      },
+      "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+      "../components/Button": { Button: "Button" },
+      "../components/FormField": { FormField: "FormField", LTR_INPUT: LTR },
+      "../components/SettingsScreen": { ScreenHeader: "ScreenHeader" },
+      "../components/Toast": {
+        useToast: () => ({ push: (message: string, kind: string) => toasts.push([message, kind]) }),
+      },
+      "../lib/account-rules": keyRules,
+      "../lib/auth": auth,
+      "../lib/colors": { colors: {} },
+      "../lib/direction": { textDir: () => ({}), useIsRTL: () => false },
+      "../lib/fonts": { fonts: {}, sansLineHeight: () => 19 },
+      "../lib/i18n": { t: keyT },
+      "../lib/tokens": { gutter: { settings: 20 }, typography: {} },
+      "../lib/use-onboarding-keyboard-scroll": {
+        useOnboardingKeyboardScroll: () => ({
+          scrollProps: {},
+          focusInput: () => {},
+          blurInput: () => {},
+        }),
+      },
+    });
+    const render = () => hooks.render(() => screen.default());
+    const field = () => render().find((node) => node.type === "FormField")!;
+    const save = () =>
+      render().find(
+        (node) => node.type === "Button" && node.props.label === "accountUsername.save",
+      )!;
+    render();
+    await until(() => !!field(), "username input to open");
+    field().props.onChangeText("Taken");
+    await save().props.onPress();
+    assert.equal(field().props.error, "auth.error.username.taken");
+    assert.deepEqual(routes, []);
+    field().props.onChangeText("Ahmad_Shop");
+    await save().props.onPress();
+    assert.deepEqual(calls, [
+      { url: `${BASE}/v1/account/me`, method: "GET", body: undefined, auth: "Bearer jwt.google" },
+      {
+        url: `${BASE}/v1/account/username`,
+        method: "PUT",
+        body: { username: "taken" },
+        auth: "Bearer jwt.google",
+      },
+      {
+        url: `${BASE}/v1/account/username`,
+        method: "PUT",
+        body: { username: "ahmad_shop" },
+        auth: "Bearer jwt.google",
+      },
+    ]);
+    assert.equal(await auth.readEmailFlowPending(), null);
+    assert.deepEqual(toasts, [["accountUsername.saved", "success"]]);
+    assert.deepEqual(routes, ["back"]);
+
+    hooks.reset();
+    script = [accountReply];
+    render();
+    await until(() => !!field(), "username input to reopen");
+    field().props.onChangeText("Other_Handle");
+    accountCache = "another-account";
+    signedIn("jwt.another");
+    await save().props.onPress();
+    assert.equal(
+      calls.length,
+      4,
+      "an editor opened by the old account cannot send another request",
+    );
+    assert.ok(texts(render()).includes("auth.error.sessionExpired"));
+    assert.deepEqual(routes, ["back"]);
+  },
+);
+
 componentTest(
   "account: discovery changes only the account displayed when the switch was touched",
   async () => {

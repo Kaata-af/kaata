@@ -88,8 +88,8 @@ type User struct {
 	// Unlike email/name/picture (Google-asserted) this is user-supplied via
 	// PUT /v1/account/phone — Google sign-in never provides a phone number.
 	Phone string `json:"phone,omitempty"`
-	// Username is the optional sign-in handle, also visible in people search
-	// while the account's discovery setting is enabled.
+	// Username is the optional profile handle, visible in people search while
+	// discovery is enabled and usable for sign-in if HasPassword is true.
 	Username string `json:"username,omitempty"`
 	// HasPassword: the account can also sign in with email/username + password.
 	HasPassword bool `json:"has_password"`

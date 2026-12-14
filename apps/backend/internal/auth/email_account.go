@@ -993,12 +993,12 @@ func (s *Service) reissueSession(ctx context.Context, q queryRower, sess *Sessio
 	return SignSessionEpoch(s.sessionSecret, sess.AccountID, sess.InstallID, sess.Provider, sess.ProviderSub, epoch)
 }
 
-// RemovePassword removes the password sign-in: the password, the 'email'
-// identity, the username (it only works with a password) and every
-// email-provider session of the account, then mails a notice to the old
-// sign-in address. Only a Google or Apple session may do it, so whoever removes
-// it controls the account's other sign-in; it is the way out when someone else
-// added a password. Removing a password that does not exist succeeds.
+// RemovePassword removes the password, the 'email' identity and every
+// email-provider session, then mails a notice to the old sign-in address.
+// The profile username remains searchable according to the discovery setting.
+// Only a Google or Apple session may remove the password, so whoever removes
+// it controls the account's other sign-in. Removing a password that does not
+// exist succeeds.
 func (s *Service) RemovePassword(ctx context.Context, accountID, sessionProvider, lang string) error {
 	if sessionProvider != ProviderGoogle && sessionProvider != ProviderApple {
 		return ErrProviderSessionRequired
@@ -1032,7 +1032,6 @@ func (s *Service) RemovePassword(ctx context.Context, accountID, sessionProvider
 	}
 	for _, stmt := range []string{
 		`DELETE FROM account_identities WHERE account_id = $1::uuid AND provider = 'email'`,
-		`UPDATE accounts SET username = NULL WHERE id = $1::uuid`,
 		`DELETE FROM auth_credentials WHERE account_id = $1::uuid AND provider = 'email'`,
 		`UPDATE email_codes SET consumed_at = NOW() WHERE account_id = $1::uuid AND consumed_at IS NULL`,
 	} {
@@ -1056,9 +1055,9 @@ var (
 		"team", "security", "moderator", "system", "root"}
 )
 
-// SetUsername sets or (with "") removes the sign-in handle, which is also
-// searchable while account discovery is enabled. Only an
-// account with a password may have one: a username alone cannot sign in.
+// SetUsername sets or (with "") removes the account's profile handle. It is
+// searchable while account discovery is enabled and can be used for password
+// sign-in once the account has a password.
 func (s *Service) SetUsername(ctx context.Context, accountID, raw string) (string, error) {
 	u := strings.ToLower(strings.TrimSpace(foldDigits(raw)))
 	if u == "" {
@@ -1078,14 +1077,6 @@ func (s *Service) SetUsername(ctx context.Context, accountID, raw string) (strin
 		if strings.Contains(u, r) {
 			return "", &InvalidUsernameError{Reason: "reserved"}
 		}
-	}
-	var hasPassword bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_passwords WHERE account_id = $1::uuid)`,
-		accountID).Scan(&hasPassword); err != nil {
-		return "", fmt.Errorf("read password: %w", err)
-	}
-	if !hasPassword {
-		return "", ErrNoPassword
 	}
 	result, err := s.pool.Exec(ctx, `UPDATE accounts SET username = $2 WHERE id = $1::uuid AND pending_delete_at IS NULL`, accountID, u)
 	if err != nil {

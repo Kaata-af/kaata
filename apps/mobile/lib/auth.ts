@@ -2125,10 +2125,9 @@ async function adoptSessionJWT(binding: number, fresh: string): Promise<void> {
 }
 
 /**
- * Remove the account's Kaata password (DELETE /v1/account/password), which
- * also drops its email sign-in identity, its username and every email-password
- * session. Only a Google or Apple session may (403 provider_session_required
- * from an email session): whoever removes it controls the provider sign-in.
+ * Remove the account's Kaata password (DELETE /v1/account/password), its email
+ * sign-in identity, and every email-password session. This requires a Google
+ * or Apple session (403 provider_session_required from an email session).
  */
 export async function removePassword(lang: string): Promise<void> {
   // lang: the "password sign-in removed" notice speaks the app's language.
@@ -2151,9 +2150,18 @@ export async function currentSessionKind(): Promise<"provider" | "email" | null>
   }
 }
 
-/** Set the sign-in username; searchable while account discovery is enabled. "" removes it. */
-export async function setUsername(username: string): Promise<string | null> {
-  const body = await accountRequest("PUT", "/v1/account/username", { username: username.trim() });
+/** Set a username for discovery and password sign-in. "" removes it. */
+export async function setUsername(
+  username: string,
+  expectedSession?: SessionSnapshot,
+): Promise<string | null> {
+  if (expectedSession) await applyForCurrentSession(expectedSession, async () => {});
+  const body = await accountRequest(
+    "PUT",
+    "/v1/account/username",
+    { username: username.trim() },
+    expectedSession?.jwt ?? undefined,
+  );
   return stringOrNull(body.username);
 }
 

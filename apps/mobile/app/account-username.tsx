@@ -1,12 +1,8 @@
 import type { TextInputInstance } from "react-native";
 // Account → Sign-in → Username (docs/kaata-accounts.md §6.10, §7).
 //
-// An optional, private sign-in handle: with the account's password it works in
-// place of the email ("email or username + password"). Never shown to anyone
-// else, and never a trust key. Only an account with a password can have one (a
-// username alone cannot sign in), so without a password this screen points to
-// "Set a password" instead. The rules are mirrored for instant feedback; the
-// server's word is final (invalid_username, username_taken).
+// An optional handle for account discovery. With a password it can also stand
+// in for the email at sign-in. Validation is mirrored for instant feedback.
 
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -31,7 +27,15 @@ import {
   normalizeUsernameInput,
   usernameProblem,
 } from "../lib/account-rules";
-import { type AccountMe, fetchAccountMe, setUsername } from "../lib/auth";
+import {
+  type AccountMe,
+  type SessionSnapshot,
+  applyForCurrentSession,
+  captureCurrentSession,
+  fetchAccountMe,
+  SessionChangedError,
+  setUsername,
+} from "../lib/auth";
 import { colors } from "../lib/colors";
 import { textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
@@ -48,7 +52,8 @@ export default function AccountUsernameScreen() {
   const isRTL = useIsRTL();
   const { scrollProps, focusInput, blurInput } = useOnboardingKeyboardScroll();
 
-  const [me, setMe] = useState<AccountMe | null>(null);
+  const [account, setAccount] = useState<{ me: AccountMe; session: SessionSnapshot } | null>(null);
+  const me = account?.me;
   const [loadFailed, setLoadFailed] = useState(false);
   const [username, setUsernameText] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -60,11 +65,15 @@ export default function AccountUsernameScreen() {
   async function load() {
     setLoadFailed(false);
     try {
-      const account = await fetchAccountMe();
-      setMe(account);
-      setUsernameText(account.username ?? "");
+      const session = await captureCurrentSession();
+      const me = await fetchAccountMe(session);
+      await applyForCurrentSession(session, async () => {
+        setAccount({ me, session });
+        setUsernameText(me.username ?? "");
+      });
     } catch (err) {
-      console.warn("[account-username] load failed", err);
+      if (!(err instanceof SessionChangedError))
+        console.warn("[account-username] load failed", err);
       setLoadFailed(true);
     }
   }
@@ -75,30 +84,32 @@ export default function AccountUsernameScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const canEdit = !!me?.hasPassword;
+  const loaded = account !== null;
 
   // The field, once it is on screen.
   useEffect(() => {
-    if (!canEdit) return;
+    if (!loaded) return;
     const timer = setTimeout(() => inputRef.current?.focus(), FOCUS_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [canEdit]);
+  }, [loaded]);
 
   async function run(kind: "save" | "remove", value: string, done: string) {
-    if (busyRef.current) return;
+    if (busyRef.current || !account) return;
     busyRef.current = true;
     setFieldError(null);
     setFormError(null);
     setBusy(kind);
     try {
-      await setUsername(value);
-      toast.push(done, "success");
-      router.back();
+      await setUsername(value, account.session);
+      await applyForCurrentSession(account.session, async () => {
+        toast.push(done, "success");
+        router.back();
+      });
     } catch (err) {
       const refusal = accountRefusal(err);
       if (refusal?.field === "username") setFieldError(refusal.text);
+      else if (err instanceof SessionChangedError) setFormError(t("auth.error.sessionExpired"));
       else setFormError(accountFailureText(err));
-      if (refusal?.reason === "no_password" && me) setMe({ ...me, hasPassword: false });
     } finally {
       busyRef.current = false;
       setBusy(null);
@@ -138,18 +149,6 @@ export default function AccountUsernameScreen() {
       </>
     ) : (
       <ActivityIndicator color={colors.textSubtle} style={styles.loading} />
-    );
-  } else if (!canEdit) {
-    content = (
-      <>
-        <Text style={[styles.body, textDir(isRTL)]}>{t("accountUsername.needsPassword")}</Text>
-        <View style={styles.gap} />
-        <Button
-          label={t("account.signin.password.set")}
-          onPress={() => router.replace("/account-password")}
-          fullWidth
-        />
-      </>
     );
   } else {
     content = (

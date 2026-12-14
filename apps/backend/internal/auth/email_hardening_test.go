@@ -408,7 +408,6 @@ func TestRemovePassword(t *testing.T) {
 	for sql, want := range map[string]int{
 		`SELECT COUNT(*) FROM account_passwords WHERE account_id = $1::uuid`:                          0,
 		`SELECT COUNT(*) FROM account_identities WHERE account_id = $1::uuid AND provider = 'email'`:  0,
-		`SELECT COUNT(*) FROM accounts WHERE id = $1::uuid AND username IS NOT NULL`:                  0,
 		`SELECT COUNT(*) FROM auth_credentials WHERE account_id = $1::uuid AND provider = 'email'`:    0,
 		`SELECT COUNT(*) FROM auth_credentials WHERE account_id = $1::uuid AND provider = 'google'`:   1,
 		`SELECT COUNT(*) FROM email_codes WHERE account_id = $1::uuid AND consumed_at IS NULL`:        0,
@@ -422,13 +421,15 @@ func TestRemovePassword(t *testing.T) {
 	if last := ms[len(ms)-1]; !strings.Contains(last.subject, "removed") {
 		t.Fatalf("the removal notice is missing: %+v", last)
 	}
-	if _, err := svc.EmailSignIn(ctx, uuid.NewString(), "remove.me@gmail.com", goodPassword, SwitchOptions{}); !errors.Is(err, ErrInvalidCredentials) {
-		t.Fatalf("the removed password still signs in: %v", err)
+	for _, identifier := range []string{"remove.me@gmail.com", "remove_me"} {
+		if _, err := svc.EmailSignIn(ctx, uuid.NewString(), identifier, goodPassword, SwitchOptions{}); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("the removed password still signs in with %q: %v", identifier, err)
+		}
 	}
 	if err := svc.RemovePassword(ctx, acct, ProviderGoogle, "en"); err != nil {
 		t.Fatalf("removing again succeeds: %v", err)
 	}
-	if me, err := svc.AccountMe(ctx, acct); err != nil || me.HasPassword || me.SetupEmail != "remove.me@gmail.com" {
+	if me, err := svc.AccountMe(ctx, acct); err != nil || me.HasPassword || me.Username != "remove_me" || me.SetupEmail != "remove.me@gmail.com" {
 		t.Fatalf("me after removal %+v %v", me, err)
 	}
 	only := signUp(t, svc, pool, "only@shop.af", uuid.NewString())
