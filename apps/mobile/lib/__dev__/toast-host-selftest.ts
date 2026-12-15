@@ -70,7 +70,7 @@ const { ToastProvider, ToastHost, useToast, useToastOffset, TOAST_LIFT, queuePen
       "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 20 }) },
       "../lib/colors": { colors: {} },
       "../lib/direction": {},
-      "../lib/fonts": { fonts: {}, sansLineHeight: (_size: number, height: number) => height },
+      "../lib/fonts": { fonts: {}, sansLineHeight: () => 22 },
       "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
     },
     {
@@ -84,6 +84,10 @@ const { ToastProvider, ToastHost, useToast, useToastOffset, TOAST_LIFT, queuePen
   );
 
 let rootViewport: UINode | null = null;
+const measureViewport = (viewport: UINode, height: number) => {
+  const tree = viewport.type(viewport.props);
+  tree.props.onLayout({ nativeEvent: { layout: { height } } });
+};
 const renderProvider = () => {
   currentHooks = providerHooks;
   const tree = providerHooks.render(() => ToastProvider({ children: jsx("AppStack", {}) }));
@@ -91,6 +95,10 @@ const renderProvider = () => {
   const presentation = tree.props.children;
   contextValues.set(presentation.type, presentation.props.value);
   rootViewport = presentation.props.children[1];
+  // Simulate the initial native layout for short messages, including the
+  // viewport's spacing. A wrapped filename can subsequently change height.
+  const count = rootViewport?.props.toasts.length ?? 0;
+  if (rootViewport && count) measureViewport(rootViewport, 52 * count + 10 * (count - 1));
 };
 const makeHost = () => {
   const hooks = uiHooks();
@@ -215,7 +223,7 @@ assert.equal(springs.length, 0, "Empty feedback leaves resting controls in place
 toast.push("First feedback");
 renderProvider();
 const firstOffsetTimer = nextTimer;
-assert.equal(customer.offset.value, -TOAST_LIFT, "Existing customer lift stays unchanged");
+assert.equal(customer.offset.value, -78, "Existing short iOS toast lift stays unchanged");
 assert.equal(home.offset.value, customer.offset.value - 8, "Home compensates for its lower dock");
 assert.equal(
   12 - home.offset.value,
@@ -239,6 +247,18 @@ assert.ok(
 assert.equal(home.render(20), home.offset, "Changing dock geometry retains its animated value");
 assert.equal(home.offset.value, customer.offset.value, "Live geometry changes update the lift");
 expire(nextTimer);
+toast.push("Saved to Downloads as statement-a-long-customer-name-2026-12-16.pdf", "success");
+renderProvider();
+for (const height of [68, 74, 106]) {
+  measureViewport(rootViewport!, height);
+  const toastTop = 24 + height;
+  assert.equal(20 - customer.offset.value - toastTop, 16, "PDF clears the customer actions");
+  assert.equal(20 - home.offset.value - toastTop, 16, "Home clears a wrapped filename");
+}
+measureViewport(rootViewport!, 250);
+assert.equal(customer.offset.value, -TOAST_LIFT, "A large stack stays within the dock background");
+expire(nextTimer);
+assert.equal(customer.offset.value, 0);
 reducedMotion = true;
 home.render(12);
 const liteSpringCount = springs.length;
@@ -246,7 +266,7 @@ toast.push("Static feedback");
 renderProvider();
 assert.equal(
   home.offset.value,
-  -TOAST_LIFT - 8,
+  -78 - 8,
   "Reduced motion retains the required toast clearance",
 );
 assert.equal(
@@ -272,7 +292,7 @@ reducedMotion = false;
 home.render(12);
 assert.equal(
   home.offset.value,
-  -TOAST_LIFT - 8,
+  -(24 + 52 * 2 + 10 + 16 - 12),
   "Re-enabling animation catches up to the live queue",
 );
 expire(nextTimer);

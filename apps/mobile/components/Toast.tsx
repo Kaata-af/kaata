@@ -83,22 +83,17 @@ type ToastViewportContextValue = {
 };
 const ToastViewportContext = createContext<ToastViewportContextValue | null>(null);
 
-// Visible-count channel for useToastOffset — a module-level subscription
-// (same pattern as pendingToasts above), NOT context state. The old
-// `{ push, visibleCount }` context value was a fresh object whose count
-// changed on every toast push AND auto-expire, so every useToast()/
-// useToastOffset() consumer — including home with its two full people
-// lists — did a complete re-render twice per toast. The offset is an
-// Animated.Value driven imperatively, so subscribers need zero re-renders.
-let currentVisibleCount = 0;
-const visibleCountListeners = new Set<(count: number) => void>();
+// Publish native measurements directly to the animated offsets. Updating
+// context here would rerender the entire customer list on every toast.
+let currentToastHeight = 0;
+const heightListeners = new Set<(height: number) => void>();
 
-function publishVisibleCount(count: number): void {
-  if (count === currentVisibleCount) return;
-  currentVisibleCount = count;
-  for (const fn of visibleCountListeners) {
+function publishToastHeight(height: number): void {
+  if (height === currentToastHeight) return;
+  currentToastHeight = height;
+  for (const fn of heightListeners) {
     try {
-      fn(count);
+      fn(height);
     } catch {
       /* */
     }
@@ -114,22 +109,15 @@ const SWIPE_DISMISS_DISTANCE = 80;
 const SWIPE_DISMISS_VELOCITY = 600;
 const SWIPE_DISMISS_TRAVEL = 400; // px the toast slides off-screen on commit
 const SWIPE_DISMISS_DURATION = 180;
-// Geometry for useToastOffset() — see notes in the hook for the derivation.
-const VIEWPORT_BOTTOM_MARGIN = 24; // matches the viewport's `bottom: 24 + insets.bottom`
-const TOAST_HEIGHT_SINGLE = 52; // single-line: 14 + 22 + 14 + (1+1) border
-// Distance from the safe-area bottom to the *visible* bottom edge of the lifted
-// UI. Customer actions use paddingBottom = 20 + insets.bottom. Other docks
-// pass their own offset to useToastOffset so their controls clear the same toast.
+const VIEWPORT_BOTTOM_MARGIN = 24;
 const BUTTON_OFFSET_ABOVE_SAFE_AREA = 20;
-const LIFT_GAP = 16; // breathing room between toast top and lifted UI bottom
-// iOS line-box growth of the toast message text: styles.message is
-// fontSize 14 / tight 19, floored to 22 on iOS by sansLineHeight (0 on
-// Android). The lift math below was sized so a TWO-line toast sat exactly
-// flush against the lifted UI; a 2-line toast grows by 2× this delta on
-// iOS, so the delta must ride the lift or the toast overlaps the FAB /
-// ping bar by that much. (Single-line height is icon-dominated at 22px —
-// TOAST_HEIGHT_SINGLE is unaffected on both platforms.)
-const TOAST_TEXT_LINE_DELTA = sansLineHeight(14, 19) - 19;
+const LIFT_GAP = 16;
+// Preserve the existing short-message spacing, including the iOS line-height
+// adjustment. A wrapped filename or larger text can grow beyond this minimum.
+const MIN_TOAST_HEIGHT = 52 + 2 * (sansLineHeight(14, 19) - 19);
+// Room for two wrapped confirmations or one at a large accessibility size.
+// Limit how far a burst of messages can push controls up the screen.
+const MAX_STACK_HEIGHT = 160;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -179,9 +167,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     };
   }, [push]);
 
-  // Feed the offset subscription (see publishVisibleCount above).
-  useEffect(() => {
-    publishVisibleCount(toasts.length);
+  // The viewport unmounts when empty, so it cannot report zero via onLayout.
+  useLayoutEffect(() => {
+    if (toasts.length === 0) publishToastHeight(0);
   }, [toasts.length]);
 
   // Stable context value — `push` is a stable useCallback, so consumers
@@ -222,35 +210,15 @@ export function useToast(): ToastContextValue {
   return ctx;
 }
 
-// Returns an animated translateY value that components with bottom-anchored
-// UI can apply to their transform — slides up when a toast appears, settles
-// back when the queue is empty. Spring physics keep the motion alive.
-//
-// Math (insets-bottom cancels out — see below):
-//   - Toast viewport's bottom edge sits at (24 + insets.bottom) above the screen.
-//   - Single-line toast is 52px tall → toast TOP at (76 + insets.bottom) above the screen.
-//   - By default, the consuming UI's visible bottom sits at (20 + insets.bottom)
-//     above the screen. The Home dock instead passes its 12px offset.
-//   - For the lifted bottom to clear the toast top by GAP, we need translateY
-//     such that:
-//         (20 + insets.bottom) + lift  =  (76 + insets.bottom) + GAP
-//     → lift = 56 + GAP. The insets.bottom on each side cancels.
-// This is the bug we had before: an extra insets.bottom term that snuck in
-// added 24-34px of phantom gap depending on device.
-// The 2×TOAST_TEXT_LINE_DELTA term budgets the iOS line-box growth of a
-// TWO-line toast (see the constant's comment); it is 0 on Android, so the
-// tuned Android geometry is untouched.
-const BASE_LIFT =
-  VIEWPORT_BOTTOM_MARGIN +
-  TOAST_HEIGHT_SINGLE -
-  BUTTON_OFFSET_ABOVE_SAFE_AREA +
-  2 * TOAST_TEXT_LINE_DELTA;
+// Both surfaces use the same safe-area inset. Only the difference between
+// their resting positions counts toward the lift.
+function dockLift(height: number, bottom: number): number {
+  const stack = Math.min(MAX_STACK_HEIGHT, Math.max(MIN_TOAST_HEIGHT, height));
+  return VIEWPORT_BOTTOM_MARGIN + stack + LIFT_GAP - bottom;
+}
 
-/** Default lift for UI resting 20px above the safe-area bottom.
- * An opaque full-width dock extends its own background below the screen edge
- * by at least its actual lift, including any custom offset correction, so the
- * lift never opens a see-through, tappable gap. */
-export const TOAST_LIFT = BASE_LIFT + LIFT_GAP; // constant — no insets dependence
+/** Maximum lift for sizing the opaque background beneath the controls. */
+export const TOAST_LIFT = dockLift(MAX_STACK_HEIGHT, BUTTON_OFFSET_ABOVE_SAFE_AREA);
 
 export function useToastOffset(
   bottomOffsetAboveSafeArea = BUTTON_OFFSET_ABOVE_SAFE_AREA,
@@ -259,7 +227,6 @@ export function useToastOffset(
   const translateY = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    const lift = TOAST_LIFT + BUTTON_OFFSET_ABOVE_SAFE_AREA - bottomOffsetAboveSafeArea;
     let animation: Animated.CompositeAnimation | null = null;
     // Dampened spring: higher friction prevents overshoot/oscillation that
     // previously left the button hanging mid-screen when rapid toast pushes
@@ -267,14 +234,15 @@ export function useToastOffset(
     // animation before a new one starts, otherwise the native-driver
     // animation can run concurrently with its successor and the value can
     // settle anywhere along the path.
-    const apply = (count: number) => {
+    const apply = (height: number) => {
+      const toValue = height ? -dockLift(height, bottomOffsetAboveSafeArea) : 0;
       animation?.stop();
       if (reducedMotion) {
-        translateY.setValue(count > 0 ? -lift : 0);
+        translateY.setValue(toValue);
         return;
       }
       animation = Animated.spring(translateY, {
-        toValue: count > 0 ? -lift : 0,
+        toValue,
         useNativeDriver: true,
         friction: 14, // was 10 — kill the overshoot
         tension: 110,
@@ -282,11 +250,11 @@ export function useToastOffset(
       animation.start();
     };
     // Catch up if a toast is already visible when this consumer mounts.
-    if (currentVisibleCount > 0) apply(currentVisibleCount);
+    if (currentToastHeight > 0) apply(currentToastHeight);
     else translateY.setValue(0);
-    visibleCountListeners.add(apply);
+    heightListeners.add(apply);
     return () => {
-      visibleCountListeners.delete(apply);
+      heightListeners.delete(apply);
       animation?.stop();
     };
   }, [translateY, bottomOffsetAboveSafeArea, reducedMotion]);
@@ -304,7 +272,11 @@ function ToastViewport({
   const insets = useSafeAreaInsets();
   if (toasts.length === 0) return null;
   return (
-    <View pointerEvents="box-none" style={[styles.viewport, { bottom: 24 + insets.bottom }]}>
+    <View
+      pointerEvents="box-none"
+      onLayout={({ nativeEvent }) => publishToastHeight(nativeEvent.layout.height)}
+      style={[styles.viewport, { bottom: VIEWPORT_BOTTOM_MARGIN + insets.bottom }]}
+    >
       {toasts.map((t) => (
         <ToastItem key={t.id} toast={t} onDismiss={onDismiss} />
       ))}
