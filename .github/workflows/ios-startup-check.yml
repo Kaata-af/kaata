@@ -67,12 +67,15 @@ jobs:
           npx expo prebuild --platform ios --no-install
           pod install --project-directory=ios
 
-      - name: Build an unsigned arm64 simulator app with the release bundle
+      # SecureStore reads App Lock from the Keychain before rendering onboarding.
+      # Preserve Xcode's simulator entitlements using local ad hoc signing.
+      - name: Build a signed arm64 simulator app with the release bundle
         run: |
           set -euo pipefail
           xcodebuild -quiet -workspace ios/Kaata.xcworkspace -scheme Kaata \
             -configuration Release -sdk iphonesimulator -destination "id=$SIMULATOR_ID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" ARCHS=arm64 \
+            DEVELOPMENT_TEAM=2JPK69B8Z2 CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES build
 
       - name: Confirm the same process survives a cold launch for 20 seconds
         run: |
@@ -80,6 +83,7 @@ jobs:
           app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/Kaata.app"
           test -s "$app/main.jsbundle"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = af.kaata.app
+          codesign --verify "$app"
           xcrun simctl bootstatus "$SIMULATOR_ID" -b
           xcrun simctl install "$SIMULATOR_ID" "$app"
           launch="$(xcrun simctl launch --terminate-running-process "$SIMULATOR_ID" af.kaata.app)"
