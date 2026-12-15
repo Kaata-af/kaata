@@ -53,6 +53,12 @@ type localizedPlacement struct {
 	Slides      []placementSlide `json:"slides"`
 }
 
+type archivedSlide struct {
+	placementSlide
+	Locale    string     `json:"locale"`
+	StoppedAt *time.Time `json:"stopped_at"`
+}
+
 type savedPlacement struct {
 	Button struct {
 		Enabled bool `json:"enabled"`
@@ -63,18 +69,33 @@ type savedPlacement struct {
 		Eligibility     bannerEligibility `json:"eligibility"`
 	} `json:"banner"`
 	Locales   map[string]*localizedPlacement `json:"locales"`
+	Archived  []archivedSlide                `json:"archived"`
 	UpdatedAt time.Time                      `json:"updated_at"`
 }
 
-const placementColumns = `button_enabled, banner_enabled, rotation_seconds, locale_settings, updated_at,
-	banner_min_days, banner_min_tallies, banner_min_active_days`
+// Read the current placement and its archive in one snapshot. Pausing all
+// banners keeps their carousel positions. Only removed ads lose a position.
+const readSavedPlacement = `
+	SELECT button_enabled, banner_enabled, rotation_seconds, locale_settings, updated_at,
+	       banner_min_days, banner_min_tallies, banner_min_active_days,
+	       COALESCE((
+	           SELECT jsonb_agg(jsonb_build_object(
+	               'locale', a.locale, 'tracking_id', a.tracking_id,
+	               'image_url', a.image_url, 'destination_url', a.destination_url,
+	               'aspect_ratio', i.aspect_ratio, 'stopped_at', a.stopped_at
+	           ) ORDER BY a.stopped_at DESC NULLS LAST, a.id DESC)
+	           FROM sponsor_banner_ads a
+	           JOIN sponsor_images i ON a.image_url = $1::text || i.digest
+	           WHERE a.position IS NULL
+	       ), '[]'::jsonb)
+	FROM sponsor_placement WHERE singleton`
 
 var placementLocales = [...]string{"en", "fa", "ps"}
 
 func (p *savedPlacement) scan(row pgx.Row) error {
 	rules := &p.Banner.Eligibility
 	if err := row.Scan(&p.Button.Enabled, &p.Banner.Enabled, &p.Banner.RotationSeconds, &p.Locales, &p.UpdatedAt,
-		&rules.MinDays, &rules.MinTallies, &rules.MinActiveDays); err != nil {
+		&rules.MinDays, &rules.MinTallies, &rules.MinActiveDays, &p.Archived); err != nil {
 		return err
 	}
 	for _, content := range p.Locales {
@@ -143,7 +164,7 @@ func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) AdminSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var placement savedPlacement
-	if err := placement.scan(h.pool.QueryRow(r.Context(), `SELECT `+placementColumns+` FROM sponsor_placement WHERE singleton`)); err != nil {
+	if err := placement.scan(h.pool.QueryRow(r.Context(), readSavedPlacement, sponsorImagePath)); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "could not load sponsor placement")
 		return
 	}
@@ -284,16 +305,27 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 		minDays, minTallies, minActiveDays = &rules.MinDays, &rules.MinTallies, &rules.MinActiveDays
 	}
 	var placement savedPlacement
-	err = placement.scan(h.pool.QueryRow(r.Context(), `
-		UPDATE sponsor_placement
-		SET button_enabled=$1, banner_enabled=$2, rotation_seconds=$3, locale_settings=$4,
-			banner_min_days=COALESCE($6, banner_min_days),
-			banner_min_tallies=COALESCE($7, banner_min_tallies),
-			banner_min_active_days=COALESCE($8, banner_min_active_days),
-			updated_at=GREATEST(NOW(), updated_at + INTERVAL '1 microsecond')
-		WHERE singleton AND updated_at=$5
-		RETURNING `+placementColumns, *input.Button.Enabled, *input.Banner.Enabled, input.Banner.RotationSeconds,
-		input.Locales, input.ExpectedUpdatedAt, minDays, minTallies, minActiveDays))
+	ctx := r.Context()
+	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE sponsor_placement
+			SET button_enabled=$1, banner_enabled=$2, rotation_seconds=$3, locale_settings=$4,
+				banner_min_days=COALESCE($6, banner_min_days),
+				banner_min_tallies=COALESCE($7, banner_min_tallies),
+				banner_min_active_days=COALESCE($8, banner_min_active_days),
+				updated_at=GREATEST(NOW(), updated_at + INTERVAL '1 microsecond')
+			WHERE singleton AND updated_at=$5`, *input.Button.Enabled, *input.Banner.Enabled, input.Banner.RotationSeconds,
+			input.Locales, input.ExpectedUpdatedAt, minDays, minTallies, minActiveDays)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		// Read after the trigger has updated the archive, while the placement
+		// is still locked against another editor's save.
+		return placement.scan(tx.QueryRow(ctx, readSavedPlacement, sponsorImagePath))
+	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		httpx.Error(w, http.StatusConflict, "sponsor placement has changed. Refresh the dashboard and try again.")

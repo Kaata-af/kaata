@@ -135,6 +135,25 @@ the latest settings apply to cached content in all languages. Clients
 without `eligibility=1` receive a disabled banner and no slides. A legacy
 phone can still show previously cached artwork until its next refresh.
 
+### Managing the carousel and archive
+
+Admin → Sponsorships shows the current carousel and archived banners for
+the selected language. **New banner** can append artwork or replace a
+specific slot. **Archive** hides a banner, **Restore** appends it, and
+**Swap** trades it for one in the carousel. Swapping works even with all
+eight slots filled. The displaced banner keeps its artwork, destination
+and analytics. **Undo** uses the revision returned by that save, so it
+cannot overwrite someone else's later changes.
+
+The admin placement GET and PUT responses include an `archived` array
+from `sponsor_banner_ads` rows with no position, including ads that
+never received traffic. A save sends only the desired carousel for each
+language with the existing placement settings and revision. The database
+updates the archive in the same transaction. A global pause keeps the
+current lineup. Archiving the last banner across all languages switches
+display off. **Restore & show** or **Publish banner** enables the first
+banner in an empty placement. Public placement responses omit the archive.
+
 ### Banner analytics
 
 Migration 105 assigns a stable `tracking_id` for each combination of language,

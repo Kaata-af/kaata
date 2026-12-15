@@ -339,6 +339,11 @@ export const useAdminToken = () => useContext(AdminTokenContext);
 
 export type SponsorArtwork = { image_url: string; aspect_ratio: number };
 export type SponsorSlide = SponsorArtwork & { destination_url: string };
+export type ArchivedBanner = SponsorSlide & {
+  tracking_id: string;
+  locale: Lang;
+  stopped_at?: string | null;
+};
 export type SponsorEligibility = {
   min_days: number;
   min_tallies: number;
@@ -349,6 +354,9 @@ export type SponsorPlacement = {
   // Older servers reject unknown fields. Only offer the editor once the server sends rules.
   banner: { enabled: boolean; rotation_seconds: number; eligibility?: SponsorEligibility };
   locales: Record<Lang, { button_label: string; slides: SponsorSlide[] }>;
+  // Older servers only return the carousel. Archives are read-only and are
+  // deliberately omitted from the placement PUT.
+  archived?: ArchivedBanner[];
   updated_at: string;
 };
 

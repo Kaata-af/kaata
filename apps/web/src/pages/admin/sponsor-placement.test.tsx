@@ -10,6 +10,7 @@ import {
   type SponsorPlacement as Placement,
 } from "./api";
 import { SponsorPlacement } from "./SponsorPlacement";
+import { changeCarousel, MAX_BANNERS } from "./sponsor-carousel";
 
 const placement: Placement = {
   button: { enabled: true },
@@ -23,6 +24,22 @@ const placement: Placement = {
 };
 const eligibility = { min_days: 6, min_tallies: 21, min_active_days: 4 };
 const configured = { ...placement, banner: { ...placement.banner, eligibility } };
+const ad = (id: number) => ({
+  image_url: "/v1/sponsor-images/" + String(id).padStart(64, "0"),
+  aspect_ratio: 6,
+  destination_url: "https://example.test/banner/" + id,
+});
+const archived = { ...ad(3), tracking_id: "a".repeat(64), locale: "en" as const };
+const running: Placement = {
+  ...configured,
+  banner: { ...configured.banner, enabled: true },
+  locales: {
+    ...placement.locales,
+    en: { button_label: "Promote", slides: [ad(1), ad(2)] },
+    fa: { button_label: "تبلیغ", slides: [ad(4)] },
+  },
+  archived: [archived, { ...ad(5), locale: "fa", tracking_id: "b".repeat(64) }],
+};
 
 function render(data: Placement) {
   const client = new QueryClient();
@@ -53,6 +70,95 @@ test("an older server keeps the existing editors without advertising unsupported
   assert.doesNotMatch(text, /Edit requirements|Full days since onboarding/);
   assert.match(text, /Change timing/);
   assert.match(text, /Hide promotion button/);
+  assert.doesNotMatch(text, /Archived banners/);
+});
+
+test("every current banner and only the selected language's archive have quick actions", () => {
+  const text = render(running);
+  assert.match(text, /English carousel 2 of 8 banners/);
+  assert.match(text, /New banner/);
+  assert.match(text, /Banner 1 Live .*Edit banner Archive Banner 2 Live .*Edit banner Archive/);
+  assert.match(text, /Archived banners \(1\).*banner\/3 Restore Swap/);
+  assert.doesNotMatch(text, /banner\/[45]/);
+  assert.match(render({ ...configured, archived: [archived] }), /Restore &amp; show/);
+});
+
+test("archiving, moving and swapping target just the chosen language and keep the revision", () => {
+  const removed = changeCarousel(running, "en", { type: "archive", index: 0 });
+  assert.ok(!("error" in removed));
+  assert.deepEqual(removed.locales.en.slides, [ad(2)]);
+  assert.deepEqual(removed.locales.fa, running.locales.fa);
+  assert.equal(removed.banner.enabled, true);
+  const moved = changeCarousel(running, "en", { type: "move", index: 1, offset: -1 });
+  assert.ok(!("error" in moved));
+  assert.deepEqual(moved.locales.en.slides, [ad(2), ad(1)]);
+  const swap = changeCarousel(running, "en", { type: "put", slide: archived, index: 1 });
+  assert.ok(!("error" in swap));
+  assert.deepEqual(swap.locales.en.slides, [ad(1), archived]);
+  assert.deepEqual(swap.banner, running.banner);
+  assert.deepEqual(swap.button, running.button);
+  assert.equal(swap.updated_at, running.updated_at);
+  assert.deepEqual(running.locales.en.slides, [ad(1), ad(2)]);
+});
+
+test("archiving the last ad turns off banners, restoring it shows it, manual pauses survive swaps", () => {
+  const first = changeCarousel(configured, "en", { type: "put", slide: archived });
+  assert.ok(!("error" in first));
+  assert.equal(first.banner.enabled, true);
+  const empty = changeCarousel(first, "en", { type: "archive", index: 0 });
+  assert.ok(!("error" in empty));
+  assert.deepEqual(empty, configured);
+  const paused = { ...running, banner: { ...running.banner, enabled: false } };
+  for (const index of [undefined, 0]) {
+    const change = changeCarousel(paused, "en", { type: "put", slide: archived, index });
+    assert.ok(!("error" in change));
+    assert.equal(change.banner.enabled, false);
+  }
+});
+
+test("a full carousel offers a swap without dropping a banner or adding a duplicate", () => {
+  const full = {
+    ...running,
+    locales: {
+      ...running.locales,
+      en: {
+        ...running.locales.en,
+        slides: Array.from({ length: MAX_BANNERS }, (_, i) => ad(i + 10)),
+      },
+    },
+  };
+  const text = render(full);
+  assert.match(text, /Swap/);
+  assert.doesNotMatch(text, /banner\/3 Restore/);
+  assert.ok("error" in changeCarousel(full, "en", { type: "put", slide: archived }));
+  assert.ok("error" in changeCarousel(full, "en", { type: "put", slide: ad(10), index: 3 }));
+  const swapped = changeCarousel(full, "en", { type: "put", slide: archived, index: 3 });
+  assert.ok(!("error" in swapped));
+  assert.equal(swapped.locales.en.slides.length, MAX_BANNERS);
+  assert.equal(swapped.locales.en.slides[3], archived);
+});
+
+test("restore submits the original image and link without uploading or resubmitting the archive", async () => {
+  const original = globalThis.fetch;
+  try {
+    const restored = changeCarousel(running, "en", { type: "put", slide: archived });
+    assert.ok(!("error" in restored));
+    globalThis.fetch = async (url, init) => {
+      assert.match(String(url), /\/v1\/admin\/sponsor-placement$/);
+      assert.equal(init?.method, "PUT");
+      const body = JSON.parse(String(init.body));
+      assert.equal(body.expected_updated_at, running.updated_at);
+      assert.equal("archived" in body, false);
+      assert.deepEqual(body.locales.en.slides.at(-1), {
+        image_url: archived.image_url,
+        destination_url: archived.destination_url,
+      });
+      return Response.json({ ...restored, archived: [] });
+    };
+    assert.deepEqual((await saveSponsorPlacement("test", restored)).archived, []);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 test("saving requirements preserves all languages and the revision used for conflict checks", async () => {

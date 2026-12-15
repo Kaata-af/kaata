@@ -1,27 +1,21 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
-import { BACKEND_URL } from "../../env";
 import type { Lang } from "../../lib/language";
 import {
   ConflictError,
   saveSponsorPlacement,
   sponsorAnalyticsKey,
   sponsorPlacementKey,
-  uploadSponsorImage,
   useAdminToken,
   useSponsorPlacement,
-  validSponsorUrl,
-  type SponsorArtwork,
   type SponsorEligibility,
   type SponsorPlacement as Placement,
-  type SponsorSlide,
 } from "./api";
-import { buildSponsorWhatsAppLink, parseSponsorWhatsAppLink } from "./sponsor-whatsapp";
+import { SponsorBanners } from "./SponsorBanners";
 import { Card, ErrorCard, SkeletonCard } from "./ui";
 
-const MAX_SLIDES = 8;
 const LANGUAGES = { en: "English", fa: "Dari", ps: "Pashto" } satisfies Record<Lang, string>;
 const languageCodes = Object.keys(LANGUAGES) as Lang[];
 const fieldClass = "block min-w-0 space-y-1.5 text-sm font-medium text-brand-ink";
@@ -31,7 +25,7 @@ const requirements = [
   { name: "min_active_days", label: "Separate days with saves", max: 365 },
 ] as const;
 
-type Editor = { kind: "button" | "banner" | "rotation" | "eligibility"; placement: Placement };
+type Editor = { kind: "button" | "rotation" | "eligibility"; placement: Placement };
 
 export function SponsorPlacement() {
   const token = useAdminToken();
@@ -40,15 +34,22 @@ export function SponsorPlacement() {
   const [language, setLanguage] = useState<Lang>("en");
   const [editor, setEditor] = useState<Editor | null>(null);
   const [notice, setNotice] = useState("");
+  const [undo, setUndo] = useState<Placement | null>(null);
   const save = useMutation({
-    mutationFn: (placement: Placement) => saveSponsorPlacement(token, placement),
-    onSuccess: (placement) => {
-      client.setQueryData(sponsorPlacementKey(token), placement);
+    mutationFn: ({ next }: { next: Placement; message: string; previous?: Placement }) =>
+      saveSponsorPlacement(token, next),
+    onSuccess: async (saved, { message, previous }) => {
+      // The PUT response already includes the updated archive. Prevent a
+      // refresh started before this save from replacing it with older data.
+      await client.cancelQueries({ queryKey: sponsorPlacementKey(token) });
+      client.setQueryData(sponsorPlacementKey(token), saved);
       void client.invalidateQueries({ queryKey: sponsorAnalyticsKey(token) });
-      setNotice("Placement settings saved.");
+      setNotice(message);
+      // Undo can only apply to this exact save, even if another admin edits next.
+      setUndo(previous ? { ...previous, updated_at: saved.updated_at } : null);
       setEditor(null);
     },
-    onSettled: () => client.invalidateQueries({ queryKey: sponsorPlacementKey(token) }),
+    onError: () => client.invalidateQueries({ queryKey: sponsorPlacementKey(token) }),
   });
   const placement = query.data;
 
@@ -70,7 +71,6 @@ export function SponsorPlacement() {
     editor?.kind === "eligibility" ? editor.placement.banner.eligibility : banner.eligibility;
   const localized = locales[language];
   const languageName = LANGUAGES[language];
-  const hasSlides = Object.values(locales).some((settings) => settings.slides.length > 0);
   const busy = save.isPending;
   const locked = busy || Boolean(editor) || query.isError;
 
@@ -86,62 +86,106 @@ export function SponsorPlacement() {
     setEditor(null);
   }
 
-  function publish(next: Placement) {
+  function publish(next: Placement, message = "Placement settings saved.") {
     setNotice("");
-    save.mutate(next);
+    save.mutate({ next, message });
   }
+
+  const error =
+    save.error instanceof ConflictError
+      ? "Someone changed these settings. Close any open editor and retry with the latest version."
+      : save.error?.message;
 
   return (
     <>
-      {notice ? (
-        <p role="status" className="text-sm font-medium text-emerald-700">
-          {notice}
-        </p>
-      ) : null}
+      <div role="group" aria-label="App language" className="flex flex-wrap gap-2">
+        {languageCodes.map((code) => (
+          <Button
+            key={code}
+            type="button"
+            variant={language === code ? "default" : "outline"}
+            aria-pressed={language === code}
+            disabled={Boolean(editor) || busy}
+            onClick={() => {
+              setLanguage(code);
+              save.reset();
+              setNotice("");
+            }}
+          >
+            {LANGUAGES[code]}
+          </Button>
+        ))}
+      </div>
+      {notice && (
+        <div
+          role="status"
+          className="sticky top-[108px] z-10 flex items-center gap-2 rounded-lg border border-emerald-100 bg-emerald-50 p-2 ps-3 text-sm font-medium text-emerald-900 shadow-sm lg:top-3"
+        >
+          <span className="min-w-0 flex-1">{notice}</span>
+          {undo?.updated_at === placement.updated_at && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={locked}
+              onClick={() => publish(undo, "Last banner change undone.")}
+            >
+              Undo
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Dismiss confirmation"
+            className="size-8 shrink-0"
+            onClick={() => setNotice("")}
+          >
+            <svg aria-hidden="true" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5">
+              <path d="M3 3l10 10M13 3 3 13" />
+            </svg>
+          </Button>
+        </div>
+      )}
       {query.isError ? (
         <ErrorCard
           message={`Couldn’t refresh the home placements. ${query.error.message}`}
           onRetry={() => void query.refetch()}
         />
       ) : null}
-      {save.error ? (
-        <p role="alert" className="text-sm text-red-700">
-          {save.error instanceof ConflictError && editor
-            ? "These settings changed while you were editing. Close the editor and reopen it to use the latest settings."
-            : save.error.message}
+      {error && (
+        <p
+          role="alert"
+          className="sticky top-[108px] z-10 rounded-lg bg-red-50 p-3 text-sm text-red-700 shadow-sm lg:top-3"
+        >
+          {error}
         </p>
-      ) : null}
-      <Card
-        title="All languages"
-        sub="Visibility and rotation apply across English, Dari, and Pashto."
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={locked}
-            onClick={() =>
-              publish({ ...placement, button: { ...button, enabled: !button.enabled } })
-            }
-          >
-            {button.enabled ? "Hide promotion button" : "Show promotion button"}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={locked || (!banner.enabled && !hasSlides)}
-            onClick={() =>
-              publish({ ...placement, banner: { ...banner, enabled: !banner.enabled } })
-            }
-          >
-            {banner.enabled ? "Hide banner" : "Show banner"}
-          </Button>
-        </div>
-        {!banner.enabled && !hasSlides ? (
-          <p className="mt-2 text-sm text-brand-muted">
-            Add a slide in any language to turn on the banner.
-          </p>
-        ) : null}
+      )}
+      <SponsorBanners
+        placement={placement}
+        language={language}
+        languageName={languageName}
+        locked={locked}
+        busy={busy}
+        error={error}
+        reset={() => {
+          save.reset();
+          setNotice("");
+        }}
+        onChange={(next, message, onSaved) => {
+          setNotice("");
+          save.mutate({ next, message, previous: placement }, { onSuccess: onSaved });
+        }}
+        onToggle={() =>
+          publish(
+            { ...placement, banner: { ...banner, enabled: !banner.enabled } },
+            banner.enabled
+              ? "Banners paused in all languages."
+              : "Banners enabled for all languages.",
+          )
+        }
+      />
+      <Card title="Carousel timing" sub="The same interval applies to all three languages.">
         {editor?.kind === "rotation" ? (
           <RotationEditor
             seconds={editor.placement.banner.rotation_seconds}
@@ -212,27 +256,21 @@ export function SponsorPlacement() {
           )}
         </Card>
       ) : null}
-      <div role="group" aria-label="App language" className="flex flex-wrap gap-2">
-        {languageCodes.map((code) => (
-          <Button
-            key={code}
-            type="button"
-            variant={language === code ? "default" : "outline"}
-            aria-pressed={language === code}
-            disabled={Boolean(editor) || busy}
-            onClick={() => {
-              setLanguage(code);
-              save.reset();
-              setNotice("");
-            }}
-          >
-            {LANGUAGES[code]}
-          </Button>
-        ))}
-      </div>
       <Card
         title="Promotion button"
-        sub={`Set the label for ${languageName}. The button opens the promotion proposal form.`}
+        sub={`The button opens the proposal form. Visibility applies to all languages and the label applies to ${languageName}.`}
+        action={
+          <Button
+            type="button"
+            variant="outline"
+            disabled={locked}
+            onClick={() =>
+              publish({ ...placement, button: { ...button, enabled: !button.enabled } })
+            }
+          >
+            {button.enabled ? "Hide promotion button" : "Show promotion button"}
+          </Button>
+        }
       >
         {editor?.kind === "button" ? (
           <ButtonEditor
@@ -267,63 +305,6 @@ export function SponsorPlacement() {
             >
               Edit label
             </Button>
-          </div>
-        )}
-      </Card>
-      <Card
-        title="Home ad banner"
-        sub={`Images and links for ${languageName}. Artwork fills the width of the customer list and keeps its proportions.`}
-      >
-        {editor?.kind === "banner" ? (
-          <BannerEditor
-            artwork={editor.placement.locales[language].slides}
-            hidesBanner={
-              editor.placement.banner.enabled &&
-              languageCodes.every(
-                (code) => code === language || editor.placement.locales[code].slides.length === 0,
-              )
-            }
-            busy={busy}
-            onCancel={cancel}
-            onSave={(slides) => {
-              const nextLocales = {
-                ...editor.placement.locales,
-                [language]: { ...editor.placement.locales[language], slides },
-              };
-              publish({
-                ...editor.placement,
-                banner: {
-                  ...editor.placement.banner,
-                  enabled:
-                    editor.placement.banner.enabled &&
-                    Object.values(nextLocales).some((settings) => settings.slides.length > 0),
-                },
-                locales: nextLocales,
-              });
-            }}
-          />
-        ) : (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm font-medium text-brand-ink">
-                {localized.slides.length === 0
-                  ? `No banner for ${languageName}`
-                  : `${localized.slides.length} ${localized.slides.length === 1 ? "image" : "images"}`}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={locked}
-                onClick={() => edit("banner")}
-              >
-                Edit carousel
-              </Button>
-            </div>
-            {localized.slides[0] ? (
-              <div className="w-full max-w-lg overflow-hidden rounded-lg border border-brand-border">
-                <BannerPreview artwork={localized.slides[0]} position={1} />
-              </div>
-            ) : null}
           </div>
         )}
       </Card>
@@ -485,292 +466,5 @@ function ButtonEditor({
         </Button>
       </div>
     </form>
-  );
-}
-
-type SlideDraft = SponsorArtwork & {
-  key: number;
-  destinationType: "website" | "whatsapp";
-  website: string;
-  phone: string;
-  message: string;
-};
-
-function slideDraft(artwork: SponsorArtwork, key: number, link = ""): SlideDraft {
-  const chat = parseSponsorWhatsAppLink(link);
-  return {
-    image_url: artwork.image_url,
-    aspect_ratio: artwork.aspect_ratio,
-    key,
-    destinationType: chat ? "whatsapp" : "website",
-    website: chat ? "" : link,
-    phone: chat?.phone ?? "",
-    message: chat?.message ?? "",
-  };
-}
-
-function BannerEditor({
-  artwork,
-  hidesBanner,
-  busy,
-  onCancel,
-  onSave,
-}: {
-  artwork: SponsorSlide[];
-  hidesBanner: boolean;
-  busy: boolean;
-  onCancel: () => void;
-  onSave: (slides: SponsorSlide[]) => void;
-}) {
-  const token = useAdminToken();
-  const [slides, setSlides] = useState(() =>
-    artwork.map((slide, key) => slideDraft(slide, key, slide.destination_url)),
-  );
-  const [error, setError] = useState("");
-  const nextKey = useRef(slides.length);
-  const upload = useMutation({
-    mutationFn: (file: File) => uploadSponsorImage(token, file),
-    onSuccess: (artwork) => {
-      const key = nextKey.current++;
-      setSlides((current) => [...current, slideDraft(artwork, key)]);
-    },
-  });
-  const locked = busy || upload.isPending;
-
-  function selectImage(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
-    if (!file || locked || slides.length >= MAX_SLIDES) return;
-    upload.reset();
-    if (
-      (file.type && file.type !== "image/png" && file.type !== "image/jpeg") ||
-      file.size > 1_048_576
-    ) {
-      setError("Choose a PNG or JPEG image no larger than 1 MB.");
-      return;
-    }
-    setError("");
-    upload.mutate(file);
-  }
-
-  function moveSlide(position: number, direction: -1 | 1) {
-    setSlides((current) => {
-      const next = [...current];
-      const target = position + direction;
-      [next[position], next[target]] = [next[target], next[position]];
-      return next;
-    });
-  }
-
-  function editDestination(
-    key: number,
-    patch: Partial<Pick<SlideDraft, "destinationType" | "website" | "phone" | "message">>,
-  ) {
-    setError("");
-    setSlides((current) =>
-      current.map((slide) => (slide.key === key ? { ...slide, ...patch } : slide)),
-    );
-  }
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (locked) return;
-    const cleaned: SponsorSlide[] = [];
-    for (const [index, slide] of slides.entries()) {
-      let destination_url = slide.website.trim();
-      if (slide.destinationType === "whatsapp") {
-        const link = buildSponsorWhatsAppLink(slide.phone, slide.message);
-        if ("error" in link) {
-          setError(`Slide ${index + 1}. ${link.error}`);
-          return;
-        }
-        destination_url = link.url;
-      } else if (!validSponsorUrl(destination_url)) {
-        setError(`Slide ${index + 1}. Enter a valid HTTP or HTTPS website.`);
-        return;
-      }
-      cleaned.push({
-        image_url: slide.image_url,
-        aspect_ratio: slide.aspect_ratio,
-        destination_url,
-      });
-    }
-    setError("");
-    onSave(cleaned);
-  }
-
-  return (
-    <form onSubmit={submit} className="space-y-4">
-      <fieldset disabled={locked} className="space-y-4">
-        {slides.length > 0 ? (
-          <ol className="space-y-3">
-            {slides.map((slide, position) => (
-              <li
-                key={slide.key}
-                className="w-full max-w-lg overflow-hidden rounded-lg border border-brand-border"
-              >
-                <BannerPreview artwork={slide} position={position + 1} />
-                <div className="min-w-0 space-y-2 border-t border-brand-border p-3">
-                  <p className="text-sm font-medium text-brand-ink">Slide {position + 1}</p>
-                  <label className={fieldClass}>
-                    <span>Opens on tap</span>
-                    <select
-                      className="block h-9 w-full rounded-md border border-input bg-white px-3 text-sm font-normal"
-                      value={slide.destinationType}
-                      onChange={(event) =>
-                        editDestination(slide.key, {
-                          destinationType:
-                            event.currentTarget.value === "whatsapp" ? "whatsapp" : "website",
-                        })
-                      }
-                    >
-                      <option value="website">Website</option>
-                      <option value="whatsapp">WhatsApp chat</option>
-                    </select>
-                  </label>
-                  {slide.destinationType === "whatsapp" ? (
-                    <>
-                      <label className={fieldClass}>
-                        <span>WhatsApp number</span>
-                        <Input
-                          type="tel"
-                          placeholder="+93 …"
-                          dir="ltr"
-                          required
-                          value={slide.phone}
-                          onChange={(event) =>
-                            editDestination(slide.key, { phone: event.currentTarget.value })
-                          }
-                        />
-                        <span className="block text-xs font-normal text-brand-muted">
-                          Include the country code.
-                        </span>
-                      </label>
-                      <label className={fieldClass}>
-                        <span>Prewritten message</span>
-                        <textarea
-                          className="block w-full min-w-0 rounded-md border border-input bg-white px-3 py-2 text-sm font-normal"
-                          dir="auto"
-                          rows={3}
-                          required
-                          value={slide.message}
-                          onChange={(event) =>
-                            editDestination(slide.key, { message: event.currentTarget.value })
-                          }
-                        />
-                        <span className="block text-xs font-normal text-brand-muted">
-                          The message is ready to send when the chat opens.
-                        </span>
-                      </label>
-                    </>
-                  ) : (
-                    <label className={fieldClass}>
-                      <span>Website URL</span>
-                      <Input
-                        type="url"
-                        placeholder="https://"
-                        dir="ltr"
-                        required
-                        value={slide.website}
-                        onChange={(event) =>
-                          editDestination(slide.key, { website: event.currentTarget.value })
-                        }
-                      />
-                    </label>
-                  )}
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={position === 0}
-                      aria-label={`Move slide ${position + 1} earlier`}
-                      onClick={() => moveSlide(position, -1)}
-                    >
-                      Move earlier
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={position === slides.length - 1}
-                      aria-label={`Move slide ${position + 1} later`}
-                      onClick={() => moveSlide(position, 1)}
-                    >
-                      Move later
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      aria-label={`Remove slide ${position + 1}`}
-                      onClick={() =>
-                        setSlides((current) => current.filter((item) => item.key !== slide.key))
-                      }
-                    >
-                      Remove
-                    </Button>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ol>
-        ) : null}
-        <label className={`${fieldClass} max-w-sm`}>
-          <span>Upload image</span>
-          <Input
-            type="file"
-            accept="image/png,image/jpeg,.png,.jpg,.jpeg"
-            disabled={slides.length >= MAX_SLIDES}
-            onChange={selectImage}
-          />
-          <span className="block text-xs font-normal text-brand-muted">
-            PNG or JPEG up to 1 MB. Use artwork at least twice as wide as it is tall, up to 2048 ×
-            1024 pixels.
-          </span>
-          {slides.length >= MAX_SLIDES ? (
-            <span className="block text-xs font-normal text-brand-muted">
-              The carousel holds up to {MAX_SLIDES} images.
-            </span>
-          ) : null}
-        </label>
-      </fieldset>
-      {upload.isPending ? (
-        <p role="status" className="text-sm text-brand-muted">
-          Uploading image…
-        </p>
-      ) : null}
-      {error || upload.error ? (
-        <p role="alert" className="text-sm text-red-700">
-          {error || upload.error?.message}
-        </p>
-      ) : null}
-      {slides.length === 0 ? (
-        <p className="text-sm text-brand-muted">
-          {hidesBanner
-            ? "Saving will hide the banner in all languages because no slides will remain."
-            : "Users who choose this language won’t see a banner."}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={locked}>
-          Save carousel
-        </Button>
-        <Button type="button" variant="outline" disabled={locked} onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-function BannerPreview({ artwork, position }: { artwork: SponsorArtwork; position: number }) {
-  return (
-    <img
-      src={`${BACKEND_URL}${artwork.image_url}`}
-      alt={`Banner image for slide ${position}`}
-      className="block h-auto w-full object-contain"
-      style={{ aspectRatio: artwork.aspect_ratio ?? 6.4 }}
-    />
   );
 }

@@ -100,6 +100,9 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 		t.Helper()
 		var placement savedPlacement
 		read(adminPath, key, &placement)
+		if placement.Archived == nil {
+			t.Fatal("admin GET must return an archive, even when empty")
+		}
 		return placement
 	}
 	readPublic := func(path string) sponsorPlacement {
@@ -154,7 +157,7 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 		}
 		return uploaded.ImageURL
 	}
-	saveWithBanner := func(placement savedPlacement, banner any, wantStatus int) {
+	saveWithBanner := func(placement savedPlacement, banner any, wantStatus int) savedPlacement {
 		t.Helper()
 		body, err := json.Marshal(map[string]any{
 			"button":              placement.Button,
@@ -167,11 +170,18 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 		}
 		req := httptest.NewRequest(http.MethodPut, adminPath, bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+key)
-		request(req, wantStatus)
+		res := request(req, wantStatus)
+		var saved savedPlacement
+		if wantStatus == http.StatusOK {
+			if err := json.Unmarshal(res.Body.Bytes(), &saved); err != nil || saved.Archived == nil {
+				t.Fatalf("admin PUT must return the updated archive: %s (%v)", res.Body, err)
+			}
+		}
+		return saved
 	}
-	save := func(placement savedPlacement, wantStatus int) {
+	save := func(placement savedPlacement, wantStatus int) savedPlacement {
 		t.Helper()
-		saveWithBanner(placement, placement.Banner, wantStatus)
+		return saveWithBanner(placement, placement.Banner, wantStatus)
 	}
 
 	request(httptest.NewRequest(http.MethodGet, adminPath, nil), http.StatusUnauthorized)
@@ -271,7 +281,13 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 	dariTag := readPublicTag(publicPath+"&locale=fa", publishedTag, http.StatusOK)
 	editDari := readAdmin()
 	editDari.Locales["fa"].Slides[0].DestinationURL = "https://example.test/dari-new"
-	save(editDari, http.StatusOK)
+	changed := save(editDari, http.StatusOK)
+	for _, result := range []savedPlacement{changed, readAdmin()} {
+		if len(result.Archived) != 1 || result.Archived[0].Locale != "fa" ||
+			result.Archived[0].placementSlide != dari.Banner.Slides[0] || result.Archived[0].StoppedAt == nil {
+			t.Fatalf("changing a link should archive the previous ad without requiring traffic: %+v", result.Archived)
+		}
+	}
 	readPublicTag(publicPath+"&locale=en", publishedTag, http.StatusNotModified)
 	readPublicTag(publicPath+"&locale=fa", dariTag, http.StatusOK)
 	save(readAdmin(), http.StatusOK)
@@ -303,7 +319,9 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 	paused := readAdmin()
 	paused.Button.Enabled = true
 	paused.Banner.Enabled = false
-	save(paused, http.StatusOK)
+	if result := save(paused, http.StatusOK); len(result.Archived) != 1 {
+		t.Fatalf("pausing banners should keep configured slides out of the archive: %+v", result.Archived)
+	}
 	public := readPublic(publicPath)
 	if !public.Button.Enabled || public.Banner.Enabled || len(public.Banner.Slides) != 0 || public.Banner.Slides == nil || len(readAdmin().Locales["en"].Slides) != 2 {
 		t.Fatalf("expected disabled slides to be withheld from public placement and retained in admin settings: %+v", public)
@@ -323,10 +341,53 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 	pashtoOnly.Locales["en"].Slides = nil
 	pashtoOnly.Locales["fa"].Slides = nil
 	pashtoOnly.Locales["ps"].Slides = []placementSlide{{ImageURL: second, DestinationURL: "https://example.test/pashto"}}
-	save(pashtoOnly, http.StatusOK)
+	replaced := save(pashtoOnly, http.StatusOK)
+	if len(replaced.Archived) != 4 || replaced.Archived[3].TrackingID != dari.Banner.Slides[0].TrackingID {
+		t.Fatalf("expected most recently stopped ads first: %+v", replaced.Archived)
+	}
 	pashto = readPublic(publicPath + "&locale=ps")
 	if !pashto.Banner.Enabled || len(pashto.Banner.Slides) != 1 || pashto.Banner.Slides[0].DestinationURL != "https://example.test/pashto" || len(readPublic(publicPath).Banner.Slides) != 0 {
 		t.Fatalf("Pashto-only art was not isolated: %+v", pashto)
+	}
+	body := request(httptest.NewRequest(http.MethodGet, publicPath, nil), http.StatusOK).Body.String()
+	if strings.Contains(body, "archived") || strings.Contains(body, "example.test") {
+		t.Fatalf("public placement exposed archived ads: %s", body)
+	}
+	// Restore an archived ad from the admin response. The original tracking
+	// ID and artwork must survive without uploading the image again.
+	original := published.Banner.Slides[0]
+	restore := readAdmin()
+	for _, ad := range restore.Archived {
+		if ad.TrackingID == original.TrackingID {
+			restore.Locales[ad.Locale].Slides = []placementSlide{ad.placementSlide}
+		}
+	}
+	restored := save(restore, http.StatusOK)
+	save(pashtoOnly, http.StatusConflict)
+	if slides := readPublic(publicPath).Banner.Slides; len(slides) != 1 || slides[0] != original {
+		t.Fatalf("restoring changed the ad or lost its analytics identity: %+v", slides)
+	}
+	for _, result := range []savedPlacement{restored, readAdmin()} {
+		if len(result.Archived) != 3 {
+			t.Fatalf("restore should only affect the chosen ad: %+v", result.Archived)
+		}
+		for _, ad := range result.Archived {
+			if ad.TrackingID == original.TrackingID {
+				t.Fatal("restored ad is still in the archive")
+			}
+		}
+	}
+	// A slide created and then replaced while paused has no stop time.
+	// It should still be available to restore alongside previously live ads.
+	restored.Banner.Enabled = false
+	restored.Locales["en"].Slides[0].DestinationURL = "https://example.test/preview"
+	hidden := save(restored, http.StatusOK)
+	preview := hidden.Locales["en"].Slides[0]
+	hidden.Locales["en"].Slides[0] = original
+	swapped := save(hidden, http.StatusOK)
+	if len(swapped.Archived) != 4 || swapped.Archived[3].placementSlide != preview || swapped.Archived[3].StoppedAt != nil ||
+		swapped.Locales["en"].Slides[0] != original || readPublic(publicPath).Banner.Enabled {
+		t.Fatalf("paused swap changed visibility or lost the preview: %+v", swapped)
 	}
 	request(httptest.NewRequest(http.MethodGet, sponsorImagePath+"invalid", nil), http.StatusNotFound)
 }
