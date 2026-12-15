@@ -78,6 +78,13 @@ func TestClipPlacementAndReporting(t *testing.T) {
 		t.Fatal("adding a video must preserve the previous ad separately")
 	}
 	post(cover, false, 409) // stale dashboards must not silently detach a clip
+	var released sponsorPlacement
+	request("GET", public+"?locale=en", nil, 200, &released)
+	if !released.Banner.Enabled || len(released.Banner.Slides) != 1 ||
+		released.Banner.Slides[0].VideoURL != "" || released.Banner.Slides[0].ImageURL != cover.ImageURL ||
+		released.Banner.Slides[0].DestinationURL != cover.DestinationURL {
+		t.Fatalf("released client must receive the cover and direct WhatsApp link: %+v", released)
+	}
 	for _, version := range []string{"", "&motion=1", "&video=1", "&motion=1&video=1"} {
 		var p sponsorPlacement
 		request("GET", public+"?eligibility=1"+version, nil, 200, &p)

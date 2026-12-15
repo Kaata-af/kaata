@@ -188,6 +188,11 @@ func TestMotionLifecycle(t *testing.T) {
 	if len(still.Banner.Slides) != 1 || still.Banner.Slides[0] != legacy || strings.Contains(res.Body.String(), "poster_url") {
 		t.Fatalf("legacy client did not receive the still only: %s", res.Body)
 	}
+	var released sponsorPlacement
+	request(httptest.NewRequest("GET", public+"?locale=en", nil), 200, &released)
+	if !released.Banner.Enabled || len(released.Banner.Slides) != 1 || released.Banner.Slides[0] != legacy {
+		t.Fatalf("released client must get the PNG with the original destination: %+v", released)
+	}
 	req := httptest.NewRequest("GET", motionURL, nil)
 	req.Header.Set("If-None-Match", res.Header().Get("ETag"))
 	res = request(req, 200, &motion)

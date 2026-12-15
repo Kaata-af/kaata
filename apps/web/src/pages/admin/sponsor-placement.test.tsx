@@ -58,6 +58,7 @@ function render(data: Placement) {
 test("banner requirements show the saved minimums even with the banner switched off", () => {
   const text = render(configured);
   assert.match(text, /next Home visit/);
+  assert.match(text, /Older versions can show a still banner immediately/);
   assert.match(text, /Full days since onboarding 6/);
   assert.match(text, /Tallies saved 21/);
   assert.match(text, /Separate days with saves 4/);

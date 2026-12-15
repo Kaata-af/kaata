@@ -216,7 +216,7 @@ export function SponsorPlacement() {
       {eligibility ? (
         <Card
           title="When users see banner ads"
-          sub="The banner can appear on the next Home visit after a user meets all three minimums on their phone. Older app versions won’t receive new banners."
+          sub="Updated apps show banners on the next Home visit after all three minimums are met. Older versions can show a still banner immediately and open its link directly."
           action={
             editor?.kind !== "eligibility" && (
               <Button

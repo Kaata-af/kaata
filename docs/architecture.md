@@ -131,9 +131,15 @@ The app requests `GET /v1/sponsor-placement?locale=en&eligibility=1&motion=1&vid
 sending identifiers, dates or save counts. It checks `banner.eligibility`
 before fetching artwork or displaying cached slides. Missing or invalid
 rules keep the banner hidden. Changing a threshold updates the ETag, and
-the latest settings apply to cached content in all languages. Clients
-without `eligibility=1` receive a disabled banner and no slides. A legacy
-phone can still show previously cached artwork until its next refresh.
+the latest settings apply to cached content in all languages.
+
+Released apps through 2.3.6 request the bare endpoint or send only
+`?locale=en`, `fa` or `ps`. They follow the dashboard visibility switch
+and get localized still covers and direct links. They can display ads on
+the first Home visit and cannot report clicks or apply activity thresholds.
+Explicit unsupported eligibility values or requests for motion or video
+without `eligibility=1` keep banners hidden. Each response is revalidated
+against its own content so a cached disabled placement can recover.
 
 ### Managing the carousel and archive
 

@@ -139,11 +139,12 @@ func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	public.Button.Label = content.ButtonLabel
-	// Older apps display enabled banners immediately, even during a first visit.
-	// Only clients that can check local activity should receive the artwork.
+	// Released clients through 2.3.6 request just the locale (or no query).
+	// They follow the global switch and use a still with a direct link.
+	// A partial or unsupported capability request must not skip the rules.
 	if query.Get("eligibility") == "1" {
 		public.Banner.Eligibility = &rules
-	} else {
+	} else if query.Has("eligibility") || query.Has("motion") || query.Has("video") {
 		public.Banner.Enabled = false
 	}
 	if public.Banner.Enabled {

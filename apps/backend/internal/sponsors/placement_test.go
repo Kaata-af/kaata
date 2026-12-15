@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -270,12 +271,27 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 	if publishedTag == initialTag {
 		t.Fatal("publishing slides did not invalidate the cached placement")
 	}
-	for _, path := range []string{publicRoute, publicRoute + "?eligibility=0", publicRoute + "?eligibility=unknown"} {
-		legacy := readPublic(path)
-		if legacy.Button != published.Button || legacy.Banner.Enabled || legacy.Banner.Slides == nil || len(legacy.Banner.Slides) != 0 {
-			t.Fatalf("legacy app received banner content or a different button: %+v", legacy)
+	// The old server returned this disabled representation to every released
+	// phone. Its ETag must fetch fresh slides, even without an app update.
+	disabledTag := readPublicTag(publicRoute+"?eligibility=0", "", http.StatusOK)
+	for path, want := range map[string]sponsorPlacement{
+		publicRoute: published, publicRoute + "?locale=en": published,
+		publicRoute + "?locale=fa": dari, publicRoute + "?locale=ps": pashto,
+	} {
+		got := readPublic(path)
+		if got.Button != want.Button || !got.Banner.Enabled || got.Banner.Eligibility != nil ||
+			got.Banner.RotationSeconds != want.Banner.RotationSeconds || got.Banner.Slides == nil ||
+			!slices.Equal(got.Banner.Slides, want.Banner.Slides) {
+			t.Fatalf("released app received incorrect localized placement for %s: %+v", path, got)
 		}
-		readPublicTag(path, publishedTag, http.StatusOK)
+		tag := readPublicTag(path, disabledTag, http.StatusOK)
+		readPublicTag(path, tag, http.StatusNotModified)
+	}
+	for _, suffix := range []string{"?eligibility=", "?eligibility=0", "?eligibility=unknown", "?motion=1", "?video=1", "?locale=en&motion=1&video=1"} {
+		got := readPublic(publicRoute + suffix)
+		if got.Button != published.Button || got.Banner.Enabled || got.Banner.Slides == nil || len(got.Banner.Slides) != 0 {
+			t.Fatalf("invalid capabilities received a banner or different button for %s: %+v", suffix, got)
+		}
 	}
 	readPublicTag(publicPath+"&locale=invalid", publishedTag, http.StatusNotModified)
 	dariTag := readPublicTag(publicPath+"&locale=fa", publishedTag, http.StatusOK)
@@ -323,6 +339,9 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 		t.Fatalf("pausing banners should keep configured slides out of the archive: %+v", result.Archived)
 	}
 	public := readPublic(publicPath)
+	if legacy := readPublic(publicRoute + "?locale=en"); legacy.Banner.Enabled || len(legacy.Banner.Slides) != 0 {
+		t.Fatal("pausing banners must also hide them on released apps")
+	}
 	if !public.Button.Enabled || public.Banner.Enabled || len(public.Banner.Slides) != 0 || public.Banner.Slides == nil || len(readAdmin().Locales["en"].Slides) != 2 {
 		t.Fatalf("expected disabled slides to be withheld from public placement and retained in admin settings: %+v", public)
 	}
