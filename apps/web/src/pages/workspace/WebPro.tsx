@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
-import { Button } from "../../components/ui/button";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
@@ -33,14 +32,8 @@ const copies = {
     name: "Kaata Pro",
     trial: "Free trial",
     active: "Pro active",
-    badge: "Pro",
-    subscribe: "Subscribe",
-    manage: "Your subscription",
-    trialBody: "All web features are available during the free trial.",
-    mobileFree: "The mobile app is free, with no trial.",
     back: "Back to your kaatas",
     language: "Language",
-    heading: "More room for your kaata.",
     intro: "Use Kaata on Windows, Mac, and the web with one Pro subscription for your account.",
     open: "Your trial stays open. You can keep using every web feature without subscribing for now.",
     monthly: "Monthly",
@@ -95,14 +88,8 @@ const copies = {
     name: "کاتا پرو",
     trial: "دورۀ آزمایشی رایگان",
     active: "پرو فعال است",
-    badge: "پرو",
-    subscribe: "خرید اشتراک",
-    manage: "اشتراک شما",
-    trialBody: "در دورۀ آزمایشی رایگان، همۀ امکانات وب در دسترس شما است.",
-    mobileFree: "اپ تلفون رایگان است و دورۀ آزمایشی ندارد.",
     back: "بازگشت به کاتاهای شما",
     language: "زبان",
-    heading: "جای بیشتر برای کاتای شما.",
     intro: "با یک اشتراک پرو برای حساب‌تان، کاتا را در ویندوز، مک و وب استفاده کنید.",
     open: "دورۀ آزمایشی شما باز است. فعلاً می‌توانید بدون خرید اشتراک از همۀ امکانات وب استفاده کنید.",
     monthly: "ماهانه",
@@ -156,14 +143,8 @@ const copies = {
     name: "کاتا پرو",
     trial: "وړیا ازمایښتي دوره",
     active: "پرو فعال دی",
-    badge: "پرو",
-    subscribe: "ګډون واخلئ",
-    manage: "ستاسو ګډون",
-    trialBody: "د وړیا ازمایښتي دورې پر مهال د وېب ټولې اسانتیاوې شته.",
-    mobileFree: "د موبایل اپ وړیا دی او ازمایښتي موده نه لري.",
     back: "بېرته خپلو کاتاګانو ته",
     language: "ژبه",
-    heading: "ستاسو د کاتا لپاره ډېر ځای.",
     intro: "د خپل حساب په یوه پرو ګډون سره کاتا په وینډوز، مک او وېب کې وکاروئ.",
     open: "ستاسو ازمایښتي دوره پرانیستې ده. اوس د ګډون له اخیستلو پرته د وېب ټولې اسانتیاوې کارولی شئ.",
     monthly: "میاشتنی",
@@ -256,57 +237,6 @@ export function useWebProStatus(session: WebSession) {
     };
   }, [refresh]);
   return { status, loading, failed, refresh };
-}
-
-export function WebProHeaderLink({
-  status,
-  failed,
-}: {
-  status: WebProStatus | null;
-  failed: boolean;
-}) {
-  const { lang } = useI18n();
-  const c = copies[lang];
-  const active = status?.status === "active";
-  if (!active && (status || !failed)) return null;
-
-  return (
-    <Button
-      asChild
-      size="sm"
-      variant={active ? "outline" : "link"}
-      className={
-        active
-          ? "h-6 shrink-0 rounded-full border-emerald-200 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-800 shadow-none hover:bg-emerald-100 hover:text-emerald-900"
-          : "h-6 shrink-0 px-0 text-[11px]"
-      }
-    >
-      <Link
-        to={WEB_ROUTES.subscription}
-        aria-label={active ? `${c.name} · ${c.manage}` : undefined}
-      >
-        {active ? c.badge : c.manage}
-      </Link>
-    </Button>
-  );
-}
-
-export function WebProBanner({ status }: { status: WebProStatus | null }) {
-  const { lang } = useI18n();
-  const c = copies[lang];
-  if (status?.status !== "trial") return null;
-
-  return (
-    <section className="web-pro-banner" aria-label={c.name}>
-      <div>
-        <strong>{c.name}</strong>
-        <span className="web-pro-badge">{c.trial}</span>
-        <p>{c.trialBody}</p>
-      </div>
-      <Link to={WEB_ROUTES.subscription}>{c.subscribe}</Link>
-      <p className="web-pro-mobile-note">{c.mobileFree}</p>
-    </section>
-  );
 }
 
 export function WebProPage({ session }: { session: WebSession }) {
@@ -500,170 +430,175 @@ export function WebProPage({ session }: { session: WebSession }) {
       </header>
       <main className="web-pro-content">
         <Link className="web-pro-back" to={WEB_ROUTES.workspace}>
-          ← {c.back}
+          <span aria-hidden="true">{lang === "en" ? "←" : "→"}</span> {c.back}
         </Link>
-        <div className="web-pro-intro">
-          <span className="web-pro-badge">{active ? c.active : c.trial}</span>
-          <p className="web-pro-eyebrow">{c.name}</p>
-          <h1 id="web-pro-title" tabIndex={-1}>
-            {c.heading}
-          </h1>
-          <p>{c.intro}</p>
-        </div>
-        <div className="web-pro-access" role="status">
-          {active && status?.subscription_expires_at
-            ? c.expires.replace("{date}", expiresAt(status.subscription_expires_at, lang))
-            : c.open}
-        </div>
-        {trackedOrderID && (
-          <div className={`web-pro-result ${orderFailed ? "is-warning" : ""}`} role="status">
-            {orderNotFound
-              ? c.paymentNotFound
-              : orderFailed
-                ? c.paymentUnknown
-                : currentOrder?.status === "paid"
-                  ? c.paymentConfirmed
-                  : currentOrder?.status === "expired"
-                    ? c.paymentExpired
-                    : currentOrder?.status === "failed"
-                      ? c.paymentFailed
-                      : c.paymentPending}
-          </div>
-        )}
-        {hasDifferentPending && (
-          <div className="web-pro-payment-note" role="status">
-            <p>{c.pendingOther}</p>
-            <button
-              type="button"
-              onClick={() => {
-                setLocalOrderID(status!.pending_order_id);
-                setCheckout(null);
-                setReplacement(null);
-              }}
-            >
-              {c.reviewPending}
-            </button>
-          </div>
-        )}
-        <ul className="web-pro-features">
-          {c.features.map((feature) => (
-            <li key={feature}>
-              <span aria-hidden="true">✓</span>
-              {feature}
-            </li>
-          ))}
-        </ul>
-        <section className="web-pro-plans" aria-label={c.choose}>
-          <div className="web-pro-options" role="radiogroup" aria-label={c.choose}>
-            {offers.map((offer) => (
-              <label
-                key={offer.id}
-                className={`web-pro-plan ${plan.id === offer.id ? "is-selected" : ""}`}
-              >
-                <input
-                  type="radio"
-                  name="web-pro-plan"
-                  value={offer.id}
-                  checked={plan.id === offer.id}
-                  disabled={busy || !canStartCheckout}
-                  onChange={() => {
-                    setSelected(offer.id);
-                    requestID.current = null;
-                    setCheckout(null);
-                    setCheckoutError("");
-                  }}
-                />
-                <span className="web-pro-plan-name">
-                  {offer.duration_months === 1 ? c.monthly : c.yearly}
-                </span>
-                <strong>
-                  <bdi>
-                    {new Intl.NumberFormat(locale(lang), { maximumFractionDigits: 2 }).format(
-                      offer.amount_minor / 100,
-                    )}{" "}
-                    <small>AFN</small>
-                  </bdi>
-                </strong>
-                <span>{offer.duration_months === 1 ? c.month : c.year}</span>
-              </label>
-            ))}
-          </div>
-          <p className="web-pro-coverage">{c.coverage}</p>
-          <p className="web-pro-prepaid">{c.prepaid}</p>
-          {loading && !status ? (
-            <p role="status">{c.loading}</p>
-          ) : failed ? (
-            <div className="web-pro-payment-note" role="status">
-              <p>{c.error}</p>
-              <button type="button" onClick={checkStatus}>
-                {c.retry}
-              </button>
+        <div className="web-pro-layout">
+          <div className="web-pro-summary">
+            <div className="web-pro-intro">
+              <span className="web-pro-badge">{active ? c.active : c.trial}</span>
+              <h1 id="web-pro-title" tabIndex={-1}>
+                {c.name}
+              </h1>
+              <p>{c.intro}</p>
             </div>
-          ) : null}
-          {!status?.checkout_ready && !loading && !failed && (
-            <p className="web-pro-payment-note">{c.notReady}</p>
-          )}
-          {checkoutError && (
-            <p className="web-pro-payment-note is-warning" role="alert">
-              {checkoutError}
-            </p>
-          )}
-          {trackedOrderID &&
-            currentOrder?.can_start_new_checkout &&
-            !["paid", "failed"].includes(currentOrder.status) && (
-              <div className="web-pro-payment-note is-warning">
-                <p>{c.replaceWarning}</p>
-                <label className="web-pro-replace">
-                  <input
-                    type="checkbox"
-                    checked={replacement === trackedOrderID}
-                    onChange={(event) => {
-                      setReplacement(event.target.checked ? trackedOrderID : null);
-                      requestID.current = null;
-                      setCheckout(null);
-                    }}
-                  />
-                  {c.replaceAcknowledge}
-                </label>
+            <div className="web-pro-access" role="status">
+              {active && status?.subscription_expires_at
+                ? c.expires.replace("{date}", expiresAt(status.subscription_expires_at, lang))
+                : c.open}
+            </div>
+            {trackedOrderID && (
+              <div className={`web-pro-result ${orderFailed ? "is-warning" : ""}`} role="status">
+                {orderNotFound
+                  ? c.paymentNotFound
+                  : orderFailed
+                    ? c.paymentUnknown
+                    : currentOrder?.status === "paid"
+                      ? c.paymentConfirmed
+                      : currentOrder?.status === "expired"
+                        ? c.paymentExpired
+                        : currentOrder?.status === "failed"
+                          ? c.paymentFailed
+                          : c.paymentPending}
               </div>
             )}
-          {preparedCheckout ? (
-            <div className="web-pro-checkout" role="status">
-              <strong>{c.checkoutReady}</strong>
-              <p>
-                {c.checkoutPeriod}: {checkoutPlan.duration_months === 1 ? c.monthly : c.yearly} ·{" "}
-                <bdi>
-                  {new Intl.NumberFormat(locale(lang)).format(checkoutPlan.amount_minor / 100)} AFN
-                </bdi>
-              </p>
-              <a
-                className="web-pro-primary"
-                href={preparedCheckout.checkout_url}
-                referrerPolicy="origin"
-              >
-                {c.continue} <span aria-hidden="true">↗</span>
-              </a>
-              <p>{c.secure}</p>
+            {hasDifferentPending && (
+              <div className="web-pro-payment-note" role="status">
+                <p>{c.pendingOther}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalOrderID(status!.pending_order_id);
+                    setCheckout(null);
+                    setReplacement(null);
+                  }}
+                >
+                  {c.reviewPending}
+                </button>
+              </div>
+            )}
+          </div>
+          <section className="web-pro-plans" aria-labelledby="web-pro-plans-title">
+            <h2 id="web-pro-plans-title">{c.choose}</h2>
+            <div className="web-pro-options" role="radiogroup" aria-label={c.choose}>
+              {offers.map((offer) => (
+                <label
+                  key={offer.id}
+                  className={`web-pro-plan ${plan.id === offer.id ? "is-selected" : ""}`}
+                >
+                  <input
+                    type="radio"
+                    name="web-pro-plan"
+                    value={offer.id}
+                    checked={plan.id === offer.id}
+                    disabled={busy || !canStartCheckout}
+                    onChange={() => {
+                      setSelected(offer.id);
+                      requestID.current = null;
+                      setCheckout(null);
+                      setCheckoutError("");
+                    }}
+                  />
+                  <span className="web-pro-plan-name">
+                    {offer.duration_months === 1 ? c.monthly : c.yearly}
+                  </span>
+                  <strong>
+                    <bdi>
+                      {new Intl.NumberFormat(locale(lang), { maximumFractionDigits: 2 }).format(
+                        offer.amount_minor / 100,
+                      )}{" "}
+                      <small>AFN</small>
+                    </bdi>
+                  </strong>
+                  <span>{offer.duration_months === 1 ? c.month : c.year}</span>
+                </label>
+              ))}
             </div>
-          ) : (
+            <p className="web-pro-coverage">{c.coverage}</p>
+            <p className="web-pro-prepaid">{c.prepaid}</p>
+            {loading && !status ? (
+              <p role="status">{c.loading}</p>
+            ) : failed ? (
+              <div className="web-pro-payment-note" role="status">
+                <p>{c.error}</p>
+                <button type="button" onClick={checkStatus}>
+                  {c.retry}
+                </button>
+              </div>
+            ) : null}
+            {!status?.checkout_ready && !loading && !failed && (
+              <p className="web-pro-payment-note">{c.notReady}</p>
+            )}
+            {checkoutError && (
+              <p className="web-pro-payment-note is-warning" role="alert">
+                {checkoutError}
+              </p>
+            )}
+            {trackedOrderID &&
+              currentOrder?.can_start_new_checkout &&
+              !["paid", "failed"].includes(currentOrder.status) && (
+                <div className="web-pro-payment-note is-warning">
+                  <p>{c.replaceWarning}</p>
+                  <label className="web-pro-replace">
+                    <input
+                      type="checkbox"
+                      checked={replacement === trackedOrderID}
+                      onChange={(event) => {
+                        setReplacement(event.target.checked ? trackedOrderID : null);
+                        requestID.current = null;
+                        setCheckout(null);
+                      }}
+                    />
+                    {c.replaceAcknowledge}
+                  </label>
+                </div>
+              )}
+            {preparedCheckout ? (
+              <div className="web-pro-checkout" role="status">
+                <strong>{c.checkoutReady}</strong>
+                <p>
+                  {c.checkoutPeriod}: {checkoutPlan.duration_months === 1 ? c.monthly : c.yearly} ·{" "}
+                  <bdi>
+                    {new Intl.NumberFormat(locale(lang)).format(checkoutPlan.amount_minor / 100)}{" "}
+                    AFN
+                  </bdi>
+                </p>
+                <a
+                  className="web-pro-primary"
+                  href={preparedCheckout.checkout_url}
+                  referrerPolicy="origin"
+                >
+                  {c.continue} <span aria-hidden="true">↗</span>
+                </a>
+                <p>{c.secure}</p>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="web-pro-primary"
+                disabled={!status?.checkout_ready || loading || busy || failed || !canStartCheckout}
+                onClick={() => void prepareCheckout()}
+              >
+                {busy ? c.preparing : hasPaidTime ? c.extend : c.pay}
+              </button>
+            )}
             <button
               type="button"
-              className="web-pro-primary"
-              disabled={!status?.checkout_ready || loading || busy || failed || !canStartCheckout}
-              onClick={() => void prepareCheckout()}
+              className="web-pro-refresh"
+              disabled={loading}
+              onClick={checkStatus}
             >
-              {busy ? c.preparing : hasPaidTime ? c.extend : c.pay}
+              {c.refresh}
             </button>
-          )}
-          <button
-            type="button"
-            className="web-pro-refresh"
-            disabled={loading}
-            onClick={checkStatus}
-          >
-            {c.refresh}
-          </button>
-        </section>
+          </section>
+          <ul className="web-pro-features">
+            {c.features.map((feature) => (
+              <li key={feature}>
+                <span aria-hidden="true">✓</span>
+                {feature}
+              </li>
+            ))}
+          </ul>
+        </div>
         <p className="web-pro-phone">{c.phone}</p>
       </main>
     </dialog>

@@ -2,6 +2,8 @@ import type { Lang } from "../../lib/i18n";
 
 const en = {
   web: "Kaata for web",
+  ledgerNav: "Ledger",
+  customerDetails: "Customer details",
   beta: "Early access",
   people: "People",
   kaatas: "Your kaatas",
@@ -47,8 +49,8 @@ const en = {
   noPeopleText: "Add someone, then record what you gave or received.",
   noResults: "No people found",
   noResultsText: "Try a different name, phone number, or balance filter.",
-  selectPerson: "A little more room for your kaata",
-  selectPersonText: "Choose a person to see their balance and full history.",
+  selectPerson: "Select a person",
+  selectPersonText: "Open their balance, history, and tally actions.",
   noBooks: "Welcome to your new workspace",
   noBooksText:
     "Create a kaata to start recording, or sign in with the account you use on your phone.",
@@ -121,6 +123,8 @@ const en = {
 type Copy = { [K in keyof typeof en]: string };
 const fa: Copy = {
   web: "کاتا در وب",
+  ledgerNav: "دفتر حساب",
+  customerDetails: "جزئیات مشتری",
   beta: "نسخهٔ ابتدایی",
   people: "اشخاص",
   kaatas: "کاتاهای شما",
@@ -165,8 +169,8 @@ const fa: Copy = {
   noPeopleText: "یک شخص اضافه کنید و سپس پرداخت یا دریافت را ثبت کنید.",
   noResults: "کسی پیدا نشد",
   noResultsText: "نام، شماره یا فیلتر دیگری را امتحان کنید.",
-  selectPerson: "جای بیشتر برای کاتای شما",
-  selectPersonText: "برای دیدن بیلانس و تاریخچه، یک شخص را انتخاب کنید.",
+  selectPerson: "یک شخص را انتخاب کنید",
+  selectPersonText: "بیلانس و تاریخچه را ببینید یا یک ثبت اضافه کنید.",
   noBooks: "به کاتای وب خوش آمدید",
   noBooksText: "یک کاتا بسازید یا با همان حساب تلفون خود وارد شوید.",
   phoneHint: "کاتای شما نیست؟ اپ تلفون را با همین حساب و با اتصال به انترنت باز کنید تا همگام شود.",
@@ -236,6 +240,8 @@ const fa: Copy = {
 };
 const ps: Copy = {
   web: "کاتا په وېب کې",
+  ledgerNav: "د حساب کتاب",
+  customerDetails: "د پېرودونکي جزئیات",
   beta: "لومړنۍ نسخه",
   people: "کسان",
   kaatas: "ستاسو کاتاګانې",
@@ -280,8 +286,8 @@ const ps: Copy = {
   noPeopleText: "یو کس زیات کړئ، بیا ورکړه یا ترلاسه کول ثبت کړئ.",
   noResults: "کس ونه موندل شو",
   noResultsText: "بل نوم، شمېره یا فلټر وازمویئ.",
-  selectPerson: "ستاسو کاتا ته ډېر ځای",
-  selectPersonText: "د بیلانس او تاریخچې د لیدلو لپاره یو کس وټاکئ.",
+  selectPerson: "یو کس وټاکئ",
+  selectPersonText: "بیلانس او تاریخچه وګورئ یا نوی ثبت زیات کړئ.",
   noBooks: "کاتا وېب ته ښه راغلاست",
   noBooksText: "یوه کاتا جوړه کړئ یا د خپل تلفون په حساب ننوزئ.",
   phoneHint: "کاتا مو نشته؟ د تلفون اپ په همدې حساب او له انټرنېټ سره پرانیزئ چې همغږی شي.",

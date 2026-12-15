@@ -1,0 +1,360 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { WebApiError } from "../../lib/web-auth";
+import {
+  createWebEntry,
+  createWebPerson,
+  createWebVault,
+  deleteWebEntry,
+  updateWebEntry,
+  updateWebPerson,
+  type WebEntry,
+  type WebLedger,
+  type WebPerson,
+} from "../../lib/web-ledger";
+import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
+import { EntryCalculator } from "./EntryCalculator";
+import { Icon } from "./WorkspaceUI";
+import type { WorkspaceCopy } from "./copy";
+import {
+  amountInput,
+  asciiDigits,
+  defaultPersonEntryCurrency,
+  entryTimestamp,
+  localDateValue,
+  localTimeValue,
+} from "./model";
+
+export type Modal =
+  | { kind: "person"; person?: WebPerson }
+  | { kind: "entry"; person: WebPerson; entry?: WebEntry; direction: "debt" | "payment" }
+  | { kind: "delete"; entry: WebEntry }
+  | { kind: "vault" };
+
+export function WorkspaceModal({
+  modal,
+  ledger,
+  c,
+  onClose,
+  onSaved,
+}: {
+  modal: Modal;
+  ledger: WebLedger | null;
+  c: WorkspaceCopy;
+  onClose: () => void;
+  onSaved: (result: { message: string; vaultID?: string; personID?: string }) => Promise<void>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const initialPerson = modal.kind === "person" ? modal.person : undefined;
+  const entry = modal.kind === "entry" ? modal.entry : undefined;
+  const [name, setName] = useState(initialPerson?.name ?? "");
+  const [phone, setPhone] = useState(initialPerson?.phone_e164 ?? "");
+  const [amount, setAmount] = useState(entry ? String(entry.amount_afn) : "");
+  const [note, setNote] = useState(entry?.note ?? "");
+  const [openedAt] = useState(Date.now);
+  const [date, setDate] = useState(localDateValue(entry?.created_at ?? openedAt));
+  const [time, setTime] = useState(localTimeValue(entry?.created_at ?? openedAt));
+  const [code, setCode] = useState(
+    entry?.currency ??
+      (modal.kind === "entry" && ledger
+        ? defaultPersonEntryCurrency(ledger, modal.person)
+        : modal.kind === "vault"
+          ? "AFN"
+          : ledger?.default_entry_currency || "AFN"),
+  );
+  const [direction, setDirection] = useState(modal.kind === "entry" ? modal.direction : "debt");
+  const [enabledCurrencies, setEnabledCurrencies] = useState([code]);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    element?.querySelector<HTMLInputElement>("input")?.focus();
+    return () => element?.close();
+  }, []);
+  const title =
+    modal.kind === "vault"
+      ? c.createKaata
+      : modal.kind === "delete"
+        ? c.deleteTitle
+        : modal.kind === "person"
+          ? modal.person
+            ? c.editPerson
+            : c.newPerson
+          : entry
+            ? c.editEntry
+            : direction === "debt"
+              ? c.gave
+              : c.received;
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      if (modal.kind === "vault") {
+        if (!name.trim()) throw new Error(c.nameRequired);
+        const id = await createWebVault({
+          name: name.trim(),
+          currency: code,
+          enabled_currencies: enabledCurrencies,
+        });
+        await onSaved({ message: c.bookCreated, vaultID: id });
+      } else if (!ledger) throw new Error(c.loadError);
+      else if (modal.kind === "person") {
+        if (!name.trim()) throw new Error(c.nameRequired);
+        const normalized = asciiDigits(phone).replace(/[\s()-]/g, "");
+        if (normalized && !/^\+[1-9]\d{6,14}$/.test(normalized)) throw new Error(c.phoneInvalid);
+        const value = { name: name.trim(), phone_e164: normalized || null };
+        if (modal.person) {
+          await updateWebPerson(ledger, modal.person, value);
+          await onSaved({ message: c.saved });
+        } else {
+          const id = await createWebPerson(ledger, value);
+          await onSaved({ message: c.personCreated, personID: id });
+        }
+      } else if (modal.kind === "delete") {
+        await deleteWebEntry(ledger, modal.entry);
+        await onSaved({ message: c.deleted });
+      } else {
+        const parsed = amountInput(amount);
+        if (!parsed) throw new Error(c.amountInvalid);
+        const occurred = entryTimestamp(date, openedAt, entry?.created_at, time);
+        if (occurred === null) throw new Error(c.dateInvalid);
+        // Preserve original timestamp when only amount/note changes.
+        const value = {
+          type: direction as "debt" | "payment",
+          amount: parsed,
+          currency: code,
+          note: note.trim() || null,
+          occurred_at_ms: occurred,
+        };
+        if (entry) await updateWebEntry(ledger, entry, value);
+        else await createWebEntry(ledger, modal.person, value);
+        await onSaved({ message: c.saved });
+      }
+    } catch (cause) {
+      setError(mutationError(cause, c));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const currencies = [...new Set([code, ...(ledger?.enabled_currencies ?? [])])];
+  return (
+    <dialog
+      ref={dialog}
+      className="workspace-dialog"
+      aria-labelledby="workspace-modal-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
+      }}
+    >
+      <form onSubmit={(event) => void submit(event)}>
+        <div className="workspace-dialog-heading">
+          <h2 id="workspace-modal-title">{title}</h2>
+          <button
+            type="button"
+            className="workspace-icon-button"
+            disabled={busy}
+            onClick={onClose}
+            aria-label={c.close}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        {modal.kind === "delete" ? (
+          <p className="workspace-dialog-description">{c.deleteText}</p>
+        ) : (
+          <fieldset disabled={busy}>
+            {(modal.kind === "vault" || modal.kind === "person") && (
+              <label>
+                {modal.kind === "vault" ? c.kaataName : c.name}
+                <input
+                  autoFocus
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  maxLength={120}
+                  required
+                  autoComplete="off"
+                />
+              </label>
+            )}
+            {modal.kind === "person" && (
+              <label>
+                {c.phone}
+                <input
+                  value={phone}
+                  onChange={(event) => setPhone(event.target.value)}
+                  maxLength={32}
+                  type="tel"
+                  dir="ltr"
+                  autoComplete="off"
+                  placeholder="+93"
+                />
+                <small>{c.phoneHintInput}</small>
+              </label>
+            )}
+            {modal.kind === "entry" && (
+              <>
+                <p className="workspace-dialog-person">{modal.person.name}</p>
+                <div className="workspace-direction-toggle">
+                  <button
+                    type="button"
+                    aria-pressed={direction === "payment"}
+                    className={direction === "payment" ? "received" : ""}
+                    onClick={() => setDirection("payment")}
+                  >
+                    {c.received}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={direction === "debt"}
+                    className={direction === "debt" ? "gave" : ""}
+                    onClick={() => setDirection("debt")}
+                  >
+                    {c.gave}
+                  </button>
+                </div>
+                <label>
+                  {c.amount}
+                  <input
+                    autoFocus
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={amount}
+                    onChange={(event) => setAmount(event.target.value)}
+                    placeholder="0.00"
+                    maxLength={16}
+                    required
+                    autoComplete="off"
+                  />
+                </label>
+                <EntryCalculator
+                  amount={amount}
+                  onApply={setAmount}
+                  disabled={busy}
+                  currency={code}
+                />
+              </>
+            )}
+            {(modal.kind === "vault" || modal.kind === "entry") && (
+              <CurrencyPicker
+                label={c.currency}
+                value={code}
+                codes={modal.kind === "vault" ? undefined : currencies}
+                disabled={busy}
+                onChange={(next) => {
+                  if (modal.kind === "vault") {
+                    if (!enabledCurrencies.includes(next) && enabledCurrencies.length >= 64) return;
+                    setEnabledCurrencies((current) =>
+                      current.includes(next) ? current : [...current, next],
+                    );
+                  }
+                  setCode(next);
+                }}
+              />
+            )}
+            {modal.kind === "vault" && (
+              <EnabledCurrencies
+                value={enabledCurrencies}
+                defaultCurrency={code}
+                onChange={setEnabledCurrencies}
+                disabled={busy}
+              />
+            )}
+            {modal.kind === "entry" && (
+              <>
+                <label>
+                  {c.date}
+                  <input
+                    type="date"
+                    value={date}
+                    onChange={(event) => setDate(event.target.value)}
+                    min="1970-01-01"
+                    max={localDateValue()}
+                    required
+                  />
+                  <small>{c.dateHint}</small>
+                </label>
+                <label>
+                  {c.time}
+                  <input
+                    type="time"
+                    value={time}
+                    onChange={(event) => setTime(event.target.value)}
+                    required
+                    dir="ltr"
+                  />
+                </label>
+                <label>
+                  {c.note}
+                  <textarea
+                    value={note}
+                    onChange={(event) => setNote(event.target.value)}
+                    rows={3}
+                    maxLength={500}
+                  />
+                </label>
+              </>
+            )}
+          </fieldset>
+        )}
+        {error && (
+          <p role="alert" className="workspace-form-error">
+            {error}
+          </p>
+        )}
+        <div className="workspace-dialog-footer">
+          <button type="button" className="workspace-button" disabled={busy} onClick={onClose}>
+            {c.cancel}
+          </button>
+          <button
+            type="submit"
+            className={`workspace-button ${modal.kind === "delete" ? "danger" : "primary"}`}
+            disabled={busy}
+          >
+            {busy
+              ? c.saving
+              : modal.kind === "delete"
+                ? c.deleteConfirm
+                : modal.kind === "vault"
+                  ? c.create
+                  : c.save}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+export function mutationError(error: unknown, c: WorkspaceCopy): string {
+  const code =
+    error && typeof error === "object"
+      ? "code" in error
+        ? String(error.code)
+        : "reason" in error
+          ? String(error.reason)
+          : ""
+      : "";
+  if (/stale|conflict/.test(code)) return c.stale;
+  if (/credit/.test(code)) return c.credit;
+  if (/pending/.test(code)) return c.pending;
+  if (/permission|insufficient_role/.test(code)) return c.forbidden;
+  if (/secure_storage|browser/.test(code)) return c.crypto;
+  if (code === "duplicate_phone") return c.duplicatePhone;
+  if (code === "self_phone") return c.selfPhone;
+  if (code === "settled_date") return c.settledDate;
+  if (code === "entry_read_only" || code === "person_read_only") return c.stale;
+  if (code === "signing_key_missing" || code === "device_unverified") return c.sessionEnded;
+  if (code === "invalid_amount") return c.amountInvalid;
+  if (code === "invalid_phone") return c.phoneInvalid;
+  if (error instanceof WebApiError) {
+    if (error.status === 401) return c.sessionEnded;
+    if (error.status === 403) return c.forbidden;
+    return c.saveError;
+  }
+  if (error instanceof Error && Object.values(c).includes(error.message)) return error.message;
+  return c.saveError;
+}

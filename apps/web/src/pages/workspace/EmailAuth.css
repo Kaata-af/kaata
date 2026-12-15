@@ -1,10 +1,8 @@
 .web-email-back {
-  margin: -8px 0 18px -8px;
-  color: #525252;
-}
-[dir="rtl"] .web-email-back {
-  margin-right: -8px;
-  margin-left: 0;
+  min-height: 36px;
+  margin-block: -4px 12px;
+  margin-inline-start: -10px;
+  color: var(--auth-muted);
 }
 .web-email-auth .web-auth-subtitle {
   overflow-wrap: anywhere;
@@ -15,13 +13,13 @@
 .web-email-form fieldset {
   display: grid;
   min-width: 0;
-  gap: 20px;
+  gap: 16px;
 }
 .web-email-form label {
   display: grid;
   gap: 8px;
-  color: #263a2f;
-  font-size: 13px;
+  color: var(--auth-ink);
+  font-size: 14px;
   font-weight: 500;
 }
 .web-email-field {
@@ -30,16 +28,16 @@
 }
 .web-email-form input {
   height: 44px;
-  border-color: #dbe4df;
-  border-radius: 11px;
-  background: #ffffffbf;
-  color: #171717;
+  border-color: #d4d8d4;
+  border-radius: 9px;
+  background: var(--auth-surface);
+  color: var(--auth-ink);
   font-size: 16px;
 }
 .web-email-form small,
 .web-email-hint {
-  color: #647067;
-  font-size: 12px;
+  color: var(--auth-muted);
+  font-size: 13px;
   font-weight: 400;
   line-height: 1.7;
 }
@@ -47,10 +45,14 @@
   margin-top: 12px;
 }
 .web-auth-recovery-providers {
-  margin-top: 20px;
+  border: 1px solid var(--auth-border);
+  border-radius: 11px;
+  background: #f8f9f7;
+  margin-top: 16px;
+  padding: 11px;
 }
 .web-auth-recovery-providers > .web-email-hint {
-  margin-top: 0;
+  margin: 0;
 }
 .web-email-password {
   position: relative;
@@ -64,7 +66,7 @@
   top: 6px;
   height: 32px;
   font-size: 11px;
-  color: #525252;
+  color: var(--auth-muted);
 }
 .web-email-form .web-email-code {
   text-align: center;
@@ -75,8 +77,8 @@
 .web-email-actions {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 16px;
+  gap: 2px;
+  margin-top: 12px;
 }
 .web-email-actions button {
   white-space: normal;
@@ -89,20 +91,12 @@
   padding: 12px;
   background: #f1f5f2;
   color: #3e6149;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.7;
 }
-.web-auth-email {
-  position: relative;
-  color: #171717;
-  background: #ffffffb3;
-  border-color: #d5ddd7;
-}
-.web-auth-email > svg {
-  position: absolute;
-  inset-inline-start: 17px;
-  height: 18px;
-  width: 18px;
+.web-email-form .web-auth-error,
+.web-email-form .web-email-hint {
+  margin-top: 0;
 }
 @media (max-width: 767px) {
   .web-email-form {

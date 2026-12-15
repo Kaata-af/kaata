@@ -26,21 +26,15 @@ import "./Auth.css";
 import "./EmailAuth.css";
 
 const en = {
-  eyebrow: "KAATA FOR WEB",
-  pitch: "Your kaata.",
-  pitchAccent: "Room to see it all.",
-  pitchBody: "The people, balances, and history from your phone. Together on a bigger screen.",
-  everywhere: "One account, every screen",
-  synced: "Changes stay in sync",
-  preview: "An everyday kaata",
+  pitch: "Your ledger, on a bigger screen.",
+  pitchBody:
+    "See your customers, balances, and tally history together. Changes sync with Kaata on your phone.",
+  preview: "Example ledger",
   collect: "To collect",
   pay: "To pay",
-  history: "Every tally, in its place",
-  previewNote: "An example of a little more clarity.",
-  private: "Your workspace, your account",
   language: "Language",
-  heading: "Welcome to Kaata",
-  subtitle: "Continue with Apple, Google, or email to open your kaatas.",
+  heading: "Sign in to Kaata",
+  subtitle: "Open your kaatas in your browser.",
   apple: "Continue with Apple",
   email: "Sign in with email",
   recoveryProviders: "If you joined with one of these, use it to sign in.",
@@ -66,21 +60,15 @@ const en = {
 };
 type Copy = { [K in keyof typeof en]: string };
 const fa: Copy = {
-  eyebrow: "کاتا برای وب",
-  pitch: "کاتای شما.",
-  pitchAccent: "جای بیشتر برای دیدن همه‌چیز.",
-  pitchBody: "اشخاص، بیلانس‌ها و تاریخچۀ تلفون‌تان، یک‌جا در صفحۀ بزرگ‌تر.",
-  everywhere: "یک حساب، در هر صفحه",
-  synced: "تغییرات همگام می‌مانند",
-  preview: "یک کاتای روزمره",
+  pitch: "کاتای شما، در صفحۀ بزرگ‌تر.",
+  pitchBody:
+    "مشتری‌ها، بیلانس‌ها و تاریخچۀ ثبت‌ها را یک‌جا ببینید. تغییرات با کاتا در تلفون‌تان همگام می‌شود.",
+  preview: "نمونۀ کاتا",
   collect: "طلب شما",
   pay: "قرض شما",
-  history: "هر ثبت، در جای خودش",
-  previewNote: "نمونه‌ای از یک حساب روشن‌تر.",
-  private: "کاتای شما، حساب شما",
   language: "زبان",
-  heading: "به کاتا خوش آمدید",
-  subtitle: "برای باز کردن کاتاهای خود، با اپل، گوگل یا ایمیل ادامه دهید.",
+  heading: "ورود به کاتا",
+  subtitle: "کاتاهای خود را در مرورگر باز کنید.",
   apple: "ادامه با اپل",
   email: "ورود با ایمیل",
   recoveryProviders: "اگر با یکی از این روش‌ها حساب ساخته‌اید، با همان روش وارد شوید.",
@@ -104,21 +92,15 @@ const fa: Copy = {
   deletionCancelled: "حساب شما بازیابی شد و درخواست حذف آن لغو گردید.",
 };
 const ps: Copy = {
-  eyebrow: "کاتا د وېب لپاره",
-  pitch: "ستاسو کاتا.",
-  pitchAccent: "د هر څه د لیدلو لپاره ډېر ځای.",
-  pitchBody: "ستاسو د ټیلیفون کسان، بیلانسونه او تاریخچه، په لویه پرده کې یو ځای.",
-  everywhere: "یو حساب، په هره پرده",
-  synced: "بدلونونه همغږي پاتې کېږي",
-  preview: "یوه ورځنۍ کاتا",
+  pitch: "ستاسو کاتا، پر لویه پرده.",
+  pitchBody:
+    "پېرودونکي، بیلانسونه او پخواني ثبتونه په یو ځای کې وګورئ. بدلونونه مو د ټیلیفون له کاتا سره همغږي کېږي.",
+  preview: "د کاتا بېلګه",
   collect: "ستاسو طلب",
   pay: "ستاسو پور",
-  history: "هر ثبت په خپل ځای کې",
-  previewNote: "د یوه روښانه حساب بېلګه.",
-  private: "ستاسو کاتا، ستاسو حساب",
   language: "ژبه",
-  heading: "کاتا ته ښه راغلاست",
-  subtitle: "د خپلو کاتاګانو د پرانیستلو لپاره له اپل، ګوګل یا برېښنالیک سره دوام ورکړئ.",
+  heading: "کاتا ته ننوتل",
+  subtitle: "خپلې کاتاګانې په براوزر کې پرانیزئ.",
   apple: "له اپل سره دوام ورکړئ",
   email: "له برېښنالیک سره ننوتل",
   recoveryProviders: "که مو له دغو لارو په یوې حساب جوړ کړی وي، په هماغې لارې ننوځئ.",
@@ -300,7 +282,7 @@ export function WorkspaceAuth({
         <Button
           type="button"
           variant="outline"
-          className="web-auth-email h-10 w-full rounded-full"
+          className="web-auth-provider-button web-auth-email w-full rounded-full"
           disabled={busy}
           onClick={() => {
             if (pendingRef.current) return;
@@ -329,14 +311,12 @@ export function WorkspaceAuth({
 
   return (
     <div className="web-auth" dir={lang === "en" ? "ltr" : "rtl"}>
-      <div className="web-auth-atmosphere" aria-hidden="true" />
       <header className="web-auth-header">
         <Link to="/" onClick={leaveSignIn} className="web-auth-brand" aria-label="Kaata">
           <BrandLogo className="h-9 w-9" />
           <span>{t("brand.wordmark")}</span>
         </Link>
-        <label className="web-auth-language">
-          <span className="sr-only">{copy.language}</span>
+        <div className="web-auth-language">
           <AuthSymbol kind="globe" />
           <SelectField
             value={lang}
@@ -349,157 +329,62 @@ export function WorkspaceAuth({
               { value: "ps", label: "پښتو" },
             ]}
           />
-        </label>
+        </div>
       </header>
       <main className="web-auth-main">
-        <aside className="web-auth-story" aria-labelledby="web-auth-pitch">
-          <p className="web-auth-eyebrow">
-            <span />
-            {copy.eyebrow}
-          </p>
-          <h2 id="web-auth-pitch">
-            {copy.pitch}
-            <br />
-            <span>{copy.pitchAccent}</span>
-          </h2>
-          <p className="web-auth-story-body">{copy.pitchBody}</p>
-          <div className="web-auth-benefits">
-            <span>
+        <div className="web-auth-content">
+          <Card
+            className="web-auth-card"
+            role="region"
+            aria-labelledby="web-auth-heading"
+            aria-busy={busy}
+          >
+            {emailMode ? (
+              <EmailAuth
+                onSignedIn={completeSignIn}
+                isSignInBusy={() => pendingRef.current !== null}
+                providerPending={pending === "provider"}
+                recoveryProviders={providerOptions}
+                onBusyChange={(value) => {
+                  if (value) setError("");
+                  changePending(value ? "email" : null);
+                }}
+              />
+            ) : (
+              <>
+                <h1 ref={heading} tabIndex={-1} id="web-auth-heading">
+                  {copy.heading}
+                </h1>
+                <p className="web-auth-subtitle">{copy.subtitle}</p>
+                {providerOptions}
+              </>
+            )}
+            {pending === "provider" && (
+              <p role="status" className="web-auth-wait">
+                <span className="web-auth-spinner" aria-hidden="true" />
+                {copy.wait}
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="web-auth-error">
+                {error}
+              </p>
+            )}
+            <p className="web-auth-provider-help">
               <AuthSymbol kind="screens" />
-              {copy.everywhere}
-            </span>
-            <span>
-              <AuthSymbol kind="sync" />
-              {copy.synced}
-            </span>
-          </div>
-          <div className="web-auth-preview" aria-hidden="true">
-            <div className="web-auth-preview-heading">
-              <span className="web-auth-preview-mark">
-                <BrandLogo className="h-5 w-5" />
-                {copy.preview}
-              </span>
-              <span className="web-auth-preview-dots">
-                <i />
-                <i />
-                <i />
-              </span>
-            </div>
-            <div className="web-auth-preview-balances">
-              <div className="web-auth-preview-collect">
-                <span>
-                  <AuthSymbol kind="in" />
-                  {copy.collect}
-                </span>
-                <strong>
-                  <bdi>
-                    {new Intl.NumberFormat(lang === "en" ? "en" : `${lang}-AF`).format(12450)}{" "}
-                    <small>AFN</small>
-                  </bdi>
-                </strong>
-                <div className="web-auth-preview-chart">
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                </div>
-              </div>
-              <div className="web-auth-preview-pay">
-                <span>
-                  <AuthSymbol kind="out" />
-                  {copy.pay}
-                </span>
-                <strong>
-                  <bdi>
-                    {new Intl.NumberFormat(lang === "en" ? "en" : `${lang}-AF`).format(3200)}{" "}
-                    <small>AFN</small>
-                  </bdi>
-                </strong>
-                <div className="web-auth-preview-chart">
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                </div>
-              </div>
-            </div>
-            <div className="web-auth-preview-history">
-              <span>
-                <AuthSymbol kind="history" />
-                {copy.history}
-              </span>
-              <span>↗</span>
-            </div>
-            <p className="web-auth-preview-note">{copy.previewNote}</p>
-          </div>
-        </aside>
-        <Card
-          className="web-auth-card"
-          role="region"
-          aria-labelledby="web-auth-heading"
-          aria-busy={busy}
-        >
+              {copy.providerHelp}
+            </p>
+            <details className="web-auth-account-help">
+              <summary>{copy.accountHelp}</summary>
+              <p className="mt-3">{copy.session}</p>
+              <p className="mt-2">{copy.deletionHint}</p>
+            </details>
+          </Card>
           {!emailMode && <MobileAppPrompt />}
-          <div className="web-auth-card-kicker">
-            <span>
-              <AuthSymbol kind="lock" />
-            </span>
-            {copy.private}
-          </div>
-          {emailMode ? (
-            <EmailAuth
-              onSignedIn={completeSignIn}
-              isSignInBusy={() => pendingRef.current !== null}
-              providerPending={pending === "provider"}
-              recoveryProviders={providerOptions}
-              onBusyChange={(value) => {
-                if (value) setError("");
-                changePending(value ? "email" : null);
-              }}
-            />
-          ) : (
-            <>
-              <h1 ref={heading} tabIndex={-1} id="web-auth-heading">
-                {copy.heading}
-              </h1>
-              <p className="web-auth-subtitle">{copy.subtitle}</p>
-              {providerOptions}
-            </>
-          )}
-          {pending === "provider" && (
-            <p role="status" className="web-auth-wait">
-              <span className="web-auth-spinner" aria-hidden="true" />
-              {copy.wait}
-            </p>
-          )}
-          {error && (
-            <p role="alert" className="web-auth-error">
-              {error}
-            </p>
-          )}
-          <p className="web-auth-provider-help">
-            <AuthSymbol kind="screens" />
-            {copy.providerHelp}
-          </p>
-          <details className="web-auth-account-help">
-            <summary>{copy.accountHelp}</summary>
-            <p className="mt-3">{copy.session}</p>
-            <p className="mt-2">{copy.deletionHint}</p>
-          </details>
-        </Card>
+        </div>
+        <AuthPreview copy={copy} lang={lang} />
       </main>
       <footer className="web-auth-footer">
-        <span>{copy.eyebrow}</span>
         <nav aria-label={copy.accountHelp}>
           <Link to="/privacy" onClick={leaveSignIn} className="hover:underline">
             {copy.privacy}
@@ -510,6 +395,37 @@ export function WorkspaceAuth({
         </nav>
       </footer>
     </div>
+  );
+}
+
+function AuthPreview({ copy, lang }: { copy: Copy; lang: Lang }) {
+  const number = new Intl.NumberFormat(lang === "en" ? "en" : `${lang}-AF`);
+  const balances = [
+    ["collect", "in", 12450],
+    ["pay", "out", 3200],
+  ] as const;
+
+  return (
+    <aside className="web-auth-story" aria-labelledby="web-auth-pitch">
+      <h2 id="web-auth-pitch">{copy.pitch}</h2>
+      <p className="web-auth-story-body">{copy.pitchBody}</p>
+      <div className="web-auth-preview" aria-hidden="true">
+        <p className="web-auth-preview-title">{copy.preview}</p>
+        <div className="web-auth-preview-balances">
+          {balances.map(([direction, icon, amount]) => (
+            <div key={direction} className={`web-auth-preview-${direction}`}>
+              <span>
+                <AuthSymbol kind={icon} />
+                {copy[direction]}
+              </span>
+              <strong>
+                <bdi>{number.format(amount)}</bdi> <small>AFN</small>
+              </strong>
+            </div>
+          ))}
+        </div>
+      </div>
+    </aside>
   );
 }
 
@@ -633,7 +549,7 @@ function ProviderOptions({
           type="button"
           onClick={() => onAppleSignIn(apple.start_url)}
           disabled={busy}
-          className="web-auth-apple h-10 w-full rounded-full"
+          className="web-auth-provider-button web-auth-apple w-full rounded-full"
         >
           <svg
             viewBox="0 0 24 24"
@@ -651,19 +567,12 @@ function ProviderOptions({
   );
 }
 
-function AuthSymbol({
-  kind,
-}: {
-  kind: "screens" | "sync" | "lock" | "globe" | "in" | "out" | "history";
-}) {
+function AuthSymbol({ kind }: { kind: "screens" | "globe" | "in" | "out" }) {
   const paths = {
     screens: "M3 4h13v10H3z M7 18h5 M9 14v4 M18 8h3v13h-7v-5",
-    sync: "M20 7v5h-5 M4 17v-5h5 M5.6 7a7 7 0 0 1 11.6-2L20 8 M4 16l2.8 3A7 7 0 0 0 18.4 17",
-    lock: "M7 10V7a5 5 0 0 1 10 0v3 M5 10h14v11H5z M12 14v3",
     globe: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M3 12h18 M12 3a18 18 0 0 1 0 18 18 18 0 0 1 0-18",
     in: "M7 5v12h12 M7 17 19 5",
     out: "M5 7h12v12 M17 7 5 19",
-    history: "M3 4v5h5 M3 9a9 9 0 1 1 0 6 M12 7v5l3 2",
   };
   return (
     <svg

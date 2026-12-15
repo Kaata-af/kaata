@@ -1,0 +1,116 @@
+import type { ReactNode } from "react";
+
+export function Notice({ children, error = false }: { children: ReactNode; error?: boolean }) {
+  return (
+    <div className={`workspace-notice ${error ? "error" : ""}`} role={error ? "alert" : "status"}>
+      <Icon name="info" />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+export function Empty({
+  title,
+  body,
+  icon,
+  children,
+}: {
+  title: string;
+  body: string;
+  icon: IconName;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="workspace-empty">
+      <span className="workspace-empty-icon">
+        <Icon name={icon} />
+      </span>
+      <h3>{title}</h3>
+      <p>{body}</p>
+      {children}
+    </div>
+  );
+}
+
+type IconName =
+  | "plus"
+  | "people"
+  | "logout"
+  | "refresh"
+  | "down"
+  | "up"
+  | "book"
+  | "search"
+  | "back"
+  | "edit"
+  | "close"
+  | "info"
+  | "chevron"
+  | "settings"
+  | "subscription";
+export function Icon({ name }: { name: IconName }) {
+  const paths: Record<IconName, ReactNode> = {
+    plus: <path d="M12 5v14M5 12h14" />,
+    people: (
+      <>
+        <circle cx="9" cy="8" r="3" />
+        <path d="M3 21v-3a6 6 0 0 1 12 0v3m1-16a3 3 0 0 1 0 6m3 10v-3a6 6 0 0 0-3-5" />
+      </>
+    ),
+    logout: (
+      <>
+        <path d="M9 3H4v18h5m-1-9h13m-4-4 4 4-4 4" />
+      </>
+    ),
+    refresh: (
+      <>
+        <path d="M20 7v5h-5M4 17v-5h5" />
+        <path d="M20 12a8 8 0 0 0-14-6M4 12a8 8 0 0 0 14 6" />
+      </>
+    ),
+    down: <path d="M12 4v16m-6-6 6 6 6-6" />,
+    up: <path d="M12 20V4M6 10l6-6 6 6" />,
+    book: (
+      <>
+        <path d="M5 3h14v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 14h16M8 7h7m-7 4h5" />
+      </>
+    ),
+    search: (
+      <>
+        <circle cx="10.5" cy="10.5" r="6.5" />
+        <path d="m16 16 5 5" />
+      </>
+    ),
+    back: <path d="m15 5-7 7 7 7" />,
+    edit: (
+      <>
+        <path d="m15 4 5 5M3 21l5-1L21 7a2 2 0 0 0-5-5L3 15v6Z" />
+      </>
+    ),
+    close: <path d="m6 6 12 12M6 18 18 6" />,
+    chevron: <path d="m6 9 6 6 6-6" />,
+    settings: <path d="M4 7h16M4 17h16M9 4v6m6 4v6" />,
+    subscription: <path d="M3 6h18v12H3zM3 10h18m-14 4h4" />,
+    info: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 11v6m0-10v.01" />
+      </>
+    ),
+  };
+  return (
+    <svg
+      aria-hidden="true"
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {paths[name]}
+    </svg>
+  );
+}

@@ -15,10 +15,10 @@ import "./EntryHistory.css";
 
 const en = {
   history: "History",
-  export: "Export all history",
+  export: "Export CSV",
   given: "I gave",
   received: "I received",
-  whole: "All history",
+  whole: "History totals",
   entry: "{count} entry",
   entries: "{count} entries",
   match: "{count} matching entry",
@@ -51,10 +51,10 @@ const en = {
 type Copy = { [K in keyof typeof en]: string };
 const fa: Copy = {
   history: "تاریخچه",
-  export: "صدور تمام تاریخچه",
+  export: "دریافت CSV",
   given: "دادم",
   received: "گرفتم",
-  whole: "تمام تاریخچه",
+  whole: "مجموع تاریخچه",
   entry: "{count} ثبت",
   entries: "{count} ثبت",
   match: "{count} ثبت مطابق",
@@ -86,10 +86,10 @@ const fa: Copy = {
 };
 const ps: Copy = {
   history: "تاریخچه",
-  export: "ټوله تاریخچه صادره کړئ",
+  export: "CSV ښکته کول",
   given: "ورکړل",
   received: "واخیستل",
-  whole: "ټوله تاریخچه",
+  whole: "د تاریخچې مجموعه",
   entry: "{count} ثبت",
   entries: "{count} ثبتونه",
   match: "{count} برابر ثبت",
@@ -178,34 +178,38 @@ export function EntryHistory({
   const rows = (values: readonly WebEntry[]) =>
     values.map((entry) => {
       const date = formatter.format(entry.created_at);
-      const amount = `${money(minorUnits(String(entry.amount_afn)))} ${entry.currency}`;
+      const amount = money(minorUnits(String(entry.amount_afn)));
+      const amountLabel = `${amount} ${entry.currency}`;
+      const given = entry.type === "debt";
       const amendable = canAmend && !entry.read_only && entry.disputed_at == null;
       return (
-        <article className="entry-history-row" key={entry.id}>
+        <li className="entry-history-row" key={entry.id}>
           <span
-            className={`entry-history-direction ${entry.type === "debt" ? "is-given" : "is-received"}`}
+            className={`entry-history-direction ${given ? "is-given" : "is-received"}`}
             aria-hidden="true"
           >
-            {entry.type === "debt" ? "↑" : "↓"}
+            {given ? "↑" : "↓"}
           </span>
           <div className="entry-history-description">
-            <strong>{entry.type === "debt" ? c.given : c.received}</strong>
+            <strong>{given ? c.given : c.received}</strong>
             <time dateTime={new Date(entry.created_at).toISOString()}>{date}</time>
-            {entry.note && <p>{entry.note}</p>}
-            <div className="entry-history-tags">
-              {entry.settled_at != null && <span>{c.settled}</span>}
-              {entry.disputed_at != null && <span className="is-disputed">{c.disputed}</span>}
-            </div>
+            {entry.note && <p dir="auto">{entry.note}</p>}
+            {(entry.settled_at != null || entry.disputed_at != null) && (
+              <div className="entry-history-tags">
+                {entry.settled_at != null && <span>{c.settled}</span>}
+                {entry.disputed_at != null && <span className="is-disputed">{c.disputed}</span>}
+              </div>
+            )}
           </div>
           <div className="entry-history-end">
             <strong dir="ltr">
-              {money(minorUnits(String(entry.amount_afn)))} <small>{entry.currency}</small>
+              {amount} <small>{entry.currency}</small>
             </strong>
             {amendable && (
               <div className="entry-history-controls">
                 <button
                   type="button"
-                  aria-label={`${c.edit} · ${date} · ${amount}`}
+                  aria-label={`${c.edit} · ${date} · ${amountLabel}`}
                   title={c.edit}
                   onClick={() => onEdit(entry)}
                 >
@@ -221,7 +225,7 @@ export function EntryHistory({
                 </button>
                 <button
                   type="button"
-                  aria-label={`${c.remove} · ${date} · ${amount}`}
+                  aria-label={`${c.remove} · ${date} · ${amountLabel}`}
                   title={c.remove}
                   onClick={() => onDelete(entry)}
                 >
@@ -238,67 +242,74 @@ export function EntryHistory({
               </div>
             )}
           </div>
-        </article>
+        </li>
       );
     });
 
   return (
     <section className="entry-history" aria-labelledby={`${id}-title`}>
       <header className="entry-history-heading">
-        <h3 id={`${id}-title`}>
-          {c.history} <span>{countFormatter.format(whole.length)}</span>
-        </h3>
-        <button type="button" disabled={!whole.length} onClick={onExport}>
+        <div>
+          <h3 id={`${id}-title`}>{c.history}</h3>
+          <p>{count(whole.length)}</p>
+        </div>
+        <button
+          type="button"
+          className="workspace-button"
+          disabled={!whole.length}
+          onClick={onExport}
+        >
           {c.export}
         </button>
       </header>
       {!!summary.length && (
-        <div className="entry-history-summary">
-          <p>{c.whole}</p>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">{c.currency}</th>
-                <th scope="col">{c.given}</th>
-                <th scope="col">{c.received}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.map((row) => (
-                <tr key={row.currency}>
-                  <th scope="row">
-                    <bdi>{row.currency}</bdi>
-                  </th>
-                  <td>
-                    <bdi>{money(row.given)}</bdi>
-                    <small>{count(row.givenCount)}</small>
-                  </td>
-                  <td>
-                    <bdi>{money(row.received)}</bdi>
-                    <small>{count(row.receivedCount)}</small>
-                  </td>
+        <details className="entry-history-summary">
+          <summary>{c.whole}</summary>
+          <div>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{c.currency}</th>
+                  <th scope="col">{c.given}</th>
+                  <th scope="col">{c.received}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {summary.map((row) => (
+                  <tr key={row.currency}>
+                    <th scope="row">
+                      <bdi>{row.currency}</bdi>
+                    </th>
+                    <td>
+                      <bdi>{money(row.given)}</bdi>
+                      <small>{count(row.givenCount)}</small>
+                    </td>
+                    <td>
+                      <bdi>{money(row.received)}</bdi>
+                      <small>{count(row.receivedCount)}</small>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
       )}
       {whole.some((entry) => entry.disputed_at != null) && (
         <p className="entry-history-disputed-help">{c.disputedHelp}</p>
       )}
-      <div className="entry-history-filters">
-        <label className="entry-history-search">
-          <span className="sr-only">{c.search}</span>
-          <input
-            type="search"
-            value={filters.query}
-            placeholder={c.search}
-            onChange={(event) => setFilters({ ...filters, query: event.target.value })}
-          />
-        </label>
-        <div className="entry-history-selects">
-          <label>
-            <span>{c.currency}</span>
+      {(whole.length > 0 || active) && (
+        <div className="entry-history-filters">
+          <div className="entry-history-filter-bar">
+            <label className="entry-history-search">
+              <span className="sr-only">{c.search}</span>
+              <input
+                type="search"
+                value={filters.query}
+                placeholder={c.search}
+                onChange={(event) => setFilters({ ...filters, query: event.target.value })}
+              />
+            </label>
             <SelectField
               dir={lang === "en" ? "ltr" : "rtl"}
               aria-label={c.currency}
@@ -309,9 +320,6 @@ export function EntryHistory({
                 ...currencies.map((currency) => ({ value: currency, label: currency })),
               ]}
             />
-          </label>
-          <label>
-            <span>{c.dates}</span>
             <SelectField
               dir={lang === "en" ? "ltr" : "rtl"}
               aria-label={c.dates}
@@ -321,52 +329,52 @@ export function EntryHistory({
               }
               options={datePresets.map((preset) => ({ value: preset, label: c[preset] }))}
             />
-          </label>
-        </div>
-        {filters.preset === "custom" && (
-          <div className="entry-history-custom">
-            <label>
-              {c.from}
-              <input
-                type="date"
-                dir="ltr"
-                value={filters.from}
-                onChange={(event) => setFilters({ ...filters, from: event.target.value })}
-                aria-describedby={`${id}-date-hint`}
-              />
-            </label>
-            <label>
-              {c.to}
-              <input
-                type="date"
-                dir="ltr"
-                value={filters.to}
-                onChange={(event) => setFilters({ ...filters, to: event.target.value })}
-                aria-describedby={`${id}-date-hint`}
-              />
-            </label>
-            <p id={`${id}-date-hint`}>{c.gregorian}</p>
-            {!range.valid && (
-              <p className="entry-history-date-error" role="alert">
-                {c.dateError}
-              </p>
-            )}
           </div>
-        )}
-        {active && (
-          <div className="entry-history-match-count">
-            <span role="status">
-              {(matches.length === 1 ? c.match : c.matches).replace(
-                "{count}",
-                countFormatter.format(matches.length),
+          {filters.preset === "custom" && (
+            <div className="entry-history-custom">
+              <label>
+                {c.from}
+                <input
+                  type="date"
+                  dir="ltr"
+                  value={filters.from}
+                  onChange={(event) => setFilters({ ...filters, from: event.target.value })}
+                  aria-describedby={`${id}-date-hint`}
+                />
+              </label>
+              <label>
+                {c.to}
+                <input
+                  type="date"
+                  dir="ltr"
+                  value={filters.to}
+                  onChange={(event) => setFilters({ ...filters, to: event.target.value })}
+                  aria-describedby={`${id}-date-hint`}
+                />
+              </label>
+              <p id={`${id}-date-hint`}>{c.gregorian}</p>
+              {!range.valid && (
+                <p className="entry-history-date-error" role="alert">
+                  {c.dateError}
+                </p>
               )}
-            </span>
-            <button type="button" onClick={() => setFilters({ ...EMPTY_HISTORY_FILTERS })}>
-              {c.clear}
-            </button>
-          </div>
-        )}
-      </div>
+            </div>
+          )}
+          {active && (
+            <div className="entry-history-match-count">
+              <span role="status">
+                {(matches.length === 1 ? c.match : c.matches).replace(
+                  "{count}",
+                  countFormatter.format(matches.length),
+                )}
+              </span>
+              <button type="button" onClick={() => setFilters({ ...EMPTY_HISTORY_FILTERS })}>
+                {c.clear}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       <div className="entry-history-records">
         {!whole.length ? (
           <p className="entry-history-empty">{c.empty}</p>
@@ -374,7 +382,13 @@ export function EntryHistory({
           <p className="entry-history-empty">{c.noMatches}</p>
         ) : (
           <>
-            {current.length ? rows(current) : <p className="entry-history-empty">{c.noCurrent}</p>}
+            {current.length ? (
+              <ul className="entry-history-list" role="list">
+                {rows(current)}
+              </ul>
+            ) : (
+              <p className="entry-history-empty">{c.noCurrent}</p>
+            )}
             {!!settled.length && (
               <details
                 className="entry-history-settled"
@@ -384,7 +398,11 @@ export function EntryHistory({
                 <summary>
                   {c.settledHistory} <span>{countFormatter.format(settled.length)}</span>
                 </summary>
-                {rows(settled)}
+                {settledOpen && (
+                  <ul className="entry-history-list" role="list">
+                    {rows(settled)}
+                  </ul>
+                )}
               </details>
             )}
           </>
