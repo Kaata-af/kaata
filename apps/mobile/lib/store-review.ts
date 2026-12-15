@@ -11,14 +11,22 @@ export type StoreReviewContext = {
   vaultId: string | null;
 };
 
+export type HomeTallyActivity = {
+  elapsedDays: number;
+  tallyCount: number;
+  activeDays: number;
+};
+
 type Attempt = { at: number; version: string };
 type ReviewState = {
   schema: 1;
   installId: string;
   accountId: string | null;
+  firstHomeAt?: number;
   firstObservedAt: number;
   tallyCount: number;
   recentEntryIds: string[];
+  dayBasis?: "local";
   activeDays: number[];
   attempts: Attempt[];
   quietUntil: number;
@@ -58,6 +66,7 @@ function parseState(
     firstObservedAt: now,
     tallyCount: 0,
     recentEntryIds: [],
+    dayBasis: "local",
     activeDays: [],
     attempts: [],
     quietUntil,
@@ -129,17 +138,18 @@ export function createStoreReviewService(deps: StoreReviewDependencies) {
   let serial: Promise<void> = Promise.resolve();
   let requesting: Promise<void> | null = null;
   const listeners = new Set<() => void>();
-  const current = (context: StoreReviewContext) => {
+  const current = (context: StoreReviewContext, forReview = true) => {
     try {
       return (
         !!context.installId &&
-        deps.supportedEnvironment() &&
-        sameContext(context, deps.currentContext())
+        sameContext(context, deps.currentContext()) &&
+        (!forReview || deps.supportedEnvironment())
       );
     } catch {
       return false;
     }
   };
+  const sameUser = (context: StoreReviewContext) => current(context, false);
   const version = () => {
     const value = deps.appVersion();
     return value && /^\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?$/.test(value) ? value : null;
@@ -172,8 +182,43 @@ export function createStoreReviewService(deps: StoreReviewDependencies) {
   function dismissReviewOpportunity(id: string): void {
     if (opportunity?.id === id) opportunity = null;
   }
+  // Sample the same local saves on entering Home, after any queued tally writes.
+  // Only the three counts leave this service. Prompt attempts, cooldowns and
+  // native store availability have no bearing on sponsor eligibility.
+  async function getHomeTallyActivity(
+    context: StoreReviewContext,
+  ): Promise<HomeTallyActivity | null> {
+    if (!context.vaultId || !sameUser(context)) return null;
+    const visitedAt = deps.now();
+    if (!timestamp(visitedAt)) return null;
+    let activity: HomeTallyActivity | null = null;
+    await queue(async () => {
+      if (!sameUser(context)) return;
+      const key = stateKey(context.installId);
+      const raw = await deps.read(key);
+      if (!sameUser(context)) return;
+      const state = parseState(raw, context.installId, context.accountId, visitedAt);
+      // The first usable Home is after onboarding, even if the app was
+      // installed long before setup. On upgrades a previous save proves use.
+      if (!timestamp(state.firstHomeAt)) {
+        state.firstHomeAt =
+          state.firstHomeAt === undefined && state.tallyCount > 0
+            ? state.firstObservedAt
+            : visitedAt;
+        await deps.write(key, JSON.stringify(state));
+      }
+      if (!sameUser(context) || state.firstHomeAt > visitedAt || state.firstObservedAt > visitedAt)
+        return;
+      activity = {
+        elapsedDays: Math.floor((visitedAt - state.firstHomeAt) / DAY),
+        tallyCount: state.tallyCount,
+        activeDays: state.activeDays.length,
+      };
+    });
+    return activity;
+  }
   function noteReviewableTally(context: StoreReviewContext, entryId: string): void {
-    if (!entryId || !current(context)) return;
+    if (!entryId || !sameUser(context)) return;
     const captured = { ...context };
     let savedAt: number;
     try {
@@ -183,14 +228,19 @@ export function createStoreReviewService(deps: StoreReviewDependencies) {
     }
     if (!timestamp(savedAt)) return;
     void queue(async () => {
-      if (!current(captured)) return;
+      if (!sameUser(captured)) return;
       const raw = await deps.read(stateKey(captured.installId));
-      if (!current(captured)) return;
+      if (!sameUser(captured)) return;
       const state = parseState(raw, captured.installId, captured.accountId, savedAt);
       if (state.recentEntryIds.includes(entryId)) return;
+      // Preserve the review clock's original starting point, the first save.
+      if (state.tallyCount === 0) state.firstObservedAt = savedAt;
       state.tallyCount = Math.min(Number.MAX_SAFE_INTEGER, state.tallyCount + 1);
       state.recentEntryIds = [...state.recentEntryIds, entryId].slice(-32);
-      const day = Math.floor(savedAt / DAY);
+      // New histories use the local date of the save. Keep older histories
+      // on UTC so upgrading mid-day cannot count one day twice.
+      const offset = state.dayBasis === "local" ? new Date(savedAt).getTimezoneOffset() : 0;
+      const day = Math.floor((savedAt - offset * 60_000) / DAY);
       state.activeDays = [...new Set([...state.activeDays, day])]
         .filter((activeDay) => activeDay >= day - 364)
         .slice(-365);
@@ -261,6 +311,7 @@ export function createStoreReviewService(deps: StoreReviewDependencies) {
     return requesting;
   }
   return {
+    getHomeTallyActivity,
     noteReviewableTally,
     getReviewOpportunity,
     subscribeReviewOpportunities(listener: () => void) {
@@ -291,6 +342,7 @@ const service = createStoreReviewService({
   nativeReview: () => import("expo-store-review"),
 });
 export const {
+  getHomeTallyActivity,
   noteReviewableTally,
   getReviewOpportunity,
   subscribeReviewOpportunities,

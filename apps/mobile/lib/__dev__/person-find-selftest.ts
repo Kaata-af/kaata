@@ -50,6 +50,7 @@ const pendingFilterMeasurements: (() => void)[] = [];
 let reducedMotion = false,
   homeToastOffset = 0;
 let homeToastBottomOffset: number | undefined;
+let sponsorContext: Parameters<typeof import("../sponsor-placement").useSponsorPlacement>[1];
 let reviewPromptOptions: {
   context: { installId: string; accountId: string | null; vaultId: string | null } | null;
   ready: boolean;
@@ -656,7 +657,12 @@ const libMocks: Record<string, any> = {
   auth: { getSessionUser: async () => null, signOut: async () => {} },
   "ledger-events": ledgerEvents,
   "app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
-  "sponsor-placement": { useSponsorPlacement: () => ({ ready: true, placement: null }) },
+  "sponsor-placement": {
+    useSponsorPlacement: (_locale: string, context: typeof sponsorContext) => {
+      sponsorContext = context;
+      return { ready: true, placement: null };
+    },
+  },
   money: { sumAmounts },
   "battery-exemption": new Proxy({}, { get: () => async () => false }),
   "trust/backfill": { ensureChainBackfill: async () => {} },
@@ -710,6 +716,7 @@ const componentMocks: Record<string, any> = {
   NotificationInbox: { NotificationBell: "Bell" },
   PersonRow: { PersonRow: "PersonRow" },
   HomeBalanceSummary: { HomeBalanceSummary: "HomeBalanceSummary" },
+  HomeFriendsSection: { HomeFriendsSection: "HomeFriendsSection" },
   HomePersonalBackupOffer: { HomePersonalBackupOffer: "HomePersonalBackupOffer" },
   HomeBalanceFilterSwipe: { HomeBalanceFilterSwipe: "HomeBalanceFilterSwipe" },
   HomeFilterPopover: { HomeFilterPopover: "HomeFilterPopover" },
@@ -807,6 +814,7 @@ function fixture(
   reducedMotion = false;
   homeToastOffset = 0;
   homeToastBottomOffset = undefined;
+  sponsorContext = null;
   reviewPromptOptions = null;
   reviewInteractionCancels = 0;
   scheduledKeyboardLayouts.length = 0;
@@ -1412,6 +1420,11 @@ async function main() {
         accountId: null,
         vaultId: "kaata",
       });
+      assert.deepEqual(
+        sponsorContext,
+        reviewPromptOptions?.context,
+        "Banner eligibility uses the same local user and active book as successful saves",
+      );
       assert.equal(reviewPromptOptions?.ready, true, "Only settled Home can offer an idle review");
       assert.equal(typeof tree.props.onTouchStart, "function");
       tree.props.onTouchStart();
@@ -3401,12 +3414,14 @@ async function main() {
   activeVaultsOverride = [];
   await flush();
   assert.equal(vaultId, null, "archiving the final kaata clears the active cache");
+  assert.equal(sponsorContext, null, "Banner eligibility stops when the last book is archived");
   assert.equal(byLabel("customers.search"), undefined);
   assert.equal(find("ActivityIndicator"), undefined);
 
   fixture(home, "viewer");
   vaultId = null;
   await flush();
+  assert.equal(sponsorContext, null, "No ad checks before the user has a book");
   assert.equal(
     byLabel("customers.search"),
     undefined,

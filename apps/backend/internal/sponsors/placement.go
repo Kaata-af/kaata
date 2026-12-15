@@ -29,10 +29,17 @@ type placementSlide struct {
 	AspectRatio    float64 `json:"aspect_ratio"`
 }
 
+type bannerEligibility struct {
+	MinDays       int `json:"min_days"`
+	MinTallies    int `json:"min_tallies"`
+	MinActiveDays int `json:"min_active_days"`
+}
+
 type leaderboard struct {
-	Enabled         bool             `json:"enabled"`
-	RotationSeconds int              `json:"rotation_seconds"`
-	Slides          []placementSlide `json:"slides"`
+	Enabled         bool               `json:"enabled"`
+	RotationSeconds int                `json:"rotation_seconds"`
+	Eligibility     *bannerEligibility `json:"eligibility,omitempty"`
+	Slides          []placementSlide   `json:"slides"`
 }
 
 type sponsorPlacement struct {
@@ -50,19 +57,23 @@ type savedPlacement struct {
 		Enabled bool `json:"enabled"`
 	} `json:"button"`
 	Banner struct {
-		Enabled         bool `json:"enabled"`
-		RotationSeconds int  `json:"rotation_seconds"`
+		Enabled         bool              `json:"enabled"`
+		RotationSeconds int               `json:"rotation_seconds"`
+		Eligibility     bannerEligibility `json:"eligibility"`
 	} `json:"banner"`
 	Locales   map[string]*localizedPlacement `json:"locales"`
 	UpdatedAt time.Time                      `json:"updated_at"`
 }
 
-const placementColumns = "button_enabled, banner_enabled, rotation_seconds, locale_settings, updated_at"
+const placementColumns = `button_enabled, banner_enabled, rotation_seconds, locale_settings, updated_at,
+	banner_min_days, banner_min_tallies, banner_min_active_days`
 
 var placementLocales = [...]string{"en", "fa", "ps"}
 
 func (p *savedPlacement) scan(row pgx.Row) error {
-	if err := row.Scan(&p.Button.Enabled, &p.Banner.Enabled, &p.Banner.RotationSeconds, &p.Locales, &p.UpdatedAt); err != nil {
+	rules := &p.Banner.Eligibility
+	if err := row.Scan(&p.Button.Enabled, &p.Banner.Enabled, &p.Banner.RotationSeconds, &p.Locales, &p.UpdatedAt,
+		&rules.MinDays, &rules.MinTallies, &rules.MinActiveDays); err != nil {
 		return err
 	}
 	for _, content := range p.Locales {
@@ -82,21 +93,32 @@ func fillLegacyAspectRatios(slides []placementSlide) {
 
 func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	locale := r.URL.Query().Get("locale")
+	query := r.URL.Query()
+	locale := query.Get("locale")
 	if locale != "fa" && locale != "ps" {
 		locale = "en"
 	}
 	var public sponsorPlacement
 	var content localizedPlacement
+	var rules bannerEligibility
 	err := h.pool.QueryRow(r.Context(), `
-		SELECT button_enabled, banner_enabled, rotation_seconds, locale_settings->$1::text
+		SELECT button_enabled, banner_enabled, rotation_seconds, locale_settings->$1::text,
+			banner_min_days, banner_min_tallies, banner_min_active_days
 		FROM sponsor_placement WHERE singleton`, locale).
-		Scan(&public.Button.Enabled, &public.Banner.Enabled, &public.Banner.RotationSeconds, &content)
+		Scan(&public.Button.Enabled, &public.Banner.Enabled, &public.Banner.RotationSeconds, &content,
+			&rules.MinDays, &rules.MinTallies, &rules.MinActiveDays)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "could not load sponsor placement")
 		return
 	}
 	public.Button.Label = content.ButtonLabel
+	// Older apps display enabled banners immediately, even during a first visit.
+	// Only clients that can check local activity should receive the artwork.
+	if query.Get("eligibility") == "1" {
+		public.Banner.Eligibility = &rules
+	} else {
+		public.Banner.Enabled = false
+	}
 	if public.Banner.Enabled {
 		fillLegacyAspectRatios(content.Slides)
 		public.Banner.Slides = content.Slides
@@ -132,8 +154,9 @@ type placementInput struct {
 		Enabled *bool `json:"enabled"`
 	} `json:"button"`
 	Banner struct {
-		Enabled         *bool `json:"enabled"`
-		RotationSeconds int   `json:"rotation_seconds"`
+		Enabled         *bool              `json:"enabled"`
+		RotationSeconds int                `json:"rotation_seconds"`
+		Eligibility     *bannerEligibility `json:"eligibility"`
 	} `json:"banner"`
 	Locales           map[string]*localizedPlacement `json:"locales"`
 	ExpectedUpdatedAt time.Time                      `json:"expected_updated_at"`
@@ -148,6 +171,14 @@ func (in *placementInput) normalize() ([]string, error) {
 	}
 	if in.Banner.RotationSeconds < 3 || in.Banner.RotationSeconds > 30 {
 		return nil, errors.New("banner rotation must be between 3 and 30 seconds")
+	}
+	if rules := in.Banner.Eligibility; rules != nil {
+		if rules.MinDays < 1 || rules.MinDays > 365 || rules.MinActiveDays < 1 || rules.MinActiveDays > 365 {
+			return nil, errors.New("days since onboarding and active days must each be between 1 and 365")
+		}
+		if rules.MinTallies < 1 || rules.MinTallies > 10000 {
+			return nil, errors.New("minimum saved tallies must be between 1 and 10000")
+		}
 	}
 	if len(in.Locales) != len(placementLocales) {
 		return nil, errors.New("provide English, Dari, and Pashto placement settings")
@@ -244,14 +275,23 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// An older dashboard may still be open. Preserve the current thresholds
+	// when that dashboard updates artwork or visibility without sending them.
+	var minDays, minTallies, minActiveDays *int
+	if rules := input.Banner.Eligibility; rules != nil {
+		minDays, minTallies, minActiveDays = &rules.MinDays, &rules.MinTallies, &rules.MinActiveDays
+	}
 	var placement savedPlacement
 	err = placement.scan(h.pool.QueryRow(r.Context(), `
 		UPDATE sponsor_placement
 		SET button_enabled=$1, banner_enabled=$2, rotation_seconds=$3, locale_settings=$4,
+			banner_min_days=COALESCE($6, banner_min_days),
+			banner_min_tallies=COALESCE($7, banner_min_tallies),
+			banner_min_active_days=COALESCE($8, banner_min_active_days),
 			updated_at=GREATEST(NOW(), updated_at + INTERVAL '1 microsecond')
 		WHERE singleton AND updated_at=$5
 		RETURNING `+placementColumns, *input.Button.Enabled, *input.Banner.Enabled, input.Banner.RotationSeconds,
-		input.Locales, input.ExpectedUpdatedAt))
+		input.Locales, input.ExpectedUpdatedAt, minDays, minTallies, minActiveDays))
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		httpx.Error(w, http.StatusConflict, "sponsor placement has changed. Refresh the dashboard and try again.")

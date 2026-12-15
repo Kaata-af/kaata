@@ -1208,10 +1208,6 @@ export default function HomeScreen() {
     !batteryDialogOpen &&
     !oemDialogOpen &&
     !bleSettingsDialogOpen;
-  const { ready: sponsorshipReady, placement: sponsorship } = useSponsorPlacement(
-    locale,
-    loaded && !!activeVaultId && !forceUpdate,
-  );
   const showHomeExtras =
     normalCustomerList &&
     !loadError &&
@@ -1234,8 +1230,9 @@ export default function HomeScreen() {
     !notificationInboxVisible &&
     !signOutConfirm &&
     !signingOut;
-  const reviewContext = useMemo(() => {
-    if (!loaded || !self || !currentPeopleScope || !currentVaultScope) return null;
+  const hasSelf = !!self;
+  const homeContext = useMemo(() => {
+    if (!loaded || !hasSelf || !currentPeopleScope || !currentVaultScope) return null;
     try {
       return {
         installId: getInstallIdSync(),
@@ -1245,9 +1242,13 @@ export default function HomeScreen() {
     } catch {
       return null;
     }
-  }, [loaded, self, currentPeopleScope, currentVaultScope, activeAccountId, activeVaultId]);
+  }, [loaded, hasSelf, currentPeopleScope, currentVaultScope, activeAccountId, activeVaultId]);
+  const { ready: sponsorshipReady, placement: sponsorship } = useSponsorPlacement(
+    locale,
+    forceUpdate || loadError ? null : homeContext,
+  );
   const cancelStoreReview = useStoreReviewPrompt({
-    context: reviewContext,
+    context: homeContext,
     ready:
       directionControlsEnabled &&
       !forceUpdate &&

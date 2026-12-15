@@ -13,6 +13,7 @@ import {
   useSponsorPlacement,
   validSponsorUrl,
   type SponsorArtwork,
+  type SponsorEligibility,
   type SponsorPlacement as Placement,
   type SponsorSlide,
 } from "./api";
@@ -23,8 +24,13 @@ const MAX_SLIDES = 8;
 const LANGUAGES = { en: "English", fa: "Dari", ps: "Pashto" } satisfies Record<Lang, string>;
 const languageCodes = Object.keys(LANGUAGES) as Lang[];
 const fieldClass = "block min-w-0 space-y-1.5 text-sm font-medium text-brand-ink";
+const requirements = [
+  { name: "min_days", label: "Full days since onboarding", max: 365 },
+  { name: "min_tallies", label: "Tallies saved", max: 10_000 },
+  { name: "min_active_days", label: "Separate days with saves", max: 365 },
+] as const;
 
-type Editor = { kind: "button" | "banner" | "rotation"; placement: Placement };
+type Editor = { kind: "button" | "banner" | "rotation" | "eligibility"; placement: Placement };
 
 export function SponsorPlacement() {
   const token = useAdminToken();
@@ -58,6 +64,8 @@ export function SponsorPlacement() {
   }
 
   const { button, banner, locales } = placement;
+  const eligibility =
+    editor?.kind === "eligibility" ? editor.placement.banner.eligibility : banner.eligibility;
   const localized = locales[language];
   const languageName = LANGUAGES[language];
   const hasSlides = Object.values(locales).some((settings) => settings.slides.length > 0);
@@ -159,6 +167,49 @@ export function SponsorPlacement() {
           </div>
         )}
       </Card>
+      {eligibility ? (
+        <Card
+          title="When users see banner ads"
+          sub="The banner can appear on the next Home visit after a user meets all three minimums on their phone. Older app versions won’t receive new banners."
+          action={
+            editor?.kind !== "eligibility" && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={locked}
+                onClick={() => edit("eligibility")}
+              >
+                Edit requirements
+              </Button>
+            )
+          }
+        >
+          {editor?.kind === "eligibility" ? (
+            <EligibilityEditor
+              eligibility={eligibility}
+              busy={busy}
+              onCancel={cancel}
+              onSave={(next) =>
+                publish({
+                  ...editor.placement,
+                  banner: { ...editor.placement.banner, eligibility: next },
+                })
+              }
+            />
+          ) : (
+            <dl className="grid gap-3 sm:grid-cols-3">
+              {requirements.map(({ name, label }) => (
+                <div key={name} className="flex items-center justify-between gap-2 sm:block">
+                  <dt className="text-sm text-brand-muted">{label}</dt>
+                  <dd className="text-xl font-semibold tabular-nums text-brand-ink sm:mt-1">
+                    {eligibility[name]}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </Card>
+      ) : null}
       <div role="group" aria-label="App language" className="flex flex-wrap gap-2">
         {languageCodes.map((code) => (
           <Button
@@ -275,6 +326,60 @@ export function SponsorPlacement() {
         )}
       </Card>
     </>
+  );
+}
+
+function EligibilityEditor({
+  eligibility,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  eligibility: SponsorEligibility;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (values: SponsorEligibility) => void;
+}) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const data = new FormData(event.currentTarget);
+    onSave({
+      min_days: Number(data.get("min_days")),
+      min_tallies: Number(data.get("min_tallies")),
+      min_active_days: Number(data.get("min_active_days")),
+    });
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <div className="grid items-end gap-3 sm:grid-cols-3">
+        {requirements.map(({ name, label, max }) => (
+          <label key={name} className={fieldClass}>
+            <span>{label}</span>
+            <Input
+              name={name}
+              type="number"
+              min={1}
+              max={max}
+              step={1}
+              defaultValue={eligibility[name]}
+              required
+              disabled={busy}
+              autoFocus={name === "min_days"}
+            />
+          </label>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={busy}>
+          Save requirements
+        </Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }
 

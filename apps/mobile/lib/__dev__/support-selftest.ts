@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { SUPPORT_SMS_E164, SUPPORT_WHATSAPP_E164 } from "../../constants/env";
 import type { LocaleCode } from "../i18n";
+import type { HomeTallyActivity, StoreReviewContext } from "../store-review";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const language = compileUI("../i18n", {
@@ -170,12 +171,18 @@ async function sponsorPlacementChecks() {
   let path = firstPath;
   let buttonEnabled = true;
   let bannerEnabled = true;
+  const defaults = { min_days: 3, min_tallies: 5, min_active_days: 2 };
+  let eligibility: unknown = defaults;
+  const qualified = { elapsedDays: 3, tallyCount: 5, activeDays: 2 };
+  let activity: HomeTallyActivity | null = qualified;
+  let waitForActivity: Promise<void> | undefined;
   let unavailable = false;
   let waitForArtwork: Promise<void> | undefined;
   let waitForDari: Promise<void> | undefined;
 
   function mountPlacement() {
     const hooks = uiHooks();
+    let context: StoreReviewContext = { installId: "phone", accountId: "first", vaultId: "book" };
     let locale: LocaleCode = "en";
     const intervals = new Set<() => void>();
     let onAppState = (_state: string) => {};
@@ -195,6 +202,13 @@ async function sponsorPlacementChecks() {
         },
         "react-native": { AppState: appState },
         "./api": { getBackendUrl: async () => "https://api.example.invalid/backend/" },
+        "./store-review": {
+          getHomeTallyActivity: async () => {
+            const sample = activity;
+            if (waitForActivity) await waitForActivity;
+            return sample;
+          },
+        },
         "./db": {
           getAppMeta: async () => saved,
           setAppMeta: async (_key: string, value: string) => {
@@ -245,6 +259,7 @@ async function sponsorPlacementChecks() {
               button: { enabled: buttonEnabled, label },
               banner: {
                 enabled: bannerEnabled,
+                eligibility,
                 rotation_seconds: 8,
                 slides: [
                   {
@@ -272,7 +287,7 @@ async function sponsorPlacementChecks() {
     );
     type State = ReturnType<typeof import("../sponsor-placement").useSponsorPlacement>;
     const render = () =>
-      hooks.render(() => placementModule.useSponsorPlacement(locale, true)) as unknown as State;
+      hooks.render(() => placementModule.useSponsorPlacement(locale, context)) as unknown as State;
     const poll = async () => {
       intervals.forEach((callback) => callback());
       await settleUI();
@@ -283,6 +298,10 @@ async function sponsorPlacementChecks() {
       poll,
       intervals,
       unmount: hooks.unmount,
+      switchAccount: (accountId: string | null) => {
+        context = { ...context, accountId };
+        return render().placement;
+      },
       selectLocale: (next: LocaleCode) => {
         locale = next;
         return render().placement;
@@ -311,7 +330,10 @@ async function sponsorPlacementChecks() {
     },
   });
   assert.deepEqual(requests, [
-    { url: "https://api.example.invalid/backend/v1/sponsor-placement?locale=en", tag: undefined },
+    {
+      url: "https://api.example.invalid/backend/v1/sponsor-placement?locale=en&eligibility=1",
+      tag: undefined,
+    },
   ]);
   assert.equal(await home.poll(), initial, "A 304 leaves the original placement untouched");
   assert.equal(requests.at(-1)?.tag, etag);
@@ -322,13 +344,31 @@ async function sponsorPlacementChecks() {
   home.unmount();
   assert.equal(home.intervals.size, 0);
 
+  const currentCache = saved;
+  const legacyCache = JSON.parse(saved!);
+  delete legacyCache.switches.eligibility;
+  delete legacyCache.locales.en.settings.banner.eligibility;
+  saved = JSON.stringify(legacyCache);
+  const upgrade = mountPlacement();
+  upgrade.render();
+  await settleUI();
+  upgrade.render();
+  await settleUI();
+  assert.deepEqual(
+    upgrade.render().placement?.banner.slides,
+    [],
+    "An offline upgrade cannot display ads cached before eligibility checks existed",
+  );
+  upgrade.unmount();
+  saved = currentCache;
+
   const reopened = mountPlacement();
   reopened.render();
   await settleUI();
   assert.deepEqual(
-    reopened.render(),
-    { ready: true, placement: initial },
-    "Cold Home draws saved artwork before the network resolves",
+    reopened.render().placement?.banner.slides,
+    [],
+    "Cold Home waits for local activity before displaying cached artwork",
   );
   await settleUI();
   const offline = reopened.render().placement;
@@ -405,6 +445,49 @@ async function sponsorPlacementChecks() {
   assert.ok(cached.has(pashtoPath) && cached.has(dariPath) && cached.has(nextPath));
   await settleUI();
 
+  // The new rules must apply to every cached locale, even without new artwork.
+  unavailable = false;
+  etag = 'W/"stricter"';
+  eligibility = { ...defaults, min_tallies: 6 };
+  assert.deepEqual((await reopened.poll())?.banner.slides, []);
+  unavailable = true;
+  assert.deepEqual(reopened.selectLocale("fa")?.banner.slides, []);
+  reopened.selectLocale("en");
+  await settleUI();
+  unavailable = false;
+  for (const invalid of [
+    undefined,
+    {},
+    { ...defaults, min_days: 0 },
+    { ...defaults, min_tallies: 1.5 },
+    { ...defaults, min_active_days: "1" },
+  ]) {
+    eligibility = invalid;
+    etag = `W/"invalid-${requests.length}"`;
+    assert.deepEqual((await reopened.poll())?.banner.slides, [], "Invalid rules hide cached ads");
+  }
+  eligibility = defaults;
+  etag = 'W/"restored"';
+  assert.equal((await reopened.poll())?.banner.slides.length, 1);
+  unavailable = true;
+  const stale = deferred<void>();
+  waitForActivity = stale.promise;
+  assert.deepEqual(
+    reopened.switchAccount("second")?.banner.slides,
+    [],
+    "A new account never flashes the previous user's banner",
+  );
+  waitForActivity = undefined;
+  activity = null;
+  reopened.switchAccount(null);
+  stale.resolve();
+  await settleUI();
+  assert.deepEqual(
+    reopened.render().placement?.banner.slides,
+    [],
+    "Late activity for the old account cannot enable cached ads",
+  );
+
   unavailable = false;
   etag = 'W/"off"';
   bannerEnabled = false;
@@ -418,6 +501,50 @@ async function sponsorPlacementChecks() {
     "A confirmed global hide applies to offline language switches",
   );
   reopened.unmount();
+
+  cached.clear();
+  downloads.length = 0;
+  saved = null;
+  unavailable = false;
+  buttonEnabled = bannerEnabled = true;
+  etag = 'W/"new"';
+  activity = { elapsedDays: 0, tallyCount: 0, activeDays: 0 };
+  const fresh = mountPlacement();
+  fresh.render();
+  await settleUI();
+  fresh.render();
+  await settleUI();
+  assert.equal(fresh.render().placement?.button.enabled, true);
+  assert.deepEqual(fresh.render().placement?.banner.slides, []);
+  for (const sample of [
+    { ...qualified, elapsedDays: 2 },
+    { ...qualified, tallyCount: 4 },
+    { ...qualified, tallyCount: 50, activeDays: 1 },
+  ]) {
+    activity = sample;
+    fresh.appState("background");
+    fresh.appState("active");
+    await settleUI();
+    assert.deepEqual(fresh.render().placement?.banner.slides, []);
+  }
+  activity = qualified;
+  assert.deepEqual(
+    (await fresh.poll())?.banner.slides,
+    [],
+    "Polling does not qualify a user during a visit",
+  );
+  assert.deepEqual(downloads, [], "No artwork downloads while a user is getting started");
+  fresh.appState("background");
+  fresh.appState("active");
+  await settleUI();
+  assert.equal(requests.at(-1)?.tag, etag);
+  assert.deepEqual(downloads, [[nextPath]]);
+  assert.equal(
+    fresh.render().placement?.banner.slides.length,
+    1,
+    "A later visit downloads and shows the first ad even on a 304",
+  );
+  fresh.unmount();
 }
 
 async function sponsorCarouselChecks() {

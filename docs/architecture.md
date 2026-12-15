@@ -111,6 +111,30 @@ The mobile app's local SQLite has an `app_meta` key-value table that holds:
 - `dismissed_update_version` — last version the user explicitly dismissed; banner stays hidden until a newer version arrives
 - `dismissed_announcement_id` — last announcement id the user explicitly dismissed
 
+## Home sponsor banners
+
+Admin → Sponsorships controls banner visibility, artwork, and three minimums
+shared by all languages. The defaults are three full days after onboarding,
+five successful tally saves and two separate days with saves. All three must
+be met on a subsequent Home visit. The promotion proposal button has its own
+visibility switch and does not count as a banner.
+
+Home samples the phone's local tally activity on focus and return to the
+foreground. The first usable Home visit starts the grace period. On upgrades,
+an earlier recorded save can establish prior use. The counters share the
+successful new-entry signal with store reviews, across books for the current
+account and installation. Synced history, edits, pending or refused entries,
+duplicates and saves with warnings don't advance them. Switching accounts
+resets activity and preserves the store's review request limits.
+
+The app requests `GET /v1/sponsor-placement?locale=en&eligibility=1` without
+sending identifiers, dates or save counts. It checks `banner.eligibility`
+before fetching artwork or displaying cached slides. Missing or invalid
+rules keep the banner hidden. Changing a threshold updates the ETag, and
+the latest settings apply to cached content in all languages. Clients
+without `eligibility=1` receive a disabled banner and no slides. A legacy
+phone can still show previously cached artwork until its next refresh.
+
 ## Historical v0 scope
 
 Ledger data (shopkeeper, customers, entries) is **never** sent to the backend. Only the install ID, app version, platform, and locale leave the device. The backend has no schema for ledger data in v0.

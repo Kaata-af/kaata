@@ -339,9 +339,15 @@ export const useAdminToken = () => useContext(AdminTokenContext);
 
 export type SponsorArtwork = { image_url: string; aspect_ratio: number };
 export type SponsorSlide = SponsorArtwork & { destination_url: string };
+export type SponsorEligibility = {
+  min_days: number;
+  min_tallies: number;
+  min_active_days: number;
+};
 export type SponsorPlacement = {
   button: { enabled: boolean };
-  banner: { enabled: boolean; rotation_seconds: number };
+  // Older servers reject unknown fields. Only offer the editor once the server sends rules.
+  banner: { enabled: boolean; rotation_seconds: number; eligibility?: SponsorEligibility };
   locales: Record<Lang, { button_label: string; slides: SponsorSlide[] }>;
   updated_at: string;
 };

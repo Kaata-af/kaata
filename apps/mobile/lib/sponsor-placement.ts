@@ -5,6 +5,11 @@ import { getBackendUrl } from "./api";
 import { getAppMeta, setAppMeta } from "./db";
 import type { LocaleCode } from "./i18n";
 import { cachedSponsorArtwork, stageSponsorArtwork } from "./sponsor-artwork-cache";
+import {
+  getHomeTallyActivity,
+  type HomeTallyActivity,
+  type StoreReviewContext,
+} from "./store-review";
 
 export type SponsorSlide = { image_url: string; destination_url: string; aspect_ratio: number };
 
@@ -13,8 +18,10 @@ type SponsorPlacement = {
   banner: { enabled: boolean; rotation_seconds: number; slides: SponsorSlide[] };
 };
 
-type PlacementSnapshot = { etag: string | null; settings: SponsorPlacement };
-type PlacementSwitches = { button: boolean; banner: boolean };
+type Eligibility = { min_days: number; min_tallies: number; min_active_days: number };
+type PlacementSettings = SponsorPlacement & { banner: { eligibility: Eligibility | null } };
+type PlacementSnapshot = { etag: string | null; settings: PlacementSettings };
+type PlacementSwitches = { button: boolean; banner: boolean; eligibility: Eligibility | null };
 type Locales<T> = Partial<Record<LocaleCode, T>>;
 type PlacementCache = {
   backend: string;
@@ -39,8 +46,33 @@ function isWebDestination(value: unknown): value is string {
   );
 }
 
-function parsePlacement(data: unknown): SponsorPlacement {
-  const placement = data as Partial<SponsorPlacement> | null;
+function parseEligibility(value: unknown): Eligibility | null {
+  const rules = value as Eligibility | null;
+  const within = (n: number, max: number) => Number.isInteger(n) && n >= 1 && n <= max;
+  if (
+    !rules ||
+    !within(rules.min_days, 365) ||
+    !within(rules.min_tallies, 10_000) ||
+    !within(rules.min_active_days, 365)
+  )
+    return null;
+  return rules;
+}
+
+function canShowBanner(switches: PlacementSwitches, activity: HomeTallyActivity | null) {
+  const rules = switches.eligibility;
+  return (
+    switches.banner &&
+    !!rules &&
+    !!activity &&
+    activity.elapsedDays >= rules.min_days &&
+    activity.tallyCount >= rules.min_tallies &&
+    activity.activeDays >= rules.min_active_days
+  );
+}
+
+function parsePlacement(data: unknown): PlacementSettings {
+  const placement = data as Partial<PlacementSettings> | null;
   if (
     typeof placement?.button?.enabled !== "boolean" ||
     typeof placement.button.label !== "string" ||
@@ -73,6 +105,7 @@ function parsePlacement(data: unknown): SponsorPlacement {
     button: { enabled: placement.button.enabled, label: placement.button.label.trim() },
     banner: {
       enabled: placement.banner.enabled,
+      eligibility: parseEligibility(placement.banner.eligibility),
       slides,
       rotation_seconds: Number.isInteger(seconds) && seconds >= 3 && seconds <= 30 ? seconds : 6,
     },
@@ -87,7 +120,8 @@ function displayPlacement(backend: string, settings: SponsorPlacement): SponsorP
   return {
     button: settings.button,
     banner: {
-      ...settings.banner,
+      enabled: settings.banner.enabled,
+      rotation_seconds: settings.banner.rotation_seconds,
       slides: settings.banner.slides.flatMap((slide) => {
         const local = cachedSponsorArtwork(backend, slide.image_url);
         return local ? [{ ...slide, image_url: local }] : [];
@@ -116,7 +150,8 @@ function readCache(backend: string, raw: string): PlacementCache | null {
       // A bad entry for one locale does not discard the other saved artwork.
     }
   }
-  return { backend, switches: saved.switches, locales };
+  const switches = { ...saved.switches, eligibility: parseEligibility(saved.switches.eligibility) };
+  return { backend, switches, locales };
 }
 
 function same<T>(left: T, right: T) {
@@ -124,9 +159,13 @@ function same<T>(left: T, right: T) {
 }
 
 /** Refresh independently of check-in, without sending any account or device data. */
-export function useSponsorPlacement(locale: LocaleCode, enabled: boolean) {
+export function useSponsorPlacement(locale: LocaleCode, context: StoreReviewContext | null) {
   const [ready, setReady] = useState(false);
   const [view, setView] = useState<PlacementView>({ switches: null, locales: {} });
+  const [visit, setVisit] = useState<{
+    context: StoreReviewContext;
+    activity: HomeTallyActivity | null;
+  } | null>(null);
   const cache = useRef<PlacementCache | null>(null);
   const persistQueue = useRef(Promise.resolve());
 
@@ -158,7 +197,9 @@ export function useSponsorPlacement(locale: LocaleCode, enabled: boolean) {
 
   useFocusEffect(
     useCallback(() => {
-      if (!enabled || !ready) return;
+      if (!context || !ready) return;
+      let generation = 0;
+      let activity: HomeTallyActivity | null = null;
       let request: AbortController | null = null;
 
       const cancel = () => {
@@ -207,14 +248,17 @@ export function useSponsorPlacement(locale: LocaleCode, enabled: boolean) {
             setView({ switches: null, locales: {} });
           }
           const previous = cache.current?.locales[locale];
-          const response = await fetch(`${backend}/v1/sponsor-placement?locale=${locale}`, {
-            headers: {
-              Accept: "application/json",
-              ...(previous?.etag ? { "If-None-Match": previous.etag } : {}),
+          const response = await fetch(
+            `${backend}/v1/sponsor-placement?locale=${locale}&eligibility=1`,
+            {
+              headers: {
+                Accept: "application/json",
+                ...(previous?.etag ? { "If-None-Match": previous.etag } : {}),
+              },
+              cache: "no-store",
+              signal: controller.signal,
             },
-            cache: "no-store",
-            signal: controller.signal,
-          });
+          );
           let next: PlacementSnapshot;
           if (response.status === 304 && previous) next = previous;
           else {
@@ -224,14 +268,17 @@ export function useSponsorPlacement(locale: LocaleCode, enabled: boolean) {
           }
           if (request !== controller) return;
 
-          const paths = artworkPaths(next.settings);
-          const retained = Object.values(cache.current?.locales ?? {}).flatMap(({ settings }) =>
-            artworkPaths(settings),
-          );
           const switches = {
             button: next.settings.button.enabled,
             banner: next.settings.banner.enabled,
+            eligibility: next.settings.banner.eligibility,
           };
+          // Keep the rules and ETag while waiting. A later qualified visit
+          // can fetch the artwork even when the settings return a 304.
+          const paths = canShowBanner(switches, activity) ? artworkPaths(next.settings) : [];
+          const retained = Object.values(cache.current?.locales ?? {}).flatMap(({ settings }) =>
+            artworkPaths(settings),
+          );
           const needsArtwork = paths.some(
             (path) => !retained.includes(path) || !cachedSponsorArtwork(backend, path),
           );
@@ -272,21 +319,38 @@ export function useSponsorPlacement(locale: LocaleCode, enabled: boolean) {
         }
       };
 
-      void refresh();
+      // Freeze activity for this Home visit. A timer refresh can hide a
+      // placement but can't count time spent idling here as a new visit.
+      const enterHome = async () => {
+        const current = ++generation;
+        cancel();
+        const sample = await getHomeTallyActivity(context).catch(() => null);
+        if (generation !== current) return;
+        activity = sample;
+        setVisit({ context, activity });
+        void refresh();
+      };
+      void enterHome();
       const timer = setInterval(() => void refresh(), REFRESH_MS);
       const subscription = AppState.addEventListener("change", (state) => {
-        if (state === "active") void refresh();
-        else cancel();
+        if (state === "active") void enterHome();
+        else {
+          generation++;
+          cancel();
+        }
       });
       return () => {
+        generation++;
         subscription.remove();
         clearInterval(timer);
         cancel();
       };
-    }, [enabled, locale, ready]),
+    }, [context, locale, ready]),
   );
   const active = view.locales[locale];
   const switches = view.switches;
+  const showBanner =
+    !!switches && canShowBanner(switches, visit?.context === context ? visit.activity : null);
   const placement = useMemo(() => {
     if (!active || !switches) return null;
     const button =
@@ -294,14 +358,10 @@ export function useSponsorPlacement(locale: LocaleCode, enabled: boolean) {
         ? active.button
         : { ...active.button, enabled: switches.button };
     const banner =
-      active.banner.enabled === switches.banner
+      showBanner || !active.banner.enabled
         ? active.banner
-        : {
-            ...active.banner,
-            enabled: switches.banner,
-            slides: switches.banner ? active.banner.slides : [],
-          };
+        : { ...active.banner, enabled: false, slides: [] };
     return button === active.button && banner === active.banner ? active : { button, banner };
-  }, [active, switches]);
-  return { ready, placement: enabled ? placement : null };
+  }, [active, switches, showBanner]);
+  return { ready, placement: context ? placement : null };
 }

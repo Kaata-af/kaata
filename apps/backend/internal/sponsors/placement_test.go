@@ -59,14 +59,15 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 	pool := testutil.ConnectTestDB(t)
 	h := NewHandler(pool)
 	const (
-		publicPath = "/v1/sponsor-placement"
-		adminPath  = "/v1/admin/sponsor-placement"
-		uploadPath = "/v1/admin/sponsor-images"
-		key        = "test-admin-key"
+		publicRoute = "/v1/sponsor-placement"
+		publicPath  = publicRoute + "?eligibility=1"
+		adminPath   = "/v1/admin/sponsor-placement"
+		uploadPath  = "/v1/admin/sponsor-images"
+		key         = "test-admin-key"
 	)
 	router := chi.NewRouter()
 	router.Use(httpx.CORS)
-	router.Get(publicPath, h.SponsorPlacement)
+	router.Get(publicRoute, h.SponsorPlacement)
 	router.Get(sponsorImagePath+"{digest}", h.ServeSponsorImage)
 	router.Head(sponsorImagePath+"{digest}", h.ServeSponsorImage)
 	router.Group(func(admin chi.Router) {
@@ -153,11 +154,11 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 		}
 		return uploaded.ImageURL
 	}
-	save := func(placement savedPlacement, wantStatus int) {
+	saveWithBanner := func(placement savedPlacement, banner any, wantStatus int) {
 		t.Helper()
 		body, err := json.Marshal(map[string]any{
 			"button":              placement.Button,
-			"banner":              placement.Banner,
+			"banner":              banner,
 			"locales":             placement.Locales,
 			"expected_updated_at": placement.UpdatedAt,
 		})
@@ -168,6 +169,10 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+key)
 		request(req, wantStatus)
 	}
+	save := func(placement savedPlacement, wantStatus int) {
+		t.Helper()
+		saveWithBanner(placement, placement.Banner, wantStatus)
+	}
 
 	request(httptest.NewRequest(http.MethodGet, adminPath, nil), http.StatusUnauthorized)
 	upload(320, 50, "wrong-key", http.StatusUnauthorized)
@@ -175,6 +180,10 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 	initial := readPublic(publicPath)
 	if !initial.Button.Enabled || initial.Button.Label != "" || initial.Banner.Enabled || initial.Banner.RotationSeconds != 6 || initial.Banner.Slides == nil {
 		t.Fatalf("unexpected initial public settings: %+v", initial)
+	}
+	defaults := bannerEligibility{MinDays: 3, MinTallies: 5, MinActiveDays: 2}
+	if initial.Banner.Eligibility == nil || *initial.Banner.Eligibility != defaults || readAdmin().Banner.Eligibility != defaults {
+		t.Fatal("unexpected initial eligibility requirements")
 	}
 	preflight := request(httptest.NewRequest(http.MethodOptions, publicPath, nil), http.StatusNoContent)
 	if !strings.Contains(preflight.Header().Get("Access-Control-Allow-Headers"), "If-None-Match") {
@@ -239,11 +248,11 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 	if readPublic(publicPath).Banner.Slides[1].AspectRatio != legacyArtworkRatio || readAdmin().Locales["en"].Slides[1].AspectRatio != legacyArtworkRatio {
 		t.Fatal("expected prior slides without ratio metadata to retain the original proportions")
 	}
-	dari := readPublic(publicPath + "?locale=fa")
+	dari := readPublic(publicPath + "&locale=fa")
 	if dari.Button.Label != "همکاری با کاته" || len(dari.Banner.Slides) != 1 || dari.Banner.Slides[0].DestinationURL != "https://example.test/dari" {
 		t.Fatalf("expected the Dari label and link: %+v", dari)
 	}
-	pashto := readPublic(publicPath + "?locale=ps")
+	pashto := readPublic(publicPath + "&locale=ps")
 	if pashto.Button.Label != "له کاټه سره کار" || !pashto.Banner.Enabled || pashto.Banner.Slides == nil || len(pashto.Banner.Slides) != 0 {
 		t.Fatalf("empty Pashto banner should not fall back to English artwork: %+v", pashto)
 	}
@@ -251,14 +260,45 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 	if publishedTag == initialTag {
 		t.Fatal("publishing slides did not invalidate the cached placement")
 	}
-	readPublicTag(publicPath+"?locale=invalid", publishedTag, http.StatusNotModified)
-	dariTag := readPublicTag(publicPath+"?locale=fa", publishedTag, http.StatusOK)
+	for _, path := range []string{publicRoute, publicRoute + "?eligibility=0", publicRoute + "?eligibility=unknown"} {
+		legacy := readPublic(path)
+		if legacy.Button != published.Button || legacy.Banner.Enabled || legacy.Banner.Slides == nil || len(legacy.Banner.Slides) != 0 {
+			t.Fatalf("legacy app received banner content or a different button: %+v", legacy)
+		}
+		readPublicTag(path, publishedTag, http.StatusOK)
+	}
+	readPublicTag(publicPath+"&locale=invalid", publishedTag, http.StatusNotModified)
+	dariTag := readPublicTag(publicPath+"&locale=fa", publishedTag, http.StatusOK)
 	editDari := readAdmin()
 	editDari.Locales["fa"].Slides[0].DestinationURL = "https://example.test/dari-new"
 	save(editDari, http.StatusOK)
-	readPublicTag(publicPath+"?locale=en", publishedTag, http.StatusNotModified)
-	readPublicTag(publicPath+"?locale=fa", dariTag, http.StatusOK)
+	readPublicTag(publicPath+"&locale=en", publishedTag, http.StatusNotModified)
+	readPublicTag(publicPath+"&locale=fa", dariTag, http.StatusOK)
 	save(readAdmin(), http.StatusOK)
+	readPublicTag(publicPath, publishedTag, http.StatusNotModified)
+
+	settings := readAdmin()
+	for _, invalid := range []bannerEligibility{{0, 5, 2}, {366, 5, 2}, {3, 0, 2}, {3, 10001, 2}, {3, 5, 0}, {3, 5, 366}} {
+		settings.Banner.Eligibility = invalid
+		save(settings, http.StatusBadRequest)
+	}
+	custom := bannerEligibility{MinDays: 7, MinTallies: 12, MinActiveDays: 4}
+	settings.Banner.Eligibility = custom
+	save(settings, http.StatusOK)
+	publishedTag = readPublicTag(publicPath, publishedTag, http.StatusOK)
+	for _, locale := range placementLocales {
+		banner := readPublic(publicPath + "&locale=" + locale).Banner
+		if banner.Eligibility == nil || *banner.Eligibility != custom {
+			t.Fatalf("missing new eligibility settings in %s", locale)
+		}
+	}
+	// An old admin form can still edit a label without resetting the new settings.
+	older := readAdmin()
+	older.Locales["fa"].ButtonLabel = "Updated"
+	saveWithBanner(older, map[string]any{"enabled": true, "rotation_seconds": 8}, http.StatusOK)
+	if current := readAdmin(); current.Banner.Eligibility != custom || current.Locales["fa"].ButtonLabel != "Updated" {
+		t.Fatalf("legacy admin save lost settings: %+v", current)
+	}
 	readPublicTag(publicPath, publishedTag, http.StatusNotModified)
 	paused := readAdmin()
 	paused.Button.Enabled = true
@@ -284,7 +324,7 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 	pashtoOnly.Locales["fa"].Slides = nil
 	pashtoOnly.Locales["ps"].Slides = []placementSlide{{ImageURL: second, DestinationURL: "https://example.test/pashto"}}
 	save(pashtoOnly, http.StatusOK)
-	pashto = readPublic(publicPath + "?locale=ps")
+	pashto = readPublic(publicPath + "&locale=ps")
 	if !pashto.Banner.Enabled || len(pashto.Banner.Slides) != 1 || pashto.Banner.Slides[0].DestinationURL != "https://example.test/pashto" || len(readPublic(publicPath).Banner.Slides) != 0 {
 		t.Fatalf("Pashto-only art was not isolated: %+v", pashto)
 	}
