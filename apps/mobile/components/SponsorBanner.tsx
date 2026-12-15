@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ScrollViewInstance, ViewInstance } from "react-native";
 import {
   Animated,
   AppState,
@@ -17,20 +18,44 @@ import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { t } from "../lib/i18n";
 import { useReducedMotion } from "../lib/reduced-motion";
+import { recordSponsorEvent } from "../lib/sponsor-analytics";
 import type { SponsorSlide } from "../lib/sponsor-placement";
 import { space, typography } from "../lib/tokens";
 import { useToast } from "./Toast";
+
+// Leaving a phone idle through more rotation loops adds no impressions.
+function recordImpression(seen: Set<string>, id: string) {
+  if (seen.has(id)) return;
+  seen.add(id);
+  recordSponsorEvent(id, "impression");
+}
+
+function isHalfVisible(frame: ViewInstance | null, viewport: ScrollViewInstance | null) {
+  if (!frame || !viewport) return false;
+  const ad = frame.getBoundingClientRect();
+  const list = viewport.getBoundingClientRect();
+  if (ad.width <= 0 || ad.height <= 0) return false;
+  const width = Math.min(ad.right, list.right) - Math.max(ad.left, list.left);
+  const height = Math.min(ad.bottom, list.bottom) - Math.max(ad.top, list.top);
+  return width > 0 && height > 0 && width * height >= ad.width * ad.height * 0.5;
+}
 
 export function SponsorBanner({
   slides,
   rotationSeconds,
   separated,
   interactive = true,
+  seen,
+  viewport,
+  checkVisibility,
 }: {
   slides: readonly SponsorSlide[];
   rotationSeconds: number;
   separated: boolean;
   interactive?: boolean;
+  seen: React.RefObject<Set<string>>;
+  viewport: React.RefObject<ScrollViewInstance | null>;
+  checkVisibility: React.RefObject<(() => void) | null>;
 }) {
   const [width, setWidth] = useState(0);
   const [{ index, slot }, setActive] = useState({ index: 0, slot: 0 });
@@ -50,6 +75,7 @@ export function SponsorBanner({
   );
   const transition = useRef<Animated.CompositeAnimation | null>(null);
   const opening = useRef(false);
+  const frame = useRef<ViewInstance>(null);
   const isRTL = useIsRTL();
   const reducedMotion = useReducedMotion();
   const focused = useIsFocused();
@@ -65,6 +91,7 @@ export function SponsorBanner({
   const nextIndex = next ? slides.indexOf(next) : -1;
   const ready = !!current && loaded[slot] === current.image_url;
   const nextReady = !!next && loaded[nextSlot] === next.image_url;
+  const trackingId = current?.tracking_id;
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", setAppState);
@@ -80,6 +107,33 @@ export function SponsorBanner({
       animation?.stop();
     };
   }, [current, next, positions, slot, nextSlot]);
+
+  useLayoutEffect(() => {
+    const visit = seen.current;
+    if (!trackingId || visit.has(trackingId) || !canInteract || !ready || width <= 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const visible = () =>
+      !transition.current && interaction.current && isHalfVisible(frame.current, viewport.current);
+    const check = () => {
+      if (visit.has(trackingId)) return;
+      if (!visible()) {
+        clearTimeout(timer);
+        timer = undefined;
+      } else if (timer === undefined) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          if (visible()) recordImpression(visit, trackingId);
+        }, 1_000);
+      }
+    };
+    // Respond to Home scroll and layout events without rerendering the list.
+    checkVisibility.current = check;
+    check();
+    return () => {
+      clearTimeout(timer);
+      if (checkVisibility.current === check) checkVisibility.current = null;
+    };
+  }, [canInteract, checkVisibility, ready, seen, trackingId, viewport, width]);
 
   useLayoutEffect(() => {
     if (!canInteract || !ready || !nextReady || width <= 0) return;
@@ -148,6 +202,7 @@ export function SponsorBanner({
         <Text style={[styles.disclosureText, textDir(isRTL)]}>{adLabel}</Text>
       </View>
       <View
+        ref={frame}
         testID="home-sponsor-banner-frame"
         onLayout={({ nativeEvent }) => {
           if (width !== nativeEvent.layout.width) setWidth(nativeEvent.layout.width);
@@ -163,13 +218,20 @@ export function SponsorBanner({
           style={StyleSheet.absoluteFill}
           onPress={async () => {
             if (!interaction.current || transition.current || opening.current || !ready) return;
+            // Opening the browser can background the app before openURL resolves.
+            const visit = seen.current;
             opening.current = true;
             try {
               await Linking.openURL(current.destination_url);
             } catch {
               toast.push(t("sponsorBanner.openFailed"), "error");
+              return;
             } finally {
               opening.current = false;
+            }
+            if (trackingId) {
+              recordImpression(visit, trackingId);
+              recordSponsorEvent(trackingId, "click");
             }
           }}
         >

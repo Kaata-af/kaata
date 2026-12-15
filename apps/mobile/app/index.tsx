@@ -1243,10 +1243,11 @@ export default function HomeScreen() {
       return null;
     }
   }, [loaded, hasSelf, currentPeopleScope, currentVaultScope, activeAccountId, activeVaultId]);
-  const { ready: sponsorshipReady, placement: sponsorship } = useSponsorPlacement(
-    locale,
-    forceUpdate || loadError ? null : homeContext,
-  );
+  const {
+    ready: sponsorshipReady,
+    placement: sponsorship,
+    seenBanners,
+  } = useSponsorPlacement(locale, forceUpdate || loadError ? null : homeContext);
   const cancelStoreReview = useStoreReviewPrompt({
     context: homeContext,
     ready:
@@ -2225,13 +2226,16 @@ export default function HomeScreen() {
                   controls={inlineControls}
                   renderFirstCustomerRow={
                     showHomeExtras && sponsorship?.banner.slides.length
-                      ? (hasFollowingRows) => (
+                      ? (hasFollowingRows, checkVisibility) => (
                           <SponsorBanner
                             key={JSON.stringify(sponsorship.banner.slides)}
                             slides={sponsorship.banner.slides}
                             rotationSeconds={sponsorship.banner.rotation_seconds}
                             separated={hasFollowingRows}
                             interactive={sponsorshipInteractive}
+                            seen={seenBanners}
+                            viewport={homeScrollRef}
+                            checkVisibility={checkVisibility}
                           />
                         )
                       : undefined
@@ -2829,7 +2833,10 @@ function HomePage(
       onToggleSettled: () => void;
       filtered: boolean;
       controls: React.ReactNode;
-      renderFirstCustomerRow?: (hasFollowingRows: boolean) => React.ReactNode;
+      renderFirstCustomerRow?: (
+        hasFollowingRows: boolean,
+        checkVisibility: React.RefObject<(() => void) | null>,
+      ) => React.ReactNode;
       discovery?: React.ReactNode;
       friends?: React.ReactNode;
       discoveryActive?: boolean;
@@ -2856,9 +2863,10 @@ function HomePage(
   );
   const firstRowInSettled =
     props.people.length === 0 && props.settledExpanded && props.settledPeople.length > 0;
+  const checkVisibility = useRef<(() => void) | null>(null);
   const activeLeadingRow = firstRowInSettled
     ? undefined
-    : props.renderFirstCustomerRow?.(props.people.length > 0);
+    : props.renderFirstCustomerRow?.(props.people.length > 0, checkVisibility);
   const [selectionSize, setSelectionSize] = useState({ scope: props.scrollScope, height: 0 });
   const selectionLayout = useRef({
     scope: props.scrollScope,
@@ -2925,8 +2933,11 @@ function HomePage(
           alwaysBounceVertical
           overScrollMode="always"
           stickyHeaderIndices={[1]}
+          onLayout={() => checkVisibility.current?.()}
+          onContentSizeChange={() => checkVisibility.current?.()}
           onScroll={(event) => {
             if (props.active) props.onScrollOffset(Math.max(0, event.nativeEvent.contentOffset.y));
+            checkVisibility.current?.();
           }}
           scrollEventThrottle={64}
           keyboardShouldPersistTaps="always"
@@ -3006,7 +3017,11 @@ function HomePage(
                 key="settled"
                 {...props}
                 people={props.settledPeople}
-                leadingRow={firstRowInSettled ? props.renderFirstCustomerRow?.(true) : undefined}
+                leadingRow={
+                  firstRowInSettled
+                    ? props.renderFirstCustomerRow?.(true, checkVisibility)
+                    : undefined
+                }
                 showDirection
                 separated={props.people.length > 0}
               />

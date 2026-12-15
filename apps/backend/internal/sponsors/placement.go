@@ -27,6 +27,7 @@ type placementSlide struct {
 	ImageURL       string  `json:"image_url"`
 	DestinationURL string  `json:"destination_url"`
 	AspectRatio    float64 `json:"aspect_ratio"`
+	TrackingID     string  `json:"tracking_id,omitempty"`
 }
 
 type bannerEligibility struct {
@@ -202,6 +203,7 @@ func (in *placementInput) normalize() ([]string, error) {
 		}
 		for i := range content.Slides {
 			slide := &content.Slides[i]
+			slide.TrackingID = "" // The database assigns this when the placement is saved.
 			slide.DestinationURL = strings.TrimSpace(slide.DestinationURL)
 			if !validWebURL(slide.DestinationURL) {
 				return nil, errors.New("each slide needs a valid HTTP or HTTPS destination URL of at most 2048 bytes")

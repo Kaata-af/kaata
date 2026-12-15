@@ -9,8 +9,7 @@ update this and the Play form together. Source of truth is the code, not this fi
 match the form saved for review. The changes are ready in Publishing overview;
 saving the form does not mean Google has approved it.
 
-**Four collection channels** (⚠️ corrected from the earlier draft — the check-in is
-NOT anonymous, and there is a third, offline path; the fourth arrived with mutual tabs):
+**Collection channels**
 
 1. **Check-in** — `POST /v1/check-in`, every launch, **no opt-out → "required"**.
    Carries install/usage/diagnostics **AND the shopkeeper's own `self_name` /
@@ -47,6 +46,15 @@ NOT anonymous, and there is a third, offline path; the fourth arrived with mutua
    a side has no remaining authorized representative and retires invitations; it
    never accepts, rejects, cancels or settles entries. This is a product retention
    design, not a legal conclusion that all such data may be kept indefinitely.
+
+5. **Home banner reporting** (added 15 December 2026 for the next mobile release).
+   Updated apps automatically send impressions and successful link openings to
+   `POST /v1/sponsor-events`, including in Ninja mode. Reports contain the banner
+   ID, event time, event kind, a random event UUID and a separate random viewer
+   UUID for this installation. The server stores the viewer hash and removes
+   events older than 90 days daily. Reporting has no account link or advertising
+   SDK. The destination receives no viewer ID. Review the app interaction and
+   identifier disclosures for ad measurement in both stores before release.
 
 So a user who never signs in **still transmits** their own name/phone/shop (check-in),
 crash+IP telemetry, and — if they use the share — a customer's ledger. **We collect
@@ -155,7 +163,7 @@ Google's definitions exclude purely on-device processing. (Verified:
 
 ### App activity
 
-- [ ] App interactions — **✅ Yes** (installation-linked usage counters: entries created, customers added, shares sent, has-onboarded)
+- [ ] App interactions — **✅ Yes** (usage counters and, on updated apps, banner impressions and link opens)
 - [ ] Other user-generated content — **✅ Yes** (transaction **notes**, shop/vault name)
 - In-app search history — No · Installed apps — No · Other actions — No (folds into App interactions)
 
@@ -217,8 +225,8 @@ No data sold; no ad/analytics SDKs.
 
 | Data type                                                      | Purpose(s) saved in Play Console                                                 | Collection is…                                                                   |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Device or other IDs (`install_id`, IP)                         | App functionality, Analytics, Fraud prevention, security and compliance          | **Required** (automatic check-in)                                                |
-| App activity → App interactions (usage counters)               | Analytics                                                                        | **Required** (automatic)                                                         |
+| Device or other IDs (`install_id`, IP, banner reporting ID)     | App functionality, Analytics, Fraud prevention, security and compliance          | **Required** (automatic)                                                         |
+| App activity → App interactions (usage counters, banner events) | Analytics                                                                        | **Required** (automatic)                                                         |
 | App info & performance → Diagnostics                           | App functionality, Analytics                                                     | **Required** (automatic)                                                         |
 | App info & performance → Crash logs                            | Analytics                                                                        | **Required** (automatic)                                                         |
 | Personal info → **Name**                                       | App functionality, Analytics, Account management, Developer communications       | **Required** (own name via check-in — no opt-out)                                |

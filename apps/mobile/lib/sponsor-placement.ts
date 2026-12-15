@@ -4,6 +4,7 @@ import { AppState } from "react-native";
 import { getBackendUrl } from "./api";
 import { getAppMeta, setAppMeta } from "./db";
 import type { LocaleCode } from "./i18n";
+import { flushSponsorEvents } from "./sponsor-analytics";
 import { cachedSponsorArtwork, stageSponsorArtwork } from "./sponsor-artwork-cache";
 import {
   getHomeTallyActivity,
@@ -11,7 +12,12 @@ import {
   type StoreReviewContext,
 } from "./store-review";
 
-export type SponsorSlide = { image_url: string; destination_url: string; aspect_ratio: number };
+export type SponsorSlide = {
+  image_url: string;
+  destination_url: string;
+  aspect_ratio: number;
+  tracking_id?: string;
+};
 
 type SponsorPlacement = {
   button: { enabled: boolean; label: string };
@@ -94,6 +100,9 @@ function parsePlacement(data: unknown): PlacementSettings {
           {
             image_url: slide.image_url,
             destination_url: slide.destination_url,
+            ...(typeof slide.tracking_id === "string" && /^[a-f0-9]{64}$/.test(slide.tracking_id)
+              ? { tracking_id: slide.tracking_id }
+              : {}),
             aspect_ratio:
               Number.isFinite(ratio) && ratio >= 2 && ratio <= 2048 ? ratio : ORIGINAL_ASPECT_RATIO,
           },
@@ -145,7 +154,13 @@ function readCache(backend: string, raw: string): PlacementCache | null {
     if (!entry) continue;
     try {
       const settings = parsePlacement(entry.settings);
-      locales[locale] = { settings, etag: typeof entry.etag === "string" ? entry.etag : null };
+      // Older readers could save the latest ETag but discard the IDs. Fetch
+      // the full response once on upgrade without evicting offline artwork.
+      const complete = settings.banner.slides.every((slide) => slide.tracking_id);
+      locales[locale] = {
+        settings,
+        etag: complete && typeof entry.etag === "string" ? entry.etag : null,
+      };
     } catch {
       // A bad entry for one locale does not discard the other saved artwork.
     }
@@ -167,6 +182,8 @@ export function useSponsorPlacement(locale: LocaleCode, context: StoreReviewCont
     activity: HomeTallyActivity | null;
   } | null>(null);
   const cache = useRef<PlacementCache | null>(null);
+  // Search and selection temporarily unmount the carousel within one visit.
+  const seenBanners = useRef(new Set<string>());
   const persistQueue = useRef(Promise.resolve());
 
   useEffect(() => {
@@ -234,6 +251,7 @@ export function useSponsorPlacement(locale: LocaleCode, context: StoreReviewCont
       };
       const refresh = async () => {
         if (request || (AppState.currentState && AppState.currentState !== "active")) return;
+        flushSponsorEvents();
         const controller = new AbortController();
         request = controller;
         const expire = () => {
@@ -332,18 +350,20 @@ export function useSponsorPlacement(locale: LocaleCode, context: StoreReviewCont
       };
       void enterHome();
       const timer = setInterval(() => void refresh(), REFRESH_MS);
+      const leaveHome = () => {
+        generation++;
+        cancel();
+        seenBanners.current = new Set();
+        flushSponsorEvents();
+      };
       const subscription = AppState.addEventListener("change", (state) => {
         if (state === "active") void enterHome();
-        else {
-          generation++;
-          cancel();
-        }
+        else leaveHome();
       });
       return () => {
-        generation++;
         subscription.remove();
         clearInterval(timer);
-        cancel();
+        leaveHome();
       };
     }, [context, locale, ready]),
   );
@@ -363,5 +383,5 @@ export function useSponsorPlacement(locale: LocaleCode, context: StoreReviewCont
         : { ...active.banner, enabled: false, slides: [] };
     return button === active.button && banner === active.banner ? active : { button, banner };
   }, [active, switches, showBanner]);
-  return { ready, placement: context ? placement : null };
+  return { ready, placement: context ? placement : null, seenBanners };
 }

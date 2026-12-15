@@ -157,6 +157,8 @@ function sponsorButtonFixture(
 }
 
 async function sponsorPlacementChecks() {
+  const trackingId = "5".repeat(64);
+  let flushes = 0;
   const firstPath = `/v1/sponsor-images/${"a".repeat(64)}`;
   const nextPath = `/v1/sponsor-images/${"b".repeat(64)}`;
   const dariPath = `/v1/sponsor-images/${"c".repeat(64)}`;
@@ -202,6 +204,7 @@ async function sponsorPlacementChecks() {
         },
         "react-native": { AppState: appState },
         "./api": { getBackendUrl: async () => "https://api.example.invalid/backend/" },
+        "./sponsor-analytics": { flushSponsorEvents: () => flushes++ },
         "./store-review": {
           getHomeTallyActivity: async () => {
             const sample = activity;
@@ -265,6 +268,8 @@ async function sponsorPlacementChecks() {
                   {
                     image_url: image,
                     destination_url: link,
+                    tracking_id:
+                      image === firstPath ? trackingId : image === nextPath ? "bad" : undefined,
                     ...(image !== firstPath ? { aspect_ratio: 2.5 } : {}),
                   },
                   {
@@ -316,7 +321,8 @@ async function sponsorPlacementChecks() {
   const home = mountPlacement();
   assert.equal(home.render().ready, false);
   await settleUI();
-  assert.deepEqual(home.render(), { ready: true, placement: null });
+  assert.equal(home.render().ready, true);
+  assert.equal(home.render().placement, null);
   await settleUI();
   const initial = home.render().placement;
   assert.deepEqual(initial, {
@@ -325,7 +331,12 @@ async function sponsorPlacementChecks() {
       enabled: true,
       rotation_seconds: 8,
       slides: [
-        { image_url: localArtwork(firstPath), destination_url: destination, aspect_ratio: 6.4 },
+        {
+          image_url: localArtwork(firstPath),
+          destination_url: destination,
+          aspect_ratio: 6.4,
+          tracking_id: trackingId,
+        },
       ],
     },
   });
@@ -335,16 +346,36 @@ async function sponsorPlacementChecks() {
       tag: undefined,
     },
   ]);
+  const seen = home.render().seenBanners;
+  seen.current.add(trackingId);
   assert.equal(await home.poll(), initial, "A 304 leaves the original placement untouched");
+  assert.ok(home.render().seenBanners.current.has(trackingId), "Polling preserves the Home visit");
+  assert.equal(flushes, 2, "Retry queued events on Home entry and placement refresh");
   assert.equal(requests.at(-1)?.tag, etag);
   assert.deepEqual(downloads, [[firstPath]]);
   unavailable = true;
   home.appState("background");
+  assert.equal(seen.current.size, 0, "Backgrounding ends the impression window");
+  assert.equal(flushes, 3);
   assert.equal(home.render().placement, initial);
   home.unmount();
   assert.equal(home.intervals.size, 0);
 
   const currentCache = saved;
+  const untracked = JSON.parse(saved!);
+  delete untracked.locales.en.settings.banner.slides[0].tracking_id;
+  saved = JSON.stringify(untracked);
+  unavailable = false;
+  const oldReader = mountPlacement();
+  oldReader.render();
+  await settleUI();
+  oldReader.render();
+  await settleUI();
+  assert.equal(requests.at(-1)?.tag, undefined, "Recover IDs discarded by earlier app versions");
+  assert.equal(oldReader.render().placement?.banner.slides[0]?.tracking_id, trackingId);
+  oldReader.unmount();
+  unavailable = true;
+  saved = currentCache;
   const legacyCache = JSON.parse(saved!);
   delete legacyCache.switches.eligibility;
   delete legacyCache.locales.en.settings.banner.eligibility;
@@ -400,6 +431,11 @@ async function sponsorPlacementChecks() {
   await settleUI();
   assert.equal(reopened.render().placement?.banner.slides[0].image_url, localArtwork(nextPath));
   assert.equal(reopened.render().placement?.banner.slides[0].aspect_ratio, 2.5);
+  assert.equal(
+    reopened.render().placement?.banner.slides[0].tracking_id,
+    undefined,
+    "A malformed tracking ID does not break a valid banner",
+  );
   assert.deepEqual(downloads, [[firstPath], [firstPath], [nextPath]]);
 
   const dariRequest = deferred<void>();
@@ -552,6 +588,22 @@ async function sponsorCarouselChecks() {
   const hooks = uiHooks();
   const urls: string[] = [];
   const intervals = new Set<() => void>();
+  const timers = new Set<() => void>();
+  const events: string[][] = [];
+  const seen = { current: new Set<string>() };
+  const checkVisibility: { current: (() => void) | null } = { current: null };
+  const viewport = {
+    current: { getBoundingClientRect: () => ({ top: 100, bottom: 600, left: 0, right: 400 }) },
+  };
+  let top = 49;
+  let openFails = false;
+  let onAppState = (_state: string) => {};
+  let beforeOpen = () => {};
+  const finishSecond = () => {
+    const pending = [...timers];
+    timers.clear();
+    pending.forEach((fn) => fn());
+  };
   let interactive = true;
   let reducedMotion = false;
   let finishTransition = () => {};
@@ -606,9 +658,21 @@ async function sponsorCarouselChecks() {
             },
           }),
         },
-        AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+        AppState: {
+          currentState: "active",
+          addEventListener: (_key: string, listener: typeof onAppState) => {
+            onAppState = listener;
+            return { remove() {} };
+          },
+        },
         Image: "Image",
-        Linking: { openURL: async (url: string) => void urls.push(url) },
+        Linking: {
+          openURL: async (url: string) => {
+            if (openFails) throw new Error("Cannot open URL");
+            beforeOpen();
+            urls.push(url);
+          },
+        },
         Pressable: "Pressable",
         StyleSheet: { create: (styles: unknown) => styles, absoluteFill: { position: "absolute" } },
         Text: "Text",
@@ -623,10 +687,19 @@ async function sponsorCarouselChecks() {
       "../lib/fonts": { fonts: { sansSemi: "SemiBold" } },
       "../lib/i18n": language,
       "../lib/reduced-motion": { useReducedMotion: () => reducedMotion },
+      "../lib/sponsor-analytics": {
+        recordSponsorEvent: (id: string, kind: string) => events.push([id, kind]),
+      },
       "../lib/tokens": tokens,
       "./Toast": { useToast: () => ({ push() {} }) },
     },
     {
+      setTimeout: (fn: () => void, delay: number) => {
+        assert.equal(delay, 1_000);
+        timers.add(fn);
+        return fn;
+      },
+      clearTimeout: (fn: () => void) => timers.delete(fn),
       setInterval: (fn: () => void, delay: number) => {
         assert.equal(delay, 6_000);
         intervals.add(fn);
@@ -636,12 +709,21 @@ async function sponsorCarouselChecks() {
     },
   );
   const slides = ["one", "two"].map((id, index) => ({
+    tracking_id: String(index + 1).repeat(64),
     image_url: `https://api.example.invalid/${id}`,
     destination_url: `https://example.invalid/${id}`,
     aspect_ratio: index === 0 ? 6.4 : 2.5,
   }));
   const tree = hooks.render(() =>
-    component.SponsorBanner({ slides, rotationSeconds: 6, separated: true, interactive }),
+    component.SponsorBanner({
+      slides,
+      rotationSeconds: 6,
+      separated: true,
+      interactive,
+      seen,
+      viewport,
+      checkVisibility,
+    }),
   );
   const frame = (root: typeof tree) =>
     nodes(root).find((node) => node.props.testID === "home-sponsor-banner-frame")!;
@@ -680,22 +762,61 @@ async function sponsorCarouselChecks() {
     "Reserve the tallest image before decoding so rotation never moves the customer list",
   );
   assert.equal(initialFrame.marginBottom, undefined);
+  frame(tree).props.ref.current = {
+    getBoundingClientRect: () => ({
+      top,
+      bottom: top + 100,
+      left: 24,
+      right: 376,
+      width: 352,
+      height: 100,
+    }),
+  };
   frame(tree).props.onLayout({ nativeEvent: { layout: { width: 352 } } });
   const images = nodes(tree).filter((node) => node.type === "Image");
   assert.equal(images.length, 2, "The next ad loads before rotation");
   assert.ok(images.every((image) => image.props.resizeMode === "contain"));
   images[0].props.onLoad();
   hooks.render();
+  assert.equal(timers.size, 0, "A banner clipped by the scroll viewport is below half visible");
+  top = 50;
+  checkVisibility.current?.();
+  assert.equal(timers.size, 1, "Half the banner is visible");
+  top = 551;
+  checkVisibility.current?.();
+  assert.equal(timers.size, 0, "A brief glimpse does not qualify");
+  top = 200;
+  checkVisibility.current?.();
+  assert.equal(timers.size, 1);
+  interactive = false;
+  hooks.render();
+  assert.equal(timers.size, 0, "A sheet interrupts the visible second");
+  interactive = true;
+  hooks.render();
   assert.equal(intervals.size, 0, "Wait until the incoming image is decoded");
   images[1].props.onLoad();
   const ready = hooks.render();
   assertDisclosure(ready, "Advertisement");
   assert.deepEqual(offsets(ready), [0, 352]);
+  openFails = true;
   await link(ready).props.onPress();
+  assert.deepEqual(events, [], "A failed launch is not an opening or a fast impression");
+  openFails = false;
+  await link(ready).props.onPress();
+  finishSecond();
+  assert.deepEqual(
+    events,
+    [
+      [slides[0].tracking_id, "impression"],
+      [slides[0].tracking_id, "click"],
+    ],
+    "A quick open counts one impression and one click for the active slide only",
+  );
   intervals.forEach((rotate) => rotate());
   assert.deepEqual(offsets(ready), [-176, 176]);
   await link(ready).props.onPress();
   assert.equal(urls.length, 1, "A tap between ads cannot open the wrong destination");
+  assert.equal(events.length, 2);
   interactive = false;
   const covered = hooks.render();
   assertDisclosure(covered, "Advertisement");
@@ -712,12 +833,17 @@ async function sponsorCarouselChecks() {
   assert.deepEqual(offsets(covered), [-352, 0]);
   assert.deepEqual(offsets(hooks.render()), [352, 0], "Only the hidden layer moves at handoff");
   assert.equal(intervals.size, 0);
+  assert.equal(timers.size, 0, "A slide underneath an overlay is not counted");
   interactive = true;
   const rotated = hooks.render();
+  assert.equal(timers.size, 1);
+  finishSecond();
+  assert.deepEqual(events[2], [slides[1].tracking_id, "impression"]);
   assertDisclosure(rotated, "Advertisement");
   assert.deepEqual(flattenStyle(frame(rotated).props.style), initialFrame);
   assert.deepEqual(imageUrls(rotated), imageUrls(ready), "The visible image never changes layers");
   await link(rotated).props.onPress();
+  assert.deepEqual(events[3], [slides[1].tracking_id, "click"]);
   assert.deepEqual(
     urls,
     slides.map((slide) => slide.destination_url),
@@ -727,12 +853,34 @@ async function sponsorCarouselChecks() {
   finishTransition();
   assert.deepEqual(offsets(rotated), [0, -352]);
   assert.deepEqual(offsets(hooks.render()), [0, 352], "Wraparound has the same stable handoff");
+  assert.equal(timers.size, 0, "Idle loops do not add impressions");
+  assert.equal(events.length, 4);
   assert.deepEqual(flattenStyle(frame(hooks.tree).props.style), initialFrame);
   reducedMotion = true;
   hooks.render();
   intervals.forEach((rotate) => rotate());
   assert.deepEqual(offsets(hooks.render()), [352, 0]);
   assert.equal(animations, 2, "Reduced motion swaps images without starting an animation");
+  beforeOpen = () => {
+    onAppState("background");
+    seen.current = new Set();
+    hooks.render();
+  };
+  await link(hooks.tree).props.onPress();
+  assert.deepEqual(
+    events.slice(4),
+    [[slides[1].tracking_id, "click"]],
+    "The browser may background the app before the successful handoff",
+  );
+  assert.equal(timers.size, 0);
+  onAppState("active");
+  hooks.render();
+  assert.equal(timers.size, 1, "Returning to Home can count another impression");
+  onAppState("inactive");
+  hooks.render();
+  assert.equal(timers.size, 0, "An inactive app stops the visibility timer");
+  onAppState("active");
+  hooks.render();
   language.setLocale("fa");
   assertDisclosure(hooks.render(), "تبلیغ");
   language.setLocale("ps");
@@ -741,6 +889,8 @@ async function sponsorCarouselChecks() {
   assertDisclosure(hooks.render(), "سوداګریز اعلان");
   images[1].props.onError();
   assert.equal(hooks.render(), null, "Failed images leave no empty ad row");
+  assert.equal(timers.size, 0);
+  assert.equal(checkVisibility.current, null);
   assert.equal(intervals.size, 0);
   hooks.unmount();
   language.setLocale("en");

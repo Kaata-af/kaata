@@ -7,6 +7,7 @@ import type { Lang } from "../../lib/language";
 import {
   ConflictError,
   saveSponsorPlacement,
+  sponsorAnalyticsKey,
   sponsorPlacementKey,
   uploadSponsorImage,
   useAdminToken,
@@ -43,6 +44,7 @@ export function SponsorPlacement() {
     mutationFn: (placement: Placement) => saveSponsorPlacement(token, placement),
     onSuccess: (placement) => {
       client.setQueryData(sponsorPlacementKey(token), placement);
+      void client.invalidateQueries({ queryKey: sponsorAnalyticsKey(token) });
       setNotice("Placement settings saved.");
       setEditor(null);
     },

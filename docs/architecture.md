@@ -135,6 +135,32 @@ the latest settings apply to cached content in all languages. Clients
 without `eligibility=1` receive a disabled banner and no slides. A legacy
 phone can still show previously cached artwork until its next refresh.
 
+### Banner analytics
+
+Migration 105 assigns a stable `tracking_id` for each combination of language,
+image and destination, including slides already configured. Reordering or
+pausing preserves history. A different link or image gets separate results.
+Cached slides without an ID still work and generate no events.
+
+The loaded, interactive slide counts once per foreground Home visit, even
+if search temporarily hides it. At least half its frame must be in the Home
+scroll viewport for a continuous second. A successful URL handoff counts
+as a click and qualifies an earlier impression if needed. Preloads, failed
+opens, transitions and repeated carousel loops cannot add extra views.
+This measures link openings. It cannot verify page loads or conversions.
+
+`POST /v1/sponsor-events` accepts up to 50 events at a time. The phone
+stores up to 200 unsent events under `sponsor_events_v1` for retries within
+seven days, keeping event UUIDs stable. A separate random viewer UUID is
+generated only on the first event. The server hashes it for distinct counts
+and deduplicates by event UUID. Daily cleanup deletes events older than 90 days.
+
+Admin → Banner analytics uses `GET /v1/admin/sponsor-analytics?days=30`
+with 1, 7, 30 or 90 calendar days through today in Kabul. Unique viewers
+and clickers count installations independently across the selected period,
+per day and per banner. Adding the daily or banner counts can double-count
+the same installation. The click-through rate divides all clicks by impressions.
+
 ## Historical v0 scope
 
 Ledger data (shopkeeper, customers, entries) is **never** sent to the backend. Only the install ID, app version, platform, and locale leave the device. The backend has no schema for ledger data in v0.

@@ -34,6 +34,7 @@ import { AdminIcon } from "./icons";
 import { Outreach } from "./Outreach";
 import { Overview } from "./Overview";
 import { Retention } from "./Retention";
+import { SponsorAnalytics } from "./SponsorAnalytics";
 import { Sponsorships } from "./Sponsorships";
 import { SponsorProposals } from "./SponsorProposals";
 import { useAdminLive } from "./useAdminLive";
@@ -44,6 +45,7 @@ const SECTIONS = [
   { id: "acquisition", label: "Acquisition", component: Acquisition },
   { id: "campaigns", label: "Campaigns", component: Campaigns },
   { id: "sponsorships", label: "Sponsorships", component: Sponsorships },
+  { id: "sponsor-analytics", label: "Banner analytics", component: SponsorAnalytics },
   { id: "sponsor-proposals", label: "Promotion proposals", component: SponsorProposals },
   { id: "retention", label: "Retention", component: Retention },
   { id: "users", label: "Users", component: Users },
@@ -247,7 +249,7 @@ function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: ()
       </a>
 
       {/* White sidebar; the selected destination carries the signature color. */}
-      <aside className="sticky top-0 hidden h-screen w-[240px] shrink-0 flex-col border-r border-neutral-200 bg-white px-4 py-5 lg:flex">
+      <aside className="sticky top-0 hidden h-screen w-[240px] shrink-0 flex-col overflow-y-auto border-r border-neutral-200 bg-white px-4 py-5 lg:flex">
         <div className="px-2 py-1.5">
           <Wordmark />
         </div>

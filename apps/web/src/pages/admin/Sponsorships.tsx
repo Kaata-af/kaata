@@ -1,3 +1,4 @@
+import { Button } from "../../components/ui/button";
 import { SponsorPlacement } from "./SponsorPlacement";
 import { PageHeader } from "./ui";
 
@@ -9,6 +10,9 @@ export function Sponsorships() {
         description="Manage the promotion button and image ads on Kaata’s mobile home screen."
       />
       <div className="flex min-w-0 flex-col gap-4">
+        <Button asChild variant="outline" className="self-start">
+          <a href="#sponsor-analytics">View banner analytics</a>
+        </Button>
         <SponsorPlacement />
       </div>
     </div>

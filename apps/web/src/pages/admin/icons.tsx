@@ -5,6 +5,7 @@ export type AdminIconName =
   | "acquisition"
   | "campaigns"
   | "sponsorships"
+  | "sponsor-analytics"
   | "sponsor-proposals"
   | "retention"
   | "users"
@@ -34,6 +35,12 @@ const paths: Record<AdminIconName, React.ReactNode> = {
     <>
       <rect x="3" y="6" width="18" height="12" rx="2" />
       <path d="M7 10h5m-5 4h10" />
+    </>
+  ),
+  "sponsor-analytics": (
+    <>
+      <path d="M3 3v18h18M7 14l4-5 4 2 6-7" />
+      <path d="M16 4h5v5" />
     </>
   ),
   "sponsor-proposals": (

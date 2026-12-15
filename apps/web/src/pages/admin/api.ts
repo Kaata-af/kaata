@@ -365,6 +365,41 @@ export function useSponsorPlacement() {
   });
 }
 
+export type SponsorPeriod = 1 | 7 | 30 | 90;
+export type SponsorCounts = {
+  impressions: number;
+  clicks: number;
+  unique_viewers: number;
+  unique_clickers: number;
+};
+export type SponsorReport = {
+  days: SponsorPeriod;
+  totals: SponsorCounts;
+  daily: (SponsorCounts & { date: string })[];
+  ads: (SponsorCounts & {
+    tracking_id: string;
+    locale: Lang;
+    image_url: string;
+    destination_url: string;
+    active: boolean;
+  })[];
+};
+
+export const sponsorAnalyticsKey = (token: string) =>
+  ["admin", "sponsor-analytics", token] as const;
+
+export function sponsorAnalyticsQuery(token: string, days: SponsorPeriod) {
+  return {
+    queryKey: [...sponsorAnalyticsKey(token), days] as const,
+    queryFn: () => fetchAdmin<SponsorReport>(`/v1/admin/sponsor-analytics?days=${days}`, token),
+    enabled: !!token,
+  };
+}
+
+export function useSponsorAnalytics(days: SponsorPeriod) {
+  return useQuery(sponsorAnalyticsQuery(useAdminToken(), days));
+}
+
 export function validSponsorUrl(value: string) {
   if (
     !/^https?:\/\//i.test(value) ||

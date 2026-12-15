@@ -85,6 +85,10 @@ const (
 	// and shared carrier addresses while bounding durable public writes.
 	sponsorProposalLimit  = 60
 	sponsorProposalWindow = time.Hour
+	// Bound public analytics writes while allowing multiple phones behind a
+	// carrier NAT to send batches of views and clicks.
+	sponsorEventLimit  = 120
+	sponsorEventWindow = time.Minute
 )
 
 // Housekeeping cron cadences (see startHousekeepingCron).
@@ -369,6 +373,7 @@ func main() {
 	// The home screen refreshes this small payload every minute. Keep a generous
 	// IP budget for installations sharing a carrier NAT.
 	r.With(httpx.RateLimitPerIP(600, time.Minute)).Get("/v1/sponsor-placement", sponsorH.SponsorPlacement)
+	r.With(httpx.RateLimitPerIP(sponsorEventLimit, sponsorEventWindow)).Post("/v1/sponsor-events", sponsorH.RecordSponsorEvents)
 	sponsorImages := r.With(httpx.RateLimitPerIP(1200, time.Minute))
 	sponsorImages.Get("/v1/sponsor-images/{digest}", sponsorH.ServeSponsorImage)
 	sponsorImages.Head("/v1/sponsor-images/{digest}", sponsorH.ServeSponsorImage)
@@ -502,6 +507,7 @@ func main() {
 		pr.Use(httpx.AdminKeyMiddleware(cfg.AdminAPIKey))
 		pr.Get("/v1/admin/stats", adminH.Stats)
 		pr.Get("/v1/admin/sponsor-placement", sponsorH.AdminSponsorPlacement)
+		pr.Get("/v1/admin/sponsor-analytics", sponsorH.AdminSponsorAnalytics)
 		pr.Put("/v1/admin/sponsor-placement", sponsorH.SaveSponsorPlacement)
 		pr.With(httpx.RateLimitPerIP(20, time.Minute)).Post("/v1/admin/sponsor-images", sponsorH.UploadSponsorImage)
 		pr.Get("/v1/admin/sponsor-proposals", sponsorH.ListProposals)
@@ -780,6 +786,7 @@ func main() {
 //     a release cycle or two.
 //   - web_visits older than 180 days that were never claimed by an install
 //     (claimed rows back installs.source attribution and are kept).
+//   - sponsor_banner_events older than the longest dashboard window (90 days).
 //
 // (Shared bill snapshots are deliberately NOT retained/pruned — paper rule
 // 2026-08-07, see the shared package comment.)
@@ -816,6 +823,7 @@ func startHousekeepingCron(ctx context.Context, pool *pgxpool.Pool, vaultsSvc *v
 		// Kaata email accounts: codes are kept 7 days, the throttle ledger and
 		// sent-mail rows 2 days (docs/kaata-accounts.md §2, privacy policy).
 		for _, purge := range []struct{ what, sql string }{
+			{"sponsor_banner_events", `DELETE FROM sponsor_banner_events WHERE occurred_at < NOW() - INTERVAL '90 days'`},
 			{"email_codes", `DELETE FROM email_codes WHERE created_at < NOW() - INTERVAL '7 days'`},
 			{"auth_throttle_events", `DELETE FROM auth_throttle_events WHERE created_at < NOW() - INTERVAL '2 days'`},
 			{"email_outbox", `DELETE FROM email_outbox WHERE created_at < NOW() - INTERVAL '2 days'`},
