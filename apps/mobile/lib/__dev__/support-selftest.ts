@@ -171,6 +171,7 @@ async function sponsorPlacementChecks() {
   let saved: string | null = null;
   let etag = 'W/"a"';
   let path = firstPath;
+  let poster: string | undefined;
   let buttonEnabled = true;
   let bannerEnabled = true;
   const defaults = { min_days: 3, min_tallies: 5, min_active_days: 2 };
@@ -267,6 +268,7 @@ async function sponsorPlacementChecks() {
                 slides: [
                   {
                     image_url: image,
+                    poster_url: poster,
                     destination_url: link,
                     tracking_id:
                       image === firstPath ? trackingId : image === nextPath ? "bad" : undefined,
@@ -342,7 +344,7 @@ async function sponsorPlacementChecks() {
   });
   assert.deepEqual(requests, [
     {
-      url: "https://api.example.invalid/backend/v1/sponsor-placement?locale=en&eligibility=1",
+      url: "https://api.example.invalid/backend/v1/sponsor-placement?locale=en&eligibility=1&motion=1",
       tag: undefined,
     },
   ]);
@@ -580,7 +582,94 @@ async function sponsorPlacementChecks() {
     1,
     "A later visit downloads and shows the first ad even on a 304",
   );
+  etag = 'W/"animated"';
+  path = firstPath;
+  poster = pashtoPath;
+  const animated = (await fresh.poll())?.banner.slides[0];
+  assert.deepEqual(
+    downloads.at(-1),
+    [poster],
+    "Home stages just the poster, not the full animation",
+  );
+  assert.equal(animated?.image_url, localArtwork(poster));
+  assert.deepEqual(animated?.animation, {
+    backend: "https://api.example.invalid/backend",
+    path: firstPath,
+  });
+  assert.equal(animated?.tracking_id, trackingId);
+  assert.equal((await fresh.poll())?.banner.slides[0], animated, "A 304 does not restart playback");
+  etag = 'W/"untrusted-poster"';
+  poster = "https://example.invalid/untrusted";
+  assert.deepEqual((await fresh.poll())?.banner.slides, [], "Posters must be Kaata artwork");
   fresh.unmount();
+}
+
+async function sponsorAnimationCacheChecks() {
+  const files = new Map<string, number>();
+  const started: string[] = [];
+  const waiting = deferred<void>();
+  let bytes = 1_700_000;
+  class Directory {
+    create() {}
+    list() {
+      return [...files.keys()].map((name) => new File(this, name));
+    }
+  }
+  class File {
+    constructor(
+      _directory: Directory,
+      public name: string,
+    ) {}
+    get uri() {
+      return "file:///cache/" + this.name;
+    }
+    get exists() {
+      return files.has(this.name);
+    }
+    get size() {
+      return files.get(this.name) ?? 0;
+    }
+    moveSync(target: File) {
+      files.set(target.name, this.size);
+      this.delete();
+      this.name = target.name;
+    }
+    delete() {
+      files.delete(this.name);
+    }
+    static async downloadFileAsync(url: string, target: File) {
+      started.push(url);
+      files.set(target.name, 1);
+      await waiting.promise;
+      files.set(target.name, bytes);
+    }
+  }
+  const cache = compileUI("../sponsor-artwork-cache", {
+    "expo-file-system": { Directory, File, Paths: { cache: "cache" } },
+    "react-native": { Platform: { OS: "android" } },
+  }) as typeof import("../sponsor-artwork-cache");
+  const backend = "https://api.example.invalid";
+  const path = "/v1/sponsor-images/" + "a".repeat(64);
+  const poster = "/v1/sponsor-images/" + "b".repeat(64);
+  const first = cache.loadSponsorAnimation({ backend, path });
+  const second = cache.loadSponsorAnimation({ backend, path });
+  assert.deepEqual(started, [backend + path], "A long download can span multiple rotations");
+  assert.ok([...files.keys()].every((name) => name.endsWith(".part")));
+  waiting.resolve();
+  const uri = await first;
+  assert.equal(uri, "file:///cache/" + "a".repeat(64) + ".gif");
+  assert.equal(await second, uri);
+  assert.equal(await cache.loadSponsorAnimation({ backend, path }), uri);
+  assert.equal(started.length, 1, "The next visit uses the local GIF");
+  const signal = new AbortController().signal;
+  bytes = 2_097_153;
+  await assert.rejects(cache.loadSponsorAnimation({ backend, path: poster }));
+  assert.equal(files.size, 1, "Oversize or partial animations never enter the cache");
+  bytes = 14_000;
+  await cache.stageSponsorArtwork(backend, [poster], [path], signal);
+  assert.equal(files.size, 2, "The current GIF survives poster staging");
+  await cache.stageSponsorArtwork(backend, [poster], [], signal);
+  assert.deepEqual([...files.keys()], ["b".repeat(64) + ".img"], "Unused GIFs are evicted");
 }
 
 async function sponsorCarouselChecks() {
@@ -590,6 +679,8 @@ async function sponsorCarouselChecks() {
   const intervals = new Set<() => void>();
   const timers = new Set<() => void>();
   const events: string[][] = [];
+  const motionLoads: string[] = [];
+  let slowAnimation: Promise<void> | undefined;
   const seen = { current: new Set<string>() };
   const checkVisibility: { current: (() => void) | null } = { current: null };
   const viewport = {
@@ -690,6 +781,13 @@ async function sponsorCarouselChecks() {
       "../lib/sponsor-analytics": {
         recordSponsorEvent: (id: string, kind: string) => events.push([id, kind]),
       },
+      "../lib/sponsor-artwork-cache": {
+        loadSponsorAnimation: async ({ path }: { path: string }) => {
+          motionLoads.push(path);
+          await slowAnimation;
+          return "file:///cache/" + path + ".gif";
+        },
+      },
       "../lib/tokens": tokens,
       "./Toast": { useToast: () => ({ push() {} }) },
     },
@@ -709,6 +807,7 @@ async function sponsorCarouselChecks() {
     },
   );
   const slides = ["one", "two"].map((id, index) => ({
+    ...(index === 1 ? { animation: { backend: "https://api.example.invalid", path: id } } : {}),
     tracking_id: String(index + 1).repeat(64),
     image_url: `https://api.example.invalid/${id}`,
     destination_url: `https://example.invalid/${id}`,
@@ -834,8 +933,12 @@ async function sponsorCarouselChecks() {
   assert.deepEqual(offsets(hooks.render()), [352, 0], "Only the hidden layer moves at handoff");
   assert.equal(intervals.size, 0);
   assert.equal(timers.size, 0, "A slide underneath an overlay is not counted");
+  assert.equal(motionLoads.length, 0, "A preloaded or covered slide never starts a GIF");
+  const delayedGif = deferred<void>();
+  slowAnimation = delayedGif.promise;
   interactive = true;
   const rotated = hooks.render();
+  assert.deepEqual(motionLoads, ["two"]);
   assert.equal(timers.size, 1);
   finishSecond();
   assert.deepEqual(events[2], [slides[1].tracking_id, "impression"]);
@@ -844,6 +947,41 @@ async function sponsorCarouselChecks() {
   assert.deepEqual(imageUrls(rotated), imageUrls(ready), "The visible image never changes layers");
   await link(rotated).props.onPress();
   assert.deepEqual(events[3], [slides[1].tracking_id, "click"]);
+  const animationNode = () =>
+    nodes(hooks.tree).find((node) => node.props.testID === "home-sponsor-animation");
+  delayedGif.resolve();
+  await settleUI();
+  hooks.render();
+  assert.equal(animationNode()?.props.source.uri, "file:///cache/two.gif");
+  animationNode()!.props.onLoad();
+  hooks.render();
+  assert.equal(
+    flattenStyle(nodes(hooks.tree).filter((n) => n.type === "Image")[1].props.style).opacity,
+    0,
+    "A decoded transparent GIF replaces the poster",
+  );
+  top = 620;
+  checkVisibility.current?.();
+  hooks.render();
+  assert.equal(
+    animationNode(),
+    undefined,
+    "Scrolling away unmounts the GIF even after its impression",
+  );
+  top = 200;
+  checkVisibility.current?.();
+  hooks.render();
+  await settleUI();
+  hooks.render();
+  animationNode()!.props.onError();
+  hooks.render();
+  assert.equal(animationNode(), undefined);
+  assert.equal(
+    link(hooks.tree).props.disabled,
+    false,
+    "A broken GIF leaves the poster and link usable",
+  );
+  assert.equal(timers.size, 0, "Playback changes never count extra impressions");
   assert.deepEqual(
     urls,
     slides.map((slide) => slide.destination_url),
@@ -857,10 +995,16 @@ async function sponsorCarouselChecks() {
   assert.equal(events.length, 4);
   assert.deepEqual(flattenStyle(frame(hooks.tree).props.style), initialFrame);
   reducedMotion = true;
+  const beforeReduced = motionLoads.length;
   hooks.render();
   intervals.forEach((rotate) => rotate());
   assert.deepEqual(offsets(hooks.render()), [352, 0]);
   assert.equal(animations, 2, "Reduced motion swaps images without starting an animation");
+  assert.equal(
+    motionLoads.length,
+    beforeReduced,
+    "Reduced motion displays the poster without downloading a GIF",
+  );
   beforeOpen = () => {
     onAppState("background");
     seen.current = new Set();
@@ -1074,6 +1218,7 @@ async function main() {
     "Advertise with Kaata",
   );
   await sponsorPlacementChecks();
+  await sponsorAnimationCacheChecks();
   await sponsorCarouselChecks();
   console.log(
     "PASS support transports and independent promotion button: SMS outcomes, guarded WhatsApp support, EN/FA/PS defaults, label override, visibility, duplicate navigation and retry/focus guards",

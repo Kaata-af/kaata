@@ -127,7 +127,7 @@ account and installation. Synced history, edits, pending or refused entries,
 duplicates and saves with warnings don't advance them. Switching accounts
 resets activity and preserves the store's review request limits.
 
-The app requests `GET /v1/sponsor-placement?locale=en&eligibility=1` without
+The app requests `GET /v1/sponsor-placement?locale=en&eligibility=1&motion=1` without
 sending identifiers, dates or save counts. It checks `banner.eligibility`
 before fetching artwork or displaying cached slides. Missing or invalid
 rules keep the banner hidden. Changing a threshold updates the ETag, and
@@ -153,6 +153,29 @@ updates the archive in the same transaction. A global pause keeps the
 current lineup. Archiving the last banner across all languages switches
 display off. **Restore & show** or **Publish banner** enables the first
 banner in an empty placement. Public placement responses omit the archive.
+
+### Animated banners
+
+The dashboard accepts wide PNG and JPEG images up to 1 MiB, GIFs up to
+2 MiB, and landscape MP4 or WebM clips up to 20 MiB and 10 seconds long.
+The browser decodes videos locally and converts them to silent loops in a
+worker. Only the resulting GIF is uploaded. Clips narrower than 2:1 get
+side padding. Use the carousel interval as a guide to how much of a clip
+will play before the next slide.
+
+The API limits GIFs to 1024 × 512 pixels, at least 2:1, 120 frames, and
+12 million canvas pixels across all frames. It checks those limits before
+decoding, re-encodes the animation with a minimum 50 ms frame delay, and
+saves its first frame as a PNG. Migration 106 links the two assets. The GIF
+remains the canonical `image_url` in the editor, archive and analytics.
+Eligible clients without `motion=1` receive the PNG as their image instead.
+Both versions report to the same tracking ID.
+
+Home stages `poster_url` with other stills. It fetches the GIF on demand when
+the active slide is at least half visible, interactive and motion is enabled.
+The poster stays usable during download, offline or on a decode failure.
+Only the active visible slide plays. The dashboard archive and analytics
+use posters by default.
 
 ### Banner analytics
 

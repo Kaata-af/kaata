@@ -83,6 +83,20 @@ test("every current banner and only the selected language's archive have quick a
   assert.match(render({ ...configured, archived: [archived] }), /Restore &amp; show/);
 });
 
+test("animated banners offer opt-in previews in both the carousel and the archive", () => {
+  const poster = { poster_url: ad(9).image_url };
+  const text = render({
+    ...running,
+    locales: {
+      ...running.locales,
+      en: { ...running.locales.en, slides: [ad(1), { ...ad(2), ...poster }] },
+    },
+    archived: [{ ...archived, ...poster }],
+  });
+  assert.equal(text.match(/Silent loop Play preview/g)?.length, 2);
+  assert.doesNotMatch(text, /Show still/);
+});
+
 test("archiving, moving and swapping target just the chosen language and keep the revision", () => {
   const removed = changeCarousel(running, "en", { type: "archive", index: 0 });
   assert.ok(!("error" in removed));

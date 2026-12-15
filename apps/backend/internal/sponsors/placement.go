@@ -25,6 +25,7 @@ type promotionButton struct {
 
 type placementSlide struct {
 	ImageURL       string  `json:"image_url"`
+	PosterURL      string  `json:"poster_url,omitempty"`
 	DestinationURL string  `json:"destination_url"`
 	AspectRatio    float64 `json:"aspect_ratio"`
 	TrackingID     string  `json:"tracking_id,omitempty"`
@@ -82,6 +83,7 @@ const readSavedPlacement = `
 	           SELECT jsonb_agg(jsonb_build_object(
 	               'locale', a.locale, 'tracking_id', a.tracking_id,
 	               'image_url', a.image_url, 'destination_url', a.destination_url,
+	               'poster_url', $1::text || i.poster_digest,
 	               'aspect_ratio', i.aspect_ratio, 'stopped_at', a.stopped_at
 	           ) ORDER BY a.stopped_at DESC NULLS LAST, a.id DESC)
 	           FROM sponsor_banner_ads a
@@ -143,6 +145,16 @@ func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
 	}
 	if public.Banner.Enabled {
 		fillLegacyAspectRatios(content.Slides)
+		// A still and its animation report to the same ad. Clients must opt
+		// into motion before receiving the larger animated asset.
+		if query.Get("motion") != "1" {
+			for i := range content.Slides {
+				slide := &content.Slides[i]
+				if slide.PosterURL != "" {
+					slide.ImageURL, slide.PosterURL = slide.PosterURL, ""
+				}
+			}
+		}
 		public.Banner.Slides = content.Slides
 	} else {
 		public.Banner.Slides = []placementSlide{}
@@ -271,30 +283,33 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(digests) > 0 {
 		// Assets are immutable. An upload can be retried and does not publish a slide.
-		rows, err := h.pool.Query(r.Context(), `SELECT digest, aspect_ratio FROM sponsor_images WHERE digest = ANY($1)`, digests)
+		rows, err := h.pool.Query(r.Context(), `
+			SELECT digest, aspect_ratio, COALESCE($2::text || poster_digest, '')
+			FROM sponsor_images WHERE digest = ANY($1)`, digests, sponsorImagePath)
 		if err != nil {
 			httpx.Error(w, http.StatusInternalServerError, "could not verify the banner images")
 			return
 		}
 		var digest string
-		var aspectRatio float64
-		ratios := make(map[string]float64, len(digests))
-		_, err = pgx.ForEachRow(rows, []any{&digest, &aspectRatio}, func() error {
-			ratios[digest] = aspectRatio
+		var artwork sponsorArtwork
+		images := make(map[string]sponsorArtwork, len(digests))
+		_, err = pgx.ForEachRow(rows, []any{&digest, &artwork.AspectRatio, &artwork.PosterURL}, func() error {
+			images[sponsorImagePath+digest] = artwork
 			return nil
 		})
 		if err != nil {
 			httpx.Error(w, http.StatusInternalServerError, "could not verify the banner images")
 			return
 		}
-		if len(ratios) != len(digests) {
+		if len(images) != len(digests) {
 			httpx.Error(w, http.StatusBadRequest, "one or more banner images could not be found. Upload them again.")
 			return
 		}
 		for _, content := range input.Locales {
 			for i := range content.Slides {
 				slide := &content.Slides[i]
-				slide.AspectRatio = ratios[strings.TrimPrefix(slide.ImageURL, sponsorImagePath)]
+				image := images[slide.ImageURL]
+				slide.AspectRatio, slide.PosterURL = image.AspectRatio, image.PosterURL
 			}
 		}
 	}

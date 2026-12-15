@@ -12,20 +12,26 @@ import {
   type StoreReviewContext,
 } from "./store-review";
 
-export type SponsorSlide = {
+type Slide = {
   image_url: string;
   destination_url: string;
   aspect_ratio: number;
   tracking_id?: string;
 };
 
-type SponsorPlacement = {
+// The carousel always has a decoded still. Only a visible ad needs its GIF.
+export type SponsorSlide = Slide & { animation?: { backend: string; path: string } };
+type RemoteSlide = Slide & { poster_url?: string };
+
+type SponsorPlacement<T = SponsorSlide> = {
   button: { enabled: boolean; label: string };
-  banner: { enabled: boolean; rotation_seconds: number; slides: SponsorSlide[] };
+  banner: { enabled: boolean; rotation_seconds: number; slides: T[] };
 };
 
 type Eligibility = { min_days: number; min_tallies: number; min_active_days: number };
-type PlacementSettings = SponsorPlacement & { banner: { eligibility: Eligibility | null } };
+type PlacementSettings = SponsorPlacement<RemoteSlide> & {
+  banner: { eligibility: Eligibility | null };
+};
 type PlacementSnapshot = { etag: string | null; settings: PlacementSettings };
 type PlacementSwitches = { button: boolean; banner: boolean; eligibility: Eligibility | null };
 type Locales<T> = Partial<Record<LocaleCode, T>>;
@@ -92,6 +98,10 @@ function parsePlacement(data: unknown): PlacementSettings {
         if (
           typeof slide?.image_url !== "string" ||
           !IMAGE_PATH.test(slide.image_url) ||
+          (slide.poster_url != null &&
+            (typeof slide.poster_url !== "string" ||
+              !IMAGE_PATH.test(slide.poster_url) ||
+              slide.poster_url === slide.image_url)) ||
           !isWebDestination(slide.destination_url)
         )
           return [];
@@ -99,6 +109,7 @@ function parsePlacement(data: unknown): PlacementSettings {
         return [
           {
             image_url: slide.image_url,
+            ...(slide.poster_url ? { poster_url: slide.poster_url } : {}),
             destination_url: slide.destination_url,
             ...(typeof slide.tracking_id === "string" && /^[a-f0-9]{64}$/.test(slide.tracking_id)
               ? { tracking_id: slide.tracking_id }
@@ -122,18 +133,27 @@ function parsePlacement(data: unknown): PlacementSettings {
 }
 
 const resolvedBackend = async () => (await getBackendUrl()).replace(/\/+$/, "");
-const artworkPaths = (placement: SponsorPlacement) =>
-  placement.banner.slides.map((slide) => slide.image_url);
+const artworkPaths = (placement: PlacementSettings, keepAnimations = false) =>
+  placement.banner.slides.flatMap(({ image_url, poster_url }) =>
+    poster_url && keepAnimations ? [poster_url, image_url] : [poster_url ?? image_url],
+  );
 
-function displayPlacement(backend: string, settings: SponsorPlacement): SponsorPlacement {
+function displayPlacement(backend: string, settings: PlacementSettings): SponsorPlacement {
   return {
     button: settings.button,
     banner: {
       enabled: settings.banner.enabled,
       rotation_seconds: settings.banner.rotation_seconds,
-      slides: settings.banner.slides.flatMap((slide) => {
-        const local = cachedSponsorArtwork(backend, slide.image_url);
-        return local ? [{ ...slide, image_url: local }] : [];
+      slides: settings.banner.slides.flatMap(({ poster_url, image_url, ...slide }) => {
+        const local = cachedSponsorArtwork(backend, poster_url ?? image_url);
+        if (!local) return [];
+        return [
+          {
+            ...slide,
+            image_url: local,
+            ...(poster_url ? { animation: { backend, path: image_url } } : {}),
+          },
+        ];
       }),
     },
   };
@@ -267,7 +287,7 @@ export function useSponsorPlacement(locale: LocaleCode, context: StoreReviewCont
           }
           const previous = cache.current?.locales[locale];
           const response = await fetch(
-            `${backend}/v1/sponsor-placement?locale=${locale}&eligibility=1`,
+            `${backend}/v1/sponsor-placement?locale=${locale}&eligibility=1&motion=1`,
             {
               headers: {
                 Accept: "application/json",
@@ -295,7 +315,7 @@ export function useSponsorPlacement(locale: LocaleCode, context: StoreReviewCont
           // can fetch the artwork even when the settings return a 304.
           const paths = canShowBanner(switches, activity) ? artworkPaths(next.settings) : [];
           const retained = Object.values(cache.current?.locales ?? {}).flatMap(({ settings }) =>
-            artworkPaths(settings),
+            artworkPaths(settings, true),
           );
           const needsArtwork = paths.some(
             (path) => !retained.includes(path) || !cachedSponsorArtwork(backend, path),

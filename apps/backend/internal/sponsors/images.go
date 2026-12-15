@@ -39,15 +39,43 @@ type normalizedArtwork struct {
 	data        []byte
 	contentType string
 	aspectRatio float64
+	posterPNG   []byte
 }
 
+type sponsorArtwork struct {
+	ImageURL    string  `json:"image_url"`
+	PosterURL   string  `json:"poster_url,omitempty"`
+	AspectRatio float64 `json:"aspect_ratio"`
+}
+
+// Stop the encoder as soon as normalized output exceeds its storage budget.
+type artworkBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *artworkBuffer) Write(p []byte) (int, error) {
+	if len(p) > b.limit-b.buf.Len() {
+		return 0, io.ErrShortWrite
+	}
+	return b.buf.Write(p)
+}
+
+var errImageSize = errors.New("PNG and JPEG files must be at most 1 MiB, GIF files at most 2 MiB")
+
 func normalizeArtwork(raw []byte) (normalizedArtwork, error) {
-	if len(raw) > maxImageBytes {
-		return normalizedArtwork{}, errors.New("image must be at most 1 MiB")
+	if len(raw) > maxGIFBytes {
+		return normalizedArtwork{}, errImageSize
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err == nil && format == "gif" {
+		return normalizeGIF(raw, config)
+	}
+	if len(raw) > maxImageBytes {
+		return normalizedArtwork{}, errImageSize
+	}
 	if err != nil || (format != "png" && format != "jpeg") {
-		return normalizedArtwork{}, errors.New("upload a valid PNG or JPEG image")
+		return normalizedArtwork{}, errors.New("upload a valid PNG, JPEG or GIF image")
 	}
 	// The dimensions are checked before decoding to bound work and memory even
 	// when a small compressed file claims huge dimensions.
@@ -58,26 +86,31 @@ func normalizeArtwork(raw []byte) (normalizedArtwork, error) {
 	if err != nil || art.Bounds().Dx() != config.Width || art.Bounds().Dy() != config.Height {
 		return normalizedArtwork{}, errors.New("upload a valid PNG or JPEG image")
 	}
+	return encodeStill(art, format)
+}
+
+func encodeStill(art image.Image, format string) (normalizedArtwork, error) {
 	// Re-encode so only decoded artwork is hosted on Kaata's public API origin.
 	// This strips metadata and any non-image bytes appended to the upload.
-	var output bytes.Buffer
+	output := artworkBuffer{limit: maxImageBytes}
+	var err error
 	contentType := "image/" + format
 	if format == "png" {
 		err = png.Encode(&output, art)
 	} else {
 		err = jpeg.Encode(&output, art, &jpeg.Options{Quality: 90})
 	}
-	if err != nil || output.Len() > maxImageBytes {
+	if err != nil {
 		return normalizedArtwork{}, errors.New("image could not be saved within 1 MiB")
 	}
 	return normalizedArtwork{
-		data: output.Bytes(), contentType: contentType, aspectRatio: float64(config.Width) / float64(config.Height),
+		data: output.buf.Bytes(), contentType: contentType, aspectRatio: float64(art.Bounds().Dx()) / float64(art.Bounds().Dy()),
 	}, nil
 }
 
 func (h *Handler) UploadSponsorImage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	r.Body = http.MaxBytesReader(w, r.Body, maxImageBytes+(4<<10))
+	r.Body = http.MaxBytesReader(w, r.Body, maxGIFBytes+(4<<10))
 	reader, err := r.MultipartReader()
 	if err != nil {
 		httpx.Error(w, http.StatusBadRequest, "upload one image using multipart form data")
@@ -88,9 +121,9 @@ func (h *Handler) UploadSponsorImage(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "upload one file in the image field")
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(part, maxImageBytes+1))
-	if len(raw) > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image must be at most 1 MiB")
+	raw, err := io.ReadAll(io.LimitReader(part, maxGIFBytes+1))
+	if len(raw) > maxGIFBytes {
+		httpx.Error(w, http.StatusRequestEntityTooLarge, errImageSize.Error())
 		return
 	}
 	if err != nil {
@@ -102,23 +135,41 @@ func (h *Handler) UploadSponsorImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	artwork, err := normalizeArtwork(raw)
+	if errors.Is(err, errImageSize) {
+		httpx.Error(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
 	if err != nil {
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	digest := sha256.Sum256(artwork.data)
 	id := hex.EncodeToString(digest[:])
-	_, err = h.pool.Exec(r.Context(), `
-		INSERT INTO sponsor_images (digest, content_type, artwork, aspect_ratio) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (digest) DO NOTHING`, id, artwork.contentType, artwork.data, artwork.aspectRatio)
+	response := sponsorArtwork{ImageURL: sponsorImagePath + id, AspectRatio: artwork.aspectRatio}
+	ctx := r.Context()
+	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
+		const insert = `
+			INSERT INTO sponsor_images (digest, content_type, artwork, aspect_ratio, poster_digest)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (digest) DO NOTHING`
+		var posterID *string
+		if artwork.posterPNG != nil {
+			hash := sha256.Sum256(artwork.posterPNG)
+			poster := hex.EncodeToString(hash[:])
+			if _, err := tx.Exec(ctx, insert, poster, "image/png", artwork.posterPNG, artwork.aspectRatio, nil); err != nil {
+				return err
+			}
+			posterID = &poster
+			response.PosterURL = sponsorImagePath + poster
+		}
+		_, err := tx.Exec(ctx, insert, id, artwork.contentType, artwork.data, artwork.aspectRatio, posterID)
+		return err
+	})
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "could not save the banner image")
 		return
 	}
-	httpx.JSON(w, http.StatusCreated, struct {
-		ImageURL    string  `json:"image_url"`
-		AspectRatio float64 `json:"aspect_ratio"`
-	}{ImageURL: sponsorImagePath + id, AspectRatio: artwork.aspectRatio})
+	httpx.JSON(w, http.StatusCreated, response)
 }
 
 func (h *Handler) ServeSponsorImage(w http.ResponseWriter, r *http.Request) {

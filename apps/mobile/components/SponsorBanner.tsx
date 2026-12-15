@@ -19,6 +19,7 @@ import { fonts } from "../lib/fonts";
 import { t } from "../lib/i18n";
 import { useReducedMotion } from "../lib/reduced-motion";
 import { recordSponsorEvent } from "../lib/sponsor-analytics";
+import { loadSponsorAnimation } from "../lib/sponsor-artwork-cache";
 import type { SponsorSlide } from "../lib/sponsor-placement";
 import { space, typography } from "../lib/tokens";
 import { useToast } from "./Toast";
@@ -38,6 +39,38 @@ function isHalfVisible(frame: ViewInstance | null, viewport: ScrollViewInstance 
   const width = Math.min(ad.right, list.right) - Math.max(ad.left, list.left);
   const height = Math.min(ad.bottom, list.bottom) - Math.max(ad.top, list.top);
   return width > 0 && height > 0 && width * height >= ad.width * ad.height * 0.5;
+}
+
+function useBannerAnimation(source: SponsorSlide["animation"]) {
+  const [playback, setPlayback] = useState<{
+    source: SponsorSlide["animation"];
+    uri: string;
+    decoded: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    setPlayback(null);
+    if (!source) return;
+    let current = true;
+    void loadSponsorAnimation(source).then(
+      (uri) => {
+        if (current) setPlayback({ source, uri, decoded: false });
+      },
+      () => {}, // Stay on the poster while offline.
+    );
+    return () => {
+      current = false;
+    };
+  }, [source]);
+
+  if (!playback || playback.source !== source) return null;
+  return {
+    uri: playback.uri,
+    decoded: playback.decoded,
+    onLoad: () =>
+      setPlayback((current) => (current === playback ? { ...current, decoded: true } : current)),
+    onError: () => setPlayback((current) => (current?.source === source ? null : current)),
+  };
 }
 
 export function SponsorBanner({
@@ -92,6 +125,9 @@ export function SponsorBanner({
   const ready = !!current && loaded[slot] === current.image_url;
   const nextReady = !!next && loaded[nextSlot] === next.image_url;
   const trackingId = current?.tracking_id;
+  const [inView, setInView] = useState(false);
+  const animation = !reducedMotion && canInteract && ready ? current?.animation : undefined;
+  const playback = useBannerAnimation(inView ? animation : undefined);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", setAppState);
@@ -110,13 +146,20 @@ export function SponsorBanner({
 
   useLayoutEffect(() => {
     const visit = seen.current;
-    if (!trackingId || visit.has(trackingId) || !canInteract || !ready || width <= 0) return;
+    const track = trackingId && !visit.has(trackingId);
+    if (!canInteract || !ready || width <= 0 || (!animation && !track)) {
+      setInView(false);
+      return;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const visible = () =>
       !transition.current && interaction.current && isHalfVisible(frame.current, viewport.current);
     const check = () => {
-      if (visit.has(trackingId)) return;
-      if (!visible()) {
+      if (!animation && trackingId && visit.has(trackingId)) return;
+      const shown = visible();
+      if (animation) setInView(shown);
+      if (!trackingId || visit.has(trackingId)) return;
+      if (!shown) {
         clearTimeout(timer);
         timer = undefined;
       } else if (timer === undefined) {
@@ -133,7 +176,7 @@ export function SponsorBanner({
       clearTimeout(timer);
       if (checkVisibility.current === check) checkVisibility.current = null;
     };
-  }, [canInteract, checkVisibility, ready, seen, trackingId, viewport, width]);
+  }, [animation, canInteract, checkVisibility, ready, seen, trackingId, viewport, width]);
 
   useLayoutEffect(() => {
     if (!canInteract || !ready || !nextReady || width <= 0) return;
@@ -251,7 +294,10 @@ export function SponsorBanner({
                   key={slide.image_url}
                   accessible={false}
                   source={{ uri: slide.image_url }}
-                  style={StyleSheet.absoluteFill}
+                  style={[
+                    StyleSheet.absoluteFill,
+                    layer === slot && playback?.decoded && styles.hidden,
+                  ]}
                   resizeMode="contain"
                   fadeDuration={0}
                   onLoad={() =>
@@ -264,6 +310,19 @@ export function SponsorBanner({
                   }
                   onError={() => setFailed((prior) => new Set(prior).add(slide.image_url))}
                 />
+                {layer === slot && playback && (
+                  <Image
+                    testID="home-sponsor-animation"
+                    key={playback.uri}
+                    accessible={false}
+                    source={{ uri: playback.uri }}
+                    style={StyleSheet.absoluteFill}
+                    resizeMode="contain"
+                    fadeDuration={0}
+                    onLoad={playback.onLoad}
+                    onError={playback.onError}
+                  />
+                )}
               </Animated.View>
             ) : null,
           )}
@@ -291,6 +350,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   frame: { width: "100%", direction: "ltr", overflow: "hidden" },
+  hidden: { opacity: 0 },
   divider: { borderBottomWidth: 1, borderColor: colors.borderDefault },
   singleRowBorder: {
     borderWidth: 1,

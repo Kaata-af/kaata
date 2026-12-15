@@ -337,7 +337,7 @@ async function fetchAdmin<T>(path: string, token: string): Promise<T> {
 export const AdminTokenContext = createContext("");
 export const useAdminToken = () => useContext(AdminTokenContext);
 
-export type SponsorArtwork = { image_url: string; aspect_ratio: number };
+export type SponsorArtwork = { image_url: string; aspect_ratio: number; poster_url?: string };
 export type SponsorSlide = SponsorArtwork & { destination_url: string };
 export type ArchivedBanner = SponsorSlide & {
   tracking_id: string;
@@ -388,6 +388,7 @@ export type SponsorReport = {
     tracking_id: string;
     locale: Lang;
     image_url: string;
+    poster_url?: string;
     destination_url: string;
     active: boolean;
   })[];

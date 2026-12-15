@@ -22,6 +22,7 @@ import {
   type SponsorSlide,
 } from "./api";
 import { MAX_BANNERS, changeCarousel, hasBanners } from "./sponsor-carousel";
+import { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, videoToBannerGif } from "./sponsor-video";
 import { buildSponsorWhatsAppLink, parseSponsorWhatsAppLink } from "./sponsor-whatsapp";
 import { Card, fmtDateTime } from "./ui";
 
@@ -312,7 +313,7 @@ export function SponsorBanners({
                       )
                     }
                   >
-                    <Artwork artwork={ad} alt="" />
+                    <Artwork artwork={ad} alt="" still />
                     <span className="mt-2 block">Replace banner {index + 1}</span>
                     <span className="block truncate text-xs font-normal text-brand-sub">
                       {destinationLabel(ad)}
@@ -347,15 +348,56 @@ export function SponsorBanners({
   );
 }
 
-function Artwork({ artwork, alt }: { artwork: SponsorArtwork; alt: string }) {
+function Artwork({
+  artwork,
+  alt,
+  still,
+  preview,
+}: {
+  artwork: SponsorArtwork;
+  alt: string;
+  still?: boolean;
+  preview?: boolean;
+}) {
+  // The library can hold many animations. Play only on request, except for
+  // the newly uploaded preview when reduced motion is off.
+  const [playing, setPlaying] = useState(
+    () =>
+      !!preview &&
+      typeof window !== "undefined" &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const [failed, setFailed] = useState(false);
+  const animated = !!artwork.poster_url && !still;
+  const play = animated && playing && !failed;
   return (
-    <img
-      src={BACKEND_URL + artwork.image_url}
-      alt={alt}
-      loading="lazy"
-      style={{ aspectRatio: artwork.aspect_ratio ?? 6.4 }}
-      className="block max-h-44 w-full bg-brand-ivory object-contain"
-    />
+    <>
+      <img
+        src={BACKEND_URL + (play ? artwork.image_url : (artwork.poster_url ?? artwork.image_url))}
+        alt={alt}
+        loading="lazy"
+        style={{ aspectRatio: artwork.aspect_ratio ?? 6.4 }}
+        className="block max-h-44 w-full bg-brand-ivory object-contain"
+        onError={play ? () => setFailed(true) : undefined}
+      />
+      {animated && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-1 px-3 text-xs text-brand-sub">
+          <span>Silent loop</span>
+          {failed ? (
+            <span role="alert" className="text-red-700">
+              Animation unavailable
+            </span>
+          ) : (
+            <Button variant="outline" type="button" size="sm" onClick={() => setPlaying(!playing)}>
+              <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+                <path d={play ? "M4 3h8v10H4z" : "M4 2v12l10-6z"} />
+              </svg>
+              {play ? "Show still" : "Play preview"}
+            </Button>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -368,7 +410,7 @@ function Preview({ ad, alt }: { ad: SponsorSlide; alt: string }) {
   const label = destinationLabel(ad);
   return (
     <>
-      <Artwork artwork={ad} alt={alt} />
+      <Artwork key={ad.image_url} artwork={ad} alt={alt} />
       <div className="min-w-0 px-3 py-3">
         {validSponsorUrl(ad.destination_url) ? (
           <a
@@ -457,9 +499,25 @@ function BannerForm({
     message: chat?.message ?? "",
   });
   const [error, setError] = useState("");
+  const [progress, setProgress] = useState<number | null>(null);
+  const converting = useRef<AbortController | null>(null);
+  useEffect(() => () => converting.current?.abort(), []);
   const upload = useMutation({
-    mutationFn: (file: File) => uploadSponsorImage(token, file),
+    mutationFn: async ({ file, video }: { file: File; video: boolean }) => {
+      if (!video) return uploadSponsorImage(token, file);
+      const controller = new AbortController();
+      converting.current = controller;
+      try {
+        const gif = await videoToBannerGif(file, controller.signal, setProgress);
+        controller.signal.throwIfAborted();
+        setProgress(null);
+        return uploadSponsorImage(token, gif);
+      } finally {
+        converting.current = null;
+      }
+    },
     onSuccess: (next) => setArtwork(next),
+    onSettled: () => setProgress(null),
   });
   const locked = busy || upload.isPending;
   const full = slides.length >= MAX_BANNERS;
@@ -470,15 +528,24 @@ function BannerForm({
     event.currentTarget.value = "";
     if (!file || locked) return;
     upload.reset();
-    if (
-      (file.type && file.type !== "image/png" && file.type !== "image/jpeg") ||
-      file.size > 1_048_576
-    ) {
-      setError("Choose a PNG or JPEG image no larger than 1 MB.");
+    const video = file.type
+      ? /^video\/(mp4|webm)$/i.test(file.type)
+      : /\.(mp4|webm)$/i.test(file.name);
+    const gif = file.type ? file.type === "image/gif" : /\.gif$/i.test(file.name);
+    const photo = file.type
+      ? /^image\/(jpeg|png)$/.test(file.type)
+      : /\.(jpe?g|png)$/i.test(file.name);
+    if (!photo && !gif && !video) {
+      setError("Choose a PNG, JPEG, GIF, MP4 or WebM file.");
+      return;
+    }
+    const limit = video ? MAX_VIDEO_BYTES : gif ? 2_097_152 : 1_048_576;
+    if (!file.size || file.size > limit) {
+      setError(`Choose a non-empty file up to ${limit / 1_048_576} MB.`);
       return;
     }
     setError("");
-    upload.mutate(file);
+    upload.mutate({ file, video });
   }
 
   function editDestination(patch: Partial<typeof slide>) {
@@ -536,22 +603,46 @@ function BannerForm({
         )}
         {index !== undefined && (
           <div className="space-y-2 text-xs text-brand-sub">
-            {!original && <Artwork artwork={slides[index]} alt="Current banner" />}
-            <p>Changing the image or link saves the previous banner in the archive.</p>
+            {!original && (
+              <Artwork key={slides[index].image_url} artwork={slides[index]} alt="Current banner" />
+            )}
+            <p>Changing the artwork or link saves the previous banner in the archive.</p>
           </div>
         )}
-        {artwork && <Artwork artwork={artwork} alt="Banner preview" />}
+        {artwork && (
+          <Artwork key={artwork.image_url} artwork={artwork} alt="Banner preview" preview />
+        )}
         <label className={fieldClass}>
-          <span>{artwork ? "Change image" : "Upload image"}</span>
-          <Input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" onChange={selectImage} />
-          <span className="block text-xs font-normal text-brand-muted">
-            PNG or JPEG up to 1 MB. Use artwork at least twice as wide as it is tall, up to 2048 ×
-            1024 pixels.
-          </span>
+          <span>{artwork ? "Change image or video" : "Upload image, GIF or video"}</span>
+          <Input
+            type="file"
+            accept="image/png,image/jpeg,image/gif,video/mp4,video/webm,.png,.jpg,.jpeg,.gif,.mp4,.webm"
+            onChange={selectImage}
+          />
         </label>
+        <div className="space-y-1 text-xs leading-relaxed text-brand-sub">
+          <p>Images and GIFs must be at least twice as wide as they are tall.</p>
+          <p>
+            <strong>PNG or JPEG</strong> up to 1 MB and 2048 × 1024 pixels.
+          </p>
+          <p>
+            <strong>GIF</strong> up to 2 MB, 1024 × 512 pixels and 120 frames, with 12 million
+            pixels total across all frames.
+          </p>
+          <p>
+            <strong>Horizontal MP4 or WebM</strong> up to {MAX_VIDEO_SECONDS} seconds and{" "}
+            {MAX_VIDEO_BYTES / 1_048_576} MB. Your browser converts it to a silent loop before
+            uploading.
+          </p>
+          <p>
+            {slides.length + (index === undefined ? 1 : 0) > 1 &&
+              `The carousel switches every ${placement.banner.rotation_seconds} seconds. `}
+            People using reduced motion see the first frame.
+          </p>
+        </div>
         {upload.isPending && (
           <p role="status" className="text-sm text-brand-sub">
-            Uploading image…
+            {progress === null ? "Uploading banner…" : `Preparing animation… ${progress}%`}
           </p>
         )}
         <label className={fieldClass}>

@@ -81,6 +81,7 @@ type sponsorAd struct {
 	TrackingID     string `json:"tracking_id"`
 	Locale         string `json:"locale"`
 	ImageURL       string `json:"image_url"`
+	PosterURL      string `json:"poster_url,omitempty"`
 	DestinationURL string `json:"destination_url"`
 	Active         bool   `json:"active"`
 	sponsorCounts
@@ -137,10 +138,12 @@ func (h *Handler) sponsorAnalytics(ctx context.Context, days int, now time.Time)
 		)
 		SELECT COALESCE(to_char(m.day, 'YYYY-MM-DD'), ''), COALESCE(a.tracking_id, ''),
 		       COALESCE(a.locale, ''), COALESCE(a.image_url, ''), COALESCE(a.destination_url, ''), COALESCE(a.active, FALSE),
+		       COALESCE($3::text || i.poster_digest, ''),
 		       COALESCE(m.impressions, 0), COALESCE(m.clicks, 0), COALESCE(m.viewers, 0), COALESCE(m.clickers, 0)
 		FROM metrics m FULL JOIN sponsor_banner_ads a ON a.id = m.ad_id
+		LEFT JOIN sponsor_images i ON a.image_url = $3::text || i.digest
 		WHERE a.position IS NOT NULL OR m.impressions IS NOT NULL
-		ORDER BY a.position IS NULL, a.locale, a.position, a.id`, start, now)
+		ORDER BY a.position IS NULL, a.locale, a.position, a.id`, start, now, sponsorImagePath)
 	if err != nil {
 		return report, err
 	}
@@ -148,7 +151,7 @@ func (h *Handler) sponsorAnalytics(ctx context.Context, days int, now time.Time)
 	for rows.Next() {
 		var date string
 		var ad sponsorAd
-		if err := rows.Scan(&date, &ad.TrackingID, &ad.Locale, &ad.ImageURL, &ad.DestinationURL, &ad.Active,
+		if err := rows.Scan(&date, &ad.TrackingID, &ad.Locale, &ad.ImageURL, &ad.DestinationURL, &ad.Active, &ad.PosterURL,
 			&ad.Impressions, &ad.Clicks, &ad.UniqueViewers, &ad.UniqueClickers); err != nil {
 			return report, err
 		}

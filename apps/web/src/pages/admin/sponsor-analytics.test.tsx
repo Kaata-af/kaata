@@ -48,6 +48,7 @@ test("dashboard shows distinct period totals, a daily trend and ranked banner re
         ...second,
         tracking_id: "b".repeat(64),
         image_url: "/v1/sponsor-images/second",
+        poster_url: "/v1/sponsor-images/second-still",
         destination_url: "https://example.com/second",
         locale: "ps",
         active: false,
@@ -63,8 +64,12 @@ test("dashboard shows distinct period totals, a daily trend and ranked banner re
   );
   assert.match(text, /anonymous app installation/);
   assert.match(text, /Dec 15, 2026 3 4 16% 8 25 Dec 14, 2026 2 2 13.33% 7 15/);
-  assert.match(text, /Pashto Inactive .*Unique clickers 3 .*Dari Active .*Unique clickers 2/);
-  assert.match(html, /src="[^"]*\/v1\/sponsor-images\/second"/);
+  assert.match(
+    text,
+    /Pashto Animated Inactive .*Unique clickers 3 .*Dari Active .*Unique clickers 2/,
+  );
+  assert.match(html, /src="[^"]*\/v1\/sponsor-images\/second-still"/);
+  assert.doesNotMatch(html, /src="[^"]*\/v1\/sponsor-images\/second"/);
   assert.match(html, /href="https:\/\/example.com\/second"/);
   assert.equal(report.ads[0].locale, "fa");
   assert.equal(report.daily[0].date, "2026-12-14");

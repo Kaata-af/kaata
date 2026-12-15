@@ -217,13 +217,14 @@ function BannerResults({ ads }: Pick<SponsorReport, "ads">) {
           >
             <div className="min-w-0">
               <img
-                src={`${BACKEND_URL}${ad.image_url}`}
+                src={`${BACKEND_URL}${ad.poster_url ?? ad.image_url}`}
                 alt={`${languages[ad.locale]} banner`}
                 loading="lazy"
                 className="block aspect-[6] w-full rounded object-contain"
               />
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs font-medium text-brand-ink">
                 {languages[ad.locale]}
+                {ad.poster_url && <span className="text-brand-sub">Animated</span>}
                 <span className={ad.active ? "text-emerald-700" : "text-brand-muted"}>
                   {ad.active ? "Active" : "Inactive"}
                 </span>
