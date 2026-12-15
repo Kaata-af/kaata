@@ -652,6 +652,7 @@ async function main(): Promise<void> {
       }
     }
     const nativeStubs = {
+      "../export/pdf-pages": { numberPdfPages: async () => null },
       "react-native": { Platform: { OS: "android" } },
       "../expo-go": { IS_EXPO_GO: false },
       "expo-localization": { getLocales: () => [{ languageCode: "en" }] },

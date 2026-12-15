@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { decodePDFRawStream, PDFArray, PDFDocument, PDFRawStream } from "pdf-lib";
 import { compileUI } from "./ui-fixture";
 import type { PersonStatement, VaultReport } from "../export/data";
 import { scopePersonStatement, scopeVaultReport } from "../export/options";
@@ -13,13 +14,21 @@ const printOptions: Array<{ width: number; height: number; margins?: object; bas
 const platform = { OS: "android" };
 const environment = { IS_EXPO_GO: false };
 const moves: string[] = [];
-const writes: string[] = [];
+const writes: (string | Uint8Array)[] = [];
+let printed: Uint8Array;
 class TestFile {
   constructor(public uri: string) {}
   async base64() {
     return "AA==";
   }
-  writeSync(value: string) {
+  async bytes() {
+    return printed;
+  }
+  async write(value: Uint8Array) {
+    await Promise.resolve();
+    writes.push(value);
+  }
+  writeSync(value: string | Uint8Array) {
     writes.push(value);
   }
   async move(target: TestFile) {
@@ -39,7 +48,11 @@ const pdf = compileUI("../export/pdf", {
     printToFileAsync: async (options: { html: string; width: number; height: number }) => {
       html.push(options.html);
       printOptions.push(options);
-      return { uri: "printed.pdf", base64: "PDF_BYTES" };
+      return {
+        uri: "printed.pdf",
+        base64: Buffer.from(printed).toString("base64"),
+        numberOfPages: 99,
+      };
     },
   },
   "@expo-google-fonts/vazirmatn": { Vazirmatn_400Regular: 1, Vazirmatn_700Bold: 2 },
@@ -55,7 +68,38 @@ const pdf = compileUI("../export/pdf", {
   "./evidence": compileUI("../export/evidence", { "../i18n": language }),
   "./shared-record": require("../export/shared-record"),
   "./pdf-copy": require("../export/pdf-copy"),
+  "./pdf-pages": require("../export/pdf-pages"),
 });
+
+async function printedPages(count: number) {
+  const doc = await PDFDocument.create();
+  for (let i = 1; i <= count; i++) {
+    doc.addPage([595, 842]).drawText(`Entry ${i}`, { x: 34, y: 700 });
+  }
+  return doc.save();
+}
+
+// Inspect the saved PDF, including the original text and exactly one footer
+// per physical page. The printer's reported page count is deliberately wrong.
+async function assertNumbered(count: number) {
+  const bytes = writes.at(-1);
+  assert.ok(bytes instanceof Uint8Array);
+  const doc = await PDFDocument.load(bytes);
+  assert.equal(doc.getPageCount(), count);
+  doc.getPages().forEach((page, index) => {
+    const streams = page.node.Contents();
+    assert.ok(streams instanceof PDFArray);
+    const text: string[] = [];
+    for (let i = 0; i < streams.size(); i++) {
+      const stream = streams.lookup(i, PDFRawStream);
+      const content = Buffer.from(decodePDFRawStream(stream).decode()).toString("ascii");
+      for (const match of content.matchAll(/<([\da-f]+)> Tj/gi)) {
+        text.push(Buffer.from(match[1], "hex").toString("ascii"));
+      }
+    }
+    assert.deepEqual(text, [`Entry ${index + 1}`, `${index + 1} / ${count}`]);
+  });
+}
 
 const entries = [
   { id: "earlier", created_at: 10, type: "debt", amount_afn: 100, note: "Before period" },
@@ -117,9 +161,12 @@ const source = {
   ],
 } as unknown as PersonStatement;
 async function main() {
+  printed = await printedPages(1);
   const options = { period: { startMs: 20, endMs: 70 } };
   await pdf.renderPersonStatementPdf(scopePersonStatement(source, options), "statement.pdf");
   const standard = html.at(-1)!;
+  assert.ok(!standard.includes("counter(page)"), "no second footer from a WebView");
+  await assertNumbered(1);
   assert.ok(standard.includes("Rice &lt;script&gt;unsafe&lt;/script&gt;"));
   assert.ok(!standard.includes("<script>"));
   assert.ok(!standard.includes("private-author-id"));
@@ -200,8 +247,15 @@ async function main() {
   assert.equal(printOptions[0].width, 595.28);
   assert.equal(printOptions[0].height, 841.89);
   assert.equal(printOptions[0].margins, undefined);
+  printed = await printedPages(3);
+  await pdf.renderVaultCurrenciesPdf(
+    [report, { ...report, currencyCode: "USD" }],
+    "currencies.pdf",
+  );
+  await assertNumbered(3);
   platform.OS = "ios";
   environment.IS_EXPO_GO = true;
+  writes.length = 0;
   await pdf.renderPersonStatementPdf(scopePersonStatement(source), "ios-expo.pdf");
   assert.deepEqual(printOptions.at(-1)!.margins, { top: 40, right: 34, bottom: 45, left: 34 });
   assert.ok(
@@ -209,7 +263,16 @@ async function main() {
     "iOS native margins are not duplicated in CSS",
   );
   assert.equal(printOptions.at(-1)!.base64, true);
-  assert.deepEqual(writes, ["PDF_BYTES"], "Expo Go copies PDF bytes into its own accessible cache");
+  await assertNumbered(3);
+
+  printed = Buffer.from("unsupported printer output");
+  writes.length = 0;
+  await pdf.renderPersonStatementPdf(scopePersonStatement(source), "fallback-go.pdf");
+  assert.deepEqual(writes, [Buffer.from(printed).toString("base64")]);
+  environment.IS_EXPO_GO = false;
+  await pdf.renderPersonStatementPdf(scopePersonStatement(source), "fallback-native.pdf");
+  assert.equal(writes.length, 1, "an unsupported native PDF is never overwritten");
+  assert.equal(moves.at(-1), "fallback-native.pdf");
   console.log(
     "PASS export PDFs: correct balances, non-counting records, opt-in evidence/notes, detailed journal, escaping, RTL and awaited files",
   );

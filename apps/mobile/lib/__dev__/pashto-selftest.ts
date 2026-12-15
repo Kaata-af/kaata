@@ -176,6 +176,7 @@ async function verifyExport() {
     "./note": note,
     "./evidence": evidence,
     "./pdf-copy": require("../export/pdf-copy"),
+    "./pdf-pages": { numberPdfPages: async () => null },
     "../jalali": require("../jalali"),
     "../money": require("../money"),
     "./data": { exportFileTarget: () => new PrintFile("synthetic-target.pdf") },

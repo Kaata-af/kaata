@@ -40,6 +40,7 @@ import {
 import type { Entry } from "../types";
 import type { TabEntryMeta } from "../tabs/types";
 import { pdfCopy } from "./pdf-copy";
+import { numberPdfPages } from "./pdf-pages";
 import type { ExportNote } from "./data";
 
 let cachedFontCss: string | null = null;
@@ -134,9 +135,8 @@ function htmlShell(opts: {
 <title>${esc(opts.title)}</title>
 <style>
 ${opts.fontCss}
-/* Full bleed: the masthead runs to the paper edge like a letterhead, so the
-   page itself carries no margin and each block owns its own padding. */
-@page{size:A4;margin:14mm 12mm 16mm;@bottom-right{content:counter(page);font-size:9px;color:#667085}}
+/* Reserve the bottom margin for the page number added after printing. */
+@page{size:A4;margin:14mm 12mm 16mm}
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{font-family:'Vazirmatn','Segoe UI',-apple-system,sans-serif;color:${colors.textEmphasis};font-size:12px;line-height:1.45}
@@ -321,12 +321,16 @@ async function printToTarget(html: string, fileName: string): Promise<File> {
     // Read the bytes through Print, then write only within our own cache.
     const { base64 } = await Print.printToFileAsync({ ...options, base64: true });
     if (!base64) throw new Error("The printed PDF is unavailable. Please try again.");
+    const numbered = await numberPdfPages(base64);
     const target = exportFileTarget(fileName);
-    target.writeSync(base64, { encoding: "base64" });
+    if (numbered) target.writeSync(numbered);
+    else target.writeSync(base64, { encoding: "base64" });
     return target;
   }
   const { uri } = await Print.printToFileAsync(options);
   const printed = new File(uri);
+  const numbered = await numberPdfPages(printed);
+  if (numbered) await printed.write(numbered);
   const target = exportFileTarget(fileName);
   // AWAIT is load-bearing. Expo SDK 56 made move() asynchronous, and move()
   // rewrites `printed`'s own uri to the destination — so returning without

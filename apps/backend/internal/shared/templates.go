@@ -188,7 +188,10 @@ a{color:inherit;text-decoration:none;}
   /* WITHOUT this the tinted arrow chips and the balance colour print as grey:
      browsers drop backgrounds and force black text unless told otherwise. */
   html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact;background:#fff;}
-  @page{margin:14mm 12mm;}
+  @page{
+    margin:14mm 12mm;
+    @bottom-center{content:counter(page) " / " counter(pages);direction:ltr;font:9pt sans-serif;color:#616161;}
+  }
   .wrap{max-width:none;padding:0;}
   .card,.rows{border-radius:0;border-color:var(--hair);}
   /* Controls are not part of the document. */

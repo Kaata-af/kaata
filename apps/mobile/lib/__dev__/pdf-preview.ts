@@ -48,6 +48,7 @@ class PrintFile {
 }
 
 const stubs = {
+  "../export/pdf-pages": { numberPdfPages: async () => null },
   "react-native": { Platform: { OS: "android" } },
   "../expo-go": { IS_EXPO_GO: false },
   "expo-localization": { getLocales: () => [{ languageCode: "fa" }] },

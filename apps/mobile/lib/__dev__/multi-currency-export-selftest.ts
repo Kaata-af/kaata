@@ -239,6 +239,7 @@ const pdf = compileUI("../export/pdf", {
   },
   "./shared-record": records,
   "./pdf-copy": pdfCopy,
+  "./pdf-pages": { numberPdfPages: async () => null },
 }) as typeof import("../export/pdf");
 
 // Read CSV as cells rather than splitting lines: notes contain real newlines.

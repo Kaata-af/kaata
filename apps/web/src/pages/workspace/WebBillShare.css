@@ -39,6 +39,17 @@
 }
 
 @media print {
+  @page workspace-bill {
+    margin-bottom: 14mm;
+
+    @bottom-center {
+      content: counter(page) " / " counter(pages);
+      direction: ltr;
+      font: 9pt sans-serif;
+      color: #616161;
+    }
+  }
+
   body:has(> .workspace-bill-print) > :not(.workspace-bill-print),
   .workspace-bill-dialog::backdrop,
   .workspace-bill-print :is(button, a) {
@@ -46,6 +57,7 @@
   }
 
   .workspace-bill-print {
+    page: workspace-bill;
     display: block;
     color: #182b20;
   }
