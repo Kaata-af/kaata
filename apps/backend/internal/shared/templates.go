@@ -193,7 +193,11 @@ a{color:inherit;text-decoration:none;}
     @bottom-center{content:counter(page) " / " counter(pages);direction:ltr;font:9pt sans-serif;color:#616161;}
   }
   .wrap{max-width:none;padding:0;}
-  .card,.rows{border-radius:0;border-color:var(--hair);}
+  .card,.rows{border-radius:0;}
+  .card,.rows,.billdate{border:0.75pt solid #595959;}
+  .statement{border-top:0.75pt solid #595959;}
+  .row:not(:last-child),.chline{border-bottom:0.75pt solid #808080;}
+  .chrule{border-top:0.75pt solid #595959;opacity:1;}
   /* Controls are not part of the document. */
   .dl,.histbtn,.rmore{display:none !important;}
   /* Notes are clipped to one line on screen and the "more" cue is gone above,

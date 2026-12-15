@@ -128,6 +128,10 @@ function htmlShell(opts: {
   body: string;
 }): string {
   const rtl = opts.locale !== "en";
+  // Screen dividers are nearly white on paper. Keep the original line
+  // thickness and use solid grays that also separate rows in monochrome.
+  const rowRule = "0.75pt solid #808080";
+  const sectionRule = "0.75pt solid #595959";
   return `<!DOCTYPE html>
 <html dir="${rtl ? "rtl" : "ltr"}" lang="${opts.locale}">
 <head>
@@ -160,7 +164,7 @@ body{font-family:'Vazirmatn','Segoe UI',-apple-system,sans-serif;color:${colors.
 .sectionTitle{font-size:13px;font-weight:700;border-inline-start:3px solid ${colors.brandAccent};padding-inline-start:9px;margin-bottom:10px}
 
 /* ---- party card -------------------------------------------------- */
-.party{border:1px solid ${colors.borderDefault};border-radius:10px;padding:12px 14px;background:${colors.bgMuted}}
+.party{background:white;padding:14px 0 0}
 .partyRow{display:flex;gap:8px;align-items:baseline}
 .partyRow + .partyRow{margin-top:4px}
 .partyLabel{font-size:10px;color:${colors.textSubtle};min-width:74px}
@@ -169,10 +173,7 @@ body{font-family:'Vazirmatn','Segoe UI',-apple-system,sans-serif;color:${colors.
 
 /* ---- summary cards ----------------------------------------------- */
 .cards{display:flex;gap:10px}
-.card{flex:1;border:1px solid ${colors.borderDefault};border-radius:10px;padding:11px 12px;text-align:center}
-.card.collect{background:${colors.collectBg};border-color:${colors.collectBg}}
-.card.pay{background:${colors.payBg};border-color:${colors.payBg}}
-.card.flat{background:${colors.bgMuted}}
+.card{flex:1;border:${rowRule};border-radius:4px;background:white;padding:11px 12px;text-align:center}
 .cardLabel{font-size:10px;color:${colors.textSubtle}}
 .cardValue{font-size:16px;font-weight:700;margin-top:4px}
 .cardNote{font-size:9px;color:${colors.textSubtle};margin-top:2px}
@@ -182,7 +183,7 @@ table{width:100%;border-collapse:collapse}
 thead{display:table-header-group}
 tr{page-break-inside:avoid}
 th{background:${colors.brandPrimary};color:${colors.textInverted};font-size:10px;font-weight:700;text-align:start;padding:8px 9px;white-space:nowrap}
-td{font-size:11px;padding:7px 9px;border-bottom:1px solid ${colors.borderSubtle};vertical-align:top}
+td{font-size:11px;padding:7px 9px;border-bottom:${rowRule};vertical-align:top}
 tbody tr td{background:${colors.bgDefault}}
 th.n,td.n{text-align:end}
 th.c,td.c{text-align:center}
@@ -217,13 +218,13 @@ td.muted{color:${colors.textSubtle}}
 td.bal{font-weight:700;color:${colors.textEmphasis};white-space:nowrap}
 /* Settlement line — the paper-khata rule-off. Kept loud on purpose: it is a
    real event in the account's history, not a row of data. */
-tbody tr.settled td{text-align:center;font-size:10px;font-weight:700;color:${colors.textSubtle};background:${colors.bgSubtle};border-top:2px solid ${colors.borderEmphasis};border-bottom:2px solid ${colors.borderEmphasis}}
+tbody tr.settled td{text-align:center;font-size:10px;font-weight:700;color:${colors.textSubtle};background:${colors.bgSubtle};border:${sectionRule};border-width:1.5pt 0}
 /* A shared clearance's exact server time, under its sentence as evidence. */
 .settledMeta{display:block;font-size:9px;font-weight:400;margin-top:2px}
 
 .num{direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums;white-space:nowrap}
 .empty{font-size:12px;color:${colors.textSubtle};padding:18px 0}
-footer{margin-top:26px;padding:14px 36px 26px;text-align:center;font-size:9px;color:${colors.textMuted};border-top:1px solid ${colors.borderSubtle}}
+footer{margin-top:26px;padding:14px 36px 26px;text-align:center;font-size:9px;color:${colors.textMuted};border-top:${rowRule}}
 /* Tracking severs Arabic-script joining (same fix as the web app's fa
    handling) — zero it wherever the labels are Dari. */
 [dir=rtl] .brand,[dir=rtl] th,[dir=rtl] .cardLabel{letter-spacing:0}
@@ -235,9 +236,7 @@ body{font-size:12px;color:#20272b}
 .content{padding:0}
 .section{margin-top:18px}
 .sectionTitle{border:0;padding:0;font-size:13px}
-.party{background:white;border:0;padding:14px 0 0}
-.card{border-radius:4px;background:white!important;border:1px solid #d9dfdb!important}
-th{color:#25372f;background:#edf1ee;border-top:1px solid #cdd6cf;border-bottom:1px solid #cdd6cf;white-space:normal}
+th{color:#25372f;background:#edf1ee;border-top:${sectionRule};border-bottom:${sectionRule};white-space:normal}
 td{overflow-wrap:anywhere}
 footer{padding:10px 0 0;margin-top:22px;color:#69736c}
 .summaryTop{display:flex;align-items:flex-start;justify-content:space-between;gap:22px;margin:18px 0}
@@ -248,7 +247,7 @@ footer{padding:10px 0 0;margin-top:22px;color:#69736c}
 .closingValue{font-size:24px;font-weight:700;margin:3px 0;overflow-wrap:anywhere}
 .closingValue .num{white-space:normal}
 .balanceDirection{font-size:11px;overflow-wrap:anywhere}
-.facts{display:flex;gap:16px;justify-content:space-between;border-block:1px solid #d9dfdb;padding:10px 0;margin:12px 0}
+.facts{display:flex;gap:16px;justify-content:space-between;border-top:${sectionRule};border-bottom:${sectionRule};padding:10px 0;margin:12px 0}
 .fact{flex:1;min-width:0}
 .factValue{display:block;font-size:13px;font-weight:700;margin-top:2px}
 .factValue .num{white-space:normal}
@@ -259,12 +258,13 @@ footer{padding:10px 0 0;margin-top:22px;color:#69736c}
 .ledger .description{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .ledger td.n{font-variant-numeric:tabular-nums}
 .ledger td.n .num{white-space:normal;overflow-wrap:anywhere}
-.ledger .balanceRow td{background:#f3f5f2;font-weight:700;border-top:1px solid #b4c3b9}
+.ledger .balanceRow td,.ledger .settled td{background:#f3f5f2;border-top:${sectionRule};border-bottom:${sectionRule}}
+.ledger .balanceRow td{font-weight:700}
 .ledger .identity th{font-size:9px;font-weight:400;color:#59665e;background:white;border:0;padding:0 0 7px}
-.ledger .settled td{background:#f3f5f2;border-block:1px solid #cdd6cf;font-weight:400;text-align:start}
+.ledger .settled td{font-weight:400;text-align:start}
 .ledger .excluded .num{text-decoration:line-through;color:#69736c}
 .status{display:block;font-size:9px;color:#75613b;margin-top:3px}
-.internalNote{border-inline-start:3px solid #cdbb8d;padding:8px 10px;background:#faf7ed;break-inside:avoid;page-break-inside:avoid;margin-top:7px}
+.internalNote{border-inline-start:3px solid #75613b;padding:8px 10px;background:#faf7ed;break-inside:avoid;page-break-inside:avoid;margin-top:7px}
 .noteBody{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}
 .noteMeta{font-size:9px;color:#70674f;margin-top:4px}
 .noteNumber{font-size:11px;color:#75613b;margin-top:4px}

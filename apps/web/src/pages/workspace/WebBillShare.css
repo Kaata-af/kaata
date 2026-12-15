@@ -65,4 +65,24 @@
   .workspace-bill-print .overflow-hidden {
     overflow: visible;
   }
+
+  /* Ledger sets pale screen colors inline. Use solid rules on paper even
+     when the printer skips background graphics. */
+  .workspace-bill-print .border {
+    border: 0.75pt solid #595959 !important;
+  }
+
+  .workspace-bill-print .border-t {
+    border-top: 0.75pt solid #595959 !important;
+  }
+
+  .workspace-bill-print .border-b:not(:last-child) {
+    border-bottom: 0.75pt solid #808080 !important;
+    transition: none;
+  }
+
+  .workspace-bill-print .border-b > .h-px {
+    border-top: 0.75pt solid #595959;
+    opacity: 1 !important;
+  }
 }

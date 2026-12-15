@@ -166,6 +166,8 @@ async function main() {
   await pdf.renderPersonStatementPdf(scopePersonStatement(source, options), "statement.pdf");
   const standard = html.at(-1)!;
   assert.ok(!standard.includes("counter(page)"), "no second footer from a WebView");
+  assert.match(standard, /td\{[^}]*border-bottom:0\.75pt solid #808080/, "printable row dividers");
+  assert.match(standard, /th\{[^}]*border-bottom:0\.75pt solid #595959/, "darker header rule");
   await assertNumbered(1);
   assert.ok(standard.includes("Rice &lt;script&gt;unsafe&lt;/script&gt;"));
   assert.ok(!standard.includes("<script>"));
