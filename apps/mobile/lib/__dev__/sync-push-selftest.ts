@@ -41,6 +41,7 @@ const sqlite = {
 };
 const installId = randomUUID();
 const vaultId = randomUUID();
+const accountId = randomUUID();
 let markedBackedUp = 0;
 function stub(name: string, exports: object) {
   const filename = require.resolve(name);
@@ -52,7 +53,8 @@ function stub(name: string, exports: object) {
   } as NodeJS.Module;
 }
 stub("../api", { getBackendUrl: async () => "https://synthetic.invalid" });
-stub("../auth", { getSessionJWT: async () => "synthetic-session" });
+let jwt = "synthetic-session";
+stub("../auth", { getSessionJWT: async () => jwt });
 stub("../db", {
   getAppMeta: async (key: string) =>
     (
@@ -63,7 +65,11 @@ stub("../db", {
   setAppMeta: async (key: string, value: string) =>
     fixture.prepare("INSERT OR REPLACE INTO app_meta VALUES (?,?)").run(key, value),
 });
-stub("../db-tx", { getDb: async () => sqlite, getInstallIdSync: () => installId });
+stub("../db-tx", {
+  getDb: async () => sqlite,
+  getInstallIdSync: () => installId,
+  getSessionAccountIdSync: () => accountId,
+});
 const applyEventMutex = new Mutex();
 stub("../projection", { applyEventMutex });
 stub("../projection-conflicts", { notifyProjectionConflictsChanged: () => {} });
@@ -912,6 +918,72 @@ async function run() {
     console.log(
       "PASS shared account push refusal: immutable signed intent and one permanent receipt",
     );
+
+    const mixedVault = randomUUID();
+    const peer = randomUUID();
+    const setActor = fixture.prepare("UPDATE event_log SET actor_account_id=? WHERE event_id=?");
+    for (let i = 0; i < 500; i++) {
+      setActor.run(peer, insertNoteRow("entry_created", { amount_afn: 15 }, i, mixedVault));
+    }
+    const own = insertNoteRow("entry_created", { amount_afn: 25 }, 501, mixedVault);
+    setActor.run(accountId, own);
+    const relay = insertNoteRow("tally_note_removed", {}, 502, mixedVault);
+    setActor.run(peer, relay);
+    globalThis.fetch = async (url, options) => {
+      if (String(url).endsWith("/capabilities")) return Response.json({ tally_notes: true });
+      const { events } = JSON.parse(String(options?.body));
+      assert.deepEqual(events.map((e: any) => e.event_id), [own, relay]);
+      return Response.json({ accepted: [{ event_id: own }, { event_id: relay }] });
+    };
+    const beforeMixedPush = markedBackedUp;
+    assert.equal((await pushEvents(mixedVault)).pushed, 2);
+    assert.equal(markedBackedUp, beforeMixedPush, "foreign edits still await server confirmation");
+    assert.equal(
+      fixture
+        .prepare(
+          `SELECT 1 FROM event_log WHERE vault_id=? AND actor_account_id=?
+             AND event_type='entry_created' AND (server_acked_at IS NOT NULL OR rejected_at IS NOT NULL)`,
+        )
+        .get(mixedVault, peer),
+      undefined,
+    );
+
+    const backlogVault = randomUUID();
+    const backlog = Array.from({ length: 2501 }, (_, index) =>
+      insertNoteRow("entry_created", { amount_afn: 1 }, index + 1, backlogVault),
+    );
+    const backupBeforeDrain = markedBackedUp;
+    const batches: number[] = [];
+    const sent: string[] = [];
+    globalThis.fetch = async (_url, options) => {
+      const body = JSON.parse(String(options?.body)) as { events: { event_id: string }[] };
+      const ids = body.events.map((event) => event.event_id);
+      batches.push(ids.length);
+      sent.push(...ids);
+      if (batches.length === 4) jwt = "replacement-session";
+      const duplicate = batches.length === 2;
+      const rejected = batches.length === 5 ? ids.splice(0, 1) : [];
+      return Response.json({
+        accepted: duplicate
+          ? []
+          : ids.map((event_id, index) => ({ event_id, server_seq: index + 1 })),
+        duplicates: duplicate ? ids : [],
+        rejected: rejected.map((event_id) => ({ event_id, reason: "unhandled" })),
+      });
+    };
+    assert.deepEqual(await pushEvents(backlogVault), {
+      pushed: 1000,
+      duplicates: 500,
+      rejected: 0,
+    });
+    assert.deepEqual(batches, [500, 500, 500], "a backlog yields after three full batches");
+    assert.deepEqual(await pushEvents(backlogVault), { pushed: 500, duplicates: 0, rejected: 0 });
+    assert.equal(batches.length, 4, "a session change stops the continuation");
+    assert.deepEqual(await pushEvents(backlogVault), { pushed: 499, duplicates: 0, rejected: 1 });
+    assert.equal(batches.length, 5, "a partial acknowledgement stops the continuation");
+    assert.deepEqual(await pushEvents(backlogVault), { pushed: 1, duplicates: 0, rejected: 0 });
+    assert.deepEqual(sent, backlog, "each batch re-reads the oldest eligible events in order");
+    assert.equal(markedBackedUp, backupBeforeDrain, "a backed-off row keeps the backup pending");
   } finally {
     globalThis.fetch = realFetch;
     fixture.close();

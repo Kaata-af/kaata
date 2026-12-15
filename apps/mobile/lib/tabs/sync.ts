@@ -665,7 +665,8 @@ async function rememberRevokedVault(vaultId: string): Promise<boolean> {
 }
 
 type TabBinding = { tab_id: string; vault_id: string };
-async function syncTabsInParallel(ids: Iterable<TabBinding>): Promise<void> {
+async function syncTabsInParallel(ids: Iterable<TabBinding>): Promise<Set<string>> {
+  const failedVaults = new Set<string>();
   const pending = [
     ...new Map([...ids].map((item) => [bindingKey(item.tab_id, item.vault_id), item])).values(),
   ];
@@ -674,10 +675,12 @@ async function syncTabsInParallel(ids: Iterable<TabBinding>): Promise<void> {
     Array.from({ length: Math.min(SYNC_WORKERS, pending.length) }, async () => {
       while (next < pending.length) {
         const item = pending[next++];
-        await syncTab(item.tab_id, item.vault_id);
+        const result = await syncTab(item.tab_id, item.vault_id);
+        if (!result.ok || result.failed > 0) failedVaults.add(item.vault_id);
       }
     }),
   );
+  return failedVaults;
 }
 
 // One account-wide discovery in flight. Sign-in, restore and several unknown
@@ -912,7 +915,7 @@ async function runReconcileTabsFromServer(): Promise<void> {
   }
 }
 
-let allRunning: Promise<void> | null = null;
+let allRunning: Promise<Set<string> | null> | null = null;
 let allDirty = false;
 let allDiscover = false;
 let pushRefresh: (() => Promise<void>) | null = null;
@@ -920,11 +923,11 @@ export function setTabPushRefreshHook(fn: () => Promise<void>): void {
   pushRefresh = fn;
 }
 
-async function runSyncAll(discover: boolean): Promise<void> {
-  if (Date.now() < rateLimitedUntil) return;
-  if (!(await isOnline())) return;
+async function runSyncAll(discover: boolean): Promise<Set<string> | null> {
+  if (Date.now() < rateLimitedUntil) return null;
+  if (!(await isOnline())) return null;
   const jwt = await getSessionJWT().catch(() => null);
-  if (!jwt) return;
+  if (!jwt) return null;
   if (
     discover ||
     jwt !== lastDiscoveryJwt ||
@@ -967,9 +970,10 @@ async function runSyncAll(discover: boolean): Promise<void> {
   // Unsent ops (closes included) are due every tick.
   for (const binding of await listTabIdsWithQueuedOps()) if (binding.vault_id) ids.push(binding);
   if (full) lastFullSweepAt = now;
-  await syncTabsInParallel(ids);
+  const failed = await syncTabsInParallel(ids);
   // Notification availability must never determine whether ledger sync works.
   if (pushRefresh) void pushRefresh().catch(() => {});
+  return discoveryFailures || lastDiscoveryJwt !== jwt ? null : failed;
 }
 
 /**
@@ -979,27 +983,41 @@ async function runSyncAll(discover: boolean): Promise<void> {
  * Timer ticks join the current pass, so a slow connection cannot keep the
  * promise running forever by dirtying it every five seconds. Never rejects.
  */
-export function syncAllTabs(opts: { discover?: boolean } = {}): Promise<void> {
+function requestSweep(opts: { discover?: boolean }): Promise<Set<string> | null> {
   allDiscover ||= opts.discover !== false;
   if (allRunning) {
     if (opts.discover !== false) allDirty = true;
     return allRunning;
   }
   allRunning = (async () => {
+    let failed: Set<string> | null = null;
     do {
       allDirty = false;
       const discover = allDiscover;
       allDiscover = false;
       try {
-        await runSyncAll(discover);
+        failed = await runSyncAll(discover);
       } catch (err) {
+        failed = null;
         if (__DEV__) console.warn("[tabs.sync] sweep failed", describe(err));
       }
     } while (allDirty);
+    return failed;
   })().finally(() => {
     allRunning = null;
   });
   return allRunning;
+}
+
+export async function syncAllTabs(opts: { discover?: boolean } = {}): Promise<void> {
+  await requestSweep(opts);
+}
+
+/** Share the automatic sweep and its rate limits, but report a failed
+ * discovery or an unsuccessful pull in the Kaata the user refreshed. */
+export async function refreshSharedAccounts(vaultId: string | null): Promise<boolean> {
+  const failed = await requestSweep({ discover: true });
+  return failed !== null && (!vaultId || !failed.has(vaultId));
 }
 
 /**

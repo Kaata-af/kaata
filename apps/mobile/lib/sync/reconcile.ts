@@ -44,6 +44,7 @@ import {
   refreshAccountIdCache,
 } from "../db-tx";
 import { createVaultOnServer, listVaults } from "../vault-api";
+import { SessionExpiredError, SyncTimeoutError, SyncTransientError } from "./errors";
 import { pullEvents } from "./pull";
 import { pushEvents } from "./push";
 
@@ -204,7 +205,7 @@ export async function healMissingServerAnchors(): Promise<void> {
   const session = await captureCurrentSession();
   if (!session.jwt || !session.accountId) return;
   const net = await Network.getNetworkStateAsync();
-  if (!net.isConnected) return;
+  if (net.isConnected === false || net.isInternetReachable === false) return;
   let listings: Awaited<ReturnType<typeof listVaults>>;
   try {
     listings = await listVaults(session);
@@ -326,14 +327,13 @@ export async function ensureVaultRegistered(vaultId: string): Promise<void> {
 // self-contained: it swallows per-vault errors so the scheduler can
 // fire-and-forget it without touching its backoff state.
 export async function fullBackupSweep(): Promise<void> {
-  const jwt = await getSessionJWT();
-  if (!jwt) return;
+  const session = await captureCurrentSession();
+  if (!session.jwt) return;
   const net = await Network.getNetworkStateAsync();
-  if (!net.isConnected) return;
+  if (net.isConnected === false || net.isInternetReachable === false) return;
 
   const db = await getDb();
-  const session = await captureCurrentSession();
-  if (session.jwt && session.accountId) {
+  if (session.accountId) {
     try {
       const pending = await applyForCurrentSession(session, () =>
         db.getFirstAsync<{ value: string }>(
@@ -406,11 +406,34 @@ export async function fullBackupSweep(): Promise<void> {
   for (const v of vaults) {
     if (v.id === activeId) continue; // the per-tick syncOnce already covers it
     try {
-      // Pull-then-push, the order the scheduler enforces.
-      await pullEvents(v.id);
+      await pullEvents(v.id, session);
+    } catch (err) {
+      if (err instanceof SessionChangedError || err instanceof SessionExpiredError) return;
+      console.warn("[sweep] vault pull failed", v.id.slice(0, 8), err);
+      // As on the active book, a slow download must not strand a saved
+      // tally. Only transport failures may proceed past a failed pull.
+      if (
+        !(err instanceof SyncTimeoutError) &&
+        !(err instanceof SyncTransientError) &&
+        !(err instanceof TypeError)
+      )
+        continue;
+    }
+    try {
+      await applyForCurrentSession(session, async () => {});
       await pushEvents(v.id);
     } catch (err) {
-      console.warn("[sweep] vault sync failed", v.id.slice(0, 8), err);
+      if (err instanceof SessionChangedError || err instanceof SessionExpiredError) return;
+      console.warn("[sweep] vault push failed", v.id.slice(0, 8), err);
     }
+  }
+
+  // A failed sign-in restore may never have made it into the local list.
+  // Retry those books last so a slow restore doesn't delay other uploads.
+  try {
+    const { retryPendingVaultRecovery } = await import("../recovery");
+    await retryPendingVaultRecovery(session);
+  } catch (err) {
+    if (!(err instanceof SessionChangedError)) console.warn("[sweep] vault recovery deferred", err);
   }
 }

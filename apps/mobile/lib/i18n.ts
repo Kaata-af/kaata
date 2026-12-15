@@ -1360,6 +1360,12 @@ const en = {
   "fgs.connectedMany": "Connected to {count} phones nearby",
 
   "home.loadFailed": "Couldn't load your Kaata data. Your entries are safe — try again.",
+  "home.refreshSignedOut": "Sign in again to sync this Kaata.",
+  "home.refreshPending": "Some updates are still pending. Kaata will keep trying.",
+  "home.missingBooksTitle": "Download missing Kaata?",
+  "home.missingBooksDescription":
+    "Your account has {count} more Kaata available to download. The records on this phone will stay in place.",
+  "home.downloadBooks": "Download",
   "home.noKaata.title": "No kaatas yet",
   "home.noKaata.subtitle": "Set up your shop's kaata to start your ledger.",
   "home.noKaata.create": "Create a kaata",
@@ -1497,6 +1503,7 @@ const en = {
   "restore.toast.success": "Restored from cloud.",
   // M5 multi-vault recovery — {count} ledgers brought back.
   "restore.toast.successVaults": "Restored {count} ledger(s) from cloud.",
+  "restore.toast.partialVaults": "Still restoring {count} Kaata(s). We’ll retry automatically.",
   "restore.toast.sessionExpired": "Signed out. Sign in again to restore.",
   "restore.toast.timeout": "Restore timed out. Check your connection.",
   "restore.toast.generic": "Restore failed.",
@@ -4021,6 +4028,12 @@ const fa: Partial<Record<Key, string>> = {
   "fgs.connectedMany": "به {count} تلفون نزدیک وصل است",
 
   "home.loadFailed": "داده‌های کاتای شما بارگیری نشد. ثبت‌های شما محفوظ است — دوباره امتحان کنید.",
+  "home.refreshSignedOut": "برای همگام‌سازی این کاته دوباره وارد شوید.",
+  "home.refreshPending": "بعضی تغییرات هنوز در انتظار است. کاته دوباره تلاش می‌کند.",
+  "home.missingBooksTitle": "کاته‌های باقی‌مانده را دانلود می‌کنید؟",
+  "home.missingBooksDescription":
+    "در حساب‌تان {count} کاتهٔ دیگر برای دانلود موجود است. ثبت‌های فعلی این تلفون دست‌نخورده می‌ماند.",
+  "home.downloadBooks": "دانلود",
   "home.noKaata.title": "هنوز کاتایی نیست",
   "home.noKaata.subtitle": "کاتای دکان خود را بسازید تا دفتر حساب‌تان شروع شود.",
   "home.noKaata.create": "ساختن کاتا",
@@ -4258,6 +4271,7 @@ const fa: Partial<Record<Key, string>> = {
   "restore.toast.noBackup": "برای این حساب نسخهٔ پشتیبانی در کلاد پیدا نشد.",
   "restore.toast.success": "از کلاد بازیابی شد.",
   "restore.toast.successVaults": "{count} دفتر از کلاد بازیابی شد.",
+  "restore.toast.partialVaults": "بازیابی {count} کاته هنوز تکمیل نشده است. خودکار دوباره تلاش می‌کنیم.",
   "restore.toast.sessionExpired": "خارج شدید. برای بازیابی دوباره وارد شوید.",
   "restore.toast.timeout": "بازیابی به وقفه خورد. اتصال خود را بررسی کنید.",
   "restore.toast.generic": "بازیابی ناکام شد.",
@@ -6375,6 +6389,12 @@ const ps: Record<Key, string> = {
   "home.fab.blockedArchived": "دا کاټه آرشیف شوې ده. بېرته یې را وګرځوئ یا بله وټاکئ.",
   "home.exit.hint": "د وتلو لپاره د بېرته تګ تڼۍ بیا ووهئ.",
   "home.loadFailed": "ستاسو د کاټې معلومات راوړل نه شول. ستاسو راکړې ورکړې خوندي دي؛ بیا هڅه وکړئ.",
+  "home.refreshSignedOut": "د دې کاټې د همغږۍ لپاره بیا ننوځئ.",
+  "home.refreshPending": "ځینې بدلونونه لا هم پاتې دي. کاټه به بیا هڅه وکړي.",
+  "home.missingBooksTitle": "پاتې کاټې ډاونلوډ کړئ؟",
+  "home.missingBooksDescription":
+    "ستاسو په حساب کې {count} نورې کاټې د ډاونلوډ لپاره شته. د دې ټیلیفون اوسني ثبتونه پر خپل ځای پاتې کېږي.",
+  "home.downloadBooks": "ډاونلوډ",
   "home.noKaata.title": "تراوسه کاټې نشته",
   "home.noKaata.subtitle": "د حساب کتاب د پیل لپاره د خپل دوکان کاټه جوړه کړئ.",
   "home.noKaata.create": "کاټه جوړه کړئ",
@@ -7679,6 +7699,7 @@ const ps: Record<Key, string> = {
   "restore.toast.noBackup": "د دې حساب لپاره د کلاوډ بیک‌اپ ونه موندل شو.",
   "restore.toast.success": "له کلاوډ څخه بېرته راوګرځول شوه.",
   "restore.toast.successVaults": "{count} کاټې له کلاوډ څخه بېرته راوګرځول شوې.",
+  "restore.toast.partialVaults": "د {count} کاټو بېرته راګرځول لا بشپړ نه دي. په اوتومات ډول به بیا هڅه وکړو.",
   "restore.toast.sessionExpired": "له حسابه وتلي یاست. د بېرته راګرځولو لپاره بیا ننوځئ.",
   "restore.toast.timeout": "د بېرته راګرځولو وخت پای ته ورسېد. خپله اړیکه وګورئ.",
   "restore.toast.generic": "بېرته راګرځول ناکام شول.",

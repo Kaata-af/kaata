@@ -1,6 +1,5 @@
-// Push the local outbox to the server. Reads every event_log row for the
-// active vault that has neither server_acked_at nor rejected_at set, posts
-// them as a single batch to /v1/sync/push, and on response:
+// Push the local outbox to the server. Reads queued event_log rows for the
+// requested vault in bounded batches, posts them to /v1/sync/push, and on response:
 //
 //   accepted[]   → stamp server_acked_at = Date.now() on those rows
 //   duplicates[] → same as accepted (the server already has them; our local
@@ -30,7 +29,7 @@ import {
 } from "../currency-sync";
 import { getSessionJWT } from "../auth";
 import { getAppMeta, setAppMeta } from "../db";
-import { getDb, getInstallIdSync } from "../db-tx";
+import { getDb, getInstallIdSync, getSessionAccountIdSync } from "../db-tx";
 import { isTallyNoteEventType, isUserLedgerEventType } from "../events";
 import { applyEventMutex } from "../projection";
 import { notifyProjectionConflictsChanged } from "../projection-conflicts";
@@ -50,6 +49,8 @@ const PUSH_TIMEOUT_MS = 20_000; // See PULL_TIMEOUT_MS.
 // Max events per push request. The backend caps decompressed body at 16 MiB;
 // the average event payload is well under 1 KiB so 500 is a safe ceiling.
 const MAX_BATCH_SIZE = 500;
+// Drain a backlog promptly without holding a busy vault's sync cycle forever.
+const MAX_BATCHES_PER_PUSH = 3;
 const TALLY_NOTE_HAS_NUMBER_SQL = `CASE
   WHEN event_type = 'tally_note_added' AND json_valid(payload_json)
   THEN json_type(payload_json, '$.number') IS NOT NULL
@@ -135,12 +136,26 @@ export type PushResult = {
 
 export async function pushEvents(vaultId: string): Promise<PushResult> {
   const jwt = await getSessionJWT();
-  if (!jwt) {
-    // Local-only user. Silent no-op — sync only runs after Google sign-in.
-    return { pushed: 0, duplicates: 0, rejected: 0 };
+  const totals = { pushed: 0, duplicates: 0, rejected: 0 };
+  if (!jwt) return totals;
+  for (let i = 0; i < MAX_BATCHES_PER_PUSH; i++) {
+    // A fresh sign-in or token rotation leaves the next batch for its own cycle.
+    if (i > 0 && (await getSessionJWT()) !== jwt) break;
+    const batch = await pushBatch(vaultId, jwt);
+    totals.pushed += batch.pushed;
+    totals.duplicates += batch.duplicates;
+    totals.rejected += batch.rejected;
+    if (!batch.continueDrain) break;
   }
+  return totals;
+}
 
+async function pushBatch(
+  vaultId: string,
+  jwt: string,
+): Promise<PushResult & { continueDrain?: boolean }> {
   const db = await getDb();
+  const accountId = getSessionAccountIdSync();
 
   // expo-sqlite shares this connection with local transactions. Read only
   // after an atomic ownership handover commits, never its promotion half.
@@ -171,6 +186,10 @@ export async function pushEvents(vaultId: string): Promise<PushResult> {
         // until the server acks them again).
         await setAppMeta(reannounceKey, "");
       }
+      // A mesh peer's ordinary edits cannot be submitted under our login:
+      // the server refuses the entire batch, including this phone's tallies.
+      // Filter before LIMIT, keeping the originals until a pull confirms
+      // them. Signed tally notes have their own server-side relay check.
       return db.getAllAsync<EventRow>(
         // Migration 014 (Mythos round-3): also exclude tombstoned rows.
         // Tombstoned events are locally-believed-bad-signature or schema-
@@ -193,11 +212,17 @@ export async function pushEvents(vaultId: string): Promise<PushResult> {
         AND server_acked_at IS NULL
         AND rejected_at IS NULL
         AND tombstone_reason IS NULL
+        AND (actor_account_id IS NULL OR actor_account_id = '' OR actor_account_id = ?
+             OR event_type IN ('tally_note_added', 'tally_note_removed'))
+        AND (event_type <> 'account_bound' OR
+             CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.account_id') END = ?)
         AND (next_push_at IS NULL OR next_push_at <= ?)
         ${exclusions.join("\n")}
       ORDER BY hlc_physical_ms ASC, hlc_logical ASC, hlc_device_id ASC
       LIMIT ?`,
         vaultId,
+        accountId,
+        accountId,
         Date.now(),
         MAX_BATCH_SIZE,
       );
@@ -324,10 +349,15 @@ export async function pushEvents(vaultId: string): Promise<PushResult> {
   )
     await ensureCurrencySyncSupported(baseUrl, jwt);
   const currencyHeaders = await currencyRequestHeaders(db, vaultId);
+  // A batch may have waited on a writer or on server capability checks.
+  if ((await getSessionJWT()) !== jwt || getSessionAccountIdSync() !== accountId) {
+    return { pushed: 0, duplicates: 0, rejected: 0 };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PUSH_TIMEOUT_MS);
 
   let res: Response;
+  let responseBody: unknown;
   try {
     res = await fetch(`${baseUrl}/v1/sync/push`, {
       method: "POST",
@@ -344,8 +374,12 @@ export async function pushEvents(vaultId: string): Promise<PushResult> {
       }),
       signal: controller.signal,
     });
+    // Keep the request deadline active through the response body too.
+    if (res.ok) responseBody = await res.json();
+    else if (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 429) {
+      responseBody = await res.json().catch(() => null);
+    }
   } catch (err) {
-    clearTimeout(timer);
     if (err instanceof Error && err.name === "AbortError") {
       throw new SyncTimeoutError("push request timed out");
     }
@@ -369,13 +403,8 @@ export async function pushEvents(vaultId: string): Promise<PushResult> {
   // Push can hit not_member before pull does (a removed editor's first
   // action is usually a write), so both paths must converge the mirror.
   if (res.status === 403) {
-    let code = "";
-    try {
-      const parsed = (await res.json()) as { error?: string; error_code?: string };
-      code = parsed.error_code ?? "";
-    } catch {
-      // Legacy backend / non-JSON body — keep the registration-pending read.
-    }
+    const code = (responseBody as { error_code?: string } | null)?.error_code;
+    if (getSessionAccountIdSync() !== accountId) throw new VaultNotRegisteredError();
     if (code === "not_member") {
       await markSelfMembershipRevoked(vaultId).catch((err) => {
         if (__DEV__) console.warn("[sync.push] self-revoke mirror write failed", err);
@@ -393,11 +422,10 @@ export async function pushEvents(vaultId: string): Promise<PushResult> {
     throw new VaultNotRegisteredError();
   }
   if (!res.ok) {
-    const errorBody: unknown = await res.json().catch(() => null);
-    throw new Error(pushFailureMessage(res.status, errorBody));
+    throw new Error(pushFailureMessage(res.status, responseBody));
   }
 
-  const body = (await res.json()) as PushResponse;
+  const body = responseBody as PushResponse;
   const acceptedSet = new Set((body.accepted ?? []).map((a) => a.event_id));
   const duplicatesSet = new Set(body.duplicates ?? []);
   const rejectedList = body.rejected ?? [];
@@ -631,6 +659,7 @@ export async function pushEvents(vaultId: string): Promise<PushResult> {
   const fullyAcked = rows.every(
     (row) => acceptedSet.has(row.event_id) || duplicatesSet.has(row.event_id),
   );
+  let continueDrain = false;
   if (fullyAcked) {
     // A fully-acked BATCH no longer implies a fully-acked OUTBOX: migration
     // 022's backoff gate excludes reject-backoff rows from the batch SELECT,
@@ -648,6 +677,10 @@ export async function pushEvents(vaultId: string): Promise<PushResult> {
     );
     if (remaining == null) {
       await markPushDone(vaultId);
+    } else if (rows.length === MAX_BATCH_SIZE && rejectedList.length === 0) {
+      // Re-read the outbox with the usual backoff and capability gates. Never
+      // retry a partially accepted batch inside the same call.
+      continueDrain = true;
     }
   }
 
@@ -679,6 +712,7 @@ export async function pushEvents(vaultId: string): Promise<PushResult> {
     pushed: acceptedSet.size,
     duplicates: duplicatesSet.size,
     rejected: rejectedList.length,
+    continueDrain,
   };
 }
 

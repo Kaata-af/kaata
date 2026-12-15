@@ -113,8 +113,10 @@ export default function RestoreScreen() {
       const result = await recoverAllVaults({ onProgress: setProgress });
       if (result.recovered.length > 0) {
         exitToHomeWithToast(
-          t("restore.toast.successVaults", { count: String(result.recovered.length) }),
-          "success",
+          result.failed.length
+            ? t("restore.toast.partialVaults", { count: result.failed.length })
+            : t("restore.toast.successVaults", { count: String(result.recovered.length) }),
+          result.failed.length ? "error" : "success",
         );
         return;
       }

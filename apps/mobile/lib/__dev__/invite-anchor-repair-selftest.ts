@@ -173,6 +173,7 @@ function fixture() {
       },
     },
     "./vault-roles": { parseVaultRole: (role: string) => role },
+    "./sync/errors": require("../sync/errors"),
     "./sync/pull": pull,
     "./mesh/device-key": {
       ensureDeviceKey: async () => {
@@ -256,6 +257,7 @@ function fixture() {
     "./use-vault-role": { invalidateVaultRoleCache: () => {} },
   });
   const reconcile = compileUI("../sync/reconcile", {
+    "./errors": require("../sync/errors"),
     "expo-network": { getNetworkStateAsync: async () => ({ isConnected: online }) },
     "../auth": auth,
     "../effective-account": {},
@@ -446,28 +448,72 @@ async function main() {
   vanished.storage.prepare("INSERT INTO sync_state VALUES('joined',20,123)").run();
   const hooks = uiHooks();
   let sweep: Promise<void> | undefined;
+  const identityListeners = new Set<() => void>();
+  const delayedVault = deferred<string | null>();
+  let signedIn = false;
+  let delayVaultRead = false;
+  let poll!: () => Promise<void>;
+  let starts = 0;
+  let stops = 0;
+  let discoveries = 0;
   const { AutoSync } = compileUI(
     "../../components/AutoSync.tsx",
     {
       react: hooks.react,
-      "../lib/db": { getAppMeta: async (key: string) => (key === "account_id" ? "joiner" : null) },
-      "../lib/db-tx": { ACTIVE_VAULT_META_KEY: "active_vault_id" },
+      "../lib/auth": {
+        captureCurrentSession: async () =>
+          signedIn ? vanished.currentSession() : { accountId: "joiner", jwt: null },
+      },
+      "../lib/db": {
+        getAppMeta: async (key: string) =>
+          key === "account_id" ? "joiner" : delayVaultRead ? delayedVault.promise : null,
+      },
+      "../lib/db-tx": {
+        ACTIVE_VAULT_META_KEY: "active_vault_id",
+        onAccountIdentityChanged: (fn: () => void) => {
+          identityListeners.add(fn);
+          return () => identityListeners.delete(fn);
+        },
+      },
+      "../lib/tabs/sync": {
+        syncAllTabs: async ({ discover }: { discover: boolean }) => {
+          if (discover) discoveries++;
+        },
+      },
       "../lib/sync": {
         startSyncScheduler: ({ accountId }: { accountId: string }) => {
           assert.equal(accountId, "joiner");
+          starts++;
           sweep = vanished.reconcile.healMissingServerAnchors();
-          return () => {};
+          return () => stops++;
         },
       },
     },
-    { setInterval: () => 1, clearInterval: () => {} },
+    { setInterval: (fn: typeof poll) => (poll = fn), clearInterval: () => {} },
   );
   hooks.render(AutoSync);
   await new Promise((resolve) => setImmediate(resolve));
   hooks.render();
-  assert.ok(sweep, "a signed-in guest without a vault must start recovery");
+  assert.equal(starts, 0, "a persisted account id alone cannot start the scheduler");
+  signedIn = true;
+  for (const notify of identityListeners) notify();
+  await new Promise((resolve) => setImmediate(resolve));
+  hooks.render();
+  assert.ok(sweep, "sign-in without a vault must start recovery before the first poll");
+  assert.equal(discoveries, 1, "sign-in also discovers shared tallies");
   await sweep;
+  delayVaultRead = true;
+  const stalePoll = poll();
+  await new Promise((resolve) => setImmediate(resolve));
+  signedIn = false;
+  for (const notify of identityListeners) notify();
+  delayedVault.resolve("old-vault");
+  await stalePoll;
+  hooks.render();
+  assert.equal(stops, 1, "the old scheduler stops at sign-out");
+  assert.equal(starts, 1, "a late poll cannot start sync for the previous session");
   hooks.unmount();
+  assert.equal(identityListeners.size, 0);
   assert.equal(
     vanished.pin(),
     "server-anchor",

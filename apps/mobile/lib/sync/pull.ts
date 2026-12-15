@@ -1,8 +1,8 @@
 // Pull events from the server. Loops with the cursor (sync_state.
 // last_pulled_server_seq) until the server returns has_more=false. Each page is
 // DURABLY INGESTED into event_log (applied_at=NULL) via the shared ingest path
-// (lib/projection/ingest-row.ts), THEN — after the full drain — applied by one
-// sweep pass. The cursor advances on DURABLE INGESTION, never on apply success,
+// (lib/projection/ingest-row.ts), then applied by a sweep after the drain or
+// an interrupted transfer. The cursor advances on DURABLE INGESTION, never on apply success,
 // so an event that can't apply yet (missing person/relationship, un-healed
 // membership chain) is quarantined-and-retried by the sweep instead of being
 // rolled back and skipped (the old applyEvent-direct path's permanent-loss bug).
@@ -14,7 +14,7 @@
 import { getBackendUrl } from "../api";
 import { currencyRequestHeaders } from "../currency-sync";
 import { syncPersonNotesHistory, syncTallyNotesHistory } from "../person-note-sync";
-import { applyForCurrentSession, getSessionJWT, type SessionSnapshot } from "../auth";
+import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "../auth";
 import { healActiveVaultId } from "../db";
 import { getAccountIdSync, getDb } from "../db-tx";
 import {
@@ -79,19 +79,64 @@ type PullResponse = {
   entry_currency_baselines?: EntryCurrencyBaseline[];
 };
 
-export type PullResult = { pulled: number };
+export type PullResult = { pulled: number; pendingApply?: true };
+
+// A signed event can wait for a missing prerequisite for a long time. Don't
+// replay the entire waiting set on every five-second poll. New pages, manual
+// refreshes and a failed sweep all bypass this idle retry interval.
+const IDLE_RETRY_MS = 60_000;
+const lastSweepAt = new Map<string, number>();
+
+async function hasPendingProjection(vaultId: string): Promise<boolean> {
+  const db = await getDb();
+  // idx_event_log_quarantine covers the unapplied, non-tombstoned rows.
+  const row = await db.getFirstAsync(
+    `SELECT 1 FROM event_log WHERE vault_id = ?
+       AND applied_at IS NULL AND tombstone_reason IS NULL
+       AND server_acked_at IS NOT NULL AND rejected_at IS NULL LIMIT 1`,
+    vaultId,
+  );
+  return row != null;
+}
+
+/** Runs within the captured session. Return true if an explicit refresh
+ * should report that some downloaded changes are still waiting to apply. */
+async function projectPending(
+  vaultId: string,
+  changed: boolean,
+  manual: boolean,
+): Promise<boolean> {
+  const age = Date.now() - (lastSweepAt.get(vaultId) ?? -Infinity);
+  if (!changed && !manual && age >= 0 && age < IDLE_RETRY_MS) return false;
+  try {
+    if (!changed && !(await hasPendingProjection(vaultId))) {
+      lastSweepAt.set(vaultId, Date.now());
+      return false;
+    }
+    await sweepVaultNow(vaultId);
+    lastSweepAt.set(vaultId, Date.now());
+    return manual && (await hasPendingProjection(vaultId));
+  } catch (err) {
+    // The event log is the durable retry queue. Even an empty next poll
+    // must retry if the local transaction or sweep failed.
+    lastSweepAt.delete(vaultId);
+    console.warn(`[sync.pull] post-pull sweep failed for ${vaultId.slice(0, 8)}`, err);
+    return true;
+  }
+}
 
 export async function pullEvents(
   vaultId: string,
-  session?: SessionSnapshot,
-  options?: { deferProjection?: boolean },
+  expected?: SessionSnapshot,
+  options?: { deferProjection?: boolean; retryPending?: boolean },
 ): Promise<PullResult> {
-  const jwt = session ? session.jwt : await getSessionJWT();
+  const session = expected ?? (await captureCurrentSession());
+  const jwt = session.jwt;
   if (!jwt) {
     return { pulled: 0 };
   }
   function apply<T>(work: () => Promise<T>): Promise<T> {
-    return session ? applyForCurrentSession(session, work) : work();
+    return applyForCurrentSession(session, work);
   }
 
   const baseUrl = await getBackendUrl();
@@ -115,53 +160,67 @@ export async function pullEvents(
   // whose person hasn't arrived yet doesn't block the entries that depend on it.
   let ingestedAny = false;
   let repairedAny = false;
+  async function acceptPage(batch: PullResponse): Promise<void> {
+    if (batch.events.length > 0) {
+      await ingestBatch(vaultId, batch.events);
+      ingestedAny = true;
+      totalPulled += batch.events.length;
+    }
+
+    // Ingest first: an acknowledged local amendment is now safe to reconcile.
+    // Commit metadata before advancing the cursor or sweeping quarantined
+    // corrections; independent fields/history are protected by the helper.
+    const currencyBaselines = batch.entry_currency_baselines;
+    if (currencyBaselines !== undefined) {
+      const repaired = await applyEventMutex.runExclusive(async () => {
+        const db = await getDb();
+        let changed = 0;
+        await db.withTransactionAsync(async () => {
+          changed = await applyEntryCurrencyBaselines(db, vaultId, currencyBaselines);
+        });
+        return changed;
+      });
+      requestCurrencyBaselines = false;
+      if (repaired > 0) {
+        repairedAny = true;
+        // Listeners only see committed rows, in the same current session.
+        emitLedgerApplied(vaultId, "remote");
+      }
+    }
+
+    if (batch.next_after_server_seq > cursor) {
+      cursor = batch.next_after_server_seq;
+      await setLastPulledServerSeq(vaultId, cursor);
+    }
+  }
+
   for (;;) {
     await apply(async () => {});
-    const batch = await fetchOnePage(
-      baseUrl,
-      jwt,
-      vaultId,
-      cursor,
-      DEFAULT_BATCH_LIMIT,
-      session,
-      requestCurrencyBaselines,
-    );
-
-    await apply(async () => {
-      if (batch.events.length > 0) {
-        await ingestBatch(vaultId, batch.events);
-        ingestedAny = true;
-        totalPulled += batch.events.length;
+    try {
+      const batch = await fetchOnePage(
+        baseUrl,
+        jwt,
+        vaultId,
+        cursor,
+        DEFAULT_BATCH_LIMIT,
+        session,
+        requestCurrencyBaselines,
+        !!options?.retryPending,
+      );
+      await apply(() => acceptPage(batch));
+      if (!batch.has_more) break;
+    } catch (err) {
+      // A failed later page must not hide earlier committed ones until the
+      // next app launch. Never project a deferred proof or undo a denial.
+      if (
+        (ingestedAny || repairedAny) &&
+        !options?.deferProjection &&
+        !(err instanceof SessionExpiredError || err instanceof VaultNotRegisteredError)
+      ) {
+        await apply(() => projectPending(vaultId, true, false));
       }
-
-      // Ingest first: an acknowledged local amendment is now safe to reconcile.
-      // Commit metadata before advancing the cursor or sweeping quarantined
-      // corrections; independent fields/history are protected by the helper.
-      const currencyBaselines = batch.entry_currency_baselines;
-      if (currencyBaselines !== undefined) {
-        const repaired = await applyEventMutex.runExclusive(async () => {
-          const db = await getDb();
-          let changed = 0;
-          await db.withTransactionAsync(async () => {
-            changed = await applyEntryCurrencyBaselines(db, vaultId, currencyBaselines);
-          });
-          return changed;
-        });
-        requestCurrencyBaselines = false;
-        if (repaired > 0) {
-          repairedAny = true;
-          // Listeners only see committed rows, in the same current session.
-          emitLedgerApplied(vaultId, "remote");
-        }
-      }
-
-      if (batch.next_after_server_seq > cursor) {
-        cursor = batch.next_after_server_seq;
-        await setLastPulledServerSeq(vaultId, cursor);
-      }
-    });
-
-    if (!batch.has_more) break;
+      throw err;
+    }
   }
 
   // A returning member verifies its exact owner-approved pair against the
@@ -170,20 +229,12 @@ export async function pullEvents(
 
   // The drain completed without a vault_archived 403 — if this vault carried
   // a server-driven archive mirror, the owner has unarchived; lift it.
-  await apply(() => clearServerArchiveMirrorIfProbing(vaultId)).catch((err) => {
-    if (__DEV__) console.warn("[sync.pull] archive-probe clear failed", err);
+  const pendingApply = await apply(async () => {
+    await clearServerArchiveMirrorIfProbing(vaultId).catch((err) => {
+      if (__DEV__) console.warn("[sync.pull] archive-probe clear failed", err);
+    });
+    return projectPending(vaultId, ingestedAny || repairedAny, !!options?.retryPending);
   });
-
-  // Apply everything we just ingested. Best-effort: the rows are durable, so a
-  // sweep failure here only defers application to the next debounced /
-  // cold-launch / foreground sweepAllQuarantinedVaults — never loses data.
-  if (ingestedAny || repairedAny) {
-    try {
-      await apply(() => sweepVaultNow(vaultId));
-    } catch (err) {
-      console.warn(`[sync.pull] post-pull sweep failed for ${vaultId.slice(0, 8)}`, err);
-    }
-  }
 
   // Additive recovery for clients whose older snapshots predated internal
   // notes. It never alters the regular pull cursor or prevents tally sync.
@@ -194,7 +245,7 @@ export async function pullEvents(
       if (__DEV__) console.warn("[sync.pull] note history recovery will retry");
     }
   }
-  return { pulled: totalPulled };
+  return pendingApply ? { pulled: totalPulled, pendingApply: true } : { pulled: totalPulled };
 }
 
 async function fetchOnePage(
@@ -203,8 +254,9 @@ async function fetchOnePage(
   vaultId: string,
   afterServerSeq: number,
   limit: number,
-  session?: SessionSnapshot,
+  session: SessionSnapshot,
   requestCurrencyBaselines = false,
+  bypassCache = false,
 ): Promise<PullResponse> {
   const currencyHeaders = await currencyRequestHeaders(await getDb(), vaultId);
   const controller = new AbortController();
@@ -218,19 +270,33 @@ async function fetchOnePage(
     (requestCurrencyBaselines ? "&entry_currency_baselines=1" : "");
 
   let res: Response;
+  let body: PullResponse | undefined;
+  let code = "";
   try {
     res = await fetch(url, {
       method: "GET",
       headers: {
         ...currencyHeaders,
+        ...(bypassCache ? { "Cache-Control": "no-cache" } : {}),
         Accept: "application/json",
         "Accept-Encoding": "gzip",
         Authorization: `Bearer ${jwt}`,
       },
       signal: controller.signal,
     });
+    // Keep the deadline through the response body. Receiving the headers
+    // alone doesn't mean a weak connection has delivered this page.
+    if (res.ok) {
+      body = (await res.json()) as PullResponse;
+    } else if (res.status === 403) {
+      try {
+        const parsed = (await res.json()) as { error_code?: string };
+        code = parsed.error_code ?? "";
+      } catch {
+        // A legacy bodyless 403 retains the registration-pending meaning.
+      }
+    }
   } catch (err) {
-    clearTimeout(timer);
     if (err instanceof Error && err.name === "AbortError") {
       throw new SyncTimeoutError("pull request timed out");
     }
@@ -246,7 +312,7 @@ async function fetchOnePage(
     const retryAfter = parseRetryAfter(res.headers.get("Retry-After"));
     throw new SyncTransientError(res.status, retryAfter);
   }
-  // 403 has TWO distinct meanings, disambiguated by the body's error_code:
+  // 403 has several distinct meanings, disambiguated by the body's error_code:
   //
   //   "vault_unknown" (or a legacy bodyless 403) → the server has no accepted
   //     owner membership for this vault yet (never registered via POST
@@ -269,19 +335,8 @@ async function fetchOnePage(
   //     the scheduler stays on the normal cadence (no hot retry, no crash
   //     report).
   if (res.status === 403) {
-    let code = "";
-    try {
-      const parsed = (await res.json()) as { error?: string; error_code?: string };
-      code = parsed.error_code ?? "";
-    } catch {
-      // Legacy backend / non-JSON body — indistinguishable, keep the
-      // registration-pending interpretation.
-    }
-    function apply<T>(work: () => Promise<T>): Promise<T> {
-      return session ? applyForCurrentSession(session, work) : work();
-    }
     if (code === "not_member") {
-      await apply(async () => {
+      await applyForCurrentSession(session, async () => {
         await markSelfMembershipRevoked(vaultId).catch((err) => {
           // Best-effort: a failed mirror write must not mask the 403 flow —
           // the next pull of this vault retries the revoke.
@@ -298,9 +353,11 @@ async function fetchOnePage(
       // NEVER self-revoke here: that flag is irreversible client-side and
       // turned every owner-side archive into a silent delete on members'
       // phones instead of a move to their archived list.
-      await apply(() => markVaultArchivedFromServer(vaultId)).catch((err) => {
-        if (__DEV__) console.warn("[sync.pull] local archive mirror write failed", err);
-      });
+      await applyForCurrentSession(session, () => markVaultArchivedFromServer(vaultId)).catch(
+        (err) => {
+          if (__DEV__) console.warn("[sync.pull] local archive mirror write failed", err);
+        },
+      );
       throw new VaultNotRegisteredError("vault archived on server");
     }
     if (code === "device_removed") {
@@ -311,31 +368,57 @@ async function fetchOnePage(
     }
     // vault_unknown / legacy bodyless 403: if we were probing a
     // server-archived vault, it has been purged — nothing left to probe.
-    await apply(() => clearServerArchiveProbeFlag(vaultId)).catch(() => {});
+    await applyForCurrentSession(session, () => clearServerArchiveProbeFlag(vaultId)).catch(
+      () => {},
+    );
     throw new VaultNotRegisteredError();
   }
   if (!res.ok) {
     throw new Error(`pull failed: ${res.status}`);
   }
 
-  const body = (await res.json()) as PullResponse;
+  if (body?.vault_id !== vaultId || typeof body.has_more !== "boolean") {
+    throw new Error("Invalid pull page or vault mismatch");
+  }
+  // Older empty replies may use null for an empty slice or zero for an
+  // unchanged tip. Neither should reset the cursor or mask a forward jump.
+  const empty = body.events === null || (Array.isArray(body.events) && body.events.length === 0);
+  if (!body.has_more && empty) {
+    if (body.next_after_server_seq == null || body.next_after_server_seq === 0) {
+      body.next_after_server_seq = afterServerSeq;
+    }
+    if (body.events === null && body.next_after_server_seq === afterServerSeq) body.events = [];
+  }
+  if (!Array.isArray(body.events)) throw new Error("Invalid pull event list");
+  // Redacted events can cause sequence gaps, including a completely empty
+  // final page that advances the cursor. A non-empty page must end exactly
+  // at its last event, and pagination must always make forward progress.
+  const next = body.next_after_server_seq;
+  if (
+    !Number.isSafeInteger(next) ||
+    next < afterServerSeq ||
+    (body.has_more && next === afterServerSeq)
+  ) {
+    throw new Error("Invalid pull cursor");
+  }
+  let previous = afterServerSeq;
+  for (const event of body.events) {
+    if (
+      !event?.event_id ||
+      !Number.isSafeInteger(event.server_seq) ||
+      event.server_seq <= previous
+    ) {
+      throw new Error("Invalid pull event sequence");
+    }
+    previous = event.server_seq;
+  }
+  if (body.events.length && previous !== next) throw new Error("Pull cursor skips returned events");
   if (body.entry_currency_baselines !== undefined) {
-    if (body.vault_id !== vaultId) throw new Error("Entry currency baseline vault mismatch");
     // Validate the complete response before any page event or cursor is stored.
     // An older server omitting this optional field keeps the usual pull path.
     validateEntryCurrencyBaselines(vaultId, body.entry_currency_baselines);
   }
-  return {
-    vault_id: body.vault_id,
-    events: Array.isArray(body.events) ? body.events : [],
-    has_more: Boolean(body.has_more),
-    next_after_server_seq:
-      typeof body.next_after_server_seq === "number" ? body.next_after_server_seq : afterServerSeq,
-    server_time: body.server_time,
-    ...(body.entry_currency_baselines !== undefined
-      ? { entry_currency_baselines: body.entry_currency_baselines }
-      : {}),
-  };
+  return body;
 }
 
 // Durably INGEST one pulled page into event_log (applied_at=NULL). NO apply

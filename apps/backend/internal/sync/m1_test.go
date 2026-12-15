@@ -362,6 +362,28 @@ func TestDuplicateReAnnounceBackfillsAuthorSeq(t *testing.T) {
 // PULL + SNAPSHOT TAIL: author_seq round-trip
 // ==========================================================================
 
+func TestManualPullSeesWriteFromAnotherServer(t *testing.T) {
+	f := newM1Fixture(t)
+	reader := NewService(f.pool)
+	in := PullInput{AccountID: f.accountID, VaultID: f.vaultID}
+	before, err := reader.PullEvents(context.Background(), in)
+	if err != nil || len(before.Events) != 0 {
+		t.Fatalf("initial pull: %+v, %v", before, err)
+	}
+
+	// The service accepting the write cannot invalidate the other
+	// process's cached empty page. Explicit refresh must replace it.
+	event := f.event(seq(1))
+	f.push(t, event)
+	for _, fresh := range []bool{true, false} {
+		in.ForceFresh = fresh
+		page, err := reader.PullEvents(context.Background(), in)
+		if err != nil || len(page.Events) != 1 || page.Events[0].EventID != event.EventID {
+			t.Fatalf("fresh=%v: %+v, %v", fresh, page, err)
+		}
+	}
+}
+
 func TestPullRoundTripsAuthorSeq(t *testing.T) {
 	f := newM1Fixture(t)
 

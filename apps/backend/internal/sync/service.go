@@ -1145,6 +1145,7 @@ type PullInput struct {
 	VaultID        string
 	AfterServerSeq int64
 	Limit          int
+	ForceFresh     bool
 }
 
 type PullResult struct {
@@ -1209,23 +1210,29 @@ func (s *Service) PullEvents(ctx context.Context, in PullInput) (*PullResult, er
 		return nil, err
 	}
 
+	// An explicit refresh must see commits even if a different process
+	// accepted the write. Replace the cached page for subsequent polls too.
 	cacheKey := pullCacheKey(in.VaultID, in.AfterServerSeq, in.Limit)
-	if entry, ok := s.pullCache.Get(cacheKey); ok {
-		if time.Since(entry.storedAt) < pullCacheTTL {
-			out := *entry.result
-			out.ServerTime = nowRFC3339()
-			return &out, nil
+	cachedPage := func() *PullResult {
+		if in.ForceFresh {
+			return nil
 		}
+		entry, ok := s.pullCache.Get(cacheKey)
+		if !ok || time.Since(entry.storedAt) >= pullCacheTTL {
+			return nil
+		}
+		out := *entry.result
+		out.ServerTime = nowRFC3339()
+		return &out
+	}
+	if page := cachedPage(); page != nil {
+		return page, nil
 	}
 
 	s.pullMu.Lock()
 	defer s.pullMu.Unlock()
-	if entry, ok := s.pullCache.Get(cacheKey); ok {
-		if time.Since(entry.storedAt) < pullCacheTTL {
-			out := *entry.result
-			out.ServerTime = nowRFC3339()
-			return &out, nil
-		}
+	if page := cachedPage(); page != nil {
+		return page, nil
 	}
 
 	// ENG #8: Compute the window's true high-water mark BEFORE filtering

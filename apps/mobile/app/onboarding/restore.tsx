@@ -55,7 +55,7 @@ import {
   SessionChangedError,
   type SessionSnapshot,
 } from "../../lib/auth";
-import { recoverAllVaults, type RecoveryProgress } from "../../lib/recovery";
+import { recoverAllVaults, recoveryPendingKey, type RecoveryProgress } from "../../lib/recovery";
 import { RestoreSessionExpiredError, RestoreTimeoutError } from "../../lib/restore";
 import { icon, typography } from "../../lib/tokens";
 import { listVaults } from "../../lib/vault-api";
@@ -235,8 +235,10 @@ export default function OnboardingRestoreScreen() {
           requestImmediateCheckIn();
           if (mounted.current && focused.current) {
             queuePendingToast(
-              t("restore.toast.successVaults", { count: String(result.recovered.length) }),
-              "success",
+              result.failed.length
+                ? t("restore.toast.partialVaults", { count: result.failed.length })
+                : t("restore.toast.successVaults", { count: String(result.recovered.length) }),
+              result.failed.length ? "error" : "success",
             );
             router.replace("/");
           }
@@ -281,6 +283,9 @@ export default function OnboardingRestoreScreen() {
     setNavigating(true);
     await applyForUnchangedLocalSession(session, async () => {
       if (!mounted.current || !focused.current) return;
+      // An earlier interrupted restore may have queued failed books before
+      // this choice. Starting fresh also cancels that local retry.
+      await setAppMeta(recoveryPendingKey(session.accountId!), "");
       // Only persist the per-account skip flag for a DELIBERATE choice on the
       // "we found your data" screen. From the ERROR screen we must NOT persist
       // it: the restore failed (often transiently), and a permanent skip would

@@ -126,7 +126,7 @@ function fixture() {
         syncTallyNotesHistory: async () => false,
       },
       "../auth": {
-        getSessionJWT: async () => "synthetic-jwt",
+        captureCurrentSession: async () => session(),
         applyForCurrentSession: async (
           snapshot: { bindingVersion: number },
           work: () => Promise<unknown>,
@@ -270,7 +270,9 @@ function fixture() {
           "note-event",
         );
     },
-    pull: (options?: { deferProjection?: boolean }) => pull.pullEvents(VAULT, session(), options),
+    pull: (options?: { deferProjection?: boolean; retryPending?: boolean }) =>
+      pull.pullEvents(VAULT, session(), options),
+    scheduledPull: () => pull.pullEvents(VAULT),
   };
 }
 type Fixture = ReturnType<typeof fixture>;
@@ -286,6 +288,87 @@ const requestsBaselines = (request: Fixture["requests"][number]) =>
   request.url.searchParams.get("entry_currency_baselines");
 
 async function main() {
+  const firstPage = page({
+    events: [{ event_id: "first", server_seq: 4 }],
+    has_more: true,
+    next_after_server_seq: 4,
+  });
+  await using(async (f) => {
+    f.respond(firstPage, page({ next_after_server_seq: 7 }), page({ events: null }));
+    await f.pull({ retryPending: true });
+    assert.equal(f.cursor(), 7, "an empty redacted page can advance the cursor");
+    assert.ok(f.requests.every((request) => request.headers["Cache-Control"] === "no-cache"));
+    await f.scheduledPull();
+    assert.equal(f.cursor(), 7, "a legacy empty tip does not rewind the cursor");
+    assert.equal(f.requests.at(-1)!.headers["Cache-Control"], undefined);
+  });
+  for (const deferProjection of [false, true]) {
+    await using(async (f) => {
+      const later = deferred<Record<string, unknown>>();
+      f.respond(firstPage, later.promise);
+      const result = f.pull({ deferProjection });
+      for (let pass = 0; pass < 20 && f.requests.length < 2; pass++) await settleUI();
+      assert.equal(f.requests.length, 2);
+      later.reject(new Error("interrupted transfer"));
+      await assert.rejects(result, /interrupted transfer/);
+      assert.equal(f.cursor(), 4);
+      assert.equal(
+        f.trace.includes("sweep"),
+        !deferProjection,
+        "interrupted pulls apply committed pages unless awaiting readmission proof",
+      );
+    });
+  }
+  await using(async (f) => {
+    f.respond(firstPage, { __status: 403, error_code: "device_removed" });
+    await assert.rejects(f.pull(), /device requires owner approval/);
+    assert.ok(!f.trace.includes("sweep"), "a later denial never restores visibility");
+  });
+  await using(async (f) => {
+    f.sql
+      .prepare("INSERT INTO event_log VALUES(?,?,?,?,?,NULL,NULL,NULL,NULL)")
+      .run("first", "entry_created", VAULT, "entry", "{}");
+    f.setSweep(async () => {
+      throw new Error("SQLite temporarily busy");
+    });
+    f.respond({ ...firstPage, has_more: false });
+    assert.deepEqual(await f.pull({ retryPending: true }), { pulled: 1, pendingApply: true });
+    assert.equal(f.cursor(), 4);
+    const empty = page({ next_after_server_seq: 4 });
+    f.respond(empty, empty, empty, empty);
+    f.setSweep(async () => {});
+    await f.scheduledPull();
+    const sweeps = () => f.trace.filter((step) => step === "sweep").length;
+    assert.equal(sweeps(), 2, "the next empty poll retries a failed local sweep");
+    await f.scheduledPull();
+    assert.equal(sweeps(), 2, "unresolved prerequisites do not replay on every tick");
+    assert.deepEqual(await f.pull({ retryPending: true }), { pulled: 0, pendingApply: true });
+    f.setSweep(async () => {
+      f.sql.prepare("UPDATE event_log SET applied_at=2 WHERE event_id='first'").run();
+    });
+    assert.deepEqual(await f.pull({ retryPending: true }), { pulled: 0 });
+    assert.equal(sweeps(), 4, "manual refresh retries immediately without moving the cursor");
+    assert.equal(f.cursor(), 4);
+  });
+  for (const invalid of [
+    { vault_id: "other" },
+    { events: null },
+    { has_more: "false" },
+    { next_after_server_seq: 0 },
+    { next_after_server_seq: 9 },
+    { next_after_server_seq: 1.5 },
+    { events: [{ event_id: "missing-seq" }] },
+    { events: [{ event_id: "first", server_seq: 4 }, { event_id: "next", server_seq: 3 }] },
+    { events: [], next_after_server_seq: 0, has_more: true },
+  ]) {
+    await using(async (f) => {
+      f.respond({ ...firstPage, ...invalid });
+      await assert.rejects(f.pull(), /pull/i);
+      assert.equal(f.cursor(), 0);
+      assert.equal(f.trace.includes("ingest"), false);
+      assert.equal(f.requests.length, 1, "invalid pagination cannot start a tight fetch loop");
+    });
+  }
   await using(async (f) => {
     f.respond({ __status: 403, error_code: "device_removed" });
     await assert.rejects(f.pull(), /device requires owner approval/);
@@ -297,7 +380,9 @@ async function main() {
     assert.equal(f.trace.includes("sweep"), false);
   });
   await using(async (f) => {
-    f.respond(page({ events: [{ event_id: "new-admission" }], next_after_server_seq: 9 }));
+    f.respond(
+      page({ events: [{ event_id: "new-admission", server_seq: 9 }], next_after_server_seq: 9 }),
+    );
     await f.pull({ deferProjection: true });
     assert.equal(f.cursor(), 9, "return proof is durably downloaded first");
     assert.equal(
@@ -325,7 +410,7 @@ async function main() {
       .run("local-money", "entry_amended", VAULT, "restored", '{"changes":{"amount_afn":25}}');
     f.respond(
       page({
-        events: [{ event_id: "local-money" }],
+        events: [{ event_id: "local-money", server_seq: 1 }],
         entry_currency_baselines: [baseline],
         has_more: true,
         next_after_server_seq: 1,
@@ -357,7 +442,7 @@ async function main() {
       "UI refresh observes committed corrected money",
     );
     assert.equal(f.notifications[0].origin, "remote");
-    f.respond(page());
+    f.respond(page({ next_after_server_seq: 2 }));
     await f.pull();
     assert.equal(
       requestsBaselines(f.requests.at(-1)!),
@@ -368,7 +453,10 @@ async function main() {
 
   await using(async (f) => {
     f.seed();
-    f.respond(page({ entry_currency_baselines: [], has_more: true }), page());
+    f.respond(
+      page({ entry_currency_baselines: [], has_more: true, next_after_server_seq: 1 }),
+      page({ next_after_server_seq: 1 }),
+    );
     await f.pull();
     assert.deepEqual(
       f.requests.map(requestsBaselines),
@@ -376,7 +464,7 @@ async function main() {
       "an explicit empty response is complete for this drain",
     );
     assert.equal(f.notifications.length, 0);
-    f.respond(page());
+    f.respond(page({ next_after_server_seq: 1 }));
     await f.pull();
     assert.equal(
       requestsBaselines(f.requests.at(-1)!),
@@ -428,13 +516,16 @@ async function main() {
         "restored",
         '{"changes":{"currency":"EUR","amount_afn":50}}',
       );
-    f.respond(page({ entry_currency_baselines: [baseline], has_more: true }), page());
+    f.respond(
+      page({ entry_currency_baselines: [baseline], has_more: true, next_after_server_seq: 1 }),
+      page({ next_after_server_seq: 1 }),
+    );
     await f.pull();
     assert.equal(f.row().amount_afn, 12.34, "unacknowledged local money stays intact");
     assert.equal(f.notifications.length, 0, "no notification for a blocked/no-op repair");
     assert.equal(f.trace.includes("sweep"), false);
     assert.deepEqual(f.requests.map(requestsBaselines), ["1", null]);
-    f.respond(page({ entry_currency_baselines: [baseline] }));
+    f.respond(page({ entry_currency_baselines: [baseline], next_after_server_seq: 1 }));
     await f.pull();
     assert.equal(
       requestsBaselines(f.requests.at(-1)!),
@@ -445,7 +536,9 @@ async function main() {
 
   await using(async (f) => {
     f.seed();
-    f.respond(page({ events: [{ event_id: "ordinary" }], next_after_server_seq: 3 }));
+    f.respond(
+      page({ events: [{ event_id: "ordinary", server_seq: 3 }], next_after_server_seq: 3 }),
+    );
     const before = f.row();
     assert.deepEqual(await f.pull(), { pulled: 1 });
     assert.equal(f.cursor(), 3);
@@ -455,7 +548,7 @@ async function main() {
       "an old server omitting optional metadata keeps ordinary pulls working",
     );
     assert.ok(f.trace.includes("ingest") && f.trace.includes("sweep"));
-    f.respond(page());
+    f.respond(page({ next_after_server_seq: 3 }));
     await f.pull();
     assert.equal(
       requestsBaselines(f.requests.at(-1)!),
@@ -469,13 +562,13 @@ async function main() {
     const response = deferred<Record<string, unknown>>();
     f.respond(response.promise);
     const before = f.row(),
-      work = f.pull();
+      work = f.scheduledPull();
     for (let pass = 0; pass < 10 && !f.requests.length; pass++) await settleUI();
     assert.equal(f.requests.length, 1);
     f.switchSession();
     response.resolve(
       page({
-        events: [{ event_id: "late" }],
+        events: [{ event_id: "late", server_seq: 9 }],
         entry_currency_baselines: [baseline],
         next_after_server_seq: 9,
       }),
@@ -502,9 +595,13 @@ async function main() {
       f.seed();
       const before = f.row();
       f.respond(
-        page({ events: [{ event_id: "must-not-ack" }], next_after_server_seq: 9, ...invalid }),
+        page({
+          events: [{ event_id: "must-not-ack", server_seq: 9 }],
+          next_after_server_seq: 9,
+          ...invalid,
+        }),
       );
-      await assert.rejects(f.pull(), /baseline|money|minor|amount/i);
+      await assert.rejects(f.pull(), /baseline|money|minor|amount|vault mismatch/i);
       assert.deepEqual(f.row(), before);
       assert.equal(f.cursor(), 0);
       assert.equal(

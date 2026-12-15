@@ -41,6 +41,8 @@ react.useSyncExternalStore = (
 let vault: string | null = "vault-a";
 let account = "account-a";
 let signedIn = true;
+let cloudRequests = 0;
+let nextRefresh: Promise<string | import("../sync/scheduler").RefreshResult> = Promise.resolve("updated");
 let homeFocused = true;
 let homeFocusEpoch = 0;
 let appState = "active";
@@ -425,7 +427,12 @@ const mocks: Record<string, any> = {
       reload = work;
     },
   },
-  "../lib/sync/scheduler": { syncActiveVaultNow: asyncNoop },
+  "../lib/sync": {
+    syncActiveVaultNow: () => {
+      cloudRequests++;
+      return nextRefresh;
+    },
+  },
   "../lib/tabs/sync": { syncAllTabs: asyncNoop },
   "../lib/direction": {
     useIsRTL: () => fixtureRTL,
@@ -2583,7 +2590,59 @@ async function main() {
   assert.equal(filterCount(), undefined, "The unfiltered home has no customer count");
   const homeKey = renderedPage!.key;
   const homeRef = renderedPage!.props.scrollRef;
-  assert.equal(homeScroll().props.refreshControl, undefined);
+  const refresh = () => homeScroll().props.refreshControl.props;
+  assert.equal(refresh().refreshing, false);
+  const beforeRefresh = listRequests.length;
+  const refreshGate = deferred<string>();
+  nextRefresh = refreshGate.promise;
+  const firstPull = refresh().onRefresh();
+  void refresh().onRefresh();
+  render();
+  assert.equal(refresh().refreshing, true);
+  assert.equal(cloudRequests, 1, "Repeated pulls share one refresh");
+  refreshGate.resolve("updated");
+  await firstPull;
+  await flush();
+  assert.equal(refresh().refreshing, false);
+  assert.equal(listRequests.length, beforeRefresh + 1, "Read the ledger after the cloud cycle");
+  nextRefresh = Promise.resolve("offline");
+  const visibleBeforeOffline = searchIds();
+  await refresh().onRefresh();
+  await flush();
+  assert.equal(toasts.at(-1)?.message, "menu.sync.offline");
+  assert.deepEqual(searchIds(), visibleBeforeOffline);
+  let queued = 0;
+  const missing = () =>
+    homeNodes().find(
+      (node) => node.type === "ConfirmDialog" && node.props.title === "home.missingBooksTitle",
+    )!.props;
+  nextRefresh = Promise.resolve({
+    status: "updated",
+    offer: {
+      accountId: account,
+      count: 1,
+      queue: async () => {
+        queued++;
+      },
+    },
+  });
+  await refresh().onRefresh();
+  await flush();
+  const cancelledOffer = missing();
+  assert.equal(cancelledOffer.visible, true);
+  cancelledOffer.onCancel();
+  cancelledOffer.onConfirm();
+  await flush();
+  assert.equal(queued, 0, "a cancelled download stays cancelled");
+  await refresh().onRefresh();
+  await flush();
+  nextRefresh = Promise.resolve("updated");
+  const acceptedOffer = missing();
+  acceptedOffer.onConfirm();
+  acceptedOffer.onConfirm();
+  await flush();
+  assert.equal(queued, 1, "only one download for a double tap");
+  assert.equal(missing().visible, false);
   assert.equal(homeScroll().props.bounces, true);
   assert.equal(homeScroll().props.alwaysBounceVertical, true);
   assert.equal(homeScroll().props.overScrollMode, "always");
@@ -3303,7 +3362,7 @@ async function main() {
     "Late row callbacks and reads cannot update unmounted Home",
   );
   console.log(
-    "PASS home selection: keyboard-first Back, idle search clearing, searched-contact/profile return and exit timer guards, inline Friends ordering and search, account/blur/filter/selection/duplicate guards, no-book QR access, one mixed list and simultaneous totals, settled accounts disclosure/search/scoped selection, full-source currency classification, direction labels, stable customer keys, native overscroll without pull-refresh, scoped scroll restoration, instant financial totals without per-tap reads, coherent background snapshots, stale vault/account reads, settings-only mesh leases, fixed bottom search and compact filters, query counts and unique direction-filter counts opposite Clear in LTR/RTL, scoped select-all, search/group preservation, confirmation, duplicate/stale guards, cleanup",
+    "PASS home selection: keyboard-first Back, idle search clearing, searched-contact/profile return and exit timer guards, inline Friends ordering and search, account/blur/filter/selection/duplicate guards, no-book QR access, one mixed list and simultaneous totals, settled accounts disclosure/search/scoped selection, full-source currency classification, direction labels, stable customer keys, native pull-to-refresh, scoped scroll restoration, instant financial totals without per-tap reads, coherent background snapshots, stale vault/account reads, settings-only mesh leases, fixed bottom search and compact filters, query counts and unique direction-filter counts opposite Clear in LTR/RTL, scoped select-all, search/group preservation, confirmation, duplicate/stale guards, cleanup",
   );
 }
 void main();

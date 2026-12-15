@@ -2,7 +2,7 @@
 // cursor.ts internals) is package-private — callers outside lib/sync/
 // should only ever import from this file.
 
-export { syncOnce, startSyncScheduler } from "./scheduler";
+export { syncActiveVaultNow, syncOnce, startSyncScheduler } from "./scheduler";
 export type { SyncOnceResult, StartSyncSchedulerOpts } from "./scheduler";
 
 export {

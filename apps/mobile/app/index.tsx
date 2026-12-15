@@ -22,6 +22,7 @@ import {
   Linking,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -123,6 +124,8 @@ import {
 import { onCreditPoliciesChanged } from "../lib/credit-policy-events";
 import type { CreditStatus } from "../components/CreditStatusBadge";
 import { useLedgerRefresh } from "../lib/ledger-events";
+import type { MissingVaultOffer } from "../lib/recovery";
+import { syncActiveVaultNow } from "../lib/sync";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
@@ -244,12 +247,21 @@ export default function HomeScreen() {
   filtersExpandedRef.current = filtersExpanded;
   const homeGeneration = useRef(0);
   const homeRequest = homeGeneration.current;
+  const refreshOwner = useRef<number | null>(null);
+  const [refreshingHome, setRefreshingHome] = useState<number | null>(null);
+  const [missingBooks, setMissingBooks] = useState<MissingVaultOffer | null>(null);
+  const offerRef = useRef<MissingVaultOffer | null>(null);
+  const showMissingBooks = useCallback((offer: MissingVaultOffer | null) => {
+    offerRef.current = offer;
+    setMissingBooks(offer);
+  }, []);
   useEffect(() => {
     homeGeneration.current++;
+    showMissingBooks(null);
     setFiltersExpanded(false);
     filterMeasureVersion.current++;
     setFilterAnchor(null);
-  }, [selectedCurrency]);
+  }, [selectedCurrency, showMissingBooks]);
   const dismissKeyboard = useCallback(() => {
     if (Platform.OS === "android" && Keyboard.isVisible()) dismissingSearchKeyboard.current = true;
     searchInputRef.current?.blur();
@@ -356,13 +368,14 @@ export default function HomeScreen() {
   }, []);
   useEffect(() => {
     homeGeneration.current++;
+    showMissingBooks(null);
     setFiltersExpanded(false);
     filterMeasureVersion.current++;
     setFilterAnchor(null);
     setCustomerQuery("");
     setSheetFor(null);
     setConfirmDeleteFor(null);
-  }, [activeVaultId, activeAccountId]);
+  }, [activeVaultId, activeAccountId, showMissingBooks]);
   // D-ARCHIVED-VAULT-FILTER: the picker and settings sheet consume only
   // non-archived vaults; the archived sub-section (toggle-revealed) reads
   // `archivedVaults`. Two arrays > one array + per-render filter — the
@@ -1019,6 +1032,7 @@ export default function HomeScreen() {
         searchInputRef.current?.blur();
         selectionOwnerActive.current = false;
         setSheetFor(null);
+        showMissingBooks(null);
         homeGeneration.current++;
         setFiltersExpanded(false);
         filterMeasureVersion.current++;
@@ -1027,7 +1041,7 @@ export default function HomeScreen() {
         setSelectedPersonIds([]);
         setConfirmRemoveIds(null);
       };
-    }, []),
+    }, [showMissingBooks]),
   );
   const startSelection = useCallback(
     (person?: PersonWithBalance) => {
@@ -1152,14 +1166,66 @@ export default function HomeScreen() {
   useEffect(() => {
     homeScrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [customerQuery]);
-  const isCurrentHome = () =>
+  const isHomeScopeCurrent = () =>
     mounted.current &&
     selectionOwnerActive.current &&
-    homeInteraction.current.scoped &&
     homeGeneration.current === homeRequest &&
     activeVaultId === getActiveVaultIdSyncMaybe() &&
     activeAccountId === getAccountIdSync() &&
     selectedCurrency === getCurrentCurrencyCode();
+  const isCurrentHome = () => isHomeScopeCurrent() && homeInteraction.current.scoped;
+  const refreshHome = async (offer?: MissingVaultOffer) => {
+    if (
+      !isHomeScopeCurrent() ||
+      refreshOwner.current === homeRequest ||
+      selectionBusyRef.current ||
+      homeInteraction.current.confirming ||
+      homeInteraction.current.selecting
+    )
+      return;
+    refreshOwner.current = homeRequest;
+    setRefreshingHome(homeRequest);
+    try {
+      if (offer) {
+        await offer.queue();
+        if (!isHomeScopeCurrent()) return;
+      }
+      // Local-only users can still reload their ledger without a cloud request.
+      const result = getSessionAccountIdSync()
+        ? await syncActiveVaultNow()
+        : activeAccountId
+          ? "signedOut"
+          : "local";
+      if (!isHomeScopeCurrent()) return;
+      await load();
+      if (!isHomeScopeCurrent()) return;
+      if (typeof result === "object" && result.offer.accountId === getSessionAccountIdSync()) {
+        showMissingBooks(result.offer);
+      }
+      const status = typeof result === "object" ? result.status : result;
+      if (status === "offline") toast.push(t("menu.sync.offline"), "info");
+      if (status === "signedOut") toast.push(t("home.refreshSignedOut"), "info");
+      if (status === "pending") toast.push(t("home.refreshPending"), "info");
+      if (status === "failed") toast.push(t("common.refreshFailed"), "error");
+    } catch {
+      if (isHomeScopeCurrent()) toast.push(t("common.refreshFailed"), "error");
+    } finally {
+      // A late request must never dismiss a different account's spinner.
+      if (refreshOwner.current === homeRequest) {
+        refreshOwner.current = null;
+        if (mounted.current) setRefreshingHome(null);
+      }
+    }
+  };
+  const refreshControl = (
+    <RefreshControl
+      refreshing={refreshingHome === homeRequest}
+      onRefresh={() => refreshHome()}
+      enabled={!selecting && !selectionBusy}
+      colors={[colors.textEmphasis]}
+      tintColor={colors.textEmphasis}
+    />
+  );
   const changeListPreference = (preference: CustomerListPreference) => {
     if (!isCurrentHome() || selectionBusyRef.current || homeInteraction.current.confirming) return;
     const currency = availableCustomerCurrencyFilter(preference.currency, filterCurrencies);
@@ -2178,7 +2244,11 @@ export default function HomeScreen() {
                 // first kaata" screen; the app never silently auto-creates a kaata.
                 // (Matee: "don't auto-create ... make a default screen for when there
                 // are no kaatas, like onboarding the user to make a kaata".)
-                <ScrollView contentContainerStyle={{ flexGrow: 1, paddingBottom: 24 }}>
+                <ScrollView
+                  alwaysBounceVertical
+                  refreshControl={refreshControl}
+                  contentContainerStyle={{ flexGrow: 1, paddingBottom: 24 }}
+                >
                   <View style={styles.noKaataWrap}>
                     {/* Was a THIRD "there is nothing here" vocabulary: an 18/14 headline
               pair, a full step louder than the 15/13 every other empty moment in
@@ -2369,6 +2439,7 @@ export default function HomeScreen() {
                   selectedIds={selectedIds}
                   selectionBusy={selectionBusy}
                   scrollRef={homeScrollRef}
+                  refreshControl={refreshControl}
                   scrollScope={homeScrollScope}
                   initialScrollY={homeScrollPosition.offset}
                   onScrollOffset={(offset) => {
@@ -2595,6 +2666,21 @@ export default function HomeScreen() {
           } finally {
             setShopModeBusy(false);
           }
+        }}
+      />
+
+      <ConfirmDialog
+        visible={!!missingBooks && !friendsDisabled && missingBooks.accountId === activeAccountId}
+        title={t("home.missingBooksTitle")}
+        description={t("home.missingBooksDescription", { count: missingBooks?.count ?? 0 })}
+        confirmLabel={t("home.downloadBooks")}
+        onCancel={() => {
+          if (offerRef.current === missingBooks) showMissingBooks(null);
+        }}
+        onConfirm={() => {
+          if (!missingBooks || offerRef.current !== missingBooks || !isHomeScopeCurrent()) return;
+          showMissingBooks(null);
+          if (missingBooks.accountId === getSessionAccountIdSync()) void refreshHome(missingBooks);
         }}
       />
 
@@ -2855,6 +2941,7 @@ type GroupFilterChipProps = {
 
 type CustomerScrollProps = {
   scrollRef: React.RefObject<ScrollViewInstance | null>;
+  refreshControl: React.ReactElement;
   paddingBottom: number;
 };
 
@@ -3000,6 +3087,7 @@ function HomePage(
         <ScrollView
           key={props.scrollScope}
           ref={props.scrollRef}
+          refreshControl={props.refreshControl}
           style={styles.body}
           scrollEnabled={props.active}
           directionalLockEnabled

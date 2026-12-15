@@ -108,6 +108,7 @@ function restoreFixture(marker = "account-a", options: { expiredSession?: boolea
           key === "restore.toast.successVaults" ? `${key} ${vars?.count}` : key,
       },
       "../../lib/recovery": {
+        recoveryPendingKey: (id: string) => `vault_recovery_pending:${id}`,
         recoverAllVaults: async ({ onProgress, requireComplete, includeArchived }: any) => {
           recoveries++;
           strictRecoveries.push(requireComplete === true);
@@ -283,6 +284,13 @@ async function main() {
     [false],
     "ordinary restore retains its existing best-effort behavior",
   );
+  const incomplete = restoreFixture("");
+  incomplete.result({ recovered: ["kaata-a"], failed: [{ vaultId: "kaata-b" }] });
+  await incomplete.flush();
+  button(incomplete, "onboardingRestore.restore.title").props.onPress();
+  await incomplete.flush();
+  assert.deepEqual(incomplete.routes, ["/"]);
+  assert.deepEqual(incomplete.toasts, [{ message: "restore.toast.partialVaults", kind: "error" }]);
 
   // Audit #8: an expired or missing session token used to dead-end here.
   const expired = restoreFixture("", { expiredSession: true });
@@ -294,8 +302,10 @@ async function main() {
     undefined,
     "expired sign-in does not offer account-bound personal restore",
   );
+  expired.meta.set("vault_recovery_pending:account-a", "kaata-b");
   button(expired, "onboardingRestore.startFresh").props.onPress();
   await expired.flush();
+  assert.equal(expired.meta.get("vault_recovery_pending:account-a"), "");
   assert.deepEqual(expired.routes, ["/onboarding/profile"], "Start fresh escapes without a token");
   const signInAgain = restoreFixture("", { expiredSession: true });
   await signInAgain.flush();

@@ -51,7 +51,12 @@ function fixture() {
     calls.push(name);
   };
   let relationshipExists = true;
+  const knownBooks = new Set<string>();
   const db = {
+    getAllAsync: async (sql: string) => {
+      assert.ok(sql.includes("FROM vaults") && sql.includes("revoked_at IS NOT NULL"));
+      return [...knownBooks].map((id) => ({ id }));
+    },
     runAsync: async (sql: string, ...args: unknown[]) => {
       sqlWrites.push({ sql, args });
       write(sql.trim().split(/\s+/).slice(0, 3).join(" "));
@@ -156,6 +161,7 @@ function fixture() {
   const links = new Map<string, any>();
   let tabTimeout: (() => void) | undefined;
   let snapshots = true;
+  let failedSnapshotId: string | null = null;
   let listing: any[] = [
     {
       vault_id: "vault-a",
@@ -187,13 +193,15 @@ function fixture() {
       "./i18n": { t: (s: string) => s, isPlaceholderSelfName: () => false },
       "./install-id": { ensureInstallId: async () => "install" },
       "./restore": {
-        fetchSnapshot: async () => {
+        fetchSnapshot: async ({ defaultVaultId }: { defaultVaultId: string }) => {
           remote("snapshot");
+          if (defaultVaultId === failedSnapshotId) throw new Error("snapshot unavailable");
           return snapshotGate ? snapshotGate : snapshots ? snapshot : null;
         },
         restoreFromSnapshot: restore.restoreFromSnapshot,
       },
       "./vault-roles": { parseVaultRole: (role: string) => role },
+      "./sync/errors": require("../sync/errors"),
       "./sync/pull": {
         pullEvents: async (vaultId: string, before: any) => {
           remote("pull");
@@ -259,6 +267,7 @@ function fixture() {
   );
   return {
     auth,
+    knownBooks,
     restore,
     recovery,
     meta,
@@ -318,6 +327,9 @@ function fixture() {
     },
     noSnapshot: () => {
       snapshots = false;
+    },
+    failSnapshot: (id: string) => {
+      failedSnapshotId = id;
     },
   };
 }
@@ -456,6 +468,84 @@ async function main() {
     "no-snapshot recovery keeps its bare seed behavior",
   );
 
+  const pendingKey = "vault_recovery_pending:account-a";
+  const firstBook = {
+    vault_id: "vault-a",
+    name: "Home",
+    role: "viewer",
+    archived_at_ms: null,
+    created_at_ms: 1,
+    vault_epoch: 0,
+  };
+  const missingBook = { ...firstBook, vault_id: "missing", role: "owner" };
+  const oldPhone = fixture();
+  oldPhone.meta.set("onboarding_step", "done");
+  oldPhone.meta.set("active_vault_id", "vault-a");
+  oldPhone.knownBooks.add("vault-a");
+  oldPhone.setListing([
+    firstBook,
+    missingBook,
+    { ...missingBook, vault_id: "archived", archived_at_ms: 1 },
+  ]);
+  const offer = await oldPhone.recovery.findMissingVaults(oldPhone.session());
+  assert.equal(offer.count, 1, "only missing active books appear");
+  assert.equal(oldPhone.meta.has(pendingKey), false, "checking availability has no side effects");
+  await offer.queue();
+  assert.equal(oldPhone.meta.get(pendingKey), "missing");
+  await oldPhone.recovery.retryPendingVaultRecovery(oldPhone.session());
+  assert.deepEqual(oldPhone.pulled, ["missing"]);
+  assert.ok(!oldPhone.calls.includes("snapshot"), "a manual addition cannot replace local records");
+  assert.equal(oldPhone.meta.get("active_vault_id"), "vault-a");
+  oldPhone.switchAccount();
+  await assert.rejects(offer.queue(), oldPhone.SessionChangedError);
+
+  const partial = fixture();
+  partial.setListing([firstBook, missingBook]);
+  partial.failSnapshot("missing");
+  const initial = await partial.recovery.recoverAllVaults();
+  assert.deepEqual(initial.recovered, ["vault-a"]);
+  assert.equal(partial.meta.get(pendingKey), "missing");
+  partial.meta.set("onboarding_step", "done");
+  partial.meta.set("active_vault_id", "still-selected");
+  partial.setListing([firstBook, missingBook, { ...missingBook, vault_id: "never-selected" }]);
+  partial.setPullError(new Error("connection lost"));
+  assert.equal(await partial.recovery.retryPendingVaultRecovery(partial.session()), false);
+  assert.equal(partial.meta.get(pendingKey), "missing", "an empty seed still needs its event pull");
+  partial.setPullError(null);
+  const retry = () => partial.recovery.retryPendingVaultRecovery(partial.session());
+  assert.deepEqual(await Promise.all([retry(), retry()]), [true, true]);
+  assert.deepEqual(partial.pulled, ["vault-a", "missing", "missing"]);
+  assert.equal(partial.calls.filter((call) => call === "snapshot").length, 2);
+  assert.equal(partial.meta.get("active_vault_id"), "still-selected");
+  assert.equal(partial.meta.get(pendingKey), "");
+  assert.ok(partial.writes.includes("ledger-applied"));
+
+  const notRestored = fixture();
+  notRestored.noSnapshot();
+  notRestored.setPullError(new Error("offline"));
+  assert.deepEqual((await notRestored.recovery.recoverAllVaults()).recovered, []);
+  notRestored.meta.set("onboarding_step", "done");
+  notRestored.meta.set("restore_skipped_for_account_account-a", "1");
+  assert.equal(await notRestored.recovery.findMissingVaults(notRestored.session()), null);
+  await notRestored.recovery.retryPendingVaultRecovery(notRestored.session());
+  assert.deepEqual(notRestored.pulled, ["vault-a"], "Start fresh does not queue a cloud restore");
+
+  const withdrawn = fixture();
+  withdrawn.meta.set("onboarding_step", "done");
+  withdrawn.meta.set(pendingKey, "removed,archived");
+  withdrawn.setListing([{ ...firstBook, vault_id: "archived", archived_at_ms: 2 }]);
+  await withdrawn.recovery.retryPendingVaultRecovery(withdrawn.session());
+  assert.deepEqual(withdrawn.pulled, [], "only active server memberships can be retried");
+  assert.equal(withdrawn.meta.get(pendingKey), "");
+
+  const differentUser = fixture();
+  differentUser.meta.set("onboarding_step", "done");
+  differentUser.meta.set(pendingKey, "vault-a");
+  differentUser.switchAccount();
+  await differentUser.recovery.retryPendingVaultRecovery(differentUser.session());
+  assert.deepEqual(differentUser.calls, [], "another account cannot inherit pending restores");
+  assert.equal(differentUser.meta.get(pendingKey), "vault-a");
+
   const personal = fixture();
   const marker = "personal_backup_joined_recovery_account";
   personal.meta.set(marker, "account-a");
@@ -525,7 +615,8 @@ async function main() {
   );
 
   const normalPull = fixture();
-  await pullFixture(normalPull, Promise.resolve(page([{ event_id: "event" }]))).pullEvents(
+  const responsePage = page([{ event_id: "event", server_seq: 4 }]);
+  await pullFixture(normalPull, Promise.resolve(responsePage)).pullEvents(
     "vault-a",
     normalPull.session(),
   );
@@ -543,7 +634,7 @@ async function main() {
     f.switchAccount();
     response.resolve(
       status === 200
-        ? page([{ event_id: "old-event" }])
+        ? page([{ event_id: "old-event", server_seq: 4 }])
         : {
             status: 403,
             ok: false,

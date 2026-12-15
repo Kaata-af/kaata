@@ -557,7 +557,7 @@ const libMocks: Record<string, any> = {
     refreshCreditPolicies: async () => {},
   },
   "credit-policy-events": { onCreditPoliciesChanged: () => () => {} },
-  "sync/scheduler": { syncActiveVaultNow: async () => {} },
+  sync: { syncActiveVaultNow: async () => "updated" },
   "tabs/sync": { syncAllTabs: async () => {} },
   tokens,
   "use-vault-role": roleHooks,
@@ -2997,7 +2997,8 @@ async function main() {
         const summaryIds = summaryPeople().map((person: any) => person.id);
         const scrolls = homeRenderedNodes().filter((node) => node.type === "ScrollView");
         assert.equal(scrolls.length, 1);
-        assert.equal(scrolls[0].props.refreshControl, undefined, "Home has no pull-to-refresh");
+        assert.equal(scrolls[0].props.refreshControl.type, "RefreshControl");
+        assert.equal(scrolls[0].props.refreshControl.props.refreshing, false);
         assert.equal(scrolls[0].props.bounces, true);
         assert.equal(scrolls[0].props.alwaysBounceVertical, true);
         assert.equal(scrolls[0].props.overScrollMode, "always");
@@ -3974,7 +3975,7 @@ async function main() {
   deviceContacts.pop();
   unmount();
   console.log(
-    "PASS: contact action-sheet entry into inline multi-select, exact selected debt/credit totals and pending shared balances, visible-result select-all, search/group retention and remote pruning, role/account/vault clearing, Done/cancel, guarded bulk removal and partial-failure retry; one mixed Home list with simultaneous independent totals, unique financial/neutral rows, direction labels, one scroll owner, filtered/scope/blur/unmount row guards; fixed keyboard-aware bottom search, compact inline groups/sort, query-only counts, unfiltered balance card inputs, direct keyboard-open navigation, native overscroll without pull-refresh, combined collect/pay results, no balance tabs/swipe rail, EN/FA and 320px access, zero-tally/phone searches, multi-group/sort composition, scoped live/resume reloads, in-place role downgrades, late-read and unmount guards, no viewer phone-book reads/prompts or writes, stable writable tally refresh and authorized creation",
+    "PASS: contact action-sheet entry into inline multi-select, exact selected debt/credit totals and pending shared balances, visible-result select-all, search/group retention and remote pruning, role/account/vault clearing, Done/cancel, guarded bulk removal and partial-failure retry; one mixed Home list with simultaneous independent totals, unique financial/neutral rows, direction labels, one scroll owner, filtered/scope/blur/unmount row guards; fixed keyboard-aware bottom search, compact inline groups/sort, query-only counts, unfiltered balance card inputs, direct keyboard-open navigation, native pull-to-refresh, combined collect/pay results, no balance tabs/swipe rail, EN/FA and 320px access, zero-tally/phone searches, multi-group/sort composition, scoped live/resume reloads, in-place role downgrades, late-read and unmount guards, no viewer phone-book reads/prompts or writes, stable writable tally refresh and authorized creation",
   );
 }
 void main().catch((error) => {

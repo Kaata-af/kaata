@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 
+import { captureCurrentSession } from "../lib/auth";
 import { getAppMeta } from "../lib/db";
-import { ACTIVE_VAULT_META_KEY } from "../lib/db-tx";
+import { ACTIVE_VAULT_META_KEY, onAccountIdentityChanged } from "../lib/db-tx";
 import { startSyncScheduler } from "../lib/sync";
+import { syncAllTabs } from "../lib/tabs/sync";
 
 // Auto-sync host. Mounts once at the app root and starts the sync
 // scheduler (5s foreground / 30s background polling, mandatory
 // pull-then-push, exponential backoff). Renders nothing.
 //
 // Reactive to (account_id, active_vault_id):
-//   - Signed out (account_id == null) → noop. Local-only installs
+//   - Signed out (no session) → noop. Local-only installs
 //     must keep working with zero network traffic.
 //   - Signed in → start the scheduler. The account-wide sweep can recover
 //     accepted invites even before there is a local vault to sync.
@@ -32,27 +34,37 @@ export function AutoSync() {
   const [accountId, setAccountId] = useState<string | null>(null);
   const [vaultId, setVaultId] = useState<string | null>(null);
 
-  // Cloud backup is now UNCONDITIONAL for signed-in users — there is no opt-out
-  // toggle (Matee: "it should just get it by default when a user signs in").
-  // Re-read account_id + active_vault_id periodically. The cheap-and-cheerful
-  // approach until AppMetaContext exposes them reactively. The scheduler
-  // mount/unmount is idempotent, and the polling cost is two app_meta SELECTs
-  // every 10s. Phase 4 should wire observers.
   useEffect(() => {
-    let cancelled = false;
-    const poll = async () => {
-      const [id, vault] = await Promise.all([
-        getAppMeta("account_id"),
-        getAppMeta(ACTIVE_VAULT_META_KEY),
-      ]);
-      if (cancelled) return;
-      setAccountId(id);
-      setVaultId(vault);
+    let generation = 0;
+    const refresh = async (signIn = false) => {
+      const request = ++generation;
+      try {
+        // Identity notifications can fire mid-sign-in. Wait for the binding
+        // to commit. The persisted account id alone survives sign-out.
+        const session = await captureCurrentSession();
+        if (request !== generation) return;
+        const id = session.jwt ? (session.accountId ?? (await getAppMeta("account_id"))) : null;
+        const vault = id ? await getAppMeta(ACTIVE_VAULT_META_KEY) : null;
+        if (request !== generation) return;
+        setAccountId(id);
+        setVaultId(vault);
+        // TabSync owns the regular loop. Discover this account's links now,
+        // even if the initial sweep ran while the phone was still signed out.
+        if (signIn && id) void syncAllTabs({ discover: true });
+      } catch {
+        // A transient storage error must not stop later identity or vault reads.
+      }
     };
-    poll();
-    const t = setInterval(poll, 10_000);
+    const unsubscribe = onAccountIdentityChanged(() => {
+      setAccountId(null);
+      void refresh(true);
+    });
+    void refresh();
+    // Retain the fallback for boot hydration and active vault changes.
+    const t = setInterval(refresh, 10_000);
     return () => {
-      cancelled = true;
+      generation++;
+      unsubscribe();
       clearInterval(t);
     };
   }, []);

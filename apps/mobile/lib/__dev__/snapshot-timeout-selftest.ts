@@ -76,7 +76,8 @@ function fixture(status = 200) {
       assert.ok(deadline, "deadline must remain active through body consumption");
       deadline();
     },
-    run: () => restore.fetchSnapshot({ defaultVaultId: "joined-kaata" }),
+    run: (fallbackToEvents = false) =>
+      restore.fetchSnapshot({ defaultVaultId: "joined-kaata", fallbackToEvents }),
   };
 }
 
@@ -110,6 +111,19 @@ async function run() {
   await headersRejected;
   assert.equal(stalledHeaders.signal?.aborted, true);
   assert.equal(stalledHeaders.bodyReads, 0);
+
+  const slowDownload = fixture();
+  const fallingBack = slowDownload.run(true);
+  slowDownload.headers.resolve();
+  await settleUI();
+  slowDownload.fireDeadline();
+  assert.equal(await fallingBack, null, "ordinary recovery can pull smaller pages after a timeout");
+  for (const status of [401, 403, 429, 503]) {
+    const refused = fixture(status);
+    refused.headers.resolve();
+    if (status === 503) assert.equal(await refused.run(true), null);
+    else await assert.rejects(refused.run(true), "auth/rate-limit errors cannot become a bare seed");
+  }
 
   const successful = fixture();
   const completed = successful.run();
@@ -148,7 +162,7 @@ async function run() {
   assert.equal(malformed.signal?.aborted, false);
 
   console.log(
-    "snapshot-timeout: 6 cases passed (headers, body, success, absent, session, malformed)",
+    "snapshot-timeout: headers, body, event fallback, access refusals and malformed snapshots passed",
   );
 }
 

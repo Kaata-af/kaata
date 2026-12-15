@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -490,6 +491,7 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request) {
 		VaultID:        vaultID,
 		AfterServerSeq: afterServerSeq,
 		Limit:          limit,
+		ForceFresh:     strings.EqualFold(r.Header.Get("Cache-Control"), "no-cache"),
 	})
 	if err != nil {
 		switch {

@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import { buildLocalAccountId } from "../trust/account-id";
 import { compileUI } from "./ui-fixture";
 import { Mutex } from "../util/mutex";
+import { SyncTimeoutError, VaultNotRegisteredError } from "../sync/errors";
 import type { TabResponse, WireTab } from "../tabs/types";
 
 (globalThis as { __DEV__?: boolean }).__DEV__ = false;
@@ -38,6 +39,7 @@ function stub(name: string, exports: object): void {
 }
 let jwt: string | null = "synthetic-session";
 let online = true;
+let recoveryChecks = 0;
 const pulls: string[] = [];
 const pushes: string[] = [];
 const registrations: string[] = [];
@@ -74,7 +76,14 @@ stub("../vault-api", {
 stub("../sync/pull", {
   pullEvents: async (id: string) => {
     pulls.push(id);
-    if (id === "member-slow") throw new Error("synthetic radio failure");
+    if (id === "member-slow") throw new SyncTimeoutError();
+    if (id === "member-denied") throw new VaultNotRegisteredError();
+  },
+});
+stub("../recovery", {
+  retryPendingVaultRecovery: async () => {
+    recoveryChecks++;
+    return true;
   },
 });
 stub("../sync/push", { pushEvents: async (id: string) => pushes.push(id) });
@@ -89,6 +98,7 @@ vault.run("owned-needs-registration", "Own", null, "own-anchor", null);
 for (const id of [
   "member-inactive",
   "member-slow",
+  "member-denied",
   "revoked",
   "other-account",
   "not-accepted",
@@ -304,6 +314,7 @@ async function run(): Promise<void> {
         "member-local-key",
         "member-retired-key",
         "member-slow",
+        "member-denied",
         "owned-inactive",
         "owned-needs-registration",
       ].sort(),
@@ -312,10 +323,9 @@ async function run(): Promise<void> {
     assert.ok(pushes.includes("member-inactive"));
     assert.ok(pushes.includes("member-local-key"));
     assert.ok(pushes.includes("member-retired-key"));
-    assert.ok(
-      !pushes.includes("member-slow"),
-      "one failed member vault does not stop other vaults",
-    );
+    assert.ok(pushes.includes("member-slow"), "a transient pull failure still allows upload");
+    assert.ok(!pushes.includes("member-denied"), "a membership refusal never triggers upload");
+    assert.equal(recoveryChecks, 1, "sweep retries books missing after partial sign-in");
     assert.equal(
       (
         fixture

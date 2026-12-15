@@ -780,6 +780,10 @@ async function main() {
   recovery.recovered = ["cloud-vault"];
   recovery.failed = [{ vaultId: "other", error: "timeout" }];
   await signIn();
+  assert.deepEqual(toasts, [["restore.toast.partialVaults", "error"]]);
+  reset();
+  recovery.failed = [{ vaultId: "*", error: "timeout" }];
+  await signIn();
   assert.deepEqual(toasts, [["menu.account.signIn.partialToast", "error"]]);
   // Left the page while the kaatas restored: no late jump to another screen.
   reset();

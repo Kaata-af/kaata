@@ -105,6 +105,13 @@ let pulls = 0,
   tabSweeps = 0,
   pullFails = false;
 let pullGate: Promise<void> | null = null;
+let manualPulls = 0;
+let sharedRefreshes = 0;
+let retryRestores = 0;
+let sharedReady = true;
+let pendingApply = false;
+let pendingUpload = false;
+let missingOffer: import("../recovery").MissingVaultOffer | null = null;
 let liveOpts: any = null;
 const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", {
   "react-native": {
@@ -120,10 +127,20 @@ const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", 
       return { remove: () => netListeners.delete(fn) };
     },
   },
-  "../auth": { getSessionJWT: async () => "jwt", clearLocalSession: async () => {} },
+  "../auth": {
+    getSessionJWT: async () => "jwt",
+    clearLocalSession: async () => {},
+    captureCurrentSession: async () => ({ accountId: "account", jwt: "jwt", bindingVersion: 1 }),
+    applyForCurrentSession: async (_session: unknown, work: () => Promise<void>) => work(),
+    SessionChangedError: class extends Error {},
+  },
   "../db-tx": {
     getActiveVaultIdSyncMaybe: () => "vault",
-    getDb: async () => ({ getAllAsync: async () => [] }),
+    getSessionAccountIdSync: () => "account",
+    getDb: async () => ({
+      getAllAsync: async () => [],
+      getFirstAsync: async () => (pendingUpload ? { one: 1 } : null),
+    }),
   },
   "./errors": syncErrors,
   "./last-error": { clearLastSyncError: async () => {}, recordLastSyncError: async () => {} },
@@ -134,11 +151,12 @@ const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", 
     },
   },
   "./pull": {
-    pullEvents: async () => {
+    pullEvents: async (_vault: string, _session: unknown, opts: { retryPending?: boolean }) => {
       pulls++;
+      if (opts?.retryPending) manualPulls++;
       if (pullGate) await pullGate;
       if (pullFails) throw new syncErrors.SyncTransientError(0, null, "offline");
-      return { pulled: 0 };
+      return { pulled: 0, pendingApply };
     },
   },
   "./push": { pushEvents: async () => ({ pushed: 0, rejected: 0, duplicates: 0 }) },
@@ -151,8 +169,20 @@ const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", 
   "../ledger-events": { onLedgerApplied: () => () => {} },
   "../tabs/sync": {
     requestTabSync() {},
+    refreshSharedAccounts: async (vault: string) => {
+      assert.equal(vault, "vault");
+      sharedRefreshes++;
+      return sharedReady;
+    },
     syncAllTabs: async () => {
       tabSweeps++;
+    },
+  },
+  "../recovery": {
+    findMissingVaults: async () => missingOffer,
+    retryPendingVaultRecovery: async () => {
+      retryRestores++;
+      return true;
     },
   },
   "../credit-limits": { refreshCreditPolicies: async () => {} },
@@ -275,20 +305,23 @@ async function main() {
       pullGate = new Promise<void>((done) => (release = done));
       await advance(5_000);
       assert.equal(pulls, 2, "a cycle is running when the user pulls");
-      let done = false;
-      void scheduler.syncActiveVaultNow(30_000).then(() => (done = true));
+      let done: Awaited<ReturnType<typeof scheduler.syncActiveVaultNow>> | undefined;
+      void scheduler.syncActiveVaultNow(30_000).then((status) => (done = status));
       pullGate = null;
       release();
       await advance(1);
       assert.equal(pulls, 3, "a fresh cycle runs for the refresh");
-      assert.equal(done, true, "and the refresh resolves when it finishes");
-      let late = false;
+      assert.equal(done, "updated", "and the refresh resolves when it finishes");
+      assert.equal(manualPulls, 1);
+      assert.equal(sharedRefreshes, 1);
+      assert.equal(retryRestores, 1);
+      let late: Awaited<ReturnType<typeof scheduler.syncActiveVaultNow>> | undefined;
       pullGate = new Promise<void>(() => {}); // never answers
-      void scheduler.syncActiveVaultNow(8_000).then(() => (late = true));
+      void scheduler.syncActiveVaultNow(8_000).then((status) => (late = status));
       await advance(7_000);
-      assert.equal(late, false);
+      assert.equal(late, undefined);
       await advance(1_500);
-      assert.equal(late, true, "a hung cycle releases the spinner at the bound");
+      assert.equal(late, "pending", "a hung cycle releases the spinner without claiming success");
     } finally {
       pullGate = null;
       stop();
@@ -296,6 +329,38 @@ async function main() {
     let afterStop = false;
     await scheduler.syncActiveVaultNow(5).then(() => (afterStop = true));
     assert.equal(afterStop, true, "with no scheduler running it resolves at once");
+  });
+  await test("refresh distinguishes incomplete updates from a clean response", async () => {
+    const stop = scheduler.startSyncScheduler({ accountId: "account" });
+    const refresh = async () => {
+      const outcome = scheduler.syncActiveVaultNow();
+      await advance(1);
+      return outcome;
+    };
+    try {
+      setNetwork(false);
+      assert.equal(await refresh(), "offline");
+      setNetwork(true);
+      pendingApply = true;
+      assert.equal(await refresh(), "pending");
+      pendingApply = false;
+      pendingUpload = true;
+      assert.equal(await refresh(), "pending");
+      missingOffer = { accountId: "account", count: 1, queue: async () => {} };
+      assert.deepEqual(await refresh(), { status: "pending", offer: missingOffer });
+      pendingUpload = false;
+      sharedReady = false;
+      assert.deepEqual(await refresh(), { status: "failed", offer: missingOffer });
+      missingOffer = null;
+      assert.equal(await refresh(), "failed");
+      sharedReady = true;
+      pullFails = true;
+      assert.equal(await refresh(), "failed");
+      pullFails = false;
+      assert.equal(await refresh(), "updated");
+    } finally {
+      stop();
+    }
   });
 
   console.log(`sync-live selftest: ${passed} cases passed`);

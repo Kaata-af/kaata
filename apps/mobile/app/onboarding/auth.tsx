@@ -423,7 +423,12 @@ export function AuthScreen({
         // letting them go missing silently (audit #2).
         toast.push(
           result.failed.length
-            ? t("menu.account.signIn.partialToast", { count: result.failed.length })
+            ? t(
+                result.failed.some((failure) => failure.vaultId === "*")
+                  ? "menu.account.signIn.partialToast"
+                  : "restore.toast.partialVaults",
+                { count: result.failed.length },
+              )
             : t("menu.account.signIn.toast"),
           result.failed.length ? "error" : "success",
         );

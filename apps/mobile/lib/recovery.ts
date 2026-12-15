@@ -48,6 +48,7 @@ import {
 import { ensureInstallId } from "./install-id";
 import { fetchSnapshot, restoreFromSnapshot } from "./restore";
 import { parseVaultRole } from "./vault-roles";
+import { SessionExpiredError, VaultNotRegisteredError } from "./sync/errors";
 import { pullEvents } from "./sync/pull";
 import { ensureDeviceKey, registerDeviceKey } from "./mesh/device-key";
 import { scheduleSweep, sweepVaultNow } from "./projection/sweep";
@@ -116,6 +117,89 @@ export async function recoverAllVaults(opts: RecoverOptions = {}): Promise<Recov
   return recoverVaults(await captureCurrentSession(), opts, "all");
 }
 
+// A normal sweep can only sync local vaults. A failed restore may not even
+// have created that row. Remember the exact failed IDs, never a request to
+// import every future book on an account that may have chosen Start fresh.
+export function recoveryPendingKey(accountId: string): string {
+  return `vault_recovery_pending:${accountId}`;
+}
+
+export type MissingVaultOffer = {
+  accountId: string;
+  count: number;
+  queue: () => Promise<void>;
+};
+
+// Older installations have no journal for skipped books. On an explicit
+// refresh, offer to add only absent ones. Leave archived books, revocations
+// and the user's Start fresh choice alone. Never replace a local snapshot.
+export async function findMissingVaults(session: SessionSnapshot): Promise<MissingVaultOffer | null> {
+  const { accountId } = session;
+  if (!accountId || !session.jwt) return null;
+  const eligible = async () =>
+    (await getAppMeta("onboarding_step")) === "done" &&
+    (await getAppMeta(`restore_skipped_for_account_${accountId}`)) !== "1" &&
+    (await getAppMeta("account_deletion_cancelled")) !== accountId;
+  if (!(await applyForCurrentSession(session, eligible))) return null;
+  const listings = await listVaults(session);
+  const key = recoveryPendingKey(accountId);
+  const absent = async (ids: string[]) => {
+    const db = await getDb();
+    const rows = await db.getAllAsync<{ id: string }>(
+      `SELECT id FROM vaults UNION SELECT vault_id AS id FROM vault_members_mirror
+        WHERE account_id = ? AND revoked_at IS NOT NULL`,
+      accountId,
+    );
+    const existing = new Set(rows.map((row) => row.id));
+    for (const id of (await getAppMeta(key))?.split(",") ?? []) existing.add(id);
+    return ids.filter((id) => !existing.has(id));
+  };
+  const ids = await applyForCurrentSession(session, () =>
+    absent(listings.filter((v) => v.archived_at_ms == null).map((v) => v.vault_id)),
+  );
+  if (!ids.length) return null;
+  return {
+    accountId,
+    count: ids.length,
+    queue: () =>
+      applyForCurrentSession(session, async () => {
+        if (!(await eligible())) return;
+        // Recheck local state on confirmation. The retry also revalidates
+        // the account's membership against the server before importing.
+        const pending = new Set((await getAppMeta(key))?.split(",").filter(Boolean));
+        for (const id of await absent(ids)) pending.add(id);
+        if (pending.size) await setAppMeta(key, [...pending].join(","));
+      }),
+  };
+}
+
+const retrying = new Map<number, Promise<boolean>>();
+
+/** Share a retry between a Home refresh and the background sweep. Recheck
+ * membership against a fresh listing, and leave the current book selected. */
+export async function retryPendingVaultRecovery(session: SessionSnapshot): Promise<boolean> {
+  const { accountId, bindingVersion } = session;
+  if (!session.jwt || !accountId) return true;
+  const running = retrying.get(bindingVersion);
+  if (running) return running;
+  const retry = (async () => {
+    const pending = await applyForCurrentSession(session, async () => {
+      const ids = await getAppMeta(recoveryPendingKey(accountId));
+      return ids && (await getAppMeta("onboarding_step")) === "done" ? ids : null;
+    });
+    if (!pending) return true;
+    const ids = new Set(pending.split(",").filter(Boolean));
+    const result = await recoverVaults(session, {}, ids);
+    return result.failed.length === 0;
+  })();
+  retrying.set(bindingVersion, retry);
+  try {
+    return await retry;
+  } finally {
+    retrying.delete(bindingVersion);
+  }
+}
+
 /**
  * Runs from the normal online sweep after a personal ZIP restore. A failed
  * listing or pull leaves the marker for the next sweep, including after reboot.
@@ -131,7 +215,7 @@ export async function recoverPersonalBackupMemberships(session: SessionSnapshot)
 async function recoverVaults(
   session: SessionSnapshot,
   opts: RecoverOptions,
-  scope: "all" | "joined",
+  scope: "all" | "joined" | ReadonlySet<string>,
 ): Promise<RecoveryResult> {
   function apply<T>(work: () => Promise<T>): Promise<T> {
     return applyForCurrentSession(session, work);
@@ -194,7 +278,8 @@ async function recoverVaults(
 
   const live = listings.filter(
     (v) =>
-      (opts.includeArchived || v.archived_at_ms == null) && (scope === "all" || v.role !== "owner"),
+      (opts.includeArchived || v.archived_at_ms == null) &&
+      (scope === "all" || (scope === "joined" ? v.role !== "owner" : scope.has(v.vault_id))),
   );
   vaultTotal = live.length;
   // Per-vault width of the loop's slice of the bar (0 when nothing to restore).
@@ -238,9 +323,17 @@ async function recoverVaults(
         );
         continue;
       }
-      // The event tail can rebuild a joined book without replacing the shared
-      // user rows that an owned book restored from its personal ZIP.
-      const snapshot = scope === "all" ? await fetchSnapshot({ defaultVaultId: v.vault_id }) : null;
+      // Background retries must not replace newer local data with a snapshot.
+      // The event stream also recovers a fresh install on a connection where
+      // the full snapshot times out but smaller pull pages still fit.
+      const snapshot =
+        scope === "all"
+          ? await fetchSnapshot({
+              defaultVaultId: v.vault_id,
+              session,
+              fallbackToEvents: !opts.requireComplete,
+            })
+          : null;
       if (snapshot) {
         await restoreFromSnapshot(snapshot, { setActiveDefault: false, localSelfId, session });
       } else {
@@ -248,7 +341,25 @@ async function recoverVaults(
         // the snapshot endpoint 404s until the cron or push-threshold builds
         // one). Seed a minimal vault row from the listing, pinning the original
         // anchor, so it's recognized + mesh-eligible.
-        await apply(() => seedVaultFromListing(v));
+        const seeded = await apply(async () => {
+          if (typeof scope !== "string") {
+            // A later local archive/removal supersedes a queued retry. Only
+            // explicit restore may repair an old local revocation.
+            const db = await getDb();
+            const blocked = await db.getFirstAsync(
+              `SELECT 1 FROM vaults WHERE id = ? AND archived_at IS NOT NULL
+               UNION ALL SELECT 1 FROM vault_members_mirror
+                WHERE vault_id = ? AND account_id = ? AND revoked_at IS NOT NULL LIMIT 1`,
+              v.vault_id,
+              v.vault_id,
+              session.accountId,
+            );
+            if (blocked) return false;
+          }
+          await seedVaultFromListing(v);
+          return true;
+        });
+        if (!seeded) continue;
       }
       // Snapshot base is in; the pull below brings the tail. ~half the slice.
       emit("restoring", base + slice * 0.45, vaultIdx + 1);
@@ -260,14 +371,19 @@ async function recoverVaults(
       // to cover it. pullEvents drains to has_more=false; a freshly-seeded vault
       // has cursor 0 so it fetches everything. Idempotent after a snapshot
       // restore (events dedupe by event_id; the cursor skips what's already in).
-      // Best-effort: the vault row + cursor exist either way, so a transient
-      // pull failure just defers the rest to the scheduler/sweep — don't fail
-      // the whole vault over it.
+      // A complete snapshot is already usable offline. A bare seed with a
+      // failed pull, however, must not be reported as a restored ledger.
       try {
-        await pullEvents(v.vault_id, session);
+        await pullEvents(v.vault_id, session, { retryPending: true });
       } catch (err) {
         if (err instanceof SessionChangedError) throw err;
-        if (opts.requireComplete || scope === "joined") throw err;
+        if (
+          opts.requireComplete ||
+          !snapshot ||
+          err instanceof SessionExpiredError ||
+          err instanceof VaultNotRegisteredError
+        )
+          throw err;
         console.warn(`[recovery] initial pull failed for ${v.vault_id.slice(0, 8)}`, err);
       }
       if (opts.includeArchived) await apply(() => preserveListingArchive(v));
@@ -377,6 +493,24 @@ async function recoverVaults(
     // landed mid-flight) re-evaluate against the now-pinned witness keys and
     // apply immediately, rather than waiting for an incidental later pull.
     for (const vaultId of recovered) scheduleSweep(vaultId);
+    if (scope !== "joined" && !opts.requireComplete && session.accountId) {
+      const key = recoveryPendingKey(session.accountId);
+      const previous = await getAppMeta(key);
+      // A complete listing is authoritative. An absent or archived ID is
+      // dropped, but a failed listing returned earlier without touching this
+      // journal. A newer explicit restore always owns its new queue.
+      const next = failed.map((failure) => failure.vaultId).join(",");
+      if (scope === "all") {
+        // A first install where every book failed is still at the restore
+        // choice. Don't import anything if the user goes on to start fresh.
+        if (recovered.length || (await getAppMeta("onboarding_step")) === "done") {
+          if ((previous ?? "") !== next) await setAppMeta(key, next);
+        }
+      } else {
+        if (previous === [...scope].join(",") && previous !== next) await setAppMeta(key, next);
+        for (const id of recovered) emitLedgerApplied(id, "remote");
+      }
+    }
   });
 
   // Mutual tabs (docs/mutual-tab-design.md D10/§4.6): tab_links is a

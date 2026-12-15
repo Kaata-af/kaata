@@ -20,8 +20,15 @@
 import { AppState } from "react-native";
 import * as Network from "expo-network";
 
-import { clearLocalSession, getSessionJWT } from "../auth";
-import { getActiveVaultIdSyncMaybe, getDb } from "../db-tx";
+import {
+  applyForCurrentSession,
+  captureCurrentSession,
+  clearLocalSession,
+  getSessionJWT,
+  SessionChangedError,
+  type SessionSnapshot,
+} from "../auth";
+import { getActiveVaultIdSyncMaybe, getDb, getSessionAccountIdSync } from "../db-tx";
 import {
   PermissionRejectedError,
   SessionExpiredError,
@@ -35,7 +42,8 @@ import { pullEvents } from "./pull";
 import { pushEvents } from "./push";
 import { ensureVaultRegistered, fullBackupSweep } from "./reconcile";
 import { onLedgerApplied } from "../ledger-events";
-import { requestTabSync, syncAllTabs } from "../tabs/sync";
+import type { MissingVaultOffer } from "../recovery";
+import { refreshSharedAccounts, requestTabSync, syncAllTabs } from "../tabs/sync";
 
 const FOREGROUND_INTERVAL_MS = 5_000;
 const BACKGROUND_INTERVAL_MS = 30_000;
@@ -68,27 +76,57 @@ export type SyncOnceResult = {
   pushed: number;
   rejected: number;
   duplicates: number;
+  skipped?: "offline" | "signedOut";
+  pendingApply?: boolean;
+  pendingUpload?: boolean;
 };
+
+// Credit settings can take several network timeouts. Keep the ledger loop
+// responsive to another member's writes while these requests finish.
+const creditWork = new Map<string, Promise<void>>();
+function refreshConfiguration(vaultId: string, session: SessionSnapshot): Promise<void> {
+  const key = JSON.stringify([session.bindingVersion, session.accountId, vaultId]);
+  const running = creditWork.get(key);
+  if (running) return running;
+  creditRefreshDue.delete(vaultId);
+  creditRefreshedAt.set(vaultId, Date.now());
+  const work = Promise.allSettled([
+    import("../credit-limits").then((m) => m.refreshCreditPolicies(vaultId, session)),
+    import("../credit-alerts").then((m) => m.refreshCreditAlerts(vaultId, session)),
+    import("../member-credit-permissions").then((m) =>
+      m.refreshMemberCreditPermissions(vaultId, session),
+    ),
+  ]).then(() => {
+    creditWork.delete(key);
+  });
+  creditWork.set(key, work);
+  return work;
+}
 
 // Runs one pull-then-push cycle for the given vault (or the active vault if
 // not specified). Exposed for the "Sync now" row in ProfileSettingsSheet and
 // for the dev replay-test harness.
 export async function syncOnce(
-  opts: { vaultId?: string; verifyConvergence?: boolean } = {},
+  opts: {
+    vaultId?: string;
+    verifyConvergence?: boolean;
+    retryPending?: boolean;
+    backgroundConfiguration?: boolean;
+  } = {},
 ): Promise<SyncOnceResult> {
   const vaultId = opts.vaultId ?? getActiveVaultIdSyncMaybe();
   if (!vaultId) {
     return { pulled: 0, pushed: 0, rejected: 0, duplicates: 0 };
   }
 
-  const jwt = await getSessionJWT();
-  if (!jwt) {
-    return { pulled: 0, pushed: 0, rejected: 0, duplicates: 0 };
+  const session = await captureCurrentSession();
+  if (!session.jwt) {
+    return { pulled: 0, pushed: 0, rejected: 0, duplicates: 0, skipped: "signedOut" };
   }
 
   const net = await Network.getNetworkStateAsync();
-  if (!net.isConnected) {
-    return { pulled: 0, pushed: 0, rejected: 0, duplicates: 0 };
+  if (net.isConnected === false || net.isInternetReachable === false) {
+    return { pulled: 0, pushed: 0, rejected: 0, duplicates: 0, skipped: "offline" };
   }
 
   // Register the active vault server-side BEFORE pulling it (when it's an OWNED,
@@ -101,39 +139,41 @@ export async function syncOnce(
   // indicator). Joined vaults are left untouched and pull/push normally.
   await ensureVaultRegistered(vaultId);
 
-  // Pull-then-push, BUT push is NOT gated behind a successful pull. Previously a
-  // transient pull failure (30s timeout, 5xx, offline blip) threw before push
-  // ran, so the just-saved edits' push was dropped and the active kaata's newest
-  // tally/contact never left the device. Push is append-only + idempotent and
-  // needs no fresh pull cursor, so we ALWAYS push, then re-raise any pull error
-  // afterward (preserving the scheduler's backoff / SessionExpired handling).
+  // A transient download failure must not strand the user's newest tally.
+  // The push is idempotent and needs no fresh cursor. Access denials and
+  // account changes must still stop this cycle immediately.
   let pullErr: unknown = null;
   let pulled = 0;
+  let pendingApply = false;
   try {
-    pulled = (await pullEvents(vaultId)).pulled;
+    const result = await pullEvents(vaultId, session, { retryPending: opts.retryPending });
+    pulled = result.pulled;
+    pendingApply = !!result.pendingApply;
   } catch (err) {
+    if (
+      err instanceof SessionChangedError ||
+      err instanceof SessionExpiredError ||
+      err instanceof VaultNotRegisteredError ||
+      err instanceof PermissionRejectedError
+    )
+      throw err;
     pullErr = err;
   }
-  const refreshConfiguration = creditRefreshDue.has(vaultId) ||
+  const configurationDue = creditRefreshDue.has(vaultId) ||
     Date.now() - (creditRefreshedAt.get(vaultId) ?? 0) >= CREDIT_REFRESH_EVERY_MS;
-  if (!pullErr && refreshConfiguration) {
+  if (!pullErr && configurationDue) {
     // Refresh restrictions even when the push below will refuse a queued
     // write made on an older device policy.
     const { readCustomRoles } = await import("../vault-custom-roles");
-    await readCustomRoles(vaultId).catch(() => undefined);
+    await readCustomRoles(vaultId, session).catch(() => undefined);
   }
+  await applyForCurrentSession(session, async () => {});
   const pushRes = await pushEvents(vaultId);
   // Configuration is separate from signed ledger evidence. Local policies
   // publish after cloud registration/contact push and then refresh peers.
-  if (refreshConfiguration) {
-    creditRefreshDue.delete(vaultId);
-    creditRefreshedAt.set(vaultId, Date.now());
-    const { refreshCreditPolicies } = await import("../credit-limits");
-    await refreshCreditPolicies(vaultId).catch(() => undefined);
-    const { refreshCreditAlerts } = await import("../credit-alerts");
-    await refreshCreditAlerts(vaultId).catch(() => undefined);
-    const { refreshMemberCreditPermissions } = await import("../member-credit-permissions");
-    await refreshMemberCreditPermissions(vaultId).catch(() => undefined);
+  if (configurationDue) {
+    const work = refreshConfiguration(vaultId, session);
+    if (!opts.backgroundConfiguration) await work;
   }
 
   // Sync v2 M1: advisory convergence check (docs/sync-v2-architecture.md
@@ -147,12 +187,25 @@ export async function syncOnce(
     void checkConvergence(vaultId);
   }
 
-  // Surface a pull error only now that push has run, so the scheduler still
-  // backs off / handles SessionExpired but the data made it out first.
+  // Preserve the scheduler's normal backoff after a transient pull error.
   if (pullErr) throw pullErr;
 
+  // Bounded batches and retry delays can leave work after a successful
+  // push. Only an explicit refresh needs to report that to the user.
+  const pendingUpload =
+    opts.retryPending &&
+    (await applyForCurrentSession(session, async () => {
+      const db = await getDb();
+      return db.getFirstAsync(
+        `SELECT 1 FROM event_log WHERE vault_id = ? AND server_acked_at IS NULL
+           AND rejected_at IS NULL AND tombstone_reason IS NULL LIMIT 1`,
+        vaultId,
+      );
+    }));
   return {
     pulled,
+    ...(pendingApply ? { pendingApply: true } : {}),
+    ...(pendingUpload ? { pendingUpload: true } : {}),
     pushed: pushRes.pushed,
     rejected: pushRes.rejected,
     duplicates: pushRes.duplicates,
@@ -204,23 +257,26 @@ export type StartSyncSchedulerOpts = {
 // the next iteration from firing. The currently-in-flight syncOnce (if any)
 // is allowed to complete.
 // The running scheduler's "sync now" (pull-to-refresh); null while none runs.
-let currentSyncNow: (() => Promise<void>) | null = null;
+type CycleStatus = "updated" | "offline" | "signedOut" | "pending" | "failed";
+export type RefreshResult = CycleStatus | { status: CycleStatus; offer: MissingVaultOffer };
+let currentSyncNow: (() => Promise<RefreshResult>) | null = null;
 
 /** One sync cycle of the active kaata now (pull-to-refresh), waiting at most
  *  `timeoutMs`. Resolves without throwing; a failure keeps the normal retry. */
-export function syncActiveVaultNow(timeoutMs = 8_000): Promise<void> {
+export function syncActiveVaultNow(timeoutMs = 12_000): Promise<RefreshResult> {
   const run = currentSyncNow;
-  if (!run) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, timeoutMs);
-    void run().then(() => {
+  if (!run) return Promise.resolve("failed");
+  return new Promise<RefreshResult>((resolve) => {
+    const timer = setTimeout(() => resolve("pending"), timeoutMs);
+    const finish = (result: RefreshResult) => {
       clearTimeout(timer);
-      resolve();
-    });
+      resolve(result);
+    };
+    void run().then(finish, () => finish("failed"));
   });
 }
 
-export function startSyncScheduler(_opts: StartSyncSchedulerOpts): () => void {
+export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let backoffAttempt = 0;
@@ -231,7 +287,7 @@ export function startSyncScheduler(_opts: StartSyncSchedulerOpts): () => void {
   let tickDirty = false;
   // syncActiveVaultNow callers, resolved by the first tick that STARTS after
   // their request.
-  let tickWaiters: Array<() => void> = [];
+  let tickWaiters: Array<(result: CycleStatus) => void> = [];
   // Whether the previous tick failed — so we clear the persisted last-sync-error
   // exactly once on recovery instead of writing app_meta every successful tick.
   let lastTickFailed = false;
@@ -317,7 +373,7 @@ export function startSyncScheduler(_opts: StartSyncSchedulerOpts): () => void {
   // best-effort with per-vault isolation; safe to call during teardown.
   const drainAllOutboxes = async (): Promise<void> => {
     try {
-      if (!(await getSessionJWT())) return;
+      if (accountId !== getSessionAccountIdSync() || !(await getSessionJWT())) return;
       const net = await Network.getNetworkStateAsync();
       if (!net.isConnected) return;
       const db = await getDb();
@@ -326,7 +382,8 @@ export function startSyncScheduler(_opts: StartSyncSchedulerOpts): () => void {
           WHERE server_acked_at IS NULL AND rejected_at IS NULL
             AND tombstone_reason IS NULL AND vault_id IS NOT NULL`,
       );
-      await Promise.allSettled(rows.map((r) => pushVaultNow(r.vault_id)));
+      if (accountId === getSessionAccountIdSync())
+        await Promise.allSettled(rows.map((r) => pushVaultNow(r.vault_id)));
     } catch (err) {
       if (__DEV__) console.warn("[sync] drain-all-outboxes failed", err);
     }
@@ -513,10 +570,23 @@ export function startSyncScheduler(_opts: StartSyncSchedulerOpts): () => void {
     inFlight = true;
     const waiters = tickWaiters;
     tickWaiters = [];
+    let refreshResult: CycleStatus = "failed";
     try {
       cyclesSinceConvergenceCheck++;
       const verifyConvergence = cyclesSinceConvergenceCheck >= CONVERGENCE_EVERY_N;
-      await syncOnce({ verifyConvergence });
+      const result = await syncOnce({
+        verifyConvergence,
+        retryPending: waiters.length > 0,
+        backgroundConfiguration: true,
+      });
+      if (result.skipped) {
+        refreshResult = result.skipped;
+        scheduleNext(currentInterval());
+        return;
+      }
+      if (result.rejected > 0) refreshResult = "failed";
+      else if (result.pendingApply || result.pendingUpload) refreshResult = "pending";
+      else refreshResult = "updated";
       // Reset only after the designated cycle RESOLVED — a throw above
       // keeps the counter past threshold so the next successful cycle
       // runs the (advisory) check instead of waiting another full window.
@@ -536,17 +606,13 @@ export function startSyncScheduler(_opts: StartSyncSchedulerOpts): () => void {
       lastTickFailed = true;
       void recordLastSyncError(err);
 
+      if (err instanceof SessionChangedError) {
+        scheduleNext(currentInterval());
+        return;
+      }
       if (err instanceof SessionExpiredError) {
-        // The JWT is stale (revoked server-side / 30-day window lapsed). Clear
-        // it, but DO NOT stop the worker: clearLocalSession leaves
-        // app_meta.account_id in place, so AutoSync's [accountId, vaultId]
-        // effect deps never change and a stopped scheduler would never be
-        // replaced — a re-sign-in as the same account used to leave sync dead
-        // (no pulls, no ticks) until app restart, while the leaked ledger /
-        // AppState listeners kept pushing. Keep ticking at the normal cadence
-        // instead: syncOnce no-ops while the JWT is absent (one cheap
-        // SecureStore read per tick) and resumes automatically once sign-in
-        // stores a fresh JWT.
+        refreshResult = "signedOut";
+        // AutoSync owns the worker lifecycle across session changes.
         // Only the token that was refused: a newer session stored meanwhile
         // (another sign-in) is not the one that ended.
         await clearLocalSession({ onlyIfJwt: err.refusedJwt }).catch(() => {});
@@ -599,7 +665,7 @@ export function startSyncScheduler(_opts: StartSyncSchedulerOpts): () => void {
       scheduleNext(nextDelay);
     } finally {
       inFlight = false;
-      for (const done of waiters) done();
+      for (const done of waiters) done(refreshResult);
       if (tickDirty && !stopped) {
         tickDirty = false;
         scheduleNext(0);
@@ -613,15 +679,41 @@ export function startSyncScheduler(_opts: StartSyncSchedulerOpts): () => void {
     if (inFlight) tickDirty = true;
     else scheduleNext(0);
   };
-  const syncNow = (): Promise<void> =>
-    new Promise<void>((resolve) => {
-      if (stopped) {
-        resolve();
-        return;
-      }
+  const syncNow = async (): Promise<RefreshResult> => {
+    const vaultId = getActiveVaultIdSyncMaybe();
+    const current = () =>
+      !stopped && accountId === getSessionAccountIdSync() && vaultId === getActiveVaultIdSyncMaybe();
+    if (!current()) return "failed";
+    const result = await new Promise<CycleStatus>((resolve) => {
       tickWaiters.push(resolve);
       requestTick();
     });
+    if (!current()) return "failed";
+    if (result === "offline" || result === "signedOut") return result;
+    // With no local book, syncOnce has no ledger work and skips its
+    // connectivity check. A manual account lookup still needs one.
+    if (!vaultId) {
+      const net = await Network.getNetworkStateAsync();
+      if (net.isConnected === false || net.isInternetReachable === false) return "offline";
+    }
+    // A tab may only become discoverable once the contact it belongs to
+    // arrived in the pull above. Also retry incomplete sign-in restores.
+    const session = await captureCurrentSession();
+    if (!session.jwt || session.accountId !== accountId || !current()) return "signedOut";
+    const [shared, { recovered, offer }] = await Promise.all([
+      refreshSharedAccounts(vaultId),
+      import("../recovery").then(async (m) => {
+        const recovered = await m.retryPendingVaultRecovery(session);
+        // A stalled upload or a failed tab sync in the current book
+        // must not hide an unrelated book from a previous sign-in.
+        const offer = await m.findMissingVaults(session);
+        return { recovered, offer };
+      }),
+    ]);
+    if (!current()) return "failed";
+    const status = shared && recovered ? result : "failed";
+    return offer ? { status, offer } : status;
+  };
   currentSyncNow = syncNow;
 
   // Back online: sync now instead of sitting out a backoff slot (up to 60 s)
@@ -680,7 +772,7 @@ export function startSyncScheduler(_opts: StartSyncSchedulerOpts): () => void {
     unsubLedger();
     appStateSub.remove();
     networkSub.remove();
-    for (const done of tickWaiters.splice(0)) done();
+    for (const done of tickWaiters.splice(0)) done("failed");
     if (currentSyncNow === syncNow) currentSyncNow = null;
   };
 }

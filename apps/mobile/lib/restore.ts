@@ -214,10 +214,14 @@ export class RestoreTimeoutError extends Error {
 
 // ---------- network: snapshot fetch ----------
 
-// Returns null when the backend has no snapshot for this default vault
-// (HTTP 404). Throws on any other failure.
-export async function fetchSnapshot(args: { defaultVaultId: string }): Promise<Snapshot | null> {
-  const jwt = await getSessionJWT();
+// A caller that will pull the full event stream can also treat a transient
+// snapshot download failure as a cache miss. Never mask access refusals.
+export async function fetchSnapshot(args: {
+  defaultVaultId: string;
+  session?: SessionSnapshot;
+  fallbackToEvents?: boolean;
+}): Promise<Snapshot | null> {
+  const jwt = args.session ? args.session.jwt : await getSessionJWT();
   if (!jwt) throw new RestoreSessionExpiredError();
 
   const baseUrl = await getBackendUrl();
@@ -251,12 +255,20 @@ export async function fetchSnapshot(args: { defaultVaultId: string }): Promise<S
         });
         if (res.status === 404) return null;
         if (res.status === 401) throw new RestoreSessionExpiredError();
+        if (args.fallbackToEvents && res.status >= 500 && res.status < 600) return null;
         if (!res.ok) throw new Error(`restore_fetch_failed:${res.status}`);
         return (await res.json()) as Snapshot;
       })(),
       timeout,
     ]);
   } catch (err) {
+    if (
+      args.fallbackToEvents &&
+      (err instanceof RestoreTimeoutError ||
+        err instanceof TypeError ||
+        (err instanceof Error && err.name === "AbortError"))
+    )
+      return null;
     if (err instanceof Error && err.name === "AbortError") {
       throw new RestoreTimeoutError();
     }
