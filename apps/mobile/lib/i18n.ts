@@ -3958,7 +3958,7 @@ const fa: Partial<Record<Key, string>> = {
   "updateBanner.cta": "به‌روزرسانی",
   "updateBanner.learnMore": "بیشتر بدانید",
   "updateBanner.dismiss": "بستن",
-  "sponsorBanner.sponsored": "تبلیغ",
+  "sponsorBanner.sponsored": "تبلیغات",
   "sponsorBanner.watch": "تماشای ویدیو",
   "sponsorBanner.visit": "بازدید از وب‌سایت",
   "sponsorBanner.chat": "گفتگو در واتساپ",

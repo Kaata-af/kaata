@@ -1042,7 +1042,7 @@ async function sponsorCarouselChecks() {
   onAppState("active");
   hooks.render();
   language.setLocale("fa");
-  assertDisclosure(hooks.render(), "تبلیغ");
+  assertDisclosure(hooks.render(), "تبلیغات");
   language.setLocale("ps");
   assertDisclosure(hooks.render(), "سوداګریز اعلان");
   // A video tap opens an in-app session. It does not hand off a link, and a
