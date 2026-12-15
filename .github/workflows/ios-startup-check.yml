@@ -1,0 +1,102 @@
+name: iOS release startup check
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Full main commit to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    if: github.repository == 'Kaata-af/kaata' && github.ref == 'refs/heads/main' && toJSON(github.event.repository.private) == 'false'
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/mobile
+        shell: bash
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.23.3"
+          package-manager-cache: false
+
+      - name: Verify source and select an installed iPhone runtime
+        env:
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.source_commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_SHA" = "$EXPECTED_SOURCE_COMMIT"
+          test "$(xcodebuild -version | head -n 1)" = 'Xcode 26.6'
+          python3 <<'PY'
+          import json, os, subprocess
+          devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json']))['devices']
+          phones = [(tuple(map(int, key.split('.iOS-')[1].split('-'))), d)
+                    for key, group in devices.items() if '.iOS-' in key
+                    for d in group if d['name'].startswith('iPhone') and d['isAvailable']]
+          version, phone = max((p for p in phones if (16, 4) <= p[0] < (27,)), key=lambda p: p[0])
+          print(phone['name'], 'iOS', '.'.join(map(str, version)))
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              print('SIMULATOR_ID=' + phone['udid'], file=env)
+              for key, value in json.load(open('eas.json'))['build']['production']['env'].items():
+                  if key.startswith('EXPO_PUBLIC_'):
+                      assert not any(c in key + value for c in '\r\n')
+                      print(key + '=' + value, file=env)
+          PY
+
+      - name: Generate the iOS workspace
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npx expo prebuild --platform ios --no-install
+          pod install --project-directory=ios
+
+      - name: Build an unsigned arm64 simulator app with the release bundle
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -workspace ios/Kaata.xcworkspace -scheme Kaata \
+            -configuration Release -sdk iphonesimulator -destination "id=$SIMULATOR_ID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+
+      - name: Confirm the same process survives a cold launch for 20 seconds
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/Kaata.app"
+          test -s "$app/main.jsbundle"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = af.kaata.app
+          xcrun simctl bootstatus "$SIMULATOR_ID" -b
+          xcrun simctl install "$SIMULATOR_ID" "$app"
+          launch="$(xcrun simctl launch --terminate-running-process "$SIMULATOR_ID" af.kaata.app)"
+          echo "$launch"
+          pid="${launch##*: }"
+          [[ "$pid" =~ ^[1-9][0-9]*$ ]]
+          for second in {1..20}; do
+            sleep 1
+            kill -0 "$pid" || { echo "::error::Kaata exited within $second seconds"; exit 1; }
+          done
+          xcrun simctl io "$SIMULATOR_ID" screenshot "$RUNNER_TEMP/kaata-startup.png"
+          kill -0 "$pid"
+
+      - name: Keep only the startup screenshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kaata-ios-startup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/kaata-startup.png
+          if-no-files-found: error
+          retention-days: 1

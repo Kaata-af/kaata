@@ -2,6 +2,13 @@
   "name": "kaata",
   "version": "1.0.0",
   "main": "./index.js",
+  "expo": {
+    "autolinking": {
+      "apple": {
+        "buildFromSource": ["expo-video"]
+      }
+    }
+  },
   "scripts": {
     "start": "node scripts/dev-with-qr.mjs",
     "android": "expo run:android",
