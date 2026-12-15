@@ -553,8 +553,20 @@ async function sponsorCarouselChecks() {
   const urls: string[] = [];
   const intervals = new Set<() => void>();
   let interactive = true;
+  let reducedMotion = false;
   let finishTransition = () => {};
+  let animations = 0;
   let stops = 0;
+  class Position {
+    constructor(public value: number) {}
+    setValue(value: number) {
+      this.value = value;
+    }
+    interpolate({ outputRange }: { outputRange: number[] }) {
+      return () => this.value * outputRange[2];
+    }
+  }
+  type Move = { position: Position; target: number };
   const component = compileUI(
     "../../components/SponsorBanner",
     {
@@ -563,18 +575,31 @@ async function sponsorCarouselChecks() {
       "expo-router": { useIsFocused: () => true },
       "react/jsx-runtime": { jsx, jsxs: jsx },
       "react-native": {
+        Platform: { OS: "android" },
         Animated: {
           View: "Track",
-          Value: class {
-            setValue() {}
-            interpolate({ outputRange }: { outputRange: number[] }) {
-              return outputRange;
-            }
+          Value: Position,
+          timing: (position: Position, options: { toValue: number; useNativeDriver: boolean }) => {
+            assert.equal(options.useNativeDriver, true, "Slides run on the native driver");
+            return { position, target: options.toValue };
           },
-          timing: (_offset: unknown, options: { toValue: number }) => ({
+          parallel: (moves: Move[]) => ({
             start: (done: (state: { finished: boolean }) => void) => {
-              assert.equal(options.toValue, 1);
-              finishTransition = () => done({ finished: true });
+              animations++;
+              assert.deepEqual(
+                moves.map(({ position, target }) => [position.value, target]),
+                [
+                  [0, -1],
+                  [1, 0],
+                ],
+              );
+              moves.forEach(({ position, target }) =>
+                position.setValue((position.value + target) / 2),
+              );
+              finishTransition = () => {
+                moves.forEach(({ position, target }) => position.setValue(target));
+                done({ finished: true });
+              };
             },
             stop() {
               stops++;
@@ -597,7 +622,7 @@ async function sponsorCarouselChecks() {
       }),
       "../lib/fonts": { fonts: { sansSemi: "SemiBold" } },
       "../lib/i18n": language,
-      "../lib/reduced-motion": { useReducedMotion: () => false },
+      "../lib/reduced-motion": { useReducedMotion: () => reducedMotion },
       "../lib/tokens": tokens,
       "./Toast": { useToast: () => ({ push() {} }) },
     },
@@ -622,6 +647,14 @@ async function sponsorCarouselChecks() {
     nodes(root).find((node) => node.props.testID === "home-sponsor-banner-frame")!;
   const link = (root: typeof tree) =>
     nodes(root).find((node) => node.props.testID === "home-sponsor-banner")!;
+  const offsets = (root: typeof tree) =>
+    nodes(root)
+      .filter((node) => node.type === "Track")
+      .map((node) => flattenStyle(node.props.style).transform[0].translateX());
+  const imageUrls = (root: typeof tree) =>
+    nodes(root)
+      .filter((node) => node.type === "Image")
+      .map((node) => node.props.source.uri);
   const assertDisclosure = (root: typeof tree, expected: string) => {
     const [label, artwork] = root.props.children;
     assert.equal(label.props.testID, "home-sponsor-disclosure");
@@ -643,27 +676,26 @@ async function sponsorCarouselChecks() {
   const initialFrame = flattenStyle(frame(tree).props.style);
   assert.deepEqual(
     [initialFrame.width, initialFrame.aspectRatio],
-    ["100%", 6.4],
-    "The image fills the card at its own ratio before it decodes",
+    ["100%", 2.5],
+    "Reserve the tallest image before decoding so rotation never moves the customer list",
   );
   assert.equal(initialFrame.marginBottom, undefined);
   frame(tree).props.onLayout({ nativeEvent: { layout: { width: 352 } } });
   const images = nodes(tree).filter((node) => node.type === "Image");
   assert.equal(images.length, 2, "The next ad loads before rotation");
-  assert.deepEqual(
-    images.map((node) => node.props.style),
-    [
-      { width: "50%", aspectRatio: 6.4 },
-      { width: "50%", aspectRatio: 2.5 },
-    ],
-  );
-  images.forEach((image) => image.props.onLoad());
+  assert.ok(images.every((image) => image.props.resizeMode === "contain"));
+  images[0].props.onLoad();
+  hooks.render();
+  assert.equal(intervals.size, 0, "Wait until the incoming image is decoded");
+  images[1].props.onLoad();
   const ready = hooks.render();
   assertDisclosure(ready, "Advertisement");
-  const style = flattenStyle(frame(ready).props.style);
-  assert.deepEqual(style.height, [352 / 6.4, 352 / 2.5]);
+  assert.deepEqual(offsets(ready), [0, 352]);
   await link(ready).props.onPress();
   intervals.forEach((rotate) => rotate());
+  assert.deepEqual(offsets(ready), [-176, 176]);
+  await link(ready).props.onPress();
+  assert.equal(urls.length, 1, "A tap between ads cannot open the wrong destination");
   interactive = false;
   const covered = hooks.render();
   assertDisclosure(covered, "Advertisement");
@@ -677,17 +709,30 @@ async function sponsorCarouselChecks() {
     "A queued tap cannot open a link through an overlay",
   );
   finishTransition();
-  assert.deepEqual(flattenStyle(frame(hooks.render()).props.style).height, [352 / 2.5, 352 / 6.4]);
+  assert.deepEqual(offsets(covered), [-352, 0]);
+  assert.deepEqual(offsets(hooks.render()), [352, 0], "Only the hidden layer moves at handoff");
   assert.equal(intervals.size, 0);
   interactive = true;
   const rotated = hooks.render();
   assertDisclosure(rotated, "Advertisement");
-  assert.deepEqual(flattenStyle(frame(rotated).props.style).height, [352 / 2.5, 352 / 6.4]);
+  assert.deepEqual(flattenStyle(frame(rotated).props.style), initialFrame);
+  assert.deepEqual(imageUrls(rotated), imageUrls(ready), "The visible image never changes layers");
   await link(rotated).props.onPress();
   assert.deepEqual(
     urls,
     slides.map((slide) => slide.destination_url),
   );
+  intervals.forEach((rotate) => rotate());
+  assert.deepEqual(offsets(rotated), [176, -176]);
+  finishTransition();
+  assert.deepEqual(offsets(rotated), [0, -352]);
+  assert.deepEqual(offsets(hooks.render()), [0, 352], "Wraparound has the same stable handoff");
+  assert.deepEqual(flattenStyle(frame(hooks.tree).props.style), initialFrame);
+  reducedMotion = true;
+  hooks.render();
+  intervals.forEach((rotate) => rotate());
+  assert.deepEqual(offsets(hooks.render()), [352, 0]);
+  assert.equal(animations, 2, "Reduced motion swaps images without starting an animation");
   language.setLocale("fa");
   assertDisclosure(hooks.render(), "تبلیغ");
   language.setLocale("ps");

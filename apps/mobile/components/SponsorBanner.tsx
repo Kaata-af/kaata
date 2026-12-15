@@ -1,11 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused } from "expo-router";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
   AppState,
   Image,
   Linking,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -32,10 +33,21 @@ export function SponsorBanner({
   interactive?: boolean;
 }) {
   const [width, setWidth] = useState(0);
-  const [index, setIndex] = useState(0);
+  const [{ index, slot }, setActive] = useState({ index: 0, slot: 0 });
+  const nextSlot = 1 - slot;
   const [appState, setAppState] = useState(AppState.currentState);
-  const [imageStatus, setImageStatus] = useState<Record<string, "ready" | "failed">>({});
-  const [progress] = useState(() => new Animated.Value(0));
+  const [loaded, setLoaded] = useState<string[]>([]);
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  // Two permanent layers, measured in banner widths. The incoming image
+  // stays at zero after the slide. Only the outgoing layer needs recycling.
+  const [positions] = useState(() => [new Animated.Value(0), new Animated.Value(1)]);
+  const offsets = useMemo(
+    () =>
+      positions.map((position) =>
+        position.interpolate({ inputRange: [-1, 0, 1], outputRange: [-width, 0, width] }),
+      ),
+    [positions, width],
+  );
   const transition = useRef<Animated.CompositeAnimation | null>(null);
   const opening = useRef(false);
   const isRTL = useIsRTL();
@@ -46,13 +58,13 @@ export function SponsorBanner({
   interaction.current = canInteract;
   const toast = useToast();
 
-  const available = slides.filter((slide) => imageStatus[slide.image_url] !== "failed");
+  const available = slides.filter((slide) => !failed.has(slide.image_url));
   const currentPosition = Math.max(0, available.indexOf(slides[index]));
   const current = available[currentPosition];
   const next = available.length > 1 ? available[(currentPosition + 1) % available.length] : null;
   const nextIndex = next ? slides.indexOf(next) : -1;
-  const ready = !!current && imageStatus[current.image_url] === "ready";
-  const nextReady = !!next && imageStatus[next.image_url] === "ready";
+  const ready = !!current && loaded[slot] === current.image_url;
+  const nextReady = !!next && loaded[nextSlot] === next.image_url;
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", setAppState);
@@ -60,32 +72,42 @@ export function SponsorBanner({
   }, []);
 
   useLayoutEffect(() => {
+    positions[slot].setValue(0);
+    positions[nextSlot].setValue(1);
     return () => {
       const animation = transition.current;
       transition.current = null;
       animation?.stop();
-      progress.setValue(0);
     };
-  }, [current, next, progress, width]);
+  }, [current, next, positions, slot, nextSlot]);
 
   useLayoutEffect(() => {
     if (!canInteract || !ready || !nextReady || width <= 0) return;
     const timer = setInterval(() => {
       if (!interaction.current || opening.current || transition.current) return;
       if (reducedMotion) {
-        setIndex(nextIndex);
+        setActive({ index: nextIndex, slot: nextSlot });
         return;
       }
-      const animation = Animated.timing(progress, {
-        toValue: 1,
+      const timing = {
         duration: 300,
-        useNativeDriver: false,
-      });
+        useNativeDriver: Platform.OS !== "web",
+        isInteraction: false,
+      };
+      const animation = Animated.parallel([
+        Animated.timing(positions[slot], { ...timing, toValue: -1 }),
+        Animated.timing(positions[nextSlot], { ...timing, toValue: 0 }),
+      ]);
       transition.current = animation;
       animation.start(({ finished }) => {
         if (transition.current !== animation) return;
-        if (finished) setIndex(nextIndex);
-        else transition.current = null;
+        if (finished) {
+          setActive({ index: nextIndex, slot: nextSlot });
+        } else {
+          transition.current = null;
+          positions[slot].setValue(0);
+          positions[nextSlot].setValue(1);
+        }
       });
     }, rotationSeconds * 1_000);
     // Opening a sheet pauses rotation without resetting a slide in flight.
@@ -96,7 +118,9 @@ export function SponsorBanner({
     next,
     nextIndex,
     nextReady,
-    progress,
+    positions,
+    slot,
+    nextSlot,
     ready,
     reducedMotion,
     rotationSeconds,
@@ -105,20 +129,10 @@ export function SponsorBanner({
 
   if (!current) return null;
   const adLabel = t("sponsorBanner.sponsored");
-  const size =
-    width > 0 && next && next.aspect_ratio !== current.aspect_ratio
-      ? {
-          height: progress.interpolate({
-            inputRange: [0, 1],
-            outputRange: [width / current.aspect_ratio, width / next.aspect_ratio],
-          }),
-        }
-      : { aspectRatio: current.aspect_ratio };
-  const offset = progress.interpolate({ inputRange: [0, 1], outputRange: [0, -width] });
-  const recordStatus = (imageUrl: string, status: "ready" | "failed") =>
-    setImageStatus((previous) =>
-      previous[imageUrl] === status ? previous : { ...previous, [imageUrl]: status },
-    );
+  // Reserve the tallest creative's height so the customer list never moves
+  // during rotation. Shorter images keep their proportions inside the frame.
+  const aspectRatio = Math.min(...available.map((slide) => slide.aspect_ratio));
+  const layers = slot === 0 ? [current, next] : [next, current];
   return (
     <View style={separated ? styles.divider : styles.singleRowBorder}>
       {/* The link announces the same disclosure. Keep the visible label
@@ -133,12 +147,12 @@ export function SponsorBanner({
         <Ionicons name="megaphone-outline" size={14} color={colors.textSubtle} />
         <Text style={[styles.disclosureText, textDir(isRTL)]}>{adLabel}</Text>
       </View>
-      <Animated.View
+      <View
         testID="home-sponsor-banner-frame"
         onLayout={({ nativeEvent }) => {
           if (width !== nativeEvent.layout.width) setWidth(nativeEvent.layout.width);
         }}
-        style={[styles.frame, size]}
+        style={[styles.frame, { aspectRatio }]}
       >
         <Pressable
           testID="home-sponsor-banner"
@@ -159,29 +173,40 @@ export function SponsorBanner({
             }
           }}
         >
-          <Animated.View
-            style={[
-              styles.track,
-              { width: next ? "200%" : "100%", transform: [{ translateX: offset }] },
-            ]}
-          >
-            {[current, next].map((slide) =>
-              slide ? (
+          {layers.map((slide, layer) =>
+            slide ? (
+              <Animated.View
+                key={layer}
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    transform: [{ translateX: offsets[layer] }],
+                    opacity: width > 0 || layer === slot ? 1 : 0,
+                  },
+                ]}
+              >
                 <Image
-                  key={slides.indexOf(slide)}
+                  key={slide.image_url}
                   accessible={false}
                   source={{ uri: slide.image_url }}
-                  style={{ width: next ? "50%" : "100%", aspectRatio: slide.aspect_ratio }}
-                  resizeMode="stretch"
+                  style={StyleSheet.absoluteFill}
+                  resizeMode="contain"
                   fadeDuration={0}
-                  onLoad={() => recordStatus(slide.image_url, "ready")}
-                  onError={() => recordStatus(slide.image_url, "failed")}
+                  onLoad={() =>
+                    setLoaded((prior) => {
+                      if (prior[layer] === slide.image_url) return prior;
+                      const updated = [...prior];
+                      updated[layer] = slide.image_url;
+                      return updated;
+                    })
+                  }
+                  onError={() => setFailed((prior) => new Set(prior).add(slide.image_url))}
                 />
-              ) : null,
-            )}
-          </Animated.View>
+              </Animated.View>
+            ) : null,
+          )}
         </Pressable>
-      </Animated.View>
+      </View>
     </View>
   );
 }
@@ -204,7 +229,6 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   frame: { width: "100%", direction: "ltr", overflow: "hidden" },
-  track: { flexDirection: "row", alignItems: "flex-start" },
   divider: { borderBottomWidth: 1, borderColor: colors.borderDefault },
   singleRowBorder: {
     borderWidth: 1,
