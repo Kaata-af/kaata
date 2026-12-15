@@ -14,6 +14,7 @@ import {
 
 type Slide = {
   image_url: string;
+  video_url?: string;
   destination_url: string;
   aspect_ratio: number;
   tracking_id?: string;
@@ -43,6 +44,7 @@ type PlacementCache = {
 type PlacementView = { switches: PlacementSwitches | null; locales: Locales<SponsorPlacement> };
 
 const IMAGE_PATH = /^\/v1\/sponsor-images\/[a-f0-9]{64}$/;
+const VIDEO_PATH = /^\/v1\/sponsor-videos\/[a-f0-9]{64}\.mp4$/;
 const ORIGINAL_ASPECT_RATIO = 320 / 50;
 const CACHE_KEY = "sponsor_placement_cache_v2";
 const LOCALES = ["en", "fa", "ps"] as const satisfies readonly LocaleCode[];
@@ -98,6 +100,8 @@ function parsePlacement(data: unknown): PlacementSettings {
         if (
           typeof slide?.image_url !== "string" ||
           !IMAGE_PATH.test(slide.image_url) ||
+          (slide.video_url != null &&
+            (typeof slide.video_url !== "string" || !VIDEO_PATH.test(slide.video_url))) ||
           (slide.poster_url != null &&
             (typeof slide.poster_url !== "string" ||
               !IMAGE_PATH.test(slide.poster_url) ||
@@ -109,6 +113,7 @@ function parsePlacement(data: unknown): PlacementSettings {
         return [
           {
             image_url: slide.image_url,
+            ...(slide.video_url ? { video_url: slide.video_url } : {}),
             ...(slide.poster_url ? { poster_url: slide.poster_url } : {}),
             destination_url: slide.destination_url,
             ...(typeof slide.tracking_id === "string" && /^[a-f0-9]{64}$/.test(slide.tracking_id)
@@ -144,13 +149,15 @@ function displayPlacement(backend: string, settings: PlacementSettings): Sponsor
     banner: {
       enabled: settings.banner.enabled,
       rotation_seconds: settings.banner.rotation_seconds,
-      slides: settings.banner.slides.flatMap(({ poster_url, image_url, ...slide }) => {
+      slides: settings.banner.slides.flatMap(({ poster_url, image_url, video_url, ...slide }) => {
         const local = cachedSponsorArtwork(backend, poster_url ?? image_url);
         if (!local) return [];
         return [
           {
             ...slide,
             image_url: local,
+            // Keep clips out of artwork staging. Only the player requests video bytes.
+            ...(video_url ? { video_url: backend + video_url } : {}),
             ...(poster_url ? { animation: { backend, path: image_url } } : {}),
           },
         ];
@@ -287,7 +294,7 @@ export function useSponsorPlacement(locale: LocaleCode, context: StoreReviewCont
           }
           const previous = cache.current?.locales[locale];
           const response = await fetch(
-            `${backend}/v1/sponsor-placement?locale=${locale}&eligibility=1&motion=1`,
+            `${backend}/v1/sponsor-placement?locale=${locale}&eligibility=1&motion=1&video=1`,
             {
               headers: {
                 Accept: "application/json",

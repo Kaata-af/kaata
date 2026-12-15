@@ -118,8 +118,9 @@ func TestSponsorBannerAnalytics(t *testing.T) {
 	send(viewer, 204, batch...)
 	send(uuid.New(), 204, event(en1, "impression", 0))
 	got := report("?days=7")
-	if got.Totals != (sponsorCounts{4, 3, 2, 1}) || got.Ads[0].sponsorCounts != (sponsorCounts{}) ||
-		got.Ads[1].sponsorCounts != (sponsorCounts{3, 2, 2, 1}) || got.Ads[2].sponsorCounts != (sponsorCounts{1, 1, 1, 1}) {
+	if got.Totals != (sponsorCounts{Impressions: 4, Clicks: 3, UniqueViewers: 2, UniqueClickers: 1}) || got.Ads[0].sponsorCounts != (sponsorCounts{}) ||
+		got.Ads[1].sponsorCounts != (sponsorCounts{Impressions: 3, Clicks: 2, UniqueViewers: 2, UniqueClickers: 1}) ||
+		got.Ads[2].sponsorCounts != (sponsorCounts{Impressions: 1, Clicks: 1, UniqueViewers: 1, UniqueClickers: 1}) {
 		t.Fatalf("incorrect counts across days, locales, viewers and retries: %+v", got)
 	}
 	// A queued click from before removal must still count. A never-published
@@ -136,7 +137,7 @@ func TestSponsorBannerAnalytics(t *testing.T) {
 		t.Fatal(err)
 	}
 	send(viewer, 204, event(en1, "click", -time.Minute), event(fa, "click", 0), event(paused.Ads[0].TrackingID, "impression", 0))
-	if after := report(""); after.Totals != (sponsorCounts{4, 4, 2, 1}) {
+	if after := report(""); after.Totals != (sponsorCounts{Impressions: 4, Clicks: 4, UniqueViewers: 2, UniqueClickers: 1}) {
 		t.Fatalf("incorrect offline counts: %+v", after)
 	}
 	save(true, []placementSlide{first}, []placementSlide{})
@@ -169,7 +170,7 @@ func TestSponsorAnalyticsKabulDays(t *testing.T) {
 	}
 	if got.Daily[0].Date != "2026-11-01" || got.Daily[6].Date != "2026-11-07" ||
 		got.Daily[0].Impressions != 1 || got.Daily[1].Impressions != 0 || got.Daily[5].Impressions != 1 ||
-		got.Daily[6].Impressions != 1 || got.Totals != (sponsorCounts{3, 0, 1, 0}) || len(got.Ads) != 1 {
+		got.Daily[6].Impressions != 1 || got.Totals != (sponsorCounts{Impressions: 3, UniqueViewers: 1}) || len(got.Ads) != 1 {
 		t.Fatalf("incorrect Kabul dates or counts: %+v", got)
 	}
 }

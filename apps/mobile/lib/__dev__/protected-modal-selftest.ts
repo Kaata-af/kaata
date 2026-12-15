@@ -276,7 +276,11 @@ function audit(directory: string) {
 }
 audit(join(mobile, "components"));
 audit(join(mobile, "app"));
-assert.equal(guardedConsumers.size, 15, "every existing sensitive modal host uses the common gate");
+assert.equal(guardedConsumers.size, 16, "every existing sensitive modal host uses the common gate");
+assert.ok(
+  guardedConsumers.has("components/SponsorVideoPlayer.tsx"),
+  "the video player uses the same lock protection",
+);
 assert.ok(
   guardedConsumers.has("components/CustomerNoteCard.tsx"),
   "private note history uses the same lock protection",

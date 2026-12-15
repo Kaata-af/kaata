@@ -174,6 +174,7 @@ async function sponsorPlacementChecks() {
   let poster: string | undefined;
   let buttonEnabled = true;
   let bannerEnabled = true;
+  let video: string | undefined;
   const defaults = { min_days: 3, min_tallies: 5, min_active_days: 2 };
   let eligibility: unknown = defaults;
   const qualified = { elapsedDays: 3, tallyCount: 5, activeDays: 2 };
@@ -268,6 +269,7 @@ async function sponsorPlacementChecks() {
                 slides: [
                   {
                     image_url: image,
+                    video_url: video,
                     poster_url: poster,
                     destination_url: link,
                     tracking_id:
@@ -344,7 +346,7 @@ async function sponsorPlacementChecks() {
   });
   assert.deepEqual(requests, [
     {
-      url: "https://api.example.invalid/backend/v1/sponsor-placement?locale=en&eligibility=1&motion=1",
+      url: "https://api.example.invalid/backend/v1/sponsor-placement?locale=en&eligibility=1&motion=1&video=1",
       tag: undefined,
     },
   ]);
@@ -598,6 +600,19 @@ async function sponsorPlacementChecks() {
   });
   assert.equal(animated?.tracking_id, trackingId);
   assert.equal((await fresh.poll())?.banner.slides[0], animated, "A 304 does not restart playback");
+  const beforeVideo = downloads.length;
+  etag = 'W/"clip"';
+  video = `/v1/sponsor-videos/${"f".repeat(64)}.mp4`;
+  const clip = (await fresh.poll())?.banner.slides[0];
+  assert.equal(clip?.video_url, "https://api.example.invalid/backend" + video);
+  assert.deepEqual(clip?.animation, animated?.animation);
+  assert.equal(downloads.length, beforeVideo, "The banner never preloads the full video");
+  for (const bad of [video + "?track=1", "https://example.invalid" + video, "/anything.mp4"]) {
+    etag = `W/"bad-video-${requests.length}"`;
+    video = bad;
+    assert.deepEqual((await fresh.poll())?.banner.slides, [], "Clips must be Kaata uploads");
+  }
+  video = undefined;
   etag = 'W/"untrusted-poster"';
   poster = "https://example.invalid/untrusted";
   assert.deepEqual((await fresh.poll())?.banner.slides, [], "Posters must be Kaata artwork");
@@ -788,6 +803,7 @@ async function sponsorCarouselChecks() {
           return "file:///cache/" + path + ".gif";
         },
       },
+      "./SponsorVideoPlayer": { SponsorVideoPlayer: "SponsorVideoPlayer" },
       "../lib/tokens": tokens,
       "./Toast": { useToast: () => ({ push() {} }) },
     },
@@ -1029,6 +1045,28 @@ async function sponsorCarouselChecks() {
   assertDisclosure(hooks.render(), "تبلیغ");
   language.setLocale("ps");
   assertDisclosure(hooks.render(), "سوداګریز اعلان");
+  // A video tap opens an in-app session. It does not hand off a link, and a
+  // second tap during that session cannot open another video.
+  const priorLinks = urls.length;
+  const priorEvents = events.length;
+  const videoUrl = "https://api.example.invalid/v1/sponsor-videos/" + "b".repeat(64) + ".mp4";
+  Object.assign(slides[1], { video_url: videoUrl });
+  const withVideo = hooks.render();
+  assert.equal(link(withVideo).props.accessibilityRole, "button");
+  assert.ok(nodes(withVideo).some((node) => node.props.testID === "home-sponsor-watch"));
+  await link(withVideo).props.onPress();
+  await link(withVideo).props.onPress();
+  const players = nodes(hooks.render()).filter((node) => node.type === "SponsorVideoPlayer");
+  assert.equal(players.length, 1);
+  assert.equal(players[0].props.slide.video_url, videoUrl);
+  assert.equal(players[0].props.slide.destination_url, slides[1].destination_url);
+  assert.equal(urls.length, priorLinks);
+  assert.deepEqual(events.slice(priorEvents), [[slides[1].tracking_id, "impression"]]);
+  assert.equal(intervals.size, 0, "The carousel pauses while the player is open");
+  players[0].props.onClose();
+  Object.assign(slides[1], { video_url: undefined });
+  assertDisclosure(hooks.render(), "سوداګریز اعلان");
+  assert.equal(intervals.size, 1);
   images[0].props.onError();
   assertDisclosure(hooks.render(), "سوداګریز اعلان");
   images[1].props.onError();

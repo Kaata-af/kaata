@@ -127,7 +127,7 @@ account and installation. Synced history, edits, pending or refused entries,
 duplicates and saves with warnings don't advance them. Switching accounts
 resets activity and preserves the store's review request limits.
 
-The app requests `GET /v1/sponsor-placement?locale=en&eligibility=1&motion=1` without
+The app requests `GET /v1/sponsor-placement?locale=en&eligibility=1&motion=1&video=1` without
 sending identifiers, dates or save counts. It checks `banner.eligibility`
 before fetching artwork or displaying cached slides. Missing or invalid
 rules keep the banner hidden. Changing a threshold updates the ETag, and
@@ -156,7 +156,7 @@ banner in an empty placement. Public placement responses omit the archive.
 
 ### Animated banners
 
-The dashboard accepts wide PNG and JPEG images up to 1 MiB, GIFs up to
+Banner covers can be wide PNG and JPEG images up to 1 MiB, GIFs up to
 2 MiB, and landscape MP4 or WebM clips up to 20 MiB and 10 seconds long.
 The browser decodes videos locally and converts them to silent loops in a
 worker. Only the resulting GIF is uploaded. Clips narrower than 2:1 get
@@ -177,11 +177,38 @@ The poster stays usable during download, offline or on a decode failure.
 Only the active visible slide plays. The dashboard archive and analytics
 use posters by default.
 
+### Full video ads
+
+In **Sponsorships**, choose **Play full video** on a new or existing
+banner. Upload an H.264 MP4 with optional AAC audio, up to 80 MiB and
+three minutes, in either orientation. The editor can generate a still cover
+or keep a custom one, including a silent loop. The cover, clip and link
+belong to the same ad. The editor sends `supports_video: true` when saving
+so an old dashboard tab cannot accidentally remove clips.
+
+The authenticated `POST /v1/admin/sponsor-videos` endpoint expects a
+multipart `video` field. Local servers need `ffmpeg` and `ffprobe` on PATH.
+The production image includes both. The server copies the video and audio
+streams into a seekable MP4 with its index at the front, verifies the
+result and stores it in PostgreSQL in 512 KiB chunks (migration 107).
+Identical files share storage. Public GET and HEAD on
+`/v1/sponsor-videos/<digest>.mp4` support single byte ranges. Uploads are
+public media, even if the placement is later archived. Database backups
+include the video bytes.
+
+Only clients requesting `video=1` receive the optional `video_url`.
+Older eligible apps open the original destination directly. Home never
+preloads the full clip. Tapping a video banner pauses rotation and opens
+an in-app player with sound. Leaving the app, app lock and following the
+advertiser’s link pause playback. The website or WhatsApp action remains
+available during loading and if playback fails.
+
 ### Banner analytics
 
 Migration 105 assigns a stable `tracking_id` for each combination of language,
 image and destination, including slides already configured. Reordering or
-pausing preserves history. A different link or image gets separate results.
+pausing preserves history. Migration 108 includes the video digest in this
+identity. A different link, cover or clip gets separate results.
 Cached slides without an ID still work and generate no events.
 
 The loaded, interactive slide counts once per foreground Home visit, even
@@ -190,6 +217,11 @@ scroll viewport for a continuous second. A successful URL handoff counts
 as a click and qualifies an earlier impression if needed. Preloads, failed
 opens, transitions and repeated carousel loops cannot add extra views.
 This measures link openings. It cannot verify page loads or conversions.
+
+A tap to watch qualifies the impression. The player reports `video_play`
+on actual playback and `video_complete` on reaching the end, each at most
+once per opening. Seeking to the end can count. Only a successful handoff
+to the advertiser’s destination records a click.
 
 `POST /v1/sponsor-events` accepts up to 50 events at a time. The phone
 stores up to 200 unsent events under `sponsor_events_v1` for retries within

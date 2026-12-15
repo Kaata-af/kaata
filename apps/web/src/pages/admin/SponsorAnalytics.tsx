@@ -33,16 +33,41 @@ const metrics = [
   { label: "Impressions", value: (row: SponsorCounts) => fmtInt(row.impressions) },
 ];
 
+const videoMetrics = [
+  { label: "Video plays", value: (row: SponsorCounts) => fmtInt(row.video_plays ?? 0) },
+  {
+    label: "Unique video viewers",
+    value: (row: SponsorCounts) => fmtInt(row.unique_video_viewers ?? 0),
+  },
+  { label: "Reached the end", value: (row: SponsorCounts) => fmtInt(row.video_completions ?? 0) },
+];
+
+function VideoResults({ counts }: { counts: SponsorCounts }) {
+  return (
+    <dl className="mt-3 grid grid-cols-2 items-end gap-3 border-t border-brand-border pt-3 sm:grid-cols-3">
+      {videoMetrics.map(({ label, value }) => (
+        <div key={label}>
+          <dt className="text-xs font-medium text-brand-sub">{label}</dt>
+          <dd className="mt-1 font-semibold tabular-nums text-brand-ink">{value(counts)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export function SponsorAnalytics() {
   const [days, setDays] = useState<SponsorPeriod>(30);
   const query = useSponsorAnalytics(days);
   const report = query.data;
-  const hasActivity = report && (report.totals.impressions > 0 || report.totals.clicks > 0);
+  const videoActivity = !!(report?.totals.video_plays || report?.totals.video_completions);
+  const hasVideo = videoActivity || report?.ads.some((ad) => ad.video_url);
+  const hasActivity =
+    report && (report.totals.impressions > 0 || report.totals.clicks > 0 || videoActivity);
   return (
     <div className="min-w-0">
       <PageHeader
         title="Banner analytics"
-        description="See how often people open links from Home banners. Only updated mobile apps report activity."
+        description="See how often people view Home banners, watch videos and open links. Only updated mobile apps report activity."
       />
       <div className="flex min-w-0 flex-col gap-4">
         <Card
@@ -92,6 +117,7 @@ export function SponsorAnalytics() {
                   </div>
                 ))}
               </dl>
+              {hasVideo && <VideoResults counts={report.totals} />}
               {!hasActivity && (
                 <p className="mt-4 rounded-lg bg-brand-ivory p-3 text-sm text-brand-sub">
                   No impressions or clicks recorded for this period.
@@ -108,10 +134,12 @@ export function SponsorAnalytics() {
                 <p className="mt-1 max-w-3xl">
                   An impression counts when at least half the banner is visible for one second or
                   someone opens it sooner. Each banner counts once per Home visit, even if it
-                  rotates back into view. Every link opening counts as a click, including repeat
-                  opens. Click-through rate divides clicks by impressions and can exceed 100%. We
-                  can’t confirm page loads, purchases or messages. A person who reinstalls or uses
-                  two devices may count twice.
+                  rotates back into view. A play counts when the full video starts. Reaching the end
+                  can include skipping ahead. Both count once per player session. Only opening the
+                  advertiser’s link counts as a click, including repeat opens. Click-through rate
+                  divides clicks by impressions and can exceed 100%. We can’t confirm page loads,
+                  purchases or messages. A person who reinstalls or uses two devices may count
+                  twice.
                 </p>
               </details>
             </>
@@ -125,12 +153,16 @@ export function SponsorAnalytics() {
 }
 
 function DailyActivity({ daily }: Pick<SponsorReport, "daily">) {
+  const hasVideo = daily.some((day) => day.video_plays || day.video_completions);
+  const columns = hasVideo ? [...metrics, ...videoMetrics] : metrics;
   const series = daily.map((day) => ({
     date: dayLabel.format(new Date(day.date)),
     Clicks: day.clicks,
     "Unique clickers": day.unique_clickers,
     Impressions: day.impressions,
     "Unique viewers": day.unique_viewers,
+    "Video plays": day.video_plays ?? 0,
+    "Reached the end": day.video_completions ?? 0,
   }));
   return (
     <Card
@@ -141,6 +173,7 @@ function DailyActivity({ daily }: Pick<SponsorReport, "daily">) {
         {[
           ["Clicks", "Unique clickers"],
           ["Impressions", "Unique viewers"],
+          ...(hasVideo ? [["Video plays", "Reached the end"]] : []),
         ].map((categories) => (
           <LineChart
             key={categories[0]}
@@ -164,13 +197,15 @@ function DailyActivity({ daily }: Pick<SponsorReport, "daily">) {
       <details className="mt-4 text-sm">
         <summary className="cursor-pointer font-medium text-brand-ink">Daily breakdown</summary>
         <div className="mt-3 max-h-72 overflow-auto" tabIndex={0}>
-          <table className="w-full min-w-[600px] text-right text-xs tabular-nums text-brand-sub">
+          <table
+            className={`w-full text-right text-xs tabular-nums text-brand-sub ${hasVideo ? "min-w-[900px]" : "min-w-[600px]"}`}
+          >
             <thead className="sticky top-0 bg-white">
               <tr>
                 <th scope="col" className="py-2 text-left">
                   Kabul date
                 </th>
-                {metrics.map(({ label }) => (
+                {columns.map(({ label }) => (
                   <th key={label} scope="col">
                     {label}
                   </th>
@@ -183,7 +218,7 @@ function DailyActivity({ daily }: Pick<SponsorReport, "daily">) {
                   <th scope="row" className="py-2 text-left font-medium">
                     {fmtDateTime(day.date)}
                   </th>
-                  {metrics.map(({ label, value }) => (
+                  {columns.map(({ label, value }) => (
                     <td key={label}>{value(day)}</td>
                   ))}
                 </tr>
@@ -204,7 +239,7 @@ function BannerResults({ ads }: Pick<SponsorReport, "ads">) {
   return (
     <Card
       title="By banner"
-      sub="Ranked by unique clickers. Each language, image and destination combination has its own results. The same installation can appear in several rows."
+      sub="Ranked by unique clickers. Each combination of language, cover, video and destination has its own results. The same installation can appear in several rows."
     >
       {!ranked.length && (
         <p className="text-sm text-brand-sub">No banners to show for this period.</p>
@@ -224,7 +259,11 @@ function BannerResults({ ads }: Pick<SponsorReport, "ads">) {
               />
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs font-medium text-brand-ink">
                 {languages[ad.locale]}
-                {ad.poster_url && <span className="text-brand-sub">Animated</span>}
+                {ad.video_url ? (
+                  <span className="text-brand-sub">Video</span>
+                ) : (
+                  ad.poster_url && <span className="text-brand-sub">Animated</span>
+                )}
                 <span className={ad.active ? "text-emerald-700" : "text-brand-muted"}>
                   {ad.active ? "Active" : "Inactive"}
                 </span>
@@ -241,14 +280,17 @@ function BannerResults({ ads }: Pick<SponsorReport, "ads">) {
                 </a>
               )}
             </div>
-            <dl className="grid min-w-0 grid-cols-2 items-end gap-3 sm:grid-cols-[1fr_0.8fr_1.2fr_1fr_1fr]">
-              {metrics.map(({ label, value }) => (
-                <div key={label}>
-                  <dt className="text-xs text-brand-muted">{label}</dt>
-                  <dd className="mt-1 font-semibold tabular-nums text-brand-ink">{value(ad)}</dd>
-                </div>
-              ))}
-            </dl>
+            <div className="min-w-0">
+              <dl className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[1fr_0.8fr_1.2fr_1fr_1fr]">
+                {metrics.map(({ label, value }) => (
+                  <div key={label}>
+                    <dt className="text-xs text-brand-muted">{label}</dt>
+                    <dd className="mt-1 font-semibold tabular-nums text-brand-ink">{value(ad)}</dd>
+                  </div>
+                ))}
+              </dl>
+              {ad.video_url && <VideoResults counts={ad} />}
+            </div>
           </li>
         ))}
       </ul>

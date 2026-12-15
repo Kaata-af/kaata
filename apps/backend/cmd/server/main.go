@@ -377,6 +377,9 @@ func main() {
 	sponsorImages := r.With(httpx.RateLimitPerIP(1200, time.Minute))
 	sponsorImages.Get("/v1/sponsor-images/{digest}", sponsorH.ServeSponsorImage)
 	sponsorImages.Head("/v1/sponsor-images/{digest}", sponsorH.ServeSponsorImage)
+	sponsorVideos := r.With(httpx.RateLimitPerIP(1200, time.Minute))
+	sponsorVideos.Get("/v1/sponsor-videos/{filename}", sponsorH.ServeSponsorVideo)
+	sponsorVideos.Head("/v1/sponsor-videos/{filename}", sponsorH.ServeSponsorVideo)
 	r.Get("/v1/download", visitH.Download)
 	// chi doesn't auto-route HEAD to GET handlers; download managers (MIUI
 	// browser, ADM, wget --spider) probe with HEAD before the real GET and a
@@ -510,6 +513,7 @@ func main() {
 		pr.Get("/v1/admin/sponsor-analytics", sponsorH.AdminSponsorAnalytics)
 		pr.Put("/v1/admin/sponsor-placement", sponsorH.SaveSponsorPlacement)
 		pr.With(httpx.RateLimitPerIP(20, time.Minute)).Post("/v1/admin/sponsor-images", sponsorH.UploadSponsorImage)
+		pr.With(httpx.RateLimitPerIP(10, time.Minute)).Post("/v1/admin/sponsor-videos", sponsorH.UploadSponsorVideo)
 		pr.Get("/v1/admin/sponsor-proposals", sponsorH.ListProposals)
 		pr.Put("/v1/admin/sponsor-proposals/{id}", sponsorH.UpdateProposal)
 		pr.Put("/v1/admin/acquisition/apple-downloads", adminH.ImportAppleAcquisition)

@@ -97,6 +97,21 @@ test("animated banners offer opt-in previews in both the carousel and the archiv
   assert.doesNotMatch(text, /Show still/);
 });
 
+test("full videos stay distinct from direct links and other clips with the same cover", () => {
+  const clip = { ...ad(1), video_url: "/v1/sponsor-videos/" + "a".repeat(64) + ".mp4" };
+  const other = { ...clip, video_url: clip.video_url.replace(/a{64}/, "b".repeat(64)) };
+  const withClip = changeCarousel(running, "en", { type: "put", slide: clip });
+  assert.ok(!("error" in withClip));
+  assert.ok("error" in changeCarousel(withClip, "en", { type: "put", slide: clip }));
+  const withBoth = changeCarousel(withClip, "en", { type: "put", slide: other });
+  assert.ok(!("error" in withBoth));
+  const removed = changeCarousel(withBoth, "en", { type: "archive", index: 2 });
+  assert.ok(!("error" in removed));
+  assert.deepEqual(removed.locales.en.slides, [ad(1), ad(2), other]);
+  const text = render({ ...removed, archived: [{ ...archived, ...clip }] });
+  assert.equal(text.match(/Preview full video/g)?.length, 2);
+});
+
 test("archiving, moving and swapping target just the chosen language and keep the revision", () => {
   const removed = changeCarousel(running, "en", { type: "archive", index: 0 });
   assert.ok(!("error" in removed));
@@ -152,20 +167,27 @@ test("a full carousel offers a swap without dropping a banner or adding a duplic
   assert.equal(swapped.locales.en.slides[3], archived);
 });
 
-test("restore submits the original image and link without uploading or resubmitting the archive", async () => {
+test("restore saves the video, cover and link without resubmitting the archive or tracking metadata", async () => {
   const original = globalThis.fetch;
   try {
-    const restored = changeCarousel(running, "en", { type: "put", slide: archived });
+    const clip = { ...archived, video_url: "/v1/sponsor-videos/" + "a".repeat(64) + ".mp4" };
+    const restored = changeCarousel(running, "en", { type: "put", slide: clip });
     assert.ok(!("error" in restored));
     globalThis.fetch = async (url, init) => {
       assert.match(String(url), /\/v1\/admin\/sponsor-placement$/);
       assert.equal(init?.method, "PUT");
       const body = JSON.parse(String(init.body));
       assert.equal(body.expected_updated_at, running.updated_at);
+      assert.equal(body.supports_video, true);
       assert.equal("archived" in body, false);
+      assert.deepEqual(body.locales.en.slides[0], {
+        image_url: ad(1).image_url,
+        destination_url: ad(1).destination_url,
+      });
       assert.deepEqual(body.locales.en.slides.at(-1), {
         image_url: archived.image_url,
         destination_url: archived.destination_url,
+        video_url: clip.video_url,
       });
       return Response.json({ ...restored, archived: [] });
     };
@@ -186,6 +208,7 @@ test("saving requirements preserves all languages and the revision used for conf
         banner: { ...placement.banner, eligibility },
         locales: placement.locales,
         expected_updated_at: placement.updated_at,
+        supports_video: true,
       });
       return Response.json(configured);
     };

@@ -13,7 +13,11 @@ type Change =
   | { type: "put"; slide: SponsorSlide; index?: number };
 
 function sameAd(a: SponsorSlide, b: SponsorSlide) {
-  return a.image_url === b.image_url && a.destination_url === b.destination_url;
+  return (
+    a.image_url === b.image_url &&
+    a.destination_url === b.destination_url &&
+    (a.video_url || "") === (b.video_url || "")
+  );
 }
 
 // The server archives displaced creatives as part of the same revision-checked
@@ -37,7 +41,7 @@ export function changeCarousel(
     [slides[change.index], slides[to]] = [slides[to], slides[change.index]];
   } else {
     if (slides.some((item, position) => position !== index && sameAd(item, change.slide))) {
-      return { error: "This image and link are already in the carousel." };
+      return { error: "This banner is already in the carousel." };
     }
     if (index === undefined && slides.length >= MAX_BANNERS) {
       return { error: "The carousel is full. Choose a banner to replace." };

@@ -128,6 +128,23 @@ async function main() {
   await settle();
   assert.deepEqual(saved().events, []);
 
+  const video = phone();
+  video.state.respond = async () => ({ ok: false });
+  const session = video.boot();
+  session.recordSponsorEvent(ad, "video_play");
+  session.recordSponsorEvent(ad, "video_complete");
+  session.recordSponsorEvent(ad, "click");
+  await settle();
+  video.state.respond = async () => ({ ok: true });
+  video.boot().flushSponsorEvents();
+  await settle();
+  assert.deepEqual(
+    video.state.requests.at(-1)?.body.events.map((e) => e.kind),
+    ["video_play", "video_complete", "click"],
+    "Playback and actual link opens are distinct across offline retries",
+  );
+  assert.deepEqual(video.saved().events, []);
+
   const offline = phone("corrupt");
   offline.state.broken = true;
   const burst = offline.boot();

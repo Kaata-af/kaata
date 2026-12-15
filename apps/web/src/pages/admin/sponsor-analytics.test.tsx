@@ -75,6 +75,29 @@ test("dashboard shows distinct period totals, a daily trend and ranked banner re
   assert.equal(report.daily[0].date, "2026-12-14");
 });
 
+test("video starts and finishes are visible separately from destination clicks", () => {
+  const counts = {
+    ...zero,
+    impressions: 11,
+    video_plays: 8,
+    unique_video_viewers: 5,
+    video_completions: 4,
+  };
+  const { html, text } = render({
+    days: 30,
+    totals: counts,
+    daily: [
+      { date: "2026-12-14", ...zero },
+      { date: "2026-12-15", ...counts },
+    ],
+    ads: [{ ...ad, ...counts, video_url: "/v1/sponsor-videos/example.mp4" }],
+  });
+  assert.match(text, /Dari Video Active .*Clicks 0 Click-through rate 0%/);
+  assert.equal(text.match(/Video plays 8 Unique video viewers 5 Reached the end 4/g)?.length, 2);
+  assert.match(html, /Video plays and Reached the end by Kabul date/);
+  assert.doesNotMatch(html, /src="[^"]*\.mp4"/);
+});
+
 test("loading, zero activity and zero impressions stay distinct", () => {
   assert.match(render().html, /Loading banner analytics/);
   const { html, text } = render({

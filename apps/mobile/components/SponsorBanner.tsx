@@ -22,6 +22,7 @@ import { recordSponsorEvent } from "../lib/sponsor-analytics";
 import { loadSponsorAnimation } from "../lib/sponsor-artwork-cache";
 import type { SponsorSlide } from "../lib/sponsor-placement";
 import { space, typography } from "../lib/tokens";
+import { SponsorVideoPlayer } from "./SponsorVideoPlayer";
 import { useToast } from "./Toast";
 
 // Leaving a phone idle through more rotation loops adds no impressions.
@@ -94,6 +95,7 @@ export function SponsorBanner({
   const [{ index, slot }, setActive] = useState({ index: 0, slot: 0 });
   const nextSlot = 1 - slot;
   const [appState, setAppState] = useState(AppState.currentState);
+  const [video, setVideo] = useState<(SponsorSlide & { video_url: string }) | null>(null);
   const [loaded, setLoaded] = useState<string[]>([]);
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   // Two permanent layers, measured in banner widths. The incoming image
@@ -112,7 +114,7 @@ export function SponsorBanner({
   const isRTL = useIsRTL();
   const reducedMotion = useReducedMotion();
   const focused = useIsFocused();
-  const canInteract = interactive && focused && appState === "active";
+  const canInteract = interactive && focused && appState === "active" && !video;
   const interaction = useRef(canInteract);
   interaction.current = canInteract;
   const toast = useToast();
@@ -133,6 +135,10 @@ export function SponsorBanner({
     const subscription = AppState.addEventListener("change", setAppState);
     return () => subscription.remove();
   }, []);
+
+  useEffect(() => {
+    if (!focused || !interactive) setVideo(null);
+  }, [focused, interactive]);
 
   useLayoutEffect(() => {
     positions[slot].setValue(0);
@@ -226,24 +232,60 @@ export function SponsorBanner({
 
   if (!current) return null;
   const adLabel = t("sponsorBanner.sponsored");
+  const watchLabel = t("sponsorBanner.watch");
+  const openAd = async () => {
+    if (!interaction.current || transition.current || opening.current || !ready) return;
+    const visit = seen.current;
+    if (current.video_url) {
+      interaction.current = false;
+      if (trackingId) recordImpression(visit, trackingId);
+      setVideo({ ...current, video_url: current.video_url });
+      return;
+    }
+    // Opening the browser can background the app before openURL resolves.
+    opening.current = true;
+    try {
+      await Linking.openURL(current.destination_url);
+    } catch {
+      toast.push(t("sponsorBanner.openFailed"), "error");
+      return;
+    } finally {
+      opening.current = false;
+    }
+    if (trackingId) {
+      recordImpression(visit, trackingId);
+      recordSponsorEvent(trackingId, "click");
+    }
+  };
   // Reserve the tallest creative's height so the customer list never moves
   // during rotation. Shorter images keep their proportions inside the frame.
   const aspectRatio = Math.min(...available.map((slide) => slide.aspect_ratio));
   const layers = slot === 0 ? [current, next] : [next, current];
   return (
     <View style={separated ? styles.divider : styles.singleRowBorder}>
-      {/* The link announces the same disclosure. Keep the visible label
-          outside the tappable artwork and the animated slide track. */}
-      <View
+      {/* Keep the disclosure outside the animated track. Announce one
+          accessible action for both the play label and the cover. */}
+      <Pressable
         testID="home-sponsor-disclosure"
         style={[styles.disclosure, rowDir(isRTL)]}
-        pointerEvents="none"
+        pointerEvents={current.video_url ? "auto" : "none"}
+        disabled={!ready || !canInteract || !current.video_url}
+        onPress={current.video_url ? openAd : undefined}
+        accessible={false}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
         <Ionicons name="megaphone-outline" size={14} color={colors.textSubtle} />
         <Text style={[styles.disclosureText, textDir(isRTL)]}>{adLabel}</Text>
-      </View>
+        {current.video_url && (
+          <View testID="home-sponsor-watch" style={[styles.watch, rowDir(isRTL)]}>
+            <Ionicons name="play-circle" size={16} color={colors.textEmphasis} />
+            <Text numberOfLines={1} style={[styles.disclosureText, textDir(isRTL)]}>
+              {watchLabel}
+            </Text>
+          </View>
+        )}
+      </Pressable>
       <View
         ref={frame}
         testID="home-sponsor-banner-frame"
@@ -255,28 +297,11 @@ export function SponsorBanner({
         <Pressable
           testID="home-sponsor-banner"
           accessible={ready}
-          accessibilityRole="link"
-          accessibilityLabel={adLabel}
+          accessibilityRole={current.video_url ? "button" : "link"}
+          accessibilityLabel={current.video_url ? `${adLabel}. ${watchLabel}` : adLabel}
           disabled={!ready || !canInteract}
           style={StyleSheet.absoluteFill}
-          onPress={async () => {
-            if (!interaction.current || transition.current || opening.current || !ready) return;
-            // Opening the browser can background the app before openURL resolves.
-            const visit = seen.current;
-            opening.current = true;
-            try {
-              await Linking.openURL(current.destination_url);
-            } catch {
-              toast.push(t("sponsorBanner.openFailed"), "error");
-              return;
-            } finally {
-              opening.current = false;
-            }
-            if (trackingId) {
-              recordImpression(visit, trackingId);
-              recordSponsorEvent(trackingId, "click");
-            }
-          }}
+          onPress={openAd}
         >
           {layers.map((slide, layer) =>
             slide ? (
@@ -328,6 +353,7 @@ export function SponsorBanner({
           )}
         </Pressable>
       </View>
+      {video && <SponsorVideoPlayer slide={video} onClose={() => setVideo(null)} />}
     </View>
   );
 }
@@ -349,6 +375,7 @@ const styles = StyleSheet.create({
     color: colors.textDefault,
     flexShrink: 1,
   },
+  watch: { alignItems: "center", gap: space.xs, marginHorizontal: space.xs, flexShrink: 1 },
   frame: { width: "100%", direction: "ltr", overflow: "hidden" },
   hidden: { opacity: 0 },
   divider: { borderBottomWidth: 1, borderColor: colors.borderDefault },

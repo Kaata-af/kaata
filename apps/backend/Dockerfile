@@ -28,9 +28,12 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 # -----------------------------------------------------------------------------
 # Stage 2: runtime
 # -----------------------------------------------------------------------------
-FROM alpine:3.20
+FROM alpine:3.25
 
-RUN apk add --no-cache ca-certificates tini wget \
+# Admin clip uploads use ffmpeg and ffprobe for local MP4 remux and validation.
+RUN apk add --no-cache ca-certificates tini wget ffmpeg \
+	&& ffmpeg -hide_banner -h demuxer=mov | grep -q enable_drefs \
+	&& ffprobe -hide_banner -h demuxer=mov | grep -q use_absolute_path \
 	&& addgroup -S kaata \
 	&& adduser -S -G kaata -H -s /sbin/nologin kaata
 

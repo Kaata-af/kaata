@@ -9,7 +9,7 @@
 // JSON POSTs through `postAdmin`. An outcome's 409 is a
 // StaleError ("stale outcome") or a ConflictError (any other reason, e.g.
 // "contact stopped"): the write failures the page answers with a refetch,
-// never a retry. Writes give up after 20 s (2026-09-30) with an error
+// never a retry. Standard writes give up after 20 s (2026-09-30) with an error
 // that says so; that is never retried either.
 
 import { useQuery } from "@tanstack/react-query";
@@ -338,7 +338,7 @@ export const AdminTokenContext = createContext("");
 export const useAdminToken = () => useContext(AdminTokenContext);
 
 export type SponsorArtwork = { image_url: string; aspect_ratio: number; poster_url?: string };
-export type SponsorSlide = SponsorArtwork & { destination_url: string };
+export type SponsorSlide = SponsorArtwork & { destination_url: string; video_url?: string };
 export type ArchivedBanner = SponsorSlide & {
   tracking_id: string;
   locale: Lang;
@@ -379,6 +379,9 @@ export type SponsorCounts = {
   clicks: number;
   unique_viewers: number;
   unique_clickers: number;
+  video_plays?: number;
+  unique_video_viewers?: number;
+  video_completions?: number;
 };
 export type SponsorReport = {
   days: SponsorPeriod;
@@ -389,6 +392,7 @@ export type SponsorReport = {
     locale: Lang;
     image_url: string;
     poster_url?: string;
+    video_url?: string;
     destination_url: string;
     active: boolean;
   })[];
@@ -852,7 +856,7 @@ export class ConflictError extends Error {
   }
 }
 
-// Every POST gives up after 20 s (2026-09-30). A write that never answers
+// Standard POSTs give up after 20 s (2026-09-30). A write that never answers
 // would otherwise hold the page's `busy` flag, and with it every outcome
 // button, until the tab is closed. The timeout is surfaced, never retried:
 // the server may still have applied the write, so the operator refreshes
@@ -927,14 +931,18 @@ export async function saveSponsorPlacement(
       language,
       {
         button_label,
-        slides: slides.map(({ image_url, destination_url }) => ({ image_url, destination_url })),
+        slides: slides.map(({ image_url, destination_url, video_url }) => ({
+          image_url,
+          destination_url,
+          video_url: video_url || undefined,
+        })),
       },
     ]),
   );
   const res = await writeAdminResponse(
     SPONSOR_PLACEMENT_PATH,
     token,
-    { button, banner, locales: content, expected_updated_at: updated_at },
+    { button, banner, locales: content, expected_updated_at: updated_at, supports_video: true },
     "PUT",
   );
   if (res.status === 409) throw new ConflictError((await responseError(res)).message);
@@ -946,6 +954,53 @@ export function uploadSponsorImage(token: string, file: File): Promise<SponsorAr
   const form = new FormData();
   form.append("image", file);
   return postAdmin("/v1/admin/sponsor-images", token, form);
+}
+
+// Large MP4s need a separate timeout and byte-level progress. The normal
+// 20-second deadline still applies to the subsequent placement update.
+export function uploadSponsorVideo(
+  token: string,
+  file: File,
+  signal: AbortSignal,
+  progress: (percent: number) => void,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const form = new FormData();
+    form.append("video", file);
+    const xhr = new XMLHttpRequest();
+    const cancel = () => xhr.abort();
+    xhr.open("POST", BACKEND_URL + "/v1/admin/sponsor-videos");
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.timeout = 13 * 60_000;
+    xhr.responseType = "json";
+    xhr.upload.onprogress = ({ loaded, total, lengthComputable }) => {
+      if (lengthComputable && total > 0) progress(Math.floor((100 * loaded) / total));
+    };
+    xhr.onload = () => {
+      if (xhr.status === 401) return reject(new AuthError());
+      const { video_url, error } = xhr.response ?? {};
+      if (xhr.status < 200 || xhr.status >= 300) {
+        return reject(
+          new Error(typeof error === "string" ? error : `Upload failed (${xhr.status}).`),
+        );
+      }
+      if (
+        typeof video_url !== "string" ||
+        !/^\/v1\/sponsor-videos\/[a-f0-9]{64}\.mp4$/.test(video_url)
+      ) {
+        return reject(new Error("The server didn’t return a valid video. Try again."));
+      }
+      resolve(video_url);
+    };
+    xhr.onerror = () =>
+      reject(new Error("Video upload failed. Check your connection and try again."));
+    xhr.ontimeout = () => reject(new Error("Video upload timed out. Try a smaller file."));
+    xhr.onabort = () => reject(signal.reason);
+    xhr.onloadend = () => signal.removeEventListener("abort", cancel);
+    signal.addEventListener("abort", cancel, { once: true });
+    xhr.send(form);
+  });
 }
 
 export async function saveSponsorProposal(

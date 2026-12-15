@@ -14,6 +14,7 @@ import { BACKEND_URL } from "../../env";
 import type { Lang } from "../../lib/language";
 import {
   uploadSponsorImage,
+  uploadSponsorVideo,
   useAdminToken,
   validSponsorUrl,
   type ArchivedBanner,
@@ -22,7 +23,14 @@ import {
   type SponsorSlide,
 } from "./api";
 import { MAX_BANNERS, changeCarousel, hasBanners } from "./sponsor-carousel";
-import { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, videoToBannerGif } from "./sponsor-video";
+import {
+  MAX_CLIP_BYTES,
+  MAX_CLIP_SECONDS,
+  MAX_VIDEO_BYTES,
+  MAX_VIDEO_SECONDS,
+  prepareSponsorClip,
+  videoToBannerGif,
+} from "./sponsor-video";
 import { buildSponsorWhatsAppLink, parseSponsorWhatsAppLink } from "./sponsor-whatsapp";
 import { Card, fmtDateTime } from "./ui";
 
@@ -314,7 +322,10 @@ export function SponsorBanners({
                     }
                   >
                     <Artwork artwork={ad} alt="" still />
-                    <span className="mt-2 block">Replace banner {index + 1}</span>
+                    <span className="mt-2 block">
+                      Replace banner {index + 1}
+                      {ad.video_url && " · Video"}
+                    </span>
                     <span className="block truncate text-xs font-normal text-brand-sub">
                       {destinationLabel(ad)}
                     </span>
@@ -406,12 +417,81 @@ function destinationLabel(ad: SponsorSlide) {
   return chat ? "WhatsApp · " + chat.phone + " · " + chat.message : ad.destination_url;
 }
 
+// Mount only the requested clip, even if an archive has dozens of videos.
+function ClipPreview({ video, url }: { video: string; url: string }) {
+  const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const player = useRef<HTMLVideoElement>(null);
+  const destination = validSponsorUrl(url) ? new URL(url) : null;
+  useEffect(() => {
+    const current = player.current;
+    if (!open || !current) return;
+    // Keep the native play button available if the browser blocks sound.
+    void current.play().catch(() => {});
+    return () => current.pause();
+  }, [open]);
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          setFailed(false);
+          setOpen(true);
+        }}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+          <path d="M4 2v12l10-6z" />
+        </svg>
+        Preview full video
+      </Button>
+      {open && (
+        <BannerDialog title="Video ad preview" busy={false} onClose={() => setOpen(false)}>
+          <video
+            ref={player}
+            className="max-h-[56dvh] w-full rounded-lg bg-black"
+            src={BACKEND_URL + video}
+            playsInline
+            controls
+            onError={() => setFailed(true)}
+          />
+          {failed && (
+            <p role="alert" className="mt-2 text-sm text-red-700">
+              Couldn’t play the video. Check the file and your connection.
+            </p>
+          )}
+          {destination ? (
+            <Button className="mt-4 w-full" asChild>
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setOpen(false)}
+              >
+                {destination.hostname === "wa.me" ? "Chat on WhatsApp" : "Visit website"}
+              </a>
+            </Button>
+          ) : (
+            <p className="mt-3 text-sm text-brand-sub">
+              Set a destination to preview the player button.
+            </p>
+          )}
+        </BannerDialog>
+      )}
+    </>
+  );
+}
+
 function Preview({ ad, alt }: { ad: SponsorSlide; alt: string }) {
   const label = destinationLabel(ad);
   return (
     <>
       <Artwork key={ad.image_url} artwork={ad} alt={alt} />
-      <div className="min-w-0 px-3 py-3">
+      <div className="min-w-0 space-y-2 px-3 py-3">
+        {ad.video_url && (
+          <ClipPreview key={ad.video_url} video={ad.video_url} url={ad.destination_url} />
+        )}
         {validSponsorUrl(ad.destination_url) ? (
           <a
             href={ad.destination_url}
@@ -454,6 +534,7 @@ function BannerDialog({
       aria-labelledby={heading}
       onCancel={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         if (!busy) onClose();
       }}
       className="max-h-[88dvh] w-[calc(100%_-_2rem)] max-w-[520px] overflow-auto rounded-xl border border-brand-border bg-white p-4 shadow-xl backdrop:bg-black/30 sm:p-6"
@@ -491,6 +572,9 @@ function BannerForm({
   const original = editIndex === undefined ? undefined : slides[editIndex];
   const chat = original && parseSponsorWhatsAppLink(original.destination_url);
   const [artwork, setArtwork] = useState<SponsorArtwork | undefined>(original);
+  const [playVideo, setPlayVideo] = useState(!!original?.video_url);
+  const [clip, setClip] = useState(original?.video_url);
+  const [useFrame, setUseFrame] = useState(!original);
   const [index, setIndex] = useState(editIndex);
   const [slide, setSlide] = useState({
     destinationType: chat ? "whatsapp" : "website",
@@ -499,25 +583,46 @@ function BannerForm({
     message: chat?.message ?? "",
   });
   const [error, setError] = useState("");
-  const [progress, setProgress] = useState<number | null>(null);
-  const converting = useRef<AbortController | null>(null);
-  useEffect(() => () => converting.current?.abort(), []);
+  const [progress, setProgress] = useState("");
+  const activeUpload = useRef<AbortController | null>(null);
+  useEffect(() => () => activeUpload.current?.abort(), []);
   const upload = useMutation({
-    mutationFn: async ({ file, video }: { file: File; video: boolean }) => {
-      if (!video) return uploadSponsorImage(token, file);
-      const controller = new AbortController();
-      converting.current = controller;
+    mutationFn: async ({ file, kind }: { file: File; kind: "image" | "loop" | "clip" }) => {
+      activeUpload.current = new AbortController();
+      const { signal } = activeUpload.current;
       try {
-        const gif = await videoToBannerGif(file, controller.signal, setProgress);
-        controller.signal.throwIfAborted();
-        setProgress(null);
-        return uploadSponsorImage(token, gif);
+        if (kind === "clip") {
+          setProgress("Checking video…");
+          const cover = await prepareSponsorClip(file, signal, !artwork || useFrame);
+          if (cover) setProgress("Preparing cover…");
+          const next = cover ? await uploadSponsorImage(token, cover) : artwork;
+          signal.throwIfAborted();
+          setProgress("Uploading video… 0%");
+          const video = await uploadSponsorVideo(token, file, signal, (percent) =>
+            setProgress(percent === 100 ? "Processing video…" : `Uploading video… ${percent}%`),
+          );
+          return { artwork: next, video };
+        }
+        const image =
+          kind === "loop"
+            ? await videoToBannerGif(file, signal, (percent) =>
+                setProgress(`Preparing animation… ${percent}%`),
+              )
+            : file;
+        signal.throwIfAborted();
+        setProgress("Uploading banner…");
+        const next = await uploadSponsorImage(token, image);
+        return { artwork: next };
       } finally {
-        converting.current = null;
+        activeUpload.current = null;
       }
     },
-    onSuccess: (next) => setArtwork(next),
-    onSettled: () => setProgress(null),
+    onSuccess: (next) => {
+      setArtwork(next.artwork);
+      if (next.video) setClip(next.video);
+      else setUseFrame(false);
+    },
+    onSettled: () => setProgress(""),
   });
   const locked = busy || upload.isPending;
   const full = slides.length >= MAX_BANNERS;
@@ -545,7 +650,15 @@ function BannerForm({
       return;
     }
     setError("");
-    upload.mutate({ file, video });
+    upload.mutate({ file, kind: video ? "loop" : "image" });
+  }
+
+  function selectClip(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file || locked) return;
+    setError("");
+    upload.mutate({ file, kind: "clip" });
   }
 
   function editDestination(patch: Partial<typeof slide>) {
@@ -553,24 +666,29 @@ function BannerForm({
     setSlide((current) => ({ ...current, ...patch }));
   }
 
+  const destination =
+    slide.destinationType === "whatsapp"
+      ? buildSponsorWhatsAppLink(slide.phone, slide.message)
+      : validSponsorUrl(slide.website.trim())
+        ? { url: slide.website.trim() }
+        : { error: "Enter a valid HTTP or HTTPS website." };
+  const ready = !locked && !!artwork && (!playVideo || !!clip) && (!full || index !== undefined);
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (locked || !artwork) return;
-    let destination_url = slide.website.trim();
-    if (slide.destinationType === "whatsapp") {
-      const link = buildSponsorWhatsAppLink(slide.phone, slide.message);
-      if ("error" in link) {
-        setError(link.error);
-        return;
-      }
-      destination_url = link.url;
-    } else if (!validSponsorUrl(destination_url)) {
-      setError("Enter a valid HTTP or HTTPS website.");
+    if (!ready || !artwork) return;
+    if ("error" in destination) {
+      setError(destination.error);
       return;
     }
     setError("");
     onSave(
-      { image_url: artwork.image_url, aspect_ratio: artwork.aspect_ratio, destination_url },
+      {
+        image_url: artwork.image_url,
+        aspect_ratio: artwork.aspect_ratio,
+        destination_url: destination.url,
+        video_url: playVideo ? clip : undefined,
+      },
       index,
     );
   }
@@ -606,21 +724,120 @@ function BannerForm({
             {!original && (
               <Artwork key={slides[index].image_url} artwork={slides[index]} alt="Current banner" />
             )}
-            <p>Changing the artwork or link saves the previous banner in the archive.</p>
+            <p>Changing the artwork, video or link saves the previous banner in the archive.</p>
           </div>
+        )}
+        <div className="space-y-2">
+          <span className="text-sm font-medium">When someone taps the banner</span>
+          <div
+            role="group"
+            aria-label="Banner action"
+            className="grid grid-cols-2 gap-1 rounded-lg bg-brand-ivory p-1"
+          >
+            {[false, true].map((video) => (
+              <Button
+                key={String(video)}
+                type="button"
+                variant={video === playVideo ? "default" : "ghost"}
+                aria-pressed={video === playVideo}
+                onClick={() => {
+                  upload.reset();
+                  setError("");
+                  setPlayVideo(video);
+                }}
+              >
+                {video ? "Play full video" : "Open link"}
+              </Button>
+            ))}
+          </div>
+          {playVideo && (
+            <p className="text-xs leading-relaxed text-brand-sub">
+              Home stays silent. Tapping plays the video with sound inside Kaata, with a button to
+              open your link.
+            </p>
+          )}
+        </div>
+        {playVideo && (
+          <div className="space-y-2 rounded-lg border border-brand-border p-3">
+            {clip && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <ClipPreview
+                  key={clip}
+                  video={clip}
+                  url={"url" in destination ? destination.url : ""}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    upload.reset();
+                    setClip(undefined);
+                    setPlayVideo(false);
+                  }}
+                >
+                  Remove video
+                </Button>
+              </div>
+            )}
+            <label className={fieldClass}>
+              <span>{clip ? "Replace video" : "Upload full video"}</span>
+              <Input type="file" accept="video/mp4,.mp4" onChange={selectClip} />
+            </label>
+            <p className="text-xs leading-relaxed text-brand-sub">
+              MP4 with H.264 video and optional AAC audio. Up to {MAX_CLIP_SECONDS / 60} minutes and{" "}
+              {MAX_CLIP_BYTES / 1_048_576} MB. Any orientation.
+            </p>
+            {artwork ? (
+              <label className="flex items-start gap-2 text-xs text-brand-sub">
+                <input
+                  type="checkbox"
+                  className="accent-black"
+                  checked={useFrame}
+                  onChange={(event) => setUseFrame(event.currentTarget.checked)}
+                />
+                Use a frame from the next video upload to replace the cover
+              </label>
+            ) : (
+              <p className="text-xs text-brand-sub">
+                We’ll make a cover from your video. You can change it below.
+              </p>
+            )}
+          </div>
+        )}
+        {upload.isPending && (
+          <p role="status" className="text-sm text-brand-sub">
+            {progress}
+          </p>
+        )}
+        {upload.error && (
+          <p role="alert" className="text-sm text-red-700">
+            {upload.error.message} {artwork && "The previous media is unchanged."}
+          </p>
         )}
         {artwork && (
           <Artwork key={artwork.image_url} artwork={artwork} alt="Banner preview" preview />
         )}
         <label className={fieldClass}>
-          <span>{artwork ? "Change image or video" : "Upload image, GIF or video"}</span>
+          <span>
+            {playVideo
+              ? artwork
+                ? "Change Home cover"
+                : "Custom Home cover (optional)"
+              : artwork
+                ? "Change image or silent loop"
+                : "Upload image, GIF or silent loop"}
+          </span>
           <Input
             type="file"
             accept="image/png,image/jpeg,image/gif,video/mp4,video/webm,.png,.jpg,.jpeg,.gif,.mp4,.webm"
             onChange={selectImage}
           />
         </label>
-        <div className="space-y-1 text-xs leading-relaxed text-brand-sub">
+        <details className="space-y-1 text-xs leading-relaxed text-brand-sub">
+          <summary className="cursor-pointer font-medium">
+            Cover formats and silent loop limits
+          </summary>
           <p>Images and GIFs must be at least twice as wide as they are tall.</p>
           <p>
             <strong>PNG or JPEG</strong> up to 1 MB and 2048 × 1024 pixels.
@@ -639,14 +856,9 @@ function BannerForm({
               `The carousel switches every ${placement.banner.rotation_seconds} seconds. `}
             People using reduced motion see the first frame.
           </p>
-        </div>
-        {upload.isPending && (
-          <p role="status" className="text-sm text-brand-sub">
-            {progress === null ? "Uploading banner…" : `Preparing animation… ${progress}%`}
-          </p>
-        )}
+        </details>
         <label className={fieldClass}>
-          <span>Opens on tap</span>
+          <span>{playVideo ? "Video player button" : "Opens on tap"}</span>
           <select
             className="block h-9 w-full rounded-md border border-input bg-white px-3 text-sm font-normal"
             value={slide.destinationType}
@@ -705,16 +917,16 @@ function BannerForm({
           </label>
         )}
       </fieldset>
-      {(error || upload.error) && (
+      {error && (
         <p role="alert" className="text-sm text-red-700">
-          {error || upload.error?.message}
+          {error}
         </p>
       )}
       {!first && !placement.banner.enabled && (
         <p className="text-sm text-brand-sub">Banners will stay paused for all languages.</p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={locked || !artwork || (full && index === undefined)}>
+        <Button type="submit" disabled={!ready}>
           {first
             ? "Publish banner"
             : original

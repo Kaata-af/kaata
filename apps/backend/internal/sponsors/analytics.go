@@ -38,7 +38,7 @@ func (h *Handler) RecordSponsorEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, event := range batch.Events {
 		if event.EventID == uuid.Nil || !validImageDigest(event.TrackingID) || event.OccurredAt.IsZero() ||
-			(event.Kind != "impression" && event.Kind != "click") {
+			(event.Kind != "impression" && event.Kind != "click" && event.Kind != "video_play" && event.Kind != "video_complete") {
 			httpx.Error(w, http.StatusBadRequest, "invalid sponsor event")
 			return
 		}
@@ -57,6 +57,7 @@ func (h *Handler) RecordSponsorEvents(w http.ResponseWriter, r *http.Request) {
 		JOIN sponsor_banner_ads a ON a.tracking_id = e.tracking_id
 		WHERE e.occurred_at BETWEEN NOW() - INTERVAL '7 days' AND NOW() + INTERVAL '5 minutes'
 		  AND (a.active OR e.occurred_at <= a.stopped_at + INTERVAL '5 minutes')
+		  AND (e.kind IN ('impression', 'click') OR a.video_digest IS NOT NULL)
 		ON CONFLICT (event_id) DO NOTHING`, viewer[:], batch.Events)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "could not record sponsor events")
@@ -66,10 +67,13 @@ func (h *Handler) RecordSponsorEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 type sponsorCounts struct {
-	Impressions    int64 `json:"impressions"`
-	Clicks         int64 `json:"clicks"`
-	UniqueViewers  int64 `json:"unique_viewers"`
-	UniqueClickers int64 `json:"unique_clickers"`
+	Impressions        int64 `json:"impressions"`
+	Clicks             int64 `json:"clicks"`
+	UniqueViewers      int64 `json:"unique_viewers"`
+	UniqueClickers     int64 `json:"unique_clickers"`
+	VideoPlays         int64 `json:"video_plays"`
+	UniqueVideoViewers int64 `json:"unique_video_viewers"`
+	VideoCompletions   int64 `json:"video_completions"`
 }
 
 type sponsorDay struct {
@@ -82,6 +86,7 @@ type sponsorAd struct {
 	Locale         string `json:"locale"`
 	ImageURL       string `json:"image_url"`
 	PosterURL      string `json:"poster_url,omitempty"`
+	VideoURL       string `json:"video_url,omitempty"`
 	DestinationURL string `json:"destination_url"`
 	Active         bool   `json:"active"`
 	sponsorCounts
@@ -131,19 +136,23 @@ func (h *Handler) sponsorAnalytics(ctx context.Context, days int, now time.Time)
 			       COUNT(*) FILTER (WHERE kind='impression') AS impressions,
 			       COUNT(*) FILTER (WHERE kind='click') AS clicks,
 			       COUNT(DISTINCT viewer_hash) FILTER (WHERE kind='impression') AS viewers,
-			       COUNT(DISTINCT viewer_hash) FILTER (WHERE kind='click') AS clickers
+			       COUNT(DISTINCT viewer_hash) FILTER (WHERE kind='click') AS clickers,
+			       COUNT(*) FILTER (WHERE kind='video_play') AS plays,
+			       COUNT(DISTINCT viewer_hash) FILTER (WHERE kind='video_play') AS video_viewers,
+			       COUNT(*) FILTER (WHERE kind='video_complete') AS completions
 			FROM sponsor_banner_events
 			WHERE occurred_at >= $1 AND occurred_at <= $2
 			GROUP BY GROUPING SETS ((), (day), (ad_id))
 		)
 		SELECT COALESCE(to_char(m.day, 'YYYY-MM-DD'), ''), COALESCE(a.tracking_id, ''),
 		       COALESCE(a.locale, ''), COALESCE(a.image_url, ''), COALESCE(a.destination_url, ''), COALESCE(a.active, FALSE),
-		       COALESCE($3::text || i.poster_digest, ''),
-		       COALESCE(m.impressions, 0), COALESCE(m.clicks, 0), COALESCE(m.viewers, 0), COALESCE(m.clickers, 0)
+		       COALESCE($3::text || i.poster_digest, ''), COALESCE($4::text || a.video_digest || '.mp4', ''),
+		       COALESCE(m.impressions, 0), COALESCE(m.clicks, 0), COALESCE(m.viewers, 0), COALESCE(m.clickers, 0),
+		       COALESCE(m.plays, 0), COALESCE(m.video_viewers, 0), COALESCE(m.completions, 0)
 		FROM metrics m FULL JOIN sponsor_banner_ads a ON a.id = m.ad_id
 		LEFT JOIN sponsor_images i ON a.image_url = $3::text || i.digest
 		WHERE a.position IS NOT NULL OR m.impressions IS NOT NULL
-		ORDER BY a.position IS NULL, a.locale, a.position, a.id`, start, now, sponsorImagePath)
+		ORDER BY a.position IS NULL, a.locale, a.position, a.id`, start, now, sponsorImagePath, sponsorVideoPath)
 	if err != nil {
 		return report, err
 	}
@@ -151,8 +160,8 @@ func (h *Handler) sponsorAnalytics(ctx context.Context, days int, now time.Time)
 	for rows.Next() {
 		var date string
 		var ad sponsorAd
-		if err := rows.Scan(&date, &ad.TrackingID, &ad.Locale, &ad.ImageURL, &ad.DestinationURL, &ad.Active, &ad.PosterURL,
-			&ad.Impressions, &ad.Clicks, &ad.UniqueViewers, &ad.UniqueClickers); err != nil {
+		if err := rows.Scan(&date, &ad.TrackingID, &ad.Locale, &ad.ImageURL, &ad.DestinationURL, &ad.Active, &ad.PosterURL, &ad.VideoURL,
+			&ad.Impressions, &ad.Clicks, &ad.UniqueViewers, &ad.UniqueClickers, &ad.VideoPlays, &ad.UniqueVideoViewers, &ad.VideoCompletions); err != nil {
 			return report, err
 		}
 		switch {

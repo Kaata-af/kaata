@@ -2,10 +2,11 @@ import * as Crypto from "expo-crypto";
 import { getBackendUrl } from "./api";
 import { getAppMeta, setAppMeta } from "./db";
 
+const eventKinds = ["impression", "click", "video_play", "video_complete"] as const;
 type BannerEvent = {
   event_id: string;
   tracking_id: string;
-  kind: "impression" | "click";
+  kind: (typeof eventKinds)[number];
   occurred_at: string;
 };
 type Outbox = { viewer_id: string; events: BannerEvent[] };
@@ -35,7 +36,7 @@ function readOutbox(raw: string | null): Outbox | null {
           !UUID.test(item.event_id) ||
           typeof item.tracking_id !== "string" ||
           !TRACKING_ID.test(item.tracking_id) ||
-          (item.kind !== "impression" && item.kind !== "click") ||
+          !eventKinds.includes(item.kind) ||
           typeof item.occurred_at !== "string"
         )
           continue;
@@ -125,7 +126,7 @@ function update(add?: Omit<BannerEvent, "event_id">, sent?: Set<string>) {
 
 export function recordSponsorEvent(trackingId: string, kind: BannerEvent["kind"]): void {
   if (typeof trackingId !== "string" || !TRACKING_ID.test(trackingId)) return;
-  if (kind !== "impression" && kind !== "click") return;
+  if (!eventKinds.includes(kind)) return;
   update({ tracking_id: trackingId, kind, occurred_at: new Date().toISOString() });
 }
 

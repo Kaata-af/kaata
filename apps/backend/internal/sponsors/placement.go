@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,6 +27,7 @@ type promotionButton struct {
 type placementSlide struct {
 	ImageURL       string  `json:"image_url"`
 	PosterURL      string  `json:"poster_url,omitempty"`
+	VideoURL       string  `json:"video_url,omitempty"`
 	DestinationURL string  `json:"destination_url"`
 	AspectRatio    float64 `json:"aspect_ratio"`
 	TrackingID     string  `json:"tracking_id,omitempty"`
@@ -84,6 +86,7 @@ const readSavedPlacement = `
 	               'locale', a.locale, 'tracking_id', a.tracking_id,
 	               'image_url', a.image_url, 'destination_url', a.destination_url,
 	               'poster_url', $1::text || i.poster_digest,
+	               'video_url', $2::text || a.video_digest || '.mp4',
 	               'aspect_ratio', i.aspect_ratio, 'stopped_at', a.stopped_at
 	           ) ORDER BY a.stopped_at DESC NULLS LAST, a.id DESC)
 	           FROM sponsor_banner_ads a
@@ -147,12 +150,14 @@ func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
 		fillLegacyAspectRatios(content.Slides)
 		// A still and its animation report to the same ad. Clients must opt
 		// into motion before receiving the larger animated asset.
-		if query.Get("motion") != "1" {
-			for i := range content.Slides {
-				slide := &content.Slides[i]
-				if slide.PosterURL != "" {
-					slide.ImageURL, slide.PosterURL = slide.PosterURL, ""
-				}
+		for i := range content.Slides {
+			slide := &content.Slides[i]
+			if query.Get("motion") != "1" && slide.PosterURL != "" {
+				slide.ImageURL, slide.PosterURL = slide.PosterURL, ""
+			}
+			// Earlier apps keep opening the same destination directly.
+			if query.Get("video") != "1" {
+				slide.VideoURL = ""
 			}
 		}
 		public.Banner.Slides = content.Slides
@@ -176,7 +181,7 @@ func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) AdminSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var placement savedPlacement
-	if err := placement.scan(h.pool.QueryRow(r.Context(), readSavedPlacement, sponsorImagePath)); err != nil {
+	if err := placement.scan(h.pool.QueryRow(r.Context(), readSavedPlacement, sponsorImagePath, sponsorVideoPath)); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "could not load sponsor placement")
 		return
 	}
@@ -194,6 +199,28 @@ type placementInput struct {
 	} `json:"banner"`
 	Locales           map[string]*localizedPlacement `json:"locales"`
 	ExpectedUpdatedAt time.Time                      `json:"expected_updated_at"`
+	// Older dashboard tabs omit all video URLs on save. Reject that change
+	// when the current placement has clips, even if another locale was edited.
+	SupportsVideo bool `json:"supports_video"`
+}
+
+func (in *placementInput) videoDigests() ([]string, error) {
+	var ids []string
+	for _, content := range in.Locales {
+		for _, slide := range content.Slides {
+			if slide.VideoURL == "" {
+				continue
+			}
+			id, ok := sponsorVideoDigest(slide.VideoURL)
+			if !ok {
+				return nil, errors.New("choose an uploaded MP4 for each video ad")
+			}
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids, nil
 }
 
 func (in *placementInput) normalize() ([]string, error) {
@@ -281,6 +308,22 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	videoIDs, err := input.videoDigests()
+	if err != nil {
+		httpx.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(videoIDs) > 0 {
+		var found int
+		if err := h.pool.QueryRow(r.Context(), "SELECT count(*) FROM sponsor_videos WHERE digest = ANY($1)", videoIDs).Scan(&found); err != nil {
+			httpx.Error(w, http.StatusInternalServerError, "could not verify the banner videos")
+			return
+		}
+		if found != len(videoIDs) {
+			httpx.Error(w, http.StatusBadRequest, "one or more videos could not be found. Upload them again.")
+			return
+		}
+	}
 	if len(digests) > 0 {
 		// Assets are immutable. An upload can be retried and does not publish a slide.
 		rows, err := h.pool.Query(r.Context(), `
@@ -329,8 +372,11 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 				banner_min_tallies=COALESCE($7, banner_min_tallies),
 				banner_min_active_days=COALESCE($8, banner_min_active_days),
 				updated_at=GREATEST(NOW(), updated_at + INTERVAL '1 microsecond')
-			WHERE singleton AND updated_at=$5`, *input.Button.Enabled, *input.Banner.Enabled, input.Banner.RotationSeconds,
-			input.Locales, input.ExpectedUpdatedAt, minDays, minTallies, minActiveDays)
+			WHERE singleton AND updated_at=$5
+			  AND ($9 OR NOT EXISTS (
+				SELECT 1 FROM sponsor_banner_ads WHERE position IS NOT NULL AND video_digest IS NOT NULL
+			  ))`, *input.Button.Enabled, *input.Banner.Enabled, input.Banner.RotationSeconds,
+			input.Locales, input.ExpectedUpdatedAt, minDays, minTallies, minActiveDays, input.SupportsVideo)
 		if err != nil {
 			return err
 		}
@@ -339,7 +385,7 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 		}
 		// Read after the trigger has updated the archive, while the placement
 		// is still locked against another editor's save.
-		return placement.scan(tx.QueryRow(ctx, readSavedPlacement, sponsorImagePath))
+		return placement.scan(tx.QueryRow(ctx, readSavedPlacement, sponsorImagePath, sponsorVideoPath))
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):

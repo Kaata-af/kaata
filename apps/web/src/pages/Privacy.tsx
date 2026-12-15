@@ -279,7 +279,8 @@ export function Privacy() {
         <Section title="Home banner ads">
           <p>
             Updated apps decide on your phone when to start showing banners. To measure how many
-            installations see a banner or open its link, the app sends Kaata the banner ID, the
+            installations see a banner, start a video, reach its end or open an advertiser’s
+            link, the app sends Kaata the banner ID, the
             type and time of each event, a random event ID to avoid counting retries twice, and a
             random ID used only for banner reporting on this installation. Reports can arrive up to
             seven days later when the phone has been offline.
@@ -287,7 +288,8 @@ export function Privacy() {
           <p>
             We store a one-way hash of the banner reporting ID and remove events older than 90 days
             during daily cleanup. These reports contain no account details, customer information or
-            ledger entries. When you open a banner, the destination site receives a visit under its
+            ledger entries. Full videos stream from Kaata when you tap to watch. When you follow
+            the advertiser’s link, the destination receives a visit under its
             own privacy policy. Kaata does not pass your banner reporting ID to the site.
           </p>
         </Section>

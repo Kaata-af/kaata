@@ -2,9 +2,10 @@ import type { FrameRequest, FrameResult } from "./sponsor-video.worker";
 
 export const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
 export const MAX_VIDEO_SECONDS = 10;
+export const MAX_CLIP_BYTES = 80 * 1024 * 1024;
+export const MAX_CLIP_SECONDS = 180;
 const MAX_FRAME_PIXELS = 12_000_000;
-const DECODE_ERROR =
-  "Couldn’t read this video. Try an H.264 MP4 or a WebM supported by your browser.";
+const DECODE_ERROR = "Couldn’t read this video. Try an H.264 MP4 supported by your browser.";
 const ENCODE_ERROR = "Couldn’t prepare the animation. Try a shorter clip or a GIF.";
 
 // Keep the entire clip, reducing the resolution and frame rate only if a
@@ -88,6 +89,74 @@ function waitFor(
   });
 }
 
+async function readLocalVideo<T>(
+  file: File,
+  signal: AbortSignal,
+  read: (video: HTMLVideoElement) => Promise<T>,
+): Promise<T> {
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  const url = URL.createObjectURL(file);
+  try {
+    await waitFor(video, "loadedmetadata", signal, () => {
+      video.src = url;
+    });
+    // Some WebM recorders omit duration metadata. Seeking past the end lets
+    // the browser resolve the true duration before enforcing the limit.
+    if (video.duration === Infinity) {
+      await waitFor(video, "seeked", signal, () => {
+        video.currentTime = Number.MAX_SAFE_INTEGER;
+      });
+    }
+    return await read(video);
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+// The full video retains its original aspect and sound. Make a separate,
+// wide Home banner with the whole frame visible over a soft backdrop.
+export async function prepareSponsorClip(file: File, signal: AbortSignal, makeCover: boolean) {
+  signal.throwIfAborted();
+  if (!file.size || file.size > MAX_CLIP_BYTES)
+    throw new Error("Choose a non-empty MP4 up to 80 MB.");
+  if (!(file.type ? file.type === "video/mp4" : /\.mp4$/i.test(file.name))) {
+    throw new Error("Choose an H.264 MP4 video.");
+  }
+  return readLocalVideo(file, signal, async (video) => {
+    const { videoWidth: w, videoHeight: h, duration } = video;
+    if (!w || !h || duration <= 0 || !Number.isFinite(duration)) throw new Error(DECODE_ERROR);
+    if (duration > MAX_CLIP_SECONDS) throw new Error("Choose a video up to 3 minutes long.");
+    if (!makeCover) return;
+    await waitFor(video, "seeked", signal, () => {
+      video.currentTime = Math.min(1, duration / 5);
+    });
+    const canvas = document.createElement("canvas");
+    const width = (canvas.width = 1080);
+    const height = (canvas.height = 420);
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("Couldn’t create a cover. Choose a cover image first.");
+    const draw = (scale: number) =>
+      ctx.drawImage(video, (width - w * scale) / 2, (height - h * scale) / 2, w * scale, h * scale);
+    ctx.filter = "blur(24px)";
+    draw(Math.max(width / w, height / h) * 1.2);
+    ctx.filter = "none";
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.fillRect(0, 0, width, height);
+    draw(Math.min(width / w, height / h));
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.9),
+    );
+    signal.throwIfAborted();
+    if (!blob) throw new Error("Couldn’t create a cover. Choose a cover image first.");
+    return new File([blob], "cover.jpg", { type: "image/jpeg" });
+  });
+}
+
 /** Decode a local clip to a silent looping banner. Only the resulting GIF is uploaded. */
 export async function videoToBannerGif(
   file: File,
@@ -100,71 +169,55 @@ export async function videoToBannerGif(
   if (!(file.type ? /^video\/(mp4|webm)$/i.test(file.type) : /\.(mp4|webm)$/i.test(file.name))) {
     throw new Error("Choose an MP4 or WebM video.");
   }
-
-  const video = document.createElement("video");
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = "auto";
-  const url = URL.createObjectURL(file);
-  let worker: Worker | undefined;
-  try {
-    progress(0);
-    await waitFor(video, "loadedmetadata", signal, () => {
-      video.src = url;
-    });
-    // Some WebM recorders omit duration metadata. Seeking past the end lets
-    // the browser resolve the true duration before enforcing the limit.
-    if (video.duration === Infinity) {
-      await waitFor(video, "seeked", signal, () => {
-        video.currentTime = Number.MAX_SAFE_INTEGER;
-      });
-    }
+  progress(0);
+  return readLocalVideo(file, signal, async (video) => {
     const plans = bannerVideoPlans(video.videoWidth, video.videoHeight, video.duration);
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
     if (!context) throw new Error(ENCODE_ERROR);
-    worker = new Worker(new URL("./sponsor-video.worker.ts", import.meta.url), { type: "module" });
-    for (const [pass, plan] of plans.entries()) {
-      const { width, height, pictureWidth, left, colors, frames } = plan;
-      canvas.width = width;
-      canvas.height = height;
-      context.imageSmoothingQuality = "high";
-      context.fillStyle = "#171717";
-      for (const [i, { time, delay }] of frames.entries()) {
-        await waitFor(video, "seeked", signal, () => {
-          video.currentTime = time;
-        });
-        context.fillRect(0, 0, width, height);
-        context.drawImage(video, left, 0, pictureWidth, height);
-        const pixels = context.getImageData(0, 0, width, height).data;
-        const frame: FrameRequest = {
-          pixels,
-          width,
-          height,
-          colors,
-          delay,
-          last: i === frames.length - 1,
-        };
-        const reply = await waitFor(worker, "message", signal, () =>
-          worker!.postMessage(frame, [pixels.buffer]),
-        );
-        const result = (reply as MessageEvent<FrameResult>).data;
-        if (result === "too-large") break;
-        if (result !== "next") {
-          progress(100);
-          return new File([result], file.name.replace(/\.[^.]*$/, "") + ".gif", {
-            type: "image/gif",
+    const worker = new Worker(new URL("./sponsor-video.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    try {
+      for (const [pass, plan] of plans.entries()) {
+        const { width, height, pictureWidth, left, colors, frames } = plan;
+        canvas.width = width;
+        canvas.height = height;
+        context.imageSmoothingQuality = "high";
+        context.fillStyle = "#171717";
+        for (const [i, { time, delay }] of frames.entries()) {
+          await waitFor(video, "seeked", signal, () => {
+            video.currentTime = time;
           });
+          context.fillRect(0, 0, width, height);
+          context.drawImage(video, left, 0, pictureWidth, height);
+          const pixels = context.getImageData(0, 0, width, height).data;
+          const frame: FrameRequest = {
+            pixels,
+            width,
+            height,
+            colors,
+            delay,
+            last: i === frames.length - 1,
+          };
+          const reply = await waitFor(worker, "message", signal, () =>
+            worker.postMessage(frame, [pixels.buffer]),
+          );
+          const result = (reply as MessageEvent<FrameResult>).data;
+          if (result === "too-large") break;
+          if (result !== "next") {
+            progress(100);
+            return new File([result], file.name.replace(/\.[^.]*$/, "") + ".gif", {
+              type: "image/gif",
+            });
+          }
+          const from = progressStops[pass];
+          progress(Math.floor(from + (progressStops[pass + 1] - from) * ((i + 1) / frames.length)));
         }
-        const from = progressStops[pass];
-        progress(Math.floor(from + (progressStops[pass + 1] - from) * ((i + 1) / frames.length)));
       }
+      throw new Error(ENCODE_ERROR);
+    } finally {
+      worker.terminate();
     }
-    throw new Error(ENCODE_ERROR);
-  } finally {
-    worker?.terminate();
-    video.removeAttribute("src");
-    video.load();
-    URL.revokeObjectURL(url);
-  }
+  });
 }

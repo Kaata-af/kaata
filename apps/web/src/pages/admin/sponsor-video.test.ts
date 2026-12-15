@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bannerVideoPlans, MAX_VIDEO_BYTES, videoToBannerGif } from "./sponsor-video";
+import {
+  bannerVideoPlans,
+  MAX_CLIP_BYTES,
+  MAX_VIDEO_BYTES,
+  prepareSponsorClip,
+  videoToBannerGif,
+} from "./sponsor-video";
 
 test("video banners keep the entire duration at every compression level", () => {
   for (const [w, h, seconds] of [
@@ -66,4 +72,14 @@ test("oversized files, unsupported formats and canceled imports never start deco
   await assert.rejects(convert(new File([], "empty.webm")), /read this video/);
   controller.abort();
   await assert.rejects(convert(new File(["x"], "banner.mp4")), { name: "AbortError" });
+});
+
+test("full clips enforce their own upload budget and require MP4 even with a custom cover", async () => {
+  const controller = new AbortController();
+  const prepare = (file: File) => prepareSponsorClip(file, controller.signal, false);
+  await assert.rejects(prepare({ size: MAX_CLIP_BYTES + 1 } as File), /80 MB/);
+  await assert.rejects(prepare(new File([], "empty.mp4")), /non-empty/);
+  await assert.rejects(prepare(new File(["x"], "clip.webm", { type: "video/webm" })), /MP4/);
+  controller.abort();
+  await assert.rejects(prepare(new File(["x"], "ad.mp4")), { name: "AbortError" });
 });
