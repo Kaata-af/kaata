@@ -1296,7 +1296,7 @@ const en = {
   "updateBanner.cta": "Update",
   "updateBanner.learnMore": "Learn more",
   "updateBanner.dismiss": "Dismiss",
-  "sponsorBanner.sponsored": "Sponsored",
+  "sponsorBanner.sponsored": "Advertisement",
   "sponsorBanner.openFailed": "Couldn’t open the sponsor’s link.",
   "sponsorBanner.promote": "Have a business to promote?",
   "sponsorBanner.formHint": "Open the promotion proposal form.",

@@ -1,10 +1,23 @@
+import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused } from "expo-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Animated, AppState, Image, Linking, Pressable, StyleSheet, View } from "react-native";
+import {
+  Animated,
+  AppState,
+  Image,
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { colors } from "../lib/colors";
+import { rowDir, textDir, useIsRTL } from "../lib/direction";
+import { fonts } from "../lib/fonts";
 import { t } from "../lib/i18n";
 import { useReducedMotion } from "../lib/reduced-motion";
 import type { SponsorSlide } from "../lib/sponsor-placement";
+import { space, typography } from "../lib/tokens";
 import { useToast } from "./Toast";
 
 export function SponsorBanner({
@@ -25,6 +38,7 @@ export function SponsorBanner({
   const [progress] = useState(() => new Animated.Value(0));
   const transition = useRef<Animated.CompositeAnimation | null>(null);
   const opening = useRef(false);
+  const isRTL = useIsRTL();
   const reducedMotion = useReducedMotion();
   const focused = useIsFocused();
   const canInteract = interactive && focused && appState === "active";
@@ -90,6 +104,7 @@ export function SponsorBanner({
   ]);
 
   if (!current) return null;
+  const adLabel = t("sponsorBanner.sponsored");
   const size =
     width > 0 && next && next.aspect_ratio !== current.aspect_ratio
       ? {
@@ -106,6 +121,18 @@ export function SponsorBanner({
     );
   return (
     <View style={separated ? styles.divider : styles.singleRowBorder}>
+      {/* The link announces the same disclosure. Keep the visible label
+          outside the tappable artwork and the animated slide track. */}
+      <View
+        testID="home-sponsor-disclosure"
+        style={[styles.disclosure, rowDir(isRTL)]}
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        <Ionicons name="megaphone-outline" size={14} color={colors.textSubtle} />
+        <Text style={[styles.disclosureText, textDir(isRTL)]}>{adLabel}</Text>
+      </View>
       <Animated.View
         testID="home-sponsor-banner-frame"
         onLayout={({ nativeEvent }) => {
@@ -117,7 +144,7 @@ export function SponsorBanner({
           testID="home-sponsor-banner"
           accessible={ready}
           accessibilityRole="link"
-          accessibilityLabel={t("sponsorBanner.sponsored")}
+          accessibilityLabel={adLabel}
           disabled={!ready || !canInteract}
           style={StyleSheet.absoluteFill}
           onPress={async () => {
@@ -160,6 +187,22 @@ export function SponsorBanner({
 }
 
 const styles = StyleSheet.create({
+  disclosure: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: space.xs,
+    paddingVertical: space.xs,
+    paddingHorizontal: space.md,
+    backgroundColor: colors.bgMuted,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderDefault,
+  },
+  disclosureText: {
+    ...typography.hint,
+    fontFamily: fonts.sansSemi,
+    color: colors.textDefault,
+    flexShrink: 1,
+  },
   frame: { width: "100%", direction: "ltr", overflow: "hidden" },
   track: { flexDirection: "row", alignItems: "flex-start" },
   divider: { borderBottomWidth: 1, borderColor: colors.borderDefault },

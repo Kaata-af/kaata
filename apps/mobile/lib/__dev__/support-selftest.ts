@@ -548,6 +548,7 @@ async function sponsorPlacementChecks() {
 }
 
 async function sponsorCarouselChecks() {
+  language.setLocale("en");
   const hooks = uiHooks();
   const urls: string[] = [];
   const intervals = new Set<() => void>();
@@ -558,6 +559,7 @@ async function sponsorCarouselChecks() {
     "../../components/SponsorBanner",
     {
       react: { ...hooks.react, useLayoutEffect: hooks.react.useEffect },
+      "@expo/vector-icons": { Ionicons: "Icon" },
       "expo-router": { useIsFocused: () => true },
       "react/jsx-runtime": { jsx, jsxs: jsx },
       "react-native": {
@@ -584,11 +586,19 @@ async function sponsorCarouselChecks() {
         Linking: { openURL: async (url: string) => void urls.push(url) },
         Pressable: "Pressable",
         StyleSheet: { create: (styles: unknown) => styles, absoluteFill: { position: "absolute" } },
+        Text: "Text",
         View: "View",
       },
       "../lib/colors": compileUI("../colors", {}),
+      "../lib/direction": compileUI("../direction", {
+        react: hooks.react,
+        "./i18n": language,
+        "./bidi": require("../bidi"),
+      }),
+      "../lib/fonts": { fonts: { sansSemi: "SemiBold" } },
       "../lib/i18n": language,
       "../lib/reduced-motion": { useReducedMotion: () => false },
+      "../lib/tokens": tokens,
       "./Toast": { useToast: () => ({ push() {} }) },
     },
     {
@@ -612,6 +622,22 @@ async function sponsorCarouselChecks() {
     nodes(root).find((node) => node.props.testID === "home-sponsor-banner-frame")!;
   const link = (root: typeof tree) =>
     nodes(root).find((node) => node.props.testID === "home-sponsor-banner")!;
+  const assertDisclosure = (root: typeof tree, expected: string) => {
+    const [label, artwork] = root.props.children;
+    assert.equal(label.props.testID, "home-sponsor-disclosure");
+    assert.equal(artwork, frame(root), "The disclosure stays above the rotating artwork");
+    assert.equal(label.props.pointerEvents, "none");
+    assert.equal(label.props.accessibilityElementsHidden, true);
+    assert.equal(label.props.importantForAccessibility, "no-hide-descendants");
+    assert.equal(link(root).props.accessibilityLabel, expected);
+    const text = nodes(root).filter((node) => node.type === "Text");
+    assert.equal(text.length, 1, "Only one label is shown while both slides are mounted");
+    assert.equal(text[0].props.children, expected);
+    const rtl = language.getLocale() !== "en";
+    assert.equal(flattenStyle(label.props.style).flexDirection, rtl ? "row-reverse" : "row");
+    assert.equal(flattenStyle(text[0].props.style).writingDirection, rtl ? "rtl" : "ltr");
+  };
+  assertDisclosure(tree, "Advertisement");
   assert.equal(link(tree).props.disabled, true);
   assert.equal(flattenStyle(tree.props.style).borderBottomWidth, 1);
   const initialFrame = flattenStyle(frame(tree).props.style);
@@ -631,18 +657,16 @@ async function sponsorCarouselChecks() {
       { width: "50%", aspectRatio: 2.5 },
     ],
   );
-  assert.equal(
-    nodes(tree).some((node) => node.type === "Text"),
-    false,
-  );
   images.forEach((image) => image.props.onLoad());
   const ready = hooks.render();
+  assertDisclosure(ready, "Advertisement");
   const style = flattenStyle(frame(ready).props.style);
   assert.deepEqual(style.height, [352 / 6.4, 352 / 2.5]);
   await link(ready).props.onPress();
   intervals.forEach((rotate) => rotate());
   interactive = false;
   const covered = hooks.render();
+  assertDisclosure(covered, "Advertisement");
   assert.equal(intervals.size, 0);
   assert.equal(stops, 0, "Opening an overlay leaves an in-flight slide intact");
   assert.equal(link(covered).props.disabled, true);
@@ -657,17 +681,24 @@ async function sponsorCarouselChecks() {
   assert.equal(intervals.size, 0);
   interactive = true;
   const rotated = hooks.render();
+  assertDisclosure(rotated, "Advertisement");
   assert.deepEqual(flattenStyle(frame(rotated).props.style).height, [352 / 2.5, 352 / 6.4]);
   await link(rotated).props.onPress();
   assert.deepEqual(
     urls,
     slides.map((slide) => slide.destination_url),
   );
-  nodes(hooks.tree)
-    .filter((node) => node.type === "Image")
-    .forEach((image) => image.props.onError());
+  language.setLocale("fa");
+  assertDisclosure(hooks.render(), "تبلیغ");
+  language.setLocale("ps");
+  assertDisclosure(hooks.render(), "سوداګریز اعلان");
+  images[0].props.onError();
+  assertDisclosure(hooks.render(), "سوداګریز اعلان");
+  images[1].props.onError();
   assert.equal(hooks.render(), null, "Failed images leave no empty ad row");
   assert.equal(intervals.size, 0);
+  hooks.unmount();
+  language.setLocale("en");
 }
 
 async function main() {
