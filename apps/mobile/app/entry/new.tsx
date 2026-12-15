@@ -1370,9 +1370,9 @@ export default function EntryFormScreen({
                   busy && { opacity: 0.4 },
                 ]}
               >
-                <Text style={[styles.moreOptionsText, textDir(isRTL)]}>
-                  {t(moreOptionsOpen ? "entry.more.hide" : "entry.more.show")}
-                </Text>
+                {!moreOptionsOpen ? (
+                  <Text style={[styles.moreOptionsText, textDir(isRTL)]}>{t("entry.more.show")}</Text>
+                ) : null}
                 <Ionicons
                   name={moreOptionsOpen ? "chevron-up" : "chevron-down"}
                   size={16}

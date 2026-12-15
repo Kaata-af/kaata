@@ -343,6 +343,9 @@ func TestMultiCurrencyBillInlineRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := page.String()
+	if !strings.Contains(html, ".row[aria-expanded=true] .rmore{display:none;}") {
+		t.Fatal("expanded notes should hide the more cue")
+	}
 	start := strings.Index(html, "<script>") + len("<script>")
 	end := strings.Index(html[start:], "</script>") + start
 	script, _ := json.Marshal(html[start:end])
@@ -352,7 +355,13 @@ class Element{
  constructor(){this.children=[];this.listeners={};this._html='';this._text='';this.classList={add:()=>{}};}
  set innerHTML(value){this._html=value;this.children=[];this.button=null;} get innerHTML(){return this._html+this.children.map(c=>c.innerHTML).join('');}
  set textContent(value){this._text=String(value);this._html=this._text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');} get textContent(){return this._text;}
- appendChild(child){this.children.push(child);} querySelectorAll(){return [];}
+ appendChild(child){this.children.push(child);}
+ querySelectorAll(selector){
+  if(selector!=='.rnote'||!this._html.includes('class="rnote"'))return [];
+  const row=this.noteRow=new Element();
+  return [{scrollWidth:201,clientWidth:100,closest:()=>row,insertAdjacentElement:(_,cue)=>row.cue=cue}];
+ }
+ setAttribute(key,value){this[key]=value;} getAttribute(key){return this[key];}
  querySelector(selector){if(selector==='.histbtn'&&this._html.includes('class="histbtn"'))return this.button??=new Element();return null;}
  addEventListener(name,fn){this.listeners[name]=fn;}
 }
@@ -399,6 +408,19 @@ async function run(payload){
  assert.equal(JSON.stringify(composite),frozenComposite);
  const historyPayload=` + string(historyPayload) + `;
  const historical=await run(historyPayload);
+ for(const group of [historical.groups[0],...historical.histories]){
+  const row=group.noteRow, events=historical.ids.entries.listeners;
+  const target={closest:()=>row};
+  assert.equal(row.cue.textContent,'more');assert.equal(row['aria-expanded'],'false');
+  events.click({type:'click',target});
+  assert.equal(row['aria-expanded'],'true');assert.equal(row.cue.textContent,'more');
+  for(const key of ['Enter',' ']){
+   events.keydown({type:'keydown',key,target,preventDefault(){}});
+   assert.equal(row['aria-expanded'],key==='Enter'?'false':'true');
+  }
+  events.click({type:'click',target});
+  assert.equal(row['aria-expanded'],'false');assert.equal(row.cue.textContent,'more');
+ }
  assert.deepEqual(historical.groups.map(rows),[1,1,0],'historic books never alter current balance/coherence');
  assert.deepEqual(historical.histories.map(rows),[2,2],'pre-link and earlier shared books remain complete');
  assert.equal(historical.ids.txCount.textContent,'6','visible count includes history without adding its money');

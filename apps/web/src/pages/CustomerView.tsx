@@ -73,7 +73,6 @@ const LABELS = {
     wordmark: "kaata.",
     getApp: "Download Kaata",
     more: "more",
-    less: "less",
     // The settled count lives HERE and only here (operator decision
     // 2026-07-27: the statement-card trust line came off entirely).
     settledShow: "View settled history ({n})",
@@ -108,7 +107,6 @@ const LABELS = {
     wordmark: "kaata.",
     getApp: "دانلود کاتا",
     more: "بیشتر",
-    less: "کمتر",
     settledShow: "دیدن سابقهٔ تصفیه‌شده ({n})",
     settledHide: "پنهان کردن سابقهٔ تصفیه‌شده",
     settledOn: "تصفیه شد · {date}",
@@ -135,7 +133,6 @@ const LABELS = {
     wordmark: "kaata.",
     getApp: "کاټه ښکته کړئ",
     more: "نور",
-    less: "لږ",
     settledShow: "تصفیه شوې مخینه وګورئ ({n})",
     settledHide: "تصفیه شوې مخینه پټه کړئ",
     settledOn: "تصفیه شو · {date}",
@@ -192,9 +189,8 @@ function ArrowDown() {
   );
 }
 
-// One transaction row. The note and its "more"/"less" cue share a single line —
-// the note truncates and the cue trails it — and the WHOLE row is tappable to
-// expand a clipped note (matching the app's EntryRow and the SSR shell). Every
+// A clipped note shows "more" on its preview line. The whole row toggles
+// the note, matching the app's EntryRow and the server-rendered bill. Every
 // row darkens on press for tactile feedback, just like the app's list rows, even
 // when there's nothing to expand. Direction is carried by the arrow alone (the
 // old "I gave/received" label is gone), exposed to screen readers via aria-label.
@@ -240,6 +236,7 @@ function Row({
       }
       style={{ borderColor: C.hair }}
       role={interactive ? "button" : undefined}
+      aria-expanded={interactive ? open : undefined}
       tabIndex={interactive ? 0 : undefined}
       onClick={interactive ? toggle : undefined}
       onKeyDown={
@@ -305,15 +302,6 @@ function Row({
               style={{ color: C.sub }}
             >
               {e.note}
-              {/* Expanded: the "less" cue flows INLINE at the end of the wrapped
-                  text (inside the same <p>), so it trails the last word instead
-                  of floating in a baseline-aligned column to the right of line 1. */}
-              {clipped && open ? (
-                <span className="text-[12px] font-semibold" style={{ color: C.ink }}>
-                  {" "}
-                  {L.less}
-                </span>
-              ) : null}
             </p>
             {/* Collapsed: the note truncates to one line and the "more" cue
                 trails it at the end of that line. */}

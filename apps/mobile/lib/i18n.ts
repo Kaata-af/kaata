@@ -578,7 +578,6 @@ const en = {
 
   // Person detail
   "common.more": "more",
-  "common.less": "less",
   "person.action.iGave": "I gave",
   "person.action.iReceived": "I received",
   "person.balance.theyOwe": "THEY OWE YOU",
@@ -3431,7 +3430,6 @@ const fa: Partial<Record<Key, string>> = {
 
   // Person detail
   "common.more": "بیشتر",
-  "common.less": "کمتر",
   "person.action.iGave": "دادم",
   "person.action.iReceived": "گرفتم",
   "person.balance.theyOwe": "از شما قرضدار",
@@ -6324,7 +6322,6 @@ const ps: Record<Key, string> = {
   "home.from.someone": "له {count} کس څخه",
   "home.from.many": "له {count} کسانو څخه",
   "common.more": "نور",
-  "common.less": "لږ",
   "customers.listOptions": "ترتیب او چاڼ",
   "customers.search": "پېرودونکي ولټوئ",
   "search.openHint": "لټون او چاڼ له اړوندو پایلو سره پرانیزي.",

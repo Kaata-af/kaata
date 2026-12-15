@@ -368,13 +368,12 @@ for (const [isRTL, short, multiline, shortAgain] of [
   tree = render(props(multiline));
   const expanded = noteText(tree, multiline);
   assert.equal(expanded.props.numberOfLines, undefined);
-  assert.equal(
-    expanded.props.children[0],
-    multiline,
-    "expanded notes preserve authored blank lines",
-  );
-  assert.ok(words(tree).includes("common.less"));
+  assert.equal(words(expanded), multiline, "expanded notes show only the original text");
+  assert.equal(words(tree).includes("common.more"), false);
   body(tree)?.props.onPress();
+  tree = render(props(multiline));
+  assert.equal(noteText(tree, multiline).props.numberOfLines, 1);
+  assert.ok(words(tree).includes("common.more"));
   tree = render(props(multiline, true));
   assert.equal(
     noteText(tree, multiline).props.numberOfLines,
@@ -399,11 +398,7 @@ for (const [isRTL, short, multiline, shortAgain] of [
     false,
     "short replacements lose the stale more cue",
   );
-  assert.equal(
-    words(tree).includes("common.less"),
-    false,
-    "old multiline layout cannot make a short note expandable",
-  );
+  assert.equal(words(noteText(tree, shortAgain)), shortAgain);
 
   slots = [];
   tree = render(props(multiline));
@@ -535,7 +530,8 @@ for (const platform of ["android", "ios"] as const) {
     body(tree)?.props.onPress();
     tree = renderPlatform();
     check(tree, "expanded", undefined);
-    assert.ok(words(tree).includes("common.less"));
+    assert.equal(words(noteOf(tree)), rejectedMultilineNote);
+    assert.equal(words(tree).includes("common.more"), false);
     if (status === "disputed") assert.ok(words(tree).includes("در ماندهٔ حساب حساب نمی‌شود."));
     body(tree)?.props.onPress();
     tree = renderPlatform(true);

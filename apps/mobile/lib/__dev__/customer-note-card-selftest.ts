@@ -254,6 +254,8 @@ async function main() {
       f.measure(4);
       const disclosure = f.byId("customer-note-disclosure")!;
       assert.ok(disclosure);
+      assert.ok(nodes(disclosure).includes(f.byId("customer-note-value")!));
+      assert.equal(disclosure.props.accessibilityState.expanded, false);
       assert.ok(words(disclosure).includes(language.tIn(locale, "common.more")));
       assert.ok(
         !nodes(disclosure).some((node) => node.type === "Icon"),
@@ -262,12 +264,16 @@ async function main() {
       disclosure.props.onPress();
       f.render();
       assert.equal(f.byId("customer-note-value")!.props.numberOfLines, undefined);
-      assert.ok(
-        words(f.byId("customer-note-disclosure")).includes(language.tIn(locale, "common.less")),
-      );
-      f.byId("customer-note-disclosure")!.props.onPress();
+      const expanded = f.byId("customer-note-disclosure")!;
+      assert.equal(words(expanded), longNote);
+      assert.equal(expanded.props.accessibilityState.expanded, true);
+      assert.equal(expanded.props.accessibilityHint, language.tIn(locale, "customerNote.collapse"));
+      expanded.props.onPress();
       f.render();
       assert.equal(f.byId("customer-note-value")!.props.numberOfLines, 3);
+      assert.ok(
+        words(f.byId("customer-note-disclosure")).includes(language.tIn(locale, "common.more")),
+      );
 
       f.render({ details: detailsFor("Exactly three lines fit.") });
       f.measure(3);
@@ -309,7 +315,7 @@ async function main() {
       scenarios++;
     }
   console.log(
-    `PASS customer note card: measured more/less, short notes, system type/resize, edit placement and view-only roles in ${scenarios} platform/language cases`,
+    `PASS customer note card: tap to expand and collapse, short notes, system type/resize, edit placement and view-only roles in ${scenarios} platform/language cases`,
   );
 
   for (const platform of ["ios", "android"] as const)

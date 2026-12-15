@@ -149,13 +149,8 @@ a{color:inherit;text-decoration:none;}
 .rnoterow{display:flex;align-items:baseline;gap:6px;min-width:0;margin-top:5px;}
 .rnote{flex:1;min-width:0;font-size:13px;line-height:18px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .rmore{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--ink);cursor:pointer;}
-/* Expanded: the row opens, the note wraps, and the "more"/"less" cue flows
-   INLINE at the end of the text — a block container with inline children, so the
-   cue trails the last word instead of floating in a baseline-aligned column to
-   the right of line 1 (which is what the flex sibling did). */
-.row.open .rnoterow{display:block;}
-.row.open .rnote{display:inline;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word;}
-.row.open .rmore{display:inline;margin-inline-start:6px;}
+.row[aria-expanded=true] .rnote{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word;}
+.row[aria-expanded=true] .rmore{display:none;}
 /* Every row darkens on press (parity with the app's rows), whether or not it
    expands; hover + pointer only on a clipped row that can open. The --hair icon
    chip stays visible on the lighter active tint. */
@@ -272,16 +267,16 @@ a{color:inherit;text-decoration:none;}
   document.addEventListener('touchstart', function(){}, {passive:true});
   // hshow/hhide are COUNT-FREE on purpose: the settled count lives only on
   // the statement card's trust line (repeating it here read redundant).
-  var L = lang === "ps" ? {"owe": "پوروړی دی", "credit": "طلبکار دی", "settled": "حساب یې تصفیه شوی", "tx": "راکړې ورکړې", "empty": "تر اوسه راکړه ورکړه نشته.", "err": "کاټه پورته نه شوه.", "debt": "ورکړل", "payment": "ترلاسه کړل", "tag": "Powered by", "more": "نور", "less": "لږ", "hshow": "تصفیه شوې مخینه وګورئ ({n})", "hhide": "تصفیه شوې مخینه پټه کړئ", "seton": "تصفیه شو · {d}", "bill": "د {d} نېټې بل", "dl": "د PDF په بڼه خوندي کړئ"} : rtl ? {
+  var L = lang === "ps" ? {"owe": "پوروړی دی", "credit": "طلبکار دی", "settled": "حساب یې تصفیه شوی", "tx": "راکړې ورکړې", "empty": "تر اوسه راکړه ورکړه نشته.", "err": "کاټه پورته نه شوه.", "debt": "ورکړل", "payment": "ترلاسه کړل", "tag": "Powered by", "more": "نور", "hshow": "تصفیه شوې مخینه وګورئ ({n})", "hhide": "تصفیه شوې مخینه پټه کړئ", "seton": "تصفیه شو · {d}", "bill": "د {d} نېټې بل", "dl": "د PDF په بڼه خوندي کړئ"} : rtl ? {
     owe:"قرضدار است", credit:"طلبکار است", settled:"تصفیه شده",
     tx:"معاملات", empty:"معامله‌ای نیست", err:"بارگذاری ناموفق بود",
-    debt:"دادم", payment:"گرفتم", tag:"Powered by", more:"بیشتر", less:"کمتر",
+    debt:"دادم", payment:"گرفتم", tag:"Powered by", more:"بیشتر",
     hshow:"دیدن سابقهٔ تصفیه‌شده ({n})", hhide:"پنهان کردن سابقهٔ تصفیه‌شده",
     seton:"تصفیه شد · {d}", bill:"بل مورخ {d}", dl:"ذخیرهٔ PDF"
   } : {
     owe:"owes", credit:"is owed", settled:"is settled",
     tx:"Transactions", empty:"No transactions yet.", err:"Couldn't load this ledger.",
-    debt:"I gave", payment:"I received", tag:"Powered by", more:"more", less:"less",
+    debt:"I gave", payment:"I received", tag:"Powered by", more:"more",
     hshow:"View settled history ({n})", hhide:"Hide settled history",
     seton:"Settled · {d}", bill:"Bill dated {d}", dl:"Save as PDF"
   };
@@ -368,23 +363,32 @@ a{color:inherit;text-decoration:none;}
   } : {
     pre_link:'Before this shared account',closed_shared:'Earlier shared account',balance:'Historical balance',note:'These earlier records do not add to the current balance.'
   };
-  // Note + cue on one line. Only notes that actually overflow the single
-  // line become tap-to-expand (a "more"/"less" cue, measured — not guessed).
+  // Only clipped notes get a "more" cue. The whole row toggles the note.
   function wireNotes(el){
     el.querySelectorAll('.rnote').forEach(function(n){
       if(n.scrollWidth > n.clientWidth + 1 && !n.nextElementSibling){
         var row = n.closest('.row');
         row.setAttribute('role','button'); row.tabIndex = 0;
+        row.setAttribute('aria-expanded', 'false');
         var m = document.createElement('span');
         m.className = 'rmore'; m.textContent = L.more;
         n.insertAdjacentElement('afterend', m);
       }
     });
   }
+  function toggleNote(ev){
+    if(ev.type === 'keydown' && ev.key !== 'Enter' && ev.key !== ' ') return;
+    var row = ev.target.closest('.row[aria-expanded]');
+    if(!row) return;
+    if(ev.type === 'keydown') ev.preventDefault();
+    row.setAttribute('aria-expanded', row.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+  }
   fetch(apiBase + '/v1/shared/' + {{.Token}})
     .then(function(r){ if(!r.ok) throw 0; return r.json(); })
     .then(function(payload){
       var container = document.getElementById('entries');
+      container.addEventListener('click', toggleNote);
+      container.addEventListener('keydown', toggleNote);
       var sectioned = payload && (payload.v === 2 || payload.v === 3);
       var groups = sectioned ? payload.currencies : [payload];
       if(!Array.isArray(groups) || !groups.length) throw new Error('invalid bill');
@@ -493,17 +497,9 @@ a{color:inherit;text-decoration:none;}
         archived.innerHTML = historyHtml;
         container.appendChild(archived);
         wireNotes(archived);
-        archived.addEventListener('click', function(ev){
-          var r=ev.target.closest('.row[role="button"]'); if(!r) return;
-          var open=r.classList.toggle('open'), cue=r.querySelector('.rmore'); if(cue) cue.textContent=open?L.less:L.more;
-        });
-        archived.addEventListener('keydown', function(ev){
-          if(ev.key!=='Enter' && ev.key!==' ') return;
-          var r=ev.target.closest('.row[role="button"]'); if(!r) return; ev.preventDefault();
-          var open=r.classList.toggle('open'), cue=r.querySelector('.rmore'); if(cue) cue.textContent=open?L.less:L.more;
-        });
       });
       expandAll.push(function(){ if(!open){ open = true; render(); } });
+      });
       // Save as PDF. Revealed only now, because until render() has run the
       // page is three skeleton bars and printing them would be worse than
       // offering nothing.
@@ -513,19 +509,6 @@ a{color:inherit;text-decoration:none;}
       // which under the paper rule is the one thing this document must never
       // be. So force it open, re-render, and print on the next frame once the
       // browser has laid the new rows out.
-      el.addEventListener('click', function(ev){
-        var r = ev.target.closest('.row[role="button"]'); if(!r) return;
-        var o = r.classList.toggle('open');
-        var m = r.querySelector('.rmore'); if(m){ m.textContent = o ? L.less : L.more; }
-      });
-      el.addEventListener('keydown', function(ev){
-        if(ev.key !== 'Enter' && ev.key !== ' ') return;
-        var r = ev.target.closest('.row[role="button"]'); if(!r) return;
-        ev.preventDefault();
-        var o = r.classList.toggle('open');
-        var m = r.querySelector('.rmore'); if(m){ m.textContent = o ? L.less : L.more; }
-      });
-      });
       var db = document.getElementById('dlbtn');
       if(db){
         document.getElementById('dllabel').textContent = L.dl;

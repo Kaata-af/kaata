@@ -124,9 +124,8 @@ export const EntryRow = memo(function EntryRow(props: {
   // A tap expands the note and review/author details. The exact date and time
   // stay visible in both states, including while selecting tallies.
   // Closed rows keep a one-line note at standard text sizes.
-  // Larger system text keeps the complete note visible. The note only
-  // expands once we've measured that it actually overflows (`clipped`), so a
-  // short note never grows a "less" cue.
+  // Larger system text keeps the complete note visible. Only measured
+  // overflow gets a "more" cue, and only while the note is collapsed.
   const [noteMeasurement, setNoteMeasurement] = useState<{
     key: string;
     clipped: boolean;
@@ -400,20 +399,12 @@ export const EntryRow = memo(function EntryRow(props: {
             </View>
             {note ? (
               expanded ? (
-                // Expanded: the full note renders as a single text block, with the
-                // "less" cue flowing INLINE at the very end of the text. A nested
-                // <Text> stays in the text flow, so the cue trails the last word
-                // instead of floating in a baseline-aligned column to the right of
-                // the first line (which is what a flex sibling did — and a
-                // multi-line flex child under alignItems:'baseline' also clipped the
-                // text on Android). A plain block <Text> wraps cleanly, every line.
+                // A block keeps multiline notes from clipping on Android.
                 <Text
                   style={[styles.noteBlock, textDir(isRTL), excluded && excludedNoteStyle]}
                   accessibilityLabel={note}
                 >
                   {note}
-                  {"  "}
-                  <Text style={styles.more}>{t("common.less")}</Text>
                 </Text>
               ) : (
                 // Collapsed: the note clamps to ONE line and the "more" cue trails
@@ -733,10 +724,6 @@ const styles = StyleSheet.create({
   // truncating <Text>, so the cue stays inline at the end of the clamped line.
   // minWidth:0 lets it shrink below the note's intrinsic width on every engine.
   noteFlex: { flex: 1, minWidth: 0 },
-  // Expanded note: a free-flowing block (no flex / no baseline row), so a
-  // multi-line note renders every line and the inline "less" cue trails the
-  // last word. Same type as `note` minus the flex:1 (which would stretch a
-  // child of the column-direction `middle` view vertically).
   noteBlock: {
     marginTop: 5,
     fontSize: 16,

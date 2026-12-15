@@ -128,6 +128,16 @@ export function CustomerNoteCard(props: {
     }
   };
   const hasHistory = details.history.length > 0;
+  const noteValue = (
+    <Text
+      testID="customer-note-value"
+      accessibilityLabel={details.note ?? t("customerNote.cleared")}
+      style={[styles.value, textDir(isRTL), !details.note && styles.cleared]}
+      numberOfLines={expanded ? undefined : 3}
+    >
+      {details.note ?? t("customerNote.cleared")}
+    </Text>
+  );
   return (
     <View testID="customer-note" style={styles.card}>
       <View
@@ -161,14 +171,25 @@ export function CustomerNoteCard(props: {
           setWidth((before) => (before === nextWidth ? before : nextWidth));
         }}
       >
-        <Text
-          testID="customer-note-value"
-          accessibilityLabel={details.note ?? t("customerNote.cleared")}
-          style={[styles.value, textDir(isRTL), !details.note && styles.cleared]}
-          numberOfLines={expanded ? undefined : 3}
-        >
-          {details.note ?? t("customerNote.cleared")}
-        </Text>
+        {clipped ? (
+          <Pressable
+            testID="customer-note-disclosure"
+            accessibilityRole="button"
+            accessibilityLabel={details.note ?? undefined}
+            accessibilityHint={t(expanded ? "customerNote.collapse" : "customerNote.expand")}
+            accessibilityState={{ expanded }}
+            onPress={() => {
+              if (current()) setExpandedKey(expanded ? null : identity);
+            }}
+          >
+            {noteValue}
+            {!expanded ? (
+              <Text style={[styles.link, styles.more, textDir(isRTL)]}>{t("common.more")}</Text>
+            ) : null}
+          </Pressable>
+        ) : (
+          noteValue
+        )}
         {details.note && measurement?.key !== measureKey ? (
           <Text
             key={measureKey}
@@ -186,20 +207,6 @@ export function CustomerNoteCard(props: {
           </Text>
         ) : null}
       </View>
-      {clipped ? (
-        <Pressable
-          testID="customer-note-disclosure"
-          accessibilityRole="button"
-          accessibilityLabel={t(expanded ? "customerNote.collapse" : "customerNote.expand")}
-          accessibilityState={{ expanded }}
-          onPress={() => {
-            if (current()) setExpandedKey(expanded ? null : identity);
-          }}
-          style={[styles.disclosure, { alignSelf: isRTL ? "flex-end" : "flex-start" }]}
-        >
-          <Text style={styles.link}>{t(expanded ? "common.less" : "common.more")}</Text>
-        </Pressable>
-      ) : null}
       <View style={[styles.footer, rowDir(isRTL)]}>
         <View testID="customer-note-attribution" style={styles.attribution}>
           {details.author && details.author.eventId !== details.updated?.eventId ? (
@@ -414,12 +421,7 @@ const styles = StyleSheet.create({
   },
   measure: { position: "absolute", top: 0, left: 0, right: 0, opacity: 0 },
   cleared: { color: colors.textSubtle },
-  disclosure: {
-    minHeight: TOUCH_MIN,
-    justifyContent: "center",
-    paddingHorizontal: 4,
-    marginHorizontal: -4,
-  },
+  more: { marginTop: 6 },
   link: { fontSize: 12, fontFamily: fonts.sansMedium, color: colors.textSubtle },
   footer: { alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 6 },
   attribution: { flexGrow: 1, flexBasis: 180, minWidth: 0, gap: 3 },

@@ -1623,6 +1623,7 @@ async function main() {
       assert.equal(dateField(f), undefined, "new tallies keep Date collapsed by default");
       assert.equal(moreOptions(f).props.accessibilityRole, "button");
       assert.equal(moreOptions(f).props.accessibilityLabel, "entry.more.show");
+      assert.ok(words(moreOptions(f)).includes("entry.more.show"));
       assert.equal(moreOptions(f).props.accessibilityState.expanded, false);
       assert.ok(
         nodes(f.hooks.tree).indexOf(f.input()) < nodes(f.hooks.tree).indexOf(f.note()) &&
@@ -1634,6 +1635,7 @@ async function main() {
       f.render();
       assert.equal(f.calculator()!.props.visible, false, "Show more closes the amount keypad");
       assert.equal(moreOptions(f).props.accessibilityLabel, "entry.more.hide");
+      assert.equal(words(moreOptions(f)), "", "The expanded toggle only shows the chevron");
       assert.equal(moreOptions(f).props.accessibilityState.expanded, true);
       const newFields = nodes(f.hooks.tree);
       assert.ok(
@@ -1658,7 +1660,7 @@ async function main() {
       assert.equal(dateField(f).props.expanded, false);
       moreOptions(f).props.onPress();
       f.render();
-      assert.equal(dateField(f), undefined, "Show less removes the optional date field");
+      assert.equal(dateField(f), undefined, "Collapsing hides the optional date field");
       showDate(f);
       assert.equal(dateField(f).props.value, chosen, "reopening options preserves the chosen day");
       assert.equal(dateField(f).props.expanded, false, "reopening options leaves its popup closed");
