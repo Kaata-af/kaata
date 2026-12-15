@@ -1,171 +1,279 @@
-import { money, type CurrencyBalance } from "./model";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useI18n, type Lang } from "../../lib/i18n";
+import { getWebSession, isSameWebSession, WebApiError } from "../../lib/web-auth";
+import {
+  buildWebBill,
+  canPreviewWebBill,
+  createWebBillLink,
+  WebBillError,
+} from "../../lib/web-bill";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
-import { useId } from "react";
-import { useI18n } from "../../lib/i18n";
+import type { CurrencyBalance } from "./model";
+import {
+  whatsAppReminderMessage,
+  whatsAppReminderURL,
+  type WhatsAppReminderBill,
+} from "./whatsapp-message";
+import "./WhatsAppReminder.css";
 
 const copy = {
   en: {
     button: "WhatsApp reminder",
+    preparing: "Preparing reminder…",
+    withBill:
+      "Includes a permanent bill link. Anyone with the link can see the bill and its entry notes.",
     unavailable: "Reconnect and refresh your Kaata before sending this reminder.",
-    greeting: "Salaam {name}.",
-    theyOweHeader: "Your kaata at {shop}:",
-    theyOweAmount: "🔴 You owe: −{amount} {currency}",
-    theyOweCta: "Please settle when you can.",
-    youOweHeader: "Our kaata:",
-    youOweAmount: "🟢 I owe you: +{amount} {currency}",
-    youOweCta: "I will settle soon.",
-    settled: "🤝 Settled.",
-    currencySettled: "🤝 {currency}: settled.",
-    settledCta: "Thank you.",
-    footer: "— Sent via https://kaata.af",
+    changed: "This customer or bill changed. Refresh your Kaata and try again.",
+    open: "Open WhatsApp",
+    copy: "Copy message",
+    copied: "Message copied.",
+    manual: "Select and copy the message below.",
+    message: "Reminder message",
   },
   fa: {
     button: "یادآوری در واتساپ",
+    preparing: "یادآوری آماده می‌شود…",
+    withBill:
+      "لینک دایمی بیل ضمیمه می‌شود. هر کسی که لینک را داشته باشد می‌تواند بیل و یادداشت‌های ثبت را ببیند.",
     unavailable: "برای فرستادن یادآوری، به انترنت وصل شوید و کاتا را تازه کنید.",
-    greeting: "سلام {name}.",
-    theyOweHeader: "کاتای شما با {shop}:",
-    theyOweAmount: "🔴 قرض شما: −{amount} {currency}",
-    theyOweCta: "لطفاً وقتی توانستید تصفیه کنید.",
-    youOweHeader: "کاتای ما:",
-    youOweAmount: "🟢 قرضدار تان هستم: +{amount} {currency}",
-    youOweCta: "به‌زودی تصفیه می‌کنم.",
-    settled: "🤝 حساب ما تصفیه شد.",
-    currencySettled: "🤝 {currency}: تصفیه شده.",
-    settledCta: "تشکر.",
-    footer: "— فرستاده‌شده از طریق https://kaata.af",
+    changed: "جزئیات مشتری یا بیل تغییر کرده است. کاتا را تازه کنید و دوباره کوشش کنید.",
+    open: "باز کردن واتساپ",
+    copy: "کاپی پیام",
+    copied: "پیام کاپی شد.",
+    manual: "پیام زیر را انتخاب و کاپی کنید.",
+    message: "پیام یادآوری",
   },
   ps: {
     button: "په واټساپ کې یادونه",
+    preparing: "یادونه چمتو کېږي…",
+    withBill: "د بل دایمي لینک ورسره شته. هر څوک چې لینک ولري، بل او د ثبت یادښتونه لیدلی شي.",
     unavailable: "د یادونې لېږلو لپاره انټرنېټ سره ونښلئ او کاتا تازه کړئ.",
-    greeting: "سلام {name}.",
-    theyOweHeader: "له {shop} سره ستاسو کاټه:",
-    theyOweAmount: "🔴 ستاسو پور: −{amount} {currency}",
-    theyOweCta: "مهرباني وکړئ چې وس مو وشو، حساب تصفیه کړئ.",
-    youOweHeader: "زموږ کاتا:",
-    youOweAmount: "🟢 ستاسو پر ما پور: +{amount} {currency}",
-    youOweCta: "ژر به حساب تصفیه کړم.",
-    settled: "🤝 تصفیه شو.",
-    currencySettled: "🤝 {currency}: تصفیه شوی.",
-    settledCta: "مننه.",
-    footer: "— د https://kaata.af له لارې لېږل شوی",
+    changed: "د پېرودونکي یا بل معلومات بدل شوي دي. کاتا تازه کړئ او بیا هڅه وکړئ.",
+    open: "واټساپ پرانیزئ",
+    copy: "پیغام کاپي کړئ",
+    copied: "پیغام کاپي شو.",
+    manual: "لاندې پیغام وټاکئ او کاپي یې کړئ.",
+    message: "د یادونې پیغام",
   },
-} as const;
+} satisfies Record<Lang, Record<string, string>>;
 
-type Lang = keyof typeof copy;
-
-function format(template: string, values: Record<string, string>) {
-  return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? "");
-}
-
-function reminderMessage(
-  lang: Lang,
-  person: WebPerson,
-  shop: string,
-  balances: readonly CurrencyBalance[],
-) {
-  const c = copy[lang];
-  const lines = [format(c.greeting, { name: person.name }), ""];
-  const amount = (value: bigint) => money(value < 0n ? -value : value);
-
-  if (balances.length === 1) {
-    const balance = balances[0];
-    if (balance.balance > 0n) {
-      lines.push(
-        format(c.theyOweHeader, { shop }),
-        format(c.theyOweAmount, { amount: amount(balance.balance), currency: balance.currency }),
-        "",
-        c.theyOweCta,
-      );
-    } else if (balance.balance < 0n) {
-      lines.push(
-        c.youOweHeader,
-        format(c.youOweAmount, { amount: amount(balance.balance), currency: balance.currency }),
-        "",
-        c.youOweCta,
-      );
-    } else {
-      lines.push(c.settled, "", c.settledCta);
-    }
-  } else {
-    lines.push(format(c.theyOweHeader, { shop }));
-    for (const balance of balances) {
-      lines.push(
-        balance.balance === 0n
-          ? format(c.currencySettled, { currency: balance.currency })
-          : format(balance.balance > 0n ? c.theyOweAmount : c.youOweAmount, {
-              amount: amount(balance.balance),
-              currency: balance.currency,
-            }),
-      );
-    }
-    lines.push("");
-    if (balances.some((balance) => balance.balance > 0n)) lines.push(c.theyOweCta);
-    if (balances.some((balance) => balance.balance < 0n)) lines.push(c.youOweCta);
-    if (balances.every((balance) => balance.balance === 0n)) lines.push(c.settledCta);
-  }
-
-  lines.push("", c.footer);
-  return lines.join("\n");
-}
-
-export function WhatsAppReminder({
-  ledger,
-  person,
-  balances,
-  ready,
-}: {
+type Props = {
   ledger: WebLedger;
   person: WebPerson;
   balances: readonly CurrencyBalance[];
   ready: boolean;
-}) {
-  const { lang } = useI18n();
-  const unavailableId = useId();
-  if (person.read_only_reason === "shared_tab") return null;
+};
 
-  const hasHistory = (entries: readonly WebLedger["entries"][number][]) =>
+export function WhatsAppReminder(props: Props) {
+  const { lang } = useI18n();
+  const { ledger, person, balances, ready } = props;
+  if (person.read_only_reason === "shared_tab" || !balances.length) return null;
+  const hasHistory = (entries: WebLedger["entries"]) =>
     entries.some(
       (entry) =>
         entry.relationship_id === person.relationship_id &&
         !entry.is_deleted &&
         entry.disputed_at == null,
     );
-  const hasPersonHistory =
-    hasHistory(ledger.entries) || hasHistory(ledger.shared_private_entries ?? []);
-  const hasBalance = balances.some((balance) => balance.balance !== 0n);
-  if (!hasPersonHistory && !hasBalance) return null;
+  if (
+    balances.every(({ balance }) => balance === 0n) &&
+    !hasHistory(ledger.entries) &&
+    !hasHistory(ledger.shared_private_entries ?? [])
+  )
+    return null;
 
+  // An updated recipient, changed setting or sign-out invalidates any draft
+  // that was prepared using the previous customer details.
+  const scope = JSON.stringify([
+    ledger.vault_id,
+    ledger.name,
+    person.relationship_id,
+    person.name,
+    person.phone_e164,
+    ledger.bill_links_enabled,
+    canPreviewWebBill(person),
+    lang,
+    ready,
+  ]);
+  return <ReminderControl key={scope} {...props} lang={lang} />;
+}
+
+type Attempt = { controller: AbortController; tab: Window | null };
+type Draft = { href: string; message: string; opened: boolean };
+
+function ReminderControl({ ledger, person, balances, ready, lang }: Props & { lang: Lang }) {
   const c = copy[lang];
-  const phone = person.phone_e164?.replace(/\D/g, "") ?? "";
-  const validPhone = /^[1-9]\d{6,14}$/.test(phone);
-  const message = reminderMessage(lang, person, ledger.name, balances);
-  const destination = validPhone ? `https://wa.me/${phone}` : "https://wa.me/";
-  const href = `${destination}?text=${encodeURIComponent(message)}`;
+  const hintId = useId();
+  const active = useRef<Attempt | null>(null);
+  const draftField = useRef<HTMLTextAreaElement>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [refreshNeeded, setRefreshNeeded] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"copied" | "manual" | "">("");
+  const linksEnabled = ledger.bill_links_enabled === true;
+  const canAttach = linksEnabled && canPreviewWebBill(person);
+  const hint = ready ? (canAttach ? c.withBill : undefined) : c.unavailable;
 
-  return ready ? (
-    <a
-      className="workspace-button workspace-whatsapp"
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-    >
-      <WhatsAppGlyph />
-      {c.button}
-    </a>
-  ) : (
-    <button
-      type="button"
-      className="workspace-button workspace-whatsapp"
-      disabled
-      aria-describedby={unavailableId}
-      title={c.unavailable}
-    >
-      <WhatsAppGlyph />
-      {c.button}
-      <span className="sr-only" id={unavailableId}>
-        {c.unavailable}
-      </span>
-    </button>
+  useLayoutEffect(
+    () => () => {
+      const attempt = active.current;
+      active.current = null;
+      attempt?.controller.abort();
+      attempt?.tab?.close();
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (copyStatus !== "manual") return;
+    draftField.current?.focus();
+    draftField.current?.select();
+  }, [copyStatus]);
+
+  async function openReminder() {
+    const session = getWebSession();
+    if (!ready || active.current || !session) return;
+    const controller = new AbortController();
+    const attempt: Attempt = { controller, tab: null };
+    active.current = attempt;
+    setPreparing(true);
+    setDraft(null);
+    setCopyStatus("");
+    setRefreshNeeded(false);
+
+    try {
+      // Reserve the tab during the click so popup blockers cannot swallow the
+      // handoff after the bill request. The fallback link covers blocked tabs.
+      attempt.tab = window.open("about:blank", "_blank");
+      if (attempt.tab) {
+        attempt.tab.opener = null;
+        attempt.tab.document.title = "Kaata";
+        attempt.tab.document.documentElement.lang = lang;
+        attempt.tab.document.documentElement.dir = lang === "en" ? "ltr" : "rtl";
+        attempt.tab.document.body.textContent = c.preparing;
+      }
+    } catch {
+      attempt.tab?.close();
+      attempt.tab = null;
+    }
+
+    const timer = window.setTimeout(() => controller.abort(), 8_000);
+    let bill: WhatsAppReminderBill = { status: linksEnabled ? "unavailable" : "disabled" };
+    try {
+      if (canAttach) {
+        const reviewed = buildWebBill(ledger, person.relationship_id, lang);
+        const url = await createWebBillLink(
+          session,
+          ledger.vault_id,
+          person.relationship_id,
+          lang,
+          reviewed,
+          controller.signal,
+          person.phone_e164,
+        );
+        bill = { status: "ready", url };
+      }
+    } catch (error) {
+      const changed =
+        (error instanceof WebBillError && ["stale", "unavailable"].includes(error.code)) ||
+        (error instanceof WebApiError && [401, 403, 404, 410].includes(error.status));
+      if (changed) {
+        if (active.current === attempt) {
+          active.current = null;
+          attempt.tab?.close();
+          setPreparing(false);
+          setRefreshNeeded(true);
+        }
+        return;
+      }
+    } finally {
+      window.clearTimeout(timer);
+    }
+
+    // A timeout may still produce a usable balance-only draft. A customer
+    // switch or credential change cancels the handoff entirely.
+    if (active.current !== attempt) return;
+    active.current = null;
+    setPreparing(false);
+    if (!isSameWebSession(getWebSession(), session)) {
+      attempt.tab?.close();
+      return;
+    }
+
+    const input = { lang, person, shop: ledger.name, balances, bill };
+    const message = whatsAppReminderMessage(input);
+    const href = whatsAppReminderURL(input);
+    let opened = false;
+    try {
+      if (attempt.tab && !attempt.tab.closed) {
+        attempt.tab.location.replace(href);
+        opened = true;
+      }
+    } catch {
+      attempt.tab?.close();
+    }
+    setDraft({ href, message, opened });
+  }
+
+  async function copyMessage() {
+    if (!draft) return;
+    try {
+      await navigator.clipboard.writeText(draft.message);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("manual");
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="workspace-button workspace-whatsapp"
+        disabled={!ready || preparing}
+        aria-busy={preparing}
+        aria-describedby={hint ? hintId : undefined}
+        title={hint}
+        onClick={() => void openReminder()}
+      >
+        <WhatsAppGlyph />
+        {preparing ? c.preparing : c.button}
+      </button>
+      {hint && (
+        <span className="sr-only" id={hintId}>
+          {hint}
+        </span>
+      )}
+      {refreshNeeded && (
+        <p className="workspace-reminder-followup" role="alert">
+          {c.changed}
+        </p>
+      )}
+      {draft && (
+        <div className="workspace-reminder-followup">
+          <div className="workspace-reminder-links">
+            {!draft.opened && (
+              <a href={draft.href} target="_blank" rel="noreferrer">
+                {c.open}
+              </a>
+            )}
+            <button type="button" onClick={() => void copyMessage()}>
+              {c.copy}
+            </button>
+            {copyStatus && <span role="status">{c[copyStatus]}</span>}
+          </div>
+          {copyStatus === "manual" && (
+            <textarea
+              ref={draftField}
+              aria-label={c.message}
+              readOnly
+              rows={4}
+              value={draft.message}
+            />
+          )}
+        </div>
+      )}
+    </>
   );
 }
 

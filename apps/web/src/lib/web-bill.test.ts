@@ -184,6 +184,23 @@ test("publication requires a fresh authorized read of the exact preview and hono
     "/v1/shared",
   ]);
 
+  const previousPhone = book.people[0].phone_e164;
+  book.people[0] = { ...book.people[0], phone_e164: "+93700000009" };
+  await assert.rejects(
+    createWebBillLink(
+      session,
+      book.vault_id,
+      customer.relationship_id,
+      "en",
+      reviewed,
+      signal,
+      previousPhone,
+    ),
+    { message: "stale" },
+  );
+  assert.deepEqual(requests.splice(0), ["/v1/shared/capabilities", "/v1/sync/ledger"]);
+  book.people[0] = { ...book.people[0], phone_e164: previousPhone };
+
   responseURL = `https://kaata.af.evil.example/v2/${token}`;
   await assert.rejects(publish(), { message: "publish_failed" });
   assert.equal(requests.splice(0).at(-1), "/v1/shared");

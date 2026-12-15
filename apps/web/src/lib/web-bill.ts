@@ -140,6 +140,7 @@ export async function createWebBillLink(
   locale: Lang,
   reviewed: MultiCurrencyBill,
   signal: AbortSignal,
+  expectedPhone?: string | null,
 ): Promise<string> {
   function ensureCurrent() {
     signal.throwIfAborted();
@@ -167,6 +168,13 @@ export async function createWebBillLink(
   ensureCurrent();
   if (ledger.vault_id !== vaultID || ledger.bill_links_enabled !== true)
     throw new WebBillError("unavailable");
+  if (
+    expectedPhone !== undefined &&
+    ledger.people.find((person) => person.relationship_id === personID)?.phone_e164 !==
+      expectedPhone
+  ) {
+    throw new WebBillError("stale");
+  }
   const snapshot = buildWebBill(ledger, personID, locale, reviewed.generated_at);
   const body = JSON.stringify(snapshot);
   if (body !== JSON.stringify(reviewed)) throw new WebBillError("stale");

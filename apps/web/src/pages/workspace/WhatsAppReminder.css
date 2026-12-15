@@ -1,0 +1,29 @@
+.workspace-reminder-followup {
+  flex-basis: 100%;
+  color: var(--workspace-muted);
+  font-size: 12px;
+}
+
+.workspace-reminder-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 12px;
+}
+
+.workspace-reminder-links :is(a, button) {
+  padding-block: 6px;
+  color: #0a5a46;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.workspace-reminder-followup textarea {
+  width: 100%;
+  margin-block-start: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
