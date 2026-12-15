@@ -36,6 +36,44 @@ export const DEFAULT_CUSTOMER_SEARCH: CustomerListPreference = {
   direction: "all",
 };
 
+// Pins are personal Home preferences, independent of currency and filter resets.
+export function customerPinsKey(accountId: string | null, vaultId: string): string {
+  return `customer_pins:${accountId ?? "local"}:${vaultId}`;
+}
+
+export function parseCustomerPins(raw: string | null): ReadonlySet<string> {
+  try {
+    const ids: unknown = raw && JSON.parse(raw);
+    if (Array.isArray(ids)) {
+      return new Set(ids.filter((id) => typeof id === "string" && id.length > 0));
+    }
+  } catch {
+    // A damaged preference must never prevent Home from opening.
+  }
+  return new Set();
+}
+
+/** Keep the chosen sort within each section. A pinned settled customer appears
+ * once at the top and keeps its actual settled status and balance. */
+export function homeCustomerSections<T extends PersonWithBalance>(
+  matches: readonly T[],
+  pinnedIds: ReadonlySet<string>,
+  settledIds: ReadonlySet<string>,
+) {
+  const pinned: T[] = [];
+  const active: T[] = [];
+  const settled: T[] = [];
+  for (const person of matches) {
+    if (pinnedIds.has(person.id)) pinned.push(person);
+    else if (settledIds.has(person.id)) settled.push(person);
+    else active.push(person);
+  }
+  return {
+    activeHomePeople: pinned.length ? [...pinned, ...active] : active,
+    settledHomePeople: settled,
+  };
+}
+
 /** Empty selection means All. Selecting several groups matches any of them. */
 export function selectedCustomerGroupIds(filter: CustomerGroupFilter): string[] {
   if (filter === "all" || filter === "ungrouped") return [];

@@ -959,6 +959,34 @@ async function settledHomeAccounts() {
   );
   const swipeRows = nodes(homeSwipe()).filter((node) => node.type === "PersonRow");
   assert.equal(swipeRows.at(-1)!.props.person.id, "settled", "Settled accounts follow active rows");
+  const pinAction = async (label: string) => {
+    const row = homeRows().find((item) => item.props.person.id === "settled")!;
+    row.props.onLongPress(row.props.person);
+    render();
+    const menu = homeNodes().find((item) => item.type === "BottomSheet" && item.props.visible)!;
+    const action = menu.props.actions.find((item: any) => item.label === label);
+    assert.ok(action);
+    menu.props.onDismiss();
+    render();
+    await action.onPress();
+    await flush();
+  };
+  await pinAction("home.pinCustomer");
+  assert.equal(searchIds()[0], "settled");
+  assert.equal(disclosure(), undefined, "A pinned settled customer is listed only once");
+  assert.deepEqual(ids(), [...activeIds, "settled"].sort());
+  await reload();
+  await flush();
+  assert.equal(searchIds()[0], "settled", "Pins survive a full Home refresh");
+  assert.equal(homeRows()[0].props.pinned, true);
+  assert.deepEqual(
+    homeNodes().find((node) => node.type === "HomeBalanceSummary")!.props.balances,
+    completeBalances.balances,
+    "Pinning never moves money between sections or changes totals",
+  );
+  await pinAction("home.unpinCustomer");
+  assert.equal(disclosure().props.count, 1);
+  assert.equal(searchIds().at(-1), "settled");
   disclosure().props.onToggle();
   render();
 

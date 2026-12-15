@@ -2625,6 +2625,9 @@ async function main() {
     const staleRemove = menu.props.actions.find(
       (action: any) => action.label === "common.remove",
     ).onPress;
+    const stalePin = menu.props.actions.find(
+      (action: any) => action.label === "home.pinCustomer",
+    ).onPress;
     staleRemove();
     await flush();
     const confirmation = nodes(tree).find(
@@ -2643,6 +2646,8 @@ async function main() {
     }
     staleEdit();
     staleRemove();
+    await stalePin();
+    assert.ok(![...homePreferenceMeta.keys()].some((key) => key.startsWith("customer_pins:")));
     await confirmation.props.onConfirm();
     await flush();
     assert.equal(
@@ -2945,10 +2950,36 @@ async function main() {
             "Dismissing before did-show clears the focus intent",
           );
         }
-        assert.equal(
-          typeof homeRows()[0].props.onLongPress === "function",
-          nextRole === "owner" || nextRole === "editor",
-        );
+        const customerAction = async (label: string) => {
+          const row = homeRow("fatima");
+          row.props.onLongPress(row.props.person);
+          await flush();
+          const menu = find("BottomSheet")!;
+          assert.equal(menu.props.visible, true);
+          const actions = menu.props.actions;
+          if (nextRole === "viewer" || nextRole === "clerk") {
+            assert.deepEqual(actions.map((item: any) => item.label), [label]);
+          }
+          const action = actions.find((item: any) => item.label === label);
+          assert.ok(action);
+          menu.props.onDismiss();
+          await flush();
+          await action.onPress();
+          await flush();
+        };
+        await customerAction("home.pinCustomer");
+        assert.deepEqual(homeIds(), ["fatima", "ahmad", "pay"]);
+        assert.equal(homeRow("fatima").props.pinned, true);
+        assert.deepEqual(JSON.parse(homePreferenceMeta.get("customer_pins:local:kaata")!), [
+          "fatima",
+        ]);
+        assert.deepEqual(overviewTotals(), { collect: 500, pay: 200 });
+        await changeHomeQuery("Ahmad");
+        assert.deepEqual(homeIds(), ["ahmad"], "A pin cannot bring back a filtered customer");
+        await changeHomeQuery("");
+        assert.equal(homeIds()[0], "fatima");
+        await customerAction("home.unpinCustomer");
+        assert.equal(homeRow("fatima").props.pinned, undefined);
         assert.deepEqual(homeIds(), ["ahmad", "pay", "fatima"]);
         assert.equal(
           resultCounts().length,
@@ -3119,7 +3150,12 @@ async function main() {
     "customer_search:first-account:kaata",
     JSON.stringify({ sort: "amount_asc", group: "family" }),
   );
+  homePreferenceMeta.set(
+    "customer_pins:first-account:kaata",
+    JSON.stringify(["fatima", "ahmad", "ahmad", "removed"]),
+  );
   await flush();
+  assert.equal(homeRow("ahmad").props.pinned, true);
   assert.deepEqual(
     homeIds(),
     ["ahmad"],
@@ -3152,6 +3188,7 @@ async function main() {
     "The second account does not inherit or write the first account's choice",
   );
   assert.deepEqual(homeIds(), ["ahmad", "fatima"]);
+  assert.ok(homeRows().every((row) => !row.props.pinned), "Pins belong to the current account");
   vaultId = "next-kaata";
   peopleByVault.set(vaultId, [{ ...people[0], id: "next-person" }]);
   homePreferenceMeta.set(

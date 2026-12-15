@@ -33,6 +33,7 @@ export const PersonRow = memo(function PersonRow(props: {
   creditStatus?: CreditStatus;
   sharedStatus?: ReturnType<typeof personSharedAccountStatus>;
   isFriend?: boolean;
+  pinned?: boolean;
   showDirection?: boolean;
   selecting?: boolean;
   selected?: boolean;
@@ -112,11 +113,10 @@ export const PersonRow = memo(function PersonRow(props: {
       accessibilityState={
         props.selecting ? { checked: !!props.selected, disabled: !!props.disabled } : undefined
       }
-      // The long-press edit/remove sheet is invisible to assistive tech
-      // without an explicit action — TalkBack exposes this as a custom
-      // action ("activate" stays the plain tap).
+      accessibilityValue={props.pinned ? { text: t("home.customerPinned") } : undefined}
+      // Expose the same customer menu to assistive technology as a long press.
       accessibilityActions={
-        props.onLongPress ? [{ name: "longpress", label: t("common.remove") }] : undefined
+        props.onLongPress ? [{ name: "longpress", label: t("home.customerActions") }] : undefined
       }
       onAccessibilityAction={(e) => {
         if (e.nativeEvent.actionName === "longpress") props.onLongPress?.(person);
@@ -153,6 +153,16 @@ export const PersonRow = memo(function PersonRow(props: {
           </Text>
           {sharedStatus === "joined" ? (
             <SharedAccountBadge name={person.name} fontSize={styles.name.fontSize} />
+          ) : null}
+          {props.pinned ? (
+            <Ionicons
+              name="pin"
+              size={15}
+              color={colors.textSubtle}
+              accessible={false}
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+            />
           ) : null}
         </View>
         <Text style={[styles.sub, textDir(isRTL)]} numberOfLines={largeText ? undefined : 1}>
@@ -249,9 +259,7 @@ const styles = StyleSheet.create({
   selectionRTL: { marginLeft: 12 },
   leftLTR: { marginRight: 12 },
   leftRTL: { marginLeft: 12 },
-  // Name + optional link glyph on one line. The glyph is fixed; the name
-  // shrinks (flexShrink + minWidth:0) so a long name ellipsizes BEFORE the
-  // mark that says the account is shared is pushed out of the row.
+  // A long name shrinks first so both the shared badge and pin stay visible.
   nameRow: { flexDirection: "row", alignItems: "center", gap: 5 },
   nameText: { flexShrink: 1, minWidth: 0 },
   name: {

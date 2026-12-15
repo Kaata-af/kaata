@@ -31,7 +31,7 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import { BottomSheet } from "../components/BottomSheet";
+import { BottomSheet, type SheetAction } from "../components/BottomSheet";
 import { CustomerListOptions } from "../components/CustomerListSheet";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Button } from "../components/Button";
@@ -103,7 +103,10 @@ import { readCustomerGroups, type CustomerGroup } from "../lib/customer-groups";
 import {
   availableCustomerGroupFilter,
   availableCustomerCurrencyFilter,
+  customerPinsKey,
   DEFAULT_CUSTOMER_LIST,
+  homeCustomerSections,
+  parseCustomerPins,
   parseHomeCustomerListPreference,
   selectSearchCustomers,
   selectedCustomerGroupIds,
@@ -153,6 +156,7 @@ const FAB_SIZE = 52;
 // customers through the space where the footer normally sits.
 const HOME_DOCK_SKIRT = TOAST_LIFT + 12;
 const EMPTY_PEOPLE: PersonWithBalance[] = [];
+const EMPTY_PINS: ReadonlySet<string> = new Set();
 const EMPTY_CURRENCIES: string[] = [];
 const EMPTY_SEARCH_RELEVANCE = new Map<string, number>();
 
@@ -256,6 +260,9 @@ export default function HomeScreen() {
   const [groupByPerson, setGroupByPerson] = useState<Record<string, string[]>>({});
   const [savedListPreference, setListPreference] =
     useState<CustomerListPreference>(DEFAULT_CUSTOMER_LIST);
+  const [customerPins, setCustomerPins] = useState<ReadonlySet<string> | null>(null);
+  const pinVersion = useRef(0);
+  const savingPin = useRef(false);
   const [creditByCurrency, setCreditByCurrency] = useState<
     Record<string, Record<string, CreditStatus>>
   >({});
@@ -403,6 +410,7 @@ export default function HomeScreen() {
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
     const prefVersion = preferenceVersion.current;
+    const requestedPinVersion = pinVersion.current;
     const requestedVault = getActiveVaultIdSyncMaybe();
     const requestedAccount = getAccountIdSync();
     let requestedCurrency = getCurrentCurrencyCode();
@@ -438,7 +446,7 @@ export default function HomeScreen() {
           getAppMeta("shop_mode_enabled"),
           requestedVault ? getEnabledCurrencies(requestedVault) : Promise.resolve([]),
         ]);
-      const [groupState, prefRaw, legacySearchRaw, creditPolicies] = await Promise.all([
+      const [groupState, prefRaw, legacySearchRaw, pinsRaw, creditPolicies] = await Promise.all([
         vaultId
           ? readCustomerGroups(vaultId)
           : Promise.resolve({ groups: [], groupByPerson: {}, groupsByPerson: {} }),
@@ -448,6 +456,9 @@ export default function HomeScreen() {
         vaultId
           ? getAppMeta(`customer_search:${requestedAccount ?? "local"}:${vaultId}`)
           : Promise.resolve(null),
+        vaultId
+          ? getAppMeta(customerPinsKey(requestedAccount, vaultId)).catch(() => undefined)
+          : Promise.resolve(undefined),
         vaultId
           ? Promise.all(
               [
@@ -519,6 +530,11 @@ export default function HomeScreen() {
         const preference = parseHomeCustomerListPreference(prefRaw, legacySearchRaw);
         preference.group = availableCustomerGroupFilter(preference.group, groupState.groups);
         setListPreference(preference);
+      }
+      // A ledger refresh can start just before a pin is saved. Never replace
+      // that write with an older read, or overwrite an unreadable preference.
+      if (requestedPinVersion === pinVersion.current) {
+        setCustomerPins(pinsRaw === undefined ? null : parseCustomerPins(pinsRaw));
       }
       setSessionUser(user);
       setActiveVaultIdState(vaultId);
@@ -907,6 +923,8 @@ export default function HomeScreen() {
     [searchMatches, listPreference, groupByPerson, locale],
   );
   const canSelect = canEditPerson && currentPeopleScope;
+  const canPin = currentVaultScope && currentPeopleScope && customerPins !== null;
+  const pinnedPersonIds = canPin ? customerPins : EMPTY_PINS;
   const selecting = selectionMode && canSelect;
   const peopleSearch = usePeopleSearch(customerQuery, currentPeopleScope && !selecting, {
     allowPreview: true,
@@ -921,13 +939,9 @@ export default function HomeScreen() {
     () => new Set(visibleAllPeople.filter(isSettledCustomer).map((person) => person.id)),
     [visibleAllPeople],
   );
-  const activeHomePeople = useMemo(
-    () => homePeople.filter((person) => !settledCustomerIds.has(person.id)),
-    [homePeople, settledCustomerIds],
-  );
-  const settledHomePeople = useMemo(
-    () => homePeople.filter((person) => settledCustomerIds.has(person.id)),
-    [homePeople, settledCustomerIds],
+  const { activeHomePeople, settledHomePeople } = useMemo(
+    () => homeCustomerSections(homePeople, pinnedPersonIds, settledCustomerIds),
+    [homePeople, pinnedPersonIds, settledCustomerIds],
   );
   const settledViewScope = JSON.stringify([
     activeAccountId,
@@ -1004,6 +1018,7 @@ export default function HomeScreen() {
         setSearchFocused(false);
         searchInputRef.current?.blur();
         selectionOwnerActive.current = false;
+        setSheetFor(null);
         homeGeneration.current++;
         setFiltersExpanded(false);
         filterMeasureVersion.current++;
@@ -1168,6 +1183,7 @@ export default function HomeScreen() {
   };
   const homeInteraction = useRef({
     people: homePeopleById,
+    customerPins,
     selecting,
     selectableIds,
     scoped: currentPeopleScope && currentVaultScope,
@@ -1179,6 +1195,7 @@ export default function HomeScreen() {
   });
   homeInteraction.current = {
     people: homePeopleById,
+    customerPins,
     selecting,
     selectableIds,
     scoped: currentPeopleScope && currentVaultScope,
@@ -1472,7 +1489,8 @@ export default function HomeScreen() {
       if (
         !mounted.current ||
         !selectionOwnerActive.current ||
-        !canSelectRef.current ||
+        current.selecting ||
+        (!canSelectRef.current && !current.customerPins) ||
         selectionBusyRef.current ||
         current.confirming ||
         activeVaultId !== getActiveVaultIdSyncMaybe() ||
@@ -1481,10 +1499,91 @@ export default function HomeScreen() {
         !isCurrentHome()
       )
         return;
+      dismissKeyboard();
       setSheetFor(person);
     },
-    [activeVaultId, activeAccountId, homeRequest, selectedCurrency],
+    [activeVaultId, activeAccountId, homeRequest, selectedCurrency, dismissKeyboard],
   );
+
+  const sheetPinned = sheetFor !== null && pinnedPersonIds.has(sheetFor.id);
+  const toggleCustomerPin = async () => {
+    // BottomSheet dismisses before running this callback. Check the live row
+    // and the intended action again after the dismissal animation.
+    const current = homeInteraction.current;
+    const id = sheetFor?.id;
+    if (
+      !id ||
+      !activeVaultId ||
+      !isCurrentHome() ||
+      current.selecting ||
+      current.confirming ||
+      selectionBusyRef.current ||
+      savingPin.current ||
+      !current.people.has(id) ||
+      !current.customerPins ||
+      current.customerPins.has(id) !== sheetPinned
+    )
+      return;
+    const next = new Set(current.customerPins);
+    if (sheetPinned) next.delete(id);
+    else next.add(id);
+    savingPin.current = true;
+    try {
+      await setAppMeta(customerPinsKey(activeAccountId, activeVaultId), JSON.stringify([...next]));
+      if (
+        !mounted.current ||
+        getActiveVaultIdSyncMaybe() !== activeVaultId ||
+        getAccountIdSync() !== activeAccountId
+      )
+        return;
+      pinVersion.current++;
+      setCustomerPins(next);
+      if (isCurrentHome()) {
+        Haptics.selectionAsync().catch(() => undefined);
+        toast.push(t(sheetPinned ? "home.customerUnpinned" : "home.customerPinned"), "success");
+      }
+    } catch {
+      if (isCurrentHome()) toast.push(t("entry.saveFailed"), "error");
+    } finally {
+      savingPin.current = false;
+    }
+  };
+  const customerActions: SheetAction[] = [];
+  if (canPin) {
+    customerActions.push({
+      label: t(sheetPinned ? "home.unpinCustomer" : "home.pinCustomer"),
+      icon: sheetPinned ? "pin" : "pin-outline",
+      onPress: toggleCustomerPin,
+    });
+  }
+  if (canSelect) {
+    customerActions.push(
+      {
+        label: t("selection.start"),
+        icon: "checkmark-circle-outline",
+        onPress: () => startSelection(sheetFor ?? undefined),
+      },
+      {
+        label: t("person.sheet.edit"),
+        icon: "create-outline",
+        onPress: () => {
+          if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return;
+          const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
+          if (person) router.push({ pathname: "/person/[id]/edit", params: { id: person.id } });
+        },
+      },
+      {
+        label: t("common.remove"),
+        icon: "trash-outline",
+        destructive: true,
+        onPress: () => {
+          if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return;
+          const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
+          if (person) setConfirmDeleteFor(person);
+        },
+      },
+    );
+  }
 
   const confirmationVersion = selectionConfirmationVersion.current;
   const selectionToolbar = selecting ? (
@@ -2276,10 +2375,11 @@ export default function HomeScreen() {
                     homeScrollPosition.offset = offset;
                   }}
                   creditByPerson={creditByPerson}
+                  pinnedPersonIds={pinnedPersonIds}
                   sharedStatusByPerson={sharedStatusByPerson}
                   paddingBottom={24}
                   onPersonPress={openPerson}
-                  onPersonLongPress={canSelect ? openHomePersonActions : undefined}
+                  onPersonLongPress={canSelect || canPin ? openHomePersonActions : undefined}
                 />
               ) : (
                 // Pre-load: spinner instead of the page. Rendering the page before
@@ -2530,41 +2630,12 @@ export default function HomeScreen() {
       />
 
       <BottomSheet
-        visible={sheetFor !== null && canSelect}
+        visible={sheetFor !== null && customerActions.length > 0}
         title={sheetFor?.name}
         onDismiss={() => {
           if (isCurrentHome()) setSheetFor(null);
         }}
-        actions={[
-          ...(canSelect
-            ? [
-                {
-                  label: t("selection.start"),
-                  icon: "checkmark-circle-outline" as const,
-                  onPress: () => startSelection(sheetFor ?? undefined),
-                },
-              ]
-            : []),
-          {
-            label: t("person.sheet.edit"),
-            icon: "create-outline",
-            onPress: () => {
-              if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return;
-              const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
-              if (person) router.push({ pathname: "/person/[id]/edit", params: { id: person.id } });
-            },
-          },
-          {
-            label: t("common.remove"),
-            icon: "trash-outline",
-            destructive: true,
-            onPress: () => {
-              if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return;
-              const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
-              if (person) setConfirmDeleteFor(person);
-            },
-          },
-        ]}
+        actions={customerActions}
       />
 
       <ConfirmDialog
@@ -2858,8 +2929,11 @@ function HomePage(
     [],
   );
   const activePeople = useMemo(
-    () => props.allPeople.filter((person) => !isSettledCustomer(person)),
-    [props.allPeople],
+    () =>
+      props.allPeople.filter(
+        (person) => props.pinnedPersonIds?.has(person.id) || !isSettledCustomer(person),
+      ),
+    [props.allPeople, props.pinnedPersonIds],
   );
   const firstRowInSettled =
     props.people.length === 0 && props.settledExpanded && props.settledPeople.length > 0;

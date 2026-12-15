@@ -82,6 +82,21 @@ function fixture(platform: string, people = [a], complete = universe) {
   };
 }
 
+for (const platform of ["android", "ios"]) {
+  const pins = fixture(platform, [a, b]);
+  const before = personRow(rowFor(pins.tree, "b"));
+  pins.render({ pinnedPersonIds: new Set(["a"]) });
+  assert.equal(personRow(rowFor(pins.tree, "a")).props.pinned, true);
+  assertMemoPropsEqual(
+    personRow(rowFor(pins.tree, "b")),
+    before,
+    "Pinning a customer preserves the memo props of other customers",
+  );
+  pins.render({ pinnedPersonIds: new Set() });
+  assert.equal(personRow(rowFor(pins.tree, "a")).props.pinned, undefined);
+  pins.hooks.unmount();
+}
+
 const test = fixture("android");
 assert.deepEqual(
   ids(test.tree),

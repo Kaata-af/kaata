@@ -51,6 +51,7 @@ const b = { id: "b", name: "B", balance: -20, is_settled: 0 } as PersonWithBalan
 let props = {
   person: a,
   sharedStatus: undefined as ReturnType<typeof personSharedAccountStatus> | undefined,
+  pinned: false,
   selecting: false,
   onPress: (person: PersonWithBalance) => pressed.push(person.id),
   onLongPress: (person: PersonWithBalance) => held.push(person.id),
@@ -76,6 +77,19 @@ const reset = () => {
 let checks = 0;
 
 for (rowRTL of [false, true]) {
+  props.pinned = true;
+  reuse(a, false, "joined");
+  const pin = nodes(row!).find((node) => node.type === "Icon" && node.props.name === "pin");
+  assert.ok(pin);
+  assert.equal(pin.props.accessible, false);
+  assert.equal(row!.props.accessibilityValue.text, "home.customerPinned");
+  assert.equal(row!.props.accessibilityActions[0].label, "home.customerActions");
+  assert.ok(nodes(row!).some((node) => node.type === "SharedAccountBadge"));
+  props.pinned = false;
+  reuse(b);
+  assert.equal(row!.props.accessibilityValue, undefined);
+  assert.ok(!nodes(row!).some((node) => node.type === "Icon" && node.props.name === "pin"));
+  checks++;
   for (rowFontScale of [1.4, 2, 3]) {
     render();
     assert.equal(flattenStyle(row!.props.style({ pressed: false })).flexWrap, "wrap");
