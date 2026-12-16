@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import type { ProStatus } from "../pro-model";
+
+const trial: ProStatus = {
+  status: "trial",
+  subscription_expires_at: null,
+  checkout_ready: true,
+  checkout_hosts: ["developers.hesab.com"],
+  pending_order_id: null,
+  plans: [
+    { id: "web_pro_monthly", duration_months: 1, amount_minor: 20000, currency: "AFN" },
+    { id: "web_pro_yearly", duration_months: 12, amount_minor: 200000, currency: "AFN" },
+  ],
+};
+const id = "cf814999-edaf-4011-88f6-d826cdba00ac";
+const pending = { ...trial, pending_order_id: id };
+const paid: ProStatus = {
+  ...trial,
+  status: "active",
+  subscription_expires_at: new Date(Date.now() + 86400000).toISOString(),
+};
+
+async function checkScreen(locale: string) {
+  const hooks = uiHooks();
+  const runtime = (type: any, props: any) =>
+    typeof type === "function" ? type(props) : jsx(type, props);
+  const copy = compileUI("../pro-copy", { "./i18n": { getLocale: () => locale } });
+  const c = copy.proCopy();
+  const account = "account-a";
+  let current: ProStatus = trial;
+  let eligible = false,
+    offline = false,
+    expired = false,
+    failPayment = false;
+  let foreground = (_state: string) => {};
+  let reads = 0;
+  const payments: any[] = [];
+  const hold = deferred<void>();
+  const screen = compileUI("../../app/pro", {
+    react: hooks.react,
+    "react/jsx-runtime": { jsx: runtime, jsxs: runtime, Fragment: "Fragment" },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "expo-router": { useRouter: () => ({}) },
+    "react-native": {
+      AppState: {
+        currentState: "active",
+        addEventListener: (_: string, cb: typeof foreground) => {
+          foreground = cb;
+          return { remove: () => {} };
+        },
+      },
+      Platform: { OS: "ios" },
+      Pressable: "Pressable",
+      ScrollView: "ScrollView",
+      View: "View",
+      Text: "Text",
+      StyleSheet: { create: (s: any) => s },
+    },
+    "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+    "../components/BalanceCardGlass": { BalanceCardGlass: "Glass" },
+    "../components/Button": { Button: "Button" },
+    "../components/SettingsScreen": { ScreenHeader: "Header" },
+    "../lib/auth": { captureCurrentSession: async () => ({ accountId: account }) },
+    "../lib/colors": { colors: {} },
+    "../lib/direction": {
+      useIsRTL: () => locale !== "en",
+      textDir: () => ({}),
+      rowDir: () => ({}),
+    },
+    "../lib/fonts": { fonts: {} },
+    "../lib/format": { formatAmount: String, formatDate: () => "tomorrow" },
+    "../lib/pro-copy": copy,
+    "../lib/pro": {
+      usePro: () => ({ account, status: current, active: current.status === "active" }),
+      refreshPro: async () => {
+        reads++;
+        return offline ? null : current;
+      },
+    },
+    "../lib/pro-checkout": {
+      canCheckout: async () => eligible,
+      pendingOrder: async () => ({
+        status: "pending",
+        order_id: id,
+        plan_id: "web_pro_yearly",
+        amount_minor: 200000,
+        checkout_url: expired ? undefined : "https://developers.hesab.com/",
+        can_start_new_checkout: expired,
+      }),
+      payWithHesabPay: async (_session: unknown, displayed: ProStatus, selection: any) => {
+        assert.equal(displayed, current);
+        payments.push(selection);
+        if (failPayment) throw Error("failed");
+        await hold.promise;
+        current = pending;
+      },
+    },
+  });
+  const find = (label: string) =>
+    nodes(hooks.tree).find((n) => n.type === "Button" && n.props.label === label)?.props;
+  const result = () =>
+    nodes(hooks.tree).find((n) => n.props.testID === "pro-result")?.props.children;
+  const contains = (text: string) =>
+    nodes(hooks.tree).some((n) => n.type === "Text" && [n.props.children].flat().join("") === text);
+  const flush = async () => {
+    await settleUI();
+    hooks.render();
+  };
+  const press = (label: string) => {
+    const button = find(label);
+    assert.ok(button && !button.disabled, "Expected enabled button " + label);
+    button.onPress();
+  };
+  try {
+    hooks.render(() => screen.default());
+    assert.ok(find(c.checking)?.loading);
+    await flush();
+    assert.ok(contains(c.noBilling));
+    assert.ok(!find(c.pay));
+    assert.equal(find(c.refresh)?.variant, "primary");
+    press(c.refresh);
+    press(c.refresh);
+    await flush();
+    assert.equal(reads, 2, "one initial load and one manual refresh");
+    assert.equal(result(), c.free);
+    offline = true;
+    press(c.refresh);
+    await flush();
+    assert.equal(result(), c.error);
+    offline = false;
+    eligible = true;
+    press(c.tryAgain);
+    await flush();
+    assert.equal(find(c.pay)?.variant, "primary");
+    assert.ok(contains("200 AFN") && contains("2000 AFN"));
+    const rows = nodes(hooks.tree).filter((n) => n.props.accessibilityRole === "radio");
+    rows[1].props.onPress();
+    hooks.render();
+    press(c.pay);
+    press(c.pay);
+    await flush();
+    assert.ok(find(c.pay)?.loading);
+    assert.equal(payments.length, 1);
+    assert.equal(payments[0].plan.id, "web_pro_yearly");
+    hold.resolve();
+    await flush();
+    assert.equal(result(), c.pending);
+    assert.ok(!find(c.pay));
+    press(c.resume);
+    await flush();
+    assert.deepEqual(payments[1], { resume: id });
+    expired = true;
+    press(c.refresh);
+    await flush();
+    assert.ok(!find(c.pay) && !find(c.resume));
+    press(c.confirm);
+    hooks.render();
+    failPayment = true;
+    press(c.pay);
+    await flush();
+    assert.equal(payments[2].reviewedOrder, id);
+    assert.equal(result(), c.retry);
+    current = paid;
+    foreground("active");
+    await flush();
+    assert.ok(!find(c.pay) && !find(c.resume));
+    assert.ok(find(c.extend));
+    press(c.refresh);
+    await flush();
+    assert.equal(result(), c.checked);
+    eligible = false;
+    foreground("background");
+    foreground("active");
+    await flush();
+    assert.ok(!find(c.extend));
+    assert.ok(contains(c.active + " tomorrow"));
+    press(c.refresh);
+  } finally {
+    hooks.unmount();
+    await settleUI();
+    assert.equal(hooks.lateWrites, 0);
+  }
+}
+
+void Promise.all(["en", "fa", "ps"].map(checkScreen))
+  .then(() => console.log("PASS Pro screen in English, Dari and Pashto"))
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

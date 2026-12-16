@@ -1,0 +1,8 @@
+{
+  "name": "kaata-storefront",
+  "version": "0.0.1",
+  "description": "Check eligibility for Kaata's local checkout with the current store account.",
+  "main": "index.ts",
+  "types": "index.ts",
+  "private": true
+}

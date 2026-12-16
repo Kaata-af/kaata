@@ -282,23 +282,21 @@ export function Privacy() {
 
         <Section title="Kaata Pro">
           <p>
-            Apple’s App Store or Google Play processes purchases made through that store. We use{" "}
-            <a
-              href="https://www.revenuecat.com/docs/customers/user-ids"
-              className="font-semibold text-neutral-900 underline underline-offset-2"
-            >
-              RevenueCat
-            </a>{" "}
-            to check store purchases and restore access. We give RevenueCat a random billing ID
-            separate from your Kaata account ID. RevenueCat processes store purchase information
-            under that ID. We link it to your account and check the store, product, expiration and
-            refund status to keep your membership up to date.
+            If you installed Kaata from the App Store or Google Play, the app checks your store
+            account’s country on your device to see whether it can offer HesabPay checkout. Kaata
+            does not save that country or send it to our servers.
           </p>
           <p>
-            For prepaid purchases through HesabPay, we send the order reference, plan and price to
+            When you prepay for Pro, we send your order reference, plan and price in Afghanis to
             HesabPay. We use its payment confirmation and transaction reference to activate Pro on
-            the same account across devices. We do not send your ledger or attachments to these
-            providers for billing.
+            the same account in the app and on the web. We do not share your ledger or attachments
+            with HesabPay.
+          </p>
+          <p>
+            When you continue from the app to HesabPay, Kaata temporarily saves the order reference,
+            language and time in that browser tab’s session storage. This helps us show you a link
+            back to the app when you return. The marker is valid for 20 minutes and is removed on a
+            matching return. It contains no payment link or sign-in credentials.
           </p>
           <p>
             Pro lets you add photos and voice notes to tallies. We store uploaded files on our

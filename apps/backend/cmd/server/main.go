@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -358,6 +359,8 @@ func main() {
 	r.With(httpx.RateLimitPerIP(180, time.Minute)).
 		Post("/v1/web-pro/hesabpay/webhook/{token}", webProH.Webhook)
 	r.With(httpx.RateLimitPerIP(600, time.Minute)).Post("/v1/pro/store/webhook", webProH.StoreWebhook)
+	r.With(middleware.SetHeader("Cache-Control", "no-store"), httpx.RateLimitPerIP(30, time.Minute)).
+		Post("/v1/web-pro/mobile-checkout", webProH.MobileCheckout)
 	r.Group(func(pr chi.Router) {
 		pr.Use(authenticator.OptionalMiddleware())
 		pr.With(httpx.RateLimitPerIP(checkInLimit, checkInWindow)).

@@ -70,11 +70,10 @@ const en = {
   "pricing.pro.month": "month",
   "pricing.pro.year": "year",
   "pricing.pro.or": "or",
-  "pricing.pro.account": "Web prices via HesabPay. App store prices may vary.",
+  "pricing.pro.account": "Pay in Afghanis (AFN) through HesabPay.",
   "pricing.pro.item1": "Attach up to 4 photos to each tally",
   "pricing.pro.item2": "Record one voice note of up to 2 minutes per tally",
-  "pricing.pro.payment":
-    "HesabPay plans are prepaid and renew manually. Manage app store subscriptions in the store where you bought them.",
+  "pricing.pro.payment": "Pay in advance for one month or one year. You choose when to renew.",
   "pricing.pro.cta": "View Kaata Pro",
   "pricing.pro.viewing":
     "Anyone with access to a tally can open its attachments for free. Public bill links leave them out.",
@@ -90,7 +89,7 @@ const en = {
     "Use Pro to save a photo of a receipt or record a voice note explaining a payment alongside the tally.",
   "pricing.faq.q3": "Will I be charged automatically?",
   "pricing.faq.a3":
-    "The free plan never charges you. HesabPay plans require manual renewal. App Store and Google Play subscriptions can renew automatically under the terms shown at checkout.",
+    "No. Your ledger stays free. Pro ends when your prepaid period runs out unless you renew it through HesabPay.",
 
   // Feature sections
   "feature.offline.eyebrow": "Built for the bazaar",
@@ -446,12 +445,10 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.pro.month": "ماه",
   "pricing.pro.year": "سال",
   "pricing.pro.or": "یا",
-  "pricing.pro.account":
-    "قیمت‌های وب برای پرداخت با حساب‌پی است. قیمت در فروشگاه‌های اپ ممکن است متفاوت باشد.",
+  "pricing.pro.account": "از طریق حساب‌پی به افغانی پرداخت کنید.",
   "pricing.pro.item1": "افزودن تا ۴ عکس به هر ثبت",
   "pricing.pro.item2": "ضبط یک پیام صوتی تا ۲ دقیقه برای هر ثبت",
-  "pricing.pro.payment":
-    "پرداخت با حساب‌پی پیشاپیش است و تمدید خودکار ندارد. اشتراک خریداری‌شده از فروشگاه اپ را در همان فروشگاه مدیریت کنید.",
+  "pricing.pro.payment": "هزینۀ یک ماه یا یک سال را پیشاپیش می‌پردازید. زمان تمدید با خودتان است.",
   "pricing.pro.cta": "دیدن کاتا پرو",
   "pricing.pro.viewing":
     "هر کسی که به یک ثبت دسترسی دارد، می‌تواند پیوست‌های آن را رایگان باز کند. پیوست‌ها در لینک عمومی بل نشان داده نمی‌شوند.",
@@ -467,7 +464,7 @@ const fa: Record<keyof typeof en, string> = {
     "با پرو می‌توانید عکس رسید را با هر ثبت نگه دارید یا دربارۀ پرداخت یک پیام صوتی ضبط کنید.",
   "pricing.faq.q3": "آیا به‌طور خودکار از من پول گرفته می‌شود؟",
   "pricing.faq.a3":
-    "در پلان رایگان از شما پول گرفته نمی‌شود. تمدید حساب‌پی دستی است. اشتراک‌های اپ استور و گوگل پلی طبق شرایط زمان خرید می‌توانند خودکار تمدید شوند.",
+    "نخیر. دفتر حساب شما رایگان می‌ماند. اشتراک پرو در پایان دوره به‌طور خودکار تمدید نمی‌شود. هر وقت خواستید، آن را از طریق حساب‌پی تمدید کنید.",
 
   // Feature sections
   "feature.offline.eyebrow": "ساخته‌شده برای بازار",
@@ -818,11 +815,11 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.pro.month": "میاشت",
   "pricing.pro.year": "کال",
   "pricing.pro.or": "یا",
-  "pricing.pro.account": "دا د حساب‌پي له لارې د وېب بیې دي. په اپ پلورنځیو کې بیې توپیر لرلی شي.",
+  "pricing.pro.account": "د حساب‌پي له لارې په افغانیو پیسې ورکړئ.",
   "pricing.pro.item1": "له هرې راکړې ورکړې سره تر ۴ انځورونو پورې نښلول",
   "pricing.pro.item2": "د هرې راکړې ورکړې لپاره تر ۲ دقیقو پورې یو غږیز پیغام ثبتول",
   "pricing.pro.payment":
-    "د حساب‌پي له لارې پیسې مخکې ورکوئ او ګډون په خپله نه نوي کېږي. د اپ پلورنځي ګډون په هماغه پلورنځي کې اداره کړئ.",
+    "د یوې میاشتې یا یوه کال پیسې مخکې ورکوئ. د ګډون د نوي کولو وخت پخپله ټاکئ.",
   "pricing.pro.cta": "کاټا پرو وګورئ",
   "pricing.pro.viewing":
     "هر څوک چې راکړه ورکړه لیدلی شي، ضمیمې یې هم وړیا پرانیستلی شي. د بل په عامه تړوني کې ضمیمې نه ښکاري.",
@@ -838,7 +835,7 @@ const ps: Record<keyof typeof en, string> = {
     "په پرو کې د هرې راکړې ورکړې ترڅنګ د رسید انځور ساتلی شئ یا د تادیې په اړه غږیز پیغام ثبتولی شئ.",
   "pricing.faq.q3": "ایا په خپله به رانه پیسې واخیستل شي؟",
   "pricing.faq.a3":
-    "وړیا پلان پیسې نه غواړي. د حساب‌پي ګډون پخپله نوې کوئ. د اپ سټور او ګوګل پلی ګډون د پېرلو د شرایطو له مخې په اتومات ډول نوي کېدای شي.",
+    "نه. د حساب کتاب مو وړیا پاتې کېږي. د پرو ګډون د مودې په پای کې په اتومات ډول نه نوي کېږي. هر وخت چې وغواړئ، د حساب‌پي له لارې یې نوی کړئ.",
   "feature.offline.eyebrow": "د بازار لپاره جوړه شوې",
   "feature.offline.title": "یوه شخصي کاټه چې بې انټرنېټه هم کار کوي.",
   "feature.offline.body":

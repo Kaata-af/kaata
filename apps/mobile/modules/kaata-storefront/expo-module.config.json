@@ -1,0 +1,9 @@
+{
+  "platforms": ["ios", "android"],
+  "ios": {
+    "modules": ["KaataStorefrontModule"]
+  },
+  "android": {
+    "modules": ["af.kaata.storefront.KaataStorefrontModule"]
+  }
+}

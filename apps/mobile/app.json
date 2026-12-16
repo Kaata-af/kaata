@@ -169,16 +169,6 @@
               {
                 "name": "RecaptchaInterop",
                 "modular_headers": true
-              },
-              {
-                "name": "PurchasesHybridCommon",
-                "git": "https://github.com/RevenueCat/purchases-hybrid-common.git",
-                "commit": "cbc7702b26dbc42ef8bfac933acb2bc188d4ea51"
-              },
-              {
-                "name": "RevenueCat",
-                "git": "https://github.com/RevenueCat/purchases-ios.git",
-                "commit": "c280250f48cf57f1d47332aba22a76ef47d3ceb9"
               }
             ]
           }

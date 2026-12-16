@@ -42,6 +42,7 @@ type Snapshot = {
 let snapshot: Snapshot = { account: null, until: 0, ready: false };
 const listeners = new Set<() => void>();
 let generation = 0;
+let interactiveCheck: number | undefined;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 let stop: (() => void) | undefined;
 const cacheKey = (id: string) => "pro.expiry." + id;
@@ -67,13 +68,11 @@ function publish(next: Snapshot) {
 
 // Only the server can grant membership. Keep an account-scoped expiry for
 // offline display. A late response must never light up a different profile.
-export async function refreshPro(
-  verifyStore = false,
-  expected?: SessionSnapshot,
-): Promise<ProStatus | null> {
+export async function refreshPro(expected?: SessionSnapshot): Promise<ProStatus | null> {
   const account = getSessionAccountIdSync();
   if (expected && expected.accountId !== account) return null;
   const turn = ++generation;
+  if (expected) interactiveCheck = turn;
   const current = () => turn === generation && account === getSessionAccountIdSync();
   if (!account) {
     publish({ account: null, ready: true, until: 0 });
@@ -90,9 +89,7 @@ export async function refreshPro(
   try {
     const session = expected ?? (await captureCurrentSession());
     if (!current() || session.accountId !== account) return null;
-    const data = verifyStore
-      ? await proRequest(session, "/v1/pro/store/refresh", {})
-      : await proRequest(session, "/v1/web-pro");
+    const data = await proRequest(session, "/v1/web-pro");
     const status = parseStatus(data);
     if (!current()) return null;
     const until = proExpiry(status);
@@ -106,6 +103,8 @@ export async function refreshPro(
   } catch {
     if (current()) publish({ ...snapshot, account, ready: true, unavailable: true });
     return null;
+  } finally {
+    if (interactiveCheck === turn) interactiveCheck = undefined;
   }
 }
 function subscribe(cb: () => void) {
@@ -115,11 +114,13 @@ function subscribe(cb: () => void) {
       void refreshPro();
     };
     const unbind = onAccountIdentityChanged(update);
+    // Returning from HesabPay mustn't invalidate a check already under way.
+    // A change in account identity still supersedes it immediately.
     const wake = AppState.addEventListener("change", (state) => {
-      if (state === "active") update();
+      if (state === "active" && interactiveCheck !== generation) update();
     });
     const timer = setInterval(() => {
-      if (AppState.currentState === "active") update();
+      if (AppState.currentState === "active" && interactiveCheck !== generation) update();
     }, 5 * 60_000);
     stop = () => {
       unbind();

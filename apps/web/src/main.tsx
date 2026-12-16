@@ -1,3 +1,5 @@
+// First import: remove mobile checkout details before any other application code.
+import { mobilePayment } from "./lib/mobile-hesabpay";
 import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
@@ -18,6 +20,7 @@ import "@fontsource/vazirmatn/500.css";
 import "@fontsource/vazirmatn/600.css";
 import "@fontsource/vazirmatn/700.css";
 import { App } from "./App";
+import { MobileHesabPay } from "./pages/MobileHesabPay";
 import { I18nProvider, useI18n } from "./lib/i18n";
 import "./globals.css";
 
@@ -109,14 +112,22 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: bo
   }
 }
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <BrowserRouter>
-      <I18nProvider>
-        <AppErrorBoundary>
-          <App />
-        </AppErrorBoundary>
-      </I18nProvider>
-    </BrowserRouter>
-  </StrictMode>,
-);
+const root = createRoot(document.getElementById("root")!);
+if (mobilePayment) {
+  document.documentElement.lang = mobilePayment.lang;
+  document.documentElement.dir = mobilePayment.lang === "en" ? "ltr" : "rtl";
+  document.title = "Kaata Pro";
+  root.render(<MobileHesabPay payment={mobilePayment} />);
+} else {
+  root.render(
+    <StrictMode>
+      <BrowserRouter>
+        <I18nProvider>
+          <AppErrorBoundary>
+            <App />
+          </AppErrorBoundary>
+        </I18nProvider>
+      </BrowserRouter>
+    </StrictMode>,
+  );
+}

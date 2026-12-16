@@ -59,10 +59,10 @@ export function Terms() {
             existing attachments for free.
           </p>
           <p>
-            Review the price, period and renewal terms at checkout. HesabPay plans are prepaid and
-            renew manually. For App Store and Google Play subscriptions, manage renewal or
-            cancellation in the store where you subscribed. When Pro ends, you keep access to your
-            existing tallies and attachments under the usual account and sharing permissions.
+            You pay through HesabPay in advance, either 200 AFN for one month or 2,000 AFN for one
+            year. Review the amount and period before you pay. Pro does not renew automatically.
+            When Pro ends, you keep access to your existing tallies and attachments under the usual
+            account and sharing permissions.
           </p>
         </Section>
 

@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
+  AppState,
   Linking,
   Platform,
   Pressable,
@@ -20,19 +21,11 @@ import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { formatDate, formatAmount } from "../lib/format";
 import { refreshPro, usePro } from "../lib/pro";
-import {
-  directBilling,
-  hasStore,
-  payDirect,
-  pendingOrder,
-  storeAction,
-  storeOffers,
-  type Offer,
-} from "../lib/pro-checkout";
+import { canCheckout, payWithHesabPay, pendingOrder } from "../lib/pro-checkout";
 import { proCopy } from "../lib/pro-copy";
 
-type Action = "load" | "status" | "restore" | "pay" | "resume";
-type Feedback = "checked" | "none" | "pending" | "cancelled" | "error" | "unavailable" | "retry";
+type Action = "load" | "status" | "pay" | "resume";
+type Feedback = "checked" | "error" | "retry" | "linkError";
 
 export default function ProScreen() {
   const state = usePro();
@@ -45,17 +38,20 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
   const dir = textDir(rtl);
   const row = rowDir(rtl);
   const c = proCopy();
-  const [options, setOptions] = useState<Offer[]>([]);
-  const [index, setIndex] = useState(0);
-  const [working, setWorking] = useState<Action | null>(state.account ? "load" : null);
+  const { account, active, status } = state;
+  const [eligible, setEligible] = useState(false);
+  const [selected, setSelected] = useState<string>();
+  const [working, setWorking] = useState<Action | null>(account ? "load" : null);
   const [notice, setNotice] = useState<Feedback | null>(null);
-  const busy = working !== null;
   const [pending, setPending] = useState<Awaited<ReturnType<typeof pendingOrder>>>(null);
   const [replace, setReplace] = useState<string>();
+  const [extend, setExtend] = useState(false);
+  const [wake, setWake] = useState(0);
   const live = useRef(false);
   const running = useRef(false);
-  const { account, active, status } = state;
-  const plan = options[index];
+  const reload = useRef(false);
+  const busy = working !== null;
+  const checking = working === "load" || working === "status";
   const waiting = status?.pending_order_id;
   const prior = waiting && waiting === pending?.order_id ? pending : null;
   const store = status?.active_store;
@@ -64,26 +60,36 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
       ? "https://apps.apple.com/account/subscriptions"
       : "https://play.google.com/store/account/subscriptions";
   const manageLocally = store === (Platform.OS === "ios" ? "app_store" : "play_store");
-  const canRestore = hasStore && status?.store_ready;
-  const visibleOffers =
-    !!plan &&
-    !active &&
-    !store &&
-    !status?.store_pending &&
-    !state.unavailable &&
-    (!waiting || waiting === replace);
-  const checking = working === "load" || working === "status";
-  const canResume = directBilling && !!prior?.checkout_url && !prior.can_start_new_checkout;
-  const canReplace = !!prior?.can_start_new_checkout && options.length > 0;
-  const hasPaymentAction = visibleOffers || canResume || canReplace;
-  const noPlans = !active && !waiting && !status?.store_pending && !visibleOffers;
-  const unavailable = noPlans && !state.unavailable && !!status && notice !== "error";
-  const pendingPayment = !active && (status?.store_pending || (waiting && replace !== waiting));
-  const result = notice === "checked"
-    ? active ? c.checked : pendingPayment ? c.pending : c.free
-    : notice && (!active || notice === "error" || notice === "unavailable")
-      ? c[notice]
-      : !busy && pendingPayment ? c.pending : null;
+  const options = status?.plans ?? [];
+  const plan = options.find((option) => option.id === selected) ?? options[0];
+  const failed = notice === "error" || state.unavailable;
+  const ready = eligible && status?.checkout_ready && !store && !status.store_pending && !failed;
+  const unresolved = !!waiting && replace !== waiting;
+  const canResume =
+    ready &&
+    unresolved &&
+    prior?.status === "pending" &&
+    !!prior.checkout_url &&
+    !prior.can_start_new_checkout;
+  const canReplace = ready && unresolved && !!prior?.can_start_new_checkout;
+  // Paid time extends the paid expiry. Don't offer to "extend" a longer
+  // complimentary grant that would overlap the purchased period.
+  const paid = status?.paid_expires_at;
+  const renewable = paid === undefined || (!!paid && Date.parse(paid) >= state.until);
+  const canExtend = ready && active && renewable && !unresolved && !extend;
+  const visibleOffers = ready && !!plan && !unresolved && (!active || (renewable && extend));
+  const hasAction = visibleOffers || canResume || canReplace || canExtend || (active && store);
+  const pendingPayment = status?.store_pending || unresolved;
+  const showInfo =
+    !active && !pendingPayment && !ready && !checking && !failed && !!status && notice !== "retry";
+  const checked = active ? c.checked : c.free;
+  let result: string | null = null;
+  if (failed) result = c.error;
+  else if (notice === "linkError") result = c.linkError;
+  else if (notice === "retry") result = c.retry;
+  else if (pendingPayment) result = c.pending;
+  else if (notice === "checked") result = checked;
+
   async function run(action: Action) {
     if (!account || running.current) return;
     running.current = true;
@@ -93,107 +99,95 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
       const session = await captureCurrentSession();
       if (!live.current) return;
       if (session.accountId !== account) throw Error("session_changed");
-      let current;
-      if (action === "restore" || action === "pay" || action === "resume") {
-        if (action === "pay" && (!visibleOffers || !plan)) throw Error("recheck_status");
-        current = directBilling
-          ? await payDirect(session, action === "pay" ? plan?.plan : undefined, replace)
-          : await storeAction(session, action === "pay" ? plan : undefined, replace);
+      const paying = action === "pay" || action === "resume";
+      let paymentError = false;
+      if (paying) {
+        if (!status) throw Error("recheck_status");
+        try {
+          if (action === "pay" && visibleOffers) {
+            await payWithHesabPay(session, status, { plan, reviewedOrder: replace });
+          } else if (action === "resume" && canResume && prior) {
+            await payWithHesabPay(session, status, { resume: prior.order_id });
+          } else throw Error("recheck_status");
+        } catch {
+          // A lost checkout response can still leave an order on the server.
+          // Always reconcile it before offering another payment.
+          paymentError = true;
+        }
         if (!live.current) return;
-        if (!current) throw Error("unverified");
-        if (current.status !== "active") setNotice(action === "restore" ? "none" : "pending");
-      } else {
-        current = await refreshPro(false, session);
+        setExtend(false);
       }
-      if (
-        current?.store_pending &&
-        current.store_ready &&
-        current.status !== "active" &&
-        (action === "load" || action === "status")
-      ) {
-        current = (await refreshPro(true, session)) ?? current;
-      }
+      const [allowed, current] = await Promise.all([
+        paying ? eligible : canCheckout(),
+        refreshPro(session),
+      ]);
       if (!live.current) return;
+      setEligible(allowed && !paymentError);
+      setReplace(undefined);
+      setPending(null);
       if (!current) {
-        setOptions([]);
         setNotice("error");
         return;
       }
-      setReplace(undefined);
-      setPending(null);
-      setIndex(0);
-      setOptions([]);
-      if (current.status === "active") {
-        if (action !== "load") setNotice("checked");
-        return;
-      }
-      if (current.store_pending) {
-        setNotice("pending");
-        return;
-      }
-      const prior = await pendingOrder(session, current);
-      if (!live.current) return;
-      setPending(prior);
-      if (directBilling && current.checkout_ready) {
-        setOptions(
-          current.plans.map((p) => ({
-            months: p.duration_months,
-            price: formatAmount(p.amount_minor / 100) + " AFN",
-            plan: p,
-          })),
-        );
-      } else if (
-        hasStore &&
-        current.store_ready &&
-        (!current.pending_order_id || prior?.can_start_new_checkout)
-      ) {
-        const offers = await storeOffers(session);
+      if (allowed && current.checkout_ready && current.pending_order_id) {
+        const order = await pendingOrder(session, current);
         if (!live.current) return;
-        setOptions(offers);
+        if (order?.status === "paid" || order?.status === "failed") {
+          // Payment settled between the membership and order reads.
+          await refreshPro(session);
+          if (!live.current) return;
+        } else setPending(order);
       }
-      if (action === "status") setNotice("checked");
-    } catch (error) {
-      if (!live.current) return;
-      const code = (error as { code?: string })?.code;
-      if (code === "1" && (action === "pay" || action === "restore")) {
-        setNotice("cancelled");
-      } else {
-        setOptions([]);
-        setNotice(
-          code === "20" || (error as Error)?.message === "store_pending"
-            ? "pending"
-            : action === "load" || action === "status"
-              ? "error"
-              : "retry",
-        );
-      }
-      if (action !== "load" && action !== "status") void refreshPro();
+      const activated =
+        current.status === "active" &&
+        current.subscription_expires_at !== status?.subscription_expires_at;
+      if (paymentError && !activated) setNotice("retry");
+      else if (action !== "load") setNotice("checked");
+    } catch {
+      if (live.current) setNotice("error");
     } finally {
       running.current = false;
-      if (live.current) setWorking(null);
+      if (live.current) {
+        setWorking(null);
+        if (reload.current) {
+          reload.current = false;
+          void run("load");
+        }
+      }
     }
   }
   useEffect(() => {
     live.current = true;
     void run("load");
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next !== "active") {
+        setEligible(false);
+        return;
+      }
+      // Re-read the current storefront when the user returns from a browser
+      // or switches store accounts, even if a previous read is finishing.
+      setWake((value) => value + 1);
+      if (running.current) reload.current = true;
+      else void run("load");
+    });
     return () => {
       live.current = false;
+      subscription.remove();
     };
   }, [account]);
-  // Give the verified callback time to arrive after the store sheet/browser
-  // closes. Stop automatically and leave a manual check for slower payments.
   useEffect(() => {
-    if (!account || active || !(status?.store_pending || waiting)) return;
+    if (!account || !(status?.store_pending || waiting)) return;
     const checks = [4000, 10000, 22000].map((delay) =>
       setTimeout(() => {
-        if (live.current && !running.current) void refreshPro();
+        if (live.current && !running.current && AppState.currentState === "active")
+          void refreshPro();
       }, delay),
     );
     return () => checks.forEach(clearTimeout);
-  }, [account, active, status?.store_pending, waiting]);
+  }, [account, status?.store_pending, waiting, wake]);
   function open(url: string) {
     void Linking.openURL(url).catch(() => {
-      if (live.current) setNotice("unavailable");
+      if (live.current) setNotice("linkError");
     });
   }
   return (
@@ -229,8 +223,24 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
                 onPress={() => open(manageURL)}
               />
             )}
-            {!active && !!waiting && replace !== waiting && (
+            {canExtend && (
+              <Button
+                variant="primary"
+                size="hero"
+                label={c.extend}
+                disabled={busy}
+                onPress={() => setExtend(true)}
+              />
+            )}
+            {unresolved && (
               <>
+                {canResume && prior && (
+                  <Text style={[s.result, dir]}>
+                    {prior.plan_id === "web_pro_yearly" ? c.year : c.month}
+                    {" · "}
+                    {formatAmount(prior.amount_minor / 100)} AFN
+                  </Text>
+                )}
                 {canResume && (
                   <Button
                     label={c.resume}
@@ -248,6 +258,7 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
                     onPress={() => {
                       setNotice(null);
                       setReplace(prior.order_id);
+                      setExtend(true);
                     }}
                   />
                 )}
@@ -255,30 +266,30 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
             )}
             {visibleOffers && (
               <View style={s.options}>
-                {options.map((o, i) => (
+                {options.map((o) => (
                   <Pressable
-                    key={o.months}
+                    key={o.id}
                     accessibilityRole="radio"
-                    accessibilityState={{ checked: index === i, disabled: busy }}
+                    accessibilityState={{ checked: plan.id === o.id, disabled: busy }}
                     disabled={busy}
-                    style={[s.plan, row, index === i && s.selected]}
-                    onPress={() => setIndex(i)}
+                    style={[s.plan, row, plan.id === o.id && s.selected]}
+                    onPress={() => setSelected(o.id)}
                   >
                     <Ionicons
-                      name={index === i ? "radio-button-on" : "radio-button-off"}
+                      name={plan.id === o.id ? "radio-button-on" : "radio-button-off"}
                       size={20}
                       color={colors.textEmphasis}
                     />
-                    <Text style={[s.text, dir]}>{o.months === 1 ? c.month : c.year}</Text>
-                    <Text style={s.price}>{o.price}</Text>
+                    <Text style={[s.text, dir]}>{o.duration_months === 1 ? c.month : c.year}</Text>
+                    <Text style={s.price}>{formatAmount(o.amount_minor / 100)} AFN</Text>
                   </Pressable>
                 ))}
-                <Text style={[s.small, dir]}>{directBilling ? c.manual : c.renew}</Text>
+                <Text style={[s.small, dir]}>{c.manual}</Text>
                 <Button
                   variant="primary"
                   size="hero"
                   fullWidth
-                  label={directBilling ? c.pay : c.buy}
+                  label={c.pay}
                   loading={working === "pay"}
                   showLabelWhileLoading
                   disabled={busy}
@@ -286,12 +297,10 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
                 />
               </View>
             )}
-            {unavailable && (
+            {showInfo && (
               <View style={[s.info, row]}>
                 <Ionicons name="information-circle-outline" color={colors.textDefault} size={21} />
-                <Text style={[s.text, dir]}>
-                  {!directBilling && !hasStore ? c.noBilling : c.unavailable}
-                </Text>
+                <Text style={[s.text, dir]}>{eligible ? c.unavailable : c.noBilling}</Text>
               </View>
             )}
             {!checking && !!result && (
@@ -305,26 +314,16 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
               </Text>
             )}
             <Button
-              label={checking ? c.checking : notice === "error" ? c.tryAgain : c.refresh}
+              label={checking ? c.checking : failed ? c.tryAgain : c.refresh}
               loading={checking}
               showLabelWhileLoading
               icon="refresh-outline"
               disabled={busy}
-              variant={hasPaymentAction || (active && store) ? "secondary" : "primary"}
-              size={hasPaymentAction || (active && store) ? "md" : "hero"}
+              variant={hasAction ? "secondary" : "primary"}
+              size={hasAction ? "md" : "hero"}
               fullWidth
               onPress={() => void run("status")}
             />
-            {canRestore && !active && (
-              <Button
-                label={c.restore}
-                variant="secondary"
-                disabled={busy}
-                loading={working === "restore"}
-                showLabelWhileLoading
-                onPress={() => void run("restore")}
-              />
-            )}
           </>
         )}
         <View style={[s.links, row]}>
@@ -381,7 +380,12 @@ const s = StyleSheet.create({
     alignItems: "flex-start",
     gap: 10,
   },
-  result: { fontFamily: fonts.sansMedium, fontSize: 15, lineHeight: 23, color: colors.textEmphasis },
+  result: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 15,
+    lineHeight: 23,
+    color: colors.textEmphasis,
+  },
   price: { fontFamily: fonts.sansSemi, fontSize: 16, color: colors.textEmphasis, flexShrink: 1 },
   options: { gap: 10 },
   plan: {

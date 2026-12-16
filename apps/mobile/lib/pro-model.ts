@@ -7,6 +7,7 @@ export type Plan = {
 export type ProStatus = {
   status: "active" | "trial";
   subscription_expires_at: string | null;
+  paid_expires_at?: string | null;
   store_ready?: boolean;
   store_pending?: boolean;
   active_store?: "app_store" | "play_store";
@@ -30,6 +31,8 @@ export function parseStatus(data: unknown): ProStatus {
         Number.isFinite(Date.parse(p.subscription_expires_at))
       )) ||
     (p.active_store != null && !["app_store", "play_store"].includes(p.active_store)) ||
+    (p.paid_expires_at != null &&
+      (typeof p.paid_expires_at !== "string" || !Number.isFinite(Date.parse(p.paid_expires_at)))) ||
     (p.store_ready != null && typeof p.store_ready !== "boolean") ||
     (p.store_pending != null && typeof p.store_pending !== "boolean") ||
     (p.pending_order_id != null && !billingID(p.pending_order_id)) ||
@@ -37,6 +40,7 @@ export function parseStatus(data: unknown): ProStatus {
     !Array.isArray(p.checkout_hosts) ||
     !p.checkout_hosts.every(validHost) ||
     !Array.isArray(p.plans) ||
+    (p.checkout_ready && (!p.plans.length || !p.checkout_hosts.length)) ||
     p.plans.length > 2 ||
     !p.plans.every(
       (v) =>
@@ -71,8 +75,4 @@ export function checkoutURL(raw: unknown, hosts: string[]) {
   )
     throw Error("invalid_checkout");
   return raw;
-}
-export function storePeriod(product: string) {
-  const id = product.split(":")[0];
-  return id === "kaata_pro_monthly" ? 1 : id === "kaata_pro_yearly" ? 12 : null;
 }

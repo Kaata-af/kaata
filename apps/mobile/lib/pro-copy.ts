@@ -32,19 +32,13 @@ export function proCopy() {
     ),
     month: tr("Monthly", "ماهانه", "میاشتنی"),
     year: tr("Yearly", "سالانه", "کلنی"),
-    renew: tr(
-      "Renews automatically at the selected price until you cancel in your store settings.",
-      "اشتراک با قیمت انتخاب‌شده خودکار تمدید می‌شود تا آن را در تنظیمات فروشگاه لغو کنید.",
-      "ګډون په ټاکل شوې بیه په اوتومات ډول نوی کېږي، تر څو یې د پلورنځي په تنظیماتو کې لغوه کړئ.",
-    ),
+    extend: tr("Add more Pro time", "تمدید اشتراک پرو", "د پرو موده زیاته کړئ"),
     manual: tr(
       "Prepaid. No automatic renewal.",
       "پیش‌پرداخت، بدون تمدید خودکار.",
       "مخکې تادیه، بې له اتومات نوي کېدو.",
     ),
     pay: tr("Pay with HesabPay", "پرداخت با حساب‌پی", "په حساب‌پی تادیه کړئ"),
-    buy: tr("Subscribe", "اشتراک بگیرید", "ګډون وکړئ"),
-    restore: tr("Restore purchases", "بازیابی خریدها", "پېرودونه بېرته راوړئ"),
     refresh: tr("Check membership", "بررسی اشتراک", "ګډون وګورئ"),
     checking: tr("Checking membership…", "در حال بررسی اشتراک…", "ګډون کتل کېږي…"),
     checked: tr(
@@ -58,11 +52,15 @@ export function proCopy() {
       "دا حساب وړیا پلان کاروي.",
     ),
     noBilling: tr(
-      "You can’t subscribe in this version. If you already have Pro, check your membership with the account you used to subscribe.",
-      "در این نسخه نمی‌توانید اشتراک بخرید. اگر پرو دارید، اشتراک را با همان حسابی که خرید کرده‌اید بررسی کنید.",
-      "په دې نسخه کې ګډون نه شئ اخیستی. که پرو لرئ، خپل ګډون په هغه حساب وګورئ چې پېرود مو پرې کړی.",
+      "New subscriptions aren’t available here. Already have Pro? Sign in with the same Kaata account you use on the web.",
+      "خرید اشتراک جدید در اینجا ممکن نیست. اگر پرو دارید، با همان حساب کاتای وب وارد شوید.",
+      "دلته نوی ګډون نه شئ اخیستلی. که پرو لرئ، د وېب کاتا په هماغه حساب ننوځئ.",
     ),
-    cancelled: tr("Purchase cancelled.", "خرید لغو شد.", "پېرود لغوه شو."),
+    linkError: tr(
+      "Couldn’t open this link. Please try again.",
+      "پیوند باز نشد. دوباره تلاش کنید.",
+      "لینک خلاص نه شو. بیا هڅه وکړئ.",
+    ),
     tryAgain: tr("Try again", "تلاش دوباره", "بیا هڅه وکړئ"),
     error: tr(
       "We couldn’t check your membership. Try again.",
@@ -85,11 +83,6 @@ export function proCopy() {
       "ومې کتل، پیسې نه دي کمې شوې",
     ),
     resume: tr("Continue payment", "ادامهٔ پرداخت", "تادیه روانه وساتئ"),
-    none: tr(
-      "No active purchase found for this account.",
-      "خرید فعالی برای این حساب پیدا نشد.",
-      "د دې حساب لپاره فعال پېرود ونه موندل شو.",
-    ),
     retry: tr(
       "Payment wasn’t confirmed. Check your membership before trying again.",
       "پرداخت تأیید نشد. پیش از تلاش دوباره اشتراک را بررسی کنید.",
