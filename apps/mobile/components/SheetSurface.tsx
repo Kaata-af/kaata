@@ -24,13 +24,15 @@ type SurfaceStyle = Omit<ViewStyle, PaddingKey> & Partial<Record<PaddingKey, num
 type SheetSurfaceProps = Omit<ComponentProps<typeof View>, "style"> & {
   style?: StyleProp<SurfaceStyle>;
   maxHeightRatio?: number;
+  /** A full-screen modal also needs room for its header above the form. */
+  fullScreen?: boolean;
 };
 
 /** Native SafeAreaView measures itself when a Modal separates it from the
  * native provider. A translated panel can then measure zero on first attach.
  * React context crosses that boundary: apply its live insets to a plain View
  * on iOS. Android keeps native insets relative to its separate dialog window. */
-export function SheetSurface({ style, maxHeightRatio, ...props }: SheetSurfaceProps) {
+export function SheetSurface({ style, maxHeightRatio, fullScreen, ...props }: SheetSurfaceProps) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const padding = StyleSheet.flatten(style) ?? {};
@@ -42,7 +44,13 @@ export function SheetSurface({ style, maxHeightRatio, ...props }: SheetSurfacePr
       : { maxHeight: Math.max(0, Math.min(height * maxHeightRatio, height - insets.top - 12)) },
   ];
   if (Platform.OS !== "ios") {
-    return <SafeAreaView {...props} edges={["bottom"]} style={surfaceStyle} />;
+    return (
+      <SafeAreaView
+        {...props}
+        edges={fullScreen ? ["top", "right", "bottom", "left"] : ["bottom"]}
+        style={surfaceStyle}
+      />
+    );
   }
   return (
     <View
@@ -50,6 +58,10 @@ export function SheetSurface({ style, maxHeightRatio, ...props }: SheetSurfacePr
       style={[
         surfaceStyle,
         {
+          ...(fullScreen && {
+            paddingTop:
+              (padding.paddingTop ?? padding.paddingVertical ?? padding.padding ?? 0) + insets.top,
+          }),
           paddingBottom:
             (padding.paddingBottom ?? padding.paddingVertical ?? padding.padding ?? 0) +
             insets.bottom,

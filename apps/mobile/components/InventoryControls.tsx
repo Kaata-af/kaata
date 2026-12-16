@@ -11,7 +11,6 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { colors } from "../lib/colors";
 import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -35,6 +34,7 @@ import { FormField, LTR_INPUT } from "./FormField";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
+import { SheetSurface } from "./SheetSurface";
 
 export type Inventory = ReturnType<typeof useInventory>;
 export const units = (product: Product, milli = product.on_hand_milli) =>
@@ -225,7 +225,7 @@ export function ProductEditor({
   };
   return (
     <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={dismiss}>
-      <SafeAreaView style={s.page}>
+      <SheetSurface fullScreen style={s.page}>
         <ScreenHeader
           title={original ? copy.edit : copy.create}
           isRTL={rtl}
@@ -357,7 +357,7 @@ export function ProductEditor({
             else if (action === "leave") close();
           }}
         />
-      </SafeAreaView>
+      </SheetSurface>
     </ProtectedModal>
   );
 }

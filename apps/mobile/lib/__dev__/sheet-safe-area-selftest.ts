@@ -57,6 +57,7 @@ const renderSurface = (props: Parameters<typeof surface.SheetSurface>[0] = {}) =
   const ref = { current: null };
   const first = renderSurface({ ref, onLayout, children: "Save" });
   assert.equal(first.type, "View", "first visible render is an ordinary native View");
+  assert.equal(style(first).paddingTop, undefined, "bottom sheets keep their own top spacing");
   assert.equal(style(first).paddingBottom, 34, "home-indicator space exists before native mount");
   assert.equal(first.props.onLayout, onLayout, "view callbacks stay intact");
   assert.equal(first.props.ref, ref, "the native view ref stays intact");
@@ -269,6 +270,99 @@ for (const name of ["BottomSheet", "OptionSheet"] as const) {
   }
   platform.OS = "ios";
 }
+
+// Reproduce the inventory editor's full-screen slide, including opening it
+// again from the stock picker. The native modal has no measurements yet.
+function productEditor() {
+  const hooks = uiHooks();
+  let closed = 0;
+  const { ProductEditor } = compileUI("../../components/InventoryControls", {
+    react: hooks.react,
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "react-native": { ...native, KeyboardAvoidingView: "Keyboard", Keyboard: { dismiss() {} } },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "../lib/colors": { colors: { bgDefault: "white" } },
+    "../lib/currency": { getCurrentCurrencyCode: () => "AFN" },
+    "../lib/direction": { useIsRTL: () => true, textDir: () => ({}), rowDir: () => ({}) },
+    "../lib/i18n": { getLocale: () => "fa", t: (key: string) => key },
+    "../lib/inventory-copy": require("../inventory-copy"),
+    "../lib/inventory-model": require("../inventory-model"),
+    "../lib/inventory-view": require("../inventory-view"),
+    "../lib/money": require("../money"),
+    "../lib/tokens": tokens,
+    "../lib/transaction-copy": require("../transaction-copy"),
+    "./Button": { Button: "Button" },
+    "./ConfirmDialog": { ConfirmDialog: "Confirm" },
+    "./CurrencySelector": { CurrencySelector: "Currency" },
+    "./FormField": { FormField: "Field" },
+    "./ProtectedModal": { ProtectedModal: "Modal" },
+    "./SettingsScreen": { ScreenHeader: "Header" },
+    "./SheetBackdrop": { useSheetMotionPreference: () => false },
+    "./SheetSurface": surface,
+  });
+  const render = () => {
+    const modal = hooks.render(() =>
+      ProductEditor({ inventory: { canManage: true }, close: () => closed++ }),
+    );
+    assert.equal(modal.type, "Modal");
+    assert.equal(modal.props.animationType, "slide");
+    const frame = modal.props.children;
+    assert.equal(frame.type, surface.SheetSurface);
+    assert.equal(frame.props.fullScreen, true);
+    const page = renderSurface(frame.props);
+    assert.equal(style(page).flex, 1);
+    assert.equal(style(page).maxHeight, undefined);
+    const [header, keyboard] = page.props.children;
+    assert.equal(header.type, "Header");
+    assert.equal(header.props.title, "افزودن جنس");
+    assert.equal(header.props.isRTL, true);
+    assert.equal(keyboard.type, "Keyboard");
+    assert.equal(keyboard.props.children[0].type, "ScrollView");
+    assert.ok(nodes(keyboard.props.children[1]).some((node) => node.type === "Button"));
+    return { page, header };
+  };
+  return { render, closed: () => closed, unmount: hooks.unmount };
+}
+
+for (const top of [59, 47, 20, 59]) {
+  insets = { top, bottom: top === 20 ? 0 : 34, left: 0, right: 0 };
+  const editor = productEditor();
+  const { page, header } = editor.render();
+  assert.equal(page.type, "View");
+  assert.equal(style(page).paddingTop, top);
+  assert.equal(style(page).paddingBottom, insets.bottom);
+  header.props.onBack();
+  assert.equal(editor.closed(), 1);
+  editor.unmount();
+}
+{
+  const editor = productEditor();
+  const field = () => nodes(editor.render().page).find((node) => node.type === "Field")!;
+  field().props.onChangeText("چای");
+  insets = { top: 0, left: 59, bottom: 21, right: 0 };
+  const landscape = style(editor.render().page);
+  assert.equal(landscape.paddingTop, 0);
+  assert.equal(landscape.paddingLeft, 59);
+  assert.equal(landscape.paddingBottom, 21);
+  insets = { top: 59, left: 0, bottom: 34, right: 0 };
+  assert.equal(style(editor.render().page).paddingTop, 59);
+  assert.equal(field().props.value, "چای", "inset changes keep the current draft");
+  assert.equal(editor.closed(), 0);
+  editor.unmount();
+}
+{
+  platform.OS = "android";
+  const editor = productEditor();
+  const { page } = editor.render();
+  assert.equal(page.type, "NativeSafeAreaView");
+  assert.deepEqual(page.props.edges, ["top", "right", "bottom", "left"]);
+  assert.equal(style(page).paddingTop, undefined);
+  assert.equal(style(page).paddingBottom, undefined);
+  editor.unmount();
+}
+console.log(
+  "PASS full-screen product editor: first frame, reopen, Back, rotation, draft and native Android edges",
+);
 console.log(
   "sheet-safe-area: iOS first-open/reopen/transform/live-inset regressions and Android native-safe-area preservation passed through real Surface/BottomSheet/OptionSheet (native boundaries mocked; no physical iPhone reproduction)",
 );

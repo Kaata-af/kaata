@@ -10,7 +10,6 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
@@ -52,6 +51,7 @@ import {
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
+import { SheetSurface } from "./SheetSurface";
 
 type Picked = {
   key: string;
@@ -380,7 +380,7 @@ function ChooseProducts({
   };
   return (
     <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={dismiss}>
-      <SafeAreaView style={s.page}>
+      <SheetSurface fullScreen style={s.page}>
         <ScreenHeader
           title={copy.select}
           isRTL={rtl}
@@ -578,7 +578,7 @@ function ChooseProducts({
           onCancel={() => setLeaving(false)}
           onConfirm={close}
         />
-      </SafeAreaView>
+      </SheetSurface>
     </ProtectedModal>
   );
 }

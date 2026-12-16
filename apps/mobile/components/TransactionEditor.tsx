@@ -10,7 +10,6 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -37,6 +36,7 @@ import { ScreenHeader } from "./SettingsScreen";
 import { StockPicker, StockSummary, useStockSelection } from "./StockPicker";
 import type { Product } from "../lib/inventory-model";
 import { useSheetMotionPreference } from "./SheetBackdrop";
+import { SheetSurface } from "./SheetSurface";
 
 type Kind = TransactionInput["kind"];
 type Action = "remove" | "discard" | "leave" | "save";
@@ -200,7 +200,7 @@ export function TransactionEditor(props: {
 
   return (
     <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={dismiss}>
-      <SafeAreaView style={s.page}>
+      <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={title} onBack={dismiss} isRTL={rtl} backDisabled={busy} />
         <KeyboardAvoidingView
           style={s.grow}
@@ -447,7 +447,7 @@ export function TransactionEditor(props: {
             </View>
           )}
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </SheetSurface>
       <ConfirmDialog
         visible={confirmOpen}
         destructive={confirm !== "save"}

@@ -31,6 +31,7 @@ import {
 import { ProtectedModal } from "../components/ProtectedModal";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { useSheetMotionPreference } from "../components/SheetBackdrop";
+import { SheetSurface } from "../components/SheetSurface";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
@@ -419,7 +420,7 @@ function ProductDetails({
         if (!saving.current) close();
       }}
     >
-      <SafeAreaView style={s.page}>
+      <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={product.name} isRTL={rtl} onBack={close} backDisabled={busy} />
         <FlatList
           data={history}
@@ -450,7 +451,7 @@ function ProductDetails({
           onCancel={() => setArchive(null)}
           onConfirm={archiveAction}
         />
-      </SafeAreaView>
+      </SheetSurface>
     </ProtectedModal>
   );
 }
@@ -556,7 +557,7 @@ function Adjust({
         if (!saving.current) close();
       }}
     >
-      <SafeAreaView style={s.page}>
+      <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={copy.adjust} isRTL={rtl} onBack={close} backDisabled={busy} />
         <KeyboardAvoidingView
           style={s.grow}
@@ -628,7 +629,7 @@ function Adjust({
             />
           </View>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </SheetSurface>
     </ProtectedModal>
   );
 }
@@ -677,7 +678,7 @@ function Review({
         if (!saving.current) close();
       }}
     >
-      <SafeAreaView style={s.page}>
+      <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={copy.review} isRTL={rtl} onBack={close} backDisabled={busy} />
         {failed && (
           <View style={s.form}>
@@ -749,7 +750,7 @@ function Review({
             if (discard) void resolve(discard, true);
           }}
         />
-      </SafeAreaView>
+      </SheetSurface>
     </ProtectedModal>
   );
 }
