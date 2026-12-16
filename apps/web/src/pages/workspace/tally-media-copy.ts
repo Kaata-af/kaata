@@ -1,0 +1,81 @@
+const en = {
+  attachments: "Attachments",
+  add: "Add attachments",
+  photo: "Photo",
+  voice: "Voice note",
+  record: "Record voice",
+  stop: "Stop",
+  cancel: "Cancel",
+  remove: "Remove",
+  confirm: "Remove this attachment for everyone who can see the tally?",
+  share: "Both sides can see these attachments.",
+  save: "Save attachments",
+  close: "Close",
+  retry: "Retry upload",
+  loading: "Loading…",
+  fileError: "Choose a different photo. Try a JPEG, PNG or WebP image.",
+  voiceError: "Couldn’t record. Check microphone access or try a different browser.",
+  openError: "Couldn’t open this attachment. Try again.",
+  removeError: "Couldn’t remove this attachment. Try again.",
+  uploadError: "Some files didn’t upload. Retry or close to keep only the files already saved.",
+  savedPartial: "Tally saved. Retry the remaining attachments or close to skip them.",
+  limit: "Up to 4 photos and one 2-minute voice note.",
+  blocked: "These attachments couldn’t be saved. Check your permissions and file limits.",
+};
+
+type MediaCopy = { [K in keyof typeof en]: string };
+const fa: MediaCopy = {
+  attachments: "پیوست‌ها",
+  add: "افزودن پیوست",
+  photo: "عکس",
+  voice: "پیام صوتی",
+  record: "ضبط صدا",
+  stop: "توقف",
+  cancel: "لغو",
+  remove: "حذف",
+  confirm: "این پیوست برای همه کسانی که ثبت را می‌بینند حذف شود؟",
+  share: "هر دو طرف این پیوست‌ها را می‌بینند.",
+  save: "ذخیره پیوست‌ها",
+  close: "بستن",
+  retry: "بارگذاری دوباره",
+  loading: "در حال بارگذاری…",
+  fileError: "عکس دیگری انتخاب کنید. عکس JPEG، PNG یا WebP را امتحان کنید.",
+  voiceError:
+    "ضبط صدا ممکن نشد. اجازه دسترسی به میکروفون را بررسی کنید یا مرورگر دیگری را امتحان کنید.",
+  openError: "پیوست باز نشد. دوباره تلاش کنید.",
+  removeError: "پیوست حذف نشد. دوباره تلاش کنید.",
+  uploadError:
+    "بعضی فایل‌ها بارگذاری نشدند. دوباره تلاش کنید یا برای نگه داشتن فایل‌های ذخیره‌شده این پنجره را ببندید.",
+  savedPartial:
+    "ثبت ذخیره شد. برای پیوست‌های باقی‌مانده دوباره تلاش کنید یا از آن‌ها بگذرید و پنجره را ببندید.",
+  limit: "تا ۴ عکس و یک پیام صوتی ۲ دقیقه‌ای.",
+  blocked: "پیوست‌ها ذخیره نشدند. دسترسی و محدودیت فایل‌ها را بررسی کنید.",
+};
+
+const ps: MediaCopy = {
+  attachments: "ضمیمې",
+  add: "ضمیمه زیاتول",
+  photo: "انځور",
+  voice: "غږیز پیغام",
+  record: "غږ ثبتول",
+  stop: "ودرول",
+  cancel: "لغوه کول",
+  remove: "لرې کول",
+  confirm: "د ټولو هغو کسانو لپاره دا ضمیمه لرې شي چې دا ثبت ویني؟",
+  share: "دواړه خواوې دا ضمیمې لیدلی شي.",
+  save: "ضمیمې ساتل",
+  close: "تړل",
+  retry: "بیا پورته کول",
+  loading: "د پورته کېدو په حال کې…",
+  fileError: "بل انځور وټاکئ. د JPEG، PNG یا WebP انځور وکاروئ.",
+  voiceError: "غږ ثبت نشو. د مایکروفون اجازه وګورئ یا بل براوزر وکاروئ.",
+  openError: "ضمیمه خلاصه نشوه. بیا هڅه وکړئ.",
+  removeError: "ضمیمه لرې نشوه. بیا هڅه وکړئ.",
+  uploadError:
+    "ځینې فایلونه پورته نشول. بیا هڅه وکړئ یا د ساتل شویو فایلونو د پاتې کېدو لپاره دا کړکۍ وتړئ.",
+  savedPartial: "ثبت وساتل شو. د پاتې ضمیمو لپاره بیا هڅه وکړئ یا یې پرېږدئ او کړکۍ وتړئ.",
+  limit: "تر ۴ انځورونو او یو ۲ دقیقې غږیز پیغام پورې.",
+  blocked: "ضمیمې ونه ساتل شوې. خپلې اجازې او د فایلونو محدودیتونه وګورئ.",
+};
+
+export const tallyMediaCopy = { en, fa, ps };

@@ -1,0 +1,209 @@
+package sync
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"image"
+	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/matee/kaata-backend/internal/auth"
+)
+
+func attachmentJPEG(t *testing.T) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, image.NewGray(image.Rect(0, 0, 2, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// Minimal recording container fixtures exercise structure, not a media player.
+func attachmentMP4(handler string) []byte {
+	box := func(tag string, data []byte) []byte {
+		header := binary.BigEndian.AppendUint32(nil, uint32(len(data)+8))
+		return bytes.Join([][]byte{header, []byte(tag), data}, nil)
+	}
+	desc := make([]byte, 44)
+	desc[7], desc[11] = 1, 36
+	copy(desc[12:], "mp4a")
+	table := box("minf", box("stbl", box("stsd", desc)))
+	media := box("mdia", append(box("hdlr", append(make([]byte, 8), handler...)), table...))
+	return bytes.Join([][]byte{box("ftyp", []byte("M4A \x00\x00\x00\x00")), box("moov", box("trak", media)), box("moof", nil), box("mdat", []byte{1})}, nil)
+}
+
+func attachmentWebM() []byte {
+	return []byte("\x1a\x45\xdf\xa3\x87\x42\x82\x84webm" +
+		"\x18\x53\x80\x67\xff" + // Streaming segment.
+		"\x16\x54\xae\x6b\x8d\xae\x8b\x83\x81\x02\x86\x86A_OPUS" +
+		"\x1f\x43\xb6\x75\xff\xa3\x85\x81\x00\x00\x80\x01")
+}
+
+func TestTallyMediaTypes(t *testing.T) {
+	photo, aac, opus := attachmentJPEG(t), attachmentMP4("soun"), attachmentWebM()
+	for _, c := range []struct {
+		header string
+		data   []byte
+		want   string
+	}{
+		{"image/jpeg", photo, "image/jpeg"},
+		{"audio/mp4;codecs=mp4a.40.2", aac, "audio/mp4"},
+		{"audio/webm;codecs=opus", opus, "audio/webm"},
+		{"audio/mp4", attachmentMP4("vide"), ""},
+		{"audio/webm", bytes.ReplaceAll(opus, []byte("A_OPUS"), []byte("V_TEST")), ""},
+		{"audio/mp4", opus, ""}, {"audio/webm", aac, ""},
+		{"image/jpeg", photo[:len(photo)/2], ""}, {"image/jpeg", []byte("<html>"), ""},
+		{"image/png", photo, ""}, {"audio/webm", opus[:len(opus)-1], ""},
+		{"audio/mp4", aac[:len(aac)-1], ""},
+	} {
+		if got := validateTallyMedia(c.header, c.data); got != c.want {
+			t.Errorf("type %s got %q, want %q", c.header, got, c.want)
+		}
+	}
+}
+
+func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
+	f := newM2Fixture(t)
+	owner, book := f.ownerAcct, f.vaultID
+	clerk, peer := f.seedAccount(t, "staff@example.test"), f.seedAccount(t, "peer@example.test")
+	peerBook, tab, shared := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	person, rel, private, own := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO vaults(vault_id,owner_account_id,name,currency) VALUES($1,$2,'Customer','AFN')`, peerBook, peer)
+	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at) VALUES($1,$2,'owner',$2,NOW()),($3,$4,'clerk',$5,NOW())`, peerBook, peer, book, clerk, owner)
+	event := func(seq int64, actor, id, kind string, fields map[string]any) {
+		t.Helper()
+		raw, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO events(event_id,vault_id,hlc_physical_ms,hlc_logical,hlc_device_id,device_id,account_id,event_type,target_id,relationship_id,payload,server_seq)
+    VALUES($1,$2,$3,0,$4,$4,$5,$6,$7,$8,$9::jsonb,$3)`, uuid.NewString(), book, seq, f.anchorDeviceID, actor, kind, id, rel, raw)
+	}
+	event(1, owner, person, EventPersonAdded, map[string]any{"user_id": person, "name": "Amir"})
+	for i, v := range []struct{ author, id string }{{owner, private}, {clerk, own}} {
+		event(int64(i+2), v.author, v.id, EventEntryCreated, map[string]any{"entry_id": v.id, "relationship_id": rel, "type": "debt", "occurred_at_ms": 1, "amount_afn": 10})
+	}
+	exec(`INSERT INTO tabs(id,currency) VALUES($1,'AFN')`, tab)
+	for _, p := range []struct{ role, vault, account string }{{"a", book, owner}, {"b", peerBook, peer}} {
+		exec(`INSERT INTO tab_parties(tab_id,role,token_hash,account_id,vault_id,relationship_id,joined_at,linked_at_ms,history_order)
+   VALUES($1,$2,$3,$4,$5,$6,NOW(),1,nextval('tab_party_history_order_seq'))`, tab, p.role, uuid.NewString(), p.account, p.vault, uuid.NewString())
+	}
+	exec(`INSERT INTO tab_entries(id,tab_id,seq,rev,created_by,direction,amount_minor,occurred_at_ms,status,author_account_id,author_evidence_account_id)
+  VALUES($1,$2,1,1,'a','a_to_b',100,1,'pending',$3,$3)`, shared, tab, owner)
+
+	router := chi.NewRouter()
+	router.Use(auth.RequireSession(testJWTSecret))
+	h := NewHandler(f.svc)
+	router.Post("/{vault_id}/query", h.TallyAttachments)
+	router.HandleFunc("/{vault_id}/{scope}/{entry_id}/{attachment_id}", h.TallyAttachments)
+	do := func(want int, method, actor, vault, path, header string, body []byte) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, "/"+vault+"/"+path, bytes.NewReader(body))
+		if actor != "" {
+			token, err := auth.SignSession(testJWTSecret, actor, uuid.NewString(), "google", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		req.Header.Set("Content-Type", header)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s status %d, want %d: %.180s", method, path, rec.Code, want, rec.Body.String())
+		}
+		if want == 200 && method == "GET" && (rec.Header().Get("Content-Type") != header || rec.Header().Get("Cache-Control") != "private, no-store") {
+			t.Fatalf("unsafe file headers: %v", rec.Header())
+		}
+		return rec.Body.Bytes()
+	}
+	index := func(actor, vault string) attachmentIndex {
+		t.Helper()
+		body, _ := json.Marshal(attachmentQuery{Private: []string{private, own}, Shared: []string{shared}})
+		var entries attachmentIndex
+		if err := json.Unmarshal(do(200, http.MethodPost, actor, vault, "query", "application/json", body), &entries); err != nil {
+			t.Fatal(err)
+		}
+		if entries.Attachments == nil || entries.WritablePrivateIDs == nil || entries.WritableSharedIDs == nil {
+			t.Fatalf("null list: %+v", entries)
+		}
+		return entries
+	}
+	photo, voice := attachmentJPEG(t), attachmentMP4("soun")
+	path := "private/" + private + "/" + uuid.NewString()
+	mine := "private/" + own + "/" + uuid.NewString()
+	receipt := "shared/" + shared + "/" + uuid.NewString()
+	do(401, "GET", "", book, path, "image/jpeg", nil)
+	do(404, "PUT", owner, book, "private/"+uuid.NewString()+"/"+uuid.NewString(), "image/jpeg", photo)
+	do(415, "PUT", owner, book, path, "audio/mp4", photo)
+	do(413, "PUT", owner, book, path, "image/jpeg", make([]byte, maxTallyFile+1))
+	for range 2 {
+		var saved attachmentInfo
+		if err := json.Unmarshal(do(200, "PUT", owner, book, path, "image/jpeg", photo), &saved); err != nil || saved.EntryID != private || saved.Kind != "image" || saved.ByteSize != len(photo) || !saved.CanDelete {
+			t.Fatalf("upload/retry %+v, %v", saved, err)
+		}
+	}
+	do(409, "PUT", owner, book, path, "audio/mp4", voice)
+	do(403, "PUT", clerk, book, path, "image/jpeg", photo)
+	do(200, "PUT", clerk, book, mine, "audio/mp4", voice)
+	do(409, "PUT", clerk, book, "private/"+own+"/"+uuid.NewString(), "audio/webm", attachmentWebM())
+	do(200, "PUT", owner, book, receipt, "image/jpeg", photo)
+	if got := index(peer, peerBook); len(got.Attachments) != 1 || got.Attachments[0].Scope != "shared" || got.Attachments[0].CanDelete || len(got.WritableSharedIDs) != 0 {
+		t.Fatalf("wrong disclosure to shared customer: %+v", got)
+	}
+	if got := do(200, "GET", peer, peerBook, receipt, "image/jpeg", nil); !bytes.Equal(got, photo) {
+		t.Fatal("shared receipt mismatch")
+	}
+	do(403, "DELETE", peer, peerBook, receipt, "", nil)
+	do(403, "PUT", peer, peerBook, "shared/"+shared+"/"+uuid.NewString(), "image/jpeg", photo)
+	do(403, "GET", peer, book, path, "image/jpeg", nil)
+	do(404, "GET", peer, peerBook, path, "image/jpeg", nil)
+	if got := index(clerk, book); len(got.Attachments) != 3 || len(got.WritablePrivateIDs) != 1 || got.WritablePrivateIDs[0] != own {
+		t.Fatalf("clerk: %+v", got)
+	}
+
+	role := uuid.NewString()
+	exec(`INSERT INTO vault_custom_roles(id,vault_id,name,base_role,permissions,own_entries_only,hide_totals) VALUES($1,$2,'Private clerk','clerk',ARRAY['entry.create'],true,true)`, role, book)
+	exec(`UPDATE vault_members SET custom_role_id=$3 WHERE vault_id=$1 AND account_id=$2`, book, clerk, role)
+	if got := index(clerk, book); len(got.Attachments) != 1 || got.Attachments[0].EntryID != own || !got.Attachments[0].CanDelete {
+		t.Fatalf("limited clerk: %+v", got)
+	}
+	do(404, "GET", clerk, book, path, "image/jpeg", nil)
+	do(404, "GET", clerk, book, receipt, "image/jpeg", nil)
+	do(200, "GET", clerk, book, mine, "audio/mp4", nil)
+	for range 2 {
+		do(204, "DELETE", clerk, book, mine, "", nil)
+	}
+	do(409, "PUT", clerk, book, mine, "audio/mp4", voice)
+	do(404, "GET", owner, book, mine, "audio/mp4", nil)
+	exec(`UPDATE vault_members SET revoked_at=NOW() WHERE vault_id=$1 AND account_id=$2`, book, clerk)
+	do(403, "GET", clerk, book, mine, "audio/mp4", nil)
+	for range 3 {
+		do(200, "PUT", owner, book, "private/"+private+"/"+uuid.NewString(), "image/jpeg", photo)
+	}
+	do(409, "PUT", owner, book, "private/"+private+"/"+uuid.NewString(), "image/jpeg", photo)
+
+	event(4, owner, private, EventEntryDeleted, map[string]any{"entry_id": private})
+	do(404, "GET", owner, book, path, "image/jpeg", nil)
+	void := uuid.NewString()
+	exec(`INSERT INTO tab_entries(id,tab_id,seq,rev,created_by,direction,amount_minor,occurred_at_ms,status,kind,voids_entry_id)
+  VALUES($1,$2,2,2,'a','b_to_a',100,2,'accepted','void',$3)`, void, tab, shared)
+	exec(`UPDATE tab_entries SET voided_by_entry_id=$2 WHERE id=$1`, shared, void)
+	do(404, "GET", peer, peerBook, receipt, "image/jpeg", nil)
+	var count int
+	if err := f.pool.QueryRow(t.Context(), `SELECT COUNT(*) FROM tally_attachments WHERE vault_id=$1 AND media IS NOT NULL`, book).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("deleted or voided parents retained bytes: %d %v", count, err)
+	}
+}

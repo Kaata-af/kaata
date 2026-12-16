@@ -21,6 +21,9 @@ debt means you gave money or goods. Private payment means you received it.
 Shared records show who gave, their status and whether they were voided or
 still pending. Keep statuses and settlement history in mind when totaling rows.
 
+This ZIP excludes photos and voice notes. They sync separately in Kaata.
+Finish uploading pending attachments before you reset or replace your phone.
+
 Kaata.sqlite3 is the complete sanitized database. It can be opened with any
 SQLite reader. To restore in Kaata, keep the original ZIP intact and select it
 under Backups. Restoration uses the database, not edits to the CSV files.

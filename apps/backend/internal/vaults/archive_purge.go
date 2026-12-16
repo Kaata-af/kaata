@@ -238,6 +238,11 @@ func purgeOneVault(ctx context.Context, pool *pgxpool.Pool, vaultID string) (pur
 		return purgeResult{}, fmt.Errorf("lock vault: %w", err)
 	}
 
+	// Shared media is sourced by this book even though its money record
+	// survives in the other party's tab. Private event media also cascades.
+	if _, err := tx.Exec(ctx, `DELETE FROM tally_attachments WHERE vault_id=$1::uuid`, vaultID); err != nil {
+		return purgeResult{}, fmt.Errorf("delete tally attachments: %w", err)
+	}
 	// 1. Drop the event log. This is what makes the data unrecoverable.
 	delEvents, err := tx.Exec(ctx, `
 		DELETE FROM events WHERE vault_id = $1::uuid

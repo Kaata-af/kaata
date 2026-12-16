@@ -157,6 +157,7 @@ const MIGRATION_052 = "052_tally_notes";
 const MIGRATION_053 = "053_tally_note_number";
 const MIGRATION_054 = "054_shared_invitation_decline";
 const MIGRATION_055 = "055_shared_tab_bindings";
+const MIGRATION_056 = "056_tally_media_outbox";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -606,6 +607,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!(await hasRunMigration(db, MIGRATION_053))) await runMigration053(db);
   if (!(await hasRunMigration(db, MIGRATION_054))) await runMigration054(db);
   if (!(await hasRunMigration(db, MIGRATION_055))) await runMigration055(db);
+  if (!(await hasRunMigration(db, MIGRATION_056))) await runMigration056(db);
 }
 
 async function hasRunMigration(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -3958,6 +3960,29 @@ async function runMigration055(db: SQLite.SQLiteDatabase): Promise<void> {
   });
 }
 
+// Media stays outside event payloads, snapshots and mesh. A local save
+// commits its upload bytes alongside the tally, even with no network.
+async function runMigration056(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`CREATE TABLE IF NOT EXISTS tally_media_outbox (
+      id TEXT PRIMARY KEY, vault_id TEXT NOT NULL, account_id TEXT NOT NULL,
+      install_id TEXT NOT NULL, entry_id TEXT NOT NULL,
+      scope TEXT NOT NULL CHECK(scope IN ('private','shared')),
+      kind TEXT NOT NULL CHECK(kind IN ('image','voice')),
+      content_type TEXT NOT NULL, data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 4194304),
+      attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0,
+      blocked INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS tally_media_next ON tally_media_outbox(install_id, account_id, blocked, next_at);
+    CREATE INDEX IF NOT EXISTS tally_media_parent ON tally_media_outbox(vault_id, scope, entry_id);`);
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_056,
+      Date.now(),
+    );
+  });
+}
+
 async function getLocalSelfUserId(db: SQLite.SQLiteDatabase): Promise<string | null> {
   const row = await db.getFirstAsync<{ id: string }>(
     "SELECT id FROM users WHERE is_local_self = 1 LIMIT 1",
@@ -4015,6 +4040,7 @@ export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {
     DROP TABLE IF EXISTS entries;
     DROP TABLE IF EXISTS entries_new;
     DROP TABLE IF EXISTS tally_notes;
+    DROP TABLE IF EXISTS tally_media_outbox;
     DROP TABLE IF EXISTS relationships;
     DROP TABLE IF EXISTS relationships_new;
     DROP TABLE IF EXISTS shop_profile;
@@ -5657,6 +5683,7 @@ export async function createEntryDetailed(
   amountAfn: number,
   note: string | null,
   expected?: {
+    media?: import("./tally-media").PreparedMedia;
     session?: import("./auth").SessionSnapshot;
     vaultId?: string;
     occurredAtMs?: number;
@@ -5686,6 +5713,7 @@ export async function createEntryDetailed(
   if (link) {
     const { addTabEntry } = await import("./tabs/link");
     const r = await addTabEntry(personId, type, amountAfn, note, {
+      ...(expected?.media ? { media: expected.media } : {}),
       session,
       vaultId,
       occurredAtMs: expected?.occurredAtMs,
@@ -5714,6 +5742,7 @@ export async function createEntryDetailed(
   const saved = await applyForUnchangedLocalSession(session, async () => {
     if (getActiveVaultIdSync() !== vaultId) throw new SessionChangedError();
     return appendEntryCreated({
+      ...(expected?.media ? { media: expected.media } : {}),
       relationshipId: relId,
       type,
       amountAfn,

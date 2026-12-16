@@ -618,6 +618,13 @@ func main() {
 		// Vault management (Phase 4). All routes share the same protected
 		// group; the lawful-at-HLC ACL gates the sync push path separately.
 		pr.Get("/v1/vaults", vaultsH.List)
+		// Keep binary data out of the compressed event stream and public share routes.
+		const mediaBase = "/v1/vaults/{vault_id}/tally-attachments"
+		const mediaItem = mediaBase + "/{scope}/{entry_id}/{attachment_id}"
+		pr.With(httpx.RateLimitPerAccount(120, time.Minute)).Post(mediaBase+"/query", syncH.TallyAttachments)
+		pr.With(httpx.RateLimitPerAccount(120, time.Hour)).Put(mediaItem, syncH.TallyAttachments)
+		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(mediaItem, syncH.TallyAttachments)
+		pr.With(httpx.RateLimitPerAccount(120, time.Hour)).Delete(mediaItem, syncH.TallyAttachments)
 		// CreateVault: 20/day per account. Vault creation is rare in normal
 		// use (a shopkeeper opens 1-2 vaults total); a higher rate is almost
 		// always automation/abuse.

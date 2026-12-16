@@ -252,7 +252,12 @@ export class WebApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit, authenticated: boolean): Promise<T> {
+async function request<T>(
+  path: string,
+  init: RequestInit,
+  authenticated: boolean,
+  binary = false,
+): Promise<T> {
   // Keep bearer credentials away from arbitrary URLs, including protocol-relative URLs.
   if (!path.startsWith("/v1/") || path.includes("\\")) throw new Error("Invalid API path");
   const session = authenticated ? getWebSession() : null;
@@ -267,7 +272,7 @@ async function request<T>(path: string, init: RequestInit, authenticated: boolea
   const timeout = setTimeout(() => controller.abort(), 25_000);
   try {
     const headers = new Headers(init.headers);
-    headers.set("Accept", "application/json");
+    headers.set("Accept", binary ? "image/jpeg, audio/mp4, audio/webm" : "application/json");
     if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     if (session) headers.set("Authorization", `Bearer ${session.session_jwt}`);
     const response = await fetch(`${BACKEND_URL.replace(/\/$/, "")}${path}`, {
@@ -278,6 +283,7 @@ async function request<T>(path: string, init: RequestInit, authenticated: boolea
       cache: "no-store",
       redirect: "error",
     });
+    if (binary && response.ok) return (await response.blob()) as T;
     const body = await response.json().catch(() => null);
     if (!response.ok) {
       // An old request must never clear a newer sign-in. Wrong public login
@@ -321,6 +327,10 @@ async function request<T>(path: string, init: RequestInit, authenticated: boolea
 
 export function webRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   return request<T>(path, init, true);
+}
+
+export function webMediaBlob(path: string, signal: AbortSignal): Promise<Blob> {
+  return request<Blob>(path, { signal }, true, true);
 }
 
 export type WebAuthProviders = {

@@ -55,12 +55,12 @@
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.WAKE_LOCK",
         "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
         "android.permission.READ_CONTACTS",
         "android.permission.WRITE_CONTACTS"
       ],
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
-        "android.permission.RECORD_AUDIO",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.READ_MEDIA_IMAGES"
       ],
@@ -114,8 +114,8 @@
       [
         "expo-audio",
         {
-          "microphonePermission": false,
-          "recordAudioAndroid": false,
+          "microphonePermission": "Kaata uses the microphone when you record a voice note for a tally.",
+          "recordAudioAndroid": true,
           "enableBackgroundPlayback": false,
           "enableBackgroundRecording": false
         }
@@ -123,8 +123,17 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Kaata uses the camera to scan profile QR codes to connect with people and pairing codes when you add another phone you own.",
+          "cameraPermission": "Kaata uses the camera to photograph receipts for tallies and scan profile and device pairing codes.",
+          "microphonePermission": "Kaata uses the microphone when you record a voice note for a tally.",
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Kaata uses the camera to photograph receipts for tallies and scan profile and device pairing codes.",
+          "photosPermission": "Kaata uses the photos you select to attach receipts or other images to a tally.",
+          "microphonePermission": "Kaata uses the microphone when you record a voice note for a tally."
         }
       ],
       "expo-task-manager",

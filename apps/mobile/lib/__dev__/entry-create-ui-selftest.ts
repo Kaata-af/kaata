@@ -207,6 +207,12 @@ function fixture({
   const Screen = compileUI(
     "../../app/entry/new",
     {
+      "../../components/TallyMediaPicker": { TallyMediaPicker: "TallyMediaPicker" },
+      "../../lib/tally-media-capture": { discardDraft: () => {} },
+      "../../lib/tally-media": {
+        prepareTallyMedia: async () => async () => {},
+        sharedAudience: (link: any) => link ? "shared" : "private",
+      },
       "react/jsx-runtime": { jsx, jsxs: jsx },
       react: { ...hooks.react, useId: () => screenId },
       "expo-router": {
@@ -339,7 +345,7 @@ function fixture({
       "../../lib/event-log": { EventSigningUnavailableError, RoleGateRejectionError },
       "../../lib/projection/errors": { EntryCurrencyBaselineRequiredError },
       "../../lib/fonts": fontEdges[os],
-      "../../lib/i18n": { t: (key: string) => key },
+      "../../lib/i18n": { t: (key: string) => key, getLocale: () => "en" },
       "../../lib/money": { normalizeAmountInput, parseAmountInput },
       "../../lib/calculator": require("../calculator"),
       "../../lib/calculator-input": require("../calculator-input"),
@@ -827,6 +833,29 @@ const layoutEvent = (height: number, width = 390) => ({
 const savedNotes: [string, string][] = [];
 async function main() {
   let cases = 0;
+  {
+    const f = fixture();
+    await f.ready();
+    const picker = () => nodes(f.hooks.tree).find((node) => node.type === "TallyMediaPicker")!;
+    picker().props.onBusyChange(true);
+    f.render();
+    assert.equal(f.button().props.disabled, true);
+    await f.button().props.onPress();
+    assert.equal(f.writes.length, 0);
+    picker().props.onBusyChange(false);
+    picker().props.onChange([{ id: "picture", uri: "photo.jpg", kind: "image", content_type: "image/jpeg" }]);
+    f.input().props.onChangeText("");
+    f.note().props.onChangeText("Receipt");
+    f.render();
+    assert.equal(f.button().props.disabled, true, "a note-only save must not discard attachments");
+    f.input().props.onChangeText("12");
+    f.render();
+    await f.button().props.onPress();
+    assert.equal(f.writes.length, 1);
+    assert.equal(typeof f.writes[0][4].media, "function");
+    f.hooks.unmount();
+    cases++;
+  }
   for (const os of ["android", "ios"] as const) {
     const form = fixture({ os });
     form.setCurrencyLink("AFN", { role: "a", recording_mode: "review", recording_mode_known: 1 });

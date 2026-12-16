@@ -368,6 +368,7 @@ const components = Object.fromEntries(
   ].map((name) => [`../../components/${name}`, { [name]: name }]),
 );
 const mocks: Record<string, any> = {
+  "../../lib/use-tally-attachments": { useTallyAttachments: () => () => undefined },
   ...components,
   "../../components/TallyNotes": {
     TallyNoteRow: "TallyNoteRow",

@@ -13,6 +13,7 @@ import {
 } from "../../lib/web-ledger";
 import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
 import { EntryCalculator } from "./EntryCalculator";
+import { MediaPicker, useMediaDrafts } from "./TallyMedia";
 import { Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
 import {
@@ -45,6 +46,9 @@ export function WorkspaceModal({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
+  const media = useMediaDrafts(ledger?.vault_id ?? "", "private");
+  const [confirmedID, setConfirmedID] = useState("");
+  const submitting = useRef(false);
   const [error, setError] = useState("");
   const initialPerson = modal.kind === "person" ? modal.person : undefined;
   const entry = modal.kind === "entry" ? modal.entry : undefined;
@@ -86,13 +90,21 @@ export function WorkspaceModal({
               ? c.gave
               : c.received;
 
+  function dismiss() {
+    if (submitting.current) return;
+    if (confirmedID) void onSaved({ message: c.saved });
+    else onClose();
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (submitting.current || busy || media.busy) return;
+    submitting.current = true;
     setError("");
     setBusy(true);
     try {
-      if (modal.kind === "vault") {
+      if (confirmedID) {
+        if (await media.upload(confirmedID)) await onSaved({ message: c.saved });
+      } else if (modal.kind === "vault") {
         if (!name.trim()) throw new Error(c.nameRequired);
         const id = await createWebVault({
           name: name.trim(),
@@ -130,12 +142,19 @@ export function WorkspaceModal({
           occurred_at_ms: occurred,
         };
         if (entry) await updateWebEntry(ledger, entry, value);
-        else await createWebEntry(ledger, modal.person, value);
+        else {
+          const id = await createWebEntry(ledger, modal.person, value);
+          if (media.drafts.length) {
+            setConfirmedID(id);
+            if (!(await media.upload(id))) return;
+          }
+        }
         await onSaved({ message: c.saved });
       }
     } catch (cause) {
       setError(mutationError(cause, c));
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -148,7 +167,7 @@ export function WorkspaceModal({
       aria-labelledby="workspace-modal-title"
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) onClose();
+        if (!busy) dismiss();
       }}
     >
       <form onSubmit={(event) => void submit(event)}>
@@ -158,7 +177,7 @@ export function WorkspaceModal({
             type="button"
             className="workspace-icon-button"
             disabled={busy}
-            onClick={onClose}
+            onClick={dismiss}
             aria-label={c.close}
           >
             <Icon name="close" />
@@ -167,7 +186,7 @@ export function WorkspaceModal({
         {modal.kind === "delete" ? (
           <p className="workspace-dialog-description">{c.deleteText}</p>
         ) : (
-          <fieldset disabled={busy}>
+          <fieldset disabled={busy || !!confirmedID}>
             {(modal.kind === "vault" || modal.kind === "person") && (
               <label>
                 {modal.kind === "vault" ? c.kaataName : c.name}
@@ -297,9 +316,15 @@ export function WorkspaceModal({
                     maxLength={500}
                   />
                 </label>
+                {!entry && <MediaPicker media={media} disabled={busy} retryOnly={!!confirmedID} />}
               </>
             )}
           </fieldset>
+        )}
+        {confirmedID && !busy && (
+          <p role="status" className="workspace-dialog-description">
+            {media.c.savedPartial}
+          </p>
         )}
         {error && (
           <p role="alert" className="workspace-form-error">
@@ -307,21 +332,23 @@ export function WorkspaceModal({
           </p>
         )}
         <div className="workspace-dialog-footer">
-          <button type="button" className="workspace-button" disabled={busy} onClick={onClose}>
-            {c.cancel}
+          <button type="button" className="workspace-button" disabled={busy} onClick={dismiss}>
+            {confirmedID ? c.close : c.cancel}
           </button>
           <button
             type="submit"
             className={`workspace-button ${modal.kind === "delete" ? "danger" : "primary"}`}
-            disabled={busy}
+            disabled={busy || media.busy}
           >
             {busy
               ? c.saving
-              : modal.kind === "delete"
-                ? c.deleteConfirm
-                : modal.kind === "vault"
-                  ? c.create
-                  : c.save}
+              : confirmedID
+                ? media.c.retry
+                : modal.kind === "delete"
+                  ? c.deleteConfirm
+                  : modal.kind === "vault"
+                    ? c.create
+                    : c.save}
           </button>
         </div>
       </form>

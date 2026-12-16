@@ -228,6 +228,7 @@ export function PersonPane({
         />
       ) : (
         <EntryHistory
+          vaultID={ledger.vault_id}
           entries={entries}
           canAmend={canAmend}
           hideTotals={hideTotals}

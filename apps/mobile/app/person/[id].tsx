@@ -40,6 +40,7 @@ import { HomeBalanceFilterSwipe } from "../../components/HomeBalanceFilterSwipe"
 import { CreditIntentList } from "../../components/CreditIntentList";
 import { CreditStatusBadge } from "../../components/CreditStatusBadge";
 import { EntryRow } from "../../components/EntryRow";
+import { useTallyAttachments } from "../../lib/use-tally-attachments";
 import { CustomerNoteCard } from "../../components/CustomerNoteCard";
 import { TallyNoteRow, useTallyNotes } from "../../components/TallyNotes";
 import { SharedAccountBadge } from "../../components/SharedAccountBadge";
@@ -1002,6 +1003,10 @@ export default function PersonDetailScreen() {
   // the feature switches itself on the moment a kaata becomes shared and off
   // again if it stops being.
   const activeVaultId = getActiveVaultIdSyncMaybe();
+  const mediaEntries = useMemo(() => [...entries, ...preLink,
+    ...currencyPeriods.flatMap(period=>period.priorPeriods.flatMap(prior=>prior.entries)),
+  ],[entries,preLink,currencyPeriods]);
+  const attachmentFor = useTallyAttachments(person?.id === id ? activeVaultId : null, mediaEntries);
   const { canAddTallyNote, canRemoveTallyNote } = useTallyNoteAccess(activeVaultId);
   const screenIsCurrent = useCallback(
     () =>
@@ -3027,6 +3032,7 @@ export default function PersonDetailScreen() {
                 the checkbox once selection is active. */}
             <EntryRow
               entry={entry}
+              attachment={hidden || selecting ? undefined : attachmentFor(entry)}
               onLongPress={
                 !hidden && canOpenSheet
                   ? reuseTallyRows
@@ -4283,7 +4289,7 @@ export default function PersonDetailScreen() {
                           {matchedPreLink.map((entry, index) => (
                             <View key={entry.id}>
                               {index > 0 ? <View style={styles.divider} /> : null}
-                              <EntryRow entry={entry} showFullNote={searchTerms.length > 0} />
+                              <EntryRow entry={entry} attachment={attachmentFor(entry)} showFullNote={searchTerms.length > 0} />
                             </View>
                           ))}
                         </View>

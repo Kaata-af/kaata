@@ -874,6 +874,7 @@ export async function addTabEntry(
   amount: number,
   note: string | null,
   expected?: {
+    media?: import("../tally-media").PreparedMedia;
     session: import("../auth").SessionSnapshot;
     vaultId: string;
     occurredAtMs?: number;
@@ -923,7 +924,7 @@ export async function addTabEntry(
         next_at: null,
         last_error: null,
       },
-      { deferAppend: admission },
+      { deferAppend: admission, ...(expected?.media ? { media: expected.media } : {}) },
     );
   });
 

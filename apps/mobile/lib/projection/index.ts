@@ -214,6 +214,8 @@ type ApplyEventOptions = {
   origin: "local" | "remote" | "backfill";
   // Runs under the same transaction as the event insert and projection.
   preflightAbort?: (tx: SQLiteTx) => Promise<boolean>;
+  // Local side effects (e.g. media outbox) share the event's commit.
+  onLocalAdmission?: (tx: SQLiteTx) => Promise<void>;
   guard?: () => void;
 };
 
@@ -309,6 +311,8 @@ export async function applyEvent(
     db.withTransactionAsync(async () => {
       opts.guard?.();
       result = await applyEventInTransaction(db, event, opts, signer);
+      if (opts.origin === "local" && (result.applied || result.reason === "credit_admission"))
+        await opts.onLocalAdmission?.(db);
       opts.guard?.();
     }),
   );

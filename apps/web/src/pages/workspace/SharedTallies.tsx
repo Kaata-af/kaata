@@ -4,6 +4,7 @@ import { Input } from "../../components/ui/input";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../lib/i18n";
+import { MediaPicker, useMediaDrafts, useMediaHistory } from "./TallyMedia";
 import { getWebSession, isSameWebSession, WebApiError } from "../../lib/web-auth";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
 import { CURRENCIES, getCurrencyNameForLocale } from "../../lib/mobile-domain";
@@ -284,6 +285,14 @@ export function SharedTallies({
   ];
   const throughSeq = Math.max(0, ...(selected?.settlements ?? []).map((item) => item.through_seq));
   const history = selected ? sharedPeriodHistory(selected) : [];
+  const media = useMediaHistory(
+    ledger.vault_id,
+    "shared",
+    (selected?.entries ?? [])
+      .filter((row) => row.kind === "entry" && !row.voided_by_entry_id)
+      .map((row) => row.id),
+    selected,
+  );
   function exportHistory() {
     if (loading || readError || !current()) return;
     const content = sharedHistoryCSV(person, periods, ledger.shared_private_entries ?? [], c);
@@ -297,6 +306,7 @@ export function SharedTallies({
 
   return (
     <section className="shared-tallies" aria-label={c.title}>
+      {media.dialog}
       <div className="shared-tallies-heading">
         <div>
           <h3>{c.title}</h3>
@@ -437,6 +447,8 @@ export function SharedTallies({
           )}
           {entryType && (
             <SharedEntryForm
+              key={tab!.id}
+              vaultID={ledger.vault_id}
               tab={tab!}
               type={entryType}
               busy={busy}
@@ -445,9 +457,13 @@ export function SharedTallies({
                 setEntryType(null);
                 setError("");
               }}
-              onSave={async (request) => {
-                const saved = await mutate((signal) => appendWebTabEntry(tab!, request, signal));
-                if (saved && current()) {
+              onSave={async (request, upload, confirmed) => {
+                let uploaded = false;
+                const saved = await mutate(async (signal) => {
+                  if (!confirmed) await appendWebTabEntry(tab!, request, signal);
+                  if (current() && !signal.aborted) uploaded = await upload(request.id);
+                });
+                if (saved && uploaded && current()) {
                   setEntryType(null);
                   if (joined && !document.hidden) setSavedEntryID(request.id);
                 }
@@ -645,6 +661,7 @@ export function SharedTallies({
                       {entry.note}
                     </p>
                   )}
+                  {media.button(entry.id)}
                   <p className="shared-entry-evidence">
                     {c.by} · {entry.author_name || partyName(tab!, entry.created_by, c)}
                     {entry.author_member_role ? ` · ${entry.author_member_role}` : ""}
@@ -818,6 +835,7 @@ export function SharedTallies({
 }
 
 function SharedEntryForm({
+  vaultID,
   tab,
   type,
   busy,
@@ -825,17 +843,22 @@ function SharedEntryForm({
   onSave,
   onCancel,
 }: {
+  vaultID: string;
   tab: WebTab;
   type: "debt" | "payment";
   busy: boolean;
   online: boolean;
-  onSave: (request: {
-    id: string;
-    direction: "a_to_b" | "b_to_a";
-    amount: string;
-    note: string | null;
-    occurred_at_ms: number;
-  }) => Promise<void>;
+  onSave: (
+    request: {
+      id: string;
+      direction: "a_to_b" | "b_to_a";
+      amount: string;
+      note: string | null;
+      occurred_at_ms: number;
+    },
+    upload: (entryID: string) => Promise<boolean>,
+    confirmed: boolean,
+  ) => Promise<void>;
   onCancel: () => void;
 }) {
   const { lang } = useI18n();
@@ -847,11 +870,13 @@ function SharedEntryForm({
   const [occurred, setOccurred] = useState(() => defaultDateTime(openedAt.current));
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
+  const media = useMediaDrafts(vaultID, "shared");
+  const [confirmed, setConfirmed] = useState(false);
   const request = useRef<Parameters<typeof onSave>[0] | null>(null);
   const submitting = useRef(false);
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (submitting.current || busy || !online) return;
+    if (submitting.current || busy || media.busy || !online) return;
     setError("");
     if (!request.current) {
       const normalized = amountInput(amount);
@@ -875,7 +900,15 @@ function SharedEntryForm({
     }
     submitting.current = true;
     try {
-      await onSave(request.current);
+      await onSave(
+        request.current,
+        async (entryID) => {
+          setConfirmed(true);
+          setUncertain(false);
+          return !media.drafts.length || (await media.upload(entryID));
+        },
+        confirmed,
+      );
     } catch (cause) {
       const waiting = uncertainResult(cause);
       setUncertain(waiting);
@@ -903,7 +936,7 @@ function SharedEntryForm({
             dir="ltr"
             required
             value={amount}
-            disabled={busy || uncertain}
+            disabled={busy || uncertain || confirmed}
             onChange={(event) => setAmount(event.target.value)}
           />
         </div>
@@ -915,7 +948,7 @@ function SharedEntryForm({
             dir="ltr"
             required
             value={occurred}
-            disabled={busy || uncertain}
+            disabled={busy || uncertain || confirmed}
             onChange={(event) => setOccurred(event.target.value)}
           />
         </div>
@@ -925,9 +958,15 @@ function SharedEntryForm({
         id={`${id}-note`}
         value={note}
         maxLength={500}
-        disabled={busy || uncertain}
+        disabled={busy || uncertain || confirmed}
         onChange={(event) => setNote(event.target.value)}
       />
+      <MediaPicker media={media} disabled={busy || uncertain} retryOnly={confirmed} />
+      {confirmed && !busy && (
+        <p role="status" className="shared-notice">
+          {media.c.savedPartial}
+        </p>
+      )}
       {uncertain && (
         <p role="status" className="shared-notice">
           {c.uncertain}
@@ -939,11 +978,11 @@ function SharedEntryForm({
         </p>
       )}
       <div className="shared-actions">
-        <Button type="submit" variant="brand" disabled={busy || !online}>
-          {busy ? c.saving : uncertain ? c.retry : c.save}
+        <Button type="submit" variant="brand" disabled={busy || media.busy || !online}>
+          {busy ? c.saving : confirmed ? media.c.retry : uncertain ? c.retry : c.save}
         </Button>
         <Button type="button" variant="ghost" disabled={busy || uncertain} onClick={onCancel}>
-          {c.cancel}
+          {confirmed ? media.c.close : c.cancel}
         </Button>
       </div>
     </form>
@@ -975,6 +1014,12 @@ function PrivateHistory({
         !entry.is_deleted,
     )
     .sort((a, b) => b.created_at - a.created_at);
+  const media = useMediaHistory(
+    ledger.vault_id,
+    "private",
+    rows.map((row) => row.id),
+    ledger,
+  );
   if (!rows.length) return null;
   return (
     <details className="shared-private-history">
@@ -982,6 +1027,7 @@ function PrivateHistory({
         {c.privateHistory} · {rows.length}
       </summary>
       <p>{c.privateHelp}</p>
+      {media.dialog}
       <ol>
         {rows.map((entry) => (
           <li key={entry.id}>
@@ -997,6 +1043,7 @@ function PrivateHistory({
             )}
             {entry.settled_at != null && <p className="shared-status">{c.settled}</p>}
             {entry.note && <p dir="auto">{entry.note}</p>}
+            {media.button(entry.id)}
             {!entry.read_only && (onEdit || onDelete) && (
               <div className="shared-actions">
                 {onEdit && (

@@ -19,6 +19,9 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { Button } from "../../components/Button";
 import { EntryCalculator } from "../../components/EntryCalculator";
 import { EntryDateField } from "../../components/EntryDateField";
+import { TallyMediaPicker } from "../../components/TallyMediaPicker";
+import { prepareTallyMedia, sharedAudience, type MediaDraft } from "../../lib/tally-media";
+import { discardDraft } from "../../lib/tally-media-capture";
 import { CurrencySelector } from "../../components/CurrencySelector";
 import { AndroidKeyboardFrame } from "../../components/SearchKeyboardMotion";
 import { ScreenLoading } from "../../components/ScreenLoading";
@@ -53,7 +56,7 @@ import { rowDir, textDir, trackingSafe, useIsRTL } from "../../lib/direction";
 import { EventSigningUnavailableError, RoleGateRejectionError } from "../../lib/event-log";
 import { EntryCurrencyBaselineRequiredError } from "../../lib/projection/errors";
 import { fonts, sansLineHeight } from "../../lib/fonts";
-import { t } from "../../lib/i18n";
+import { getLocale, t } from "../../lib/i18n";
 import { onLedgerApplied } from "../../lib/ledger-events";
 import { parseAmountInput } from "../../lib/money";
 import { getReducedMotion } from "../../lib/reduced-motion";
@@ -133,7 +136,10 @@ export default function EntryFormScreen({
     (calculationResult.status === "incomplete" && calculationResult.normalizedExpression === "");
   const amount = calculationResult.canApply ? calculationResult.amount : "";
   const [note, setNote] = useState(editingEntry?.note ?? "");
-  const noteOnly = !editingEntry && calculation.expression.trim() === "" && note.trim() !== "";
+  const [media, setMedia] = useState<{ key: string; drafts: MediaDraft[]; audience: string }>({
+    key: "", drafts: [], audience: "",
+  });
+  const [mediaBusy, setMediaBusy] = useState(false);
   const [currency, setCurrency] = useState<string>(editingEntry?.currency ?? DEFAULT_CURRENCY);
   const [enabledCurrencies, setEnabledCurrencies] = useState<readonly string[]>([]);
   const enabledCurrencyRef = useRef<readonly string[]>([]);
@@ -243,6 +249,19 @@ export default function EntryFormScreen({
   };
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
+  const mediaKey = JSON.stringify([scope.vaultId, scope.accountId, scope.installId, personId, type]);
+  const drafts = media.key === mediaKey ? media.drafts : [];
+  const draftsRef = useRef(media);
+  draftsRef.current = media;
+  useEffect(() => () => {
+    const remaining = draftsRef.current;
+    if (remaining.key === mediaKey)
+      for (const file of remaining.drafts) discardDraft(file.uri);
+  }, [mediaKey]);
+  const audienceChanged = drafts.length > 0 && media.audience !== sharedAudience(currentCurrencyLink);
+  // Note-only records have no financial entry id. Never silently drop a file.
+  const noteOnly =
+    !editingEntry && !drafts.length && calculation.expression.trim() === "" && note.trim() !== "";
   const isCurrent = (attempt: UIAttempt) =>
     mounted.current &&
     focused.current &&
@@ -554,6 +573,8 @@ export default function EntryFormScreen({
     const attempt = { ...scope, focus: focusGeneration.current };
     if (
       savingRef.current ||
+      mediaBusy ||
+      audienceChanged ||
       !person ||
       !attempt.personId ||
       !isCurrent(attempt) ||
@@ -565,7 +586,7 @@ export default function EntryFormScreen({
     const expression = calculationRef.current.expression;
     const result = evaluateCalculation(expression);
     const parsedAmount = result.canApply ? parseAmountInput(result.amount) : null;
-    const noteOnly = !editingEntry && expression.trim() === "" && note.trim() !== "";
+    const noteOnly = !editingEntry && !drafts.length && expression.trim() === "" && note.trim() !== "";
     if (parsedAmount === null && !noteOnly) {
       setAmountError(t("entry.invalidAmount"));
       return;
@@ -679,12 +700,16 @@ export default function EntryFormScreen({
       // createEntryDetailed routes a LINKED contact's tally to the mutual tab
       // (docs/mutual-tab-design.md §4.3) with no branching here; the only
       // extra it hands back is the D17 duplicate hint.
+      const attachments = drafts.length
+        ? await prepareTallyMedia(drafts, session, vaultId, media.audience)
+        : undefined;
+      if (!isCurrent(attempt)) return;
       const saved = await createEntryDetailed(
         attempt.personId,
         attempt.type,
         parsedAmount,
         savedNote,
-        { session, vaultId, occurredAtMs, currency },
+        { session, vaultId, occurredAtMs, currency, ...(attachments ? { media: attachments } : {}) },
       );
       // A refused clerk tally is not in the ledger; anything else should be
       // visible when the customer's page comes back, filters or not.
@@ -1031,7 +1056,7 @@ export default function EntryFormScreen({
         label={t(noteOnly ? "tallyNotes.save" : editingEntry ? "entry.saveChanges" : "entry.save")}
         onPress={onSave}
         loading={busy}
-        disabled={!noteOnly && (!calculationResult.canApply || !currencyWritable)}
+        disabled={mediaBusy || audienceChanged || (!noteOnly && (!calculationResult.canApply || !currencyWritable))}
         fullWidth
       />
     </View>
@@ -1350,12 +1375,37 @@ export default function EntryFormScreen({
                   submitBehavior="newline"
                   scrollEnabled
                 />
-                {editingEntry ? null : (
+                {editingEntry || drafts.length ? null : (
                   <Text style={[styles.calculationHint, textDir(isRTL)]}>
                     {t("tallyNotes.blankAmountHint")}
                   </Text>
                 )}
+                {audienceChanged ? (
+                  <Text style={[styles.fieldError, textDir(isRTL)]}>{t("tab.history.changed")}</Text>
+                ) : drafts.length > 0 && !calculationResult.canApply ? (
+                  <Text style={[styles.calculationHint, textDir(isRTL)]}>
+                    {getLocale() === "fa"
+                      ? "برای پیوست، مبلغ را وارد کنید."
+                      : getLocale() === "ps"
+                        ? "د ضمیمې لپاره اندازه ولیکئ."
+                        : "Enter an amount to save attachments."}
+                  </Text>
+                ) : null}
               </View>
+              {!editingEntry ? (
+                <TallyMediaPicker
+                  key={mediaKey}
+                  drafts={drafts}
+                  onChange={(next) => setMedia({
+                    key: mediaKey,
+                    drafts: next,
+                    audience: drafts.length ? media.audience : sharedAudience(currentCurrencyLink),
+                  })}
+                  onBusyChange={setMediaBusy}
+                  disabled={busy || !currencyWritable}
+                  shared={!!currentCurrencyLink}
+                />
+              ) : null}
               <Pressable
                 testID="entry-more-options"
                 accessibilityRole="button"

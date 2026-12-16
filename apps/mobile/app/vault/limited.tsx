@@ -38,6 +38,7 @@ import {
   type LimitedPerson,
 } from "../../lib/limited-ledger";
 import { parseAmountInput } from "../../lib/money";
+import { useTallyAttachments } from "../../lib/use-tally-attachments";
 import { radius, typography } from "../../lib/tokens";
 
 function copy(en: string, fa: string, ps: string) {
@@ -140,6 +141,7 @@ function Workspace({ id }: { id: string }) {
     () => (ledger ? limitedBalances(entries, ledger.visibility) : null),
     [entries, ledger],
   );
+  const attachmentFor = useTallyAttachments(person ? ledger?.vault_id ?? null : null, entries);
   const rows = useMemo(
     () =>
       person
@@ -481,6 +483,13 @@ function Workspace({ id }: { id: string }) {
                   </View>
                   {!!item.note && <Text style={[s.text, dir]}>{item.note}</Text>}
                   <Text style={[s.hint, dir]}>{formatTimestamp(item.created_at)}</Text>
+                  {attachmentFor(item) ? (
+                    <Pressable style={[s.line, rowDir(rtl), { minHeight: 44 }]}
+                      accessibilityRole="button" onPress={attachmentFor(item)?.press}>
+                      <Ionicons name="attach-outline" size={18} color={colors.textSubtle} />
+                      <Text style={[s.hint, dir]}>{attachmentFor(item)?.label}</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
               ) : (
                 <Pressable

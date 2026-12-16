@@ -55,7 +55,7 @@ const en = {
   "backups.backupSaved": "Backup saved",
   "backups.uploadQueued": "Waiting for upload",
   "backups.ownedScope":
-    "Personal backups include the Kaatas you own. Joined Kaatas sync through Kaata Cloud while you have access.",
+    "Personal backups include the Kaatas you own. Joined Kaatas sync through Kaata Cloud while you have access. Photos and voice notes sync separately. Unsent attachments stay on this phone.",
   "backups.coverage": "Kaatas in this backup: {included} included, {skipped} skipped",
   "backups.skippedPending": "Skipped Kaatas had unsynced changes when this backup was made.",
   "backups.noOwnedVaults": "There are no Kaatas you own on this phone to back up.",
@@ -2960,7 +2960,7 @@ const fa: Partial<Record<Key, string>> = {
   "backups.backupSaved": "نسخۀ پشتیبان ذخیره شد",
   "backups.uploadQueued": "در انتظار بارگذاری",
   "backups.ownedScope":
-    "نسخۀ پشتیبان شخصی شامل کاته‌هایی است که مالک آن‌ها هستید. کاته‌هایی که به آن‌ها پیوسته‌اید، تا زمانی که دسترسی دارید با فضای ابری کاته همگام می‌شوند.",
+    "نسخۀ پشتیبان شخصی شامل کاته‌هایی است که مالک آن‌ها هستید. کاته‌هایی که به آن‌ها پیوسته‌اید، تا زمانی که دسترسی دارید با فضای ابری کاته همگام می‌شوند. عکس‌ها و یادداشت‌های صوتی جداگانه همگام می‌شوند. ضمیمه‌های ارسال‌نشده در همین تلفون می‌مانند.",
   "backups.coverage": "کاته‌ها در این نسخه: {included} شامل شد، {skipped} کنار گذاشته شد",
   "backups.skippedPending":
     "هنگام ساخت این نسخه، تغییرات کاته‌های کنار گذاشته‌شده هنوز همگام نشده بود.",
@@ -5586,7 +5586,7 @@ const ps: Record<Key, string> = {
   "backups.backupSaved": "شاتړ خوندي شو",
   "backups.uploadQueued": "پورته کېدو ته په تمه دی",
   "backups.ownedScope":
-    "شخصي شاتړ هغه کاتې رانغاړي چې تاسو یې مالک یاست. د نورو کاتې تر هغه د کاته له کلاوډ سره همغږي کېږي چې لاسرسی ورته لرئ.",
+    "شخصي شاتړ هغه کاتې رانغاړي چې تاسو یې مالک یاست. د نورو کاتې تر هغه د کاته له کلاوډ سره همغږي کېږي چې لاسرسی ورته لرئ. عکسونه او غږیز یادښتونه جلا همغږي کېږي. نالېږل شوې ضمیمې په همدې ټیلیفون کې پاتې کېږي.",
   "backups.coverage": "په دې شاتړ کې: {included} کاتې شاملې دي، {skipped} پرېښودل شوې دي",
   "backups.skippedPending": "د دې شاتړ پر وخت د پرېښودل شوو کاتو بدلونونه لا نه وو همغږي شوي.",
   "backups.noOwnedVaults": "په دې موبایل کې د شاتړ لپاره ستاسو په ملکیت کې کومه کاته نشته.",

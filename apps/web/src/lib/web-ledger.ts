@@ -1135,8 +1135,8 @@ export async function createWebEntry(
   ledger: WebLedger,
   person: WebPerson,
   input: WebEntryInput,
-): Promise<void> {
-  await write(
+): Promise<string> {
+  return write(
     ledger,
     { action: "entry-create", relationship: person.relationship_id, ...input },
     "entry.create",

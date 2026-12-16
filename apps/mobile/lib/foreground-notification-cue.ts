@@ -10,12 +10,27 @@ const seenKeys = new Set<string>();
 let lastCueAt = -Infinity;
 let cueVersion = 0;
 let playerPromise: Promise<AudioPlayer | undefined> | undefined;
+let voiceActive = false;
+
+// An in-app chime must not change the audio session or become part of a
+// customer's recording. Leave haptics and the visual notification available.
+export function setTallyVoiceActive(active: boolean) {
+  voiceActive = active;
+  if (active) {
+    cueVersion++;
+    void playerPromise?.then((player) => player?.pause()).catch(() => {});
+  }
+}
 
 function getChimePlayer(): Promise<AudioPlayer | undefined> {
   return (playerPromise ??= (async () => {
     // Older installed builds can still provide haptic feedback.
     if (!requireOptionalNativeModule("ExpoAudio")) return undefined;
     const { createAudioPlayer, setAudioModeAsync } = await import("expo-audio");
+    if (voiceActive) {
+      playerPromise = undefined;
+      return undefined;
+    }
     await setAudioModeAsync({
       interruptionMode: "mixWithOthers",
       playsInSilentMode: false,
@@ -56,5 +71,6 @@ export function playForegroundNotificationCue(
   const version = ++cueVersion;
 
   if (policy.vibration) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-  if (policy.sound) void playChime(() => version === cueVersion && canPlay()).catch(() => {});
+  if (policy.sound && !voiceActive)
+    void playChime(() => version === cueVersion && canPlay()).catch(() => {});
 }

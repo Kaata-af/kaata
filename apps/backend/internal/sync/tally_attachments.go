@@ -1,0 +1,459 @@
+package sync
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/matee/kaata-backend/internal/auth"
+	"github.com/matee/kaata-backend/internal/credit"
+	"github.com/matee/kaata-backend/internal/httpx"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
+)
+
+const (
+	maxTallyFile       = 4 << 20
+	maxBookMedia       = 512 << 20
+	maxAttachmentBatch = 100
+)
+
+var (
+	errMediaMissing    = errors.New("attachment or tally unavailable")
+	errMediaPermission = errors.New("insufficient attachment permission")
+	errMediaConflict   = errors.New("attachment ID already used")
+	errMediaLimit      = errors.New("attachment limit reached")
+)
+
+type attachmentInfo struct {
+	ID          string `json:"id"`
+	EntryID     string `json:"entry_id"`
+	Scope       string `json:"scope"`
+	Kind        string `json:"kind"`
+	ContentType string `json:"content_type"`
+	ByteSize    int    `json:"byte_size"`
+	CanDelete   bool   `json:"can_delete"`
+}
+
+type attachmentIndex struct {
+	Attachments        []attachmentInfo `json:"attachments"`
+	WritablePrivateIDs []string         `json:"writable_private_ids"`
+	WritableSharedIDs  []string         `json:"writable_shared_ids"`
+}
+
+type attachmentQuery struct {
+	Private []string `json:"private_ids"`
+	Shared  []string `json:"shared_ids"`
+}
+
+type tallyRef struct{ scope, id string }
+type mediaTarget struct {
+	// A private key names a specific creation event, not a mutable entry UUID.
+	// A shared key names the mutual tab entry as seen from either party.
+	key         string
+	peerVault   string
+	write, edit bool
+}
+
+type mediaRequest struct {
+	account, device, vault string
+	method, id             string
+	target                 tallyRef
+	ids                    attachmentQuery
+	contentType            string
+	data                   []byte
+	changed                bool
+}
+
+func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		httpx.Error(w, 401, "authentication required")
+		return
+	}
+	req := mediaRequest{account: claims.AccountID, device: claims.InstallID, vault: chi.URLParam(r, "vault_id"), method: r.Method}
+	if !ledgerUUID(req.vault) {
+		httpx.Error(w, 400, "invalid book ID")
+		return
+	}
+	if r.Method == http.MethodPost {
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&req.ids) != nil || decoder.Decode(new(any)) != io.EOF || len(req.ids.Private)+len(req.ids.Shared) > maxAttachmentBatch {
+			httpx.Error(w, 400, "invalid attachment query")
+			return
+		}
+		for _, list := range [][]string{req.ids.Private, req.ids.Shared} {
+			for _, id := range list {
+				if !ledgerUUID(id) {
+					httpx.Error(w, 400, "invalid entry ID")
+					return
+				}
+			}
+		}
+	} else {
+		req.target = tallyRef{chi.URLParam(r, "scope"), chi.URLParam(r, "entry_id")}
+		req.id = chi.URLParam(r, "attachment_id")
+		if !ledgerUUID(req.id) || !ledgerUUID(req.target.id) || (req.target.scope != "private" && req.target.scope != "shared") {
+			httpx.Error(w, 400, "invalid attachment path")
+			return
+		}
+		if req.target.scope == "private" {
+			req.ids.Private = []string{req.target.id}
+		} else {
+			req.ids.Shared = []string{req.target.id}
+		}
+	}
+	if r.Method == http.MethodPut {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxTallyFile))
+		if err != nil {
+			var limit *http.MaxBytesError
+			if errors.As(err, &limit) {
+				httpx.ErrorCode(w, 413, "attachment_too_large", "file exceeds 4 MiB")
+			} else {
+				httpx.Error(w, 400, "could not read upload")
+			}
+			return
+		}
+		req.contentType = validateTallyMedia(r.Header.Get("Content-Type"), data)
+		if req.contentType == "" {
+			httpx.ErrorCode(w, 415, "invalid_attachment", "expected a JPEG photo or AAC/Opus recording")
+			return
+		}
+		req.data = data
+	}
+	result, err := h.svc.tallyMedia(r.Context(), &req)
+	switch {
+	case errors.Is(err, errMediaMissing):
+		httpx.ErrorCode(w, 404, "attachment_not_found", errMediaMissing.Error())
+	case errors.Is(err, errMediaPermission), errors.Is(err, ErrNotMember):
+		httpx.ErrorCode(w, 403, "attachment_forbidden", errMediaPermission.Error())
+	case errors.Is(err, errMediaConflict):
+		httpx.ErrorCode(w, 409, "attachment_conflict", errMediaConflict.Error())
+	case errors.Is(err, errMediaLimit):
+		httpx.ErrorCode(w, 409, "attachment_limit", errMediaLimit.Error())
+	case err != nil:
+		log.Printf("tally attachments: %v", err)
+		httpx.Error(w, 500, "attachment storage unavailable")
+	case r.Method == http.MethodGet:
+		w.Header().Set("Content-Type", req.contentType)
+		w.Header().Set("Content-Length", strconv.Itoa(len(req.data)))
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		_, _ = w.Write(req.data)
+	case r.Method == http.MethodDelete:
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		httpx.JSON(w, 200, result)
+	}
+}
+
+func (s *Service) tallyMedia(ctx context.Context, req *mediaRequest) (any, error) {
+	write := req.method == http.MethodPut || req.method == http.MethodDelete
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	if write {
+		opts = pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
+	}
+	tx, err := s.pool.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	targets, err := req.authorize(ctx, tx, write)
+	if err != nil {
+		return nil, err
+	}
+	var result any
+	target := targets[req.target]
+	switch {
+	case req.method == http.MethodPost:
+		result, err = req.index(ctx, tx, targets)
+	case target.key == "":
+		return nil, errMediaMissing
+	case write && !target.write:
+		return nil, errMediaPermission
+	default:
+		result, err = req.item(ctx, tx, target)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	if req.changed {
+		s.NotifyLive(req.vault)
+		if target.peerVault != "" && target.peerVault != req.vault {
+			s.NotifyLive(target.peerVault)
+		}
+	}
+	return result, nil
+}
+
+// No stale membership cache, invitation tokens, or uploader-provided ownership.
+// Each read sees one database snapshot. Mutations follow the account -> credit
+// -> vault -> tab lock order shared with role changes and financial writes.
+func (r *mediaRequest) authorize(ctx context.Context, tx pgx.Tx, write bool) (map[tallyRef]mediaTarget, error) {
+	accountSQL := `SELECT 1 FROM accounts WHERE id=$1::uuid AND disabled_at IS NULL AND pending_delete_at IS NULL`
+	seatSQL := `SELECT m.role FROM vaults v JOIN vault_members m USING(vault_id)
+ WHERE v.vault_id=$1::uuid AND v.archived_at IS NULL AND v.purged_at IS NULL
+   AND m.account_id=$2::uuid AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL`
+	if write {
+		accountSQL += " FOR SHARE"
+		seatSQL += " FOR SHARE OF v,m"
+	}
+	var one int
+	if err := tx.QueryRow(ctx, accountSQL, r.account).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotMember
+	} else if err != nil {
+		return nil, err
+	}
+	if write {
+		if err := credit.Lock(ctx, tx, r.vault); err != nil {
+			return nil, err
+		}
+	}
+	var role string
+	if err := tx.QueryRow(ctx, seatSQL, r.vault, r.account).Scan(&role); errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotMember
+	} else if err != nil {
+		return nil, err
+	}
+	if err := checkReadmittedDevice(ctx, tx, r.vault, r.account, r.device); err != nil {
+		return nil, err
+	}
+	vis, err := rolepolicy.ReadVisibility(ctx, tx, r.vault, r.account)
+	if err != nil {
+		return nil, err
+	}
+	create, err := rolepolicy.Allows(ctx, tx, r.vault, r.account, rolepolicy.EntryCreate)
+	if err != nil {
+		return nil, err
+	}
+	edit, err := rolepolicy.Allows(ctx, tx, r.vault, r.account, rolepolicy.EntryAmend)
+	if err != nil {
+		return nil, err
+	}
+	create = create && CheckEventPermissionByRole(role, EventEntryCreated)
+	edit = edit && CheckEventPermissionByRole(role, EventEntryAmended)
+	targets := make(map[tallyRef]mediaTarget)
+	if len(r.ids.Private) > 0 {
+		if err = r.privateTargets(ctx, tx, targets, vis, create, edit); err != nil {
+			return nil, err
+		}
+	}
+	if len(r.ids.Shared) > 0 && !vis.Limited() {
+		if err = r.sharedTargets(ctx, tx, targets, create, edit, write); err != nil {
+			return nil, err
+		}
+	}
+	return targets, nil
+}
+
+// Use the original creation event and the same author field as loadVaultEvents.
+// Fail closed on ambiguous old IDs. Private pre-link rows stay private even if
+// the customer subsequently shares a tab with a different book.
+func (r *mediaRequest) privateTargets(ctx context.Context, tx pgx.Tx, out map[tallyRef]mediaTarget, vis rolepolicy.Visibility, create, edit bool) error {
+	var projection *Projection
+	if vis.Limited() {
+		var err error
+		projection, err = LoadVaultProjection(ctx, tx, r.vault)
+		if err != nil {
+			return err
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT e.event_id::text,e.payload->>'entry_id',COALESCE(e.payload->>'relationship_id',''),
+   COALESCE((CASE WHEN NULLIF(e.event_sig_b64,'') IS NOT NULL THEN e.signed_actor_account_id ELSE e.account_id END)=$3::uuid,false),
+   ($4 AND EXISTS(SELECT 1 FROM tab_parties p WHERE p.vault_id=e.vault_id AND p.relationship_id::text=e.payload->>'relationship_id')),
+   COUNT(*) OVER(PARTITION BY e.payload->>'entry_id')
+ FROM events e
+ WHERE e.vault_id=$1::uuid AND e.event_type='entry_created' AND e.redacted_at IS NULL
+ AND e.payload->>'entry_id'=ANY($2::text[])
+ AND NOT EXISTS(SELECT 1 FROM events d WHERE d.vault_id=e.vault_id AND d.event_type='entry_deleted'
+  AND d.redacted_at IS NULL AND COALESCE(d.local_target_id,d.target_id::text)=e.payload->>'entry_id')`,
+		r.vault, r.ids.Private, r.account, vis.Limited())
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, id, relationshipID string
+		var own, linked bool
+		var count int
+		if err = rows.Scan(&key, &id, &relationshipID, &own, &linked, &count); err != nil {
+			return err
+		}
+		if count != 1 || linked {
+			continue
+		}
+		if projection != nil {
+			entry := projection.Entries[id]
+			if entry == nil || entry.RelationshipID != relationshipID || entry.IsDeleted || entry.DeletedAt != nil || (vis.OwnEntriesOnly && (!own || entry.creatorAccountID != r.account)) {
+				continue
+			}
+			rel := projection.Relationships[entry.RelationshipID]
+			if rel == nil || rel.ArchivedAt != nil || !visibleCustomer(projection.Users[rel.UserBID]) {
+				continue
+			}
+		}
+		out[tallyRef{"private", id}] = mediaTarget{key: key, write: edit || own && create, edit: edit}
+	}
+	return rows.Err()
+}
+
+func (r *mediaRequest) sharedTargets(ctx context.Context, tx pgx.Tx, out map[tallyRef]mediaTarget, create, edit, lock bool) error {
+	q := `SELECT e.id::text, COALESCE(COALESCE(e.author_evidence_account_id,e.author_account_id)=$3::uuid,false),
+   (p.role=e.created_by AND t.closed_at IS NULL AND (t.recording_mode<>'notify_one_way' OR p.role='a')),
+   COALESCE((SELECT other.vault_id::text FROM tab_parties other WHERE other.tab_id=e.tab_id AND other.role<>p.role AND other.joined_at IS NOT NULL),'')
+ FROM tab_entries e JOIN tabs t ON t.id=e.tab_id JOIN tab_parties p ON p.tab_id=e.tab_id
+ WHERE e.id=ANY($2::uuid[]) AND p.vault_id=$1::uuid AND p.joined_at IS NOT NULL
+  AND p.relationship_id IS NOT NULL AND e.kind='entry' AND e.voided_by_entry_id IS NULL
+  AND e.removal_state IS DISTINCT FROM 'approved'`
+	if lock {
+		q += " FOR UPDATE OF t,e,p"
+	}
+	rows, err := tx.Query(ctx, q, r.vault, r.ids.Shared, r.account)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, peer string
+		var own, authorSide bool
+		if err = rows.Scan(&id, &own, &authorSide, &peer); err != nil {
+			return err
+		}
+		out[tallyRef{"shared", id}] = mediaTarget{key: id, peerVault: peer, write: authorSide && (edit || own && create), edit: authorSide && edit}
+	}
+	return rows.Err()
+}
+
+func infoForAttachment(ref tallyRef, id, contentType string, size int, canDelete bool) attachmentInfo {
+	kind := "voice"
+	if contentType == "image/jpeg" {
+		kind = "image"
+	}
+	return attachmentInfo{ID: id, EntryID: ref.id, Scope: ref.scope, Kind: kind, ContentType: contentType, ByteSize: size, CanDelete: canDelete}
+}
+
+func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRef]mediaTarget) (attachmentIndex, error) {
+	result := attachmentIndex{Attachments: []attachmentInfo{}, WritablePrivateIDs: []string{}, WritableSharedIDs: []string{}}
+	var private, shared []string
+	for ref, target := range targets {
+		if ref.scope == "private" {
+			private = append(private, target.key)
+			if target.write {
+				result.WritablePrivateIDs = append(result.WritablePrivateIDs, ref.id)
+			}
+		} else {
+			shared = append(shared, target.key)
+			if target.write {
+				result.WritableSharedIDs = append(result.WritableSharedIDs, ref.id)
+			}
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT entry_id::text,CASE WHEN private_event_id IS NOT NULL THEN 'private' ELSE 'shared' END,
+ id::text,content_type,byte_size,COALESCE(uploader_id=$3::uuid,false)
+ FROM tally_attachments WHERE removed_at IS NULL AND (private_event_id=ANY($1::uuid[]) OR shared_entry_id=ANY($2::uuid[]))
+ ORDER BY created_at,id`, private, shared, r.account)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ref tallyRef
+		var id, mime string
+		var size int
+		var own bool
+		if err = rows.Scan(&ref.id, &ref.scope, &id, &mime, &size, &own); err != nil {
+			return result, err
+		}
+		target, ok := targets[ref]
+		if !ok {
+			continue
+		}
+		result.Attachments = append(result.Attachments, infoForAttachment(ref, id, mime, size, target.write && (target.edit || own)))
+	}
+	return result, rows.Err()
+}
+
+func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget) (any, error) {
+	var private, shared *string
+	if r.target.scope == "private" {
+		private = &target.key
+	} else {
+		shared = &target.key
+	}
+	// Test both the immutable parent and attachment ID even on a byte read.
+	args := []any{r.id, private, shared}
+	const item = ` WHERE id=$1::uuid AND (private_event_id=$2::uuid OR shared_entry_id=$3::uuid)`
+	switch r.method {
+	case http.MethodGet:
+		err := tx.QueryRow(ctx, `SELECT media,content_type FROM tally_attachments`+item+` AND removed_at IS NULL`, args...).Scan(&r.data, &r.contentType)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, errMediaMissing
+		}
+		return nil, err
+	case http.MethodDelete:
+		var mine bool
+		err := tx.QueryRow(ctx, `SELECT COALESCE(uploader_id=$4::uuid,false) FROM tally_attachments`+item+
+			` AND removed_at IS NULL FOR UPDATE`, append(args, r.account)...).Scan(&mine)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !mine && !target.edit {
+			return nil, errMediaPermission
+		}
+		_, err = tx.Exec(ctx, `UPDATE tally_attachments SET media=NULL,removed_at=NOW()`+item, args...)
+		r.changed = err == nil
+		return nil, err
+	case http.MethodPut:
+		info := infoForAttachment(r.target, r.id, r.contentType, len(r.data), true)
+		var original []byte
+		var contentType string
+		var mine bool
+		err := tx.QueryRow(ctx, `SELECT media,content_type,COALESCE(uploader_id=$4::uuid,false) FROM tally_attachments`+item, append(args, r.account)...).Scan(&original, &contentType, &mine)
+		if err == nil {
+			if !mine || contentType != r.contentType || !bytes.Equal(original, r.data) {
+				return nil, errMediaConflict
+			}
+			return info, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		var used int64
+		var count int
+		if err = tx.QueryRow(ctx, `SELECT
+   (SELECT COALESCE(SUM(byte_size),0) FROM tally_attachments WHERE vault_id=$1::uuid AND removed_at IS NULL),
+   (SELECT COUNT(*) FROM tally_attachments WHERE (private_event_id=$2::uuid OR shared_entry_id=$3::uuid)
+     AND (content_type='image/jpeg')=$4 AND removed_at IS NULL)`, r.vault, private, shared, info.Kind == "image").Scan(&used, &count); err != nil {
+			return nil, err
+		}
+		if used+int64(len(r.data)) > maxBookMedia || count >= 4 || (info.Kind == "voice" && count > 0) {
+			return nil, errMediaLimit
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO tally_attachments(id,vault_id,entry_id,uploader_id,private_event_id,shared_entry_id,content_type,byte_size,media)
+   VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7,$8,$9) ON CONFLICT(id) DO NOTHING`,
+			r.id, r.vault, r.target.id, r.account, private, shared, r.contentType, len(r.data), r.data)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, errMediaConflict
+		}
+		r.changed = true
+		return info, nil
+	}
+	return nil, errMediaPermission
+}

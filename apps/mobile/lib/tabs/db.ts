@@ -1380,7 +1380,11 @@ export async function listVaultContactsForGroupJoin(vaultId: string): Promise<Ta
 export async function queueTabMutation(
   link: TabLink,
   op: TabOutboxRow,
-  opts: { deferAppend?: boolean; deferFinancial?: boolean } = {},
+  opts: {
+    deferAppend?: boolean;
+    deferFinancial?: boolean;
+    media?: import("../tally-media").PreparedMedia;
+  } = {},
 ): Promise<void> {
   const db = await getDb();
   const p = JSON.parse(op.payload);
@@ -1445,6 +1449,7 @@ export async function queueTabMutation(
         break;
     }
     await enqueueTabOp({ ...op, vault_id: link.vault_id });
+    if (op.op === "append") await opts.media?.(db, link.vault_id, op.id, link);
   });
   await notifyBookChanged({
     tabId: link.tab_id,

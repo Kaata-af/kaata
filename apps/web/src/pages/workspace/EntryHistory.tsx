@@ -11,6 +11,7 @@ import {
   type HistoryDatePreset,
 } from "../../lib/web-history";
 import { minorUnits, money } from "./model";
+import { useMediaHistory } from "./TallyMedia";
 import "./EntryHistory.css";
 
 const en = {
@@ -123,6 +124,7 @@ const copies: Record<Lang, Copy> = { en, fa, ps };
 const datePresets: HistoryDatePreset[] = ["all", "today", "last7", "last30", "month", "custom"];
 
 export function EntryHistory({
+  vaultID,
   entries,
   canAmend,
   onEdit,
@@ -130,6 +132,7 @@ export function EntryHistory({
   onExport,
   hideTotals,
 }: {
+  vaultID: string;
   entries: readonly WebEntry[];
   canAmend: boolean;
   onEdit: (entry: WebEntry) => void;
@@ -144,6 +147,12 @@ export function EntryHistory({
   const [settledOpen, setSettledOpen] = useState(false);
   const active = historyFiltersActive(filters);
   const whole = useMemo(() => entries.filter((entry) => !entry.is_deleted), [entries]);
+  const media = useMediaHistory(
+    vaultID,
+    "private",
+    whole.map((entry) => entry.id),
+    entries,
+  );
   const summary = useMemo(
     () => (hideTotals ? [] : summarizeEntryHistory(entries)),
     [entries, hideTotals],
@@ -199,6 +208,7 @@ export function EntryHistory({
             <strong>{given ? c.given : c.received}</strong>
             <time dateTime={new Date(entry.created_at).toISOString()}>{date}</time>
             {entry.note && <p dir="auto">{entry.note}</p>}
+            {media.button(entry.id)}
             {(entry.settled_at != null || entry.disputed_at != null) && (
               <div className="entry-history-tags">
                 {entry.settled_at != null && <span>{c.settled}</span>}
@@ -383,6 +393,7 @@ export function EntryHistory({
         </div>
       )}
       <div className="entry-history-records">
+        {media.dialog}
         {!whole.length ? (
           <p className="entry-history-empty">{c.empty}</p>
         ) : !matches.length ? (

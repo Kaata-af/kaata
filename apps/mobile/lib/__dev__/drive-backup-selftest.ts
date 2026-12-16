@@ -43,6 +43,7 @@ async function main() {
     assert.match(strFromU8(members["Settlements.csv"]), /"Shared","cleared"/);
     assert.match(strFromU8(members["Tally notes.csv"]), /"Check with Ahmad","5\.00"/);
     assert.match(strFromU8(members["Read me.txt"]), /unencrypted/);
+    assert.match(strFromU8(members["Read me.txt"]), /excludes photos and voice notes/);
     const rawDb = new Database(Buffer.from(members["Kaata.sqlite3"]));
     try {
       assert.deepEqual(rawDb.prepare("SELECT amount_afn FROM entries WHERE id='private'").get(), {

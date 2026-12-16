@@ -50,6 +50,7 @@ const TALLY_NOTES_SCHEMA = "052_tally_notes";
 const TALLY_NOTE_NUMBERS_SCHEMA = "053_tally_note_number";
 const SHARED_INVITATION_DECLINE_SCHEMA = "054_shared_invitation_decline";
 const SHARED_TAB_BINDINGS_SCHEMA = "055_shared_tab_bindings";
+const TALLY_MEDIA_SCHEMA = "056_tally_media_outbox";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MEMBER_ROLES = new Set(["manager", "editor", "clerk", "viewer"]);
 const TABLES = new Set([
@@ -60,6 +61,7 @@ const TABLES = new Set([
   "relationships",
   "entries",
   "tally_notes",
+  "tally_media_outbox",
   "event_log",
   "vaults",
   "vault_members_mirror",
@@ -120,6 +122,10 @@ const TARGET_META = [
   "mesh_server_pubkey_pinned_at_ms",
 ];
 const CLEAR_TABLES = [
+  // Device/account-bound upload requests are never portable. This includes
+  // blocked uploads and uncertain sends. secure_delete and VACUUM also remove
+  // their binary contents from unused pages of the exported copy.
+  "tally_media_outbox",
   "pending_invitations",
   "projection_conflicts",
   "vault_credentials",
@@ -350,21 +356,26 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (row) => row.name === SHARED_INVITATION_DECLINE_SCHEMA,
   );
   const hasSharedBindings = migrations.some((row) => row.name === SHARED_TAB_BINDINGS_SCHEMA);
-  const expectedMigrations = hasSharedBindings
-    ? 55
-    : hasSharedInvitationDecline
-      ? 54
-      : hasTallyNoteNumbers
-        ? 53
-        : hasTallyNotes
-          ? 52
-          : 51;
+  const hasMedia = migrations.some((row) => row.name === TALLY_MEDIA_SCHEMA);
+  const expectedMigrations = hasMedia
+    ? 56
+    : hasSharedBindings
+      ? 55
+      : hasSharedInvitationDecline
+        ? 54
+        : hasTallyNoteNumbers
+          ? 53
+          : hasTallyNotes
+            ? 52
+            : 51;
   if (
     migrations.length !== expectedMigrations ||
     !migrations.some((row) => row.name === ORIGINAL_SCHEMA) ||
     (hasTallyNoteNumbers && !hasTallyNotes) ||
     (hasSharedInvitationDecline && !hasTallyNoteNumbers) ||
     (hasSharedBindings && !hasSharedInvitationDecline) ||
+    (hasMedia && !hasSharedBindings) ||
+    names.has("tally_media_outbox") !== hasMedia ||
     names.has("tab_books") !== hasSharedBindings ||
     names.has("tally_notes") !== hasTallyNotes ||
     new Set(migrations.map((r) => r.name.slice(0, 3))).size !== expectedMigrations ||
@@ -398,6 +409,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       "idx_tab_failed_ops_scope",
     ]);
     const known = (await catalog(trusted))
+      .filter((row) => hasMedia || row.tbl_name !== "tally_media_outbox")
       .filter((row) => hasTallyNotes || row.tbl_name !== "tally_notes")
       .filter((row) => hasSharedBindings || !bindingOnlyObjects.has(row.name));
     const trustedMigrations = await trusted.getAllAsync<{
@@ -411,7 +423,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasTallyNotes || name !== TALLY_NOTES_SCHEMA)
           .filter((name) => hasTallyNoteNumbers || name !== TALLY_NOTE_NUMBERS_SCHEMA)
           .filter((name) => hasSharedInvitationDecline || name !== SHARED_INVITATION_DECLINE_SCHEMA)
-          .filter((name) => hasSharedBindings || name !== SHARED_TAB_BINDINGS_SCHEMA),
+          .filter((name) => hasSharedBindings || name !== SHARED_TAB_BINDINGS_SCHEMA)
+          .filter((name) => hasMedia || name !== TALLY_MEDIA_SCHEMA),
       )
     )
       fail("unsupported");
@@ -505,6 +518,9 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           fail("unsupported");
       } else if (expectedSQL !== normalizedSQL(item.sql)) fail("unsupported");
     }
+    // Checked at staging and again before the database swap. Never let an
+    // imported URI, identifier or byte stream become a signed-in user's upload.
+    if (hasMedia && (await count(db, "tally_media_outbox"))) fail("invalid");
   }
 }
 function accountFromJWT(jwt: string | null): string | null {
@@ -862,7 +878,10 @@ async function verifyCloudOwnership(
 ): Promise<void> {
   assertCloudOwnership(vaults, await listCloudVaults(session, values, accountId));
 }
-async function assertEmpty(db: DB): Promise<void> {
+async function assertEmpty(db: DB, exporting = false): Promise<void> {
+  // A pending upload must survive on its source phone. It cannot by itself
+  // turn an empty export into a backup worth replacing an older copy with.
+  if (!exporting && (await count(db, "tally_media_outbox"))) fail("notEmpty");
   for (const table of [
     "relationships",
     "entries",
@@ -1097,7 +1116,7 @@ export async function createPersonalBackupSnapshot(
           // A new installation may already have a default book. Do not publish
           // that shell as the latest copy when a real backup exists elsewhere.
           try {
-            await assertEmpty(copy!);
+            await assertEmpty(copy!, true);
             fail("empty");
           } catch (error) {
             if (!(error instanceof PersonalBackupError && error.code === "notEmpty")) throw error;

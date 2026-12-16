@@ -206,6 +206,7 @@ async function assertPrivateGroupWrite(relationshipId: string, vaultId: string, 
 }
 
 export async function appendEntryCreated(args: {
+  media?: import("./tally-media").PreparedMedia;
   relationshipId: string;
   type: EntryType;
   amountAfn: number;
@@ -269,6 +270,7 @@ export async function appendEntryCreated(args: {
 
   const result = await applyEvent(event, {
     origin: "local",
+    onLocalAdmission: args.media && ((tx) => args.media!(tx, vaultId, entryId, null)),
     preflightAbort: async (tx) => {
       const latestBoundary = await assertPrivateGroupWrite(args.relationshipId, vaultId, tx);
       if (recordedAtMs <= latestBoundary)

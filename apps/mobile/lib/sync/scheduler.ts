@@ -510,6 +510,8 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
       setTimeout(() => {
         pokeTimers.delete(vaultId);
         if (stopped) return;
+        // Attachments can arrive after the amount, with no new event cursor.
+        void import("../tally-media").then(({ notifyTallyMedia }) => notifyTallyMedia(vaultId)).catch(() => {});
         if (vaultId === getActiveVaultIdSyncMaybe()) {
           // Active vault: run a normal tick NOW — same pull path, same
           // inFlight guard, and the pull/apply path already emits the
@@ -584,6 +586,11 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
         scheduleNext(currentInterval());
         return;
       }
+      // A large upload never delays the next ledger pull. Media checks that
+      // its parent was accepted before it sends bytes, including shared rows.
+      void import("../tally-media")
+        .then(({ flushTallyMedia }) => flushTallyMedia())
+        .catch(() => {});
       if (result.rejected > 0) refreshResult = "failed";
       else if (result.pendingApply || result.pendingUpload) refreshResult = "pending";
       else refreshResult = "updated";

@@ -192,6 +192,7 @@ const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", 
   "../replication": { checkConvergence: async () => {} },
   "../trust/backfill": { ensureChainBackfillAllVaults: async () => {} },
   "../vault-api": { retryPendingVaultMaterialize: async () => {} },
+  "../tally-media": { notifyTallyMedia() {}, flushTallyMedia: async () => {} },
   "../self-phone-scrub": { ensureSelfPhoneContactsScrubbed: async () => {} },
   "../crash-report": { queueCrashReport() {} },
 });

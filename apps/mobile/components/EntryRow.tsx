@@ -63,6 +63,7 @@ function namedByLine(
 // parents can pass a stable handler — see PersonRow for rationale.
 export const EntryRow = memo(function EntryRow(props: {
   entry: Entry;
+  attachment?: import("../lib/use-tally-attachments").AttachmentButton;
   // Omitted for a viewer (read-only) — tap-and-hold opens the edit/delete sheet.
   onLongPress?: (entry: Entry) => void;
   // Who wrote / last changed this tally. Undefined in a SOLO kaata, where the
@@ -483,6 +484,18 @@ export const EntryRow = memo(function EntryRow(props: {
           </View>
         </View>
       </Pressable>
+      {!props.selecting && props.attachment && (rowOpen || props.attachment.count > 0) ? (
+        <Pressable
+          onPress={props.attachment.press}
+          accessibilityRole="button"
+          accessibilityLabel={props.attachment.label}
+          style={({pressed})=>[styles.attachments,rowDir(isRTL),pressed && {opacity:0.6}]}
+        >
+          <Ionicons size={16} color={colors.textSubtle} name={props.attachment.voice ? "mic-outline" : "attach-outline"} />
+          <Text style={[styles.byLine,textDir(isRTL)]}>{props.attachment.label}</Text>
+          <Ionicons size={14} color={colors.textMuted} name={isRTL?"chevron-back":"chevron-forward"}/>
+        </Pressable>
+      ) : null}
       {/* Compact pill CTAs on the row's trailing edge (the shared in-list
         Button: a 34px box whose vertical hitSlop restores the 44pt target;
         see ACTION_HIT_SLOP for why it never reaches sideways). Source order
@@ -573,6 +586,7 @@ export const EntryRow = memo(function EntryRow(props: {
 });
 
 const styles = StyleSheet.create({
+  attachments: {alignItems:"center",minHeight:44,gap:6,paddingHorizontal:14},
   container: { backgroundColor: colors.bgDefault },
   containerOpen: { backgroundColor: colors.bgMuted },
   containerSelected: { backgroundColor: colors.bgSubtle },

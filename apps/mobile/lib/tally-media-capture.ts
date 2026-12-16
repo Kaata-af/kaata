@@ -1,0 +1,135 @@
+import { randomUUID } from "expo-crypto";
+import { File, Paths } from "expo-file-system";
+import { requireOptionalNativeModule } from "expo-modules-core";
+import { setTallyVoiceActive } from "./foreground-notification-cue";
+import type { MediaDraft } from "./tally-media";
+
+export const maxRecordingSeconds = 120;
+const maxBytes = 4 * 1024 * 1024;
+export type Audio = typeof import("expo-audio");
+export type CaptureFailure = "update" | "camera" | "microphone" | "image" | "voice";
+
+export function discardDraft(uri: string) {
+  // Never delete the user's original photo or a persistent attachment.
+  try {
+    const file = new File(uri);
+    if (file.uri.startsWith(Paths.cache.uri.replace(/\/?$/, "/")) && file.exists) file.delete();
+  } catch {
+    // Best effort. The OS can reclaim a cache file at any time.
+  }
+}
+
+export function voiceDraft(uri: string): MediaDraft {
+  const file = new File(uri);
+  if (!file.exists || file.size <= 0 || file.size > maxBytes) throw new Error("invalid recording");
+  return { id: randomUUID(), kind: "voice", content_type: "audio/mp4", uri };
+}
+
+// Older builds already have ExpoAudio for notification sounds but lack
+// microphone usage descriptions. Never ask iOS for a permission on those
+// binaries. The two newly bundled photo modules identify the native update.
+function captureAvailable() {
+  return (
+    !!requireOptionalNativeModule("ExponentImagePicker") &&
+    !!requireOptionalNativeModule("ExpoImageManipulator")
+  );
+}
+
+export async function microphone(): Promise<Audio | CaptureFailure> {
+  if (!captureAvailable() || !requireOptionalNativeModule("ExpoAudio")) return "update";
+  const audio = await import("expo-audio");
+  return (await audio.requestRecordingPermissionsAsync()).granted ? audio : "microphone";
+}
+
+async function jpeg(source: string): Promise<MediaDraft> {
+  const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
+  // Downsample at decode time, then re-encode the pixels into a new JPEG.
+  // Never send a picker URI, a source filename or the original EXIF data.
+  const context = ImageManipulator.manipulate(source, { maxWidth: 2048, maxHeight: 2048 });
+  try {
+    const image = await context.renderAsync();
+    try {
+      for (const compress of [0.84, 0.62]) {
+        const { uri } = await image.saveAsync({ compress, format: SaveFormat.JPEG });
+        const size = new File(uri).size;
+        if (size > 0 && size <= maxBytes)
+          return { id: randomUUID(), kind: "image", content_type: "image/jpeg", uri };
+        discardDraft(uri);
+      }
+      throw new Error("oversize receipt");
+    } finally {
+      image.release();
+    }
+  } finally {
+    context.release();
+  }
+}
+
+export async function photos(
+  camera: boolean,
+  remaining: number,
+  current: () => boolean,
+): Promise<MediaDraft[] | CaptureFailure> {
+  if (!captureAvailable()) return "update";
+  const picker = await import("expo-image-picker");
+  if (camera && !(await picker.requestCameraPermissionsAsync()).granted) return "camera";
+  if (!current()) return [];
+  // The system photo picker grants access to selected files only.
+  const result = camera
+    ? await picker.launchCameraAsync({ mediaTypes: ["images"], quality: 1 })
+    : await picker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 1,
+        allowsMultipleSelection: remaining > 1,
+        selectionLimit: remaining,
+      });
+  if (result.canceled) return [];
+  const drafts: MediaDraft[] = [];
+  try {
+    // Sequential processing caps memory even when selecting four large photos.
+    if (result.assets.length > remaining) throw new Error("too many photos");
+    for (const asset of result.assets) {
+      if (!current()) break;
+      drafts.push(await jpeg(asset.uri));
+    }
+    return drafts;
+  } catch (error) {
+    for (const draft of drafts) discardDraft(draft.uri);
+    throw error;
+  } finally {
+    for (const asset of result.assets) discardDraft(asset.uri);
+  }
+}
+
+// One voice session at a time across tally rows and the entry editor. The
+// release callback belongs to the session that acquired it, so a delayed
+// completion cannot silence a later recording or preview.
+let active: (() => void) | undefined;
+export async function startVoice(audio: Audio, stop: () => void, record: boolean) {
+  if (active === stop) return true;
+  active?.();
+  active = stop;
+  setTallyVoiceActive(true);
+  await audio.setAudioModeAsync({
+    allowsRecording: record,
+    playsInSilentMode: true,
+    interruptionMode: "doNotMix",
+    shouldPlayInBackground: false,
+    allowsBackgroundRecording: false,
+    shouldRouteThroughEarpiece: false,
+  });
+  return active === stop;
+}
+
+export function endVoice(audio: Audio, stop: () => void) {
+  if (active !== stop) return;
+  active = undefined;
+  setTallyVoiceActive(false);
+  void audio
+    .setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: false,
+      interruptionMode: "mixWithOthers",
+    })
+    .catch(() => {});
+}

@@ -1035,6 +1035,7 @@ function RootLayoutContent() {
                     <Stack.Screen name="search" options={{ presentation: "modal" }} />
                     <Stack.Screen name="entry/new" options={{ presentation: "modal" }} />
                     <Stack.Screen name="entry/[id]/edit" options={{ presentation: "modal" }} />
+                    <Stack.Screen name="entry/[id]/attachments" options={{ presentation: "modal" }} />
                     <Stack.Screen name="tab/dispute" options={{ presentation: "modal" }} />
                     {/* Mutual-tab join deep link, kaata://t/<token> (D15). Modal so
                   it sits over whatever the user was doing and dismisses back

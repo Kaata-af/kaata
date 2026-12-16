@@ -344,13 +344,14 @@ test("browser keeps its signing identity across reopen and safely retries a lost
 
     // A rolling renewal during a save keeps this same credential and key.
     renewDuringRead = true;
-    await client.createWebEntry(ledger, ledger.people[0], {
+    const attachmentTarget = await client.createWebEntry(ledger, ledger.people[0], {
       type: "debt",
       amount: "۱۲٫۵۰",
       currency: "USD",
       note: "دکان",
       occurred_at_ms: Date.now() - 100,
     });
+    assert.equal(attachmentTarget, ledger.entries[0].id);
     assert.equal(ledger.entries[0].amount_afn, "12.5");
     assert.equal(ledger.entries[0].currency, "USD");
     assert.equal(storage.get("kaata_web_signing_v1"), savedIdentity);

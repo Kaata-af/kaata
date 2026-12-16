@@ -38,9 +38,13 @@ const tallyNotesMigration = "052_tally_notes";
 const tallyNoteNumbersMigration = "053_tally_note_number";
 const sharedInvitationDeclineMigration = "054_shared_invitation_decline";
 const sharedTabBindingsMigration = "055_shared_tab_bindings";
-const migrationNames = [
-  ...readFileSync(require.resolve("../db"), "utf8").matchAll(/const MIGRATION_\d+ = "([^"]+)"/g),
-].map((match) => match[1]);
+const mediaMigration = "056_tally_media_outbox";
+const dbSource = readFileSync(require.resolve("../db"), "utf8");
+const mediaSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS tally_media_outbox [^`]+/)?.[0];
+assert.ok(mediaSchema?.includes("tally_media_parent"));
+const migrationNames = [...dbSource.matchAll(/const MIGRATION_\d+ = "([^"]+)"/g)].map(
+  (match) => match[1],
+);
 let checks = 0;
 function ok(condition: unknown, message: string) {
   checks++;
@@ -81,12 +85,15 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 55) {
+function fixture(name: string, account: string | null = null, schemaVersion = 56) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
   const raw = new Database(dbPath);
   raw.exec(schema(schemaVersion));
+  if (schemaVersion < 56)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(mediaMigration);
+  else raw.exec(mediaSchema!);
   if (schemaVersion < 55)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(sharedTabBindingsMigration);
   if (schemaVersion < 54)
@@ -365,6 +372,24 @@ async function main() {
   );
   source.sql("INSERT INTO tab_entries VALUES('shared-tally','shared','Shared history')");
   source.sql("INSERT INTO tally_notes VALUES('note-1',?,'person','Review this','12.500')", VAULT);
+  for (const [id, account, blocked, sent] of [
+    ["IMAGE_SECRET_001", "", 0, 0],
+    ["VOICE_SECRET_002", OTHER, 1, 1],
+  ] as const) {
+    source.sql(
+      "INSERT INTO tally_media_outbox (id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data,blocked,sent) VALUES(?,?,?,?,?,'private',?,?,?,?,?)",
+      id,
+      VAULT,
+      account,
+      INSTALL,
+      "entry",
+      blocked ? "voice" : "image",
+      blocked ? "audio/mp4" : "image/jpeg",
+      Buffer.from("BINARY_" + id),
+      blocked,
+      sent,
+    );
+  }
   const bytes = await exported(source, { localOnly: true });
   assert.equal(source.fetchCount, 0, "a Ninja file export makes no request");
   for (const secret of [
@@ -374,6 +399,8 @@ async function main() {
     "VMC_SECRET_987",
     "TOKEN_SECRET_654",
     "URL_SECRET_321",
+    "BINARY_IMAGE_SECRET_001",
+    "BINARY_VOICE_SECRET_002",
     "untrusted.example",
   ])
     ok(!Buffer.from(bytes).includes(Buffer.from(secret)), `portable bytes remove ${secret}`);
@@ -382,6 +409,7 @@ async function main() {
     "source invitations remain untouched",
   );
   ok(source.rows("SELECT note FROM entries").length === 1, "source ledger untouched");
+  ok(source.rows("SELECT * FROM tally_media_outbox").length === 2, "source upload queue untouched");
   const target = fixture("ninja-target");
   target.seed(false);
   await errorCode(
@@ -394,6 +422,7 @@ async function main() {
   ok(target.rows("SELECT * FROM entries").length === 0, "staging never changes live ledger");
   assert.equal(await target.boot(), true, "reports a successfully installed backup");
   assert.equal(await target.boot(), false, "does not repeat the success on the next boot");
+  ok(!target.rows("SELECT * FROM tally_media_outbox").length, "restoring never enqueues media");
   ok(
     (target.rows("SELECT note FROM entries")[0] as any).note === "Keep this tally",
     "Ninja restore retains data",
@@ -469,11 +498,29 @@ async function main() {
   await afterBindings.boot();
   ok(
     afterBindings.rows("SELECT * FROM tab_entries WHERE id='legacy-entry'").length === 1,
-    "schema54 shared history restores on schema55",
+    "schema54 shared history restores on schema56",
   );
   ok(
     afterBindings.rows("SELECT * FROM tab_outbox WHERE id='legacy-intent'").length === 1,
     "schema54 queued intent is preserved for the normal boot migration",
+  );
+  const beforeMedia = fixture("before-tally-media", null, 55);
+  beforeMedia.seed();
+  const afterMedia = fixture("after-tally-media");
+  await afterMedia.module.stagePersonalBackupRestore(await exported(beforeMedia));
+  await afterMedia.boot();
+  ok(afterMedia.rows("SELECT * FROM entries").length === 1, "schema55 restores on schema56");
+  const withQueuedMedia = fixture("pending-target-media");
+  withQueuedMedia.seed(false);
+  withQueuedMedia.sql(
+    "INSERT INTO tally_media_outbox(id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data) VALUES('file',?,'',?,'entry','private','voice','audio/mp4',X'01')",
+    VAULT,
+    INSTALL,
+  );
+  await errorCode(() => withQueuedMedia.module.stagePersonalBackupRestore(bytes), "notEmpty");
+  await errorCode(
+    () => withQueuedMedia.module.createPersonalBackupSnapshot(false, { requireData: true }),
+    "empty",
   );
   const signed = fixture("signed-source", ACCOUNT);
   signed.seed();
@@ -881,6 +928,24 @@ async function main() {
     return result;
   };
   const missingSchema = fixture("missing-schema");
+  await errorCode(
+    () =>
+      missingSchema.module.stagePersonalBackupRestore(
+        alterBytes(
+          "INSERT INTO tally_media_outbox(id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data) VALUES('attack','book','','install','entry','private','image','image/jpeg',X'01')",
+        ),
+      ),
+    "invalid",
+  );
+  for (const statement of [
+    "DROP TABLE tally_media_outbox",
+    "DROP INDEX tally_media_next",
+    "DELETE FROM schema_migrations WHERE name='056_tally_media_outbox'",
+  ])
+    await errorCode(
+      () => missingSchema.module.stagePersonalBackupRestore(alterBytes(statement)),
+      "unsupported",
+    );
   await errorCode(
     () =>
       missingSchema.module.stagePersonalBackupRestore(alterBytes("DROP TABLE pending_invitations")),
