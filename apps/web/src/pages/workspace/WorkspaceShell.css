@@ -172,7 +172,7 @@
 .workspace-sidebar
   :is(
     .workspace-new-book,
-    .workspace-nav-plan,
+    .workspace-nav > a:not(.workspace-nav-current),
     summary,
     .workspace-sidebar-options > a,
     .workspace-sidebar-options > button

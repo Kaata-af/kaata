@@ -512,6 +512,9 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
         if (stopped) return;
         // Attachments can arrive after the amount, with no new event cursor.
         void import("../tally-media").then(({ notifyTallyMedia }) => notifyTallyMedia(vaultId)).catch(() => {});
+        void import("../transaction-sync")
+          .then(({ notifyTransactions }) => notifyTransactions(vaultId, "refresh"))
+          .catch(() => {});
         if (vaultId === getActiveVaultIdSyncMaybe()) {
           // Active vault: run a normal tick NOW — same pull path, same
           // inFlight guard, and the pull/apply path already emits the
@@ -561,6 +564,7 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
   // (~5 min at the 5s foreground interval) rather than every tick — the
   // check is advisory observability and shouldn't double request volume.
   let cyclesSinceConvergenceCheck = 0;
+  let checkedTransactionBook: string | null = null;
 
   const tick = async (): Promise<void> => {
     if (stopped) return;
@@ -590,6 +594,14 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
       // its parent was accepted before it sends bytes, including shared rows.
       void import("../tally-media")
         .then(({ flushTallyMedia }) => flushTallyMedia())
+        .catch(() => {});
+      // Seed the active book on another phone even before its Transactions
+      // screen is opened. Refresh on pull-down and the slower catch-up cycle.
+      const book = getActiveVaultIdSyncMaybe();
+      const checkBook = book !== checkedTransactionBook || verifyConvergence || waiters.length > 0;
+      checkedTransactionBook = book;
+      void import("../transaction-sync")
+        .then(({ flushTransactions }) => flushTransactions(checkBook ? book : null))
         .catch(() => {});
       if (result.rejected > 0) refreshResult = "failed";
       else if (result.pendingApply || result.pendingUpload) refreshResult = "pending";

@@ -618,6 +618,9 @@ func main() {
 		// Vault management (Phase 4). All routes share the same protected
 		// group; the lawful-at-HLC ACL gates the sync push path separately.
 		pr.Get("/v1/vaults", vaultsH.List)
+		const transactions = "/v1/vaults/{vault_id}/transactions"
+		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(transactions, syncH.BookTransactions)
+		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(transactions+"/{id}", syncH.BookTransactions)
 		// Keep binary data out of the compressed event stream and public share routes.
 		const mediaBase = "/v1/vaults/{vault_id}/tally-attachments"
 		const mediaItem = mediaBase + "/{scope}/{entry_id}/{attachment_id}"

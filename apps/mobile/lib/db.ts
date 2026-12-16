@@ -158,6 +158,7 @@ const MIGRATION_053 = "053_tally_note_number";
 const MIGRATION_054 = "054_shared_invitation_decline";
 const MIGRATION_055 = "055_shared_tab_bindings";
 const MIGRATION_056 = "056_tally_media_outbox";
+const MIGRATION_057 = "057_book_transactions";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -608,6 +609,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!(await hasRunMigration(db, MIGRATION_054))) await runMigration054(db);
   if (!(await hasRunMigration(db, MIGRATION_055))) await runMigration055(db);
   if (!(await hasRunMigration(db, MIGRATION_056))) await runMigration056(db);
+  if (!(await hasRunMigration(db, MIGRATION_057))) await runMigration057(db);
 }
 
 async function hasRunMigration(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -3983,6 +3985,28 @@ async function runMigration056(db: SQLite.SQLiteDatabase): Promise<void> {
   });
 }
 
+// The local view and durable outbound work share one row. Transaction history
+// is separate from credit events, customer projections, and tab snapshots.
+async function runMigration057(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`CREATE TABLE IF NOT EXISTS book_transactions (
+      vault_id TEXT NOT NULL, id TEXT NOT NULL, account_id TEXT NOT NULL,
+      confirmed TEXT, pending TEXT, sending TEXT,
+      problem TEXT CHECK(problem IN ('conflict','blocked')),
+      PRIMARY KEY(vault_id,id),
+      CHECK(confirmed IS NOT NULL OR pending IS NOT NULL),
+      CHECK(pending IS NOT NULL OR (sending IS NULL AND problem IS NULL))
+    );
+    CREATE INDEX IF NOT EXISTS book_transactions_pending
+      ON book_transactions(account_id,vault_id) WHERE pending IS NOT NULL AND problem IS NULL;`);
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_057,
+      Date.now(),
+    );
+  });
+}
+
 async function getLocalSelfUserId(db: SQLite.SQLiteDatabase): Promise<string | null> {
   const row = await db.getFirstAsync<{ id: string }>(
     "SELECT id FROM users WHERE is_local_self = 1 LIMIT 1",
@@ -4041,6 +4065,7 @@ export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {
     DROP TABLE IF EXISTS entries_new;
     DROP TABLE IF EXISTS tally_notes;
     DROP TABLE IF EXISTS tally_media_outbox;
+    DROP TABLE IF EXISTS book_transactions;
     DROP TABLE IF EXISTS relationships;
     DROP TABLE IF EXISTS relationships_new;
     DROP TABLE IF EXISTS shop_profile;

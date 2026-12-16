@@ -1,0 +1,307 @@
+package sync
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/matee/kaata-backend/internal/auth"
+	"github.com/matee/kaata-backend/internal/httpx"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
+)
+
+const transactionPageSize = 250
+
+var (
+	errTransactionConflict = errors.New("transaction changed, refresh before trying again")
+	errTransactionDenied   = errors.New("transaction permission required")
+)
+
+type transactionFields struct {
+	Kind        string `json:"kind"`
+	AmountMinor int64  `json:"amount_minor"`
+	Currency    string `json:"currency"`
+	Date        string `json:"date"`
+	Category    string `json:"category"`
+	Note        string `json:"note"`
+}
+
+type transactionChange struct {
+	MutationID string `json:"mutation_id"`
+	Deleted    bool   `json:"deleted"`
+	transactionFields
+}
+
+type transactionInput struct {
+	BaseRevision int64 `json:"base_revision"`
+	transactionChange
+}
+
+type bookTransaction struct {
+	ID       string `json:"id"`
+	Revision int64  `json:"revision"`
+	transactionChange
+}
+
+type transactionPage struct {
+	Transactions []bookTransaction `json:"transactions"`
+	Permissions  []string          `json:"permissions"`
+	HasMore      bool              `json:"has_more"`
+}
+
+func parseTransaction(raw []byte) (transactionInput, bool) {
+	var in transactionInput
+	// A complete replacement needs every field exactly once. Reject nulls,
+	// duplicate amounts and partial edits that would silently clear notes.
+	fields := map[string]any{
+		"base_revision": &in.BaseRevision, "mutation_id": &in.MutationID,
+		"kind": &in.Kind, "amount_minor": &in.AmountMinor, "currency": &in.Currency,
+		"date": &in.Date, "category": &in.Category, "note": &in.Note, "deleted": &in.Deleted,
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := d.Token(); !utf8.Valid(raw) || err != nil || token != json.Delim('{') {
+		return in, false
+	}
+	for d.More() {
+		token, err := d.Token()
+		key, ok := token.(string)
+		var value json.RawMessage
+		if err != nil || !ok || fields[key] == nil || d.Decode(&value) != nil ||
+			string(value) == "null" || json.Unmarshal(value, fields[key]) != nil {
+			return in, false
+		}
+		delete(fields, key)
+	}
+	if token, err := d.Token(); err != nil || token != json.Delim('}') || len(fields) != 0 || d.Decode(new(any)) != io.EOF {
+		return in, false
+	}
+	switch in.Kind {
+	case "sale", "income", "purchase", "expense":
+	default:
+		return in, false
+	}
+	date, err := time.Parse(time.DateOnly, in.Date)
+	return in, err == nil && date.Year() >= 1900 &&
+		ledgerUUID(in.MutationID) && in.BaseRevision >= 0 && in.BaseRevision <= maxJavaScriptSafeInteger &&
+		in.AmountMinor > 0 && in.AmountMinor <= 999999999999 && currencyCodePattern.MatchString(in.Currency) &&
+		utf8.RuneCountInString(in.Category) <= 60 && utf8.RuneCountInString(in.Note) <= 500 &&
+		!strings.ContainsRune(in.Category, 0) && !strings.ContainsRune(in.Note, 0)
+}
+
+// BookTransactions serves monetary activity independent of customers and
+// credit limits. Existing clients need no new signed event types or cursors.
+func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		httpx.Error(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	vault := chi.URLParam(r, "vault_id")
+	id := chi.URLParam(r, "id")
+	if !ledgerUUID(vault) {
+		httpx.Error(w, http.StatusBadRequest, "invalid book ID")
+		return
+	}
+	var after int64
+	var input *transactionInput
+	switch r.Method {
+	case http.MethodGet:
+		if raw := r.URL.Query().Get("after"); raw != "" {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || n < 0 || n > maxJavaScriptSafeInteger {
+				httpx.Error(w, http.StatusBadRequest, "invalid transaction cursor")
+				return
+			}
+			after = n
+		}
+	case http.MethodPut:
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 12<<10))
+		in, valid := parseTransaction(raw)
+		if !ledgerUUID(id) || err != nil || !valid {
+			httpx.ErrorCode(w, http.StatusBadRequest, "invalid_transaction", "invalid transaction")
+			return
+		}
+		input = &in
+	default:
+		httpx.Error(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	result, err := h.svc.bookTransactions(r.Context(), vault, claims.AccountID, claims.InstallID, id, after, input)
+	switch {
+	case errors.Is(err, errTransactionConflict):
+		httpx.ErrorCode(w, http.StatusConflict, "transaction_conflict", errTransactionConflict.Error())
+	case errors.Is(err, ErrVisibilityRestricted), errors.Is(err, errReadmittedDeviceRetired), errors.Is(err, ErrVaultNotFound):
+		writeMembershipDenied(w, err)
+	case errors.Is(err, errTransactionDenied), errors.Is(err, ErrNotMember):
+		// Only regular membership sync should drive a local revocation.
+		httpx.ErrorCode(w, http.StatusForbidden, "transaction_forbidden", errTransactionDenied.Error())
+	case err != nil:
+		log.Printf("book transactions: %v", err)
+		httpx.Error(w, http.StatusServiceUnavailable, "transaction storage unavailable")
+	default:
+		httpx.JSON(w, http.StatusOK, result)
+	}
+}
+
+func (s *Service) bookTransactions(ctx context.Context, vault, account, device, id string, after int64, input *transactionInput) (any, error) {
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	if input != nil {
+		opts = pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
+	}
+	tx, err := s.pool.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	role, vis, err := activeBookSeat(ctx, tx, vault, account, device, input != nil)
+	// A phone can open a brand-new book before registration finishes. As in
+	// regular pull, distinguish that transient case from lost membership.
+	if input == nil && errors.Is(err, ErrNotMember) {
+		var exists bool
+		if lookup := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM vaults WHERE vault_id=$1::uuid)", vault).Scan(&exists); lookup != nil {
+			return nil, lookup
+		}
+		if !exists {
+			return nil, ErrVaultNotFound
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if vis.Limited() || !roleSatisfies(role, "viewer") {
+		return nil, ErrVisibilityRestricted
+	}
+	// Derive web controls and authoritative write checks from the same
+	// preset and custom role rules. Never rely on a client-supplied role.
+	permissions := []string{}
+	for _, event := range []string{EventEntryCreated, EventEntryAmended, EventEntryDeleted} {
+		if !CheckEventPermissionByRole(role, event) {
+			continue
+		}
+		permission := customRolePermission(event)
+		allowed, err := rolepolicy.Allows(ctx, tx, vault, account, permission)
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			permissions = append(permissions, permission)
+		}
+	}
+	var result any
+	var changed bool
+	if input == nil {
+		result, err = readTransactions(ctx, tx, vault, after, permissions)
+	} else {
+		required := rolepolicy.EntryAmend
+		if input.Deleted {
+			required = rolepolicy.EntryDelete
+		} else if input.BaseRevision == 0 {
+			required = rolepolicy.EntryCreate
+		}
+		if !slices.Contains(permissions, required) {
+			return nil, errTransactionDenied
+		}
+		result, changed, err = saveTransaction(ctx, tx, vault, account, id, *input)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	if changed {
+		s.NotifyLive(vault)
+	}
+	return result, nil
+}
+
+const transactionColumns = `id::text, revision, mutation_id::text, kind, amount_minor, currency,
+ to_char(occurred_on, 'YYYY-MM-DD'), category, note, deleted`
+
+func (v *bookTransaction) columns() []any {
+	return []any{&v.ID, &v.Revision, &v.MutationID, &v.Kind, &v.AmountMinor, &v.Currency,
+		&v.Date, &v.Category, &v.Note, &v.Deleted}
+}
+
+func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string) (transactionPage, error) {
+	page := transactionPage{Transactions: []bookTransaction{}, Permissions: permissions}
+	rows, err := tx.Query(ctx, `SELECT `+transactionColumns+` FROM book_transactions
+ WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`,
+		vault, after, transactionPageSize+1)
+	if err != nil {
+		return page, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if len(page.Transactions) == transactionPageSize {
+			page.HasMore = true
+			break
+		}
+		var v bookTransaction
+		if err := rows.Scan(v.columns()...); err != nil {
+			return page, err
+		}
+		page.Transactions = append(page.Transactions, v)
+	}
+	return page, rows.Err()
+}
+
+// activeBookSeat holds the book's transaction-scoped advisory lock through
+// commit. With READ COMMITTED, each writer sees the previous commit before
+// choosing the next revision. A sequence alone could commit out of order
+// and leave a phone permanently past an unseen sale.
+func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, input transactionInput) (bookTransaction, bool, error) {
+	var current bookTransaction
+	var base int64
+	var actor string
+	err := tx.QueryRow(ctx, `SELECT `+transactionColumns+`,base_revision,COALESCE(account_id::text,'')
+ FROM book_transactions WHERE vault_id=$1::uuid AND id=$2::uuid AND is_current`, vault, id).
+		Scan(append(current.columns(), &base, &actor)...)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		if input.BaseRevision != 0 || input.Deleted {
+			return bookTransaction{}, false, errTransactionConflict
+		}
+	case err != nil:
+		return bookTransaction{}, false, err
+	case current.MutationID == input.MutationID:
+		if actor != account || base != input.BaseRevision || current.transactionChange != input.transactionChange {
+			return bookTransaction{}, false, errTransactionConflict
+		}
+		return current, false, nil
+	case current.Deleted || current.Revision != input.BaseRevision:
+		return bookTransaction{}, false, errTransactionConflict
+	case input.Deleted && current.transactionFields != input.transactionFields:
+		// Deletion alone never grants the ability to alter the amount.
+		return bookTransaction{}, false, errTransactionConflict
+	default:
+		if _, err := tx.Exec(ctx, `UPDATE book_transactions SET is_current=false
+ WHERE vault_id=$1::uuid AND revision=$2`, vault, current.Revision); err != nil {
+			return bookTransaction{}, false, err
+		}
+	}
+	saved := bookTransaction{ID: id, transactionChange: input.transactionChange}
+	err = tx.QueryRow(ctx, `INSERT INTO book_transactions (
+ vault_id,revision,id,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted)
+ VALUES ($1::uuid,(SELECT COALESCE(MAX(revision),0)+1 FROM book_transactions WHERE vault_id=$1::uuid),
+ $2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8,$9::text::date,$10,$11,$12)
+ ON CONFLICT (vault_id,mutation_id) DO NOTHING RETURNING revision`, vault, id, input.BaseRevision,
+		input.MutationID, account, input.Kind, input.AmountMinor, input.Currency, input.Date,
+		input.Category, input.Note, input.Deleted).Scan(&saved.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return bookTransaction{}, false, errTransactionConflict
+	}
+	return saved, err == nil, err
+}

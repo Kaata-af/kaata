@@ -1,0 +1,283 @@
+import { randomUUID } from "expo-crypto";
+import {
+  applyForCurrentSession,
+  applyForUnchangedLocalSession,
+  type SessionSnapshot,
+} from "./auth";
+import {
+  getActiveVaultIdSyncMaybe,
+  getAppMetaInTx,
+  getDb,
+  isLimitedVault,
+  setAppMetaInTx,
+  type SQLiteTx,
+} from "./db-tx";
+import { restrictedVisibility } from "./limited-access";
+import { readCurrentTallyNoteRole } from "./tally-note-policy";
+import {
+  changeTransaction,
+  confirmedState,
+  decodeTransaction,
+  mergeTransaction,
+  transactionUUID,
+  visibleTransaction,
+  type BookTransaction,
+  type StoredTransaction,
+  type TransactionInput,
+  type TransactionRecord,
+  type TransactionState,
+} from "./transaction-model";
+import { customRoleAllowsAction, readCachedCustomRole } from "./vault-custom-role-policy";
+import { canPerformAction, type VaultAction } from "./vault-roles";
+
+type Access = {
+  owner: string;
+  canCreate: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+};
+export class TransactionAccessError extends Error {}
+
+const stateColumns = "id,account_id,confirmed,pending,sending,problem";
+const cursorKey = (vault: string) => "book_transactions_cursor:" + vault;
+const deniedKey = (vault: string, account: string) =>
+  "book_transactions_denied:" + vault + ":" + account;
+const permissionsKey = (vault: string, account: string) =>
+  "book_transactions_permissions:" + vault + ":" + account;
+
+async function access(db: SQLiteTx, vault: string, session: SessionSnapshot): Promise<Access> {
+  const bound = await getAppMetaInTx(db, "account_id");
+  const owner = session.accountId || bound || "";
+  if (!transactionUUID.test(vault) || isLimitedVault(vault) || (bound && owner !== bound))
+    throw new TransactionAccessError();
+  // The note role reader is strict about pending, archived and revoked seats
+  // while still recognizing an unregistered book on a local-only phone.
+  const role = await readCurrentTallyNoteRole(db, vault, owner || null);
+  const custom = role === "owner" ? null : await readCachedCustomRole(db, vault, owner || null);
+  if (!role || custom === "unreadable" || restrictedVisibility(custom?.visibility))
+    throw new TransactionAccessError();
+  const cached = await getAppMetaInTx(db, permissionsKey(vault, owner));
+  const may = (action: VaultAction) =>
+    canPerformAction(role, action) &&
+    customRoleAllowsAction(custom, action) &&
+    (cached === null || cached.split(",").includes(action));
+  return {
+    owner,
+    canCreate: may("entry.create"),
+    canEdit: may("entry.amend"),
+    canDelete: may("entry.delete"),
+  };
+}
+
+// Share the ledger's writer mutex. Never hold a database or session lock
+// while waiting for the network. Recheck membership at each local boundary.
+async function store<T>(
+  session: SessionSnapshot,
+  vault: string,
+  mode: "read" | "write" | "sync",
+  work: (db: SQLiteTx, caps: Access) => Promise<T>,
+): Promise<T> {
+  const guard = mode === "sync" ? applyForCurrentSession : applyForUnchangedLocalSession;
+  return guard(session, async () => {
+    const { applyEventMutex } = require("./projection") as typeof import("./projection");
+    const db = await getDb();
+    return applyEventMutex.runExclusive(async () => {
+      const caps = await access(db, vault, session);
+      if (
+        mode !== "sync" &&
+        (getActiveVaultIdSyncMaybe() !== vault ||
+          (await getAppMetaInTx(db, deniedKey(vault, caps.owner))) === "1")
+      )
+        throw new TransactionAccessError();
+      if (mode === "read") return work(db, caps);
+      let result!: T;
+      await db.withTransactionAsync(async () => {
+        result = await work(db, caps);
+      });
+      return result;
+    });
+  });
+}
+
+function belongs(row: StoredTransaction, caps: Access) {
+  return !row.pending || !row.account_id || row.account_id === caps.owner;
+}
+
+async function find(db: SQLiteTx, vault: string, caps: Access, id: string) {
+  const row = await db.getFirstAsync<StoredTransaction>(
+    `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? AND id=?`,
+    vault,
+    id,
+  );
+  if (row && !belongs(row, caps)) throw new TransactionAccessError();
+  return row ? decodeTransaction(row) : confirmedState(null);
+}
+
+async function put(
+  db: SQLiteTx,
+  vault: string,
+  owner: string,
+  id: string,
+  state: TransactionState,
+) {
+  if (!state.confirmed && !state.pending) {
+    await db.runAsync("DELETE FROM book_transactions WHERE vault_id=? AND id=?", vault, id);
+    return;
+  }
+  const encode = (value: TransactionRecord | null) => (value ? JSON.stringify(value) : null);
+  await db.runAsync(
+    `INSERT INTO book_transactions(vault_id,id,account_id,confirmed,pending,sending,problem)
+      VALUES(?,?,?,?,?,?,?) ON CONFLICT(vault_id,id) DO UPDATE SET
+      account_id=excluded.account_id,confirmed=excluded.confirmed,pending=excluded.pending,
+      sending=excluded.sending,problem=excluded.problem`,
+    vault,
+    id,
+    state.pending ? owner : "",
+    encode(state.confirmed),
+    encode(state.pending),
+    encode(state.sending),
+    state.problem,
+  );
+}
+
+export function readTransactions(session: SessionSnapshot, vault: string) {
+  return store(session, vault, "read", async (db, caps) => {
+    const records = await db.getAllAsync<StoredTransaction>(
+      `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? ORDER BY rowid DESC`,
+      vault,
+    );
+    const rows: BookTransaction[] = [];
+    for (const row of records) {
+      const state = decodeTransaction(row);
+      const current = visibleTransaction(
+        belongs(row, caps) ? state : confirmedState(state.confirmed),
+      );
+      if (current) rows.push(current);
+    }
+    return { ...caps, rows };
+  });
+}
+
+// Portable cloud backups normally detect changes through event_log. These
+// records live outside it, including on a phone used for cash sales alone.
+async function markBackupChange(db: SQLiteTx) {
+  await db.runAsync(
+    `INSERT INTO app_meta(key,value) VALUES('book_transactions_changes','1')
+     ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1`,
+  );
+}
+
+export function writeTransaction(
+  session: SessionSnapshot,
+  vault: string,
+  edit: TransactionInput | "delete" | "discard",
+  original?: BookTransaction,
+) {
+  return store(session, vault, "write", async (db, caps) => {
+    if (
+      edit !== "discard" &&
+      !(edit === "delete" ? caps.canDelete : original ? caps.canEdit : caps.canCreate)
+    )
+      throw new TransactionAccessError();
+    const id = original?.id ?? randomUUID().toLowerCase();
+    const current = await find(db, vault, caps, id);
+    const next = changeTransaction(current, original, edit, id, randomUUID().toLowerCase());
+    await put(db, vault, caps.owner, id, next);
+    await markBackupChange(db);
+  });
+}
+
+export function transactionCursor(session: SessionSnapshot, vault: string) {
+  return store(session, vault, "sync", async (db) => {
+    const value = Number(await getAppMetaInTx(db, cursorKey(vault)));
+    return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  });
+}
+
+export function denyTransactionAccess(session: SessionSnapshot, vault: string) {
+  return store(session, vault, "sync", (db, caps) =>
+    setAppMetaInTx(db, deniedKey(vault, caps.owner), "1"),
+  );
+}
+
+// Only advance after an entire pull page commits. A newly acknowledged PUT
+// can be many revisions ahead of changes from the other phones.
+export function receiveTransactions(
+  session: SessionSnapshot,
+  vault: string,
+  records: TransactionRecord[],
+  permissions: string[] | null,
+) {
+  return store(session, vault, "sync", async (db, caps) => {
+    if (permissions) {
+      await db.runAsync("DELETE FROM app_meta WHERE key=?", deniedKey(vault, caps.owner));
+      await setAppMetaInTx(db, permissionsKey(vault, caps.owner), permissions.join(","));
+    }
+    if (!records.length) return;
+    const rows = await db.getAllAsync<StoredTransaction>(
+      `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? AND id IN (${records.map(() => "?").join(",")})`,
+      vault,
+      ...records.map((r) => r.id),
+    );
+    const known = new Map(rows.map((row) => [row.id, row]));
+    let changed = false;
+    for (const remote of records) {
+      const row = known.get(remote.id);
+      // A previous account's unsent edit stays private and bound to that
+      // account. Its presence must not stall this book's entire pull cursor.
+      const local = row ? decodeTransaction(row) : confirmedState(null);
+      const next = mergeTransaction(local, remote);
+      if (next !== local) {
+        await put(db, vault, row?.account_id || caps.owner, remote.id, next);
+        changed = true;
+      }
+    }
+    if (changed) await markBackupChange(db);
+    if (permissions)
+      await setAppMetaInTx(db, cursorKey(vault), String(records[records.length - 1].revision));
+  });
+}
+
+export function nextTransaction(session: SessionSnapshot, vault: string) {
+  return store(session, vault, "sync", async (db, caps) => {
+    const row = await db.getFirstAsync<StoredTransaction>(
+      `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? AND account_id IN ('',?)
+        AND pending IS NOT NULL AND problem IS NULL ORDER BY rowid LIMIT 1`,
+      vault,
+      caps.owner,
+    );
+    if (!row) return null;
+    const state = decodeTransaction(row);
+    const request = (state.sending ?? state.pending)!;
+    if (!state.sending) {
+      const allowed = request.deleted
+        ? caps.canDelete
+        : request.revision
+          ? caps.canEdit
+          : caps.canCreate;
+      if (!allowed) {
+        await put(db, vault, caps.owner, row.id, { ...state, problem: "blocked" });
+        return "blocked" as const;
+      }
+      await put(db, vault, caps.owner, row.id, { ...state, sending: request });
+    }
+    return request;
+  });
+}
+
+export function rejectTransaction(
+  session: SessionSnapshot,
+  vault: string,
+  request: TransactionRecord,
+  conflict: boolean,
+) {
+  return store(session, vault, "sync", async (db, caps) => {
+    const state = await find(db, vault, caps, request.id);
+    if (state.sending?.mutation_id !== request.mutation_id) return;
+    await put(db, vault, caps.owner, request.id, {
+      ...state,
+      sending: null,
+      problem: conflict ? "conflict" : "blocked",
+    });
+  });
+}

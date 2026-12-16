@@ -15,11 +15,16 @@ const README = `Kaata personal backup
 This ZIP is unencrypted. Keep it private.
 
 Extract the CSV files and open them in any spreadsheet app. Contacts, private
-tallies, shared tallies, settlements and staff notes are separate tables. All
-dates shown are UTC. Amounts are in the listed currency's major units. Private
+tallies, shared tallies, settlements, transactions and staff notes are separate
+tables. Transactions use the selected business date. Other dates are UTC.
+Amounts are in the listed currency's major units. Private
 debt means you gave money or goods. Private payment means you received it.
 Shared records show who gave, their status and whether they were voided or
 still pending. Keep statuses and settlement history in mind when totaling rows.
+
+Transactions are independent of customer balances. Sales and other income
+are money in. Purchases and expenses are money out. Total each currency
+separately. Review unsynced transaction changes after restoring a backup.
 
 This ZIP excludes photos and voice notes. They sync separately in Kaata.
 Finish uploading pending attachments before you reset or replace your phone.
@@ -102,6 +107,24 @@ const TABLES = [
           UNION ALL
           SELECT v.name, COALESCE(u.display_name, l.other_label), ${utc("e.settled_at_ms")}, 'Shared', e.id
           FROM tab_settlements e ${SHARED_CONTACT} ORDER BY 1, 3, 5`,
+  },
+  {
+    file: "Transactions.csv",
+    columns: [
+      "Kaata", "Date", "Type", "Direction", "Amount", "Currency",
+      "Category", "Note", "Status", "Transaction ID",
+    ],
+    sql: `WITH local_rows AS (
+            SELECT vault_id, id, COALESCE(pending, confirmed) AS data,
+              COALESCE(problem, CASE WHEN pending IS NULL THEN 'saved' ELSE 'pending' END) AS status
+            FROM book_transactions
+          )
+          SELECT v.name, json_extract(data,'$.date'), json_extract(data,'$.kind'),
+            CASE WHEN json_extract(data,'$.kind') IN ('sale','income') THEN 'In' ELSE 'Out' END,
+            json_extract(data,'$.amount_minor') / 100.0, json_extract(data,'$.currency'),
+            json_extract(data,'$.category'), json_extract(data,'$.note'), b.status, b.id
+          FROM local_rows b JOIN vaults v ON v.id=b.vault_id
+          WHERE json_extract(data,'$.deleted')=0 ORDER BY 1,2,b.id`,
   },
   {
     file: "Tally notes.csv",

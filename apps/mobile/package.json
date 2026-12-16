@@ -70,6 +70,7 @@
     "selftest:tally-ui": "tsx lib/__dev__/tally-ui-selftest.ts",
     "selftest:tally-capture": "tsx lib/__dev__/tally-media-capture-selftest.ts",
     "selftest:tally-media": "tsx lib/__dev__/tally-media-selftest.ts",
+    "selftest:transactions": "tsx lib/__dev__/transactions-selftest.ts",
     "selftest:tally-notes": "tsx lib/__dev__/tally-note-projection-selftest.ts && tsx lib/__dev__/tally-note-data-selftest.ts && tsx lib/__dev__/tally-notes-ui-selftest.ts",
     "selftest:selection-ui": "tsx lib/__dev__/selection-ui-selftest.ts",
     "selftest:toast-host": "tsx lib/__dev__/toast-host-selftest.ts",

@@ -1,0 +1,200 @@
+// Transactions move money in or out of a book. They never point to a customer,
+// a shared tab or a credit balance. All amounts are positive integer hundredths.
+export type TransactionInput = {
+  kind: "sale" | "income" | "purchase" | "expense";
+  amount_minor: number;
+  currency: string;
+  date: string;
+  category: string;
+  note: string;
+};
+
+export type TransactionRecord = TransactionInput & {
+  id: string;
+  revision: number;
+  mutation_id: string;
+  deleted: boolean;
+};
+export type BookTransaction = TransactionRecord & {
+  status: "saved" | "pending" | "conflict" | "blocked";
+  server?: TransactionRecord;
+};
+
+// Keep the last server copy separate from the user's latest draft. A request
+// that may already have reached the server is frozen until its result is known.
+// A second offline edit never changes the body under the first mutation ID.
+export type TransactionState = {
+  confirmed: TransactionRecord | null;
+  pending: TransactionRecord | null;
+  sending: TransactionRecord | null;
+  problem: "conflict" | "blocked" | null;
+};
+export type StoredTransaction = {
+  id: string;
+  confirmed: string | null;
+  pending: string | null;
+  sending: string | null;
+  problem: "conflict" | "blocked" | null;
+  account_id: string;
+};
+
+export const transactionUUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const kinds = new Set(["sale", "income", "purchase", "expense"]);
+
+function text(value: string, max: number) {
+  return (
+    typeof value === "string" &&
+    !/[\u0000\uD800-\uDFFF]/u.test(value) &&
+    Array.from(value).length <= max
+  );
+}
+
+export function transactionInput(data: TransactionInput): TransactionInput {
+  const { kind, amount_minor, currency, date, category, note } = data;
+  if (
+    !kinds.has(kind) ||
+    !Number.isSafeInteger(amount_minor) ||
+    amount_minor <= 0 ||
+    amount_minor > 999999999999 ||
+    typeof currency !== "string" ||
+    !/^[A-Z]{3}$/.test(currency) ||
+    typeof date !== "string" ||
+    !/^(?:19|[2-9]\d)\d{2}-\d{2}-\d{2}$/.test(date) ||
+    new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date ||
+    !text(category, 60) ||
+    !text(note, 500)
+  )
+    throw new Error("Invalid transaction");
+  return { kind, amount_minor, currency, date, category, note };
+}
+
+export function transactionRecord(value: unknown, allowLocal = false): TransactionRecord {
+  const row = value as TransactionRecord;
+  if (
+    !row ||
+    typeof row.id !== "string" ||
+    !transactionUUID.test(row.id) ||
+    typeof row.mutation_id !== "string" ||
+    !transactionUUID.test(row.mutation_id) ||
+    !Number.isSafeInteger(row.revision) ||
+    row.revision < (allowLocal ? 0 : 1) ||
+    typeof row.deleted !== "boolean"
+  )
+    throw new Error("Invalid transaction record");
+  return {
+    ...transactionInput(row),
+    id: row.id,
+    mutation_id: row.mutation_id,
+    revision: row.revision,
+    deleted: row.deleted,
+  };
+}
+
+export function decodeTransaction(row: StoredTransaction): TransactionState {
+  const read = (raw: string | null, local: boolean) => {
+    if (raw === null) return null;
+    const record = transactionRecord(JSON.parse(raw), local);
+    if (record.id !== row.id) throw new Error("Wrong transaction");
+    return record;
+  };
+  const confirmed = read(row.confirmed, false);
+  const pending = read(row.pending, true);
+  const sending = read(row.sending, true);
+  if (
+    (!pending && (!confirmed || sending || row.problem)) ||
+    (sending && (sending.revision !== (confirmed?.revision ?? 0) || row.problem)) ||
+    (pending && !row.problem && pending.revision !== (confirmed?.revision ?? 0)) ||
+    (row.problem !== null && row.problem !== "blocked" && row.problem !== "conflict")
+  )
+    throw new Error("Inconsistent transaction");
+  return { confirmed, pending, sending, problem: row.problem };
+}
+
+export function visibleTransaction(state: TransactionState): BookTransaction | null {
+  const { confirmed, pending, problem } = state;
+  if (!pending) return confirmed && !confirmed.deleted ? { ...confirmed, status: "saved" } : null;
+  return {
+    ...pending,
+    revision: confirmed?.revision ?? 0,
+    status: problem ?? "pending",
+    ...(problem && confirmed ? { server: confirmed } : {}),
+  };
+}
+
+export function confirmedState(confirmed: TransactionRecord | null): TransactionState {
+  return { confirmed, pending: null, sending: null, problem: null };
+}
+
+export function mergeTransaction(
+  state: TransactionState,
+  remote: TransactionRecord,
+): TransactionState {
+  const { confirmed, pending, sending } = state;
+  if (confirmed && remote.revision <= confirmed.revision) return state;
+  if (!pending || (pending.deleted && remote.deleted)) return confirmedState(remote);
+  const matches = (draft: TransactionRecord) =>
+    remote.mutation_id === draft.mutation_id &&
+    remote.deleted === draft.deleted &&
+    JSON.stringify(transactionInput(remote)) === JSON.stringify(transactionInput(draft));
+  if (matches(pending)) return confirmedState(remote);
+  if (sending && matches(sending) && !remote.deleted) {
+    // Only rebase over our own acknowledged change. Deletes must repeat the
+    // exact fields at the revision being removed, even after an offline edit.
+    return {
+      confirmed: remote,
+      sending: null,
+      problem: null,
+      pending: pending.deleted
+        ? { ...remote, mutation_id: pending.mutation_id, deleted: true }
+        : { ...pending, revision: remote.revision },
+    };
+  }
+  return { confirmed: remote, pending, sending: null, problem: "conflict" };
+}
+
+export function changeTransaction(
+  state: TransactionState,
+  original: BookTransaction | undefined,
+  edit: TransactionInput | "delete" | "discard",
+  id: string,
+  mutation: string,
+): TransactionState {
+  const current = visibleTransaction(state);
+  const { confirmed, pending, sending } = state;
+  // An editor can stay open while the same local mutation gets its server
+  // revision. Acknowledgment alone does not invalidate the user's form.
+  const acknowledged =
+    original?.status === "pending" &&
+    current &&
+    (current.status === "saved" || current.status === "pending") &&
+    current.deleted === original.deleted &&
+    JSON.stringify(transactionInput(current)) === JSON.stringify(transactionInput(original));
+  if (
+    original
+      ? !current ||
+        current.mutation_id !== original.mutation_id ||
+        (!acknowledged &&
+          (current.revision !== original.revision || current.status !== original.status))
+      : !!confirmed || !!pending || typeof edit === "string"
+  )
+    throw new Error("Transaction changed");
+  if (edit === "discard") {
+    if (!state.problem) throw new Error("Unconfirmed request");
+    return confirmedState(confirmed);
+  }
+  if (confirmed?.deleted || (pending?.deleted && !state.problem))
+    throw new Error("Transaction removed");
+  if (edit === "delete" && !confirmed && !sending) return confirmedState(null);
+  const data = edit === "delete" ? (confirmed ?? sending)! : edit;
+  const next = transactionRecord(
+    {
+      ...transactionInput(data),
+      id,
+      mutation_id: mutation,
+      revision: confirmed?.revision ?? 0,
+      deleted: edit === "delete",
+    },
+    true,
+  );
+  return { confirmed, sending, pending: next, problem: null };
+}

@@ -1,0 +1,124 @@
+import { getWebSession, isSameWebSession, webRequest, type WebSession } from "./web-auth";
+import type { WebLedger } from "./web-ledger";
+import { limitedWebBook } from "./web-visibility";
+import {
+  transactionInput,
+  transactionRecord,
+  transactionUUID,
+  type TransactionInput,
+  type TransactionRecord,
+} from "./mobile-domain";
+
+export const transactionKinds = ["sale", "income", "purchase", "expense"] as const;
+export type TransactionKind = TransactionInput["kind"];
+export type Transaction = TransactionRecord;
+export type TransactionChange = Omit<Transaction, "revision"> & { base_revision: number };
+type TransactionPage = {
+  transactions: Transaction[];
+  has_more: boolean;
+  permissions: string[];
+};
+type Context = { session: WebSession; vaultID: string; signal: AbortSignal };
+
+export function transactionAccess(
+  ledger: Pick<WebLedger, "vault_id" | "role" | "archived_at_ms" | "visibility">,
+  permissions: readonly string[],
+) {
+  const visible = ledger.archived_at_ms == null && !limitedWebBook(ledger);
+  const editor = visible && ["editor", "manager", "owner"].includes(ledger.role);
+  return {
+    visible,
+    create:
+      (editor || (visible && ledger.role === "clerk")) && permissions.includes("entry.create"),
+    amend: editor && permissions.includes("entry.amend"),
+    delete: editor && permissions.includes("entry.delete"),
+  };
+}
+
+export function validTransactionDate(date: string) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(date) || date < "1900-01-01") return false;
+  const parsed = new Date(date + "T00:00:00Z");
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+function route(ctx: Context) {
+  if (ctx.signal.aborted || !isSameWebSession(getWebSession(), ctx.session))
+    throw new DOMException("Session changed", "AbortError");
+  if (!transactionUUID.test(ctx.vaultID)) throw new Error("Invalid book");
+  return `/v1/vaults/${ctx.vaultID}/transactions`;
+}
+
+// Only advance the read cursor after all pages succeed. A PUT may have a
+// higher revision than unread changes from other devices, so it never advances it.
+export async function readTransactions(ctx: Context, after: number) {
+  const rows: Transaction[] = [];
+  for (;;) {
+    const page = await webRequest<TransactionPage>(`${route(ctx)}?after=${after}`, {
+      signal: ctx.signal,
+    });
+    route(ctx);
+    if (
+      !Array.isArray(page.transactions) ||
+      !Array.isArray(page.permissions) ||
+      typeof page.has_more !== "boolean" ||
+      (page.has_more && !page.transactions.length)
+    )
+      throw new Error("Invalid transaction page");
+    for (const value of page.transactions) {
+      const row = transactionRecord(value);
+      if (row.revision <= after) throw new Error("Invalid transaction revision");
+      rows.push(row);
+      after = row.revision;
+    }
+    if (!page.has_more) return { after, rows, permissions: page.permissions };
+  }
+}
+
+// Retain tombstone revisions so a delayed read cannot undo a confirmed deletion.
+export function mergeTransactions(
+  current: ReadonlyMap<string, Transaction>,
+  changes: readonly Transaction[],
+) {
+  const merged = new Map(current);
+  for (const row of changes) {
+    if ((merged.get(row.id)?.revision ?? 0) < row.revision) merged.set(row.id, row);
+  }
+  return merged;
+}
+
+export function transactionChange(
+  original: Transaction | null,
+  values: TransactionInput | null,
+): TransactionChange {
+  if (!values && !original) throw new Error("Missing transaction");
+  return {
+    id: original?.id ?? crypto.randomUUID(),
+    mutation_id: crypto.randomUUID(),
+    base_revision: original?.revision ?? 0,
+    ...transactionInput(values ?? original!),
+    deleted: !values,
+  };
+}
+
+export function confirmsTransaction(saved: Transaction, change: TransactionChange) {
+  return (
+    saved.id === change.id &&
+    saved.mutation_id === change.mutation_id &&
+    saved.deleted === change.deleted &&
+    saved.revision > change.base_revision &&
+    JSON.stringify(transactionInput(saved)) === JSON.stringify(transactionInput(change))
+  );
+}
+
+export async function saveTransaction(ctx: Context, change: TransactionChange) {
+  const { id, ...body } = change;
+  transactionRecord({ ...change, revision: body.base_revision }, true);
+  const saved = await webRequest<Transaction>(`${route(ctx)}/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+    signal: ctx.signal,
+  });
+  route(ctx);
+  if (!confirmsTransaction(saved, change)) throw new Error("Unconfirmed transaction");
+  return transactionRecord(saved);
+}

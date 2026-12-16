@@ -22,3 +22,10 @@ export {
 } from "../../../mobile/lib/calculator-input";
 export { isValidGroupName, normalizeGroupName } from "../../../mobile/lib/group-name";
 export { canonicalGroupIds } from "../../../mobile/lib/group-memberships";
+export {
+  transactionInput,
+  transactionRecord,
+  transactionUUID,
+  type TransactionInput,
+  type TransactionRecord,
+} from "../../../mobile/lib/transaction-model";

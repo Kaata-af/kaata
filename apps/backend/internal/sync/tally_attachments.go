@@ -13,7 +13,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/auth"
-	"github.com/matee/kaata-backend/internal/credit"
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
@@ -197,39 +196,8 @@ func (s *Service) tallyMedia(ctx context.Context, req *mediaRequest) (any, error
 	return result, nil
 }
 
-// No stale membership cache, invitation tokens, or uploader-provided ownership.
-// Each read sees one database snapshot. Mutations follow the account -> credit
-// -> vault -> tab lock order shared with role changes and financial writes.
 func (r *mediaRequest) authorize(ctx context.Context, tx pgx.Tx, write bool) (map[tallyRef]mediaTarget, error) {
-	accountSQL := `SELECT 1 FROM accounts WHERE id=$1::uuid AND disabled_at IS NULL AND pending_delete_at IS NULL`
-	seatSQL := `SELECT m.role FROM vaults v JOIN vault_members m USING(vault_id)
- WHERE v.vault_id=$1::uuid AND v.archived_at IS NULL AND v.purged_at IS NULL
-   AND m.account_id=$2::uuid AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL`
-	if write {
-		accountSQL += " FOR SHARE"
-		seatSQL += " FOR SHARE OF v,m"
-	}
-	var one int
-	if err := tx.QueryRow(ctx, accountSQL, r.account).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotMember
-	} else if err != nil {
-		return nil, err
-	}
-	if write {
-		if err := credit.Lock(ctx, tx, r.vault); err != nil {
-			return nil, err
-		}
-	}
-	var role string
-	if err := tx.QueryRow(ctx, seatSQL, r.vault, r.account).Scan(&role); errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotMember
-	} else if err != nil {
-		return nil, err
-	}
-	if err := checkReadmittedDevice(ctx, tx, r.vault, r.account, r.device); err != nil {
-		return nil, err
-	}
-	vis, err := rolepolicy.ReadVisibility(ctx, tx, r.vault, r.account)
+	role, vis, err := activeBookSeat(ctx, tx, r.vault, r.account, r.device, write)
 	if err != nil {
 		return nil, err
 	}

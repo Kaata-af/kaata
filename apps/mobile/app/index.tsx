@@ -132,6 +132,7 @@ import { syncActiveVaultNow } from "../lib/sync";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
+import { transactionCopy } from "../lib/transaction-copy";
 import { icon, TOUCH_MIN, typography } from "../lib/tokens";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
 import {
@@ -2394,6 +2395,34 @@ export default function HomeScreen() {
                           currentPeopleScope && currentVaultScope && !filtersExpanded && !selecting
                         }
                       />
+                      {showHomeExtras && activeVaultId && !isLimitedVault(activeVaultId) ? (
+                        <Pressable
+                          testID="home-transactions"
+                          accessibilityRole="button"
+                          accessibilityLabel={transactionCopy[locale].title}
+                          accessibilityHint={transactionCopy[locale].intro}
+                          disabled={!directionControlsEnabled}
+                          onPress={() => {
+                            if (isCurrentHome() && !isLimitedVault(activeVaultId))
+                              router.push("/transactions");
+                          }}
+                          style={({ pressed }) => [
+                            styles.transactionsLink, rowDir(isRTL),
+                            pressed && { backgroundColor: colors.bgMuted },
+                          ]}
+                        >
+                          <Ionicons name="receipt-outline" size={20} color={colors.textEmphasis} />
+                          <Text style={[styles.transactionsTitle, textDir(isRTL)]}>
+                            {transactionCopy[locale].title}
+                          </Text>
+                          {!largeText ? (
+                            <Text style={[styles.transactionsHint, textDir(isRTL)]} numberOfLines={1}>
+                              {locale === "en" ? "Sales & expenses" : locale === "fa" ? "فروش و مصارف" : "پلور او لګښتونه"}
+                            </Text>
+                          ) : null}
+                          <Ionicons name={isRTL ? "chevron-back" : "chevron-forward"} size={16} color={colors.textSubtle} />
+                        </Pressable>
+                      ) : null}
                       {canOfferPersonalBackup && activeVaultId ? (
                         <HomePersonalBackupOffer
                           key={JSON.stringify([activeAccountId, activeVaultId, caps.role])}
@@ -3233,6 +3262,20 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgDefault,
   },
   navDivider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.borderDefault },
+  transactionsLink: {
+    minHeight: 44,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+    alignItems: "center",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+  },
+  transactionsTitle: { flex: 1, fontSize: 14, fontFamily: fonts.sansSemi, color: colors.textEmphasis },
+  transactionsHint: { flexShrink: 1, ...typography.bodySm, color: colors.textSubtle },
   customerContent: { flexGrow: 1, minHeight: 0 },
   localSearchLabel: {
     ...typography.bodySm,

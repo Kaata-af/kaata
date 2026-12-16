@@ -25,6 +25,10 @@ async function main() {
       CREATE TABLE tab_settlements(id, tab_id, settled_at_ms);
       INSERT INTO tab_settlements VALUES('cleared','tab',1700000000000);
       CREATE TABLE tally_notes(id, vault_id, relationship_id, note, created_at, removed_at, number_text);
+      CREATE TABLE book_transactions(id,vault_id,confirmed,pending,problem);
+      INSERT INTO book_transactions VALUES ('sale','shop',NULL,
+        '{"date":"2026-12-16","kind":"sale","amount_minor":2901,"currency":"AFN","category":"Tea","note":"=test","deleted":false}',NULL);
+      INSERT INTO book_transactions VALUES ('removed','shop','{"kind":"expense","deleted":true}',NULL,NULL);
       INSERT INTO tally_notes VALUES('note','shop','contact','Check with Ahmad',1700000000000,NULL,'5.00');
     `);
     const files = await readDriveBackupTables({
@@ -42,6 +46,11 @@ async function main() {
     assert.match(strFromU8(members["Shared tallies.csv"]), /"Gave",10.75,"USD","Bread"/);
     assert.match(strFromU8(members["Settlements.csv"]), /"Shared","cleared"/);
     assert.match(strFromU8(members["Tally notes.csv"]), /"Check with Ahmad","5\.00"/);
+    assert.match(
+      strFromU8(members["Transactions.csv"]),
+      /"2026-12-16","sale","In",29.01,"AFN","Tea","'=test","pending"/,
+    );
+    assert.doesNotMatch(strFromU8(members["Transactions.csv"]), /removed/);
     assert.match(strFromU8(members["Read me.txt"]), /unencrypted/);
     assert.match(strFromU8(members["Read me.txt"]), /excludes photos and voice notes/);
     const rawDb = new Database(Buffer.from(members["Kaata.sqlite3"]));

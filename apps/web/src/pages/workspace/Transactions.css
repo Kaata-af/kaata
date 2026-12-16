@@ -1,0 +1,210 @@
+.transactions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+.transactions-heading,
+.transaction-list-heading,
+.transaction-actions,
+.transaction-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.transactions-heading,
+.transaction-list-heading {
+  justify-content: space-between;
+}
+
+.transactions-heading h2 {
+  font-size: 21px;
+  font-weight: 650;
+}
+
+.transactions-heading p,
+.transaction-list-heading,
+.transaction-entry time {
+  color: var(--workspace-muted);
+  font-size: 13px;
+}
+
+.transaction-filters {
+  align-items: end;
+}
+
+.transaction-filters label {
+  display: grid;
+  min-width: 100px;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.transaction-filters .transaction-search {
+  flex: 1 1 215px;
+}
+
+.transaction-filters :is(input, [data-slot="select-trigger"]) {
+  min-width: 0;
+  width: 100%;
+  height: 38px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 9px;
+  background: white;
+  box-shadow: none;
+  padding: 7px 10px;
+  color: var(--workspace-ink);
+  font-size: 13px;
+}
+
+.transaction-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.transaction-totals [data-side="net"] {
+  --balance-ink: #19221d;
+  --balance-chip: #f7f8f7;
+  --balance-line: #e1e6e2;
+  --balance-glow: #ebefed;
+  --balance-base: #fafbfa;
+}
+
+.transaction-list {
+  background: var(--workspace-card);
+  border: 1px solid var(--workspace-line);
+  border-radius: var(--workspace-pane-radius);
+}
+
+.transaction-list-heading,
+.transaction-list li {
+  padding: 12px 18px;
+}
+
+.transaction-list li {
+  border-top: 1px solid var(--workspace-line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.transaction-value {
+  color: var(--workspace-gave-ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.transaction-list [data-incoming="true"] .transaction-value {
+  color: #0a5a46;
+}
+
+.transaction-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+}
+
+.transaction-entry strong {
+  font-weight: 600;
+}
+
+.transaction-entry p {
+  flex-basis: 100%;
+  white-space: pre-wrap;
+  color: var(--workspace-muted);
+  font-size: 13px;
+}
+
+.transaction-actions {
+  gap: 6px;
+}
+
+.transaction-actions .workspace-button {
+  padding: 6px 10px;
+  min-height: 32px;
+}
+
+.transactions-more {
+  margin: 12px auto;
+  display: flex;
+}
+
+.transaction-kinds,
+.transaction-amount {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.transaction-kinds [aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.transaction-amount {
+  grid-template-columns: minmax(0, 1fr) 98px;
+  align-items: end;
+}
+
+.transactions-dialog {
+  overflow-wrap: anywhere;
+}
+
+.transactions-dialog :is(fieldset, input, label, [data-slot="select-trigger"]) {
+  min-width: 0;
+}
+
+.transactions-dialog .transaction-amount :is(input, [data-slot="select-trigger"]) {
+  height: 44px;
+}
+
+.transactions-dialog .workspace-dialog-description {
+  margin-top: 12px;
+}
+
+@media (max-width: 670px) {
+  .transaction-filters label {
+    flex: 1 0 42%;
+  }
+
+  .transaction-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .transaction-totals [data-side="net"] {
+    grid-column: 1 / -1;
+    min-height: 64px;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .transaction-list li {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    padding: 12px;
+    gap: 8px;
+  }
+
+  .transaction-actions {
+    grid-column: 1 / -1;
+    justify-content: end;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .transactions-dialog,
+  .transactions-dialog::backdrop {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .transactions-dialog {
+    background: white;
+  }
+}

@@ -1,13 +1,53 @@
 package sync
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/matee/kaata-backend/internal/credit"
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
+
+// Attachments and book transactions are outside signed event sync. Bind
+// each request to the current account, seat and device. The caller uses a
+// single repeatable-read snapshot for reads. Writes follow the same account
+// -> credit -> vault lock order as role changes and financial admission.
+func activeBookSeat(ctx context.Context, tx pgx.Tx, vault, account, device string, write bool) (string, rolepolicy.Visibility, error) {
+	var vis rolepolicy.Visibility
+	accountSQL := `SELECT 1 FROM accounts WHERE id=$1::uuid AND disabled_at IS NULL AND pending_delete_at IS NULL`
+	seatSQL := `SELECT m.role FROM vaults v JOIN vault_members m USING(vault_id)
+ WHERE v.vault_id=$1::uuid AND v.archived_at IS NULL AND v.purged_at IS NULL
+   AND m.account_id=$2::uuid AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL`
+	if write {
+		accountSQL += " FOR SHARE"
+		seatSQL += " FOR SHARE OF v,m"
+	}
+	var one int
+	if err := tx.QueryRow(ctx, accountSQL, account).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
+		return "", vis, ErrNotMember
+	} else if err != nil {
+		return "", vis, err
+	}
+	if write {
+		if err := credit.Lock(ctx, tx, vault); err != nil {
+			return "", vis, err
+		}
+	}
+	var role string
+	if err := tx.QueryRow(ctx, seatSQL, vault, account).Scan(&role); errors.Is(err, pgx.ErrNoRows) {
+		return "", vis, ErrNotMember
+	} else if err != nil {
+		return "", vis, err
+	}
+	if err := checkReadmittedDevice(ctx, tx, vault, account, device); err != nil {
+		return "", vis, err
+	}
+	vis, err := rolepolicy.ReadVisibility(ctx, tx, vault, account)
+	return role, vis, err
+}
 
 // Repeat the visibility check under the same lock used by role changes.
 // The compatibility preflight can have run before a concurrent downgrade.

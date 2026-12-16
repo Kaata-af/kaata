@@ -3,6 +3,7 @@ import { useToast } from "../../components/Toast";
 import { useI18n } from "../../lib/i18n";
 import { createWebLive, type WebLiveState } from "../../lib/web-live";
 import { createWebRefresh } from "../../lib/web-refresh";
+import { transactionAccess } from "../../lib/web-transactions";
 import {
   canCreateInWebBook,
   hideWebTotals,
@@ -36,6 +37,7 @@ import { SharedInvitation, sharedInvitationTitle } from "./SharedInvitation";
 import { CustomerGroupsDialog } from "./CustomerGroups";
 import { WebVaultSettings } from "./WebVaultSettings";
 import { BalanceOverview } from "./BalanceOverview";
+import { Transactions } from "./Transactions";
 import { PeoplePane } from "./PeoplePane";
 import { PersonPane } from "./PersonPane";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -67,6 +69,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const { status: proStatus } = useWebProStatus(session);
   const [vaults, setVaults] = useState<WebVault[]>([]);
   const [vaultID, setVaultID] = useState("");
+  const [transactionsOpen, setTransactionsOpen] = useState(false);
   const [loadedLedger, setLedger] = useState<WebLedger | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<BalanceFilter>("all");
@@ -108,6 +111,8 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const limited = limitedWebBook(selectedVault);
   const hideTotals = hideWebTotals(selectedVault);
   const ledger = scopeChanged || (limited && !online) ? null : loadedLedger;
+  const transactionAccessAllowed = !!ledger && !limited && transactionAccess(ledger, []).visible;
+  const showTransactions = transactionAccessAllowed && transactionsOpen;
 
   const selectVault = useCallback((id: string, background = false) => {
     if (id === activeVault.current) return;
@@ -445,6 +450,11 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   return (
     <div className="workspace" dir={lang === "en" ? "ltr" : "rtl"}>
       <WorkspaceSidebar
+        transactions={
+          transactionAccessAllowed
+            ? { active: showTransactions, onChange: setTransactionsOpen }
+            : undefined
+        }
         user={session.user}
         vaults={vaults}
         vaultID={vaultID}
@@ -511,7 +521,10 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
         }
       />
 
-      <main className={`workspace-main ${person ? "showing-person" : ""}`} id="workspace-main">
+      <main
+        className={`workspace-main ${person && !showTransactions ? "showing-person" : ""}`}
+        id="workspace-main"
+      >
         <header className="workspace-header">
           <div>
             <h1 dir="auto">{ledger?.name || selectedVault?.name || c.kaatas}</h1>
@@ -550,7 +563,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               <Icon name="refresh" />
               <span>{c.refresh}</span>
             </button>
-            {ledger && (!limited || allowNewPerson) && (
+            {ledger && !showTransactions && (!limited || allowNewPerson) && (
               <button
                 type="button"
                 className="workspace-button primary"
@@ -580,7 +593,9 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           </Notice>
         )}
         {!supported && <Notice>{c.crypto}</Notice>}
-        {ledger?.incomplete_people && !limited ? <Notice>{c.sharedNotice}</Notice> : null}
+        {ledger?.incomplete_people && !limited && !showTransactions ? (
+          <Notice>{c.sharedNotice}</Notice>
+        ) : null}
         {ledger && limited && (
           <Notice>
             {ledger.visibility?.own_entries_only
@@ -625,6 +640,15 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               </button>
             )}
           </Empty>
+        ) : showTransactions ? (
+          <Transactions
+            key={selectedScope}
+            ledger={ledger}
+            session={session}
+            online={online}
+            canWrite={canWrite}
+            refreshVersion={sharedRefreshVersion}
+          />
         ) : (
           <>
             {summary && <BalanceOverview totals={summary} copy={c} />}
@@ -718,6 +742,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           }}
           onJoined={async (relationshipID) => {
             if (activeVault.current === ledger.vault_id) {
+              setTransactionsOpen(false);
               await refresh(ledger.vault_id);
               setPersonID(relationshipID);
             }

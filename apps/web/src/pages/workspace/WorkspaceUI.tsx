@@ -40,6 +40,7 @@ type IconName =
   | "down"
   | "up"
   | "book"
+  | "transactions"
   | "search"
   | "back"
   | "edit"
@@ -69,6 +70,7 @@ export function Icon({ name }: { name: IconName }) {
       </>
     ),
     down: <path d="M12 4v16m-6-6 6 6 6-6" />,
+    transactions: <path d="M3 7h17m-5-5 5 5-5 5M21 17H4m5-5-5 5 5 5" />,
     up: <path d="M12 20V4M6 10l6-6 6 6" />,
     book: (
       <>

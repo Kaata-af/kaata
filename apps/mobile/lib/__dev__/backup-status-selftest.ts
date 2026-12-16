@@ -8,6 +8,7 @@ async function main() {
     CREATE TABLE vaults (id TEXT, name TEXT, account_id TEXT, archived_at INTEGER);
     CREATE TABLE vault_members_mirror (vault_id TEXT, account_id TEXT, accepted_at INTEGER, revoked_at INTEGER);
     CREATE TABLE sync_state (vault_id TEXT, last_push_at INTEGER, last_pull_at INTEGER);
+    CREATE TABLE book_transactions (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
     CREATE TABLE event_log (vault_id TEXT, server_acked_at INTEGER, tombstone_reason TEXT);
     CREATE TABLE tab_links (tab_id TEXT, vault_id TEXT, closed_at INTEGER);
     CREATE TABLE tab_outbox (tab_id TEXT, vault_id TEXT);
@@ -28,6 +29,7 @@ async function main() {
   let online = true;
   let uploads = false;
   let calls = 0;
+  const transactionCalls: string[] = [];
   const status = compileUI("../backup-status", {
     "expo-network": { getNetworkStateAsync: async () => ({ isConnected: online }) },
     "./auth": {
@@ -65,6 +67,16 @@ async function main() {
         return { ok: true, failed: 0 };
       },
     },
+    "./transaction-sync": {
+      syncTransactions: async (vault: string) => {
+        transactionCalls.push(vault);
+        if (uploads)
+          db.prepare(
+            `UPDATE book_transactions SET pending=NULL
+             WHERE vault_id=? AND account_id IN ('',?) AND problem IS NULL`,
+          ).run(vault, account);
+      },
+    },
   });
   assert.deepEqual(await status.readBackupStatus(), {
     signedIn: true,
@@ -92,6 +104,24 @@ async function main() {
       (vault: { pending: boolean; lastPushAt: number }) => !vault.pending && vault.lastPushAt > 30,
     ),
   );
+  assert.deepEqual(transactionCalls, []);
+  db.exec(`INSERT INTO book_transactions VALUES
+    ('owned','other','private draft',NULL), ('owned','me',NULL,NULL),
+    ('removed','me','purchase',NULL), ('joined','me','sale',NULL)`);
+  const waiting = await status.readBackupStatus();
+  assert.equal(waiting.cloudUpToDate, false);
+  assert.equal(waiting.vaults[0].pending, true);
+  assert.equal(waiting.vaults[1].pending, false);
+  await status.syncBackupNow();
+  assert.deepEqual(transactionCalls, ["joined"]);
+  assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
+  db.exec(`INSERT INTO book_transactions VALUES
+    ('owned','','first sale',NULL), ('owned','me','edit','conflict'), ('owned','me','cost','blocked')`);
+  await assert.rejects(status.syncBackupNow(), { code: "incomplete" });
+  assert.deepEqual(transactionCalls, ["joined", "owned"]);
+  assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
+  db.exec("DELETE FROM book_transactions WHERE problem IS NOT NULL");
+  assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
   db.exec("INSERT INTO tab_outbox VALUES ('tab','joined')");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
   account = null;

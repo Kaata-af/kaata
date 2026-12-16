@@ -7,6 +7,7 @@ import type { WebSession } from "../../lib/web-auth";
 import type { WebVault } from "../../lib/web-ledger";
 import { WEB_ROUTES } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
+import { transactionsCopy } from "./transactions-copy";
 import { Icon } from "./WorkspaceUI";
 
 const labels = {
@@ -27,6 +28,7 @@ export function WorkspaceSidebar({
   onSignOut,
   tools,
   accountTools,
+  transactions,
   plan,
 }: {
   user: WebSession["user"];
@@ -40,6 +42,7 @@ export function WorkspaceSidebar({
   onSignOut: () => void;
   tools?: ReactNode;
   accountTools: ReactNode;
+  transactions?: { active: boolean; onChange: (active: boolean) => void };
   plan?: "trial" | "active";
 }) {
   const { lang, setLang, t } = useI18n();
@@ -83,10 +86,26 @@ export function WorkspaceSidebar({
         </button>
       </div>
       <nav className="workspace-nav" aria-label={c.web}>
-        <a className="workspace-nav-current" href="#workspace-main" aria-current="page">
+        <a
+          href="#workspace-main"
+          className={transactions?.active ? undefined : "workspace-nav-current"}
+          aria-current={transactions?.active ? undefined : "page"}
+          onClick={() => transactions?.onChange(false)}
+        >
           <Icon name="book" />
           {c.ledgerNav}
         </a>
+        {transactions && (
+          <a
+            href="#workspace-main"
+            className={transactions.active ? "workspace-nav-current" : undefined}
+            aria-current={transactions.active ? "page" : undefined}
+            onClick={() => transactions.onChange(true)}
+          >
+            <Icon name="transactions" />
+            {transactionsCopy[lang].title}
+          </a>
+        )}
         <Link className="workspace-nav-plan" to={WEB_ROUTES.subscription}>
           <Icon name="subscription" />
           {label.subscription}

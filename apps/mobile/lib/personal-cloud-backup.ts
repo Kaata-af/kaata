@@ -294,7 +294,9 @@ async function runBackups(force?: PersonalCloudProviderId): Promise<void> {
     const { install, revision } = await withPersonalBackupSession(session, async () => ({
       install: await getAppMetaInTx(db, "install_id"),
       revision: (await db.getFirstAsync<{ revision: number }>(
-        "SELECT COALESCE(MAX(rowid), 0) AS revision FROM event_log",
+        `SELECT COALESCE(MAX(rowid), 0) + COALESCE(
+           (SELECT CAST(value AS INTEGER) FROM app_meta WHERE key='book_transactions_changes'), 0
+         ) AS revision FROM event_log`,
       ))?.revision ?? 0,
     }));
     if (!install) return;

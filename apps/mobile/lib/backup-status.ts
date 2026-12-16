@@ -5,9 +5,14 @@ import { getDb, getSessionAccountIdSync } from "./db-tx";
 import { resolveAccountIdCandidates } from "./effective-account";
 import { syncOnce } from "./sync";
 import { syncTab } from "./tabs/sync";
+import { syncTransactions } from "./transaction-sync";
 
 type CloudVault = { id: string; name: string; lastPushAt: number | null; pending: boolean };
-type CloudVaultRow = Omit<CloudVault, "pending"> & { pending: number; archived: number };
+type CloudVaultRow = Omit<CloudVault, "pending"> & {
+  pending: number;
+  transactionsPending: number;
+  archived: number;
+};
 type BackupStatus = {
   signedIn: boolean;
   vaults: CloudVault[];
@@ -26,9 +31,11 @@ async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
   const candidates = JSON.stringify(await resolveAccountIdCandidates(session.accountId));
   return applyForCurrentSession(session, async () => {
     const db = await getDb();
-    return db.getAllAsync<CloudVaultRow>(
+    const rows = await db.getAllAsync<CloudVaultRow>(
       `WITH mine(account_id) AS (SELECT value FROM json_each(?))
        SELECT v.id, v.name, s.last_push_at AS lastPushAt, v.archived_at IS NOT NULL AS archived,
+              EXISTS (SELECT 1 FROM book_transactions b WHERE b.vault_id=v.id
+                       AND b.account_id IN ('',?) AND b.pending IS NOT NULL) AS transactionsPending,
               (EXISTS (SELECT 1 FROM event_log e WHERE e.vault_id=v.id AND e.server_acked_at IS NULL
                          AND e.tombstone_reason IS NULL)
                OR EXISTS (SELECT 1 FROM tab_links t JOIN tab_outbox o ON o.tab_id=t.tab_id AND o.vault_id=t.vault_id
@@ -47,7 +54,11 @@ async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
         ORDER BY archived, v.name COLLATE NOCASE, v.id`,
       candidates,
       session.accountId,
+      session.accountId,
     );
+    // A refused or conflicting transaction still needs review on this phone.
+    // A successful tally push alone cannot make its backup complete.
+    return rows.map((row) => ({ ...row, pending: row.pending || row.transactionsPending }));
   });
 }
 
@@ -103,6 +114,14 @@ export async function syncBackupNow(): Promise<void> {
       }
     } catch {
       failed = true;
+    }
+    if (vault.transactionsPending) {
+      await applyForCurrentSession(session, async () => {});
+      try {
+        await syncTransactions(vault.id);
+      } catch {
+        failed = true;
+      }
     }
   }
   const latest = new Map((await cloudVaults(session)).map((vault) => [vault.id, vault]));

@@ -39,7 +39,10 @@ const tallyNoteNumbersMigration = "053_tally_note_number";
 const sharedInvitationDeclineMigration = "054_shared_invitation_decline";
 const sharedTabBindingsMigration = "055_shared_tab_bindings";
 const mediaMigration = "056_tally_media_outbox";
+const transactionMigration = "057_book_transactions";
 const dbSource = readFileSync(require.resolve("../db"), "utf8");
+const transactionSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_transactions [^`]+/)?.[0];
+assert.ok(transactionSchema?.includes("book_transactions_pending"));
 const mediaSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS tally_media_outbox [^`]+/)?.[0];
 assert.ok(mediaSchema?.includes("tally_media_parent"));
 const migrationNames = [...dbSource.matchAll(/const MIGRATION_\d+ = "([^"]+)"/g)].map(
@@ -85,12 +88,15 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 56) {
+function fixture(name: string, account: string | null = null, schemaVersion = 57) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
   const raw = new Database(dbPath);
   raw.exec(schema(schemaVersion));
+  if (schemaVersion < 57)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(transactionMigration);
+  else raw.exec(transactionSchema!);
   if (schemaVersion < 56)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(mediaMigration);
   else raw.exec(mediaSchema!);
@@ -226,6 +232,7 @@ CREATE INDEX idx_tally_notes_relationship ON tally_notes(vault_id,relationship_i
         "./auth": auth,
         "./db-tx": { DB_NAME: "kaata.db", getDb },
         "./drive-backup": require("../drive-backup"),
+        "./transaction-model": require("../transaction-model"),
         "./db-backup": {
           PERSONAL_BACKUP_EXPORT: "kaata.personal.export.db",
           PERSONAL_BACKUP_RESTORE_STAGE: "kaata.personal.restore.db",
@@ -372,6 +379,25 @@ async function main() {
   );
   source.sql("INSERT INTO tab_entries VALUES('shared-tally','shared','Shared history')");
   source.sql("INSERT INTO tally_notes VALUES('note-1',?,'person','Review this','12.500')", VAULT);
+  const sale = JSON.stringify({
+    id: INSTALL,
+    mutation_id: TARGET,
+    revision: 0,
+    kind: "sale",
+    amount_minor: 1290,
+    currency: "AFN",
+    date: "2026-12-15",
+    category: "Food",
+    note: "Tea",
+    deleted: false,
+  });
+  source.sql(
+    "INSERT INTO book_transactions(vault_id,id,account_id,pending,sending) VALUES(?,?,'',?,?)",
+    VAULT,
+    INSTALL,
+    sale,
+    sale,
+  );
   for (const [id, account, blocked, sent] of [
     ["IMAGE_SECRET_001", "", 0, 0],
     ["VOICE_SECRET_002", OTHER, 1, 1],
@@ -423,6 +449,16 @@ async function main() {
   assert.equal(await target.boot(), true, "reports a successfully installed backup");
   assert.equal(await target.boot(), false, "does not repeat the success on the next boot");
   ok(!target.rows("SELECT * FROM tally_media_outbox").length, "restoring never enqueues media");
+  assert.deepEqual(
+    target.rows("SELECT pending,sending,problem FROM book_transactions"),
+    [{ pending: sale, sending: null, problem: "blocked" }],
+    "the restored sale is visible but needs review before transmission",
+  );
+  assert.deepEqual(
+    source.rows("SELECT sending,problem FROM book_transactions"),
+    [{ sending: sale, problem: null }],
+    "the original phone can still finish its upload",
+  );
   ok(
     (target.rows("SELECT note FROM entries")[0] as any).note === "Keep this tally",
     "Ninja restore retains data",
@@ -498,7 +534,7 @@ async function main() {
   await afterBindings.boot();
   ok(
     afterBindings.rows("SELECT * FROM tab_entries WHERE id='legacy-entry'").length === 1,
-    "schema54 shared history restores on schema56",
+    "schema54 shared history restores on schema57",
   );
   ok(
     afterBindings.rows("SELECT * FROM tab_outbox WHERE id='legacy-intent'").length === 1,
@@ -509,7 +545,22 @@ async function main() {
   const afterMedia = fixture("after-tally-media");
   await afterMedia.module.stagePersonalBackupRestore(await exported(beforeMedia));
   await afterMedia.boot();
-  ok(afterMedia.rows("SELECT * FROM entries").length === 1, "schema55 restores on schema56");
+  ok(afterMedia.rows("SELECT * FROM entries").length === 1, "schema55 restores on schema57");
+  const beforeTransactions = fixture("before-transactions", null, 56);
+  beforeTransactions.seed();
+  const afterTransactions = fixture("after-transactions");
+  await afterTransactions.module.stagePersonalBackupRestore(await exported(beforeTransactions));
+  await afterTransactions.boot();
+  ok(afterTransactions.rows("SELECT * FROM entries").length === 1, "schema56 restores on schema57");
+  const withOnlySales = fixture("only-sales");
+  withOnlySales.seed(false);
+  withOnlySales.sql(
+    "INSERT INTO book_transactions(vault_id,id,account_id,pending) VALUES(?,?,'',?)",
+    VAULT,
+    INSTALL,
+    sale,
+  );
+  await errorCode(() => withOnlySales.module.stagePersonalBackupRestore(bytes), "notEmpty");
   const withQueuedMedia = fixture("pending-target-media");
   withQueuedMedia.seed(false);
   withQueuedMedia.sql(
@@ -938,6 +989,9 @@ async function main() {
     "invalid",
   );
   for (const statement of [
+    "DROP TABLE book_transactions",
+    "DROP INDEX book_transactions_pending",
+    "DELETE FROM schema_migrations WHERE name='057_book_transactions'",
     "DROP TABLE tally_media_outbox",
     "DROP INDEX tally_media_next",
     "DELETE FROM schema_migrations WHERE name='056_tally_media_outbox'",

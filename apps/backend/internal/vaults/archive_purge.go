@@ -243,6 +243,9 @@ func purgeOneVault(ctx context.Context, pool *pgxpool.Pool, vaultID string) (pur
 	if _, err := tx.Exec(ctx, `DELETE FROM tally_attachments WHERE vault_id=$1::uuid`, vaultID); err != nil {
 		return purgeResult{}, fmt.Errorf("delete tally attachments: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM book_transactions WHERE vault_id=$1::uuid`, vaultID); err != nil {
+		return purgeResult{}, fmt.Errorf("delete book transactions: %w", err)
+	}
 	// 1. Drop the event log. This is what makes the data unrecoverable.
 	delEvents, err := tx.Exec(ctx, `
 		DELETE FROM events WHERE vault_id = $1::uuid

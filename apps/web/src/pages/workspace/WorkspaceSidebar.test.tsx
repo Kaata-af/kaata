@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { I18nProvider } from "../../lib/i18n";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
-function render(plan?: "trial" | "active") {
+function render(plan?: "trial" | "active", transactions?: boolean) {
   return renderToStaticMarkup(
     <I18nProvider>
       <MemoryRouter>
@@ -21,11 +21,22 @@ function render(plan?: "trial" | "active") {
           onSignOut={() => {}}
           accountTools={null}
           plan={plan}
+          transactions={
+            transactions == null ? undefined : { active: transactions, onChange: () => {} }
+          }
         />
       </MemoryRouter>
     </I18nProvider>,
   );
 }
+
+test("transactions appear beside the ledger only when the book allows them", () => {
+  assert.doesNotMatch(render(), /Transactions/);
+  assert.match(render(undefined, false), /Transactions/);
+  const current = render(undefined, true).match(/<a [^>]*aria-current="page"[^>]*>.*?<\/a>/g);
+  assert.equal(current?.length, 1);
+  assert.match(current[0], /Transactions/);
+});
 
 test("Kaata Pro stays reachable while plan status loads and shows confirmed status inline", () => {
   for (const [plan, expected] of [

@@ -1,0 +1,533 @@
+import { Ionicons } from "@expo/vector-icons";
+import { useMemo, useRef, useState } from "react";
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useCalendar } from "../lib/calendar";
+import { colors } from "../lib/colors";
+import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { formatDate } from "../lib/format";
+import { getLocale, t } from "../lib/i18n";
+import { fromMinorUnits, parseAmountInput, toMinorUnits } from "../lib/money";
+import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
+import { transactionCopy } from "../lib/transaction-copy";
+import type { BookTransaction, TransactionInput, useTransactions } from "../lib/transactions";
+import {
+  formatTransactionAmount,
+  isIncome,
+  needsReview,
+  transactionDay,
+  transactionTime,
+} from "../lib/transaction-view";
+import { Button } from "./Button";
+import { CalendarDayPicker } from "./CalendarDayPicker";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { CurrencySelector } from "./CurrencySelector";
+import { FormField, LTR_INPUT } from "./FormField";
+import { ProtectedModal } from "./ProtectedModal";
+import { ScreenHeader } from "./SettingsScreen";
+import { useSheetMotionPreference } from "./SheetBackdrop";
+
+type Kind = TransactionInput["kind"];
+type Action = "remove" | "discard" | "leave" | "save";
+
+function TransactionDetails({ row }: { row: TransactionInput }) {
+  const copy = transactionCopy[getLocale()];
+  const dir = textDir(useIsRTL());
+  const amount = (isIncome(row.kind) ? "+" : "−") + formatTransactionAmount(row.amount_minor);
+  return (
+    <View style={s.summary}>
+      <Text style={[s.title, dir]}>
+        {copy[row.kind]} {ltrIsolate(amount + " " + row.currency)}
+      </Text>
+      <Text style={[s.body, dir]}>{formatDate(transactionTime(row.date))}</Text>
+      {!!row.category && <Text style={[s.title, dir]}>{row.category}</Text>}
+      {!!row.note && <Text style={[s.body, dir]}>{row.note}</Text>}
+    </View>
+  );
+}
+
+export function TransactionEditor(props: {
+  book: ReturnType<typeof useTransactions>;
+  original?: BookTransaction;
+  currency: string;
+  enabled: readonly string[];
+  close: (saved?: TransactionInput) => void;
+}) {
+  const { book, original, enabled, close } = props;
+  const copy = transactionCopy[getLocale()];
+  const rtl = useIsRTL(),
+    dir = textDir(rtl);
+  const calendar = useCalendar();
+  const reduced = useSheetMotionPreference();
+
+  // Keep a snapshot of the row that was actually opened. A remote refresh must
+  // never retarget this editor to a newer revision without the user's consent.
+  const [start] = useState(() => ({
+    currency: original?.currency ?? props.currency,
+    date: original?.date ?? transactionDay(Date.now()),
+    amount: original ? String(fromMinorUnits(original.amount_minor)) : "",
+    category: original?.category ?? "",
+    note: original?.note ?? "",
+    kind: original?.kind ?? "sale",
+  }));
+  const [amount, setAmount] = useState(start.amount);
+  const [kind, setKind] = useState<Kind>(start.kind);
+  const [currency, setCurrency] = useState(start.currency);
+  const [day, setDay] = useState(start.date);
+  const [category, setCategory] = useState(start.category);
+  const [note, setNote] = useState(start.note);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [confirm, setAction] = useState<Action>("leave");
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [busy, setBusy] = useState(false),
+    writing = useRef(false);
+  const [error, setError] = useState("");
+  const review = !!original && needsReview(original);
+  const removed = !!original?.server?.deleted;
+  const editable = original ? book.canEdit && !original.deleted && !removed : book.canCreate;
+  const deletable = original && book.canDelete && !removed;
+  const deleteTarget = original?.server ?? original;
+  const title = !original ? copy.create : editable ? copy.edit : copy.details;
+  const dirty =
+    amount !== start.amount ||
+    kind !== start.kind ||
+    day !== start.date ||
+    currency !== start.currency ||
+    note !== start.note ||
+    category !== start.category;
+  const choices =
+    original && !enabled.includes(original.currency) ? [original.currency, ...enabled] : enabled;
+  const suggestions = useMemo(() => {
+    const list = new Set<string>();
+    for (const row of book.rows) {
+      if (row.deleted || !row.category || row.kind !== kind) continue;
+      if (
+        !row.category.toLowerCase().startsWith(category.trim().toLowerCase()) ||
+        row.category === category
+      )
+        continue;
+      list.add(row.category);
+      if (list.size === 4) break;
+    }
+    return [...list];
+  }, [book.rows, kind, category]);
+
+  // Keep the action and its copy stable through the dialog's exit animation.
+  const ask = (action: Action) => {
+    Keyboard.dismiss();
+    setAction(action);
+    setConfirmOpen(true);
+  };
+  const dismiss = () => {
+    if (writing.current) return;
+    if (dirty) ask("leave");
+    else close();
+  };
+  async function apply(action: Action) {
+    if (writing.current) return;
+    setConfirmOpen(false);
+    if (action === "leave") {
+      close();
+      return;
+    }
+    writing.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      if (action === "save" && editable) {
+        const major = parseAmountInput(amount);
+        if (major == null) {
+          setError(t("entry.invalidAmount"));
+          return;
+        }
+        if (Array.from(category.trim()).length > 60 || Array.from(note.trim()).length > 500) {
+          setError(copy.textLimit);
+          return;
+        }
+        if (!choices.includes(currency)) {
+          setError(t("entry.currency.disabled"));
+          return;
+        }
+        const next = {
+          amount_minor: toMinorUnits(major),
+          currency,
+          date: day,
+          category: category.trim(),
+          note: note.trim(),
+          kind,
+        };
+        await book.save(next, original);
+        close(next);
+      } else if (original && action === "discard" && review) {
+        await book.discard(original);
+        close();
+      } else if (original && action === "remove" && deletable) {
+        await book.remove(original);
+        close();
+      } else setError(copy.unavailable);
+    } catch {
+      setError(copy.saveFailed);
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={dismiss}>
+      <SafeAreaView style={s.page}>
+        <ScreenHeader title={title} onBack={dismiss} isRTL={rtl} backDisabled={busy} />
+        <KeyboardAvoidingView
+          style={s.grow}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
+            {review && (
+              <View style={s.callout}>
+                <Text style={[s.title, dir]}>
+                  {removed
+                    ? copy.removed
+                    : original.deleted
+                      ? copy.deletion
+                      : copy[original.status === "conflict" ? "conflict" : "blocked"]}
+                </Text>
+                {!removed && (
+                  <Text style={[s.body, dir]}>
+                    {original.status === "conflict" ? copy.conflictHint : copy.blockedHint}
+                  </Text>
+                )}
+                {original.server && !removed && (
+                  <>
+                    <Text style={[s.title, dir]}>{copy.server}</Text>
+                    <TransactionDetails row={original.server} />
+                  </>
+                )}
+                <Button
+                  variant="secondary"
+                  label={t("credit.discard")}
+                  disabled={busy}
+                  onPress={() => ask("discard")}
+                />
+                <Text style={[s.title, dir]}>{copy.onPhone}</Text>
+              </View>
+            )}
+            {!editable ? (
+              original ? (
+                <TransactionDetails row={original} />
+              ) : (
+                <Text style={[s.body, dir]}>{copy.unavailable}</Text>
+              )
+            ) : (
+              <>
+                <View style={s.kinds}>
+                  {(
+                    [
+                      ["sale", "income"],
+                      ["purchase", "expense"],
+                    ] as const
+                  ).map((pair) => (
+                    <View key={pair[0]} style={[s.line, rowDir(rtl)]}>
+                      {pair.map((key) => {
+                        const selected = key === kind;
+                        const incoming = isIncome(key);
+                        const ink = incoming ? colors.collectText : colors.payText;
+                        return (
+                          <Pressable
+                            key={key}
+                            accessibilityRole="radio"
+                            accessibilityState={{ checked: selected }}
+                            disabled={busy}
+                            onPress={() => setKind(key)}
+                            style={[
+                              s.choice,
+                              rowDir(rtl),
+                              selected && {
+                                borderColor: ink,
+                                backgroundColor: incoming ? colors.collectBg : colors.payBg,
+                              },
+                            ]}
+                          >
+                            <Ionicons
+                              name={
+                                incoming ? "arrow-down-circle-outline" : "arrow-up-circle-outline"
+                              }
+                              color={ink}
+                              size={20}
+                            />
+                            <Text
+                              style={[
+                                s.choiceLabel,
+                                { color: selected ? ink : colors.textDefault },
+                              ]}
+                            >
+                              {copy[key]}
+                            </Text>
+                            {selected && <Ionicons name="checkmark" size={16} color={ink} />}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  ))}
+                </View>
+
+                <View style={[s.fields, rowDir(rtl)]}>
+                  <View style={s.grow}>
+                    <FormField
+                      label={t("entry.amount.labelTemplate", { code: currency })}
+                      keyboardType="decimal-pad"
+                      value={amount}
+                      editable={!busy}
+                      placeholder="0"
+                      onChangeText={(value) => {
+                        setAmount(value);
+                        setError("");
+                      }}
+                      maxLength={24}
+                      style={[s.amount, LTR_INPUT]}
+                    />
+                  </View>
+                  <View style={s.currency}>
+                    <CurrencySelector
+                      value={currency}
+                      onChange={setCurrency}
+                      allowedCurrencies={choices}
+                      disabled={busy}
+                      onOpen={Keyboard.dismiss}
+                    />
+                  </View>
+                </View>
+
+                {!choices.includes(currency) ? (
+                  <Text style={[s.hint, s.red, dir]}>{t("entry.currency.disabled")}</Text>
+                ) : (
+                  currency !== start.currency &&
+                  !!amount && <Text style={[s.hint, dir]}>{t("entry.currency.editHint")}</Text>
+                )}
+                <View style={s.date}>
+                  <Text style={[s.label, dir]}>{copy.date}</Text>
+                  <Pressable
+                    style={[s.dateField, rowDir(rtl)]}
+                    accessibilityRole="button"
+                    disabled={busy}
+                    accessibilityState={{ expanded: calendarOpen }}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setCalendarOpen(!calendarOpen);
+                    }}
+                  >
+                    <Ionicons name="calendar-outline" size={20} color={colors.textSubtle} />
+                    <Text style={[s.title, s.grow, dir]}>{formatDate(transactionTime(day))}</Text>
+                    <Ionicons
+                      name={calendarOpen ? "chevron-up" : "chevron-down"}
+                      size={16}
+                      color={colors.textSubtle}
+                    />
+                  </Pressable>
+                  {calendarOpen && (
+                    <CalendarDayPicker
+                      value={transactionTime(day)}
+                      calendar={calendar}
+                      isRTL={rtl}
+                      disabled={busy}
+                      minimum={new Date(1900, 0, 1).getTime()}
+                      onChange={(value) => {
+                        setDay(transactionDay(value));
+                        setCalendarOpen(false);
+                      }}
+                    />
+                  )}
+                </View>
+                <FormField
+                  label={copy.category}
+                  value={category}
+                  editable={!busy}
+                  maxLength={120}
+                  onChangeText={setCategory}
+                  placeholder={copy.categoryHint}
+                />
+                {suggestions.length > 0 && (
+                  <View style={[s.suggestions, rowDir(rtl)]}>
+                    {suggestions.map((item) => (
+                      <Pressable
+                        key={item}
+                        accessibilityRole="button"
+                        style={s.suggestion}
+                        disabled={busy}
+                        onPress={() => setCategory(item)}
+                      >
+                        <Text numberOfLines={1} style={s.body}>
+                          {item}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+                <FormField
+                  label={t("entry.note.label")}
+                  value={note}
+                  editable={!busy}
+                  maxLength={1000}
+                  multiline
+                  onChangeText={setNote}
+                  style={s.note}
+                />
+              </>
+            )}
+            {deletable && (
+              <Pressable
+                disabled={busy}
+                accessibilityRole="button"
+                style={[s.delete, rowDir(rtl)]}
+                onPress={() => ask("remove")}
+              >
+                <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                <Text style={s.red}>{t("selection.delete")}</Text>
+              </Pressable>
+            )}
+          </ScrollView>
+          {(editable || !!error) && (
+            <View style={s.actions}>
+              {!!error && (
+                <Text accessibilityLiveRegion="polite" style={[s.red, dir]}>
+                  {error}
+                </Text>
+              )}
+              {editable && (
+                <Button
+                  disabled={!choices.includes(currency) || (!!original && !review && !dirty)}
+                  loading={busy}
+                  label={original ? t("entry.saveChanges") : t("entry.save")}
+                  size="hero"
+                  fullWidth
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    if (review && original.server) ask("save");
+                    else void apply("save");
+                  }}
+                />
+              )}
+            </View>
+          )}
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+      <ConfirmDialog
+        visible={confirmOpen}
+        destructive={confirm !== "save"}
+        title={
+          confirm === "remove"
+            ? copy.deleteTitle
+            : confirm === "leave"
+              ? copy.draftTitle
+              : confirm === "save"
+                ? copy.replaceTitle
+                : copy.discardTitle
+        }
+        description={
+          confirm === "remove" && deleteTarget
+            ? [
+                copy[deleteTarget.kind],
+                ltrIsolate(
+                  formatTransactionAmount(deleteTarget.amount_minor) + " " + deleteTarget.currency,
+                ),
+                bidiIsolate(formatDate(transactionTime(deleteTarget.date))),
+              ].join("  ")
+            : confirm === "leave"
+              ? copy.draftBody
+              : confirm === "save"
+                ? copy.replaceBody
+                : copy.discardBody
+        }
+        confirmLabel={
+          confirm === "remove"
+            ? t("selection.delete")
+            : confirm === "save"
+              ? t("entry.save")
+              : t("credit.discard")
+        }
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => {
+          if (confirmOpen) void apply(confirm);
+        }}
+      />
+    </ProtectedModal>
+  );
+}
+
+const s = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.bgDefault },
+  form: { padding: space.lg },
+  grow: { flex: 1 },
+  callout: {
+    padding: space.md,
+    backgroundColor: colors.bgMuted,
+    borderRadius: radius.md,
+    gap: space.sm,
+    marginBottom: space.lg,
+  },
+  summary: {
+    padding: space.md,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    backgroundColor: colors.bgDefault,
+    borderRadius: radius.md,
+    gap: space.sm,
+  },
+  kinds: { gap: space.sm, marginBottom: space.xl },
+  line: { gap: space.sm },
+  fields: { gap: space.md, alignItems: "flex-start" },
+  currency: { width: 104 },
+  choice: {
+    minHeight: TOUCH_MIN,
+    flex: 1,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    borderRadius: radius.sm,
+    padding: space.sm,
+    gap: space.xs,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  choiceLabel: { ...typography.label, flexShrink: 1, textAlign: "center" },
+  amount: { ...typography.numRow },
+  note: { minHeight: 84, paddingVertical: space.md, textAlignVertical: "top" },
+  hint: { ...typography.bodySm, color: colors.textSubtle, marginBottom: space.md },
+  title: { ...typography.label, color: colors.textEmphasis },
+  label: { ...typography.bodySm, color: colors.textDefault },
+  body: { ...typography.body, color: colors.textDefault },
+  date: { marginBottom: space.xl, gap: space.sm },
+  dateField: {
+    minHeight: TOUCH_MIN,
+    paddingHorizontal: space.md,
+    alignItems: "center",
+    gap: space.sm,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+  },
+  suggestions: { flexWrap: "wrap", gap: space.sm, marginTop: -space.md, marginBottom: space.md },
+  suggestion: {
+    maxWidth: "100%",
+    borderRadius: radius.pill,
+    backgroundColor: colors.bgMuted,
+    minHeight: TOUCH_MIN,
+    paddingHorizontal: space.md,
+    justifyContent: "center",
+  },
+  actions: {
+    padding: space.lg,
+    gap: space.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+  },
+  delete: { alignItems: "center", justifyContent: "center", minHeight: TOUCH_MIN, gap: space.sm },
+  red: { ...typography.body, color: colors.danger },
+});

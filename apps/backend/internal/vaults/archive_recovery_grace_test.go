@@ -81,6 +81,11 @@ func newArchiveRecoveryFixture(t *testing.T) *archiveRecoveryFixture {
 	 VALUES($1::uuid,1,'{"fixture":"saved archive"}',1,27)`, f.vault); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO book_transactions
+	 (vault_id,id,revision,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted)
+	 VALUES($1,gen_random_uuid(),1,0,gen_random_uuid(),$2,'sale',1500,'AFN',CURRENT_DATE,'','',false)`, f.vault, f.account); err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 
@@ -90,6 +95,7 @@ func archiveRecoverySaved(t *testing.T, f *archiveRecoveryFixture) {
 	if err := f.pool.QueryRow(t.Context(), `SELECT purged_at IS NULL AND archived_at=$2::timestamptz
 	 AND (SELECT COUNT(*) FROM events WHERE vault_id=$1::uuid)=1
 	 AND (SELECT COUNT(*) FROM vault_snapshots WHERE vault_id=$1::uuid)=1
+	 AND (SELECT COUNT(*) FROM book_transactions WHERE vault_id=$1::uuid)=1
 	 AND (SELECT COUNT(*) FROM vault_members WHERE vault_id=$1::uuid AND revoked_at IS NULL AND accepted_at IS NOT NULL)=1
 	 FROM vaults WHERE vault_id=$1::uuid`, f.vault, f.archivedAt).Scan(&intact); err != nil || !intact {
 		t.Fatalf("saved archive lost history or original timestamp: intact=%v err=%v", intact, err)
@@ -146,6 +152,10 @@ func TestAccountDeletionGraceArchiveHoldSurvivesProvedRecovery(t *testing.T) {
 	result, err := purgeOneVault(t.Context(), f.pool, f.vault)
 	if err != nil || result.skipped || result.deletedEvents != 1 || result.deletedSnapshots != 1 || result.revokedMembers != 1 {
 		t.Fatalf("expired archive hold did not resume normal purge: %+v %v", result, err)
+	}
+	var count int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM book_transactions WHERE vault_id=$1`, f.vault).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("purged book kept transactions: %d, %v", count, err)
 	}
 }
 
