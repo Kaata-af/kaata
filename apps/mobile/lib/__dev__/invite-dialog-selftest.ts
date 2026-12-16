@@ -145,9 +145,9 @@ const mocks: Record<string, any> = {
     textDir: () => ({}),
     ltrIsolate: (text: string) => text,
   },
+  "../lib/bill-link-settings": { getBillLanguage: async () => pref },
   "../lib/i18n": {
     getLocale: () => locale,
-    getShareLangPref: async () => pref,
     resolveShareLang: (p: string) => (p === "auto" ? locale : p),
     t: (k: string, vars?: Record<string, string>) =>
       k === "tab.group.currencies" ? `${k}:${vars?.currencies}` : k,

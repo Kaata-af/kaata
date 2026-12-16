@@ -19,12 +19,12 @@ import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import {
   getLocale,
-  getShareLangPref,
   resolveShareLang,
   t,
   tIn,
   type LocaleCode,
 } from "../lib/i18n";
+import { getBillLanguage } from "../lib/bill-link-settings";
 import { listOpenTabLinksForPerson } from "../lib/tabs/db";
 import {
   getPendingContactGroupSettings,
@@ -179,7 +179,7 @@ export function LinkAccountDialog(props: {
         });
     }
     setSharedCurrencies(props.currencies ?? (props.link ? [props.link.currency] : []));
-    void getShareLangPref()
+    void (vaultId ? getBillLanguage(vaultId) : Promise.resolve("auto" as const))
       .then((pref) => {
         if (generation.current !== run) return;
         setAskLanguage(pref === "ask");

@@ -94,14 +94,8 @@ func validateCurrencyPayload(event PushEvent) error {
 		return validatePersonDefaultCurrencyPushEvent(event)
 	}
 	if event.EventType == EventVaultSettingSet {
-		var setting vaultSettingSetPayload
-		if err := json.Unmarshal(event.Payload, &setting); err != nil {
-			return err
-		}
-		if setting.Key == "enabled_currencies" {
-			return validateEnabledCurrencies(setting.Value)
-		}
-		return nil
+		_, err := decodeVaultSetting(event.Payload)
+		return err
 	}
 	if event.EventType != EventEntryCreated && event.EventType != EventEntryAmended && event.EventType != EventEntrySettled {
 		return nil

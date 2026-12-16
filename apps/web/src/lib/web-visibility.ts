@@ -68,6 +68,9 @@ export function privateWebLedger(ledger: WebLedger): WebLedger {
     customer_groups: undefined,
     incomplete_people: 0,
     bill_links_enabled: false,
+    can_manage_bill_settings: false,
+    bill_language: undefined,
+    bill_messages: undefined,
     credit_balances_complete: false,
   };
 }

@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { canonicalWebEvent, webBase64ToBytes } from "./web-ledger-protocol.ts";
 import type { WebLedger, WebPerson } from "./web-ledger.ts";
 import { reviewWebTransfer } from "./web-transfer.ts";
+import { webBillSettings, type WebBillSettings } from "./web-bill-settings.ts";
+import { defaultBillTemplate } from "./mobile-domain.ts";
 
 test("browser keeps its signing identity across reopen and safely retries a lost save response without another person", async () => {
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -317,7 +319,17 @@ test("browser keeps its signing identity across reopen and safely retries a lost
             ledger.default_entry_currency = event.payload.value;
           else if (event.payload.key === "enabled_currencies")
             ledger.enabled_currencies = JSON.parse(event.payload.value);
-          else assert.fail("Unexpected book setting");
+          else if (event.payload.key === "share_bill_links") {
+            assert.ok(["true", "false"].includes(event.payload.value));
+            ledger.bill_links_enabled = event.payload.value === "true";
+          } else if (event.payload.key === "bill_language") {
+            ledger.bill_language = event.payload.value;
+          } else if (/^bill_message_(en|fa|ps)$/.test(event.payload.key)) {
+            const language = event.payload.key.slice(-2) as "en" | "fa" | "ps";
+            ledger.bill_messages ??= {};
+            if (event.payload.value === "") delete ledger.bill_messages[language];
+            else ledger.bill_messages[language] = event.payload.value;
+          } else assert.fail("Unexpected book setting");
         }
         accepted.push({ event_id: event.event_id, server_seq: ledger.server_seq });
       }
@@ -622,7 +634,60 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     await assert.rejects(client.updateWebCurrencies(ledger, currencyChange), {
       code: "permission_denied",
     });
+    const billChange: WebBillSettings = {
+      linksEnabled: true,
+      language: "ask",
+      messages: { en: "Hello {name}!", fa: "سلام از {kaata}", ps: "مننه" },
+    };
+    await assert.rejects(client.updateWebBillSettings(ledger, billChange), {
+      code: "permission_denied",
+    });
+    await assert.rejects(
+      client.updateWebBillSettings(
+        { ...ledger, role: "owner", can_manage_bill_settings: true },
+        billChange,
+      ),
+      { code: "permission_denied" },
+    );
     ledger.role = "manager";
+    await assert.rejects(client.updateWebBillSettings(ledger, billChange), {
+      code: "permission_denied",
+    });
+    ledger.can_manage_bill_settings = true;
+    const originalBills = structuredClone(ledger);
+    const beforeBills = events.size;
+    await client.updateWebBillSettings(originalBills, billChange);
+    assert.deepEqual(webBillSettings(ledger), billChange);
+    assert.equal(events.size, beforeBills + 5);
+    await client.updateWebBillSettings(ledger, billChange);
+    assert.equal(events.size, beforeBills + 5, "unchanged bill settings produce no events");
+    await assert.rejects(client.updateWebBillSettings(originalBills, billChange), {
+      code: "stale_bills",
+    });
+    for (const en of ["🙂".repeat(1001), "bad\u0000text", "\uD800"]) {
+      await assert.rejects(
+        client.updateWebBillSettings(ledger, {
+          ...billChange,
+          messages: { ...billChange.messages, en },
+        }),
+        { code: "invalid_bill_settings" },
+      );
+    }
+    await client.updateWebBillSettings(ledger, {
+      ...billChange,
+      linksEnabled: false,
+      messages: { ...billChange.messages, en: defaultBillTemplate("en") },
+    });
+    assert.equal(events.size, beforeBills + 7);
+    assert.equal(ledger.bill_links_enabled, false);
+    assert.deepEqual(ledger.bill_messages, { fa: "سلام از {kaata}", ps: "مننه" });
+    const currentBills = webBillSettings(ledger);
+    await client.updateWebBillSettings(ledger, {
+      ...currentBills,
+      messages: { ...currentBills.messages, ps: "" },
+    });
+    assert.deepEqual(ledger.bill_messages, { fa: "سلام از {kaata}" });
+    delete ledger.can_manage_bill_settings;
     const originalCurrencies = structuredClone(ledger);
     await client.updateWebCurrencies(originalCurrencies, currencyChange);
     assert.equal(ledger.default_entry_currency, "EUR");

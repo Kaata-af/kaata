@@ -121,12 +121,16 @@ import { formatAmount, formatDate } from "../../lib/format";
 import { sumAmounts } from "../../lib/money";
 import { entryRecordedAt } from "../../lib/entry-date";
 import { getReducedMotion } from "../../lib/reduced-motion";
-import { getLocale, getShareLangPref, resolveShareLang, t, type LocaleCode } from "../../lib/i18n";
+import { getLocale, resolveShareLang, t, type LocaleCode } from "../../lib/i18n";
 import { transferCopy } from "../../lib/transfer-copy";
 import { formatSettlementDate } from "../../lib/jalali";
 import { useCalendar } from "../../lib/calendar";
-import { shareKaataCurrenciesViaWhatsApp, type WhatsAppShareStage } from "../../lib/share";
-import { getBillLinksEnabled } from "../../lib/bill-link-settings";
+import {
+  billSenderName,
+  shareKaataCurrenciesViaWhatsApp,
+  type WhatsAppShareStage,
+} from "../../lib/share";
+import { getBillLinksEnabled, getBillPreferences } from "../../lib/bill-link-settings";
 import type { TallyNote } from "../../lib/tally-notes";
 import { filterTallies, filterTalliesByNote, noteSearchTerms } from "../../lib/tally-search";
 import {
@@ -871,7 +875,7 @@ export default function PersonDetailScreen() {
   }, [reminderId, reminderActionKey]);
   const pingBusyRef = useRef(false);
   const pingAbortRef = useRef<AbortController | null>(null);
-  // Message-language picker for the ping, shown when share_lang_pref = 'ask'.
+  // Message-language picker for the ping, shown when bill language is 'ask'.
   const [askLangVisible, setAskLangVisible] = useState(false);
   const pingLanguageChosen = useRef(false);
   const pingLanguageTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1874,7 +1878,7 @@ export default function PersonDetailScreen() {
   }
 
   // Send the WhatsApp ping in the given message language (already resolved
-  // from share_lang_pref, or picked in the ask-sheet).
+  // from Kaata settings, or picked in the ask-sheet).
   const sendPing = async (lang?: LocaleCode) => {
     if (!person || !screenIsCurrent() || pingBusyRef.current || (lang == null && askLangVisible))
       return;
@@ -1915,9 +1919,10 @@ export default function PersonDetailScreen() {
         toast.push(t("tab.notDownloaded"), "info");
         return;
       }
+      const preferences = await getBillPreferences(vault);
+      if (!current()) return;
       if (lang == null) {
-        const pref = await getShareLangPref();
-        if (!current()) return;
+        const pref = preferences.language;
         if (pref === "ask") {
           pingLanguageChosen.current = false;
           setAskLangVisible(true);
@@ -1959,6 +1964,7 @@ export default function PersonDetailScreen() {
             entries: [],
           }));
       const messageLanguage = lang;
+      const messageTemplate = preferences.messages[messageLanguage];
       const editMessage = async (initialMessage: string) => {
         if (!current()) return null;
         const message = await new Promise<string | null>((resolve) => {
@@ -1977,15 +1983,20 @@ export default function PersonDetailScreen() {
 
         // The user may have been editing while another phone updated the
         // balance or disabled public bills. Recheck before publishing anything.
-        const linksNow = await getBillLinksEnabled(vault);
+        const [linksNow, preferencesNow] = await Promise.all([
+          getBillLinksEnabled(vault),
+          getBillPreferences(vault),
+        ]);
         if (!current()) return null;
         const latest = pingSource.current;
         if (
           linksNow !== includeBillLink ||
+          preferencesNow.language !== preferences.language ||
+          preferencesNow.messages[messageLanguage] !== messageTemplate ||
           latest.person?.id !== recipient.id ||
           latest.person.name !== recipient.name ||
           latest.person.phone !== recipient.phone ||
-          (latest.self?.shop_name ?? latest.self?.name) !== (sender?.shop_name ?? sender?.name) ||
+          billSenderName(latest.self) !== billSenderName(sender) ||
           latest.currencyPeriods.length !== periods.length ||
           latest.currencyPeriods.some((period, index) =>
             period.currency !== periods[index].currency ||
@@ -2009,7 +2020,7 @@ export default function PersonDetailScreen() {
           if (current()) setPingStage(stage);
         },
         controller.signal,
-        { includeBillLink, editMessage },
+        { includeBillLink, messageTemplate, editMessage },
       );
       if (!ok && current()) toast.push(t("share.whatsappUnavailable"), "error");
     } catch (err) {
@@ -4854,7 +4865,7 @@ export default function PersonDetailScreen() {
           isRTL={isRTL}
         />
       ) : null}
-      {/* Per-send message-language picker (share_lang_pref = 'ask'). */}
+      {/* Per-send message-language picker (bill language is 'ask'). */}
       <OptionSheet
         visible={askLangVisible}
         title={t("share.askLang.title")}

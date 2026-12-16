@@ -220,6 +220,7 @@ let settlement: any, markers: any[], boundaries: number[];
 let scopedMarkers: any[] | null = null;
 let preference = "en",
   preferenceReads = 0;
+let billMessages: Record<string, string> = {};
 let billLinksEnabled = true,
   billLinksReadGate: Promise<boolean> | null = null;
 const billLinksReads: { vault: string; account: string }[] = [];
@@ -556,10 +557,6 @@ const mocks: Record<string, any> = {
   "../../lib/money": { sumAmounts },
   "../../lib/i18n": {
     getLocale: () => balanceLabelLocale ?? (rtl ? "fa" : "en"),
-    getShareLangPref: async () => {
-      preferenceReads++;
-      return preference;
-    },
     resolveShareLang: (value: string) => value,
     t: (key: string, values?: Record<string, any>) =>
       balanceLabelLocale &&
@@ -574,6 +571,7 @@ const mocks: Record<string, any> = {
   "../../lib/jalali": { formatSettlementDate: () => "fixture date" },
   "../../lib/calendar": { useCalendar: () => calendar },
   "../../lib/share": {
+    billSenderName: (self: any) => self?.kaata_name ?? self?.shop_name ?? self?.name ?? "Kaata",
     shareKaataCurrenciesViaWhatsApp: (...args: any[]) => {
       const call: any = { args };
       shares.push(call);
@@ -584,6 +582,10 @@ const mocks: Record<string, any> = {
     },
   },
   "../../lib/bill-link-settings": {
+    getBillPreferences: async () => {
+      preferenceReads++;
+      return { language: preference, messages: { ...billMessages } };
+    },
     getBillLinksEnabled: async (vault: string) => {
       billLinksReads.push({ vault, account: accountId });
       return billLinksReadGate ?? billLinksEnabled;
@@ -868,6 +870,7 @@ function fixture(shared = false) {
   deletionScopes.length = 0;
   deleteEntryImpl = async () => {};
   preferenceReads = 0;
+  billMessages = {};
   billLinksEnabled = true;
   billLinksReadGate = null;
   billLinksReads.length = 0;
@@ -2195,13 +2198,15 @@ async function sharedClosureReviewTests() {
 }
 
 async function whatsappEditorTests() {
-  for (const action of ["confirm", "cancel", "blur", "balance", "phone", "links"] as const) {
+  for (const action of ["confirm", "cancel", "blur", "balance", "phone", "links", "language", "template"] as const) {
     fixture();
     preference = "fa";
+    billMessages = { fa: "سلام {name}", en: "Hello {name}" };
     await flush();
     pingButton().props.onPress();
     await flush();
     const share = shares[0];
+    assert.equal(share.args[6].messageTemplate, billMessages.fa);
     const edited = share.args[6].editMessage("سلام");
     await flush();
     const editor = find("WhatsAppMessageEditor")!.props;
@@ -2214,6 +2219,8 @@ async function whatsappEditorTests() {
       await ledgerRefresh();
       await flush();
     }
+    if (action === "language") preference = "en";
+    if (action === "template") billMessages.fa = "Updated";
     if (action === "links") billLinksEnabled = false;
     if (action === "cancel") editor.onCancel();
     if (action === "blur") blur();
@@ -2225,7 +2232,9 @@ async function whatsappEditorTests() {
     assert.equal(find("WhatsAppMessageEditor"), undefined);
     assert.equal(
       toasts.at(-1)?.[0],
-      ["balance", "phone", "links"].includes(action) ? "share.edit.changed" : undefined,
+      ["balance", "phone", "links", "language", "template"].includes(action)
+        ? "share.edit.changed"
+        : undefined,
       "cancelling or leaving is silent, a stale reminder asks for review",
     );
     unmount();

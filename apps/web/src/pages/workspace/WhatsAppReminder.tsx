@@ -8,7 +8,9 @@ import {
   WebBillError,
 } from "../../lib/web-bill";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
+import { resolveBillLanguage, webBillSettings } from "../../lib/web-bill-settings";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
+import { BillLanguageDialog } from "./BillLanguageDialog";
 import { workspaceCopy } from "./copy";
 import type { CurrencyBalance } from "./model";
 import {
@@ -98,7 +100,7 @@ export function WhatsAppReminder(props: Props) {
     person.name,
     person.phone_e164,
     balances.map(({ currency, balance }) => [currency, balance.toString()]),
-    ledger.bill_links_enabled,
+    webBillSettings(ledger),
     canPreviewWebBill(person),
     lang,
     ready,
@@ -108,7 +110,13 @@ export function WhatsAppReminder(props: Props) {
 
 type Attempt = { controller: AbortController; tab: Window | null };
 type Draft = { href: string; message: string; opened: boolean };
-type Editor = { session: WebSession; ledger: WebLedger; original: string; body: string };
+type Editor = {
+  session: WebSession;
+  ledger: WebLedger;
+  language: Lang;
+  original: string;
+  body: string;
+};
 
 function ReminderControl({ ledger, person, balances, ready, lang }: Props & { lang: Lang }) {
   const c = copy[lang];
@@ -118,6 +126,7 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
   const active = useRef<Attempt | null>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [refreshNeeded, setRefreshNeeded] = useState(false);
@@ -150,16 +159,24 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
     draftField.current?.select();
   }, [copyStatus]);
 
-  function editReminder() {
+  function editReminder(language: Lang | null) {
     const session = getWebSession();
+    setChoosing(language === null);
+    if (language === null) return;
     if (!ready || active.current || !session) return;
-    const body = whatsAppReminderBody({ lang, person, shop: ledger.name, balances });
-    setEditor({ session, ledger, original: body, body });
+    const body = whatsAppReminderBody({
+      lang: language,
+      person,
+      shop: ledger.name,
+      balances,
+      template: ledger.bill_messages?.[language],
+    });
+    setEditor({ session, ledger, language, original: body, body });
   }
 
   async function openReminder() {
     if (!ready || active.current || !editor?.body.trim()) return;
-    const { session, body } = editor;
+    const { session, body, language } = editor;
     setEditor(null);
     if (!isSameWebSession(getWebSession(), session)) {
       setRefreshNeeded(true);
@@ -195,15 +212,16 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
       if (canAttach) {
         // Revalidate exactly the statement that was current when editing
         // began, including any notes which changed without moving a balance.
-        const reviewed = buildWebBill(editor.ledger, person.relationship_id, lang);
+        const reviewed = buildWebBill(editor.ledger, person.relationship_id, language);
         const url = await createWebBillLink(
           session,
           ledger.vault_id,
           person.relationship_id,
-          lang,
+          language,
           reviewed,
           controller.signal,
           person.phone_e164,
+          webBillSettings(editor.ledger),
         );
         bill = { status: "ready", url };
       }
@@ -234,7 +252,7 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
       return;
     }
 
-    const input = { lang, person, shop: ledger.name, balances, bill, body };
+    const input = { lang: language, person, shop: ledger.name, balances, bill, body };
     const message = whatsAppReminderMessage(input);
     const href = whatsAppReminderURL(input);
     let opened = false;
@@ -269,7 +287,7 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
         aria-haspopup="dialog"
         aria-describedby={hint ? hintId : undefined}
         title={hint}
-        onClick={editReminder}
+        onClick={() => editReminder(resolveBillLanguage(ledger.bill_language, lang))}
       >
         <WhatsAppGlyph />
         {preparing ? c.preparing : c.button}
@@ -278,6 +296,9 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
         <span className="sr-only" id={hintId}>
           {hint}
         </span>
+      )}
+      {choosing && (
+        <BillLanguageDialog onSelect={editReminder} onClose={() => setChoosing(false)} />
       )}
       {editor && (
         <dialog
@@ -313,6 +334,7 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
             {c.message}
             <textarea
               dir="auto"
+              lang={editor.language}
               rows={7}
               value={editor.body}
               onChange={(event) => setEditor({ ...editor, body: event.target.value })}
@@ -321,7 +343,9 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
           <p className="workspace-dialog-description">
             {canAttach
               ? c.withBill
-              : whatsAppReminderFooter(lang, { status: linksEnabled ? "unavailable" : "disabled" })}
+              : whatsAppReminderFooter(editor.language, {
+                  status: linksEnabled ? "unavailable" : "disabled",
+                })}
           </p>
           <div className="workspace-dialog-footer">
             <button

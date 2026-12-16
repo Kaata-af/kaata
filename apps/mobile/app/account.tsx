@@ -66,11 +66,9 @@ import { EventSigningUnavailableError, RoleGateRejectionError } from "../lib/eve
 import { fonts } from "../lib/fonts";
 import {
   getLocale,
-  getShareLangPref,
   setLocale,
   t,
   type LocalePref,
-  type ShareLangPref,
 } from "../lib/i18n";
 import {
   CALENDAR_PREF_KEY,
@@ -100,17 +98,6 @@ const LANGUAGE_OPTIONS: ReadonlyArray<{ value: LocalePref; labelKey: string }> =
   { value: "en", labelKey: "settings.language.option.en" },
   { value: "fa", labelKey: "settings.language.option.fa" },
   { value: "ps", labelKey: "settings.language.option.ps" },
-];
-
-// Message language — the language of outgoing WhatsApp messages (ledger ping,
-// invite link) and the shared ledger web page, independent of the app UI
-// language. Dari before English: it's the common explicit pick.
-const MESSAGE_LANGUAGE_OPTIONS: ReadonlyArray<{ value: ShareLangPref; labelKey: string }> = [
-  { value: "auto", labelKey: "settings.messageLang.option.auto" },
-  { value: "ask", labelKey: "settings.messageLang.option.ask" },
-  { value: "fa", labelKey: "settings.language.option.fa" },
-  { value: "ps", labelKey: "settings.language.option.ps" },
-  { value: "en", labelKey: "settings.language.option.en" },
 ];
 
 // Calendar system. 'auto' first because it is the default and reproduces the
@@ -163,8 +150,6 @@ export default function AccountScreen() {
   // Preferences (auto-commit).
   const [localePref, setLocalePref] = useState<LocalePref>("system");
   const [langSheetVisible, setLangSheetVisible] = useState(false);
-  const [shareLangPref, setShareLangPref] = useState<ShareLangPref>("auto");
-  const [msgLangSheetVisible, setMsgLangSheetVisible] = useState(false);
   const [calendarPref, setCalendarPrefState] = useState<CalendarPref>("auto");
   const [calSheetVisible, setCalSheetVisible] = useState(false);
   const [qamariOffset, setQamariOffsetState] = useState(getQamariOffset);
@@ -296,7 +281,6 @@ export default function AccountScreen() {
       setLocalePref(
         storedPref === "en" || storedPref === "fa" || storedPref === "ps" ? storedPref : "system",
       );
-      setShareLangPref(await getShareLangPref());
       // parseCalendarPref, not a raw cast — the row is untrusted (an older
       // build, a restore, a manual edit) and an unknown value must land on
       // 'auto' rather than poisoning every date on the screen.
@@ -563,14 +547,6 @@ export default function AccountScreen() {
     toast.push(t("settings.qamariOffset.changed"), "success");
   }
 
-  async function pickMessageLang(value: ShareLangPref) {
-    setMsgLangSheetVisible(false);
-    if (value === shareLangPref) return;
-    setShareLangPref(value);
-    await setAppMeta("share_lang_pref", value);
-    toast.push(t("settings.messageLang.changed"), "success");
-  }
-
   async function pickPrefCountry(code: string) {
     setPrefCountryVisible(false);
     if (code === prefCountry) return;
@@ -602,10 +578,6 @@ export default function AccountScreen() {
     LANGUAGE_OPTIONS.find((o) => o.value === localePref)?.labelKey ??
     "settings.language.option.system";
   const languageValue = t(selectedLangLabelKey as Parameters<typeof t>[0]);
-  const msgLangLabelKey =
-    MESSAGE_LANGUAGE_OPTIONS.find((o) => o.value === shareLangPref)?.labelKey ??
-    "settings.messageLang.option.auto";
-  const messageLangValue = t(msgLangLabelKey as Parameters<typeof t>[0]);
   const prefC = getCountry(prefCountry);
 
   // Calendar row + sheet. Every option carries a live example of TODAY in that
@@ -906,14 +878,6 @@ export default function AccountScreen() {
             />
           ) : null}
           <NavRow
-            icon="chatbubble-ellipses-outline"
-            label={t("settings.messageLang.label")}
-            hint={t("settings.messageLang.hint")}
-            trailing={messageLangValue}
-            onPress={() => setMsgLangSheetVisible(true)}
-            isRTL={isRTL}
-          />
-          <NavRow
             icon="flag-outline"
             label={t("preferences.country.label")}
             hint={t("preferences.country.hint")}
@@ -1072,18 +1036,6 @@ export default function AccountScreen() {
         selected={String(qamariOffset)}
         onSelect={(k) => pickQamariOffset(Number(k))}
         onDismiss={() => setQamariSheetVisible(false)}
-        isRTL={isRTL}
-      />
-      <OptionSheet
-        visible={msgLangSheetVisible}
-        title={t("settings.messageLang.label")}
-        options={MESSAGE_LANGUAGE_OPTIONS.map((o) => ({
-          key: o.value,
-          label: t(o.labelKey as Parameters<typeof t>[0]),
-        }))}
-        selected={shareLangPref}
-        onSelect={(k) => pickMessageLang(k as ShareLangPref)}
-        onDismiss={() => setMsgLangSheetVisible(false)}
         isRTL={isRTL}
       />
       <CountryPickerSheet

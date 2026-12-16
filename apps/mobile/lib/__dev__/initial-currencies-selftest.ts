@@ -231,8 +231,10 @@ function fixture() {
   };
   const billLinks = compileUI("../bill-link-settings", {
     "./auth": auth,
+    "./bill-template": require("../bill-template"),
     "./db-tx": dbTx,
     "./event-log": eventLog,
+    "./i18n": { getShareLangPref: async () => (await meta(tx, "share_lang_pref")) ?? "auto" },
     "./projection": projection,
   }) as typeof import("../bill-link-settings");
   const router = compileUI("../vault-router", {
@@ -341,6 +343,7 @@ function compileModule(path: string, required: (name: string) => unknown): any {
 
 async function main() {
   await billLinkSettings();
+  await billMessageSettings();
   await atomicCurrencySettings();
   await snapshotCurrencyRecovery();
   {
@@ -523,6 +526,77 @@ async function main() {
   );
 }
 
+async function billMessageSettings() {
+  const f = fixture();
+  try {
+    await f.create("Owner", "Message settings", null, "AFN");
+    const vaultId = (f.sql.prepare("SELECT id FROM vaults").get() as { id: string }).id;
+    const { getBillPreferences, getBillLanguage, changeBillLanguage, changeBillMessage } =
+      f.billLinks;
+    const originalEvents = f.count("event_log");
+    f.sql.prepare("INSERT INTO app_meta VALUES('share_lang_pref','ps')").run();
+    assert.deepEqual(await getBillPreferences(vaultId), { language: "ps", messages: {} });
+    assert.equal(f.count("event_log"), originalEvents, "reading old settings signs nothing");
+
+    const signerReads = f.counts().signerReads;
+    await assert.rejects(changeBillLanguage(vaultId, "xx" as "en"), /Invalid/);
+    await assert.rejects(changeBillMessage(vaultId, "ask" as "en", "hi"), /Invalid/);
+    for (const text of ["🙂".repeat(1001), "a\u0000b", "\uD800"])
+      await assert.rejects(changeBillMessage(vaultId, "en", text), /Invalid/);
+    assert.equal(f.counts().signerReads, signerReads, "invalid input never reaches signing");
+
+    await changeBillLanguage(vaultId, "auto");
+    assert.equal(await getBillLanguage(vaultId), "auto", "explicit auto overrides legacy ps");
+    await changeBillLanguage(vaultId, "ask");
+    const first = "Hello {name}\n\n{balances}";
+    await changeBillMessage(vaultId, "en", " " + first + " ", { previous: "" });
+    await changeBillMessage(vaultId, "fa", "سلام");
+    const maxLength = "🙂".repeat(1000);
+    await changeBillMessage(vaultId, "ps", maxLength);
+    assert.deepEqual(await getBillPreferences(vaultId), {
+      language: "ask",
+      messages: { en: first, fa: "سلام", ps: maxLength },
+    });
+    assert.deepEqual(
+      await getBillPreferences("other-book"),
+      { language: "ps", messages: {} },
+      "a Kaata edit never changes another book or the legacy language",
+    );
+
+    await changeBillMessage(vaultId, "en", "newer", { previous: first });
+    const before = f.count("event_log");
+    for (const text of ["outdated", ""])
+      await assert.rejects(
+        changeBillMessage(vaultId, "en", text, { previous: first }),
+        /bill_message_changed/,
+      );
+    await assert.rejects(
+      changeBillMessage(vaultId, "en", "stale", { previous: "" }),
+      /bill_message_changed/,
+    );
+    assert.equal(f.count("event_log"), before, "stale saves and resets add no events");
+    await changeBillMessage(vaultId, "en", "", { previous: "newer" });
+    await changeBillMessage(vaultId, "ps", " \n ");
+    assert.equal(f.values().bill_message_en, "", "reset is retained for offline peers");
+    assert.deepEqual(await getBillPreferences(vaultId), {
+      language: "ask",
+      messages: { fa: "سلام" },
+    });
+
+    f.sql.prepare("UPDATE vault_settings SET value='bogus' WHERE key='bill_language'").run();
+    f.sql
+      .prepare("UPDATE vault_settings SET value=? WHERE key='bill_message_fa'")
+      .run(maxLength + "x");
+    assert.deepEqual(
+      await getBillPreferences(vaultId),
+      { language: "ps", messages: {} },
+      "invalid stored choices fall back to usable defaults",
+    );
+  } finally {
+    f.sql.close();
+  }
+}
+
 async function billLinkSettings() {
   const f = fixture();
   try {
@@ -700,6 +774,12 @@ async function billLinkSettings() {
       f.account("paired-account");
       if (role === "manager") {
         await f.billLinks.changeBillLinksEnabled(vaultId, false);
+        await f.billLinks.changeBillLanguage(vaultId, "fa");
+        await f.billLinks.changeBillMessage(vaultId, "fa", "سلام");
+        assert.deepEqual(await f.billLinks.getBillPreferences(vaultId), {
+          language: "fa",
+          messages: { fa: "سلام" },
+        });
         assert.equal(
           await f.billLinks.getBillLinksEnabled(vaultId),
           false,
@@ -710,6 +790,18 @@ async function billLinkSettings() {
           f.billLinks.changeBillLinksEnabled(vaultId, false),
           f.eventLog.RoleGateRejectionError,
         );
+        await assert.rejects(
+          f.billLinks.changeBillLanguage(vaultId, "fa"),
+          f.eventLog.RoleGateRejectionError,
+        );
+        await assert.rejects(
+          f.billLinks.changeBillMessage(vaultId, "fa", "سلام"),
+          f.eventLog.RoleGateRejectionError,
+        );
+        assert.deepEqual(await f.billLinks.getBillPreferences(vaultId), {
+          language: "auto",
+          messages: {},
+        });
         assert.equal(
           await f.billLinks.getBillLinksEnabled(vaultId),
           true,
@@ -986,10 +1078,13 @@ async function snapshotCurrencyRecovery() {
   const f = fixture();
   try {
     await f.create("Owner", "Shop", null, "AFN", ["AFN", "EUR"]);
-    await f.billLinks.changeBillLinksEnabled(
-      (f.sql.prepare("SELECT id FROM vaults").get() as { id: string }).id,
-      false,
-    );
+    const vault = f.sql.prepare("SELECT * FROM vaults").get() as any;
+    await f.billLinks.changeBillLinksEnabled(vault.id, false);
+    await f.billLinks.changeBillLanguage(vault.id, "fa");
+    await f.billLinks.changeBillMessage(vault.id, "en", "Hello {name}");
+    await f.billLinks.changeBillMessage(vault.id, "fa", "سلام");
+    await f.billLinks.changeBillMessage(vault.id, "ps", "سلامونه");
+    await f.billLinks.changeBillMessage(vault.id, "en", "");
     const saved = f.sql.prepare("SELECT * FROM event_log ORDER BY author_seq").all() as any[];
     const wire = saved.map((row) => ({
       event_id: row.event_id,
@@ -1006,7 +1101,7 @@ async function snapshotCurrencyRecovery() {
       signer_device_pubkey: row.signer_device_pubkey,
       server_seq: row.author_seq,
     }));
-    const vault = f.sql.prepare("SELECT * FROM vaults").get() as any;
+    const last = wire[wire.length - 1];
     const self = f.sql.prepare("SELECT id FROM users WHERE is_local_self=1").get() as {
       id: string;
     };
@@ -1106,16 +1201,24 @@ async function snapshotCurrencyRecovery() {
       // An unrelated setting cannot use this narrowly scoped field, even if
       // it was correctly signed. The tail overlap is normal and idempotent.
       enabled_currency_events: [wire[2], wire[1]],
-      bill_link_events: [wire[3], wire[1], wire[0]],
+      bill_link_events: [...wire.slice(3), wire[1], wire[0]],
       events: [wire[2], wire[3]],
       snapshot_server_seq: 500,
       generated_at_ms: Date.now(),
-      hlc_last: wire[2].hlc,
+      hlc_last: last.hlc,
     };
     await restore.restoreFromSnapshot(snapshot, { localSelfId: self.id, setActiveDefault: false });
+    const expectedSettings = {
+      enabled_currencies: '["AFN","EUR"]',
+      share_bill_links: "false",
+      bill_language: "fa",
+      bill_message_en: "",
+      bill_message_fa: "سلام",
+      bill_message_ps: "سلامونه",
+    };
     assert.deepEqual(
       f.values(),
-      { enabled_currencies: '["AFN","EUR"]', share_bill_links: "false" },
+      expectedSettings,
       "pre-cursor explicit choices survive without republishing other settings",
     );
     assert.equal(
@@ -1123,12 +1226,17 @@ async function snapshotCurrencyRecovery() {
       false,
       "a pre-cursor OFF survives reinstall recovery",
     );
+    assert.deepEqual(
+      await f.billLinks.getBillPreferences(vault.id),
+      { language: "fa", messages: { fa: "سلام", ps: "سلامونه" } },
+      "a fresh device recovers signed language, messages and resets",
+    );
     assert.equal(cursor, 500, "the normal snapshot cursor still skips old history");
     assert.ok(
       received.every(
         (event) =>
           event.event_type !== "vault_setting_set" ||
-          ["enabled_currencies", "share_bill_links"].includes(event.payload.key),
+          Object.hasOwn(expectedSettings, event.payload.key),
       ),
     );
     const enabled = received.find((event) => event.event_id === wire[2].event_id)!;
@@ -1143,7 +1251,11 @@ async function snapshotCurrencyRecovery() {
       wire[2].event_sig_b64,
       "restore forwards the original signature unchanged",
     );
-    assert.equal(f.count("event_log"), 3, "tail overlap does not duplicate signed settings");
+    assert.equal(
+      f.count("event_log"),
+      wire.length - 1,
+      "tail overlap does not duplicate signed settings",
+    );
     const historical = f.sql
       .prepare("SELECT * FROM entries WHERE id='historical-usd'")
       .get() as any;
@@ -1171,8 +1283,8 @@ async function snapshotCurrencyRecovery() {
     const newer = {
       ...enabled,
       event_id: randomUUID(),
-      author_seq: (billLink.author_seq ?? 0) + 1,
-      hlc: { ...enabled.hlc, pms: enabled.hlc.pms + 10 },
+      author_seq: (last.author_seq ?? 0) + 1,
+      hlc: { ...last.hlc, pms: last.hlc.pms + 10 },
       payload: { key: "enabled_currencies", value: '["AFN"]' },
     } as LedgerEvent;
     newer.event_sig_b64 = await f.signature.signEvent(newer, async (bytes) =>

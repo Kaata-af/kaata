@@ -61,7 +61,8 @@ import {
 } from "../../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { fonts, sansLineHeight } from "../../lib/fonts";
-import { getShareLangPref, resolveShareLang, t, tIn, type LocaleCode } from "../../lib/i18n";
+import { getBillLanguage } from "../../lib/bill-link-settings";
+import { resolveShareLang, t, tIn, type LocaleCode } from "../../lib/i18n";
 import { icon, radius } from "../../lib/tokens";
 import { useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
 import { useLedgerRefresh } from "../../lib/ledger-events";
@@ -170,7 +171,7 @@ export default function VaultInviteScreen() {
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileFailed, setProfileFailed] = useState(false);
   const [profileAttempt, setProfileAttempt] = useState(0);
-  // Message-language picker for the invite share, when share_lang_pref = 'ask'.
+  // Message-language picker for the invite share, when bill language is 'ask'.
   const [askLangVisible, setAskLangVisible] = useState(false);
   // Re-entry guard: the ask-sheet rows stay tappable through the 220ms exit
   // animation, so a double-tap would otherwise fire Share.share twice.
@@ -629,7 +630,7 @@ export default function VaultInviteScreen() {
   async function onShare() {
     if (!result || !viewSession || !currentView()) return;
     try {
-      const pref = await getShareLangPref();
+      const pref = await getBillLanguage(vaultId);
       await applyForCurrentSession(viewSession, async () => {
         if (currentView() && pref === "ask") setAskLangVisible(true);
       });
@@ -1008,7 +1009,7 @@ export default function VaultInviteScreen() {
         onCancel={() => setConfirmation(null)}
       />
 
-      {/* Per-send message-language picker (share_lang_pref = 'ask'). */}
+      {/* Per-send message-language picker (bill language is 'ask'). */}
       <OptionSheet
         visible={viewCurrent && askLangVisible}
         title={t("share.askLang.title")}

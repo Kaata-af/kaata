@@ -2,6 +2,7 @@ import { BACKEND_URL } from "../env";
 import type { Lang } from "./language";
 import { parseSharedLedger, type MultiCurrencyBill, type SharedEntry } from "./shared-ledger";
 import { getWebSession, isSameWebSession, type WebSession } from "./web-auth";
+import { sameBillSettings, webBillSettings, type WebBillSettings } from "./web-bill-settings";
 import { getWebLedger, type WebLedger, type WebPerson } from "./web-ledger";
 import { webAmountMinor } from "./web-ledger-protocol";
 
@@ -141,6 +142,7 @@ export async function createWebBillLink(
   reviewed: MultiCurrencyBill,
   signal: AbortSignal,
   expectedPhone?: string | null,
+  expectedSettings?: WebBillSettings,
 ): Promise<string> {
   function ensureCurrent() {
     signal.throwIfAborted();
@@ -168,6 +170,8 @@ export async function createWebBillLink(
   ensureCurrent();
   if (ledger.vault_id !== vaultID || ledger.bill_links_enabled !== true)
     throw new WebBillError("unavailable");
+  if (expectedSettings && !sameBillSettings(expectedSettings, webBillSettings(ledger)))
+    throw new WebBillError("stale");
   if (
     expectedPhone !== undefined &&
     ledger.people.find((person) => person.relationship_id === personID)?.phone_e164 !==

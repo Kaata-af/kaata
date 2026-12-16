@@ -4076,7 +4076,6 @@ const accountModule = load<{ default: () => unknown }>("../../app/account", {
   "../lib/fonts": { fonts: {} },
   "../lib/i18n": {
     getLocale: () => accountLocale,
-    getShareLangPref: async () => "auto",
     setLocale: () => {},
     t: keyT,
   },
@@ -4435,7 +4434,7 @@ componentTest("account: global notifications have one home in Profile settings",
 });
 
 componentTest(
-  "account: language and message choices include Pashto with localized country names",
+  "account: app language includes Pashto and bill preferences stay in Kaata settings",
   async () => {
     for (const locale of ["en", "fa", "ps"] as const) {
       const tree = await openAccount({ locale, country: "DE", me: accountMeOf(["email"]) });
@@ -4447,12 +4446,12 @@ componentTest(
         ["system", "en", "fa", "ps"],
       );
       assert.equal(language.props.isRTL, locale !== "en");
-      const message = tree.find(
-        (node) => node.type === "OptionSheet" && node.props.title === "settings.messageLang.label",
-      )!;
-      assert.deepEqual(
-        message.props.options.map((option: any) => option.key),
-        ["auto", "ask", "fa", "ps", "en"],
+      assert.equal(
+        tree.some((node) =>
+          [node.props.title, node.props.label].includes("settings.messageLang.label"),
+        ),
+        false,
+        "Bill preferences belong to the Kaata",
       );
       const country = tree.find(
         (node) => node.type === "NavRow" && node.props.label === "preferences.country.label",

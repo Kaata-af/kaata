@@ -96,6 +96,7 @@ export type Direction = "collect" | "pay";
 export type Self = {
   user_id: string;
   name: string;
+  kaata_name?: string | null;
   shop_name: string | null;
   phone: string | null;
 };

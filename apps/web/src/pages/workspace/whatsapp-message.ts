@@ -1,5 +1,6 @@
 import type { Lang } from "../../lib/language";
-import { metalUnitLabel } from "../../lib/mobile-domain";
+import { defaultBillTemplate, metalUnitLabel, renderBillTemplate } from "../../lib/mobile-domain";
+import type { MultiCurrencyBill } from "../../lib/shared-ledger";
 import type { WebPerson } from "../../lib/web-ledger";
 import { normalizeWebPhone } from "../../lib/web-ledger-protocol";
 import { money, type CurrencyBalance } from "./model";
@@ -9,7 +10,6 @@ const copy = {
     greeting: "Salaam {name}.",
     theyOweHeader: "Your kaata at {shop}:",
     theyOweAmount: "🔴 You owe: −{amount} {currency}",
-    closing: "Let me know if you have any questions.",
     youOweHeader: "Our kaata:",
     youOweAmount: "🟢 I owe you: +{amount} {currency}",
     settled: "🤝 Settled.",
@@ -23,7 +23,6 @@ const copy = {
     greeting: "سلام {name}.",
     theyOweHeader: "کاتای شما با {shop}:",
     theyOweAmount: "🔴 قرض شما: −{amount} {currency}",
-    closing: "اگر سوالی داشتید، خوش می‌شوم کمک کنم.",
     youOweHeader: "کاتای ما:",
     youOweAmount: "🟢 قرضدار تان هستم: +{amount} {currency}",
     settled: "🤝 حساب ما تصفیه شد.",
@@ -37,7 +36,6 @@ const copy = {
     greeting: "سلام {name}.",
     theyOweHeader: "له {shop} سره ستاسو کاټه:",
     theyOweAmount: "🔴 ستاسو پور: −{amount} {currency}",
-    closing: "که کومه پوښتنه لرئ، راته ووایاست.",
     youOweHeader: "زموږ کاټه:",
     youOweAmount: "🟢 ستاسو پر ما پور: +{amount} {currency}",
     settled: "🤝 تصفیه شو.",
@@ -58,6 +56,7 @@ type ReminderDetails = {
   person: Pick<WebPerson, "name" | "phone_e164">;
   shop: string;
   balances: readonly CurrencyBalance[];
+  template?: string;
 };
 
 type WhatsAppReminder = ReminderDetails & {
@@ -69,9 +68,15 @@ function format(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? "");
 }
 
-export function whatsAppReminderBody({ lang, person, shop, balances }: ReminderDetails): string {
+export function whatsAppReminderBody({
+  lang,
+  person,
+  shop,
+  balances,
+  template,
+}: ReminderDetails): string {
   const c = copy[lang];
-  const lines = [format(c.greeting, { name: person.name }), ""];
+  const lines: string[] = [];
 
   function balanceLine({ balance, currency: code }: CurrencyBalance) {
     const currency = metalUnitLabel(code);
@@ -96,8 +101,13 @@ export function whatsAppReminderBody({ lang, person, shop, balances }: ReminderD
   } else {
     lines.push(format(c.theyOweHeader, { shop }), ...balances.map(balanceLine));
   }
-  lines.push("", balances.some(({ balance }) => balance !== 0n) ? c.closing : c.settledCta);
-  return lines.join("\n");
+  if (!template?.trim() && balances.every(({ balance }) => balance === 0n))
+    return [format(c.greeting, { name: person.name }), "", ...lines, "", c.settledCta].join("\n");
+  return renderBillTemplate(template?.trim() || defaultBillTemplate(lang), {
+    name: person.name,
+    kaata: shop,
+    balances: lines.join("\n"),
+  });
 }
 
 // Keep generated links outside the editable text. Only the balance message
@@ -126,4 +136,27 @@ export function whatsAppReminderURL(draft: WhatsAppReminder): string {
   // wa.me's redirect can turn valid four-byte emoji into U+FFFD.
   // Use its destination directly for both addressed and unaddressed drafts.
   return "https://api.whatsapp.com/send/?" + query.toString().replace(/\+/g, "%20");
+}
+
+// Preserve the plain-link share when no template is configured. A custom
+// message uses the exact statement reviewed, even after the ledger refreshes.
+export function whatsAppBillURL(
+  bill: MultiCurrencyBill,
+  lang: Lang,
+  url: string,
+  template?: string,
+) {
+  if (!template?.trim()) return `https://wa.me/?text=${encodeURIComponent(url)}`;
+  return whatsAppReminderURL({
+    lang,
+    person: { name: bill.person, phone_e164: null },
+    shop: bill.shop,
+    balances: bill.currencies.map(({ currency, balance }) => ({
+      currency,
+      // buildWebBill verifies the minor-unit round trip for every balance.
+      balance: BigInt(Math.round(balance * 100)),
+    })),
+    bill: { status: "ready", url },
+    template,
+  });
 }

@@ -1237,7 +1237,7 @@ const en = {
   "settings.calendar.hint.auto": "Follows your language",
   "settings.calendar.changed": "Calendar updated.",
   "settings.messageLang.label": "Message language",
-  "settings.messageLang.hint": "For WhatsApp messages and the shared ledger link.",
+  "settings.messageLang.hint": "For bills, reminders and invitations.",
   "settings.messageLang.option.auto": "App language",
   "settings.messageLang.option.ask": "Ask every time",
   "settings.messageLang.changed": "Message language updated.",
@@ -2077,8 +2077,19 @@ const en = {
   "vaultSettings.currencies.hint":
     "Choose currencies for new tallies. Tap a star to set the default. Existing tallies keep their currency.",
   "vaultSettings.currencies.default": "Default currency",
+  "vaultSettings.section.bills": "Bills",
+  "vaultSettings.billMessage.label": "Default message",
+  "vaultSettings.billMessage.hint": "Edit the WhatsApp reminder for this Kaata.",
+  "vaultSettings.billMessage.help": "Choose a language to edit. Balances are added automatically if you leave them out.",
+  "vaultSettings.billMessage.name": "Customer name",
+  "vaultSettings.billMessage.kaata": "Kaata name",
+  "vaultSettings.billMessage.balances": "Balances",
+  "vaultSettings.billMessage.preview": "Example message",
+  "vaultSettings.billMessage.saved": "Default WhatsApp message updated",
+  "vaultSettings.billMessage.changed": "Someone changed this message. Reopen the editor to see the latest version.",
+  "vaultSettings.billMessage.invalid": "Enter a message of up to {max} characters.",
   "vaultSettings.billLinks.label": "Send bill links",
-  "vaultSettings.billLinks.hint": "Turn off for balance-only WhatsApp messages.",
+  "vaultSettings.billLinks.hint": "Anyone with the link can read the bill and its notes. Turning this off stops new links.",
   "vaultSettings.billLinks.saved": "Bill links updated",
   "vaultSettings.billLinks.enabled": "Bill links enabled",
   "vaultSettings.billLinks.disabled": "Bill links disabled",
@@ -4153,7 +4164,7 @@ const fa: Partial<Record<Key, string>> = {
   "settings.calendar.hint.auto": "از زبان شما پیروی می‌کند",
   "settings.calendar.changed": "تقویم تغییر کرد.",
   "settings.messageLang.label": "زبان پیام",
-  "settings.messageLang.hint": "برای پیام‌های واتساپ و لینک کاتا.",
+  "settings.messageLang.hint": "برای بیل‌ها، یادآوری‌ها و دعوت‌ها.",
   "settings.messageLang.option.auto": "زبان برنامه",
   "settings.messageLang.option.ask": "هر بار پرسیده شود",
   "settings.messageLang.changed": "زبان پیام تغییر کرد.",
@@ -4820,8 +4831,19 @@ const fa: Partial<Record<Key, string>> = {
   "vaultSettings.currencies.hint":
     "ارزهای ثبت‌های تازه را انتخاب کنید. برای تعیین ارز پیش‌فرض، ستاره را بزنید. ثبت‌های قبلی ارز خود را نگه می‌دارند.",
   "vaultSettings.currencies.default": "ارز پیش‌فرض",
+  "vaultSettings.section.bills": "بیل‌ها",
+  "vaultSettings.billMessage.label": "پیام پیش‌فرض واتساپ",
+  "vaultSettings.billMessage.hint": "متن پیام به مشتریان این کاتا را ویرایش کنید.",
+  "vaultSettings.billMessage.help": "زبان پیام را برای ویرایش انتخاب کنید. اگر بیلانس‌ها را نگذارید، خودکار اضافه می‌شوند.",
+  "vaultSettings.billMessage.name": "نام مشتری",
+  "vaultSettings.billMessage.kaata": "نام کاتا",
+  "vaultSettings.billMessage.balances": "بیلانس‌ها",
+  "vaultSettings.billMessage.preview": "نمونهٔ پیام",
+  "vaultSettings.billMessage.saved": "پیام پیش‌فرض واتساپ به‌روز شد",
+  "vaultSettings.billMessage.changed": "این پیام تغییر کرده است. برای دیدن متن تازه، دوباره آن را باز کنید.",
+  "vaultSettings.billMessage.invalid": "پیامی تا {max} نویسه وارد کنید.",
   "vaultSettings.billLinks.label": "ارسال لینک بیل",
-  "vaultSettings.billLinks.hint": "با خاموش کردن، فقط بیلانس‌ها در واتساپ فرستاده می‌شوند.",
+  "vaultSettings.billLinks.hint": "هر کسی که لینک را دارد، بیل و یادداشت‌های آن را می‌بیند. با خاموش کردن، لینک تازه فرستاده نمی‌شود.",
   "vaultSettings.billLinks.saved": "تنظیم لینک بیل به‌روز شد",
   "vaultSettings.billLinks.enabled": "ارسال لینک بیل فعال شد",
   "vaultSettings.billLinks.disabled": "ارسال لینک بیل غیرفعال شد",
@@ -6092,7 +6114,7 @@ const ps: Record<Key, string> = {
   "settings.calendar.hint.auto": "ستاسو د ژبې له مخې ټاکل کېږي",
   "settings.calendar.changed": "کلیز بدل شو.",
   "settings.messageLang.label": "د پیغام ژبه",
-  "settings.messageLang.hint": "د واټس‌اپ پیغامونو او د شریک حساب کتاب د لینک لپاره.",
+  "settings.messageLang.hint": "د بلونو، یادونو او بلنو لپاره.",
   "settings.messageLang.option.auto": "د اپ ژبه",
   "settings.messageLang.option.ask": "هر ځل پوښتنه وکړئ",
   "settings.messageLang.changed": "د پیغام ژبه بدله شوه.",
@@ -7802,8 +7824,19 @@ const ps: Record<Key, string> = {
   "vaultSettings.currencies.hint":
     "د نوو راکړو ورکړو اسعار وټاکئ. د اصلي اسعارو لپاره ستوری ووهئ. پخوانۍ راکړې ورکړې خپل اسعار ساتي.",
   "vaultSettings.currencies.default": "اصلي اسعار",
+  "vaultSettings.section.bills": "بلونه",
+  "vaultSettings.billMessage.label": "د واټساپ اصلي پیغام",
+  "vaultSettings.billMessage.hint": "د دې کاټې پېرېدونکو ته د پیغام متن سم کړئ.",
+  "vaultSettings.billMessage.help": "د سمون لپاره د پیغام ژبه وټاکئ. که بیلانسونه پرېږدئ، په خپله ورزیاتېږي.",
+  "vaultSettings.billMessage.name": "د پېرېدونکي نوم",
+  "vaultSettings.billMessage.kaata": "د کاټې نوم",
+  "vaultSettings.billMessage.balances": "بیلانسونه",
+  "vaultSettings.billMessage.preview": "د پیغام بېلګه",
+  "vaultSettings.billMessage.saved": "د واټساپ اصلي پیغام تازه شو",
+  "vaultSettings.billMessage.changed": "دا پیغام بدل شوی. د نوي متن لیدلو لپاره یې بیا پرانیزئ.",
+  "vaultSettings.billMessage.invalid": "تر {max} تورو پورې یو پیغام ولیکئ.",
   "vaultSettings.billLinks.label": "د بشپړ حساب لینک",
-  "vaultSettings.billLinks.hint": "بند یې کړئ چې په واټساپ کې یوازې بیلانسونه ولېږل شي.",
+  "vaultSettings.billLinks.hint": "هر څوک چې لینک لري، بل او یادښتونه یې لیدلی شي. په بندولو سره یې نوی لینک نه لېږل کېږي.",
   "vaultSettings.billLinks.saved": "د حساب د لینک امستنې تازه شوې",
   "vaultSettings.billLinks.enabled": "د حساب لینکونه فعال شول",
   "vaultSettings.billLinks.disabled": "د حساب لینکونه بند شول",
@@ -8136,11 +8169,11 @@ export function setLocale(pref: LocalePref): void {
 // ---- Message language (share pipeline) ----
 // Outgoing messages (WhatsApp ledger ping, invite link) and the shared-ledger
 // web page can be in a different language than the app UI — most shopkeepers
-// keep the app in English but message customers in Dari. Preference lives in
-// app_meta under "share_lang_pref":
+// keep the app in English but message customers in Dari. The device's old
+// "share_lang_pref" is a fallback until this Kaata saves a language.
 //   'auto' — follow the app language (default; the pre-setting behavior)
 //   'ask'  — a picker sheet asks before every send
-//   'en' / 'fa' — always that language
+//   'en' / 'fa' / 'ps' — always that language
 export type ShareLangPref = "auto" | "ask" | LocaleCode;
 
 export async function getShareLangPref(): Promise<ShareLangPref> {

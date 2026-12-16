@@ -13,6 +13,7 @@ import {
 import { PersonPane } from "./PersonPane";
 import { TransferDialog } from "./TransferDialog";
 import { EntryHistory } from "./EntryHistory";
+import { WebVaultSettings } from "./WebVaultSettings";
 
 const person: WebPerson = {
   relationship_id: "customer",
@@ -80,9 +81,46 @@ test("scope changes invalidate stale ledgers even if the preset and vault did no
   assert.equal(hideWebTotals({ ...book, visibility: { ...full, own_entries_only: true } }), true);
 });
 
+test("the bill editor is scoped to live full-access Kaata settings for owners and managers", () => {
+  function render(ledger: WebLedger) {
+    return renderToStaticMarkup(
+      <I18nProvider>
+        <WebVaultSettings
+          vault={{ ...ledger, members_count: 2 }}
+          ledger={ledger}
+          online
+          onClose={() => {}}
+          onSaveBills={async () => {}}
+          onRename={async () => {}}
+        />
+      </I18nProvider>,
+    );
+  }
+  const configured = {
+    ...book,
+    can_manage_bill_settings: true,
+    bill_language: "ps" as const,
+    bill_messages: { ps: "مننه {name}" },
+  };
+  for (const role of ["manager", "owner"] as const) {
+    const ledger = { ...configured, role };
+    assert.match(render(ledger), /مننه \{name\}/);
+    assert.doesNotMatch(render({ ...ledger, can_manage_bill_settings: false }), /مننه \{name\}/);
+    assert.doesNotMatch(render({ ...ledger, archived_at_ms: 1 }), /مننه \{name\}/);
+    assert.doesNotMatch(render({ ...ledger, visibility: restricted }), /مننه \{name\}/);
+  }
+  for (const role of ["clerk", "viewer", "editor"] as const) {
+    assert.doesNotMatch(render({ ...configured, role }), /مننه \{name\}/);
+  }
+});
+
 test("a limited clerk can record entries without balances, exports, or customer tools", () => {
   const ledger = privateWebLedger({
     ...book,
+    bill_language: "ps",
+    bill_messages: { ps: "مننه" },
+    bill_links_enabled: true,
+    can_manage_bill_settings: true,
     permissions: ["entry.create"],
     visibility: restricted,
     entries: [...book.entries, { ...book.entries[0], id: "other", relationship_id: "shared" }],
@@ -92,6 +130,10 @@ test("a limited clerk can record entries without balances, exports, or customer 
   assert.equal(canCreateInWebBook({ ...ledger, role: "viewer" }, "entry.create"), false);
   assert.equal(ledger.people.length, 1);
   assert.equal(ledger.people[0].note, undefined);
+  assert.equal(ledger.bill_messages, undefined);
+  assert.equal(ledger.bill_language, undefined);
+  assert.equal(ledger.bill_links_enabled, false);
+  assert.equal(ledger.can_manage_bill_settings, false);
   assert.equal(ledger.entries.length, 1);
   const noop = () => {};
   const html = renderToStaticMarkup(

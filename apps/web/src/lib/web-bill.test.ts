@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseSharedLedger } from "./shared-ledger";
 import { buildWebBill, createWebBillLink } from "./web-bill";
+import { resolveBillLanguage, validBillMessage, webBillSettings } from "./web-bill-settings";
 import { clearWebSession, type WebSession } from "./web-auth";
 import type { WebEntry, WebLedger, WebPerson } from "./web-ledger";
 
@@ -100,6 +101,23 @@ test("private bills preserve independent currencies, both dates, and customer-fa
   assert.deepEqual(parseSharedLedger(JSON.parse(body)), bill);
 });
 
+test("bill language defaults to the app, supports fixed languages and defers ask to the sender", () => {
+  assert.equal(resolveBillLanguage(undefined, "fa"), "fa");
+  assert.equal(resolveBillLanguage("auto", "ps"), "ps");
+  assert.equal(resolveBillLanguage("ask", "fa"), null);
+  for (const lang of ["en", "ps", "fa"] as const) {
+    assert.equal(resolveBillLanguage(lang, "en"), lang);
+  }
+});
+
+test("the editor requires a nonblank template and counts Unicode characters", () => {
+  for (const value of ["", " \n\t ", "\u0000", "bad\udc00", "🙂".repeat(1001)]) {
+    assert.equal(validBillMessage(value), false);
+  }
+  assert.equal(validBillMessage("🙂".repeat(1000)), true);
+  assert.equal(validBillMessage("سلام {name}"), true);
+});
+
 test("partial shared histories and amounts the bill format cannot represent are refused", () => {
   const book = ledger();
   book.people = [{ ...customer, read_only_reason: "shared_tab" }];
@@ -174,8 +192,18 @@ test("publication requires a fresh authorized read of the exact preview and hono
     assert.deepEqual(JSON.parse(String(init?.body)), reviewed);
     return Response.json({ token, url: responseURL, bill_version: 2 });
   }) as typeof fetch;
+  const settings = webBillSettings(book);
   const publish = () =>
-    createWebBillLink(session, book.vault_id, customer.relationship_id, "en", reviewed, signal);
+    createWebBillLink(
+      session,
+      book.vault_id,
+      customer.relationship_id,
+      "en",
+      reviewed,
+      signal,
+      undefined,
+      settings,
+    );
 
   assert.equal(await publish(), link);
   assert.deepEqual(requests.splice(0), [
@@ -200,6 +228,11 @@ test("publication requires a fresh authorized read of the exact preview and hono
   );
   assert.deepEqual(requests.splice(0), ["/v1/shared/capabilities", "/v1/sync/ledger"]);
   book.people[0] = { ...book.people[0], phone_e164: previousPhone };
+
+  book.bill_messages = { en: "Updated while reviewing" };
+  await assert.rejects(publish(), { message: "stale" });
+  assert.deepEqual(requests.splice(0), ["/v1/shared/capabilities", "/v1/sync/ledger"]);
+  delete book.bill_messages;
 
   responseURL = `https://kaata.af.evil.example/v2/${token}`;
   await assert.rejects(publish(), { message: "publish_failed" });

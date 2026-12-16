@@ -27,6 +27,7 @@ import {
   retryPendingWebWrite,
   listWebVaults,
   renameWebVault,
+  updateWebBillSettings,
   type WebLedger,
   type WebVault,
 } from "../../lib/web-ledger";
@@ -816,7 +817,27 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
         <WebVaultSettings
           key={selectedVault.vault_id}
           vault={selectedVault}
+          ledger={ledger}
           online={online && !error && !pending}
+          onSaveBills={
+            canConfigure
+              ? async (value) => {
+                  const current = () =>
+                    activeVault.current === ledger.vault_id &&
+                    isSameWebSession(getWebSession(), session);
+                  if (!current())
+                    throw new WebApiError("The selected kaata changed.", 409, "stale_bills");
+                  try {
+                    await updateWebBillSettings(ledger, value);
+                  } finally {
+                    if (current()) {
+                      setPending(hasPendingWebWrite());
+                      await refresh(ledger.vault_id);
+                    }
+                  }
+                }
+              : undefined
+          }
           onClose={() => {
             setToolsDialog(null);
             setPending(hasPendingWebWrite());

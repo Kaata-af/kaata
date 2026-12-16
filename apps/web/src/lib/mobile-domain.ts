@@ -1,6 +1,12 @@
 // These modules are platform-independent release logic. Both clients use the
 // same currency catalog and exact calculator instead of maintaining two rules.
 export {
+  BILL_MESSAGE_MAX,
+  defaultBillTemplate,
+  renderBillTemplate,
+  type BillLanguage,
+} from "../../../mobile/lib/bill-template";
+export {
   metalUnitLabel,
   isFineMetal,
   fineMetalWeight,

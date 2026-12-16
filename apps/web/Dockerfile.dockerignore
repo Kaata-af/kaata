@@ -24,6 +24,7 @@
 !apps/mobile/lib/tabs/
 !apps/mobile/lib/tabs/types.ts
 !apps/mobile/lib/balance-check.ts
+!apps/mobile/lib/bill-template.ts
 !apps/mobile/lib/metal-weight.ts
 !apps/mobile/lib/group-memberships.ts
 

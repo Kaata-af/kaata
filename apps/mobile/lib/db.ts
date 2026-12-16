@@ -4242,7 +4242,8 @@ export async function getLocalSelf(): Promise<Self | null> {
       `SELECT u.id            AS user_id,
               u.display_name  AS name,
               u.phone_e164    AS phone,
-              COALESCE(sp.shop_name, v.name) AS shop_name
+              COALESCE(sp.shop_name, v.name) AS shop_name,
+              v.name AS kaata_name
        FROM users u
        LEFT JOIN shop_profile sp ON sp.vault_id = ?
        LEFT JOIN vaults v        ON v.id = ?

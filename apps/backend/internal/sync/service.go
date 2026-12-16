@@ -440,9 +440,16 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 				continue
 			}
 		}
-		if err := validateCurrencyPayload(ev); err != nil {
+		var vss vaultSettingSetPayload
+		var payloadErr error
+		if ev.EventType == EventVaultSettingSet {
+			vss, payloadErr = decodeVaultSetting(ev.Payload)
+		} else {
+			payloadErr = validateCurrencyPayload(ev)
+		}
+		if payloadErr != nil {
 			reason := "invalid_currency"
-			if errors.Is(err, errInvalidReceiptMethod) {
+			if errors.Is(payloadErr, errInvalidReceiptMethod) || errors.Is(payloadErr, errInvalidBillSetting) {
 				reason = "invalid_payload"
 			}
 			rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: reason})
@@ -673,21 +680,26 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			eventActor = *ev.ActorAccountID
 		}
 		policyActor := in.AccountID
-		if isTallyNoteEvent(ev.EventType) {
+		if isTallyNoteEvent(ev.EventType) || isBillTextSetting(vss.Key) {
 			author := accountUUID
 			if storedActor != nil {
 				author = *storedActor
 			}
-			refusal, err := admitTallyNote(ctx, tx, vaultUUID, author, &ev)
+			var refusal *RejectedEvent
+			if isTallyNoteEvent(ev.EventType) {
+				refusal, err = admitTallyNote(ctx, tx, vaultUUID, author, &ev)
+			} else {
+				refusal, err = admitBillSetting(ctx, tx, vaultUUID, author, vaultAnchor, &ev)
+			}
 			if err != nil {
-				return nil, fmt.Errorf("tally note admission: %w", err)
+				return nil, fmt.Errorf("%s admission: %w", ev.EventType, err)
 			}
 			if refusal != nil {
 				rejected = append(rejected, *refusal)
 				continue
 			}
-			// Only notes can relay a different actor. Admission authenticated
-			// that author and device before we read their current policy.
+			// Admission authenticated the author and device. Use that author's
+			// permissions even when another member relayed the signed event.
 			policyActor = author.String()
 			if policyActor != in.AccountID {
 				var restricted bool
@@ -972,12 +984,17 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		// and out-of-order delivery), matching the mobile applier
 		// (lib/projection/vault_settings.ts). Empty/non-numeric value clears it
 		// (unarchived); a numeric ms value sets it.
-		if ev.EventType == "vault_setting_set" {
-			var vss struct {
-				Key string `json:"key"`
-			}
-			if json.Unmarshal(ev.Payload, &vss) != nil {
-				vss.Key = ""
+		if ev.EventType == EventVaultSettingSet {
+			if isBillTextSetting(vss.Key) || vss.Key == "share_bill_links" {
+				// Log the changed field once per accepted event, never the
+				// private message or any previous template contents.
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO vault_audit_log (vault_id, actor_id, kind, payload, occurred_at)
+					VALUES ($1, $2, 'vault_settings_updated', jsonb_build_object('key', $3::text),
+					        to_timestamp($4::bigint / 1000.0))
+				`, vaultUUID, eventActor, vss.Key, ev.HLC.PhysicalMS); err != nil {
+					return nil, fmt.Errorf("audit bill settings: %w", err)
+				}
 			}
 			switch vss.Key {
 			case "archived_at":

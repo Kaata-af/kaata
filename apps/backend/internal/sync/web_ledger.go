@@ -88,6 +88,9 @@ type WebLedger struct {
 	People                 []WebLedgerPerson      `json:"people"`
 	CustomerGroups         []WebCustomerGroup     `json:"customer_groups"`
 	BillLinksEnabled       bool                   `json:"bill_links_enabled"`
+	CanManageBillSettings  bool                   `json:"can_manage_bill_settings,omitempty"`
+	BillLanguage           string                 `json:"bill_language,omitempty"`
+	BillMessages           map[string]string      `json:"bill_messages,omitempty"`
 	Entries                []WebLedgerEntry       `json:"entries"`
 	SharedPrivateEntries   []WebLedgerEntry       `json:"shared_private_entries"`
 	IncompletePeople       int                    `json:"incomplete_people"`
@@ -275,6 +278,15 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 			return nil, err
 		}
 	} else {
+		// Full access can still carry a custom manager role that forbids
+		// settings changes. Advertise editing only when the push gate allows it.
+		view.CanManageBillSettings = archivedAt == nil && view.Role == "owner"
+		if archivedAt == nil && view.Role == "manager" {
+			view.CanManageBillSettings, err = rolepolicy.Allows(ctx, tx, vaultID, accountID, rolepolicy.VaultSettings)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if err := populateWebLedger(view, &projection, events, linked); err != nil {
 			return nil, err
 		}
@@ -333,6 +345,7 @@ func populateLimitedLedger(view *WebLedger, p *Projection, events []LedgerEvent,
 	view.HLCLast = HLC{PMS: time.Now().UnixMilli(), DID: installID}
 	view.CreditBalancesComplete = false
 	view.BillLinksEnabled = false
+	view.CanManageBillSettings = false
 	if !showTotals {
 		for i := range view.People {
 			view.People[i].IsSettled = nil
@@ -352,6 +365,16 @@ func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, lin
 	// accounts still explicitly carry shared_tab and must not be treated as zero.
 	view.CreditBalancesComplete = true
 	view.BillLinksEnabled = p.VaultSettings["share_bill_links"] != "false"
+	view.BillLanguage = p.VaultSettings["bill_language"]
+	view.BillMessages = nil
+	for _, language := range []string{"en", "fa", "ps"} {
+		if template := p.VaultSettings["bill_message_"+language]; strings.TrimSpace(template) != "" {
+			if view.BillMessages == nil {
+				view.BillMessages = make(map[string]string)
+			}
+			view.BillMessages[language] = template
+		}
+	}
 	view.CustomerGroups = []WebCustomerGroup{}
 	activeGroups := make(map[string]bool, len(p.CustomerGroups))
 	for _, group := range p.CustomerGroups {

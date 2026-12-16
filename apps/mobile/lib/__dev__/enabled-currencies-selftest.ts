@@ -203,6 +203,8 @@ function fixture() {
     "./currency-scope": scope,
   }) as typeof import("../vault-router");
   const billLinks = compileUI("../bill-link-settings", {
+    "./i18n": { getShareLangPref: async () => "auto" },
+    "./bill-template": require("../bill-template"),
     "./auth": auth,
     "./db-tx": dbTx,
     "./event-log": eventLog,
@@ -343,6 +345,7 @@ function fixture() {
     "ConfirmDialog",
     "CurrencyPickerSheet",
     "FormField",
+    "BillMessageEditor",
     "OptionSheet",
     "ScreenLoading",
   ];
@@ -745,6 +748,41 @@ async function checkBillLinkSettings() {
   {
     const f = fixture();
     await load(f);
+    const row = (label: string) =>
+      nodes(f.hooks.tree).find((n) => n.type === "NavRow" && n.props.label === label)!.props;
+    const languageRow = () => row("settings.messageLang.label");
+    const messageRow = () => row("vaultSettings.billMessage.label");
+    assert.ok(nodes(f.hooks.tree).some((n) => n.props.label === "vaultSettings.section.bills"));
+    assert.equal(languageRow().trailing, "settings.messageLang.option.auto");
+    languageRow().onPress();
+    f.hooks.render();
+    const picker = nodes(f.hooks.tree).find((n) => n.type === "OptionSheet" && n.props.visible)!;
+    assert.deepEqual(picker.props.options.map((o: any) => o.key), ["auto", "ask", "fa", "ps", "en"]);
+    picker.props.onSelect("ps");
+    picker.props.onSelect("en");
+    await settle(f);
+    assert.equal(languageRow().trailing, "settings.language.option.ps");
+    assert.equal(f.authored.length, 1);
+    assert.deepEqual(f.authored[0].payload, { key: "bill_language", value: "ps" });
+    messageRow().onPress();
+    f.hooks.render();
+    const editor = nodes(f.hooks.tree).find((n) => n.type === "BillMessageEditor")!.props;
+    assert.equal(editor.initialLanguage, "ps");
+    await editor.onSave("ps", "سلام {name}", "");
+    editor.onSaved();
+    await settle(f);
+    assert.deepEqual(await f.billLinks.getBillPreferences("v"), {
+      language: "ps",
+      messages: { ps: "سلام {name}" },
+    });
+    assert.equal(f.toasts.at(-1), "vaultSettings.billMessage.saved");
+    assert.equal(nodes(f.hooks.tree).some((n) => n.type === "BillMessageEditor"), false);
+    close(f);
+  }
+
+  {
+    const f = fixture();
+    await load(f);
     assert.equal(await f.billLinks.getBillLinksEnabled("v"), true);
     assert.equal(
       toggle(f).props.value,
@@ -848,6 +886,9 @@ async function checkBillLinkSettings() {
     f.setRole("viewer");
     f.hooks.render();
     assert.equal(toggle(f).props.disabled, true);
+    for (const label of ["settings.messageLang.label", "vaultSettings.billMessage.label"]) {
+      assert.equal(nodes(f.hooks.tree).find((n) => n.props.label === label)!.props.disabled, true);
+    }
     assert.equal(toggle(f).props.accessibilityState.disabled, true);
     retainedChange(false);
     await settle(f);

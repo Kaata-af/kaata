@@ -1,5 +1,6 @@
 import { Linking } from "react-native";
 import { getBackendUrl } from "./api";
+import { renderBillTemplate } from "./bill-template";
 import { getEffectiveCalendar, getQamariOffset } from "./calendar";
 import { getCurrentCurrencyCode, getCurrencyLabel } from "./currency";
 import { assertSingleCurrency } from "./currency-totals";
@@ -33,7 +34,7 @@ function buildSharedLedger(args: {
 }): object {
   return {
     v: 1,
-    shop: args.self?.shop_name ?? args.self?.name ?? "Kaata",
+    shop: billSenderName(args.self),
     person: args.person.name,
     currency: args.currencyLabel,
     currency_code: args.currencyCode,
@@ -143,7 +144,7 @@ async function uploadSharedSnapshot(
 // End with a single invitation to ask questions, regardless of how many
 // currencies or balance directions appear in the statement.
 //
-// Message body uses the caller-chosen `lang` (from share_lang_pref — may
+// Message body uses the caller-chosen `lang` (from Kaata settings — may
 // differ from the app UI language; most users keep the app in English but
 // message in Dari). Include a full ledger link by default; the Kaata's setting
 // can instead send balances with a public-site footer and no uploaded bill.
@@ -158,9 +159,15 @@ export type SettledInfo = {
   settledBoundaries?: number[];
 };
 
+// Some older Kaata renames updated only vaults.name, leaving shop_profile stale.
+export function billSenderName(self: Self | null): string {
+  return self?.kaata_name?.trim() || self?.shop_name?.trim() || self?.name || "Kaata";
+}
+
 export type WhatsAppShareStage = "preparing" | "opening";
 export type WhatsAppShareOptions = {
   includeBillLink?: boolean;
+  messageTemplate?: string;
   /** Review the body before any upload. Null or a blank message cancels. */
   editMessage?: (initialMessage: string) => Promise<string | null>;
 };
@@ -188,8 +195,9 @@ function currencyMessage(
   sections: readonly { currency: string; balance: number }[],
   lang: LocaleCode,
   settledKey: "share.billSettled" | "share.settled.line" = "share.billSettled",
+  template?: string,
 ): string {
-  const lines = [tIn(lang, "share.greeting", { name: personName }), ""];
+  const lines: string[] = [];
   if (sections.length === 1 && sections[0].balance === 0) {
     lines.push(tIn(lang, settledKey));
   } else {
@@ -208,6 +216,14 @@ function currencyMessage(
             }),
       );
   }
+  if (template?.trim()) {
+    return renderBillTemplate(template, {
+      name: personName,
+      kaata: accountWith,
+      balances: lines.join("\n"),
+    });
+  }
+  lines.unshift(tIn(lang, "share.greeting", { name: personName }), "");
   const settled = sections.every((section) => section.balance === 0);
   lines.push("", tIn(lang, settled ? "share.settled.cta" : "share.balanceClosing"));
   return lines.join("\n");
@@ -236,10 +252,17 @@ export async function shareKaataCurrenciesViaWhatsApp(
     toMinorUnits(statement.balance);
     return { currency: getCurrencyLabel(code), balance: statement.balance };
   });
-  const accountWith = self?.shop_name ?? self?.name ?? "Kaata";
+  const accountWith = billSenderName(self);
   const draft = {
     phone: person.phone,
-    message: currencyMessage(person.name, accountWith, balances, lang),
+    message: currencyMessage(
+      person.name,
+      accountWith,
+      balances,
+      lang,
+      "share.billSettled",
+      options?.messageTemplate,
+    ),
     lang,
     editMessage: options?.editMessage,
     onStage,
@@ -433,7 +456,7 @@ export async function shareKaataViaWhatsApp(
     options?.includeBillLink === false ? [person] : [person, ...entries],
     currencyCode,
   );
-  const accountWith = self?.shop_name ?? self?.name ?? "Kaata";
+  const accountWith = billSenderName(self);
   // Freeze the selected currency before upload; changing the view while the
   // request is in flight must never relabel this permanent statement.
   const currency = getCurrencyLabel(currencyCode);
@@ -445,6 +468,7 @@ export async function shareKaataViaWhatsApp(
       [{ currency, balance }],
       lang,
       "share.settled.line",
+      options?.messageTemplate,
     ),
     lang,
     editMessage: options?.editMessage,

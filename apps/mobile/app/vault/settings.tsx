@@ -33,6 +33,8 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ExportSheet } from "../../components/ExportSheet";
+import { BillMessageEditor } from "../../components/BillMessageEditor";
+import { OptionSheet } from "../../components/OptionSheet";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FormField } from "../../components/FormField";
@@ -73,7 +75,15 @@ import {
   getEnabledCurrencies,
 } from "../../lib/currency";
 import { captureCurrentSession, type SessionSnapshot } from "../../lib/auth";
-import { changeBillLinksEnabled, getBillLinksEnabled } from "../../lib/bill-link-settings";
+import {
+  changeBillLanguage,
+  changeBillLinksEnabled,
+  changeBillMessage,
+  getBillLinksEnabled,
+  getBillPreferences,
+  type BillPreferences,
+} from "../../lib/bill-link-settings";
+import type { BillLanguage } from "../../lib/bill-template";
 import {
   countArchivedPeople,
   getAppMeta,
@@ -92,7 +102,7 @@ import {
 import { bidiIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { exportFailureMessage } from "../../lib/export-feedback";
 import { fonts } from "../../lib/fonts";
-import { getLocale, t } from "../../lib/i18n";
+import { getLocale, t, type LocaleCode } from "../../lib/i18n";
 import { icon } from "../../lib/tokens";
 import { useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
 import { SOLO_STORE_MODE } from "../../constants/env";
@@ -199,6 +209,18 @@ export default function VaultSettingsScreen() {
   const currencySession = useRef<SessionSnapshot | null>(null);
   const [savingName, setSavingName] = useState(false);
   const [savingCurrency, setSavingCurrency] = useState(false);
+  const [billPreferences, setBillPreferences] = useState<BillPreferences | null>(null);
+  const [billEditor, setBillEditor] = useState<"language" | "message" | null>(null);
+  const [savingLanguage, setSavingLanguage] = useState(false);
+  const languageSaving = useRef(false);
+  const billLanguageOptions = [
+    { key: "auto", label: t("settings.messageLang.option.auto") },
+    { key: "ask", label: t("settings.messageLang.option.ask") },
+    { key: "fa", label: t("settings.language.option.fa") },
+    { key: "ps", label: t("settings.language.option.ps") },
+    { key: "en", label: t("settings.language.option.en") },
+  ] as const;
+  const language = billPreferences?.language ?? "auto";
   const [billLinksEnabled, setBillLinksEnabled] = useState(true);
   const billLinksValue = useRef(true);
   const [savingBillLinks, setSavingBillLinks] = useState(false);
@@ -221,6 +243,7 @@ export default function VaultSettingsScreen() {
   const canEditCurrencies = useRef(canRename);
   canEditCurrencies.current = canRename;
   useEffect(() => {
+    if (!canRename) setBillEditor(null);
     if (!canRename && currencyChoicesRef.current) {
       currencyChoicesRef.current = null;
       setCurrencyChoicesDraft(null);
@@ -230,7 +253,13 @@ export default function VaultSettingsScreen() {
   // Roles v2 review fix: consult the matrix, not a 'viewer' literal — a
   // clerk must not see the Activity row either (clerk: false in PERMISSIONS).
   const canViewAudit = useVaultPermission(vaultId, accountId, "vault.view_audit_log");
-  const billLinksDisabled = !canRename || savingBillLinks || busy !== null;
+  const billLinksDisabled =
+    !canRename ||
+    vault?.archived_at != null ||
+    !billPreferences ||
+    savingBillLinks ||
+    savingLanguage ||
+    busy !== null;
 
   // Read-only, so no permission gate: any member may export what they can
   // already see on screen. The ref is the real re-entry guard — BottomSheet
@@ -282,6 +311,10 @@ export default function VaultSettingsScreen() {
       currencyOperation.current++;
       currencySavingRef.current = false;
       setSavingCurrency(false);
+      setBillPreferences(null);
+      setBillEditor(null);
+      languageSaving.current = false;
+      setSavingLanguage(false);
       billLinksOperation.current++;
       billLinksSaving.current = false;
       setSavingBillLinks(false);
@@ -309,12 +342,14 @@ export default function VaultSettingsScreen() {
             router.back();
             return;
           }
-          const [defaultCode, enabled, accId, includeBillLinks] = await Promise.all([
-            getDefaultEntryCurrency(targetVaultId, row.currency || "AFN"),
-            getEnabledCurrencies(targetVaultId),
-            getAppMeta("account_id"),
-            getBillLinksEnabled(targetVaultId),
-          ]);
+          const [defaultCode, enabled, accId, includeBillLinks, preferences] =
+            await Promise.all([
+              getDefaultEntryCurrency(targetVaultId, row.currency || "AFN"),
+              getEnabledCurrencies(targetVaultId),
+              getAppMeta("account_id"),
+              getBillLinksEnabled(targetVaultId),
+              getBillPreferences(targetVaultId),
+            ]);
           if (
             cancelled ||
             scopeVersion !== currencyScopeVersion.current ||
@@ -331,6 +366,7 @@ export default function VaultSettingsScreen() {
           if (!nameDirtyRef.current) setName(row.name);
           setCurrency(defaultCode);
           setEnabledCurrencies(enabled);
+          setBillPreferences(preferences);
           billLinksValue.current = includeBillLinks;
           setBillLinksEnabled(includeBillLinks);
           setAccountId(accId);
@@ -425,10 +461,64 @@ export default function VaultSettingsScreen() {
     }
   }
 
+  // A retained sheet callback must never write into another Kaata or session.
+  const billVersion = currencyScopeVersion.current;
+  function billScope() {
+    const session = currencySession.current;
+    const shouldContinue = () =>
+      currencyFocused.current &&
+      currencyScopeVersion.current === billVersion &&
+      currencyLoadedVault.current === vaultId &&
+      canEditCurrencies.current;
+    if (!session || !shouldContinue() || billLinksDisabled || billLinksSaving.current) return null;
+    return { session, shouldContinue };
+  }
+
+  async function chooseBillLanguage(value: BillLanguage) {
+    const scope = billScope();
+    if (!scope || languageSaving.current) return;
+    setBillEditor(null);
+    languageSaving.current = true;
+    setSavingLanguage(true);
+    try {
+      // Even the displayed language can be an inherited device preference.
+      await changeBillLanguage(vaultId, value, scope);
+      if (!scope.shouldContinue()) return;
+      setBillPreferences((pref) => pref && { ...pref, language: value });
+      toast.push(t("settings.messageLang.changed"), "success");
+    } catch {
+      if (scope.shouldContinue()) toast.push(t("vaultSettings.billLinks.saveFailed"), "error");
+    } finally {
+      if (billVersion === currencyScopeVersion.current) {
+        languageSaving.current = false;
+        setSavingLanguage(false);
+      }
+    }
+  }
+
+  async function saveBillMessage(lang: LocaleCode, value: string, previous: string) {
+    const scope = billScope();
+    if (!scope || languageSaving.current) throw new Error("Bill settings unavailable");
+    try {
+      await changeBillMessage(vaultId, lang, value, { ...scope, previous });
+    } catch (error) {
+      if (error instanceof Error && error.message === "bill_message_changed") {
+        const latest = await getBillPreferences(vaultId);
+        if (scope.shouldContinue()) setBillPreferences(latest);
+      }
+      throw error;
+    }
+    if (!scope.shouldContinue()) throw new Error("Bill settings changed scope");
+    setBillPreferences((pref) =>
+      pref && { ...pref, messages: { ...pref.messages, [lang]: value || undefined } },
+    );
+  }
+
   async function commitBillLinks(next: boolean) {
     const targetVaultId = vault?.id;
     const session = currencySession.current;
     if (
+      billLinksDisabled ||
       !targetVaultId ||
       !session ||
       !currencyFocused.current ||
@@ -436,6 +526,7 @@ export default function VaultSettingsScreen() {
       !canEditCurrencies.current ||
       billLinksSaving.current ||
       busy !== null ||
+      languageSaving.current ||
       next === billLinksValue.current
     )
       return;
@@ -1035,6 +1126,8 @@ export default function VaultSettingsScreen() {
               <Text style={[styles.fieldHint, textDir(isRTL)]}>{t("currency.precisionHint")}</Text>
             </View>
           ) : null}
+          <SectionGap />
+          <SectionHeader label={t("vaultSettings.section.bills")} isRTL={isRTL} />
           <View style={[styles.billSetting, rowDir(isRTL)]}>
             <Ionicons
               name="receipt-outline"
@@ -1078,6 +1171,27 @@ export default function VaultSettingsScreen() {
               hitSlop={8}
             />
           </View>
+
+          <NavRow
+            icon="language-outline"
+            label={t("settings.messageLang.label")}
+            hint={t("settings.messageLang.hint")}
+            hintLines={2}
+            trailing={billLanguageOptions.find((option) => option.key === language)?.label}
+            onPress={() => setBillEditor("language")}
+            disabled={billLinksDisabled}
+            isRTL={isRTL}
+          />
+          <NavRow
+            icon="chatbubble-ellipses-outline"
+            label={t("vaultSettings.billMessage.label")}
+            hint={t("vaultSettings.billMessage.hint")}
+            hintLines={2}
+            onPress={() => setBillEditor("message")}
+            disabled={billLinksDisabled}
+            isRTL={isRTL}
+            isLast
+          />
 
           <SectionGap />
 
@@ -1243,6 +1357,29 @@ export default function VaultSettingsScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
+      <OptionSheet
+        visible={billEditor === "language" && !billLinksDisabled}
+        title={t("settings.messageLang.label")}
+        options={billLanguageOptions}
+        selected={language}
+        onSelect={(key) => void chooseBillLanguage(key as BillLanguage)}
+        onDismiss={() => setBillEditor(null)}
+        isRTL={isRTL}
+      />
+      {billEditor === "message" && billPreferences && !billLinksDisabled ? (
+        <BillMessageEditor
+          kaata={vault.name}
+          initialLanguage={language === "auto" || language === "ask" ? locale : language}
+          messages={billPreferences.messages}
+          onSave={saveBillMessage}
+          onDismiss={() => setBillEditor(null)}
+          onSaved={() => {
+            setBillEditor(null);
+            toast.push(t("vaultSettings.billMessage.saved"), "success");
+          }}
+        />
+      ) : null}
+
       <ConfirmDialog
         visible={archiveConfirm}
         title={t("vaultSettings.confirm.archive.title")}
@@ -1384,8 +1521,8 @@ const styles = StyleSheet.create({
     minHeight: 52,
     paddingHorizontal: 20,
     paddingVertical: 14,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.borderSubtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.borderSubtle,
     gap: 12,
   },
   billSettingText: { flex: 1, minWidth: 0 },

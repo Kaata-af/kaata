@@ -146,10 +146,10 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
         useIsRTL: () => false,
       },
       "../../lib/fonts": { fonts: {}, sansLineHeight: (_size: number, height: number) => height },
+      "../../lib/bill-link-settings": { getBillLanguage: async () => sharePreference ?? "en" },
       "../../lib/i18n": {
         t: translate,
         tIn: (_lang: string, key: string) => key,
-        getShareLangPref: async () => sharePreference ?? "en",
         resolveShareLang: (v: string) => v,
       },
       "../../lib/tokens": { icon: {}, radius: {} },

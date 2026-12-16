@@ -777,14 +777,9 @@ func applyShopProfileUpdated(p *Projection, e *LedgerEvent) error {
 // ---------- Vault setting + membership appliers ----------
 
 func applyVaultSettingSet(p *Projection, e *LedgerEvent) error {
-	var payload vaultSettingSetPayload
-	if err := json.Unmarshal(e.Payload, &payload); err != nil {
+	payload, err := decodeVaultSetting(e.Payload)
+	if err != nil {
 		return fmt.Errorf("decode vault_setting_set payload: %w", err)
-	}
-	if payload.Key == "enabled_currencies" {
-		if err := validateEnabledCurrencies(payload.Value); err != nil {
-			return err
-		}
 	}
 	p.VaultSettings[payload.Key] = payload.Value
 

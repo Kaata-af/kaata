@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  whatsAppBillURL,
   whatsAppReminderBody,
   whatsAppReminderMessage,
   whatsAppReminderURL,
@@ -14,6 +15,44 @@ const draft = {
   balances: [{ currency: "AUD", balance: -45_900n }],
   bill: { status: "ready", url: billURL },
 } as const;
+
+test("the saved template expands once and the sender can still replace it for one reminder", () => {
+  const details = {
+    ...draft,
+    person: { ...draft.person, name: "A {kaata}" },
+    template: "Hi {name} from {kaata}\n{balances}\nThank you!",
+  };
+  assert.equal(
+    whatsAppReminderBody(details),
+    "Hi A {kaata} from Test Shop\nOur kaata:\n🟢 I owe you: +459 AUD\nThank you!",
+  );
+  assert.equal(
+    whatsAppReminderMessage({ ...details, body: "New text" }),
+    "New text\n\nSee the full ledger here:\n" + billURL,
+  );
+  assert.match(
+    whatsAppReminderBody({ ...details, lang: "fa", template: "سلام" }),
+    /^سلام\n\nکاتای ما:[\s\S]*459 AUD$/,
+  );
+});
+
+test("the reviewed bill uses its own balances when sharing a custom message", () => {
+  const bill = {
+    v: 2 as const,
+    shop: draft.shop,
+    person: draft.person.name,
+    locale: "en",
+    calendar: "gregorian",
+    generated_at: 10,
+    currencies: [{ currency: "AUD", currency_code: "AUD", balance: -459, entries: [] }],
+  };
+  const raw = new URL(whatsAppBillURL(bill, "en", billURL));
+  assert.equal(raw.searchParams.get("text"), billURL);
+  const template = "Thank you {name} from {kaata}!";
+  const custom = new URL(whatsAppBillURL(bill, "en", billURL, template));
+  assert.equal(custom.searchParams.get("text"), whatsAppReminderMessage({ ...draft, template }));
+  assert.equal(custom.searchParams.has("phone"), false);
+});
 
 test("a reminder distinguishes fine metal milligrams from ounces", () => {
   const message = whatsAppReminderBody({

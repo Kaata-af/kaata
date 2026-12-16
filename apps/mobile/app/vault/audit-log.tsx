@@ -410,6 +410,11 @@ function AuditRow(props: {
 }) {
   const { entry, actorName, expanded, onToggle, isRTL } = props;
   const display = actorName ?? shortId(entry.actor_id) ?? t("auditLog.system");
+  const detail =
+    typeof entry.payload?.key === "string" && entry.payload.key.startsWith("bill_message_")
+      ? { key: entry.payload.key }
+      : entry.payload;
+  const preview = expanded || entry.kind === "person_note_set" ? "" : previewPayload(entry.payload);
   // Same tint the tally rows give this member, so a colour learned on the
   // ledger still means the same person here. Actor-less (system) rows stay
   // neutral — a hue would imply a member who isn't there.
@@ -434,9 +439,9 @@ function AuditRow(props: {
           <Text style={[styles.rowMeta, textDir(isRTL)]} numberOfLines={1}>
             {display} · {formatRelative(entry.occurred_at)}
           </Text>
-          {!expanded && entry.kind !== "person_note_set" ? (
+          {preview ? (
             <Text style={[styles.previewText, textDir(isRTL)]} numberOfLines={1}>
-              {previewPayload(entry.payload)}
+              {preview}
             </Text>
           ) : null}
         </View>
@@ -449,7 +454,7 @@ function AuditRow(props: {
       </View>
       {expanded ? (
         <View style={[styles.payloadBox, isRTL ? { marginRight: 58 } : { marginLeft: 58 }]}>
-          <Text style={styles.payloadText}>{JSON.stringify(entry.payload, null, 2)}</Text>
+          <Text style={styles.payloadText}>{JSON.stringify(detail, null, 2)}</Text>
           {entry.target_id ? (
             <Text style={styles.payloadMeta}>
               {t("auditLog.target", { id: shortId(entry.target_id) ?? "" })}
@@ -501,13 +506,18 @@ function humanizeKind(kind: string, payload: Record<string, unknown> | null): st
     }
     case "vault_member_removed":
       return t("auditLog.kind.memberRevoked");
+    case "vault_settings_updated":
     case "vault_setting_set": {
       const k = payload && typeof payload.key === "string" ? payload.key : "";
       const v = payload && typeof payload.value === "string" ? payload.value : "";
+      if (k === "share_bill_links" && !v) return t("vaultSettings.billLinks.saved");
       if (k === "share_bill_links")
         return t(
           v === "false" ? "vaultSettings.billLinks.disabled" : "vaultSettings.billLinks.enabled",
         );
+      if (k === "bill_language") return t("settings.messageLang.changed");
+      if (k === "bill_message_en" || k === "bill_message_fa" || k === "bill_message_ps")
+        return t("vaultSettings.billMessage.saved");
       if (k === "currency")
         return v
           ? t("auditLog.kind.local.currencyChangedTo", { value: v })
@@ -553,6 +563,20 @@ function humanizeKind(kind: string, payload: Record<string, unknown> | null): st
 
 function previewPayload(p: Record<string, unknown> | null): string {
   if (!p) return "";
+  if (p.key === "share_bill_links") return "";
+  // A language identifies the edited template without showing the whole
+  // message or an internal setting key in the collapsed activity list.
+  if (
+    p.key === "bill_language" ||
+    (typeof p.key === "string" && p.key.startsWith("bill_message_"))
+  ) {
+    const language = p.key === "bill_language" ? p.value : p.key.slice("bill_message_".length);
+    if (language === "en" || language === "fa" || language === "ps")
+      return t(`settings.language.option.${language}`);
+    if (language === "auto" || language === "ask")
+      return t(`settings.messageLang.option.${language}`);
+    return "";
+  }
   const parts: string[] = [];
   for (const [k, v] of Object.entries(p)) {
     if (v == null) continue;

@@ -104,7 +104,7 @@
     "selftest:vault-summary": "tsx lib/__dev__/vault-summary-selftest.ts",
     "selftest:sheet-drag": "tsx lib/__dev__/sheet-drag-selftest.ts",
     "selftest:tally-date-sheet": "tsx lib/__dev__/tally-date-sheet-selftest.ts",
-    "selftest:share": "tsx lib/__dev__/share-selftest.ts",
+    "selftest:share": "tsx lib/__dev__/share-selftest.ts && tsx lib/__dev__/bill-message-selftest.ts",
     "selftest:sync-reconcile": "tsx lib/__dev__/sync-reconcile-selftest.ts",
     "selftest:invite-anchor-repair": "tsx lib/__dev__/invite-anchor-repair-selftest.ts",
     "selftest:invite-join": "tsx lib/__dev__/invite-join-selftest.ts && tsx lib/__dev__/invite-projection-selftest.ts",

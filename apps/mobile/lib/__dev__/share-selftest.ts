@@ -1068,6 +1068,36 @@ async function main() {
   );
   assert.equal(new URL(opens.at(-1)!).searchParams.get("text"), `${custom}\n\nshare.footer`);
 
+  await shareKaataCurrenciesViaWhatsApp(
+    person,
+    { name: "Owner", shop_name: "Old name", kaata_name: "Test shop" } as any,
+    [balanceOnly("AFN", 12), balanceOnly("USD", -4)],
+    "en",
+    undefined,
+    undefined,
+    {
+      ...noBill,
+      messageTemplate: "Hi {name} from {kaata}\n{balances}\nThanks!",
+      editMessage: async (initial) => {
+        assert.ok(initial.startsWith("Hi Test person from Test shop\n"));
+        assert.match(initial, /share.theyOwe.amount.*"12".*AFN/);
+        assert.match(initial, /share.youOwe.amount.*"4".*USD/);
+        assert.doesNotMatch(initial, /share.greeting|share.footer|share.balanceClosing/);
+        return initial;
+      },
+    },
+  );
+  assert.ok(new URL(opens.at(-1)!).searchParams.get("text")!.endsWith("Thanks!\n\nshare.footer"));
+  await shareKaataViaWhatsApp(
+    { ...person, currency: "USD" }, 0, null, unreadableRows, "en",
+    undefined, undefined, undefined, "USD",
+    { ...noBill, messageTemplate: "Thank you {name}" },
+  );
+  assert.equal(
+    new URL(opens.at(-1)!).searchParams.get("text"),
+    "Thank you Test person\n\nshare.settled.line\n\nshare.footer",
+  );
+
   const beforeInvalidBalance = opens.length;
   for (const invalid of [
     balanceOnly("AFN", 1, true),

@@ -104,8 +104,8 @@ export type Snapshot = {
   // The original signed enabled_currencies settings, independent of the
   // snapshot cursor. Other private/client settings do not ride this field.
   enabled_currency_events?: LedgerEvent[];
-  // Original signed sharing preference, scoped to this exact key. An explicit
-  // OFF may predate the snapshot cursor and must survive a fresh recovery.
+  // Original signed bill settings. Older snapshots contain only the link switch.
+  // Resets and explicit OFF choices may predate the cursor.
   bill_link_events?: LedgerEvent[];
   // Signed per-contact defaults, including null resets. Read independently of
   // the snapshot cursor so a cached projection cannot lose newer preferences.
@@ -748,11 +748,16 @@ async function restoreFromSnapshotInner(
     .filter(
       (ev) => ev.event_type === "vault_setting_set" && ev.payload?.key === "enabled_currencies",
     );
-  const billLinkEvents = (snapshot.bill_link_events ?? [])
+  const billSettingKeys = new Set([
+    "share_bill_links",
+    "bill_language",
+    "bill_message_en",
+    "bill_message_fa",
+    "bill_message_ps",
+  ]);
+  const billSettingEvents = (snapshot.bill_link_events ?? [])
     .map((ev) => mapPulledWireToEvent(ev as unknown as PulledWireEvent, snapshot.vault.id))
-    .filter(
-      (ev) => ev.event_type === "vault_setting_set" && ev.payload?.key === "share_bill_links",
-    );
+    .filter((ev) => ev.event_type === "vault_setting_set" && billSettingKeys.has(ev.payload?.key));
   const personCurrencyEvents = (snapshot.person_currency_events ?? [])
     .map((ev) => mapPulledWireToEvent(ev as unknown as PulledWireEvent, snapshot.vault.id))
     .filter((ev) => ev.event_type === "person_default_currency_set");
@@ -767,7 +772,7 @@ async function restoreFromSnapshotInner(
   );
   await ingestPulledEvents(membershipEvents, now);
   await ingestPulledEvents(enabledCurrencyEvents, now);
-  await ingestPulledEvents(billLinkEvents, now);
+  await ingestPulledEvents(billSettingEvents, now);
   await ingestPulledEvents(personCurrencyEvents, now);
   await ingestPulledEvents(personNoteEvents, now);
   await ingestPulledEvents(tallyNoteEvents, now);

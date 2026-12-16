@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { useI18n } from "../../lib/i18n";
+import { useI18n, type Lang } from "../../lib/i18n";
 import type { MultiCurrencyBill } from "../../lib/shared-ledger";
 import { getWebSession, type WebSession } from "../../lib/web-auth";
 import {
@@ -10,8 +10,11 @@ import {
   WebBillError,
 } from "../../lib/web-bill";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
+import { resolveBillLanguage, webBillSettings } from "../../lib/web-bill-settings";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { Ledger } from "../CustomerView";
+import { BillLanguageDialog } from "./BillLanguageDialog";
+import { whatsAppBillURL } from "./whatsapp-message";
 import "./WebBillShare.css";
 
 const copy = {
@@ -87,7 +90,8 @@ type BillShareProps = { ledger: WebLedger; person: WebPerson; online: boolean };
 export function WebBillShare(props: BillShareProps) {
   const { ledger, person } = props;
   if (!canPreviewWebBill(person)) return null;
-  return <BillShareControl key={`${ledger.vault_id}:${person.relationship_id}`} {...props} />;
+  const scope = JSON.stringify([ledger.vault_id, person.relationship_id, webBillSettings(ledger)]);
+  return <BillShareControl key={scope} {...props} />;
 }
 
 function BillShareControl({ ledger, person, online }: BillShareProps) {
@@ -97,9 +101,12 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const linkInput = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
-  const [review, setReview] = useState<{ bill: MultiCurrencyBill; session: WebSession } | null>(
-    null,
-  );
+  const [choosing, setChoosing] = useState(false);
+  const [review, setReview] = useState<{
+    bill: MultiCurrencyBill;
+    session: WebSession;
+    language: Lang;
+  } | null>(null);
   const [printing, setPrinting] = useState(false);
   const [link, setLink] = useState("");
   const [copyStatus, setCopyStatus] = useState<"copied" | "manual" | "">("");
@@ -122,11 +129,17 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
     };
   }, []);
 
-  function showReview() {
+  function showReview(language: Lang | null) {
     const session = getWebSession();
+    setChoosing(language === null);
+    if (language === null) return;
     if (!online || !session) return;
     try {
-      setReview({ bill: buildWebBill(ledger, person.relationship_id, lang), session });
+      setReview({
+        bill: buildWebBill(ledger, person.relationship_id, language),
+        session,
+        language,
+      });
     } catch (cause) {
       setError(cause instanceof WebBillError ? cause.code : "invalid");
     }
@@ -153,9 +166,11 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
         review.session,
         ledger.vault_id,
         person.relationship_id,
-        lang,
+        review.language,
         review.bill,
         controller.signal,
+        undefined,
+        webBillSettings(ledger),
       );
       if (active.current === controller) setLink(created);
     } catch (cause) {
@@ -183,9 +198,15 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
 
   return (
     <>
-      <button type="button" className="workspace-button" disabled={!online} onClick={showReview}>
+      <button
+        type="button"
+        className="workspace-button"
+        disabled={!online}
+        onClick={() => showReview(resolveBillLanguage(ledger.bill_language, lang))}
+      >
         {c.bill}
       </button>
+      {choosing && <BillLanguageDialog onSelect={showReview} onClose={() => setChoosing(false)} />}
       {open ? (
         <dialog
           ref={dialog}
@@ -232,7 +253,12 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
                     </a>
                     <a
                       className="workspace-button"
-                      href={`https://wa.me/?text=${encodeURIComponent(link)}`}
+                      href={whatsAppBillURL(
+                        review.bill,
+                        review.language,
+                        link,
+                        ledger.bill_messages?.[review.language],
+                      )}
                       target="_blank"
                       rel="noreferrer"
                     >

@@ -2,6 +2,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { useI18n } from "../../lib/i18n";
 import { WebApiError } from "../../lib/web-auth";
+import { canManageBills, type WebBillSettings } from "../../lib/web-bill-settings";
+import type { WebLedger } from "../../lib/web-ledger";
+import { BillSettings } from "./BillSettings";
 import {
   canReadWebVaultAudit,
   canRenameWebVault,
@@ -155,12 +158,16 @@ const copy = {
 
 export function WebVaultSettings({
   vault,
+  ledger,
   online,
+  onSaveBills,
   onClose,
   onRename,
 }: {
   vault: WebVaultSettingsBook;
+  ledger: WebLedger;
   online: boolean;
+  onSaveBills?: (value: WebBillSettings) => Promise<void>;
   onClose: () => void;
   onRename: (name: string, expectedName: string) => Promise<void>;
 }) {
@@ -171,7 +178,8 @@ export function WebVaultSettings({
   const submitting = useRef(false);
   const [draft, setDraft] = useState<{ base: string; name: string } | null>(null);
   const [notice, setNotice] = useState<"saved" | "stale" | "renameError" | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState<"name" | "bills" | null>(null);
+  const busy = saving !== null;
   const [auditOpen, setAuditOpen] = useState(false);
   const canRename = canRenameWebVault(vault);
   const canReadAudit = canReadWebVaultAudit(vault.role);
@@ -213,7 +221,7 @@ export function WebVaultSettings({
             event.preventDefault();
             if (!canSave || !draft || submitting.current) return;
             submitting.current = true;
-            setBusy(true);
+            setSaving("name");
             setNotice(null);
             try {
               await onRename(name, draft.base);
@@ -227,7 +235,7 @@ export function WebVaultSettings({
               );
             } finally {
               submitting.current = false;
-              setBusy(false);
+              setSaving(null);
             }
           }}
         >
@@ -279,7 +287,7 @@ export function WebVaultSettings({
                 className="workspace-button primary justify-self-end"
                 disabled={!canSave}
               >
-                {busy ? c.saving : c.save}
+                {saving === "name" ? c.saving : c.save}
               </button>
             </>
           )}
@@ -288,6 +296,24 @@ export function WebVaultSettings({
         <p className="break-words font-medium">
           <bdi>{vault.name}</bdi>
         </p>
+      )}
+      {canManageBills(ledger) && (
+        <BillSettings
+          ledger={ledger}
+          disabled={busy || !online || !onSaveBills}
+          saving={saving === "bills"}
+          onSave={async (value) => {
+            if (!onSaveBills || submitting.current) throw new Error("Save unavailable");
+            submitting.current = true;
+            setSaving("bills");
+            try {
+              await onSaveBills(value);
+            } finally {
+              submitting.current = false;
+              setSaving(null);
+            }
+          }}
+        />
       )}
       <section className="mt-5 border-t border-neutral-200 pt-4" aria-label={c.members}>
         <div className="flex flex-wrap items-center justify-between gap-2">

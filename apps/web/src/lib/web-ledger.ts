@@ -13,6 +13,15 @@ import {
   writeWebBrowserValue,
 } from "./web-browser-storage";
 import { WEB_SYNC_HEADERS } from "./web-sync-headers";
+import type { Lang } from "./language";
+import {
+  billLanguages,
+  canManageBills,
+  sameBillSettings,
+  validBillMessage,
+  webBillSettings,
+  type WebBillSettings,
+} from "./web-bill-settings";
 import {
   inventoryChange,
   saveInventory,
@@ -27,7 +36,9 @@ import {
   type WebCreatePermission,
 } from "./web-visibility";
 import {
+  type BillLanguage,
   canonicalGroupIds,
+  defaultBillTemplate,
   isValidGroupName,
   normalizeGroupName,
   receiptForTally,
@@ -156,6 +167,9 @@ export type WebLedger = {
   shared_private_entries?: WebEntry[];
   customer_groups?: WebCustomerGroup[];
   bill_links_enabled?: boolean;
+  can_manage_bill_settings?: boolean;
+  bill_language?: BillLanguage;
+  bill_messages?: Partial<Record<Lang, string>>;
 };
 export type WebEntryInput = {
   receipt_method?: ReceiptMethod | null;
@@ -1230,6 +1244,43 @@ export async function updateWebCurrencies(
         target: fresh.vault_id,
         payload: { key: "default_entry_currency", value: input.default_entry_currency },
       });
+    return { result: fresh.vault_id, drafts };
+  });
+}
+
+export async function updateWebBillSettings(
+  ledger: WebLedger,
+  input: WebBillSettings,
+): Promise<void> {
+  if (!canManageBills(ledger))
+    throw new WebLedgerError("Only owners and managers can change bills.", "permission_denied");
+  if (
+    typeof input.linksEnabled !== "boolean" ||
+    !["auto", "ask", ...billLanguages].includes(input.language) ||
+    billLanguages.some((lang) => {
+      const value = input.messages[lang];
+      return value !== "" && !validBillMessage(value);
+    })
+  )
+    throw new WebLedgerError("Check the bill language and message.", "invalid_bill_settings");
+
+  const original = webBillSettings(ledger);
+  await write(ledger, { action: "bills", ...input }, "amend", (fresh) => {
+    if (!canManageBills(fresh))
+      throw new WebLedgerError("Only owners and managers can change bills.", "permission_denied");
+    if (!sameBillSettings(original, webBillSettings(fresh)))
+      throw new WebLedgerError("Bill settings changed. Refresh before saving.", "stale_bills");
+    const drafts: EventDraft[] = [];
+    const set = (key: string, value: string) =>
+      drafts.push({ type: "vault_setting_set", target: fresh.vault_id, payload: { key, value } });
+    if (original.linksEnabled !== input.linksEnabled)
+      set("share_bill_links", String(input.linksEnabled));
+    if (original.language !== input.language) set("bill_language", input.language);
+    for (const lang of billLanguages) {
+      const message = input.messages[lang].trim();
+      const value = message === defaultBillTemplate(lang) ? "" : message;
+      if (original.messages[lang] !== value) set(`bill_message_${lang}`, value);
+    }
     return { result: fresh.vault_id, drafts };
   });
 }

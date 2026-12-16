@@ -418,11 +418,11 @@ function confirmationFixture(restored = false) {
       textDir: () => ({}),
       ltrIsolate: (text: string) => text,
     },
+    "../lib/bill-link-settings": { getBillLanguage: async () => "auto" },
     "../lib/i18n": {
       t: (key: string) => key,
       tIn: (key: string) => key,
       getLocale: () => "en",
-      getShareLangPref: async () => "auto",
       resolveShareLang: () => "en",
     },
     "../lib/tabs/db": { listOpenTabLinksForPerson: async () => [fresh] },

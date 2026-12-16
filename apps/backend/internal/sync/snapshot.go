@@ -72,8 +72,8 @@ type SnapshotResponse struct {
 	// Recover the exact future-entry choices without publishing arbitrary
 	// vault/client settings or discarding their signed authority and HLCs.
 	EnabledCurrencyEvents []PulledEvent `json:"enabled_currency_events,omitempty"`
-	// Keep an explicit bill-link OFF choice across pre-cursor recovery without
-	// serializing arbitrary private/client settings or unsigned authority.
+	// Older clients read only share_bill_links from this signed history.
+	// Newer clients also restore each template (including resets) and language.
 	BillLinkEvents []PulledEvent `json:"bill_link_events,omitempty"`
 	// Contact defaults, including explicit resets to the Kaata default, retain
 	// their original signatures and field clocks across pre-cursor recovery.
@@ -716,8 +716,8 @@ func pullEnabledCurrencyEvents(ctx context.Context, query snapshotEventQuerier, 
 	return scanPulledEvents(rows)
 }
 
-// Preserve only this signed sharing preference, even when it predates the
-// snapshot cursor. Ordinary event verification and LWW still decide its value.
+// Recover only the bill settings, including writes before the snapshot cursor.
+// Ordinary event verification and per-key LWW still decide their values.
 func pullBillLinkEvents(ctx context.Context, query snapshotEventQuerier, vaultID string) ([]PulledEvent, error) {
 	rows, err := query.Query(ctx, `
 		SELECT`+pulledEventColumns+`
@@ -725,7 +725,7 @@ func pullBillLinkEvents(ctx context.Context, query snapshotEventQuerier, vaultID
 		WHERE vault_id = $1::uuid
 		  AND redacted_at IS NULL
 		  AND event_type = 'vault_setting_set'
-		  AND payload->>'key' = 'share_bill_links'
+		  AND payload->>'key' IN ('share_bill_links', 'bill_language', 'bill_message_en', 'bill_message_fa', 'bill_message_ps')
 		ORDER BY hlc_physical_ms ASC, hlc_logical ASC, hlc_device_id ASC, event_id ASC
 	`, vaultID)
 	if err != nil {
