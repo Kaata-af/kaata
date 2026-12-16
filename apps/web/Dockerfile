@@ -31,7 +31,9 @@ COPY apps/_shared/brand-palette.json /app/apps/_shared/brand-palette.json
 COPY apps/mobile/lib/currency-catalog.ts apps/mobile/lib/calculator.ts apps/mobile/lib/calculator-input.ts \
      apps/mobile/lib/money.ts apps/mobile/lib/digits.ts apps/mobile/lib/transaction-model.ts apps/mobile/lib/inventory-model.ts \
      apps/mobile/lib/transfer-model.ts apps/mobile/lib/transfer-copy.ts \
+     apps/mobile/lib/receipt-method.ts apps/mobile/lib/types.ts apps/mobile/lib/balance-check.ts apps/mobile/lib/metal-weight.ts \
      apps/mobile/lib/group-name.ts apps/mobile/lib/group-memberships.ts /app/apps/mobile/lib/
+COPY apps/mobile/lib/tabs/types.ts /app/apps/mobile/lib/tabs/
 RUN bun run build
 
 # -----------------------------------------------------------------------------

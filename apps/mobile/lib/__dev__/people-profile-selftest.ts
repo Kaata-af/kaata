@@ -420,11 +420,11 @@ async function main() {
     );
     f.render();
     await f.flush();
-    assert.ok(f.find("ProBadge"));
+    assert.equal(f.find("ProBadge"), undefined, "profiles ignore old subscription flags");
     f.setGet(undefined);
     f.tick();
     await f.flush();
-    assert.equal(f.find("ProBadge"), undefined, "a refreshed profile removes a lapsed membership");
+    assert.equal(f.find("ProBadge"), undefined);
     f.unmount();
   }
   {

@@ -82,7 +82,6 @@ function rowFixture(kind: "contact" | "tally") {
     "./InitialAvatar": { InitialAvatar: "InitialAvatar" },
     "./SelectionMark": { SelectionMark: "SelectionMark" },
     "./SharedAccountBadge": { SharedAccountBadge: "SharedAccountBadge" },
-    "./ProBadge": { ProBadge: "ProBadge" },
     "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
     "../lib/attribution": { chipActorFor: () => null },
     "../lib/calendar": { useCalendar: () => undefined },

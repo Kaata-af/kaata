@@ -1,0 +1,67 @@
+.metal-weight {
+  min-width: 0;
+  font-size: 13px;
+  color: #525252;
+  line-height: 1.55;
+}
+.metal-weight .metal-line,
+.metal-weight .metal-choices {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.metal-weight .metal-line {
+  justify-content: space-between;
+}
+.metal-weight fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  padding: 14px;
+  margin: 6px 0 0;
+  background: #fafafa;
+  border: 1px solid #e5e5e5;
+  border-radius: 12px;
+}
+.metal-weight fieldset strong,
+.metal-weight fieldset legend {
+  display: block;
+  font-weight: 600;
+  color: #171717;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.metal-weight fieldset label {
+  display: grid;
+  gap: 5px;
+}
+.metal-weight fieldset input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  color: #171717;
+  background: white;
+  padding: 10px;
+  font-size: 16px;
+}
+.metal-weight .metal-line button,
+.metal-weight .metal-choices button,
+.metal-weight fieldset .metal-apply {
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: #f2f2f2;
+  color: #171717;
+  min-height: 36px;
+  font-weight: 500;
+}
+.metal-weight .metal-choices button[aria-pressed="true"],
+.metal-weight fieldset .metal-apply {
+  color: white;
+  background: black;
+}
+.metal-weight button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

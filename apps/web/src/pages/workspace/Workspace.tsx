@@ -497,7 +497,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           if (needsConfirmation) setConfirmSignout(true);
           else void loggedOut();
         }}
-        plan={proAccess === "active" || proAccess === "trial" ? proAccess : undefined}
+        plan={proAccess === "active" || proAccess === "free" ? proAccess : undefined}
         accountTools={
           <button
             type="button"
@@ -725,6 +725,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                   }
                   entries={visibleEntries}
                   ready={online && !error && !pending}
+                  refreshing={loading || refreshing || retrying}
                   canWrite={canWritePerson}
                   canAmend={canAmendPerson}
                   canEditPeople={canEditPeople}

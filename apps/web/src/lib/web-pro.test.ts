@@ -90,13 +90,14 @@ after(() => {
   else Reflect.deleteProperty(globalThis, "window");
 });
 
-test("trial status never requires payment and setup can be unavailable", () => {
-  const trial = parseWebProStatus(status({ checkout_ready: false, checkout_hosts: [] }));
-  assert.equal(trial.status, "trial");
-  assert.equal(trial.access, "trial_open");
-  assert.equal(trial.checkout_ready, false);
+test("legacy trial status means a free ledger even when checkout is unavailable", () => {
+  const free = parseWebProStatus(status({ checkout_ready: false, checkout_hosts: [] }));
+  assert.equal(free.status, "trial");
+  assert.equal(free.access, "trial_open");
+  assert.equal(free.checkout_ready, false);
+  assert.equal(webProAccess(free, false), "free");
   assert.deepEqual(
-    trial.plans.map((plan) => [plan.amount_minor, plan.duration_months]),
+    free.plans.map((plan) => [plan.amount_minor, plan.duration_months]),
     [
       [20000, 1],
       [200000, 12],
@@ -109,26 +110,26 @@ test("trial status never requires payment and setup can be unavailable", () => {
   );
 });
 
-test("a pending mobile purchase keeps the web trial open without unlocking uploads", () => {
+test("a pending mobile purchase keeps the free plan without unlocking uploads", () => {
   const pending = parseWebProStatus(status({ store_pending: true, checkout_ready: false }));
   assert.equal(pending.store_pending, true);
   assert.equal(pending.checkout_ready, false);
-  assert.equal(webProAccess(pending, false), "trial");
+  assert.equal(webProAccess(pending, false), "free");
 });
 
-test("mobile memberships cover web attachments until expiry without granting trial access", () => {
+test("mobile memberships cover web uploads until expiry, then revert to free", () => {
   const end = "2027-01-01T00:00:00Z";
   const now = Date.parse(end) - 1;
   assert.equal(webProAccess(null, false, now), "loading");
   assert.equal(webProAccess(null, true, now), "unavailable");
-  assert.equal(webProAccess(status({ subscription_expires_at: end }), false, now), "trial");
+  assert.equal(webProAccess(status({ subscription_expires_at: end }), false, now), "free");
   for (const active_store of ["app_store", "play_store", undefined] as const) {
     const plan = parseWebProStatus(
       status({ status: "active", active_store, subscription_expires_at: end }),
     );
     assert.equal(plan.active_store, active_store);
     assert.equal(webProAccess(plan, false, now), "active");
-    assert.equal(webProAccess(plan, false, now + 1), "trial");
+    assert.equal(webProAccess(plan, false, now + 1), "free");
   }
 });
 

@@ -1,6 +1,14 @@
 // These modules are platform-independent release logic. Both clients use the
 // same currency catalog and exact calculator instead of maintaining two rules.
 export {
+  metalUnitLabel,
+  isFineMetal,
+  fineMetalWeight,
+  fineGrams,
+  metalCopy,
+  metalFinenessChoices,
+} from "../../../mobile/lib/metal-weight";
+export {
   CURRENCIES,
   getCurrencyNameForLocale,
   searchCurrencies,
@@ -48,6 +56,11 @@ export {
   type TransferDraft,
 } from "../../../mobile/lib/transfer-model";
 export { transferCopy } from "../../../mobile/lib/transfer-copy";
+export {
+  balanceCheckCopy,
+  compareBalances,
+  parseBalanceInput,
+} from "../../../mobile/lib/balance-check";
 export {
   canClassifyReceipt,
   isReceiptMethod,

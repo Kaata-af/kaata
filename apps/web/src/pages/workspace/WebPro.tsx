@@ -34,12 +34,10 @@ export function refreshWebProDisplays() {
 const copies = {
   en: {
     name: "Kaata Pro",
-    trial: "Web trial",
     active: "Pro active",
     back: "Back to your kaatas",
     language: "Language",
     intro: "One membership covers your Kaata account on your phone and the web.",
-    open: "The web trial includes your everyday ledger. Adding photos and voice notes requires Pro.",
     manage: "Manage your subscription",
     storePending:
       "Waiting for confirmation of the payment you started on your phone. Check the status again in a few minutes.",
@@ -51,11 +49,6 @@ const copies = {
     year: "12 months",
     coverage: "For your account on mobile and web",
     prepaid: "HesabPay plans are prepaid and renew manually.",
-    features: [
-      "Attach photos and voice notes to tallies",
-      "Use Kaata on your phone without ads",
-      "A gold Pro badge and higher placement among equally relevant account search results",
-    ],
     choose: "Choose your plan",
     pay: "Subscribe with HesabPay",
     extend: "Add more Pro time",
@@ -64,8 +57,7 @@ const copies = {
     checkoutReady: "Your checkout is ready.",
     secure: "Complete payment on HesabPay’s secure checkout.",
     checkoutPeriod: "Your selected plan",
-    notReady:
-      "HesabPay payments are being set up. Your free trial remains open; check back here to subscribe.",
+    notReady: "HesabPay payments are being set up. Check back later to subscribe.",
     loading: "Loading subscription…",
     error: "Subscription details could not load. Your web access is still available.",
     checkoutError: "Checkout could not be prepared. Try again or check your subscription status.",
@@ -74,11 +66,9 @@ const copies = {
     refresh: "Check status",
     retry: "Try again",
     expires: "Pro is active until {date}.",
-    paymentPending:
-      "Payment confirmation is pending. Your trial remains open while we check with HesabPay.",
+    paymentPending: "Waiting for HesabPay to confirm your payment.",
     paymentConfirmed: "Payment confirmed. Your Pro subscription is active.",
-    paymentFailed:
-      "This payment was not completed. Your trial remains open, and you can try again.",
+    paymentFailed: "This payment was not completed. You can try again.",
     paymentExpired:
       "This checkout link has expired. A payment already started may still be confirmed. Check status before making another payment.",
     paymentUnknown:
@@ -96,12 +86,10 @@ const copies = {
   },
   fa: {
     name: "کاتا پرو",
-    trial: "دورۀ آزمایشی وب",
     active: "پرو فعال است",
     back: "بازگشت به کاتاهای شما",
     language: "زبان",
     intro: "با یک اشتراک، از کاتا پرو در تلفون و وب با همان حساب استفاده کنید.",
-    open: "در دورۀ آزمایشی وب، حساب‌های روزمره‌تان را ثبت کنید. افزودن عکس و پیام صوتی به اشتراک پرو نیاز دارد.",
     manage: "مدیریت اشتراک",
     storePending:
       "منتظر تأیید پرداختی هستیم که در تلفون آغاز کردید. چند دقیقه بعد وضعیت را دوباره بررسی کنید.",
@@ -113,11 +101,6 @@ const copies = {
     year: "۱۲ ماه",
     coverage: "برای حساب شما در تلفون و وب",
     prepaid: "پرداخت از طریق حساب‌پی پیشاپیش است و تمدید خودکار ندارد.",
-    features: [
-      "افزودن عکس و پیام صوتی به ثبت‌ها",
-      "استفاده از کاتا در تلفون بدون تبلیغات",
-      "نشان طلایی پرو و جایگاه بالاتر بین نتایج مشابه جستجوی کاربران",
-    ],
     choose: "اشتراک خود را انتخاب کنید",
     pay: "خرید اشتراک با حساب‌پی",
     extend: "افزودن مدت اشتراک پرو",
@@ -126,8 +109,7 @@ const copies = {
     checkoutReady: "صفحۀ پرداخت شما آماده است.",
     secure: "پرداخت را در صفحۀ امن حساب‌پی تکمیل کنید.",
     checkoutPeriod: "اشتراک انتخاب‌شدۀ شما",
-    notReady:
-      "پرداخت با حساب‌پی در حال آماده‌سازی است. دورۀ آزمایشی شما باز می‌ماند؛ برای خرید اشتراک دوباره سر بزنید.",
+    notReady: "پرداخت با حساب‌پی در حال آماده‌سازی است. برای خرید اشتراک بعداً سر بزنید.",
     loading: "اشتراک بارگذاری می‌شود…",
     error: "جزئیات اشتراک بارگذاری نشد. دسترسی شما به وب همچنان باز است.",
     checkoutError: "صفحۀ پرداخت آماده نشد. دوباره کوشش کنید یا وضعیت اشتراک را بررسی کنید.",
@@ -136,10 +118,9 @@ const copies = {
     refresh: "بررسی وضعیت",
     retry: "کوشش دوباره",
     expires: "اشتراک پرو تا {date} فعال است.",
-    paymentPending:
-      "تأیید پرداخت در انتظار است. تا بررسی با حساب‌پی، دورۀ آزمایشی شما باز می‌ماند.",
+    paymentPending: "منتظر تأیید پرداخت شما از طرف حساب‌پی هستیم.",
     paymentConfirmed: "پرداخت تأیید شد. اشتراک پرو شما فعال است.",
-    paymentFailed: "این پرداخت تکمیل نشد. دورۀ آزمایشی شما باز است و می‌توانید دوباره کوشش کنید.",
+    paymentFailed: "این پرداخت تکمیل نشد. می‌توانید دوباره کوشش کنید.",
     paymentExpired:
       "مهلت این پیوند پرداخت پایان یافته است. پرداختی که آغاز شده، ممکن است هنوز تأیید شود. پیش از پرداخت دوباره، وضعیت را بررسی کنید.",
     paymentUnknown:
@@ -157,12 +138,10 @@ const copies = {
   },
   ps: {
     name: "کاټا پرو",
-    trial: "د وېب ازمایښتي دوره",
     active: "پرو فعال دی",
     back: "بېرته خپلو کاتاګانو ته",
     language: "ژبه",
     intro: "په یوه ګډون سره کاټا پرو په موبایل او وېب کې په هماغه حساب وکاروئ.",
-    open: "د وېب په ازمایښتي دوره کې خپل ورځني حسابونه ثبت کړئ. د انځورونو او غږیزو پیغامونو زیاتول پرو ته اړتیا لري.",
     manage: "د ګډون اداره",
     storePending:
       "موږ د هغې تادیې تایید ته په تمه یو چې تاسو په موبایل کې پیل کړې ده. څو دقیقې وروسته حالت بیا وګورئ.",
@@ -173,11 +152,6 @@ const copies = {
     year: "۱۲ میاشتې",
     coverage: "په موبایل او وېب کې ستاسو د حساب لپاره",
     prepaid: "د حساب‌پی له لارې پیسې مخکې ورکوئ او ګډون په خپله نه نوي کېږي.",
-    features: [
-      "په راکړو ورکړو کې انځورونه او غږیز پیغامونه زیات کړئ",
-      "کاټا په موبایل کې له اعلانونو پرته وکاروئ",
-      "د پرو طلایي نښه او د کارنانو د لټون په ورته پایلو کې لوړ ځای",
-    ],
     choose: "خپل ګډون وټاکئ",
     pay: "د حساب‌پی له لارې ګډون",
     extend: "د پرو موده زیاته کړئ",
@@ -186,8 +160,7 @@ const copies = {
     checkoutReady: "ستاسو د پیسو پاڼه چمتو ده.",
     secure: "پیسې د حساب‌پی په خوندي پاڼه کې ورکړئ.",
     checkoutPeriod: "ستاسو ټاکل شوی ګډون",
-    notReady:
-      "د حساب‌پی تادیات چمتو کېږي. ستاسو وړیا ازمایښتي دوره پرانیستې ده؛ د ګډون لپاره وروسته بیا راشئ.",
+    notReady: "د حساب‌پی تادیات چمتو کېږي. د ګډون لپاره وروسته بیا راشئ.",
     loading: "ګډون بارېږي…",
     error: "د ګډون معلومات بار نه شول. وېب ته ستاسو لاسرسی لا هم شته.",
     checkoutError: "د پیسو پاڼه چمتو نه شوه. بیا هڅه وکړئ یا د ګډون حالت وګورئ.",
@@ -195,10 +168,9 @@ const copies = {
     refresh: "حالت وګورئ",
     retry: "بیا هڅه",
     expires: "پرو تر {date} پورې فعال دی.",
-    paymentPending:
-      "د پیسو تایید ته انتظار دی. له حساب‌پی سره د کتنې پر مهال ستاسو ازمایښتي دوره پرانیستې ده.",
+    paymentPending: "د حساب‌پی له خوا ستاسو د تادیې تایید ته په تمه یو.",
     paymentConfirmed: "پیسې تایید شوې. ستاسو پرو ګډون فعال دی.",
-    paymentFailed: "دا تادیه بشپړه نه شوه. ستاسو ازمایښتي دوره پرانیستې ده او بیا هڅه کولی شئ.",
+    paymentFailed: "دا تادیه بشپړه نه شوه. بیا هڅه کولی شئ.",
     paymentExpired:
       "د دې تادیې د تړوني موده پای ته رسېدلې. پیل شوې تادیه لا هم تایید کېدای شي. تر بلې تادیې مخکې حالت وګورئ.",
     paymentUnknown: "دا تادیه مو لا ونه کتله. خپلې کاتاګانې وکاروئ او لږ وروسته حالت بیا وګورئ.",
@@ -269,7 +241,7 @@ export function useWebProStatus(session: WebSession) {
 }
 
 export function WebProPage({ session }: { session: WebSession }) {
-  const { lang, setLang } = useI18n();
+  const { lang, setLang, t } = useI18n();
   const c = copies[lang];
   const navigate = useNavigate();
   const location = useLocation();
@@ -474,7 +446,9 @@ export function WebProPage({ session }: { session: WebSession }) {
         <div className="web-pro-layout">
           <div className="web-pro-summary">
             <div className="web-pro-intro">
-              {status && <span className="web-pro-badge">{active ? c.active : c.trial}</span>}
+              {status && (
+                <span className="web-pro-badge">{active ? c.active : t("pricing.free.name")}</span>
+              )}
               <h1 id="web-pro-title" tabIndex={-1}>
                 {c.name}
               </h1>
@@ -487,7 +461,7 @@ export function WebProPage({ session }: { session: WebSession }) {
                   : c.error
                 : active && status.subscription_expires_at
                   ? c.expires.replace("{date}", expiresAt(status.subscription_expires_at, lang))
-                  : c.open}
+                  : t("pricing.body")}
             </div>
             {trackedOrderID && (
               <div className={`web-pro-result ${orderFailed ? "is-warning" : ""}`} role="status">
@@ -661,10 +635,10 @@ export function WebProPage({ session }: { session: WebSession }) {
             </button>
           </section>
           <ul className="web-pro-features">
-            {c.features.map((feature) => (
-              <li key={feature}>
+            {(["pricing.pro.item1", "pricing.pro.item2"] as const).map((key) => (
+              <li key={key}>
                 <span aria-hidden="true">✓</span>
-                {feature}
+                {t(key)}
               </li>
             ))}
           </ul>

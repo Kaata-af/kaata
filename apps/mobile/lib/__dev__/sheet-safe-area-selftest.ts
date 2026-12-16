@@ -129,7 +129,7 @@ const renderSurface = (props: Parameters<typeof surface.SheetSurface>[0] = {}) =
   assert.equal(style(renderSurface(props)).maxHeight, 210, "live window shrink also changes cap");
 }
 
-function sheetFixture(name: "BottomSheet" | "OptionSheet") {
+function sheetFixture(name: "BottomSheet" | "OptionSheet", actionCount = 1) {
   const hooks = uiHooks();
   let dismissed = 0;
   const options = Array.from({ length: 200 }, (_, i) => ({ key: String(i), label: `Choice ${i}` }));
@@ -173,7 +173,11 @@ function sheetFixture(name: "BottomSheet" | "OptionSheet") {
   const component = module[name];
   const props =
     name === "BottomSheet"
-      ? { visible: true, title: "Actions", actions: [{ label: "Save", onPress() {} }] }
+      ? {
+          visible: true,
+          title: "Actions",
+          actions: Array.from({ length: actionCount }, (_, i) => ({ label: String(i), onPress() {} })),
+        }
       : { visible: true, title: "Choices", options, selected: "0", onSelect() {}, isRTL: false };
   const render = (visible = true) =>
     hooks.render(() => component({ ...props, visible, onDismiss: () => dismissed++ }));
@@ -222,6 +226,19 @@ function sheetFixture(name: "BottomSheet" | "OptionSheet") {
   }
   return { render, inspect, dismissals: () => dismissed, unmount: hooks.unmount };
 }
+
+for (const os of ["ios", "android"]) {
+  platform.OS = os;
+  window = { width: 320, height: 568, scale: 2, fontScale: 1.5 };
+  const fixture = sheetFixture("BottomSheet", 11);
+  const sheet = fixture.inspect(fixture.render());
+  assert.equal(style(sheet).maxHeight, window.height * 0.75);
+  const scroll = nodes(sheet).find((node) => node.type === "ScrollView");
+  assert.ok(scroll);
+  assert.equal(nodes(scroll).filter((node) => node.type === "Pressable").length, 11);
+  fixture.unmount();
+}
+platform.OS = "ios";
 
 for (const name of ["BottomSheet", "OptionSheet"] as const) {
   insets = { top: 59, bottom: 34, left: 0, right: 0 };

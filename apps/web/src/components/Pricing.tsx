@@ -60,6 +60,7 @@ export function Pricing() {
                 [
                   "pricing.free.item1",
                   "pricing.free.item2",
+                  "pricing.free.item7",
                   "pricing.free.item3",
                   "pricing.free.item4",
                   "pricing.free.item5",
@@ -107,22 +108,16 @@ export function Pricing() {
               {t("pricing.pro.account")}
             </p>
             <ul className="my-7 space-y-3 text-sm leading-relaxed text-neutral-700">
-              {(["pricing.pro.item1", "pricing.pro.item2", "pricing.pro.item3"] as const).map(
-                (key) => (
-                  <li key={key} className="flex items-start gap-3">
-                    <Check />
-                    <span>{t(key)}</span>
-                  </li>
-                ),
-              )}
+              {(["pricing.pro.item1", "pricing.pro.item2"] as const).map((key) => (
+                <li key={key} className="flex items-start gap-3">
+                  <Check />
+                  <span>{t(key)}</span>
+                </li>
+              ))}
             </ul>
-            {/* Distinguish the open web ledger from paid media uploads. */}
-            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
-              <p className="text-sm font-semibold text-neutral-900">{t("pricing.trial.title")}</p>
-              <p className="mt-2 text-xs leading-relaxed text-neutral-600">
-                {t("pricing.trial.body")}
-              </p>
-            </div>
+            <p className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-sm leading-relaxed text-neutral-700">
+              {t("pricing.pro.viewing")}
+            </p>
             <p className="mb-7 mt-4 text-xs leading-relaxed text-neutral-500">
               {t("pricing.pro.payment")}
             </p>

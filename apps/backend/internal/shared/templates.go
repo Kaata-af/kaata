@@ -344,7 +344,11 @@ a{color:inherit;text-decoration:none;}
   }
   function fmtAmt(n){try{return Math.abs(n).toLocaleString(lang==='ps'?'ps-AF-u-nu-arabext':rtl?'fa-AF':'en-US',{minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2});}catch(e){return Math.abs(n);}}
   function moneyMinor(n){var minor=typeof n==='number'?Math.round(n*100):NaN;return Number.isSafeInteger(minor)?minor:NaN;}
-  function currencyLabel(p){return (p && (p.currency_code || p.currency)) || '';}
+  function currencyLabel(p){
+    if (p && p.currency_code === 'AUM') return 'Au mg';
+    if (p && p.currency_code === 'AGM') return 'Ag mg';
+    return (p && (p.currency_code || p.currency)) || '';
+  }
   // Bill issue date at first paint (no fetch needed — server passed the ms).
   // 0 = pre-paper-rule snapshot without generated_at; leave the pill hidden.
   var genMs = {{.GeneratedAtMs}};

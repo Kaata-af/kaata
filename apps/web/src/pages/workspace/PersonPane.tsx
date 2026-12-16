@@ -1,9 +1,10 @@
 import { useId, useMemo } from "react";
 import { useI18n } from "../../lib/i18n";
-import { transferCopy } from "../../lib/mobile-domain";
+import { transferCopy, metalUnitLabel } from "../../lib/mobile-domain";
 import { isTransferAccount } from "../../lib/web-transfer";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
 import { CreditPanel } from "./CreditPanel";
+import { BalanceCheck } from "./BalanceCheck";
 import { customerGroupCopy } from "./CustomerGroups";
 import { EntryHistory } from "./EntryHistory";
 import { PersonLifecycle } from "./PersonLifecycle";
@@ -23,6 +24,7 @@ export function PersonPane({
   balances,
   entries,
   ready,
+  refreshing,
   canWrite,
   canAmend,
   canEditPeople,
@@ -49,6 +51,7 @@ export function PersonPane({
   balances: readonly CurrencyBalance[];
   entries: readonly WebEntry[];
   ready: boolean;
+  refreshing?: boolean;
   canWrite: boolean;
   canAmend: boolean;
   canEditPeople: boolean;
@@ -152,7 +155,7 @@ export function PersonPane({
                   {balance > 0n ? c.theyOwe : balance < 0n ? c.youOwe : c.allClear}
                 </span>
                 <strong dir="ltr">
-                  {money(balance)} <small>{currency}</small>
+                  {money(balance)} <small>{metalUnitLabel(currency)}</small>
                 </strong>
               </div>
             ))}
@@ -204,6 +207,9 @@ export function PersonPane({
               </>
             )}
           </div>
+        )}
+        {!limited && !isShared && entries.length > 0 && (
+          <BalanceCheck ledger={ledger} person={person} ready={ready && !refreshing} />
         )}
       </div>
       {!limited && (
@@ -269,6 +275,7 @@ export function PersonPane({
       {isShared && !limited ? (
         <SharedTallies
           peers={peers}
+          ledgerRefreshing={refreshing}
           ledger={ledger}
           onPendingChange={onPendingChange}
           person={person}

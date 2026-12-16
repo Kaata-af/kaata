@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { balanceCheckCopy, compareBalances, parseBalanceInput } from "../balance-check";
+import { compileUI, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+
+for (const s of ["", "1.", "1,", "۰٫", "-1", "+1", "12.345", "0,000", "1 234", "1e4", "1,234.00"]) {
+  assert.equal(parseBalanceInput(s), null, s);
+}
+assert.equal(parseBalanceInput("0"), 0n);
+assert.equal(parseBalanceInput(".5"), 50n);
+assert.equal(parseBalanceInput("۱۰٫۰۳"), 1003n);
+assert.equal(parseBalanceInput("٠,٢٩"), 29n);
+assert.equal(parseBalanceInput("123456789012345678.99"), 12345678901234567899n);
+assert.equal(compareBalances(14n, 14n), 0n);
+assert.equal(compareBalances(14n, -14n), 28n);
+assert.equal(compareBalances(-100n, -97n), 3n);
+assert.equal(compareBalances(-12345678901234567899n, 1n), 12345678901234567900n);
+
+async function dataTest() {
+  const sql = new DatabaseSync(":memory:");
+  sql.exec(`
+    CREATE TABLE relationships(id, user_b_id, vault_id, archived_at);
+    CREATE TABLE vaults(id, registered_with_server_at, legacy_currency, currency);
+    CREATE TABLE entries(id, vault_id, relationship_id, currency);
+    CREATE TABLE event_log(vault_id, relationship_id, event_type, target_id, payload_json,
+                           applied_at, server_acked_at, rejected_at, tombstone_reason);
+    CREATE TABLE tab_links(vault_id, relationship_id, tab_id, currency, last_synced_at, last_error,
+                           unjoined_invitation, closed_at);
+    CREATE TABLE tab_entries(tab_id, local_pending, local_action_pending, removal_state, kind, status, voided_by_entry_id);
+    CREATE TABLE tab_outbox(tab_id, vault_id);
+    INSERT INTO relationships VALUES ('r','p','v',NULL);
+    INSERT INTO vaults VALUES ('v',1,'AFN','AFN');
+    INSERT INTO tab_links VALUES ('v','r','tab','USD',1,NULL,0,NULL);
+    INSERT INTO event_log VALUES ('v','other','entry_created','e','{}',1,NULL,NULL,NULL);
+  `);
+  const db = {
+    getAllAsync: async (q: string, ...args: SQLInputValue[]) => sql.prepare(q).all(...args),
+  };
+  let limited = false;
+  let access = true;
+  const usd: any = { currency: "USD", balance: -0.29, last_entry_at: 1 };
+  const person = {
+    id: "p",
+    name: "Sample",
+    currency_balances: [
+      { currency: "AFN", balance: 0, last_entry_at: 1 },
+      usd,
+      { currency: "AUM", balance: 140.01, last_entry_at: 2 },
+      { currency: "AGM", balance: 0, tab_id: "unused" },
+    ],
+  };
+  const api = compileUI("../balance-check-data", {
+    "./auth": { captureCurrentSession: async () => ({ accountId: "a" }) },
+    "./db": {
+      getPerson: async (id: string, code: unknown, options: unknown) => {
+        assert.equal(id, "p");
+        assert.deepEqual(options, { allCurrencies: true });
+        return person;
+      },
+    },
+    "./db-tx": { getActiveVaultIdSyncMaybe: () => "v", isLimitedVault: () => limited },
+    "./money": require("../money"),
+    "./multi-currency-view": { personCurrencyRows: (p: typeof person) => p.currency_balances },
+    "./settled-customers": require("../settled-customers"),
+    "./transaction-store": {
+      withBookStore: async (s: any, v: string, mode: string, work: any) => {
+        assert.equal(s.accountId, "a");
+        assert.equal(v, "v");
+        assert.equal(mode, "read");
+        if (!access) throw Error("denied");
+        return work(db);
+      },
+    },
+  }) as typeof import("../balance-check-data");
+  const read = async () => (await api.readBalanceCheck("v", "p"))?.rows.map((r) => r.minor);
+  assert.deepEqual(await read(), [0n, -29n, 14001n]);
+  for (const field of [
+    "tab_pending",
+    "tab_pending_count",
+    "tab_pending_balance",
+    "tab_unsynced",
+    "tab_close_pending",
+  ]) {
+    usd[field] = 1;
+    assert.deepEqual(await read(), [0n, null, 14001n]);
+    delete usd[field];
+  }
+  usd.balance = Number.NaN;
+  assert.deepEqual(await read(), [0n, null, 14001n]);
+  usd.balance = -0.29;
+  sql.exec("INSERT INTO event_log VALUES ('v','r','entry_created','e','{}',1,NULL,NULL,NULL)");
+  assert.deepEqual(await read(), [null, -29n, 14001n]);
+  sql.exec("UPDATE event_log SET server_acked_at=1,applied_at=NULL");
+  assert.deepEqual(await read(), [null, -29n, 14001n]);
+  sql.exec("UPDATE event_log SET applied_at=1; INSERT INTO tab_outbox VALUES ('tab','v')");
+  assert.deepEqual(await read(), [0n, null, 14001n]);
+  sql.exec(
+    "DELETE FROM tab_outbox; INSERT INTO tab_entries VALUES ('tab',0,0,'pending','entry','accepted',NULL)",
+  );
+  assert.deepEqual(await read(), [0n, null, 14001n]);
+  sql.exec("UPDATE tab_entries SET removal_state=NULL; UPDATE tab_links SET unjoined_invitation=1");
+  assert.deepEqual(await read(), [0n, null, 14001n]);
+  sql.exec("UPDATE tab_links SET closed_at=2");
+  assert.deepEqual(await read(), [0n, -29n, 14001n]);
+  sql.exec("UPDATE tab_links SET last_synced_at=NULL");
+  assert.deepEqual(await read(), [0n, null, 14001n]);
+  limited = true;
+  assert.equal(await read(), undefined);
+  access = false;
+  await assert.rejects(read(), /denied/);
+  sql.close();
+}
+
+async function screenTest(locale: string) {
+  const modal = uiHooks(),
+    card = uiHooks();
+  let hooks = modal;
+  let invalidate = () => {};
+  const c = balanceCheckCopy(locale);
+  const { BalanceCheck } = compileUI("../../components/BalanceCheck", {
+    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+    react: { useState: (v: unknown) => hooks.react.useState(v), useEffect: modal.react.useEffect },
+    "react-native": {
+      Platform: { OS: "android" },
+      StyleSheet: { create: (v: unknown) => v },
+      View: "View",
+      Text: "Text",
+      Pressable: "Pressable",
+      ScrollView: "ScrollView",
+      KeyboardAvoidingView: "Keyboard",
+      ActivityIndicator: "Busy",
+    },
+    "./SheetSurface": { SheetSurface: "Safe" },
+    "../lib/balance-check": require("../balance-check"),
+    "../lib/balance-check-data": {
+      readBalanceCheck: async () => ({ name: "Sample", rows: [{ currency: "AUM", minor: 1250n }] }),
+    },
+    "../lib/colors": { colors: {} },
+    "../lib/currency": { getCurrencyLabel: () => "Au mg" },
+    "../lib/db-tx": {
+      onAccountIdentityChanged: () => () => {},
+      onLimitedAccessChanged: (fn: () => void) => {
+        invalidate = fn;
+        return () => {};
+      },
+    },
+    "../lib/direction": {
+      useIsRTL: () => locale !== "en",
+      textDir: () => ({}),
+      rowDir: () => ({}),
+      ltrIsolate: (s: string) => s,
+    },
+    "../lib/i18n": { getLocale: () => locale },
+    "../lib/ledger-events": { onLedgerApplied: () => () => {} },
+    "../lib/tabs/events": { onTabApplied: () => () => {} },
+    "../lib/tokens": { radius: {}, typography: {} },
+    "./FormField": { FormField: "Field", LTR_INPUT: {} },
+    "./ProtectedModal": { ProtectedModal: "Modal" },
+    "./SettingsScreen": { ScreenHeader: "Header" },
+  });
+  modal.render(() => BalanceCheck({ vault: "v", personId: "p", onClose: () => {} }));
+  await settleUI();
+  const row = nodes(modal.render()).find((n) => typeof n.type === "function")!;
+  hooks = card;
+  const find = (id: string) =>
+    nodes(card.render(() => row.type(row.props))).find(
+      (n) => n.props.testID === "balance-check-" + id,
+    );
+  find("input-AUM")!.props.onChangeText("۱۲٫۵");
+  assert.equal(find("result-AUM"), undefined);
+  find("AUM-theyOwe")!.props.onPress();
+  assert.equal(find("result-AUM")?.props.children, "✓ " + c.matches);
+  find("AUM-weOwe")!.props.onPress();
+  assert.equal(find("result-AUM")?.props.children, c.difference + " · 25 Au mg");
+  find("input-AUM")!.props.onChangeText("12.");
+  assert.equal(find("result-AUM"), undefined);
+  find("input-AUM")!.props.onChangeText("0");
+  assert.equal(find("result-AUM")?.props.children, c.difference + " · 12.50 Au mg");
+  hooks = modal;
+  invalidate();
+  assert.ok(!nodes(modal.render()).some((n) => typeof n.type === "function"));
+  modal.unmount();
+  card.unmount();
+}
+
+async function main() {
+  await dataTest();
+  for (const locale of ["en", "fa", "ps"]) await screenTest(locale);
+  console.log(
+    "PASS balance check: exact signed amounts, stale and restricted records, per-currency coverage, private inputs and three languages",
+  );
+}
+void main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

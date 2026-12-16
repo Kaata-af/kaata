@@ -73,7 +73,8 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 	if len(periods) == 0 {
 		return nil
 	}
-	rows, err = tx.Query(ctx, `SELECT e.tab_id::text,e.amount_minor::text,e.direction,e.kind,e.status,e.created_by,e.seq,e.occurred_at_ms,e.voided_by_entry_id IS NOT NULL
+	rows, err = tx.Query(ctx, `SELECT e.tab_id::text,e.amount_minor::text,e.direction,e.kind,e.status,e.created_by,e.seq,e.occurred_at_ms,
+		e.voided_by_entry_id IS NOT NULL,e.removal_state IS NOT DISTINCT FROM 'pending'
 		FROM tab_entries e WHERE e.tab_id IN (SELECT p.tab_id FROM tab_parties p WHERE p.vault_id=$1::uuid AND p.relationship_id IS NOT NULL)
 		ORDER BY e.tab_id,e.seq`, view.VaultID)
 	if err != nil {
@@ -82,7 +83,8 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 	for rows.Next() {
 		var id, minor, direction string
 		var entry tabstate.SummaryEntry
-		if err := rows.Scan(&id, &minor, &direction, &entry.Kind, &entry.Status, &entry.CreatedBy, &entry.Seq, &entry.OccurredAt, &entry.Voided); err != nil {
+		if err := rows.Scan(&id, &minor, &direction, &entry.Kind, &entry.Status, &entry.CreatedBy, &entry.Seq, &entry.OccurredAt,
+			&entry.Voided, &entry.RemovalPending); err != nil {
 			rows.Close()
 			return err
 		}

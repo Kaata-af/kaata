@@ -48,18 +48,19 @@ const en = {
   "pricing.eyebrow": "Simple pricing",
   "pricing.title": "Keep your everyday ledger for free.",
   "pricing.body":
-    "Track customers, share tallies and see your daily summary for free. Add Pro to your account whenever you need it.",
+    "Track customers, share tallies and manage inventory for free. You only need Pro to add photos or voice notes to tallies.",
   "pricing.free.badge": "Free forever",
   "pricing.free.name": "Kaata Free",
   "pricing.free.currency": "AFN",
-  "pricing.free.period": "No trial",
-  "pricing.free.body": "Use the free plan on Android and iPhone for as long as you like.",
+  "pricing.free.period": "No time limit",
+  "pricing.free.body": "Use Kaata for free on Android, iPhone and the web.",
   "pricing.free.item1": "Automatic backups and sync",
   "pricing.free.item2": "Multiple businesses with separate ledgers",
   "pricing.free.item3": "Team access and permissions",
   "pricing.free.item4": "Offline personal ledgers and multiple currencies",
   "pricing.free.item5": "Shared tallies, approvals, notifications and reminders",
   "pricing.free.item6": "PDF / CSV statements and WhatsApp sharing",
+  "pricing.free.item7": "Income, expenses and inventory",
   "pricing.free.note":
     "Sign in and connect to the internet for sharing, team access and backups. These are free too.",
   "pricing.free.cta": "Get the free app",
@@ -70,29 +71,26 @@ const en = {
   "pricing.pro.year": "year",
   "pricing.pro.or": "or",
   "pricing.pro.account": "Web prices via HesabPay. App store prices may vary.",
-  "pricing.pro.item1": "Attach photos and voice notes to tallies",
-  "pricing.pro.item2": "Use the mobile app without ads",
-  "pricing.pro.item3":
-    "A gold Pro badge and higher placement among equally relevant account search results",
+  "pricing.pro.item1": "Attach up to 4 photos to each tally",
+  "pricing.pro.item2": "Record one voice note of up to 2 minutes per tally",
   "pricing.pro.payment":
     "HesabPay plans are prepaid and renew manually. Manage app store subscriptions in the store where you bought them.",
   "pricing.pro.cta": "View Kaata Pro",
-  "pricing.trial.title": "Try the web ledger for free.",
-  "pricing.trial.body":
-    "The web trial has no scheduled end date. You need Pro to add new attachments.",
+  "pricing.pro.viewing":
+    "Anyone with access to a tally can open its attachments for free. Public bill links leave them out.",
   "pricing.reassurance.title": "What happens when Pro ends?",
   "pricing.reassurance.body":
     "Your tallies and existing attachments stay available. You can keep adding customers, sharing tallies and inviting team members for free.",
   "pricing.faq.title": "A few clear answers.",
-  "pricing.faq.q1": "Is the free mobile app just a trial?",
+  "pricing.faq.q1": "Do I need an account to start?",
   "pricing.faq.a1":
-    "No. The free mobile plan has no time limit. Start a personal ledger without signing up or adding a payment card.",
+    "You can start a personal ledger on your phone without signing up or adding a card. Sign in for free to use Kaata on the web.",
   "pricing.faq.q2": "When would Pro be useful?",
   "pricing.faq.a2":
-    "Pro lets you keep a receipt photo or voice note with each tally. It also removes ads on your phone and gives your account a gold Pro badge.",
+    "Use Pro to save a photo of a receipt or record a voice note explaining a payment alongside the tally.",
   "pricing.faq.q3": "Will I be charged automatically?",
   "pricing.faq.a3":
-    "The free plan and web trial never charge you. HesabPay plans require manual renewal. App Store and Google Play subscriptions can renew automatically under the terms shown at checkout.",
+    "The free plan never charges you. HesabPay plans require manual renewal. App Store and Google Play subscriptions can renew automatically under the terms shown at checkout.",
 
   // Feature sections
   "feature.offline.eyebrow": "Built for the bazaar",
@@ -198,7 +196,7 @@ const en = {
   "comparison.sharedNote":
     "Shared tallies mean a two-sided account with entry permissions and optional approval.",
   "comparison.feature.withoutAccount": "Start without registration",
-  "comparison.feature.freeNoTrial": "Free ledger with no trial limit",
+  "comparison.feature.freeNoTrial": "Free ledger with no time limit",
   "comparison.feature.csv": "Export ledger data as CSV",
 
   // Final CTA
@@ -231,7 +229,7 @@ const en = {
   "download.android.body": "Get the official app on Google Play.",
   "download.ios.title": "For iPhone",
   "download.ios.body": "Get the official app on the App Store.",
-  "download.assurance": "No card. No trial. Start a personal ledger without signing up.",
+  "download.assurance": "Start a personal ledger without signing up or adding a card.",
   "download.appStoreButton": "Download on the App Store",
   "download.playStoreButton": "Get it on Google Play",
   "download.demo.title": "How to use Kaata",
@@ -426,18 +424,19 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.eyebrow": "قیمت‌گذاری ساده",
   "pricing.title": "حساب‌های روزمره‌تان را رایگان ثبت کنید.",
   "pricing.body":
-    "مشتریان را ثبت کنید، حساب‌ها را شریک بسازید و خلاصۀ روزانه را رایگان ببینید. هر وقت نیاز داشتید، پرو را فعال کنید.",
+    "مشتریان را ثبت کنید، حساب‌ها را شریک بسازید و موجودی را رایگان مدیریت کنید. فقط برای افزودن عکس یا پیام صوتی به ثبت‌ها به پرو نیاز دارید.",
   "pricing.free.badge": "به همیشه رایگان",
   "pricing.free.name": "کاتا رایگان",
   "pricing.free.currency": "افغانی",
-  "pricing.free.period": "بدون دورۀ آزمایشی",
-  "pricing.free.body": "در اندروید و آیفون بدون محدودیت زمانی از امکانات رایگان استفاده کنید.",
+  "pricing.free.period": "بدون محدودیت زمانی",
+  "pricing.free.body": "در اندروید، آیفون و وب از کاتا رایگان استفاده کنید.",
   "pricing.free.item1": "نسخۀ پشتیبان خودکار و همگام‌سازی",
   "pricing.free.item2": "چندین کاروبار با دفترهای حساب جداگانه",
   "pricing.free.item3": "دسترسی اعضای تیم و صلاحیت‌های‌شان",
   "pricing.free.item4": "دفتر حساب شخصی بدون انترنت و چندین واحد پول",
   "pricing.free.item5": "ثبت‌های مشترک، تأییدها، اعلان‌ها و یادآوری‌ها",
   "pricing.free.item6": "صورت‌حساب PDF / CSV و اشتراک‌گذاری در واتساپ",
+  "pricing.free.item7": "دخل و خرچ و موجودی",
   "pricing.free.note":
     "برای اشتراک‌گذاری، دسترسی تیم و نسخۀ پشتیبان، وارد حساب شوید و به انترنت وصل شوید. این امکانات هم رایگان است.",
   "pricing.free.cta": "اپ رایگان را بگیرید",
@@ -449,28 +448,26 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.pro.or": "یا",
   "pricing.pro.account":
     "قیمت‌های وب برای پرداخت با حساب‌پی است. قیمت در فروشگاه‌های اپ ممکن است متفاوت باشد.",
-  "pricing.pro.item1": "افزودن عکس و پیام صوتی به ثبت‌ها",
-  "pricing.pro.item2": "استفاده از اپ تلفون بدون تبلیغات",
-  "pricing.pro.item3": "نشان طلایی پرو و جایگاه بالاتر بین نتایج مشابه جستجوی کاربران",
+  "pricing.pro.item1": "افزودن تا ۴ عکس به هر ثبت",
+  "pricing.pro.item2": "ضبط یک پیام صوتی تا ۲ دقیقه برای هر ثبت",
   "pricing.pro.payment":
     "پرداخت با حساب‌پی پیشاپیش است و تمدید خودکار ندارد. اشتراک خریداری‌شده از فروشگاه اپ را در همان فروشگاه مدیریت کنید.",
   "pricing.pro.cta": "دیدن کاتا پرو",
-  "pricing.trial.title": "دفتر حساب وب را رایگان امتحان کنید.",
-  "pricing.trial.body":
-    "برای پایان دورۀ آزمایشی وب تاریخی تعیین نشده است. برای افزودن پیوست‌های تازه به پرو نیاز دارید.",
+  "pricing.pro.viewing":
+    "هر کسی که به یک ثبت دسترسی دارد، می‌تواند پیوست‌های آن را رایگان باز کند. پیوست‌ها در لینک عمومی بل نشان داده نمی‌شوند.",
   "pricing.reassurance.title": "پس از پایان پرو چه می‌شود؟",
   "pricing.reassurance.body":
     "ثبت‌ها و پیوست‌های قبلی شما در دسترس می‌مانند. افزودن مشتری، شریک ساختن ثبت‌ها و دعوت اعضای تیم همچنان رایگان است.",
   "pricing.faq.title": "چند جواب روشن.",
-  "pricing.faq.q1": "آیا اپ رایگان تلفون فقط یک دورۀ آزمایشی است؟",
+  "pricing.faq.q1": "آیا برای شروع به حساب کاربری نیاز دارم؟",
   "pricing.faq.a1":
-    "نخیر. امکانات رایگان تلفون محدودیت زمانی ندارد. دفتر حساب شخصی را بدون ثبت‌نام یا کارت پرداخت شروع کنید.",
+    "در تلفون می‌توانید دفتر حساب شخصی را بدون ثبت‌نام یا کارت پرداخت شروع کنید. برای استفاده از کاتا در وب، رایگان وارد حساب شوید.",
   "pricing.faq.q2": "پرو چه وقت به کار می‌آید؟",
   "pricing.faq.a2":
-    "با پرو می‌توانید عکس رسید یا پیام صوتی را با هر ثبت نگه دارید. تبلیغات تلفون حذف می‌شود و حساب‌تان نشان طلایی پرو می‌گیرد.",
+    "با پرو می‌توانید عکس رسید را با هر ثبت نگه دارید یا دربارۀ پرداخت یک پیام صوتی ضبط کنید.",
   "pricing.faq.q3": "آیا به‌طور خودکار از من پول گرفته می‌شود؟",
   "pricing.faq.a3":
-    "امکانات رایگان و دورۀ آزمایشی وب هزینه ندارند. تمدید حساب‌پی دستی است. اشتراک‌های اپ استور و گوگل پلی طبق شرایط زمان خرید می‌توانند خودکار تمدید شوند.",
+    "در پلان رایگان از شما پول گرفته نمی‌شود. تمدید حساب‌پی دستی است. اشتراک‌های اپ استور و گوگل پلی طبق شرایط زمان خرید می‌توانند خودکار تمدید شوند.",
 
   // Feature sections
   "feature.offline.eyebrow": "ساخته‌شده برای بازار",
@@ -611,8 +608,7 @@ const fa: Record<keyof typeof en, string> = {
   "download.android.body": "اپ رسمی را از Google Play بگیرید.",
   "download.ios.title": "برای آیفون",
   "download.ios.body": "اپ رسمی را از App Store بگیرید.",
-  "download.assurance":
-    "بدون کارت، بدون دورۀ آزمایشی. دفتر حساب شخصی خود را بدون ثبت‌نام شروع کنید.",
+  "download.assurance": "دفتر حساب شخصی خود را بدون ثبت‌نام یا کارت پرداخت شروع کنید.",
   "download.appStoreButton": "دانلود از App Store",
   "download.playStoreButton": "دریافت از Google Play",
   "download.demo.title": "طرز استفاده از کاتا",
@@ -800,18 +796,19 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.eyebrow": "ساده بیې",
   "pricing.title": "خپل ورځني حسابونه وړیا ثبت کړئ.",
   "pricing.body":
-    "پېرودونکي ثبت کړئ، راکړې ورکړې شریکې کړئ او ورځنی لنډیز وړیا وګورئ. هر وخت چې وغواړئ، پرو فعال کړئ.",
+    "پېرودونکي ثبت کړئ، راکړې ورکړې شریکې کړئ او د توکو حساب وړیا وساتئ. یوازې د انځورونو یا غږیزو پیغامونو د زیاتولو لپاره پرو ته اړتیا لرئ.",
   "pricing.free.badge": "د تل لپاره وړیا",
   "pricing.free.name": "وړیا کاټا",
   "pricing.free.currency": "افغانۍ",
-  "pricing.free.period": "ازمایښتي دوره نه لري",
-  "pricing.free.body": "په انډرایډ او آیفون کې وړیا پلان د وخت له محدودیت پرته وکاروئ.",
+  "pricing.free.period": "د وخت له محدودیت پرته",
+  "pricing.free.body": "کاټا په انډرایډ، آیفون او وېب کې وړیا وکاروئ.",
   "pricing.free.item1": "اتومات شاتړ او همغږي",
   "pricing.free.item2": "څو کاروبارونه له جلا حساب کتاب سره",
   "pricing.free.item3": "د ټیم لاسرسی او واکونه",
   "pricing.free.item4": "بې انټرنېټه شخصي حساب کتاب او بېلابېلې پیسې",
   "pricing.free.item5": "ګډې راکړې ورکړې، تاییدونه، خبرتیاوې او یادونې",
   "pricing.free.item6": "د PDF / CSV حساب پاڼې او په واټس‌اپ کې شریکول",
+  "pricing.free.item7": "د عاید، لګښتونو او توکو حساب",
   "pricing.free.note":
     "د شریکولو، د ټیم د لاسرسي او بیک‌اپ لپاره خپل حساب ته ننوځئ او انټرنېټ سره ونښلئ. دا هم وړیا دي.",
   "pricing.free.cta": "وړیا اپ ترلاسه کړئ",
@@ -822,28 +819,26 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.pro.year": "کال",
   "pricing.pro.or": "یا",
   "pricing.pro.account": "دا د حساب‌پي له لارې د وېب بیې دي. په اپ پلورنځیو کې بیې توپیر لرلی شي.",
-  "pricing.pro.item1": "له راکړو ورکړو سره انځورونه او غږیز پیغامونه نښلول",
-  "pricing.pro.item2": "موبایل اپ له اعلانونو پرته کارول",
-  "pricing.pro.item3": "د پرو طلایي نښه او د کارنانو د لټون په ورته پایلو کې لوړ ځای",
+  "pricing.pro.item1": "له هرې راکړې ورکړې سره تر ۴ انځورونو پورې نښلول",
+  "pricing.pro.item2": "د هرې راکړې ورکړې لپاره تر ۲ دقیقو پورې یو غږیز پیغام ثبتول",
   "pricing.pro.payment":
     "د حساب‌پي له لارې پیسې مخکې ورکوئ او ګډون په خپله نه نوي کېږي. د اپ پلورنځي ګډون په هماغه پلورنځي کې اداره کړئ.",
   "pricing.pro.cta": "کاټا پرو وګورئ",
-  "pricing.trial.title": "د وېب حساب کتاب وړیا وازمویئ.",
-  "pricing.trial.body":
-    "د وېب د ازمایښتي دورې د پای نېټه نه ده ټاکل شوې. د نوو ضمیمو زیاتولو لپاره پرو ته اړتیا لرئ.",
+  "pricing.pro.viewing":
+    "هر څوک چې راکړه ورکړه لیدلی شي، ضمیمې یې هم وړیا پرانیستلی شي. د بل په عامه تړوني کې ضمیمې نه ښکاري.",
   "pricing.reassurance.title": "د پرو له پای وروسته څه کېږي؟",
   "pricing.reassurance.body":
     "راکړې ورکړې او پخوانۍ ضمیمې مو پاتې کېږي. پېرودونکي، د راکړې ورکړې شریکول او د ټیم د غړو رابلل لا هم وړیا دي.",
   "pricing.faq.title": "څو روښانه ځوابونه.",
-  "pricing.faq.q1": "ایا د موبایل وړیا اپ یوازې یوه ازمایښتي دوره ده؟",
+  "pricing.faq.q1": "ایا د پیل لپاره حساب ته اړتیا لرم؟",
   "pricing.faq.a1":
-    "نه. د موبایل وړیا پلان د وخت محدودیت نه لري. بې له نوم لیکنې یا د پیسو له کارت څخه شخصي حساب کتاب پیل کړئ.",
+    "په موبایل کې له نوم لیکنې یا د پیسو له کارت پرته شخصي حساب کتاب پیلولی شئ. په وېب کې د کاټا کارولو لپاره وړیا خپل حساب ته ننوځئ.",
   "pricing.faq.q2": "پرو به څه وخت ګټور وي؟",
   "pricing.faq.a2":
-    "په پرو کې د هرې راکړې ورکړې ترڅنګ د رسید انځور یا غږیز پیغام ساتلی شئ. د موبایل اعلانونه هم لیرې کېږي او حساب مو د پرو طلایي نښه ترلاسه کوي.",
+    "په پرو کې د هرې راکړې ورکړې ترڅنګ د رسید انځور ساتلی شئ یا د تادیې په اړه غږیز پیغام ثبتولی شئ.",
   "pricing.faq.q3": "ایا په خپله به رانه پیسې واخیستل شي؟",
   "pricing.faq.a3":
-    "وړیا پلان او د وېب ازمایښتي دوره پیسې نه غواړي. د حساب‌پي ګډون پخپله نوې کوئ. د اپ سټور او ګوګل پلی ګډون د پېرلو د شرایطو له مخې په اتومات ډول نوي کېدای شي.",
+    "وړیا پلان پیسې نه غواړي. د حساب‌پي ګډون پخپله نوې کوئ. د اپ سټور او ګوګل پلی ګډون د پېرلو د شرایطو له مخې په اتومات ډول نوي کېدای شي.",
   "feature.offline.eyebrow": "د بازار لپاره جوړه شوې",
   "feature.offline.title": "یوه شخصي کاټه چې بې انټرنېټه هم کار کوي.",
   "feature.offline.body":
@@ -973,8 +968,7 @@ const ps: Record<keyof typeof en, string> = {
   "download.android.body": "رسمي اپ له Google Play څخه ترلاسه کړئ.",
   "download.ios.title": "د آیفون لپاره",
   "download.ios.body": "رسمي اپ له App Store څخه ترلاسه کړئ.",
-  "download.assurance":
-    "نه کارت غواړي، نه ازمایښتي دوره لري. له نوم لیکنې پرته شخصي حساب کتاب پیل کړئ.",
+  "download.assurance": "له نوم لیکنې یا د پیسو له کارت پرته شخصي حساب کتاب پیل کړئ.",
   "download.appStoreButton": "له App Store څخه یې ښکته کړئ",
   "download.playStoreButton": "له Google Play څخه یې ترلاسه کړئ",
   "download.demo.title": "د کاټې د کارولو لار",

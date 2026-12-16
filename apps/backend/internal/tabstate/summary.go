@@ -13,6 +13,7 @@ type SummaryEntry struct {
 	Kind, Status, CreatedBy string
 	Seq, OccurredAt         int64
 	Voided                  bool
+	RemovalPending          bool
 }
 
 type SummaryPeriod struct {
@@ -32,11 +33,12 @@ type SummaryPrivate struct {
 }
 
 type CurrencySummary struct {
-	Currency  string `json:"currency"`
-	Recorded  string `json:"recorded"`
-	Confirmed string `json:"confirmed"`
-	Pending   string `json:"pending"`
-	Private   string `json:"private"`
+	Currency     string `json:"currency"`
+	Recorded     string `json:"recorded"`
+	Confirmed    string `json:"confirmed"`
+	Pending      string `json:"pending"`
+	PendingCount int    `json:"pending_count"` // Entries under review, including requests to remove an accepted entry.
+	Private      string `json:"private"`
 }
 
 type Summary struct {
@@ -117,6 +119,7 @@ func Summarize(periods []SummaryPeriod, private []SummaryPrivate) (Summary, erro
 		}
 		financial, confirmed, pending, local, currentFinancial := new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int)
 		pendingCount, localCount := 0, 0
+		pendingRemovals := 0
 		localSettled := true
 		for _, e := range private {
 			if e.Currency == code && !e.Disputed && (financialPeriod == nil || e.RecordedAt > *financialPeriod.LinkedAt) {
@@ -189,6 +192,10 @@ func Summarize(periods []SummaryPeriod, private []SummaryPrivate) (Summary, erro
 					if (e.Kind != "opening" && i >= financialCheckpoint) || (e.Kind == "opening" && latest) {
 						pending.Add(pending, e.Minor)
 					}
+				} else if e.RemovalPending {
+					// Count a removal for balance comparisons only. Its original
+					// amount and the settlement calculation stay unchanged.
+					pendingRemovals++
 				}
 			}
 			if latest {
@@ -216,7 +223,10 @@ func Summarize(periods []SummaryPeriod, private []SummaryPrivate) (Summary, erro
 			}
 		}
 		out.IsSettled = out.IsSettled && settled
-		out.Balances = append(out.Balances, CurrencySummary{Currency: code, Recorded: Major(balance), Confirmed: Major(confirmed), Pending: Major(pending), Private: Major(local)})
+		out.Balances = append(out.Balances, CurrencySummary{
+			Currency: code, Recorded: Major(balance), Confirmed: Major(confirmed),
+			Pending: Major(pending), PendingCount: pendingCount + pendingRemovals, Private: Major(local),
+		})
 	}
 	sort.Slice(out.Balances, func(i, j int) bool { return out.Balances[i].Currency < out.Balances[j].Currency })
 	return out, nil

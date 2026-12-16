@@ -17,6 +17,8 @@ import {
 } from "../../lib/web-ledger";
 import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
 import { EntryCalculator } from "./EntryCalculator";
+import { MetalWeight } from "./MetalWeight";
+import { isFineMetal, metalUnitLabel } from "../../lib/mobile-domain";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { canClassifyReceipt, receiptForTally, type ReceiptMethod } from "../../lib/mobile-domain";
 import { MediaPicker, useMediaDrafts } from "./TallyMedia";
@@ -274,7 +276,7 @@ export function WorkspaceModal({
                   </button>
                 </div>
                 <label>
-                  {c.amount}
+                  {c.amount}{isFineMetal(code) && <> · <bdi>{metalUnitLabel(code)}</bdi></>}
                   <input
                     autoFocus
                     inputMode="decimal"
@@ -308,6 +310,9 @@ export function WorkspaceModal({
                       current.includes(next) ? current : [...current, next],
                     );
                   }
+                  if (modal.kind === "entry" && code !== next && (isFineMetal(code) || isFineMetal(next))) {
+                    stock.manualAmount("");
+                  }
                   setCode(next);
                 }}
               />
@@ -322,6 +327,8 @@ export function WorkspaceModal({
             )}
             {modal.kind === "entry" && (
               <>
+                <MetalWeight key={code} code={code} amount={amount}
+                  disabled={busy || stock.checkingLink || !!confirmedID} onApply={stock.manualAmount} />
                 {!stock.checkingLink && canClassifyReceipt(direction, code, !!stock.lines.length) && (
                   <ReceiptMethodPicker value={method} onChange={setMethod} disabled={busy || !!confirmedID} />
                 )}

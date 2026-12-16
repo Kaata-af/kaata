@@ -40,7 +40,7 @@ export function getCurrentCurrencySymbol(): string {
 /** One unambiguous label, including in books that mix dollar currencies.
  * Compact amount controls use getCurrencySymbol instead of adding a symbol here. */
 export function getCurrencyLabel(code: string): string {
-  return code;
+  return code === "AUM" || code === "AGM" ? getCurrencySymbol(code) : code;
 }
 
 export async function getDefaultEntryCurrency(

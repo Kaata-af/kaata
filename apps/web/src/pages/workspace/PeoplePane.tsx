@@ -1,5 +1,6 @@
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
+import { metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebCustomerGroup, WebPerson } from "../../lib/web-ledger";
 import { customerGroupCopy } from "./CustomerGroups";
 import { Icon } from "./WorkspaceUI";
@@ -182,7 +183,7 @@ export function PeoplePane({
                           <span className="people-pane-balance" data-tone={tone} key={currency}>
                             <strong>
                               <bdi dir="ltr">
-                                {money(balance)} <small>{currency}</small>
+                                {money(balance)} <small>{metalUnitLabel(currency)}</small>
                               </bdi>
                             </strong>
                             <span>{c[tone]}</span>

@@ -21,8 +21,6 @@ export type DiscoveredPerson = {
   picture_url?: string;
   existing_relationship_id?: string;
   is_friend?: boolean;
-  /** Display-only directory hint, never used to authorize paid features. */
-  is_pro?: boolean;
 };
 export type PeopleSearchPage = { people: DiscoveredPerson[]; has_more: boolean };
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -34,7 +32,6 @@ type SearchSnapshot = {
   people: DiscoveredPerson[];
   existingPersonIds: Record<string, string>;
   friendPersonIds?: ReadonlySet<string>;
-  proPersonIds?: ReadonlySet<string>;
   hasMore: boolean;
   loading: boolean;
   error: boolean;
@@ -142,7 +139,6 @@ async function readPeoplePage(
             ? { existing_relationship_id: person.existing_relationship_id }
             : {}),
           ...(accountId && person.is_friend === true ? { is_friend: true } : {}),
-          ...(accountId && person.is_pro === true ? { is_pro: true } : {}),
         },
       ];
     });
@@ -292,17 +288,15 @@ export function usePeopleSearch(
           }
           if (current()) {
             // Directory results already visible as local customers are deduplicated.
-            // Associate badges through known account IDs, never through similar names.
+            // Associate friends through known account IDs, never through similar names.
             const friendPersonIds = new Set<string>();
-            const proPersonIds = new Set<string>();
             if (vault && !preview) {
               for (const person of page.people) {
-                if (!person.is_friend && !person.is_pro) continue;
+                if (!person.is_friend) continue;
                 const id =
                   existingPersonIds[person.account_id] ??
                   discoveredPersonId(vault, person.account_id);
-                if (person.is_friend) friendPersonIds.add(id);
-                if (person.is_pro) proPersonIds.add(id);
+                friendPersonIds.add(id);
               }
             }
             finished = true;
@@ -311,7 +305,6 @@ export function usePeopleSearch(
               people: page.people,
               existingPersonIds,
               friendPersonIds,
-              proPersonIds,
               hasMore: page.has_more,
               loading: false,
               error: false,
@@ -342,7 +335,6 @@ export function usePeopleSearch(
     people: current?.people ?? EMPTY,
     existingPersonIds: current?.existingPersonIds ?? {},
     ...(current?.friendPersonIds?.size ? { friendPersonIds: current.friendPersonIds } : {}),
-    ...(current?.proPersonIds?.size ? { proPersonIds: current.proPersonIds } : {}),
     ...(preview ? { requiresSignIn: true as const } : {}),
     vaultId: preview ? null : vault,
     loading: visible && (current?.loading ?? true),

@@ -46,7 +46,6 @@ function parsePerson(value: unknown, withRelationship = false): DiscoveredPerson
   return {
     account_id: p.account_id,
     name: p.name.trim(),
-    ...(p.is_pro === true ? { is_pro: true } : {}),
     ...(typeof p.username === "string" && p.username ? { username: p.username } : {}),
     ...(typeof p.picture_url === "string" &&
     p.picture_url.startsWith("https://") &&

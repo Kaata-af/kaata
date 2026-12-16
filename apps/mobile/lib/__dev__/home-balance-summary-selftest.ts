@@ -2122,7 +2122,6 @@ async function main() {
       },
       "@expo/vector-icons": { Ionicons: "Icon" },
       "./SharedAccountBadge": { SharedAccountBadge: "SharedAccountBadge" },
-      "./ProBadge": { ProBadge: "ProBadge" },
       "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
       "./SelectionMark": { SelectionMark: "SelectionMark" },
       "../lib/colors": { colors },

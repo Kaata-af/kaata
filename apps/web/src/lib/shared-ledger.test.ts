@@ -204,6 +204,8 @@ test("bill currency display uses one code while preserving legacy symbol-only sn
   assert.equal(billCurrencyLabel("USD", "$ USD"), "USD");
   assert.equal(billCurrencyLabel("AFN", "AFN ؋"), "AFN");
   assert.equal(billCurrencyLabel(undefined, "؋"), "؋");
+  assert.equal(billCurrencyLabel("AUM", "AUM"), "Au mg");
+  assert.equal(billCurrencyLabel("AGM", "AGM"), "Ag mg");
   const singleSettled = fixture();
   singleSettled.currencies = singleSettled.currencies.filter(
     ({ currency_code }) => currency_code === "AUD",

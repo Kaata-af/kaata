@@ -352,6 +352,7 @@ const components = Object.fromEntries(
     "TallyHighlight",
     "TallyFlowSummary",
     "CustomerBalanceCarousel",
+    "BalanceCheck",
     "CustomerNoteCard",
     "BalanceCardGlass",
     "HomeBalanceFilterSwipe",
@@ -500,6 +501,7 @@ const mocks: Record<string, any> = {
     SettledChapterError: dummyError,
   },
   "../../lib/transfer-copy": require("../transfer-copy"),
+  "../../lib/balance-check": require("../balance-check"),
   "../../lib/db-tx": {
     isLimitedVault: () => false,
     getAccountIdSync: () => accountId,
@@ -1881,6 +1883,24 @@ async function sharedRemovalTests() {
 }
 
 async function inlineSearchScopeTests() {
+  fixture();
+  canCreate = canAmend = false;
+  await flush();
+  query("tea");
+  await flush();
+  const check = find("OverflowMenu")!.props.actions.find((action: any) => action.icon === "calculator-outline");
+  assert.equal(find("BalanceCheck"), undefined);
+  check.onPress();
+  await flush();
+  const comparison = find("BalanceCheck")!;
+  assert.equal(comparison.props.personId, "person");
+  assert.equal(comparison.props.vault, "vault");
+  assert.equal(comparison.props.entries, undefined, "a search cannot supply partial entries");
+  comparison.props.onClose();
+  await flush();
+  assert.equal(find("BalanceCheck"), undefined);
+  assert.equal(shares.length, 0);
+  assert.equal(settledWrites.length, 0);
   const transfer = () =>
     find("OverflowMenu")!.props.actions.find((action: any) => action.icon === "swap-horizontal-outline");
   fixture();

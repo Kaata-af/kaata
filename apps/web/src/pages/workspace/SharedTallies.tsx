@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { MetalWeight } from "./MetalWeight";
+import { metalUnitLabel } from "../../lib/mobile-domain";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../lib/i18n";
@@ -51,6 +53,7 @@ import {
 } from "./model";
 import { sharedTalliesCopy, type SharedTalliesCopy } from "./shared-tallies-copy";
 import { SharedDueReminder } from "./SharedDueReminder";
+import { BalanceCheck } from "./BalanceCheck";
 import {
   isFirstSharedTally,
   sharedDirectionFor,
@@ -65,6 +68,7 @@ import "./SharedTallies.css";
 
 type Props = {
   ledger: WebLedger;
+  ledgerRefreshing?: boolean;
   person: WebPerson;
   online: boolean;
   onChanged: () => Promise<void>;
@@ -111,6 +115,7 @@ function partyName(tab: WebTab, role: "a" | "b", c: SharedTalliesCopy) {
 
 export function SharedTallies({
   ledger,
+  ledgerRefreshing,
   person,
   online,
   onChanged,
@@ -347,6 +352,12 @@ export function SharedTallies({
           {c.refresh}
         </Button>
       </div>
+      <BalanceCheck
+        ledger={ledger}
+        person={person}
+        periods={periods}
+        ready={!unavailable && !ledgerRefreshing && !error && !entryType && !action}
+      />
       {!online && (
         <p className="shared-notice" role="status">
           {c.offline}
@@ -381,7 +392,7 @@ export function SharedTallies({
                 id={`${id}-currency`}
                 dir={lang === "en" ? "ltr" : "rtl"}
                 value={selectedCurrency}
-                options={currencies.map((value) => ({ value, label: value }))}
+                options={currencies.map((value) => ({ value, label: metalUnitLabel(value) }))}
                 disabled={busy || !!entryType || !!action}
                 onValueChange={(value) => {
                   setCurrency(value);
@@ -418,7 +429,7 @@ export function SharedTallies({
                   <p>{card.title}</p>
                   <strong dir="ltr">
                     {balance.amount}
-                    <small>{tab!.currency}</small>
+                    <small>{metalUnitLabel(tab!.currency)}</small>
                   </strong>
                   <span>{balance.description}</span>
                   <small>{card.help}</small>
@@ -431,7 +442,7 @@ export function SharedTallies({
             <p className="shared-notice">
               {c.privateBalance} ·{" "}
               <bdi>
-                {money(minorUnits(scopeBalance.private))} {tab!.currency}
+                {money(minorUnits(scopeBalance.private))} {metalUnitLabel(tab!.currency)}
               </bdi>
             </p>
           )}
@@ -580,7 +591,7 @@ export function SharedTallies({
                     ? c.settleHelp
                     : action.kind === "close"
                       ? c.closeHelp
-                      : `${money(minorUnits(action.entry.amount))} ${tab!.currency}`}
+                      : `${money(minorUnits(action.entry.amount))} ${metalUnitLabel(tab!.currency)}`}
               </p>
               {action.kind === "dispute" && (
                 <label>
@@ -670,7 +681,7 @@ export function SharedTallies({
                     </div>
                     <div className={`shared-entry-amount ${gave ? "positive" : "negative"}`}>
                       <strong dir="ltr">
-                        {money(minorUnits(entry.amount))} <small>{tab!.currency}</small>
+                        {money(minorUnits(entry.amount))} <small>{metalUnitLabel(tab!.currency)}</small>
                       </strong>
                       <span className={`shared-status status-${cancelled ? "void" : entry.status}`}>
                         {status}
@@ -974,7 +985,7 @@ function SharedStockDialog({
         <div className="inventory-current">
           <span>{direction === "out" ? c.gave : c.received}</span>
           <bdi dir="ltr">
-            {entry.amount} {currency}
+            {entry.amount} {metalUnitLabel(currency)}
           </bdi>
         </div>
         {stock.picker}
@@ -1121,7 +1132,7 @@ function SharedEntryForm({
       aria-label={`${c.add} · ${type === "debt" ? c.gave : c.received}`}
     >
       <h4>
-        {type === "debt" ? c.gave : c.received} · {tab.currency}
+        {type === "debt" ? c.gave : c.received} · {metalUnitLabel(tab.currency)}
       </h4>
       <div className="shared-form-fields">
         <div>
@@ -1149,6 +1160,8 @@ function SharedEntryForm({
           />
         </div>
       </div>
+      <MetalWeight key={tab.currency} code={tab.currency} amount={amount}
+        disabled={busy || uncertain || confirmed} onApply={stock.manualAmount} />
       {canClassifyReceipt(type, tab.currency, !!stock.lines.length) && (
         <ReceiptMethodPicker value={method} onChange={setMethod} disabled={busy || uncertain || confirmed} />
       )}
@@ -1252,7 +1265,7 @@ function PrivateHistory({
               <time>{localDateValue(entry.created_at)}</time>
             </span>
             <strong dir="ltr">
-              {money(minorUnits(entry.amount_afn))} {currency}
+              {money(minorUnits(entry.amount_afn))} {metalUnitLabel(currency)}
             </strong>
             {entry.disputed_at != null && (
               <p className="shared-status status-disputed">{c.disputed}</p>

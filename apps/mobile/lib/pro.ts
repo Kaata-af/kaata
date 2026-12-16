@@ -148,7 +148,6 @@ export function usePro() {
     active,
     ready: !id || (matched && state.ready),
     until: matched ? state.until : 0,
-    showAds: !id || (matched && state.ready && !active),
     status: matched ? state.status : undefined,
     unavailable: matched && state.unavailable,
   };

@@ -45,7 +45,7 @@ async function receipts(db: SQLiteTx, vault: string, owner: string, range: Tally
     FROM received x
     JOIN relationships r ON r.id=x.relationship_id AND r.vault_id=x.vault_id
     JOIN users u ON u.id=r.user_b_id
-    WHERE r.archived_at IS NULL AND x.currency NOT IN ('XAU','XAG')
+    WHERE r.archived_at IS NULL AND x.currency NOT IN ('XAU','XAG','AUM','AGM')
       AND (x.method IS NULL OR x.method IN ('cash','bank'))
       AND NOT EXISTS (
         SELECT 1 FROM book_inventory i

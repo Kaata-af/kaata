@@ -41,6 +41,12 @@ and supplies the missing Pashto names. ISO lists their minor units as `N.A.`,
 so Kaata records quantities to 0.01 troy ounce. Each metal has its own
 balance. Kaata does not apply market prices or convert quantities to cash.
 
+Kaata also defines two independent units, `AUM` (fine gold, Au mg) and
+`AGM` (fine silver, Ag mg). These are application codes, outside ISO 4217.
+One unit is one milligram of fine metal. This keeps the ledger's two decimal
+places and preserves a scale reading of 0.001 g. No saved ounce balance is
+converted or relabeled.
+
 ## Localized labels, symbols, and country search
 
 All Unicode snapshots are pinned to [CLDR JSON 49.0.0](https://github.com/unicode-org/cldr-json/tree/49.0.0/cldr-json):

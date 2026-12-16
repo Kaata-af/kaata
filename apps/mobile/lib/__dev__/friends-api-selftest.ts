@@ -190,12 +190,12 @@ async function main() {
       () => result(profile),
     );
     assert.deepEqual(await f.api.getPersonProfile(peer, f.session()), {
-      person: { ...identity, is_pro: true },
+      person: identity,
       friendship: { state: "friends", id: requestID },
       can_receive_requests: true,
     });
     assert.deepEqual(await f.api.getPersonProfile(peer, f.session(), vault), {
-      person: { ...identity, is_pro: true, existing_relationship_id: relationship },
+      person: { ...identity, existing_relationship_id: relationship },
       friendship: { state: "friends", id: requestID },
       can_receive_requests: true,
       activity: { shared_tally: "active", kaata_member_role: "clerk", kaata_invitation_role: "manager" },

@@ -11,7 +11,6 @@ export type CustomerRowsProps = {
   creditByPerson: Record<string, CreditStatus>;
   sharedStatusByPerson: Record<string, ReturnType<typeof personSharedAccountStatus>>;
   friendPersonIds?: ReadonlySet<string>;
-  proPersonIds?: ReadonlySet<string>;
   pinnedPersonIds?: ReadonlySet<string>;
   onPersonPress: (person: PersonWithBalance) => void;
   onPersonLongPress?: (person: PersonWithBalance) => void;
@@ -114,7 +113,6 @@ export function CustomerRows({
             creditStatus={props.creditByPerson[person.id] ?? "none"}
             sharedStatus={props.sharedStatusByPerson[person.id]}
             isFriend={props.friendPersonIds?.has(person.id) || undefined}
-            isPro={props.proPersonIds?.has(person.id) || undefined}
             pinned={props.pinnedPersonIds?.has(person.id) || undefined}
             onPress={reuse ? press : props.onPersonPress}
             onLongPress={
@@ -133,7 +131,6 @@ export function CustomerRows({
     props.creditByPerson,
     props.sharedStatusByPerson,
     props.friendPersonIds,
-    props.proPersonIds,
     props.pinnedPersonIds,
     props.onPersonPress,
     props.onPersonLongPress,

@@ -54,10 +54,9 @@ export function Terms() {
 
         <Section title="Optional Kaata Pro membership">
           <p>
-            Pro applies to your signed-in account across mobile and web. It lets you add photos and
-            voice notes to tallies and removes mobile ads. The gold checkmark indicates Pro
-            membership only. It does not verify identity, creditworthiness or payment. Pro accounts
-            can appear higher among equally relevant search results.
+            You only need Pro to add photos or voice notes to tallies. One membership covers your
+            signed-in account on mobile and web. Anyone with permission to view a tally can open its
+            existing attachments for free.
           </p>
           <p>
             Review the price, period and renewal terms at checkout. HesabPay plans are prepaid and
@@ -109,9 +108,9 @@ export function Terms() {
 
         <Section title="Availability and changes">
           <p>
-            Kaata offers a free ledger and optional paid features. We may add, change,
-            or discontinue features, and we may update or suspend the cloud sync service. The core
-            local ledger is designed to keep working offline on your device.
+            Kaata offers a free ledger and optional paid uploads. We may add, change, or discontinue
+            features, and we may update or suspend the cloud sync service. The core local ledger is
+            designed to keep working offline on your device.
           </p>
         </Section>
 

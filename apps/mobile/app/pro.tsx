@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Linking,
   Platform,
   Pressable,
@@ -14,7 +13,6 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BalanceCardGlass } from "../components/BalanceCardGlass";
 import { Button } from "../components/Button";
-import { ProBadge } from "../components/ProBadge";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { captureCurrentSession } from "../lib/auth";
 import { colors } from "../lib/colors";
@@ -33,6 +31,9 @@ import {
 } from "../lib/pro-checkout";
 import { proCopy } from "../lib/pro-copy";
 
+type Action = "load" | "status" | "restore" | "pay" | "resume";
+type Feedback = "checked" | "none" | "pending" | "cancelled" | "error" | "unavailable" | "retry";
+
 export default function ProScreen() {
   const state = usePro();
   return <Membership key={state.account ?? "guest"} state={state} />;
@@ -46,8 +47,9 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
   const c = proCopy();
   const [options, setOptions] = useState<Offer[]>([]);
   const [index, setIndex] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [working, setWorking] = useState<Action | null>(state.account ? "load" : null);
+  const [notice, setNotice] = useState<Feedback | null>(null);
+  const busy = working !== null;
   const [pending, setPending] = useState<Awaited<ReturnType<typeof pendingOrder>>>(null);
   const [replace, setReplace] = useState<string>();
   const live = useRef(false);
@@ -70,35 +72,51 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
     !status?.store_pending &&
     !state.unavailable &&
     (!waiting || waiting === replace);
-  async function run(action: "status" | "restore" | "pay" | "resume") {
+  const checking = working === "load" || working === "status";
+  const canResume = directBilling && !!prior?.checkout_url && !prior.can_start_new_checkout;
+  const canReplace = !!prior?.can_start_new_checkout && options.length > 0;
+  const hasPaymentAction = visibleOffers || canResume || canReplace;
+  const noPlans = !active && !waiting && !status?.store_pending && !visibleOffers;
+  const unavailable = noPlans && !state.unavailable && !!status && notice !== "error";
+  const pendingPayment = !active && (status?.store_pending || (waiting && replace !== waiting));
+  const result = notice === "checked"
+    ? active ? c.checked : pendingPayment ? c.pending : c.free
+    : notice && (!active || notice === "error" || notice === "unavailable")
+      ? c[notice]
+      : !busy && pendingPayment ? c.pending : null;
+  async function run(action: Action) {
     if (!account || running.current) return;
     running.current = true;
-    setBusy(true);
-    setNotice("");
+    setWorking(action);
+    setNotice(null);
     try {
       const session = await captureCurrentSession();
-      if (!live.current || session.accountId !== account) return;
+      if (!live.current) return;
+      if (session.accountId !== account) throw Error("session_changed");
+      let current;
       if (action === "restore" || action === "pay" || action === "resume") {
-        const confirmed = directBilling
+        if (action === "pay" && (!visibleOffers || !plan)) throw Error("recheck_status");
+        current = directBilling
           ? await payDirect(session, action === "pay" ? plan?.plan : undefined, replace)
           : await storeAction(session, action === "pay" ? plan : undefined, replace);
         if (!live.current) return;
-        if (confirmed?.status !== "active") {
-          setNotice(action === "restore" && confirmed ? c.none : c.pending);
-        }
+        if (!current) throw Error("unverified");
+        if (current.status !== "active") setNotice(action === "restore" ? "none" : "pending");
+      } else {
+        current = await refreshPro(false, session);
       }
-      let current = await refreshPro(false, session);
       if (
         current?.store_pending &&
         current.store_ready &&
         current.status !== "active" &&
-        action === "status"
+        (action === "load" || action === "status")
       ) {
         current = (await refreshPro(true, session)) ?? current;
       }
       if (!live.current) return;
       if (!current) {
-        setNotice(c.error);
+        setOptions([]);
+        setNotice("error");
         return;
       }
       setReplace(undefined);
@@ -106,16 +124,16 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
       setIndex(0);
       setOptions([]);
       if (current.status === "active") {
-        setNotice("");
+        if (action !== "load") setNotice("checked");
         return;
       }
       if (current.store_pending) {
-        setNotice(c.pending);
+        setNotice("pending");
         return;
       }
       const prior = await pendingOrder(session, current);
-      setPending(prior);
       if (!live.current) return;
+      setPending(prior);
       if (directBilling && current.checkout_ready) {
         setOptions(
           current.plans.map((p) => ({
@@ -130,30 +148,34 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
         (!current.pending_order_id || prior?.can_start_new_checkout)
       ) {
         const offers = await storeOffers(session);
-        if (live.current) setOptions(offers);
+        if (!live.current) return;
+        setOptions(offers);
       }
+      if (action === "status") setNotice("checked");
     } catch (error) {
       if (!live.current) return;
       const code = (error as { code?: string })?.code;
-      if (code !== "1") {
+      if (code === "1" && (action === "pay" || action === "restore")) {
+        setNotice("cancelled");
+      } else {
         setOptions([]);
         setNotice(
           code === "20" || (error as Error)?.message === "store_pending"
-            ? c.pending
-            : action === "status"
-              ? c.unavailable
-              : c.retry,
+            ? "pending"
+            : action === "load" || action === "status"
+              ? "error"
+              : "retry",
         );
       }
-      if (action !== "status") void refreshPro();
+      if (action !== "load" && action !== "status") void refreshPro();
     } finally {
       running.current = false;
-      if (live.current) setBusy(false);
+      if (live.current) setWorking(null);
     }
   }
   useEffect(() => {
     live.current = true;
-    void run("status");
+    void run("load");
     return () => {
       live.current = false;
     };
@@ -170,13 +192,10 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
     return () => checks.forEach(clearTimeout);
   }, [account, active, status?.store_pending, waiting]);
   function open(url: string) {
-    void Linking.openURL(url).catch(() => setNotice(c.unavailable));
+    void Linking.openURL(url).catch(() => {
+      if (live.current) setNotice("unavailable");
+    });
   }
-  const features = [
-    ["images-outline", c.media],
-    ["eye-off-outline", c.ads],
-    ["ribbon-outline", c.badge],
-  ] as const;
   return (
     <SafeAreaView style={s.page}>
       <ScreenHeader
@@ -188,39 +207,22 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
         <View style={s.hero}>
           <BalanceCardGlass />
           <View style={row}>
-            {active ? (
-              <ProBadge />
-            ) : (
-              <Ionicons name="ribbon-outline" size={28} color={colors.textEmphasis} />
-            )}
+            <Ionicons name="attach-outline" size={28} color={colors.textEmphasis} />
           </View>
-          <Text style={[s.title, dir]}>
+          <Text style={[s.title, dir]}>{c.media}</Text>
+          <Text style={[s.small, dir]}>
             {active ? c.active + " " + formatDate(state.until) : c.same}
           </Text>
         </View>
-        {features.map(([name, label]) => (
-          <View key={name} style={[s.benefit, row]}>
-            <Ionicons name={name} color={colors.textEmphasis} size={20} />
-            <Text style={[s.text, dir]}>{label}</Text>
-          </View>
-        ))}
-        <Text style={[s.small, dir]}>{c.privacyNote}</Text>
+        <Text style={[s.small, dir]}>{c.viewing}</Text>
         {!account ? (
           <Button label={c.signIn} onPress={() => router.push("/sign-in")} />
         ) : (
           <>
-            {busy && <ActivityIndicator color={colors.textEmphasis} />}
-            {!!notice && !active && (
-              <Text accessibilityLiveRegion="polite" style={[s.small, dir]}>
-                {notice}
-              </Text>
-            )}
-            {!active && status?.store_pending && !notice && (
-              <Text style={[s.small, dir]}>{c.pending}</Text>
-            )}
             {active && store && (
               <Button
-                variant="secondary"
+                variant="primary"
+                size="hero"
                 label={
                   manageLocally ? c.manage : store === "app_store" ? "App Store" : "Google Play"
                 }
@@ -229,21 +231,29 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
             )}
             {!active && !!waiting && replace !== waiting && (
               <>
-                {!notice && <Text style={[s.small, dir]}>{c.pending}</Text>}
-                {directBilling && prior?.checkout_url && !prior.can_start_new_checkout && (
-                  <Button label={c.resume} disabled={busy} onPress={() => void run("resume")} />
-                )}
-                {prior?.can_start_new_checkout && options.length > 0 && (
+                {canResume && (
                   <Button
-                    variant="secondary"
+                    label={c.resume}
+                    size="hero"
+                    disabled={busy}
+                    loading={working === "resume"}
+                    onPress={() => void run("resume")}
+                  />
+                )}
+                {canReplace && prior && (
+                  <Button
+                    variant="primary"
                     label={c.confirm}
                     disabled={busy}
-                    onPress={() => setReplace(prior.order_id)}
+                    onPress={() => {
+                      setNotice(null);
+                      setReplace(prior.order_id);
+                    }}
                   />
                 )}
               </>
             )}
-            {visibleOffers ? (
+            {visibleOffers && (
               <View style={s.options}>
                 {options.map((o, i) => (
                   <Pressable
@@ -265,34 +275,56 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
                 ))}
                 <Text style={[s.small, dir]}>{directBilling ? c.manual : c.renew}</Text>
                 <Button
+                  variant="primary"
+                  size="hero"
+                  fullWidth
                   label={directBilling ? c.pay : c.buy}
+                  loading={working === "pay"}
+                  showLabelWhileLoading
                   disabled={busy}
                   onPress={() => void run("pay")}
                 />
               </View>
-            ) : (
-              !active &&
-              !waiting &&
-              !busy &&
-              !notice &&
-              !status?.store_pending && (
-                <Text style={[s.small, dir]}>{state.unavailable ? c.error : c.unavailable}</Text>
-              )
             )}
+            {unavailable && (
+              <View style={[s.info, row]}>
+                <Ionicons name="information-circle-outline" color={colors.textDefault} size={21} />
+                <Text style={[s.text, dir]}>
+                  {!directBilling && !hasStore ? c.noBilling : c.unavailable}
+                </Text>
+              </View>
+            )}
+            {!checking && !!result && (
+              <Text
+                testID="pro-result"
+                accessibilityLiveRegion="polite"
+                accessibilityRole="alert"
+                style={[s.result, dir]}
+              >
+                {result}
+              </Text>
+            )}
+            <Button
+              label={checking ? c.checking : notice === "error" ? c.tryAgain : c.refresh}
+              loading={checking}
+              showLabelWhileLoading
+              icon="refresh-outline"
+              disabled={busy}
+              variant={hasPaymentAction || (active && store) ? "secondary" : "primary"}
+              size={hasPaymentAction || (active && store) ? "md" : "hero"}
+              fullWidth
+              onPress={() => void run("status")}
+            />
             {canRestore && !active && (
               <Button
                 label={c.restore}
                 variant="secondary"
                 disabled={busy}
+                loading={working === "restore"}
+                showLabelWhileLoading
                 onPress={() => void run("restore")}
               />
             )}
-            <Button
-              label={c.refresh}
-              disabled={busy}
-              variant="muted"
-              onPress={() => void run("status")}
-            />
           </>
         )}
         <View style={[s.links, row]}>
@@ -333,7 +365,6 @@ const s = StyleSheet.create({
     gap: 12,
   },
   title: { fontSize: 23, lineHeight: 34, fontFamily: fonts.sansSemi, color: colors.textEmphasis },
-  benefit: { gap: 12, alignItems: "center" },
   text: {
     fontFamily: fonts.sansRegular,
     fontSize: 15,
@@ -342,6 +373,15 @@ const s = StyleSheet.create({
     flex: 1,
   },
   small: { fontFamily: fonts.sansRegular, fontSize: 13, lineHeight: 21, color: colors.textSubtle },
+  info: {
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    borderRadius: 14,
+    padding: 14,
+    alignItems: "flex-start",
+    gap: 10,
+  },
+  result: { fontFamily: fonts.sansMedium, fontSize: 15, lineHeight: 23, color: colors.textEmphasis },
   price: { fontFamily: fonts.sansSemi, fontSize: 16, color: colors.textEmphasis, flexShrink: 1 },
   options: { gap: 10 },
   plan: {

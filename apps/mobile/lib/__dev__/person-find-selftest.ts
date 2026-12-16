@@ -664,7 +664,7 @@ const libMocks: Record<string, any> = {
   "transaction-copy": require("../transaction-copy"),
   "transfer-copy": require("../transfer-copy"),
   "app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
-  pro: { usePro: () => ({ showAds: true }) },
+  "background-cycle": compile("../background-cycle", { "react-native": native }),
   "sponsor-placement": {
     useSponsorPlacement: (_locale: string, context: typeof sponsorContext) => {
       sponsorContext = context;

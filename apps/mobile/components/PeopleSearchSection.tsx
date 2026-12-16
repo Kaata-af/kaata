@@ -8,7 +8,6 @@ import { type DiscoveredPerson, usePeopleSearch } from "../lib/people-search";
 import { discoveredPersonId } from "../lib/people-connections";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
 import { InitialAvatar } from "./InitialAvatar";
-import { ProBadge } from "./ProBadge";
 
 const AVATAR_SIZE = 36;
 
@@ -99,7 +98,6 @@ export function PeopleSearchSection(props: {
               accessibilityRole="button"
               accessibilityLabel={[
                 person.name,
-                person.is_pro ? t("peopleSearch.proMember") : null,
                 person.username ? `@${person.username}` : null,
                 person.is_friend ? t("peopleSearch.friend") : null,
                 search.requiresSignIn
@@ -123,12 +121,9 @@ export function PeopleSearchSection(props: {
                 pictureUrl={person.picture_url}
               />
               <View style={styles.identity}>
-                <View style={[styles.nameRow, rowDir(rtl)]}>
-                  <Text style={[styles.name, textDir(rtl)]} numberOfLines={1}>
-                    {person.name}
-                  </Text>
-                  {person.is_pro ? <ProBadge compact /> : null}
-                </View>
+                <Text style={[styles.name, textDir(rtl)]} numberOfLines={1}>
+                  {person.name}
+                </Text>
                 {person.username || person.is_friend ? (
                   <View style={[styles.subtitle, rowDir(rtl)]}>
                     {person.username ? (
@@ -194,7 +189,6 @@ const styles = StyleSheet.create({
   },
   photo: { position: "absolute", top: 0, left: 0, width: AVATAR_SIZE, height: AVATAR_SIZE },
   identity: { flex: 1, minWidth: 0 },
-  nameRow: { alignItems: "center", gap: 6 },
   name: { ...typography.labelBold, color: colors.textEmphasis, flexShrink: 1 },
   subtitle: { alignItems: "center", flexWrap: "wrap", gap: 6 },
   hint: { ...typography.bodySm, color: colors.textSubtle, flexShrink: 1 },

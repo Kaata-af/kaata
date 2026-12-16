@@ -42,7 +42,7 @@ func TestWebLedgerSharedGroupsKeepPrivateHistoryAndExactBalances(t *testing.T) {
 			if balance.Currency == "USD" {
 				want = usd
 			}
-			if balance.Recorded != want || balance.Pending != "0.00" {
+			if balance.Recorded != want || balance.Pending != "0.00" || balance.PendingCount != 0 {
 				t.Fatalf("balance %+v want %s", balance, want)
 			}
 		}
@@ -170,20 +170,29 @@ func TestWebLedgerRetainsEarlierAcknowledgedBalanceWhileOpeningIsPending(t *test
 		t.Fatal(err)
 	}
 	service := syncapi.NewService(f.pool)
-	check := func(pending string) {
+	check := func(saved, pending string, count int) {
 		t.Helper()
 		got, err := service.WebLedger(t.Context(), f.acctA, uuid.NewString(), f.vaultA)
 		if err != nil || len(got.People) != 1 || got.People[0].Shared == nil {
 			t.Fatalf("ledger=%+v error=%v", got, err)
 		}
 		shared := got.People[0].Shared
-		if len(shared.Tabs) != 2 || len(shared.Balances) != 1 || shared.Balances[0].Recorded != "300.00" || shared.Balances[0].Confirmed != "300.00" || shared.Balances[0].Pending != pending {
+		if len(shared.Tabs) != 2 || len(shared.Balances) != 1 || shared.Balances[0].Recorded != saved || shared.Balances[0].Confirmed != saved || shared.Balances[0].Pending != pending || shared.Balances[0].PendingCount != count {
 			t.Fatalf("carried history %+v", shared)
 		}
 	}
-	check("-200.00")
+	check("300.00", "-200.00", 1)
 	if _, err := f.svc.Dispute(t.Context(), f.b, f.current.Entries[0].ID, "Opening is wrong"); err != nil {
 		t.Fatal(err)
 	}
-	check("0.00")
+	check("300.00", "0.00", 0)
+	accepted := acceptedRemovalEntry(t, f.tabFixture, f.a, f.b, "a_to_b", "12.34")
+	proposal := requestRemoval(t, f.tabFixture, f.b, accepted)
+	check("312.34", "0.00", 1)
+	if _, err := f.svc.Removal(t.Context(), f.a, accepted.ID, RemovalInput{
+		Action: "decline", RequestID: *proposal.RemovalRequestID, ExpectedRev: &proposal.Rev,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("312.34", "0.00", 0)
 }

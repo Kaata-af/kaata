@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { I18nProvider, TABLES } from "../lib/i18n";
+import { WEB_ROUTES } from "../lib/web-routes";
+import { Pricing } from "./Pricing";
+
+test("the public plans keep business tools free and offer only photo and voice uploads", () => {
+  const html = renderToStaticMarkup(
+    <I18nProvider>
+      <MemoryRouter>
+        <Pricing />
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+  const [free, pro] = html.split(/<h3[^>]*>Kaata Pro<\/h3>/);
+  assert.match(free, /Income, expenses and inventory/);
+  assert.match(free, /Team access and permissions/);
+  assert.match(pro, /4 photos/);
+  assert.match(pro, /voice note of up to 2 minutes/);
+  assert.match(pro, /open its attachments for free/);
+  assert.ok(pro.includes(WEB_ROUTES.subscription));
+  assert.doesNotMatch(html, /trial|ad-free|search priority|pro badge/i);
+  for (const table of Object.values(TABLES))
+    assert.deepEqual(
+      Object.keys(table).filter((key) => key.startsWith("pricing.pro.item")),
+      ["pricing.pro.item1", "pricing.pro.item2"],
+    );
+});

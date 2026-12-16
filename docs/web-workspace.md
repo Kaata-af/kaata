@@ -15,7 +15,7 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 - Per-currency credit limits and remaining-credit status, with owner/admin configuration for customer overrides and kaata defaults. Shared or incomplete exposure remains unavailable.
 - The mobile app's exact calculator inside the tally form, plus explicit tally time selection.
 - Search tally notes and exact amounts, filter by currency or inclusive Gregorian date ranges, and expand settled history. Given/received totals and exports always retain whole-history scope.
-- Search 155 ISO currencies, Iranian toman (IRT), gold (XAU), and silver (XAG) when creating a kaata. Both metals use troy ounces. Enable up to 64 currencies and change future-entry defaults without relabeling saved money.
+- Search 155 ISO currencies, Iranian toman (IRT), gold and silver in troy ounces (XAU and XAG) and fine gold and silver in milligrams (AUM and AGM). Enable up to 64 currencies and change future-entry defaults without relabeling saved money. See [metal weights and balance checks](balance-checks.md).
 - English, Dari, Pashto, RTL, desktop and narrow layouts.
 
 This release deliberately excludes reminders, contact import, shared-account financial actions/history, member administration, combined credit-alert rule configuration, settlement actions and offline browser editing. People ever linked to a mutual tab are clearly labeled and their incomplete local balances are excluded from totals; their internal team notes and credit settings remain available. Use the phone app for the excluded features. Archived kaatas are view-only for their owner; archived people are hidden. Settled chapters remain visible and immutable.
@@ -41,7 +41,7 @@ Auth history changes cancel pending sign-in, including browser Back, so a late r
 
 ## Data and security
 
-Kaata Pro currently runs as an open free trial. The subscription banner and authenticated plan page do not restrict any workspace operation. Plans cost 200 AFN monthly or 2,000 AFN yearly, prepaid through HesabPay, with mobile subscriptions deferred. See [Kaata Pro](web-pro.md) for payment verification, renewal, deployment and operational checks.
+The workspace is free. Kaata Pro covers adding photos and voice notes to tallies. On the web it costs 200 AFN monthly or 2,000 AFN yearly, prepaid through HesabPay. See [Kaata Pro](web-pro.md) for mobile plans, payment verification, renewal and deployment checks.
 
 `GET /v1/sync/ledger?vault_id=...` reads current authorization, vault metadata, all events and tab bindings in one repeatable-read transaction. It folds the current event log, including events newer than any persisted snapshot. It does not expose a second source of ledger truth. Reads are authenticated, rate-limited and `no-store`. Exact decimal amounts are returned as strings; UI arithmetic uses integer hundredths, and totals never mix currencies.
 

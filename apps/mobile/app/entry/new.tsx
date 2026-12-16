@@ -22,6 +22,8 @@ import { EntryDateField } from "../../components/EntryDateField";
 import { ReceiptMethodPicker } from "../../components/ReceiptMethodPicker";
 import { canClassifyReceipt, receiptForTally, type ReceiptMethod } from "../../lib/receipt-method";
 import { StockPicker, useStockSelection } from "../../components/StockPicker";
+import { MetalWeight } from "../../components/MetalWeight";
+import { isFineMetal } from "../../lib/metal-weight";
 import { TallyMediaPicker } from "../../components/TallyMediaPicker";
 import { prepareTallyMedia, sharedAudience, type MediaDraft } from "../../lib/tally-media";
 import { discardDraft } from "../../lib/tally-media-capture";
@@ -957,8 +959,8 @@ export default function EntryFormScreen({
   }
 
   const renderAttempt = { ...scope, focus: focusGeneration.current };
-  function toggleMoreOptions() {
-    if (savingRef.current || !isCurrent(renderAttempt)) return;
+  function prepareForPicker() {
+    if (savingRef.current || !isCurrent(renderAttempt)) return false;
     cancelNoteReveal();
     if (initialFocusTimer.current !== null) {
       clearTimeout(initialFocusTimer.current);
@@ -973,6 +975,11 @@ export default function EntryFormScreen({
     Keyboard.dismiss();
     datePickerRef.current = false;
     setDatePickerOpen(false);
+    return true;
+  }
+
+  function toggleMoreOptions() {
+    if (!prepareForPicker()) return;
     moreOptionsRef.current = !moreOptionsRef.current;
     setMoreOptionsOpen(moreOptionsRef.current);
   }
@@ -1288,23 +1295,7 @@ export default function EntryFormScreen({
                           : enabledCurrencies
                       }
                       disabled={busy || !isCurrent(renderAttempt) || enabledCurrencies.length === 0}
-                      onOpen={() => {
-                        if (savingRef.current || !isCurrent(renderAttempt)) return false;
-                        if (initialFocusTimer.current !== null) {
-                          clearTimeout(initialFocusTimer.current);
-                          initialFocusTimer.current = null;
-                        }
-                        calculatorRef.current = null;
-                        cancelNoteReveal();
-                        setCalculatorAttempt(null);
-                        datePickerRef.current = false;
-                        setDatePickerOpen(false);
-                        activeField.current = null;
-                        amountSelectionIntent.current = false;
-                        amountRef.current?.blur();
-                        noteRef.current?.blur();
-                        Keyboard.dismiss();
-                      }}
+                      onOpen={prepareForPicker}
                       onChange={(code) => {
                         if (
                           savingRef.current ||
@@ -1314,6 +1305,9 @@ export default function EntryFormScreen({
                         )
                           return;
                         setSaveError(null);
+                        if (code !== currency && (isFineMetal(code) || isFineMetal(currency))) {
+                          changeCalculation(calculatorDraft(""));
+                        }
                         setCurrency(code);
                       }}
                     />
@@ -1372,6 +1366,16 @@ export default function EntryFormScreen({
                 ) : null}
               </View>
 
+              {isFineMetal(currency) && (
+                <MetalWeight
+                  key={JSON.stringify([renderAttempt, currency])}
+                  code={currency}
+                  amount={amount}
+                  disabled={busy || !currencyWritable || mediaBusy}
+                  onOpen={prepareForPicker}
+                  onApply={(value) => changeCalculation(calculatorDraft(value))}
+                />
+              )}
               {!noteOnly && canClassifyReceipt(type, currency, hasProducts) ? (
                 <ReceiptMethodPicker
                   value={receiptMethod}

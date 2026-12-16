@@ -1,5 +1,7 @@
 # Tally photos and voice notes
 
+Only adding photos and voice notes requires [Kaata Pro](web-pro.md). Anyone with access to the tally can still open existing attachments after the uploader’s subscription ends. Text notes and the ledger stay free.
+
 Use the attachment controls under the note on a new amount, or open a saved tally in history. On mobile, a clerk using the restricted view saves the tally first and then opens the saved row to attach a file. Check the sharing notice before saving. Both sides of a shared tally can open its files if their roles allow them to view the tally.
 
 Each tally can have four photos and one voice note. Recording stops at two minutes. The server allows 4 MiB per file and 512 MiB of active attachments per book.

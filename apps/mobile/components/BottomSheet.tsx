@@ -59,6 +59,15 @@ export function BottomSheet(props: {
 
   if (!rendered) return null;
   const hasBody = props.children != null;
+  // Customer menus can exceed a short screen. Keep their handle and title
+  // accessible while scrolling the actions, with only one drag-aware scroller.
+  const longMenu = !hasBody && props.actions.length > 5;
+  const wrapActions = (actions: ReactNode) =>
+    longMenu ? (
+      <ScrollView {...drag.scrollProps} style={styles.bounded} bounces={false}>
+        {actions}
+      </ScrollView>
+    ) : actions;
 
   return (
     <Modal
@@ -78,10 +87,10 @@ export function BottomSheet(props: {
       >
         <SheetSurface
           {...drag.surfacePanHandlers}
-          maxHeightRatio={hasBody ? 0.75 : undefined}
+          maxHeightRatio={hasBody || longMenu ? 0.75 : undefined}
           style={styles.sheetWrap}
         >
-          <View style={[styles.sheet, hasBody && styles.bounded]}>
+          <View style={[styles.sheet, (hasBody || longMenu) && styles.bounded]}>
             <SheetHandle panHandlers={drag.panHandlers} onDismiss={drag.dismiss} />
             {props.title ? <Text style={[styles.title, textDir(isRTL)]}>{props.title}</Text> : null}
             {props.description ? (
@@ -92,7 +101,7 @@ export function BottomSheet(props: {
                 {props.children}
               </ScrollView>
             ) : null}
-            {props.actions.map((a, i) => {
+            {wrapActions(props.actions.map((a, i) => {
               const color = a.destructive ? colors.danger : colors.textEmphasis;
               return (
                 <Pressable
@@ -130,7 +139,7 @@ export function BottomSheet(props: {
                   <Text style={[styles.rowText, textDir(isRTL), { color }]}>{a.label}</Text>
                 </Pressable>
               );
-            })}
+            }))}
           </View>
         </SheetSurface>
       </Animated.View>

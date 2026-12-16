@@ -65,6 +65,8 @@ async function run() {
   add("other-book", 28.2, "bank", now, b);
   add("usd", 10, "cash", now, a, "USD");
   add("metal", 50, "cash", now, a, "XAU");
+  add("gold-mg", 107.25, "cash", now, a, "AUM");
+  add("silver-mg", 108, "bank", now, a, "AGM");
   for (const vault of books.slice(2)) add(vault, 10000, "bank", now, vault);
   sql.exec(`UPDATE entries SET transfer_id='move' WHERE id='transfer';
  UPDATE entries SET type='debt' WHERE id='gave';
@@ -288,6 +290,8 @@ async function run() {
   hooks.unmount();
   assert.equal(collections(today.rows, "USD", today.range).total, 1000n);
   assert.equal(collections(today.rows, "XAU", today.range).total, 0n);
+  assert.equal(collections(today.rows, "AUM", today.range).total, 0n);
+  assert.equal(collections(today.rows, "AGM", today.range).total, 0n);
   assert.equal(
     businessSummary(result.books, "AFN", summaryRange("yesterday", now, "gregorian")).total,
     10000n,

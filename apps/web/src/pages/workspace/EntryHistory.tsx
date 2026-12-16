@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
+import { metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebEntry } from "../../lib/web-ledger";
 import { EntryNote, type TransferPeers } from "./EntryNote";
 import {
@@ -196,7 +197,7 @@ export function EntryHistory({
     values.map((entry) => {
       const date = formatter.format(entry.created_at);
       const amount = money(minorUnits(String(entry.amount_afn)));
-      const amountLabel = `${amount} ${entry.currency}`;
+      const amountLabel = `${amount} ${metalUnitLabel(entry.currency)}`;
       const given = entry.type === "debt";
       const amendable =
         canAmend && !entry.read_only && !entry.transfer_id && entry.disputed_at == null;
@@ -222,7 +223,7 @@ export function EntryHistory({
           </div>
           <div className="entry-history-end">
             <strong dir="ltr">
-              {amount} <small>{entry.currency}</small>
+              {amount} <small>{metalUnitLabel(entry.currency)}</small>
             </strong>
             {amendable && (
               <div className="entry-history-controls">
@@ -299,7 +300,7 @@ export function EntryHistory({
                 {summary.map((row) => (
                   <tr key={row.currency}>
                     <th scope="row">
-                      <bdi>{row.currency}</bdi>
+                      <bdi>{metalUnitLabel(row.currency)}</bdi>
                     </th>
                     <td>
                       <bdi>{money(row.given)}</bdi>
@@ -338,7 +339,7 @@ export function EntryHistory({
               onValueChange={(value) => setFilters({ ...filters, currency: value })}
               options={[
                 { value: "", label: c.allCurrencies },
-                ...currencies.map((currency) => ({ value: currency, label: currency })),
+                ...currencies.map((currency) => ({ value: currency, label: metalUnitLabel(currency) })),
               ]}
             />
             <SelectField

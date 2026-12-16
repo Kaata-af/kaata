@@ -6,11 +6,7 @@ export function proCopy() {
     locale === "fa" ? fa : locale === "ps" ? ps : en;
   return {
     title: tr("Kaata Pro", "کاتا پرو", "کاتا پرو"),
-    hint: tr(
-      "Photos, voice notes and no ads",
-      "عکس، پیام صوتی و بدون تبلیغات",
-      "انځورونه، غږیز یادښتونه او بې اعلانونو",
-    ),
+    hint: tr("Photos and voice notes", "عکس و پیام صوتی", "انځورونه او غږیز یادښتونه"),
     manage: tr("Manage your membership", "مدیریت اشتراک", "خپل ګډون اداره کړئ"),
     attach: tr("Photos & voice notes · Pro", "عکس و پیام صوتی · پرو", "انځور او غږیز یادښت · پرو"),
     active: tr("Active until", "فعال تا", "تر دې نېټې فعال دی"),
@@ -24,20 +20,10 @@ export function proCopy() {
       "به حساب‌ها عکس و پیام صوتی اضافه کنید",
       "حسابونو ته انځورونه او غږیز یادښتونه ورزیات کړئ",
     ),
-    ads: tr(
-      "Use Kaata without ads",
-      "استفاده از کاتا بدون تبلیغات",
-      "کاتا له اعلانونو پرته وکاروئ",
-    ),
-    badge: tr(
-      "A gold Pro badge and priority in similar search results",
-      "نشان طلایی پرو و اولویت در نتایج مشابه جستجو",
-      "د پرو طلایي نښه او په ورته لټون پایلو کې لومړیتوب",
-    ),
-    privacyNote: tr(
-      "Your Pro badge is visible to people who can find your profile.",
-      "کسانی که پروفایل‌تان را می‌یابند، نشان پرو را می‌بینند.",
-      "هغه کسان چې ستاسو پروفایل موندلی شي د پرو نښه هم ویني.",
+    viewing: tr(
+      "Anyone with access to a tally can open its attachments for free.",
+      "اگر به یک ثبت دسترسی دارید، برای باز کردن پیوست‌های آن به اشتراک پرو نیاز ندارید.",
+      "که ثبت لیدلی شئ، د شته ضمیمو د پرانیستلو لپاره د پرو ګډون ته اړتیا نشته.",
     ),
     signIn: tr(
       "Sign in to use Kaata Pro",
@@ -60,6 +46,24 @@ export function proCopy() {
     buy: tr("Subscribe", "اشتراک بگیرید", "ګډون وکړئ"),
     restore: tr("Restore purchases", "بازیابی خریدها", "پېرودونه بېرته راوړئ"),
     refresh: tr("Check membership", "بررسی اشتراک", "ګډون وګورئ"),
+    checking: tr("Checking membership…", "در حال بررسی اشتراک…", "ګډون کتل کېږي…"),
+    checked: tr(
+      "Your Pro membership is active.",
+      "اشتراک پروی شما فعال است.",
+      "ستاسو د پرو ګډون فعال دی.",
+    ),
+    free: tr(
+      "This account is on the free plan.",
+      "این حساب از طرح رایگان استفاده می‌کند.",
+      "دا حساب وړیا پلان کاروي.",
+    ),
+    noBilling: tr(
+      "You can’t subscribe in this version. If you already have Pro, check your membership with the account you used to subscribe.",
+      "در این نسخه نمی‌توانید اشتراک بخرید. اگر پرو دارید، اشتراک را با همان حسابی که خرید کرده‌اید بررسی کنید.",
+      "په دې نسخه کې ګډون نه شئ اخیستی. که پرو لرئ، خپل ګډون په هغه حساب وګورئ چې پېرود مو پرې کړی.",
+    ),
+    cancelled: tr("Purchase cancelled.", "خرید لغو شد.", "پېرود لغوه شو."),
+    tryAgain: tr("Try again", "تلاش دوباره", "بیا هڅه وکړئ"),
     error: tr(
       "We couldn’t check your membership. Try again.",
       "اشتراک بررسی نشد. دوباره تلاش کنید.",

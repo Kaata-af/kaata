@@ -407,15 +407,15 @@ function componentChecks() {
   assert.equal(row("jane"), undefined);
   props.directoryMatches = [{ ...JOHN, is_pro: true, is_friend: true }];
   render();
-  assert.ok(nodes(row("john")).some((n) => n.type === "ProBadge"));
-  assert.match(row("john").props.accessibilityLabel, /peopleSearch\.proMember/);
+  assert.ok(!nodes(row("john")).some((n) => n.type === "ProBadge"));
+  assert.doesNotMatch(row("john").props.accessibilityLabel, /peopleSearch\.proMember/);
   props.directoryMatches = undefined;
   state.rows = [{ ...JOHN, is_pro: true }, JANE];
   props.query = "j";
   render();
   assert.ok(
-    all().indexOf(row("john")) < all().indexOf(row("jane")),
-    "Pro wins equal search scores",
+    all().indexOf(row("jane")) < all().indexOf(row("john")),
+    "equal search scores are ordered by name even with legacy subscription flags",
   );
   props.query = "";
   render();

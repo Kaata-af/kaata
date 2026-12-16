@@ -19,6 +19,12 @@
 !apps/mobile/lib/inventory-model.ts
 !apps/mobile/lib/transfer-model.ts
 !apps/mobile/lib/transfer-copy.ts
+!apps/mobile/lib/receipt-method.ts
+!apps/mobile/lib/types.ts
+!apps/mobile/lib/tabs/
+!apps/mobile/lib/tabs/types.ts
+!apps/mobile/lib/balance-check.ts
+!apps/mobile/lib/metal-weight.ts
 !apps/mobile/lib/group-memberships.ts
 
 # Keep local dependencies, generated output and private environment files out.

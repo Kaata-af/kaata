@@ -56,7 +56,6 @@ import { SelectionToolbar } from "../components/SelectionToolbar";
 import { SponsorBanner } from "../components/SponsorBanner";
 import { SponsorButton } from "../components/SponsorButton";
 import { useSponsorPlacement } from "../lib/sponsor-placement";
-import { usePro } from "../lib/pro";
 import { SearchKeyboardFrame, SearchKeyboardFooter } from "../components/SearchKeyboardMotion";
 import {
   currencyBalances,
@@ -1345,12 +1344,11 @@ export default function HomeScreen() {
       return null;
     }
   }, [loaded, hasSelf, currentPeopleScope, currentVaultScope, activeAccountId, activeVaultId]);
-  const { showAds } = usePro();
   const {
     ready: sponsorshipReady,
     placement: sponsorship,
     seenBanners,
-  } = useSponsorPlacement(locale, forceUpdate || loadError || !showAds ? null : homeContext);
+  } = useSponsorPlacement(locale, forceUpdate || loadError ? null : homeContext);
   const cancelStoreReview = useStoreReviewPrompt({
     context: homeContext,
     ready:
@@ -2502,7 +2500,6 @@ export default function HomeScreen() {
                   }
                   discoveryActive={peopleSearch.visible}
                   friendPersonIds={peopleSearch.visible ? peopleSearch.friendPersonIds : undefined}
-                  proPersonIds={peopleSearch.visible ? peopleSearch.proPersonIds : undefined}
                   friends={homeFriends}
                   discovery={
                     <PeopleSearchSection

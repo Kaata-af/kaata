@@ -196,6 +196,21 @@ func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 	}
 	do(403, "PUT", clerk, book, mine, "audio/mp4", voice)
 	do(404, "GET", owner, book, mine, "audio/mp4", nil)
+	// Grants cover new uploads just like purchases. Revoking a grant stops
+	// further uploads without taking away access to the clerk's own notes.
+	exec(`INSERT INTO web_pro_manual_grants(id,account_id,granted_at,expires_at,reason)
+		VALUES(gen_random_uuid(),$1,NOW(),NOW()+INTERVAL '1 day','Example')`, clerk)
+	granted := "private/" + own + "/" + uuid.NewString()
+	do(200, "PUT", clerk, book, granted, "audio/mp4", voice)
+	exec(`UPDATE web_pro_manual_grants SET revoked_at=NOW(),revoke_reason='End',revoke_operation_id=gen_random_uuid() WHERE account_id=$1`, clerk)
+	if !bytes.Contains(do(403, "PUT", clerk, book, "private/"+own+"/"+uuid.NewString(), "image/jpeg", photo), []byte("pro_required")) {
+		t.Fatal("revoked grant allowed a new upload")
+	}
+	if got := index(clerk, book); len(got.Attachments) != 1 || !got.Attachments[0].CanDelete {
+		t.Fatalf("revocation hid an existing attachment: %+v", got)
+	}
+	do(200, "GET", clerk, book, granted, "audio/mp4", nil)
+	do(204, "DELETE", clerk, book, granted, "", nil)
 	exec(`UPDATE vault_members SET revoked_at=NOW() WHERE vault_id=$1 AND account_id=$2`, book, clerk)
 	do(403, "GET", clerk, book, mine, "audio/mp4", nil)
 	for range 3 {

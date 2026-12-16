@@ -49,6 +49,7 @@ export type WebTab = {
 };
 export type WebTabEntry = {
   receipt_method?: ReceiptMethod | null;
+  removal_state?: "pending" | "approved" | "declined" | null;
   id: string;
   seq: number;
   rev: number;
@@ -273,6 +274,10 @@ export function parseWebTabEntry(raw: unknown): WebTabEntry {
     !["a_to_b", "b_to_a"].includes(String(entry.direction)) ||
     !["entry", "opening", "void"].includes(String(entry.kind)) ||
     !["pending", "accepted", "disputed", "recorded"].includes(String(entry.status)) ||
+    (entry.removal_state != null &&
+      entry.removal_state !== "pending" &&
+      entry.removal_state !== "approved" &&
+      entry.removal_state !== "declined") ||
     typeof entry.amount !== "string" ||
     webSharedMinor(entry.amount) <= 0n ||
     !revision(entry.occurred_at_ms) ||

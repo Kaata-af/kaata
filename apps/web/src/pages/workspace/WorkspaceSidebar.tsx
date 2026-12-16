@@ -13,9 +13,9 @@ import { inventoryCopy } from "./inventory-copy";
 import { Icon } from "./WorkspaceUI";
 
 const labels = {
-  en: { tools: "Book tools", subscription: "Kaata Pro", trial: "Web trial", active: "Active" },
-  fa: { tools: "ابزارهای کاتا", subscription: "کاتا پرو", trial: "آزمایش وب", active: "فعال" },
-  ps: { tools: "د کاتا وسایل", subscription: "کاټا پرو", trial: "د وېب ازموینه", active: "فعال" },
+  en: { tools: "Book tools", subscription: "Kaata Pro", free: "Optional", active: "Active" },
+  fa: { tools: "ابزارهای کاتا", subscription: "کاتا پرو", free: "اختیاری", active: "فعال" },
+  ps: { tools: "د کاتا وسایل", subscription: "کاټا پرو", free: "اختیاري", active: "فعال" },
 };
 
 export function WorkspaceSidebar({
@@ -49,7 +49,7 @@ export function WorkspaceSidebar({
   transactions?: { active: boolean; onChange: (active: boolean) => void };
   inventory?: { active: boolean; onOpen: () => void };
   transfer?: { disabled: boolean; onOpen: () => void };
-  plan?: "trial" | "active";
+  plan?: "free" | "active";
 }) {
   const { lang, setLang, t } = useI18n();
   const c = workspaceCopy[lang];

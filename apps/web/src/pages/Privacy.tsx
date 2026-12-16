@@ -156,10 +156,8 @@ export function Privacy() {
             applies.
           </p>
           <p>
-            Signed-in users who can find you, including accepted friends, can see a gold Pro badge
-            while you have an active Kaata Pro membership. When several accounts match a search
-            equally well, Pro members can appear first. Your membership does not change who can
-            find you. We keep your payment details and membership dates out of the directory.
+            We keep your subscription status and payment details out of the directory. Your
+            membership does not affect who can find you or the order of search results.
           </p>
           <p>
             Kaata stores friend requests and accepted friendships so you can manage them across
@@ -303,22 +301,20 @@ export function Privacy() {
             providers for billing.
           </p>
           <p>
-            When you attach a photo or voice note to a tally, we store the uploaded file on our
-            server. People with permission to view the tally can open it, including the other side
-            of a shared tally. Public bill links exclude attachments. Existing files remain subject
-            to the same access permissions when your membership ends.
+            Pro lets you add photos and voice notes to tallies. We store uploaded files on our
+            server. Anyone with permission to view the tally can open its attachments for free,
+            including the other side of a shared tally. Public bill links exclude attachments.
+            Existing files remain subject to the same access permissions when your membership ends.
           </p>
         </Section>
 
         <Section title="Home banner ads">
           <p>
-            Active Pro members can use the updated app without banner ads. For other users, the app
-            decides on your phone when to start showing banners. To measure how many
-            installations see a banner, start a video, reach its end or open an advertiser’s
-            link, the app sends Kaata the banner ID, the
-            type and time of each event, a random event ID to avoid counting retries twice, and a
-            random ID used only for banner reporting on this installation. Reports can arrive up to
-            seven days later when the phone has been offline.
+            The app decides on your phone when to start showing banners. To measure how many
+            installations see a banner, start a video, reach its end or open an advertiser’s link,
+            the app sends Kaata the banner ID, the type and time of each event, a random event ID to
+            avoid counting retries twice, and a random ID used only for banner reporting on this
+            installation. Reports can arrive up to seven days later when the phone has been offline.
           </p>
           <p>
             We store a one-way hash of the banner reporting ID and remove events older than 90 days

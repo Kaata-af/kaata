@@ -1,3 +1,5 @@
+import { metalUnitLabel } from "../../../mobile/lib/metal-weight";
+
 export type SharedEntry = {
   id?: string;
   type: "debt" | "payment";
@@ -43,7 +45,7 @@ export function isMultiCurrencyBill(bill: SharedLedger): bill is MultiCurrencyBi
 }
 
 export function billCurrencyLabel(code: string | undefined, label: string): string {
-  return code || label;
+  return code ? metalUnitLabel(code) : label;
 }
 
 function validMoney(value: unknown): value is number {

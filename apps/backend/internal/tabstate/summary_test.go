@@ -1,6 +1,7 @@
 package tabstate
 
 import (
+	"encoding/json"
 	"math/big"
 	"testing"
 )
@@ -32,6 +33,46 @@ func TestSummaryCarriesSavedPeriodsUntilOpeningIsSaved(t *testing.T) {
 	}
 }
 
+func TestSummaryPendingCountIsPerCurrencyEvenWhenAmountsCancel(t *testing.T) {
+	periods := []SummaryPeriod{
+		{ID: "afn", Currency: "AFN", Role: "a", LinkedAt: number(100), Entries: []SummaryEntry{
+			{Minor: big.NewInt(5000), Kind: "entry", Status: "pending", CreatedBy: "a", RemovalPending: true},
+			{Minor: big.NewInt(-5000), Kind: "entry", Status: "pending", CreatedBy: "b"},
+			{Minor: big.NewInt(8000), Kind: "entry", Status: "accepted", CreatedBy: "b", Voided: true, RemovalPending: true},
+		}},
+		{ID: "usd", Currency: "USD", Role: "b", LinkedAt: number(200), Entries: []SummaryEntry{
+			{Minor: big.NewInt(700), Kind: "entry", Status: "disputed", CreatedBy: "a"},
+		}},
+	}
+	got, err := Summarize(periods, nil)
+	if err != nil || len(got.Balances) != 2 || got.PendingForYou != 1 {
+		t.Fatalf("summary=%+v error=%v", got, err)
+	}
+	// Older servers omit this field. The client needs an explicit zero to
+	// distinguish a clear balance from unknown review status.
+	raw, err := json.Marshal(got.Balances)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var balances []struct {
+		Currency     string `json:"currency"`
+		Pending      string `json:"pending"`
+		PendingCount *int   `json:"pending_count"`
+	}
+	if err := json.Unmarshal(raw, &balances); err != nil {
+		t.Fatal(err)
+	}
+	if len(balances) != 2 || balances[0].Currency != "AFN" || balances[1].Currency != "USD" {
+		t.Fatalf("unexpected currencies: %s", raw)
+	}
+	for i, want := range []int{2, 0} {
+		balance := balances[i]
+		if balance.Pending != "0.00" || balance.PendingCount == nil || *balance.PendingCount != want {
+			t.Fatalf("unexpected pending count: %s", raw)
+		}
+	}
+}
+
 func TestSummaryUntouchedInvitationRetainsPrivateSource(t *testing.T) {
 	period := SummaryPeriod{ID: "invite", Currency: "USD", Role: "a", Order: number(1), LinkedAt: number(100), Unjoined: true,
 		Entries: []SummaryEntry{{Minor: big.NewInt(10005), Kind: "opening", Status: "pending", CreatedBy: "a", Seq: 1, OccurredAt: 200}}}
@@ -39,7 +80,7 @@ func TestSummaryUntouchedInvitationRetainsPrivateSource(t *testing.T) {
 	for _, withdrawn := range []bool{false, true} {
 		period.Entries[0].Voided = withdrawn
 		got, err := Summarize([]SummaryPeriod{period}, private)
-		if err != nil || len(got.Balances) != 1 || got.Balances[0].Recorded != "100.05" || got.Balances[0].Pending != "0.00" || got.LastEntryAt == nil || *got.LastEntryAt != 50 {
+		if err != nil || len(got.Balances) != 1 || got.Balances[0].Recorded != "100.05" || got.Balances[0].Pending != "0.00" || got.Balances[0].PendingCount != 0 || got.LastEntryAt == nil || *got.LastEntryAt != 50 {
 			t.Fatalf("withdrawn=%v summary=%+v error=%v", withdrawn, got, err)
 		}
 	}

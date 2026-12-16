@@ -126,6 +126,8 @@ async function receiptMigrationChecks() {
   assert.equal(receiptForTally("payment", "AFN", true, "cash"), "other");
   assert.equal(receiptForTally("payment", "XAU", false, "cash"), "other");
   assert.equal(receiptForTally("payment", "XAG", false, "bank"), "other");
+  assert.equal(receiptForTally("payment", "AUM", false, "bank"), "other");
+  assert.equal(receiptForTally("payment", "AGM", false, "cash"), "other");
   assert.equal(receiptForTally("debt", "AFN", false, "cash"), null);
   assert.equal(receiptForTally("payment", "AFN", false), null);
   const sql = new Database(":memory:");

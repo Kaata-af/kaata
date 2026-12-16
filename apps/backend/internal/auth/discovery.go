@@ -15,7 +15,7 @@ import (
 
 // DiscoverablePerson contains public identity fields and viewer-scoped search hints.
 // Discovery defaults on for accounts; owners can turn it off in settings.
-// Phone numbers and emails never appear in discovery responses.
+// Phone numbers, emails and subscription details stay private.
 type DiscoverablePerson struct {
 	AccountID              string `json:"account_id"`
 	Name                   string `json:"name"`
@@ -23,7 +23,6 @@ type DiscoverablePerson struct {
 	PictureURL             string `json:"picture_url"`
 	ExistingRelationshipID string `json:"existing_relationship_id,omitempty"`
 	IsFriend               bool   `json:"is_friend,omitempty"`
-	IsPro                  bool   `json:"is_pro,omitempty"`
 }
 
 type PeopleSearchPage struct {
@@ -78,10 +77,6 @@ const discoveryDisplayName = `COALESCE(NULLIF(a.display_name,''),a.name,'')`
 const discoveryNameText = `people_search_text(` + discoveryDisplayName + `)`
 const discoveryNameVector = `to_tsvector('simple',` + discoveryNameText + `)`
 const discoveryNameSound = `people_name_sound_keys(` + discoveryDisplayName + `)`
-
-// Signed-in directory readers see only membership, never how it was granted
-// or when it expires. The public preview retains its four identity fields.
-const discoveryPro = `EXISTS(SELECT 1 FROM active_kaata_pro pro WHERE pro.account_id=a.id)`
 
 // Fuzzy matching is only for names across scripts. A mixed-script name may
 // contain a Latin surname beside a Dari or Pashto given name, or vice versa.
@@ -157,7 +152,6 @@ func (s *Service) SearchPeopleWithFriends(ctx context.Context, accountID, raw, v
  ` + discoveryNameSound + ` @> (SELECT keys FROM sounds) AND normalize(` + discoveryDisplayName + `, NFKD) ~ $8))`
 	// Split public results from private friends so the public branch can use
 	// the partial discovery indexes and the private branch starts with friends.
-	// Pro breaks ties within the same match tier, before the result limit.
 	rows, err := s.pool.Query(ctx, `WITH sounds AS (
  SELECT CASE WHEN $8<>'' THEN people_name_sound_keys($2,true) END AS keys
  ), matches AS (
@@ -176,21 +170,20 @@ func (s *Service) SearchPeopleWithFriends(ctx context.Context, accountID, raw, v
  WHERE NOT vault_limited(NULLIF($6,'')::uuid,$1::uuid)
  AND ((g.a_vault_id=NULLIF($6,'')::uuid AND (g.b_account_id=a.id OR (g.b_account_id IS NULL AND r.recipient_account_id=a.id)))
  OR (g.b_vault_id=NULLIF($6,'')::uuid AND g.a_account_id=a.id))
- ORDER BY (g.closed_at IS NULL) DESC,g.created_at DESC,g.id DESC LIMIT 1),''), f.id IS NOT NULL,
- `+discoveryPro+` AS is_pro
+ ORDER BY (g.closed_at IS NULL) DESC,g.created_at DESC,g.id DESC LIMIT 1),''), f.id IS NOT NULL
  FROM matches a LEFT JOIN account_friendships f ON f.account_low_id=LEAST(a.id,$1::uuid) AND f.account_high_id=GREATEST(a.id,$1::uuid) AND f.status='accepted'
  WHERE a.id<>$1::uuid
  AND EXISTS(SELECT 1 FROM accounts viewer WHERE viewer.id=$1::uuid AND viewer.disabled_at IS NULL AND viewer.pending_delete_at IS NULL)
  ORDER BY CASE WHEN people_search_text(a.username)=$2 THEN 0
  WHEN `+discoveryNameText+`=$2 THEN 1 WHEN `+directName+` THEN 2 ELSE 3 END,
- is_pro DESC,`+discoveryNameText+`,a.id LIMIT 21`, accountID, query, like, phone, prefix, vaultID, includeFriends, otherScript)
+ `+discoveryNameText+`,a.id LIMIT 21`, accountID, query, like, phone, prefix, vaultID, includeFriends, otherScript)
 	if err != nil {
 		return page, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var person DiscoverablePerson
-		if err := rows.Scan(&person.AccountID, &person.Name, &person.Username, &person.PictureURL, &person.ExistingRelationshipID, &person.IsFriend, &person.IsPro); err != nil {
+		if err := rows.Scan(&person.AccountID, &person.Name, &person.Username, &person.PictureURL, &person.ExistingRelationshipID, &person.IsFriend); err != nil {
 			return page, err
 		}
 		page.People = append(page.People, person)

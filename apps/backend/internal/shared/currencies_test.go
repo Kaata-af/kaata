@@ -243,6 +243,8 @@ func TestBillCurrencyLabelsPreserveStoredSnapshot(t *testing.T) {
 		{"USD", "USD $", "USD"},
 		{"AUD", "AUD A$", "AUD"},
 		{"AFN", "؋", "AFN"},
+		{"AUM", "AUM", "Au mg"},
+		{"AGM", "AGM", "Ag mg"},
 		{"ZZZ", "historical unit", "ZZZ"},
 		{"", "$", "$"},
 		{"", "؋", "؋"},

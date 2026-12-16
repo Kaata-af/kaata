@@ -1,10 +1,10 @@
 # Kaata Pro
 
-Kaata Web keeps its open trial for core workspace access. The free mobile Summary, tallies, text notes and access to existing files remain available before purchase and after expiry. Adding an image or voice recording requires an active membership for the account doing the upload. Book and entry permissions still apply. The server checks membership before reading the upload. Free members with permission may still read and remove files.
+The ledger and business tools stay free on mobile and web. Only adding a photo or voice recording to a tally requires an active membership for the account doing the upload. Book and entry permissions still apply. The server checks membership before reading the upload. People with permission can still open and remove existing files before purchase and after expiry.
 
 Pro follows the signed-in account across web, iOS and Android. The approved HesabPay prices are **200 AFN for one month** and **2,000 AFN for twelve months**. These are prepaid periods with manual renewal. Ledger currencies do not change the AFN subscription price. Native store products have their own localized prices and renewal settings.
 
-The latest valid expiry across prepaid web purchases, unrevoked grants and store purchases governs membership. Open trial access alone gives no paid benefits. Active members see no Home sponsorships. Their gold Pro badge denotes paid features and does not verify identity. Directory ordering favors Pro within similar matches, respecting privacy and exact matches.
+The latest valid expiry across prepaid web purchases, unrevoked grants and store purchases governs attachment uploads. Membership stays private. It has no effect on discovery, ranking, Home sponsorships or the ability to check balances. The legacy API values `trial` and `trial_open` mean free ledger access and have no deadline.
 
 ## Mobile rollout
 
@@ -18,11 +18,11 @@ The Pro screen in Profile handles purchase, restore and membership status. If bi
 
 Opening a native purchase reserves the account for 15 minutes, blocking overlapping web and mobile checkouts. A confirmed subscription or explicit store cancellation releases the hold. An interrupted payment can still settle. The server rechecks RevenueCat after a restore or payment, honors store-reported grace periods and ignores older snapshots. An expired HesabPay link requires a charge review before starting another checkout.
 
-The workspace banner links to authenticated `/app/subscription`. Its route dialog preserves the mounted workspace and open drafts. The dialog owns scrolling while open, starts at the top, and restores the workspace's scroll position and focus when closed. Loading the subscription module does not hide the ledger. English, Dari and Pashto show the plans, open-trial status, checkout setup or errors, and server-confirmed subscription expiry.
+The workspace banner links to authenticated `/app/subscription`. Its route dialog preserves the mounted workspace and open drafts. The dialog owns scrolling while open, starts at the top, and restores the workspace's scroll position and focus when closed. Loading the subscription module does not hide the ledger. English, Dari and Pashto show the plans, free access, checkout setup or errors, and server-confirmed subscription expiry.
 
 ## Payment flow
 
-- Authenticated `GET /v1/web-pro` returns the open-trial access policy, current subscription, fixed plans, checkout availability, exact allowed checkout hosts and any unresolved order ID.
+- Authenticated `GET /v1/web-pro` returns the free ledger access policy, current subscription, fixed plans, checkout availability, exact allowed checkout hosts and any unresolved order ID.
 - `POST /v1/web-pro/checkout` accepts a server-known plan and a client request UUID. The server snapshots the price and period. An account lock prevents concurrent tabs from opening separate live checkouts. Reusing a request UUID never creates another provider session.
 - The server calls HesabPay's hosted-checkout API. The API key stays on the backend. The browser receives only the checkout link and order ID. The checkout anchor sends an origin-only referrer, preserving private page paths and the existing authentication-page referrer policy.
 - Return URLs retain the validated initiating site origin. The configured Kaata origin and its supported `www` equivalent are accepted; arbitrary return destinations are rejected. Browser return data never grants Pro.

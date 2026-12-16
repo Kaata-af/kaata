@@ -28,7 +28,6 @@ const { PersonRow } = compileUI(
     },
     "@expo/vector-icons": { Ionicons: "Icon" },
     "./SharedAccountBadge": { SharedAccountBadge: "SharedAccountBadge" },
-    "./ProBadge": { ProBadge: "ProBadge" },
     "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
     "./SelectionMark": { SelectionMark: "SelectionMark" },
     "../lib/colors": { colors },
@@ -51,7 +50,6 @@ const a = { id: "a", name: "A", balance: 10, is_settled: 0 } as PersonWithBalanc
 const b = { id: "b", name: "B", balance: -20, is_settled: 0 } as PersonWithBalance;
 let props = {
   person: a,
-  isPro: false,
   sharedStatus: undefined as ReturnType<typeof personSharedAccountStatus> | undefined,
   pinned: false,
   selecting: false,
@@ -80,7 +78,6 @@ let checks = 0;
 
 for (rowRTL of [false, true]) {
   props.pinned = true;
-  props.isPro = true;
   reuse(a, false, "joined");
   const pin = nodes(row!).find((node) => node.type === "Icon" && node.props.name === "pin");
   assert.ok(pin);
@@ -88,11 +85,9 @@ for (rowRTL of [false, true]) {
   assert.equal(row!.props.accessibilityValue.text, "home.customerPinned");
   assert.equal(row!.props.accessibilityActions[0].label, "home.customerActions");
   assert.ok(nodes(row!).some((node) => node.type === "SharedAccountBadge"));
-  assert.ok(nodes(row!).some((node) => node.type === "ProBadge"));
-  props.isPro = false;
   props.pinned = false;
   reuse(b);
-  assert.ok(!nodes(row!).some((node) => node.type === "ProBadge"));
+  assert.ok(!nodes(row!).some((node) => node.type === "SharedAccountBadge"));
   assert.equal(row!.props.accessibilityValue, undefined);
   assert.ok(!nodes(row!).some((node) => node.type === "Icon" && node.props.name === "pin"));
   checks++;

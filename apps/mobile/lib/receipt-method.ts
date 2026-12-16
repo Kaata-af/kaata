@@ -37,7 +37,7 @@ export function canClassifyReceipt(
   currency: string,
   hasProducts: boolean,
 ): boolean {
-  return type === "payment" && !hasProducts && currency !== "XAU" && currency !== "XAG";
+  return type === "payment" && !hasProducts && !["XAU", "XAG", "AUM", "AGM"].includes(currency);
 }
 
 // Products coming back into stock and metals are explicitly non-cash. This

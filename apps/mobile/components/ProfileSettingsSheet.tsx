@@ -1,4 +1,3 @@
-import { ProBadge } from "./ProBadge";
 import { usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
 import { Ionicons } from "@expo/vector-icons";
@@ -269,7 +268,6 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
                   {props.signedInUser.email ?? ""}
                 </Text>
               </View>
-              {pro.active && <ProBadge compact />}
             </View>
             {/* design-tokens.ts (line 107): "Sign out" is destructive
                       and uses `danger` color. Tap routes through the host's
@@ -289,7 +287,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
               isRTL={isRTL}
             />
             <NavRow
-              icon="ribbon-outline"
+              icon="attach-outline"
               label={proCopy().title}
               hint={pro.active ? proCopy().manage : proCopy().hint}
               onPress={chained(() => navigate("/pro"))}

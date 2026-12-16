@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { I18nProvider } from "../../lib/i18n";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
-function render(plan?: "trial" | "active", transactions?: boolean, inventory?: boolean) {
+function render(plan?: "free" | "active", transactions?: boolean, inventory?: boolean) {
   return renderToStaticMarkup(
     <I18nProvider>
       <MemoryRouter>
@@ -48,10 +48,18 @@ test("inventory stays hidden without access and is the only active link when sel
   assert.match(current[0], /Inventory/);
 });
 
+test("allowed transactions and inventory are available regardless of membership", () => {
+  for (const plan of [undefined, "free", "active"] as const) {
+    const html = render(plan, false, false);
+    assert.match(html, /Transactions/);
+    assert.match(html, /Inventory/);
+  }
+});
+
 test("Kaata Pro stays reachable while plan status loads and shows confirmed status inline", () => {
   for (const [plan, expected] of [
     [undefined, "Kaata Pro"],
-    ["trial", "Kaata Pro<small>Web trial</small>"],
+    ["free", "Kaata Pro<small>Optional</small>"],
     ["active", "Kaata Pro<small>Active</small>"],
   ] as const) {
     const html = render(plan);

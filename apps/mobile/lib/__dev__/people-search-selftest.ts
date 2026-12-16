@@ -181,12 +181,11 @@ async function main() {
     ...person,
     existing_relationship_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
     is_friend: true,
-    is_pro: true,
   };
   pending[1].reply.resolve(
     response(
       [
-        linkedPerson,
+        { ...linkedPerson, is_pro: true },
         person,
         { ...person, account_id: accountA },
         { ...person, account_id: "bad" },
@@ -205,7 +204,7 @@ async function main() {
   );
   assert.equal(result.hasMore, true);
   assert.deepEqual([...(result.friendPersonIds ?? [])], ["server-linked-john"]);
-  assert.deepEqual([...(result.proPersonIds ?? [])], ["server-linked-john"]);
+  assert.ok(!("proPersonIds" in result), "legacy subscription metadata stays out of local rows");
   assert.equal(
     result.existingPersonIds[accountB],
     "server-linked-john",
@@ -224,7 +223,6 @@ async function main() {
     undefined,
     "a different Kaata cannot see an old friend marker",
   );
-  assert.equal(render().proPersonIds, undefined);
   pending[2].reply.resolve(response([person]));
   await settleUI();
   assert.equal(render().people.length, 0, "previous book replies are discarded");
@@ -339,7 +337,6 @@ async function main() {
   assert.deepEqual(previewPage.people, [person], "a preview only exposes public identity");
   assert.deepEqual(previewPage.existingPersonIds, {});
   assert.equal(previewPage.friendPersonIds, undefined);
-  assert.equal(previewPage.proPersonIds, undefined);
   assert.equal(previewPage.vaultId, null);
   assert.equal(localLookups, lookupsBeforePreview, "preview does not resolve financial contacts");
 
@@ -811,8 +808,8 @@ async function main() {
     resultNodes.find((node) => node.type === "Pressable")!.props.accessibilityLabel,
     /peopleSearch\.friend/,
   );
-  assert.ok(resultNodes.some((node) => node.type === "ProBadge" && node.props.compact));
-  assert.match(
+  assert.ok(!resultNodes.some((node) => node.type === "ProBadge"));
+  assert.doesNotMatch(
     resultNodes.find((node) => node.type === "Pressable")!.props.accessibilityLabel,
     /peopleSearch\.proMember/,
   );
@@ -976,13 +973,13 @@ async function main() {
     "https://fixture.invalid/v1/people/search?q=John&include_friends=1",
   );
   pending[firstFallbackRequest + 1].reply.resolve(
-    response([{ ...linkedPerson, account_id: accountA }]),
+    response([{ ...linkedPerson, account_id: accountA, is_pro: true }]),
   );
   const newBookResults = await newBookSearch;
   assert.deepEqual(
     newBookResults.people,
-    [{ ...person, account_id: accountA, is_friend: true, is_pro: true }],
-    "unscoped results preserve membership and friendship while stripping book-specific relationships",
+    [{ ...person, account_id: accountA, is_friend: true }],
+    "unscoped results preserve friendship without subscription or book-specific information",
   );
   const pictureSources = [
     photoUrl,
@@ -1013,8 +1010,8 @@ async function main() {
   );
   assert.equal(photosResult.people[0].picture_url, photoUrl);
   assert.ok(
-    photosResult.people.every((item) => !item.is_pro),
-    "only literal true enables the badge",
+    photosResult.people.every((item) => !("is_pro" in item)),
+    "subscription metadata is never exposed in directory results",
   );
   for (const invalid of photosResult.people.slice(1))
     assert.equal(

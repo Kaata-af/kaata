@@ -73,6 +73,7 @@
     "selftest:transactions": "tsx lib/__dev__/transactions-selftest.ts",
     "selftest:business-summary": "tsx lib/__dev__/business-summary-selftest.ts",
     "selftest:pro": "tsx lib/__dev__/pro-selftest.ts",
+    "selftest:balance-check": "tsx lib/__dev__/balance-check-selftest.ts",
     "selftest:transfers": "tsx lib/__dev__/transfers-selftest.ts && tsx lib/__dev__/transfer-ui-selftest.ts && tsx lib/__dev__/sync-push-selftest.ts",
     "selftest:inventory": "tsx lib/__dev__/inventory-view-selftest.ts && tsx lib/__dev__/transactions-selftest.ts",
     "selftest:tally-notes": "tsx lib/__dev__/tally-note-projection-selftest.ts && tsx lib/__dev__/tally-note-data-selftest.ts && tsx lib/__dev__/tally-notes-ui-selftest.ts",

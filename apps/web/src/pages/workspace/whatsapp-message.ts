@@ -1,4 +1,5 @@
 import type { Lang } from "../../lib/language";
+import { metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebPerson } from "../../lib/web-ledger";
 import { normalizeWebPhone } from "../../lib/web-ledger-protocol";
 import { money, type CurrencyBalance } from "./model";
@@ -72,7 +73,8 @@ export function whatsAppReminderBody({ lang, person, shop, balances }: ReminderD
   const c = copy[lang];
   const lines = [format(c.greeting, { name: person.name }), ""];
 
-  function balanceLine({ balance, currency }: CurrencyBalance) {
+  function balanceLine({ balance, currency: code }: CurrencyBalance) {
+    const currency = metalUnitLabel(code);
     if (balance === 0n) return format(c.currencySettled, { currency });
     return format(balance > 0n ? c.theyOweAmount : c.youOweAmount, {
       amount: money(balance),

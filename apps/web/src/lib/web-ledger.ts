@@ -93,6 +93,8 @@ export type WebPerson = {
       recorded: string;
       confirmed: string;
       pending: string;
+      // Older servers only return a net amount. Two pending entries can cancel out.
+      pending_count?: number;
       private?: string;
     }[];
     pending_for_you: number;

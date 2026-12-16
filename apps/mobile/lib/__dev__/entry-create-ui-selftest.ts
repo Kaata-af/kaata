@@ -213,6 +213,8 @@ function fixture({
   const Screen = compileUI(
     "../../app/entry/new",
     {
+      "../../components/MetalWeight": { MetalWeight: "MetalWeight" },
+      "../../lib/metal-weight": require("../metal-weight"),
       "../../components/ReceiptMethodPicker": { ReceiptMethodPicker: "ReceiptMethodPicker" },
       "../../lib/receipt-method": require("../receipt-method"),
       "../../components/TallyMediaPicker": { TallyMediaPicker: "TallyMediaPicker" },
@@ -844,8 +846,108 @@ const layoutEvent = (height: number, width = 390) => ({
 });
 
 const savedNotes: [string, string][] = [];
+function testWeightPicker(locale: "en" | "fa" | "ps", code: "AUM" | "AGM") {
+  const hooks = uiHooks();
+  const metal = require("../metal-weight") as typeof import("../metal-weight");
+  const copy = metal.metalCopy[locale];
+  const { MetalWeight } = compileUI("../../components/MetalWeight", {
+    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+    react: hooks.react,
+    "react-native": {
+      Keyboard: { dismiss() {} },
+      Platform: { OS: "android" },
+      StyleSheet: { create: (value: unknown) => value },
+      KeyboardAvoidingView: "Keyboard",
+      Pressable: "Pressable",
+      ScrollView: "ScrollView",
+      Text: "Text",
+      View: "View",
+    },
+    "../lib/colors": { colors: {} },
+    "../lib/direction": {
+      useIsRTL: () => locale !== "en",
+      textDir: () => ({}),
+      rowDir: () => ({}),
+      ltrIsolate: (value: string) => value,
+    },
+    "../lib/i18n": { getLocale: () => locale },
+    "../lib/metal-weight": metal,
+    "../lib/tokens": { space: {}, radius: {}, typography: {} },
+    "./Button": { Button: "Button" },
+    "./FormField": { FormField: "Field", LTR_INPUT: {} },
+    "./ProtectedModal": { ProtectedModal: "Modal" },
+    "./SettingsScreen": { ScreenHeader: "Header" },
+    "./SheetBackdrop": { useSheetMotionPreference: () => false },
+    "./SheetSurface": { SheetSurface: "Sheet" },
+  });
+  let allow = false;
+  const applied: string[] = [];
+  hooks.render(() => MetalWeight({
+    code, amount: "", disabled: false,
+    onOpen: () => allow,
+    onApply: (amount: string) => applied.push(amount),
+  }));
+  const control = (label: string) => nodes(hooks.render()).find((n) => n.props.label === label);
+  control(copy.open)!.props.onPress();
+  assert.equal(control(copy.apply), undefined, "an expired form cannot open the calculator");
+  allow = true;
+  control(copy.open)!.props.onPress();
+  control(copy.grams)!.props.onChangeText("۲۵۰٫۳۵۰");
+  control(copy.purity)!.props.onChangeText("1001");
+  assert.equal(control(copy.apply)!.props.disabled, true);
+  control(copy.purity)!.props.onChangeText("۸۷۵");
+  assert.equal(control(copy.apply)!.props.disabled, false);
+  assert.deepEqual(applied, [], "a preview must never change the tally");
+  control(copy.apply)!.props.onPress();
+  assert.deepEqual(applied, ["219056.25"]);
+  assert.equal(control(copy.apply), undefined);
+  control(copy.open)!.props.onPress();
+  assert.equal(control(copy.grams)!.props.value, "");
+  control(copy.grams)!.props.onChangeText("0.001");
+  control(copy.purity)!.props.onChangeText("925");
+  assert.ok(nodes(hooks.render()).some((node) => node.props.children === copy.rounded));
+  control(copy.cancel)!.props.onPress();
+  assert.deepEqual(applied, ["219056.25"]);
+  hooks.unmount();
+}
+
 async function main() {
   let cases = 0;
+  for (const locale of ["en", "fa", "ps"] as const) {
+    testWeightPicker(locale, "AUM");
+    testWeightPicker(locale, "AGM");
+    cases += 2;
+  }
+  const currencyField = (form: { hooks: ReturnType<typeof uiHooks> }) =>
+    nodes(form.hooks.tree).find((node) => node.type === "CurrencySelector")!;
+  for (const code of ["AUM", "AGM"]) {
+    const f = fixture({ enabledCurrencies: ["AFN", code, "XAU"] });
+    f.transitions.type();
+    await f.ready();
+    assert.equal(nodes(f.hooks.tree).some((node) => node.type === "MetalWeight"), false);
+    currencyField(f).props.onChange(code);
+    f.render();
+    assert.equal(f.input().props.value, "", "cash must not be reinterpreted as metal");
+    const weight = () => nodes(f.hooks.tree).find((node) => node.type === "MetalWeight")!;
+    assert.equal(weight().props.code, code);
+    assert.equal(nodes(f.hooks.tree).some((node) => node.type === "ReceiptMethodPicker"), false);
+    weight().props.onApply("219056.25");
+    f.render();
+    assert.equal(f.input().props.value, "219056.25");
+    currencyField(f).props.onChange("XAU");
+    f.render();
+    assert.equal(f.input().props.value, "", "fine milligrams must not become ounces");
+    currencyField(f).props.onChange(code);
+    f.render();
+    weight().props.onApply("219056.25");
+    f.render();
+    await f.button().props.onPress();
+    assert.equal(f.writes[0][2], 219056.25);
+    assert.equal(f.writes[0][4].currency, code);
+    assert.equal(f.writes[0][4].receiptMethod, undefined, "the DB classifies metal without a user-selected method");
+    f.hooks.unmount();
+    cases++;
+  }
   {
     const f = fixture();
     f.transitions.type();
@@ -1496,8 +1598,6 @@ async function main() {
     hooks.unmount();
     cases++;
   }
-  const currencyField = (form: { hooks: ReturnType<typeof uiHooks> }) =>
-    nodes(form.hooks.tree).find((node) => node.type === "CurrencySelector")!;
   for (const os of ["android", "ios"] as const) {
     const form = fixture({ os });
     await form.ready();

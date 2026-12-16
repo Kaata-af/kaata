@@ -128,7 +128,7 @@ test("a limited clerk can record entries without balances, exports, or customer 
   assert.match(html, /person-entry-actions/);
   assert.doesNotMatch(
     html,
-    /987\.65|person-balances|entry-history-summary|person-details|person-share-actions|export|transfer/i,
+    /987\.65|person-balances|entry-history-summary|person-details|person-share-actions|balance-check|export|transfer/i,
   );
 });
 

@@ -15,7 +15,6 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { InitialAvatar } from "../../components/InitialAvatar";
 import { PeopleProfileActions } from "../../components/PeopleProfileActions";
 import { PeopleScreen } from "../../components/PeopleScreen";
-import { ProBadge } from "../../components/ProBadge";
 import { NavRow, ScreenHeader, SectionGap } from "../../components/SettingsScreen";
 import {
   applyForCurrentSession,
@@ -301,7 +300,6 @@ export default function PeopleProfileScreen() {
                 />
               )}
               <Text style={[styles.name, textDir(rtl)]}>{profile.person.name}</Text>
-              {profile.person.is_pro ? <ProBadge /> : null}
               {profile.person.username ? (
                 <Text style={[styles.hint, textDir(rtl)]}>
                   {ltrIsolate(`@${profile.person.username}`)}

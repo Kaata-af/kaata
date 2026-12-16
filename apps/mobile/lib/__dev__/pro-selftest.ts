@@ -36,6 +36,14 @@ assert.throws(() => parseStatus({ ...paid, subscription_expires_at: null }));
 assert.throws(() => parseStatus({ ...paid, plans: [{ ...trial.plans[0], amount_minor: 0 }] }));
 assert.throws(() => parseStatus({ ...paid, checkout_hosts: [".hesab.com"] }));
 
+for (const locale of ["en", "fa", "ps"]) {
+  const { proCopy } = compileUI("../pro-copy", { "./i18n": { getLocale: () => locale } });
+  const copy = proCopy();
+  assert.ok(copy.media && copy.viewing && copy.attach);
+  assert.ok(!("ads" in copy || "badge" in copy || "privacyNote" in copy));
+  assert.doesNotMatch(copy.hint, /ads|badge|تبلیغات|اعلانونو/i);
+}
+
 async function test() {
   let account: string | null = "account-a";
   let status: unknown = paid;
@@ -90,10 +98,10 @@ async function test() {
   ) as typeof import("../pro");
   const tick = () => new Promise((resolve) => setImmediate(resolve));
   try {
-    assert.equal(pro.usePro().showAds, false, "no ad flash while resolving");
+    assert.equal(pro.usePro().ready, false);
     await tick();
     assert.equal(pro.usePro().active, true);
-    assert.equal(pro.usePro().showAds, false);
+    assert.ok(!("showAds" in pro.usePro()), "membership does not control sponsor placement");
     hold = true;
     const read = pro.refreshPro();
     await tick();
@@ -105,14 +113,13 @@ async function test() {
     finish?.();
     await read;
     assert.equal(pro.usePro().active, false, "stale paid read cannot switch accounts");
-    assert.equal(pro.usePro().showAds, true);
+    assert.equal(pro.usePro().ready, true);
     status = paid;
     await pro.refreshPro(true);
-    assert.equal(pro.usePro().showAds, false);
+    assert.equal(pro.usePro().active, true);
     status = { ...paid, subscription_expires_at: "2022-01-01T12:00:00Z" };
     await pro.refreshPro();
     assert.equal(pro.usePro().active, false);
-    assert.equal(pro.usePro().showAds, true);
     account = null;
     identity();
     assert.equal(pro.usePro().active, false);
@@ -122,7 +129,6 @@ async function test() {
     await tick();
     assert.equal(pro.usePro().unavailable, true);
     assert.equal(pro.usePro().active, true, "offline membership belongs to the original account");
-    assert.equal(pro.usePro().showAds, false);
   } finally {
     stop?.();
   }
@@ -262,7 +268,7 @@ void test()
   .then(checkoutTest)
   .then(() =>
     console.log(
-      "PASS native and direct checkout, restore, status, expiry, ad exclusion and session isolation",
+      "PASS attachment membership, native and direct checkout, restore, expiry and session isolation",
     ),
   )
   .catch((e) => {

@@ -254,7 +254,6 @@ const selectionSummary = compileUI("../selection-summary", {
     getDb: () => assert.fail("Selection must use the displayed list, without a database read"),
   },
 });
-let showAds = true;
 let sponsorPlacement: ReturnType<
   typeof import("../sponsor-placement").useSponsorPlacement
 >["placement"] = null;
@@ -317,7 +316,6 @@ const mocks: Record<string, any> = {
     SearchKeyboardFooter: "SearchKeyboardFooter",
   },
   "../lib/app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
-  "../lib/pro": { usePro: () => ({ showAds }) },
   "../lib/sponsor-placement": {
     useSponsorPlacement: (_locale: string, context: unknown) => ({ ready: true, placement: context ? sponsorPlacement : null }),
   },
@@ -1443,14 +1441,6 @@ async function main() {
   assert.equal(typeof tree.props.onTouchStart, "function");
   tree.props.onTouchStart();
   assert.equal(reviewInteractionCancels, 1, "The review coordinator sees Home interactions");
-  expectSponsorInteraction(true);
-  showAds = false;
-  render();
-  assert.equal(sponsorAd(), undefined, "Pro hides even cached ads");
-  assert.equal(sponsorButton(), undefined, "Pro hides sponsor calls to action");
-  assert.ok(reviewPromptOptions?.context, "Pro does not disable unrelated Home features");
-  showAds = true;
-  render();
   expectSponsorInteraction(true);
   homeNodes()
     .find((node) => node.props.accessibilityLabel === "menu.title.vaultSwitcher")!

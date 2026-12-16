@@ -35,6 +35,8 @@ import { EmptyState } from "../../components/EmptyState";
 import { TallyHighlight } from "../../components/TallyHighlight";
 import { TallyFlowSummary } from "../../components/TallyFlowSummary";
 import { CustomerBalanceCarousel } from "../../components/CustomerBalanceCarousel";
+import { BalanceCheck } from "../../components/BalanceCheck";
+import { balanceCheckCopy } from "../../lib/balance-check";
 import { BalanceCardGlass } from "../../components/BalanceCardGlass";
 import { HomeBalanceFilterSwipe } from "../../components/HomeBalanceFilterSwipe";
 import { CreditIntentList } from "../../components/CreditIntentList";
@@ -722,6 +724,7 @@ export default function PersonDetailScreen() {
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [sheetFor, setSheetFor] = useState<Entry | null>(null);
+  const [checkScope, setCheckScope] = useState<string | null>(null);
   const [confirmDeleteFor, setConfirmDeleteFor] = useState<Entry | null>(null);
   // Settle-up ("rule off the account", 2026-07-27). No persistent buttons:
   // the affordance is a ruled-line row that only exists at balance zero with
@@ -789,6 +792,7 @@ export default function PersonDetailScreen() {
     setTallyView({ scope: flowScope, filter: DEFAULT_TALLY_LIST_FILTER });
     setDateSheetVisible(false);
     setSheetFor(null);
+    setCheckScope(null);
     setLinkCurrencyVisible(false);
     setManagementCurrency(null);
     dismissSearchKeyboard();
@@ -2394,12 +2398,16 @@ export default function PersonDetailScreen() {
         if (state === "active") {
           seen(latestLink.current);
           void load();
-        } else setDueCandidate(null);
+        } else {
+          setDueCandidate(null);
+          setCheckScope(null);
+        }
       });
       return () => {
         active = false;
         stopWatch.forEach((stop) => stop());
         focused.current = false;
+        setCheckScope(null);
         setDueCandidate(null);
         setOfferedEntry(null);
         reviewEpoch.current++;
@@ -3206,6 +3214,15 @@ export default function PersonDetailScreen() {
     ),
   }));
   const meaningfulBalances = balanceStates.filter((state) => state.active);
+  const canCheckBalances =
+    roleResolved &&
+    !!activeVaultId &&
+    !isLimitedVault(activeVaultId) &&
+    loaded &&
+    !loadFailed &&
+    person.id === id &&
+    flowHistory?.scope === flowScope &&
+    meaningfulBalances.length > 0;
   const outstandingBalances = balanceStates.filter(
     (state) => state.unknown || state.row.balance !== 0,
   );
@@ -3305,6 +3322,26 @@ export default function PersonDetailScreen() {
             {!selecting ? (
               <OverflowMenu
                 actions={[
+                  ...(canCheckBalances
+                    ? [
+                        {
+                          label: balanceCheckCopy(locale).title,
+                          icon: "calculator-outline" as const,
+                          onPress: () => {
+                            if (
+                              !screenIsCurrent() ||
+                              !activeVaultId ||
+                              isLimitedVault(activeVaultId) ||
+                              selectionBusyRef.current ||
+                              selectionContext.current.selecting
+                            )
+                              return;
+                            dismissSearchKeyboard();
+                            setCheckScope(flowScope);
+                          },
+                        },
+                      ]
+                    : []),
                   ...(canTransfer
                     ? [
                         {
@@ -4664,6 +4701,14 @@ export default function PersonDetailScreen() {
         }}
       />
 
+      {checkScope === flowScope && activeVaultId && canCheckBalances && !selecting && (
+        <BalanceCheck
+          key={flowScope}
+          vault={activeVaultId}
+          personId={id}
+          onClose={() => setCheckScope(null)}
+        />
+      )}
       <ExportSheet
         visible={exportSheetVisible}
         contextKey={`${getAccountIdSync()}:${activeVaultId}:${id}`}

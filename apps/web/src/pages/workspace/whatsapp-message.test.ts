@@ -15,6 +15,20 @@ const draft = {
   bill: { status: "ready", url: billURL },
 } as const;
 
+test("a reminder distinguishes fine metal milligrams from ounces", () => {
+  const message = whatsAppReminderBody({
+    ...draft,
+    balances: [
+      { currency: "AUM", balance: 21905625n },
+      { currency: "AGM", balance: -100n },
+      { currency: "XAU", balance: 100n },
+    ],
+  });
+  assert.match(message, /219,056\.25 Au mg/);
+  assert.match(message, /1 Ag mg/);
+  assert.match(message, /1 XAU/);
+});
+
 test("the direct WhatsApp draft retains the green circle, plus sign and bill link", () => {
   const expected = [
     "Salaam Sample Customer & Sons 🧾.",

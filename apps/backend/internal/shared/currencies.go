@@ -174,6 +174,12 @@ func validateSharePayload(p sharePayload) error {
 }
 
 func billCurrencyLabel(code, label string) string {
+	switch code {
+	case "AUM":
+		return "Au mg"
+	case "AGM":
+		return "Ag mg"
+	}
 	if code != "" {
 		return code
 	}

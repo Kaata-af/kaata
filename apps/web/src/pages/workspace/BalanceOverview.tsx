@@ -1,4 +1,5 @@
 import { useI18n } from "../../lib/i18n";
+import { metalUnitLabel } from "../../lib/mobile-domain";
 import { Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
 import { money, type CurrencyTotal } from "./model";
@@ -54,7 +55,7 @@ export function BalanceOverview({
               {others.map(({ currency, collect, pay }) => (
                 <tr key={currency}>
                   <th scope="row">
-                    <bdi>{currency}</bdi>
+                    <bdi>{metalUnitLabel(currency)}</bdi>
                   </th>
                   <td>
                     <bdi>{money(collect)}</bdi>
@@ -92,7 +93,7 @@ function BalanceCard({
         <span>{label}</span>
       </div>
       <div className="balance-overview-value" dir="ltr">
-        <strong>{money(amount)}</strong> <span>{currency}</span>
+        <strong>{money(amount)}</strong> <span>{metalUnitLabel(currency)}</span>
       </div>
     </div>
   );
