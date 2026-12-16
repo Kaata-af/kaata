@@ -120,6 +120,7 @@ type LedgerEvent struct {
 // ---------- Per-entity payload structs ----------
 
 type entryCreatedPayload struct {
+	ReceiptMethod          *string     `json:"receipt_method,omitempty"`
 	EntryID                string      `json:"entry_id"`
 	TransferID             string      `json:"transfer_id,omitempty"`
 	TransferSide           string      `json:"transfer_side,omitempty"`
@@ -141,11 +142,12 @@ type entryCreatedPayload struct {
 // "field absent from changes" (do not amend) from "field present with null"
 // (amend to NULL).
 type entryAmendedChanges struct {
-	AmountAFN    *json.Number    `json:"amount_afn,omitempty"`
-	Note         json.RawMessage `json:"note,omitempty"`
-	Type         *string         `json:"type,omitempty"`
-	OccurredAtMS *int64          `json:"occurred_at_ms,omitempty"`
-	Currency     json.RawMessage `json:"currency,omitempty"`
+	ReceiptMethod json.RawMessage `json:"receipt_method,omitempty"`
+	AmountAFN     *json.Number    `json:"amount_afn,omitempty"`
+	Note          json.RawMessage `json:"note,omitempty"`
+	Type          *string         `json:"type,omitempty"`
+	OccurredAtMS  *int64          `json:"occurred_at_ms,omitempty"`
+	Currency      json.RawMessage `json:"currency,omitempty"`
 }
 
 type entryAmendedPayload struct {
@@ -230,12 +232,14 @@ type RelationshipProjection struct {
 }
 
 type EntryProjection struct {
-	ID             string `json:"id"`
-	TransferID     string `json:"transfer_id,omitempty"`
-	TransferSide   string `json:"transfer_side,omitempty"`
-	VaultID        string `json:"vault_id"`
-	RelationshipID string `json:"relationship_id"`
-	Type           string `json:"type"`
+	ReceiptMethod    *string `json:"receipt_method,omitempty"`
+	ReceiptMethodHLC *HLC    `json:"receipt_method_hlc,omitempty"`
+	ID               string  `json:"id"`
+	TransferID       string  `json:"transfer_id,omitempty"`
+	TransferSide     string  `json:"transfer_side,omitempty"`
+	VaultID          string  `json:"vault_id"`
+	RelationshipID   string  `json:"relationship_id"`
+	Type             string  `json:"type"`
 	// Keep the existing major-unit JSON number: 100 remains 100, while 12.34
 	// remains 12.34. Projection only copies LWW winners; json.Number avoids
 	// float rounding of old large integers and cent-scaling overflow. Signed
@@ -421,6 +425,16 @@ func applyOne(p *Projection, e *LedgerEvent) error {
 
 // ---------- Entry appliers ----------
 
+var errInvalidReceiptMethod = errors.New("invalid tally receipt method")
+
+func receiptChange(raw json.RawMessage) (*string, error) {
+	var method *string
+	if err := json.Unmarshal(raw, &method); err != nil || (method != nil && !credit.ValidReceiptMethod(*method)) {
+		return nil, errInvalidReceiptMethod
+	}
+	return method, nil
+}
+
 func applyEntryCreated(p *Projection, e *LedgerEvent) error {
 	if e.VaultID == "" {
 		return errors.New("entry_created missing envelope vault_id")
@@ -446,7 +460,11 @@ func applyEntryCreated(p *Projection, e *LedgerEvent) error {
 	if payload.Currency == "" {
 		payload.Currency = e.LegacyCurrency
 	}
+	if payload.ReceiptMethod != nil && (payload.Type != "payment" || payload.TransferID != "" || !credit.ValidReceiptMethod(*payload.ReceiptMethod)) {
+		return errInvalidReceiptMethod
+	}
 	entry := &EntryProjection{
+		ReceiptMethod:    payload.ReceiptMethod,
 		creatorAccountID: derefStr(e.ActorAccountID),
 		ID:               payload.EntryID,
 		TransferID:       payload.TransferID,
@@ -476,6 +494,10 @@ func applyEntryCreated(p *Projection, e *LedgerEvent) error {
 		hlcNote:          e.HLC,
 		hlcType:          e.HLC,
 		hlcOccurredAt:    e.HLC,
+	}
+	if payload.ReceiptMethod != nil {
+		h := e.HLC
+		entry.ReceiptMethodHLC = &h
 	}
 	p.Entries[payload.EntryID] = entry
 	return nil
@@ -518,6 +540,21 @@ func applyEntryAmended(p *Projection, e *LedgerEvent) error {
 		if CompareHLC(e.HLC, current) < 0 {
 			latestWrite = false
 		}
+	}
+	// Receipt classification is independent of amount, date and note edits.
+	// In particular a legacy device editing the note never clears it.
+	if entry.ReceiptMethodHLC != nil && CompareHLC(e.HLC, *entry.ReceiptMethodHLC) < 0 {
+		latestWrite = false
+	}
+	if len(c.ReceiptMethod) > 0 && (entry.ReceiptMethodHLC == nil || CompareHLC(e.HLC, *entry.ReceiptMethodHLC) > 0) {
+		method, err := receiptChange(c.ReceiptMethod)
+		if err != nil || entry.TransferID != "" {
+			return errInvalidReceiptMethod
+		}
+		entry.ReceiptMethod = method
+		h := e.HLC
+		entry.ReceiptMethodHLC = &h
+		wrote = true
 	}
 
 	if c.AmountAFN != nil && CompareHLC(e.HLC, entry.hlcAmount) > 0 {

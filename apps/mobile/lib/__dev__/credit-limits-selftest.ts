@@ -157,6 +157,7 @@ const fieldHLCs = compile<typeof import("../projection/field-hlc")>(
 const entryAppliers = compile<typeof import("../projection/entries")>(
   "../projection/entries",
   (name) => {
+    if (name === "../receipt-method") return require("../receipt-method");
     if (name === "../entry-date") return require("../entry-date");
     if (name === "../currency-scope") return require("../currency-scope");
     if (name === "../hlc") return require("../hlc");
@@ -2157,6 +2158,7 @@ async function preAlertSchemaWarningChecks() {
       "require",
       "exports",
       "requireCurrencyCode",
+      "receiptForTally",
       "getLedgerCurrencyCode",
       "getActiveVaultIdSync",
       "getTabLinkForPerson",
@@ -2181,6 +2183,7 @@ async function preAlertSchemaWarningChecks() {
       },
       createAPI,
       require("../currency-scope").requireCurrencyCode,
+      require("../receipt-method").receiptForTally,
       () => "AFN",
       () => "v-pre049",
       async () => null,

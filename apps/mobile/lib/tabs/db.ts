@@ -510,7 +510,7 @@ const ENTRY_COLUMNS = `id, tab_id, seq, rev, created_by, direction, amount_minor
    voided_by_entry_id, local_pending, author_account_id, author_name,
    author_member_role, reviewer_account_id, reviewer_name, reviewer_party,
    reviewer_member_role, review_semantics_version, local_action_pending,
-   removal_request_id, removal_requested_by, removal_state`;
+   removal_request_id, removal_requested_by, removal_state, receipt_method`;
 
 type PrevRow = Pick<TabEntryRow, "id" | "created_by" | "status" | "voided_by_entry_id">;
 // Stay below SQLite's historical bind limit, including the tab-id parameter.
@@ -735,7 +735,7 @@ export async function upsertTabFromWire(
       const before = prev.get(e.id);
       await db.runAsync(
         `INSERT OR REPLACE INTO tab_entries (${ENTRY_COLUMNS})
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
         e.id,
         link.tab_id,
         e.seq,
@@ -763,6 +763,7 @@ export async function upsertTabFromWire(
         e.removal_request_id ?? null,
         e.removal_requested_by ?? null,
         e.removal_state ?? null,
+        e.receipt_method ?? null,
       );
       changed = true;
       if (!before) {
@@ -1058,6 +1059,7 @@ function rowToEntry(link: TabLink, r: TabEntryRow, cancellation?: TabEntryRow): 
     id: r.id,
     relationship_id: link.relationship_id,
     type: entryTypeFor(link.role, r.direction),
+    receipt_method: r.receipt_method ?? null,
     amount_afn: fromMinorUnits(r.amount_minor),
     currency: link.currency,
     note: r.note,
@@ -1156,14 +1158,21 @@ export async function countPendingForMe(link: TabLink): Promise<number> {
  */
 export async function insertOptimisticEntry(
   link: TabLink,
-  e: { id: string; type: EntryType; amount: number; note: string | null; occurred_at: number },
+  e: {
+    id: string;
+    type: EntryType;
+    amount: number;
+    note: string | null;
+    occurred_at: number;
+    receipt_method?: Entry["receipt_method"];
+  },
   notify = true,
 ): Promise<void> {
   const db = await getDb();
   const now = Date.now();
   await db.runAsync(
     `INSERT INTO tab_entries (${ENTRY_COLUMNS})
-     VALUES (?, ?, -1, 0, ?, ?, ?, 'entry', ?, ?, ?, 'pending', NULL, NULL, NULL, NULL, 1, ?, ?, NULL, NULL, '', NULL, NULL, NULL, 0, NULL, NULL, NULL)`,
+     VALUES (?, ?, -1, 0, ?, ?, ?, 'entry', ?, ?, ?, 'pending', NULL, NULL, NULL, NULL, 1, ?, ?, NULL, NULL, '', NULL, NULL, NULL, 0, NULL, NULL, NULL, ?)`,
     e.id,
     link.tab_id,
     link.role,
@@ -1178,6 +1187,7 @@ export async function insertOptimisticEntry(
         "SELECT display_name FROM users WHERE is_local_self=1 LIMIT 1",
       )
     )?.display_name ?? "",
+    e.receipt_method ?? null,
   );
   if (notify)
     await notifyBookChanged({
@@ -1285,7 +1295,7 @@ export async function listPreLinkEntries(link: TabLink): Promise<Entry[]> {
     `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
             e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms,
             e.updated_at, e.deleted_at, e.proposed_by_user_id,
-            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side
+            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.receipt_method
        FROM entries e
       WHERE e.relationship_id = ?
         AND e.vault_id = ?
@@ -1418,6 +1428,7 @@ export async function queueTabMutation(
             type: entryTypeFor(link.role, p.direction),
             amount: fromMinorUnits(wireToMinor(p.amount)),
             note: p.note,
+            receipt_method: p.receipt_method,
             occurred_at: p.occurred_at_ms,
           },
           false,

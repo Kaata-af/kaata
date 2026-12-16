@@ -17,12 +17,24 @@ export type WebProStatus = {
   access: "trial_open";
   subscription_expires_at: string | null;
   paid_expires_at?: string | null;
+  active_store?: "app_store" | "play_store";
+  store_pending?: boolean;
   checkout_ready: boolean;
   checkout_hosts: string[];
   pending_order_id: string | null;
   plans: WebProPlan[];
 };
 export type WebProCheckout = { checkout_url: string; order_id: string };
+
+export function webProAccess(status: WebProStatus | null, failed: boolean, now = Date.now()) {
+  if (!status) return failed ? "unavailable" : "loading";
+  return status.status === "active" &&
+    status.subscription_expires_at &&
+    Date.parse(status.subscription_expires_at) > now
+    ? "active"
+    : "trial";
+}
+
 export type WebProOrder = {
   order_id: string;
   plan_id: WebProPlan["id"];
@@ -66,7 +78,11 @@ function checkoutHost(value: unknown): value is string {
 export function parseWebProStatus(input: unknown): WebProStatus {
   const value = record(input);
   if (
-    !["trial", "active"].includes(String(value.status)) ||
+    (value.status !== "trial" && value.status !== "active") ||
+    (value.store_pending !== undefined && typeof value.store_pending !== "boolean") ||
+    (value.active_store !== undefined &&
+      (value.status !== "active" ||
+        (value.active_store !== "app_store" && value.active_store !== "play_store"))) ||
     value.access !== "trial_open" ||
     typeof value.checkout_ready !== "boolean" ||
     !Array.isArray(value.checkout_hosts) ||

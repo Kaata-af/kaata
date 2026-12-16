@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 import { fixture, declaration, compile } from "./person-currency-selftest";
 import { restoredEntryDateHLCs } from "../entry-date";
+import { receiptForTally } from "../receipt-method";
 import { toMinorUnits } from "../money";
 import type { EntryAmendedEvent } from "../events";
 
@@ -12,6 +13,7 @@ function mutations(f: Fixture, finish: "pending" | "refused" | "recorded" = "pen
   const mocks: Record<string, unknown> = {
     "./db-tx": f.dbTx,
     "./event-log": f.eventLog,
+    "./receipt-method": require("../receipt-method"),
     "./entry-date": require("../entry-date"),
     "./currency-scope": require("../currency-scope"),
     "./tabs/errors": require("../tabs/errors"),
@@ -25,6 +27,7 @@ function mutations(f: Fixture, finish: "pending" | "refused" | "recorded" = "pen
   return compile(
     `import {getDb,getActiveVaultIdSync,getActiveVaultIdSyncMaybe,getAccountIdSync,getInstallIdSync} from './db-tx';
      import {appendEntryAmended} from './event-log';
+     import {receiptForTally} from './receipt-method';
      import {entryRecordedAtSql,isValidEntryDate} from './entry-date';
      import {effectiveEntryCurrencySql,requireCurrencyCode} from './currency-scope';
      import {TabLinkedEntryError} from './tabs/errors';
@@ -114,6 +117,66 @@ async function migrationChecks() {
     assert.deepEqual(sql.prepare("SELECT * FROM event_log").all(), beforeEvents);
     assert.deepEqual(sql.prepare("SELECT * FROM sync_state").all(), beforeSync);
     assert.equal((sql.prepare("SELECT COUNT(*) AS n FROM schema_migrations").get() as any).n, 1);
+  } finally {
+    sql.close();
+  }
+}
+
+async function receiptMigrationChecks() {
+  assert.equal(receiptForTally("payment", "AFN", true, "cash"), "other");
+  assert.equal(receiptForTally("payment", "XAU", false, "cash"), "other");
+  assert.equal(receiptForTally("payment", "XAG", false, "bank"), "other");
+  assert.equal(receiptForTally("debt", "AFN", false, "cash"), null);
+  assert.equal(receiptForTally("payment", "AFN", false), null);
+  const sql = new Database(":memory:");
+  try {
+    sql.exec(`CREATE TABLE schema_migrations(name TEXT PRIMARY KEY, applied_at INTEGER);
+      CREATE TABLE entries(id TEXT PRIMARY KEY, vault_id TEXT, transfer_id TEXT, field_hlcs TEXT);
+      CREATE TABLE tab_entries(id TEXT PRIMARY KEY);
+      CREATE TABLE tab_links(tab_id TEXT, rev INTEGER, unjoined_invitation INTEGER);
+      CREATE TABLE event_log(vault_id TEXT, target_id TEXT, event_type TEXT, payload_json TEXT,
+        hlc_physical_ms INTEGER, hlc_logical INTEGER, hlc_device_id TEXT, applied_at INTEGER, rejected_at INTEGER);
+      INSERT INTO tab_links VALUES ('active',8,0), ('legacy',4,NULL);
+      INSERT INTO entries VALUES ('payment','v',NULL,'{"note":{"pms":90,"l":2,"did":"a"}}'),
+        ('cleared','v',NULL,NULL),('transfer','v','paired',NULL),('old','v',NULL,NULL);
+      INSERT INTO event_log VALUES
+        ('v','payment','entry_created','{"receipt_method":"cash"}',10,0,'a',10,NULL),
+        ('v','payment','entry_amended','{"changes":{"receipt_method":"bank"}}',10,1,'b',11,NULL),
+        ('v','payment','entry_amended','{"changes":{"receipt_method":"cash"}}',12,1,'b',12,13),
+        ('v','payment','entry_amended','{"changes":{"note":"separate"}}',90,2,'a',90,NULL),
+        ('v','cleared','entry_created','{"receipt_method":"cash"}',10,0,'a',10,NULL),
+        ('v','cleared','entry_amended','{"changes":{"receipt_method":null}}',15,0,'a',15,NULL),
+        ('v','transfer','entry_created','{"receipt_method":"cash"}',10,0,'a',10,NULL);`);
+    const migrate = compile(
+      `const MIGRATION_060='060_receipt_method';${declaration("../db", "columnExists")};export ${declaration("../db", "runMigration060")}`,
+      () => ({}),
+    ).runMigration060;
+    await migrate({
+      execAsync: async (q: string) => sql.exec(q),
+      runAsync: async (q: string, ...args: any[]) => sql.prepare(q).run(...args),
+      getAllAsync: async (q: string) => sql.prepare(q).all(),
+      withTransactionAsync: async (work: () => Promise<void>) => work(),
+    });
+    assert.deepEqual(sql.prepare("SELECT id,receipt_method FROM entries ORDER BY id").all(), [
+      { id: "cleared", receipt_method: null },
+      { id: "old", receipt_method: null },
+      { id: "payment", receipt_method: "bank" },
+      { id: "transfer", receipt_method: null },
+    ]);
+    const clocks = (id: string) =>
+      JSON.parse(String(sql.prepare("SELECT field_hlcs FROM entries WHERE id=?").pluck().get(id)));
+    assert.deepEqual(clocks("payment"), {
+      note: { pms: 90, l: 2, did: "a" },
+      receipt_method: { pms: 10, l: 1, did: "b" },
+    });
+    assert.deepEqual(clocks("cleared").receipt_method, { pms: 15, l: 0, did: "a" });
+    assert.deepEqual(sql.prepare("SELECT rev FROM tab_links").pluck().all(), [0, 0]);
+    assert.throws(() => sql.exec("INSERT INTO tab_entries VALUES('bad','unknown')"), /CHECK/);
+    const restored = restoredEntryDateHLCs("{}", {
+      created_at: 5,
+      receipt_method_hlc: clocks("cleared").receipt_method,
+    });
+    assert.deepEqual(JSON.parse(restored).receipt_method, clocks("cleared").receipt_method);
   } finally {
     sql.close();
   }
@@ -529,6 +592,7 @@ async function creditAdmissionChecks() {
 
 async function main() {
   await migrationChecks();
+  await receiptMigrationChecks();
   await signedCorrectionChecks();
   console.log("PASS saved tally migration, signed corrections, disabled units and exact amounts");
   await rollbackAndScopeChecks();

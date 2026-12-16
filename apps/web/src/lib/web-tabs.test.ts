@@ -211,6 +211,21 @@ test("shared reminders use the observed time and allow one-way recipients to sto
   assert.equal(stopped.reminder, null);
   assert.deepEqual(calls, ["GET", "PUT", "PUT", "DELETE"]);
 });
+test("only a receiving party can classify a payment and the method survives acknowledgement", async () => {
+  let saved = 0;
+  globalThis.fetch = (async (url, init) => {
+    if (String(url).endsWith("capabilities")) return Response.json({ multi_currency: true });
+    saved++;
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.receipt_method, "bank");
+    return Response.json({ tab: tab(), entry: { ...entry, ...body } });
+  }) as typeof fetch;
+  const payment = { id: ENTRY, amount: "12.34", note: null, occurred_at_ms: 1, receipt_method: "bank" as const };
+  await assert.rejects(appendWebTabEntry(tab(), { ...payment, direction: "a_to_b" }));
+  const response = await appendWebTabEntry(tab(), { ...payment, direction: "b_to_a" });
+  assert.equal(response.entry.receipt_method, "bank");
+  assert.equal(saved, 1);
+});
 test("each financial mutation probes capabilities before sending the stable entry ID", async () => {
   const calls: string[] = [];
   globalThis.fetch = (async (url, init) => {

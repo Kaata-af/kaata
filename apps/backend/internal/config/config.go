@@ -102,6 +102,9 @@ type Config struct {
 	// the shared merchant key, authenticated webhook and exact hosted URL
 	// allowlist have been configured and the dashboard validation has passed.
 	HesabPayAPIKey            string
+	RevenueCatSecret          string
+	RevenueCatWebhookToken    string
+	RevenueCatSandbox         bool
 	HesabPayEnvironment       string
 	HesabPayWebhookToken      string
 	HesabPayWebhookReady      bool
@@ -141,6 +144,9 @@ func Load() Config {
 		MailMaxPerDay:             atoiDefault(os.Getenv("MAIL_MAX_PER_DAY"), 1000),
 		KaataEnv:                  os.Getenv("KAATA_ENV"),
 		HesabPayAPIKey:            os.Getenv("HESABPAY_API_KEY"),
+		RevenueCatSecret:          os.Getenv("REVENUECAT_SECRET_KEY"),
+		RevenueCatWebhookToken:    os.Getenv("REVENUECAT_WEBHOOK_TOKEN"),
+		RevenueCatSandbox:         os.Getenv("REVENUECAT_ALLOW_SANDBOX") == "true",
 		HesabPayEnvironment:       getenv("HESABPAY_ENVIRONMENT", "production"),
 		HesabPayWebhookToken:      os.Getenv("HESABPAY_WEBHOOK_TOKEN"),
 		HesabPayWebhookReady:      os.Getenv("HESABPAY_WEBHOOK_READY") == "true",

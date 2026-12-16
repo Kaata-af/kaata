@@ -49,6 +49,7 @@ export type TabOutboxOp = "append" | "accept" | "dispute" | "void" | "label" | "
 // Wire (§3.4). All timestamps are epoch ms; all amounts are decimal strings.
 
 export type WireEntry = TabEntryEvidence & {
+  receipt_method?: import("../receipt-method").ReceiptMethod | null;
   author_account_id?: string | null;
   author_name?: string;
   id: string;
@@ -154,6 +155,7 @@ export type JoinRequest = {
 };
 
 export type AppendRequest = {
+  receipt_method?: import("../receipt-method").ReceiptMethod;
   id: string;
   direction: TabDirection;
   amount: string;
@@ -298,6 +300,7 @@ export type TabLink = {
 };
 
 export type TabEntryRow = TabEntryEvidence & {
+  receipt_method?: import("../receipt-method").ReceiptMethod | null;
   author_account_id?: string | null;
   author_name?: string;
   id: string;

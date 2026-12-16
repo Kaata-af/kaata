@@ -19,6 +19,7 @@ CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_a_id TEXT,user
 CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,note TEXT,created_at INTEGER,updated_at INTEGER,deleted_at INTEGER,field_hlcs TEXT,proposed_by_user_id TEXT,accepted_at INTEGER,disputed_at INTEGER,disputed_reason TEXT,settled_at INTEGER);
 ALTER TABLE entries ADD COLUMN transfer_id TEXT;
 ALTER TABLE entries ADD COLUMN transfer_side TEXT;
+ALTER TABLE entries ADD COLUMN receipt_method TEXT;
 CREATE TABLE settlements(id TEXT,vault_id TEXT,relationship_id TEXT,currency TEXT,settled_at_ms INTEGER);
 CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT);
 CREATE TABLE credit_admission_intents(event_id TEXT,vault_id TEXT,relationship_id TEXT,status TEXT,reason TEXT);
@@ -40,7 +41,8 @@ for (const marker of [
   store.exec(ddl);
 }
 store.exec(
-  `DROP INDEX idx_tab_links_open_rel; CREATE UNIQUE INDEX idx_tab_links_open_rel ON tab_links(relationship_id,currency) WHERE closed_at IS NULL;`,
+  `ALTER TABLE tab_entries ADD COLUMN receipt_method TEXT;
+   DROP INDEX idx_tab_links_open_rel; CREATE UNIQUE INDEX idx_tab_links_open_rel ON tab_links(relationship_id,currency) WHERE closed_at IS NULL;`,
 );
 let active: string | null = "v";
 const tx: any = {

@@ -80,9 +80,10 @@ func (s *Service) AdminSubscription(ctx context.Context, accountID string) (Admi
 	// An expired checkout link can still have a late payment, so keep the
 	// warning until there are no unconfirmed provider orders.
 	err = tx.QueryRow(ctx, `
-		SELECT a.id::text, s.valid_until,
+		SELECT a.id::text, GREATEST(s.valid_until, sc.valid_until),
 		  EXISTS(SELECT 1 FROM web_pro_orders o WHERE o.account_id=a.id AND o.status IN ('creating','pending'))
 		FROM accounts a LEFT JOIN web_pro_subscriptions s ON s.account_id=a.id
+		LEFT JOIN kaata_store_customers sc ON sc.account_id=a.id
 		WHERE a.id=$1::uuid AND a.disabled_at IS NULL AND a.pending_delete_at IS NULL
 	`, id.String()).Scan(&out.AccountID, &out.PaidExpiresAt, &out.PendingCheckout)
 	if errors.Is(err, pgx.ErrNoRows) {

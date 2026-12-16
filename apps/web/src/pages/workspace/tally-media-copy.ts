@@ -1,5 +1,10 @@
 const en = {
   attachments: "Attachments",
+  upgrade: "Add photos and voice notes with Kaata Pro",
+  proRequired: "This upload needs an active Pro membership. Your files are still in this draft.",
+  newTab: "Opens in a new tab",
+  checking: "Checking access to attachments…",
+  retryPro: "Couldn’t check Kaata Pro. Try again",
   add: "Add attachments",
   photo: "Photo",
   voice: "Voice note",
@@ -26,6 +31,11 @@ const en = {
 type MediaCopy = { [K in keyof typeof en]: string };
 const fa: MediaCopy = {
   attachments: "پیوست‌ها",
+  upgrade: "با کاتا پرو عکس و پیام صوتی اضافه کنید",
+  proRequired: "برای بارگذاری به اشتراک فعال پرو نیاز دارید. فایل‌ها هنوز در این پیش‌نویس است.",
+  newTab: "در زبانۀ جدید باز می‌شود",
+  checking: "دسترسی به پیوست‌ها بررسی می‌شود…",
+  retryPro: "بررسی کاتا پرو ممکن نشد. دوباره کوشش کنید",
   add: "افزودن پیوست",
   photo: "عکس",
   voice: "پیام صوتی",
@@ -54,6 +64,12 @@ const fa: MediaCopy = {
 
 const ps: MediaCopy = {
   attachments: "ضمیمې",
+  upgrade: "په کاټا پرو کې انځورونه او غږیز پیغامونه زیات کړئ",
+  proRequired:
+    "د پورته کولو لپاره د پرو فعال ګډون ته اړتیا ده. فایلونه مو لا هم په دې مسوده کې دي.",
+  newTab: "په نوې پاڼه کې پرانیستل کېږي",
+  checking: "ضمیمو ته لاسرسی کتل کېږي…",
+  retryPro: "کاټا پرو ونه کتل شو. بیا هڅه وکړئ",
   add: "ضمیمه زیاتول",
   photo: "انځور",
   voice: "غږیز پیغام",

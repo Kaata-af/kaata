@@ -110,6 +110,13 @@ func validateCurrencyPayload(event PushEvent) error {
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return err
 	}
+	if raw, present := payload["receipt_method"]; present && event.EventType == EventEntryCreated {
+		method, err := receiptChange(raw)
+		var direction string
+		if err != nil || (method != nil && (json.Unmarshal(payload["type"], &direction) != nil || direction != "payment" || payload["transfer_id"] != nil)) {
+			return errInvalidReceiptMethod
+		}
+	}
 	if event.EventType == EventEntryAmended {
 		if _, present := payload["changes"]; !present {
 			return nil
@@ -117,6 +124,11 @@ func validateCurrencyPayload(event PushEvent) error {
 		var changes map[string]json.RawMessage
 		if err := json.Unmarshal(payload["changes"], &changes); err != nil {
 			return err
+		}
+		if raw, present := changes["receipt_method"]; present {
+			if _, err := receiptChange(raw); err != nil {
+				return err
+			}
 		}
 		if _, present := changes["currency"]; !present {
 			return nil // Preserve the validation contract of legacy amendments.

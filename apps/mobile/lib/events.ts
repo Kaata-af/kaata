@@ -8,6 +8,7 @@
 // that arrives in lib/event-log.ts with migration 005.
 
 import type { HLC } from "./hlc";
+import type { ReceiptMethod } from "./receipt-method";
 import type { EntryType } from "./types";
 
 // Roles v2 (docs/roles-v2-design.md): viewer < clerk < editor < manager <
@@ -68,6 +69,7 @@ export type EntryCreatedEvent = EventEnvelope & {
     relationship_id: string;
     transfer_id?: string;
     transfer_side?: "from" | "to";
+    receipt_method?: ReceiptMethod;
     type: EntryType; // 'debt' = I gave; 'payment' = I received
     amount_afn: number; // Major units, up to two decimals; never rescale old events.
     note: string | null;
@@ -98,6 +100,7 @@ export type EntryAmendedEvent = EventEnvelope & {
   payload: {
     changes: Partial<{
       amount_afn: number;
+      receipt_method: ReceiptMethod | null;
       note: string | null;
       type: EntryType;
       occurred_at_ms: number;

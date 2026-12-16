@@ -27,6 +27,12 @@
         "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "987359341353-dgceg8n94aem9pgorclo11l4nr5906i8.apps.googleusercontent.com"
       }
     },
+    "direct": {
+      "extends": "production",
+      "distribution": "internal",
+      "android": { "buildType": "apk" },
+      "env": { "EXPO_PUBLIC_ANDROID_CHANNEL": "direct" }
+    },
     "device-test": {
       "extends": "production",
       "environment": "production",

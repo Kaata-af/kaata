@@ -35,6 +35,7 @@ const appliers = compile<typeof import("../projection/entries")>(
     if (name === "./field-hlc") return fields;
     if (name === "./errors") return require("../projection/errors");
     if (name === "../entry-date") return require("../entry-date");
+    if (name === "../receipt-method") return require("../receipt-method");
     if (name === "../currency-scope") return require("../currency-scope");
     if (name === "../hlc") return require("../hlc");
     if (name === "../money") return require("../money");

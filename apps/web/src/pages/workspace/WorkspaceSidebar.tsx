@@ -13,9 +13,9 @@ import { inventoryCopy } from "./inventory-copy";
 import { Icon } from "./WorkspaceUI";
 
 const labels = {
-  en: { tools: "Book tools", subscription: "Kaata Pro", trial: "Free trial", active: "Active" },
-  fa: { tools: "ابزارهای کاتا", subscription: "کاتا پرو", trial: "دورۀ آزمایشی", active: "فعال" },
-  ps: { tools: "د کاتا وسایل", subscription: "کاتا پرو", trial: "ازمایښتي دوره", active: "فعال" },
+  en: { tools: "Book tools", subscription: "Kaata Pro", trial: "Web trial", active: "Active" },
+  fa: { tools: "ابزارهای کاتا", subscription: "کاتا پرو", trial: "آزمایش وب", active: "فعال" },
+  ps: { tools: "د کاتا وسایل", subscription: "کاټا پرو", trial: "د وېب ازموینه", active: "فعال" },
 };
 
 export function WorkspaceSidebar({

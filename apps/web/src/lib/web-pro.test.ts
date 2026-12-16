@@ -14,6 +14,7 @@ import {
   parseWebProStatus,
   validateWebProCheckoutURL,
   WEB_PRO_OFFERS,
+  webProAccess,
   webProCanStartCheckout,
   webProReturnOrder,
   type WebProStatus,
@@ -108,9 +109,41 @@ test("trial status never requires payment and setup can be unavailable", () => {
   );
 });
 
+test("a pending mobile purchase keeps the web trial open without unlocking uploads", () => {
+  const pending = parseWebProStatus(status({ store_pending: true, checkout_ready: false }));
+  assert.equal(pending.store_pending, true);
+  assert.equal(pending.checkout_ready, false);
+  assert.equal(webProAccess(pending, false), "trial");
+});
+
+test("mobile memberships cover web attachments until expiry without granting trial access", () => {
+  const end = "2027-01-01T00:00:00Z";
+  const now = Date.parse(end) - 1;
+  assert.equal(webProAccess(null, false, now), "loading");
+  assert.equal(webProAccess(null, true, now), "unavailable");
+  assert.equal(webProAccess(status({ subscription_expires_at: end }), false, now), "trial");
+  for (const active_store of ["app_store", "play_store", undefined] as const) {
+    const plan = parseWebProStatus(
+      status({ status: "active", active_store, subscription_expires_at: end }),
+    );
+    assert.equal(plan.active_store, active_store);
+    assert.equal(webProAccess(plan, false, now), "active");
+    assert.equal(webProAccess(plan, false, now + 1), "trial");
+  }
+});
+
 test("malformed pricing or access responses cannot invent a paid entitlement", () => {
   for (const value of [
     status({ status: "active" }),
+    { ...status(), status: ["active"] },
+    status({ active_store: "app_store" }),
+    { ...status(), store_pending: "false" },
+    {
+      ...status(),
+      active_store: "other",
+      status: "active",
+      subscription_expires_at: "2027-01-01T00:00:00Z",
+    },
     { ...status(), access: "locked" },
     { ...status(), plans: [{ ...WEB_PRO_OFFERS[0], amount_minor: -1 }] },
     { ...status(), plans: [{ ...WEB_PRO_OFFERS[0], amount_minor: 1.01 }] },

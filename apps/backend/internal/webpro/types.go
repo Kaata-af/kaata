@@ -1,5 +1,5 @@
-// Package webpro records voluntary subscriptions for the web workspace. It is
-// deliberately not an access middleware: every account keeps open-trial access.
+// Package webpro records account-wide Kaata Pro entitlements. Core web
+// workspace access remains independent of the paid benefits.
 package webpro
 
 import (
@@ -55,6 +55,9 @@ type Status struct {
 	Plans                 []Plan     `json:"plans"`
 	CheckoutHosts         []string   `json:"checkout_hosts"`
 	PendingOrderID        *string    `json:"pending_order_id"`
+	StoreReady            bool       `json:"store_ready"`
+	StorePending          bool       `json:"store_pending"`
+	ActiveStore           *string    `json:"active_store,omitempty"`
 }
 
 func statusAt(validUntil *time.Time, ready bool, now time.Time) Status {

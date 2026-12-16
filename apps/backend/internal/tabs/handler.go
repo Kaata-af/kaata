@@ -161,6 +161,8 @@ func mapServiceError(err error) (int, string, string) {
 		return http.StatusBadRequest, "invalid_currency", err.Error()
 	case errors.Is(err, ErrInvalidOccurredAt):
 		return http.StatusBadRequest, "invalid_occurred_at", err.Error()
+	case errors.Is(err, ErrInvalidReceiptMethod):
+		return http.StatusBadRequest, "invalid_receipt_method", err.Error()
 	case errors.Is(err, ErrSameKaata):
 		return http.StatusConflict, "same_kaata", err.Error()
 	case errors.Is(err, ErrSameAccount):
@@ -357,11 +359,12 @@ type labelRequest struct {
 }
 
 type appendRequest struct {
-	ID           string  `json:"id"`
-	Direction    string  `json:"direction"`
-	Amount       string  `json:"amount"`
-	Note         *string `json:"note"`
-	OccurredAtMS int64   `json:"occurred_at_ms"`
+	ReceiptMethod *string `json:"receipt_method,omitempty"`
+	ID            string  `json:"id"`
+	Direction     string  `json:"direction"`
+	Amount        string  `json:"amount"`
+	Note          *string `json:"note"`
+	OccurredAtMS  int64   `json:"occurred_at_ms"`
 }
 
 type disputeRequest struct {
@@ -708,11 +711,12 @@ func (h *Handler) Append(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.svc.Append(r.Context(), p, AppendInput{
-		ID:           req.ID,
-		Direction:    req.Direction,
-		Amount:       req.Amount,
-		Note:         req.Note,
-		OccurredAtMS: req.OccurredAtMS,
+		ReceiptMethod: req.ReceiptMethod,
+		ID:            req.ID,
+		Direction:     req.Direction,
+		Amount:        req.Amount,
+		Note:          req.Note,
+		OccurredAtMS:  req.OccurredAtMS,
 	})
 	if err != nil {
 		writeServiceError(w, err)

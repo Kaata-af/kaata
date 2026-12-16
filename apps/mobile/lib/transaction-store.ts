@@ -73,6 +73,15 @@ export async function bookAccess(
   };
 }
 
+/** Secondary books in a read-only report need the same checks as the active
+ * one, including a server denial that may precede the membership update. */
+export async function reportBookAccess(db: SQLiteTx, vault: string, session: SessionSnapshot) {
+  const caps = await bookAccess(db, vault, session);
+  if ((await getAppMetaInTx(db, deniedKey(vault, caps.owner))) === "1")
+    throw new TransactionAccessError();
+  return caps;
+}
+
 // Share the ledger's writer mutex. Never hold a database or session lock
 // while waiting for the network. Recheck membership at each local boundary.
 export async function withBookStore<T>(
@@ -86,12 +95,11 @@ export async function withBookStore<T>(
     const { applyEventMutex } = require("./projection") as typeof import("./projection");
     const db = await getDb();
     return applyEventMutex.runExclusive(async () => {
-      const caps = await bookAccess(db, vault, session);
-      if (
-        mode !== "sync" &&
-        (getActiveVaultIdSyncMaybe() !== vault ||
-          (await getAppMetaInTx(db, deniedKey(vault, caps.owner))) === "1")
-      )
+      const caps =
+        mode === "sync"
+          ? await bookAccess(db, vault, session)
+          : await reportBookAccess(db, vault, session);
+      if (mode !== "sync" && getActiveVaultIdSyncMaybe() !== vault)
         throw new TransactionAccessError();
       if (mode === "read") return work(db, caps);
       let result!: T;
@@ -146,24 +154,30 @@ async function put(
   );
 }
 
+/** Call under the session/projection lock after checking this book's access. */
+export async function readTransactionRows(db: SQLiteTx, vault: string, caps: Access) {
+  const records = await db.getAllAsync<StoredTransaction>(
+    `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? ORDER BY rowid DESC`,
+    vault,
+  );
+  const rows: BookTransaction[] = [];
+  for (const row of records) {
+    const state = decodeTransaction(row);
+    const current = visibleTransaction(
+      belongs(row, caps) ? state : confirmedState(state.confirmed),
+    );
+    if (current) rows.push(current);
+  }
+  return rows;
+}
+
 export function readTransactions(
   session: SessionSnapshot,
   vault: string,
   includeInventory = false,
 ) {
   return store(session, vault, "read", async (db, caps) => {
-    const records = await db.getAllAsync<StoredTransaction>(
-      `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? ORDER BY rowid DESC`,
-      vault,
-    );
-    const rows: BookTransaction[] = [];
-    for (const row of records) {
-      const state = decodeTransaction(row);
-      const current = visibleTransaction(
-        belongs(row, caps) ? state : confirmedState(state.confirmed),
-      );
-      if (current) rows.push(current);
-    }
+    const rows = await readTransactionRows(db, vault, caps);
     const inventory = includeInventory
       ? await (
           require("./inventory-store") as typeof import("./inventory-store")

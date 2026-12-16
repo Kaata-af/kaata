@@ -18,6 +18,7 @@ const baselines = compileUI("../entry-currency-baselines", {
   "./projection/field-hlc": fieldHLCs,
 }) as typeof import("../entry-currency-baselines");
 const projection = compileUI("../projection/entries", {
+  "../receipt-method": require("../receipt-method"),
   "./errors": require("../projection/errors"),
   "../entry-date": require("../entry-date"),
   "../hlc": require("../hlc"),

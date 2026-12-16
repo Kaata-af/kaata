@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
 import { SelectField } from "../../components/ui/select-field";
@@ -11,6 +11,7 @@ import {
   getWebProOrder,
   getWebProStatus,
   WEB_PRO_OFFERS,
+  webProAccess,
   webProCanStartCheckout,
   validateWebProCheckoutURL,
   webProReturnOrder,
@@ -23,6 +24,9 @@ import "./WebPro.css";
 
 const UPDATE_EVENT = "kaata:web-pro-updated";
 
+// One workspace subscription read covers private and shared editors, including portals.
+export const WebProAccess = createContext<ReturnType<typeof webProAccess>>("loading");
+
 export function refreshWebProDisplays() {
   window.dispatchEvent(new Event(UPDATE_EVENT));
 }
@@ -30,22 +34,27 @@ export function refreshWebProDisplays() {
 const copies = {
   en: {
     name: "Kaata Pro",
-    trial: "Free trial",
+    trial: "Web trial",
     active: "Pro active",
     back: "Back to your kaatas",
     language: "Language",
-    intro: "Use Kaata on Windows, Mac, and the web with one Pro subscription for your account.",
-    open: "Your trial stays open. You can keep using every web feature without subscribing for now.",
+    intro: "One membership covers your Kaata account on your phone and the web.",
+    open: "The web trial includes your everyday ledger. Adding photos and voice notes requires Pro.",
+    manage: "Manage your subscription",
+    storePending:
+      "Waiting for confirmation of the payment you started on your phone. Check the status again in a few minutes.",
+    store:
+      "You subscribed through {store}. Manage renewal or cancellation there. Your Pro benefits already apply on the web.",
     monthly: "Monthly",
     yearly: "Yearly",
     month: "1 month",
     year: "12 months",
-    coverage: "For your Kaata web account",
-    prepaid: "Pay for the period you choose. No automatic renewal.",
+    coverage: "For your account on mobile and web",
+    prepaid: "HesabPay plans are prepaid and renew manually.",
     features: [
-      "Your people and tallies, synced with your phone",
-      "Notes, history, and credit limits",
-      "All your currencies and statement exports",
+      "Attach photos and voice notes to tallies",
+      "Use Kaata on your phone without ads",
+      "A gold Pro badge and higher placement among equally relevant account search results",
     ],
     choose: "Choose your plan",
     pay: "Subscribe with HesabPay",
@@ -82,26 +91,32 @@ const copies = {
     replaceWarning:
       "The earlier checkout has expired, but an already-started payment may still be confirmed. Check HesabPay before starting another payment.",
     replaceAcknowledge: "I checked HesabPay and want to start a new checkout.",
-    phone: "This plan is for Kaata Web. The mobile app is free, with no trial.",
+    phone:
+      "Sign in with the same account on each device. Your existing attachments remain available after Pro ends.",
   },
   fa: {
     name: "کاتا پرو",
-    trial: "دورۀ آزمایشی رایگان",
+    trial: "دورۀ آزمایشی وب",
     active: "پرو فعال است",
     back: "بازگشت به کاتاهای شما",
     language: "زبان",
-    intro: "با یک اشتراک پرو برای حساب‌تان، کاتا را در ویندوز، مک و وب استفاده کنید.",
-    open: "دورۀ آزمایشی شما باز است. فعلاً می‌توانید بدون خرید اشتراک از همۀ امکانات وب استفاده کنید.",
+    intro: "با یک اشتراک، از کاتا پرو در تلفون و وب با همان حساب استفاده کنید.",
+    open: "در دورۀ آزمایشی وب، حساب‌های روزمره‌تان را ثبت کنید. افزودن عکس و پیام صوتی به اشتراک پرو نیاز دارد.",
+    manage: "مدیریت اشتراک",
+    storePending:
+      "منتظر تأیید پرداختی هستیم که در تلفون آغاز کردید. چند دقیقه بعد وضعیت را دوباره بررسی کنید.",
+    store:
+      "اشتراک شما از طریق {store} خریداری شده است. برای تمدید یا لغو، به همان فروشگاه بروید. پرو در وب نیز فعال است.",
     monthly: "ماهانه",
     yearly: "سالانه",
     month: "۱ ماه",
     year: "۱۲ ماه",
-    coverage: "برای حساب کاتای وب شما",
-    prepaid: "برای دورۀ دلخواه پرداخت کنید. تمدید خودکار ندارد.",
+    coverage: "برای حساب شما در تلفون و وب",
+    prepaid: "پرداخت از طریق حساب‌پی پیشاپیش است و تمدید خودکار ندارد.",
     features: [
-      "اشخاص و ثبت‌های شما، همگام با تلفون",
-      "یادداشت‌ها، تاریخچه و حد اعتبار",
-      "همۀ واحدهای پول و صدور صورت‌حساب",
+      "افزودن عکس و پیام صوتی به ثبت‌ها",
+      "استفاده از کاتا در تلفون بدون تبلیغات",
+      "نشان طلایی پرو و جایگاه بالاتر بین نتایج مشابه جستجوی کاربران",
     ],
     choose: "اشتراک خود را انتخاب کنید",
     pay: "خرید اشتراک با حساب‌پی",
@@ -137,26 +152,31 @@ const copies = {
     replaceWarning:
       "مهلت صفحۀ پرداخت قبلی پایان یافته، اما پرداختی که آغاز شده ممکن است هنوز تأیید شود. پیش از پرداخت دوباره، حساب‌پی را بررسی کنید.",
     replaceAcknowledge: "حساب‌پی را بررسی کردم و می‌خواهم صفحۀ پرداخت تازه باز کنم.",
-    phone: "این اشتراک برای کاتای وب است. اپ تلفون رایگان است و دورۀ آزمایشی ندارد.",
+    phone:
+      "در هر دستگاه با همان حساب وارد شوید. پس از پایان پرو هم به پیوست‌های قبلی دسترسی دارید.",
   },
   ps: {
-    name: "کاتا پرو",
-    trial: "وړیا ازمایښتي دوره",
+    name: "کاټا پرو",
+    trial: "د وېب ازمایښتي دوره",
     active: "پرو فعال دی",
     back: "بېرته خپلو کاتاګانو ته",
     language: "ژبه",
-    intro: "د خپل حساب په یوه پرو ګډون سره کاتا په وینډوز، مک او وېب کې وکاروئ.",
-    open: "ستاسو ازمایښتي دوره پرانیستې ده. اوس د ګډون له اخیستلو پرته د وېب ټولې اسانتیاوې کارولی شئ.",
+    intro: "په یوه ګډون سره کاټا پرو په موبایل او وېب کې په هماغه حساب وکاروئ.",
+    open: "د وېب په ازمایښتي دوره کې خپل ورځني حسابونه ثبت کړئ. د انځورونو او غږیزو پیغامونو زیاتول پرو ته اړتیا لري.",
+    manage: "د ګډون اداره",
+    storePending:
+      "موږ د هغې تادیې تایید ته په تمه یو چې تاسو په موبایل کې پیل کړې ده. څو دقیقې وروسته حالت بیا وګورئ.",
+    store: "تاسو د {store} له لارې ګډون کړی دی. هلته یې نوی یا لغوه کړئ. پرو په وېب کې هم فعال دی.",
     monthly: "میاشتنی",
     yearly: "کلنی",
     month: "۱ میاشت",
     year: "۱۲ میاشتې",
-    coverage: "ستاسو د کاتا وېب حساب لپاره",
-    prepaid: "د خپلې خوښې مودې لپاره پیسې ورکړئ. په خپله نه نوي کېږي.",
+    coverage: "په موبایل او وېب کې ستاسو د حساب لپاره",
+    prepaid: "د حساب‌پی له لارې پیسې مخکې ورکوئ او ګډون په خپله نه نوي کېږي.",
     features: [
-      "ستاسو کسان او ثبتونه، له موبایل سره همغږي",
-      "یادښتونه، تاریخچه او د پور حدونه",
-      "ټول اسعار او د حساب پاڼو صادرول",
+      "په راکړو ورکړو کې انځورونه او غږیز پیغامونه زیات کړئ",
+      "کاټا په موبایل کې له اعلانونو پرته وکاروئ",
+      "د پرو طلایي نښه او د کارنانو د لټون په ورته پایلو کې لوړ ځای",
     ],
     choose: "خپل ګډون وټاکئ",
     pay: "د حساب‌پی له لارې ګډون",
@@ -189,7 +209,8 @@ const copies = {
     replaceWarning:
       "د پخوانۍ تادیې د پاڼې موده پای ته رسېدلې، خو پیل شوې تادیه لا هم تایید کېدای شي. تر بلې تادیې مخکې حساب‌پی وګورئ.",
     replaceAcknowledge: "حساب‌پی مې وکوت او غواړم د تادیې نوې پاڼه پرانیزم.",
-    phone: "دا ګډون د کاتا وېب لپاره دی. د موبایل اپ وړیا دی او ازمایښتي موده نه لري.",
+    phone:
+      "په هره وسیله کې هماغه حساب ته ننوځئ. د پرو له پای وروسته هم پخوانیو ضمیمو ته لاسرسی لرئ.",
   },
 };
 
@@ -236,7 +257,15 @@ export function useWebProStatus(session: WebSession) {
       window.removeEventListener(UPDATE_EVENT, update);
     };
   }, [refresh]);
-  return { status, loading, failed, refresh };
+  // An editor can stay open beyond expiry. Recheck then, even without a focus change.
+  useEffect(() => {
+    if (status?.status !== "active" || !status.subscription_expires_at) return;
+    const remaining = Date.parse(status.subscription_expires_at) - Date.now();
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => void refresh(), Math.min(remaining + 100, 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [status, refresh]);
+  return { status, loading, failed, refresh, access: webProAccess(status, failed) } as const;
 }
 
 export function WebProPage({ session }: { session: WebSession }) {
@@ -245,7 +274,7 @@ export function WebProPage({ session }: { session: WebSession }) {
   const navigate = useNavigate();
   const location = useLocation();
   const dialog = useRef<HTMLDialogElement>(null);
-  const { status, loading, failed, refresh } = useWebProStatus(session);
+  const { status, loading, failed, refresh, access } = useWebProStatus(session);
   const [selected, setSelected] = useState<WebProPlan["id"]>("web_pro_monthly");
   const [checkout, setCheckout] = useState<WebProCheckout | null>(null);
   const [busy, setBusy] = useState(false);
@@ -262,17 +291,23 @@ export function WebProPage({ session }: { session: WebSession }) {
   const reflectedOrder = useRef<string | null>(null);
   const offers = status?.plans.length ? status.plans : WEB_PRO_OFFERS;
   const plan = offers.find((offer) => offer.id === selected) ?? offers[0];
-  const active = status?.status === "active";
+  const active = access === "active";
+  const store = status?.active_store;
+  const storeManaged = !!store || status?.store_pending;
   const paidExpiry = status?.paid_expires_at;
   const hasPaidTime =
     paidExpiry === undefined ? active : !!paidExpiry && Date.parse(paidExpiry) > Date.now();
-  const trackedOrderID = localOrderID ?? returnOrder ?? status?.pending_order_id;
+  const trackedOrderID = storeManaged
+    ? null
+    : (localOrderID ?? returnOrder ?? status?.pending_order_id);
   const currentOrder = order?.order_id === trackedOrderID ? order : null;
   const orderNotFound = !!trackedOrderID && missingOrderID === trackedOrderID;
   const orderFailed = !!trackedOrderID && failedOrderID === trackedOrderID;
   const hasDifferentPending =
-    !!status?.pending_order_id && status.pending_order_id !== trackedOrderID;
+    !storeManaged && !!status?.pending_order_id && status.pending_order_id !== trackedOrderID;
   const canStartCheckout =
+    !!status &&
+    !storeManaged &&
     !hasDifferentPending &&
     webProCanStartCheckout(
       !!trackedOrderID,
@@ -283,6 +318,10 @@ export function WebProPage({ session }: { session: WebSession }) {
     );
   let preparedCheckout: WebProCheckout | null = null;
   if (
+    status &&
+    !loading &&
+    !failed &&
+    !storeManaged &&
     !currentOrder?.can_start_new_checkout &&
     !["paid", "failed"].includes(currentOrder?.status ?? "")
   ) {
@@ -435,16 +474,20 @@ export function WebProPage({ session }: { session: WebSession }) {
         <div className="web-pro-layout">
           <div className="web-pro-summary">
             <div className="web-pro-intro">
-              <span className="web-pro-badge">{active ? c.active : c.trial}</span>
+              {status && <span className="web-pro-badge">{active ? c.active : c.trial}</span>}
               <h1 id="web-pro-title" tabIndex={-1}>
                 {c.name}
               </h1>
               <p>{c.intro}</p>
             </div>
             <div className="web-pro-access" role="status">
-              {active && status?.subscription_expires_at
-                ? c.expires.replace("{date}", expiresAt(status.subscription_expires_at, lang))
-                : c.open}
+              {!status
+                ? loading
+                  ? c.loading
+                  : c.error
+                : active && status.subscription_expires_at
+                  ? c.expires.replace("{date}", expiresAt(status.subscription_expires_at, lang))
+                  : c.open}
             </div>
             {trackedOrderID && (
               <div className={`web-pro-result ${orderFailed ? "is-warning" : ""}`} role="status">
@@ -478,108 +521,135 @@ export function WebProPage({ session }: { session: WebSession }) {
             )}
           </div>
           <section className="web-pro-plans" aria-labelledby="web-pro-plans-title">
-            <h2 id="web-pro-plans-title">{c.choose}</h2>
-            <div className="web-pro-options" role="radiogroup" aria-label={c.choose}>
-              {offers.map((offer) => (
-                <label
-                  key={offer.id}
-                  className={`web-pro-plan ${plan.id === offer.id ? "is-selected" : ""}`}
-                >
-                  <input
-                    type="radio"
-                    name="web-pro-plan"
-                    value={offer.id}
-                    checked={plan.id === offer.id}
-                    disabled={busy || !canStartCheckout}
-                    onChange={() => {
-                      setSelected(offer.id);
-                      requestID.current = null;
-                      setCheckout(null);
-                      setCheckoutError("");
-                    }}
-                  />
-                  <span className="web-pro-plan-name">
-                    {offer.duration_months === 1 ? c.monthly : c.yearly}
-                  </span>
-                  <strong>
-                    <bdi>
-                      {new Intl.NumberFormat(locale(lang), { maximumFractionDigits: 2 }).format(
-                        offer.amount_minor / 100,
-                      )}{" "}
-                      <small>AFN</small>
-                    </bdi>
-                  </strong>
-                  <span>{offer.duration_months === 1 ? c.month : c.year}</span>
-                </label>
-              ))}
-            </div>
-            <p className="web-pro-coverage">{c.coverage}</p>
-            <p className="web-pro-prepaid">{c.prepaid}</p>
-            {loading && !status ? (
-              <p role="status">{c.loading}</p>
-            ) : failed ? (
-              <div className="web-pro-payment-note" role="status">
-                <p>{c.error}</p>
-                <button type="button" onClick={checkStatus}>
-                  {c.retry}
-                </button>
-              </div>
-            ) : null}
-            {!status?.checkout_ready && !loading && !failed && (
-              <p className="web-pro-payment-note">{c.notReady}</p>
-            )}
-            {checkoutError && (
-              <p className="web-pro-payment-note is-warning" role="alert">
-                {checkoutError}
-              </p>
-            )}
-            {trackedOrderID &&
-              currentOrder?.can_start_new_checkout &&
-              !["paid", "failed"].includes(currentOrder.status) && (
-                <div className="web-pro-payment-note is-warning">
-                  <p>{c.replaceWarning}</p>
-                  <label className="web-pro-replace">
-                    <input
-                      type="checkbox"
-                      checked={replacement === trackedOrderID}
-                      onChange={(event) => {
-                        setReplacement(event.target.checked ? trackedOrderID : null);
-                        requestID.current = null;
-                        setCheckout(null);
-                      }}
-                    />
-                    {c.replaceAcknowledge}
-                  </label>
-                </div>
-              )}
-            {preparedCheckout ? (
-              <div className="web-pro-checkout" role="status">
-                <strong>{c.checkoutReady}</strong>
-                <p>
-                  {c.checkoutPeriod}: {checkoutPlan.duration_months === 1 ? c.monthly : c.yearly} ·{" "}
-                  <bdi>
-                    {new Intl.NumberFormat(locale(lang)).format(checkoutPlan.amount_minor / 100)}{" "}
-                    AFN
-                  </bdi>
+            <h2 id="web-pro-plans-title">{!status || storeManaged ? c.manage : c.choose}</h2>
+            {!status ? null : store ? (
+              <>
+                <p className="web-pro-payment-note" role="status">
+                  {c.store.replace("{store}", store === "app_store" ? "App Store" : "Google Play")}
                 </p>
                 <a
                   className="web-pro-primary"
-                  href={preparedCheckout.checkout_url}
-                  referrerPolicy="origin"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  href={
+                    store === "app_store"
+                      ? "https://apps.apple.com/account/subscriptions"
+                      : "https://play.google.com/store/account/subscriptions"
+                  }
                 >
-                  {c.continue} <span aria-hidden="true">↗</span>
+                  {store === "app_store" ? "App Store" : "Google Play"}{" "}
+                  <span aria-hidden="true">↗</span>
                 </a>
-                <p>{c.secure}</p>
-              </div>
+              </>
+            ) : status.store_pending ? (
+              <p className="web-pro-payment-note" role="status">
+                {c.storePending}
+              </p>
             ) : (
-              <button
-                type="button"
-                className="web-pro-primary"
-                disabled={!status?.checkout_ready || loading || busy || failed || !canStartCheckout}
-                onClick={() => void prepareCheckout()}
-              >
-                {busy ? c.preparing : hasPaidTime ? c.extend : c.pay}
-              </button>
+              <>
+                <div className="web-pro-options" role="radiogroup" aria-label={c.choose}>
+                  {offers.map((offer) => (
+                    <label
+                      key={offer.id}
+                      className={`web-pro-plan ${plan.id === offer.id ? "is-selected" : ""}`}
+                    >
+                      <input
+                        type="radio"
+                        name="web-pro-plan"
+                        value={offer.id}
+                        checked={plan.id === offer.id}
+                        disabled={busy || !canStartCheckout}
+                        onChange={() => {
+                          setSelected(offer.id);
+                          requestID.current = null;
+                          setCheckout(null);
+                          setCheckoutError("");
+                        }}
+                      />
+                      <span className="web-pro-plan-name">
+                        {offer.duration_months === 1 ? c.monthly : c.yearly}
+                      </span>
+                      <strong>
+                        <bdi>
+                          {new Intl.NumberFormat(locale(lang), { maximumFractionDigits: 2 }).format(
+                            offer.amount_minor / 100,
+                          )}{" "}
+                          <small>AFN</small>
+                        </bdi>
+                      </strong>
+                      <span>{offer.duration_months === 1 ? c.month : c.year}</span>
+                    </label>
+                  ))}
+                </div>
+                <p className="web-pro-coverage">{c.coverage}</p>
+                <p className="web-pro-prepaid">{c.prepaid}</p>
+                {!status.checkout_ready && !loading && !failed && (
+                  <p className="web-pro-payment-note">{c.notReady}</p>
+                )}
+                {checkoutError && (
+                  <p className="web-pro-payment-note is-warning" role="alert">
+                    {checkoutError}
+                  </p>
+                )}
+                {trackedOrderID &&
+                  currentOrder?.can_start_new_checkout &&
+                  !["paid", "failed"].includes(currentOrder.status) && (
+                    <div className="web-pro-payment-note is-warning">
+                      <p>{c.replaceWarning}</p>
+                      <label className="web-pro-replace">
+                        <input
+                          type="checkbox"
+                          checked={replacement === trackedOrderID}
+                          onChange={(event) => {
+                            setReplacement(event.target.checked ? trackedOrderID : null);
+                            requestID.current = null;
+                            setCheckout(null);
+                          }}
+                        />
+                        {c.replaceAcknowledge}
+                      </label>
+                    </div>
+                  )}
+                {preparedCheckout ? (
+                  <div className="web-pro-checkout" role="status">
+                    <strong>{c.checkoutReady}</strong>
+                    <p>
+                      {c.checkoutPeriod}:{" "}
+                      {checkoutPlan.duration_months === 1 ? c.monthly : c.yearly} ·{" "}
+                      <bdi>
+                        {new Intl.NumberFormat(locale(lang)).format(
+                          checkoutPlan.amount_minor / 100,
+                        )}{" "}
+                        AFN
+                      </bdi>
+                    </p>
+                    <a
+                      className="web-pro-primary"
+                      href={preparedCheckout.checkout_url}
+                      referrerPolicy="origin"
+                    >
+                      {c.continue} <span aria-hidden="true">↗</span>
+                    </a>
+                    <p>{c.secure}</p>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="web-pro-primary"
+                    disabled={
+                      !status.checkout_ready || loading || busy || failed || !canStartCheckout
+                    }
+                    onClick={() => void prepareCheckout()}
+                  >
+                    {busy ? c.preparing : hasPaidTime ? c.extend : c.pay}
+                  </button>
+                )}
+              </>
+            )}
+            {failed && status && (
+              <p className="web-pro-payment-note" role="status">
+                {c.error}
+              </p>
             )}
             <button
               type="button"
@@ -587,7 +657,7 @@ export function WebProPage({ session }: { session: WebSession }) {
               disabled={loading}
               onClick={checkStatus}
             >
-              {c.refresh}
+              {failed ? c.retry : c.refresh}
             </button>
           </section>
           <ul className="web-pro-features">

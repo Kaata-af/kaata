@@ -213,6 +213,8 @@ function fixture({
   const Screen = compileUI(
     "../../app/entry/new",
     {
+      "../../components/ReceiptMethodPicker": { ReceiptMethodPicker: "ReceiptMethodPicker" },
+      "../../lib/receipt-method": require("../receipt-method"),
       "../../components/TallyMediaPicker": { TallyMediaPicker: "TallyMediaPicker" },
       "../../components/StockPicker": {
         StockPicker: "StockPicker",
@@ -846,7 +848,32 @@ async function main() {
   let cases = 0;
   {
     const f = fixture();
+    f.transitions.type();
     await f.ready();
+    const method = () => nodes(f.hooks.tree).find((node) => node.type === "ReceiptMethodPicker");
+    assert.equal(method()?.props.value, null, "there is no assumed cash method");
+    method()!.props.onChange("bank");
+    f.render();
+    assert.equal(method()?.props.value, "bank");
+    await f.button().props.onPress();
+    assert.equal(f.writes[0][4].receiptMethod, "bank");
+    f.hooks.unmount();
+    cases++;
+  }
+  {
+    const f = fixture();
+    f.transitions.type();
+    await f.ready();
+    f.stockDraft.lines = [{ product_id: "tea", qty_milli: 1000, unit_minor: 75 }];
+    f.render();
+    assert.equal(nodes(f.hooks.tree).some((n) => n.type === "ReceiptMethodPicker"), false);
+    f.hooks.unmount();
+    cases++;
+  }
+  {
+    const f = fixture();
+    await f.ready();
+    assert.equal(nodes(f.hooks.tree).some((n) => n.type === "ReceiptMethodPicker"), false);
     const picker = () => nodes(f.hooks.tree).find((node) => node.type === "StockPicker")!;
     assert.equal(picker().props.selection.direction, "out");
     f.input().props.onChangeText("");

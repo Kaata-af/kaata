@@ -108,6 +108,73 @@ func TestPeopleDiscoveryPrivacyAndMatching(t *testing.T) {
 	}
 }
 
+func TestProDiscoveryRankMembershipAndPrivacy(t *testing.T) {
+	f := newFriendFixture(t)
+	// The account with the exact handle and the account with the exact name
+	// must both beat a paid prefix match. Free accounts have web trial access.
+	f.exec(t, `UPDATE accounts SET username='alex',display_name='Unique' WHERE id=$1`, f.b)
+	f.exec(t, `UPDATE accounts SET display_name='Alex' WHERE id=$1`, f.c)
+	for i := 0; i < 21; i++ {
+		f.exec(t, `UPDATE accounts SET display_name=$2 WHERE id=$1`, f.seed(t), fmt.Sprintf("Alex A%02d", i))
+	}
+	pro := f.seed(t)
+	f.exec(t, `UPDATE accounts SET display_name='Alex Zed', username='pro_member' WHERE id=$1`, pro)
+	f.exec(t, `INSERT INTO web_pro_subscriptions(account_id,valid_until) VALUES($1,NOW()+INTERVAL '1 day')`, pro)
+	page, err := f.svc.SearchPeople(t.Context(), f.a, "alex")
+	if err != nil || len(page.People) != 20 || !page.HasMore || page.People[0].AccountID != f.b ||
+		page.People[1].AccountID != f.c || page.People[2].AccountID != pro {
+		t.Fatalf("expected exact handle, exact name, Pro prefix, other prefixes: %+v %v", page, err)
+	}
+	for _, p := range page.People {
+		if p.IsPro != (p.AccountID == pro) {
+			t.Fatalf("wrong membership for %+v", p)
+		}
+	}
+	raw, _ := json.Marshal(page.People[2])
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != 5 || string(fields["is_pro"]) != "true" {
+		t.Fatalf("only the public identity and membership flag should be exposed: %s", raw)
+	}
+	preview, err := f.svc.SearchPeoplePreview(t.Context(), "@pro_member")
+	if err != nil || len(preview.People) != 1 || preview.People[0].IsPro {
+		t.Fatalf("guest preview exposed membership: %+v %v", preview, err)
+	}
+	f.accepted(t, f.a, pro)
+	check := func(want bool) {
+		t.Helper()
+		profile, err := f.svc.PeopleProfile(t.Context(), f.a, pro)
+		if err != nil || profile.Person.IsPro != want {
+			t.Fatalf("profile want Pro=%v: %+v %v", want, profile, err)
+		}
+		friends, err := f.svc.Friends(t.Context(), f.a, "")
+		if err != nil || len(friends.Friends) != 1 || friends.Friends[0].IsPro != want {
+			t.Fatalf("friends want Pro=%v: %+v %v", want, friends, err)
+		}
+		page, err := f.svc.SearchPeopleWithFriends(t.Context(), f.a, "@pro_member", "", true)
+		if err != nil || len(page.People) != 1 || !page.People[0].IsFriend || page.People[0].IsPro != want {
+			t.Fatalf("directory want Pro=%v: %+v %v", want, page, err)
+		}
+	}
+	check(true)
+	f.exec(t, `UPDATE web_pro_subscriptions SET valid_until=NOW()-INTERVAL '1 second' WHERE account_id=$1`, pro)
+	check(false)
+	f.exec(t, `INSERT INTO web_pro_manual_grants(id,account_id,granted_at,expires_at,reason)
+		VALUES(gen_random_uuid(),$1,NOW(),NOW()+INTERVAL '1 day','Example')`, pro)
+	check(true)
+	f.exec(t, `UPDATE web_pro_manual_grants SET revoked_at=NOW(),revoke_reason='End',revoke_operation_id=gen_random_uuid() WHERE account_id=$1`, pro)
+	check(false)
+	f.exec(t, `INSERT INTO kaata_store_customers(account_id,store,valid_until) VALUES($1,'app_store',NOW()+INTERVAL '1 day')`, pro)
+	f.exec(t, `UPDATE accounts SET discovery_enabled=FALSE WHERE id=$1`, pro)
+	check(true)
+	page, err = f.svc.SearchPeopleWithFriends(t.Context(), f.b, "@pro_member", "", true)
+	if err != nil || len(page.People) != 0 {
+		t.Fatalf("Pro must never override opt-out: %+v %v", page, err)
+	}
+	if _, err := f.svc.PeopleProfile(t.Context(), f.b, pro); !errors.Is(err, ErrPersonUnavailable) {
+		t.Fatalf("private Pro account unexpectedly visible: %v", err)
+	}
+}
+
 func TestPeopleDiscoveryCrossScriptNames(t *testing.T) {
 	pool := testutil.ConnectTestDB(t)
 	svc := NewService(pool, "", emailTestSecret)

@@ -7,7 +7,7 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 // single legal document; a Dari translation is tracked separately. Linked from
 // the Play/App Store listings and the site footer. Keep it accurate to what the
 // app actually does — when you change how the service works, change this page.
-const UPDATED = "3 October 2026";
+const UPDATED = "16 December 2026";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -38,10 +38,9 @@ export function Terms() {
 
         <Section title="What Kaata is">
           <p>
-            Kaata is a free digital khata (ledger) for tracking what people owe you and what you owe
-            them, and for sending payment reminders over WhatsApp. Your ledger is stored on your
-            device. Signing in with Google or Apple is optional and adds cloud backup and sync
-            across your devices.
+            Kaata offers a free digital khata (ledger) for tracking what people owe you and what you
+            owe them, and for sending payment reminders over WhatsApp. Your mobile ledger is stored
+            on your device. Signing in adds cloud backup and sync across your devices.
           </p>
           <p>
             Shared tallies record what participants entered and acknowledged. Acceptance records an
@@ -50,6 +49,21 @@ export function Terms() {
             rejected tallies must not be described as accepted by both sides. Deleting an account
             does not settle a balance or erase another authorized participant’s retained shared
             history. See the privacy policy for the records kept.
+          </p>
+        </Section>
+
+        <Section title="Optional Kaata Pro membership">
+          <p>
+            Pro applies to your signed-in account across mobile and web. It lets you add photos and
+            voice notes to tallies and removes mobile ads. The gold checkmark indicates Pro
+            membership only. It does not verify identity, creditworthiness or payment. Pro accounts
+            can appear higher among equally relevant search results.
+          </p>
+          <p>
+            Review the price, period and renewal terms at checkout. HesabPay plans are prepaid and
+            renew manually. For App Store and Google Play subscriptions, manage renewal or
+            cancellation in the store where you subscribed. When Pro ends, you keep access to your
+            existing tallies and attachments under the usual account and sharing permissions.
           </p>
         </Section>
 
@@ -95,7 +109,7 @@ export function Terms() {
 
         <Section title="Availability and changes">
           <p>
-            Kaata is offered free of charge and is provided as it is available. We may add, change,
+            Kaata offers a free ledger and optional paid features. We may add, change,
             or discontinue features, and we may update or suspend the cloud sync service. The core
             local ledger is designed to keep working offline on your device.
           </p>
@@ -114,8 +128,8 @@ export function Terms() {
           <p>
             To the maximum extent permitted by law, Kaata and its makers are not liable for any
             indirect, incidental, or consequential damages, or for any loss of data or profits,
-            arising from your use of (or inability to use) the Service. Because Kaata is free, our
-            total liability to you is limited to the amount you paid for it — which is nothing.
+            arising from your use of (or inability to use) the Service. Our total liability to you
+            is limited to the amount you paid for the Service.
           </p>
         </Section>
 

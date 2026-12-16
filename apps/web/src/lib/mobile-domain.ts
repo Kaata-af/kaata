@@ -48,3 +48,11 @@ export {
   type TransferDraft,
 } from "../../../mobile/lib/transfer-model";
 export { transferCopy } from "../../../mobile/lib/transfer-copy";
+export {
+  canClassifyReceipt,
+  isReceiptMethod,
+  receiptForTally,
+  receiptMethodCopy,
+  receiptMethods,
+  type ReceiptMethod,
+} from "../../../mobile/lib/receipt-method";

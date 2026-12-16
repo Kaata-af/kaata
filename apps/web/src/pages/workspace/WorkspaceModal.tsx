@@ -17,6 +17,8 @@ import {
 } from "../../lib/web-ledger";
 import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
 import { EntryCalculator } from "./EntryCalculator";
+import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
+import { canClassifyReceipt, receiptForTally, type ReceiptMethod } from "../../lib/mobile-domain";
 import { MediaPicker, useMediaDrafts } from "./TallyMedia";
 import { useStockPicker } from "./StockPicker";
 import { inventoryCopy } from "./inventory-copy";
@@ -62,6 +64,7 @@ export function WorkspaceModal({
   const [phone, setPhone] = useState(initialPerson?.phone_e164 ?? "");
   const [amount, setAmount] = useState(entry ? String(entry.amount_afn) : "");
   const [note, setNote] = useState(entry?.note ?? "");
+  const [method, setMethod] = useState<ReceiptMethod | null>(entry?.receipt_method ?? null);
   const [openedAt] = useState(Date.now);
   const [date, setDate] = useState(localDateValue(entry?.created_at ?? openedAt));
   const [time, setTime] = useState(localTimeValue(entry?.created_at ?? openedAt));
@@ -116,7 +119,7 @@ export function WorkspaceModal({
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (submitting.current || busy || media.busy) return;
+    if (submitting.current || busy || media.busy || media.needsPro) return;
     submitting.current = true;
     setError("");
     setBusy(true);
@@ -167,6 +170,7 @@ export function WorkspaceModal({
           amount: parsed,
           currency: code,
           note: note.trim() || null,
+          receipt_method: receiptForTally(direction, code, !!stock.lines.length, method),
           occurred_at_ms: occurred,
         };
         if (entry) await updateWebEntry(ledger, entry, value);
@@ -318,6 +322,9 @@ export function WorkspaceModal({
             )}
             {modal.kind === "entry" && (
               <>
+                {!stock.checkingLink && canClassifyReceipt(direction, code, !!stock.lines.length) && (
+                  <ReceiptMethodPicker value={method} onChange={setMethod} disabled={busy || !!confirmedID} />
+                )}
                 {stock.picker}
                 <label>
                   {c.date}
@@ -374,7 +381,7 @@ export function WorkspaceModal({
             type="submit"
             className={`workspace-button ${modal.kind === "delete" ? "danger" : "primary"}`}
             disabled={
-              busy || media.busy || (!!stockError && !stockError.retryable && !media.drafts.length)
+              busy || media.busy || media.needsPro || (!!stockError && !stockError.retryable && !media.drafts.length)
             }
           >
             {busy

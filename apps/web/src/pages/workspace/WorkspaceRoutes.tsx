@@ -68,6 +68,9 @@ export default function WorkspaceRoutes() {
     return { session, appleReturn: session ? NO_APPLE_RETURN : appleReturn };
   });
   const [session, setSession] = useState(initial.session);
+  // Keep the pricing link's destination through the sign-in and email steps.
+  // Only a fixed Kaata route can be restored, never a user-controlled URL.
+  const [openPro, setOpenPro] = useState(false);
   const [appleReturn, setAppleReturn] = useState(initial.appleReturn);
   const clearAppleReturn = useCallback(() => setAppleReturn(NO_APPLE_RETURN), []);
   const signedIn = useCallback(() => {
@@ -89,6 +92,11 @@ export default function WorkspaceRoutes() {
   const retiredAuth = isRetiredWebAuthPath(pathname);
   const workspace = pathname === WEB_ROUTES.workspace;
   const subscription = pathname === WEB_ROUTES.subscription;
+
+  useEffect(() => {
+    if (subscription) setOpenPro(!session);
+    else if (!signin) setOpenPro(false);
+  }, [subscription, signin, session]);
 
   useEffect(() => {
     const previous = document.title;
@@ -124,7 +132,8 @@ export default function WorkspaceRoutes() {
     );
 
   if (!session && (workspace || subscription)) return <Navigate replace to={WEB_ROUTES.signin} />;
-  if (session && signin) return <Navigate replace to={WEB_ROUTES.workspace} />;
+  if (session && signin)
+    return <Navigate replace to={openPro ? WEB_ROUTES.subscription : WEB_ROUTES.workspace} />;
 
   return (
     <Suspense

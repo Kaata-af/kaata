@@ -21,6 +21,7 @@ import (
 // high-entropy callback URL token is therefore also required to authenticate
 // delivery. Neither credential is sent to a browser or included in logs.
 type Config struct {
+	Store                 StoreConfig
 	APIKey                string
 	Environment           string
 	WebhookToken          string

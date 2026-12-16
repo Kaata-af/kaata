@@ -30,6 +30,8 @@ import {
   canonicalGroupIds,
   isValidGroupName,
   normalizeGroupName,
+  receiptForTally,
+  type ReceiptMethod,
   transferNote,
 } from "./mobile-domain";
 import { checkWebTransfer, type WebTransferReview } from "./web-transfer";
@@ -110,6 +112,7 @@ export type WebSharedBinding = {
   unjoined_invitation: boolean;
 };
 export type WebEntry = {
+  receipt_method?: ReceiptMethod | null;
   id: string;
   relationship_id: string;
   type: "debt" | "payment";
@@ -153,6 +156,7 @@ export type WebLedger = {
   bill_links_enabled?: boolean;
 };
 export type WebEntryInput = {
+  receipt_method?: ReceiptMethod | null;
   type: "debt" | "payment";
   amount: string;
   currency: string;
@@ -639,7 +643,10 @@ function writableEntry(ledger: WebLedger, original: WebEntry): WebEntry {
   )
     throw new WebLedgerError("This entry can no longer be changed.", "entry_read_only");
   writablePerson(ledger, entry.relationship_id);
-  if (entry.current_event_id !== original.current_event_id)
+  if (
+    entry.current_event_id !== original.current_event_id ||
+    (entry.receipt_method ?? null) !== (original.receipt_method ?? null)
+  )
     throw new WebLedgerError(
       "Someone changed this entry. Refresh and review it before saving.",
       "stale_entry",
@@ -1239,6 +1246,7 @@ export async function createWebEntry(
       // Settlement chapters follow recording order. A backdated business day
       // must not place this newly authored tally inside immutable history.
       const recordedAt = Math.max(Date.now(), (current.settled_through?.[input.currency] ?? 0) + 1);
+      const method = receiptForTally(input.type, input.currency, !!input.inventory?.stock.length, input.receipt_method);
       const id = crypto.randomUUID();
       return {
         result: id,
@@ -1249,6 +1257,7 @@ export async function createWebEntry(
             relationship: person.relationship_id,
             payload: {
               ...entryPayload(input, fresh.enabled_currencies),
+              ...(method ? { receipt_method: method } : {}),
               entry_id: id,
               relationship_id: person.relationship_id,
               recorded_at_ms: recordedAt,
@@ -1330,6 +1339,13 @@ export async function updateWebEntry(
         changes.currency = values.currency;
       }
       if (values.type !== entry.type) changes.type = values.type;
+      const method = receiptForTally(
+        input.type,
+        input.currency,
+        !!input.inventory?.stock.length,
+        input.receipt_method === undefined ? entry.receipt_method : input.receipt_method,
+      );
+      if (method !== (entry.receipt_method ?? null)) changes.receipt_method = method;
       if (values.note !== entry.note) changes.note = values.note;
       if (values.occurred_at_ms !== entry.created_at)
         changes.occurred_at_ms = values.occurred_at_ms;

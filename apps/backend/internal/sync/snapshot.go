@@ -146,6 +146,8 @@ type SnapshotRelationship struct {
 }
 
 type SnapshotEntry struct {
+	ReceiptMethod    *string     `json:"receipt_method,omitempty"`
+	ReceiptMethodHLC *HLC        `json:"receipt_method_hlc,omitempty"`
 	ID               string      `json:"id"`
 	TransferID       string      `json:"transfer_id,omitempty"`
 	TransferSide     string      `json:"transfer_side,omitempty"`
@@ -475,6 +477,8 @@ func projectEntries(in map[string]*EntryProjection) []SnapshotEntry {
 			proposedByUserID = &id
 		}
 		out = append(out, SnapshotEntry{
+			ReceiptMethod:    e.ReceiptMethod,
+			ReceiptMethodHLC: e.ReceiptMethodHLC,
 			ID:               e.ID,
 			TransferID:       e.TransferID,
 			TransferSide:     e.TransferSide,
@@ -555,6 +559,9 @@ func snapshotMaxHLC(p *Projection, tail []PulledEvent) HLC {
 		}
 		if e.AmountHLC != nil && CompareHLC(*e.AmountHLC, max) > 0 {
 			max = *e.AmountHLC
+		}
+		if e.ReceiptMethodHLC != nil && CompareHLC(*e.ReceiptMethodHLC, max) > 0 {
+			max = *e.ReceiptMethodHLC
 		}
 	}
 	return max

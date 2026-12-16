@@ -1,3 +1,6 @@
+import { ProBadge } from "./ProBadge";
+import { usePro } from "../lib/pro";
+import { proCopy } from "../lib/pro-copy";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -121,6 +124,7 @@ export type ProfileSettingsProps = {
   onDismiss: () => void;
   onNavigate?: (
     path:
+      | "/pro"
       | "/sign-in"
       | "/guide"
       | "/dev/btc-test"
@@ -131,6 +135,7 @@ export type ProfileSettingsProps = {
 
 /** Content of the native /profile modal, presented like /person/new. */
 export function ProfileSettingsSheet(props: ProfileSettingsProps) {
+  const pro = usePro();
   const isRTL = useIsRTL();
   const router = useRouter();
   const actionQueued = useRef(false);
@@ -191,6 +196,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
   }
   const navigate = (
     path:
+      | "/pro"
       | "/sign-in"
       | "/guide"
       | "/dev/btc-test"
@@ -263,6 +269,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
                   {props.signedInUser.email ?? ""}
                 </Text>
               </View>
+              {pro.active && <ProBadge compact />}
             </View>
             {/* design-tokens.ts (line 107): "Sign out" is destructive
                       and uses `danger` color. Tap routes through the host's
@@ -279,6 +286,13 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
               label={t("menu.account.settings")}
               hint={t("menu.account.settings.hint")}
               onPress={chained(props.onOpenAccount)}
+              isRTL={isRTL}
+            />
+            <NavRow
+              icon="ribbon-outline"
+              label={proCopy().title}
+              hint={pro.active ? proCopy().manage : proCopy().hint}
+              onPress={chained(() => navigate("/pro"))}
               isRTL={isRTL}
             />
             <NavRow

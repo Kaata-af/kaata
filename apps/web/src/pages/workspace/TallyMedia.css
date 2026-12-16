@@ -13,6 +13,23 @@
 .tally-media input[hidden] {
   display: none;
 }
+.tally-media .media-upgrade {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  width: fit-content;
+  color: #704608;
+  background: #fff6dc;
+  border-radius: 12px;
+  padding: 8px 12px;
+  line-height: 1.5;
+  font-weight: 500;
+}
+.tally-media .media-upgrade:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .media-actions,
 .media-drafts {
   display: flex;

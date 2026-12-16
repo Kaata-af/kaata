@@ -94,6 +94,11 @@ for (const platform of ["android", "ios"]) {
   );
   pins.render({ pinnedPersonIds: new Set() });
   assert.equal(personRow(rowFor(pins.tree, "a")).props.pinned, undefined);
+  pins.render({ proPersonIds: new Set(["a"]) });
+  assert.equal(personRow(rowFor(pins.tree, "a")).props.isPro, true);
+  assert.equal(personRow(rowFor(pins.tree, "b")).props.isPro, undefined);
+  pins.render({ proPersonIds: undefined });
+  assert.equal(personRow(rowFor(pins.tree, "a")).props.isPro, undefined);
   pins.hooks.unmount();
 }
 

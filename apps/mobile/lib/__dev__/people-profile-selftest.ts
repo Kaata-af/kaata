@@ -152,6 +152,7 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     "../../components/Button": { Button: "Button" },
     "../../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
     "../../components/InitialAvatar": { InitialAvatar: "Avatar" },
+    "../../components/ProBadge": { ProBadge: "ProBadge" },
     "../../components/PeopleProfileActions": { PeopleProfileActions: "PeopleProfileActions" },
     "../../components/PeopleScreen": { PeopleScreen },
     "../../components/SettingsScreen": {
@@ -412,6 +413,20 @@ async function qrScreens() {
 
 async function main() {
   await qrScreens();
+  {
+    const f = fixture();
+    f.setGet(
+      Promise.resolve({ person: { ...person, is_pro: true }, friendship: { state: "none" } }),
+    );
+    f.render();
+    await f.flush();
+    assert.ok(f.find("ProBadge"));
+    f.setGet(undefined);
+    f.tick();
+    await f.flush();
+    assert.equal(f.find("ProBadge"), undefined, "a refreshed profile removes a lapsed membership");
+    f.unmount();
+  }
   {
     const f = fixture("outgoing");
     f.render();

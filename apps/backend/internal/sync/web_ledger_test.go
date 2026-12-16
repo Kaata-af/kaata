@@ -45,6 +45,8 @@ func TestWebLedgerProjectionMoneySharedHistoryAndSettlement(t *testing.T) {
 	p.Entries["old"] = &EntryProjection{ID: "old", RelationshipID: "private", Type: "debt", AmountAFN: json.Number("90071992547409.91"), CreatedAt: 100}
 	p.Entries["usd"] = &EntryProjection{ID: "usd", RelationshipID: "private", Type: "debt", Currency: "USD", AmountAFN: json.Number("12.34"), CreatedAt: 100}
 	p.Entries["new"] = &EntryProjection{ID: "new", RelationshipID: "private", Type: "payment", AmountAFN: json.Number("0.01"), CreatedAt: 201}
+	method := "bank"
+	p.Entries["new"].ReceiptMethod = &method
 	p.Entries["shared"] = &EntryProjection{ID: "shared", RelationshipID: "shared", Type: "debt", AmountAFN: json.Number("999"), CreatedAt: 100}
 	p.VaultSettings["enabled_currencies"] = `["AFN","EUR"]`
 	relationship := "private"
@@ -70,6 +72,9 @@ func TestWebLedgerProjectionMoneySharedHistoryAndSettlement(t *testing.T) {
 				t.Fatalf("historical amount or settled chapter changed: %+v", row)
 			}
 		case "usd", "new":
+			if row.ID == "new" && (row.ReceiptMethod == nil || *row.ReceiptMethod != method) {
+				t.Fatal("web edit needs the existing receipt method")
+			}
 			if row.ReadOnly || row.SettledAt != nil {
 				t.Fatalf("unrelated currency/new chapter frozen: %+v", row)
 			}

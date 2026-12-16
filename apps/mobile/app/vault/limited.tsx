@@ -25,6 +25,8 @@ import {
   onLimitedAccessChanged,
 } from "../../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
+import { ReceiptMethodPicker } from "../../components/ReceiptMethodPicker";
+import { canClassifyReceipt, type ReceiptMethod } from "../../lib/receipt-method";
 import { formatAmount, formatTimestamp } from "../../lib/format";
 import { getLocale, t } from "../../lib/i18n";
 import {
@@ -92,6 +94,7 @@ function Workspace({ id }: { id: string }) {
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState("");
   const [note, setNote] = useState("");
+  const [receiptMethod, setReceiptMethod] = useState<ReceiptMethod | null>(null);
   const working = useRef(false);
   const mounted = useRef(true);
 
@@ -157,6 +160,7 @@ function Workspace({ id }: { id: string }) {
     setType(null);
     setAmount("");
     setNote("");
+    setReceiptMethod(null);
     setCurrency("");
     setAdding(false);
     setName("");
@@ -386,6 +390,9 @@ function Workspace({ id }: { id: string }) {
                       compact
                     />
                   </View>
+                  {canClassifyReceipt(type, chosen, false) && (
+                    <ReceiptMethodPicker value={receiptMethod} onChange={setReceiptMethod} disabled={busy} />
+                  )}
                   <TextInput
                     style={field}
                     value={note}
@@ -406,6 +413,7 @@ function Workspace({ id }: { id: string }) {
                         amount,
                         type,
                         currency: chosen,
+                        receiptMethod,
                         note,
                       })
                     }

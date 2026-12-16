@@ -68,6 +68,7 @@ const { PersonRow } = compileUI("../../components/PersonRow", {
   ...shared,
   react: { memo: (component: unknown) => component, useRef: (current: unknown) => ({ current }) },
   "./SharedAccountBadge": { SharedAccountBadge: "SharedAccountBadge" },
+  "./ProBadge": { ProBadge: "ProBadge" },
   "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
   "./SelectionMark": { SelectionMark },
   "../lib/currency": shared["../lib/currency"],

@@ -25,6 +25,7 @@ import { isValidEntryDate } from "../entry-date";
 import { compareHLC } from "../hlc";
 import { isValidCurrencyCode, effectiveEntryCurrencySql } from "../currency-scope";
 import { parseAmountInput } from "../money";
+import { isReceiptMethod } from "../receipt-method";
 import {
   compareFieldHLC,
   parseFieldHLCs,
@@ -47,11 +48,14 @@ export async function applyEntryCreated(tx: SQLiteTx, event: EntryCreatedEvent):
     throw new Error("Invalid entry recording date");
   if (p.currency != null && !isValidCurrencyCode(p.currency))
     throw new Error("Invalid entry currency");
+  if (p.receipt_method != null && (p.type !== "payment" || p.transfer_id || !isReceiptMethod(p.receipt_method)))
+    throw new Error("Invalid receipt method");
   if (event.vault_id == null) {
     throw new Error(`entry_created event ${event.event_id} missing envelope vault_id`);
   }
 
   const seed: FieldHLCMap = {
+    ...(p.receipt_method != null ? { receipt_method: event.hlc } : {}),
     amount_afn: event.hlc,
     note: event.hlc,
     type: event.hlc,
@@ -97,6 +101,14 @@ export async function applyEntryCreated(tx: SQLiteTx, event: EntryCreatedEvent):
     p.backfill_settled_at ?? null,
     serializeFieldHLCs(seed),
   );
+  if (p.receipt_method != null) {
+    await tx.runAsync(
+      "UPDATE entries SET receipt_method=? WHERE id=? AND vault_id=?",
+      p.receipt_method,
+      p.entry_id,
+      event.vault_id,
+    );
+  }
   if (p.transfer_id) {
     await tx.runAsync(
       "UPDATE entries SET transfer_id=?, transfer_side=? WHERE id=? AND vault_id=?",
@@ -121,6 +133,7 @@ export async function applyEntryAmended(tx: SQLiteTx, event: EntryAmendedEvent):
   // whether to apply, write back the merged map.
   const row = await tx.getFirstAsync<{
     field_hlcs: string | null;
+    transfer_id?: string | null;
     is_deleted: number;
     created_at: number;
     updated_at: number;
@@ -216,6 +229,14 @@ export async function applyEntryAmended(tx: SQLiteTx, event: EntryAmendedEvent):
       anyFieldApplied = true;
     }
   }
+  if ("receipt_method" in c && compareFieldHLC(current, "receipt_method", event.hlc) === "apply") {
+    if (row.transfer_id || (c.receipt_method !== null && !isReceiptMethod(c.receipt_method)))
+      throw new Error("Invalid receipt method");
+    sets.push("receipt_method = ?");
+    args.push(c.receipt_method);
+    next.receipt_method = event.hlc;
+    anyFieldApplied = true;
+  }
   if ("type" in c && c.type != null) {
     if (compareFieldHLC(current, "type", event.hlc) === "apply") {
       sets.push("type = ?");
@@ -244,7 +265,7 @@ export async function applyEntryAmended(tx: SQLiteTx, event: EntryAmendedEvent):
 
   // An older edit can still win an independent register. Keep the row's
   // latest-writing event when its newer note/amount arrived before this date.
-  const latestWrite = ["amount_afn", "note", "type", "occurred_at_ms"].every(
+  const latestWrite = ["amount_afn", "note", "type", "occurred_at_ms", "receipt_method"].every(
     (field) => compareHLC(event.hlc, readFieldHLC(current, field)) >= 0,
   );
   if (latestWrite && event.hlc.pms >= row.updated_at) {

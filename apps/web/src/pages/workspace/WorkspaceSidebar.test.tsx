@@ -51,7 +51,7 @@ test("inventory stays hidden without access and is the only active link when sel
 test("Kaata Pro stays reachable while plan status loads and shows confirmed status inline", () => {
   for (const [plan, expected] of [
     [undefined, "Kaata Pro"],
-    ["trial", "Kaata Pro<small>Free trial</small>"],
+    ["trial", "Kaata Pro<small>Web trial</small>"],
     ["active", "Kaata Pro<small>Active</small>"],
   ] as const) {
     const html = render(plan);

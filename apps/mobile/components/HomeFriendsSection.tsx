@@ -10,6 +10,7 @@ import { normalize, scoreMatch } from "../lib/search";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
 import { useFriends } from "../lib/use-friends";
 import { InitialAvatar } from "./InitialAvatar";
+import { ProBadge } from "./ProBadge";
 
 const AVATAR_SIZE = 40;
 function FriendAvatar({ person }: { person: DiscoveredPerson }) {
@@ -60,14 +61,18 @@ export function HomeFriendsSection(props: {
           : 1,
       }))
       .filter(({ score }) => score > 0)
-      .sort((a, b) => b.score - a.score || a.person.name.localeCompare(b.person.name))
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          (query ? Number(!!b.person.is_pro) - Number(!!a.person.is_pro) : 0) ||
+          a.person.name.localeCompare(b.person.name),
+      )
       .map(({ person }) => [person.account_id, person]),
   );
-  const knownFriends = new Map(friends.rows.map((person) => [person.account_id, person]));
   if (query)
     for (const person of props.directoryMatches ?? [])
       if (person.is_friend && !friends.removedAccountIds.has(person.account_id))
-        byAccount.set(person.account_id, knownFriends.get(person.account_id) ?? person);
+        byAccount.set(person.account_id, person);
   const people = [...byAccount.values()];
   const available = () => friends.isCurrent() && !latest.current.disabled;
   if (!friends.accountId) return null;
@@ -100,7 +105,13 @@ export function HomeFriendsSection(props: {
               key={person.account_id}
               testID={`home-friend-${person.account_id}`}
               accessibilityRole="button"
-              accessibilityLabel={`${person.name}, ${t("peopleProfile.view")}`}
+              accessibilityLabel={[
+                person.name,
+                person.is_pro ? t("peopleSearch.proMember") : null,
+                t("peopleProfile.view"),
+              ]
+                .filter(Boolean)
+                .join(", ")}
               accessibilityState={{ disabled: !!props.disabled }}
               disabled={props.disabled}
               onPress={() => {
@@ -118,7 +129,10 @@ export function HomeFriendsSection(props: {
                 person={person}
               />
               <View style={styles.identity}>
-                <Text style={[styles.name, textDir(rtl)]}>{person.name}</Text>
+                <View style={[styles.nameRow, rowDir(rtl)]}>
+                  <Text style={[styles.name, textDir(rtl)]}>{person.name}</Text>
+                  {person.is_pro ? <ProBadge compact /> : null}
+                </View>
                 <Text style={[styles.subtitle, textDir(rtl)]}>
                   {person.username ? ltrIsolate(`@${person.username}`) : t("peopleSearch.friend")}
                 </Text>
@@ -193,7 +207,8 @@ const styles = StyleSheet.create({
   },
   photo: { position: "absolute", top: 0, left: 0, width: AVATAR_SIZE, height: AVATAR_SIZE },
   identity: { flex: 1, minWidth: 0 },
-  name: { fontSize: 15, fontFamily: fonts.sansSemi, color: colors.textEmphasis },
+  nameRow: { alignItems: "center", gap: 6 },
+  name: { fontSize: 15, fontFamily: fonts.sansSemi, color: colors.textEmphasis, flexShrink: 1 },
   subtitle: { fontSize: 12, fontFamily: fonts.sansRegular, color: colors.textSubtle, marginTop: 2 },
   hint: { ...typography.bodySm, color: colors.textSubtle, flexShrink: 1 },
   status: { minHeight: TOUCH_MIN, alignItems: "center", gap: 8, paddingVertical: 8 },

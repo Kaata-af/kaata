@@ -181,6 +181,7 @@ async function main() {
     ...person,
     existing_relationship_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
     is_friend: true,
+    is_pro: true,
   };
   pending[1].reply.resolve(
     response(
@@ -204,6 +205,7 @@ async function main() {
   );
   assert.equal(result.hasMore, true);
   assert.deepEqual([...(result.friendPersonIds ?? [])], ["server-linked-john"]);
+  assert.deepEqual([...(result.proPersonIds ?? [])], ["server-linked-john"]);
   assert.equal(
     result.existingPersonIds[accountB],
     "server-linked-john",
@@ -222,6 +224,7 @@ async function main() {
     undefined,
     "a different Kaata cannot see an old friend marker",
   );
+  assert.equal(render().proPersonIds, undefined);
   pending[2].reply.resolve(response([person]));
   await settleUI();
   assert.equal(render().people.length, 0, "previous book replies are discarded");
@@ -336,6 +339,7 @@ async function main() {
   assert.deepEqual(previewPage.people, [person], "a preview only exposes public identity");
   assert.deepEqual(previewPage.existingPersonIds, {});
   assert.equal(previewPage.friendPersonIds, undefined);
+  assert.equal(previewPage.proPersonIds, undefined);
   assert.equal(previewPage.vaultId, null);
   assert.equal(localLookups, lookupsBeforePreview, "preview does not resolve financial contacts");
 
@@ -750,6 +754,7 @@ async function main() {
     },
     "../lib/tokens": { radius: {}, TOUCH_MIN: 44, typography: {} },
     "./InitialAvatar": { InitialAvatar: "Avatar" },
+    "./ProBadge": { ProBadge: "ProBadge" },
   }) as typeof import("../../components/PeopleSearchSection");
   const known = { id: "local-john" };
   const search = {
@@ -806,6 +811,11 @@ async function main() {
     resultNodes.find((node) => node.type === "Pressable")!.props.accessibilityLabel,
     /peopleSearch\.friend/,
   );
+  assert.ok(resultNodes.some((node) => node.type === "ProBadge" && node.props.compact));
+  assert.match(
+    resultNodes.find((node) => node.type === "Pressable")!.props.accessibilityLabel,
+    /peopleSearch\.proMember/,
+  );
   const unmappedNodes = nodes(
     section.PeopleSearchSection({
       search: { ...search, existingPersonIds: {} },
@@ -818,6 +828,7 @@ async function main() {
     unmappedNodes.some((node) => node.type === "Pressable"),
     "matching names never collapse separate identities",
   );
+  assert.ok(!unmappedNodes.some((node) => node.type === "ProBadge"));
   assert.ok(
     !unmappedNodes.some(
       (node) => node.type === "Text" && node.props.children === "peopleSearch.friend",
@@ -970,8 +981,8 @@ async function main() {
   const newBookResults = await newBookSearch;
   assert.deepEqual(
     newBookResults.people,
-    [{ ...person, account_id: accountA, is_friend: true }],
-    "unscoped results preserve friendship while stripping book-specific relationships",
+    [{ ...person, account_id: accountA, is_friend: true, is_pro: true }],
+    "unscoped results preserve membership and friendship while stripping book-specific relationships",
   );
   const pictureSources = [
     photoUrl,
@@ -990,6 +1001,7 @@ async function main() {
         ...person,
         account_id: `cccccccc-cccc-4ccc-8ccc-${String(index).padStart(12, "0")}`,
         picture_url,
+        is_pro: "true",
       })),
     ),
   );
@@ -1000,6 +1012,10 @@ async function main() {
     "an unusable photo never hides its account from search",
   );
   assert.equal(photosResult.people[0].picture_url, photoUrl);
+  assert.ok(
+    photosResult.people.every((item) => !item.is_pro),
+    "only literal true enables the badge",
+  );
   for (const invalid of photosResult.people.slice(1))
     assert.equal(
       Object.hasOwn(invalid, "picture_url"),

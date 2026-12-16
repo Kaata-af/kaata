@@ -17,11 +17,20 @@ type Service struct {
 	gateway       gateway
 	now           func() time.Time
 	foreignClient *http.Client
+	storeClient   *http.Client
 }
 
 func NewService(pool *pgxpool.Pool, cfg Config) *Service {
 	cfg = normalizeConfig(cfg)
-	return &Service{pool: pool, cfg: cfg, gateway: newHesabPay(cfg), foreignClient: newForeignWebhookClient(), now: func() time.Time { return time.Now().UTC() }}
+	return &Service{
+		pool: pool, cfg: cfg, gateway: newHesabPay(cfg),
+		foreignClient: newForeignWebhookClient(),
+		storeClient: &http.Client{
+			Timeout:       8 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		now: func() time.Time { return time.Now().UTC() },
+	}
 }
 
 func (s *Service) ownsWebhookOrder(ctx context.Context, id string) (bool, error) {
@@ -33,16 +42,26 @@ func (s *Service) ownsWebhookOrder(ctx context.Context, id string) (bool, error)
 func (s *Service) Status(ctx context.Context, accountID string) (Status, error) {
 	now := s.now()
 	var paid, complimentary *time.Time
+	var store *string
+	var storePending bool
 	err := s.pool.QueryRow(ctx, `SELECT
-		(SELECT valid_until FROM web_pro_subscriptions WHERE account_id=$1::uuid),
+		GREATEST((SELECT valid_until FROM web_pro_subscriptions WHERE account_id=$1::uuid),
+		         (SELECT valid_until FROM kaata_store_customers WHERE account_id=$1::uuid)),
+		(SELECT store FROM kaata_store_customers WHERE account_id=$1::uuid AND valid_until>$2),
+		EXISTS(SELECT 1 FROM kaata_store_customers WHERE account_id=$1::uuid AND checkout_until>$2),
 		(SELECT expires_at FROM web_pro_manual_grants
 		 WHERE account_id=$1::uuid AND revoked_at IS NULL AND expires_at>$2
-		 ORDER BY expires_at DESC LIMIT 1)`, accountID, now).Scan(&paid, &complimentary)
+		 ORDER BY expires_at DESC LIMIT 1)`, accountID, now).Scan(&paid, &store, &storePending, &complimentary)
 	if err != nil {
 		return Status{}, err
 	}
 	status := statusAt(utcTime(effectiveProExpiry(paid, complimentary)), checkoutReady(s.cfg), now)
 	status.PaidExpiresAt = utcTime(paid)
+	status.StoreReady, status.ActiveStore = s.cfg.Store.ready(), store
+	status.StorePending = storePending
+	if store != nil || storePending {
+		status.CheckoutReady = false
+	}
 	status.CheckoutHosts = append([]string{}, s.cfg.CheckoutHosts...)
 	pending, err := s.pendingOrder(ctx, s.pool, accountID)
 	if err == nil {
@@ -142,6 +161,14 @@ func (s *Service) reserveCheckout(ctx context.Context, accountID, requestID, ori
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return Order{}, false, err
+	}
+	var storeActive bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM kaata_store_customers
+		WHERE account_id=$1::uuid AND (valid_until>$2 OR checkout_until>$2))`, accountID, s.now()).Scan(&storeActive); err != nil {
+		return Order{}, false, err
+	}
+	if storeActive {
+		return Order{}, false, ErrConflict
 	}
 	pending, err := s.pendingOrder(ctx, tx, accountID)
 	if err == nil {

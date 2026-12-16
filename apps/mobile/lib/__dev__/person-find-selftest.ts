@@ -664,6 +664,7 @@ const libMocks: Record<string, any> = {
   "transaction-copy": require("../transaction-copy"),
   "transfer-copy": require("../transfer-copy"),
   "app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
+  pro: { usePro: () => ({ showAds: true }) },
   "sponsor-placement": {
     useSponsorPlacement: (_locale: string, context: typeof sponsorContext) => {
       sponsorContext = context;
@@ -723,6 +724,7 @@ const componentMocks: Record<string, any> = {
   NotificationInbox: { NotificationBell: "Bell" },
   PersonRow: { PersonRow: "PersonRow" },
   HomeBalanceSummary: { HomeBalanceSummary: "HomeBalanceSummary" },
+  HomeCollections: { HomeCollections: "HomeCollections" },
   HomeFriendsSection: { HomeFriendsSection: "HomeFriendsSection" },
   HomePersonalBackupOffer: { HomePersonalBackupOffer: "HomePersonalBackupOffer" },
   HomeBalanceFilterSwipe: { HomeBalanceFilterSwipe: "HomeBalanceFilterSwipe" },

@@ -122,6 +122,7 @@ async function check() {
       "./event-sig": { signEvent: async () => "signature" },
       "./hlc": hlc,
       "./limited-access": access,
+      "./receipt-method": require("../receipt-method"),
       "./mesh/device-key": { ensureDeviceKey: async () => ({ pubkey_b64: "key" }) },
       "./money": money,
       "./vault-api": {
@@ -204,6 +205,9 @@ async function check() {
   dropResponse = false;
   await ledger.saveLimitedChange(pending);
   assert.deepEqual(posted[1], posted[0], "timeout retry must reuse all signed bytes");
+  assert.equal(posted[1].payload.receipt_method, undefined);
+  await ledger.saveLimitedChange(view, { ...input, type: "payment", receiptMethod: "bank" });
+  assert.equal(posted[2].payload.receipt_method, "bank");
   assert.equal((await ledger.loadLimitedBook("book")).pending, false);
   denied = true;
   await assert.rejects(ledger.saveLimitedChange(view, input), /visibility_restricted/);

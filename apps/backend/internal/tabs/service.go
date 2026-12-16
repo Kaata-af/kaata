@@ -81,6 +81,7 @@ var (
 	ErrInvalidReason                = errors.New("reason must be at most 300 characters")
 	ErrInvalidCurrency              = errors.New("currency is required")
 	ErrInvalidOccurredAt            = errors.New("occurred_at_ms must be a positive epoch-ms integer")
+	ErrInvalidReceiptMethod         = errors.New("invalid receipt method for this tally")
 	ErrSameKaata                    = errors.New("both parties cannot be the same kaata")
 	ErrSameAccount                  = errors.New("one account cannot see both sides of a shared account")
 	ErrRoleInsufficient             = errors.New("your role in this kaata does not allow that")
@@ -181,6 +182,7 @@ type querier interface {
 
 // Entry is one tally as the client sees it.
 type Entry struct {
+	ReceiptMethod          *string `json:"receipt_method,omitempty"`
 	AuthorAccountID        *string `json:"author_account_id"`
 	AuthorName             string  `json:"author_name"`
 	AuthorMemberRole       *string `json:"author_member_role"`
@@ -407,11 +409,12 @@ type BindInput struct {
 // AppendInput — POST /v1/tabs/{id}/entries. ID is client-minted for
 // idempotency.
 type AppendInput struct {
-	ID           string
-	Direction    string
-	Amount       string
-	Note         *string
-	OccurredAtMS int64
+	ReceiptMethod *string
+	ID            string
+	Direction     string
+	Amount        string
+	Note          *string
+	OccurredAtMS  int64
 }
 
 // AppendResult adds Created so the handler can answer 201 for a fresh row
@@ -680,7 +683,7 @@ const entryCols = `id::text, seq, rev, created_by, direction, amount_minor, kind
 	voids_entry_id::text, voided_by_entry_id::text,
 	COALESCE(author_evidence_account_id, author_account_id)::text, author_name, author_member_role,
 	reviewer_account_id::text, reviewer_name, reviewer_party, reviewer_member_role, review_semantics_version,
-	removal_request_id::text, removal_requested_by, removal_state`
+	removal_request_id::text, removal_requested_by, removal_state, receipt_method`
 
 func scanEntry(row pgx.Row) (Entry, error) {
 	var e Entry
@@ -689,7 +692,7 @@ func scanEntry(row pgx.Row) (Entry, error) {
 		&e.OccurredAtMS, &createdAt, &e.Status, &e.StatusAtMS, &e.DisputeReason,
 		&e.VoidsEntryID, &e.VoidedByEntryID, &e.AuthorAccountID, &e.AuthorName, &e.AuthorMemberRole,
 		&e.ReviewerAccountID, &e.ReviewerName, &e.ReviewerParty, &e.ReviewerMemberRole, &e.ReviewSemanticsVersion,
-		&e.RemovalRequestID, &e.RemovalRequestedBy, &e.RemovalState); err != nil {
+		&e.RemovalRequestID, &e.RemovalRequestedBy, &e.RemovalState, &e.ReceiptMethod); err != nil {
 		return Entry{}, err
 	}
 	e.Amount = formatMinor(e.amountMinor)
@@ -1233,17 +1236,17 @@ func validateNotifyOpeningSource(ctx context.Context, tx pgx.Tx, tabID string) e
 // as the wire Entry. voidsEntryID is set on kind='void' rows only.
 func insertEntry(ctx context.Context, tx pgx.Tx, tabID string, id string, seq, rev int64,
 	createdBy, direction string, amountMinor int64, kind string, note *string,
-	occurredAtMS int64, status string, statusAtMS *int64, voidsEntryID *string, authorAccountID *string, authorMemberRole *string) (Entry, error) {
+	occurredAtMS int64, status string, statusAtMS *int64, voidsEntryID *string, authorAccountID *string, authorMemberRole *string, receiptMethod *string) (Entry, error) {
 	e, err := scanEntry(tx.QueryRow(ctx, `
 		INSERT INTO tab_entries (
 			id, tab_id, seq, rev, created_by, direction, amount_minor, kind, note,
 			occurred_at_ms, status, status_at_ms, voids_entry_id, author_account_id, author_name,
-			author_evidence_account_id, author_member_role
-		) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, $14::uuid, COALESCE((SELECT COALESCE(display_name, name) FROM accounts WHERE id=$14::uuid), ''), $14::uuid, $15)
+			author_evidence_account_id, author_member_role, receipt_method
+		) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, $14::uuid, COALESCE((SELECT COALESCE(display_name, name) FROM accounts WHERE id=$14::uuid), ''), $14::uuid, $15, $16)
 		ON CONFLICT (id) DO NOTHING
 		RETURNING `+entryCols,
 		id, tabID, seq, rev, createdBy, direction, amountMinor, kind, note,
-		occurredAtMS, status, statusAtMS, voidsEntryID, authorAccountID, authorMemberRole))
+		occurredAtMS, status, statusAtMS, voidsEntryID, authorAccountID, authorMemberRole, receiptMethod))
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		// ON CONFLICT DO NOTHING returned no row: the id landed in ANOTHER
@@ -1428,7 +1431,7 @@ func (s *Service) createTx(ctx context.Context, tx pgx.Tx, in CreateInput) (Crea
 			return CreateResult{}, err
 		}
 		e, err := insertEntry(ctx, tx, tabID, openingID, 1, rev, "a", in.Opening.Direction,
-			openingMinor, "opening", openingNote, in.Opening.OccurredAtMS, "pending", nil, nil, in.AccountID, (Party{AccountID: in.AccountID}).evidenceRole())
+			openingMinor, "opening", openingNote, in.Opening.OccurredAtMS, "pending", nil, nil, in.AccountID, (Party{AccountID: in.AccountID}).evidenceRole(), nil)
 		if err != nil {
 			return CreateResult{}, err
 		}
@@ -1874,6 +1877,9 @@ func (s *Service) Append(ctx context.Context, p Party, in AppendInput) (AppendRe
 	if in.OccurredAtMS <= 0 {
 		return AppendResult{}, ErrInvalidOccurredAt
 	}
+	if in.ReceiptMethod != nil && (!credit.ValidReceiptMethod(*in.ReceiptMethod) || partyCreditDelta(p, in.Direction, minor) >= 0) {
+		return AppendResult{}, ErrInvalidReceiptMethod
+	}
 	if !p.allows(rankClerk) {
 		return AppendResult{}, ErrRoleInsufficient
 	}
@@ -1989,7 +1995,7 @@ func (s *Service) Append(ctx context.Context, p Party, in AppendInput) (AppendRe
 		status = "recorded"
 	}
 	e, err := insertEntry(ctx, tx, p.TabID, in.ID, seq, rev, p.Role, in.Direction, minor, "entry", note,
-		in.OccurredAtMS, status, nil, nil, p.actorAccount(), p.evidenceRole())
+		in.OccurredAtMS, status, nil, nil, p.actorAccount(), p.evidenceRole(), in.ReceiptMethod)
 	if err != nil {
 		return AppendResult{}, err
 	}
@@ -2439,7 +2445,7 @@ func withdrawPendingEntry(ctx context.Context, tx pgx.Tx, p Party, orig Entry) (
 	}
 	now := nowMS()
 	void, err := insertEntry(ctx, tx, p.TabID, uuid.NewString(), seq, rev, p.Role, opposite(orig.Direction),
-		orig.amountMinor, "void", nil, now, "accepted", &now, &orig.ID, p.actorAccount(), p.evidenceRole())
+		orig.amountMinor, "void", nil, now, "accepted", &now, &orig.ID, p.actorAccount(), p.evidenceRole(), nil)
 	if err != nil {
 		return VoidResponse{}, err
 	}

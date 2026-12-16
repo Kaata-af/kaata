@@ -33,7 +33,7 @@ import {
 import { workspaceCopy, type WorkspaceCopy } from "./copy";
 import { CreditPanel } from "./CreditPanel";
 import { CurrencySettings } from "./CurrencySettings";
-import { refreshWebProDisplays, useWebProStatus } from "./WebPro";
+import { refreshWebProDisplays, useWebProStatus, WebProAccess } from "./WebPro";
 import { WebProfilePanel } from "./WebProfile";
 import { webProfileCopy } from "./web-profile-copy";
 import { SharedInvitation, sharedInvitationTitle } from "./SharedInvitation";
@@ -72,7 +72,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     lang
   ];
   const toast = useToast();
-  const { status: proStatus } = useWebProStatus(session);
+  const { access: proAccess } = useWebProStatus(session);
   const [vaults, setVaults] = useState<WebVault[]>([]);
   const [vaultID, setVaultID] = useState("");
   const [section, setSection] = useState<"ledger" | "transactions" | "inventory">("ledger");
@@ -461,7 +461,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  return (
+  const workspace = (
     <div className="workspace" dir={lang === "en" ? "ltr" : "rtl"}>
       <WorkspaceSidebar
         transfer={
@@ -497,11 +497,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           if (needsConfirmation) setConfirmSignout(true);
           else void loggedOut();
         }}
-        plan={
-          proStatus?.status === "active" || proStatus?.status === "trial"
-            ? proStatus.status
-            : undefined
-        }
+        plan={proAccess === "active" || proAccess === "trial" ? proAccess : undefined}
         accountTools={
           <button
             type="button"
@@ -924,6 +920,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
       )}
     </div>
   );
+  return <WebProAccess.Provider value={proAccess}>{workspace}</WebProAccess.Provider>;
 }
 
 function SignOutDialog({

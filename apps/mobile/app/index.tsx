@@ -41,6 +41,7 @@ import { InitialAvatar } from "../components/InitialAvatar";
 import { NotificationBell } from "../components/NotificationInbox";
 import { CustomerRows, type CustomerRowsProps } from "../components/CustomerRows";
 import { HomeBalanceSummary } from "../components/HomeBalanceSummary";
+import { HomeCollections } from "../components/HomeCollections";
 import { HomeBalanceFilterSwipe } from "../components/HomeBalanceFilterSwipe";
 import { HomePersonalBackupOffer } from "../components/HomePersonalBackupOffer";
 import { HomeFriendsSection } from "../components/HomeFriendsSection";
@@ -56,6 +57,7 @@ import { SelectionToolbar } from "../components/SelectionToolbar";
 import { SponsorBanner } from "../components/SponsorBanner";
 import { SponsorButton } from "../components/SponsorButton";
 import { useSponsorPlacement } from "../lib/sponsor-placement";
+import { usePro } from "../lib/pro";
 import { SearchKeyboardFrame, SearchKeyboardFooter } from "../components/SearchKeyboardMotion";
 import {
   currencyBalances,
@@ -1345,11 +1347,12 @@ export default function HomeScreen() {
       return null;
     }
   }, [loaded, hasSelf, currentPeopleScope, currentVaultScope, activeAccountId, activeVaultId]);
+  const { showAds } = usePro();
   const {
     ready: sponsorshipReady,
     placement: sponsorship,
     seenBanners,
-  } = useSponsorPlacement(locale, forceUpdate || loadError ? null : homeContext);
+  } = useSponsorPlacement(locale, forceUpdate || loadError || !showAds ? null : homeContext);
   const cancelStoreReview = useStoreReviewPrompt({
     context: homeContext,
     ready:
@@ -2394,6 +2397,19 @@ export default function HomeScreen() {
                         currencyFilter={currencyFilter}
                         onDirectionChange={changeBalanceDirection}
                         interactionEnabled={directionControlsEnabled}
+                        renderFooter={showHomeExtras && activeVaultId && !isLimitedVault(activeVaultId)
+                          ? (code) => (
+                              <HomeCollections
+                                vault={activeVaultId}
+                                currency={code}
+                                disabled={!directionControlsEnabled}
+                                onOpen={() => {
+                                  if (isCurrentHome() && !isLimitedVault(activeVaultId))
+                                    router.push({ pathname: "/summary", params: { currency: code } });
+                                }}
+                              />
+                            )
+                          : undefined}
                         active={
                           currentPeopleScope && currentVaultScope && !filtersExpanded && !selecting
                         }
@@ -2488,6 +2504,7 @@ export default function HomeScreen() {
                   }
                   discoveryActive={peopleSearch.visible}
                   friendPersonIds={peopleSearch.visible ? peopleSearch.friendPersonIds : undefined}
+                  proPersonIds={peopleSearch.visible ? peopleSearch.proPersonIds : undefined}
                   friends={homeFriends}
                   discovery={
                     <PeopleSearchSection

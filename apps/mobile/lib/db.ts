@@ -53,6 +53,7 @@ import { serializeHLC } from "./hlc";
 import { groupIdsFromPayload, storedGroupIds } from "./group-memberships";
 import { signedEntryMinorSumSql } from "./money-sql";
 import { entryRecordedAtSql, isValidEntryDate } from "./entry-date";
+import { receiptForTally, type ReceiptMethod } from "./receipt-method";
 import { normalizeCustomerNote } from "./customer-note";
 import {
   createVaultWithCurrencies,
@@ -161,6 +162,7 @@ const MIGRATION_056 = "056_tally_media_outbox";
 const MIGRATION_057 = "057_book_transactions";
 const MIGRATION_058 = "058_book_inventory";
 const MIGRATION_059 = "059_customer_transfers";
+const MIGRATION_060 = "060_receipt_method";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -614,6 +616,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!(await hasRunMigration(db, MIGRATION_057))) await runMigration057(db);
   if (!(await hasRunMigration(db, MIGRATION_058))) await runMigration058(db);
   if (!(await hasRunMigration(db, MIGRATION_059))) await runMigration059(db);
+  if (!(await hasRunMigration(db, MIGRATION_060))) await runMigration060(db);
 }
 
 async function hasRunMigration(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -4063,6 +4066,42 @@ async function runMigration059(db: SQLite.SQLiteDatabase): Promise<void> {
   });
 }
 
+async function runMigration060(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    for (const table of ["entries", "tab_entries"]) {
+      if (!(await columnExists(db, table, "receipt_method")))
+        await db.execAsync(`ALTER TABLE ${table} ADD COLUMN receipt_method TEXT
+          CHECK(receipt_method IN ('cash','bank','other'))`);
+    }
+    // An old build can already have acknowledged the same signed events.
+    // Recover the last explicit classification (including a clear), ignoring
+    // unrelated edits. A fresh tab pull recovers authoritative shared methods.
+    await db.execAsync(`WITH candidates AS (
+      SELECT vault_id, target_id, hlc_physical_ms, hlc_logical, hlc_device_id,
+        json_extract(payload_json, CASE event_type WHEN 'entry_created'
+          THEN '$.receipt_method' ELSE '$.changes.receipt_method' END) AS method
+      FROM event_log WHERE applied_at IS NOT NULL AND rejected_at IS NULL AND (
+        (event_type='entry_created' AND json_type(payload_json,'$.receipt_method')='text') OR
+        (event_type='entry_amended' AND json_type(payload_json,'$.changes.receipt_method') IS NOT NULL)
+      )
+    ), ranked AS (
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY vault_id, target_id
+        ORDER BY hlc_physical_ms DESC, hlc_logical DESC, hlc_device_id DESC) AS rn
+      FROM candidates WHERE method IS NULL OR method IN ('cash','bank','other')
+    )
+    UPDATE entries AS e SET receipt_method=r.method,
+      field_hlcs=json_set(COALESCE(e.field_hlcs,'{}'),'$.receipt_method',
+        json_object('pms',r.hlc_physical_ms,'l',r.hlc_logical,'did',r.hlc_device_id))
+    FROM ranked AS r WHERE r.rn=1 AND e.id=r.target_id AND e.vault_id=r.vault_id AND e.transfer_id IS NULL;
+    UPDATE tab_links SET rev=0;`);
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_060,
+      Date.now(),
+    );
+  });
+}
+
 async function getLocalSelfUserId(db: SQLite.SQLiteDatabase): Promise<string | null> {
   const row = await db.getFirstAsync<{ id: string }>(
     "SELECT id FROM users WHERE is_local_self = 1 LIMIT 1",
@@ -5437,7 +5476,7 @@ export async function listEntries(
       db.getAllAsync<Entry>(
         `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
                 e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.deleted_at, e.proposed_by_user_id,
-                e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side
+                e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.receipt_method
          FROM entries e
          WHERE e.relationship_id = ?
            AND e.vault_id        = ?
@@ -5456,7 +5495,7 @@ export async function listEntries(
   return db.getAllAsync<Entry>(
     `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
             e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.deleted_at, e.proposed_by_user_id,
-            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side
+            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.receipt_method
      FROM entries e
      INNER JOIN relationships r ON r.id = e.relationship_id
      WHERE r.user_b_id  = ?
@@ -5765,6 +5804,7 @@ export async function createEntryDetailed(
   amountAfn: number,
   note: string | null,
   expected?: {
+    receiptMethod?: ReceiptMethod | null;
     media?: import("./tally-media").PreparedMedia;
     inventory?: import("./inventory-store").TallyInventory;
     session?: import("./auth").SessionSnapshot;
@@ -5788,6 +5828,7 @@ export async function createEntryDetailed(
   const credit = await import("./credit-limits");
   const warning = await credit.creditWarning(personId, type, amountAfn, vaultId, currency);
   const selection = expected?.inventory;
+  const receiptMethod = receiptForTally(type, currency, !!selection?.stock.length, expected?.receiptMethod);
   const saveStock = selection?.stock.length
     ? async (
         tx: SQLite.SQLiteDatabase,
@@ -5821,6 +5862,7 @@ export async function createEntryDetailed(
   if (link) {
     const { addTabEntry } = await import("./tabs/link");
     const r = await addTabEntry(personId, type, amountAfn, note, {
+      receiptMethod,
       ...(saveStock ? { saveStock } : {}),
       ...(expected?.media ? { media: expected.media } : {}),
       session,
@@ -5851,6 +5893,7 @@ export async function createEntryDetailed(
   const saved = await applyForUnchangedLocalSession(session, async () => {
     if (getActiveVaultIdSync() !== vaultId) throw new SessionChangedError();
     return appendEntryCreated({
+      receiptMethod,
       ...(saveStock ? { saveStock } : {}),
       ...(expected?.media ? { media: expected.media } : {}),
       relationshipId: relId,
@@ -5956,6 +5999,7 @@ export async function updateEntry(
     session: import("./auth").SessionSnapshot;
     vaultId: string;
     original: Entry;
+    receiptMethod?: ReceiptMethod | null;
     inventory?: import("./inventory-store").TallyInventory;
     shouldContinue: () => boolean;
   },
@@ -5987,6 +6031,7 @@ export async function updateEntry(
     relationship_id: string;
     type: EntryType;
     currency: string;
+    receipt_method?: ReceiptMethod | null;
     original_currency?: string | null;
     recorded_at: number;
     is_deleted: number;
@@ -6010,6 +6055,7 @@ export async function updateEntry(
     (expected.original.updated_at !== current.updated_at ||
       expected.original.currency !== current.currency ||
       expected.original.amount_afn !== current.amount_afn ||
+      (expected.original.receipt_method ?? null) !== (current.receipt_method ?? null) ||
       (expected.original.note ?? null) !== (current.note ?? null) ||
       expected.original.created_at !== current.created_at)
   )
@@ -6022,6 +6068,7 @@ export async function updateEntry(
   }
   const changes: {
     amount_afn?: number;
+    receipt_method?: ReceiptMethod | null;
     note?: string | null;
     occurred_at_ms?: number;
     currency?: string;
@@ -6036,6 +6083,15 @@ export async function updateEntry(
   if (occurredAtMs !== undefined && current.created_at !== occurredAtMs)
     changes.occurred_at_ms = occurredAtMs;
   const selection = expected?.inventory;
+  if (expected?.receiptMethod !== undefined || selection?.stock.length || currencyChanged) {
+    const receiptMethod = receiptForTally(
+      current.type,
+      currency,
+      !!selection?.stock.length,
+      expected?.receiptMethod === undefined ? current.receipt_method : expected.receiptMethod,
+    );
+    if (receiptMethod !== (current.receipt_method ?? null)) changes.receipt_method = receiptMethod;
+  }
   const saveStock =
     selection && expected
       ? async (tx: SQLite.SQLiteDatabase, eventId?: string) => {
@@ -6070,6 +6126,7 @@ export async function updateEntry(
       latest.amount_afn !== current.amount_afn ||
       latest.currency !== current.currency ||
       latest.type !== current.type ||
+      latest.receipt_method !== current.receipt_method ||
       latest.note !== current.note ||
       latest.created_at !== current.created_at
     )
@@ -6178,7 +6235,7 @@ export async function getEntry(id: string): Promise<Entry | null> {
   const row = await db.getFirstAsync<Entry>(
     `SELECT id, relationship_id, type, amount_afn, note, ${effectiveEntryCurrencySql("entries")} AS currency,
             created_at, ${entryRecordedAtSql("entries")} AS recorded_at_ms, updated_at, deleted_at, proposed_by_user_id,
-            accepted_at, disputed_at, disputed_reason, settled_at, transfer_id, transfer_side
+            accepted_at, disputed_at, disputed_reason, settled_at, transfer_id, transfer_side, receipt_method
      FROM entries
      WHERE id = ?
        AND vault_id = ?

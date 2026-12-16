@@ -202,6 +202,7 @@ export async function fixture() {
     "../customer-note": require("../customer-note"),
   });
   const entries = compileUI("../projection/entries", {
+    "../receipt-method": require("../receipt-method"),
     "./field-hlc": fieldHlc,
     "./errors": require("../projection/errors"),
     "../currency-scope": require("../currency-scope"),

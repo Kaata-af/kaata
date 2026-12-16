@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { SharedAccountBadge } from "./SharedAccountBadge";
+import { ProBadge } from "./ProBadge";
 import { CreditStatusBadge, type CreditStatus } from "./CreditStatusBadge";
 import { memo, useRef } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
@@ -33,6 +34,7 @@ export const PersonRow = memo(function PersonRow(props: {
   creditStatus?: CreditStatus;
   sharedStatus?: ReturnType<typeof personSharedAccountStatus>;
   isFriend?: boolean;
+  isPro?: boolean;
   pinned?: boolean;
   showDirection?: boolean;
   selecting?: boolean;
@@ -144,13 +146,14 @@ export const PersonRow = memo(function PersonRow(props: {
           isRTL ? styles.leftRTL : styles.leftLTR,
         ]}
       >
-        <View style={[styles.nameRow, rowDir(isRTL)]}>
+        <View style={[styles.nameRow, rowDir(isRTL), props.isPro && styles.badgedName]}>
           <Text
             style={[styles.name, styles.nameText, textDir(isRTL)]}
             numberOfLines={largeText ? undefined : 1}
           >
             {person.name}
           </Text>
+          {props.isPro ? <ProBadge compact /> : null}
           {sharedStatus === "joined" ? (
             <SharedAccountBadge name={person.name} fontSize={styles.name.fontSize} />
           ) : null}
@@ -261,6 +264,7 @@ const styles = StyleSheet.create({
   leftRTL: { marginLeft: 12 },
   // A long name shrinks first so both the shared badge and pin stay visible.
   nameRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  badgedName: { flexWrap: "wrap" },
   nameText: { flexShrink: 1, minWidth: 0 },
   name: {
     fontSize: 15,

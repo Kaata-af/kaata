@@ -28,6 +28,7 @@ INSERT INTO users(id,display_name,created_at,is_local_self) VALUES('self','Owner
 INSERT INTO relationships(id,vault_id,user_a_id,user_b_id,context,created_at,updated_at) VALUES('r','v','self','p','peer',1,1);
 ALTER TABLE entries ADD COLUMN transfer_id TEXT;
 ALTER TABLE entries ADD COLUMN transfer_side TEXT;
+ALTER TABLE entries ADD COLUMN receipt_method TEXT;
 INSERT INTO entries(id,vault_id,relationship_id,type,amount_afn,created_at,updated_at) VALUES('legacy','v','r','debt',100,100,100);
 INSERT INTO customer_credit_limits VALUES('v','r',15000,0,'clerk_block',0,1,0);`);
 const source = readFileSync(require.resolve("../db"), "utf8");
@@ -94,8 +95,8 @@ const entries = compile("../projection/entries", (name) =>
       ? require("../projection/errors")
       : name === "../hlc"
         ? require("../hlc")
-        : name === "../entry-date"
-          ? require("../entry-date")
+        : name === "../entry-date" || name === "../receipt-method"
+          ? require(name)
           : scope,
 );
 const policyCache = require("../credit-policy-cache");
@@ -152,6 +153,7 @@ const tabDb = {
   getTabGroupLinkForPerson: async () => null,
 };
 const db = compile("../db", (name) => {
+  if (name === "./receipt-method") return require("../receipt-method");
   if (name === "expo-crypto") return { randomUUID };
   if (name === "./db-tx") return dbTx;
   if (name === "./tabs/db") return tabDb;

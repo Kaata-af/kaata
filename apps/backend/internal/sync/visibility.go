@@ -102,8 +102,9 @@ func admitLimitedEvent(ctx context.Context, tx pgx.Tx, in PushInput, role string
 		return nil
 	}
 	var entry entryCreatedPayload
-	if !limitedPayload(ev.Payload, "entry_id", "relationship_id", "type", "amount_afn", "currency", "note", "occurred_at_ms", "recorded_at_ms") ||
+	if !limitedPayload(ev.Payload, "entry_id", "relationship_id", "type", "amount_afn", "currency", "note", "occurred_at_ms", "recorded_at_ms", "receipt_method") ||
 		json.Unmarshal(ev.Payload, &entry) != nil || entry.EntryID != target || entry.RelationshipID != relID ||
+		(entry.ReceiptMethod != nil && (entry.Type != "payment" || !credit.ValidReceiptMethod(*entry.ReceiptMethod))) ||
 		(entry.Type != "debt" && entry.Type != "payment") || p.Entries[target] != nil ||
 		entry.OccurredAtMS <= 0 || entry.OccurredAtMS > 8_640_000_000_000_000 ||
 		(entry.RecordedAtMS != nil && (*entry.RecordedAtMS <= 0 || *entry.RecordedAtMS > 8_640_000_000_000_000)) {

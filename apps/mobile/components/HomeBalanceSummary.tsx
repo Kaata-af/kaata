@@ -88,6 +88,7 @@ export function HomeBalanceSummary({
   currencyFilter,
   onDirectionChange,
   interactionEnabled = true,
+  renderFooter,
 }: {
   people: readonly PersonWithBalance[];
   balances?: readonly HomeCurrencyBalance[];
@@ -98,6 +99,7 @@ export function HomeBalanceSummary({
   currencyFilter?: CustomerCurrencyFilter;
   onDirectionChange?: (side: "collect" | "pay", currency: string) => void;
   interactionEnabled?: boolean;
+  renderFooter?: (currency: string) => React.ReactNode;
 }) {
   const isRTL = useIsRTL();
   const locale = getLocale();
@@ -584,6 +586,7 @@ export function HomeBalanceSummary({
           />
         </View>
       ) : null}
+      {renderFooter?.(current.currency)}
     </View>
   );
 }

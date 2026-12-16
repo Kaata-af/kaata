@@ -19,6 +19,8 @@ import {
 } from "../../../lib/db-tx";
 import { rowDir, textDir, useIsRTL } from "../../../lib/direction";
 import { t } from "../../../lib/i18n";
+import { usePro } from "../../../lib/pro";
+import { proCopy } from "../../../lib/pro-copy";
 import { discardDraft } from "../../../lib/tally-media-capture";
 import {
   addTallyMedia,
@@ -76,6 +78,8 @@ export default function AttachmentsScreen() {
 }
 
 function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
+  const pro = usePro();
+  const router = useRouter();
   const rtl = useIsRTL();
   const { catalog, reload } = useMediaCatalog(vault, [target]);
   const access = catalog?.get(mediaTargetKey(target));
@@ -200,11 +204,15 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
                 )}
           </Text>
           <Button
-            label={t("common.retry")}
+            label={pro.active ? t("common.retry") : proCopy().attach}
             variant="secondary"
-            disabled={busy}
+            disabled={busy || !pro.ready}
             loading={working}
-            onPress={() => void perform(() => retryTallyMedia(access.session, vault, target))}
+            onPress={() =>
+              pro.active
+                ? void perform(() => retryTallyMedia(access.session, vault, target))
+                : router.push("/pro")
+            }
           />
         </View>
       ) : null}
@@ -224,7 +232,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
             voiceCount={existing.filter((item) => item.kind === "voice").length}
             shared={target.scope === "shared"}
           />
-          {drafts.length > 0 && (
+          {drafts.length > 0 && pro.active && (
             <Button
               label={copy("Save attachments", "ذخیرهٔ پیوست‌ها", "ضمیمې خوندي کړئ")}
               loading={working}

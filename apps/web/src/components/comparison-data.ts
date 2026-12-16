@@ -157,7 +157,7 @@ export const COMPARISON_ROWS = [
   {
     id: "freeNoTrial",
     cells: {
-      kaata: cell("yes", "kaataSite"),
+      kaata: cell("yes", "kaataSite", "freemium"),
       zoodhesab: assessedCell("no", "paid"),
       khatabook: assessedCell("yes", "freemium"),
       // The iPhone app lists recurring subscription purchases.

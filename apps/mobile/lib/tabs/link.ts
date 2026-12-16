@@ -874,6 +874,7 @@ export async function addTabEntry(
   amount: number,
   note: string | null,
   expected?: {
+    receiptMethod?: import("../receipt-method").ReceiptMethod | null;
     media?: import("../tally-media").PreparedMedia;
     saveStock?: (
       tx: import("../db-tx").SQLiteTx,
@@ -920,6 +921,7 @@ export async function addTabEntry(
           id,
           direction: directionFor(link.role, type),
           amount: minorToWire(toMinorUnits(amount)),
+          ...(expected?.receiptMethod ? { receipt_method: expected.receiptMethod } : {}),
           note: cleanNote,
           occurred_at_ms: occurredAt,
         }),

@@ -11,10 +11,17 @@ import { WebStockError, saveTallyStock, hasPendingWebWrite } from "../../lib/web
 import { inventoryChange, type InventoryChange } from "../../lib/web-inventory";
 import { inventoryCopy } from "./inventory-copy";
 import { useStockPicker } from "./StockPicker";
+import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { workspaceCopy } from "./copy";
 import { Icon } from "./WorkspaceUI";
 import { EntryNote, type TransferPeers } from "./EntryNote";
-import { CURRENCIES, getCurrencyNameForLocale } from "../../lib/mobile-domain";
+import {
+  CURRENCIES,
+  canClassifyReceipt,
+  getCurrencyNameForLocale,
+  receiptForTally,
+  type ReceiptMethod,
+} from "../../lib/mobile-domain";
 import {
   acceptWebTabEntry,
   appendWebTabEntry,
@@ -28,6 +35,7 @@ import {
   settleWebTab,
   voidWebTabEntry,
   type WebTab,
+  type WebTabAppend,
   type WebTabEntry,
   type WebTabGroupDraft,
   type WebTabRecordingMode,
@@ -1007,13 +1015,7 @@ function SharedEntryForm({
   busy: boolean;
   online: boolean;
   onSave: (
-    request: {
-      id: string;
-      direction: "a_to_b" | "b_to_a";
-      amount: string;
-      note: string | null;
-      occurred_at_ms: number;
-    },
+    request: WebTabAppend,
     upload: (entryID: string) => Promise<boolean>,
     confirmed: boolean,
   ) => Promise<void>;
@@ -1024,6 +1026,7 @@ function SharedEntryForm({
   const id = useId();
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [method, setMethod] = useState<ReceiptMethod | null>(null);
   const openedAt = useRef(Date.now());
   const [occurred, setOccurred] = useState(() => defaultDateTime(openedAt.current));
   const [error, setError] = useState("");
@@ -1047,7 +1050,7 @@ function SharedEntryForm({
   const submitting = useRef(false);
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (submitting.current || busy || media.busy || !online) return;
+    if (submitting.current || busy || media.busy || media.needsPro || !online) return;
     setError("");
     if (!request.current) {
       if (stock.invalid) {
@@ -1065,9 +1068,11 @@ function SharedEntryForm({
         setError(c.invalidDate);
         return;
       }
+      const receiptMethod = receiptForTally(type, tab.currency, !!stock.lines.length, method);
       request.current = {
         id: crypto.randomUUID(),
         direction: sharedDirectionFor(tab.you, type),
+        ...(receiptMethod ? { receipt_method: receiptMethod } : {}),
         amount: normalized,
         note: note.trim() || null,
         occurred_at_ms: stamp,
@@ -1144,6 +1149,9 @@ function SharedEntryForm({
           />
         </div>
       </div>
+      {canClassifyReceipt(type, tab.currency, !!stock.lines.length) && (
+        <ReceiptMethodPicker value={method} onChange={setMethod} disabled={busy || uncertain || confirmed} />
+      )}
       {stock.picker}
       <label htmlFor={`${id}-note`}>{c.note}</label>
       <Input
@@ -1174,7 +1182,7 @@ function SharedEntryForm({
           type="submit"
           variant="brand"
           disabled={
-            busy || media.busy || !online || (linkError === "failedLink" && !media.drafts.length)
+            busy || media.busy || media.needsPro || !online || (linkError === "failedLink" && !media.drafts.length)
           }
         >
           {busy

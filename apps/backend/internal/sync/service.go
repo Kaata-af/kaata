@@ -441,7 +441,11 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			}
 		}
 		if err := validateCurrencyPayload(ev); err != nil {
-			rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: "invalid_currency"})
+			reason := "invalid_currency"
+			if errors.Is(err, errInvalidReceiptMethod) {
+				reason = "invalid_payload"
+			}
+			rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: reason})
 			continue
 		}
 		// HLC future-clamp: reject events dated implausibly far ahead of server

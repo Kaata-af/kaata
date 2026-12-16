@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { campaignDownloadPath } from "../lib/analytics";
 import { useI18n } from "../lib/i18n";
 import { WEB_PRO_OFFERS } from "../lib/web-pro";
+import { WEB_ROUTES } from "../lib/web-routes";
 import { Button } from "./ui/button";
 
 export function Pricing() {
@@ -115,8 +116,7 @@ export function Pricing() {
                 ),
               )}
             </ul>
-            {/* Web Pro is voluntary during the open trial; keep this status
-                beside the prices rather than implying a payment is required. */}
+            {/* Distinguish the open web ledger from paid media uploads. */}
             <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
               <p className="text-sm font-semibold text-neutral-900">{t("pricing.trial.title")}</p>
               <p className="mt-2 text-xs leading-relaxed text-neutral-600">
@@ -127,7 +127,7 @@ export function Pricing() {
               {t("pricing.pro.payment")}
             </p>
             <Button asChild variant="outline" size="lg" className="mt-auto w-full min-h-11">
-              <Link reloadDocument to="/app">
+              <Link reloadDocument to={WEB_ROUTES.subscription}>
                 {t("pricing.pro.cta")}
               </Link>
             </Button>

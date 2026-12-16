@@ -206,6 +206,7 @@ async function assertPrivateGroupWrite(relationshipId: string, vaultId: string, 
 }
 
 type PrivateEntryInput = {
+  receiptMethod?: import("./receipt-method").ReceiptMethod | null;
   relationshipId: string;
   type: EntryType;
   amountAfn: number;
@@ -256,6 +257,7 @@ export function preparePrivateEntry(args: PrivateEntryInput): EntryCreatedEvent 
     payload: {
       entry_id: entryId,
       relationship_id: args.relationshipId,
+      ...(args.receiptMethod ? { receipt_method: args.receiptMethod } : {}),
       type: args.type,
       amount_afn: args.amountAfn,
       note: args.note,
@@ -475,6 +477,7 @@ export async function appendEntryAmended(args: {
   saveStock?: (tx: SQLiteTx, eventId: string) => Promise<void>;
   changes: Partial<{
     amount_afn: number;
+    receipt_method: import("./receipt-method").ReceiptMethod | null;
     note: string | null;
     type: EntryType;
     occurred_at_ms: number;

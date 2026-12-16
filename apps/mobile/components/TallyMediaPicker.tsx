@@ -1,6 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { requireOptionalNativeModule } from "expo-modules-core";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
+import { usePro } from "../lib/pro";
+import { proCopy } from "../lib/pro-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -501,6 +503,8 @@ type PickerProps = {
 };
 
 export function TallyMediaPicker(props: PickerProps) {
+  const pro = usePro();
+  const router = useRouter();
   const { drafts, disabled, imageCount = 0, voiceCount = 0, shared } = props;
   const rtl = useIsRTL();
   const latest = useRef(props);
@@ -531,7 +535,8 @@ export function TallyMediaPicker(props: PickerProps) {
   );
 
   async function add(kind: "camera" | "library" | "voice") {
-    if (running.current || disabled || (kind === "voice" ? voice : remaining < 1)) return;
+    if (!pro.active || running.current || disabled || (kind === "voice" ? voice : remaining < 1))
+      return;
     Keyboard.dismiss();
     const id = ++generation.current;
     const current = () => generation.current === id;
@@ -582,6 +587,19 @@ export function TallyMediaPicker(props: PickerProps) {
     <View style={s.group}>
       {recording ? (
         <Recorder audio={recording} onDone={recorded} />
+      ) : !pro.active ? (
+        <View style={[s.row, rowDir(rtl)]}>
+          {!pro.ready ? (
+            <ActivityIndicator color={colors.textDefault} />
+          ) : (
+            <Action
+              icon="lock-closed-outline"
+              label={proCopy().attach}
+              disabled={disabled || busy}
+              onPress={() => router.push("/pro")}
+            />
+          )}
+        </View>
       ) : (
         <View style={[s.row, rowDir(rtl)]}>
           {remaining > 0 && (

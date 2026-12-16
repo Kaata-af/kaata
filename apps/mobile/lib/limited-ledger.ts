@@ -9,6 +9,7 @@ import { tickLocal, type HLC } from "./hlc";
 import { restrictedVisibility } from "./limited-access";
 import { ensureDeviceKey, signWithDeviceKey } from "./mesh/device-key";
 import { addAmounts, parseAmountInput } from "./money";
+import { receiptForTally, type ReceiptMethod } from "./receipt-method";
 import {
   fetchMembershipWitness,
   listVaults,
@@ -295,6 +296,7 @@ export type LimitedInput =
       kind: "entry";
       relationship: string;
       type: LimitedEntry["type"];
+      receiptMethod?: ReceiptMethod | null;
       amount: string;
       currency: string;
       note: string;
@@ -327,6 +329,7 @@ function createDraft(ledger: Ledger, input: LimitedInput): Draft {
   )
     throw new LimitedWriteRejected("invalid_entry");
   const now = Date.now();
+  const method = receiptForTally(input.type, input.currency, false, input.receiptMethod);
   return {
     type: "entry_created",
     target,
@@ -337,6 +340,7 @@ function createDraft(ledger: Ledger, input: LimitedInput): Draft {
       type: input.type,
       amount_afn: amount,
       currency: input.currency,
+      ...(method ? { receipt_method: method } : {}),
       note: input.note.trim() || null,
       occurred_at_ms: now,
       recorded_at_ms: Math.max(now, (person.settled_through?.[input.currency] ?? 0) + 1),

@@ -331,6 +331,10 @@ async function openFixture(): Promise<void> {
   fixture.exec(`ALTER TABLE vaults ADD COLUMN legacy_currency TEXT DEFAULT 'AFN';
     ALTER TABLE vaults ADD COLUMN default_entry_currency TEXT DEFAULT 'AFN';
     ALTER TABLE entries ADD COLUMN currency TEXT DEFAULT 'AFN';
+    ALTER TABLE entries ADD COLUMN transfer_id TEXT;
+    ALTER TABLE entries ADD COLUMN transfer_side TEXT;
+    ALTER TABLE entries ADD COLUMN receipt_method TEXT;
+    ALTER TABLE tab_entries ADD COLUMN receipt_method TEXT;
     ALTER TABLE settlements ADD COLUMN currency TEXT DEFAULT 'AFN';
     ALTER TABLE customer_credit_limits ADD COLUMN currency TEXT NOT NULL DEFAULT 'AFN';
     ALTER TABLE kaata_credit_defaults ADD COLUMN currency TEXT NOT NULL DEFAULT 'AFN';
@@ -544,6 +548,7 @@ const fakeFetch = async (
       created_by: role,
       direction: body.direction as ServerEntry["direction"],
       amount: String(body.amount),
+      receipt_method: body.receipt_method as ServerEntry["receipt_method"],
       note: (body.note as string | null) ?? null,
       occurred_at_ms: Number(body.occurred_at_ms),
       created_at_ms: Number(body.occurred_at_ms),
@@ -1405,6 +1410,7 @@ async function main(): Promise<void> {
       "reviewer_member_role",
       "review_semantics_version",
       "local_action_pending",
+      "receipt_method",
     ]);
     assert.deepEqual(cols("tab_outbox"), [
       "id",
@@ -3242,11 +3248,17 @@ async function main(): Promise<void> {
     const running = sync.syncAllTabs();
     try {
       await held.wait();
-      for (let i = 0; i < 10; i++) {
-        assert.equal(sync.syncAllTabs({ discover: false }), running);
-      }
+      // The public async wrapper returns a separate promise per caller.
+      // Check that every caller waits on the same held network pass.
+      let completed = 0;
+      const ticks = Array.from({ length: 10 }, () =>
+        sync.syncAllTabs({ discover: false }).then(() => { completed++; }),
+      );
+      await sleep(0);
+      assert.equal(completed, 0, "timer callers wait for the pending pull");
       held.release();
-      await running;
+      await Promise.all([running, ...ticks]);
+      assert.equal(completed, ticks.length);
       assert.equal(
         server.calls.filter((call) => call.startsWith(`GET /v1/tabs/${TAB}?`)).length,
         1,
@@ -3891,6 +3903,74 @@ async function main(): Promise<void> {
     assert.equal((await db.getPerson(CONTACT))?.balance, 116);
     await db.softDeleteEntry(merged[0].id);
     assert.equal((await db.getPerson(CONTACT))?.balance, 70);
+  });
+
+  await test("private receipt methods survive edits, explicit clears, and out-of-order delivery", async () => {
+    const { entry_id: id } = await db.createEntryDetailed(CONTACT, "payment", 75, null, {
+      receiptMethod: "cash",
+    });
+    const entry = (await db.getEntry(id))!;
+    assert.equal(entry.receipt_method, "cash");
+    const edit = (original: Entry, receiptMethod: "bank" | null) =>
+      db.updateEntry(id, 75, null, undefined, "AFN", {
+        session: { jwt: session.jwt, bindingVersion: 0, accountId: null },
+        vaultId: VAULT,
+        original,
+        receiptMethod,
+        shouldContinue: () => true,
+      });
+    await edit(entry, "bank");
+    assert.equal((await db.getEntry(id))?.receipt_method, "bank");
+    await assert.rejects(edit(entry, null), db.EntryEditChangedError);
+    await db.updateEntry(id, 75, "legacy note");
+    assert.equal((await db.getEntry(id))?.receipt_method, "bank");
+    const current = (await db.getEntry(id))!;
+    await db.updateEntry(id, 75, "legacy note", undefined, "AFN", {
+      session: { jwt: session.jwt, bindingVersion: 0, accountId: null },
+      vaultId: VAULT,
+      original: current,
+      receiptMethod: null,
+      shouldContinue: () => true,
+    });
+    assert.equal((await db.getEntry(id))?.receipt_method, null);
+    const appliers = require("../projection/entries") as typeof import("../projection/entries");
+    const stale = fixture
+      .prepare(
+        `SELECT * FROM event_log WHERE target_id=?
+      AND json_extract(payload_json,'$.changes.receipt_method')='bank'`,
+      )
+      .get(id) as any;
+    assert.ok(stale);
+    await appliers.applyEntryAmended(sqlite, {
+      ...stale,
+      payload: JSON.parse(stale.payload_json),
+      hlc: { pms: stale.hlc_physical_ms, l: stale.hlc_logical, did: stale.hlc_device_id },
+    });
+    assert.equal((await db.getEntry(id))?.receipt_method, null);
+    assert.equal((await db.getPerson(CONTACT))?.balance, -75);
+    const legacy = await db.createEntryDetailed(CONTACT, "payment", 3, null);
+    assert.equal((await db.getEntry(legacy.entry_id))?.receipt_method, null);
+    const debt = await db.createEntryDetailed(CONTACT, "debt", 1, null, { receiptMethod: "cash" });
+    assert.equal((await db.getEntry(debt.entry_id))?.receipt_method, null);
+  });
+
+  await test("shared receipts keep their method from optimistic save through acknowledgement and full refresh", async () => {
+    await tabsDb.upsertTabLink(link());
+    server.parties.b.joined_at_ms = 2_000;
+    net.connected = false;
+    const { entry_id: id } = await db.createEntryDetailed(CONTACT, "payment", 30, "test", {
+      receiptMethod: "bank",
+    });
+    const read = async () =>
+      (await tabsDb.listTabEntriesAsEntries(storedLink())).find((e) => e.id === id);
+    assert.equal((await read())?.receipt_method, "bank");
+    net.connected = true;
+    await sync.syncTab(TAB);
+    assert.equal(server.entries[0].receipt_method, "bank");
+    assert.equal((await read())?.receipt_method, "bank");
+    fixture.exec("DELETE FROM tab_entries; UPDATE tab_links SET rev=0;");
+    await sync.syncTab(TAB);
+    assert.equal((await read())?.receipt_method, "bank");
   });
 
   await test("private tally dates create/edit without changing shared-link ownership or balances", async () => {

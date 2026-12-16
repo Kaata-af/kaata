@@ -271,6 +271,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
             recorded_at_ms: event.payload.recorded_at_ms,
             transfer_id: event.payload.transfer_id,
             transfer_side: event.payload.transfer_side,
+            receipt_method: event.payload.receipt_method,
             updated_at: event.hlc.physical_ms,
             current_event_id: event.event_id,
             is_deleted: false,
@@ -286,6 +287,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
           if (changes.amount_afn !== undefined) row.amount_afn = String(changes.amount_afn);
           if (changes.currency !== undefined) row.currency = changes.currency;
           if (changes.type !== undefined) row.type = changes.type;
+          if (changes.receipt_method !== undefined) row.receipt_method = changes.receipt_method;
           if (changes.note !== undefined) row.note = changes.note;
           if (changes.occurred_at_ms !== undefined) row.created_at = changes.occurred_at_ms;
           row.current_event_id = event.event_id;
@@ -414,11 +416,16 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       boundary + 1,
       "recording advances beyond the settled frontier",
     );
-    await client.createWebEntry(ledger, ledger.people[0], {
-      ...backdatedInput,
-      type: "payment",
-      occurred_at_ms: Date.now(),
-    });
+    const payment = { ...backdatedInput, type: "payment" as const, occurred_at_ms: Date.now() };
+    await client.createWebEntry(ledger, ledger.people[0], { ...payment, receipt_method: "cash" });
+    const posted = ledger.entries.at(-1)!;
+    assert.equal(posted.receipt_method, "cash");
+    await client.updateWebEntry(ledger, posted, { ...payment, note: "legacy edit" });
+    assert.equal(posted.receipt_method, "cash");
+    await client.updateWebEntry(ledger, posted, { ...payment, receipt_method: "bank" });
+    assert.equal(posted.receipt_method, "bank");
+    await client.updateWebEntry(ledger, posted, { ...payment, receipt_method: null });
+    assert.equal(posted.receipt_method, null);
     assert.equal(ledger.entries.at(-1)!.recorded_at_ms, boundary + 1);
     assert.equal(
       ledger.entries
@@ -833,6 +840,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.equal(sent.type, "debt");
     assert.equal(sent.currency, "AFN");
     assert.equal(received.transfer_side, "to");
+    assert.equal(received.receipt_method, undefined);
     assert.equal(received.relationship_id, recipientID);
     assert.equal(received.amount_afn, "10");
     assert.equal(received.type, "payment");

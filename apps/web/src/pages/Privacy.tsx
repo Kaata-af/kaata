@@ -8,7 +8,7 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 // require a reachable, truthful privacy policy URL once any personal data is
 // collected — this page is that URL (kaata.af/privacy) and must stay accurate to
 // what the app actually does. When you change a data flow, change this page.
-const UPDATED = "15 December 2026";
+const UPDATED = "16 December 2026";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -156,6 +156,12 @@ export function Privacy() {
             applies.
           </p>
           <p>
+            Signed-in users who can find you, including accepted friends, can see a gold Pro badge
+            while you have an active Kaata Pro membership. When several accounts match a search
+            equally well, Pro members can appear first. Your membership does not change who can
+            find you. We keep your payment details and membership dates out of the directory.
+          </p>
+          <p>
             Kaata stores friend requests and accepted friendships so you can manage them across
             devices. A friendship is visible to the two people involved and requires both to agree.
             Friends can see each other's Kaata name, username and profile picture. A friend request
@@ -276,9 +282,38 @@ export function Privacy() {
           </p>
         </Section>
 
+        <Section title="Kaata Pro">
+          <p>
+            Apple’s App Store or Google Play processes purchases made through that store. We use{" "}
+            <a
+              href="https://www.revenuecat.com/docs/customers/user-ids"
+              className="font-semibold text-neutral-900 underline underline-offset-2"
+            >
+              RevenueCat
+            </a>{" "}
+            to check store purchases and restore access. We give RevenueCat a random billing ID
+            separate from your Kaata account ID. RevenueCat processes store purchase information
+            under that ID. We link it to your account and check the store, product, expiration and
+            refund status to keep your membership up to date.
+          </p>
+          <p>
+            For prepaid purchases through HesabPay, we send the order reference, plan and price to
+            HesabPay. We use its payment confirmation and transaction reference to activate Pro on
+            the same account across devices. We do not send your ledger or attachments to these
+            providers for billing.
+          </p>
+          <p>
+            When you attach a photo or voice note to a tally, we store the uploaded file on our
+            server. People with permission to view the tally can open it, including the other side
+            of a shared tally. Public bill links exclude attachments. Existing files remain subject
+            to the same access permissions when your membership ends.
+          </p>
+        </Section>
+
         <Section title="Home banner ads">
           <p>
-            Updated apps decide on your phone when to start showing banners. To measure how many
+            Active Pro members can use the updated app without banner ads. For other users, the app
+            decides on your phone when to start showing banners. To measure how many
             installations see a banner, start a video, reach its end or open an advertiser’s
             link, the app sends Kaata the banner ID, the
             type and time of each event, a random event ID to avoid counting retries twice, and a

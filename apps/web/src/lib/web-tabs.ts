@@ -6,6 +6,7 @@ import {
   type WebSession,
 } from "./web-auth";
 import { hasPendingWebWrite, type WebLedger, type WebPerson } from "./web-ledger";
+import { isReceiptMethod, type ReceiptMethod } from "./mobile-domain";
 
 export type WebTabRole = "a" | "b";
 export type WebTabRecordingMode = "review" | "notify" | "notify_one_way";
@@ -47,6 +48,7 @@ export type WebTab = {
   access?: WebTabAccess;
 };
 export type WebTabEntry = {
+  receipt_method?: ReceiptMethod | null;
   id: string;
   seq: number;
   rev: number;
@@ -136,6 +138,7 @@ export type WebSharedCurrency = {
   expected_history_revisions?: Record<string, number>;
 };
 export type WebTabAppend = {
+  receipt_method?: ReceiptMethod;
   id: string;
   direction: WebTabDirection;
   amount: string;
@@ -507,6 +510,9 @@ export async function appendWebTabEntry(tab: WebTab, input: WebTabAppend, signal
     webSharedMinor(input.amount) > 999999999999n ||
     !revision(input.occurred_at_ms) ||
     !["a_to_b", "b_to_a"].includes(input.direction) ||
+    (input.receipt_method != null &&
+      (!isReceiptMethod(input.receipt_method) ||
+        input.direction !== (tab.you === "a" ? "b_to_a" : "a_to_b"))) ||
     (input.note != null && Array.from(input.note.trim()).length > 500)
   )
     fail("invalid_shared_entry");

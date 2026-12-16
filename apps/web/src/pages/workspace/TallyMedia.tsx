@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../../lib/i18n";
 import { getWebSession, WebApiError } from "../../lib/web-auth";
+import { WEB_ROUTES } from "../../lib/web-routes";
 import {
   MAX_MEDIA_BYTES,
   deleteTallyMedia,
@@ -17,6 +18,7 @@ import {
   type MediaScope,
 } from "../../lib/web-tally-media";
 import { tallyMediaCopy } from "./tally-media-copy";
+import { refreshWebProDisplays, WebProAccess } from "./WebPro";
 import "./TallyMedia.css";
 
 function useMediaCopy() {
@@ -27,6 +29,7 @@ function useMediaCopy() {
 // each upload can be retried with its original ID, without resaving the amount.
 export function useMediaDrafts(vaultID: string, scope: MediaScope) {
   const c = useMediaCopy();
+  const access = useContext(WebProAccess);
   const [session] = useState(getWebSession);
   const [drafts, setDrafts] = useState<MediaDraft[]>([]);
   const [busy, setBusy] = useState(false);
@@ -43,6 +46,7 @@ export function useMediaDrafts(vaultID: string, scope: MediaScope) {
     setDrafts((prev) => prev.filter((draft) => draft.id !== id));
   }
   async function upload(entryID: string, confirmed?: (saved: MediaItem) => void) {
+    if (access !== "active") return false;
     setError("");
     try {
       const ctx = context();
@@ -54,6 +58,11 @@ export function useMediaDrafts(vaultID: string, scope: MediaScope) {
       return true;
     } catch (cause) {
       if (controller.current && !controller.current.signal.aborted) {
+        if (cause instanceof WebApiError && cause.code === "pro_required") {
+          setError(c.proRequired);
+          refreshWebProDisplays();
+          return false;
+        }
         setError(
           cause instanceof WebApiError && [403, 409, 413, 415].includes(cause.status)
             ? c.blocked
@@ -63,7 +72,21 @@ export function useMediaDrafts(vaultID: string, scope: MediaScope) {
       return false;
     }
   }
-  return { c, context, drafts, setDrafts, remove, busy, setBusy, error, setError, upload, scope };
+  return {
+    c,
+    context,
+    drafts,
+    setDrafts,
+    remove,
+    busy,
+    setBusy,
+    error,
+    setError,
+    upload,
+    scope,
+    access,
+    needsPro: drafts.length > 0 && access !== "active",
+  };
 }
 
 function MediaView({ file, full }: { file: Blob; full?: boolean }) {
@@ -107,7 +130,8 @@ export function MediaPicker({
   disabled?: boolean;
   retryOnly?: boolean;
 }) {
-  const { c, drafts, setDrafts, busy, setBusy, error, setError, remove } = media;
+  const { c, drafts, setDrafts, busy, setBusy, error, setError, remove, access } = media;
+  const canUpload = access === "active";
   const photo = useRef<HTMLInputElement>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const [elapsed, setElapsed] = useState<number | null>(null);
@@ -133,8 +157,19 @@ export function MediaPicker({
       document.removeEventListener("visibilitychange", hide);
     };
   }, []);
+  useEffect(() => {
+    // Stop recording and invalidate pending permission prompts if the membership
+    // lapses. Already selected files stay in the draft until the user removes them.
+    if (!canUpload) {
+      ++current.current;
+      stop();
+      recorder.current = null;
+      setBusy(false);
+      setElapsed(null);
+    }
+  }, [canUpload, setBusy]);
   async function photos(values: File[]) {
-    if (!values.length || busy || disabled || retryOnly) return;
+    if (!canUpload || !values.length || busy || disabled || retryOnly) return;
     const attempt = ++current.current;
     setBusy(true);
     setError("");
@@ -153,7 +188,7 @@ export function MediaPicker({
   }
 
   async function record() {
-    if (disabled || busy || retryOnly || !canRecord) return;
+    if (!canUpload || disabled || busy || retryOnly || !canRecord) return;
     const attempt = ++current.current;
     setBusy(true);
     setError("");
@@ -212,7 +247,27 @@ export function MediaPicker({
   }
   return (
     <div className="tally-media" role="group" aria-label={c.attachments}>
-      {!retryOnly && (
+      {!canUpload &&
+        (!retryOnly || drafts.length > 0) &&
+        (access === "loading" ? (
+          <small role="status">{c.checking}</small>
+        ) : access === "unavailable" ? (
+          <button type="button" className="media-secondary" onClick={refreshWebProDisplays}>
+            {c.retryPro}
+          </button>
+        ) : (
+          // Checkout can leave Kaata. Keep the editor and any pending uploads in this tab.
+          <a
+            className="media-upgrade"
+            href={WEB_ROUTES.subscription}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {c.upgrade} <span aria-hidden="true">↗</span>
+            <span className="sr-only">{c.newTab}</span>
+          </a>
+        ))}
+      {canUpload && !retryOnly && (
         <div className="media-actions">
           <input
             ref={photo}
@@ -442,7 +497,7 @@ function MediaDialog({
               <button
                 type="button"
                 className="workspace-button primary"
-                disabled={busy}
+                disabled={busy || media.needsPro}
                 onClick={() => void upload()}
               >
                 {saving ? c.loading : c.save}
@@ -464,6 +519,7 @@ export function useMediaHistory(
   refresh: unknown,
 ) {
   const c = useMediaCopy();
+  const access = useContext(WebProAccess);
   const [session] = useState(getWebSession);
   const [index, setIndex] = useState<{ key: string; rows: Map<string, MediaRow> } | null>(null);
   const [entry, setEntry] = useState("");
@@ -488,7 +544,7 @@ export function useMediaHistory(
   const selected = entry && ids.includes(entry) ? rows?.get(entry) : undefined;
   function button(id: string) {
     const row = rows?.get(id);
-    if (!row || (!row.writable && !row.items.length)) return null;
+    if (!row || (!row.items.length && (!row.writable || access !== "active"))) return null;
     const count = row.items.length;
     return (
       <button

@@ -146,6 +146,12 @@ func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 	mine := "private/" + own + "/" + uuid.NewString()
 	receipt := "shared/" + shared + "/" + uuid.NewString()
 	do(401, "GET", "", book, path, "image/jpeg", nil)
+	if !bytes.Contains(do(403, "PUT", owner, book, path, "image/jpeg", photo), []byte("pro_required")) {
+		t.Fatal("trial allowed upload")
+	}
+	exec(`INSERT INTO web_pro_subscriptions(account_id,valid_until) VALUES ($1,NOW()+INTERVAL '1 month')`, owner)
+	do(403, "PUT", clerk, book, mine, "audio/mp4", voice)
+	exec(`INSERT INTO kaata_store_customers(account_id,store,valid_until) VALUES ($1,'play_store',NOW()+INTERVAL '1 month')`, clerk)
 	do(404, "PUT", owner, book, "private/"+uuid.NewString()+"/"+uuid.NewString(), "image/jpeg", photo)
 	do(415, "PUT", owner, book, path, "audio/mp4", photo)
 	do(413, "PUT", owner, book, path, "image/jpeg", make([]byte, maxTallyFile+1))
@@ -182,11 +188,13 @@ func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 	}
 	do(404, "GET", clerk, book, path, "image/jpeg", nil)
 	do(404, "GET", clerk, book, receipt, "image/jpeg", nil)
+	exec(`UPDATE kaata_store_customers SET valid_until=NOW()-INTERVAL '1 minute' WHERE account_id=$1`, clerk)
+	do(403, "PUT", clerk, book, mine, "audio/mp4", voice)
 	do(200, "GET", clerk, book, mine, "audio/mp4", nil)
 	for range 2 {
 		do(204, "DELETE", clerk, book, mine, "", nil)
 	}
-	do(409, "PUT", clerk, book, mine, "audio/mp4", voice)
+	do(403, "PUT", clerk, book, mine, "audio/mp4", voice)
 	do(404, "GET", owner, book, mine, "audio/mp4", nil)
 	exec(`UPDATE vault_members SET revoked_at=NOW() WHERE vault_id=$1 AND account_id=$2`, book, clerk)
 	do(403, "GET", clerk, book, mine, "audio/mp4", nil)

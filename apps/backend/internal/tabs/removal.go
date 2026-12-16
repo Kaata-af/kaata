@@ -263,7 +263,7 @@ func (s *Service) Removal(ctx context.Context, p Party, entryID string, in Remov
 		if e2 != nil {
 			return EntryResponse{}, e2
 		}
-		void, e2 := insertEntry(ctx, tx, p.TabID, uuid.NewString(), seq, rev, prior.By, opposite(e.Direction), e.amountMinor, "void", nil, now, "accepted", &now, &e.ID, &prior.AccountID, &prior.MemberRole)
+		void, e2 := insertEntry(ctx, tx, p.TabID, uuid.NewString(), seq, rev, prior.By, opposite(e.Direction), e.amountMinor, "void", nil, now, "accepted", &now, &e.ID, &prior.AccountID, &prior.MemberRole, nil)
 		if e2 != nil {
 			return EntryResponse{}, e2
 		}

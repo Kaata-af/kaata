@@ -213,6 +213,7 @@ func main() {
 	sponsorH := sponsors.NewHandler(pool)
 	adminLive := admin.NewLive(ctx, cfg.AdminAPIKey != "")
 	webProH := webpro.NewHandler(webpro.NewService(pool, webpro.Config{
+		Store:             webpro.StoreConfig{Secret: cfg.RevenueCatSecret, WebhookToken: cfg.RevenueCatWebhookToken, AllowSandbox: cfg.RevenueCatSandbox},
 		APIKey:            cfg.HesabPayAPIKey,
 		Environment:       cfg.HesabPayEnvironment,
 		WebhookToken:      cfg.HesabPayWebhookToken,
@@ -356,6 +357,7 @@ func main() {
 	// its signature-verification API. The token is redacted by httpx.Logger.
 	r.With(httpx.RateLimitPerIP(180, time.Minute)).
 		Post("/v1/web-pro/hesabpay/webhook/{token}", webProH.Webhook)
+	r.With(httpx.RateLimitPerIP(600, time.Minute)).Post("/v1/pro/store/webhook", webProH.StoreWebhook)
 	r.Group(func(pr chi.Router) {
 		pr.Use(authenticator.OptionalMiddleware())
 		pr.With(httpx.RateLimitPerIP(checkInLimit, checkInWindow)).
@@ -578,6 +580,10 @@ func main() {
 		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).Put("/v1/account/web-profile", authH.PutWebProfile)
 		// Informational billing only: no existing web/native route is gated.
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/web-pro", webProH.Status)
+		pr.With(httpx.RateLimitPerAccount(15, time.Minute)).Post("/v1/pro/store/customer", webProH.StoreCustomer)
+		pr.With(httpx.RateLimitPerAccount(15, time.Minute)).Post("/v1/pro/store/reserve", webProH.ReserveStore)
+		pr.With(httpx.RateLimitPerAccount(15, time.Minute)).Post("/v1/pro/store/cancel", webProH.CancelStore)
+		pr.With(httpx.RateLimitPerAccount(15, time.Minute)).Post("/v1/pro/store/refresh", webProH.RefreshStore)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/web-pro/orders/{order_id}", webProH.Order)
 		pr.With(httpx.RateLimitPerAccount(10, time.Hour), httpx.RateLimitPerIP(60, time.Hour)).
 			Post("/v1/web-pro/checkout", webProH.Checkout)
