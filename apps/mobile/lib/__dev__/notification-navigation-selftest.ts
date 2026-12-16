@@ -462,6 +462,17 @@ async function notificationTapTests() {
     "function",
     "shared-tab opens receive the same live routing guard",
   );
+  simultaneous.tap(
+    notice(
+      { kind: "shared_due", tab_id: TAB, entry_id: ENTRY, role: "b", rev: "5" },
+      4500,
+      "default",
+      "shared-due",
+    ),
+  );
+  await settleUI();
+  assert.deepEqual(simultaneous.tabCalls.at(-1).slice(0, 3), [TAB, ENTRY, { rev: 5, role: "b" }]);
+  assert.equal(simultaneous.reminderCalls.length, 1, "a shared reminder opens the shared tally");
   simultaneous.tap(notice({ url: "kaata://person/customer" }, 5000, "default", "legacy-notice"));
   await settleUI();
   assert.deepEqual(simultaneous.legacyRoutes, [

@@ -133,6 +133,7 @@
     "selftest:onboarding-calendar": "tsx lib/__dev__/onboarding-calendar-selftest.ts",
     "selftest:reminder-schedule": "tsx lib/__dev__/reminder-schedule-selftest.ts",
     "selftest:customer-reminders": "tsx lib/__dev__/customer-reminders-selftest.ts",
+    "selftest:shared-due": "tsx lib/__dev__/shared-due-selftest.ts",
     "selftest:reminder-notifications": "tsx lib/__dev__/reminder-notifications-selftest.ts",
     "selftest:reminders-ui": "tsx lib/__dev__/reminders-ui-selftest.ts",
     "selftest:reminder-permission": "tsx lib/__dev__/reminder-permission-selftest.ts",

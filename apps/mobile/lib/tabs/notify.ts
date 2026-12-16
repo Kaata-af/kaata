@@ -282,8 +282,8 @@ async function bootstrap() {
           : link
             ? await notificationPolicyForTab(link)
             : await notificationPolicyForContact();
-      // Reminders still use the OS alert. Shared notices can give a short
-      // foreground cue while the user's optional system banners are off.
+      // Private alarms still use the OS alert. Shared reminders follow the
+      // tab's contact settings, foreground behavior and delivery receipts.
       const closed = await isClosedTabNotice(data).catch(() => false);
       const creditAllowed =
         data?.kind !== "credit_alert" ||
@@ -303,7 +303,12 @@ async function bootstrap() {
         data?.target === "connection" || connection
           ? connection && !!account && data?.recipient_account_id === account
           : true;
-      const viewAllowed = !link || !(await isTabVaultRevoked(link.vault_id));
+      // A shared due notice needs its own contact's settings. Never fall back
+      // to broader global permissions after a sign-out or missing binding.
+      const viewAllowed =
+        (kind !== "shared_due" ||
+          (!!link && (!data?.recipient_account_id || data.recipient_account_id === account))) &&
+        (!link || !(await isTabVaultRevoked(link.vault_id)));
       let allowed =
         creditAllowed &&
         recipientAllowed &&
@@ -614,17 +619,14 @@ export async function presentForegroundInboxNotification(
   await configure(n);
   if (!current()) return false;
   const lifecycle = tabLifecycleNotificationKey(item.kind);
+  const privateKey =
+    item.kind === "shared_due" ? "tab.notify.sharedDue" : "notificationSettings.alert.private";
   const connection = isConnectionNotice(item);
   await n.scheduleNotificationAsync({
     identifier: key,
     content: {
       title: t("tab.notify.fallbackTitle"),
-      body:
-        policy.previews === "full"
-          ? lifecycle
-            ? t(lifecycle)
-            : item.body
-          : t("notificationSettings.alert.private"),
+      body: policy.previews === "full" ? (lifecycle ? t(lifecycle) : item.body) : t(privateKey),
       sound: policy.sound ? "default" : undefined,
       data: {
         notification_id: item.id,

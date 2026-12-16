@@ -105,7 +105,7 @@ function authorization(auth: TabAuth | null): string | null {
 }
 
 async function request<T>(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
   auth: TabAuth | null,
   body?: unknown,
@@ -116,7 +116,7 @@ async function request<T>(
       : auth?.recordingMode;
   if (requestedMode != null && !isTabRecordingMode(requestedMode))
     throw new TabApiError(426, "recording_upgrade_required", "Unknown shared tally recording mode");
-  if (method === "POST" && auth?.recordingKnown === false)
+  if (method !== "GET" && auth?.recordingKnown === false)
     throw new TabApiError(
       503,
       "notification_only_unsupported",
@@ -152,7 +152,7 @@ async function request<T>(
         auth,
         headers,
         controller.signal,
-        method === "POST",
+        method !== "GET",
         requestedMode === "notify_one_way",
       );
     }
@@ -245,6 +245,47 @@ async function request<T>(
       "A response cannot change this shared account's recording mode",
     );
   return payload as T;
+}
+
+export type SharedDueState = {
+  reminder: { entry_id: string; due_at_ms: number } | null;
+  suggested_entry_id?: string;
+  can_set: boolean;
+  can_cancel: boolean;
+};
+
+export type SharedDueChange =
+  | { entry_id: string; due_at_ms: number; expected_due_at_ms: number | null }
+  | { cancel: true; expected_due_at_ms: number };
+
+/** This resource addresses one immutable currency leg and returns no tab snapshot. */
+export async function tabDueReminder(
+  jwt: string,
+  link: TabLink,
+  change?: SharedDueChange,
+): Promise<SharedDueState> {
+  const cancel = change && "cancel" in change;
+  const path = `/v1/tabs/${encodeURIComponent(link.tab_id)}/due-reminder`;
+  const result = await request<SharedDueState>(
+    cancel ? "DELETE" : change ? "PUT" : "GET",
+    cancel ? `${path}?expected_due_at_ms=${change.expected_due_at_ms}` : path,
+    {
+      jwt,
+      role: link.role,
+      recordingMode: link.recording_mode,
+      recordingKnown: link.recording_mode_known !== 0,
+    },
+    cancel ? undefined : change,
+  );
+  if (
+    typeof result?.can_set !== "boolean" ||
+    typeof result.can_cancel !== "boolean" ||
+    (result.suggested_entry_id != null && typeof result.suggested_entry_id !== "string") ||
+    (result.reminder !== null &&
+      (!Number.isSafeInteger(result.reminder?.due_at_ms) || !result.reminder?.entry_id))
+  )
+    throw new TabApiError(503, "invalid_due_reminder", "Invalid shared due reminder");
+  return result;
 }
 
 async function requireJwt(): Promise<TabAuth> {

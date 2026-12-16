@@ -1,10 +1,42 @@
-# Personal customer reminders
+# Customer reminders
+
+## Shared due dates
+
+After someone saves the first regular tally with a joined customer, the
+customer screen can offer **Choose date**. The offer is optional and appears
+at most once per customer, with a 24-hour pause between offers for the same
+account on that device or browser. An opening balance, a second currency,
+a review or a sync on another phone does not trigger it. On mobile a slow
+first save has 30 seconds to sync while the screen is open.
+
+Use **Reminders → Both of us** on mobile or **Set reminder** in shared
+tallies on the web to schedule a single reminder for a currency. Saving the
+tally itself never schedules anything. The chosen time is an instant shared
+by both parties and displayed in each user's local time. Authorized writers
+can change the time. Either side with tally permissions can remove it, including
+the receiving side of a one-way account. A stale edit requires a fresh read.
+
+The server stores one schedule per currency leg, anchored to an outstanding
+tally. At the due time the tally must be recorded or accepted and the balance
+must still be owed in the same direction. A pending repayment that covers
+the balance suppresses delivery. A payoff followed by a new debt does not
+carry the old reminder forward. Disputed or cancelled tallies, closed links,
+settled periods and revoked scheduling permissions also suppress delivery.
+Each leg can send at most one reminder per 24 hours.
+
+The worker writes a **shared_due** inbox notice for each side and queues
+eligible phone alerts. Each recipient's reminder preferences and quiet hours
+apply. The notice opens the shared tally and contains no amount or note.
+Schedule management needs an internet connection and backend migration
+`109_tab_due_reminders.sql`. Deploy the updated service before the clients.
+
+## Personal customer reminders
 
 A reminder is a private task to contact a customer. It never sends a WhatsApp
 message or changes a tally. Any member who can read the customer may set their
 own reminder; it does not require permission to edit the shared kaata.
 
-## Interface
+### Interface
 
 The customer menu opens **Reminders**, where the user chooses one date, a daily
 time, any selected weekdays, or a monthly date and time. Monthly intervals are
@@ -38,7 +70,7 @@ Gregorian months; Gregorian keeps the native picker. Repeating on Shamsi or
 Qamari months, every other week and days 29–31 would need one-shot triggers the
 app refills (and the iOS 64-notice budget); that is an open product decision.
 
-## Privacy and delivery
+### Privacy and delivery
 
 Mobile migration 036 stores reminders separately from signed ledger events. They
 belong to the current account and this physical phone. Signed-out reminders have
@@ -85,7 +117,7 @@ due task remains due after a timezone change. Native scheduling follows platform
 delivery rules; Android delivery does not request exact-alarm permission. Expo Go
 retains the in-app task list but does not schedule these native notices.
 
-## Checks and remaining device QA
+### Checks and remaining device QA
 
 The four reminder selftest suites cover civil-time recurrence in Kabul and New
 York, the actual SQLite migration and access queries, account/device boundaries,

@@ -192,8 +192,10 @@ export async function getTabLinkForPerson(
 
 /** Read a contact's open links together so forms do not query once per currency.
  * Newest relationships come first, matching getTabLinkForPerson's priority. */
-export async function listOpenTabLinksForPerson(personId: string): Promise<TabLink[]> {
-  const vaultId = getActiveVaultIdSyncMaybe();
+export async function listOpenTabLinksForPerson(
+  personId: string,
+  vaultId = getActiveVaultIdSyncMaybe(),
+): Promise<TabLink[]> {
   if (!vaultId) return [];
   const db = await getDb();
   return db.getAllAsync<TabLink>(

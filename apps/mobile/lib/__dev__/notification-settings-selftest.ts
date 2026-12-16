@@ -222,6 +222,8 @@ function policyChecks() {
   // Settlement follows review preferences; relationship events use connections.
   assert.equal(policy.notificationAllowed({ ...defaults, reviews: false }, "settled"), false);
   assert.equal(policy.notificationAllowed({ ...defaults, connections: false }, "settled"), true);
+  assert.equal(policy.notificationAllowed({ ...defaults, reminders: false }, "shared_due"), false);
+  assert.equal(policy.notificationAllowed({ ...defaults, connections: false }, "shared_due"), true);
   for (const kind of [
     "unlinked",
     "friend_requested",
@@ -352,6 +354,11 @@ function policyChecks() {
     assert.equal(policy.notificationAllowed(p, "entry_created", new Date(iso)), allow);
   const night = new Date("2026-10-28T23:30:00Z");
   assert.equal(policy.notificationAllowed(p, "customer_reminder", night), true);
+  assert.equal(
+    policy.notificationAllowed(p, "shared_due", night),
+    false,
+    "a shared due date cannot override the other party's quiet hours",
+  );
   assert.equal(
     policy.notificationAllowed({ ...p, reminders: false }, "customer_reminder", night),
     false,

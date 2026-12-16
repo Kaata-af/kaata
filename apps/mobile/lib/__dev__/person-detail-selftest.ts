@@ -593,6 +593,15 @@ const mocks: Record<string, any> = {
   "../../lib/tabs/link-status": require("../tabs/link-status"),
   "../../lib/tabs/use-invitation-time": { useInvitationTime: () => Date.now() },
   "../../lib/tabs/recording-mode": require("../tabs/recording-mode"),
+  "../../lib/tabs/due-reminder": {
+    ...compileUI("../tabs/due-reminder", {
+      "../auth": {},
+      "../db-tx": {},
+      "./api": {},
+      "./recording-mode": require("../tabs/recording-mode"),
+    }),
+    claimSharedDueOffer: async () => true,
+  },
   "../../lib/recent-entry": {
     takeSavedEntry: () => {
       const taken = justSaved;
@@ -6484,6 +6493,44 @@ async function main() {
   console.log(
     "PASS: confirmed live reviews pulse once; optimistic, hidden and cold decisions stay quiet; decisions made while away are cued on return",
   );
+
+  // The shared offer waits until the first append reaches the server. A
+  // normal focus or a later sync never starts another prompt.
+  fixture(true);
+  markers = [];
+  failed = [];
+  entries = [];
+  const dueOffer = () => nodes(tree).find((n) => n.props.testID === "shared-due-offer");
+  await flush();
+  assert.equal(dueOffer(), undefined);
+  blur();
+  await flush();
+  justSaved = "new-tea";
+  entries = [
+    tally("new-tea", "tea", 5, 300, {
+      tab_id: "tab",
+      kind: "entry",
+      by: "me",
+      seq: 1,
+      status: "pending",
+      local_pending: true,
+    }),
+  ];
+  refocus();
+  await flush();
+  assert.equal(dueOffer(), undefined);
+  review("pending");
+  await flush();
+  assert.ok(dueOffer(), "the first synced shared tally offers a due date");
+  dueOffer()!.props.onPress();
+  await flush();
+  assert.deepEqual(routes.at(-1), {
+    pathname: "/person/[id]/reminders",
+    params: { id: "person", vaultId: "vault", dueTabId: "tab", dueEntryId: "new-tea" },
+  });
+  review("accepted");
+  await flush();
+  assert.equal(dueOffer(), undefined);
 
   // Audit #1: right after a tally is saved, the page offers the WhatsApp ping.
   fixture();

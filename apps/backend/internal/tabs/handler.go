@@ -71,6 +71,10 @@ func noStore(w http.ResponseWriter) {
 // identical for every not-yours / unknown case).
 func mapServiceError(err error) (int, string, string) {
 	switch {
+	case errors.Is(err, errDueReminderChanged):
+		return http.StatusConflict, "due_reminder_changed", err.Error()
+	case errors.Is(err, errInvalidDueReminder):
+		return http.StatusBadRequest, "invalid_body", err.Error()
 	case errors.Is(err, ErrInvalidRemoval):
 		return http.StatusBadRequest, "invalid_removal", err.Error()
 	case errors.Is(err, ErrRemovalIneligible):

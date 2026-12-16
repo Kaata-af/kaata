@@ -376,6 +376,15 @@ func vaultInviteAcceptedBody(locale, actor, vault string) string {
 }
 
 func detailedPushBody(kind, locale, actor string, minor int64, direction, currency, recipient string, canReview bool) string {
+	if kind == "shared_due" {
+		// The original tally amount may differ from the remaining balance.
+		// Identify the other party without claiming that amount is owed.
+		body := pushBodyFor(kind, locale, false)
+		if label := notificationLabel(actor); label != "" {
+			return "\u2068" + label + "\u2069: " + body
+		}
+		return body
+	}
 	if kind == "settled" || kind == "unlinked" {
 		return tabLifecycleBody(kind, locale, actor)
 	}

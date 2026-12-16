@@ -118,6 +118,12 @@
   min-height: 32px;
   text-align: center;
 }
+.shared-due {
+  align-items: center;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #46594c;
+}
 .shared-entry-form,
 .shared-action-confirm {
   margin-top: 18px;

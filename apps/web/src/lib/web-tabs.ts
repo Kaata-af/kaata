@@ -93,6 +93,12 @@ export type WebTabEntryResponse = {
   entry: WebTabEntry;
   duplicate_hint?: { entry_id: string; by: WebTabRole; at_ms: number } | null;
 };
+export type WebDueReminder = {
+  reminder: { entry_id: string; due_at_ms: number } | null;
+  suggested_entry_id?: string;
+  can_set: boolean;
+  can_cancel: boolean;
+};
 export type WebTabGroup = {
   id: string;
   recording_mode: WebTabRecordingMode;
@@ -324,6 +330,7 @@ async function request<T>(
     session: WebSession;
     signal?: AbortSignal;
     body?: unknown;
+    method?: "PUT" | "DELETE";
     tab?: WebTab;
     group?: boolean;
     mutation?: boolean;
@@ -347,7 +354,7 @@ async function request<T>(
       fail("one_way_tallies_unsupported");
   }
   const result = await webRequest<T>(path, {
-    method: options.body === undefined ? "GET" : "POST",
+    method: options.method ?? (options.body === undefined ? "GET" : "POST"),
     headers,
     signal,
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
@@ -412,6 +419,67 @@ function writeAllowed(tab: WebTab, action: keyof WebTabAccess) {
   if (tab.access?.[action] !== true)
     throw new WebApiError("This action is unavailable.", 403, "role_insufficient");
 }
+
+function parseWebDueReminder(raw: unknown): WebDueReminder {
+  const state = object(raw);
+  if (typeof state.can_set !== "boolean" || typeof state.can_cancel !== "boolean") fail();
+  if (
+    state.suggested_entry_id != null &&
+    (typeof state.suggested_entry_id !== "string" || !UUID.test(state.suggested_entry_id))
+  )
+    fail();
+  if (state.reminder !== null) {
+    const reminder = object(state.reminder);
+    if (
+      typeof reminder.entry_id !== "string" ||
+      !UUID.test(reminder.entry_id) ||
+      !revision(reminder.due_at_ms) ||
+      reminder.due_at_ms === 0 ||
+      !Number.isFinite(new Date(reminder.due_at_ms).getTime())
+    )
+      fail();
+  }
+  return state as WebDueReminder;
+}
+
+export async function fetchWebDueReminder(tab: WebTab, signal?: AbortSignal) {
+  parseWebTab(tab);
+  return parseWebDueReminder(
+    await request(`/v1/tabs/${id(tab.id)}/due-reminder`, { session: capture(), tab, signal }),
+  );
+}
+
+// Retain the observed time across edits so an older screen cannot silently
+// replace or cancel a new reminder set by the other party.
+export async function changeWebDueReminder(
+  tab: WebTab,
+  state: WebDueReminder,
+  dueAt: number | null,
+  signal?: AbortSignal,
+) {
+  parseWebTab(tab);
+  parseWebDueReminder(state);
+  const path = `/v1/tabs/${id(tab.id)}/due-reminder`;
+  const expected = state.reminder?.due_at_ms ?? null;
+  const options = { session: capture(), signal, tab, mutation: true };
+  if (dueAt === null) {
+    if (!state.can_cancel || expected === null) fail();
+    return parseWebDueReminder(
+      await request(`${path}?expected_due_at_ms=${expected}`, { ...options, method: "DELETE" }),
+    );
+  }
+  writeAllowed(tab, "append");
+  const entry = state.reminder?.entry_id ?? state.suggested_entry_id;
+  if (!state.can_set || !entry || !revision(dueAt) || dueAt <= Date.now()) fail();
+  return parseWebDueReminder(
+    await request(path, {
+      ...options,
+      method: "PUT",
+      body: { entry_id: entry, due_at_ms: dueAt, expected_due_at_ms: expected },
+    }),
+  );
+}
+
 async function entryAction(
   tab: WebTab,
   path: string,

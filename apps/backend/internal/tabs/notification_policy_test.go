@@ -70,6 +70,7 @@ func TestNotificationPreferencesCategoriesRemainIndependent(t *testing.T) {
 		{"joined", func(p *NotificationPreferences) { p.Connections = false }},
 		{"updated", func(p *NotificationPreferences) { p.Connections = false }},
 		{"customer_reminder", func(p *NotificationPreferences) { p.Reminders = false }},
+		{"shared_due", func(p *NotificationPreferences) { p.Reminders = false }},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			p := legacyNotificationPreferences()
@@ -111,6 +112,9 @@ func TestNotificationQuietHoursUseLocalClockIncludingDST(t *testing.T) {
 	night, _ := time.Parse(time.RFC3339, "2026-10-28T23:30:00Z")
 	if !p.permits("customer_reminder", night) {
 		t.Fatal("explicit reminder exception was ignored")
+	}
+	if p.permits("shared_due", night) {
+		t.Fatal("a shared due date bypassed quiet hours using the personal reminder exception")
 	}
 	p.QuietHours.AllowReminders = false
 	if p.permits("customer_reminder", night) {

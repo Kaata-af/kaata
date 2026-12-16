@@ -182,7 +182,9 @@ function NoticeRow({ item, onPress }: { item: InboxItem; onPress: () => void }) 
             item.kind === "entry_voided" ||
             item.kind === "entry_removal_declined"
           ? "close-outline"
-          : "receipt-outline";
+          : item.kind === "shared_due"
+            ? "alarm-outline"
+            : "receipt-outline";
   return (
     <Pressable
       accessibilityRole="button"

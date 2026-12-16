@@ -26,18 +26,21 @@ import { radius, typography } from "../lib/tokens";
 export function ReminderEditor({
   value,
   busy,
+  oneOffAction,
   onSave,
   onCancel,
 }: {
   value: ReminderSchedule;
   busy: boolean;
+  /** Omit repeat controls for a shared due date and name both recipients. */
+  oneOffAction?: string;
   onSave: (schedule: ReminderSchedule) => void;
   onCancel: () => void;
 }) {
   const rtl = useIsRTL();
   const calendar = useCalendar();
   const [kind, setKind] = useState<"once" | "daily" | "weekly" | "monthly">(
-    value.kind === "weekdays" ? "weekly" : value.kind,
+    oneOffAction ? "once" : value.kind === "weekdays" ? "weekly" : value.kind,
   );
   const [when, setWhen] = useState(
     () =>
@@ -151,30 +154,32 @@ export function ReminderEditor({
   const next = nextReminderOccurrence(schedule, Date.now());
   return (
     <View style={styles.editor}>
-      <View style={[styles.kinds, rowDir(rtl)]} accessibilityRole="radiogroup">
-        {(["once", "daily", "weekly", "monthly"] as const).map((choice) => (
-          <Pressable
-            key={choice}
-            accessibilityRole="radio"
-            accessibilityLabel={t(`reminders.${choice}`)}
-            accessibilityState={{ checked: kind === choice, disabled: busy }}
-            disabled={busy}
-            onPress={() => {
-              setPicker(null);
-              if (choice === "monthly" && when.getDate() > 28)
-                setWhen((previous) => {
-                  const next = new Date(previous);
-                  next.setDate(28);
-                  return next;
-                });
-              setKind(choice);
-            }}
-            style={[styles.choice, kind === choice && styles.selected]}
-          >
-            <Text style={styles.label}>{t(`reminders.${choice}`)}</Text>
-          </Pressable>
-        ))}
-      </View>
+      {!oneOffAction ? (
+        <View style={[styles.kinds, rowDir(rtl)]} accessibilityRole="radiogroup">
+          {(["once", "daily", "weekly", "monthly"] as const).map((choice) => (
+            <Pressable
+              key={choice}
+              accessibilityRole="radio"
+              accessibilityLabel={t(`reminders.${choice}`)}
+              accessibilityState={{ checked: kind === choice, disabled: busy }}
+              disabled={busy}
+              onPress={() => {
+                setPicker(null);
+                if (choice === "monthly" && when.getDate() > 28)
+                  setWhen((previous) => {
+                    const next = new Date(previous);
+                    next.setDate(28);
+                    return next;
+                  });
+                setKind(choice);
+              }}
+              style={[styles.choice, kind === choice && styles.selected]}
+            >
+              <Text style={styles.label}>{t(`reminders.${choice}`)}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       {kind === "weekly" ? (
         <View style={styles.weekdays}>
           <Text style={[styles.caption, textDir(rtl)]}>{t("reminders.weekday")}</Text>
@@ -319,7 +324,7 @@ export function ReminderEditor({
       ) : null}
       <View style={styles.footer}>
         <Button
-          label={t("entry.save")}
+          label={oneOffAction ?? t("entry.save")}
           onPress={() => {
             if (valid) onSave(schedule);
           }}

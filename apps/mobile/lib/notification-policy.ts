@@ -149,7 +149,7 @@ export function notificationAllowed(
 ): boolean {
   if (!policy.enabled) return false;
   const category =
-    kind === "customer_reminder"
+    kind === "customer_reminder" || kind === "shared_due"
       ? "reminders"
       : kind === "credit_alert"
         ? "credit_alerts"
@@ -164,8 +164,10 @@ export function notificationAllowed(
               ? "cancellations"
               : "connections";
   if (!policy[category]) return false;
+  // The quiet-hours exception is only for alarms this user set privately.
+  // A shared reminder may have been scheduled by the other party.
   return (
-    (category === "reminders" && policy.quiet_hours.allow_reminders) ||
+    (kind === "customer_reminder" && policy.quiet_hours.allow_reminders) ||
     !quietNotificationTime(policy, at)
   );
 }

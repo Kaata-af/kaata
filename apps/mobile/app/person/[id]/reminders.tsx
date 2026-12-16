@@ -8,6 +8,8 @@ import { CustomerReminderRow } from "../../../components/CustomerReminderRow";
 import { ReminderEditor } from "../../../components/ReminderEditor";
 import { ReminderPermissionNotice } from "../../../components/ReminderPermissionNotice";
 import { ScreenHeader } from "../../../components/SettingsScreen";
+import { SharedDueReminder } from "../../../components/SharedDueReminder";
+import { Tabs } from "../../../components/Tabs";
 import { useToast } from "../../../components/Toast";
 import { useCalendar } from "../../../lib/calendar";
 import { colors } from "../../../lib/colors";
@@ -27,11 +29,20 @@ import {
   reconcileReminderNotifications,
 } from "../../../lib/reminder-notifications";
 import { nextReminderOccurrence, type ReminderSchedule } from "../../../lib/reminder-schedule";
+import { listOpenTabLinksForPerson } from "../../../lib/tabs/db";
+import { joinedForReminders } from "../../../lib/tabs/due-reminder";
+import type { TabLink } from "../../../lib/tabs/types";
 import { typography } from "../../../lib/tokens";
 import { useCustomerReminders } from "../../../lib/use-customer-reminders";
 
 export default function PersonRemindersScreen() {
-  const params = useLocalSearchParams<{ id: string; vaultId?: string; reminderId?: string }>(),
+  const params = useLocalSearchParams<{
+      id: string;
+      vaultId?: string;
+      reminderId?: string;
+      dueTabId?: string;
+      dueEntryId?: string;
+    }>(),
     router = useRouter(),
     rtl = useIsRTL(),
     toast = useToast();
@@ -39,6 +50,10 @@ export default function PersonRemindersScreen() {
   const state = useCustomerReminders(vaultId ?? undefined, params.id);
   useCalendar();
   const binding = `${reminderOwnerScope()}:${getInstallIdSync()}`;
+  const [selectedTab, setSelectedTab] = useState<string | null>(params.dueTabId ?? null);
+  const [shared, setShared] = useState<{ binding: string; links: TabLink[] } | null>(null);
+  const links = shared?.binding === binding ? shared.links : [];
+  const activeLink = links.find((link) => link.tab_id === selectedTab);
   const [editorState, setEditor] = useState<{
     binding: string;
     id?: string;
@@ -54,17 +69,30 @@ export default function PersonRemindersScreen() {
     initialized = useRef<string | null>(null);
   const focused = useRef(false),
     focusGeneration = useRef(0);
+  const setSharedBusy = useCallback((value: boolean) => {
+    working.current = value;
+    if (mounted.current) setBusy(value);
+  }, []);
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
       focusGeneration.current++;
+      const generation = focusGeneration.current;
+      if (vaultId && binding.startsWith("account:")) {
+        void listOpenTabLinksForPerson(params.id, vaultId)
+          .then((rows) => rows.filter(joinedForReminders))
+          .catch(() => [])
+          .then((links) => {
+            if (generation === focusGeneration.current) setShared({ binding, links });
+          });
+      } else setShared({ binding, links: [] });
       const back = BackHandler.addEventListener("hardwareBackPress", () => working.current);
       return () => {
         focused.current = false;
         focusGeneration.current++;
         back.remove();
       };
-    }, []),
+    }, [binding, params.id, vaultId]),
   );
   useEffect(() => {
     mounted.current = true;
@@ -194,8 +222,6 @@ export default function PersonRemindersScreen() {
         backDisabled={busy}
       />
       <ScrollView contentContainerStyle={styles.body}>
-        <Text style={[styles.hint, textDir(rtl)]}>{t("reminders.personal")}</Text>
-        <ReminderPermissionNotice isRTL={rtl} />
         {!state.loaded ? (
           <ActivityIndicator color={colors.textDefault} />
         ) : state.failed ? (
@@ -213,54 +239,94 @@ export default function PersonRemindersScreen() {
         ) : (
           <>
             <Text style={[styles.customer, textDir(rtl)]}>{state.customer.name}</Text>
-            {editor ? (
-              <ReminderEditor
-                key={`${binding}:${editor.id ?? "new"}`}
-                value={editor.value}
-                busy={busy}
-                onSave={(value) => void save(value)}
-                onCancel={() => {
-                  setError(null);
-                  setEditor(null);
+            {links.length || selectedTab ? (
+              <Tabs
+                tabs={[
+                  { key: "private", label: t("sharedDue.personal") },
+                  { key: "shared", label: t("sharedDue.both") },
+                ]}
+                value={selectedTab ? "shared" : "private"}
+                onChange={(mode) => {
+                  if (busy || working.current) return;
+                  setSelectedTab(
+                    mode === "private" ? null : ((activeLink ?? links[0])?.tab_id ?? null),
+                  );
                 }}
               />
+            ) : null}
+            <ReminderPermissionNotice isRTL={rtl} />
+            {selectedTab ? (
+              activeLink ? (
+                <SharedDueReminder
+                  key={`${binding}:${activeLink.tab_id}`}
+                  link={activeLink}
+                  links={links}
+                  initialEntryId={params.dueTabId === selectedTab ? params.dueEntryId : undefined}
+                  busy={busy}
+                  setBusy={setSharedBusy}
+                  onChoose={setSelectedTab}
+                  onCancel={() => router.back()}
+                />
+              ) : shared?.binding !== binding ? (
+                <ActivityIndicator color={colors.textDefault} />
+              ) : (
+                <Text style={[styles.hint, textDir(rtl)]}>{t("sharedDue.unavailable")}</Text>
+              )
             ) : (
-              <Button
-                label={t("reminders.add")}
-                icon="add-outline"
-                onPress={() => {
-                  setError(null);
-                  setEditor({ binding, value: { kind: "once", at: Date.now() + 3_600_000 } });
-                }}
-                disabled={busy}
-                fullWidth
-              />
+              <>
+                <Text style={[styles.hint, textDir(rtl)]}>{t("reminders.personal")}</Text>
+                {editor ? (
+                  <ReminderEditor
+                    key={`${binding}:${editor.id ?? "new"}`}
+                    value={editor.value}
+                    busy={busy}
+                    onSave={(value) => void save(value)}
+                    onCancel={() => {
+                      setError(null);
+                      setEditor(null);
+                    }}
+                  />
+                ) : (
+                  <Button
+                    label={t("reminders.add")}
+                    icon="add-outline"
+                    onPress={() => {
+                      setError(null);
+                      setEditor({ binding, value: { kind: "once", at: Date.now() + 3_600_000 } });
+                    }}
+                    disabled={busy}
+                    fullWidth
+                  />
+                )}
+                {state.rows.map((row) => (
+                  <CustomerReminderRow
+                    key={row.id}
+                    reminder={row}
+                    now={state.now}
+                    busy={busy}
+                    onDone={() => void complete(row)}
+                    onEdit={() => edit(row)}
+                    onRemove={() => setRemoving({ binding, row })}
+                  />
+                ))}
+              </>
             )}
-            {state.rows.map((row) => (
-              <CustomerReminderRow
-                key={row.id}
-                reminder={row}
-                now={state.now}
-                busy={busy}
-                onDone={() => void complete(row)}
-                onEdit={() => edit(row)}
-                onRemove={() => setRemoving({ binding, row })}
-              />
-            ))}
           </>
         )}
-        {error ? (
+        {error && !selectedTab ? (
           <Text style={[styles.error, textDir(rtl)]} accessibilityLiveRegion="polite">
             {error}
           </Text>
         ) : null}
-        <Button
-          variant="secondary"
-          label={t("reminders.all")}
-          onPress={() => router.push({ pathname: "/reminders", params: { view: "all" } })}
-          disabled={busy}
-          fullWidth
-        />
+        {!selectedTab ? (
+          <Button
+            variant="secondary"
+            label={t("reminders.all")}
+            onPress={() => router.push({ pathname: "/reminders", params: { view: "all" } })}
+            disabled={busy}
+            fullWidth
+          />
+        ) : null}
       </ScrollView>
       <ConfirmDialog
         visible={removing != null}

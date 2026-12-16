@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WebTab, WebTabEntry, WebTabResponse, WebTabSettlement } from "../../lib/web-tabs";
 import {
+  claimSharedDueOffer,
+  isFirstSharedTally,
+  sharedDueTimestamp,
   sharedDirectionFor,
   sharedAccountCanStart,
   sharedContactActive,
@@ -74,6 +77,50 @@ test("shared transfers reverse correctly for party B", () => {
   assert.equal(sharedDirectionFor("a", "payment"), "b_to_a");
   assert.equal(sharedDirectionFor("b", "debt"), "b_to_a");
   assert.equal(sharedDirectionFor("b", "payment"), "a_to_b");
+});
+
+test("only a freshly saved first tally earns an offer across all shared periods and currencies", () => {
+  const opening = { ...entry, id: "opening", kind: "opening" } as WebTabEntry;
+  const current = { tab, entries: [opening, { ...entry, created_by: tab.you }], full: true };
+  assert.equal(isFirstSharedTally([current], entry.id), true);
+  assert.equal(isFirstSharedTally([{ ...current, entries: [entry] }], entry.id), false);
+  assert.equal(isFirstSharedTally([current], ""), false);
+  assert.equal(isFirstSharedTally([current], opening.id), false);
+  assert.equal(isFirstSharedTally([{ ...current, full: false }], entry.id), false);
+  const prior = {
+    tab: { ...tab, closed_at_ms: 1, currency: "USD" },
+    entries: [{ ...entry, id: "old", voided_by_entry_id: "void" }],
+    full: true,
+  };
+  assert.equal(isFirstSharedTally([current, prior], entry.id), false);
+});
+
+test("the browser offers at most once a day per signed-in account", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const values = new Map<string, string>();
+  const localStorage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage } });
+  try {
+    assert.equal(claimSharedDueOffer("me", 1), true);
+    assert.equal(claimSharedDueOffer("me", 86_400_000), false);
+    assert.equal(claimSharedDueOffer("other", 2), true);
+    assert.equal(claimSharedDueOffer("me", 86_400_001), true);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("local reminder times must be real, future times", () => {
+  const stamp = new Date(2050, 0, 15, 13, 30).getTime();
+  assert.equal(sharedDueTimestamp("2050-01-15T13:30", stamp - 1), stamp);
+  assert.equal(sharedDueTimestamp("2050-01-15T13:30", stamp), null);
+  assert.equal(sharedDueTimestamp("2050-02-31T13:30", stamp), null);
+  assert.equal(sharedDueTimestamp("", stamp), null);
 });
 
 test("only peer proposals can be reviewed and accepted/disputed decisions stay final", () => {

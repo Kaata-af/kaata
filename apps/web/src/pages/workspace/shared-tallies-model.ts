@@ -6,7 +6,8 @@ import type {
   WebTabSettlement,
 } from "../../lib/web-tabs";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
-import { csvCell, minorUnits } from "./model";
+import { readWebBrowserValue, writeWebBrowserValue } from "../../lib/web-browser-storage";
+import { csvCell, localDateValue, localTimeValue, minorUnits } from "./model";
 import type { SharedTalliesCopy } from "./shared-tallies-copy";
 
 export function sharedContactActive(
@@ -24,6 +25,55 @@ export function sharedAccountCanStart(person: Pick<WebPerson, "shared" | "read_o
 export function sharedDirectionFor(role: WebTabRole, type: "debt" | "payment") {
   const source = type === "debt" ? role : role === "a" ? "b" : "a";
   return source === "a" ? ("a_to_b" as const) : ("b_to_a" as const);
+}
+
+// The local append supplies the only ID that can earn an offer. Include old
+// periods, other currencies and cancelled tallies when checking for prior use.
+export function isFirstSharedTally(periods: WebTabResponse[], savedID: string) {
+  if (!savedID) return false;
+  let found = false;
+  for (const period of periods) {
+    if (!period.full) return false;
+    for (const entry of period.entries) {
+      if (entry.kind !== "entry") continue;
+      if (
+        entry.id !== savedID ||
+        found ||
+        entry.created_by !== period.tab.you ||
+        entry.voided_by_entry_id != null ||
+        entry.status === "disputed"
+      )
+        return false;
+      found = true;
+    }
+  }
+  return found;
+}
+
+export function claimSharedDueOffer(accountID: string, now = Date.now()) {
+  // No contact names, contact IDs or balances in storage. The shared history
+  // enforces once per person, this timestamp limits prompts across people.
+  const key = `kaata_web_due_offer_v1:${accountID}`;
+  try {
+    const last = readWebBrowserValue(key);
+    if (last && now - Number(last) < 86_400_000) return false;
+    writeWebBrowserValue(key, String(now));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function sharedDueTimestamp(value: string, now = Date.now()) {
+  const stamp = new Date(value).getTime();
+  // Reject browser normalization of nonexistent dates and daylight-saving gaps.
+  if (
+    !Number.isFinite(stamp) ||
+    stamp <= now ||
+    `${localDateValue(stamp)}T${localTimeValue(stamp)}` !== value
+  )
+    return null;
+  return stamp;
 }
 
 export function sharedEntryActions(tab: WebTab, entry: WebTabEntry, throughSeq: number) {

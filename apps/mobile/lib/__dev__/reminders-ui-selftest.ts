@@ -88,15 +88,23 @@ async function editorTests() {
     "../lib/tokens": tokens,
   });
   const at = new Date(2026, 10, 1, 10, 15).getTime();
+  let oneOffAction: string | undefined;
   const render = () =>
     hooks.render(() =>
       ReminderEditor({
         value: { kind: "once", at },
+        oneOffAction,
         busy,
         onSave: (s: any) => saves.push(s),
         onCancel() {},
       }),
     );
+  oneOffAction = "sharedDue.save";
+  render();
+  assert.equal(label(hooks.tree, "reminders.daily"), undefined);
+  assert.equal(label(hooks.tree, "reminders.monthly"), undefined);
+  assert.ok(label(hooks.tree, "sharedDue.save"));
+  oneOffAction = undefined;
   render();
   label(hooks.tree, "reminders.time").props.onPress();
   assert.equal(requests[0].mode, "time");
@@ -314,6 +322,10 @@ function screenFixture(global = false) {
       [prefix + "components/ConfirmDialog"]: { ConfirmDialog: "Confirm" },
       [prefix + "components/CustomerReminderRow"]: { CustomerReminderRow: "Row" },
       [prefix + "components/ReminderEditor"]: { ReminderEditor: "Editor" },
+      [prefix + "components/SharedDueReminder"]: { SharedDueReminder: "SharedDue" },
+      [prefix + "components/Tabs"]: { Tabs: "Tabs" },
+      [prefix + "lib/tabs/db"]: { listOpenTabLinksForPerson: async () => [] },
+      [prefix + "lib/tabs/due-reminder"]: { joinedForReminders: () => true },
       [prefix + "components/ReminderPermissionNotice"]: {
         ReminderPermissionNotice: "PermissionNotice",
       },
@@ -924,9 +936,88 @@ function formatTests() {
   assert.equal(format.reminderMonthlyDate(new Date(2026, 9, 12, 9).getTime()), "12 Oct");
 }
 
+async function sharedEditorTests() {
+  const hooks = uiHooks(),
+    focus = focusBoundary(hooks);
+  const calls: any[] = [];
+  const link = { tab_id: "afn-tab", currency: "AFN" };
+  const eligible = {
+    can_set: true,
+    can_cancel: false,
+    reminder: null,
+    suggested_entry_id: "entry",
+  };
+  const { SharedDueReminder } = compileUI("../../components/SharedDueReminder", {
+    "react/jsx-runtime": jsxRuntime,
+    react: hooks.react,
+    "expo-router": focus,
+    "react-native": primitives,
+    "../lib/colors": { colors },
+    "../lib/db-tx": { getSessionAccountIdSync: () => "self" },
+    "../lib/direction": direction,
+    "../lib/format": { formatTimestamp: String },
+    "../lib/i18n": { t: (key: string) => key },
+    "../lib/tabs/errors": { TabApiError: Error },
+    "../lib/tabs/due-reminder": {
+      sharedDueRequest: async (_: unknown, current: () => boolean, change?: any) => {
+        assert.ok(current());
+        if (!change) return eligible;
+        calls.push(change);
+        return change.cancel ? eligible : { ...eligible, can_cancel: true, reminder: change };
+      },
+    },
+    "../lib/tokens": tokens,
+    "./Button": { Button: "Button" },
+    "./ConfirmDialog": { ConfirmDialog: "Confirm" },
+    "./CurrencySelector": { CurrencySelector: "CurrencySelector" },
+    "./ReminderEditor": { ReminderEditor: "Editor" },
+    "./Toast": { useToast: () => ({ push() {} }) },
+  });
+  const setBusy = () => {};
+  const render = () =>
+    hooks.render(() =>
+      SharedDueReminder({
+        link,
+        links: [link],
+        initialEntryId: "entry",
+        setBusy,
+        busy: false,
+      }),
+    );
+  render();
+  await settleUI();
+  render();
+  assert.equal(calls.length, 0, "opening the offer schedules nothing");
+  const editor = find(hooks.tree, "Editor").props;
+  assert.equal(editor.oneOffAction, "sharedDue.save");
+  editor.onSave({ kind: "once", at: Date.now() - 1 });
+  assert.equal(calls.length, 0);
+  const due = Date.now() + 600_000;
+  editor.onSave({ kind: "once", at: due });
+  editor.onSave({ kind: "once", at: due });
+  await settleUI();
+  render();
+  assert.deepEqual(calls, [{ entry_id: "entry", due_at_ms: due, expected_due_at_ms: null }]);
+  label(hooks.tree, "reminders.edit").props.onPress();
+  render();
+  find(hooks.tree, "Editor").props.onSave({ kind: "once", at: due + 600_000 });
+  await settleUI();
+  render();
+  assert.equal(calls.at(-1)?.expected_due_at_ms, due);
+  label(hooks.tree, "reminders.remove").props.onPress();
+  render();
+  assert.equal(calls.length, 2, "cancellation requires confirmation");
+  find(hooks.tree, "Confirm").props.onConfirm();
+  await settleUI();
+  render();
+  assert.deepEqual(calls.at(-1), { cancel: true, expected_due_at_ms: due + 600_000 });
+  hooks.unmount();
+}
+
 async function main() {
   formatTests();
   await editorTests();
+  await sharedEditorTests();
   await screenTests();
   await hookTests();
   await openTests();

@@ -4,9 +4,11 @@ import { clearWebSession } from "./web-auth";
 import type { WebLedger, WebPerson } from "./web-ledger";
 import {
   appendWebTabEntry,
+  changeWebDueReminder,
   createWebTabGroup,
   closeWebSharedAccount,
   disputeWebTabEntry,
+  fetchWebDueReminder,
   fetchWebTab,
   findWebSharedInvitationContact,
   joinWebSharedInvitation,
@@ -155,6 +157,59 @@ test("full reads send the resolved party and reject mismatched or partial histor
       full: true,
     }),
   );
+});
+test("shared reminders use the observed time and allow one-way recipients to stop them", async () => {
+  const due = Date.now() + 3_600_000;
+  const later = due + 60_000;
+  const fresh = { reminder: null, can_set: true, can_cancel: false, suggested_entry_id: ENTRY };
+  const saved = { ...fresh, reminder: { entry_id: ENTRY, due_at_ms: due }, can_cancel: true };
+  const viewer = tab({
+    you: "b",
+    recording_mode: "notify_one_way",
+    access: { ...tab().access!, append: false },
+  });
+  const calls: string[] = [];
+  globalThis.fetch = (async (url, init) => {
+    if (String(url).endsWith("capabilities"))
+      return Response.json({
+        multi_currency: true,
+        notification_only_tallies: true,
+        one_way_tallies: true,
+      });
+    calls.push(String(init?.method));
+    const party = new Headers(init?.headers).get("X-Kaata-Party");
+    if (init?.method === "DELETE") {
+      assert.equal(party, "b");
+      assert.ok(String(url).endsWith(`/v1/tabs/${TAB}/due-reminder?expected_due_at_ms=${later}`));
+      assert.equal(init.body, undefined);
+      return Response.json({ ...fresh, can_set: false });
+    }
+    assert.equal(party, "a");
+    assert.ok(String(url).endsWith(`/v1/tabs/${TAB}/due-reminder`));
+    if (init?.method === "GET") return Response.json(fresh);
+    const edit = calls.length === 3;
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      entry_id: ENTRY,
+      due_at_ms: edit ? later : due,
+      expected_due_at_ms: edit ? due : null,
+    });
+    return Response.json(
+      edit ? { ...saved, reminder: { entry_id: ENTRY, due_at_ms: later } } : saved,
+    );
+  }) as typeof fetch;
+  const initial = await fetchWebDueReminder(tab());
+  await assert.rejects(changeWebDueReminder(tab(), initial, Date.now() - 1));
+  await assert.rejects(changeWebDueReminder(tab(), initial, null));
+  const current = await changeWebDueReminder(tab(), initial, due);
+  const updated = await changeWebDueReminder(
+    tab(),
+    { ...current, suggested_entry_id: PERSON },
+    later,
+  );
+  await assert.rejects(changeWebDueReminder(viewer, updated, later));
+  const stopped = await changeWebDueReminder(viewer, { ...updated, can_set: false }, null);
+  assert.equal(stopped.reminder, null);
+  assert.deepEqual(calls, ["GET", "PUT", "PUT", "DELETE"]);
 });
 test("each financial mutation probes capabilities before sending the stable entry ID", async () => {
   const calls: string[] = [];

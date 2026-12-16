@@ -779,12 +779,13 @@ async function main() {
       shown("accepted", { tab_id: TAB, entry_id: ENTRY, kind: "entry_accepted" }),
       shown("rejected", { tab_id: TAB, entry_id: ENTRY2, kind: "entry_rejected" }),
       shown("metadata", { tab_id: TAB, kind: "updated" }),
+      shown("due", { tab_id: TAB, entry_id: ENTRY, kind: "shared_due" }),
       shown("reminder", { tab_id: TAB, kind: "customer_reminder" }),
       shown("other", { unrelated: true }),
     ];
     emitApplied({ tabId: TAB, origin: "local", changes: [] });
     await settled();
-    assert.deepEqual(dismissed, ["created", "metadata"]);
+    assert.deepEqual(dismissed, ["created", "metadata", "due"]);
     assert.deepEqual(
       inboxMarks,
       [],
@@ -859,6 +860,49 @@ async function main() {
       });
       assert.equal(cues.length, 1, "no additional app cue for system alerts or own notices");
     }
+  });
+  await test("shared reminders use tab permissions and one receipt without review actions", async () => {
+    granted = true;
+    deliveryPolicy.foreground = true;
+    deliveryPolicy.previews = "private";
+    deliveryPolicy.connections = false;
+    deliveryPolicy.sound = false;
+    const item = {
+      ...payload,
+      id: "909",
+      role: "b" as const,
+      kind: "shared_due",
+      body: "Customer name",
+      created_at_ms: Date.now(),
+      read: false,
+    };
+    assert.equal(
+      await notify.presentForegroundInboxNotification(item, deliveryPolicy, () => true),
+      true,
+    );
+    const { content, trigger } = scheduled[0];
+    assert.equal(content.body, "tab.notify.sharedDue");
+    assert.equal(content.categoryIdentifier, undefined);
+    assert.equal(trigger.channelId, "tab-updates-s0-v1");
+    const show = async (data: unknown) =>
+      handler.handleNotification(response("default", data).notification);
+    links = [];
+    assert.equal((await show(item)).shouldShowBanner, false, "no matching contact");
+    links = [link];
+    assert.equal((await show({ ...item, recipient_account_id: "other" })).shouldShowBanner, false);
+    deliveryPolicy.reminders = false;
+    assert.equal((await show(item)).shouldShowBanner, false);
+    deliveryPolicy.reminders = true;
+    const banner = await show(content.data);
+    assert.equal(banner.shouldShowBanner, true);
+    assert.equal(banner.shouldPlaySound, false);
+    assert.equal(
+      (await show(item)).shouldShowBanner,
+      false,
+      "remote retry after foreground notice",
+    );
+    await task({ data: response("tab-accept", item) });
+    assert.equal(queued.size, 0);
   });
   await test("closed relationships suppress new work but deliver terminal outcomes once", async () => {
     state.currentState = "background";

@@ -34,7 +34,9 @@ import {
   money,
 } from "./model";
 import { sharedTalliesCopy, type SharedTalliesCopy } from "./shared-tallies-copy";
+import { SharedDueReminder } from "./SharedDueReminder";
 import {
+  isFirstSharedTally,
   sharedDirectionFor,
   sharedAccountCanStart,
   sharedContactActive,
@@ -110,6 +112,19 @@ export function SharedTallies({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [entryType, setEntryType] = useState<"debt" | "payment" | null>(null);
+  const [savedEntryID, setSavedEntryID] = useState("");
+  // A slow or temporarily unavailable reminder endpoint must not surface a
+  // prompt minutes later or when the user returns to this browser tab.
+  useEffect(() => {
+    if (!savedEntryID) return;
+    const forget = () => setSavedEntryID("");
+    const timer = window.setTimeout(forget, 30_000);
+    document.addEventListener("visibilitychange", forget);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", forget);
+    };
+  }, [savedEntryID]);
   const [action, setAction] = useState<ReviewAction | null>(null);
   const [reason, setReason] = useState("");
   const [invitation, setInvitation] = useState("");
@@ -200,6 +215,12 @@ export function SharedTallies({
     choices.at(-1);
   const tab = selected?.tab;
   const access = tab?.access;
+  const joined =
+    !!tab &&
+    tab.closed_at_ms == null &&
+    !tab.unjoined_invitation &&
+    tab.parties.a.bound &&
+    tab.parties.b.bound;
   const mutationActive = sharedContactActive(ledger, person);
   const unavailable = !online || busy || loading || readError || !mutationActive;
   const formatter = useMemo(
@@ -334,6 +355,7 @@ export function SharedTallies({
                 disabled={busy || !!entryType || !!action}
                 onValueChange={(value) => {
                   setCurrency(value);
+                  setSavedEntryID("");
                   setPeriodID("");
                   setError("");
                 }}
@@ -352,6 +374,7 @@ export function SharedTallies({
                 disabled={busy || !!entryType || !!action}
                 onValueChange={(value) => {
                   setPeriodID(value);
+                  setSavedEntryID("");
                   setError("");
                 }}
               />
@@ -389,6 +412,7 @@ export function SharedTallies({
                 variant="brand"
                 disabled={unavailable || !!entryType || !!action}
                 onClick={() => {
+                  setSavedEntryID("");
                   setEntryType("debt");
                   setError("");
                 }}
@@ -400,6 +424,7 @@ export function SharedTallies({
                 variant="outline"
                 disabled={unavailable || !!entryType || !!action}
                 onClick={() => {
+                  setSavedEntryID("");
                   setEntryType("payment");
                   setError("");
                 }}
@@ -422,10 +447,36 @@ export function SharedTallies({
               }}
               onSave={async (request) => {
                 const saved = await mutate((signal) => appendWebTabEntry(tab!, request, signal));
-                if (saved && current()) setEntryType(null);
+                if (saved && current()) {
+                  setEntryType(null);
+                  if (joined && !document.hidden) setSavedEntryID(request.id);
+                }
               }}
             />
           )}
+          {online &&
+            !readError &&
+            mutationActive &&
+            !entryType &&
+            !action &&
+            joined &&
+            selected.entries.some(
+              (entry) =>
+                entry.kind === "entry" &&
+                entry.seq > throughSeq &&
+                !entry.voided_by_entry_id &&
+                entry.status !== "disputed",
+            ) && (
+              <SharedDueReminder
+                key={`${tab.id}:${tab.you}`}
+                tab={tab}
+                disabled={unavailable}
+                firstEntryID={isFirstSharedTally(periods, savedEntryID) ? savedEntryID : ""}
+                onOfferChecked={() => setSavedEntryID("")}
+                date={date}
+                mutate={mutate}
+              />
+            )}
           {error && (
             <p className="shared-error" role="alert">
               {error}

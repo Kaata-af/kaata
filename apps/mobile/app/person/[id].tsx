@@ -178,6 +178,7 @@ import { useMembersCount } from "../../lib/use-vault-summary";
 import { tallyScrollTarget } from "../../lib/tally-viewport";
 import { compareTallyReviews, type ReviewSnapshot } from "../../lib/tally-review-feedback";
 import { takeSavedEntry } from "../../lib/recent-entry";
+import { claimSharedDueOffer, firstSharedTally } from "../../lib/tabs/due-reminder";
 import { reminderOwnerScope } from "../../lib/customer-reminders";
 import { useReminderPing } from "../../lib/use-reminder-ping";
 import type { Entry, PersonWithBalance, Self } from "../../lib/types";
@@ -850,6 +851,13 @@ export default function PersonDetailScreen() {
   // Offer a ping after a new tally or an in-app reminder View. Native taps
   // start the flow directly, so don't flash the manual nudge during loading.
   const [pingNudge, setPingNudge] = useState(false);
+  const [dueCandidate, setDueCandidate] = useState<{
+    scope: string;
+    entryId: string;
+    link: TabLink;
+    expires: number;
+  } | null>(null);
+  const [offeredEntry, setOfferedEntry] = useState<string | null>(null);
   useEffect(() => {
     if (reminderActionKey) setPingNudge(false);
     else if (reminderId) setPingNudge(true);
@@ -2187,15 +2195,22 @@ export default function PersonDetailScreen() {
       setEntryCurrencies({ scope, codes: writableCurrencies });
       setEntries(list);
       // Reveal a newly saved tally even if the previous filter would hide it.
-      if (takeSavedEntry(id)) {
+      const savedId = focused.current ? takeSavedEntry(id) : null;
+      if (savedId) {
         if (searchingRef.current) {
           setSearchQuery("");
           setDateRange(null);
           setTallyView({ scope, filter: DEFAULT_TALLY_LIST_FILTER });
         }
-        // The moment a customer should hear about a tally is right after it
-        // is written: offer the WhatsApp ping then (audit #1).
-        setPingNudge(true);
+        // Only an actual save can seed the offer. A slow first sync can
+        // finish on this screen, but a later visit must not bring it back.
+        const shared = firstSharedTally(savedId, list, periods);
+        setDueCandidate(
+          shared && shared.vault_id === vault && account
+            ? { scope, entryId: savedId, link: shared, expires: Date.now() + 30_000 }
+            : null,
+        );
+        setPingNudge(!list.find((entry) => entry.id === savedId)?.tab);
       }
       if (epoch === reviewEpoch.current && focused.current && AppState.currentState === "active") {
         const { snapshot, changes } = compareTallyReviews(reviewSnapshot.current, list);
@@ -2271,6 +2286,33 @@ export default function PersonDetailScreen() {
     }
   }, [id, selectedCurrency]);
 
+  const focused = useRef(false);
+  const dueReady =
+    dueCandidate != null &&
+    dueCandidate.scope === flowScope &&
+    firstSharedTally(dueCandidate.entryId, entries, currencyPeriods)?.tab_id ===
+      dueCandidate.link.tab_id &&
+    !entries.find((entry) => entry.id === dueCandidate.entryId)?.tab?.local_pending;
+  useEffect(() => {
+    if (!dueCandidate || !dueReady) return;
+    let active = true;
+    const current = () =>
+      active &&
+      focused.current &&
+      screenIsCurrent() &&
+      AppState.currentState === "active" &&
+      Date.now() < dueCandidate.expires;
+    void claimSharedDueOffer(dueCandidate.link, dueCandidate.entryId, current)
+      .then((show) => {
+        if (show && current()) setOfferedEntry(dueCandidate.entryId);
+      })
+      .catch(() => {
+        // Offline or an older server: never interrupt a successful save.
+      });
+    return () => {
+      active = false;
+    };
+  }, [dueCandidate, dueReady, screenIsCurrent]);
   // "Handled means read" (lib/tabs/inbox-reads.ts markTabNoticesSeen), this
   // screen's share of it: with a linked contact's rows on screen, its
   // notices up to the applied rev are handled. `focused` is navigation focus
@@ -2280,7 +2322,6 @@ export default function PersonDetailScreen() {
   // after the user left, or while the app is in the background, marks
   // nothing they never saw. `latestLink` (above) is what load() last found,
   // for the return-to-foreground mark.
-  const focused = useRef(false);
   const seen = useCallback((tl: TabLink | null) => {
     // Filtered tallies are not read until the full ledger is visible again.
     if (searchingRef.current) return;
@@ -2335,12 +2376,14 @@ export default function PersonDetailScreen() {
         if (state === "active") {
           seen(latestLink.current);
           void load();
-        }
+        } else setDueCandidate(null);
       });
       return () => {
         active = false;
         stopWatch.forEach((stop) => stop());
         focused.current = false;
+        setDueCandidate(null);
+        setOfferedEntry(null);
         reviewEpoch.current++;
         reviewSnapshot.current = null;
         setReviewHighlights(new Map());
@@ -3827,6 +3870,49 @@ export default function PersonDetailScreen() {
                         }
                       </CustomerBalanceCarousel>
                     </View>
+                    {dueReady &&
+                    dueCandidate &&
+                    offeredEntry === dueCandidate.entryId &&
+                    !selecting ? (
+                      <View style={[styles.pingNudge, rowDir(isRTL)]}>
+                        <Ionicons name="alarm-outline" size={18} color={colors.textEmphasis} />
+                        <Pressable
+                          testID="shared-due-offer"
+                          accessibilityRole="button"
+                          style={[styles.dueOffer, rowDir(isRTL)]}
+                          onPress={() => {
+                            if (!screenIsCurrent() || selectionBusyRef.current) return;
+                            setDueCandidate(null);
+                            dismissSearchKeyboard();
+                            router.push({
+                              pathname: "/person/[id]/reminders",
+                              params: {
+                                id: person.id,
+                                vaultId: dueCandidate.link.vault_id,
+                                dueTabId: dueCandidate.link.tab_id,
+                                dueEntryId: dueCandidate.entryId,
+                              },
+                            });
+                          }}
+                        >
+                          <Text style={[styles.pingNudgeText, textDir(isRTL)]}>
+                            {t("sharedDue.offer", {
+                              currency: getCurrencyLabel(dueCandidate.link.currency),
+                            })}
+                          </Text>
+                          <Text style={styles.dueAction}>{t("sharedDue.chooseDate")}</Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={t("common.notNow")}
+                          onPress={() => setDueCandidate(null)}
+                          hitSlop={10}
+                          style={styles.pingNudgeClose}
+                        >
+                          <Ionicons name="close" size={18} color={colors.textSubtle} />
+                        </Pressable>
+                      </View>
+                    ) : null}
                     {pingNudge && person.phone && !link && entries.length > 0 && !pinging ? (
                       <View style={[styles.pingNudge, rowDir(isRTL)]}>
                         <Ionicons name="logo-whatsapp" size={18} color={colors.textEmphasis} />
@@ -4983,6 +5069,13 @@ const styles = StyleSheet.create({
   },
   pingNudgeSendText: { fontFamily: fonts.sansSemi, fontSize: 13, color: colors.textInverted },
   pingNudgeClose: { padding: 4 },
+  dueOffer: { flex: 1, gap: 10, alignItems: "center", minHeight: 44 },
+  dueAction: {
+    fontFamily: fonts.sansSemi,
+    fontSize: 13,
+    color: colors.textEmphasis,
+    flexShrink: 1,
+  },
   unsyncedNote: {
     fontSize: 12,
     fontFamily: fonts.sansRegular,

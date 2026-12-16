@@ -157,6 +157,8 @@ type pushEvent struct {
 	// A group mutation changes every currency leg, but represents one action.
 	// Secondary legs still advance their revisions without duplicate alerts.
 	Suppress bool
+	// Background reminders still produce durable history when push is off.
+	InboxOnly bool
 }
 
 func (p Party) actorAccount() *string {
@@ -185,10 +187,11 @@ func queuePush(ctx context.Context, tx pgx.Tx, tabID, actor string, rev int64, e
 	// Also persist when no device has granted push permission. A delivery job
 	// can expire or be deleted without erasing the user's notification history.
 	_, err := tx.Exec(ctx, `INSERT INTO tab_notifications(tab_id,rev,recipient_role,event_kind,entry_id,actor_label,actor_account_id,actor_install_id)
- SELECT $1::uuid,$2,CASE WHEN $3='a' THEN 'b' ELSE 'a' END,$4,NULLIF($5,'')::uuid,COALESCE((SELECT COALESCE(display_name, name) FROM accounts WHERE id=$6::uuid),''),$6::uuid,$7::uuid
+ SELECT $1::uuid,$2,CASE WHEN $3='a' THEN 'b' ELSE 'a' END,$4,NULLIF($5,'')::uuid,
+ CASE WHEN $4='shared_due' THEN label ELSE COALESCE((SELECT COALESCE(display_name, name) FROM accounts WHERE id=$6::uuid),'') END,$6::uuid,$7::uuid
  FROM tab_parties WHERE tab_id=$1::uuid AND role=$3 ON CONFLICT DO NOTHING`,
 		tabID, rev, actor, event.Kind, event.EntryID, event.ActorAccountID, event.ActorInstallID)
-	if err != nil {
+	if err != nil || event.InboxOnly {
 		return err
 	}
 	// Evaluate personal choices when the event happens as well as at delivery.
@@ -214,6 +217,11 @@ func queuePush(ctx context.Context, tx pgx.Tx, tabID, actor string, rev int64, e
 		if err := rows.Scan(&subscriptionID, &raw); err != nil {
 			rows.Close()
 			return err
+		}
+		// A legacy installation without a saved policy has no way to
+		// mute this new category. It can still read the inbox notice.
+		if event.Kind == "shared_due" && len(raw) == 0 {
+			continue
 		}
 		if len(raw) > 0 {
 			policy, err := decodeNotificationPreferences(raw)
@@ -354,6 +362,15 @@ func (s *Service) deliverPush(ctx context.Context) (bool, error) {
 			canReview = canReview && policy.allowsReviewActions()
 		}
 	}
+	if valid && kind == "shared_due" && receipt == nil {
+		// A payment, rejection or removal may have landed while the job
+		// was queued or awaiting a provider retry.
+		balance, err := outstanding(ctx, tx, tabID, entryID)
+		if err != nil {
+			return false, err
+		}
+		valid = preferences != nil && balance.deliverable()
+	}
 	canReview = canReview && (kind != "entry_created" || entryStatus == "pending")
 	if !valid {
 		_, err = tx.Exec(ctx, `DELETE FROM tab_push_outbox WHERE id=$1`, id)
@@ -461,6 +478,16 @@ func pushBodyFor(kind, locale string, canReview bool) string {
 		return tabLifecycleBody(kind, locale, "")
 	}
 	locale = applocale.Normalize(locale)
+	if kind == "shared_due" {
+		switch locale {
+		case "fa":
+			return "وقت بررسی ثبت مشترک شما رسیده است."
+		case "ps":
+			return "ستاسو د ګډ حساب د کتلو وخت دی."
+		default:
+			return "It’s time to check your shared tally."
+		}
+	}
 	if kind == "invitation_accepted" || kind == "invitation_declined" {
 		return sharedInvitationResultBody(kind, locale)
 	}

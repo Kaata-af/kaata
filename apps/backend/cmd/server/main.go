@@ -297,6 +297,7 @@ func main() {
 	// the existing /v1/sync/live socket as {"t":"tab_poke","tab_id"} — same
 	// cycle-free pattern; *sync.Service satisfies tabs.Poker structurally.
 	tabsSvc.SetPoker(syncSvc)
+	tabsSvc.StartDueReminders(ctx)
 
 	// M2 (membership chain §8.2): pin the server witness verification key
 	// set on the sync service so push-side membership verification can
@@ -478,6 +479,13 @@ func main() {
 			Get("/v1/tabs/{tab_id}", tabsH.Get)
 		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).
 			Post("/v1/tabs/{tab_id}/notifications", tabsH.Notifications)
+		pr.With(httpx.RateLimitPerAccountOrIP(httpx.TabReadLimit, httpx.TabReadWindow),
+			httpx.RateLimitPerIP(httpx.TabReadIPCeiling, httpx.TabReadWindow)).
+			Get("/v1/tabs/{tab_id}/due-reminder", tabsH.DueReminder)
+		pr.With(httpx.RateLimitPerAccountOrIP(httpx.TabWriteLimit, httpx.TabWriteWindow)).
+			Put("/v1/tabs/{tab_id}/due-reminder", tabsH.DueReminder)
+		pr.With(httpx.RateLimitPerAccountOrIP(httpx.TabWriteLimit, httpx.TabWriteWindow)).
+			Delete("/v1/tabs/{tab_id}/due-reminder", tabsH.DueReminder)
 		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).
 			Post("/v1/tabs/{tab_id}/join", tabsH.Join)
 		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).

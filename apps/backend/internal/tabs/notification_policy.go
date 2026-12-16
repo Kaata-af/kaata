@@ -117,7 +117,7 @@ func (p NotificationPreferences) permits(kind string, now time.Time) bool {
 		if !p.Cancellations {
 			return false
 		}
-	case "customer_reminder":
+	case "customer_reminder", "shared_due":
 		if !p.Reminders {
 			return false
 		}
@@ -126,6 +126,8 @@ func (p NotificationPreferences) permits(kind string, now time.Time) bool {
 			return false
 		}
 	}
+	// Only reminders scheduled privately by the recipient bypass quiet
+	// hours. The other side can set a shared due reminder.
 	if !p.QuietHours.Enabled || (kind == "customer_reminder" && p.QuietHours.AllowReminders) {
 		return true
 	}
