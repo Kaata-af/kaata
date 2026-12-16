@@ -32,6 +32,7 @@ const sqlite = {
   },
 };
 const dbTx = {
+  isLimitedVault: () => false,
   getDb: async () => sqlite,
   getActiveVaultIdSyncMaybe: () => "vault",
   getAccountIdSync: () => "owner",

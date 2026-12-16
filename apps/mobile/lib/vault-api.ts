@@ -136,7 +136,15 @@ export type VaultListingMember = {
 };
 
 /** One vault the signed-in account is a member of (GET /v1/vaults). */
+export type VaultVisibility = {
+  own_entries_only: boolean;
+  hide_totals: boolean;
+  hide_members: boolean;
+};
+
 export type VaultListing = {
+  visibility?: VaultVisibility;
+  limited_access_active?: boolean;
   vault_id: string;
   name: string;
   currency?: string;
@@ -167,13 +175,19 @@ export type VaultListing = {
  * loops this; archived vaults are included so the caller can decide.
  */
 export async function listVaults(expectedSession?: SessionSnapshot): Promise<VaultListing[]> {
-  const body = await httpThrowing("GET", "/v1/vaults", undefined, expectedSession);
+  const session = expectedSession ?? (await captureCurrentSession());
+  const { beginLimitedCheck, updateLimitedListings } = await import("./limited-access");
+  const request = beginLimitedCheck();
+  const body = await httpThrowing("GET", "/v1/vaults", undefined, session);
   const vaults = (body as { vaults?: unknown } | null)?.vaults;
   if (!Array.isArray(vaults)) return [];
-  return vaults.filter(
+  const listings = vaults.filter(
     (v): v is VaultListing =>
       v != null && typeof v === "object" && typeof (v as VaultListing).vault_id === "string",
   );
+  if (!listings.length || listings.some((item) => item.visibility || item.limited_access_active != null))
+    await updateLimitedListings(listings, session, request);
+  return listings;
 }
 
 // ---------------------------------------------------------------------------
@@ -427,7 +441,7 @@ export async function cancelOwnershipTransferInvite(
 
 export async function createVaultInvite(
   vaultId: string,
-  body: { email: string; role: VaultRole },
+  body: { email: string; role: VaultRole; customRoleId?: string },
   expectedSession?: SessionSnapshot,
 ): Promise<CreateInviteResult> {
   if (body.role === "manager" || body.role === "owner")
@@ -443,8 +457,8 @@ export async function createVaultInvite(
   await applyForCurrentSession(session, async () => guard());
   const raw = (await httpThrowing(
     "POST",
-    `/v1/vaults/${encodeURIComponent(vaultId)}/invites`,
-    body,
+    `/v1/vaults/${encodeURIComponent(vaultId)}${body.customRoleId ? `/custom-roles/${encodeURIComponent(body.customRoleId)}` : ""}/invites`,
+    { email: body.email, role: body.role },
     session,
     guard,
   )) as { invite_url: string; invite_email: string; expires_at: string };
@@ -651,6 +665,7 @@ export async function fetchInviteInfo(
 }
 
 export type AcceptInviteResult = {
+  visibility?: VaultVisibility;
   currency?: string;
   legacy_currency?: string;
   default_entry_currency?: string;
@@ -848,6 +863,12 @@ export async function acceptVaultInvite(
     raw.readmission_pending = raw.readmission_pending === true;
     raw.readmission_invite_id = token.slice(2);
   } else if (raw.member_readmission) throw new Error("unexpected member return response");
+  const limited = raw.visibility && (raw.visibility.own_entries_only || raw.visibility.hide_totals || raw.visibility.hide_members);
+  if (limited) {
+    await (await import("./limited-access")).markLimitedVault(
+      raw.vault_id, session, raw.vault_name, raw.currency, raw.visibility,
+    );
+  }
   // Acceptance consumes a link. Persist BOTH unfinished obligations before any
   // listing/snapshot/navigation work can fail or the app can be backgrounded.
   // A single transaction prevents a half-recorded join; the original session
@@ -860,7 +881,7 @@ export async function acceptVaultInvite(
         const pending = new Set(
           parsePendingSet(await getAppMetaInTx(db, VAULT_MATERIALIZE_PENDING_KEY)),
         );
-        if (!raw.member_readmission) {
+        if (!raw.member_readmission && !limited) {
           pending.add(raw.vault_id);
           await setAppMetaInTx(db, VAULT_MATERIALIZE_PENDING_KEY, [...pending].join(","));
           await setAppMetaInTx(db, `witness_emit_pending:${raw.vault_id}`, "1");

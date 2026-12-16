@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -11,6 +12,96 @@ import (
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
+
+func TestLimitedRoleInvitationAndDisclosure(t *testing.T) {
+	f := newCreditPermissionsFixture(t)
+	ctx := t.Context()
+	role, err := f.svc.SaveCustomRole(ctx, f.vault, f.owner, CustomRole{
+		Name: "Private cashier", BaseRole: "clerk", Permissions: []string{rolepolicy.EntryCreate, rolepolicy.PersonAdd},
+		Visibility: &rolepolicy.Visibility{OwnEntriesOnly: true, HideMembers: true},
+	})
+	if err != nil || role.Visibility == nil || !role.Visibility.HideTotals {
+		t.Fatalf("own-only includes hidden totals: %+v, %v", role, err)
+	}
+	legacy := role
+	legacy.Visibility = nil
+	if _, err = f.svc.SaveCustomRole(ctx, f.vault, f.owner, legacy); !errors.Is(err, errInvalidCustomRole) {
+		t.Fatalf("legacy save removed visibility restrictions: %v", err)
+	}
+	in := CreateInviteInput{VaultID: f.vault, Role: "clerk", InviterAccID: f.members["manager"], CustomRoleID: role.ID}
+	if _, err = f.svc.CreateInvite(ctx, in); !errors.Is(err, ErrNotOwner) {
+		t.Fatalf("manager issued custom invite: %v", err)
+	}
+	in.InviterAccID = f.owner
+	invite, err := f.svc.CreateInvite(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wider := role
+	wider.Visibility = &rolepolicy.Visibility{HideMembers: true}
+	if _, err = f.svc.SaveCustomRole(ctx, f.vault, f.owner, wider); !errors.Is(err, errCustomRolePending) {
+		t.Fatalf("pending invite gained access: %v", err)
+	}
+	if err = f.svc.DeleteCustomRole(ctx, f.vault, f.owner, role.ID); !errors.Is(err, errCustomRoleInUse) {
+		t.Fatalf("pending role deletion: %v", err)
+	}
+	member := f.members["outsider"]
+	accept := AcceptInviteInput{Token: strings.TrimPrefix(invite.InviteURL, "https://kaata.af/i/"), AccountID: member, InstallID: uuid.NewString()}
+	for i := 0; i < 2; i++ {
+		got, err := f.svc.AcceptInvite(ctx, accept)
+		if err != nil || got.Visibility == nil || *got.Visibility != *role.Visibility {
+			t.Fatalf("initial grant/retry lost access rules: %+v %v", got, err)
+		}
+	}
+	books, err := f.svc.List(ctx, member)
+	if err != nil || len(books) != 1 || !books[0].LimitedAccessActive || books[0].MembersCount != 1 || len(books[0].Members) != 1 || books[0].Members[0].AccountID != member {
+		t.Fatalf("restricted roster: %+v %v", books, err)
+	}
+	policies, err := f.svc.ListMemberCreditPermissions(ctx, f.vault, member)
+	if err != nil || len(policies) != 1 || policies[0].AccountID != member {
+		t.Fatalf("credit roster: %+v %v", policies, err)
+	}
+	books, err = f.svc.List(ctx, f.owner)
+	if err != nil || len(books) != 1 || !books[0].LimitedAccessActive || books[0].Visibility.Limited() || len(books[0].Members) <= 1 {
+		t.Fatalf("owner: %+v %v", books, err)
+	}
+	if err = f.svc.AssignCustomRole(ctx, f.vault, f.owner, member, nil); err != nil {
+		t.Fatal(err)
+	}
+	books, err = f.svc.List(ctx, member)
+	if err != nil || len(books) != 1 || books[0].Visibility.Limited() || books[0].LimitedAccessActive || len(books[0].Members) <= 1 {
+		t.Fatalf("restore preset: %+v %v", books, err)
+	}
+}
+
+func TestPrivateAccountInviteCannotFallBackToPreset(t *testing.T) {
+	f := newGraceVaultFixture(t)
+	ctx := t.Context()
+	role, err := f.svc.SaveCustomRole(ctx, f.vault, f.owner, CustomRole{
+		Name: "Hide balances", BaseRole: "viewer", Permissions: []string{},
+		Visibility: &rolepolicy.Visibility{HideTotals: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := CreateAccountInviteInput{VaultID: f.vault, InviterAccID: f.owner, TargetAccountID: f.joiner, Role: "viewer", CustomRoleID: role.ID}
+	r, err := f.svc.CreateAccountInvite(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := f.svc.CreateAccountInvite(ctx, in)
+	if err != nil || retry.InviteID != r.InviteID {
+		t.Fatalf("retry: %+v %v", retry, err)
+	}
+	in.CustomRoleID = ""
+	if _, err = f.svc.CreateAccountInvite(ctx, in); !errors.Is(err, ErrInviteRoleConflict) {
+		t.Fatalf("preset replaced pending private invitation: %v", err)
+	}
+	accepted, err := f.svc.AcceptInvite(ctx, AcceptInviteInput{Token: r.InviteToken, AccountID: f.joiner})
+	if err != nil || accepted.Visibility == nil || *accepted.Visibility != *role.Visibility {
+		t.Fatalf("account invite lost restrictions: %+v %v", accepted, err)
+	}
+}
 
 func TestCustomRolesOwnerAndSeatScope(t *testing.T) {
 	f := newCreditPermissionsFixture(t)
@@ -35,6 +126,8 @@ func TestCustomRolesOwnerAndSeatScope(t *testing.T) {
 	}
 	request("POST", path, manager, definition, http.StatusForbidden)
 	request("POST", path, f.owner, `{"name":"Privilege escalation","base_role":"clerk","permissions":["entry.delete"]}`, http.StatusBadRequest)
+	request("POST", path, f.owner, `{"name":"Incomplete","base_role":"clerk","permissions":[],"visibility":{"hide_members":true}}`, http.StatusBadRequest)
+	request("POST", path, f.owner, `{"name":"Invalid preset","base_role":"editor","permissions":[],"visibility":{"hide_members":true,"own_entries_only":false,"hide_totals":false}}`, http.StatusBadRequest)
 	var role CustomRole
 	if err := json.Unmarshal(request("POST", path, f.owner, definition, http.StatusCreated), &role); err != nil || role.Name != "Counter staff" || role.ID == "" {
 		t.Fatalf("saved role = %+v, %v", role, err)

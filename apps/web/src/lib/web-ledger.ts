@@ -13,6 +13,13 @@ import {
   writeWebBrowserValue,
 } from "./web-browser-storage";
 import { WEB_SYNC_HEADERS } from "./web-sync-headers";
+import {
+  canCreateInWebBook,
+  limitedWebBook,
+  privateWebLedger,
+  type BookVisibility,
+  type WebCreatePermission,
+} from "./web-visibility";
 import { canonicalGroupIds, isValidGroupName, normalizeGroupName } from "./mobile-domain";
 import {
   bytesToWebBase64,
@@ -36,6 +43,7 @@ export {
 export type WebRole = "owner" | "manager" | "editor" | "clerk" | "viewer";
 export type WebVault = {
   vault_id: string;
+  visibility?: BookVisibility;
   name: string;
   role: WebRole;
   currency: string;
@@ -107,6 +115,9 @@ export type WebEntry = {
 };
 export type WebLedger = {
   vault_id: string;
+  visibility?: BookVisibility;
+  permissions?: string[];
+  member_registered?: boolean;
   name: string;
   role: WebRole;
   currency: string;
@@ -339,7 +350,9 @@ export async function getWebLedger(vaultID: string): Promise<WebLedger> {
     },
   );
   assertSession(session);
-  return ledger;
+  if (ledger.vault_id !== vaultID)
+    throw new WebLedgerError("The selected kaata changed.", "permission_denied");
+  return privateWebLedger(ledger);
 }
 
 function validWebPersonNoteHistory(
@@ -498,13 +511,14 @@ async function admitDevice(
   identity: Identity,
   ledger: WebLedger,
 ): Promise<WebLedger> {
+  const needsMembership = limitedWebBook(ledger) && ledger.member_registered === false;
   if (ledger.device_registered) {
     if (ledger.device_pubkey && ledger.device_pubkey !== identity.publicKey)
       throw new WebLedgerError(
         "This browser's signing key changed. Sign out and sign in again.",
         "signing_key_missing",
       );
-    return ledger;
+    if (!needsMembership) return ledger;
   }
   assertSession(session);
   await webRequest("/v1/devices/register-key", {
@@ -515,10 +529,31 @@ async function admitDevice(
   const witness = await webRequest<{
     server_key_id: string;
     device_witness: { sig_b64: string; issued_at_ms: number };
+    member_witness?: {
+      role: WebRole;
+      sig_b64: string;
+      issued_at_ms: number;
+      inviter_account_id: string;
+    } | null;
   }>(`/v1/vaults/${encodeURIComponent(ledger.vault_id)}/witness`, { method: "POST" });
   assertSession(session);
-  const events = await signDrafts(session, identity, ledger.vault_id, ledger.hlc_last, [
-    {
+  const drafts: EventDraft[] = [];
+  if (needsMembership) {
+    if (!witness.member_witness || witness.member_witness.role !== ledger.role)
+      throw new WebLedgerError("Your membership could not be verified.", "permission_denied");
+    const { role, ...member } = witness.member_witness;
+    drafts.push({
+      type: "vault_member_added",
+      target: session.account_id,
+      payload: {
+        account_id: session.account_id,
+        role,
+        witness: { ...member, server_key_id: witness.server_key_id },
+      },
+    });
+  }
+  if (!ledger.device_registered) {
+    drafts.push({
       type: "vault_device_added",
       target: session.install_id,
       payload: {
@@ -527,12 +562,13 @@ async function admitDevice(
         device_pubkey: identity.publicKey,
         witness: { ...witness.device_witness, server_key_id: witness.server_key_id },
       },
-    },
-  ]);
+    });
+  }
+  const events = await signDrafts(session, identity, ledger.vault_id, ledger.hlc_last, drafts);
   await pushEvents(session, ledger.vault_id, events);
   const fresh = await getWebLedger(ledger.vault_id);
   assertSession(session);
-  if (!fresh.device_registered)
+  if (!fresh.device_registered || (needsMembership && fresh.member_registered === false))
     throw new WebLedgerError(
       "This browser is not yet authorized to save. Try again.",
       "device_unverified",
@@ -540,9 +576,12 @@ async function admitDevice(
   return fresh;
 }
 
-function assertCanWrite(ledger: WebLedger, amend = false): void {
-  const allowed = amend ? ["owner", "manager", "editor"] : ["owner", "manager", "editor", "clerk"];
-  if (ledger.archived_at_ms != null || !allowed.includes(ledger.role)) {
+function assertCanWrite(ledger: WebLedger, action: "amend" | WebCreatePermission): void {
+  const allowed =
+    action === "amend"
+      ? !limitedWebBook(ledger) && ["owner", "manager", "editor"].includes(ledger.role)
+      : canCreateInWebBook(ledger, action);
+  if (ledger.archived_at_ms != null || !allowed) {
     throw new WebLedgerError(
       "You do not have permission to make this change.",
       "permission_denied",
@@ -734,7 +773,7 @@ export function retryPendingWebWrite(): Promise<string | null> {
 async function write(
   ledger: WebLedger,
   operation: unknown,
-  amend: boolean,
+  action: "amend" | WebCreatePermission,
   build: (fresh: WebLedger) => { drafts: EventDraft[]; result: string },
 ): Promise<string> {
   const session = currentSession();
@@ -752,10 +791,10 @@ async function write(
     }
     let fresh = await getWebLedger(ledger.vault_id);
     assertSession(session);
-    assertCanWrite(fresh, amend);
+    assertCanWrite(fresh, action);
     const identity = await getIdentity(session, fresh.device_registered);
     fresh = await admitDevice(session, identity, fresh);
-    assertCanWrite(fresh, amend);
+    assertCanWrite(fresh, action);
     const { drafts, result } = build(fresh);
     if (!drafts.length) return result;
     const events = await signDrafts(session, identity, fresh.vault_id, fresh.hlc_last, drafts);
@@ -777,7 +816,7 @@ export function createWebPerson(
   ledger: WebLedger,
   input: { name: string; phone_e164?: string | null },
 ): Promise<string> {
-  return write(ledger, { action: "person-create", ...input }, false, (fresh) => {
+  return write(ledger, { action: "person-create", ...input }, "person.add", (fresh) => {
     const person = validatePersonInput(fresh, input.name, input.phone_e164);
     const userID = crypto.randomUUID();
     const relationshipID = crypto.randomUUID();
@@ -803,7 +842,7 @@ export async function updateWebPerson(
   await write(
     ledger,
     { action: "person-edit", relationship: original.relationship_id, ...input },
-    true,
+    "amend",
     (fresh) => {
       const person = writablePerson(fresh, original.relationship_id);
       if (person.name !== original.name || person.phone_e164 !== original.phone_e164)
@@ -858,7 +897,7 @@ async function setWebPersonArchived(ledger: WebLedger, original: WebPerson, arch
       action: archived ? "person-archive" : "person-restore",
       relationship: original.relationship_id,
     },
-    true,
+    "amend",
     (fresh) => {
       assertObservedLifecycle(fresh);
       const person = fresh.people.find((item) => item.relationship_id === original.relationship_id);
@@ -960,7 +999,7 @@ export async function settleWebPerson(
   await write(
     ledger,
     { action: "person-settle", relationship: original.relationship_id, currency },
-    true,
+    "amend",
     (fresh) => {
       assertObservedLifecycle(fresh);
       const person = writablePerson(fresh, original.relationship_id);
@@ -1000,7 +1039,7 @@ export async function updateWebPersonNote(
   await write(
     ledger,
     { action: "person-note", relationship: original.relationship_id, note },
-    true,
+    "amend",
     (fresh) => {
       const person = fresh.people.find((row) => row.relationship_id === original.relationship_id);
       if (
@@ -1061,7 +1100,7 @@ export async function updateWebCurrencies(
   input: { default_entry_currency: string; enabled_currencies: string[] },
 ): Promise<void> {
   const enabled = currencyChoices(input.default_entry_currency, input.enabled_currencies);
-  await write(ledger, { action: "currencies", ...input }, true, (fresh) => {
+  await write(ledger, { action: "currencies", ...input }, "amend", (fresh) => {
     if (!["owner", "manager"].includes(fresh.role))
       throw new WebLedgerError(
         "Only an owner or admin can change currencies.",
@@ -1100,7 +1139,7 @@ export async function createWebEntry(
   await write(
     ledger,
     { action: "entry-create", relationship: person.relationship_id, ...input },
-    false,
+    "entry.create",
     (fresh) => {
       const current = writablePerson(fresh, person.relationship_id);
       // Settlement chapters follow recording order. A backdated business day
@@ -1132,7 +1171,7 @@ export async function updateWebEntry(
   original: WebEntry,
   input: WebEntryInput,
 ): Promise<void> {
-  await write(ledger, { action: "entry-edit", id: original.id, ...input }, true, (fresh) => {
+  await write(ledger, { action: "entry-edit", id: original.id, ...input }, "amend", (fresh) => {
     const entry = writableEntry(fresh, original);
     const person = writablePerson(fresh, entry.relationship_id);
     const recordedAt = entry.recorded_at_ms ?? entry.created_at;
@@ -1174,7 +1213,7 @@ export async function deleteWebEntry(ledger: WebLedger, original: WebEntry): Pro
   await write(
     ledger,
     { action: "entry-delete", id: original.id, revision: original.current_event_id },
-    true,
+    "amend",
     (fresh) => {
       const entry = writableEntry(fresh, original);
       return {
@@ -1196,7 +1235,7 @@ export async function renameWebVault(ledger: WebLedger, input: string, expectedN
   const name = input.trim();
   if (!name || Array.from(name).length > 120)
     throw new WebLedgerError("Enter a valid kaata name.", "invalid_vault");
-  await write(ledger, { action: "vault-rename", name, expectedName }, true, (fresh) => {
+  await write(ledger, { action: "vault-rename", name, expectedName }, "amend", (fresh) => {
     if (!["owner", "manager"].includes(fresh.role))
       throw new WebLedgerError("Only an owner or manager can rename a kaata.", "permission_denied");
     if (fresh.name === name) return { result: fresh.vault_id, drafts: [] };
@@ -1230,7 +1269,7 @@ export function saveWebCustomerGroup(
   const name = normalizeGroupName(input);
   if (!isValidGroupName(name))
     throw new WebLedgerError("Enter a group name of up to 40 characters.", "invalid_group_name");
-  return write(ledger, { action: "group-save", original, name }, true, (fresh) => {
+  return write(ledger, { action: "group-save", original, name }, "amend", (fresh) => {
     const groups = fresh.customer_groups;
     if (
       !groups ||
@@ -1262,7 +1301,7 @@ export function saveWebCustomerGroup(
 }
 
 export async function archiveWebCustomerGroup(ledger: WebLedger, original: WebCustomerGroup) {
-  await write(ledger, { action: "group-archive", original }, true, (fresh) => {
+  await write(ledger, { action: "group-archive", original }, "amend", (fresh) => {
     if (fresh.customer_groups?.find((group) => group.id === original.id)?.name !== original.name)
       groupChanged();
     return {
@@ -1283,7 +1322,7 @@ export async function updateWebPersonGroups(
   await write(
     ledger,
     { action: "person-groups", relationship, previous, groupIDs },
-    true,
+    "amend",
     (fresh) => {
       const person = fresh.people.find((row) => row.relationship_id === relationship);
       const groups = fresh.customer_groups;

@@ -47,6 +47,7 @@ const { listAllPeopleForSearch, getPerson } = compileUI("../db", {
   "expo-crypto": {},
   "expo-sqlite": {},
   "./db-tx": {
+    isLimitedVault: () => false,
     getActiveVaultIdSyncMaybe: () => "book",
     getDb: async () => ({
       getAllAsync: async (query: string, ...params: unknown[]) => {

@@ -57,6 +57,7 @@ stub("../db-backup", {
   PERSONAL_BACKUP_JOINED_RECOVERY_KEY: "personal_backup_joined_recovery_account",
 });
 stub("../db-tx", {
+  isLimitedVault: () => false,
   getDb: async () => sqlite,
   getAccountIdSync: () => "synthetic-account",
   refreshAccountIdCache: async () => "synthetic-account",

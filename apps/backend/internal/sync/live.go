@@ -77,11 +77,8 @@ type liveMsg struct {
 }
 
 // liveSub is one connected socket's subscription. The vault set is resolved
-// ONCE at connect time (see Handler.Live) — a vault joined mid-connection
-// starts poking after the client's next reconnect, and a vault revoked
-// mid-connection keeps receiving (harmless) pokes until disconnect. Both
-// staleness windows are acceptable because pokes carry no data and the pull
-// path re-checks membership on every request.
+// at connect time and updated by membership invalidations. Pokes carry
+// no data and the pull path re-checks membership on every request.
 //
 // The channel carries whole frames, not bare vault ids, because the
 // account-keyed tab_poke shares it: the writer loop forwards whatever it
@@ -175,6 +172,37 @@ func (b *liveBroker) notify(vaultID string) {
 	b.notifyMsg(vaultID, liveMsg{T: "poke", VaultID: vaultID})
 }
 
+// A socket can outlive a role change. Remove its vault subscription when
+// the seat loses full access. The account channel remains available for
+// the membership hint itself, so clients can switch to the scoped view.
+func (s *Service) refreshLiveMembership(vaultID, accountID string) {
+	b := s.live
+	b.mu.Lock()
+	connected := b.perAccount[accountID] > 0
+	b.mu.Unlock()
+	if !connected || s.pool == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	fullAccess := s.checkMembershipFresh(ctx, accountID, vaultID) == nil
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for sub := range b.subs[liveAccountKey(accountID)] {
+		if fullAccess {
+			if b.subs[vaultID] == nil {
+				b.subs[vaultID] = make(map[*liveSub]struct{})
+			}
+			b.subs[vaultID][sub] = struct{}{}
+		} else {
+			delete(b.subs[vaultID], sub)
+		}
+	}
+	if len(b.subs[vaultID]) == 0 {
+		delete(b.subs, vaultID)
+	}
+}
+
 // Membership hints also reach an account whose already-open socket does not
 // yet know this newly created/joined vault. Existing vault subscribers receive
 // one hint, not a duplicate through their account key.
@@ -249,6 +277,7 @@ func (s *Service) liveVaultIDs(ctx context.Context, accountID string) ([]string,
 		 WHERE account_id = $1::uuid
 		   AND accepted_at IS NOT NULL
 		   AND revoked_at IS NULL
+		   AND NOT vault_limited(vault_id,account_id)
 	`, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("live: vault list: %w", err)

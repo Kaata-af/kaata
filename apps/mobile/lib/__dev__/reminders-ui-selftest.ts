@@ -530,7 +530,11 @@ async function hookTests() {
           },
         },
       },
-      "./db-tx": { getInstallIdSync: () => install, onAccountIdentityChanged: on(identity) },
+      "./db-tx": {
+        getInstallIdSync: () => install,
+        onAccountIdentityChanged: on(identity),
+        onLimitedAccessChanged: () => () => {},
+      },
       "./customer-reminders": {
         listCustomerReminders: async () => {
           calls++;

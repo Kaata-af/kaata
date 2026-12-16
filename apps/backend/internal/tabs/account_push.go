@@ -103,6 +103,10 @@ func (h *Handler) AccountNotifications(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, 200, map[string]bool{"enabled": h.svc.push != nil})
 }
 
+// A role change can hide an already-queued notice, including its actor's
+// identity. Restrict both the inbox and delivery, keeping personal notices.
+const connectionNoticeAccessSQL = `NOT vault_limited(n.vault_id,n.recipient_account_id)`
+
 // Ended requests remain visible as read history. They cannot ring later or
 // leave a misleading unread badge merely because expiry has no writer.
 const connectionNoticeCurrentSQL = `CASE n.event_kind
@@ -128,7 +132,7 @@ const connectionNoticeCurrentSQL = `CASE n.event_kind
 
 func connectionRequestCurrent(ctx context.Context, q querier, kind, source, recipient string) (bool, error) {
 	var current bool
-	err := q.QueryRow(ctx, `SELECT `+connectionNoticeCurrentSQL+` FROM account_connection_notifications n
+	err := q.QueryRow(ctx, `SELECT `+connectionNoticeAccessSQL+` AND `+connectionNoticeCurrentSQL+` FROM account_connection_notifications n
   WHERE n.event_kind=$1 AND n.source_id=$2::uuid AND n.recipient_account_id=$3::uuid`, kind, source, recipient).Scan(&current)
 	return current, err
 }

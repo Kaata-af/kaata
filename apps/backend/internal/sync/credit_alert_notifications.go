@@ -155,6 +155,10 @@ func (h *Handler) CreditAlertNotifications(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	valid, err = creditPushMembership(r.Context(), tx, vaultID, claims.AccountID)
+	if errors.Is(err, ErrVisibilityRestricted) {
+		writeMembershipDenied(w, err)
+		return
+	}
 	if err != nil {
 		httpx.Error(w, 500, "storage unavailable")
 		return
@@ -253,11 +257,18 @@ func lockCreditPushIdentity(ctx context.Context, tx pgx.Tx, accountID, installID
 
 func creditPushMembership(ctx context.Context, tx pgx.Tx, vaultID, accountID string) (bool, error) {
 	var role string
-	err := tx.QueryRow(ctx, `SELECT m.role FROM vault_members m JOIN vaults v ON v.vault_id=m.vault_id WHERE m.vault_id=$1::uuid AND m.account_id=$2::uuid AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL AND m.role IN ('owner','manager') AND v.archived_at IS NULL FOR SHARE OF m,v`, vaultID, accountID).Scan(&role)
+	var limited bool
+	err := tx.QueryRow(ctx, `SELECT m.role, vault_limited(m.vault_id,m.account_id)
+		FROM vault_members m JOIN vaults v ON v.vault_id=m.vault_id
+		WHERE m.vault_id=$1::uuid AND m.account_id=$2::uuid AND m.accepted_at IS NOT NULL
+		AND m.revoked_at IS NULL AND v.archived_at IS NULL FOR SHARE OF m,v`, vaultID, accountID).Scan(&role, &limited)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
-	return err == nil, err
+	if limited {
+		return false, ErrVisibilityRestricted
+	}
+	return err == nil && (role == "owner" || role == "manager"), err
 }
 
 func creditAlertFingerprint(p *credit.AlertPolicy, direction string) string {
@@ -399,7 +410,7 @@ func (s *Service) deliverCreditPush(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	member, err := creditPushMembership(ctx, tx, vaultID, accountID)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrVisibilityRestricted) {
 		return false, err
 	}
 	valid = valid && member
@@ -566,6 +577,10 @@ func (h *Handler) CreditAlertEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	valid, err = creditPushMembership(r.Context(), tx, vaultID, claims.AccountID)
+	if errors.Is(err, ErrVisibilityRestricted) {
+		writeMembershipDenied(w, err)
+		return
+	}
 	if err != nil {
 		httpx.Error(w, 500, "storage unavailable")
 		return

@@ -155,7 +155,8 @@ export async function findMissingVaults(session: SessionSnapshot): Promise<Missi
     return ids.filter((id) => !existing.has(id));
   };
   const ids = await applyForCurrentSession(session, () =>
-    absent(listings.filter((v) => v.archived_at_ms == null).map((v) => v.vault_id)),
+    absent(listings.filter((v) => v.archived_at_ms == null && !v.visibility?.own_entries_only &&
+        !v.visibility?.hide_members && !v.visibility?.hide_totals).map((v) => v.vault_id)),
   );
   if (!ids.length) return null;
   return {
@@ -276,8 +277,14 @@ async function recoverVaults(
   }
   await apply(async () => {});
 
+  // Online seats count as restored once their switcher item is available.
+  // They need the same local self profile for onboarding, but never a local
+  // ledger, an active pointer, a full snapshot or a membership mirror.
+  const online = scope === "all" ? listings.filter((v) => v.archived_at_ms == null &&
+    (v.visibility?.own_entries_only || v.visibility?.hide_members || v.visibility?.hide_totals)) : [];
   const live = listings.filter(
     (v) =>
+      !v.visibility?.own_entries_only && !v.visibility?.hide_members && !v.visibility?.hide_totals &&
       (opts.includeArchived || v.archived_at_ms == null) &&
       (scope === "all" || (scope === "joined" ? v.role !== "owner" : scope.has(v.vault_id))),
   );
@@ -297,7 +304,7 @@ async function recoverVaults(
   // and remap the empty server reference to it (restoreFromSnapshot for the
   // snapshot path; applyPersonAdded resolves the existing self row for the pull
   // path). Returns null when there's nothing to restore.
-  const localSelf = live.length > 0 ? await apply(() => ensureLocalSelfForRestore()) : null;
+  const localSelf = live.length + online.length > 0 ? await apply(() => ensureLocalSelfForRestore()) : null;
   const localSelfId = localSelf?.id ?? null;
 
   let vaultIdx = 0;
@@ -503,7 +510,7 @@ async function recoverVaults(
       if (scope === "all") {
         // A first install where every book failed is still at the restore
         // choice. Don't import anything if the user goes on to start fresh.
-        if (recovered.length || (await getAppMeta("onboarding_step")) === "done") {
+        if (recovered.length || online.length || (await getAppMeta("onboarding_step")) === "done") {
           if ((previous ?? "") !== next) await setAppMeta(key, next);
         }
       } else {
@@ -597,7 +604,7 @@ async function recoverVaults(
   }
 
   emit("done", 1);
-  return { recovered, failed, activeVaultId };
+  return { recovered: [...recovered, ...online.map((row) => row.vault_id)], failed, activeVaultId };
 }
 
 /**
@@ -775,6 +782,10 @@ export async function recoverJoinedVault(
   await apply(async () => {});
 
   const v = listings.find((x) => x.vault_id === vaultId && x.archived_at_ms == null);
+  // The online workspace owns enrollment, and the listing itself is its
+  // switcher entry. Never seed a local mirror, even on a retry after a crash.
+  if (v?.visibility?.own_entries_only || v?.visibility?.hide_members || v?.visibility?.hide_totals)
+    return true;
   if (!v) {
     // Accept committed server-side but the listing doesn't reflect it yet (rare
     // read-after-write lag). The caller still sets the pointer; the next launch

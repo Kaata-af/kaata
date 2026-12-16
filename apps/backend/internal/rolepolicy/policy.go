@@ -54,6 +54,30 @@ type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// Visibility narrows reads independently from the existing write permissions.
+// All limited seats read the server projection instead of the signed log.
+type Visibility struct {
+	OwnEntriesOnly bool `json:"own_entries_only"`
+	HideTotals     bool `json:"hide_totals"`
+	HideMembers    bool `json:"hide_members"`
+}
+
+func (v Visibility) Limited() bool {
+	return v.OwnEntriesOnly || v.HideTotals || v.HideMembers
+}
+
+// ReadVisibility must follow an active membership check in the same transaction.
+func ReadVisibility(ctx context.Context, q Querier, vaultID, accountID string) (Visibility, error) {
+	var v Visibility
+	err := q.QueryRow(ctx, `SELECT COALESCE(r.own_entries_only,false),
+	 COALESCE(r.hide_totals,false),COALESCE(r.hide_members,false)
+	 FROM vault_members m LEFT JOIN vault_custom_roles r ON r.id=m.custom_role_id AND r.vault_id=m.vault_id
+	 WHERE m.vault_id=$1::uuid AND m.account_id=$2::uuid
+	   AND m.revoked_at IS NULL AND m.accepted_at IS NOT NULL`, vaultID, accountID).
+		Scan(&v.OwnEntriesOnly, &v.HideTotals, &v.HideMembers)
+	return v, err
+}
+
 // Allows checks the current seat assignment. Unassigned members retain their
 // preset permissions. Call inside the same lock/transaction as the mutation.
 func Allows(ctx context.Context, q Querier, vaultID, accountID, permission string) (bool, error) {

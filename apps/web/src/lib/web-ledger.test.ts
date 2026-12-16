@@ -27,6 +27,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
   let client = await import("./web-ledger.ts");
   auth.clearWebSession();
   const accountID = crypto.randomUUID();
+  const inviter = crypto.randomUUID();
   const vaultID = crypto.randomUUID();
   let installID = "";
   let publicKey = "";
@@ -115,6 +116,15 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       return respond({
         server_key_id: "primary",
         device_witness: { sig_b64: "witness", issued_at_ms: Date.now() },
+        member_witness:
+          ledger.member_registered === false
+            ? {
+                role: ledger.role,
+                inviter_account_id: inviter,
+                sig_b64: "member",
+                issued_at_ms: Date.now(),
+              }
+            : null,
       });
     if (path === "/v1/sync/push") {
       assert.equal(body.device_id, installID);
@@ -165,7 +175,16 @@ test("browser keeps its signing identity across reopen and safely retries a lost
           did: event.hlc.device_id,
         };
         ledger.server_seq++;
+        if (event.event_type === "vault_member_added") {
+          assert.equal(event.target_id, accountID);
+          assert.equal(event.payload.account_id, accountID);
+          assert.equal(event.payload.role, "clerk");
+          assert.equal(event.payload.witness.inviter_account_id, inviter);
+          assert.equal(event.payload.witness.server_key_id, "primary");
+          ledger.member_registered = true;
+        }
         if (event.event_type === "vault_device_added") {
+          assert.notEqual(ledger.member_registered, false);
           assert.equal(event.payload.device_pubkey, publicKey);
           assert.equal(event.payload.account_id, accountID);
           assert.equal(event.payload.witness.sig_b64, "witness");
@@ -753,6 +772,34 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       ).length,
       2,
     );
+    // Reuse the signed-event fixture to exercise first use of a newly
+    // restricted seat, then revoke its create permission in the fresh read.
+    const previousBook = structuredClone(ledger);
+    ledger.role = "clerk";
+    ledger.visibility = { own_entries_only: true, hide_totals: true, hide_members: true };
+    ledger.permissions = ["entry.create"];
+    ledger.member_registered = false;
+    ledger.device_registered = false;
+    const beforeLimited = events.size;
+    await assert.rejects(client.createWebPerson(previousBook, { name: "No access" }), {
+      code: "permission_denied",
+    });
+    assert.equal(events.size, beforeLimited);
+    await client.createWebEntry(ledger, lifecycle, { ...lifecycleEntry, type: "debt" });
+    assert.equal(ledger.member_registered, true);
+    assert.equal(ledger.device_registered, true);
+    assert.equal(events.size, beforeLimited + 3);
+    const priorSeat = structuredClone(ledger);
+    ledger.permissions = ["person.add"];
+    await assert.rejects(
+      client.createWebEntry(priorSeat, lifecycle, { ...lifecycleEntry, type: "payment" }),
+      { code: "permission_denied" },
+    );
+    await client.createWebPerson(ledger, { name: "Limited role customer" });
+    assert.equal(events.size, beforeLimited + 4);
+    delete ledger.visibility;
+    delete ledger.permissions;
+    delete ledger.member_registered;
     ledger.role = "viewer";
     await assert.rejects(client.createWebPerson(ledger, { name: "Blocked" }), /permission/);
     ledger.role = "owner";

@@ -214,6 +214,7 @@ func accountIDFromURL(w http.ResponseWriter, r *http.Request) string {
 
 // List — GET /v1/vaults
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	claims := claimsOrUnauthorized(w, r)
 	if claims == nil {
 		return
@@ -522,7 +523,8 @@ func (h *Handler) CreateInvite(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res, err := h.svc.CreateInvite(r.Context(), CreateInviteInput{
-		VaultID: vaultID, InviterAccID: claims.AccountID,
+		CustomRoleID: chi.URLParam(r, "role_id"),
+		VaultID:      vaultID, InviterAccID: claims.AccountID,
 		Email: req.Email, Role: req.Role,
 	})
 	if err != nil {

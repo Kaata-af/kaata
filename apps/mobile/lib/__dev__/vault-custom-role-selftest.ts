@@ -23,6 +23,17 @@ async function main() {
       "./db-tx": dbModule,
       "./vault-roles": require("../vault-roles"),
     });
+    const limited = {
+      id: "own-only", name: "Private cashier", base_role: "clerk",
+      permissions: ["entry.create", "person.add"],
+      visibility: { own_entries_only: true, hide_totals: true, hide_members: true },
+    };
+    assert.equal(policy.isCustomVaultRole(limited), true);
+    assert.equal(policy.isCustomVaultRole({ ...limited, base_role: "manager" }), false);
+    assert.equal(policy.isCustomVaultRole({ ...limited, permissions: ["tally_note.add"] }), false);
+    assert.equal(policy.isCustomVaultRole({
+      ...limited, visibility: { ...limited.visibility, hide_totals: false },
+    }), false);
     const restricted = {
       id: "limited-editor",
       name: "Cashier",

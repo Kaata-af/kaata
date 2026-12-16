@@ -79,7 +79,7 @@ func (h *Handler) noteHistory(w http.ResponseWriter, r *http.Request, filter str
 	response, err := h.svc.noteHistoryEvents(r.Context(), claims.AccountID, vaultID.String(), filter, after, limit)
 	if err != nil {
 		switch {
-		case errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultNotFound), errors.Is(err, ErrVaultArchived):
+		case errors.Is(err, ErrVisibilityRestricted), errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultNotFound), errors.Is(err, ErrVaultArchived):
 			writeMembershipDenied(w, err)
 		default:
 			log.Printf("sync note history failed for account=%s vault=%s: %v", claims.AccountID, vaultID, err)

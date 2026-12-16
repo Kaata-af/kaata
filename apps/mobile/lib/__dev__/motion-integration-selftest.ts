@@ -5,7 +5,10 @@ let reducedMotion = false;
 const children = [jsx("Screen", { name: "home" }), jsx("Screen", { name: "customer" })];
 const { MotionStack } = compileUI("../../components/MotionStack", {
   "react/jsx-runtime": { jsx, jsxs: jsx },
-  "expo-router": { Stack: "Stack" },
+  react: { useState: (input: number) => [input, () => {}], useEffect: () => {} },
+  "react-native": {},
+  "expo-router": { Stack: "Stack", useRouter: () => ({}) },
+  "../lib/db-tx": {},
   "../lib/colors": { colors: { bgDefault: "white" } },
   "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
 });

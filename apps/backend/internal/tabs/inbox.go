@@ -24,6 +24,7 @@ const inboxAccess = `((p.account_id=$1::uuid AND NOT EXISTS(
  AND removed.account_id=$1::uuid AND removed.revoked_at IS NOT NULL)) OR EXISTS (
  SELECT 1 FROM vault_members vm WHERE vm.vault_id=p.vault_id
  AND vm.account_id=$1::uuid AND vm.accepted_at IS NOT NULL AND vm.revoked_at IS NULL))
+ AND NOT vault_limited(p.vault_id,$1::uuid)
  AND n.actor_account_id IS DISTINCT FROM $1::uuid`
 
 type InboxItem struct {
@@ -108,6 +109,7 @@ func (s *Service) listInbox(ctx context.Context, accountID, locale string, befor
  SELECT COUNT(*) FILTER (WHERE n.read_at IS NULL AND `+connectionNoticeCurrentSQL+`) AS unread,COALESCE(MAX(n.id),0) AS latest,
  COUNT(*) FILTER (WHERE n.read_at IS NULL AND n.event_kind IN('friend_requested','vault_invite_requested','shared_invite_requested') AND `+connectionNoticeCurrentSQL+`) AS request_unread
  FROM account_connection_notifications n WHERE n.recipient_account_id=$1::uuid AND n.event_kind=ANY($2::text[])
+ AND `+connectionNoticeAccessSQL+`
  ) connections`, accountID, connectionKinds).Scan(&page.Unread, &page.LatestID, &page.RequestUnread)
 	if err != nil {
 		return page, err
@@ -129,6 +131,7 @@ func (s *Service) listInbox(ctx context.Context, accountID, locale string, befor
  0,''::text,''::text,FALSE,n.actor_account_id::text,COALESCE(n.vault_label,''),n.recipient_account_id::text,n.source_id::text,COALESCE(n.vault_id::text,''),COALESCE(n.detail,'')
  FROM account_connection_notifications n
  WHERE n.recipient_account_id=$1::uuid AND n.event_kind=ANY($3::text[]) AND ($2::bigint=0 OR n.id<$2)
+ AND `+connectionNoticeAccessSQL+`
  ORDER BY n.id DESC LIMIT 51
  ) ORDER BY id DESC LIMIT 51`, accountID, before, connectionKinds)
 	if err != nil {
@@ -213,7 +216,8 @@ func (h *Handler) ReadInbox(w http.ResponseWriter, r *http.Request) {
 		var marked int64
 		err := h.svc.pool.QueryRow(r.Context(), `WITH tabs AS (`+markTabs+` RETURNING 1), connections AS (
  UPDATE account_connection_notifications n SET read_at=NOW()
- WHERE n.recipient_account_id=$1::uuid AND n.read_at IS NULL AND n.event_kind=ANY($3::text[]) AND `+where+` RETURNING 1
+ WHERE n.recipient_account_id=$1::uuid AND n.read_at IS NULL AND n.event_kind=ANY($3::text[])
+ AND `+connectionNoticeAccessSQL+` AND `+where+` RETURNING 1
  ) SELECT (SELECT COUNT(*) FROM tabs)+(SELECT COUNT(*) FROM connections)`, append(params, kinds)...).Scan(&marked)
 		if err != nil {
 			writeServiceError(w, err)

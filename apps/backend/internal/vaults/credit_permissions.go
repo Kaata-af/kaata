@@ -59,8 +59,9 @@ func (s *Service) ListMemberCreditPermissions(ctx context.Context, vaultID, call
 	 LEFT JOIN vault_member_credit_permissions p ON p.vault_id=m.vault_id
 	  AND p.account_id=m.account_id AND p.vault_member_id=m.id
 	 WHERE m.vault_id=$1::uuid AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL
+	  AND (m.account_id=$2::uuid OR NOT vault_limited(m.vault_id,$2::uuid))
 	  AND a.disabled_at IS NULL AND a.pending_delete_at IS NULL
-	 ORDER BY m.account_id`, vaultID)
+	 ORDER BY m.account_id`, vaultID, callerID)
 	if err != nil {
 		return nil, fmt.Errorf("list credit permissions: %w", err)
 	}

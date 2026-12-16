@@ -39,7 +39,8 @@ func (h *Handler) CreateAccountInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.svc.CreateAccountInvite(r.Context(), CreateAccountInviteInput{
-		VaultID: vaultID, InviterAccID: claims.AccountID, TargetAccountID: req.TargetAccountID, Role: req.Role, ReadmitRemoved: req.ReadmitRemoved, AdminAuthorization: req.AdminAuthorization,
+		CustomRoleID: chi.URLParam(r, "role_id"),
+		VaultID:      vaultID, InviterAccID: claims.AccountID, TargetAccountID: req.TargetAccountID, Role: req.Role, ReadmitRemoved: req.ReadmitRemoved, AdminAuthorization: req.AdminAuthorization,
 	})
 	if err != nil {
 		writeServiceError(w, err)

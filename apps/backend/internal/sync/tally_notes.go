@@ -60,7 +60,7 @@ func normalizeTallyNote(ev *PushEvent) (json.RawMessage, bool) {
 	return payload, err == nil
 }
 
-func tallyNoteSigner(vaultID string, ev *PushEvent) []byte {
+func verifiedEventSigner(vaultID string, ev *PushEvent) []byte {
 	sig, err := base64.StdEncoding.DecodeString(derefStr(ev.EventSigB64))
 	if err != nil || len(sig) != ed25519.SignatureSize {
 		return nil
@@ -85,7 +85,7 @@ func admitTallyNote(ctx context.Context, tx pgx.Tx, vaultID, author uuid.UUID, e
 	if !ok {
 		return invalid, nil
 	}
-	signer := tallyNoteSigner(vaultID.String(), ev)
+	signer := verifiedEventSigner(vaultID.String(), ev)
 	if signer == nil {
 		return invalid, nil
 	}
@@ -97,22 +97,9 @@ func admitTallyNote(ctx context.Context, tx pgx.Tx, vaultID, author uuid.UUID, e
 	if !active || !roleSatisfies(role, need) {
 		return &RejectedEvent{EventID: ev.EventID, Reason: "insufficient_role", RequiredRole: need, CurrentRole: role}, nil
 	}
-	var bound bool
-	// Some older server-anchored books lack a vault_devices row. Their
-	// account's registered install key supplies the same author binding.
-	// Never fall back past an explicit device binding or removal in the book.
 	// A Ninja note may predate the device's account binding, so compare the
 	// current binding here. The role and pre-sign-in cutoff were checked above.
-	err = tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM vault_devices d
-		 WHERE d.vault_id=$1 AND d.account_id=$2 AND d.device_id=$3::uuid AND d.device_pubkey=$4
-		   AND d.removed_at_ms IS NULL
-		UNION ALL
-		SELECT 1 FROM installs i JOIN device_keys k USING(install_id)
-		 WHERE i.account_id=$2 AND i.install_id=$3::uuid AND k.ed25519_pubkey=$4
-		   AND NOT EXISTS (SELECT 1 FROM vault_devices d WHERE d.vault_id=$1
-		     AND (d.device_id=$3::uuid OR (d.device_pubkey=$4 AND d.removed_at_ms IS NOT NULL)))
-	)`, vaultID, author, ev.HLC.DeviceID, signer).Scan(&bound)
+	bound, err := signingDeviceBound(ctx, tx, vaultID, author, ev.HLC.DeviceID, signer)
 	if err != nil {
 		return nil, err
 	}
@@ -141,4 +128,22 @@ func admitTallyNote(ctx context.Context, tx pgx.Tx, vaultID, author uuid.UUID, e
 	// malformed UTF-16 escapes being accepted by Go but rejected by Postgres.
 	ev.Payload = payload
 	return nil, nil
+}
+
+// Some older server-anchored books lack a vault_devices row. Their
+// account's registered install key supplies the same author binding.
+// Never fall back past an explicit device binding or removal in the book.
+func signingDeviceBound(ctx context.Context, tx pgx.Tx, vaultID, author uuid.UUID, deviceID string, signer []byte) (bool, error) {
+	var bound bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM vault_devices d
+		 WHERE d.vault_id=$1 AND d.account_id=$2 AND d.device_id=$3::uuid AND d.device_pubkey=$4
+		   AND d.removed_at_ms IS NULL
+		UNION ALL
+		SELECT 1 FROM installs i JOIN device_keys k USING(install_id)
+		 WHERE i.account_id=$2 AND i.install_id=$3::uuid AND k.ed25519_pubkey=$4
+		   AND NOT EXISTS (SELECT 1 FROM vault_devices d WHERE d.vault_id=$1
+		     AND (d.device_id=$3::uuid OR (d.device_pubkey=$4 AND d.removed_at_ms IS NOT NULL)))
+	)`, vaultID, author, deviceID, signer).Scan(&bound)
+	return bound, err
 }

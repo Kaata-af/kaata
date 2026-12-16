@@ -44,6 +44,7 @@ const mocks: Record<string, unknown> = {
   "expo-crypto": { getRandomBytesAsync: async (size: number) => randomBytes(size) },
   "../hlc": hlc,
   "../db-tx": {
+    isVaultMeshDisabled: () => false,
     getDb: async () => sqlite,
     getInstallIdSync: () => "own-device",
     getAccountIdSync: () => "own-account",

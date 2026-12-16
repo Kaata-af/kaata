@@ -219,12 +219,19 @@ func amendedCurrency(changes entryAmendedChanges) (string, error) {
 // Membership remains the ordinary service's responsibility; this query reveals
 // no book state to a caller who is not an active member.
 func (h *Handler) allowCurrencyClient(w http.ResponseWriter, r *http.Request, vaultID, accountID string) bool {
+	return h.allowLedgerClient(w, r, vaultID, accountID, false)
+}
+
+// Block limited readers before exposing any compatibility information
+// about the full ledger. Only the push handler has its own write admission.
+func (h *Handler) allowLedgerClient(w http.ResponseWriter, r *http.Request, vaultID, accountID string, push bool) bool {
 	if h.svc == nil || h.svc.pool == nil {
 		return true
 	}
 	var legacy string
 	var mixed bool
 	var corrected bool
+	var limited bool
 	err := h.svc.pool.QueryRow(r.Context(), `
 		SELECT v.legacy_currency,v.currency <> v.legacy_currency OR EXISTS(SELECT 1 FROM events e WHERE e.vault_id=v.vault_id
 		  AND e.event_type IN ('entry_created','entry_settled') AND COALESCE(e.payload->>'currency',v.legacy_currency) <> v.legacy_currency)
@@ -233,12 +240,12 @@ func (h *Handler) allowCurrencyClient(w http.ResponseWriter, r *http.Request, va
 		 OR EXISTS(SELECT 1 FROM customer_credit_limits p
 		  WHERE p.vault_id=v.vault_id AND p.currency <> v.legacy_currency),
 		 EXISTS(SELECT 1 FROM events e WHERE e.vault_id=v.vault_id AND e.event_type='entry_amended'
-		   AND e.payload->'changes' ? 'currency')
+		   AND e.payload->'changes' ? 'currency'), vault_limited(v.vault_id,$2::uuid)
 		FROM vaults v WHERE v.vault_id=$1::uuid AND EXISTS(
 		  SELECT 1 FROM vault_members m JOIN accounts a ON a.id=m.account_id
 		  WHERE m.vault_id=v.vault_id AND m.account_id=$2::uuid
 		  AND m.revoked_at IS NULL AND m.accepted_at IS NOT NULL AND a.pending_delete_at IS NULL)
-	`, vaultID, accountID).Scan(&legacy, &mixed, &corrected)
+	`, vaultID, accountID).Scan(&legacy, &mixed, &corrected, &limited)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Leave missing/inactive membership to the normal service authority.
 		// Never reveal this vault's currency or migration state to outsiders.
@@ -247,6 +254,14 @@ func (h *Handler) allowCurrencyClient(w http.ResponseWriter, r *http.Request, va
 	if err != nil {
 		httpx.Error(w, http.StatusServiceUnavailable, "Could not verify this book's currency support")
 		return false
+	}
+	if limited {
+		if !push {
+			writeMembershipDenied(w, ErrVisibilityRestricted)
+		}
+		// A projection client never pulls this book's full log. Do not
+		// expose information about its currency edits or linked tabs.
+		return push
 	}
 	if local := r.Header.Get("X-Kaata-Legacy-Currency"); local != "" && local != legacy {
 		httpx.ErrorCode(w, http.StatusConflict, "legacy_currency_mismatch",

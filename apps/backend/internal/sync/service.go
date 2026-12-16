@@ -155,6 +155,7 @@ func (s *Service) InvalidateMembership(vaultID, accountID string) {
 	// affected member's own pull then 403s (revoke) or delivers the
 	// membership events (role change); either way the poke carries nothing.
 	if s.live != nil {
+		s.refreshLiveMembership(vaultID, accountID)
 		s.live.notifyMembership(vaultID, accountID)
 	}
 }
@@ -283,12 +284,12 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 	}
 	// The cached preflight can outlive a deletion/revocation. Recheck current
 	// membership after acquiring the locks before accepting any new writes.
-	var archived bool
-	err = tx.QueryRow(ctx, `SELECT m.role, v.archived_at IS NOT NULL
+	var archived, limited bool
+	err = tx.QueryRow(ctx, `SELECT m.role, v.archived_at IS NOT NULL, vault_limited(m.vault_id,m.account_id)
 		FROM vault_members m JOIN vaults v ON v.vault_id=m.vault_id
 		WHERE m.vault_id=$1::uuid AND m.account_id=$2::uuid
 		  AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL
-		LIMIT 1`, in.VaultID, in.AccountID).Scan(&role, &archived)
+		LIMIT 1`, in.VaultID, in.AccountID).Scan(&role, &archived, &limited)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotMember
 	}
@@ -297,6 +298,9 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 	}
 	if archived && role != "owner" {
 		return nil, ErrVaultArchived
+	}
+	if limited && (in.ReadmissionInviteID != "" || len(in.Events) == 0) {
+		return nil, ErrVisibilityRestricted
 	}
 	if in.Session != nil {
 		if err := checkReadmittedDevice(ctx, tx, in.VaultID, in.AccountID, in.Session.InstallID); err != nil {
@@ -380,6 +384,11 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 
 	for i := range ordered {
 		ev := ordered[i]
+		if limited {
+			if err := admitLimitedEvent(ctx, tx, in, role, &ev, creditState); err != nil {
+				return nil, fmt.Errorf("limited write: %w", err)
+			}
+		}
 		if readmissionSeatID == 0 {
 			fresh, err := isUncommittedReadmissionEvent(ctx, tx, in.VaultID, &ev)
 			if err != nil {
@@ -641,6 +650,16 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			// Only notes can relay a different actor. Admission authenticated
 			// that author and device before we read their current policy.
 			policyActor = author.String()
+			if policyActor != in.AccountID {
+				var restricted bool
+				if err := tx.QueryRow(ctx, `SELECT vault_limited($1::uuid,$2::uuid)`, vaultUUID, author).Scan(&restricted); err != nil {
+					return nil, err
+				}
+				if restricted {
+					rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: "insufficient_role"})
+					continue
+				}
+			}
 		}
 		permission := customRolePermission(ev.EventType)
 		// Signed membership is checked against its proven signer. Leaving or
@@ -682,6 +701,11 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		} else if reason != "" {
 			rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: reason})
 			continue
+		}
+		if limited {
+			// A formerly higher role at the event's clock cannot bypass
+			// the credit checks on a new clerk's append.
+			eventRole = role
 		}
 		if err := creditAdmit(ctx, tx, in.VaultID, ev, eventRole, eventActor, creditState); err != nil {
 			if errors.Is(err, credit.ErrLimit) {
@@ -869,7 +893,10 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		// were folded when first accepted. Legacy self-leaves fold too:
 		// accepting the event without revoking the vault_members row would
 		// leave the server ACL forever out of step with the leaver's device.
-		if m2Verified || legacySelfLeave {
+		// On a legacy book, limited device admission has independently
+		// verified the session's registered key and self-signature. Persist
+		// that binding so a projection refresh can confirm enrollment.
+		if m2Verified || legacySelfLeave || (limited && legacySelfAdmission && ev.EventType == EventVaultDeviceAdded) {
 			accts, ferr := s.foldMembershipEvent(ctx, tx, in.VaultID, in.AccountID, &ev, readmissionSeatID, lockedAccounts)
 			if ferr != nil {
 				return nil, fmt.Errorf("fold membership event %s: %w", ev.EventID, ferr)
@@ -1040,6 +1067,14 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		s.NotifyLive(in.VaultID)
 	}
 
+	if limited {
+		// Projection clients acknowledge by ID. Revealing the raw cursor
+		// would also reveal changes to other members' hidden history.
+		curSeq = 0
+		for i := range accepted {
+			accepted[i].ServerSeq = 0
+		}
+	}
 	return &PushResponse{
 		Accepted:           accepted,
 		Duplicates:         duplicates,
@@ -1109,14 +1144,15 @@ func (s *Service) checkMembershipFresh(ctx context.Context, accountID, vaultID s
 	}
 
 	var role string
+	var limited bool
 	switch err := s.pool.QueryRow(ctx, `
-		SELECT role FROM vault_members
+		SELECT role, vault_limited(vault_id,account_id) FROM vault_members
 		 WHERE vault_id = $1::uuid
 		   AND account_id = $2::uuid
 		   AND accepted_at IS NOT NULL
 		   AND revoked_at IS NULL
 		 LIMIT 1
-	`, vaultID, accountID).Scan(&role); {
+	`, vaultID, accountID).Scan(&role, &limited); {
 	case errors.Is(err, pgx.ErrNoRows):
 		return ErrNotMember
 	case err != nil:
@@ -1129,6 +1165,11 @@ func (s *Service) checkMembershipFresh(ctx context.Context, accountID, vaultID s
 	// locally; not_member would make it self-revoke its membership forever.
 	if archived && role != "owner" {
 		return ErrVaultArchived
+	}
+	// Full pages, snapshots, vector clocks and note histories are shared
+	// between seats. A restricted member must use the scoped ledger view.
+	if limited {
+		return ErrVisibilityRestricted
 	}
 	if claims, ok := auth.ClaimsFromContext(ctx); ok && claims.AccountID == accountID {
 		return checkReadmittedDevice(ctx, s.pool, vaultID, accountID, claims.InstallID)

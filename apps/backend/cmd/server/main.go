@@ -652,6 +652,12 @@ func main() {
 			Post("/v1/vaults/{vault_id}/invites", vaultsH.CreateInvite)
 		pr.With(httpx.RateLimitPerAccount(httpx.CreateInviteLimit, httpx.CreateInviteWindow)).
 			Post("/v1/vaults/{vault_id}/account-invites", vaultsH.CreateAccountInvite)
+		// Separate routes fail closed on older servers that ignore new JSON
+		// fields. A limited invitation must never issue a full preset instead.
+		pr.With(httpx.RateLimitPerAccount(httpx.CreateInviteLimit, httpx.CreateInviteWindow)).
+			Post("/v1/vaults/{vault_id}/custom-roles/{role_id}/invites", vaultsH.CreateInvite)
+		pr.With(httpx.RateLimitPerAccount(httpx.CreateInviteLimit, httpx.CreateInviteWindow)).
+			Post("/v1/vaults/{vault_id}/custom-roles/{role_id}/account-invites", vaultsH.CreateAccountInvite)
 		pr.Get("/v1/vaults/{vault_id}/member-readmissions", vaultsH.ListMemberReadmissions)
 		pr.With(httpx.RateLimitPerAccount(httpx.AcceptInviteLimit, httpx.AcceptInviteWindow)).
 			Post("/v1/vaults/invites/accept", vaultsH.AcceptInvite)

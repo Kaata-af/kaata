@@ -1,7 +1,7 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { getInstallIdSync, onAccountIdentityChanged } from "./db-tx";
+import { getInstallIdSync, onAccountIdentityChanged, onLimitedAccessChanged } from "./db-tx";
 import {
   listCustomerReminders,
   onCustomerRemindersChanged,
@@ -92,7 +92,7 @@ export function useCustomerReminders(vaultId?: string, personId?: string, active
       generation.current++;
       void refresh();
     };
-    const identity = onAccountIdentityChanged(() => {
+    const reset = () => {
       generation.current++;
       setState({
         rows: [],
@@ -105,7 +105,9 @@ export function useCustomerReminders(vaultId?: string, personId?: string, active
         personId,
       });
       void refresh();
-    });
+    };
+    const identity = onAccountIdentityChanged(reset);
+    const access = onLimitedAccessChanged(reset);
     const reminders = onCustomerRemindersChanged(update),
       ledger = onLedgerApplied(update);
     const app = AppState.addEventListener("change", (value) => {
@@ -119,6 +121,7 @@ export function useCustomerReminders(vaultId?: string, personId?: string, active
     return () => {
       generation.current++;
       identity();
+      access();
       reminders();
       ledger();
       app.remove();

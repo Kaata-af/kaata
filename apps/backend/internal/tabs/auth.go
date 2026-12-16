@@ -142,7 +142,8 @@ func partyByAccountRoleQuery(ctx context.Context, q querier, tabID, accountID, r
 	// Kaata. Explicit removal from this side overrides that recovery binding;
 	// a missing legacy membership row remains compatible with older links.
 	// Readmission creates a new active seat and retains the revoked historical
-	// seat, so current membership must win over that history.
+	// seat, so current membership must win over that history. A limited
+	// seat cannot read a full tab, even if it originally bound this side.
 	err := q.QueryRow(ctx, `
 		SELECT `+partyCols+`,
 		       COALESCE(p.account_id = $2::uuid, FALSE),
@@ -152,6 +153,7 @@ func partyByAccountRoleQuery(ctx context.Context, q querier, tabID, accountID, r
 		         ON vm.vault_id = p.vault_id AND vm.account_id = $2::uuid
 		        AND vm.accepted_at IS NOT NULL AND vm.revoked_at IS NULL
 		 WHERE p.tab_id = $1::uuid AND (p.account_id = $2::uuid OR vm.id IS NOT NULL)
+		   AND NOT vault_limited(p.vault_id, $2::uuid)
 		   AND (vm.id IS NOT NULL OR NOT EXISTS(SELECT 1 FROM vault_members removed WHERE removed.vault_id=p.vault_id
 		     AND removed.account_id=$2::uuid AND removed.revoked_at IS NOT NULL))
 		   AND ($3 = '' OR p.role = $3)
@@ -200,6 +202,7 @@ func (s *Service) touchParty(ctx context.Context, p Party, installID *string) {
 		UPDATE tab_parties p
 		   SET last_seen_at = NOW(), install_id = COALESCE($3::uuid, install_id)
 		 WHERE p.tab_id = $1::uuid AND p.role = $2
+		   AND NOT vault_limited(p.vault_id, $4::uuid)
 		   AND ((p.account_id = $4::uuid AND NOT EXISTS(
 		     SELECT 1 FROM vault_members removed WHERE removed.vault_id=p.vault_id
 		       AND removed.account_id=$4::uuid AND removed.revoked_at IS NOT NULL)) OR EXISTS (

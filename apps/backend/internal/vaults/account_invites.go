@@ -28,6 +28,7 @@ const maxPendingAccountInvites = 20
 const maxAccountInviteInbox = 50
 
 type CreateAccountInviteInput struct {
+	CustomRoleID                                 string
 	VaultID, InviterAccID, TargetAccountID, Role string
 	ReadmitRemoved                               bool
 	AdminAuthorization                           *admininvite.Authorization
@@ -136,6 +137,9 @@ func (s *Service) CreateAccountInvite(ctx context.Context, in CreateAccountInvit
 		return AccountInviteResult{}, err
 	}
 	var adminJSON []byte
+	if err := validateInviteCustomRole(ctx, tx, in.VaultID, inviterRole, in.Role, in.CustomRoleID); err != nil {
+		return AccountInviteResult{}, err
+	}
 	var adminOwner, adminChange, adminUpdated any
 	if in.Role == "manager" {
 		if inviterRole != "owner" {
@@ -190,25 +194,27 @@ func (s *Service) CreateAccountInvite(ctx context.Context, in CreateAccountInvit
  AND a.disabled_at IS NULL AND a.pending_delete_at IS NULL))`, in.VaultID, in.TargetAccountID, readmissionFrom); err != nil {
 		return AccountInviteResult{}, err
 	}
-	var id, role, pendingInviter string
+	var id, role, pendingInviter, pendingCustomRole string
 	var pendingSource *int64
 	var consented bool
 	var expiry time.Time
 	err = tx.QueryRow(ctx, `SELECT invite_request_id::text,role,invite_expires_at,readmission_from_id,
- COALESCE(invited_by::text,''),readmission_consented_at IS NOT NULL FROM vault_members
+ COALESCE(invited_by::text,''),readmission_consented_at IS NOT NULL,COALESCE(invite_custom_role_id::text,'') FROM vault_members
  WHERE vault_id=$1::uuid AND invite_account_id=$2::uuid AND accepted_at IS NULL AND revoked_at IS NULL
-	AND invite_expires_at>NOW() FOR UPDATE`, in.VaultID, in.TargetAccountID).Scan(&id, &role, &expiry, &pendingSource, &pendingInviter, &consented)
+	AND invite_expires_at>NOW() FOR UPDATE`, in.VaultID, in.TargetAccountID).Scan(&id, &role, &expiry, &pendingSource, &pendingInviter, &consented, &pendingCustomRole)
 	if err == nil {
 		if (pendingSource == nil) != (readmissionFrom == nil) || (pendingSource != nil && *pendingSource != *readmissionFrom) {
 			return AccountInviteResult{}, ErrMemberReadmissionRequired
 		}
-		if role == in.Role {
+		if role == in.Role && pendingCustomRole == in.CustomRoleID {
 			// A lost create reply retries the same invitation, even after opt-out.
 			result := accountInviteResult(id, expiry)
 			result.MemberReadmission = pendingSource != nil
 			return result, nil
 		}
-		if consented || (pendingInviter != in.InviterAccID && inviterRole != "owner") {
+		// An older client retrying the underlying preset cannot widen an
+		// existing limited invitation. The recipient must decline it first.
+		if (pendingCustomRole != "" && in.CustomRoleID == "") || consented || (pendingInviter != in.InviterAccID && inviterRole != "owner") {
 			return AccountInviteResult{}, ErrInviteRoleConflict
 		}
 		// A confirmed role change needs fresh consent. Retire the old selector
@@ -256,12 +262,15 @@ func (s *Service) CreateAccountInvite(ctx context.Context, in CreateAccountInvit
 	if in.Role == "manager" {
 		expiry = time.UnixMilli(in.AdminAuthorization.Grant.ExpiresAtMS)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO vault_members(vault_id,role,invited_by,invite_account_id,invite_request_id,invite_expires_at,readmission_from_id,readmission_owner_member_id,readmission_owner_change_ms,admin_authorization,admin_invite_owner_member_id,admin_invite_owner_change_ms,admin_invite_owner_updated_at)
-	VALUES($1::uuid,$2,$3::uuid,$4::uuid,$5::uuid,$6,$7,$8,$9,$10,$11,$12,$13)`, in.VaultID, in.Role, in.InviterAccID, in.TargetAccountID, id, expiry, readmissionFrom, readmissionOwner, readmissionOwnerChange, adminJSON, adminOwner, adminChange, adminUpdated); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO vault_members(vault_id,role,invited_by,invite_account_id,invite_request_id,invite_expires_at,readmission_from_id,readmission_owner_member_id,readmission_owner_change_ms,admin_authorization,admin_invite_owner_member_id,admin_invite_owner_change_ms,admin_invite_owner_updated_at,invite_custom_role_id)
+	VALUES($1::uuid,$2,$3::uuid,$4::uuid,$5::uuid,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,'')::uuid)`, in.VaultID, in.Role, in.InviterAccID, in.TargetAccountID, id, expiry, readmissionFrom, readmissionOwner, readmissionOwnerChange, adminJSON, adminOwner, adminChange, adminUpdated, in.CustomRoleID); err != nil {
 		return AccountInviteResult{}, err
 	}
-	if _, err := writeAudit(ctx, tx, in.VaultID, &in.InviterAccID, "invite_issued", &in.TargetAccountID,
-		map[string]any{"kind": "account", "role": in.Role, "invite_id": id}); err != nil {
+	auditMeta := map[string]any{"kind": "account", "role": in.Role, "invite_id": id}
+	if in.CustomRoleID != "" {
+		auditMeta["custom_role_id"] = in.CustomRoleID
+	}
+	if _, err := writeAudit(ctx, tx, in.VaultID, &in.InviterAccID, "invite_issued", &in.TargetAccountID, auditMeta); err != nil {
 		return AccountInviteResult{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE vaults SET vault_epoch=vault_epoch+1 WHERE vault_id=$1::uuid`, in.VaultID); err != nil {

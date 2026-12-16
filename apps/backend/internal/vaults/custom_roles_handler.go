@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/matee/kaata-backend/internal/httpx"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
 func (h *Handler) CustomRoles(w http.ResponseWriter, r *http.Request) {
@@ -43,10 +44,24 @@ func (h *Handler) SaveCustomRole(w http.ResponseWriter, r *http.Request) {
 		Name        string   `json:"name"`
 		BaseRole    string   `json:"base_role"`
 		Permissions []string `json:"permissions"`
+		Visibility  *struct {
+			OwnEntriesOnly *bool `json:"own_entries_only"`
+			HideTotals     *bool `json:"hide_totals"`
+			HideMembers    *bool `json:"hide_members"`
+		} `json:"visibility"`
 	}
 	if !decodeCustomRoleBody(w, r, &body) || body.Permissions == nil {
 		writeCustomRoleError(w, errInvalidCustomRole)
 		return
+	}
+	var visibility *rolepolicy.Visibility
+	if v := body.Visibility; v != nil {
+		// A partial update must never accidentally clear the other restrictions.
+		if v.OwnEntriesOnly == nil || v.HideTotals == nil || v.HideMembers == nil {
+			writeCustomRoleError(w, errInvalidCustomRole)
+			return
+		}
+		visibility = &rolepolicy.Visibility{OwnEntriesOnly: *v.OwnEntriesOnly, HideTotals: *v.HideTotals, HideMembers: *v.HideMembers}
 	}
 	id := ""
 	if r.Method == http.MethodPut {
@@ -57,6 +72,7 @@ func (h *Handler) SaveCustomRole(w http.ResponseWriter, r *http.Request) {
 	}
 	saved, err := h.svc.SaveCustomRole(r.Context(), vaultID, claims.AccountID, CustomRole{
 		ID: id, Name: body.Name, BaseRole: body.BaseRole, Permissions: body.Permissions,
+		Visibility: visibility,
 	})
 	if err != nil {
 		writeCustomRoleError(w, err)
@@ -153,6 +169,8 @@ func writeCustomRoleError(w http.ResponseWriter, err error) {
 		httpx.ErrorCode(w, http.StatusConflict, "custom_role_limit", err.Error())
 	case errors.Is(err, errCustomRoleInUse):
 		httpx.ErrorCode(w, http.StatusConflict, "custom_role_in_use", err.Error())
+	case errors.Is(err, errCustomRolePending):
+		httpx.ErrorCode(w, http.StatusConflict, "custom_role_pending", err.Error())
 	case errors.Is(err, errCustomRoleBaseMismatch):
 		httpx.ErrorCode(w, http.StatusConflict, "custom_role_base_mismatch", err.Error())
 	default:

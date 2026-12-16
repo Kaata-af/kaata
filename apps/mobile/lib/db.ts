@@ -13,6 +13,7 @@ import {
   getAppMetaInTx,
   getDb as getDbFromTx,
   getInstallIdSync,
+  isLimitedVault,
   getLocalSelfUserIdSync,
   refreshLocalSelfUserIdCache,
   setActiveVaultId,
@@ -4837,7 +4838,7 @@ async function selectAllPeopleRaw(
   // entries filter goes in the ON clause (not WHERE) because this is a
   // LEFT JOIN; a person with zero entries must still appear.
   // Pre-onboarding (no vault yet) returns [] cleanly.
-  if (!vaultId) return [];
+  if (!vaultId || isLimitedVault(vaultId)) return [];
   const rows = await db.getAllAsync<RawPersonRow>(
     `WITH selection_tab_totals AS (
        -- Aggregate each shared book once, before the local-entry join. The
@@ -5470,6 +5471,7 @@ export async function listEntriesForExport(
   vaultId: string,
   currencyCode = getLedgerCurrencyCode(),
 ): Promise<ExportEntryRow[]> {
+  if (isLimitedVault(vaultId)) throw new Error("limited_vault");
   const db = await getDb();
   // The UI shows an ellipsis for incomplete shared history. Never turn the
   // same missing cache into an authoritative zero or a partial printed book.
@@ -6362,7 +6364,7 @@ export async function listActiveVaults(): Promise<VaultListRow[]> {
         WHERE archived_at IS NULL ORDER BY name COLLATE NOCASE`,
     );
   }
-  return rows.map((r) => ({
+  return rows.filter((r) => !isLimitedVault(r.id)).map((r) => ({
     id: r.id,
     name: r.name,
     currency: r.currency || "AFN",
@@ -6383,7 +6385,7 @@ export async function listAllVaultsIncludingArchived(): Promise<VaultListRow[]> 
        FROM vaults
       ORDER BY (archived_at IS NULL) DESC, name COLLATE NOCASE`,
   );
-  return rows.map((r) => ({
+  return rows.filter((r) => !isLimitedVault(r.id)).map((r) => ({
     id: r.id,
     name: r.name,
     currency: r.currency || "AFN",

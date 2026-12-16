@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { AppState } from "react-native";
-import { onAccountIdentityChanged } from "../lib/db-tx";
+import { onAccountIdentityChanged, onLimitedAccessChanged } from "../lib/db-tx";
 import { onLedgerApplied } from "../lib/ledger-events";
 import { onCustomerRemindersChanged } from "../lib/customer-reminders";
 import { subscribeLocale } from "../lib/i18n";
@@ -23,6 +23,7 @@ export function ReminderCoordinator() {
     };
     refresh();
     const identity = onAccountIdentityChanged(account);
+    const access = onLimitedAccessChanged(account);
     const reminders = onCustomerRemindersChanged(refresh);
     // Scheduled alerts carry their text; a language switch rewrites them.
     const locale = subscribeLocale(refresh);
@@ -39,6 +40,7 @@ export function ReminderCoordinator() {
       clearTimeout(ledgerTimer);
       invalidateReminderNotificationWork();
       identity();
+      access();
       reminders();
       locale();
       ledger();

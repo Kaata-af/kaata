@@ -1,4 +1,4 @@
-import { getAccountIdSync, getDb } from "../db-tx";
+import { getAccountIdSync, getDb, isLimitedVault } from "../db-tx";
 import { resolveAccountIdCandidates } from "../effective-account";
 
 /** A revoked member's cached view is retained, but no longer needs polling.
@@ -7,6 +7,7 @@ import { resolveAccountIdCandidates } from "../effective-account";
  * Reading afresh also resumes polling as soon as readmission is projected.
  */
 export async function isTabVaultRevoked(vaultId: string): Promise<boolean> {
+  if (isLimitedVault(vaultId)) return true;
   try {
     const ids = await resolveAccountIdCandidates(getAccountIdSync());
     if (!ids.length) return false;

@@ -29,7 +29,7 @@ import {
 } from "../currency-sync";
 import { getSessionJWT } from "../auth";
 import { getAppMeta, setAppMeta } from "../db";
-import { getDb, getInstallIdSync, getSessionAccountIdSync } from "../db-tx";
+import { getDb, getInstallIdSync, getSessionAccountIdSync, isLimitedVault } from "../db-tx";
 import { isTallyNoteEventType, isUserLedgerEventType } from "../events";
 import { applyEventMutex } from "../projection";
 import { notifyProjectionConflictsChanged } from "../projection-conflicts";
@@ -137,7 +137,7 @@ export type PushResult = {
 export async function pushEvents(vaultId: string): Promise<PushResult> {
   const jwt = await getSessionJWT();
   const totals = { pushed: 0, duplicates: 0, rejected: 0 };
-  if (!jwt) return totals;
+  if (!jwt || isLimitedVault(vaultId)) return totals;
   for (let i = 0; i < MAX_BATCHES_PER_PUSH; i++) {
     // A fresh sign-in or token rotation leaves the next batch for its own cycle.
     if (i > 0 && (await getSessionJWT()) !== jwt) break;
@@ -350,7 +350,7 @@ async function pushBatch(
     await ensureCurrencySyncSupported(baseUrl, jwt);
   const currencyHeaders = await currencyRequestHeaders(db, vaultId);
   // A batch may have waited on a writer or on server capability checks.
-  if ((await getSessionJWT()) !== jwt || getSessionAccountIdSync() !== accountId) {
+  if ((await getSessionJWT()) !== jwt || getSessionAccountIdSync() !== accountId || isLimitedVault(vaultId)) {
     return { pushed: 0, duplicates: 0, rejected: 0 };
   }
   const controller = new AbortController();
@@ -405,6 +405,15 @@ async function pushBatch(
   if (res.status === 403) {
     const code = (responseBody as { error_code?: string } | null)?.error_code;
     if (getSessionAccountIdSync() !== accountId) throw new VaultNotRegisteredError();
+    if (code === "visibility_restricted") {
+      const { captureCurrentSession } = await import("../auth");
+      const session = await captureCurrentSession();
+      if (session.jwt === jwt && session.accountId === accountId) {
+        await (await import("../limited-access")).markLimitedVault(vaultId, session);
+        await (await import("../vault-api")).listVaults(session).catch(() => undefined);
+      }
+      throw new VaultNotRegisteredError("full history unavailable for this role");
+    }
     if (code === "not_member") {
       await markSelfMembershipRevoked(vaultId).catch((err) => {
         if (__DEV__) console.warn("[sync.push] self-revoke mirror write failed", err);

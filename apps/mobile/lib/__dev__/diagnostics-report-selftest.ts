@@ -245,6 +245,7 @@ function fixture() {
     },
   };
   const dbTx = {
+    isLimitedVault: () => false,
     getDb: async () => db,
     getActiveVaultIdSyncMaybe: () => activeVault,
     getAccountIdSync: () => account,

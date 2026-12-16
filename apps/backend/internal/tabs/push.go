@@ -200,6 +200,9 @@ func queuePush(ctx context.Context, tx pgx.Tx, tabID, actor string, rev int64, e
 	rows, err := tx.Query(ctx, `SELECT id::text,preferences FROM tab_push_subscriptions
  WHERE tab_id=$1::uuid AND role<>$2 AND renewed_at>NOW()-INTERVAL '30 days'
  AND account_id IS DISTINCT FROM $3::uuid AND install_id IS DISTINCT FROM $4::uuid
+ AND NOT EXISTS(SELECT 1 FROM tab_parties p
+   WHERE p.tab_id=tab_push_subscriptions.tab_id AND p.role=tab_push_subscriptions.role
+   AND vault_limited(p.vault_id,tab_push_subscriptions.account_id))
  AND NOT EXISTS(SELECT 1 FROM tab_parties p JOIN vault_members removed ON removed.vault_id=p.vault_id
    WHERE p.tab_id=tab_push_subscriptions.tab_id AND p.role=tab_push_subscriptions.role
    AND removed.account_id=tab_push_subscriptions.account_id AND removed.revoked_at IS NOT NULL
@@ -318,6 +321,7 @@ func (s *Service) deliverPush(ctx context.Context) (bool, error) {
   (t.recording_mode='review' AND COALESCE((SELECT vm.role IN ('owner','manager','editor') FROM vault_members vm
     WHERE vm.vault_id=p.vault_id AND vm.account_id=s.account_id AND vm.accepted_at IS NOT NULL AND vm.revoked_at IS NULL),s.account_id=p.account_id,FALSE)),
 	  s.renewed_at>NOW()-INTERVAL '30 days' AND o.created_at>NOW()-INTERVAL '24 hours'
+	  AND NOT vault_limited(p.vault_id,s.account_id)
 	  AND (t.closed_at IS NULL OR o.event_kind IN ('settled','unlinked','invitation_accepted','invitation_declined','entry_accepted','entry_rejected','entry_voided','entry_removal_approved','entry_removal_declined'))
 	  AND EXISTS(SELECT 1 FROM auth_credentials ac WHERE ac.install_id=s.install_id AND ac.account_id=s.account_id AND ac.revoked_at IS NULL)
  AND NOT EXISTS(SELECT 1 FROM vault_members removed WHERE removed.vault_id=p.vault_id

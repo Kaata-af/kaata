@@ -1,5 +1,5 @@
 import * as Crypto from "expo-crypto";
-import { getDb, getInstallIdSync, getSessionAccountIdSync, type SQLiteTx } from "./db-tx";
+import { getDb, getInstallIdSync, getSessionAccountIdSync, isLimitedVault, type SQLiteTx } from "./db-tx";
 import { resolveAccountIdCandidates } from "./effective-account";
 import { getReminderDeviceId, getReminderDeviceIdSync } from "./reminder-device";
 import {
@@ -88,6 +88,7 @@ function changed() {
 /** Read gate distinguishes a revoked membership from a never-shared local
  * kaata. Use all current/retired device identities, like ledger role checks. */
 export async function canReadReminderVault(db: SQLiteTx, vaultId: string): Promise<boolean> {
+  if (isLimitedVault(vaultId)) return false;
   const vault = await db.getFirstAsync<{ archived_at: number | null }>(
     "SELECT archived_at FROM vaults WHERE id = ?",
     vaultId,

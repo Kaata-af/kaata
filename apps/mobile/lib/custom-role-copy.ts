@@ -16,6 +16,18 @@ const en = {
   presetHelp:
     "A custom role can only use permissions from its starting role. Assign it to members with that same starting role.",
   tally: "Private tallies",
+  visibility: "What they can see",
+  own_entries_only: "See other members’ tallies",
+  hide_totals: "Show balances and totals",
+  hide_members: "Show the member list",
+  limited: "Limited access",
+  ownOnly: "Only their own tallies",
+  noTotals: "Balances and totals hidden",
+  noMembers: "Member list hidden",
+  limitedHelp:
+    "Limited roles work online with private customers and tallies. Shared accounts, team notes, exports and nearby sync are unavailable. Earlier downloads cannot be recalled.",
+  visibilityHelp:
+    "Turn off other members’ tallies to show only this person’s entries and hide totals. Hiding totals alone keeps individual amounts visible.",
   customers: "Customers",
   notes: "Tally notes",
   kaata: "Kaata management",
@@ -29,7 +41,8 @@ const en = {
   assigned: "{count} assigned · {role}",
   delete: "Delete role",
   deleteBody: "Delete {name}? This role will no longer be available to assign.",
-  deleteAssigned: "Remove this role from its assigned members before deleting it.",
+  deleteAssigned: "Remove this role from members and pending invitations before deleting it.",
+  pendingInvites: "This role has pending invitations. Cancel them or wait for them to expire before granting more access.",
   unavailable: "Couldn't load custom roles. Check your connection and try again.",
   ownerOnly: "An owner can manage custom roles for this Kaata when connected.",
   changed: "This change couldn't be confirmed. Refresh roles to check what saved.",
@@ -66,6 +79,18 @@ const fa: Record<Key, string> = {
   presetHelp:
     "نقش سفارشی فقط می‌تواند از دسترسی‌های نقش پایه استفاده کند و به اعضایی داده شود که همان نقش پایه را دارند.",
   tally: "معامله‌های شخصی",
+  visibility: "چه چیزهایی را ببیند",
+  own_entries_only: "دیدن معامله‌های دیگر اعضا",
+  hide_totals: "نمایش مانده و مجموع مبالغ",
+  hide_members: "نمایش فهرست اعضا",
+  limited: "دسترسی محدود",
+  ownOnly: "فقط معامله‌های خودش",
+  noTotals: "مانده و مجموع پنهان است",
+  noMembers: "فهرست اعضا پنهان است",
+  limitedHelp:
+    "نقش‌های محدود با انترنت به مشتریان و معامله‌های شخصی دسترسی دارند. حساب مشترک، یادداشت تیم، خروجی و همگام‌سازی نزدیک در دسترس نیست. اطلاعاتی که قبلاً دریافت شده، پس گرفته نمی‌شود.",
+  visibilityHelp:
+    "با خاموش کردن معامله‌های دیگر اعضا فقط معامله‌های خود شخص نشان داده می‌شود و مجموع پنهان می‌شود. اگر فقط مجموع را پنهان کنید، مبلغ هر معامله دیده می‌شود.",
   customers: "مشتریان",
   notes: "یادداشت‌های معامله",
   kaata: "مدیریت کاته",
@@ -79,7 +104,8 @@ const fa: Record<Key, string> = {
   assigned: "{count} عضو · {role}",
   delete: "حذف نقش",
   deleteBody: "«{name}» حذف شود؟ پس از حذف دیگر نمی‌توانید این نقش را به اعضا بدهید.",
-  deleteAssigned: "پیش از حذف، این نقش را از اعضایی که آن را دارند بردارید.",
+  deleteAssigned: "پیش از حذف، این نقش را از اعضا و دعوت‌های در انتظار بردارید.",
+  pendingInvites: "برای این نقش دعوت‌های در انتظار وجود دارد. پیش از افزایش دسترسی، آن‌ها را لغو کنید یا منتظر پایان اعتبارشان بمانید.",
   unavailable: "نقش‌های سفارشی بار نشدند. اتصال را بررسی کنید و دوباره تلاش کنید.",
   ownerOnly: "مالک می‌تواند با اتصال به اینترنت نقش‌های سفارشی این کاته را مدیریت کند.",
   changed: "تغییر تأیید نشد. نقش‌ها را تازه کنید تا ببینید چه چیزی ذخیره شده است.",
@@ -115,6 +141,18 @@ const ps: Record<Key, string> = {
   presetHelp:
     "ځانګړی رول یوازې د بنسټیز رول اجازې لرلای شي او هغو غړو ته ورکول کېږي چې هماغه بنسټیز رول لري.",
   tally: "شخصي راکړې ورکړې",
+  visibility: "څه لیدلی شي",
+  own_entries_only: "د نورو غړو راکړې ورکړې لیدل",
+  hide_totals: "پاتې حساب او ټولې پیسې ښودل",
+  hide_members: "د غړو لېست ښودل",
+  limited: "محدود لاسرسی",
+  ownOnly: "یوازې خپلې راکړې ورکړې",
+  noTotals: "پاتې حساب او مجموعه پټ دي",
+  noMembers: "د غړو لېست پټ دی",
+  limitedHelp:
+    "محدود رولونه په انټرنېټ کې له شخصي پېرېدونکو او راکړو ورکړو سره کار کوي. ګډ حسابونه، د ډلې یادښتونه، صادرول او نږدې همغږي نه لري. مخکې ترلاسه شوي معلومات بېرته نه شي اخیستل کېدای.",
+  visibilityHelp:
+    "که د نورو غړو راکړې ورکړې بندې کړئ، یوازې خپلې راکړې ورکړې به ویني او مجموعه پټېږي. یوازې د مجموعې پټول د هرې راکړې ورکړې مبلغ نه پټوي.",
   customers: "پېرېدونکي",
   notes: "د راکړې ورکړې یادښتونه",
   kaata: "د کاتې اداره",
@@ -128,7 +166,8 @@ const ps: Record<Key, string> = {
   assigned: "{count} غړي · {role}",
   delete: "رول ړنګول",
   deleteBody: "«{name}» ړنګ کړئ؟ له ړنګولو وروسته دا رول غړو ته نه شئ ورکولای.",
-  deleteAssigned: "تر ړنګولو مخکې دا رول له اړوندو غړو څخه لرې کړئ.",
+  deleteAssigned: "تر ړنګولو مخکې دا رول له غړو او پاتې بلنو څخه لرې کړئ.",
+  pendingInvites: "د دې رول لپاره بلنې پاتې دي. د لاسرسي له زیاتولو مخکې یې لغوه کړئ یا د اعتبار تر پای پورې انتظار وکړئ.",
   unavailable: "ځانګړي رولونه پورته نه شول. انټرنېټ وګورئ او بیا هڅه وکړئ.",
   ownerOnly: "د کاتې خاوند د انټرنېټ له لارې ځانګړي رولونه اداره کولای شي.",
   changed: "بدلون تایید نه شو. رولونه تازه کړئ چې وګورئ څه خوندي شول.",
@@ -150,6 +189,15 @@ const ps: Record<Key, string> = {
 };
 
 const copy = { en, fa, ps };
+
+export function visibilitySummary(v?: import("./vault-api").VaultVisibility): string {
+  if (!v) return "";
+  return [
+    v.own_entries_only && customRoleText("ownOnly"),
+    v.hide_totals && customRoleText("noTotals"),
+    v.hide_members && customRoleText("noMembers"),
+  ].filter(Boolean).join(" · ");
+}
 
 export function customRoleText(key: Key, vars?: Record<string, string | number>): string {
   const message = copy[getLocale()][key];

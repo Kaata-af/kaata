@@ -1,12 +1,35 @@
 package sync
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
+
+// Repeat the visibility check under the same lock used by role changes.
+// The compatibility preflight can have run before a concurrent downgrade.
+func creditReaderRole(w http.ResponseWriter, r *http.Request, tx pgx.Tx, vaultID, accountID string) (string, bool) {
+	var role string
+	var limited bool
+	err := tx.QueryRow(r.Context(), `SELECT m.role, vault_limited(m.vault_id,m.account_id)
+		FROM vault_members m JOIN vaults v ON v.vault_id=m.vault_id
+		WHERE m.vault_id=$1::uuid AND m.account_id=$2::uuid AND m.accepted_at IS NOT NULL
+		AND m.revoked_at IS NULL AND (v.archived_at IS NULL OR m.role='owner')`, vaultID, accountID).Scan(&role, &limited)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		writeMembershipDenied(w, ErrNotMember)
+	case err != nil:
+		httpx.Error(w, http.StatusInternalServerError, "storage unavailable")
+	case limited:
+		writeMembershipDenied(w, ErrVisibilityRestricted)
+	default:
+		return role, true
+	}
+	return "", false
+}
 
 // Credit configuration routes hold the credit lock, also taken by custom
 // role mutations, so a save cannot race a newly committed restriction.

@@ -152,7 +152,7 @@ func TestTallyNotePushRecoveryAndRoleBoundaries(t *testing.T) {
 		}
 		ev := added
 		ev.Payload, ev.EventSigB64, ev.SignerDevicePubkeyB64 = pulled.Payload, pulled.EventSigB64, pulled.SignerDevicePubkey
-		if tallyNoteSigner(f.vaultID, &ev) == nil {
+		if verifiedEventSigner(f.vaultID, &ev) == nil {
 			t.Fatal("note signature did not verify after server round trip")
 		}
 	}

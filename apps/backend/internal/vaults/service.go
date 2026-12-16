@@ -280,16 +280,18 @@ const (
 
 // VaultListing is the shape returned by GET /v1/vaults.
 type VaultListing struct {
-	VaultID              string `json:"vault_id"`
-	Name                 string `json:"name"`
-	Currency             string `json:"currency,omitempty"`
-	LegacyCurrency       string `json:"legacy_currency"`
-	DefaultEntryCurrency string `json:"default_entry_currency"`
-	Role                 string `json:"role"`
-	MembersCount         int    `json:"members_count"`
-	CreatedAtMS          int64  `json:"created_at_ms"`
-	ArchivedAtMS         *int64 `json:"archived_at_ms,omitempty"`
-	VaultEpoch           int64  `json:"vault_epoch"`
+	Visibility           rolepolicy.Visibility `json:"visibility"`
+	LimitedAccessActive  bool                  `json:"limited_access_active"`
+	VaultID              string                `json:"vault_id"`
+	Name                 string                `json:"name"`
+	Currency             string                `json:"currency,omitempty"`
+	LegacyCurrency       string                `json:"legacy_currency"`
+	DefaultEntryCurrency string                `json:"default_entry_currency"`
+	Role                 string                `json:"role"`
+	MembersCount         int                   `json:"members_count"`
+	CreatedAtMS          int64                 `json:"created_at_ms"`
+	ArchivedAtMS         *int64                `json:"archived_at_ms,omitempty"`
+	VaultEpoch           int64                 `json:"vault_epoch"`
 	// VaultTrustAnchorPubkey — Phase 7 local-CA mesh trust anchor.
 	//
 	// base64-encoded 32-byte Ed25519 pubkey when the vault is locally
@@ -349,9 +351,16 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 		       AND vm.invited_by IS NOT NULL AND vm.invited_by <> vm.account_id
 		       AND (vm.invite_token_hash IS NOT NULL OR
 		            (vm.invite_request_id IS NOT NULL AND vm.invite_account_id = vm.account_id)),
-		       COALESCE(vm.admin_invite_event_id::text,'')
+		       COALESCE(vm.admin_invite_event_id::text,''),
+		       COALESCE(cr.own_entries_only,false), COALESCE(cr.hide_totals,false), COALESCE(cr.hide_members,false),
+		       EXISTS (SELECT 1 FROM vault_members other JOIN vault_custom_roles roles
+		         ON roles.id=COALESCE(other.custom_role_id,other.invite_custom_role_id)
+		         WHERE other.vault_id=v.vault_id AND other.revoked_at IS NULL
+		         AND (other.accepted_at IS NOT NULL OR other.invite_expires_at>NOW())
+		         AND (roles.own_entries_only OR roles.hide_totals OR roles.hide_members))
 		  FROM vaults v
 		  JOIN vault_members vm ON vm.vault_id = v.vault_id
+		  LEFT JOIN vault_custom_roles cr ON cr.id=vm.custom_role_id
 		 WHERE vm.account_id = $1::uuid
 		   AND vm.revoked_at IS NULL
 		   AND vm.accepted_at IS NOT NULL
@@ -374,10 +383,14 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 			&vl.VaultID, &vl.Name, &vl.Currency, &vl.LegacyCurrency, &vl.DefaultEntryCurrency, &vl.Role,
 			&vl.MembersCount, &createdAt, &archivedAt, &vl.VaultEpoch,
 			&trustAnchorRaw, &vl.JoinedByInvite, &vl.AdminInviteEventID,
+			&vl.Visibility.OwnEntriesOnly, &vl.Visibility.HideTotals, &vl.Visibility.HideMembers, &vl.LimitedAccessActive,
 		); err != nil {
 			return nil, fmt.Errorf("scan vault row: %w", err)
 		}
 		vl.CreatedAtMS = createdAt.UnixMilli()
+		if vl.Visibility.HideMembers {
+			vl.MembersCount = 1
+		}
 		if archivedAt != nil {
 			ms := archivedAt.UnixMilli()
 			vl.ArchivedAtMS = &ms
@@ -385,7 +398,7 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 		// Phase 7: surface the trust anchor when populated. Mobile and
 		// server both use std base64 (44 chars, no padding stripped) so
 		// the same decoder serves both directions.
-		if len(trustAnchorRaw) == 32 {
+		if len(trustAnchorRaw) == 32 && !vl.Visibility.Limited() {
 			encoded := base64.StdEncoding.EncodeToString(trustAnchorRaw)
 			vl.VaultTrustAnchorPubkey = &encoded
 		}
@@ -408,8 +421,10 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 		return nil
 	}
 	ids := make([]string, len(listings))
+	selfOnly := make(map[string]bool)
 	for i := range listings {
 		ids[i] = listings[i].VaultID
+		selfOnly[ids[i]] = listings[i].Visibility.HideMembers
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT vm.vault_id::text,
@@ -436,8 +451,10 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 		   AND a.disabled_at IS NULL
 		   AND EXISTS (
 		       SELECT 1 FROM vault_members caller
+		        LEFT JOIN vault_custom_roles cr ON cr.id=caller.custom_role_id
 		        WHERE caller.vault_id = vm.vault_id
 		          AND caller.account_id = $2::uuid
+		          AND (vm.account_id=caller.account_id OR NOT COALESCE(cr.hide_members,false))
 		          AND caller.revoked_at IS NULL
 		          AND caller.accepted_at IS NOT NULL
 		   )
@@ -455,7 +472,10 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 		if err := rows.Scan(&vaultID, &m.AccountID, &m.Role, &m.Name, &m.Email); err != nil {
 			return fmt.Errorf("scan vault member row: %w", err)
 		}
-		byVault[vaultID] = append(byVault[vaultID], m)
+		// Honor both reads if an owner changes the role between queries.
+		if !selfOnly[vaultID] || m.AccountID == accountID {
+			byVault[vaultID] = append(byVault[vaultID], m)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate vault member rows: %w", err)
@@ -1354,6 +1374,7 @@ func NormalizeInviteEmail(raw string) string {
 }
 
 type CreateInviteInput struct {
+	CustomRoleID string
 	VaultID      string
 	InviterAccID string
 	Email        string
@@ -1375,7 +1396,7 @@ func (s *Service) CreateInvite(ctx context.Context, in CreateInviteInput) (Creat
 	// Link invite: an empty email means "shareable link" — the token IS the
 	// secret and whoever opens the link and signs in (with ANY Google account)
 	// claims the role. Email invites (non-empty) stay email-bound. The role is
-	// fixed at create time, so a link can only ever grant editor/viewer.
+	// fixed at create time. A link cannot grant management privileges.
 	linkInvite := strings.TrimSpace(in.Email) == ""
 	var normalized string
 	if !linkInvite {
@@ -1395,7 +1416,11 @@ func (s *Service) CreateInvite(ctx context.Context, in CreateInviteInput) (Creat
 		return CreateInviteResult{}, err
 	}
 
-	if _, err := requireOwnerOrManager(ctx, tx, in.VaultID, in.InviterAccID, rolepolicy.VaultMembers); err != nil {
+	inviterRole, err := requireOwnerOrManager(ctx, tx, in.VaultID, in.InviterAccID, rolepolicy.VaultMembers)
+	if err != nil {
+		return CreateInviteResult{}, err
+	}
+	if err := validateInviteCustomRole(ctx, tx, in.VaultID, inviterRole, in.Role, in.CustomRoleID); err != nil {
 		return CreateInviteResult{}, err
 	}
 
@@ -1447,9 +1472,9 @@ func (s *Service) CreateInvite(ctx context.Context, in CreateInviteInput) (Creat
 	_, err = tx.Exec(ctx, `
 		INSERT INTO vault_members (
 			vault_id, role, invited_by, invited_at,
-			invite_email, invite_token_hash, invite_expires_at, invite_attempts
-		) VALUES ($1::uuid, $2, $3::uuid, NOW(), $4, $5, $6, 0)
-	`, in.VaultID, in.Role, in.InviterAccID, emailArg, tokenHash, expiresAt)
+			invite_email, invite_token_hash, invite_expires_at, invite_attempts, invite_custom_role_id
+		) VALUES ($1::uuid, $2, $3::uuid, NOW(), $4, $5, $6, 0, NULLIF($7,'')::uuid)
+	`, in.VaultID, in.Role, in.InviterAccID, emailArg, tokenHash, expiresAt, in.CustomRoleID)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -1459,6 +1484,9 @@ func (s *Service) CreateInvite(ctx context.Context, in CreateInviteInput) (Creat
 	}
 
 	auditMeta := map[string]any{"role": in.Role}
+	if in.CustomRoleID != "" {
+		auditMeta["custom_role_id"] = in.CustomRoleID
+	}
 	if linkInvite {
 		auditMeta["kind"] = "link"
 	} else {
@@ -1497,22 +1525,40 @@ type AcceptInviteInput struct {
 }
 
 type AcceptInviteResult struct {
-	VaultID                  string `json:"vault_id"`
-	VaultName                string `json:"vault_name"`
-	Role                     string `json:"role"`
-	Currency                 string `json:"currency"`
-	LegacyCurrency           string `json:"legacy_currency"`
-	DefaultEntryCurrency     string `json:"default_entry_currency"`
-	MemberReadmission        bool   `json:"member_readmission,omitempty"`
-	ReadmissionPending       bool   `json:"readmission_pending,omitempty"`
-	ReadmissionDeviceID      string `json:"readmission_device_id,omitempty"`
-	ReadmissionDevicePubkey  string `json:"readmission_device_pubkey,omitempty"`
-	ReadmissionMemberEventID string `json:"readmission_member_event_id,omitempty"`
-	ReadmissionDeviceEventID string `json:"readmission_device_event_id,omitempty"`
-	AdminInviteEventID       string `json:"admin_invite_event_id,omitempty"`
+	Visibility               *rolepolicy.Visibility `json:"visibility,omitempty"`
+	VaultID                  string                 `json:"vault_id"`
+	VaultName                string                 `json:"vault_name"`
+	Role                     string                 `json:"role"`
+	Currency                 string                 `json:"currency"`
+	LegacyCurrency           string                 `json:"legacy_currency"`
+	DefaultEntryCurrency     string                 `json:"default_entry_currency"`
+	MemberReadmission        bool                   `json:"member_readmission,omitempty"`
+	ReadmissionPending       bool                   `json:"readmission_pending,omitempty"`
+	ReadmissionDeviceID      string                 `json:"readmission_device_id,omitempty"`
+	ReadmissionDevicePubkey  string                 `json:"readmission_device_pubkey,omitempty"`
+	ReadmissionMemberEventID string                 `json:"readmission_member_event_id,omitempty"`
+	ReadmissionDeviceEventID string                 `json:"readmission_device_event_id,omitempty"`
+	AdminInviteEventID       string                 `json:"admin_invite_event_id,omitempty"`
 }
 
 func (s *Service) AcceptInvite(ctx context.Context, in AcceptInviteInput) (AcceptInviteResult, error) {
+	result, err := s.acceptInvite(ctx, in)
+	if err != nil || result.ReadmissionPending || (result.Role != "clerk" && result.Role != "viewer") {
+		return result, err
+	}
+	// Includes idempotent retries and completed readmissions. The invitation's
+	// original selection is never a substitute for current seat authority.
+	v, err := rolepolicy.ReadVisibility(ctx, s.pool, result.VaultID, in.AccountID)
+	if err != nil {
+		return AcceptInviteResult{}, err
+	}
+	if v.Limited() {
+		result.Visibility = &v
+	}
+	return result, nil
+}
+
+func (s *Service) acceptInvite(ctx context.Context, in AcceptInviteInput) (AcceptInviteResult, error) {
 	if in.Token == "" || len(in.Token) > 512 {
 		// Symmetric with InviteInfo's guard: never SHA-256 an oversized token.
 		return AcceptInviteResult{}, ErrInviteNotFound

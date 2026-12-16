@@ -66,6 +66,7 @@ stub("../db", {
     fixture.prepare("INSERT OR REPLACE INTO app_meta VALUES (?,?)").run(key, value),
 });
 stub("../db-tx", {
+  isLimitedVault: () => false,
   getDb: async () => sqlite,
   getInstallIdSync: () => installId,
   getSessionAccountIdSync: () => accountId,

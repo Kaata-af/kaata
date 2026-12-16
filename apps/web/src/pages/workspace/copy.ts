@@ -42,6 +42,9 @@ const en = {
   shared: "Shared account",
   sharedDetail: "Shared balances and tally history.",
   viewer: "You have view-only access to this kaata.",
+  ownEntries: "You can see only the entries you recorded for private customers.",
+  hiddenBalances: "You can see private entries. Balances are hidden.",
+  privateEntries: "You can see entries for private customers.",
   archived: "This kaata is archived. You can view its history here.",
   crypto:
     "This browser cannot securely sign changes. Use an updated Chrome, Edge, Firefox, or Safari over HTTPS.",
@@ -162,6 +165,9 @@ const fa: Copy = {
   shared: "حساب مشترک",
   sharedDetail: "بیلانس‌ها و تاریخچۀ حساب مشترک.",
   viewer: "شما تنها اجازهٔ دیدن این کاتا را دارید.",
+  ownEntries: "فقط ثبت‌های خودتان برای مشتریان خصوصی را می‌بینید.",
+  hiddenBalances: "ثبت‌های خصوصی را می‌بینید. مانده‌حساب‌ها پنهان اند.",
+  privateEntries: "ثبت‌های مشتریان خصوصی را می‌بینید.",
   archived: "این کاتا آرشیف شده است. تاریخچهٔ آن را اینجا دیده می‌توانید.",
   crypto:
     "این مرورگر نمی‌تواند تغییرات را امن امضا کند. از نسخهٔ تازهٔ Chrome، Edge، Firefox یا Safari با HTTPS استفاده کنید.",
@@ -279,6 +285,9 @@ const ps: Copy = {
   shared: "ګډ حساب",
   sharedDetail: "ګډ بیلانسونه او د حساب تاریخچه.",
   viewer: "تاسو یوازې د دې کاتا د لیدلو اجازه لرئ.",
+  ownEntries: "تاسو یوازې د شخصي پېرودونکو لپاره خپلې ثبت شوې معاملې لیدلی شئ.",
+  hiddenBalances: "تاسو شخصي معاملې لیدلی شئ. د حساب پاتې شونې پټې دي.",
+  privateEntries: "تاسو د شخصي پېرودونکو معاملې لیدلی شئ.",
   archived: "دا کاتا آرشیف شوې ده. تاریخچه یې دلته لیدلی شئ.",
   crypto:
     "دا براوزر بدلونونه په خوندي ډول نشي لاسلیک کولی. تازه Chrome، Edge، Firefox یا Safari له HTTPS سره وکاروئ.",

@@ -258,6 +258,32 @@ func TestWitnessMemberWitnessForInvitedMember(t *testing.T) {
 		DeviceWitnessTuple(f.vaultID, memberAcct, memberInst, base64.StdEncoding.EncodeToString(memPub), res.DeviceWitness.IssuedAtMS),
 		res.DeviceWitness.SigB64,
 	)
+
+	// Restricting the seat must close the device roster without breaking
+	// the signed self-enrollment needed to append an entry.
+	role := uuid.NewString()
+	if _, err := f.pool.Exec(ctx, `INSERT INTO vault_custom_roles
+ (id,vault_id,name,base_role,permissions,own_entries_only,hide_totals)
+ VALUES ($1,$2,'My entries','clerk',ARRAY['entry.create'],true,true)`, role, f.vaultID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE vault_members SET role='clerk'
+ WHERE vault_id=$1 AND account_id=$2`, f.vaultID, memberAcct); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE vault_members SET custom_role_id=$1
+ WHERE vault_id=$2 AND account_id=$3`, role, f.vaultID, memberAcct); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := f.svc.IsMember(ctx, f.vaultID, memberAcct); err != nil || allowed {
+		t.Fatalf("limited roster access = %v, %v", allowed, err)
+	}
+	rec = f.post(t, f.vaultID, memberAcct, memberInst, true)
+	var limited witnessWireResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &limited) != nil ||
+		limited.MemberWitness == nil || limited.MemberWitness.Role != "clerk" || limited.DeviceWitness.SigB64 == "" {
+		t.Fatalf("limited self-enrollment = %d (%s)", rec.Code, rec.Body.String())
+	}
 }
 
 // TestWitnessNeverIssuesOwnerMemberWitness (SEC FIX 3): even if a

@@ -14,7 +14,7 @@ class ApiError extends Error {
   }
 }
 
-function fixture(options: { profileAccountId?: string } = {}) {
+function fixture(options: { profileAccountId?: string; limited?: boolean } = {}) {
   const hooks = uiHooks();
   let account = "account-owner",
     vault = "vault-a",
@@ -174,6 +174,18 @@ function fixture(options: { profileAccountId?: string } = {}) {
           retry: () => {},
         }),
       },
+      "../../lib/custom-role-copy": {
+        customRoleText: translate,
+        visibilitySummary: () => "Only their own tallies",
+      },
+      "../../lib/vault-custom-roles": {
+        readCustomRoles: async () => ({
+          roles: options.limited ? [{
+            id: "limited-seat", name: "Private cashier", base_role: "clerk",
+            visibility: { own_entries_only: true, hide_totals: true, hide_members: true },
+          }] : [],
+        }),
+      },
       "../../lib/vault-member-requests": {
         createVaultMemberRequest: (id: string, input: any, session: any) => {
           const reply = deferred<any>();
@@ -191,7 +203,7 @@ function fixture(options: { profileAccountId?: string } = {}) {
       },
       "../../lib/vault-api": {
         ApiError,
-        listVaults: async () => (registered ? [{ vault_id: vault, name: `Shop ${vault}` }] : []),
+        listVaults: async () => (registered ? [{ vault_id: vault, name: `Shop ${vault}`, role: actorRole }] : []),
         createVaultInvite: async (id: string, input: any, session: any) => {
           links.push({ vault: id, input, session });
           return {
@@ -303,6 +315,17 @@ function fixture(options: { profileAccountId?: string } = {}) {
 }
 
 async function main() {
+  {
+    const f = fixture({ limited: true });
+    await f.settle();
+    const custom = f.all().find((row) => row.props.label === "Private cashier");
+    assert.ok(custom);
+    custom.props.onSelect("clerk");
+    f.render();
+    await f.button("invite.link.create").props.onPress();
+    await f.settle();
+    assert.deepEqual(f.links[0].input, { email: "", role: "clerk", customRoleId: "limited-seat" });
+  }
   {
     const f = fixture();
     await f.settle();

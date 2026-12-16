@@ -41,6 +41,7 @@ import {
   getAccountIdSync,
   getActiveVaultIdSyncMaybe,
   getDb,
+  isLimitedVault,
   refreshAccountIdCache,
 } from "../db-tx";
 import { createVaultOnServer, listVaults } from "../vault-api";
@@ -134,6 +135,7 @@ export async function reconcileVaultRegistrations(): Promise<void> {
   );
 
   for (const v of rows) {
+    if (isLimitedVault(v.id)) continue;
     try {
       // For a NULL-anchor bootstrap vault, adopt THIS device as the anchor
       // (we own it) so the server publishes a real anchor and future
@@ -214,6 +216,7 @@ export async function healMissingServerAnchors(): Promise<void> {
   }
   const db = await getDb();
   for (const listing of listings) {
+    if (listing.visibility?.own_entries_only || listing.visibility?.hide_members || listing.visibility?.hide_totals) continue;
     try {
       if (listing.vault_trust_anchor_pubkey) {
         // A link-join's minimal local row used to keep its NULL anchor forever
@@ -404,6 +407,7 @@ export async function fullBackupSweep(): Promise<void> {
 
   const activeId = getActiveVaultIdSyncMaybe();
   for (const v of vaults) {
+    if (isLimitedVault(v.id)) continue;
     if (v.id === activeId) continue; // the per-tick syncOnce already covers it
     try {
       await pullEvents(v.id, session);

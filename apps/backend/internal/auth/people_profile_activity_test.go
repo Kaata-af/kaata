@@ -56,6 +56,15 @@ func TestPersonProfileActivityScopesAndSeparatesRequests(t *testing.T) {
 	exec(`UPDATE vault_members SET account_id=invite_account_id,accepted_at=NOW() WHERE vault_id=$1 AND invite_account_id=$2`, book, peer)
 	check(viewer, peer, book, &PersonProfileActivity{SharedTally: "active", KaataMemberRole: "clerk", ExistingRelationshipID: relA})
 	check(manager, peer, book, &PersonProfileActivity{SharedTally: "active", KaataMemberRole: "clerk", ExistingRelationshipID: relA})
+	// A profile lookup must not reconstruct a hidden roster one account at
+	// a time or reveal the relationship ID via a shared tab.
+	limited := uuid.NewString()
+	exec(`INSERT INTO vault_custom_roles(id,vault_id,name,base_role,permissions,own_entries_only,hide_totals,hide_members)
+ VALUES($1,$2,'Limited','clerk',ARRAY['entry.create'],true,true,true)`, limited, book)
+	exec(`INSERT INTO vault_members(vault_id,account_id,role,accepted_at,custom_role_id)
+ VALUES($1,$2,'clerk',NOW(),$3)`, book, stranger, limited)
+	check(stranger, peer, book, nil)
+	check(stranger, viewer, book, nil)
 	exec(`UPDATE vault_members SET revoked_at=NOW() WHERE vault_id=$1 AND account_id=$2`, book, peer)
 	check(peer, viewer, book, nil)
 	check(peer, viewer, peerBook, &PersonProfileActivity{SharedTally: "active", ExistingRelationshipID: relB})

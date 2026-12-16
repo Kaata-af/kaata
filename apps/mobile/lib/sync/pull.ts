@@ -335,6 +335,15 @@ async function fetchOnePage(
   //     the scheduler stays on the normal cadence (no hot retry, no crash
   //     report).
   if (res.status === 403) {
+    if (code === "visibility_restricted") {
+      const { markLimitedVault } = await import("../limited-access");
+      await markLimitedVault(vaultId, session);
+      // A denied pull cannot run the usual post-sync configuration refresh.
+      // The listing supplies the current online seat without sending a log.
+      const { listVaults } = await import("../vault-api");
+      await listVaults(session).catch(() => undefined);
+      throw new VaultNotRegisteredError("full history unavailable for this role");
+    }
     if (code === "not_member") {
       await applyForCurrentSession(session, async () => {
         await markSelfMembershipRevoked(vaultId).catch((err) => {

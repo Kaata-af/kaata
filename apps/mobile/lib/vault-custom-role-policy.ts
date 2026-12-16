@@ -1,5 +1,6 @@
 import { getAppMetaInTx, type SQLiteTx } from "./db-tx";
 import type { EventType } from "./events";
+import type { VaultVisibility } from "./vault-api";
 import { canPerformAction, type VaultAction, type VaultRole } from "./vault-roles";
 
 const presetActions = {
@@ -18,6 +19,7 @@ const presetActions = {
 export type CustomRolePermission = keyof typeof presetActions;
 export type CustomRolePreset = Exclude<VaultRole, "owner">;
 export type CustomVaultRole = {
+  visibility?: VaultVisibility;
   id: string;
   name: string;
   base_role: CustomRolePreset;
@@ -32,7 +34,7 @@ export function customRolePermissionsForPreset(preset: CustomRolePreset): Custom
 
 export function isCustomVaultRole(value: unknown): value is CustomVaultRole {
   if (value === null || typeof value !== "object") return false;
-  const { id, name, base_role, permissions } = value as Partial<CustomVaultRole>;
+  const { id, name, base_role, permissions, visibility } = value as Partial<CustomVaultRole>;
   if (
     typeof id !== "string" ||
     !id ||
@@ -46,6 +48,15 @@ export function isCustomVaultRole(value: unknown): value is CustomVaultRole {
   )
     return false;
   const allowed = customRolePermissionsForPreset(base_role);
+  if (visibility !== undefined && (
+    (base_role !== "clerk" && base_role !== "viewer") ||
+    typeof visibility?.own_entries_only !== "boolean" ||
+    typeof visibility.hide_totals !== "boolean" ||
+    typeof visibility.hide_members !== "boolean" ||
+    (visibility.own_entries_only && !visibility.hide_totals) ||
+    (Object.values(visibility).some(Boolean) &&
+      permissions.some((p) => p !== "entry.create" && p !== "person.add"))
+  )) return false;
   return permissions.every((permission) => allowed.includes(permission));
 }
 

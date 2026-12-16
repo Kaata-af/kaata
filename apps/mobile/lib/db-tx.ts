@@ -212,8 +212,47 @@ export const ACTIVE_VAULT_META_KEY = "active_vault_id";
 
 let cachedActiveVaultId: string | null = null;
 
+// A limited seat never uses a local replica. Retain its old signed log and
+// any unsent work, but quarantine them even across sign-out or offline boot.
+export type LimitedBook = {
+  id: string;
+  owner: string;
+  name: string;
+  currency: string;
+  active: boolean;
+  policy?: string;
+  // A different account on this phone explicitly granted full access.
+  fullReader?: string;
+};
+export type LimitedState = { books: LimitedBook[]; noMesh: string[] };
+export const LIMITED_STATE_KEY = "limited_vault_access_v1";
+let limitedState: LimitedState = { books: [], noMesh: [] };
+const accessListeners = new Set<(lostActive?: string) => void>();
+export function getLimitedState(): LimitedState {
+  return limitedState;
+}
+export function isLimitedVault(id: string): boolean {
+  const account = getSessionAccountIdSync();
+  return limitedState.books.some((row) => row.id === id && (!account || row.fullReader !== account));
+}
+export function isVaultMeshDisabled(id: string): boolean {
+  return isLimitedVault(id) || limitedState.noMesh.includes(id);
+}
+export function onLimitedAccessChanged(listener: (lostActive?: string) => void): () => void {
+  accessListeners.add(listener);
+  return () => { accessListeners.delete(listener); };
+}
+export function cacheLimitedState(state: LimitedState): void {
+  limitedState = state;
+  const lost = cachedActiveVaultId && isLimitedVault(cachedActiveVaultId) ? cachedActiveVaultId : undefined;
+  if (lost) cachedActiveVaultId = null;
+  for (const listener of accessListeners) {
+    try { listener(lost); } catch { /* Never interrupt persistence of a restriction. */ }
+  }
+}
+
 export function setActiveVaultIdCache(id: string | null): void {
-  cachedActiveVaultId = id;
+  cachedActiveVaultId = id && isLimitedVault(id) ? null : id;
 }
 
 export function getActiveVaultIdSyncMaybe(): string | null {
@@ -233,7 +272,7 @@ export async function getActiveVaultId(): Promise<string | null> {
   if (cachedActiveVaultId) return cachedActiveVaultId;
   const db = await getDb();
   const value = await getAppMetaInTx(db, ACTIVE_VAULT_META_KEY);
-  if (!value) return null;
+  if (!value || isLimitedVault(value)) return null;
   cachedActiveVaultId = value;
   return value;
 }
@@ -243,6 +282,8 @@ export async function getActiveVaultId(): Promise<string | null> {
 // to call multiple times. Returns null when no vault exists yet (pre-
 // onboarding / pre-sign-in fresh install).
 export async function primeActiveVaultId(): Promise<string | null> {
+  const raw = await getAppMetaInTx(await getDb(), LIMITED_STATE_KEY);
+  if (raw) cacheLimitedState(JSON.parse(raw) as LimitedState);
   return getActiveVaultId();
 }
 
@@ -253,8 +294,10 @@ export async function primeActiveVaultId(): Promise<string | null> {
 // pointed at the previous (still-correct) vault id.
 export async function setActiveVaultId(id: string): Promise<void> {
   const db = await getDb();
+  if (isLimitedVault(id)) throw new Error("limited_vault");
   await db.withTransactionAsync(async () => {
     await setAppMetaInTx(db, ACTIVE_VAULT_META_KEY, id);
+    if (isLimitedVault(id)) throw new Error("limited_vault");
     cachedActiveVaultId = id;
   });
 }
@@ -280,6 +323,7 @@ export async function clearActiveVaultId(): Promise<void> {
 // + primeActiveVaultId() picks up the fresh state.
 export function _resetActiveVaultIdCacheForReset(): void {
   cachedActiveVaultId = null;
+  cacheLimitedState({ books: [], noMesh: [] });
 }
 
 // ---------- account_id cache ----------
@@ -322,6 +366,8 @@ export function setAccountIdCache(id: string | null): void {
 }
 
 function notifyAccountIdentity(): void {
+  if (cachedActiveVaultId && isLimitedVault(cachedActiveVaultId))
+    cacheLimitedState(limitedState);
   for (const listener of [...accountIdentityListeners]) {
     try {
       listener();

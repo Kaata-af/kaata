@@ -96,8 +96,11 @@ import {
   getActiveVaultId,
   getActiveVaultIdSyncMaybe,
   getInstallIdSync,
+  getLimitedState,
   getSessionAccountIdSync,
+  isLimitedVault,
   onAccountIdentityChanged,
+  onLimitedAccessChanged,
   setActiveVaultId,
 } from "../lib/db-tx";
 import { readCustomerGroups, type CustomerGroup } from "../lib/customer-groups";
@@ -381,6 +384,18 @@ export default function HomeScreen() {
   // `archivedVaults`. Two arrays > one array + per-render filter — the
   // picker no longer needs to know what archive means.
   const [vaults, setVaults] = useState<VaultPickerItem[]>([]);
+  const limited = useSyncExternalStore(onLimitedAccessChanged, getLimitedState, getLimitedState);
+  const pickerItems = [
+    ...vaults.filter((row) => !isLimitedVault(row.id)),
+    ...limited.books
+      .filter((row) => row.active && row.owner === friendsAccountId)
+      .map(({ id, name, currency }) => ({ id, name, currency, archived: false })),
+  ];
+  const openLimited = (vaultId: string) => {
+    if (!isLimitedVault(vaultId)) return false;
+    router.push({ pathname: "/vault/limited", params: { vaultId } });
+    return true;
+  };
   const [archivedVaults, setArchivedVaults] = useState<VaultListItem[]>([]);
   const [shopModeEnabled, setShopModeEnabled] = useState(false);
   const [shopModeBusy, setShopModeBusy] = useState(false);
@@ -2071,7 +2086,7 @@ export default function HomeScreen() {
             name truncates at numberOfLines:1 instead of pushing the
             profile button off-screen. hitSlop:8 widens the tap target
             without enlarging the visual box. */}
-            {vaults.length > 0 ? (
+            {pickerItems.length > 0 ? (
               <Pressable
                 onPress={() => {
                   // Mutual exclusion: close the settings sheet first so the
@@ -2260,10 +2275,21 @@ export default function HomeScreen() {
                     <EmptyState
                       size="inline"
                       icon="albums-outline"
-                      title={t("home.noKaata.title")}
-                      subtitle={t("home.noKaata.subtitle")}
+                      title={pickerItems.length ? t("menu.title.vaultSwitcher") : t("home.noKaata.title")}
+                      subtitle={pickerItems.length ? undefined : t("home.noKaata.subtitle")}
                       action={
                         <>
+                          {pickerItems.map((item) => (
+                            <Button
+                              key={item.id}
+                              label={item.name}
+                              variant="secondary"
+                              icon={isLimitedVault(item.id) ? "lock-closed-outline" : "albums-outline"}
+                              onPress={() => {
+                                if (!openLimited(item.id)) setVaultPickerVisible(true);
+                              }}
+                            />
+                          ))}
                           <Button
                             label={t("home.noKaata.create")}
                             onPress={() => router.push("/vault/new")}
@@ -2546,7 +2572,7 @@ export default function HomeScreen() {
         signedInUser={sessionUser}
         activeAccountId={activeAccountId}
         activeVaultId={activeVaultId}
-        vaults={vaults}
+        vaults={pickerItems}
         archivedCount={archivedVaults.length}
         onOpenArchived={() => router.push("/vault/archived")}
         shopModeEnabled={shopModeEnabled}
@@ -2560,6 +2586,7 @@ export default function HomeScreen() {
           setSignOutConfirm(true);
         }}
         onSelectVault={async (vaultId) => {
+          if (openLimited(vaultId)) return;
           try {
             await setActiveVaultId(vaultId);
             await load();
@@ -2771,13 +2798,14 @@ export default function HomeScreen() {
       <VaultPickerSheet
         visible={vaultPickerVisible}
         activeVaultId={activeVaultId}
-        vaults={vaults}
+        vaults={pickerItems}
         archivedCount={archivedVaults.length}
         onViewArchived={() => {
           setVaultPickerVisible(false);
           setTimeout(() => router.push("/vault/archived"), 220);
         }}
         onSelectVault={async (vaultId) => {
+          if (openLimited(vaultId)) return;
           try {
             await setActiveVaultId(vaultId);
             await load();

@@ -24,6 +24,7 @@ func VaultInviteAccepted(ctx context.Context, tx pgx.Tx, memberID int64) error {
  JOIN accounts actor ON actor.id=vm.account_id JOIN accounts recipient ON recipient.id=vm.invited_by
  WHERE vm.id=$1 AND vm.accepted_at IS NOT NULL AND vm.revoked_at IS NULL
  AND vm.invited_by<>vm.account_id AND v.archived_at IS NULL AND v.purged_at IS NULL
+ AND NOT vault_limited(vm.vault_id,vm.invited_by)
  AND actor.disabled_at IS NULL AND actor.pending_delete_at IS NULL
  AND recipient.disabled_at IS NULL AND recipient.pending_delete_at IS NULL
  AND (vm.readmission_from_id IS NULL OR

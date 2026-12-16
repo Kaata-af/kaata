@@ -182,9 +182,8 @@ func (s *Service) GetRevocationsForVault(
 	return out, rows.Err()
 }
 
-// IsMember reports whether the caller is a currently active member of
-// the vault. Used by the check-in path before disclosing revocation
-// entries.
+// IsMember gates the check-in device revocation roster. Limited seats can
+// enroll their own device by witness but may not inspect the other devices.
 func (s *Service) IsMember(ctx context.Context, vaultID, accountID string) (bool, error) {
 	if _, err := uuid.Parse(vaultID); err != nil {
 		return false, fmt.Errorf("vault_id must be a uuid: %w", err)
@@ -199,6 +198,7 @@ func (s *Service) IsMember(ctx context.Context, vaultID, accountID string) (bool
 		   AND account_id = $2::uuid
 		   AND revoked_at IS NULL
 		   AND accepted_at IS NOT NULL
+		   AND NOT vault_limited(vault_id, account_id)
 		 LIMIT 1
 	`, vaultID, accountID).Scan(&one)
 	if errors.Is(err, pgx.ErrNoRows) {

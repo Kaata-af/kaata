@@ -56,7 +56,7 @@ async function request<T>(
 /** Stages no membership or local contact. Only the recipient's acceptance may grant access. */
 export async function createVaultMemberRequest(
   vaultId: string,
-  body: { recipientAccountId: string; role: VaultRole },
+  body: { recipientAccountId: string; role: VaultRole; customRoleId?: string },
   expectedSession?: SessionSnapshot,
 ): Promise<VaultMemberRequestResult> {
   const session = expectedSession ?? (await captureCurrentSession());
@@ -101,7 +101,7 @@ export async function createVaultMemberRequest(
     member_readmission?: unknown;
   }>(
     "POST",
-    `/v1/vaults/${encodeURIComponent(vaultId)}/account-invites`,
+    `/v1/vaults/${encodeURIComponent(vaultId)}${body.customRoleId ? `/custom-roles/${encodeURIComponent(body.customRoleId)}` : ""}/account-invites`,
     {
       target_account_id: body.recipientAccountId, role: body.role, readmit_removed: true,
       ...(adminAuthorization ? { admin_authorization: adminAuthorization } : {}),

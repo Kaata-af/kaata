@@ -503,6 +503,10 @@ func (s *Service) JoinGroup(ctx context.Context, id string, in GroupJoinInput) (
 	if err = lockGroupContact(ctx, tx, in.VaultID, in.RelationshipID); err != nil {
 		return GroupResponse{}, err
 	}
+	// Reject limited seats before even checking the contact's link history.
+	if err = checkVaultBinding(ctx, tx, &in.VaultID, &in.AccountID); err != nil {
+		return GroupResponse{}, err
+	}
 	var conflict bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tab_groups WHERE id<>$3::uuid AND closed_at IS NULL AND ((a_vault_id=$1::uuid AND a_relationship_id=$2::uuid)OR(b_vault_id=$1::uuid AND b_relationship_id=$2::uuid)))`, in.VaultID, in.RelationshipID, id).Scan(&conflict); err != nil {
 		return GroupResponse{}, err

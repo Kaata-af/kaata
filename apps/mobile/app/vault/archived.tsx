@@ -28,7 +28,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { useToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
-import { getActiveVaultIdSyncMaybe, getDb, setActiveVaultId } from "../../lib/db-tx";
+import { getActiveVaultIdSyncMaybe, getDb, isLimitedVault, setActiveVaultId } from "../../lib/db-tx";
 import { SETTINGS_ROW_MIN_HEIGHT, SETTINGS_ROW_PADDING_X } from "../../lib/design-tokens";
 import { rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { fonts } from "../../lib/fonts";
@@ -72,7 +72,7 @@ export default function VaultArchivedScreen() {
         ORDER BY archived_at DESC`,
     );
     setRows(
-      res.map((r) => ({
+      res.filter((r) => !isLimitedVault(r.id)).map((r) => ({
         id: r.id,
         name: r.name,
         archived_at: r.archived_at,
@@ -98,7 +98,7 @@ export default function VaultArchivedScreen() {
   }, [load]);
 
   async function onRestore(row: ArchivedRow) {
-    if (restoringId) return;
+    if (restoringId || isLimitedVault(row.id)) return;
     setRestoringId(row.id);
     try {
       await unarchiveVault(row.id);

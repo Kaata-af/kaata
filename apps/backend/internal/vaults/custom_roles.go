@@ -20,20 +20,43 @@ var (
 	errInvalidCustomRole      = errors.New("invalid custom role definition")
 	errCustomRoleNameTaken    = errors.New("a custom role already uses this name")
 	errCustomRoleLimit        = errors.New("too many custom roles in this Kaata")
-	errCustomRoleInUse        = errors.New("unassign this role from members before deleting it")
+	errCustomRoleInUse        = errors.New("remove this role from members and pending invitations before deleting it")
+	errCustomRolePending      = errors.New("cannot expand access while invitations are pending for this role")
 	errCustomRoleBaseMismatch = errors.New("custom role must use the member's current preset")
 )
 
 type CustomRole struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	BaseRole    string   `json:"base_role"`
-	Permissions []string `json:"permissions"`
+	ID          string                 `json:"id"`
+	Name        string                 `json:"name"`
+	BaseRole    string                 `json:"base_role"`
+	Permissions []string               `json:"permissions"`
+	Visibility  *rolepolicy.Visibility `json:"visibility,omitempty"`
 }
 
 type CustomRoleAssignment struct {
 	AccountID string `json:"account_id"`
 	RoleID    string `json:"role_id"`
+}
+
+func validateInviteCustomRole(ctx context.Context, tx pgx.Tx, vaultID, inviter, preset, roleID string) error {
+	if roleID == "" {
+		return nil
+	}
+	if inviter != "owner" {
+		return ErrNotOwner
+	}
+	id, err := uuid.Parse(roleID)
+	if err != nil || id.String() != roleID || (preset != "clerk" && preset != "viewer") {
+		return ErrInvalidRole
+	}
+	var valid bool
+	err = tx.QueryRow(ctx, `SELECT (own_entries_only OR hide_totals OR hide_members)
+	 FROM vault_custom_roles WHERE vault_id=$1::uuid AND id=$2::uuid AND base_role=$3 FOR SHARE`,
+		vaultID, roleID, preset).Scan(&valid)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !valid) {
+		return ErrInvalidRole
+	}
+	return err
 }
 
 type CustomRoles struct {
@@ -90,12 +113,16 @@ func (s *Service) ListCustomRoles(ctx context.Context, vaultID, callerID string)
 		}
 	} else {
 		var effective CustomRole
-		err = tx.QueryRow(ctx, `SELECT r.id::text,r.name,r.base_role,r.permissions
+		var v rolepolicy.Visibility
+		err = tx.QueryRow(ctx, `SELECT r.id::text,r.name,r.base_role,r.permissions,r.own_entries_only,r.hide_totals,r.hide_members
 		 FROM vault_members m JOIN vault_custom_roles r ON r.id=m.custom_role_id
 		 WHERE m.vault_id=$1::uuid AND m.account_id=$2::uuid
 		 AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL`, vaultID, callerID).Scan(
-			&effective.ID, &effective.Name, &effective.BaseRole, &effective.Permissions)
+			&effective.ID, &effective.Name, &effective.BaseRole, &effective.Permissions, &v.OwnEntriesOnly, &v.HideTotals, &v.HideMembers)
 		if err == nil {
+			if v.Limited() {
+				effective.Visibility = &v
+			}
 			result.EffectiveRole = &effective
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return result, err
@@ -105,7 +132,7 @@ func (s *Service) ListCustomRoles(ctx context.Context, vaultID, callerID string)
 }
 
 func listCustomRoleDefinitions(ctx context.Context, tx pgx.Tx, vaultID string) ([]CustomRole, error) {
-	rows, err := tx.Query(ctx, `SELECT id::text,name,base_role,permissions
+	rows, err := tx.Query(ctx, `SELECT id::text,name,base_role,permissions,own_entries_only,hide_totals,hide_members
 	 FROM vault_custom_roles WHERE vault_id=$1::uuid ORDER BY lower(name),id`, vaultID)
 	if err != nil {
 		return nil, err
@@ -114,8 +141,12 @@ func listCustomRoleDefinitions(ctx context.Context, tx pgx.Tx, vaultID string) (
 	result := []CustomRole{}
 	for rows.Next() {
 		var role CustomRole
-		if err := rows.Scan(&role.ID, &role.Name, &role.BaseRole, &role.Permissions); err != nil {
+		var v rolepolicy.Visibility
+		if err := rows.Scan(&role.ID, &role.Name, &role.BaseRole, &role.Permissions, &v.OwnEntriesOnly, &v.HideTotals, &v.HideMembers); err != nil {
 			return nil, err
+		}
+		if v.Limited() {
+			role.Visibility = &v
 		}
 		result = append(result, role)
 	}
@@ -177,6 +208,27 @@ func (s *Service) SaveCustomRole(ctx context.Context, vaultID, callerID string, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	creating := role.ID == ""
+	var visibility rolepolicy.Visibility
+	explicitVisibility := role.Visibility != nil
+	if explicitVisibility {
+		visibility = *role.Visibility
+	}
+	if visibility.Limited() {
+		if role.BaseRole != "clerk" && role.BaseRole != "viewer" {
+			return CustomRole{}, errInvalidCustomRole
+		}
+		if visibility.OwnEntriesOnly {
+			visibility.HideTotals = true
+		}
+		for _, p := range role.Permissions {
+			if p != rolepolicy.EntryCreate && p != rolepolicy.PersonAdd {
+				return CustomRole{}, errInvalidCustomRole
+			}
+		}
+		role.Visibility = &visibility
+	} else {
+		role.Visibility = nil
+	}
 	if creating {
 		role.ID = uuid.NewString()
 		var count int
@@ -189,7 +241,10 @@ func (s *Service) SaveCustomRole(ctx context.Context, vaultID, callerID string, 
 	} else {
 		var oldBase, oldName string
 		var oldPermissions []string
-		err := tx.QueryRow(ctx, `SELECT base_role,name,permissions FROM vault_custom_roles WHERE vault_id=$1::uuid AND id=$2::uuid`, vaultID, role.ID).Scan(&oldBase, &oldName, &oldPermissions)
+		var oldVisibility rolepolicy.Visibility
+		err := tx.QueryRow(ctx, `SELECT base_role,name,permissions,own_entries_only,hide_totals,hide_members
+		 FROM vault_custom_roles WHERE vault_id=$1::uuid AND id=$2::uuid FOR UPDATE`, vaultID, role.ID).Scan(
+			&oldBase, &oldName, &oldPermissions, &oldVisibility.OwnEntriesOnly, &oldVisibility.HideTotals, &oldVisibility.HideMembers)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return CustomRole{}, ErrNotFound
 		}
@@ -199,7 +254,28 @@ func (s *Service) SaveCustomRole(ctx context.Context, vaultID, callerID string, 
 		if oldBase != role.BaseRole {
 			return CustomRole{}, errCustomRoleBaseMismatch
 		}
-		if oldName == role.Name && slices.Equal(oldPermissions, role.Permissions) {
+		if oldVisibility.Limited() && !visibility.Limited() && !explicitVisibility {
+			// An older client cannot represent the visibility controls. Never
+			// interpret its omission as consent to give back full access.
+			return CustomRole{}, errInvalidCustomRole
+		}
+		// A link handed out for private entry must not start granting more
+		// access. Keep narrowing available even while invitations are open.
+		if (oldVisibility.OwnEntriesOnly && !visibility.OwnEntriesOnly) ||
+			(oldVisibility.HideTotals && !visibility.HideTotals) ||
+			(oldVisibility.HideMembers && !visibility.HideMembers) ||
+			slices.ContainsFunc(role.Permissions, func(p string) bool { return !slices.Contains(oldPermissions, p) }) {
+			var pending bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM vault_members
+			 WHERE vault_id=$1::uuid AND invite_custom_role_id=$2::uuid
+			 AND revoked_at IS NULL AND accepted_at IS NULL AND invite_expires_at>NOW())`, vaultID, role.ID).Scan(&pending); err != nil {
+				return CustomRole{}, err
+			}
+			if pending {
+				return CustomRole{}, errCustomRolePending
+			}
+		}
+		if oldName == role.Name && slices.Equal(oldPermissions, role.Permissions) && oldVisibility == visibility {
 			return role, tx.Commit(ctx)
 		}
 	}
@@ -212,17 +288,18 @@ func (s *Service) SaveCustomRole(ctx context.Context, vaultID, callerID string, 
 		return CustomRole{}, errCustomRoleNameTaken
 	}
 	if creating {
-		_, err = tx.Exec(ctx, `INSERT INTO vault_custom_roles(id,vault_id,name,base_role,permissions)
-		 VALUES($1::uuid,$2::uuid,$3,$4,$5)`, role.ID, vaultID, role.Name, role.BaseRole, role.Permissions)
+		_, err = tx.Exec(ctx, `INSERT INTO vault_custom_roles(id,vault_id,name,base_role,permissions,own_entries_only,hide_totals,hide_members)
+		 VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8)`, role.ID, vaultID, role.Name, role.BaseRole, role.Permissions, visibility.OwnEntriesOnly, visibility.HideTotals, visibility.HideMembers)
 	} else {
-		_, err = tx.Exec(ctx, `UPDATE vault_custom_roles SET name=$3,permissions=$4
-		 WHERE id=$1::uuid AND vault_id=$2::uuid`, role.ID, vaultID, role.Name, role.Permissions)
+		_, err = tx.Exec(ctx, `UPDATE vault_custom_roles SET name=$3,permissions=$4,own_entries_only=$5,hide_totals=$6,hide_members=$7
+		 WHERE id=$1::uuid AND vault_id=$2::uuid`, role.ID, vaultID, role.Name, role.Permissions, visibility.OwnEntriesOnly, visibility.HideTotals, visibility.HideMembers)
 	}
 	if err != nil {
 		return CustomRole{}, fmt.Errorf("save custom role: %w", err)
 	}
 	auditID, err := writeAudit(ctx, tx, vaultID, &callerID, "custom_role_saved", nil, map[string]any{
 		"role_id": role.ID, "name": role.Name, "base_role": role.BaseRole, "permissions": role.Permissions,
+		"visibility": visibility,
 	})
 	if err != nil {
 		return CustomRole{}, err
@@ -242,7 +319,7 @@ func (s *Service) SaveCustomRole(ctx context.Context, vaultID, callerID string, 
 	if err := tx.Commit(ctx); err != nil {
 		return CustomRole{}, err
 	}
-	s.notifyCustomRoleChange(vaultID)
+	s.notifyCustomRoleChange(vaultID, recipients...)
 	return role, nil
 }
 
@@ -253,8 +330,12 @@ func (s *Service) DeleteCustomRole(ctx context.Context, vaultID, callerID, roleI
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var assigned bool
+	if _, err := tx.Exec(ctx, `UPDATE vault_members SET invite_custom_role_id=NULL
+	WHERE vault_id=$1::uuid AND invite_custom_role_id=$2::uuid AND invite_expires_at<=NOW()`, vaultID, roleID); err != nil {
+		return err
+	}
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM vault_members
-	 WHERE vault_id=$1::uuid AND custom_role_id=$2::uuid)`, vaultID, roleID).Scan(&assigned); err != nil {
+	 WHERE vault_id=$1::uuid AND (custom_role_id=$2::uuid OR invite_custom_role_id=$2::uuid))`, vaultID, roleID).Scan(&assigned); err != nil {
 		return err
 	}
 	if assigned {
@@ -331,11 +412,16 @@ func (s *Service) AssignCustomRole(ctx context.Context, vaultID, callerID, targe
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.notifyCustomRoleChange(vaultID)
+	s.notifyCustomRoleChange(vaultID, targetID)
 	return nil
 }
 
-func (s *Service) notifyCustomRoleChange(vaultID string) {
+func (s *Service) notifyCustomRoleChange(vaultID string, affected ...string) {
+	if s.invalidator != nil {
+		for _, accountID := range affected {
+			s.invalidator.InvalidateMembership(vaultID, accountID)
+		}
+	}
 	if notifier, ok := s.invalidator.(interface{ NotifyLive(string) }); ok {
 		notifier.NotifyLive(vaultID)
 	}

@@ -128,12 +128,14 @@ export function EntryHistory({
   onEdit,
   onDelete,
   onExport,
+  hideTotals,
 }: {
   entries: readonly WebEntry[];
   canAmend: boolean;
   onEdit: (entry: WebEntry) => void;
   onDelete: (entry: WebEntry) => void;
-  onExport: () => void;
+  onExport?: () => void;
+  hideTotals: boolean;
 }) {
   const { lang } = useI18n();
   const c = copies[lang];
@@ -142,7 +144,10 @@ export function EntryHistory({
   const [settledOpen, setSettledOpen] = useState(false);
   const active = historyFiltersActive(filters);
   const whole = useMemo(() => entries.filter((entry) => !entry.is_deleted), [entries]);
-  const summary = useMemo(() => summarizeEntryHistory(entries), [entries]);
+  const summary = useMemo(
+    () => (hideTotals ? [] : summarizeEntryHistory(entries)),
+    [entries, hideTotals],
+  );
   const currencies = useMemo(
     () =>
       [
@@ -253,14 +258,16 @@ export function EntryHistory({
           <h3 id={`${id}-title`}>{c.history}</h3>
           <p>{count(whole.length)}</p>
         </div>
-        <button
-          type="button"
-          className="workspace-button"
-          disabled={!whole.length}
-          onClick={onExport}
-        >
-          {c.export}
-        </button>
+        {onExport && (
+          <button
+            type="button"
+            className="workspace-button"
+            disabled={!whole.length}
+            onClick={onExport}
+          >
+            {c.export}
+          </button>
+        )}
       </header>
       {!!summary.length && (
         <details className="entry-history-summary">
@@ -295,7 +302,7 @@ export function EntryHistory({
           </div>
         </details>
       )}
-      {whole.some((entry) => entry.disputed_at != null) && (
+      {!hideTotals && whole.some((entry) => entry.disputed_at != null) && (
         <p className="entry-history-disputed-help">{c.disputedHelp}</p>
       )}
       {(whole.length > 0 || active) && (

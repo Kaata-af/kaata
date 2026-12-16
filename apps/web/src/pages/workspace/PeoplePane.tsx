@@ -18,6 +18,7 @@ const SORTS: readonly PeopleSort[] = ["recent", "name_asc", "name_desc", "oldest
 
 type PeoplePaneProps = {
   people: readonly WebPerson[];
+  hideTotals: boolean;
   balances: PersonBalanceMap;
   defaultCurrency: string;
   customerGroups?: readonly WebCustomerGroup[];
@@ -41,6 +42,7 @@ type PeoplePaneProps = {
 
 export function PeoplePane({
   people,
+  hideTotals,
   balances,
   defaultCurrency,
   customerGroups,
@@ -88,18 +90,20 @@ export function PeoplePane({
         </label>
         {!archived && (
           <>
-            <div className="people-pane-filters" role="group" aria-label={c.balance}>
-              {FILTERS.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  aria-pressed={filter === item}
-                  onClick={() => onFilterChange(item)}
-                >
-                  {c[item]}
-                </button>
-              ))}
-            </div>
+            {!hideTotals && (
+              <div className="people-pane-filters" role="group" aria-label={c.balance}>
+                {FILTERS.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    aria-pressed={filter === item}
+                    onClick={() => onFilterChange(item)}
+                  >
+                    {c[item]}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="people-pane-selects">
               <SelectField
                 aria-label={groups.sort}
@@ -168,7 +172,8 @@ export function PeoplePane({
                     </small>
                   ) : null}
                 </span>
-                {person.read_only_reason === "shared_tab" && !person.shared ? null : (
+                {hideTotals ||
+                (person.read_only_reason === "shared_tab" && !person.shared) ? null : (
                   <span className="people-pane-balances">
                     {personBalances(balances, person.relationship_id, defaultCurrency).map(
                       ({ currency, balance }) => {

@@ -30,7 +30,7 @@ import {
   type SessionSnapshot,
 } from "../../lib/auth";
 import { colors } from "../../lib/colors";
-import { customRolePresetName, customRoleText as copy } from "../../lib/custom-role-copy";
+import { customRolePresetName, customRoleText as copy, visibilitySummary } from "../../lib/custom-role-copy";
 import {
   getActiveVaultIdSyncMaybe,
   getSessionAccountIdSync,
@@ -66,6 +66,8 @@ const permissionGroups = [
 const nameLimit = 40;
 const roleLimit = 32;
 const presetOnly = "preset";
+const fullVisibility = { own_entries_only: false, hide_totals: false, hide_members: false };
+const visibilityFields = ["own_entries_only", "hide_totals", "hide_members"] as const;
 
 type Member = { id: string; name: string; preset: CustomRolePreset };
 type Draft = Omit<CustomVaultRole, "id"> & { id?: string };
@@ -90,6 +92,7 @@ function failureCopy(error: unknown): string {
   if (reason === "custom_role_name_taken") return copy("duplicate");
   if (reason === "custom_role_limit") return copy("limit");
   if (reason === "custom_role_in_use") return copy("deleteAssigned");
+  if (reason === "custom_role_pending") return copy("pendingInvites");
   return copy("changed");
 }
 
@@ -273,16 +276,24 @@ export default function VaultCustomRolesScreen() {
     (assignment) => assignment.account_id === activeMember?.id,
   )?.role_id;
   const allowed = new Set(draft ? customRolePermissionsForPreset(draft.base_role) : []);
+  const visibility = draft?.visibility ?? fullVisibility;
+  const limited = visibilityFields.some((key) => visibility[key]);
+  if (limited) {
+    for (const permission of allowed) {
+      if (permission !== "entry.create" && permission !== "person.add") allowed.delete(permission);
+    }
+  }
   const deleteBlocked =
     !!draft?.id && assignments.some((assignment) => assignment.role_id === draft.id);
   const persistedDraft = draft?.id ? roles.find((role) => role.id === draft.id) : undefined;
 
   function saveDraft() {
     if (!draft || !draft.name.trim() || locked) return;
-    const { id, name, base_role, permissions } = draft;
+    const { id, name, base_role } = draft;
+    const permissions = draft.permissions.filter((p) => allowed.has(p));
     void mutate(
       (session) =>
-        saveCustomRole(vaultId, { name: name.trim(), base_role, permissions }, id, session),
+        saveCustomRole(vaultId, { name: name.trim(), base_role, permissions, visibility: draft.visibility }, id, session),
       "saved",
       () => setDraft(null),
     );
@@ -366,6 +377,33 @@ export default function VaultCustomRolesScreen() {
                 isLast
               />
               <EmptyHint label={copy("presetHelp")} isRTL={rtl} />
+              {draft.base_role === "clerk" || draft.base_role === "viewer" ? (
+                <View>
+                  <SectionHeader label={copy("visibility")} isRTL={rtl} />
+                  {visibilityFields.map((key) => (
+                    <View key={key} style={[styles.switchRow, rowDir(rtl)]}>
+                      <Text style={[styles.switchLabel, textDir(rtl)]}>{copy(key)}</Text>
+                      <Switch
+                        accessibilityLabel={copy(key)}
+                        disabled={locked || (key === "hide_totals" && visibility.own_entries_only)}
+                        value={!visibility[key]}
+                        onValueChange={(visible) => {
+                          const next = { ...visibility, [key]: !visible };
+                          if (next.own_entries_only) next.hide_totals = true;
+                          setDraft({ ...draft, visibility: next });
+                        }}
+                        trackColor={{ false: colors.borderDefault, true: colors.actionPrimary }}
+                      />
+                    </View>
+                  ))}
+                  <View style={styles.panel}>
+                    <Text style={[styles.hint, textDir(rtl)]}>{copy("visibilityHelp")}</Text>
+                    {limited ? (
+                      <Text style={[styles.hint, textDir(rtl)]}>{copy("limitedHelp")}</Text>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
               {permissionGroups.map((group) => {
                 const permissions = group.permissions.filter((permission) =>
                   allowed.has(permission),
@@ -445,8 +483,10 @@ export default function VaultCustomRolesScreen() {
                     hint={copy("assigned", {
                       count: assignments.filter((assignment) => assignment.role_id === role.id)
                         .length,
-                      role: customRolePresetName(role.base_role),
+                      role: [customRolePresetName(role.base_role), visibilitySummary(role.visibility)]
+                        .filter(Boolean).join(" · "),
                     })}
+                    hintLines={3}
                     onPress={() => setDraft({ ...role, permissions: [...role.permissions] })}
                     isRTL={rtl}
                     disabled={locked}
@@ -514,7 +554,11 @@ export default function VaultCustomRolesScreen() {
                 ? copy("noMatching", { role: customRolePresetName(activeMember.preset) })
                 : copy("presetOnlyHint"),
           },
-          ...matchingRoles.map((role) => ({ key: role.id, label: role.name })),
+          ...matchingRoles.map((role) => ({
+            key: role.id,
+            label: role.name,
+            hint: visibilitySummary(role.visibility) || undefined,
+          })),
         ]}
         selected={activeAssignment ?? presetOnly}
         onSelect={chooseAssignment}

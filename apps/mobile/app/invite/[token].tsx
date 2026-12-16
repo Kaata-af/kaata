@@ -316,6 +316,17 @@ export default function InviteAcceptScreen() {
         assertRoute();
         acceptedRef.current = { result, session };
       });
+      const visibility = result.visibility;
+      if (visibility?.own_entries_only || visibility?.hide_members || visibility?.hide_totals) {
+        // This seat uses a fresh, filtered projection. It must not seed
+        // an ordinary vault or activate an older full copy on this phone.
+        await applyForCurrentSession(session, () => setAppMeta(PENDING_TOKEN_KEY, ""));
+        await clearPendingVaultInvite(token, session);
+        assertRoute();
+        setStage("done");
+        router.replace({ pathname: "/vault/limited", params: { vaultId: result.vault_id } });
+        return;
+      }
       if (result.member_readmission) {
         if (result.readmission_pending) {
           acceptingRef.current = false;

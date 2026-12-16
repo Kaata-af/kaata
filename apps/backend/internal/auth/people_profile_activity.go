@@ -31,6 +31,7 @@ func (s *Service) loadPersonProfileActivity(ctx context.Context, viewer, target,
  SELECT v.vault_id FROM vaults v JOIN vault_members m USING(vault_id)
  JOIN accounts owner ON owner.id=v.owner_account_id JOIN accounts viewer ON viewer.id=m.account_id
  WHERE v.vault_id=$3::uuid AND m.account_id=$1::uuid AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL
+ AND NOT vault_limited(v.vault_id,m.account_id)
  AND v.archived_at IS NULL AND v.purged_at IS NULL
  AND owner.disabled_at IS NULL AND owner.pending_delete_at IS NULL
  AND viewer.disabled_at IS NULL AND viewer.pending_delete_at IS NULL

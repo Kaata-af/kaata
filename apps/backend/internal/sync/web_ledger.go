@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/httpx"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
 var errLedgerAccountUnavailable = errors.New("ledger account unavailable")
@@ -69,26 +70,29 @@ func canonicalWebMoney(amount json.Number) (string, error) {
 // Browser writes still use signed events through Push, including its role and
 // credit admission checks. There is no second browser ledger or write authority.
 type WebLedger struct {
-	VaultID                string             `json:"vault_id"`
-	Name                   string             `json:"name"`
-	Role                   string             `json:"role"`
-	Currency               string             `json:"currency"`
-	LegacyCurrency         string             `json:"legacy_currency"`
-	DefaultEntryCurrency   string             `json:"default_entry_currency"`
-	EnabledCurrencies      []string           `json:"enabled_currencies"`
-	ArchivedAtMS           *int64             `json:"archived_at_ms"`
-	ServerSeq              int64              `json:"server_seq"`
-	HLCLast                HLC                `json:"hlc_last"`
-	DeviceRegistered       bool               `json:"device_registered"`
-	DevicePubkey           *string            `json:"device_pubkey"`
-	People                 []WebLedgerPerson  `json:"people"`
-	CustomerGroups         []WebCustomerGroup `json:"customer_groups"`
-	BillLinksEnabled       bool               `json:"bill_links_enabled"`
-	Entries                []WebLedgerEntry   `json:"entries"`
-	SharedPrivateEntries   []WebLedgerEntry   `json:"shared_private_entries"`
-	IncompletePeople       int                `json:"incomplete_people"`
-	CreditBalancesComplete bool               `json:"credit_balances_complete"`
-	ObservedLifecycle      bool               `json:"observed_lifecycle"`
+	Visibility             *rolepolicy.Visibility `json:"visibility,omitempty"`
+	Permissions            *[]string              `json:"permissions,omitempty"`
+	MemberRegistered       *bool                  `json:"member_registered,omitempty"`
+	VaultID                string                 `json:"vault_id"`
+	Name                   string                 `json:"name"`
+	Role                   string                 `json:"role"`
+	Currency               string                 `json:"currency"`
+	LegacyCurrency         string                 `json:"legacy_currency"`
+	DefaultEntryCurrency   string                 `json:"default_entry_currency"`
+	EnabledCurrencies      []string               `json:"enabled_currencies"`
+	ArchivedAtMS           *int64                 `json:"archived_at_ms"`
+	ServerSeq              int64                  `json:"server_seq"`
+	HLCLast                HLC                    `json:"hlc_last"`
+	DeviceRegistered       bool                   `json:"device_registered"`
+	DevicePubkey           *string                `json:"device_pubkey"`
+	People                 []WebLedgerPerson      `json:"people"`
+	CustomerGroups         []WebCustomerGroup     `json:"customer_groups"`
+	BillLinksEnabled       bool                   `json:"bill_links_enabled"`
+	Entries                []WebLedgerEntry       `json:"entries"`
+	SharedPrivateEntries   []WebLedgerEntry       `json:"shared_private_entries"`
+	IncompletePeople       int                    `json:"incomplete_people"`
+	CreditBalancesComplete bool                   `json:"credit_balances_complete"`
+	ObservedLifecycle      bool                   `json:"observed_lifecycle"`
 }
 
 type WebLedgerPerson struct {
@@ -212,6 +216,24 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 	if err := checkReadmittedDevice(ctx, tx, vaultID, accountID, installID); err != nil {
 		return nil, err
 	}
+	visibility, err := rolepolicy.ReadVisibility(ctx, tx, vaultID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	if visibility.Limited() {
+		permissions := []string{}
+		for _, permission := range []string{rolepolicy.EntryCreate, rolepolicy.PersonAdd} {
+			allowed, err := rolepolicy.Allows(ctx, tx, vaultID, accountID, permission)
+			if err != nil {
+				return nil, err
+			}
+			if allowed && view.Role == "clerk" {
+				permissions = append(permissions, permission)
+			}
+		}
+		view.Visibility = &visibility
+		view.Permissions = &permissions
+	}
 	if err := tx.QueryRow(ctx, `SELECT (SELECT encode(device_pubkey,'base64') FROM vault_devices WHERE vault_id=$1::uuid
 		AND device_id=$2::uuid AND account_id=$3::uuid AND removed_at_ms IS NULL)`, vaultID, installID, accountID).Scan(&view.DevicePubkey); err != nil {
 		return nil, err
@@ -244,17 +266,82 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if err := populateWebLedger(view, &projection, events, linked); err != nil {
-		return nil, err
-	}
 	view.SharedPrivateEntries = []WebLedgerEntry{}
-	if err := populateWebSharedLedger(ctx, tx, view, &projection); err != nil {
-		return nil, err
+	if visibility.Limited() {
+		if err := populateLimitedLedger(view, &projection, events, linked, accountID, installID); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := populateWebLedger(view, &projection, events, linked); err != nil {
+			return nil, err
+		}
+		if err := populateWebSharedLedger(ctx, tx, view, &projection); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return view, nil
+}
+
+// Project an allowlisted subset before deriving activity. Never pass a
+// limited reader the shared-tab projection, internal notes, or the full
+// vault's server cursor and most recent author's device ID.
+func populateLimitedLedger(view *WebLedger, p *Projection, events []LedgerEvent, linked map[string]bool, accountID, installID string) error {
+	member := p.Members[accountID]
+	registered := member != nil && member.RemovedAt == nil
+	view.MemberRegistered = &registered
+	view.ServerSeq = 0
+	view.ObservedLifecycle = false
+	visible := NewProjection()
+	visible.VaultSettings["enabled_currencies"] = p.VaultSettings["enabled_currencies"]
+	for id, rel := range p.Relationships {
+		user := p.Users[rel.UserBID]
+		if linked[id] || rel.ArchivedAt != nil || !visibleCustomer(user) {
+			continue
+		}
+		visible.Users[user.ID] = user
+		visible.Relationships[id] = &RelationshipProjection{
+			ID: id, UserBID: user.ID, DefaultEntryCurrency: rel.DefaultEntryCurrency,
+		}
+	}
+	for id, entry := range p.Entries {
+		if visible.Relationships[entry.RelationshipID] == nil || entry.IsDeleted || entry.DeletedAt != nil ||
+			(view.Visibility.OwnEntriesOnly && (entry.creatorAccountID == "" || entry.creatorAccountID != accountID)) {
+			continue
+		}
+		visible.Entries[id] = entry
+	}
+	// A seat hiding only the member list still sees complete balances on
+	// private accounts. Keep settlement boundaries for those accounts.
+	showTotals := !view.Visibility.OwnEntriesOnly && !view.Visibility.HideTotals
+	var settlements []LedgerEvent
+	if showTotals {
+		for _, e := range events {
+			if e.EventType == EventEntrySettled && visible.Relationships[derefStr(e.RelationshipID)] != nil {
+				settlements = append(settlements, e)
+			}
+		}
+	}
+	if err := populateWebLedger(view, &visible, settlements, nil); err != nil {
+		return err
+	}
+	view.HLCLast = HLC{PMS: time.Now().UnixMilli(), DID: installID}
+	view.CreditBalancesComplete = false
+	view.BillLinksEnabled = false
+	if !showTotals {
+		for i := range view.People {
+			view.People[i].IsSettled = nil
+		}
+	}
+	for i := range view.Entries {
+		view.Entries[i].ReadOnly = true
+		if !showTotals {
+			view.Entries[i].SettledAt = nil
+		}
+	}
+	return nil
 }
 
 func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, linked map[string]bool) error {

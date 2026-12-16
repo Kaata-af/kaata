@@ -48,6 +48,7 @@ const tx: any = {
   getAllAsync: async (sql: string, ...args: any[]) => store.prepare(sql).all(...args),
 };
 const dbTx = {
+  isLimitedVault: () => false,
   getDb: async () => tx,
   getActiveVaultIdSyncMaybe: () => active,
   getAccountIdSync: () => "owner",

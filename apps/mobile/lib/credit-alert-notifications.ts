@@ -6,6 +6,7 @@ import {
   getInstallIdSync,
   getSessionAccountIdSync,
   onAccountIdentityChanged,
+  onLimitedAccessChanged,
   setActiveVaultId,
   type SQLiteTx,
 } from "./db-tx";
@@ -643,6 +644,7 @@ export function startCreditAlertNotifications(): () => void {
     invalidate();
     void syncCreditAlertPushSubscriptions(true).catch(() => undefined);
   });
+  const stopAccess = onLimitedAccessChanged(invalidate);
   const stopPreferences = onNotificationPreferencesChanged(() => {
     invalidate();
     void syncCreditAlertPushSubscriptions(true).catch(() => undefined);
@@ -664,6 +666,7 @@ export function startCreditAlertNotifications(): () => void {
     stopTabs();
     stopPolicies();
     stopIdentity();
+    stopAccess();
     stopPreferences();
     stopLocale();
     stopRestore();

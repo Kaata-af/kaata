@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nProvider } from "../../lib/i18n";
+import type { WebLedger, WebPerson } from "../../lib/web-ledger";
+import {
+  canCreateInWebBook,
+  hideWebTotals,
+  limitedWebBook,
+  privateWebLedger,
+  webBookScope,
+} from "../../lib/web-visibility";
+import { PersonPane } from "./PersonPane";
+
+const person: WebPerson = {
+  relationship_id: "customer",
+  user_id: "user",
+  name: "Private customer",
+  phone_e164: null,
+  default_entry_currency: null,
+  note: "Internal staff note",
+  archived_at: null,
+  read_only: false,
+  read_only_reason: null,
+};
+
+const book: WebLedger = {
+  vault_id: "book",
+  name: "Shop",
+  role: "clerk",
+  currency: "AFN",
+  legacy_currency: "AFN",
+  default_entry_currency: "AFN",
+  enabled_currencies: ["AFN"],
+  archived_at_ms: null,
+  server_seq: 0,
+  hlc_last: { pms: 1, l: 0, did: "device" },
+  device_registered: true,
+  incomplete_people: 0,
+  people: [person, { ...person, relationship_id: "shared", read_only_reason: "shared_tab" }],
+  entries: [
+    {
+      id: "entry",
+      relationship_id: person.relationship_id,
+      type: "debt",
+      amount_afn: "13",
+      currency: "AFN",
+      note: "My entry",
+      created_at: 100,
+      updated_at: 100,
+      current_event_id: "created",
+      is_deleted: false,
+      read_only: true,
+      settled_at: null,
+    },
+  ],
+};
+
+const full = { own_entries_only: false, hide_totals: false, hide_members: false };
+const restricted = { ...full, own_entries_only: true, hide_totals: true };
+
+test("scope changes invalidate stale ledgers even if the preset and vault did not change", () => {
+  assert.equal(webBookScope(book), webBookScope({ ...book, visibility: full }));
+  assert.equal(limitedWebBook({ ...book, visibility: full }), false);
+  assert.equal(privateWebLedger(book), book);
+  assert.equal(canCreateInWebBook(book, "person.add"), true);
+  for (const visibility of [
+    restricted,
+    { ...full, hide_members: true },
+    { ...full, hide_totals: true },
+  ]) {
+    const changed = { ...book, visibility };
+    assert.notEqual(webBookScope(book), webBookScope(changed));
+    assert.ok(limitedWebBook(changed));
+    assert.equal(canCreateInWebBook(changed, "entry.create"), false);
+  }
+  assert.equal(hideWebTotals({ ...book, visibility: { ...full, hide_members: true } }), false);
+  assert.equal(hideWebTotals({ ...book, visibility: { ...full, own_entries_only: true } }), true);
+});
+
+test("a limited clerk can record entries without balances, exports, or customer tools", () => {
+  const ledger = privateWebLedger({
+    ...book,
+    permissions: ["entry.create"],
+    visibility: restricted,
+    entries: [...book.entries, { ...book.entries[0], id: "other", relationship_id: "shared" }],
+  });
+  assert.equal(canCreateInWebBook(ledger, "entry.create"), true);
+  assert.equal(canCreateInWebBook(ledger, "person.add"), false);
+  assert.equal(canCreateInWebBook({ ...ledger, role: "viewer" }, "entry.create"), false);
+  assert.equal(ledger.people.length, 1);
+  assert.equal(ledger.people[0].note, undefined);
+  assert.equal(ledger.entries.length, 1);
+  const noop = () => {};
+  const html = renderToStaticMarkup(
+    <I18nProvider>
+      <PersonPane
+        ledger={ledger}
+        person={ledger.people[0]}
+        balances={[{ currency: "AFN", balance: 98765n }]}
+        entries={ledger.entries}
+        ready
+        canWrite
+        canAmend={false}
+        canEditPeople={false}
+        canEditNote={false}
+        canConfigure={false}
+        canStartShared={false}
+        sharedRefreshVersion={0}
+        onBack={noop}
+        onEditPerson={noop}
+        onNewEntry={noop}
+        onEditEntry={noop}
+        onDeleteEntry={noop}
+        onExport={noop}
+        onAssignGroups={noop}
+        onPendingChange={noop}
+        onNoteSettled={noop}
+        onChanged={async () => {}}
+        onLifecycleChanged={async () => {}}
+      />
+    </I18nProvider>,
+  );
+  assert.match(html, /My entry/);
+  assert.match(html, /person-entry-actions/);
+  assert.doesNotMatch(
+    html,
+    /987\.65|person-balances|entry-history-summary|person-details|person-share-actions|export/i,
+  );
+});

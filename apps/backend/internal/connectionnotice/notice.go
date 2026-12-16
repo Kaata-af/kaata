@@ -31,6 +31,7 @@ func Add(ctx context.Context, tx pgx.Tx, n Notice) error {
  AND actor.disabled_at IS NULL AND actor.pending_delete_at IS NULL
  AND recipient.disabled_at IS NULL AND recipient.pending_delete_at IS NULL
  AND ($5='' OR (v.vault_id IS NOT NULL AND v.archived_at IS NULL AND v.purged_at IS NULL))
+ AND NOT vault_limited(v.vault_id,recipient.id)
  ON CONFLICT(event_kind,source_id,recipient_account_id) DO NOTHING`,
 		n.Kind, n.SourceID, n.ActorID, n.RecipientID, n.VaultID, n.Detail)
 	return err

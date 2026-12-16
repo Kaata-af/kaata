@@ -174,7 +174,7 @@ func (h *Handler) push(w http.ResponseWriter, r *http.Request, readmission bool)
 		httpx.Error(w, http.StatusBadRequest, "member return approvals require the dedicated route")
 		return
 	}
-	if !readmission && !h.allowCurrencyClient(w, r, req.VaultID, claims.AccountID) {
+	if !readmission && !h.allowLedgerClient(w, r, req.VaultID, claims.AccountID, true) {
 		return
 	}
 	if r.Header.Get("X-Kaata-Entry-Currency-Edit") != "1" {
@@ -213,7 +213,7 @@ func (h *Handler) push(w http.ResponseWriter, r *http.Request, readmission bool)
 		})
 		if err != nil {
 			switch {
-			case errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultNotFound),
+			case errors.Is(err, ErrVisibilityRestricted), errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultNotFound),
 				errors.Is(err, ErrVaultArchived):
 				writeMembershipDenied(w, err)
 				return
@@ -360,7 +360,7 @@ func (h *Handler) push(w http.ResponseWriter, r *http.Request, readmission bool)
 		case errors.Is(err, ErrMemberReadmissionConflict):
 			httpx.ErrorCode(w, http.StatusConflict, "member_readmission_conflict", "Refresh the member return request and try again.")
 			return
-		case errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultNotFound),
+		case errors.Is(err, ErrVisibilityRestricted), errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultNotFound),
 			errors.Is(err, ErrVaultArchived):
 			writeMembershipDenied(w, err)
 			return
@@ -389,6 +389,9 @@ func writeMembershipDenied(w http.ResponseWriter, err error) {
 	code := "not_member"
 	msg := "not a member of this vault"
 	switch {
+	case errors.Is(err, ErrVisibilityRestricted):
+		code = "visibility_restricted"
+		msg = "This role requires the limited ledger view."
 	case errors.Is(err, errReadmittedDeviceRetired):
 		code = "device_removed"
 		msg = "this device was removed from the vault"
@@ -495,7 +498,7 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		switch {
-		case errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultNotFound),
+		case errors.Is(err, ErrVisibilityRestricted), errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultNotFound),
 			errors.Is(err, ErrVaultArchived):
 			writeMembershipDenied(w, err)
 			return
@@ -554,6 +557,10 @@ func (h *Handler) Snapshot(w http.ResponseWriter, r *http.Request) {
 
 	// ACL first — never disclose vault existence to a non-member.
 	isMember, err := h.svc.IsMember(r.Context(), claims.AccountID, vaultID.String())
+	if errors.Is(err, ErrVisibilityRestricted) {
+		writeMembershipDenied(w, err)
+		return
+	}
 	if err != nil {
 		httpx.Error(w, http.StatusServiceUnavailable, "membership check failed")
 		return
@@ -617,6 +624,9 @@ func (h *Handler) Vector(w http.ResponseWriter, r *http.Request) {
 	res, err := h.svc.DeviceVectors(r.Context(), claims.AccountID, vaultID)
 	if err != nil {
 		switch {
+		case errors.Is(err, ErrVisibilityRestricted):
+			writeMembershipDenied(w, err)
+			return
 		case errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultNotFound),
 			errors.Is(err, ErrVaultArchived):
 			httpx.Error(w, http.StatusForbidden, "not a member of this vault")

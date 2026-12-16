@@ -855,7 +855,7 @@ func fullResponse(ctx context.Context, q querier, p Party) (TabResponse, error) 
 }
 
 // isActiveMember reports whether accountID holds an accepted, unrevoked
-// membership in vaultID. Binding a tab party to a kaata is gated on it:
+// membership with access to full tabs. Binding a tab party is gated on it:
 // without the check any caller could attach a tab to a vault uuid it merely
 // knows, and that vault's members would find a stranger's tab in their
 // GET /v1/tabs/mine with party rights over it.
@@ -866,6 +866,7 @@ func isActiveMember(ctx context.Context, q querier, vaultID, accountID string) (
 			SELECT 1 FROM vault_members
 			 WHERE vault_id = $1::uuid AND account_id = $2::uuid
 			   AND accepted_at IS NOT NULL AND revoked_at IS NULL
+			   AND NOT vault_limited(vault_id, account_id)
 		)
 	`, vaultID, accountID).Scan(&ok)
 	if err != nil {
@@ -1267,6 +1268,7 @@ func (s *Service) recipients(ctx context.Context, tabID string) ([]string, error
 		SELECT DISTINCT acct::text FROM (
 			SELECT p.account_id AS acct FROM tab_parties p
 			 WHERE p.tab_id = $1::uuid AND p.account_id IS NOT NULL
+			   AND NOT vault_limited(p.vault_id, p.account_id)
 			   AND NOT EXISTS(SELECT 1 FROM vault_members removed WHERE removed.vault_id=p.vault_id
 			     AND removed.account_id=p.account_id AND removed.revoked_at IS NOT NULL)
 			UNION
@@ -1274,6 +1276,7 @@ func (s *Service) recipients(ctx context.Context, tabID string) ([]string, error
 			  JOIN vault_members vm ON vm.vault_id = p.vault_id
 			 WHERE p.tab_id = $1::uuid AND vm.account_id IS NOT NULL
 			   AND vm.accepted_at IS NOT NULL AND vm.revoked_at IS NULL
+			   AND NOT vault_limited(p.vault_id, vm.account_id)
 		) x
 	`, tabID)
 	if err != nil {
@@ -1471,6 +1474,7 @@ func (s *Service) Mine(ctx context.Context, accountID string, vaultScope ...stri
 		         ON vm.vault_id = p.vault_id AND vm.account_id = $1::uuid
 		        AND vm.accepted_at IS NOT NULL AND vm.revoked_at IS NULL
 		 WHERE (p.account_id = $1::uuid OR vm.id IS NOT NULL)
+		   AND NOT vault_limited(p.vault_id, $1::uuid)
 		   AND (vm.id IS NOT NULL OR NOT EXISTS(SELECT 1 FROM vault_members removed WHERE removed.vault_id=p.vault_id
 		     AND removed.account_id=$1::uuid AND removed.revoked_at IS NOT NULL))
 		   AND ($2='' OR p.vault_id=NULLIF($2,'')::uuid)

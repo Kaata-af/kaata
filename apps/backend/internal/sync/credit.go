@@ -538,14 +538,8 @@ func (h *Handler) CreditLimits(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 500, "storage unavailable")
 		return
 	}
-	var role string
-	err = tx.QueryRow(r.Context(), `SELECT m.role FROM vault_members m JOIN vaults v ON v.vault_id=m.vault_id WHERE m.vault_id=$1::uuid AND m.account_id=$2::uuid AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL AND (v.archived_at IS NULL OR m.role='owner')`, vaultID, claims.AccountID).Scan(&role)
-	if errors.Is(err, pgx.ErrNoRows) {
-		httpx.ErrorCode(w, 403, "not_member", "membership required")
-		return
-	}
-	if err != nil {
-		httpx.Error(w, 500, "storage unavailable")
+	role, ok := creditReaderRole(w, r, tx, vaultID, claims.AccountID)
+	if !ok {
 		return
 	}
 	if r.Method == http.MethodPut {

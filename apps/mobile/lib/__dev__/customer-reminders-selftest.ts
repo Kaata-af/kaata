@@ -45,6 +45,7 @@ async function main() {
   const service = compileUI("../customer-reminders", {
     "expo-crypto": { randomUUID: () => `reminder-${++uuid}` },
     "./db-tx": {
+      isLimitedVault: () => false,
       getAccountIdSync: () => account,
       // A relaunch primes the account again; the sign-out marker hides it.
       getSessionAccountIdSync: () => (sessionEnded ? null : account),

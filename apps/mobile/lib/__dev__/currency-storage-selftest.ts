@@ -61,6 +61,7 @@ const tx: any = {
 };
 const state = { jwt: null, accountId: null, bindingVersion: 0 };
 const dbTx: any = {
+  isLimitedVault: () => false,
   getDb: async () => tx,
   getActiveVaultIdSync: () => "v",
   getActiveVaultIdSyncMaybe: () => "v",

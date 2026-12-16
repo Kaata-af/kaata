@@ -70,7 +70,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import * as Crypto from "expo-crypto";
 
 import { compareHLC, type HLC, tickReceive, serializeHLC, deserializeHLC } from "../hlc";
-import { getDb } from "../db-tx";
+import { getDb, isVaultMeshDisabled } from "../db-tx";
 import { getAppMetaInTx, setAppMetaInTx, getInstallIdSync, getAccountIdSync } from "../db-tx";
 import {
   buildOwnProofBundle,
@@ -936,6 +936,8 @@ type HandshakeWireContext = {
 };
 
 async function handshake(conn: MeshConnection, opts: AntiEntropyOptions): Promise<PeerSession> {
+  if (isVaultMeshDisabled(opts.vaultId))
+    throw new MeshVMCRevokedError("Limited seats require server-filtered access");
   console.log("[mesh.hs] start vault=", opts.vaultId.slice(0, 8), "transport=", conn.kind);
 
   // Generate our challenge nonce. 32 bytes CSPRNG is sufficient for
@@ -1624,6 +1626,8 @@ function normalizeTokenRole(role: string | undefined): VaultRole {
 // ---------------------------------------------------------------------------
 
 async function reverifyPeerWindow(vaultId: string, peer: PeerSession): Promise<void> {
+  if (isVaultMeshDisabled(vaultId))
+    throw new MeshVMCRevokedError("Limited seats require server-filtered access");
   if (await isRevoked(vaultId, peer.deviceId)) {
     throw new MeshVMCRevokedError(`peer device ${peer.deviceId} revoked mid-session`);
   }
@@ -1726,6 +1730,8 @@ function assertBatchCurrencyCompatible(peer: PeerSession, events: WireMeshEvent[
 }
 
 async function assertPeerCurrencyCompatible(vaultId: string, peer: PeerSession): Promise<void> {
+  if (isVaultMeshDisabled(vaultId))
+    throw new MeshVMCRevokedError("Limited seats require server-filtered access");
   if (peer.entryCurrencyEdits) return;
   const db = await getDb();
   // A fresh snapshot can contain the corrected projection without the older

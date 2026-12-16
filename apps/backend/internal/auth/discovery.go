@@ -167,8 +167,9 @@ func (s *Service) SearchPeopleWithFriends(ctx context.Context, accountID, raw, v
  SELECT a.id::text, `+discoveryDisplayName+`,COALESCE(a.username,''),COALESCE(a.picture_url,''),
  COALESCE((SELECT CASE WHEN g.a_vault_id=NULLIF($6,'')::uuid THEN g.a_relationship_id ELSE g.b_relationship_id END::text
  FROM tab_groups g LEFT JOIN people_requests r ON r.group_id=g.id
- WHERE (g.a_vault_id=NULLIF($6,'')::uuid AND (g.b_account_id=a.id OR (g.b_account_id IS NULL AND r.recipient_account_id=a.id)))
- OR (g.b_vault_id=NULLIF($6,'')::uuid AND g.a_account_id=a.id)
+ WHERE NOT vault_limited(NULLIF($6,'')::uuid,$1::uuid)
+ AND ((g.a_vault_id=NULLIF($6,'')::uuid AND (g.b_account_id=a.id OR (g.b_account_id IS NULL AND r.recipient_account_id=a.id)))
+ OR (g.b_vault_id=NULLIF($6,'')::uuid AND g.a_account_id=a.id))
  ORDER BY (g.closed_at IS NULL) DESC,g.created_at DESC,g.id DESC LIMIT 1),''), f.id IS NOT NULL
  FROM matches a LEFT JOIN account_friendships f ON f.account_low_id=LEAST(a.id,$1::uuid) AND f.account_high_id=GREATEST(a.id,$1::uuid) AND f.status='accepted'
  WHERE a.id<>$1::uuid

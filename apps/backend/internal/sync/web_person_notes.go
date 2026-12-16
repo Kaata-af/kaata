@@ -86,7 +86,7 @@ func (h *Handler) webPersonNotes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.svc.checkMembershipFresh(r.Context(), claims.AccountID, vaultID.String()); err != nil {
-		if errors.Is(err, ErrNotMember) || errors.Is(err, ErrVaultNotFound) || errors.Is(err, ErrVaultArchived) {
+		if errors.Is(err, ErrVisibilityRestricted) || errors.Is(err, ErrNotMember) || errors.Is(err, ErrVaultNotFound) || errors.Is(err, ErrVaultArchived) {
 			writeMembershipDenied(w, err)
 		} else {
 			httpx.Error(w, 503, "customer note history unavailable")

@@ -255,6 +255,10 @@ type EntryProjection struct {
 	IsDeleted        bool        `json:"is_deleted"`
 	IsSettled        bool        `json:"is_settled"`
 
+	// Only a fresh server-side fold can use this for read visibility. The
+	// winning amendment and the device that relayed it do not own the tally.
+	creatorAccountID string
+
 	// Internal LWW bookkeeping. Per-field "winning HLC" so a later event
 	// touching a DIFFERENT field doesn't dethrone this field's value. Not
 	// serialized; not part of the conformance contract.
@@ -439,6 +443,7 @@ func applyEntryCreated(p *Projection, e *LedgerEvent) error {
 		payload.Currency = e.LegacyCurrency
 	}
 	entry := &EntryProjection{
+		creatorAccountID: derefStr(e.ActorAccountID),
 		ID:               payload.EntryID,
 		VaultID:          e.VaultID,
 		RelationshipID:   payload.RelationshipID,

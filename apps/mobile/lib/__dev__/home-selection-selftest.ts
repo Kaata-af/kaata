@@ -386,6 +386,9 @@ const mocks: Record<string, any> = {
     },
   },
   "../lib/db-tx": {
+    getLimitedState: () => ({ books: [] }),
+    isLimitedVault: () => false,
+    onLimitedAccessChanged: () => () => {},
     clearActiveVaultId: asyncNoop,
     getAccountIdSync: () => account,
     getSessionAccountIdSync: () => (signedIn ? account : null),

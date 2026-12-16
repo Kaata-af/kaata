@@ -171,6 +171,7 @@ function fixture() {
         getInstallIdSync: () => "installation",
         getSessionAccountIdSync: () => (owner.startsWith("account:") ? owner.slice(8) : null),
         onAccountIdentityChanged: listen(identities),
+        onLimitedAccessChanged: () => () => {},
         setActiveVaultId: async () => {},
       },
       "./customer-reminders": { canReadReminderVault: async () => readable },

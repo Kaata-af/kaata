@@ -4,6 +4,12 @@ import { useI18n } from "../../lib/i18n";
 import { createWebLive, type WebLiveState } from "../../lib/web-live";
 import { createWebRefresh } from "../../lib/web-refresh";
 import {
+  canCreateInWebBook,
+  hideWebTotals,
+  limitedWebBook,
+  webBookScope,
+} from "../../lib/web-visibility";
+import {
   getWebSession,
   isSameWebSession,
   signOut,
@@ -46,6 +52,7 @@ import {
   totals,
   type BalanceFilter,
   type PeopleSort,
+  type PersonBalanceMap,
 } from "./model";
 import "./workspace.css";
 import "./WorkspaceShell.css";
@@ -60,7 +67,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const { status: proStatus } = useWebProStatus(session);
   const [vaults, setVaults] = useState<WebVault[]>([]);
   const [vaultID, setVaultID] = useState("");
-  const [ledger, setLedger] = useState<WebLedger | null>(null);
+  const [loadedLedger, setLedger] = useState<WebLedger | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<BalanceFilter>("all");
   const [sort, setSort] = useState<PeopleSort>("recent");
@@ -95,6 +102,12 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const automaticRefresh = useRef<ReturnType<typeof createWebRefresh> | null>(null);
   const retryAfterUntil = useRef(0);
   const supported = getWebWriteSupport();
+  const selectedVault = vaults.find((book) => book.vault_id === vaultID);
+  const selectedScope = webBookScope(selectedVault);
+  const scopeChanged = !!loadedLedger && webBookScope(loadedLedger) !== selectedScope;
+  const limited = limitedWebBook(selectedVault);
+  const hideTotals = hideWebTotals(selectedVault);
+  const ledger = scopeChanged || (limited && !online) ? null : loadedLedger;
 
   const selectVault = useCallback((id: string, background = false) => {
     if (id === activeVault.current) return;
@@ -159,7 +172,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   );
 
   const refresh = useCallback(async (id: string, initial = false) => {
-    if (!id) return;
+    if (!id || id !== activeVault.current) return;
     if (Date.now() < retryAfterUntil.current) {
       setLoading(false);
       return;
@@ -203,18 +216,38 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   useEffect(() => {
     void loadVaults();
   }, [loadVaults]);
+  // A server role update can arrive through either endpoint first. Hide the
+  // previous projection immediately and replace it only after both agree.
+  useEffect(() => {
+    if (!scopeChanged) return;
+    setLedger(null);
+    setError(true);
+    void loadVaults(undefined, true);
+  }, [scopeChanged, loadVaults]);
   useEffect(() => {
     setLedger(null);
     setPersonID(null);
     setQuery("");
     setFilter("all");
+    setToolsDialog(null);
+    setGroupFilter("");
+    setArchivedPeople(false);
     setModal((current) => (current?.kind === "vault" ? current : null));
     setCurrencySettings(false);
+    if (limited) setInvitationOpen(false);
     if (vaultID) void refresh(vaultID, true);
     return () => {
       requestVersion.current++;
     };
-  }, [vaultID, refresh]);
+  }, [vaultID, selectedScope, limited, refresh]);
+  useEffect(() => {
+    if (!limited || online) return;
+    requestVersion.current++;
+    setLedger(null);
+    setModal(null);
+    setLoading(false);
+    setRefreshing(false);
+  }, [limited, online]);
   useEffect(() => {
     const connection = () => setOnline(navigator.onLine);
     window.addEventListener("online", connection);
@@ -268,11 +301,14 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     };
   }, [session, online, membershipKey, loadVaults, refresh]);
 
-  const balances = useMemo(() => balanceMap(ledger?.entries ?? [], ledger?.people ?? []), [ledger]);
+  const balances = useMemo<PersonBalanceMap>(
+    () => (hideTotals ? new Map() : balanceMap(ledger?.entries ?? [], ledger?.people ?? [])),
+    [ledger, hideTotals],
+  );
   const defaultCurrency = ledger?.default_entry_currency || "AFN";
   const summary = useMemo(
-    () => totals(ledger?.people ?? [], balances, defaultCurrency),
-    [ledger, balances, defaultCurrency],
+    () => (hideTotals ? null : totals(ledger?.people ?? [], balances, defaultCurrency)),
+    [ledger, balances, defaultCurrency, hideTotals],
   );
   const currentGroup = groupFilter.startsWith("group:")
     ? ledger?.customer_groups?.find((group) => group.id === groupFilter.slice(6))
@@ -281,15 +317,21 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     groupFilter === "ungrouped" && ledger?.customer_groups?.length ? null : currentGroup?.id;
   const people = useMemo(
     () =>
-      peopleInView(ledger?.people ?? [], balances, query, archivedPeople ? "all" : filter, lang, {
-        archived: archivedPeople,
-        group: archivedPeople ? undefined : group,
-        sort,
-      }),
-    [ledger, balances, query, filter, lang, archivedPeople, group, sort],
+      peopleInView(
+        ledger?.people ?? [],
+        balances,
+        query,
+        archivedPeople || hideTotals ? "all" : filter,
+        lang,
+        {
+          archived: archivedPeople,
+          group: archivedPeople ? undefined : group,
+          sort,
+        },
+      ),
+    [ledger, balances, query, filter, lang, archivedPeople, group, sort, hideTotals],
   );
   const removedPeopleCount = ledger?.people.filter((row) => row.archived_at != null).length ?? 0;
-  const selectedVault = vaults.find((book) => book.vault_id === vaultID);
   const person = ledger?.people.find((row) => row.relationship_id === personID) ?? null;
   const canWrite =
     !!ledger &&
@@ -299,16 +341,33 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     supported &&
     !error &&
     !pending;
+  const allowNewPerson = !!ledger && canCreateInWebBook(ledger, "person.add");
+  const allowNewEntry = !!ledger && canCreateInWebBook(ledger, "entry.create");
   const canWritePerson =
     canWrite &&
+    allowNewEntry &&
     !!person &&
     person.archived_at == null &&
     (!person.read_only || !!person.shared?.private_writable);
-  const canAmendPerson = canWritePerson && ledger?.role !== "clerk";
-  const canConfigure = canWrite && !!ledger && ["owner", "manager"].includes(ledger.role);
-  const canEditPeople = canWrite && ledger?.role !== "clerk";
-  const canEditNote =
-    canWrite && !!person && person.archived_at == null && ledger?.role !== "clerk";
+  const canAmendPerson = !limited && canWritePerson && ledger?.role !== "clerk";
+  const canConfigure =
+    !limited && canWrite && !!ledger && ["owner", "manager"].includes(ledger.role);
+  const canEditPeople = !limited && canWrite && ledger?.role !== "clerk";
+  const canEditNote = canEditPeople && !!person && person.archived_at == null;
+  const modalAllowed =
+    modal?.kind === "vault" ||
+    (!!ledger &&
+      (!limited ||
+        (modal?.kind === "person" && !modal.person && allowNewPerson) ||
+        (modal?.kind === "entry" &&
+          !modal.entry &&
+          allowNewEntry &&
+          person?.relationship_id === modal.person.relationship_id &&
+          !person.read_only)));
+
+  useEffect(() => {
+    if (modal && !modalAllowed) setModal(null);
+  }, [modal, modalAllowed]);
   const visibleEntries = useMemo(
     () =>
       (ledger?.entries ?? [])
@@ -372,7 +431,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   }
 
   function exportPerson() {
-    if (!person || !ledger) return;
+    if (!person || !ledger || limited) return;
     const url = URL.createObjectURL(
       new Blob([statementCSV(person, ledger.entries, lang)], { type: "text/csv;charset=utf-8" }),
     );
@@ -416,7 +475,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           </button>
         }
         tools={
-          ledger ? (
+          ledger && !limited ? (
             <>
               <button
                 type="button"
@@ -491,11 +550,11 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               <Icon name="refresh" />
               <span>{c.refresh}</span>
             </button>
-            {ledger && (
+            {ledger && (!limited || allowNewPerson) && (
               <button
                 type="button"
                 className="workspace-button primary"
-                disabled={!canWrite || archivedPeople}
+                disabled={!canWrite || !allowNewPerson || archivedPeople}
                 onClick={() => setModal({ kind: "person" })}
               >
                 <Icon name="plus" />
@@ -521,14 +580,23 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           </Notice>
         )}
         {!supported && <Notice>{c.crypto}</Notice>}
-        {ledger?.incomplete_people ? <Notice>{c.sharedNotice}</Notice> : null}
+        {ledger?.incomplete_people && !limited ? <Notice>{c.sharedNotice}</Notice> : null}
+        {ledger && limited && (
+          <Notice>
+            {ledger.visibility?.own_entries_only
+              ? c.ownEntries
+              : hideTotals
+                ? c.hiddenBalances
+                : c.privateEntries}
+          </Notice>
+        )}
         {ledger?.archived_at_ms ? (
           <Notice>{c.archived}</Notice>
         ) : ledger?.role === "viewer" ? (
           <Notice>{c.viewer}</Notice>
         ) : null}
 
-        {loading && !ledger ? (
+        {limited && !online ? null : loading && !ledger ? (
           <div className="workspace-loading" role="status">
             <span className="workspace-spinner" />
             {c.loading}
@@ -536,10 +604,10 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
         ) : !ledger ? (
           <Empty
             icon="book"
-            title={error ? loadMessage : c.noBooks}
-            body={error ? c.phoneHint : c.noBooksText}
+            title={error || vaultID ? loadMessage : c.noBooks}
+            body={error || vaultID ? c.phoneHint : c.noBooksText}
           >
-            {error ? (
+            {error || vaultID ? (
               <button
                 className="workspace-button primary"
                 onClick={() => (vaultID ? void refresh(vaultID) : void loadVaults())}
@@ -559,10 +627,11 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           </Empty>
         ) : (
           <>
-            <BalanceOverview totals={summary} copy={c} />
+            {summary && <BalanceOverview totals={summary} copy={c} />}
             <div className={`workspace-ledger ${person ? "has-selection" : ""}`}>
               <PeoplePane
                 people={people}
+                hideTotals={hideTotals}
                 balances={balances}
                 defaultCurrency={defaultCurrency}
                 customerGroups={ledger.customer_groups}
@@ -594,7 +663,11 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                   key={`${session.install_id}:${ledger.vault_id}:${person.relationship_id}`}
                   ledger={ledger}
                   person={person}
-                  balances={personBalances(balances, person.relationship_id, defaultCurrency)}
+                  balances={
+                    hideTotals
+                      ? []
+                      : personBalances(balances, person.relationship_id, defaultCurrency)
+                  }
                   entries={visibleEntries}
                   ready={online && !error && !pending}
                   canWrite={canWritePerson}
@@ -628,11 +701,13 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                 </div>
               )}
             </div>
-            {!ledger.people.length && <p className="workspace-phone-hint">{c.phoneHint}</p>}
+            {!limited && !ledger.people.length && (
+              <p className="workspace-phone-hint">{c.phoneHint}</p>
+            )}
           </>
         )}
       </main>
-      {invitationOpen && ledger && (
+      {invitationOpen && ledger && !limited && (
         <SharedInvitation
           key={`${session.install_id}:${ledger.vault_id}`}
           ledger={ledger}
@@ -657,7 +732,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           onConfirm={() => void loggedOut()}
         />
       )}
-      {currencySettings && ledger && (
+      {currencySettings && ledger && !limited && (
         <CurrencySettings
           key={ledger.vault_id}
           ledger={ledger}
@@ -674,7 +749,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           }}
         />
       )}
-      {toolsDialog === "vault-settings" && ledger && selectedVault && (
+      {toolsDialog === "vault-settings" && ledger && selectedVault && !limited && (
         <WebVaultSettings
           key={selectedVault.vault_id}
           vault={selectedVault}
@@ -717,21 +792,23 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           }}
         />
       )}
-      {ledger && (toolsDialog === "groups" || (toolsDialog === "assign-group" && person)) && (
-        <CustomerGroupsDialog
-          key={`${ledger.vault_id}:${toolsDialog === "groups" ? "manage" : person?.relationship_id}`}
-          ledger={ledger}
-          person={toolsDialog === "assign-group" ? (person ?? undefined) : undefined}
-          canChange={canEditPeople && (toolsDialog === "groups" || person?.archived_at == null)}
-          onClose={() => setToolsDialog(null)}
-          onWriteSettled={() => setPending(hasPendingWebWrite())}
-          onChanged={async () => {
-            if (activeVault.current === ledger.vault_id) await refresh(ledger.vault_id);
-            if (activeVault.current === ledger.vault_id) toast.push(c.saved, "success");
-          }}
-        />
-      )}
-      {modal && (
+      {ledger &&
+        !limited &&
+        (toolsDialog === "groups" || (toolsDialog === "assign-group" && person)) && (
+          <CustomerGroupsDialog
+            key={`${ledger.vault_id}:${toolsDialog === "groups" ? "manage" : person?.relationship_id}`}
+            ledger={ledger}
+            person={toolsDialog === "assign-group" ? (person ?? undefined) : undefined}
+            canChange={canEditPeople && (toolsDialog === "groups" || person?.archived_at == null)}
+            onClose={() => setToolsDialog(null)}
+            onWriteSettled={() => setPending(hasPendingWebWrite())}
+            onChanged={async () => {
+              if (activeVault.current === ledger.vault_id) await refresh(ledger.vault_id);
+              if (activeVault.current === ledger.vault_id) toast.push(c.saved, "success");
+            }}
+          />
+        )}
+      {modal && modalAllowed && (
         <WorkspaceModal
           key={modal.kind + ("entry" in modal ? (modal.entry?.id ?? "") : "")}
           modal={modal}
