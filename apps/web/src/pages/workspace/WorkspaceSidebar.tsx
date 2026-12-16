@@ -13,9 +13,24 @@ import { inventoryCopy } from "./inventory-copy";
 import { Icon } from "./WorkspaceUI";
 
 const labels = {
-  en: { tools: "Book tools", subscription: "Kaata Pro", free: "Optional", active: "Active" },
-  fa: { tools: "ابزارهای کاتا", subscription: "کاتا پرو", free: "اختیاری", active: "فعال" },
-  ps: { tools: "د کاتا وسایل", subscription: "کاټا پرو", free: "اختیاري", active: "فعال" },
+  en: {
+    tools: "Book tools",
+    upgrade: "Upgrade to Kaata Pro",
+    compact: "Get Pro",
+    manage: "Manage subscription",
+  },
+  fa: {
+    tools: "ابزارهای کاتا",
+    upgrade: "ارتقا به کاتا پرو",
+    compact: "کاتا پرو",
+    manage: "مدیریت اشتراک",
+  },
+  ps: {
+    tools: "د کاتا وسایل",
+    upgrade: "کاټا پرو ته لوړول",
+    compact: "کاټا پرو",
+    manage: "د ګډون اداره",
+  },
 };
 
 export function WorkspaceSidebar({
@@ -137,11 +152,6 @@ export function WorkspaceSidebar({
             {transferCopy[lang].title}
           </button>
         )}
-        <Link className="workspace-nav-plan" to={WEB_ROUTES.subscription}>
-          <Icon name="subscription" />
-          {label.subscription}
-          {plan && <small>{label[plan]}</small>}
-        </Link>
         {tools && (
           <details className="workspace-sidebar-disclosure">
             <summary>
@@ -153,38 +163,65 @@ export function WorkspaceSidebar({
           </details>
         )}
       </nav>
-      <details className="workspace-sidebar-disclosure workspace-sidebar-account">
-        <summary aria-label={c.account}>
-          <span className="workspace-avatar" aria-hidden="true">
-            {(user.name || user.email || "K").slice(0, 1).toLocaleUpperCase()}
-          </span>
-          <span className="workspace-account-name">
-            <strong>{user.name || c.account}</strong>
-            <small dir="auto">{user.email || user.username || ""}</small>
-          </span>
-          <Icon name="chevron" />
-        </summary>
-        <div className="workspace-sidebar-options">
-          {accountTools}
-          <SelectField
-            aria-label={c.language}
-            dir={dir}
-            value={lang}
-            onValueChange={(value) => setLang(value as Lang)}
-            className="workspace-language"
-            options={[
-              { value: "en", label: "English" },
-              { value: "fa", label: "دری" },
-              { value: "ps", label: "پښتو" },
-            ]}
-          />
-          <Link to="/download">{c.getApp}</Link>
-          <button type="button" onClick={onSignOut} disabled={signOutDisabled}>
-            <Icon name="logout" />
-            {c.signOut}
-          </button>
-        </div>
-      </details>
+      <div className="workspace-sidebar-footer">
+        {plan === "free" && (
+          <Link to={WEB_ROUTES.subscription} className="workspace-upgrade" aria-haspopup="dialog">
+            <span>{label.upgrade}</span>
+            <span>{label.compact}</span>
+          </Link>
+        )}
+        <details className="workspace-sidebar-disclosure workspace-sidebar-account">
+          <summary aria-label={c.account}>
+            <span className="workspace-avatar" aria-hidden="true">
+              {(user.name || user.email || "K").slice(0, 1).toLocaleUpperCase()}
+            </span>
+            <span className="workspace-account-name">
+              <strong>{user.name || c.account}</strong>
+              <small dir="auto">{user.email || user.username || ""}</small>
+            </span>
+            <Icon name="chevron" />
+          </summary>
+          <div className="workspace-sidebar-options">
+            {accountTools}
+            {plan !== "free" && (
+              <Link
+                to={WEB_ROUTES.subscription}
+                aria-haspopup="dialog"
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  // The account menu stays mounted behind billing. Return focus to
+                  // its visible trigger when the dialog closes.
+                  const menu = event.currentTarget.closest("details");
+                  if (menu) {
+                    menu.open = false;
+                    menu.querySelector("summary")?.focus({ preventScroll: true });
+                  }
+                }}
+              >
+                <Icon name="subscription" />
+                {label.manage}
+              </Link>
+            )}
+            <SelectField
+              aria-label={c.language}
+              dir={dir}
+              value={lang}
+              onValueChange={(value) => setLang(value as Lang)}
+              className="workspace-language"
+              options={[
+                { value: "en", label: "English" },
+                { value: "fa", label: "دری" },
+                { value: "ps", label: "پښتو" },
+              ]}
+            />
+            <Link to="/download">{c.getApp}</Link>
+            <button type="button" onClick={onSignOut} disabled={signOutDisabled}>
+              <Icon name="logout" />
+              {c.signOut}
+            </button>
+          </div>
+        </details>
+      </div>
     </aside>
   );
 }

@@ -22,7 +22,9 @@ HesabPay's [domain verification](https://docs.hesab.com/quickstart/domain-verifi
 
 The page clears the fragment before mounting the app. It posts the order ID and proof to `/v1/web-pro/mobile-checkout` without account credentials. The proof grants read access only to the corresponding live pending payment. The page shows the verified plan and AFN amount and sends only the Kaata origin on the user's click to HesabPay. It stores only the order reference, language and time in the same browser tab for up to 20 minutes. A matching return clears the marker and offers a fixed `kaata://pro` link. A missing or expired marker falls back to the ordinary web return. The app checks the authenticated membership on return and briefly polls for delayed confirmation. Only a verified provider callback can add paid time.
 
-The workspace banner links to authenticated `/app/subscription`. Its route dialog preserves the mounted workspace and open drafts. The dialog owns scrolling while open, starts at the top, and restores the workspace's scroll position and focus when closed. Loading the subscription module does not hide the ledger. English, Dari and Pashto show the plans, free access, checkout setup or errors, and server-confirmed subscription expiry.
+Free accounts see **Upgrade to Kaata Pro** above the account menu at the bottom of the sidebar, or **Get Pro** beside the account menu on small screens. Active members can open **Manage subscription** inside the account menu. This link also works while membership status is loading or unavailable.
+
+Both links open `/app/subscription`. Its route dialog preserves the mounted workspace and open drafts. The dialog owns scrolling while open, starts at the top, and restores the workspace's scroll position and focus when closed. Loading the subscription module does not hide the ledger. English, Dari and Pashto show the plans, free access, checkout setup or errors, and server-confirmed subscription expiry.
 
 ## Payment flow
 

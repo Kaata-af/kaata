@@ -118,13 +118,6 @@
   font-weight: 650;
 }
 
-.workspace-nav-plan > small {
-  margin-inline-start: auto;
-  font-size: 10px;
-  font-weight: 500;
-  text-align: end;
-}
-
 .workspace-sidebar-disclosure {
   min-width: 0;
 }
@@ -182,10 +175,36 @@
   background: #f0f4f1;
 }
 
-.workspace-sidebar-account {
+.workspace-sidebar-footer {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
   margin-block-start: auto;
   border-block-start: 1px solid var(--workspace-line);
-  padding-block-start: 10px;
+  padding-block-start: 12px;
+}
+
+.workspace-upgrade {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #111;
+  box-shadow: 0 1px 2px #0001;
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.workspace-upgrade:hover {
+  background: #2b2b2b;
+}
+
+.workspace-upgrade > span:last-child {
+  display: none;
 }
 
 .workspace-sidebar-account .workspace-avatar {
@@ -354,12 +373,47 @@
     padding-inline: 8px;
   }
 
-  .workspace-sidebar-account {
+  .workspace-sidebar-footer {
     grid-column: 3;
     grid-row: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
     padding: 0;
     border: 0;
+  }
+
+  .workspace-sidebar-account {
+    position: relative;
+    flex: 1;
+  }
+
+  .workspace-sidebar-account[open] > .workspace-sidebar-options {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-start: calc(100% + 4px);
+    z-index: 2;
+    width: min(215px, calc(100vw - 24px));
+    padding: 8px;
+    border: 1px solid var(--workspace-line);
+    border-radius: 10px;
+    background: white;
+    box-shadow: 0 8px 24px #16261c20;
+  }
+
+  .workspace-upgrade {
+    flex: none;
+    min-height: 34px;
+    font-size: 12px;
+  }
+
+  .workspace-upgrade > span:first-child {
+    display: none;
+  }
+
+  .workspace-upgrade > span:last-child {
+    display: inline;
   }
 
   .workspace-nav {
@@ -411,19 +465,6 @@
     padding: 0 2px;
   }
 
-  .workspace-sidebar-account[open] > .workspace-sidebar-options {
-    position: absolute;
-    inset-inline-end: 12px;
-    inset-block-start: 50px;
-    z-index: 2;
-    width: min(215px, calc(100% - 24px));
-    padding: 8px;
-    border: 1px solid var(--workspace-line);
-    border-radius: 10px;
-    background: white;
-    box-shadow: 0 8px 24px #16261c20;
-  }
-
   .workspace-main {
     padding: 16px 12px 24px;
   }
@@ -433,10 +474,6 @@
   }
 
   .workspace-header-actions .workspace-button span {
-    display: none;
-  }
-
-  .workspace-nav-plan > small {
     display: none;
   }
 }

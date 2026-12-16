@@ -56,15 +56,26 @@ test("allowed transactions and inventory are available regardless of membership"
   }
 });
 
-test("Kaata Pro stays reachable while plan status loads and shows confirmed status inline", () => {
-  for (const [plan, expected] of [
-    [undefined, "Kaata Pro"],
-    ["free", "Kaata Pro<small>Optional</small>"],
-    ["active", "Kaata Pro<small>Active</small>"],
-  ] as const) {
+test("free accounts get one upgrade button above the account menu, outside book navigation", () => {
+  const html = render("free", false, false);
+  const [nav, footer] = html.split("</nav>");
+  assert.doesNotMatch(nav, /subscription|Kaata Pro/);
+  assert.equal(html.match(/href="\/app\/subscription"/g)?.length, 1);
+  assert.match(
+    footer,
+    /workspace-sidebar-footer.*workspace-upgrade.*Upgrade to Kaata Pro.*Get Pro.*workspace-sidebar-account/,
+  );
+  assert.doesNotMatch(footer, /Optional|Manage subscription/);
+});
+
+test("active or unknown membership keeps billing inside Account with no upgrade prompt", () => {
+  for (const plan of ["active", undefined] as const) {
     const html = render(plan);
-    const links = html.match(/<a [^>]*href="\/app\/subscription"[^>]*>.*?<\/a>/g);
-    assert.equal(links?.length, 1);
-    assert.ok(links[0].endsWith(`${expected}</a>`));
+    assert.doesNotMatch(html, /workspace-upgrade|Kaata Pro|Get Pro|Optional|Active/);
+    assert.equal(html.match(/href="\/app\/subscription"/g)?.length, 1);
+    assert.match(
+      html,
+      /workspace-sidebar-account.*<\/summary>.*href="\/app\/subscription".*Manage subscription.*<\/details>/,
+    );
   }
 });
