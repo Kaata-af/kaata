@@ -597,6 +597,8 @@ function checkSearchAndLimit() {
   search("تومن");
   assert.ok(checkbox("IRT"));
   assert.equal(checkbox("IRR"), undefined);
+  search("troy ounce");
+  assert.ok(checkbox("XAU") && checkbox("XAG"), "gold and silver are independently selectable");
   search("A$");
   assert.ok(checkbox("AUD"), "Symbol search still finds a currency without displaying it twice");
   search("Historical unit");

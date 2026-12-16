@@ -68,11 +68,7 @@ const currency = compileUI("../currency", {
 }) as typeof import("../currency");
 
 async function main() {
-  assert.equal(
-    CURRENCIES.filter((item) => item.code !== "IRT").length,
-    155,
-    "all current non-fund monetary currencies in pinned ISO list",
-  );
+  assert.equal(CURRENCIES.length, 158, "155 ISO currencies, Iranian toman, gold and silver");
   assert.equal(new Set(CURRENCIES.map((c) => c.code)).size, CURRENCIES.length);
   assert.deepEqual(
     CURRENCIES.slice(0, 10).map((c) => c.code),
@@ -107,8 +103,8 @@ async function main() {
   for (const code of [
     "XXX",
     "XTS",
-    "XAU",
-    "XAG",
+    "XPT",
+    "XPD",
     "XDR",
     "CLF",
     "USN",
@@ -215,6 +211,18 @@ async function main() {
   assert.deepEqual(await currency.getEnabledCurrencies("iran"), ["IRR", "IRT"]);
   assert.equal(await currency.getDefaultEntryCurrency("iran"), "IRT");
   assert.equal(vaults.get("iran")!.legacy_currency, "IRR");
+  for (const [code, names] of [
+    ["XAU", ["gold", "طلا", "سره زر"]],
+    ["XAG", ["silver", "نقره", "سپین زر"]],
+  ] as const) {
+    for (const name of names) assert.equal(searchCurrencies(name, "en")[0]?.code, code);
+    assert.match(getCurrencyNameForLocale(code, "en"), /troy ounce/);
+    assert.match(getCurrencyNameForLocale(code, "fa"), /اونس تروا/);
+    assert.match(getCurrencyNameForLocale(code, "ps"), /ټرای اونس/);
+    assert.equal(currency.getCurrencySymbol(code), code);
+    assert.ok(searchCurrencies("ozt").some((item) => item.code === code));
+  }
+  assert.throws(() => assertSingleCurrency([{ currency: "XAU" }, { currency: "XAG" }]));
   assert.ok(searchCurrencies(" rupee ", "en").some((c) => c.code === "INR"));
   assert.equal(currency.getCurrencyName("XYZ"), "XYZ", "unknown names are never mislabeled as AFN");
   assert.equal(currency.getCurrencySymbol("XYZ"), "XYZ");
@@ -344,7 +352,7 @@ async function main() {
   assert.equal(currency.currencyNeedsPrecisionHint(), false);
   hooks.unmount();
   console.log(
-    "Currency selftest passed: ISO currencies and Iranian toman, localized search, scoped selected/default/enabled settings, late-read guards and two-decimal money contract.",
+    "Currency selftest passed: ISO currencies, Iranian toman, gold and silver, localized search, scoped selected/default/enabled settings, late-read guards and two-decimal money contract.",
   );
 }
 void main().catch((err) => {

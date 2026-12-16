@@ -13,13 +13,13 @@ The generator checks SHA-256 hashes after normalizing line endings to LF.
 - Source and explanation: [SIX Financial Data Standards](https://www.six-group.com/en/products-services/financial-information/market-reference-data/data-standards.html).
 - Snapshot downloaded on 2026-10-24 as `iso-4217.xml`.
 
-The register contains 178 distinct codes. The picker includes all 155 codes
-with a numeric minor unit that are not marked `IsFund="true"`. The 23 excluded
-codes describe fund/accounting units, precious metals, SDR, bond units,
-testing, or transactions without a currency. Historical currencies from
-List Three are excluded. SVC and VED remain selectable because SIX still
-lists them in List One, even though Unicode no longer considers them
-everyday tender currencies.
+The register contains 178 distinct codes. The picker includes gold and silver
+alongside all 155 codes with a numeric minor unit that are not marked
+`IsFund="true"`. The 21 excluded codes describe fund/accounting units, other
+metals, SDR, bond units, testing, or transactions without a currency.
+Historical currencies from List Three are excluded. SVC and VED remain
+selectable because SIX still lists them in List One, even though Unicode
+no longer considers them everyday tender currencies.
 
 The ISO minor-unit value is retained as metadata. It does not change Kaata's
 existing two-decimal amount-storage contract, convert balances, or apply a
@@ -32,6 +32,14 @@ validating the ISO list. Kaata uses `IRT` as a local code for separately
 entered toman amounts. Each unit has its own totals, and switching between
 them leaves existing entries unchanged. Toman uses Kaata's two-decimal
 precision. Its localized names, symbol and search aliases live in the generator.
+
+## Gold and silver
+
+Gold (`XAU`) and silver (`XAG`) use troy ounces as specified in the pinned
+CLDR currency names. The generator includes the unit in all three languages
+and supplies the missing Pashto names. ISO lists their minor units as `N.A.`,
+so Kaata records quantities to 0.01 troy ounce. Each metal has its own
+balance. Kaata does not apply market prices or convert quantities to cash.
 
 ## Localized labels, symbols, and country search
 
