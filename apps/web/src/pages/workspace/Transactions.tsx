@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
+import { inventoryCopy } from "./inventory-copy";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger } from "../../lib/web-ledger";
 import {
@@ -333,6 +334,11 @@ export function Transactions({
                             <strong>{t[row.kind]}</strong>{" "}
                             {row.category && (
                               <bdi className="workspace-group-label">{row.category}</bdi>
+                            )}
+                            {!!row.stock?.length && (
+                              <span className="workspace-group-label">
+                                {inventoryCopy[lang].title} · {row.stock.length}
+                              </span>
                             )}
                             <time dateTime={row.date} dir="ltr">
                               {row.date}

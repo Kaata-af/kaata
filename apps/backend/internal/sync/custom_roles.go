@@ -11,7 +11,7 @@ import (
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
-// Attachments and book transactions are outside signed event sync. Bind
+// Attachments, inventory and transactions are outside signed event sync. Bind
 // each request to the current account, seat and device. The caller uses a
 // single repeatable-read snapshot for reads. Writes follow the same account
 // -> credit -> vault lock order as role changes and financial admission.

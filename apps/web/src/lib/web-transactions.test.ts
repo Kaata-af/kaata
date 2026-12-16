@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import { clearWebSession, getWebSession, WebApiError } from "./web-auth";
+import { inventoryChange, readInventory } from "./web-inventory";
 import {
+  saveTallyStock,
+  hasPendingWebWrite,
+  retryPendingWebWrite,
+  WebStockError,
+} from "./web-ledger";
+import {
+  confirmsTransaction,
   mergeTransactions,
   readTransactions,
   saveTransaction,
@@ -126,6 +134,72 @@ after(() => {
 function context() {
   return { session: getWebSession()!, vaultID, signal: new AbortController().signal };
 }
+
+const stock = [{ product_id: crypto.randomUUID(), qty_milli: 2500, unit_minor: 29 }];
+
+test("transaction edits distinguish an omitted response from a failed unlink", () => {
+  const original = { ...initial, stock };
+  const edit = transactionChange(original, { ...original, stock: [] });
+  assert.deepEqual(edit.stock, []);
+  const empty = { ...initial, mutation_id: edit.mutation_id, revision: initial.revision + 1 };
+  assert.ok(confirmsTransaction(empty, edit));
+  assert.equal(confirmsTransaction({ ...empty, stock }, edit), false);
+  assert.deepEqual(transactionChange(original, null).stock, stock);
+});
+
+test("stock-only retry after a lost confirmation never creates a second loan", async () => {
+  const { session } = context();
+  const id = crypto.randomUUID();
+  const change = inventoryChange(
+    { kind: "shared", direction: "out", stock, date: initial.date, voided: false },
+    id,
+    0,
+  );
+  const requests: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    assert.ok(String(input).endsWith("/inventory/shared/" + id));
+    assert.equal(init?.method, "PUT");
+    requests.push(String(init.body));
+    if (requests.length === 1) throw new Error("response lost");
+    const { base_revision, ...fields } = JSON.parse(requests[0]);
+    assert.equal(base_revision, 0);
+    return Response.json({ id, kind: "shared", revision: 1, ...fields });
+  };
+  await assert.rejects(saveTallyStock(session, vaultID, change), WebStockError);
+  assert.ok(hasPendingWebWrite());
+  assert.equal(await retryPendingWebWrite(), vaultID);
+  assert.equal(hasPendingWebWrite(), false);
+  assert.deepEqual(requests, [requests[0], requests[0]]);
+});
+
+test("inventory drains pages and rejects stale cursors", async () => {
+  const privateLink = {
+    kind: "private",
+    id: crypto.randomUUID(),
+    mutation_id: crypto.randomUUID(),
+    revision: 8,
+    direction: "out",
+    stock,
+    date: initial.date,
+    voided: false,
+  };
+  const cursors: string[] = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input), "https://kaata.af");
+    assert.equal(url.pathname, "/v1/vaults/" + vaultID + "/inventory");
+    cursors.push(url.searchParams.get("after")!);
+    return Response.json({
+      records: [cursors.length === 1 ? privateLink : { ...privateLink, revision: 9, voided: true }],
+      has_more: cursors.length === 1,
+      permissions: ["entry.create"],
+    });
+  };
+  const page = await readInventory(context(), 0);
+  assert.deepEqual(cursors, ["0", "8"]);
+  assert.equal(page.after, 9);
+  assert.equal(page.rows.length, 2);
+  await assert.rejects(readInventory(context(), 9), /cursor/);
+});
 
 test("drains all pages using the last server revision, ignores late data after a deletion", async () => {
   const removed = { ...initial, deleted: true, mutation_id: crypto.randomUUID(), revision: 13 };

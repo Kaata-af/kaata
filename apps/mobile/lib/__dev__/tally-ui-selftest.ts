@@ -72,6 +72,7 @@ const mocks: Record<string, any> = {
   // Opaque on purpose: the row's contract is WHICH button it renders (size,
   // variant, icon, label, disabled); Button's own geometry is Button's.
   "./Button": { Button: "Button" },
+  "./EntryStock": { EntryStock: "EntryStock" },
   "./InitialAvatar": { InitialAvatar: "Avatar" },
   "./SelectionMark": { SelectionMark: "SelectionMark" },
   "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
@@ -245,6 +246,15 @@ for (const direction of [false, true]) {
     recording_mode: "review",
     removal_state: null,
   };
+  const bookRow = { ...base, stockVaultId: "book", selfAccountId: "self" };
+  const linked = (row: any) => nodes(row).find((node) => node.type === "EntryStock")?.props;
+  slots = [];
+  assert.equal(linked(render(bookRow)), undefined, "collapsed rows never look up stock");
+  assert.equal(linked(opened(bookRow))?.kind, "private");
+  assert.equal(linked(opened({ ...bookRow, tab: accepted }))?.kind, "shared");
+  assert.equal(linked(opened({ ...bookRow, tab: { ...accepted, by: "them" } })), undefined);
+  assert.equal(linked(opened({ ...bookRow, tab: { ...accepted, kind: "opening" } })), undefined);
+  assert.equal(linked(opened({ ...bookRow, stockVaultId: null })), undefined);
   let requests = 0,
     approvals = 0;
   const request = {

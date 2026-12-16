@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { WebApiError } from "../../lib/web-auth";
+import { getWebSession, WebApiError } from "../../lib/web-auth";
+import { useI18n } from "../../lib/i18n";
+import { limitedWebBook } from "../../lib/web-visibility";
 import {
   createWebEntry,
   createWebPerson,
@@ -7,6 +9,8 @@ import {
   deleteWebEntry,
   updateWebEntry,
   updateWebPerson,
+  saveTallyStock,
+  WebStockError,
   type WebEntry,
   type WebLedger,
   type WebPerson,
@@ -14,6 +18,8 @@ import {
 import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
 import { EntryCalculator } from "./EntryCalculator";
 import { MediaPicker, useMediaDrafts } from "./TallyMedia";
+import { useStockPicker } from "./StockPicker";
+import { inventoryCopy } from "./inventory-copy";
 import { Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
 import {
@@ -69,6 +75,19 @@ export function WorkspaceModal({
   );
   const [direction, setDirection] = useState(modal.kind === "entry" ? modal.direction : "debt");
   const [enabledCurrencies, setEnabledCurrencies] = useState([code]);
+  const { lang } = useI18n();
+  const t = inventoryCopy[lang];
+  const session = useRef(getWebSession()).current;
+  const [stockError, setStockError] = useState<WebStockError | null>(null);
+  const stock = useStockPicker({
+    vaultID: modal.kind === "entry" && ledger && !limitedWebBook(ledger) ? ledger.vault_id : "",
+    source: { kind: "private", entryID: entry?.id },
+    direction: direction === "debt" ? "out" : "in",
+    currency: code,
+    amount,
+    setAmount,
+    disabled: busy || !!confirmedID,
+  });
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
@@ -103,7 +122,13 @@ export function WorkspaceModal({
     setBusy(true);
     try {
       if (confirmedID) {
-        if (await media.upload(confirmedID)) await onSaved({ message: c.saved });
+        if (stockError?.retryable) {
+          if (!session || !ledger) throw new Error(c.sessionEnded);
+          await saveTallyStock(session, ledger.vault_id, stockError.change);
+          setStockError(null);
+        }
+        if (!media.drafts.length || (await media.upload(confirmedID)))
+          await onSaved({ message: c.saved });
       } else if (modal.kind === "vault") {
         if (!name.trim()) throw new Error(c.nameRequired);
         const id = await createWebVault({
@@ -129,12 +154,15 @@ export function WorkspaceModal({
         await deleteWebEntry(ledger, modal.entry);
         await onSaved({ message: c.deleted });
       } else {
+        if (stock.invalid) return setError(t.invalid);
         const parsed = amountInput(amount);
         if (!parsed) throw new Error(c.amountInvalid);
         const occurred = entryTimestamp(date, openedAt, entry?.created_at, time);
         if (occurred === null) throw new Error(c.dateInvalid);
         // Preserve original timestamp when only amount/note changes.
+        const inventory = stock.link(date, !!entry && date === localDateValue(entry.created_at));
         const value = {
+          ...(inventory ? { inventory } : {}),
           type: direction as "debt" | "payment",
           amount: parsed,
           currency: code,
@@ -152,7 +180,10 @@ export function WorkspaceModal({
         await onSaved({ message: c.saved });
       }
     } catch (cause) {
-      setError(mutationError(cause, c));
+      if (cause instanceof WebStockError) {
+        setConfirmedID(cause.change.id);
+        setStockError(cause);
+      } else setError(mutationError(cause, c));
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -222,6 +253,7 @@ export function WorkspaceModal({
                   <button
                     type="button"
                     aria-pressed={direction === "payment"}
+                    disabled={stock.locked}
                     className={direction === "payment" ? "received" : ""}
                     onClick={() => setDirection("payment")}
                   >
@@ -230,6 +262,7 @@ export function WorkspaceModal({
                   <button
                     type="button"
                     aria-pressed={direction === "debt"}
+                    disabled={stock.locked}
                     className={direction === "debt" ? "gave" : ""}
                     onClick={() => setDirection("debt")}
                   >
@@ -243,7 +276,7 @@ export function WorkspaceModal({
                     inputMode="decimal"
                     dir="ltr"
                     value={amount}
-                    onChange={(event) => setAmount(event.target.value)}
+                    onChange={(event) => stock.manualAmount(event.target.value)}
                     placeholder="0.00"
                     maxLength={16}
                     required
@@ -252,7 +285,7 @@ export function WorkspaceModal({
                 </label>
                 <EntryCalculator
                   amount={amount}
-                  onApply={setAmount}
+                  onApply={stock.manualAmount}
                   disabled={busy}
                   currency={code}
                 />
@@ -263,7 +296,7 @@ export function WorkspaceModal({
                 label={c.currency}
                 value={code}
                 codes={modal.kind === "vault" ? undefined : currencies}
-                disabled={busy}
+                disabled={busy || stock.locked || !!confirmedID}
                 onChange={(next) => {
                   if (modal.kind === "vault") {
                     if (!enabledCurrencies.includes(next) && enabledCurrencies.length >= 64) return;
@@ -285,11 +318,13 @@ export function WorkspaceModal({
             )}
             {modal.kind === "entry" && (
               <>
+                {stock.picker}
                 <label>
                   {c.date}
                   <input
                     type="date"
                     value={date}
+                    disabled={stock.checkingLink}
                     onChange={(event) => setDate(event.target.value)}
                     min="1970-01-01"
                     max={localDateValue()}
@@ -323,7 +358,7 @@ export function WorkspaceModal({
         )}
         {confirmedID && !busy && (
           <p role="status" className="workspace-dialog-description">
-            {media.c.savedPartial}
+            {stockError ? (stockError.retryable ? t.partial : t.failedLink) : media.c.savedPartial}
           </p>
         )}
         {error && (
@@ -338,12 +373,16 @@ export function WorkspaceModal({
           <button
             type="submit"
             className={`workspace-button ${modal.kind === "delete" ? "danger" : "primary"}`}
-            disabled={busy || media.busy}
+            disabled={
+              busy || media.busy || (!!stockError && !stockError.retryable && !media.drafts.length)
+            }
           >
             {busy
               ? c.saving
               : confirmedID
-                ? media.c.retry
+                ? stockError?.retryable
+                  ? c.retry
+                  : media.c.retry
                 : modal.kind === "delete"
                   ? c.deleteConfirm
                   : modal.kind === "vault"

@@ -1,0 +1,265 @@
+import type { TransactionRecord } from "./transaction-model";
+
+// Quantities are integer thousandths, prices are hundredths of a major unit.
+// A line snapshots the price used on that day, independent of future price edits.
+export type StockLine = { product_id: string; qty_milli: number; unit_minor: number };
+export type ProductInput = {
+  name: string;
+  sku: string;
+  unit: string;
+  category: string;
+  currency: string;
+  price_minor: number;
+  cost_minor: number;
+  opening_milli: number;
+  low_milli: number;
+  archived: boolean;
+};
+export type AdjustmentInput = {
+  product_id: string;
+  delta_milli: number;
+  note: string;
+  date: string;
+};
+export type LinkInput = {
+  direction: "in" | "out";
+  stock: StockLine[];
+  date: string;
+  voided: boolean;
+};
+export type InventoryInput =
+  | ({ kind: "product" } & ProductInput)
+  | ({ kind: "adjustment" } & AdjustmentInput)
+  | ({ kind: "private" | "shared" } & LinkInput);
+export type InventoryRecord = InventoryInput & {
+  id: string;
+  revision: number;
+  mutation_id: string;
+};
+export type InventoryRow = InventoryRecord & {
+  status: "saved" | "pending" | "blocked" | "conflict";
+  server?: InventoryRecord;
+};
+export type Product = Extract<InventoryRow, { kind: "product" }> & { on_hand_milli: number };
+export type Movement = {
+  kind: "opening" | "adjustment" | "sale" | "purchase" | "private" | "shared";
+  id: string;
+  product_id: string;
+  date: string;
+  delta_milli: number;
+  note: string;
+  status: InventoryRow["status"];
+};
+
+const uuid = (s: unknown) =>
+  typeof s === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(s);
+const quantity = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= 999999999;
+const money = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= 999999999999;
+const field = (s: string, n: number, required = false) =>
+  typeof s === "string" &&
+  (!required || !!s.trim()) &&
+  Array.from(s).length <= n &&
+  !/[\u0000\uD800-\uDFFF]/u.test(s);
+const validDate = (s: string) =>
+  typeof s === "string" &&
+  /^(19|[2-9]\d)\d\d-\d\d-\d\d$/.test(s) &&
+  new Date(s + "T00:00:00Z").toISOString().slice(0, 10) === s;
+
+export function parseQuantity(raw: string): number | null {
+  const s = raw
+    .trim()
+    .replace(/[۰-۹٠-٩]/g, (d) => String(d.charCodeAt(0) & 15))
+    .replace(/[٫,]/g, ".");
+  const m = /^(?:(\d+)(?:\.(\d{0,3}))?|\.(\d{1,3}))$/.exec(s);
+  if (!m) return null;
+  const value = Number(m[1] || 0) * 1000 + Number((m[2] || m[3] || "").padEnd(3, "0"));
+  return quantity(value) ? value : null;
+}
+export function formatQuantity(milli: number) {
+  if (!Number.isSafeInteger(milli)) throw new Error("Invalid quantity");
+  const digits = String(Math.abs(milli)).padStart(4, "0");
+  const fraction = digits.slice(-3).replace(/0+$/, "");
+  return (milli < 0 ? "-" : "") + digits.slice(0, -3) + (fraction ? "." + fraction : "");
+}
+export function stockLines(value: unknown): StockLine[] {
+  if (!Array.isArray(value) || value.length > 50) throw new Error("Invalid stock lines");
+  const seen = new Set<string>();
+  return value.map((line) => {
+    if (
+      !line ||
+      !uuid(line.product_id) ||
+      seen.has(line.product_id) ||
+      !quantity(line.qty_milli) ||
+      !line.qty_milli ||
+      !money(line.unit_minor)
+    )
+      throw new Error("Invalid stock line");
+    seen.add(line.product_id);
+    return { product_id: line.product_id, qty_milli: line.qty_milli, unit_minor: line.unit_minor };
+  });
+}
+export function stockTotal(lines: readonly StockLine[]): number {
+  // Round each line half up before summing. Leave out-of-range totals to the
+  // amount control so a large sale can still be entered at a negotiated price.
+  let total = BigInt(0);
+  for (const line of lines)
+    total += (BigInt(line.qty_milli) * BigInt(line.unit_minor) + BigInt(500)) / BigInt(1000);
+  return total > BigInt(Number.MAX_SAFE_INTEGER) ? Infinity : Number(total);
+}
+
+export function inventoryRecord(value: unknown, allowLocal = false): InventoryRecord {
+  const r = value as InventoryRecord;
+  if (
+    !r ||
+    !uuid(r.id) ||
+    !uuid(r.mutation_id) ||
+    !Number.isSafeInteger(r.revision) ||
+    r.revision < (allowLocal ? 0 : 1)
+  )
+    throw new Error("Invalid inventory record");
+  const key = { id: r.id, revision: r.revision, mutation_id: r.mutation_id };
+  if (r.kind === "product") {
+    const {
+      name,
+      sku,
+      unit,
+      category,
+      currency,
+      price_minor,
+      cost_minor,
+      opening_milli,
+      low_milli,
+      archived,
+    } = r;
+    if (
+      !field(name, 100, true) ||
+      !field(sku, 50) ||
+      sku.trim() !== sku ||
+      !field(unit, 20, true) ||
+      !field(category, 60) ||
+      typeof currency !== "string" ||
+      !/^[A-Z]{3}$/.test(currency) ||
+      !money(price_minor) ||
+      !money(cost_minor) ||
+      !quantity(opening_milli) ||
+      !quantity(low_milli) ||
+      typeof archived !== "boolean"
+    )
+      throw new Error("Invalid product");
+    return {
+      ...key,
+      kind: r.kind,
+      name,
+      sku,
+      unit,
+      category,
+      currency,
+      price_minor,
+      cost_minor,
+      opening_milli,
+      low_milli,
+      archived,
+    };
+  }
+  if (r.kind === "adjustment") {
+    const { product_id, delta_milli, note, date } = r;
+    if (
+      !uuid(product_id) ||
+      !quantity(Math.abs(delta_milli)) ||
+      !Number.isSafeInteger(delta_milli) ||
+      !delta_milli ||
+      !field(note, 250, true) ||
+      !validDate(date)
+    )
+      throw new Error("Invalid adjustment");
+    return { ...key, kind: r.kind, product_id, delta_milli, note, date };
+  }
+  if (
+    (r.kind !== "private" && r.kind !== "shared") ||
+    !validDate(r.date) ||
+    !["in", "out"].includes(r.direction) ||
+    typeof r.voided !== "boolean"
+  )
+    throw new Error("Invalid stock link");
+  return {
+    ...key,
+    kind: r.kind,
+    direction: r.direction,
+    stock: stockLines(r.stock),
+    date: r.date,
+    voided: r.voided,
+  };
+}
+
+// Derive on-hand from the latest version of each source, never increment a
+// mutable counter on delivery. Replaying the same record cannot sell it twice.
+export function inventoryView(
+  rows: readonly InventoryRow[],
+  transactions: readonly (TransactionRecord & { status?: InventoryRow["status"] })[],
+): { products: Product[]; movements: Movement[] } {
+  const catalog = new Map<string, Product>();
+  const movements: Movement[] = [];
+  function add(m: Movement) {
+    const product = catalog.get(m.product_id);
+    if (!product) return;
+    const next = product.on_hand_milli + m.delta_milli;
+    if (!Number.isSafeInteger(next))
+      throw new Error("Inventory quantity exceeds safe integer range");
+    product.on_hand_milli = next;
+    movements.push(m);
+  }
+  for (const r of rows)
+    if (r.kind === "product") {
+      catalog.set(r.id, { ...r, on_hand_milli: 0 });
+      if (r.opening_milli)
+        add({
+          kind: "opening",
+          id: r.id,
+          product_id: r.id,
+          date: "",
+          delta_milli: r.opening_milli,
+          note: "",
+          status: r.status,
+        });
+    }
+  for (const r of rows) {
+    if (r.kind === "product") continue;
+    if (r.kind === "adjustment") {
+      add({
+        kind: r.kind,
+        id: r.id,
+        product_id: r.product_id,
+        date: r.date,
+        delta_milli: r.delta_milli,
+        note: r.note,
+        status: r.status,
+      });
+    } else if (!r.voided) {
+      for (const line of r.stock)
+        add({
+          kind: r.kind,
+          id: r.id,
+          product_id: line.product_id,
+          date: r.date,
+          delta_milli: r.direction === "out" ? -line.qty_milli : line.qty_milli,
+          note: "",
+          status: r.status,
+        });
+    }
+  }
+  for (const t of transactions) {
+    if (t.deleted || (t.kind !== "sale" && t.kind !== "purchase")) continue;
+    for (const line of t.stock ?? [])
+      add({
+        kind: t.kind,
+        id: t.id,
+        product_id: line.product_id,
+        date: t.date,
+        delta_milli: t.kind === "sale" ? -line.qty_milli : line.qty_milli,
+        note: t.note,
+        status: t.status ?? "saved",
+      });
+  }
+  movements.sort((a, b) => (a.date === b.date ? 0 : a.date > b.date ? -1 : 1));
+  return { products: [...catalog.values()], movements };
+}

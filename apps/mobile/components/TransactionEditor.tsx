@@ -34,12 +34,14 @@ import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
+import { StockPicker, StockSummary, useStockSelection } from "./StockPicker";
+import type { Product } from "../lib/inventory-model";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 
 type Kind = TransactionInput["kind"];
 type Action = "remove" | "discard" | "leave" | "save";
 
-function TransactionDetails({ row }: { row: TransactionInput }) {
+function TransactionDetails({ row, products }: { row: TransactionInput; products: Product[] }) {
   const copy = transactionCopy[getLocale()];
   const dir = textDir(useIsRTL());
   const amount = (isIncome(row.kind) ? "+" : "−") + formatTransactionAmount(row.amount_minor);
@@ -49,6 +51,9 @@ function TransactionDetails({ row }: { row: TransactionInput }) {
         {copy[row.kind]} {ltrIsolate(amount + " " + row.currency)}
       </Text>
       <Text style={[s.body, dir]}>{formatDate(transactionTime(row.date))}</Text>
+      {!!row.stock?.length && (
+        <StockSummary items={row.stock} products={products} currency={row.currency} />
+      )}
       {!!row.category && <Text style={[s.title, dir]}>{row.category}</Text>}
       {!!row.note && <Text style={[s.body, dir]}>{row.note}</Text>}
     </View>
@@ -85,6 +90,14 @@ export function TransactionEditor(props: {
   const [day, setDay] = useState(start.date);
   const [category, setCategory] = useState(start.category);
   const [note, setNote] = useState(start.note);
+  const stock = useStockSelection({
+    scope: JSON.stringify([book.vaultId, original?.id]),
+    direction: kind === "sale" ? "out" : kind === "purchase" ? "in" : null,
+    currency,
+    originalCurrency: original?.currency,
+    originalLines: original?.stock,
+    originalDirection: original?.kind === "purchase" ? "in" : "out",
+  });
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [confirm, setAction] = useState<Action>("leave");
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -98,6 +111,7 @@ export function TransactionEditor(props: {
   const deleteTarget = original?.server ?? original;
   const title = !original ? copy.create : editable ? copy.edit : copy.details;
   const dirty =
+    stock.dirty ||
     amount !== start.amount ||
     kind !== start.kind ||
     day !== start.date ||
@@ -144,6 +158,7 @@ export function TransactionEditor(props: {
     setError("");
     try {
       if (action === "save" && editable) {
+        if (stock.invalid) return;
         const major = parseAmountInput(amount);
         if (major == null) {
           setError(t("entry.invalidAmount"));
@@ -158,6 +173,7 @@ export function TransactionEditor(props: {
           return;
         }
         const next = {
+          ...(stock.dirty ? { stock: stock.lines } : {}),
           amount_minor: toMinorUnits(major),
           currency,
           date: day,
@@ -208,7 +224,7 @@ export function TransactionEditor(props: {
                 {original.server && !removed && (
                   <>
                     <Text style={[s.title, dir]}>{copy.server}</Text>
-                    <TransactionDetails row={original.server} />
+                    <TransactionDetails row={original.server} products={stock.inventory.products} />
                   </>
                 )}
                 <Button
@@ -222,7 +238,7 @@ export function TransactionEditor(props: {
             )}
             {!editable ? (
               original ? (
-                <TransactionDetails row={original} />
+                <TransactionDetails row={original} products={stock.inventory.products} />
               ) : (
                 <Text style={[s.body, dir]}>{copy.unavailable}</Text>
               )
@@ -312,6 +328,15 @@ export function TransactionEditor(props: {
                   currency !== start.currency &&
                   !!amount && <Text style={[s.hint, dir]}>{t("entry.currency.editHint")}</Text>
                 )}
+                <StockPicker
+                  selection={stock}
+                  amount={amount}
+                  changeAmount={(value) => {
+                    setAmount(value);
+                    setError("");
+                  }}
+                  disabled={busy}
+                />
                 <View style={s.date}>
                   <Text style={[s.label, dir]}>{copy.date}</Text>
                   <Pressable
@@ -403,7 +428,11 @@ export function TransactionEditor(props: {
               )}
               {editable && (
                 <Button
-                  disabled={!choices.includes(currency) || (!!original && !review && !dirty)}
+                  disabled={
+                    stock.invalid ||
+                    !choices.includes(currency) ||
+                    (!!original && !review && !dirty)
+                  }
                   loading={busy}
                   label={original ? t("entry.saveChanges") : t("entry.save")}
                   size="hero"

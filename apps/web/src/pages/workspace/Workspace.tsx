@@ -21,6 +21,7 @@ import {
   getWebLedger,
   getWebWriteSupport,
   hasPendingWebWrite,
+  WebStockError,
   retryPendingWebWrite,
   listWebVaults,
   renameWebVault,
@@ -38,6 +39,8 @@ import { CustomerGroupsDialog } from "./CustomerGroups";
 import { WebVaultSettings } from "./WebVaultSettings";
 import { BalanceOverview } from "./BalanceOverview";
 import { Transactions } from "./Transactions";
+import { Inventory } from "./Inventory";
+import { inventoryCopy } from "./inventory-copy";
 import { PeoplePane } from "./PeoplePane";
 import { PersonPane } from "./PersonPane";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -69,7 +72,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const { status: proStatus } = useWebProStatus(session);
   const [vaults, setVaults] = useState<WebVault[]>([]);
   const [vaultID, setVaultID] = useState("");
-  const [transactionsOpen, setTransactionsOpen] = useState(false);
+  const [section, setSection] = useState<"ledger" | "transactions" | "inventory">("ledger");
   const [loadedLedger, setLedger] = useState<WebLedger | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<BalanceFilter>("all");
@@ -112,7 +115,9 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const hideTotals = hideWebTotals(selectedVault);
   const ledger = scopeChanged || (limited && !online) ? null : loadedLedger;
   const transactionAccessAllowed = !!ledger && !limited && transactionAccess(ledger, []).visible;
-  const showTransactions = transactionAccessAllowed && transactionsOpen;
+  const showTransactions = transactionAccessAllowed && section === "transactions";
+  const showInventory = transactionAccessAllowed && section === "inventory";
+  const showLedger = !showTransactions && !showInventory;
 
   const selectVault = useCallback((id: string, background = false) => {
     if (id === activeVault.current) return;
@@ -428,7 +433,12 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
       await loadVaults(savedVault ?? undefined);
       if (vaultID && (!savedVault || savedVault === vaultID)) await refresh(vaultID);
     } catch (cause) {
-      toast.push(mutationError(cause, c), "error");
+      toast.push(
+        cause instanceof WebStockError
+          ? inventoryCopy[lang][cause.retryable ? "partial" : "failedLink"]
+          : mutationError(cause, c),
+        "error",
+      );
     } finally {
       setPending(hasPendingWebWrite());
       setRetrying(false);
@@ -452,7 +462,15 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
       <WorkspaceSidebar
         transactions={
           transactionAccessAllowed
-            ? { active: showTransactions, onChange: setTransactionsOpen }
+            ? {
+                active: showTransactions,
+                onChange: (active) => setSection(active ? "transactions" : "ledger"),
+              }
+            : undefined
+        }
+        inventory={
+          transactionAccessAllowed
+            ? { active: showInventory, onOpen: () => setSection("inventory") }
             : undefined
         }
         user={session.user}
@@ -522,7 +540,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
       />
 
       <main
-        className={`workspace-main ${person && !showTransactions ? "showing-person" : ""}`}
+        className={`workspace-main ${person && showLedger ? "showing-person" : ""}`}
         id="workspace-main"
       >
         <header className="workspace-header">
@@ -563,7 +581,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               <Icon name="refresh" />
               <span>{c.refresh}</span>
             </button>
-            {ledger && !showTransactions && (!limited || allowNewPerson) && (
+            {ledger && showLedger && (!limited || allowNewPerson) && (
               <button
                 type="button"
                 className="workspace-button primary"
@@ -593,7 +611,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           </Notice>
         )}
         {!supported && <Notice>{c.crypto}</Notice>}
-        {ledger?.incomplete_people && !limited && !showTransactions ? (
+        {ledger?.incomplete_people && !limited && showLedger ? (
           <Notice>{c.sharedNotice}</Notice>
         ) : null}
         {ledger && limited && (
@@ -640,6 +658,14 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               </button>
             )}
           </Empty>
+        ) : showInventory ? (
+          <Inventory
+            key={selectedScope}
+            ledger={ledger}
+            online={online}
+            canWrite={canWrite}
+            refreshVersion={sharedRefreshVersion}
+          />
         ) : showTransactions ? (
           <Transactions
             key={selectedScope}
@@ -742,7 +768,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           }}
           onJoined={async (relationshipID) => {
             if (activeVault.current === ledger.vault_id) {
-              setTransactionsOpen(false);
+              setSection("ledger");
               await refresh(ledger.vault_id);
               setPersonID(relationshipID);
             }

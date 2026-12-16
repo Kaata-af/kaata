@@ -17,6 +17,8 @@ import { amountInput, localDateValue, minorUnits, money } from "./model";
 import { transactionsCopy } from "./transactions-copy";
 import { incoming } from "./transactions-model";
 import { Icon } from "./WorkspaceUI";
+import { useStockPicker } from "./StockPicker";
+import { inventoryCopy } from "./inventory-copy";
 
 export type TransactionEditor =
   | { action: "create"; row: null }
@@ -71,6 +73,19 @@ export function TransactionDialog({
   const currencies = [...new Set(row ? [row.currency, ...enabled] : enabled)];
   const disabled = !canWrite || stale || busy;
   const locked = disabled || !!retry;
+  const stock = useStockPicker({
+    vaultID: deleting ? "" : vaultID,
+    source: {
+      kind: "transaction",
+      original: row?.stock,
+      previous: row?.kind === "purchase" ? "in" : "out",
+    },
+    direction: kind === "sale" ? "out" : kind === "purchase" ? "in" : null,
+    currency,
+    amount,
+    setAmount,
+    disabled: locked,
+  });
 
   useEffect(() => {
     const element = dialog.current!;
@@ -90,6 +105,7 @@ export function TransactionDialog({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (disabled || sending.current) return;
+    if (!deleting && !retry && stock.invalid) return setError(inventoryCopy[lang].invalid);
     const normalized = amountInput(amount);
     if (!normalized) return setError(c.amountInvalid);
     if (!validTransactionDate(date)) return setError(t.invalidDate);
@@ -109,6 +125,7 @@ export function TransactionDialog({
                 date,
                 category: category.trim(),
                 note: note.trim(),
+                ...(stock.lines.length || row?.stock?.length ? { stock: stock.lines } : {}),
               },
         );
     } catch {
@@ -131,9 +148,10 @@ export function TransactionDialog({
       } else if (status === 401 || status === 403) {
         setError(c.forbidden);
         onRefresh();
-      } else if (status === 400 || status === 422) {
+      } else if (status === 400 || status === 404 || status === 422) {
         setRetry(null);
         setError(c.saveError);
+        onRefresh();
       } else {
         // Timeouts may still commit. Freeze the original IDs and payload on retry.
         setRetry(change);
@@ -181,6 +199,9 @@ export function TransactionDialog({
             {row.category && <p dir="auto">{row.category}</p>}
             {row.note && <p dir="auto">{row.note}</p>}
             <p className="workspace-dialog-description">{t.deleteHint}</p>
+            {!!row.stock?.length && (
+              <p className="workspace-dialog-description">{inventoryCopy[lang].deleteHint}</p>
+            )}
           </>
         ) : (
           <fieldset disabled={locked}>
@@ -191,6 +212,7 @@ export function TransactionDialog({
                   type="button"
                   className={`workspace-button ${kind === value ? (incoming(value) ? "received" : "gave") : ""}`}
                   aria-pressed={kind === value}
+                  disabled={stock.locked && kind !== value}
                   onClick={() => setKind(value)}
                 >
                   <Icon name={incoming(value) ? "down" : "up"} />
@@ -210,20 +232,21 @@ export function TransactionDialog({
                   maxLength={24}
                   placeholder="0.00"
                   value={amount}
-                  onChange={(event) => setAmount(event.target.value)}
+                  onChange={(event) => stock.manualAmount(event.target.value)}
                 />
               </label>
               <label>
                 {c.currency}
                 <SelectField
                   dir="ltr"
-                  disabled={locked}
+                  disabled={locked || stock.locked}
                   value={currency}
                   onValueChange={setCurrency}
                   options={currencies.map((code) => ({ value: code, label: code }))}
                 />
               </label>
             </div>
+            {stock.picker}
             <label>
               {c.date}
               <input

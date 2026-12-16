@@ -7,6 +7,12 @@ import { useI18n } from "../../lib/i18n";
 import { MediaPicker, useMediaDrafts, useMediaHistory } from "./TallyMedia";
 import { getWebSession, isSameWebSession, WebApiError } from "../../lib/web-auth";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
+import { WebStockError, saveTallyStock, hasPendingWebWrite } from "../../lib/web-ledger";
+import { inventoryChange, type InventoryChange } from "../../lib/web-inventory";
+import { inventoryCopy } from "./inventory-copy";
+import { useStockPicker } from "./StockPicker";
+import { workspaceCopy } from "./copy";
+import { Icon } from "./WorkspaceUI";
 import { CURRENCIES, getCurrencyNameForLocale } from "../../lib/mobile-domain";
 import {
   acceptWebTabEntry,
@@ -56,6 +62,7 @@ type Props = {
   refreshKey?: number;
   onPrivateEdit?: (entry: WebEntry) => void;
   onPrivateDelete?: (entry: WebEntry) => void;
+  onPendingChange?: (pending: boolean) => void;
 };
 type ReviewAction =
   | { kind: "dispute"; entry: WebTabEntry }
@@ -100,6 +107,7 @@ export function SharedTallies({
   refreshKey,
   onPrivateEdit,
   onPrivateDelete,
+  onPendingChange,
 }: Props) {
   const { lang } = useI18n();
   const c = sharedTalliesCopy[lang];
@@ -114,6 +122,7 @@ export function SharedTallies({
   const [busy, setBusy] = useState(false);
   const [entryType, setEntryType] = useState<"debt" | "payment" | null>(null);
   const [savedEntryID, setSavedEntryID] = useState("");
+  const [editingStock, setEditingStock] = useState("");
   // A slow or temporarily unavailable reminder endpoint must not surface a
   // prompt minutes later or when the user returns to this browser tab.
   useEffect(() => {
@@ -454,6 +463,7 @@ export function SharedTallies({
               busy={busy}
               online={online && !loading && !readError && mutationActive}
               onCancel={() => {
+                onPendingChange?.(hasPendingWebWrite());
                 setEntryType(null);
                 setError("");
               }}
@@ -662,6 +672,39 @@ export function SharedTallies({
                     </p>
                   )}
                   {media.button(entry.id)}
+                  {!cancelled &&
+                    entry.kind === "entry" &&
+                    entry.created_by === tab!.you &&
+                    tab!.closed_at_ms == null &&
+                    entry.seq > throughSeq &&
+                    ["owner", "editor", "manager"].includes(ledger.role) && (
+                      <div className="shared-actions">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={unavailable || !!entryType || !!action}
+                          onClick={() => setEditingStock(entry.id)}
+                        >
+                          <Icon name="inventory" /> {inventoryCopy[lang].title}
+                        </Button>
+                        {editingStock === entry.id && (
+                          <SharedStockDialog
+                            key={entry.id}
+                            entry={entry}
+                            currency={tab!.currency}
+                            vaultID={ledger.vault_id}
+                            direction={gave ? "out" : "in"}
+                            online={online}
+                            onClose={(saved) => {
+                              setEditingStock("");
+                              onPendingChange?.(hasPendingWebWrite());
+                              if (saved) toast.push(c.saved, "success");
+                            }}
+                          />
+                        )}
+                      </div>
+                    )}
                   <p className="shared-entry-evidence">
                     {c.by} · {entry.author_name || partyName(tab!, entry.created_by, c)}
                     {entry.author_member_role ? ` · ${entry.author_member_role}` : ""}
@@ -834,6 +877,117 @@ export function SharedTallies({
   );
 }
 
+// Correct only the stock in the recording book. The agreed amount, note
+// and evidence on the shared entry are never edited by this form.
+function SharedStockDialog({
+  entry,
+  currency,
+  vaultID,
+  direction,
+  online,
+  onClose,
+}: {
+  entry: WebTabEntry;
+  currency: string;
+  vaultID: string;
+  direction: "in" | "out";
+  online: boolean;
+  onClose: (saved: boolean) => void;
+}) {
+  const { lang } = useI18n();
+  const c = workspaceCopy[lang],
+    t = inventoryCopy[lang];
+  const session = useRef(getWebSession()).current;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState<InventoryChange | null>(null);
+  const [error, setError] = useState("");
+  const source = { kind: "shared" as const, entryID: entry.id };
+  const stock = useStockPicker({
+    vaultID,
+    source,
+    direction,
+    currency,
+    amount: entry.amount,
+    setAmount: () => {},
+    disabled: busy || !!retry || !online,
+  });
+  const change = stock.link(localDateValue(entry.occurred_at_ms));
+  const disabled =
+    busy || !online || !session || (!retry && (!stock.changed || !change || stock.invalid));
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (disabled || !session) return;
+    setBusy(true);
+    try {
+      const draft = retry ?? inventoryChange(change!, entry.id, change!.base_revision);
+      await saveTallyStock(session, vaultID, draft);
+      onClose(true);
+    } catch (cause) {
+      const again = cause instanceof WebStockError && cause.retryable;
+      setRetry(again ? cause.change : null);
+      setError(again ? t.partial : t.failedLink);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <dialog
+      ref={dialog}
+      className="workspace-dialog inventory-dialog"
+      aria-label={t.title}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose(false);
+      }}
+    >
+      <form onSubmit={submit}>
+        <div className="workspace-dialog-heading">
+          <h2>{t.title}</h2>
+          <button
+            type="button"
+            className="workspace-icon-button"
+            aria-label={c.close}
+            disabled={busy}
+            onClick={() => onClose(false)}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        <div className="inventory-current">
+          <span>{direction === "out" ? c.gave : c.received}</span>
+          <bdi dir="ltr">
+            {entry.amount} {currency}
+          </bdi>
+        </div>
+        {stock.picker}
+        {error && (
+          <p role="alert" className="workspace-form-error">
+            {error}
+          </p>
+        )}
+        <div className="workspace-dialog-footer">
+          <button
+            className="workspace-button"
+            type="button"
+            disabled={busy}
+            onClick={() => onClose(false)}
+          >
+            {c.close}
+          </button>
+          <button className="workspace-button primary" type="submit" disabled={disabled}>
+            {busy ? c.saving : retry ? c.retry : c.save}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
 function SharedEntryForm({
   vaultID,
   tab,
@@ -872,6 +1026,19 @@ function SharedEntryForm({
   const [uncertain, setUncertain] = useState(false);
   const media = useMediaDrafts(vaultID, "shared");
   const [confirmed, setConfirmed] = useState(false);
+  const session = useRef(getWebSession()).current;
+  const t = inventoryCopy[lang];
+  const stock = useStockPicker({
+    vaultID,
+    source: { kind: "shared" },
+    currency: tab.currency,
+    direction: type === "debt" ? "out" : "in",
+    amount,
+    setAmount,
+    disabled: busy || uncertain || confirmed,
+  });
+  const link = useRef<InventoryChange | null>(null);
+  const [linkError, setLinkError] = useState<"partial" | "failedLink" | null>(null);
   const request = useRef<Parameters<typeof onSave>[0] | null>(null);
   const submitting = useRef(false);
   async function submit(event: FormEvent) {
@@ -879,6 +1046,10 @@ function SharedEntryForm({
     if (submitting.current || busy || media.busy || !online) return;
     setError("");
     if (!request.current) {
+      if (stock.invalid) {
+        setError(t.invalid);
+        return;
+      }
       const normalized = amountInput(amount);
       if (!normalized) {
         setError(c.invalidAmount);
@@ -897,6 +1068,8 @@ function SharedEntryForm({
         note: note.trim() || null,
         occurred_at_ms: stamp,
       };
+      const inventory = stock.link(chosenDate);
+      link.current = inventory ? inventoryChange(inventory, request.current.id, 0) : null;
     }
     submitting.current = true;
     try {
@@ -905,6 +1078,20 @@ function SharedEntryForm({
         async (entryID) => {
           setConfirmed(true);
           setUncertain(false);
+          if (link.current) {
+            try {
+              if (!session) throw new Error("Session changed");
+              await saveTallyStock(session, vaultID, link.current);
+              link.current = null;
+              setLinkError(null);
+            } catch (cause) {
+              if (cause instanceof WebStockError && !cause.retryable) {
+                link.current = null;
+                setLinkError("failedLink");
+              } else setLinkError("partial");
+              return false;
+            }
+          }
           return !media.drafts.length || (await media.upload(entryID));
         },
         confirmed,
@@ -937,7 +1124,7 @@ function SharedEntryForm({
             required
             value={amount}
             disabled={busy || uncertain || confirmed}
-            onChange={(event) => setAmount(event.target.value)}
+            onChange={(event) => stock.manualAmount(event.target.value)}
           />
         </div>
         <div>
@@ -953,6 +1140,7 @@ function SharedEntryForm({
           />
         </div>
       </div>
+      {stock.picker}
       <label htmlFor={`${id}-note`}>{c.note}</label>
       <Input
         id={`${id}-note`}
@@ -964,7 +1152,7 @@ function SharedEntryForm({
       <MediaPicker media={media} disabled={busy || uncertain} retryOnly={confirmed} />
       {confirmed && !busy && (
         <p role="status" className="shared-notice">
-          {media.c.savedPartial}
+          {linkError ? t[linkError] : media.c.savedPartial}
         </p>
       )}
       {uncertain && (
@@ -978,8 +1166,22 @@ function SharedEntryForm({
         </p>
       )}
       <div className="shared-actions">
-        <Button type="submit" variant="brand" disabled={busy || media.busy || !online}>
-          {busy ? c.saving : confirmed ? media.c.retry : uncertain ? c.retry : c.save}
+        <Button
+          type="submit"
+          variant="brand"
+          disabled={
+            busy || media.busy || !online || (linkError === "failedLink" && !media.drafts.length)
+          }
+        >
+          {busy
+            ? c.saving
+            : confirmed
+              ? linkError === "partial"
+                ? c.retry
+                : media.c.retry
+              : uncertain
+                ? c.retry
+                : c.save}
         </Button>
         <Button type="button" variant="ghost" disabled={busy || uncertain} onClick={onCancel}>
           {confirmed ? media.c.close : c.cancel}

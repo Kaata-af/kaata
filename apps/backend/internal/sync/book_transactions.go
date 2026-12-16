@@ -38,9 +38,15 @@ type transactionFields struct {
 }
 
 type transactionChange struct {
-	MutationID string `json:"mutation_id"`
-	Deleted    bool   `json:"deleted"`
+	MutationID string     `json:"mutation_id"`
+	Deleted    bool       `json:"deleted"`
+	Stock      stockLines `json:"stock,omitempty"`
 	transactionFields
+}
+
+func (c transactionChange) equal(other transactionChange) bool {
+	return c.MutationID == other.MutationID && c.Deleted == other.Deleted &&
+		c.transactionFields == other.transactionFields && slices.Equal(c.Stock, other.Stock)
 }
 
 type transactionInput struct {
@@ -60,18 +66,13 @@ type transactionPage struct {
 	HasMore      bool              `json:"has_more"`
 }
 
-func parseTransaction(raw []byte) (transactionInput, bool) {
-	var in transactionInput
-	// A complete replacement needs every field exactly once. Reject nulls,
-	// duplicate amounts and partial edits that would silently clear notes.
-	fields := map[string]any{
-		"base_revision": &in.BaseRevision, "mutation_id": &in.MutationID,
-		"kind": &in.Kind, "amount_minor": &in.AmountMinor, "currency": &in.Currency,
-		"date": &in.Date, "category": &in.Category, "note": &in.Note, "deleted": &in.Deleted,
-	}
+// Inventory and money edits are complete replacements. Reject nulls, repeated
+// amounts and partial edits that might silently erase fields. Fields is local
+// to each caller and consumed here.
+func decodeBookObject(raw []byte, fields map[string]any, optional ...string) bool {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if token, err := d.Token(); !utf8.Valid(raw) || err != nil || token != json.Delim('{') {
-		return in, false
+		return false
 	}
 	for d.More() {
 		token, err := d.Token()
@@ -79,15 +80,34 @@ func parseTransaction(raw []byte) (transactionInput, bool) {
 		var value json.RawMessage
 		if err != nil || !ok || fields[key] == nil || d.Decode(&value) != nil ||
 			string(value) == "null" || json.Unmarshal(value, fields[key]) != nil {
-			return in, false
+			return false
 		}
 		delete(fields, key)
 	}
-	if token, err := d.Token(); err != nil || token != json.Delim('}') || len(fields) != 0 || d.Decode(new(any)) != io.EOF {
+	for _, key := range optional {
+		delete(fields, key)
+	}
+	token, err := d.Token()
+	return err == nil && token == json.Delim('}') && len(fields) == 0 && d.Decode(new(any)) == io.EOF
+}
+
+func parseTransaction(raw []byte) (transactionInput, bool) {
+	var in transactionInput
+	fields := map[string]any{
+		"base_revision": &in.BaseRevision, "mutation_id": &in.MutationID,
+		"kind": &in.Kind, "amount_minor": &in.AmountMinor, "currency": &in.Currency,
+		"date": &in.Date, "category": &in.Category, "note": &in.Note, "deleted": &in.Deleted,
+		"stock": &in.Stock,
+	}
+	if !decodeBookObject(raw, fields, "stock") {
 		return in, false
 	}
 	switch in.Kind {
-	case "sale", "income", "purchase", "expense":
+	case "sale", "purchase":
+	case "income", "expense":
+		if len(in.Stock) != 0 {
+			return in, false
+		}
 	default:
 		return in, false
 	}
@@ -127,7 +147,7 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 			after = n
 		}
 	case http.MethodPut:
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 12<<10))
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 24<<10))
 		in, valid := parseTransaction(raw)
 		if !ledgerUUID(id) || err != nil || !valid {
 			httpx.ErrorCode(w, http.StatusBadRequest, "invalid_transaction", "invalid transaction")
@@ -140,7 +160,9 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.bookTransactions(r.Context(), vault, claims.AccountID, claims.InstallID, id, after, input)
 	switch {
-	case errors.Is(err, errTransactionConflict):
+	case errors.Is(err, errStockProductMissing):
+		httpx.ErrorCode(w, http.StatusNotFound, "product_missing", err.Error())
+	case errors.Is(err, errTransactionConflict), errors.Is(err, errInventoryConflict):
 		httpx.ErrorCode(w, http.StatusConflict, "transaction_conflict", errTransactionConflict.Error())
 	case errors.Is(err, ErrVisibilityRestricted), errors.Is(err, errReadmittedDeviceRetired), errors.Is(err, ErrVaultNotFound):
 		writeMembershipDenied(w, err)
@@ -165,10 +187,43 @@ func (s *Service) bookTransactions(ctx context.Context, vault, account, device, 
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	role, vis, err := activeBookSeat(ctx, tx, vault, account, device, input != nil)
+	permissions, err := bookPermissions(ctx, tx, vault, account, device, input != nil)
+	if err != nil {
+		return nil, err
+	}
+	var result any
+	var changed bool
+	if input == nil {
+		result, err = readTransactions(ctx, tx, vault, after, permissions)
+	} else {
+		required := rolepolicy.EntryAmend
+		if input.Deleted {
+			required = rolepolicy.EntryDelete
+		} else if input.BaseRevision == 0 {
+			required = rolepolicy.EntryCreate
+		}
+		if !slices.Contains(permissions, required) {
+			return nil, errTransactionDenied
+		}
+		result, changed, err = saveTransaction(ctx, tx, vault, account, id, *input)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	if changed {
+		s.NotifyLive(vault)
+	}
+	return result, nil
+}
+
+func bookPermissions(ctx context.Context, tx pgx.Tx, vault, account, device string, write bool) ([]string, error) {
+	role, vis, err := activeBookSeat(ctx, tx, vault, account, device, write)
 	// A phone can open a brand-new book before registration finishes. As in
 	// regular pull, distinguish that transient case from lost membership.
-	if input == nil && errors.Is(err, ErrNotMember) {
+	if !write && errors.Is(err, ErrNotMember) {
 		var exists bool
 		if lookup := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM vaults WHERE vault_id=$1::uuid)", vault).Scan(&exists); lookup != nil {
 			return nil, lookup
@@ -199,40 +254,15 @@ func (s *Service) bookTransactions(ctx context.Context, vault, account, device, 
 			permissions = append(permissions, permission)
 		}
 	}
-	var result any
-	var changed bool
-	if input == nil {
-		result, err = readTransactions(ctx, tx, vault, after, permissions)
-	} else {
-		required := rolepolicy.EntryAmend
-		if input.Deleted {
-			required = rolepolicy.EntryDelete
-		} else if input.BaseRevision == 0 {
-			required = rolepolicy.EntryCreate
-		}
-		if !slices.Contains(permissions, required) {
-			return nil, errTransactionDenied
-		}
-		result, changed, err = saveTransaction(ctx, tx, vault, account, id, *input)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	if changed {
-		s.NotifyLive(vault)
-	}
-	return result, nil
+	return permissions, nil
 }
 
 const transactionColumns = `id::text, revision, mutation_id::text, kind, amount_minor, currency,
- to_char(occurred_on, 'YYYY-MM-DD'), category, note, deleted`
+ to_char(occurred_on, 'YYYY-MM-DD'), category, note, deleted, stock`
 
 func (v *bookTransaction) columns() []any {
 	return []any{&v.ID, &v.Revision, &v.MutationID, &v.Kind, &v.AmountMinor, &v.Currency,
-		&v.Date, &v.Category, &v.Note, &v.Deleted}
+		&v.Date, &v.Category, &v.Note, &v.Deleted, &v.Stock}
 }
 
 func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string) (transactionPage, error) {
@@ -269,6 +299,15 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 	err := tx.QueryRow(ctx, `SELECT `+transactionColumns+`,base_revision,COALESCE(account_id::text,'')
  FROM book_transactions WHERE vault_id=$1::uuid AND id=$2::uuid AND is_current`, vault, id).
 		Scan(append(current.columns(), &base, &actor)...)
+	// An old client cannot distinguish removing a product from leaving it
+	// unchanged. Omission preserves lines, [] explicitly removes them. Never
+	// let a legacy edit silently reverse the movement or relabel its prices.
+	if err == nil && input.Stock == nil && len(current.Stock) > 0 {
+		if current.Kind != input.Kind || current.Currency != input.Currency {
+			return bookTransaction{}, false, errTransactionConflict
+		}
+		input.Stock = current.Stock
+	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		if input.BaseRevision != 0 || input.Deleted {
@@ -277,13 +316,13 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 	case err != nil:
 		return bookTransaction{}, false, err
 	case current.MutationID == input.MutationID:
-		if actor != account || base != input.BaseRevision || current.transactionChange != input.transactionChange {
+		if actor != account || base != input.BaseRevision || !current.transactionChange.equal(input.transactionChange) {
 			return bookTransaction{}, false, errTransactionConflict
 		}
 		return current, false, nil
 	case current.Deleted || current.Revision != input.BaseRevision:
 		return bookTransaction{}, false, errTransactionConflict
-	case input.Deleted && current.transactionFields != input.transactionFields:
+	case input.Deleted && (current.transactionFields != input.transactionFields || !slices.Equal(current.Stock, input.Stock)):
 		// Deletion alone never grants the ability to alter the amount.
 		return bookTransaction{}, false, errTransactionConflict
 	default:
@@ -292,14 +331,26 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 			return bookTransaction{}, false, err
 		}
 	}
+	if !input.Deleted {
+		retained := current.Stock
+		if current.Kind != input.Kind {
+			retained = nil
+		}
+		if err := checkStockProducts(ctx, tx, vault, input.Stock, retained); err != nil {
+			return bookTransaction{}, false, err
+		}
+	}
+	if input.Stock == nil {
+		input.Stock = stockLines{}
+	}
 	saved := bookTransaction{ID: id, transactionChange: input.transactionChange}
 	err = tx.QueryRow(ctx, `INSERT INTO book_transactions (
- vault_id,revision,id,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted)
+ vault_id,revision,id,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted,stock)
  VALUES ($1::uuid,(SELECT COALESCE(MAX(revision),0)+1 FROM book_transactions WHERE vault_id=$1::uuid),
- $2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8,$9::text::date,$10,$11,$12)
+ $2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8,$9::text::date,$10,$11,$12,$13::jsonb)
  ON CONFLICT (vault_id,mutation_id) DO NOTHING RETURNING revision`, vault, id, input.BaseRevision,
 		input.MutationID, account, input.Kind, input.AmountMinor, input.Currency, input.Date,
-		input.Category, input.Note, input.Deleted).Scan(&saved.Revision)
+		input.Category, input.Note, input.Deleted, input.Stock).Scan(&saved.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bookTransaction{}, false, errTransactionConflict
 	}

@@ -3032,6 +3032,7 @@ export default function PersonDetailScreen() {
                 the checkbox once selection is active. */}
             <EntryRow
               entry={entry}
+              stockVaultId={hidden || selecting || person?.id !== id ? null : activeVaultId}
               attachment={hidden || selecting ? undefined : attachmentFor(entry)}
               onLongPress={
                 !hidden && canOpenSheet
@@ -4289,7 +4290,13 @@ export default function PersonDetailScreen() {
                           {matchedPreLink.map((entry, index) => (
                             <View key={entry.id}>
                               {index > 0 ? <View style={styles.divider} /> : null}
-                              <EntryRow entry={entry} attachment={attachmentFor(entry)} showFullNote={searchTerms.length > 0} />
+                              <EntryRow
+                                entry={entry}
+                                stockVaultId={person?.id === id ? activeVaultId : null}
+                                selfAccountId={getAccountIdSync()}
+                                attachment={attachmentFor(entry)}
+                                showFullNote={searchTerms.length > 0}
+                              />
                             </View>
                           ))}
                         </View>

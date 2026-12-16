@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { memo, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Button } from "./Button";
+import { EntryStock } from "./EntryStock";
 import { InitialAvatar } from "./InitialAvatar";
 import { SelectionMark } from "./SelectionMark";
 import { chipActorFor, initialOf, memberTintFor, type EntryAttribution } from "../lib/attribution";
@@ -63,6 +64,7 @@ function namedByLine(
 // parents can pass a stable handler — see PersonRow for rationale.
 export const EntryRow = memo(function EntryRow(props: {
   entry: Entry;
+  stockVaultId?: string | null;
   attachment?: import("../lib/use-tally-attachments").AttachmentButton;
   // Omitted for a viewer (read-only) — tap-and-hold opens the edit/delete sheet.
   onLongPress?: (entry: Entry) => void;
@@ -451,6 +453,17 @@ export const EntryRow = memo(function EntryRow(props: {
               shared ledger that reassurance is the other half of the feature.
               Start-aligned like every meta line under the note: the trailing
               edge belongs to the date. */}
+            {rowOpen && props.stockVaultId && props.selfAccountId !== undefined &&
+            (!tab || (tab.kind === "entry" && tab.by === "me")) ? (
+              <EntryStock
+                key={JSON.stringify([props.stockVaultId, props.selfAccountId, entry.id, tab?.tab_id])}
+                vault={props.stockVaultId}
+                account={props.selfAccountId}
+                kind={tab ? "shared" : "private"}
+                id={entry.id}
+                outgoing={isGave}
+              />
+            ) : null}
             {rowOpen && byLine ? (
               <Text style={[styles.byLine, textDir(isRTL)]}>{byLine}</Text>
             ) : null}

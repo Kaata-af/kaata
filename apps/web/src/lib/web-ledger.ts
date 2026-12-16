@@ -14,6 +14,12 @@ import {
 } from "./web-browser-storage";
 import { WEB_SYNC_HEADERS } from "./web-sync-headers";
 import {
+  inventoryChange,
+  saveInventory,
+  type InventoryChange,
+  type TallyStock,
+} from "./web-inventory";
+import {
   canCreateInWebBook,
   limitedWebBook,
   privateWebLedger,
@@ -144,6 +150,7 @@ export type WebEntryInput = {
   currency: string;
   note: string | null;
   occurred_at_ms: number;
+  inventory?: TallyStock;
 };
 export type WebPersonNoteHistoryPage = {
   entries: { event_id: string; note: string | null; at: number; actor: null }[];
@@ -176,6 +183,7 @@ type PendingWrite = {
   fingerprint: string;
   events: SignedPushEvent[];
   result: string;
+  inventory?: InventoryChange;
   create?: {
     vault_id: string;
     name: string;
@@ -696,7 +704,7 @@ async function replayPending(
       });
       assertSession(session);
     }
-    await pushEvents(session, pending.vaultID, pending.events);
+    if (pending.events.length) await pushEvents(session, pending.vaultID, pending.events);
   } catch (error) {
     // Explicit rejection is final for this batch. Network failures leave the
     // exact signed IDs available for safe retry instead of minting duplicates.
@@ -708,8 +716,69 @@ async function replayPending(
     }
     throw error;
   }
+  if (pending.inventory) {
+    // The ledger write succeeded. Persist only its stock change for retries,
+    // never create another tally after a lost response from inventory.
+    const change = pending.inventory;
+    try {
+      assertSession(session);
+      if (change.id !== pending.result || (change.kind !== "private" && change.kind !== "shared"))
+        throw new Error("Invalid pending stock link");
+      if (pending.events.length && readWebBrowserValue(PENDING_KEY) === JSON.stringify(pending)) {
+        const confirmed = { ...pending, events: [] };
+        storePending(confirmed);
+        pending = confirmed;
+      }
+      await saveInventory(
+        { session, vaultID: pending.vaultID, signal: new AbortController().signal },
+        change,
+      );
+    } catch (cause) {
+      const retryable = !(
+        cause instanceof WebApiError &&
+        ([400, 403, 409, 410, 413, 422].includes(cause.status) ||
+          (cause.status === 404 && cause.code !== "tally_missing"))
+      );
+      if (!retryable) removePending(pending);
+      throw new WebStockError(change, retryable);
+    }
+  }
   removePending(pending);
   return pending.result;
+}
+
+export class WebStockError extends Error {
+  constructor(
+    readonly change: InventoryChange,
+    readonly retryable: boolean,
+  ) {
+    super("Tally saved, stock unconfirmed");
+  }
+}
+
+// Shared tallies already have their own idempotent save protocol. Only queue
+// this book's private stock link once the other protocol confirms the entry.
+export function saveTallyStock(session: WebSession, vaultID: string, change: InventoryChange) {
+  return serialized(async () => {
+    assertSession(session);
+    const pending = readPending(session);
+    if (pending) {
+      if (pending.vaultID !== vaultID || pending.inventory?.mutation_id !== change.mutation_id)
+        throw new WebLedgerError("Finish the pending save first.", "pending_write");
+      return replayPending(session, pending, true);
+    }
+    const item: PendingWrite = {
+      installID: session.install_id,
+      accountID: session.account_id,
+      vaultID,
+      result: change.id,
+      fingerprint: change.mutation_id,
+      inventory: change,
+      events: [],
+    };
+    storePending(item);
+    return replayPending(session, item);
+  });
 }
 
 function removePending(pending: PendingWrite): void {
@@ -775,6 +844,7 @@ async function write(
   operation: unknown,
   action: "amend" | WebCreatePermission,
   build: (fresh: WebLedger) => { drafts: EventDraft[]; result: string },
+  stock?: TallyStock,
 ): Promise<string> {
   const session = currentSession();
   return serialized(async () => {
@@ -796,8 +866,10 @@ async function write(
     fresh = await admitDevice(session, identity, fresh);
     assertCanWrite(fresh, action);
     const { drafts, result } = build(fresh);
-    if (!drafts.length) return result;
-    const events = await signDrafts(session, identity, fresh.vault_id, fresh.hlc_last, drafts);
+    if (!drafts.length && !stock) return result;
+    const events = drafts.length
+      ? await signDrafts(session, identity, fresh.vault_id, fresh.hlc_last, drafts)
+      : [];
     const item: PendingWrite = {
       installID: session.install_id,
       accountID: session.account_id,
@@ -805,6 +877,7 @@ async function write(
       fingerprint,
       events,
       result,
+      ...(stock ? { inventory: inventoryChange(stock, result, stock.base_revision) } : {}),
     };
     // Required before HTTP: storage failure must not risk an unrepeatable save.
     storePending(item);
@@ -1163,6 +1236,7 @@ export async function createWebEntry(
         ],
       };
     },
+    input.inventory,
   );
 }
 
@@ -1171,42 +1245,49 @@ export async function updateWebEntry(
   original: WebEntry,
   input: WebEntryInput,
 ): Promise<void> {
-  await write(ledger, { action: "entry-edit", id: original.id, ...input }, "amend", (fresh) => {
-    const entry = writableEntry(fresh, original);
-    const person = writablePerson(fresh, entry.relationship_id);
-    const recordedAt = entry.recorded_at_ms ?? entry.created_at;
-    if (
-      input.currency !== entry.currency &&
-      recordedAt <= (person.settled_through?.[input.currency] ?? 0)
-    )
-      throw new WebLedgerError(
-        "This currency's settled history cannot be changed.",
-        "entry_read_only",
-      );
-    const values = entryPayload(input, [...fresh.enabled_currencies, entry.currency]);
-    // Delta-only amendments preserve concurrent changes to untouched fields.
-    const changes: Record<string, unknown> = {};
-    if (values.amount_afn !== Number(entry.amount_afn) || values.currency !== entry.currency) {
-      changes.amount_afn = values.amount_afn;
-      changes.currency = values.currency;
-    }
-    if (values.type !== entry.type) changes.type = values.type;
-    if (values.note !== entry.note) changes.note = values.note;
-    if (values.occurred_at_ms !== entry.created_at) changes.occurred_at_ms = values.occurred_at_ms;
-    return {
-      result: entry.id,
-      drafts: Object.keys(changes).length
-        ? [
-            {
-              type: "entry_amended",
-              target: entry.id,
-              relationship: entry.relationship_id,
-              payload: { changes },
-            },
-          ]
-        : [],
-    };
-  });
+  await write(
+    ledger,
+    { action: "entry-edit", id: original.id, ...input },
+    "amend",
+    (fresh) => {
+      const entry = writableEntry(fresh, original);
+      const person = writablePerson(fresh, entry.relationship_id);
+      const recordedAt = entry.recorded_at_ms ?? entry.created_at;
+      if (
+        input.currency !== entry.currency &&
+        recordedAt <= (person.settled_through?.[input.currency] ?? 0)
+      )
+        throw new WebLedgerError(
+          "This currency's settled history cannot be changed.",
+          "entry_read_only",
+        );
+      const values = entryPayload(input, [...fresh.enabled_currencies, entry.currency]);
+      // Delta-only amendments preserve concurrent changes to untouched fields.
+      const changes: Record<string, unknown> = {};
+      if (values.amount_afn !== Number(entry.amount_afn) || values.currency !== entry.currency) {
+        changes.amount_afn = values.amount_afn;
+        changes.currency = values.currency;
+      }
+      if (values.type !== entry.type) changes.type = values.type;
+      if (values.note !== entry.note) changes.note = values.note;
+      if (values.occurred_at_ms !== entry.created_at)
+        changes.occurred_at_ms = values.occurred_at_ms;
+      return {
+        result: entry.id,
+        drafts: Object.keys(changes).length
+          ? [
+              {
+                type: "entry_amended",
+                target: entry.id,
+                relationship: entry.relationship_id,
+                payload: { changes },
+              },
+            ]
+          : [],
+      };
+    },
+    input.inventory,
+  );
 }
 
 export async function deleteWebEntry(ledger: WebLedger, original: WebEntry): Promise<void> {

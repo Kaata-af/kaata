@@ -19,6 +19,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { Button } from "../../components/Button";
 import { EntryCalculator } from "../../components/EntryCalculator";
 import { EntryDateField } from "../../components/EntryDateField";
+import { StockPicker, useStockSelection } from "../../components/StockPicker";
 import { TallyMediaPicker } from "../../components/TallyMediaPicker";
 import { prepareTallyMedia, sharedAudience, type MediaDraft } from "../../lib/tally-media";
 import { discardDraft } from "../../lib/tally-media-capture";
@@ -250,6 +251,14 @@ export default function EntryFormScreen({
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const mediaKey = JSON.stringify([scope.vaultId, scope.accountId, scope.installId, personId, type]);
+  const stock = useStockSelection({
+    scope: JSON.stringify([mediaKey, editingEntry?.id]),
+    direction: type === "debt" ? "out" : "in",
+    currency,
+    originalCurrency: editingEntry?.currency,
+    entryId: editingEntry?.id,
+  });
+  const hasProducts = stock.lines.length > 0;
   const drafts = media.key === mediaKey ? media.drafts : [];
   const draftsRef = useRef(media);
   draftsRef.current = media;
@@ -261,7 +270,7 @@ export default function EntryFormScreen({
   const audienceChanged = drafts.length > 0 && media.audience !== sharedAudience(currentCurrencyLink);
   // Note-only records have no financial entry id. Never silently drop a file.
   const noteOnly =
-    !editingEntry && !drafts.length && calculation.expression.trim() === "" && note.trim() !== "";
+    !editingEntry && !drafts.length && !hasProducts && calculation.expression.trim() === "" && note.trim() !== "";
   const isCurrent = (attempt: UIAttempt) =>
     mounted.current &&
     focused.current &&
@@ -574,6 +583,7 @@ export default function EntryFormScreen({
     if (
       savingRef.current ||
       mediaBusy ||
+      stock.invalid ||
       audienceChanged ||
       !person ||
       !attempt.personId ||
@@ -586,7 +596,7 @@ export default function EntryFormScreen({
     const expression = calculationRef.current.expression;
     const result = evaluateCalculation(expression);
     const parsedAmount = result.canApply ? parseAmountInput(result.amount) : null;
-    const noteOnly = !editingEntry && !drafts.length && expression.trim() === "" && note.trim() !== "";
+    const noteOnly = !editingEntry && !drafts.length && !hasProducts && expression.trim() === "" && note.trim() !== "";
     if (parsedAmount === null && !noteOnly) {
       setAmountError(t("entry.invalidAmount"));
       return;
@@ -684,7 +694,10 @@ export default function EntryFormScreen({
         return;
       }
       if (editingEntry) {
+        const updateStock = stock.dirty ||
+          (hasProducts && occurredAtMs !== undefined && occurredAtMs !== editingEntry.created_at);
         await updateEntry(editingEntry.id, parsedAmount, savedNote, occurredAtMs, currency, {
+          ...(updateStock ? { inventory: { stock: stock.lines, original: stock.original } } : {}),
           session,
           vaultId,
           original: editingEntry,
@@ -709,7 +722,11 @@ export default function EntryFormScreen({
         attempt.type,
         parsedAmount,
         savedNote,
-        { session, vaultId, occurredAtMs, currency, ...(attachments ? { media: attachments } : {}) },
+        {
+          session, vaultId, occurredAtMs, currency,
+          ...(attachments ? { media: attachments } : {}),
+          ...(hasProducts ? { inventory: { stock: stock.lines } } : {}),
+        },
       );
       // A refused clerk tally is not in the ledger; anything else should be
       // visible when the customer's page comes back, filters or not.
@@ -1056,7 +1073,7 @@ export default function EntryFormScreen({
         label={t(noteOnly ? "tallyNotes.save" : editingEntry ? "entry.saveChanges" : "entry.save")}
         onPress={onSave}
         loading={busy}
-        disabled={mediaBusy || audienceChanged || (!noteOnly && (!calculationResult.canApply || !currencyWritable))}
+        disabled={mediaBusy || stock.invalid || audienceChanged || (!noteOnly && (!calculationResult.canApply || !currencyWritable))}
         fullWidth
       />
     </View>
@@ -1343,6 +1360,27 @@ export default function EntryFormScreen({
                 ) : null}
               </View>
 
+              <StockPicker
+                selection={stock}
+                amount={calculation.expression}
+                changeAmount={(value) => changeCalculation(calculatorDraft(value))}
+                disabled={busy || !currencyWritable || mediaBusy}
+                shared={!!currentCurrencyLink}
+                onOpen={() => {
+                  cancelNoteReveal();
+                  if (initialFocusTimer.current !== null) {
+                    clearTimeout(initialFocusTimer.current);
+                    initialFocusTimer.current = null;
+                  }
+                  calculatorRef.current = null;
+                  setCalculatorAttempt(null);
+                  activeField.current = null;
+                  amountSelectionIntent.current = false;
+                  amountRef.current?.blur();
+                  noteRef.current?.blur();
+                  Keyboard.dismiss();
+                }}
+              />
               <View>
                 <Text style={[styles.label, textDir(isRTL)]}>{t("entry.note.label")}</Text>
                 <TextInput
@@ -1375,7 +1413,7 @@ export default function EntryFormScreen({
                   submitBehavior="newline"
                   scrollEnabled
                 />
-                {editingEntry || drafts.length ? null : (
+                {editingEntry || drafts.length || hasProducts ? null : (
                   <Text style={[styles.calculationHint, textDir(isRTL)]}>
                     {t("tallyNotes.blankAmountHint")}
                   </Text>

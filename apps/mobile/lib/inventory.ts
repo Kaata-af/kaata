@@ -1,0 +1,58 @@
+import { useMemo, useRef } from "react";
+import { captureCurrentSession, type SessionSnapshot } from "./auth";
+import { getActiveVaultIdSyncMaybe, getAccountIdSync } from "./db-tx";
+import {
+  inventoryView,
+  type Product,
+  type ProductInput,
+  type AdjustmentInput,
+  type InventoryRow,
+} from "./inventory-model";
+import { saveInventory, resolveInventory } from "./inventory-store";
+import { notifyTransactions, syncTransactions } from "./transaction-sync";
+import { useTransactions } from "./transactions";
+
+// Read both sets of sources from the same book snapshot. A pending edit
+// replaces its acknowledged source locally until sync confirms or refuses it.
+export function useInventory() {
+  const book = useTransactions(true);
+  const { vaultId, inventory, rows } = book;
+  const scope = useRef(getAccountIdSync());
+  const view = useMemo(() => inventoryView(inventory, rows), [inventory, rows]);
+  async function write(commit: (session: SessionSnapshot, vault: string) => Promise<void>) {
+    const session = await captureCurrentSession();
+    if (
+      !book.ready ||
+      !vaultId ||
+      vaultId !== getActiveVaultIdSyncMaybe() ||
+      session.accountId !== scope.current
+    )
+      throw new Error("Inventory unavailable");
+    await commit(session, vaultId);
+    notifyTransactions(vaultId);
+    if (session.jwt) void syncTransactions(vaultId).catch(() => {});
+  }
+  return {
+    ...view,
+    vaultId,
+    records: inventory,
+    ready: book.ready,
+    unavailable: book.unavailable,
+    failed: book.loadingError || book.syncFailed,
+    refreshing: book.refreshing,
+    onlineAccount: book.onlineAccount,
+    canManage: book.canEdit,
+    canCreate: book.canCreate,
+    refresh: book.refresh,
+    saveProduct: (data: ProductInput, original?: Product) =>
+      write((session, vault) =>
+        saveInventory(session, vault, { ...data, kind: "product" }, original),
+      ),
+    adjust: (data: AdjustmentInput) =>
+      write((session, vault) => saveInventory(session, vault, { ...data, kind: "adjustment" })),
+    discard: (row: InventoryRow) =>
+      write((session, vault) => resolveInventory(session, vault, row, true)),
+    retry: (row: InventoryRow) =>
+      write((session, vault) => resolveInventory(session, vault, row, false)),
+  };
+}

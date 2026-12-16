@@ -1,3 +1,5 @@
+import { stockLines, type StockLine } from "./inventory-model";
+
 // Transactions move money in or out of a book. They never point to a customer,
 // a shared tab or a credit balance. All amounts are positive integer hundredths.
 export type TransactionInput = {
@@ -7,6 +9,8 @@ export type TransactionInput = {
   date: string;
   category: string;
   note: string;
+  /** Missing preserves previous links on a legacy edit. [] deliberately clears them. */
+  stock?: StockLine[];
 };
 
 export type TransactionRecord = TransactionInput & {
@@ -65,7 +69,17 @@ export function transactionInput(data: TransactionInput): TransactionInput {
     !text(note, 500)
   )
     throw new Error("Invalid transaction");
-  return { kind, amount_minor, currency, date, category, note };
+  const stock = data.stock === undefined ? undefined : stockLines(data.stock);
+  if (stock?.length && kind !== "sale" && kind !== "purchase")
+    throw new Error("Only sales and purchases can move stock");
+  return { kind, amount_minor, currency, date, category, note, ...(stock ? { stock } : {}) };
+}
+
+function sameFields(a: TransactionInput, b: TransactionInput) {
+  return (
+    JSON.stringify(transactionInput({ ...a, stock: a.stock ?? [] })) ===
+    JSON.stringify(transactionInput({ ...b, stock: b.stock ?? [] }))
+  );
 }
 
 export function transactionRecord(value: unknown, allowLocal = false): TransactionRecord {
@@ -135,7 +149,7 @@ export function mergeTransaction(
   const matches = (draft: TransactionRecord) =>
     remote.mutation_id === draft.mutation_id &&
     remote.deleted === draft.deleted &&
-    JSON.stringify(transactionInput(remote)) === JSON.stringify(transactionInput(draft));
+    sameFields(remote, draft);
   if (matches(pending)) return confirmedState(remote);
   if (sending && matches(sending) && !remote.deleted) {
     // Only rebase over our own acknowledged change. Deletes must repeat the
@@ -168,7 +182,7 @@ export function changeTransaction(
     current &&
     (current.status === "saved" || current.status === "pending") &&
     current.deleted === original.deleted &&
-    JSON.stringify(transactionInput(current)) === JSON.stringify(transactionInput(original));
+    sameFields(current, original);
   if (
     original
       ? !current ||
@@ -185,7 +199,12 @@ export function changeTransaction(
   if (confirmed?.deleted || (pending?.deleted && !state.problem))
     throw new Error("Transaction removed");
   if (edit === "delete" && !confirmed && !sending) return confirmedState(null);
-  const data = edit === "delete" ? (confirmed ?? sending)! : edit;
+  const data =
+    edit === "delete"
+      ? (confirmed ?? sending)!
+      : edit.stock === undefined && original?.stock !== undefined
+        ? { ...edit, stock: original.stock }
+        : edit;
   const next = transactionRecord(
     {
       ...transactionInput(data),

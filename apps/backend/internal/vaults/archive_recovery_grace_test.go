@@ -86,6 +86,12 @@ func newArchiveRecoveryFixture(t *testing.T) *archiveRecoveryFixture {
 	 VALUES($1,gen_random_uuid(),1,0,gen_random_uuid(),$2,'sale',1500,'AFN',CURRENT_DATE,'','',false)`, f.vault, f.account); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO inventory_records
+	 (vault_id,revision,base_revision,mutation_id,account_id,kind,id,data)
+	 VALUES($1,next_inventory_revision($1::uuid),0,gen_random_uuid(),$2,'product',gen_random_uuid(),
+	 '{"name":"Rice","unit":"kg","sku":"","category":"","currency":"AFN","price_minor":0,"cost_minor":0,"opening_milli":1000,"low_milli":0,"archived":false}')`, f.vault, f.account); err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 
@@ -96,6 +102,7 @@ func archiveRecoverySaved(t *testing.T, f *archiveRecoveryFixture) {
 	 AND (SELECT COUNT(*) FROM events WHERE vault_id=$1::uuid)=1
 	 AND (SELECT COUNT(*) FROM vault_snapshots WHERE vault_id=$1::uuid)=1
 	 AND (SELECT COUNT(*) FROM book_transactions WHERE vault_id=$1::uuid)=1
+	 AND (SELECT COUNT(*) FROM inventory_records WHERE vault_id=$1::uuid)=1
 	 AND (SELECT COUNT(*) FROM vault_members WHERE vault_id=$1::uuid AND revoked_at IS NULL AND accepted_at IS NOT NULL)=1
 	 FROM vaults WHERE vault_id=$1::uuid`, f.vault, f.archivedAt).Scan(&intact); err != nil || !intact {
 		t.Fatalf("saved archive lost history or original timestamp: intact=%v err=%v", intact, err)
@@ -156,6 +163,10 @@ func TestAccountDeletionGraceArchiveHoldSurvivesProvedRecovery(t *testing.T) {
 	var count int
 	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM book_transactions WHERE vault_id=$1`, f.vault).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("purged book kept transactions: %d, %v", count, err)
+	}
+	if err := f.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM inventory_records WHERE vault_id=$1)
+	  + (SELECT count(*) FROM inventory_clocks WHERE vault_id=$1)`, f.vault).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("purged book kept inventory: %d, %v", count, err)
 	}
 }
 

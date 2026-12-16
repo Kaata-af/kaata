@@ -1384,6 +1384,12 @@ export async function queueTabMutation(
     deferAppend?: boolean;
     deferFinancial?: boolean;
     media?: import("../tally-media").PreparedMedia;
+    saveStock?: (
+      tx: import("../db-tx").SQLiteTx,
+      id: string,
+      kind: "shared",
+      ms: number,
+    ) => Promise<void>;
   } = {},
 ): Promise<void> {
   const db = await getDb();
@@ -1450,6 +1456,7 @@ export async function queueTabMutation(
     }
     await enqueueTabOp({ ...op, vault_id: link.vault_id });
     if (op.op === "append") await opts.media?.(db, link.vault_id, op.id, link);
+    if (op.op === "append") await opts.saveStock?.(db, op.id, "shared", p.occurred_at_ms);
   });
   await notifyBookChanged({
     tabId: link.tab_id,

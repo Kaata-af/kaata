@@ -8,6 +8,7 @@ import type { WebVault } from "../../lib/web-ledger";
 import { WEB_ROUTES } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
 import { transactionsCopy } from "./transactions-copy";
+import { inventoryCopy } from "./inventory-copy";
 import { Icon } from "./WorkspaceUI";
 
 const labels = {
@@ -29,6 +30,7 @@ export function WorkspaceSidebar({
   tools,
   accountTools,
   transactions,
+  inventory,
   plan,
 }: {
   user: WebSession["user"];
@@ -43,6 +45,7 @@ export function WorkspaceSidebar({
   tools?: ReactNode;
   accountTools: ReactNode;
   transactions?: { active: boolean; onChange: (active: boolean) => void };
+  inventory?: { active: boolean; onOpen: () => void };
   plan?: "trial" | "active";
 }) {
   const { lang, setLang, t } = useI18n();
@@ -88,8 +91,10 @@ export function WorkspaceSidebar({
       <nav className="workspace-nav" aria-label={c.web}>
         <a
           href="#workspace-main"
-          className={transactions?.active ? undefined : "workspace-nav-current"}
-          aria-current={transactions?.active ? undefined : "page"}
+          className={
+            transactions?.active || inventory?.active ? undefined : "workspace-nav-current"
+          }
+          aria-current={transactions?.active || inventory?.active ? undefined : "page"}
           onClick={() => transactions?.onChange(false)}
         >
           <Icon name="book" />
@@ -104,6 +109,17 @@ export function WorkspaceSidebar({
           >
             <Icon name="transactions" />
             {transactionsCopy[lang].title}
+          </a>
+        )}
+        {inventory && (
+          <a
+            href="#workspace-main"
+            className={inventory.active ? "workspace-nav-current" : undefined}
+            aria-current={inventory.active ? "page" : undefined}
+            onClick={inventory.onOpen}
+          >
+            <Icon name="inventory" />
+            {inventoryCopy[lang].title}
           </a>
         )}
         <Link className="workspace-nav-plan" to={WEB_ROUTES.subscription}>

@@ -875,6 +875,12 @@ export async function addTabEntry(
   note: string | null,
   expected?: {
     media?: import("../tally-media").PreparedMedia;
+    saveStock?: (
+      tx: import("../db-tx").SQLiteTx,
+      id: string,
+      kind: "shared",
+      ms: number,
+    ) => Promise<void>;
     session: import("../auth").SessionSnapshot;
     vaultId: string;
     occurredAtMs?: number;
@@ -924,7 +930,11 @@ export async function addTabEntry(
         next_at: null,
         last_error: null,
       },
-      { deferAppend: admission, ...(expected?.media ? { media: expected.media } : {}) },
+      {
+        deferAppend: admission,
+        ...(expected?.media ? { media: expected.media } : {}),
+        ...(expected?.saveStock ? { saveStock: expected.saveStock } : {}),
+      },
     );
   });
 

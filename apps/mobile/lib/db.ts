@@ -159,6 +159,7 @@ const MIGRATION_054 = "054_shared_invitation_decline";
 const MIGRATION_055 = "055_shared_tab_bindings";
 const MIGRATION_056 = "056_tally_media_outbox";
 const MIGRATION_057 = "057_book_transactions";
+const MIGRATION_058 = "058_book_inventory";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -610,6 +611,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!(await hasRunMigration(db, MIGRATION_055))) await runMigration055(db);
   if (!(await hasRunMigration(db, MIGRATION_056))) await runMigration056(db);
   if (!(await hasRunMigration(db, MIGRATION_057))) await runMigration057(db);
+  if (!(await hasRunMigration(db, MIGRATION_058))) await runMigration058(db);
 }
 
 async function hasRunMigration(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -4007,6 +4009,30 @@ async function runMigration057(db: SQLite.SQLiteDatabase): Promise<void> {
   });
 }
 
+// One source, one contribution. Keep the accepted and proposed versions
+// together so offline edits replace a quantity instead of adding it again.
+async function runMigration058(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`CREATE TABLE IF NOT EXISTS book_inventory (
+      vault_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('product','adjustment','private','shared')),
+      id TEXT NOT NULL, account_id TEXT NOT NULL,
+      confirmed TEXT, pending TEXT, sending TEXT, event_id TEXT,
+      prior TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(prior) AND json_type(prior)='array'),
+      problem TEXT CHECK(problem IN ('conflict','blocked')),
+      PRIMARY KEY(vault_id,kind,id),
+      CHECK(confirmed IS NOT NULL OR pending IS NOT NULL),
+      CHECK(pending IS NOT NULL OR (sending IS NULL AND problem IS NULL AND event_id IS NULL))
+    );
+    CREATE INDEX IF NOT EXISTS book_inventory_pending ON book_inventory(account_id,vault_id,kind)
+      WHERE pending IS NOT NULL AND problem IS NULL;`);
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_058,
+      Date.now(),
+    );
+  });
+}
+
 async function getLocalSelfUserId(db: SQLite.SQLiteDatabase): Promise<string | null> {
   const row = await db.getFirstAsync<{ id: string }>(
     "SELECT id FROM users WHERE is_local_self = 1 LIMIT 1",
@@ -4066,6 +4092,7 @@ export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {
     DROP TABLE IF EXISTS tally_notes;
     DROP TABLE IF EXISTS tally_media_outbox;
     DROP TABLE IF EXISTS book_transactions;
+    DROP TABLE IF EXISTS book_inventory;
     DROP TABLE IF EXISTS relationships;
     DROP TABLE IF EXISTS relationships_new;
     DROP TABLE IF EXISTS shop_profile;
@@ -5709,6 +5736,7 @@ export async function createEntryDetailed(
   note: string | null,
   expected?: {
     media?: import("./tally-media").PreparedMedia;
+    inventory?: import("./inventory-store").TallyInventory;
     session?: import("./auth").SessionSnapshot;
     vaultId?: string;
     occurredAtMs?: number;
@@ -5729,6 +5757,31 @@ export async function createEntryDetailed(
   const vaultId = expected?.vaultId ?? getActiveVaultIdSync();
   const credit = await import("./credit-limits");
   const warning = await credit.creditWarning(personId, type, amountAfn, vaultId, currency);
+  const selection = expected?.inventory;
+  const saveStock = selection?.stock.length
+    ? async (
+        tx: SQLite.SQLiteDatabase,
+        id: string,
+        source: "private" | "shared",
+        ms: number,
+        eventId?: string,
+      ) => {
+        const { saveTallyInventory } = await import("./inventory-store");
+        const { transactionDay } = await import("./transaction-view");
+        await saveTallyInventory(
+          tx,
+          vaultId,
+          session,
+          id,
+          source,
+          type,
+          transactionDay(ms),
+          selection,
+          false,
+          eventId,
+        );
+      }
+    : undefined;
   let link = await getTabLinkForPerson(personId, currency);
   if (!link && (await getTabGroupLinkForPerson(personId))) {
     const { ensureContactGroupCurrency } = await import("./tabs/groups");
@@ -5738,6 +5791,7 @@ export async function createEntryDetailed(
   if (link) {
     const { addTabEntry } = await import("./tabs/link");
     const r = await addTabEntry(personId, type, amountAfn, note, {
+      ...(saveStock ? { saveStock } : {}),
       ...(expected?.media ? { media: expected.media } : {}),
       session,
       vaultId,
@@ -5767,6 +5821,7 @@ export async function createEntryDetailed(
   const saved = await applyForUnchangedLocalSession(session, async () => {
     if (getActiveVaultIdSync() !== vaultId) throw new SessionChangedError();
     return appendEntryCreated({
+      ...(saveStock ? { saveStock } : {}),
       ...(expected?.media ? { media: expected.media } : {}),
       relationshipId: relId,
       type,
@@ -5871,6 +5926,7 @@ export async function updateEntry(
     session: import("./auth").SessionSnapshot;
     vaultId: string;
     original: Entry;
+    inventory?: import("./inventory-store").TallyInventory;
     shouldContinue: () => boolean;
   },
 ): Promise<void> {
@@ -5949,8 +6005,99 @@ export async function updateEntry(
   if ((current.note ?? null) !== (note ?? null)) changes.note = note;
   if (occurredAtMs !== undefined && current.created_at !== occurredAtMs)
     changes.occurred_at_ms = occurredAtMs;
+  const selection = expected?.inventory;
+  const saveStock =
+    selection && expected
+      ? async (tx: SQLite.SQLiteDatabase, eventId?: string) => {
+          const { saveTallyInventory } = await import("./inventory-store");
+          const { transactionDay } = await import("./transaction-view");
+          await saveTallyInventory(
+            tx,
+            vaultId,
+            expected.session,
+            id,
+            "private",
+            current.type,
+            transactionDay(occurredAtMs ?? current.created_at),
+            selection,
+            true,
+            eventId,
+          );
+        }
+      : undefined;
+  const preflight = async (tx: SQLite.SQLiteDatabase) => {
+    guard();
+    // Recheck after taking the write lock, including after a slow key read.
+    const latest = await tx.getFirstAsync<typeof current>(
+      `SELECT entries.*, ${effectiveEntryCurrencySql("entries")} AS currency FROM entries WHERE id=? AND vault_id=?`,
+      id,
+      vaultId,
+    );
+    if (
+      !latest ||
+      latest.is_deleted === 1 ||
+      latest.updated_at !== current.updated_at ||
+      latest.amount_afn !== current.amount_afn ||
+      latest.currency !== current.currency ||
+      latest.type !== current.type ||
+      latest.note !== current.note ||
+      latest.created_at !== current.created_at
+    )
+      throw new EntryEditChangedError();
+    await assertNotTabLinked(tx, id);
+    await assertNotInSettledChapter(tx, id);
+    if (currencyChanged) {
+      const settled = await tx.getFirstAsync<{ one: number }>(
+        `SELECT 1 AS one FROM settlements s WHERE s.vault_id=? AND s.relationship_id=? AND ${effectiveEntryCurrencySql("s")}=? AND s.settled_at_ms>=? LIMIT 1`,
+        vaultId,
+        current.relationship_id,
+        currency,
+        current.recorded_at,
+      );
+      if (settled) throw new SettledChapterError();
+    }
+    if (currencyChanged) {
+      const linked = await tx.getFirstAsync<{ one: number }>(
+        `SELECT 1 AS one FROM tab_links tl WHERE vault_id=? AND relationship_id=? AND currency=?
+               AND (closed_at IS NULL OR linked_at>=?)
+               AND NOT ${releasedPrivateHistorySql()} LIMIT 1`,
+        vaultId,
+        current.relationship_id,
+        currency,
+        current.recorded_at,
+      );
+      if (linked) throw new TabLinkedEntryError();
+      const book = await tx.getFirstAsync<{
+        enabled: string | null;
+        preferred: string | null;
+        default_entry_currency: string | null;
+        currency: string;
+      }>(
+        `SELECT v.currency,v.default_entry_currency,(SELECT value FROM vault_settings WHERE vault_id=v.id AND key='enabled_currencies') AS enabled,(SELECT value FROM vault_settings WHERE vault_id=v.id AND key='default_entry_currency') AS preferred FROM vaults v WHERE v.id=? AND v.archived_at IS NULL`,
+        vaultId,
+      );
+      const { parseEnabledCurrencies, settingCurrency } = await import("./currency-settings");
+      const enabled = parseEnabledCurrencies(book?.enabled);
+      const defaultCurrency =
+        settingCurrency(book?.preferred) ?? book?.default_entry_currency ?? book?.currency;
+      if (!book || (enabled && !enabled.includes(currency) && defaultCurrency !== currency))
+        throw new EntryEditCurrencyDisabledError();
+    }
+    guard();
+  };
   if (Object.keys(changes).length === 0) {
-    // No-op: nothing actually changed. Do not append an empty amend event.
+    // Fixing only the item list does not change the financial history.
+    if (saveStock && expected) {
+      const { withBookStore } = await import("./transaction-store");
+      await withBookStore(expected.session, vaultId, "write", async (tx) => {
+        await preflight(tx);
+        await saveStock(tx);
+        guard();
+      });
+      const { notifyTransactions, syncTransactions } = await import("./transaction-sync");
+      notifyTransactions(vaultId);
+      void syncTransactions(vaultId).catch(() => {});
+    }
     return;
   }
   const save = () =>
@@ -5958,66 +6105,8 @@ export async function updateEntry(
       entryId: id,
       changes,
       guard,
-      preflight: async (tx) => {
-        guard();
-        // Recheck after taking the write lock, including after a slow key read.
-        const latest = await tx.getFirstAsync<typeof current>(
-          `SELECT entries.*, ${effectiveEntryCurrencySql("entries")} AS currency FROM entries WHERE id=? AND vault_id=?`,
-          id,
-          vaultId,
-        );
-        if (
-          !latest ||
-          latest.is_deleted === 1 ||
-          latest.updated_at !== current.updated_at ||
-          latest.amount_afn !== current.amount_afn ||
-          latest.currency !== current.currency ||
-          latest.type !== current.type ||
-          latest.note !== current.note ||
-          latest.created_at !== current.created_at
-        )
-          throw new EntryEditChangedError();
-        await assertNotTabLinked(tx, id);
-        await assertNotInSettledChapter(tx, id);
-        if (currencyChanged) {
-          const settled = await tx.getFirstAsync<{ one: number }>(
-            `SELECT 1 AS one FROM settlements s WHERE s.vault_id=? AND s.relationship_id=? AND ${effectiveEntryCurrencySql("s")}=? AND s.settled_at_ms>=? LIMIT 1`,
-            vaultId,
-            current.relationship_id,
-            currency,
-            current.recorded_at,
-          );
-          if (settled) throw new SettledChapterError();
-        }
-        if (currencyChanged) {
-          const linked = await tx.getFirstAsync<{ one: number }>(
-            `SELECT 1 AS one FROM tab_links tl WHERE vault_id=? AND relationship_id=? AND currency=?
-               AND (closed_at IS NULL OR linked_at>=?)
-               AND NOT ${releasedPrivateHistorySql()} LIMIT 1`,
-            vaultId,
-            current.relationship_id,
-            currency,
-            current.recorded_at,
-          );
-          if (linked) throw new TabLinkedEntryError();
-          const book = await tx.getFirstAsync<{
-            enabled: string | null;
-            preferred: string | null;
-            default_entry_currency: string | null;
-            currency: string;
-          }>(
-            `SELECT v.currency,v.default_entry_currency,(SELECT value FROM vault_settings WHERE vault_id=v.id AND key='enabled_currencies') AS enabled,(SELECT value FROM vault_settings WHERE vault_id=v.id AND key='default_entry_currency') AS preferred FROM vaults v WHERE v.id=? AND v.archived_at IS NULL`,
-            vaultId,
-          );
-          const { parseEnabledCurrencies, settingCurrency } = await import("./currency-settings");
-          const enabled = parseEnabledCurrencies(book?.enabled);
-          const defaultCurrency =
-            settingCurrency(book?.preferred) ?? book?.default_entry_currency ?? book?.currency;
-          if (!book || (enabled && !enabled.includes(currency) && defaultCurrency !== currency))
-            throw new EntryEditCurrencyDisabledError();
-        }
-        guard();
-      },
+      preflight,
+      ...(saveStock ? { saveStock } : {}),
     });
   const saved = expected
     ? await (await import("./auth")).applyForUnchangedLocalSession(expected.session, save)

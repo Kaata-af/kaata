@@ -111,6 +111,12 @@ function fixture({
   const ledgerListeners = new Set<(vaultId: string) => void>();
   const defaultCurrencyReads: (string | null)[] = [];
   const personCurrencyReads: [string, string][] = [];
+  const stockDraft = {
+    lines: [] as {product_id:string; qty_milli:number; unit_minor:number}[],
+    original: undefined as {id:string}|undefined,
+    invalid: false,
+    dirty: false,
+  };
   let personCurrencyGate: ReturnType<typeof deferred<string | null>> | null = null;
   const hooks = uiHooks(),
     routes: any[] = [],
@@ -208,6 +214,10 @@ function fixture({
     "../../app/entry/new",
     {
       "../../components/TallyMediaPicker": { TallyMediaPicker: "TallyMediaPicker" },
+      "../../components/StockPicker": {
+        StockPicker: "StockPicker",
+        useStockSelection: (scope: object) => ({ ...scope, ...stockDraft }),
+      },
       "../../lib/tally-media-capture": { discardDraft: () => {} },
       "../../lib/tally-media": {
         prepareTallyMedia: async () => async () => {},
@@ -581,6 +591,7 @@ function fixture({
     queued,
     writes,
     tallyNotes,
+    stockDraft,
     creditChecks,
     reviewTallies,
     defaultCurrencyReads,
@@ -833,6 +844,40 @@ const layoutEvent = (height: number, width = 390) => ({
 const savedNotes: [string, string][] = [];
 async function main() {
   let cases = 0;
+  {
+    const f = fixture();
+    await f.ready();
+    const picker = () => nodes(f.hooks.tree).find((node) => node.type === "StockPicker")!;
+    assert.equal(picker().props.selection.direction, "out");
+    f.stockDraft.lines = [{product_id:"tea", qty_milli:1500, unit_minor:125}];
+    f.stockDraft.dirty = true;
+    f.note().props.onChangeText("Tea on credit");
+    f.render();
+    assert.equal(f.button().props.disabled, true, "a product choice cannot silently become a note");
+    picker().props.changeAmount("1.88");
+    f.stockDraft.invalid = true;
+    f.render();
+    await f.button().props.onPress();
+    assert.equal(f.writes.length, 0, "changing currencies needs review before save");
+    f.stockDraft.invalid = false;
+    f.render();
+    await f.button().props.onPress();
+    assert.equal(f.writes[0][2], 1.88);
+    assert.deepEqual(f.writes[0][4].inventory, {stock:f.stockDraft.lines});
+    f.hooks.unmount();
+    cases++;
+  }
+  {
+    const f = editFixture("android", false, "Keep my existing tally");
+    await f.ready();
+    f.stockDraft.dirty = true;
+    f.stockDraft.original = {id:"original"};
+    f.render();
+    await f.button().props.onPress();
+    assert.deepEqual(f.writes[0][5].inventory, {stock:[], original:f.stockDraft.original});
+    f.hooks.unmount();
+    cases++;
+  }
   {
     const f = fixture();
     await f.ready();

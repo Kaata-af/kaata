@@ -9,6 +9,7 @@ async function main() {
     CREATE TABLE vault_members_mirror (vault_id TEXT, account_id TEXT, accepted_at INTEGER, revoked_at INTEGER);
     CREATE TABLE sync_state (vault_id TEXT, last_push_at INTEGER, last_pull_at INTEGER);
     CREATE TABLE book_transactions (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
+    CREATE TABLE book_inventory (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
     CREATE TABLE event_log (vault_id TEXT, server_acked_at INTEGER, tombstone_reason TEXT);
     CREATE TABLE tab_links (tab_id TEXT, vault_id TEXT, closed_at INTEGER);
     CREATE TABLE tab_outbox (tab_id TEXT, vault_id TEXT);
@@ -122,6 +123,9 @@ async function main() {
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
   db.exec("DELETE FROM book_transactions WHERE problem IS NOT NULL");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
+  db.exec("INSERT INTO book_inventory VALUES ('owned','me','new product',NULL)");
+  assert.equal((await status.readBackupStatus()).cloudUpToDate,false);
+  db.exec("DELETE FROM book_inventory");
   db.exec("INSERT INTO tab_outbox VALUES ('tab','joined')");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
   account = null;

@@ -76,6 +76,7 @@ function rowFixture(kind: "contact" | "tally") {
     },
     "@expo/vector-icons": { Ionicons: "Icon" },
     "./Button": { Button: "Button" },
+    "./EntryStock": { EntryStock: "EntryStock" },
     "./InitialAvatar": { InitialAvatar: "InitialAvatar" },
     "./SelectionMark": { SelectionMark: "SelectionMark" },
     "./SharedAccountBadge": { SharedAccountBadge: "SharedAccountBadge" },

@@ -26,8 +26,22 @@ async function main() {
       INSERT INTO tab_settlements VALUES('cleared','tab',1700000000000);
       CREATE TABLE tally_notes(id, vault_id, relationship_id, note, created_at, removed_at, number_text);
       CREATE TABLE book_transactions(id,vault_id,confirmed,pending,problem);
+      CREATE TABLE book_inventory(id,vault_id,kind,confirmed,pending,event_id);
+      CREATE TABLE event_log(event_id,vault_id,rejected_at,server_acked_at);
+      CREATE TABLE credit_admission_intents(event_id,vault_id,status);
+      CREATE TABLE tab_outbox(id,vault_id,op);
+      CREATE TABLE tab_failed_ops(id,vault_id,op);
+      INSERT INTO book_inventory VALUES ('sku','shop','product',NULL,
+        '{"name":"Flour","sku":"F","category":"Food","unit":"kg","opening_milli":10000,"low_milli":1000,"currency":"AFN","price_minor":5000,"cost_minor":4400,"archived":false}',NULL);
+      INSERT INTO book_inventory VALUES ('private','shop','private',NULL,
+        '{"direction":"out","voided":false,"stock":[{"product_id":"sku","qty_milli":1250}]}',NULL);
+      INSERT INTO book_inventory VALUES ('deleted','shop','private',NULL,
+        '{"direction":"out","voided":false,"stock":[{"product_id":"sku","qty_milli":100}]}',NULL);
+      INSERT INTO book_inventory VALUES ('adjust','shop','adjustment',NULL,
+        '{"product_id":"sku","delta_milli":500}',NULL);
+      ALTER TABLE book_inventory ADD COLUMN prior TEXT NOT NULL DEFAULT '[]';
       INSERT INTO book_transactions VALUES ('sale','shop',NULL,
-        '{"date":"2026-12-16","kind":"sale","amount_minor":2901,"currency":"AFN","category":"Tea","note":"=test","deleted":false}',NULL);
+        '{"date":"2026-12-16","kind":"sale","amount_minor":2901,"currency":"AFN","category":"Tea","note":"=test","deleted":false,"stock":[{"product_id":"sku","qty_milli":2000}]}',NULL);
       INSERT INTO book_transactions VALUES ('removed','shop','{"kind":"expense","deleted":true}',NULL,NULL);
       INSERT INTO tally_notes VALUES('note','shop','contact','Check with Ahmad',1700000000000,NULL,'5.00');
     `);
@@ -51,6 +65,7 @@ async function main() {
       /"2026-12-16","sale","In",29.01,"AFN","Tea","'=test","pending"/,
     );
     assert.doesNotMatch(strFromU8(members["Transactions.csv"]), /removed/);
+    assert.match(strFromU8(members["Inventory.csv"]), /"Flour","F","Food","kg",7.25,1,"AFN",50,44/);
     assert.match(strFromU8(members["Read me.txt"]), /unencrypted/);
     assert.match(strFromU8(members["Read me.txt"]), /excludes photos and voice notes/);
     const rawDb = new Database(Buffer.from(members["Kaata.sqlite3"]));

@@ -207,6 +207,7 @@ async function assertPrivateGroupWrite(relationshipId: string, vaultId: string, 
 
 export async function appendEntryCreated(args: {
   media?: import("./tally-media").PreparedMedia;
+  saveStock?: (tx:SQLiteTx,id:string,kind:"private",ms:number,eventId:string)=>Promise<void>;
   relationshipId: string;
   type: EntryType;
   amountAfn: number;
@@ -270,7 +271,10 @@ export async function appendEntryCreated(args: {
 
   const result = await applyEvent(event, {
     origin: "local",
-    onLocalAdmission: args.media && ((tx) => args.media!(tx, vaultId, entryId, null)),
+    onLocalAdmission: (args.media || args.saveStock) && (async (tx) => {
+      await args.media?.(tx,vaultId,entryId,null);
+      await args.saveStock?.(tx,entryId,"private",occurredAtMs,eventId);
+    }),
     preflightAbort: async (tx) => {
       const latestBoundary = await assertPrivateGroupWrite(args.relationshipId, vaultId, tx);
       if (recordedAtMs <= latestBoundary)
@@ -457,6 +461,7 @@ export class SettleNotZeroError extends Error {
 
 export async function appendEntryAmended(args: {
   entryId: string;
+  saveStock?: (tx: SQLiteTx, eventId: string) => Promise<void>;
   changes: Partial<{
     amount_afn: number;
     note: string | null;
@@ -536,6 +541,7 @@ export async function appendEntryAmended(args: {
 
   const result = await applyEvent(event, {
     origin: "local",
+    onLocalAdmission: args.saveStock && ((tx) => args.saveStock!(tx, eventId)),
     // Inside-tx re-check: if the target entry became deleted between the
     // pre-flight SELECT above and the tx open, abort without inserting the
     // event_log row.

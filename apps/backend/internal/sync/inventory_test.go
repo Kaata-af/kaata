@@ -1,0 +1,351 @@
+package sync
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/matee/kaata-backend/internal/auth"
+)
+
+func sampleProduct() inventoryInput {
+	return inventoryInput{MutationID: uuid.NewString(), inventoryFields: inventoryFields{
+		inventoryProduct: &inventoryProduct{Name: "Rice", SKU: "Rice-001", Category: "Groceries", Unit: "kg", Currency: "AFN",
+			PriceMinor: 15000, CostMinor: 9125, OpeningMilli: 12500, LowMilli: 3000},
+	}}
+}
+
+func TestInventoryTallyLinksAndLegacyReversals(t *testing.T) {
+	f := newM2Fixture(t)
+	ctx := t.Context()
+	book, owner := f.vaultID, f.ownerAcct
+	clerk, peer := f.seedAccount(t, "inventory-clerk@example.test"), f.seedAccount(t, "inventory-peer@example.test")
+	peerBook, productID, private, shared, tab, rel := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO vaults(vault_id,owner_account_id,name,currency) VALUES($1,$2,'Peer','AFN')`, peerBook, peer)
+	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at) VALUES($1,$2,'owner',$2,NOW()),($3,$4,'clerk',$5,NOW())`, peerBook, peer, book, clerk, owner)
+	event := func(seq int64, kind string, fields map[string]any) {
+		t.Helper()
+		raw, _ := json.Marshal(fields)
+		exec(`INSERT INTO events(event_id,vault_id,hlc_physical_ms,hlc_logical,hlc_device_id,device_id,account_id,event_type,target_id,relationship_id,payload,server_seq)
+    VALUES($1,$2,$3,0,$4,$4,$5,$6,$7,$8,$9::jsonb,$3)`, uuid.NewString(), book, seq, f.anchorDeviceID, clerk, kind, private, rel, raw)
+	}
+	write := func(vault, actor, kind, id string, in inventoryInput, want error) inventoryRecord {
+		t.Helper()
+		out, err := f.svc.inventory(ctx, vault, actor, f.anchorDeviceID, kind, id, 0, &in)
+		if !errors.Is(err, want) {
+			t.Fatalf("%s write error %v want %v", kind, err, want)
+		}
+		if err != nil {
+			return inventoryRecord{}
+		}
+		return out.(inventoryRecord)
+	}
+	read := func(vault, actor string, after int64) []inventoryRecord {
+		t.Helper()
+		out, err := f.svc.inventory(ctx, vault, actor, f.anchorDeviceID, "", "", after, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(inventoryPage).Records
+	}
+	write(book, owner, "product", productID, sampleProduct(), nil)
+	link := inventoryInput{MutationID: uuid.NewString(), inventoryFields: inventoryFields{Date: "2026-12-16",
+		inventoryTally: &inventoryTally{Direction: "out", Stock: stockLines{{productID, 1000, 15000}}}}}
+	write(book, clerk, "private", private, link, errInventoryParentMissing)
+	event(1, EventEntryCreated, map[string]any{"entry_id": private, "relationship_id": rel, "type": "debt", "amount_afn": 150, "occurred_at_ms": 1})
+	link.Direction = "in"
+	write(book, clerk, "private", private, link, errInventoryConflict)
+	link.Direction = "out"
+	for range 2 {
+		result := write(book, clerk, "private", private, link, nil)
+		if result.Revision != 2 {
+			t.Fatalf("duplicate movement %v", result)
+		}
+	}
+	link.BaseRevision = 2
+	link.MutationID = uuid.NewString()
+	link.Stock[0].Quantity = 1500
+	write(book, clerk, "private", private, link, errInventoryDenied)
+	write(book, owner, "private", private, link, nil)
+	event(2, EventEntryAmended, map[string]any{"changes": map[string]any{"type": "payment"}})
+	updated := read(book, clerk, 3)
+	if len(updated) != 1 || updated[0].Direction != "in" || updated[0].Voided || updated[0].Stock[0].Quantity != 1500 {
+		t.Fatalf("direction change not applied %+v", updated)
+	}
+	event(3, EventEntryDeleted, map[string]any{})
+	write(book, owner, "private", private, link, errInventoryConflict)
+	drop := read(book, owner, 4)
+	if len(drop) != 1 || !drop[0].Voided || drop[0].ID != private {
+		t.Fatalf("private deletion not applied %+v", drop)
+	}
+
+	exec(`INSERT INTO tabs(id,currency) VALUES($1,'AFN')`, tab)
+	for _, p := range []struct{ role, vault, account string }{{"a", book, owner}, {"b", peerBook, peer}} {
+		exec(`INSERT INTO tab_parties(tab_id,role,token_hash,account_id,vault_id,relationship_id,joined_at,linked_at_ms,history_order)
+ VALUES($1,$2,$3,$4,$5,$6,NOW(),1,nextval('tab_party_history_order_seq'))`, tab, p.role, uuid.NewString(), p.account, p.vault, uuid.NewString())
+	}
+	exec(`INSERT INTO tab_entries(id,tab_id,seq,rev,created_by,direction,amount_minor,occurred_at_ms,status,author_account_id,author_evidence_account_id)
+  VALUES($1,$2,1,1,'a','b_to_a',15000,1,'pending',$3,$3)`, shared, tab, owner)
+	link.BaseRevision = 0
+	link.MutationID = uuid.NewString()
+	write(peerBook, peer, "shared", shared, link, errInventoryDenied)
+	write(book, owner, "shared", shared, link, errInventoryConflict)
+	link.Direction = "in"
+	write(book, clerk, "shared", shared, link, errInventoryDenied)
+	saved := write(book, owner, "shared", shared, link, nil)
+	if got := read(peerBook, peer, 0); len(got) != 0 {
+		t.Fatalf("peer saw inventory %+v", got)
+	}
+	void := uuid.NewString()
+	exec(`INSERT INTO tab_entries(id,tab_id,seq,rev,created_by,direction,amount_minor,occurred_at_ms,status,kind,voids_entry_id)
+ VALUES($1,$2,2,2,'a','a_to_b',15000,2,'accepted','void',$3)`, void, tab, shared)
+	exec(`UPDATE tab_entries SET voided_by_entry_id=$2 WHERE id=$1`, shared, void)
+	write(book, owner, "shared", shared, link, errInventoryConflict)
+	restored := read(book, clerk, saved.Revision)
+	if len(restored) != 1 || restored[0].Kind != "shared" || !restored[0].Voided || restored[0].ID != shared {
+		t.Fatalf("shared void missed %+v", restored)
+	}
+}
+
+func TestInventoryWire(t *testing.T) {
+	product := sampleProduct()
+	item := uuid.NewString()
+	valid := []struct {
+		kind string
+		in   inventoryInput
+	}{
+		{"product", product},
+		{"adjustment", inventoryInput{MutationID: uuid.NewString(), inventoryFields: inventoryFields{
+			inventoryAdjustment: &inventoryAdjustment{ProductID: item, DeltaMilli: -1, Note: "Spillage"}, Date: "2024-02-29"}}},
+		{"private", inventoryInput{MutationID: uuid.NewString(), inventoryFields: inventoryFields{
+			inventoryTally: &inventoryTally{Direction: "out", Stock: stockLines{{item, 1, 999999999999}}}, Date: "2025-12-31"}}},
+		{"shared", inventoryInput{BaseRevision: 1, MutationID: uuid.NewString(), inventoryFields: inventoryFields{
+			inventoryTally: &inventoryTally{Direction: "in", Stock: stockLines{}}, Date: "9999-12-31"}}},
+	}
+	for _, test := range valid {
+		raw, _ := json.Marshal(test.in)
+		got, ok := parseInventory(test.kind, raw)
+		wire, _ := json.Marshal(got)
+		if !ok || !bytes.Equal(raw, wire) {
+			t.Fatalf("invalid %s round trip: %s => %s", test.kind, raw, wire)
+		}
+		if _, ok := parseInventory(test.kind, append(raw, '0')); ok {
+			t.Fatal("accepted trailing bytes")
+		}
+	}
+	for _, test := range []struct {
+		variant int
+		key     string
+		value   any
+	}{
+		{0, "name", " "}, {0, "sku", strings.Repeat("x", 51)}, {0, "unit", nil},
+		{0, "opening_milli", -1}, {0, "low_milli", 1000000000}, {0, "price_minor", 0.5}, {0, "cost_minor", 1000000000000},
+		{0, "currency", "usd"}, {0, "archived", 1}, {0, "account_id", uuid.NewString()}, {0, "base_revision", -1},
+		{1, "delta_milli", 0}, {1, "delta_milli", -1000000000}, {1, "note", "  "}, {1, "date", "2025-02-29"}, {1, "base_revision", 1},
+		{2, "direction", "gave"}, {2, "voided", true}, {2, "stock", stockLines{}}, {2, "date", "1899-12-31"},
+		{2, "stock", stockLines{{item, 1, 1}, {item, 2, 1}}}, {2, "stock", stockLines{{item, 0, 1}}},
+		{2, "stock", stockLines{{item, 1, -1}}}, {2, "stock", stockLines{{item, 1000000000, 1}}},
+		{2, "stock", []any{map[string]any{"product_id": item, "qty_milli": 1}}},
+		{3, "stock", nil}, {3, "mutation_id", "bad"},
+	} {
+		example := valid[test.variant]
+		raw, _ := json.Marshal(example.in)
+		var fields map[string]any
+		_ = json.Unmarshal(raw, &fields)
+		fields[test.key] = test.value
+		raw, _ = json.Marshal(fields)
+		if _, ok := parseInventory(example.kind, raw); ok {
+			t.Errorf("accepted malformed %s %s", example.kind, raw)
+		}
+	}
+
+	sale := validTransaction()
+	for i := 0; i < 50; i++ {
+		sale.Stock = append(sale.Stock, stockLine{uuid.NewString(), 1, 0})
+	}
+	raw, _ := json.Marshal(sale)
+	if got, ok := parseTransaction(raw); !ok || !slices.Equal(got.Stock, sale.Stock) {
+		t.Fatal("valid sale lines rejected")
+	}
+	if _, ok := parseTransaction(bytes.Replace(raw, []byte(`"qty_milli":1`), []byte(`"qty_milli":2,"qty_milli":1`), 1)); ok {
+		t.Fatal("accepted duplicate quantity")
+	}
+	sale.Stock = append(sale.Stock, stockLine{uuid.NewString(), 1, 0})
+	raw, _ = json.Marshal(sale)
+	if _, ok := parseTransaction(raw); ok {
+		t.Fatal("accepted too many lines")
+	}
+	sale.Stock = sale.Stock[:1]
+	sale.Kind = "expense"
+	raw, _ = json.Marshal(sale)
+	if _, ok := parseTransaction(raw); ok {
+		t.Fatal("an expense must not consume stock")
+	}
+}
+
+func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
+	f := newM2Fixture(t)
+	ctx := t.Context()
+	owner, book := f.ownerAcct, f.vaultID
+	viewer := f.seedAccount(t, "inventory-view@example.test")
+	clerk := f.seedAccount(t, "inventory-staff@example.test")
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at)
+ VALUES ($1,$2,'viewer',$4,NOW()),($1,$3,'clerk',$4,NOW())`, book, viewer, clerk, owner)
+	router := chi.NewRouter()
+	router.Use(auth.RequireSession(testJWTSecret))
+	h := NewHandler(f.svc)
+	router.Get("/{vault_id}/inventory", h.Inventory)
+	router.Put("/{vault_id}/inventory/{kind}/{id}", h.Inventory)
+	request := func(want int, actor, path string, body *inventoryInput) []byte {
+		t.Helper()
+		method := "GET"
+		if body != nil {
+			method = "PUT"
+		}
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, "/"+book+"/inventory"+path, bytes.NewReader(raw))
+		if actor != "" {
+			token, err := auth.SignSession(testJWTSecret, actor, uuid.NewString(), "google", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s got %d want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		if want == 200 && w.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatal("public inventory cache")
+		}
+		return w.Body.Bytes()
+	}
+	product, id := sampleProduct(), uuid.NewString()
+	path := "/product/" + id
+	request(401, "", "", nil)
+	request(400, viewer, "?after=-1", nil)
+	request(403, viewer, path, &product)
+	request(403, clerk, path, &product)
+	for range 2 {
+		if raw := request(200, owner, path, &product); !bytes.Contains(raw, []byte(`"opening_milli":12500`)) {
+			t.Fatalf("flattened product: %s", raw)
+		}
+	}
+	duplicate := sampleProduct()
+	duplicate.SKU = "RICE-001"
+	request(409, owner, "/product/"+uuid.NewString(), &duplicate)
+	product.BaseRevision = 1
+	product.MutationID = uuid.NewString()
+	product.OpeningMilli++
+	request(409, owner, path, &product)
+	product.OpeningMilli--
+	product.Unit = "bag"
+	request(409, owner, path, &product)
+	product.Unit = "kg"
+
+	adjust := inventoryInput{MutationID: uuid.NewString(), inventoryFields: inventoryFields{
+		inventoryAdjustment: &inventoryAdjustment{ProductID: id, Note: "Physical count", DeltaMilli: 500}, Date: "2026-02-12"}}
+	adjustPath := "/adjustment/" + uuid.NewString()
+	request(403, clerk, adjustPath, &adjust)
+	request(200, owner, adjustPath, &adjust)
+	request(200, owner, adjustPath, &adjust)
+	adjust.DeltaMilli = 100
+	request(409, owner, adjustPath, &adjust)
+	adjust.MutationID = uuid.NewString()
+	request(409, owner, adjustPath, &adjust)
+	adjust.ProductID = uuid.NewString()
+	request(404, owner, "/adjustment/"+uuid.NewString(), &adjust)
+	raw := request(200, viewer, "?after=1", nil)
+	var page struct {
+		Records []struct {
+			Kind     string `json:"kind"`
+			Revision int64  `json:"revision"`
+			Delta    int64  `json:"delta_milli"`
+		} `json:"records"`
+		Permissions []string `json:"permissions"`
+	}
+	if json.Unmarshal(raw, &page) != nil || len(page.Records) != 1 || page.Records[0].Kind != "adjustment" ||
+		page.Records[0].Revision != 2 || page.Records[0].Delta != 500 || page.Permissions == nil || len(page.Permissions) != 0 {
+		t.Fatalf("bad page %s", raw)
+	}
+	role := uuid.NewString()
+	exec(`INSERT INTO vault_custom_roles(id,vault_id,name,base_role,permissions,hide_totals)
+ VALUES($1,$2,'Restricted','clerk',ARRAY['entry.create'],true)`, role, book)
+	exec(`UPDATE vault_members SET custom_role_id=$3 WHERE vault_id=$1 AND account_id=$2`, book, clerk, role)
+	request(403, clerk, "", nil)
+
+	txID := uuid.NewString()
+	write := func(in transactionInput, want error) bookTransaction {
+		t.Helper()
+		result, err := f.svc.bookTransactions(ctx, book, owner, f.anchorDeviceID, txID, 0, &in)
+		if !errors.Is(err, want) {
+			t.Fatalf("transaction error %v want %v", err, want)
+		}
+		if err != nil {
+			return bookTransaction{}
+		}
+		return result.(bookTransaction)
+	}
+	sale := validTransaction()
+	sale.Stock = stockLines{{uuid.NewString(), 1500, 15000}}
+	write(sale, errStockProductMissing)
+	sale.Stock[0].ProductID = id
+	write(sale, nil)
+	write(sale, nil)
+	legacy := sale
+	legacy.Stock = nil
+	legacy.BaseRevision = 1
+	legacy.MutationID = uuid.NewString()
+	legacy.Kind = "purchase"
+	write(legacy, errTransactionConflict)
+	legacy.Kind = "sale"
+	legacy.Note = "Revised price"
+	if saved := write(legacy, nil); saved.Revision != 2 || !slices.Equal(saved.Stock, sale.Stock) {
+		t.Fatalf("legacy edit lost stock %+v", saved)
+	}
+	write(legacy, nil)
+	product.Archived = true
+	request(200, owner, path, &product)
+	edit := legacy
+	edit.BaseRevision = 2
+	edit.MutationID = uuid.NewString()
+	edit.Stock = stockLines{{id, 1600, 15000}}
+	write(edit, errInventoryConflict)
+	edit.Stock[0].Quantity = 1500
+	edit.Stock[0].UnitMinor = 14500
+	write(edit, nil)
+	remove := edit
+	remove.Deleted = true
+	remove.MutationID = uuid.NewString()
+	remove.BaseRevision = 3
+	remove.Stock = nil
+	write(remove, nil)
+	write(remove, nil)
+	result, err := f.svc.bookTransactions(ctx, book, owner, f.anchorDeviceID, "", 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := result.(transactionPage).Transactions
+	if len(rows) != 1 || rows[0].Revision != 4 || !rows[0].Deleted || !slices.Equal(rows[0].Stock, edit.Stock) {
+		t.Fatalf("an old-client deletion must neutralize the whole movement: %+v", rows)
+	}
+}

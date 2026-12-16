@@ -219,6 +219,7 @@ export function PersonPane({
       {isShared && !limited ? (
         <SharedTallies
           ledger={ledger}
+          onPendingChange={onPendingChange}
           person={person}
           online={ready}
           refreshKey={sharedRefreshVersion}

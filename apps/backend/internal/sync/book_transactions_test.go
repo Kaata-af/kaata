@@ -32,7 +32,7 @@ func TestTransactionWireFormat(t *testing.T) {
 		in.Date = []string{"1900-01-01", "9999-12-31", "2024-02-29", "2026-01-01"}[i]
 		in.Category, in.Note = strings.Repeat("خ", 60), strings.Repeat("🎁", 500)
 		raw, err := json.Marshal(in)
-		if got, ok := parseTransaction(raw); err != nil || !ok || got != in {
+		if got, ok := parseTransaction(raw); err != nil || !ok || got.BaseRevision != in.BaseRevision || !got.transactionChange.equal(in.transactionChange) {
 			t.Fatalf("valid transaction rejected for %s: %v", kind, err)
 		}
 	}
@@ -133,7 +133,7 @@ func TestTransactionsDoNotChangeTalliesAndEnforceCurrentAccess(t *testing.T) {
 	for range 2 {
 		var sale bookTransaction
 		do(200, clerk, path, &create, &sale)
-		if sale.ID != id || sale.Revision != 1 || sale.transactionChange != create.transactionChange {
+		if sale.ID != id || sale.Revision != 1 || !sale.transactionChange.equal(create.transactionChange) {
 			t.Fatalf("sale retry %+v", sale)
 		}
 	}
@@ -159,7 +159,7 @@ func TestTransactionsDoNotChangeTalliesAndEnforceCurrentAccess(t *testing.T) {
 	do(403, clerk, "/"+uuid.NewString(), &create, nil)
 	var saved bookTransaction
 	do(200, owner, path, &edit, &saved)
-	if saved.Revision != 2 || saved.transactionChange != edit.transactionChange {
+	if saved.Revision != 2 || !saved.transactionChange.equal(edit.transactionChange) {
 		t.Fatalf("edited purchase %+v", saved)
 	}
 	stale := edit
@@ -177,7 +177,8 @@ func TestTransactionsDoNotChangeTalliesAndEnforceCurrentAccess(t *testing.T) {
 	edit.BaseRevision, edit.MutationID = 3, uuid.NewString()
 	do(409, owner, path, &edit, nil)
 	do(200, owner, "?after=1", nil, &page)
-	if saved.Revision != 3 || !saved.Deleted || !slices.Equal(page.Transactions, []bookTransaction{saved}) ||
+	if saved.Revision != 3 || !saved.Deleted || len(page.Transactions) != 1 || page.Transactions[0].ID != saved.ID ||
+		page.Transactions[0].Revision != saved.Revision || !page.Transactions[0].transactionChange.equal(saved.transactionChange) ||
 		!slices.Equal(page.Permissions, []string{"entry.create", "entry.amend", "entry.delete"}) {
 		t.Fatalf("expected only latest tombstone %+v", page)
 	}

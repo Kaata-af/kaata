@@ -6,6 +6,8 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { compileUI } from "./ui-fixture";
 import { Mutex } from "../util/mutex";
 import * as model from "../transaction-model";
+import * as inventory from "../inventory-model";
+import * as inventoryState from "../inventory-state";
 import { transactionCopy } from "../transaction-copy";
 import {
   formatTransactionAmount,
@@ -69,6 +71,18 @@ async function main() {
   )?.[0];
   assert.ok(schema);
   sql.exec(schema);
+  const stockSchema = readFileSync(require.resolve("../db"), "utf8").match(
+    /CREATE TABLE IF NOT EXISTS book_inventory [^`]+/,
+  )?.[0];
+  assert.ok(stockSchema);
+  sql.exec(stockSchema);
+  sql.exec(`CREATE TABLE entries(id,vault_id,type,is_deleted);
+    CREATE TABLE event_log(event_id,vault_id,target_id,event_type,rejected_at,server_acked_at);
+    CREATE TABLE credit_admission_intents(event_id,vault_id,status);
+    CREATE TABLE tab_entries(id,tab_id,voided_by_entry_id,local_pending,local_action_pending);
+    CREATE TABLE tab_links(tab_id,vault_id);
+    CREATE TABLE tab_outbox(id,vault_id,op);
+    CREATE TABLE tab_failed_ops(id,vault_id,op);`);
   sql.exec("CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT)");
   const db = {
     runAsync: async (query: string, ...args: SQLInputValue[]) => sql.prepare(query).run(...args),
@@ -112,8 +126,10 @@ async function main() {
     },
     "./transaction-model": model,
   };
+  const inventoryStore = {};
   const store = compileUI("../transaction-store", {
     ...common,
+    "./inventory-store": inventoryStore,
     "expo-crypto": { randomUUID },
     "./projection": { applyEventMutex: new Mutex() },
     "./limited-access": { restrictedVisibility: () => false },
@@ -124,6 +140,16 @@ async function main() {
     },
     "./vault-roles": require("../vault-roles"),
   });
+  const stock = Object.assign(
+    inventoryStore,
+    compileUI("../inventory-store", {
+      ...common,
+      "expo-crypto": { randomUUID },
+      "./transaction-store": store,
+      "./inventory-model": inventory,
+      "./inventory-state": inventoryState,
+    }),
+  );
   const write = (
     edit: model.TransactionInput | "delete" | "discard",
     original?: model.BookTransaction,
@@ -138,9 +164,18 @@ async function main() {
       ...common,
       "./api": { getBackendUrl: async () => "https://fixture.invalid" },
       "./transaction-store": store,
+      "./inventory-model": inventory,
+      "./inventory-store": stock,
     },
     {
       fetch: async (url: string, init: RequestInit) => {
+        const stockEndpoint = "https://fixture.invalid/v1/vaults/" + vault + "/inventory";
+        if (url.startsWith(stockEndpoint + "?"))
+          return Response.json({
+            records: [],
+            has_more: false,
+            permissions: ["entry.create", "entry.amend"],
+          });
         const endpoint = "https://fixture.invalid/v1/vaults/" + vault + "/transactions";
         assert.ok(url.startsWith(endpoint));
         if (init.method === "GET") {
@@ -205,8 +240,129 @@ async function main() {
     await sync.syncTransactions(vault);
     assert.equal((await rows()).length, 0);
     assert.equal(puts, 3);
+    const product = {
+      kind: "product",
+      name: "Rice",
+      sku: "R",
+      unit: "kg",
+      category: "Food",
+      opening_milli: 10000,
+      currency: "AFN",
+      price_minor: 1000,
+      cost_minor: 800,
+      low_milli: 2000,
+      archived: false,
+    };
+    await stock.saveInventory(session, vault, product);
+    await assert.rejects(stock.saveInventory(session, vault, { ...product, sku: "r" }));
+    const view = async () => {
+      const snapshot = await store.readTransactions(session, vault, true);
+      return inventory.inventoryView(snapshot.inventory, snapshot.rows);
+    };
+    const [rice] = (await view()).products;
+    const onHand = async () => (await view()).products[0].on_hand_milli;
+    const line = { product_id: rice.id, qty_milli: 1500, unit_minor: rice.price_minor };
+    await write({ ...sale, stock: [line] });
+    assert.equal(await onHand(), 8500);
+    await write({ ...sale, note: "price only" }, (await rows())[0]);
+    assert.equal(await onHand(), 8500);
+    await write({ ...sale, stock: [{ ...line, qty_milli: 2500 }] }, (await rows())[0]);
+    assert.equal(await onHand(), 7500);
+    await write({ ...sale, kind: "purchase", stock: [line] }, (await rows())[0]);
+    assert.equal(await onHand(), 11500);
+    await write({ ...sale, stock: [] }, (await rows())[0]);
+    assert.equal(await onHand(), 10000);
+    await write("delete", (await rows())[0]);
+    await stock.saveInventory(session, vault, {
+      kind: "adjustment",
+      product_id: rice.id,
+      delta_milli: -500,
+      note: "Damage",
+      date: sale.date,
+    });
+    assert.equal(await onHand(), 9500);
+    const entry = randomUUID(),
+      event = randomUUID();
+    sql.prepare("INSERT INTO entries VALUES (?,?,'debt',0)").run(entry, vault);
+    sql
+      .prepare("INSERT INTO event_log VALUES (?,?,?,'entry_created',NULL,NULL)")
+      .run(event, vault, entry);
+    const attach = () =>
+      stock.saveTallyInventory(
+        db,
+        vault,
+        session,
+        entry,
+        "private",
+        "debt",
+        sale.date,
+        { stock: [line] },
+        false,
+        event,
+      );
+    await assert.rejects(
+      db.withTransactionAsync(async () => {
+        await attach();
+        throw new Error("aborted");
+      }),
+    );
+    assert.equal(await onHand(), 9500);
+    await attach();
+    assert.equal(await onHand(), 8000);
+    sql.prepare("INSERT INTO credit_admission_intents VALUES (?,?,'pending')").run(event, vault);
+    assert.equal(await onHand(), 9500, "credit holds do not sell goods");
+    sql.exec("DELETE FROM credit_admission_intents");
+    const amendment = randomUUID();
+    sql
+      .prepare("INSERT INTO event_log VALUES (?,?,?,'entry_amended',NULL,NULL)")
+      .run(amendment, vault, entry);
+    const original = (await store.readTransactions(session, vault, true)).inventory.find(
+      (item: inventory.InventoryRow) => item.kind === "private",
+    );
+    await stock.saveTallyInventory(
+      db,
+      vault,
+      session,
+      entry,
+      "private",
+      "debt",
+      sale.date,
+      { stock: [{ ...line, qty_milli: 3000 }], original },
+      true,
+      amendment,
+    );
+    assert.equal(await onHand(), 6500);
+    sql.prepare("UPDATE event_log SET rejected_at=1 WHERE event_id=?").run(amendment);
+    assert.equal(
+      await onHand(),
+      8000,
+      "a refused second edit restores the original offline stock quantity",
+    );
+    sql.exec("UPDATE entries SET is_deleted=1");
+    assert.equal(await onHand(), 9500, "deleting a loan restores units");
+    sql.exec("UPDATE entries SET is_deleted=0");
+    sql.exec("UPDATE event_log SET rejected_at=1");
+    assert.equal(await onHand(), 9500, "a refused loan has no effect");
+    const shared = randomUUID();
+    sql.prepare("INSERT INTO tab_links VALUES ('t',?)").run(vault);
+    sql.prepare("INSERT INTO tab_entries VALUES (?,'t',NULL,1,0)").run(shared);
+    await stock.saveTallyInventory(
+      db,
+      vault,
+      session,
+      shared,
+      "shared",
+      "payment",
+      sale.date,
+      { stock: [line] },
+      false,
+    );
+    assert.equal(await onHand(), 11000);
+    sql.exec("UPDATE tab_entries SET voided_by_entry_id='void'");
+    assert.equal(await onHand(), 9500, "voids reverse received stock");
     role = "viewer";
     await assert.rejects(write(sale));
+    await assert.rejects(stock.saveInventory(session, vault, { ...product, sku: "X" }));
     role = "clerk";
     await write(sale);
     await assert.rejects(write("delete", (await rows())[0]));

@@ -17,7 +17,7 @@ import { notifyTransactions, subscribeTransactions, syncTransactions } from "./t
 export type { BookTransaction, TransactionInput } from "./transaction-model";
 type Snapshot = Awaited<ReturnType<typeof readTransactions>> & { onlineAccount: boolean };
 
-export function useTransactions() {
+export function useTransactions(includeInventory = false) {
   // Never carry an open form across a change of account or active Kaata.
   const [scope] = useState(() => ({
     vault: getActiveVaultIdSyncMaybe(),
@@ -50,7 +50,7 @@ export function useTransactions() {
     try {
       const session = await captureCurrentSession();
       if (!current()) throw new TransactionAccessError();
-      const result = await readTransactions(session, vault);
+      const result = await readTransactions(session, vault, includeInventory);
       if (run !== generation.current || !focused.current) return;
       if (!current()) throw new TransactionAccessError();
       setSnapshot({ ...result, onlineAccount: !!session.jwt && !!session.accountId });
@@ -62,7 +62,7 @@ export function useTransactions() {
       setUnavailable(error instanceof TransactionAccessError);
       setLoadingError(!(error instanceof TransactionAccessError));
     }
-  }, [vault, current]);
+  }, [vault, current, includeInventory]);
 
   const refresh = useCallback(async () => {
     if (!vault || !current()) return load();
@@ -151,6 +151,7 @@ export function useTransactions() {
   return {
     vaultId: vault,
     rows: data?.rows ?? [],
+    inventory: data?.inventory ?? [],
     ready: !!data,
     unavailable: !current() || unavailable,
     loadingError,

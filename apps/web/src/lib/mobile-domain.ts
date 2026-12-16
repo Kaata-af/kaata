@@ -29,3 +29,15 @@ export {
   type TransactionInput,
   type TransactionRecord,
 } from "../../../mobile/lib/transaction-model";
+export {
+  inventoryRecord,
+  inventoryView,
+  parseQuantity,
+  formatQuantity,
+  stockTotal,
+  type Product,
+  type InventoryInput,
+  type InventoryRecord,
+  type StockLine,
+  type Movement,
+} from "../../../mobile/lib/inventory-model";

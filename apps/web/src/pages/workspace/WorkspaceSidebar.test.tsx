@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { I18nProvider } from "../../lib/i18n";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
-function render(plan?: "trial" | "active", transactions?: boolean) {
+function render(plan?: "trial" | "active", transactions?: boolean, inventory?: boolean) {
   return renderToStaticMarkup(
     <I18nProvider>
       <MemoryRouter>
@@ -24,6 +24,7 @@ function render(plan?: "trial" | "active", transactions?: boolean) {
           transactions={
             transactions == null ? undefined : { active: transactions, onChange: () => {} }
           }
+          inventory={inventory == null ? undefined : { active: inventory, onOpen: () => {} }}
         />
       </MemoryRouter>
     </I18nProvider>,
@@ -36,6 +37,15 @@ test("transactions appear beside the ledger only when the book allows them", () 
   const current = render(undefined, true).match(/<a [^>]*aria-current="page"[^>]*>.*?<\/a>/g);
   assert.equal(current?.length, 1);
   assert.match(current[0], /Transactions/);
+});
+
+test("inventory stays hidden without access and is the only active link when selected", () => {
+  assert.doesNotMatch(render(), /Inventory/);
+  const current = render(undefined, false, true).match(
+    /<a [^>]*aria-current="page"[^>]*>.*?<\/a>/g,
+  );
+  assert.equal(current?.length, 1);
+  assert.match(current[0], /Inventory/);
 });
 
 test("Kaata Pro stays reachable while plan status loads and shows confirmed status inline", () => {

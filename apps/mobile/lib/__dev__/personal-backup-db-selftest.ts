@@ -40,7 +40,10 @@ const sharedInvitationDeclineMigration = "054_shared_invitation_decline";
 const sharedTabBindingsMigration = "055_shared_tab_bindings";
 const mediaMigration = "056_tally_media_outbox";
 const transactionMigration = "057_book_transactions";
+const inventoryMigration = "058_book_inventory";
 const dbSource = readFileSync(require.resolve("../db"), "utf8");
+const inventorySchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_inventory [^`]+/)?.[0];
+assert.ok(inventorySchema?.includes("book_inventory_pending"));
 const transactionSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_transactions [^`]+/)?.[0];
 assert.ok(transactionSchema?.includes("book_transactions_pending"));
 const mediaSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS tally_media_outbox [^`]+/)?.[0];
@@ -88,12 +91,15 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 57) {
+function fixture(name: string, account: string | null = null, schemaVersion = 58) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
   const raw = new Database(dbPath);
   raw.exec(schema(schemaVersion));
+  if (schemaVersion < 58)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(inventoryMigration);
+  else raw.exec(inventorySchema!);
   if (schemaVersion < 57)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(transactionMigration);
   else raw.exec(transactionSchema!);
@@ -233,6 +239,7 @@ CREATE INDEX idx_tally_notes_relationship ON tally_notes(vault_id,relationship_i
         "./db-tx": { DB_NAME: "kaata.db", getDb },
         "./drive-backup": require("../drive-backup"),
         "./transaction-model": require("../transaction-model"),
+        "./inventory-state": require("../inventory-state"),
         "./db-backup": {
           PERSONAL_BACKUP_EXPORT: "kaata.personal.export.db",
           PERSONAL_BACKUP_RESTORE_STAGE: "kaata.personal.restore.db",
@@ -379,6 +386,29 @@ async function main() {
   );
   source.sql("INSERT INTO tab_entries VALUES('shared-tally','shared','Shared history')");
   source.sql("INSERT INTO tally_notes VALUES('note-1',?,'person','Review this','12.500')", VAULT);
+  const product = JSON.stringify({
+    id: INSTALL,
+    mutation_id: TARGET,
+    revision: 0,
+    kind: "product",
+    name: "Tea",
+    sku: "T",
+    unit: "kg",
+    category: "Food",
+    currency: "AFN",
+    price_minor: 1900,
+    cost_minor: 1000,
+    opening_milli: 5000,
+    low_milli: 1000,
+    archived: false,
+  });
+  source.sql(
+    "INSERT INTO book_inventory(vault_id,kind,id,account_id,pending,sending) VALUES(?,'product',?,'',?,?)",
+    VAULT,
+    INSTALL,
+    product,
+    product,
+  );
   const sale = JSON.stringify({
     id: INSTALL,
     mutation_id: TARGET,
@@ -449,6 +479,11 @@ async function main() {
   assert.equal(await target.boot(), true, "reports a successfully installed backup");
   assert.equal(await target.boot(), false, "does not repeat the success on the next boot");
   ok(!target.rows("SELECT * FROM tally_media_outbox").length, "restoring never enqueues media");
+  assert.deepEqual(
+    target.rows("SELECT pending,sending,problem FROM book_inventory"),
+    [{ pending: product, sending: null, problem: "blocked" }],
+    "restore preserves stock but requires review before upload",
+  );
   assert.deepEqual(
     target.rows("SELECT pending,sending,problem FROM book_transactions"),
     [{ pending: sale, sending: null, problem: "blocked" }],
@@ -552,6 +587,12 @@ async function main() {
   await afterTransactions.module.stagePersonalBackupRestore(await exported(beforeTransactions));
   await afterTransactions.boot();
   ok(afterTransactions.rows("SELECT * FROM entries").length === 1, "schema56 restores on schema57");
+  const beforeStock = fixture("before-stock", null, 57);
+  beforeStock.seed();
+  const afterStock = fixture("stock");
+  await afterStock.module.stagePersonalBackupRestore(await exported(beforeStock));
+  await afterStock.boot();
+  ok(afterStock.rows("SELECT * FROM entries").length === 1, "schema57 restores on schema58");
   const withOnlySales = fixture("only-sales");
   withOnlySales.seed(false);
   withOnlySales.sql(
@@ -990,6 +1031,9 @@ async function main() {
   );
   for (const statement of [
     "DROP TABLE book_transactions",
+    "DROP TABLE book_inventory",
+    "DROP INDEX book_inventory_pending",
+    "DELETE FROM schema_migrations WHERE name='058_book_inventory'",
     "DROP INDEX book_transactions_pending",
     "DELETE FROM schema_migrations WHERE name='057_book_transactions'",
     "DROP TABLE tally_media_outbox",

@@ -34,8 +34,10 @@ async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
     const rows = await db.getAllAsync<CloudVaultRow>(
       `WITH mine(account_id) AS (SELECT value FROM json_each(?))
        SELECT v.id, v.name, s.last_push_at AS lastPushAt, v.archived_at IS NOT NULL AS archived,
-              EXISTS (SELECT 1 FROM book_transactions b WHERE b.vault_id=v.id
-                       AND b.account_id IN ('',?) AND b.pending IS NOT NULL) AS transactionsPending,
+              (EXISTS (SELECT 1 FROM book_transactions b WHERE b.vault_id=v.id
+                       AND b.account_id IN ('',?) AND b.pending IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM book_inventory b WHERE b.vault_id=v.id
+                       AND b.account_id IN ('',?) AND b.pending IS NOT NULL)) AS transactionsPending,
               (EXISTS (SELECT 1 FROM event_log e WHERE e.vault_id=v.id AND e.server_acked_at IS NULL
                          AND e.tombstone_reason IS NULL)
                OR EXISTS (SELECT 1 FROM tab_links t JOIN tab_outbox o ON o.tab_id=t.tab_id AND o.vault_id=t.vault_id
@@ -53,6 +55,7 @@ async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
                  SELECT 1 FROM vault_members_mirror m WHERE m.vault_id=v.id))
         ORDER BY archived, v.name COLLATE NOCASE, v.id`,
       candidates,
+      session.accountId,
       session.accountId,
       session.accountId,
     );

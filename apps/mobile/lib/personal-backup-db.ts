@@ -26,6 +26,7 @@ import {
 } from "./db-backup";
 import { buildLocalAccountId } from "./trust/account-id";
 import { decodeTransaction, type StoredTransaction } from "./transaction-model";
+import { decodeInventory, type StoredInventory } from "./inventory-state";
 export type PersonalBackupErrorCode =
   | "ownership"
   | "ownershipUnavailable"
@@ -53,6 +54,7 @@ const SHARED_INVITATION_DECLINE_SCHEMA = "054_shared_invitation_decline";
 const SHARED_TAB_BINDINGS_SCHEMA = "055_shared_tab_bindings";
 const TALLY_MEDIA_SCHEMA = "056_tally_media_outbox";
 const TRANSACTION_SCHEMA = "057_book_transactions";
+const INVENTORY_SCHEMA = "058_book_inventory";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MEMBER_ROLES = new Set(["manager", "editor", "clerk", "viewer"]);
 const TABLES = new Set([
@@ -65,6 +67,7 @@ const TABLES = new Set([
   "tally_notes",
   "tally_media_outbox",
   "book_transactions",
+  "book_inventory",
   "event_log",
   "vaults",
   "vault_members_mirror",
@@ -361,19 +364,22 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasSharedBindings = migrations.some((row) => row.name === SHARED_TAB_BINDINGS_SCHEMA);
   const hasMedia = migrations.some((row) => row.name === TALLY_MEDIA_SCHEMA);
   const hasTransactions = migrations.some((row) => row.name === TRANSACTION_SCHEMA);
-  const expectedMigrations = hasTransactions
-    ? 57
-    : hasMedia
-      ? 56
-      : hasSharedBindings
-        ? 55
-        : hasSharedInvitationDecline
-          ? 54
-          : hasTallyNoteNumbers
-            ? 53
-            : hasTallyNotes
-              ? 52
-              : 51;
+  const hasInventory = migrations.some((row) => row.name === INVENTORY_SCHEMA);
+  const expectedMigrations = hasInventory
+    ? 58
+    : hasTransactions
+      ? 57
+      : hasMedia
+        ? 56
+        : hasSharedBindings
+          ? 55
+          : hasSharedInvitationDecline
+            ? 54
+            : hasTallyNoteNumbers
+              ? 53
+              : hasTallyNotes
+                ? 52
+                : 51;
   if (
     migrations.length !== expectedMigrations ||
     !migrations.some((row) => row.name === ORIGINAL_SCHEMA) ||
@@ -382,6 +388,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasSharedBindings && !hasSharedInvitationDecline) ||
     (hasMedia && !hasSharedBindings) ||
     (hasTransactions && !hasMedia) ||
+    (hasInventory && !hasTransactions) ||
+    names.has("book_inventory") !== hasInventory ||
     names.has("book_transactions") !== hasTransactions ||
     names.has("tally_media_outbox") !== hasMedia ||
     names.has("tab_books") !== hasSharedBindings ||
@@ -417,6 +425,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       "idx_tab_failed_ops_scope",
     ]);
     const known = (await catalog(trusted))
+      .filter((row) => hasInventory || row.tbl_name !== "book_inventory")
       .filter((row) => hasTransactions || row.tbl_name !== "book_transactions")
       .filter((row) => hasMedia || row.tbl_name !== "tally_media_outbox")
       .filter((row) => hasTallyNotes || row.tbl_name !== "tally_notes")
@@ -434,7 +443,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasSharedInvitationDecline || name !== SHARED_INVITATION_DECLINE_SCHEMA)
           .filter((name) => hasSharedBindings || name !== SHARED_TAB_BINDINGS_SCHEMA)
           .filter((name) => hasMedia || name !== TALLY_MEDIA_SCHEMA)
-          .filter((name) => hasTransactions || name !== TRANSACTION_SCHEMA),
+          .filter((name) => hasTransactions || name !== TRANSACTION_SCHEMA)
+          .filter((name) => hasInventory || name !== INVENTORY_SCHEMA),
       )
     )
       fail("unsupported");
@@ -533,6 +543,16 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     if (hasMedia && (await count(db, "tally_media_outbox"))) fail("invalid");
     if (hasTransactions) {
       const owner = (await meta(db)).get("account_id") || "";
+      if (hasInventory) {
+        for (const row of await db.getAllAsync<StoredInventory>("SELECT * FROM book_inventory")) {
+          try {
+            decodeInventory(row);
+          } catch {
+            fail("invalid");
+          }
+          if (row.account_id !== "" && row.account_id !== owner) fail("invalid");
+        }
+      }
       for (const row of await db.getAllAsync<StoredTransaction>(
         "SELECT * FROM book_transactions",
       )) {
@@ -671,6 +691,7 @@ async function assertLedgerScope(db: DB, accountId: string | null): Promise<void
     "entries",
     "tally_notes",
     "book_transactions",
+    "book_inventory",
     "event_log",
     "shop_profile",
     "tab_links",
@@ -725,6 +746,10 @@ async function pruneJoinedVaults(
     `EXISTS (SELECT 1 FROM event_log e WHERE e.vault_id=v.id
              AND e.server_acked_at IS NULL AND e.tombstone_reason IS NULL)`,
   ];
+  if (names.has("book_inventory"))
+    pending.push(
+      "EXISTS (SELECT 1 FROM book_inventory b WHERE b.vault_id=v.id AND b.pending IS NOT NULL)",
+    );
   if (names.has("book_transactions"))
     pending.push(
       "EXISTS (SELECT 1 FROM book_transactions b WHERE b.vault_id=v.id AND b.pending IS NOT NULL)",
@@ -915,6 +940,7 @@ async function assertEmpty(db: DB, exporting = false): Promise<void> {
     "entries",
     "tally_notes",
     "book_transactions",
+    "book_inventory",
     "tab_links",
     "tab_entries",
     "tab_outbox",
@@ -1037,6 +1063,10 @@ async function sanitize(db: DB, target?: Meta): Promise<void> {
       await db.execAsync(
         "UPDATE book_transactions SET sending=NULL, problem=COALESCE(problem,'blocked') WHERE pending IS NOT NULL;",
       );
+    if (names.has("book_inventory"))
+      await db.execAsync(
+        "UPDATE book_inventory SET sending=NULL, problem=COALESCE(problem,'blocked') WHERE pending IS NOT NULL;",
+      );
     for (const key of TARGET_META) {
       const value = target.get(key);
       if (value !== undefined) await setMeta(db, key, value);
@@ -1132,6 +1162,7 @@ export async function createPersonalBackupSnapshot(
         const before =
           (await count(source, "event_log")) +
           (await count(source, "book_transactions")) +
+          (await count(source, "book_inventory")) +
           (await count(source, "entries")) +
           (await count(source, "relationships"));
         await SQLite.backupDatabaseAsync({ sourceDatabase: source, destDatabase: copy! });
@@ -1140,6 +1171,7 @@ export async function createPersonalBackupSnapshot(
         if (
           (await count(copy!, "event_log")) +
             (await count(copy!, "book_transactions")) +
+            (await count(copy!, "book_inventory")) +
             (await count(copy!, "entries")) +
             (await count(copy!, "relationships")) <
           before
@@ -1152,6 +1184,17 @@ export async function createPersonalBackupSnapshot(
         const coverage = await pruneJoinedVaults(copy!, copyScope);
         // A shared device may retain another account's draft. Only include
         // the shared server version in this owner's portable snapshot.
+        if ((await tables(copy!)).has("book_inventory")) {
+          await copy!.execAsync("PRAGMA secure_delete=ON;");
+          await copy!.runAsync(
+            "DELETE FROM book_inventory WHERE confirmed IS NULL AND account_id NOT IN ('',?)",
+            accountId ?? "",
+          );
+          await copy!.runAsync(
+            "UPDATE book_inventory SET pending=NULL,sending=NULL,problem=NULL,account_id='',event_id=NULL,prior='[]' WHERE account_id NOT IN ('',?)",
+            accountId ?? "",
+          );
+        }
         if ((await tables(copy!)).has("book_transactions")) {
           await copy!.execAsync("PRAGMA secure_delete=ON;");
           await copy!.runAsync(

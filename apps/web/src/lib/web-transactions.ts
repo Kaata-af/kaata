@@ -106,7 +106,8 @@ export function confirmsTransaction(saved: Transaction, change: TransactionChang
     saved.mutation_id === change.mutation_id &&
     saved.deleted === change.deleted &&
     saved.revision > change.base_revision &&
-    JSON.stringify(transactionInput(saved)) === JSON.stringify(transactionInput(change))
+    JSON.stringify(transactionInput({ ...saved, stock: saved.stock ?? [] })) ===
+      JSON.stringify(transactionInput({ ...change, stock: change.stock ?? [] }))
   );
 }
 

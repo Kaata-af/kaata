@@ -133,6 +133,7 @@ import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
 import { transactionCopy } from "../lib/transaction-copy";
+import { inventoryHomeCopy } from "../lib/inventory-copy";
 import { icon, TOUCH_MIN, typography } from "../lib/tokens";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
 import {
@@ -2396,32 +2397,38 @@ export default function HomeScreen() {
                         }
                       />
                       {showHomeExtras && activeVaultId && !isLimitedVault(activeVaultId) ? (
-                        <Pressable
-                          testID="home-transactions"
-                          accessibilityRole="button"
-                          accessibilityLabel={transactionCopy[locale].title}
-                          accessibilityHint={transactionCopy[locale].intro}
-                          disabled={!directionControlsEnabled}
-                          onPress={() => {
-                            if (isCurrentHome() && !isLimitedVault(activeVaultId))
-                              router.push("/transactions");
-                          }}
-                          style={({ pressed }) => [
-                            styles.transactionsLink, rowDir(isRTL),
-                            pressed && { backgroundColor: colors.bgMuted },
-                          ]}
-                        >
-                          <Ionicons name="receipt-outline" size={20} color={colors.textEmphasis} />
-                          <Text style={[styles.transactionsTitle, textDir(isRTL)]}>
-                            {transactionCopy[locale].title}
-                          </Text>
-                          {!largeText ? (
-                            <Text style={[styles.transactionsHint, textDir(isRTL)]} numberOfLines={1}>
-                              {locale === "en" ? "Sales & expenses" : locale === "fa" ? "فروش و مصارف" : "پلور او لګښتونه"}
-                            </Text>
-                          ) : null}
-                          <Ionicons name={isRTL ? "chevron-back" : "chevron-forward"} size={16} color={colors.textSubtle} />
-                        </Pressable>
+                        <View style={[styles.businessTools, largeText ? null : rowDir(isRTL)]}>
+                          {(["transactions", "inventory"] as const).map((tool) => {
+                            const inventory = tool === "inventory";
+                            const title = inventory ? inventoryHomeCopy[locale].title : transactionCopy[locale].title;
+                            const hint = inventory ? inventoryHomeCopy[locale].hint
+                              : locale === "en" ? "Sales & expenses" : locale === "fa" ? "فروش و مصارف" : "پلور او لګښتونه";
+                            return (
+                              <Pressable
+                                key={tool}
+                                testID={`home-${tool}`}
+                                accessibilityRole="button"
+                                accessibilityLabel={title}
+                                accessibilityHint={inventory ? hint : transactionCopy[locale].intro}
+                                disabled={!directionControlsEnabled}
+                                onPress={() => {
+                                  if (isCurrentHome() && !isLimitedVault(activeVaultId))
+                                    router.push(inventory ? "/inventory" : "/transactions");
+                                }}
+                                style={({ pressed }) => [
+                                  styles.transactionsLink, rowDir(isRTL), !largeText && { flex: 1 },
+                                  pressed && { backgroundColor: colors.bgMuted },
+                                ]}
+                              >
+                                <Ionicons name={inventory ? "cube-outline" : "receipt-outline"} size={20} color={colors.textEmphasis} />
+                                <View style={{ flex: 1 }}>
+                                  <Text style={[styles.transactionsTitle, textDir(isRTL)]}>{title}</Text>
+                                  <Text style={[styles.transactionsHint, textDir(isRTL)]}>{hint}</Text>
+                                </View>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
                       ) : null}
                       {canOfferPersonalBackup && activeVaultId ? (
                         <HomePersonalBackupOffer
@@ -3262,11 +3269,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgDefault,
   },
   navDivider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.borderDefault },
-  transactionsLink: {
-    minHeight: 44,
+  businessTools: {
     marginHorizontal: 16,
     marginBottom: 12,
-    paddingHorizontal: 12,
+    gap: 10,
+  },
+  transactionsLink: {
+    minHeight: 52,
+    paddingHorizontal: 10,
     paddingVertical: 8,
     gap: 8,
     alignItems: "center",
@@ -3274,8 +3284,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderDefault,
   },
-  transactionsTitle: { flex: 1, fontSize: 14, fontFamily: fonts.sansSemi, color: colors.textEmphasis },
-  transactionsHint: { flexShrink: 1, ...typography.bodySm, color: colors.textSubtle },
+  transactionsTitle: { fontSize: 14, fontFamily: fonts.sansSemi, color: colors.textEmphasis },
+  transactionsHint: { fontFamily: fonts.sansRegular, fontSize: 12, color: colors.textSubtle },
   customerContent: { flexGrow: 1, minHeight: 0 },
   localSearchLabel: {
     ...typography.bodySm,

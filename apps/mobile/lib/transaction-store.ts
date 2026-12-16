@@ -30,7 +30,7 @@ import {
 import { customRoleAllowsAction, readCachedCustomRole } from "./vault-custom-role-policy";
 import { canPerformAction, type VaultAction } from "./vault-roles";
 
-type Access = {
+export type Access = {
   owner: string;
   canCreate: boolean;
   canEdit: boolean;
@@ -45,7 +45,11 @@ const deniedKey = (vault: string, account: string) =>
 const permissionsKey = (vault: string, account: string) =>
   "book_transactions_permissions:" + vault + ":" + account;
 
-async function access(db: SQLiteTx, vault: string, session: SessionSnapshot): Promise<Access> {
+export async function bookAccess(
+  db: SQLiteTx,
+  vault: string,
+  session: SessionSnapshot,
+): Promise<Access> {
   const bound = await getAppMetaInTx(db, "account_id");
   const owner = session.accountId || bound || "";
   if (!transactionUUID.test(vault) || isLimitedVault(vault) || (bound && owner !== bound))
@@ -71,7 +75,7 @@ async function access(db: SQLiteTx, vault: string, session: SessionSnapshot): Pr
 
 // Share the ledger's writer mutex. Never hold a database or session lock
 // while waiting for the network. Recheck membership at each local boundary.
-async function store<T>(
+export async function withBookStore<T>(
   session: SessionSnapshot,
   vault: string,
   mode: "read" | "write" | "sync",
@@ -82,7 +86,7 @@ async function store<T>(
     const { applyEventMutex } = require("./projection") as typeof import("./projection");
     const db = await getDb();
     return applyEventMutex.runExclusive(async () => {
-      const caps = await access(db, vault, session);
+      const caps = await bookAccess(db, vault, session);
       if (
         mode !== "sync" &&
         (getActiveVaultIdSyncMaybe() !== vault ||
@@ -98,6 +102,8 @@ async function store<T>(
     });
   });
 }
+
+const store = withBookStore;
 
 function belongs(row: StoredTransaction, caps: Access) {
   return !row.pending || !row.account_id || row.account_id === caps.owner;
@@ -140,7 +146,11 @@ async function put(
   );
 }
 
-export function readTransactions(session: SessionSnapshot, vault: string) {
+export function readTransactions(
+  session: SessionSnapshot,
+  vault: string,
+  includeInventory = false,
+) {
   return store(session, vault, "read", async (db, caps) => {
     const records = await db.getAllAsync<StoredTransaction>(
       `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? ORDER BY rowid DESC`,
@@ -154,13 +164,18 @@ export function readTransactions(session: SessionSnapshot, vault: string) {
       );
       if (current) rows.push(current);
     }
-    return { ...caps, rows };
+    const inventory = includeInventory
+      ? await (
+          require("./inventory-store") as typeof import("./inventory-store")
+        ).readInventoryRows(db, vault, caps.owner)
+      : [];
+    return { ...caps, rows, inventory };
   });
 }
 
 // Portable cloud backups normally detect changes through event_log. These
 // records live outside it, including on a phone used for cash sales alone.
-async function markBackupChange(db: SQLiteTx) {
+export async function markBackupChange(db: SQLiteTx) {
   await db.runAsync(
     `INSERT INTO app_meta(key,value) VALUES('book_transactions_changes','1')
      ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1`,
@@ -182,6 +197,17 @@ export function writeTransaction(
     const id = original?.id ?? randomUUID().toLowerCase();
     const current = await find(db, vault, caps, id);
     const next = changeTransaction(current, original, edit, id, randomUUID().toLowerCase());
+    if (typeof edit !== "string" && next.pending?.stock?.length) {
+      const { requireProducts } =
+        require("./inventory-store") as typeof import("./inventory-store");
+      await requireProducts(
+        db,
+        vault,
+        caps.owner,
+        next.pending.stock,
+        original?.kind === next.pending.kind ? original.stock : undefined,
+      );
+    }
     await put(db, vault, caps.owner, id, next);
     await markBackupChange(db);
   });
@@ -238,13 +264,15 @@ export function receiveTransactions(
   });
 }
 
-export function nextTransaction(session: SessionSnapshot, vault: string) {
+export function nextTransaction(session: SessionSnapshot, vault: string, stockAvailable = true) {
   return store(session, vault, "sync", async (db, caps) => {
     const row = await db.getFirstAsync<StoredTransaction>(
       `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? AND account_id IN ('',?)
-        AND pending IS NOT NULL AND problem IS NULL ORDER BY rowid LIMIT 1`,
+        AND pending IS NOT NULL AND problem IS NULL
+        AND (?=1 OR json_type(COALESCE(sending,pending),'$.stock') IS NULL) ORDER BY rowid LIMIT 1`,
       vault,
       caps.owner,
+      stockAvailable ? 1 : 0,
     );
     if (!row) return null;
     const state = decodeTransaction(row);

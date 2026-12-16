@@ -621,6 +621,9 @@ func main() {
 		const transactions = "/v1/vaults/{vault_id}/transactions"
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(transactions, syncH.BookTransactions)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(transactions+"/{id}", syncH.BookTransactions)
+		const inventory = "/v1/vaults/{vault_id}/inventory"
+		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(inventory, syncH.Inventory)
+		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(inventory+"/{kind}/{id}", syncH.Inventory)
 		// Keep binary data out of the compressed event stream and public share routes.
 		const mediaBase = "/v1/vaults/{vault_id}/tally-attachments"
 		const mediaItem = mediaBase + "/{scope}/{entry_id}/{attachment_id}"

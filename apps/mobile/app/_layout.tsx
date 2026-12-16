@@ -1034,6 +1034,7 @@ function RootLayoutContent() {
                     <Stack.Screen name="promote" options={{ presentation: "modal" }} />
                     <Stack.Screen name="search" options={{ presentation: "modal" }} />
                     <Stack.Screen name="transactions" />
+                    <Stack.Screen name="inventory" />
                     <Stack.Screen name="entry/new" options={{ presentation: "modal" }} />
                     <Stack.Screen name="entry/[id]/edit" options={{ presentation: "modal" }} />
                     <Stack.Screen name="entry/[id]/attachments" options={{ presentation: "modal" }} />

@@ -2,6 +2,13 @@ import { getBackendUrl } from "./api";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "./auth";
 import { getDb, isLimitedVault } from "./db-tx";
 import { transactionRecord, transactionUUID, type TransactionRecord } from "./transaction-model";
+import { inventoryRecord, type InventoryRecord } from "./inventory-model";
+import {
+  inventoryCursor,
+  nextInventory,
+  receiveInventory,
+  rejectInventory,
+} from "./inventory-store";
 import {
   denyTransactionAccess,
   nextTransaction,
@@ -30,10 +37,16 @@ class ResponseError extends Error {
     super("Transaction request failed");
   }
 }
-async function request(session: SessionSnapshot, vault: string, suffix: string, body?: unknown) {
+async function request(
+  session: SessionSnapshot,
+  vault: string,
+  suffix: string,
+  body?: unknown,
+  resource: "inventory" | "transactions" = "transactions",
+) {
   if (!transactionUUID.test(vault) || !session.jwt || !session.accountId)
     throw new ResponseError(401);
-  const url = (await getBackendUrl()) + "/v1/vaults/" + vault + "/transactions" + suffix;
+  const url = (await getBackendUrl()) + "/v1/vaults/" + vault + "/" + resource + suffix;
   await applyForCurrentSession(session, async () => {});
   if (isLimitedVault(vault)) throw new ResponseError(403);
   const controller = new AbortController();
@@ -95,15 +108,95 @@ async function pull(session: SessionSnapshot, vault: string) {
   }
 }
 
+async function pullInventory(session: SessionSnapshot, vault: string) {
+  let after = await inventoryCursor(session, vault);
+  for (;;) {
+    const page = await request(session, vault, "?after=" + after, undefined, "inventory");
+    if (
+      !Array.isArray(page?.records) ||
+      page.records.length > 250 ||
+      typeof page.has_more !== "boolean" ||
+      (page.has_more && !page.records.length)
+    )
+      throw new Error("Invalid inventory page");
+    const records: InventoryRecord[] = [];
+    for (const value of page.records) {
+      const row = inventoryRecord(value);
+      if (row.revision <= after) throw new Error("Invalid inventory cursor");
+      after = row.revision;
+      records.push(row);
+    }
+    await receiveInventory(session, vault, records, true);
+    if (!page.has_more) return;
+  }
+}
+
+async function exchangeInventory(session: SessionSnapshot, vault: string) {
+  await pullInventory(session, vault);
+  const skip = new Set<string>();
+  for (let count = 0; count < 100; count++) {
+    const record = await nextInventory(session, vault, skip);
+    if (!record) return;
+    const { kind, id, revision, ...fields } = record;
+    try {
+      const saved = inventoryRecord(
+        await request(
+          session,
+          vault,
+          "/" + kind + "/" + id,
+          { ...fields, base_revision: revision },
+          "inventory",
+        ),
+      );
+      if (
+        saved.kind !== kind ||
+        saved.id !== id ||
+        saved.mutation_id !== record.mutation_id ||
+        saved.revision <= revision
+      )
+        throw new Error("Invalid inventory acknowledgment");
+      await receiveInventory(session, vault, [saved], false);
+    } catch (err) {
+      if (!(err instanceof ResponseError)) throw err;
+      // A credit decision or a shared append can finish on a different sync
+      // tick. Never let one missing parent starve another product or sale.
+      if (
+        err.status === 404 &&
+        err.code === "tally_missing" &&
+        (kind === "private" || kind === "shared")
+      ) {
+        skip.add(kind + ":" + id);
+        continue;
+      }
+      if (![400, 403, 404, 409, 413, 422].includes(err.status)) throw err;
+      await rejectInventory(session, vault, record, err.status === 409);
+      if (err.status === 409) await pullInventory(session, vault);
+      if (err.status === 403) await pull(session, vault);
+    }
+  }
+}
+
 async function exchange(vault: string) {
   const session = await captureCurrentSession();
   if (!session.accountId || !session.jwt || isLimitedVault(vault)) return;
   // Fetch concurrent work and check current access first. No transaction data
   // is sent to older servers that don't yet support the endpoint.
   await pull(session, vault);
+  // A rollout can have transaction support before the inventory endpoint.
+  // Older servers must never receive a sale stripped of its stock lines.
+  let inventoryFailure: unknown;
+  try {
+    await exchangeInventory(session, vault);
+  } catch (err) {
+    if (err instanceof ResponseError && err.status === 403) {
+      if (err.code !== "vault_unknown") await denyTransactionAccess(session, vault);
+      throw err;
+    }
+    inventoryFailure = err;
+  }
   notifyTransactions(vault);
   for (let count = 0; count < 100; count++) {
-    const next = await nextTransaction(session, vault);
+    const next = await nextTransaction(session, vault, !inventoryFailure);
     if (!next) break;
     if (next === "blocked") continue;
     const { id, revision, ...fields } = next;
@@ -120,6 +213,12 @@ async function exchange(vault: string) {
     } catch (err) {
       // Timeouts, ambiguous errors and lost responses keep the same request
       // intact. The next pull can acknowledge it even if PUT never returned.
+      if (err instanceof ResponseError && err.status === 404 && err.code === "product_missing") {
+        // The server definitively refused this revision. A corrected SKU or
+        // a sale with the line removed must not replay the stale payload.
+        await rejectTransaction(session, vault, next, false);
+        continue;
+      }
       if (!(err instanceof ResponseError) || ![400, 403, 409, 413, 422].includes(err.status))
         throw err;
       await rejectTransaction(session, vault, next, err.status === 409);
@@ -127,6 +226,7 @@ async function exchange(vault: string) {
     }
   }
   notifyTransactions(vault);
+  if (inventoryFailure) throw inventoryFailure;
 }
 
 const active = new Map<string, Promise<void>>();
@@ -164,7 +264,10 @@ export async function flushTransactions(checkBook: string | null = null) {
   const db = await getDb();
   const books = await db.getAllAsync<{ vault_id: string }>(
     `SELECT DISTINCT vault_id FROM book_transactions WHERE pending IS NOT NULL
+       AND problem IS NULL AND account_id IN ('',?)
+     UNION SELECT vault_id FROM book_inventory WHERE pending IS NOT NULL
        AND problem IS NULL AND account_id IN ('',?)`,
+    session.accountId,
     session.accountId,
   );
   const queue = new Set(books.map((book) => book.vault_id));
