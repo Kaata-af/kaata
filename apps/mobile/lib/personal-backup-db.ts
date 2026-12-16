@@ -55,6 +55,10 @@ const SHARED_TAB_BINDINGS_SCHEMA = "055_shared_tab_bindings";
 const TALLY_MEDIA_SCHEMA = "056_tally_media_outbox";
 const TRANSACTION_SCHEMA = "057_book_transactions";
 const INVENTORY_SCHEMA = "058_book_inventory";
+const TRANSFER_SCHEMA = "059_customer_transfers";
+const RECEIPT_SCHEMA = "060_receipt_method";
+const TRANSFER_TRIGGER = "immutable_transfer_entry";
+const TRANSFER_INDEX = "idx_customer_transfer_side";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MEMBER_ROLES = new Set(["manager", "editor", "clerk", "viewer"]);
 const TABLES = new Set([
@@ -349,6 +353,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
         "vaults_freeze_legacy_currency",
         "tab_links_insert_book",
         "tab_links_delete_book",
+        TRANSFER_TRIGGER,
       ].includes(item.name)
     )
       fail("unsupported");
@@ -365,21 +370,21 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasMedia = migrations.some((row) => row.name === TALLY_MEDIA_SCHEMA);
   const hasTransactions = migrations.some((row) => row.name === TRANSACTION_SCHEMA);
   const hasInventory = migrations.some((row) => row.name === INVENTORY_SCHEMA);
-  const expectedMigrations = hasInventory
-    ? 58
-    : hasTransactions
-      ? 57
-      : hasMedia
-        ? 56
-        : hasSharedBindings
-          ? 55
-          : hasSharedInvitationDecline
-            ? 54
-            : hasTallyNoteNumbers
-              ? 53
-              : hasTallyNotes
-                ? 52
-                : 51;
+  const hasTransfers = migrations.some((row) => row.name === TRANSFER_SCHEMA);
+  const hasReceipts = migrations.some((row) => row.name === RECEIPT_SCHEMA);
+  const expectedMigrations =
+    51 +
+    [
+      hasTallyNotes,
+      hasTallyNoteNumbers,
+      hasSharedInvitationDecline,
+      hasSharedBindings,
+      hasMedia,
+      hasTransactions,
+      hasInventory,
+      hasTransfers,
+      hasReceipts,
+    ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
     !migrations.some((row) => row.name === ORIGINAL_SCHEMA) ||
@@ -389,6 +394,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasMedia && !hasSharedBindings) ||
     (hasTransactions && !hasMedia) ||
     (hasInventory && !hasTransactions) ||
+    (hasTransfers && !hasInventory) ||
+    (hasReceipts && !hasTransfers) ||
     names.has("book_inventory") !== hasInventory ||
     names.has("book_transactions") !== hasTransactions ||
     names.has("tally_media_outbox") !== hasMedia ||
@@ -408,6 +415,26 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     if (columns.some((column) => column.name === "number_text") !== hasTallyNoteNumbers)
       fail("unsupported");
   }
+  // 059 added the unique transfer side and immutable-entry trigger together.
+  // Keep both in the full SQL comparison against the app's own schema below.
+  for (const [name, type] of [
+    [TRANSFER_TRIGGER, "trigger"],
+    [TRANSFER_INDEX, "index"],
+  ]) {
+    const item = items.find((row) => row.name === name);
+    if (!!item !== hasTransfers || (item && (item.type !== type || item.tbl_name !== "entries")))
+      fail("unsupported");
+  }
+  for (const table of ["entries", "tab_entries"]) {
+    const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_xinfo(${table})`);
+    const hasColumn = (name: string) => columns.some((column) => column.name === name);
+    if (hasColumn("receipt_method") !== hasReceipts) fail("unsupported");
+    if (
+      table === "entries" &&
+      (hasColumn("transfer_id") !== hasTransfers || hasColumn("transfer_side") !== hasTransfers)
+    )
+      fail("unsupported");
+  }
   const tabLinkColumns = await db.getAllAsync<{ name: string }>("PRAGMA table_xinfo(tab_links)");
   if (
     tabLinkColumns.some((column) => column.name === "invitation_declined_at") !==
@@ -425,6 +452,9 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       "idx_tab_failed_ops_scope",
     ]);
     const known = (await catalog(trusted))
+      .filter(
+        (row) => hasTransfers || (row.name !== TRANSFER_TRIGGER && row.name !== TRANSFER_INDEX),
+      )
       .filter((row) => hasInventory || row.tbl_name !== "book_inventory")
       .filter((row) => hasTransactions || row.tbl_name !== "book_transactions")
       .filter((row) => hasMedia || row.tbl_name !== "tally_media_outbox")
@@ -444,7 +474,9 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasSharedBindings || name !== SHARED_TAB_BINDINGS_SCHEMA)
           .filter((name) => hasMedia || name !== TALLY_MEDIA_SCHEMA)
           .filter((name) => hasTransactions || name !== TRANSACTION_SCHEMA)
-          .filter((name) => hasInventory || name !== INVENTORY_SCHEMA),
+          .filter((name) => hasInventory || name !== INVENTORY_SCHEMA)
+          .filter((name) => hasTransfers || name !== TRANSFER_SCHEMA)
+          .filter((name) => hasReceipts || name !== RECEIPT_SCHEMA),
       )
     )
       fail("unsupported");
@@ -487,6 +519,17 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       // Includes CHECK, FK, UNIQUE, STRICT and table options, not just columns.
       if (item.type === "table") {
         const omittedColumns: Array<{ name: string; definition: string }> = [];
+        if (item.name === "entries" && !hasTransfers) {
+          omittedColumns.push({ name: "transfer_id", definition: "transfer_id text" });
+          omittedColumns.push({ name: "transfer_side", definition: "transfer_side text" });
+        }
+        if ((item.name === "entries" || item.name === "tab_entries") && !hasReceipts)
+          omittedColumns.push({
+            name: "receipt_method",
+            definition: normalizedSQL(
+              "receipt_method TEXT CHECK(receipt_method IN ('cash','bank','other'))",
+            ),
+          });
         if (item.name === "tally_notes" && !hasTallyNoteNumbers)
           omittedColumns.push({ name: "number_text", definition: "number_text text" });
         if (item.name === "tab_links" && !hasSharedInvitationDecline)

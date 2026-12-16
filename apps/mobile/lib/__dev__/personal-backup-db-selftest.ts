@@ -41,7 +41,17 @@ const sharedTabBindingsMigration = "055_shared_tab_bindings";
 const mediaMigration = "056_tally_media_outbox";
 const transactionMigration = "057_book_transactions";
 const inventoryMigration = "058_book_inventory";
+const transferMigration = "059_customer_transfers";
+const receiptMigration = "060_receipt_method";
 const dbSource = readFileSync(require.resolve("../db"), "utf8");
+const settingsSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS vault_settings [^`]+/)?.[0];
+assert.ok(settingsSchema?.includes("idx_vault_settings_vault"));
+const transferSchema = dbSource.match(
+  /CREATE UNIQUE INDEX IF NOT EXISTS idx_customer_transfer_side[^`]+/,
+)?.[0];
+assert.ok(transferSchema?.includes("immutable_transfer_entry"));
+const receiptColumn = dbSource.match(/ADD COLUMN receipt_method TEXT\s+CHECK[^`]+/)?.[0];
+assert.ok(receiptColumn?.includes("'cash','bank','other'"));
 const inventorySchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_inventory [^`]+/)?.[0];
 assert.ok(inventorySchema?.includes("book_inventory_pending"));
 const transactionSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_transactions [^`]+/)?.[0];
@@ -91,12 +101,22 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 58) {
+function fixture(name: string, account: string | null = null, schemaVersion = 60) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
   const raw = new Database(dbPath);
   raw.exec(schema(schemaVersion));
+  raw.exec(settingsSchema!);
+  if (schemaVersion < 59)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(transferMigration);
+  else
+    raw.exec(`ALTER TABLE entries ADD COLUMN transfer_id TEXT;
+      ALTER TABLE entries ADD COLUMN transfer_side TEXT;
+      ${transferSchema}`);
+  if (schemaVersion < 60)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(receiptMigration);
+  else raw.exec(`ALTER TABLE entries ${receiptColumn}; ALTER TABLE tab_entries ${receiptColumn}`);
   if (schemaVersion < 58)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(inventoryMigration);
   else raw.exec(inventorySchema!);
@@ -305,7 +325,7 @@ CREATE INDEX idx_tally_notes_relationship ON tally_notes(vault_id,relationship_i
     sql("INSERT INTO event_log VALUES('profile',?,'shop_profile_updated','{}',NULL,NULL)", VAULT);
     if (ledger) {
       sql("INSERT INTO relationships VALUES('person',?,'self',NULL)", VAULT);
-      sql("INSERT INTO entries VALUES('tally',?,'Keep this tally')", VAULT);
+      sql("INSERT INTO entries(id,vault_id,note) VALUES('tally',?,'Keep this tally')", VAULT);
     }
   }
   async function close() {
@@ -375,6 +395,24 @@ async function exported(f: ReturnType<typeof fixture>, { localOnly = false } = {
 async function main() {
   const source = fixture("ninja-source");
   source.seed();
+  source.metadata("share_lang_pref", "ps");
+  const billSettings = {
+    bill_language: "fa",
+    bill_message_en: "",
+    bill_message_fa: "سلام {name}\n\n{balances}",
+    bill_message_ps: "{kaata} · سلامونه",
+    share_bill_links: "false",
+  };
+  for (const [key, value] of Object.entries(billSettings)) {
+    source.sql("INSERT INTO vault_settings VALUES(?,?,?,123,1,?,123)", VAULT, key, value, INSTALL);
+    source.sql(
+      "INSERT INTO event_log VALUES(?,?,'vault_setting_set',?,NULL,NULL)",
+      key,
+      VAULT,
+      JSON.stringify({ key, value }),
+    );
+  }
+  source.sql("UPDATE entries SET receipt_method='bank' WHERE id='tally'");
   source.metadata("pending_pair_tokens", "PAIR_SECRET_123");
   source.metadata("backend_url_override", "https://untrusted.example");
   source.metadata("pending_join:secret", "JOIN_SECRET_456");
@@ -384,7 +422,7 @@ async function main() {
     "INSERT INTO tab_links(tab_id,vault_id,party_token,invite_url,last_synced_at,rev,invitation_declined_at) VALUES('shared',?,'TOKEN_SECRET_654','URL_SECRET_321',1,99,1234)",
     VAULT,
   );
-  source.sql("INSERT INTO tab_entries VALUES('shared-tally','shared','Shared history')");
+  source.sql("INSERT INTO tab_entries VALUES('shared-tally','shared','Shared history','cash')");
   source.sql("INSERT INTO tally_notes VALUES('note-1',?,'person','Review this','12.500')", VAULT);
   const product = JSON.stringify({
     id: INSTALL,
@@ -478,6 +516,25 @@ async function main() {
   ok(target.rows("SELECT * FROM entries").length === 0, "staging never changes live ledger");
   assert.equal(await target.boot(), true, "reports a successfully installed backup");
   assert.equal(await target.boot(), false, "does not repeat the success on the next boot");
+  assert.deepEqual(
+    target.rows("SELECT * FROM vault_settings ORDER BY key"),
+    source.rows("SELECT * FROM vault_settings ORDER BY key"),
+    "per-Kaata bill settings retain their templates, reset, link choice, scope and timestamps",
+  );
+  assert.deepEqual(
+    target.rows("SELECT * FROM event_log WHERE event_type='vault_setting_set' ORDER BY event_id"),
+    source.rows("SELECT * FROM event_log WHERE event_type='vault_setting_set' ORDER BY event_id"),
+    "bill settings history is retained with the restored projection",
+  );
+  assert.deepEqual(
+    target.rows("SELECT value FROM app_meta WHERE key='share_lang_pref'"),
+    [{ value: "ps" }],
+    "books without a language override retain the legacy preference",
+  );
+  assert.deepEqual(target.rows("SELECT receipt_method FROM entries"), [{ receipt_method: "bank" }]);
+  assert.deepEqual(target.rows("SELECT receipt_method FROM tab_entries"), [
+    { receipt_method: "cash" },
+  ]);
   ok(!target.rows("SELECT * FROM tally_media_outbox").length, "restoring never enqueues media");
   assert.deepEqual(
     target.rows("SELECT pending,sending,problem FROM book_inventory"),
@@ -569,7 +626,7 @@ async function main() {
   await afterBindings.boot();
   ok(
     afterBindings.rows("SELECT * FROM tab_entries WHERE id='legacy-entry'").length === 1,
-    "schema54 shared history restores on schema57",
+    "schema54 shared history restores on the current schema",
   );
   ok(
     afterBindings.rows("SELECT * FROM tab_outbox WHERE id='legacy-intent'").length === 1,
@@ -580,19 +637,50 @@ async function main() {
   const afterMedia = fixture("after-tally-media");
   await afterMedia.module.stagePersonalBackupRestore(await exported(beforeMedia));
   await afterMedia.boot();
-  ok(afterMedia.rows("SELECT * FROM entries").length === 1, "schema55 restores on schema57");
+  ok(
+    afterMedia.rows("SELECT * FROM entries").length === 1,
+    "schema55 restores on the current schema",
+  );
   const beforeTransactions = fixture("before-transactions", null, 56);
   beforeTransactions.seed();
   const afterTransactions = fixture("after-transactions");
   await afterTransactions.module.stagePersonalBackupRestore(await exported(beforeTransactions));
   await afterTransactions.boot();
-  ok(afterTransactions.rows("SELECT * FROM entries").length === 1, "schema56 restores on schema57");
+  ok(
+    afterTransactions.rows("SELECT * FROM entries").length === 1,
+    "schema56 restores on the current schema",
+  );
   const beforeStock = fixture("before-stock", null, 57);
   beforeStock.seed();
   const afterStock = fixture("stock");
   await afterStock.module.stagePersonalBackupRestore(await exported(beforeStock));
   await afterStock.boot();
-  ok(afterStock.rows("SELECT * FROM entries").length === 1, "schema57 restores on schema58");
+  ok(
+    afterStock.rows("SELECT * FROM entries").length === 1,
+    "schema57 restores on the current schema",
+  );
+  const beforeTransfers = fixture("before-transfers", null, 58);
+  beforeTransfers.seed();
+  const afterTransfers = fixture("after-transfers");
+  await afterTransfers.module.stagePersonalBackupRestore(await exported(beforeTransfers));
+  ok(await afterTransfers.boot(), "schema58 restores without transfer metadata");
+  const beforeReceipts = fixture("before-receipts", null, 59);
+  beforeReceipts.seed();
+  beforeReceipts.sql(
+    "UPDATE entries SET transfer_id=?,transfer_side='from' WHERE id='tally'",
+    TARGET,
+  );
+  const afterReceipts = fixture("after-receipts");
+  await afterReceipts.module.stagePersonalBackupRestore(await exported(beforeReceipts));
+  ok(await afterReceipts.boot(), "schema59 restores without receipt methods");
+  assert.deepEqual(afterReceipts.rows("SELECT transfer_id,transfer_side FROM entries"), [
+    { transfer_id: TARGET, transfer_side: "from" },
+  ]);
+  assert.throws(
+    () => afterReceipts.sql("UPDATE entries SET note='changed' WHERE id='tally'"),
+    /Transfer entries must be reversed together/,
+    "the restored trigger still protects both transfer sides",
+  );
   const withOnlySales = fixture("only-sales");
   withOnlySales.seed(false);
   withOnlySales.sql(
@@ -627,7 +715,10 @@ async function main() {
     TARGET,
     ACCOUNT,
   );
-  offlineSource.sql("INSERT INTO entries VALUES('joined',?,'PRIVATE_JOINED_OFFLINE')", TARGET);
+  offlineSource.sql(
+    "INSERT INTO entries(id,vault_id,note) VALUES('joined',?,'PRIVATE_JOINED_OFFLINE')",
+    TARGET,
+  );
   offlineSource.sql(
     "INSERT INTO event_log VALUES('joined-pending',?,'entry_created','{}',NULL,NULL)",
     TARGET,
@@ -764,7 +855,10 @@ async function main() {
     TARGET,
   );
   mixed.sql("INSERT INTO relationships VALUES('joined-shared',?,'self','shared-contact')", OTHER);
-  mixed.sql("INSERT INTO entries VALUES('joined-tally',?,'PRIVATE_JOINED_TALLY')", TARGET);
+  mixed.sql(
+    "INSERT INTO entries(id,vault_id,note) VALUES('joined-tally',?,'PRIVATE_JOINED_TALLY')",
+    TARGET,
+  );
   mixed.sql(
     "INSERT INTO event_log VALUES('joined-event',?,'entry_created',?,NULL,NULL)",
     TARGET,
@@ -790,13 +884,13 @@ async function main() {
     );
   }
   mixed.sql(
-    "INSERT INTO tab_entries VALUES('both-entry','both-books','History in the owned book')",
+    "INSERT INTO tab_entries(id,tab_id,note) VALUES('both-entry','both-books','History in the owned book')",
   );
   mixed.sql(
     "INSERT INTO tab_settlements VALUES('both-settlement','both-books','Settled in the owned book')",
   );
   mixed.sql(
-    "INSERT INTO tab_entries VALUES('joined-tab-entry','joined-tab','PRIVATE_JOINED_SHARED_TALLY')",
+    "INSERT INTO tab_entries(id,tab_id,note) VALUES('joined-tab-entry','joined-tab','PRIVATE_JOINED_SHARED_TALLY')",
   );
   mixed.sql(
     "INSERT INTO tab_outbox(id,tab_id,attempts,next_at,last_error,payload,vault_id) VALUES('joined-op','joined-tab',0,NULL,NULL,?,?)",
@@ -1030,6 +1124,15 @@ async function main() {
     "invalid",
   );
   for (const statement of [
+    "DELETE FROM schema_migrations WHERE name='060_receipt_method'",
+    "DELETE FROM schema_migrations WHERE name='059_customer_transfers'",
+    "ALTER TABLE entries DROP COLUMN receipt_method",
+    "ALTER TABLE tab_entries DROP COLUMN receipt_method",
+    "ALTER TABLE entries DROP COLUMN receipt_method; ALTER TABLE entries ADD COLUMN receipt_method TEXT",
+    "DROP TRIGGER immutable_transfer_entry",
+    "DROP TRIGGER immutable_transfer_entry; CREATE TRIGGER immutable_transfer_entry BEFORE UPDATE ON entries BEGIN SELECT 1; END",
+    "DROP INDEX idx_customer_transfer_side",
+    "DROP INDEX idx_customer_transfer_side; CREATE INDEX idx_customer_transfer_side ON entries(vault_id,transfer_id,transfer_side) WHERE transfer_id IS NOT NULL",
     "DROP TABLE book_transactions",
     "DROP TABLE book_inventory",
     "DROP INDEX book_inventory_pending",
@@ -1125,7 +1228,10 @@ async function main() {
     () =>
       weakened.module.stagePersonalBackupRestore(
         alterBytes(
-          "CREATE TABLE replacement(id TEXT PRIMARY KEY,vault_id TEXT,note TEXT); INSERT INTO replacement SELECT * FROM entries; DROP TABLE entries; ALTER TABLE replacement RENAME TO entries;",
+          `CREATE TABLE replacement(id TEXT PRIMARY KEY,vault_id TEXT,note TEXT,transfer_id TEXT,transfer_side TEXT);
+          ALTER TABLE replacement ${receiptColumn};
+          INSERT INTO replacement SELECT * FROM entries; DROP TABLE entries; ALTER TABLE replacement RENAME TO entries;
+          ${transferSchema}`,
         ),
       ),
     "unsupported",
