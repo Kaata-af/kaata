@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canonicalWebEvent, webBase64ToBytes } from "./web-ledger-protocol.ts";
 import type { WebLedger, WebPerson } from "./web-ledger.ts";
+import { reviewWebTransfer } from "./web-transfer.ts";
 
 test("browser keeps its signing identity across reopen and safely retries a lost save response without another person", async () => {
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -34,6 +35,9 @@ test("browser keeps its signing identity across reopen and safely retries a lost
   let losePersonResponse = true;
   let personPushCount = 0;
   let loseNoteResponse = true;
+  let loseTransferResponse = true;
+  let rejectTransfer = "";
+  const transferAttempts: string[] = [];
   let notePushCount = 0;
   let renewDuringRead = false;
   const historyEventID = crypto.randomUUID();
@@ -126,7 +130,23 @@ test("browser keeps its signing identity across reopen and safely retries a lost
               }
             : null,
       });
-    if (path === "/v1/sync/push") {
+    if (path === "/v1/sync/push" || path === "/v1/sync/transfer") {
+      const transfer = path === "/v1/sync/transfer";
+      if (transfer) {
+        assert.equal(body.events.length, 2);
+        assert.ok(body.events[0].payload.transfer_id);
+        assert.equal(body.events[0].payload.transfer_id, body.events[1].payload.transfer_id);
+        transferAttempts.push(String(init?.body));
+        if (rejectTransfer)
+          return respond({
+            accepted: [],
+            duplicates: [],
+            rejected: body.events.map((event: { event_id: string }) => ({
+              event_id: event.event_id,
+              reason: rejectTransfer,
+            })),
+          });
+      }
       assert.equal(body.device_id, installID);
       assert.equal(body.vault_id, vaultID);
       assert.equal(new Headers(init?.headers).get("X-Kaata-Currencies"), "1");
@@ -134,6 +154,11 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       const accepted: { event_id: string; server_seq: number }[] = [];
       const duplicates: string[] = [];
       for (const event of body.events) {
+        assert.equal(
+          !!event.payload.transfer_id,
+          transfer,
+          "only atomic transfers use the transfer endpoint",
+        );
         const key = await crypto.subtle.importKey(
           "raw",
           webBase64ToBytes(publicKey),
@@ -244,6 +269,8 @@ test("browser keeps its signing identity across reopen and safely retries a lost
             note: event.payload.note,
             created_at: event.payload.occurred_at_ms,
             recorded_at_ms: event.payload.recorded_at_ms,
+            transfer_id: event.payload.transfer_id,
+            transfer_side: event.payload.transfer_side,
             updated_at: event.hlc.physical_ms,
             current_event_id: event.event_id,
             is_deleted: false,
@@ -307,6 +334,10 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       ) {
         loseNoteResponse = false;
         throw new TypeError("note response lost after commit");
+      }
+      if (transfer && loseTransferResponse) {
+        loseTransferResponse = false;
+        throw new TypeError("transfer response lost after commit");
       }
       return respond({ accepted, duplicates, rejected: [] });
     }
@@ -773,6 +804,68 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       ).length,
       2,
     );
+    // Both signatures and the atomic endpoint survive a lost response. The
+    // same retry must never add a second pair or degrade to ordinary pushes.
+    const recipientID = await client.createWebPerson(ledger, { name: "Recipient" });
+    const reviewed = reviewWebTransfer(ledger, {
+      fromId: lifecycleID,
+      toId: recipientID,
+      fromAmount: 685.15,
+      toAmount: 10,
+      fromCurrency: "AFN",
+      toCurrency: "USD",
+      occurredAtMs: lifecycleEntry.occurred_at_ms,
+      locale: "fa",
+      note: "کابل",
+    });
+    const priorEntries = ledger.entries.length;
+    await assert.rejects(client.createWebTransfer(ledger, reviewed), /Cannot reach/);
+    assert.equal(client.hasPendingWebWrite(), true);
+    assert.equal(await client.retryPendingWebWrite(), vaultID);
+    assert.equal(client.hasPendingWebWrite(), false);
+    assert.equal(transferAttempts.length, 2);
+    assert.equal(transferAttempts[0], transferAttempts[1]);
+    assert.equal(ledger.entries.length, priorEntries + 2);
+    const [sent, received] = ledger.entries.slice(priorEntries);
+    assert.equal(sent.transfer_side, "from");
+    assert.equal(sent.relationship_id, lifecycleID);
+    assert.equal(sent.amount_afn, "685.15");
+    assert.equal(sent.type, "debt");
+    assert.equal(sent.currency, "AFN");
+    assert.equal(received.transfer_side, "to");
+    assert.equal(received.relationship_id, recipientID);
+    assert.equal(received.amount_afn, "10");
+    assert.equal(received.type, "payment");
+    assert.equal(received.currency, "USD");
+    assert.equal(sent.created_at, lifecycleEntry.occurred_at_ms);
+    assert.equal(sent.created_at, received.created_at);
+    assert.equal(sent.recorded_at_ms, received.recorded_at_ms);
+    assert.ok(sent.recorded_at_ms! > latestRecord);
+    assert.ok(sent.transfer_id && sent.transfer_id === received.transfer_id);
+    assert.ok(sent.note && received.note);
+    assert.ok(sent.note.includes("کابل") && received.note.includes("کابل"));
+    const ref = sent.note.match(/#[A-F0-9]{12}/)?.[0];
+    assert.ok(ref && received.note.includes(ref));
+    assert.doesNotMatch(sent.note + received.note, /Recipient|Lifecycle/);
+    await assert.rejects(client.deleteWebEntry(ledger, sent), { code: "entry_read_only" });
+    await assert.rejects(
+      client.updateWebEntry(ledger, received, { ...lifecycleEntry, type: "debt" }),
+      { code: "entry_read_only" },
+    );
+    await assert.rejects(client.createWebTransfer(ledger, reviewed), { code: "stale_transfer" });
+    assert.equal(transferAttempts.length, 2);
+    rejectTransfer = "transfer_customer_pending";
+    await assert.rejects(
+      client.createWebTransfer(ledger, reviewWebTransfer(ledger, reviewed.draft)),
+      { code: "pending_write" },
+    );
+    assert.equal(client.hasPendingWebWrite(), true);
+    rejectTransfer = "credit_limit_exceeded";
+    await assert.rejects(client.retryPendingWebWrite(), { code: "credit_limit_exceeded" });
+    assert.equal(transferAttempts[2], transferAttempts[3]);
+    assert.equal(client.hasPendingWebWrite(), false);
+    assert.equal(ledger.entries.length, priorEntries + 2);
+
     // Reuse the signed-event fixture to exercise first use of a newly
     // restricted seat, then revoke its create permission in the fresh read.
     const previousBook = structuredClone(ledger);

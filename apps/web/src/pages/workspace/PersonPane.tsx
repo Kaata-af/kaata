@@ -1,5 +1,7 @@
-import { useId } from "react";
+import { useId, useMemo } from "react";
 import { useI18n } from "../../lib/i18n";
+import { transferCopy } from "../../lib/mobile-domain";
+import { isTransferAccount } from "../../lib/web-transfer";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
 import { CreditPanel } from "./CreditPanel";
 import { customerGroupCopy } from "./CustomerGroups";
@@ -31,6 +33,8 @@ export function PersonPane({
   onBack,
   onEditPerson,
   onNewEntry,
+  onTransfer,
+  onOpenPeer,
   onEditEntry,
   onDeleteEntry,
   onExport,
@@ -55,6 +59,8 @@ export function PersonPane({
   onBack: () => void;
   onEditPerson: () => void;
   onNewEntry: (type: WebEntry["type"]) => void;
+  onTransfer?: () => void;
+  onOpenPeer?: (id: string, trigger: HTMLButtonElement) => void;
   onEditEntry: (entry: WebEntry) => void;
   onDeleteEntry: (entry: WebEntry) => void;
   onExport: () => void;
@@ -71,6 +77,30 @@ export function PersonPane({
   const isShared = person.read_only_reason === "shared_tab";
   const limited = limitedWebBook(ledger);
   const hideTotals = hideWebTotals(ledger);
+  const peers = useMemo(() => {
+    if (limited || !onOpenPeer) return;
+    const transfers = (isShared ? (ledger.shared_private_entries ?? []) : entries).filter(
+      (row) => row.relationship_id === person.relationship_id && row.transfer_id && !row.is_deleted,
+    );
+    if (!transfers.length) return;
+    const references = new Set(transfers.map((row) => row.transfer_id));
+    const customers = new Map(
+      ledger.people.filter(isTransferAccount).map((row) => [row.relationship_id, row]),
+    );
+    const linked = new Map<string, WebPerson>();
+    for (const row of [...ledger.entries, ...(ledger.shared_private_entries ?? [])]) {
+      if (
+        !row.transfer_id ||
+        !references.has(row.transfer_id) ||
+        row.is_deleted ||
+        row.relationship_id === person.relationship_id
+      )
+        continue;
+      const peer = customers.get(row.relationship_id);
+      if (peer) linked.set(row.transfer_id, peer);
+    }
+    return { linked, open: onOpenPeer };
+  }, [limited, isShared, onOpenPeer, entries, ledger, person.relationship_id]);
   const assignedGroups = ledger.customer_groups?.filter((group) =>
     person.group_ids?.includes(group.id),
   );
@@ -149,10 +179,30 @@ export function PersonPane({
               </button>
             </div>
           )}
-        {!isShared && !limited && (
+        {(!isShared || onTransfer) && !limited && (
           <div className="person-share-actions">
-            <WhatsAppReminder ledger={ledger} person={person} balances={balances} ready={ready} />
-            <WebBillShare ledger={ledger} person={person} online={ready} />
+            {onTransfer && (
+              <button
+                className="workspace-button"
+                type="button"
+                aria-haspopup="dialog"
+                disabled={!canWrite}
+                onClick={onTransfer}
+              >
+                <Icon name="transfer" /> {transferCopy[lang].title}
+              </button>
+            )}
+            {!isShared && (
+              <>
+                <WhatsAppReminder
+                  ledger={ledger}
+                  person={person}
+                  balances={balances}
+                  ready={ready}
+                />
+                <WebBillShare ledger={ledger} person={person} online={ready} />
+              </>
+            )}
           </div>
         )}
       </div>
@@ -218,6 +268,7 @@ export function PersonPane({
 
       {isShared && !limited ? (
         <SharedTallies
+          peers={peers}
           ledger={ledger}
           onPendingChange={onPendingChange}
           person={person}
@@ -229,6 +280,7 @@ export function PersonPane({
         />
       ) : (
         <EntryHistory
+          peers={peers}
           vaultID={ledger.vault_id}
           entries={entries}
           canAmend={canAmend}

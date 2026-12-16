@@ -73,6 +73,7 @@ const mocks: Record<string, any> = {
   // variant, icon, label, disabled); Button's own geometry is Button's.
   "./Button": { Button: "Button" },
   "./EntryStock": { EntryStock: "EntryStock" },
+  "./TransferPeerDetails": { TransferPeerDetails: "TransferPeerDetails" },
   "./InitialAvatar": { InitialAvatar: "Avatar" },
   "./SelectionMark": { SelectionMark: "SelectionMark" },
   "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
@@ -255,6 +256,14 @@ for (const direction of [false, true]) {
   assert.equal(linked(opened({ ...bookRow, tab: { ...accepted, by: "them" } })), undefined);
   assert.equal(linked(opened({ ...bookRow, tab: { ...accepted, kind: "opening" } })), undefined);
   assert.equal(linked(opened({ ...bookRow, stockVaultId: null })), undefined);
+  const transfer = { ...bookRow, entry: { ...bookRow.entry, transfer_id: "pair" } };
+  const peer = (row: any) => nodes(row).find((node) => node.type === "TransferPeerDetails")?.props;
+  slots = [];
+  assert.equal(peer(render(transfer)), undefined, "Collapsed rows never read the peer");
+  assert.equal(peer(opened(transfer))?.id, "1");
+  assert.equal(linked(opened(transfer)), undefined, "Transfer rows skip stock queries");
+  assert.equal(peer(opened({ ...transfer, tab: accepted })), undefined);
+  assert.equal(peer(opened({ ...transfer, stockVaultId: null })), undefined);
   let requests = 0,
     approvals = 0;
   const request = {

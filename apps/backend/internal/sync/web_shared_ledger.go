@@ -141,6 +141,7 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 			private[entry.RelationshipID] = append(private[entry.RelationshipID], tabstate.SummaryPrivate{Currency: currency, Minor: value, RecordedAt: recorded, OccurredAt: entry.CreatedAt, Settled: settled, Disputed: entry.DisputedAt != nil})
 		}
 		view.SharedPrivateEntries = append(view.SharedPrivateEntries, WebLedgerEntry{ID: entry.ID, RelationshipID: entry.RelationshipID, Type: entry.Type,
+			TransferID: entry.TransferID, TransferSide: entry.TransferSide,
 			AmountAFN: amount, Currency: currency, Note: entry.Note, CreatedAt: entry.CreatedAt, RecordedAtMS: recorded, UpdatedAt: entry.UpdatedAt,
 			CurrentEventID: entry.CurrentEventID, IsDeleted: entry.IsDeleted || entry.DeletedAt != nil, ReadOnly: true, SettledAt: entry.SettledAt, DisputedAt: entry.DisputedAt})
 	}
@@ -174,7 +175,7 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 		if person.Shared.PrivateWritable && roleRank[view.Role] >= 3 {
 			for i := range view.SharedPrivateEntries {
 				entry := &view.SharedPrivateEntries[i]
-				if entry.RelationshipID != person.RelationshipID || entry.IsDeleted || entry.SettledAt != nil || entry.DisputedAt != nil {
+				if entry.RelationshipID != person.RelationshipID || entry.TransferID != "" || entry.IsDeleted || entry.SettledAt != nil || entry.DisputedAt != nil {
 					continue
 				}
 				if source := projection.Entries[entry.ID]; source != nil && source.IsSettled {

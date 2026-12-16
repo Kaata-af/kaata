@@ -41,7 +41,7 @@
 import { Mutex } from "../util/mutex";
 
 import { getDb } from "../db";
-import type { LedgerEvent } from "../events";
+import type { EntryCreatedEvent, LedgerEvent } from "../events";
 import { applyAlreadyIngestedEvent } from "./replay";
 import type { ApplyAlreadyIngestedVerdict } from "./replay";
 
@@ -217,6 +217,7 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
     let stillQuarantined = 0;
     let tombstoned = 0;
 
+    const transfers = new Map<string, EntryCreatedEvent>();
     for (const row of rows) {
       const event = rowToLedgerEvent(row);
       if (event == null) {
@@ -230,9 +231,28 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
         tombstoned++;
         continue;
       }
+      // A transfer can arrive across different mesh batches. Never apply
+      // the first entry alone or until the server confirms remote authorship.
+      let peer: EntryCreatedEvent | undefined;
+      if (event.event_type === "entry_created" && event.payload?.transfer_id) {
+        if (
+          event.rejected_at != null ||
+          (event.origin !== "local" && event.server_acked_at == null)
+        )
+          continue;
+        // One record can arrive directly before sign-in, then its peer via
+        // HTTPS with account attribution filled in by the server.
+        const key = JSON.stringify([event.device_id, event.payload.transfer_id]);
+        peer = transfers.get(key);
+        if (!peer) {
+          transfers.set(key, event);
+          continue;
+        }
+        transfers.delete(key);
+      }
       let verdict: ApplyAlreadyIngestedVerdict;
       try {
-        verdict = await applyAlreadyIngestedEvent(event);
+        verdict = await applyAlreadyIngestedEvent(event, peer);
       } catch (err) {
         // applyAlreadyIngestedEvent is supposed to catch and classify
         // internally; an escape here is itself a bug. Log loud and
@@ -240,8 +260,9 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
         console.error(`[sweep] applyAlreadyIngestedEvent threw for ${row.event_id}`, err);
         verdict = { kind: "quarantined", reason: "applier_throw" };
       }
-      if (verdict.kind === "applied") applied++;
+      if (verdict.kind === "applied") applied += peer ? 2 : 1;
       else {
+        if (peer) await applyFailureVerdict(peer.event_id, verdict);
         await applyFailureVerdict(row.event_id, verdict);
         if (verdict.kind === "tombstoned") tombstoned++;
         else stillQuarantined++;

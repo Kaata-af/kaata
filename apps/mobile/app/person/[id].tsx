@@ -82,6 +82,7 @@ import {
 import {
   getAccountIdSync,
   getActiveVaultIdSyncMaybe,
+  isLimitedVault,
   onAccountIdentityChanged,
 } from "../../lib/db-tx";
 import { resolveAccountIdCandidates } from "../../lib/effective-account";
@@ -119,6 +120,7 @@ import { sumAmounts } from "../../lib/money";
 import { entryRecordedAt } from "../../lib/entry-date";
 import { getReducedMotion } from "../../lib/reduced-motion";
 import { getLocale, getShareLangPref, resolveShareLang, t, type LocaleCode } from "../../lib/i18n";
+import { transferCopy } from "../../lib/transfer-copy";
 import { formatSettlementDate } from "../../lib/jalali";
 import { useCalendar } from "../../lib/calendar";
 import { shareKaataCurrenciesViaWhatsApp, type WhatsAppShareStage } from "../../lib/share";
@@ -1003,6 +1005,16 @@ export default function PersonDetailScreen() {
   // the feature switches itself on the moment a kaata becomes shared and off
   // again if it stops being.
   const activeVaultId = getActiveVaultIdSyncMaybe();
+  const canTransfer =
+    roleResolved &&
+    canCreatePrivate &&
+    !!activeVaultId &&
+    !isLimitedVault(activeVaultId) &&
+    !!writableEntryCurrency &&
+    !link &&
+    !openGroupLink &&
+    !legacyLinkedPeriods.length &&
+    !currencyPeriods.some((period) => period.person.tab_close_pending === 1);
   const mediaEntries = useMemo(() => [...entries, ...preLink,
     ...currencyPeriods.flatMap(period=>period.priorPeriods.flatMap(prior=>prior.entries)),
   ],[entries,preLink,currencyPeriods]);
@@ -1476,6 +1488,7 @@ export default function PersonDetailScreen() {
     () =>
       flowHistory?.scope === flowScope && roleResolved
         ? displayedEntries.filter((entry) => {
+            if (entry.transfer_id) return false;
             const period = currencyPeriods.find(
               (period) =>
                 period.currency === (entry.currency ?? person?.currency ?? selectedCurrency),
@@ -2754,7 +2767,7 @@ export default function PersonDetailScreen() {
   // One existing menu serves local edits and explicitly requested shared removals.
   const sheetActions = (() => {
     const target = sheetFor;
-    if (!target) return [];
+    if (!target || target.transfer_id) return [];
     const meta = target.tab;
     if (!meta) {
       return [
@@ -2871,7 +2884,7 @@ export default function PersonDetailScreen() {
   };
   tallyRowActions.current.actions = {
     open: (entry) => {
-      if (searchIsCurrent() && (entry.tab ? canAmendShared : canAmend || canDelete))
+      if (!entry.transfer_id && searchIsCurrent() && (entry.tab ? canAmendShared : canAmend || canDelete))
         setSheetFor(entry);
     },
     select: toggleSelection,
@@ -2981,6 +2994,7 @@ export default function PersonDetailScreen() {
         const canOpenSheet =
           canSelectEntry ||
           (canAmend &&
+            !entry.transfer_id &&
             !inSettledChapter &&
             !entry.tab &&
             (!period?.tab || period.tab.closed_at != null) &&
@@ -3291,6 +3305,21 @@ export default function PersonDetailScreen() {
             {!selecting ? (
               <OverflowMenu
                 actions={[
+                  ...(canTransfer
+                    ? [
+                        {
+                          label: transferCopy[locale].title,
+                          icon: "swap-horizontal-outline" as const,
+                          onPress: () => {
+                            if (!screenIsCurrent() || isLimitedVault(activeVaultId)) return;
+                            router.push({
+                              pathname: "/transfer",
+                              params: { from: person.id, currency: writableEntryCurrency },
+                            });
+                          },
+                        },
+                      ]
+                    : []),
                   ...(selectableEntries.length > 0
                     ? [
                         {

@@ -26,7 +26,13 @@ import {
   type BookVisibility,
   type WebCreatePermission,
 } from "./web-visibility";
-import { canonicalGroupIds, isValidGroupName, normalizeGroupName } from "./mobile-domain";
+import {
+  canonicalGroupIds,
+  isValidGroupName,
+  normalizeGroupName,
+  transferNote,
+} from "./mobile-domain";
+import { checkWebTransfer, type WebTransferReview } from "./web-transfer";
 import {
   bytesToWebBase64,
   canonicalWebEvent,
@@ -118,6 +124,8 @@ export type WebEntry = {
   read_only: boolean;
   settled_at: number | null;
   disputed_at?: number | null;
+  transfer_id?: string | null;
+  transfer_side?: "from" | "to" | null;
 };
 export type WebLedger = {
   vault_id: string;
@@ -477,7 +485,12 @@ async function pushEvents(
   events: SignedPushEvent[],
 ): Promise<void> {
   assertSession(session);
-  const result = await webRequest<PushResult>("/v1/sync/push", {
+  // Derive the atomic route from the signed payload on both send and replay.
+  // Never submit a transfer as two independently accepted tallies.
+  const transfer = events.some(
+    ({ payload }) => payload && typeof payload === "object" && "transfer_id" in payload,
+  );
+  const result = await webRequest<PushResult>(transfer ? "/v1/sync/transfer" : "/v1/sync/push", {
     method: "POST",
     headers: WEB_SYNC_HEADERS,
     body: JSON.stringify({ vault_id: vaultID, device_id: session.install_id, events }),
@@ -485,6 +498,8 @@ async function pushEvents(
   assertSession(session);
   if (result.rejected.length) {
     const reason = result.rejected[0].reason;
+    if (transfer && reason === "transfer_customer_pending")
+      throw new WebLedgerError("Wait for both customers to finish syncing.", "pending_write");
     throw new WebLedgerRejection(
       reason === "credit_limit_exceeded"
         ? "This entry exceeds the credit limit set for this person."
@@ -615,7 +630,13 @@ function writableEntry(ledger: WebLedger, original: WebEntry): WebEntry {
   const entry = [...ledger.entries, ...(ledger.shared_private_entries ?? [])].find(
     (item) => item.id === original.id,
   );
-  if (!entry || entry.is_deleted || entry.read_only || entry.settled_at != null)
+  if (
+    !entry ||
+    entry.is_deleted ||
+    entry.read_only ||
+    entry.transfer_id ||
+    entry.settled_at != null
+  )
     throw new WebLedgerError("This entry can no longer be changed.", "entry_read_only");
   writablePerson(ledger, entry.relationship_id);
   if (entry.current_event_id !== original.current_event_id)
@@ -1238,6 +1259,46 @@ export async function createWebEntry(
     },
     input.inventory,
   );
+}
+
+export async function createWebTransfer(
+  ledger: WebLedger,
+  review: WebTransferReview,
+): Promise<string> {
+  const { draft } = review;
+  return write(ledger, { action: "transfer", ...draft }, "entry.create", (fresh) => {
+    const current = checkWebTransfer(fresh, review);
+    const transferID = crypto.randomUUID();
+    const recordedAt = Math.max(Date.now(), current.from.boundary + 1, current.to.boundary + 1);
+    const drafts = (["from", "to"] as const).map((side) => {
+      const id = crypto.randomUUID();
+      const { person, currency } = current[side];
+      const values = entryPayload(
+        {
+          type: side === "from" ? "debt" : "payment",
+          amount: String(side === "from" ? draft.fromAmount : draft.toAmount),
+          currency,
+          note: transferNote(transferID, side, draft.note, draft.locale),
+          occurred_at_ms: draft.occurredAtMs,
+        },
+        fresh.enabled_currencies,
+      );
+      return {
+        type: "entry_created",
+        target: id,
+        relationship: person.relationship_id,
+        payload: {
+          ...values,
+          entry_id: id,
+          relationship_id: person.relationship_id,
+          recorded_at_ms: recordedAt,
+          transfer_id: transferID,
+          transfer_side: side,
+        },
+      };
+    });
+    return { result: transferID, drafts };
+  });
 }
 
 export async function updateWebEntry(

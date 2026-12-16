@@ -121,6 +121,8 @@ type WebCustomerGroup struct {
 }
 
 type WebLedgerEntry struct {
+	TransferID     string `json:"transfer_id,omitempty"`
+	TransferSide   string `json:"transfer_side,omitempty"`
 	ID             string `json:"id"`
 	RelationshipID string `json:"relationship_id"`
 	Type           string `json:"type"`
@@ -467,10 +469,11 @@ func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, lin
 			recordedAt = entry.CreatedAt // Older snapshots predate editable business dates.
 		}
 		row := WebLedgerEntry{ID: entry.ID, RelationshipID: entry.RelationshipID, Type: entry.Type,
+			TransferID: entry.TransferID, TransferSide: entry.TransferSide,
 			AmountAFN: amount, Currency: currency, Note: entry.Note,
 			CreatedAt: entry.CreatedAt, RecordedAtMS: recordedAt, UpdatedAt: entry.UpdatedAt, CurrentEventID: entry.CurrentEventID,
 			IsDeleted: entry.IsDeleted || entry.DeletedAt != nil, SettledAt: entry.SettledAt, DisputedAt: entry.DisputedAt,
-			ReadOnly: entry.IsSettled || entry.SettledAt != nil || entry.DisputedAt != nil || rel.ArchivedAt != nil || view.ArchivedAtMS != nil}
+			ReadOnly: entry.TransferID != "" || entry.IsSettled || entry.SettledAt != nil || entry.DisputedAt != nil || rel.ArchivedAt != nil || view.ArchivedAtMS != nil}
 		for _, closed := range settlements[entry.RelationshipID] {
 			if closed.currency == currency && recordedAt <= closed.at {
 				row.ReadOnly = true

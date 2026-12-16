@@ -290,6 +290,7 @@ func TestAdminLiveNotifyRouting(t *testing.T) {
 		{"POST", "/v1/vaults/id/members/id/revoke", 204, true},
 		{"POST", "/v1/vaults/invites/accept", 200, true},
 		{"POST", "/v1/sync/push", 200, true},
+		{"POST", "/v1/sync/transfer", 200, true},
 		{"POST", "/v1/shared", 201, true},
 		{"GET", "/v1/download", 302, true},
 		{"GET", "/v1/download", 206, true},

@@ -704,6 +704,8 @@ func main() {
 		// bounds work per request.
 		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
 			Post("/v1/sync/push", syncH.Push)
+		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
+			Post("/v1/sync/transfer", syncH.PushTransfer)
 		pr.With(httpx.RateLimitPerAccount(120, time.Hour)).
 			Post("/v1/sync/member-readmission", syncH.PushMemberReadmission)
 		pr.Get("/v1/sync/pull", syncH.Pull)

@@ -828,6 +828,7 @@ const en = {
     "Ask every restricted staff member to sign in and sync before enabling restrictions.",
   "credit.warning": "This tally exceeds the credit limit",
   "credit.blocked": "Credit limit exceeded. This tally was not recorded.",
+  "transfer.refused": "Transfer declined. Neither balance changed.",
   "credit.pending": "Waiting for server confirmation",
   "credit.pendingChange":
     "This change is waiting for server confirmation. The recorded tally is unchanged.",
@@ -3696,6 +3697,7 @@ const fa: Partial<Record<Key, string>> = {
     "پیش از فعال‌کردن محدودیت، از هر کارمندی که محدودیت دارد بخواهید وارد حساب شود و همگام کند.",
   "credit.warning": "این ثبت از حد قرض بیشتر می‌شود",
   "credit.blocked": "حد قرض گذشته است. این ثبت حساب نشد.",
+  "transfer.refused": "انتقال رد شد. بیلانس هیچ‌یک از دو حساب تغییر نکرد.",
   "credit.pending": "منتظر تأیید سرور",
   "credit.pendingChange": "این تغییر منتظر تأیید سرور است. ثبت قبلی بدون تغییر باقی مانده است.",
   "credit.refusedChange":
@@ -6799,6 +6801,7 @@ const ps: Record<Key, string> = {
     "د محدودیتونو له فعالولو مخکې، له هر اړوند کارکوونکي وغواړئ چې ننوځي او معلومات همغږي کړي.",
   "credit.warning": "دا راکړه ورکړه د پور له حده اوړي",
   "credit.blocked": "د پور له حده واوښت. دا راکړه ورکړه ثبت نه شوه.",
+  "transfer.refused": "لېږد رد شو. د دواړو حسابونو بیلانس پر خپل حال پاتې دی.",
   "credit.pending": "د سرور تایید ته په تمه",
   "credit.pendingChange": "دا بدلون د سرور تایید ته په تمه دی. ثبت شوې راکړه ورکړه نه ده بدله شوې.",
   "credit.refusedChange":

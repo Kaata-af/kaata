@@ -147,6 +147,8 @@ type SnapshotRelationship struct {
 
 type SnapshotEntry struct {
 	ID               string      `json:"id"`
+	TransferID       string      `json:"transfer_id,omitempty"`
+	TransferSide     string      `json:"transfer_side,omitempty"`
 	VaultID          string      `json:"vault_id"`
 	RelationshipID   string      `json:"relationship_id"`
 	Type             string      `json:"type"`
@@ -474,6 +476,8 @@ func projectEntries(in map[string]*EntryProjection) []SnapshotEntry {
 		}
 		out = append(out, SnapshotEntry{
 			ID:               e.ID,
+			TransferID:       e.TransferID,
+			TransferSide:     e.TransferSide,
 			VaultID:          e.VaultID,
 			RelationshipID:   e.RelationshipID,
 			Type:             e.Type,

@@ -9,7 +9,8 @@ function fixture(stage?: "entry" | "database" | "relationship" | "link") {
     account: string | null = "account",
     install = "phone",
     id = "entry";
-  let exists = true,
+  let transfer = false,
+    exists = true,
     relationship = true,
     linked = false;
   const reads: unknown[][] = [],
@@ -32,7 +33,13 @@ function fixture(stage?: "entry" | "database" | "relationship" | "link") {
         reads.push(["entry", entryId]);
         await pause("entry");
         return exists
-          ? { id: entryId, relationship_id: "relationship", currency: "USD", type: "payment" }
+          ? {
+              id: entryId,
+              relationship_id: "relationship",
+              currency: "USD",
+              type: "payment",
+              transfer_id: transfer ? "paired" : null,
+            }
           : null;
       },
     },
@@ -54,7 +61,8 @@ function fixture(stage?: "entry" | "database" | "relationship" | "link") {
       },
     },
     "../../../lib/direction": { useIsRTL: () => true },
-    "../../../lib/i18n": { t: (key: string) => key },
+    "../../../lib/i18n": { t: (key: string) => key, getLocale: () => "en" },
+    "../../../lib/transfer-copy": require("../transfer-copy"),
     "../../../lib/tabs/db": {
       getTabLinkForRelationship: async (...args: unknown[]) => {
         reads.push(["link", ...args]);
@@ -84,6 +92,9 @@ function fixture(stage?: "entry" | "database" | "relationship" | "link") {
     setLinked: () => {
       linked = true;
     },
+    setTransfer: () => {
+      transfer = true;
+    },
     change: (kind: string) => {
       if (kind === "vault") vault = "other-book";
       if (kind === "account") account = "other-account";
@@ -111,16 +122,21 @@ async function main() {
   );
   good.hooks.unmount();
 
-  for (const kind of ["missing", "archived", "linked"]) {
+  for (const kind of ["missing", "archived", "linked", "transfer"]) {
     const f = fixture();
     if (kind === "missing") f.setMissing();
     if (kind === "archived") f.setArchived();
     if (kind === "linked") f.setLinked();
+    if (kind === "transfer") f.setTransfer();
     await f.ready();
     assert.equal(f.hooks.tree.type, "ScreenLoading");
     assert.equal(
       f.hooks.tree.props.message,
-      kind === "linked" ? "tab.editLocked" : "entry.notFound",
+      kind === "transfer"
+        ? require("../transfer-copy").transferCopy.en.reverseHint
+        : kind === "linked"
+          ? "tab.editLocked"
+          : "entry.notFound",
     );
     f.hooks.tree.props.onBack();
     assert.deepEqual(f.routes, ["back"]);

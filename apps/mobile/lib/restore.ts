@@ -172,6 +172,8 @@ export type SnapshotRelationship = {
 };
 
 export type SnapshotEntry = {
+  transfer_id?: string;
+  transfer_side?: "from" | "to";
   id: string;
   vault_id: string;
   relationship_id: string;
@@ -607,6 +609,15 @@ async function restoreFromSnapshotInner(
             e,
           ),
         );
+        if (e.transfer_id) {
+          await db.runAsync(
+            "UPDATE entries SET transfer_id=?,transfer_side=? WHERE id=? AND vault_id=?",
+            e.transfer_id,
+            e.transfer_side ?? null,
+            e.id,
+            e.vault_id,
+          );
+        }
         if (e.original_currency) {
           if (!isValidCurrencyCode(e.original_currency))
             throw new Error("Invalid original entry currency");

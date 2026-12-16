@@ -949,6 +949,81 @@ async function run() {
       undefined,
     );
 
+    const pairVault = randomUUID();
+    const addPair = (tick: number) => {
+      const transfer_id = randomUUID();
+      return ["from", "to"].map((transfer_side, offset) =>
+        insertNoteRow("entry_created", { transfer_id, transfer_side }, tick + offset, pairVault),
+      );
+    };
+    const prefix = Array.from({ length: 499 }, (_, index) =>
+      insertNoteRow("entry_created", { amount_afn: 5 }, index, pairVault),
+    );
+    const pair = addPair(500);
+    const tail = insertNoteRow("account_bound", { account_id: accountId }, 502, pairVault);
+    const requests: string[] = [];
+    globalThis.fetch = async (url, options) => {
+      const ids = JSON.parse(String(options?.body)).events.map((e: any) => e.event_id);
+      requests.push(String(url).split("/").pop()!);
+      assert.deepEqual(ids, [prefix, pair, [tail]][requests.length - 1]);
+      return Response.json({ accepted: ids.map((event_id: string) => ({ event_id })) });
+    };
+    assert.equal((await pushEvents(pairVault)).pushed, 502);
+    assert.deepEqual(requests, ["push", "transfer", "push"]);
+    const retry = addPair(503);
+    const unacked = () =>
+      fixture
+        .prepare(
+          "SELECT event_id FROM event_log WHERE vault_id=? AND server_acked_at IS NULL ORDER BY hlc_physical_ms",
+        )
+        .pluck()
+        .all(pairVault);
+    globalThis.fetch = async () => Response.json({ accepted: [{ event_id: retry[0] }] });
+    await assert.rejects(pushEvents(pairVault), /Incomplete transfer/);
+    assert.deepEqual(unacked(), retry);
+    const afterPair = insertNoteRow("entry_created", { amount_afn: 10 }, 505, pairVault);
+    globalThis.fetch = async (url, options) => {
+      const ids = JSON.parse(String(options?.body)).events.map((e: any) => e.event_id);
+      if (String(url).endsWith("/transfer")) {
+        assert.deepEqual(ids, retry);
+        return new Response(null, { status: 404 });
+      }
+      assert.deepEqual(ids, [afterPair]);
+      return Response.json({ accepted: [{ event_id: afterPair }] });
+    };
+    assert.equal((await pushEvents(pairVault)).pushed, 1);
+    assert.deepEqual(
+      unacked(),
+      retry,
+      "an older server cannot split a pair or starve ordinary entries",
+    );
+    fixture.prepare("UPDATE event_log SET next_push_at=NULL WHERE vault_id=?").run(pairVault);
+    globalThis.fetch = async () => Response.json({ duplicates: retry });
+    assert.equal((await pushEvents(pairVault)).duplicates, 2);
+    assert.deepEqual(unacked(), []);
+    const pending = addPair(506);
+    for (const id of pending)
+      fixture
+        .prepare("INSERT INTO credit_admission_intents VALUES(?,?,?,'pending',NULL)")
+        .run(id, pairVault, randomUUID());
+    globalThis.fetch = async () =>
+      Response.json({
+        rejected: pending.map((event_id) => ({ event_id, reason: "credit_limit_exceeded" })),
+      });
+    assert.equal((await pushEvents(pairVault)).rejected, 2);
+    assert.equal(
+      fixture
+        .prepare(
+          "SELECT COUNT(*) FROM credit_admission_intents WHERE vault_id=? AND status='refused'",
+        )
+        .pluck()
+        .get(pairVault),
+      2,
+    );
+    console.log(
+      "PASS transfer push boundary, partial response, legacy fallback, duplicate retry and paired refusal",
+    );
+
     const backlogVault = randomUUID();
     const backlog = Array.from({ length: 2501 }, (_, index) =>
       insertNoteRow("entry_created", { amount_afn: 1 }, index + 1, backlogVault),

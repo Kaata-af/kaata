@@ -205,16 +205,16 @@ async function assertPrivateGroupWrite(relationshipId: string, vaultId: string, 
   );
 }
 
-export async function appendEntryCreated(args: {
-  media?: import("./tally-media").PreparedMedia;
-  saveStock?: (tx:SQLiteTx,id:string,kind:"private",ms:number,eventId:string)=>Promise<void>;
+type PrivateEntryInput = {
   relationshipId: string;
   type: EntryType;
   amountAfn: number;
   note: string | null;
   occurredAtMs?: number;
   currency?: string;
-}): Promise<{ event_id: string; entry_id: string; pending_admission?: boolean }> {
+};
+
+export function preparePrivateEntry(args: PrivateEntryInput): EntryCreatedEvent {
   if (
     typeof args.amountAfn !== "number" ||
     parseAmountInput(String(args.amountAfn)) !== args.amountAfn
@@ -238,11 +238,7 @@ export async function appendEntryCreated(args: {
   // a later account_bound event covers retroactive re-attribution.
   const accountId = getAccountIdSync();
 
-  // A phone with an older clock must still append after a completed shared
-  // period. The user's business date remains independent of recording order.
-  const boundary = await assertPrivateGroupWrite(args.relationshipId, vaultId);
-  const recordedAtMs = Math.max(deviceNow, boundary + 1);
-  const event: EntryCreatedEvent = {
+  return {
     event_id: eventId,
     event_type: "entry_created",
     vault_id: vaultId,
@@ -264,10 +260,25 @@ export async function appendEntryCreated(args: {
       amount_afn: args.amountAfn,
       note: args.note,
       occurred_at_ms: occurredAtMs,
-      recorded_at_ms: recordedAtMs,
+      recorded_at_ms: deviceNow,
       currency,
     },
   };
+}
+
+export async function appendEntryCreated(args: PrivateEntryInput & {
+  media?: import("./tally-media").PreparedMedia;
+  saveStock?: (tx:SQLiteTx,id:string,kind:"private",ms:number,eventId:string)=>Promise<void>;
+}): Promise<{ event_id: string; entry_id: string; pending_admission?: boolean }> {
+  const event = preparePrivateEntry(args);
+  const { event_id: eventId, target_id: entryId } = event;
+  const vaultId = event.vault_id!;
+  const { occurred_at_ms: occurredAtMs, currency = getLedgerCurrencyCode() } = event.payload;
+  // A phone with an older clock must still append after a completed shared
+  // period. The user's business date remains independent of recording order.
+  const boundary = await assertPrivateGroupWrite(args.relationshipId, vaultId);
+  const recordedAtMs = Math.max(event.payload.recorded_at_ms!, boundary + 1);
+  event.payload.recorded_at_ms = recordedAtMs;
 
   const result = await applyEvent(event, {
     origin: "local",
@@ -1602,7 +1613,8 @@ export async function appendAccountBound(args: {
     payload: {
       from_user_id: args.fromUserId,
       account_id: args.accountId,
-      retroactive_through_event_id: args.retroactiveThroughEventId,
+      retroactive_through_event_id:
+        args.retroactiveThroughEventId === "binding" ? eventId : args.retroactiveThroughEventId,
     },
   };
 

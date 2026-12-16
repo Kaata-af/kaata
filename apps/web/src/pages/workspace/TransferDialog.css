@@ -1,0 +1,141 @@
+.workspace-dialog.transfer-dialog {
+  width: min(500px, calc(100vw - 24px));
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.transfer-dialog .workspace-dialog-heading {
+  margin-block-end: 14px;
+}
+.transfer-dialog fieldset,
+.transfer-dialog label,
+.transfer-account > div {
+  min-width: 0;
+}
+.transfer-dialog fieldset {
+  gap: 13px;
+}
+.transfer-account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 94px;
+  align-items: end;
+  gap: 10px;
+}
+.transfer-account > div {
+  display: grid;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.transfer-account .workspace-button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 8px;
+  text-align: start;
+  font-size: 14px !important;
+  min-height: 43px;
+  padding-block: 5px;
+}
+.transfer-account svg {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+.transfer-account small,
+.transfer-customers small {
+  color: #596c61;
+  text-align: match-parent;
+}
+.transfer-account [data-slot="select-trigger"] {
+  height: 43px;
+}
+.transfer-dialog .transfer-swap {
+  justify-self: center;
+  margin-block: -4px -16px;
+  min-height: 34px;
+  padding-block: 6px;
+  border-radius: 20px;
+}
+.transfer-swap svg {
+  transform: rotate(90deg);
+}
+.transfer-amounts {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  align-items: end;
+  gap: 10px;
+}
+.transfer-customers {
+  margin-block-start: 12px;
+  overflow-y: auto;
+  max-height: min(45dvh, 340px);
+}
+.transfer-customers > button {
+  display: flex;
+  width: 100%;
+  padding: 12px;
+  text-align: start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-block-end: 1px solid var(--workspace-balance-border);
+}
+.transfer-customers > button:hover,
+.transfer-customers > button:focus-visible {
+  background: var(--workspace-balance-surface);
+  outline-offset: -3px;
+}
+.transfer-dialog .transfer-disclaimer,
+.transfer-rate {
+  margin-block-start: 12px;
+}
+.transfer-review {
+  display: grid;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.transfer-review section {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 14px;
+}
+.transfer-review section > div,
+.transfer-rate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.transfer-review section > div:first-of-type {
+  font-size: 15px;
+  padding-block-end: 7px;
+  border-bottom: 1px solid #0001;
+}
+.transfer-review svg {
+  display: inline;
+  width: 16px;
+  height: 16px;
+}
+.transfer-from {
+  background: var(--workspace-gave-surface);
+  color: var(--workspace-gave-ink);
+}
+.transfer-to {
+  background: var(--workspace-received-surface);
+  color: var(--workspace-received-ink);
+}
+@media (max-width: 420px) {
+  .workspace-dialog.transfer-dialog {
+    padding: 16px;
+  }
+  .transfer-amounts {
+    grid-auto-flow: row;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .workspace-dialog.transfer-dialog {
+    background: #fff;
+    backdrop-filter: none;
+  }
+}

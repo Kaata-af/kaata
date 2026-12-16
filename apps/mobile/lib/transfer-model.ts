@@ -1,0 +1,78 @@
+import { addAmounts, parseAmountInput, toMinorUnits } from "./money";
+import { transferCopy } from "./transfer-copy";
+
+export type TransferAccount = {
+  id: string;
+  name: string;
+  phone?: string | null;
+  currency?: string | null;
+  balances: Record<string, number>;
+};
+
+export type TransferDraft = {
+  fromId: string;
+  toId: string;
+  fromCurrency: string;
+  toCurrency: string;
+  fromAmount: number;
+  toAmount: number;
+  occurredAtMs: number;
+  note: string;
+  locale: "en" | "fa" | "ps";
+};
+
+export function validateTransfer(draft: TransferDraft, enabledCurrencies: readonly string[]): void {
+  if (
+    !draft.fromId.trim() ||
+    !draft.toId.trim() ||
+    draft.fromId.trim() === draft.toId.trim() ||
+    !enabledCurrencies.includes(draft.fromCurrency) ||
+    !enabledCurrencies.includes(draft.toCurrency) ||
+    !/^[A-Z]{3}$/.test(draft.fromCurrency) ||
+    !/^[A-Z]{3}$/.test(draft.toCurrency) ||
+    typeof draft.fromAmount !== "number" ||
+    typeof draft.toAmount !== "number" ||
+    parseAmountInput(String(draft.fromAmount)) !== draft.fromAmount ||
+    parseAmountInput(String(draft.toAmount)) !== draft.toAmount ||
+    (draft.fromCurrency === draft.toCurrency && draft.fromAmount !== draft.toAmount) ||
+    !Number.isSafeInteger(draft.occurredAtMs) ||
+    draft.occurredAtMs <= 0 ||
+    draft.occurredAtMs > 8_640_000_000_000_000 ||
+    typeof draft.note !== "string" ||
+    draft.note.length > 420 ||
+    /[\u0000\uD800-\uDFFF]/u.test(draft.note) ||
+    !["en", "fa", "ps"].includes(draft.locale)
+  )
+    throw new Error("Invalid transfer");
+}
+
+// The two entered amounts are authoritative. This rate is display-only.
+export function transferRate(fromAmount: number, toAmount: number): string {
+  if (!(fromAmount > 0 && toAmount > 0)) return "";
+  const rate = toMinorUnits(toAmount) / toMinorUnits(fromAmount);
+  const decimals = Math.min(20, Math.max(0, 9 - Math.floor(Math.log10(rate))));
+  return rate.toFixed(decimals).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1");
+}
+
+// Positive is owed to the shop. Giving on the sender's behalf increases
+// their debt. Receiving for the beneficiary increases their credit.
+export function transferBalances(
+  fromBalance: number,
+  toBalance: number,
+  fromAmount: number,
+  toAmount: number,
+) {
+  return { from: addAmounts(fromBalance, fromAmount), to: addAmounts(toBalance, -toAmount) };
+}
+
+export function transferNote(
+  id: string,
+  side: "from" | "to",
+  note: string | null,
+  locale: TransferDraft["locale"],
+): string {
+  const copy = transferCopy[locale];
+  const label = side === "from" ? copy.transferOut : copy.transferIn;
+  const ref = id.replace(/-/g, "").slice(0, 12).toUpperCase();
+  return [`${label} #${ref}`, note?.trim()].filter(Boolean).join(" · ");
+}

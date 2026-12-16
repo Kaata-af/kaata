@@ -74,7 +74,7 @@ const en = {
   modeHint: "Saving applies only to the selected currency.",
 };
 type Copy = { [K in keyof typeof en]: string };
-const copies: Record<Lang, Copy> = {
+export const creditCopy: Record<Lang, Copy> = {
   en,
   fa: {
     title: "حد اعتبار",
@@ -242,7 +242,7 @@ function currencyOptions(
 
 export function CreditPanel({ ledger, person, balances, canConfigure, onSaved }: Props) {
   const { lang } = useI18n();
-  const c = copies[lang];
+  const c = creditCopy[lang];
   const identity = getWebSession();
   const relationship = person?.relationship_id ?? WEB_DEFAULT_CREDIT_ID;
   const scope = JSON.stringify([

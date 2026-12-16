@@ -208,12 +208,20 @@
   color: var(--history-muted);
   font-size: 12px;
 }
-.entry-history-description p {
+.entry-history-description p,
+.entry-transfer summary {
   margin-top: 5px;
   color: #434d47;
   font-size: 13px;
   line-height: 1.5;
   white-space: pre-wrap;
+}
+.entry-transfer summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.entry-transfer button {
+  margin-block-start: 6px;
 }
 .entry-history-tags {
   display: flex;

@@ -160,6 +160,7 @@ const MIGRATION_055 = "055_shared_tab_bindings";
 const MIGRATION_056 = "056_tally_media_outbox";
 const MIGRATION_057 = "057_book_transactions";
 const MIGRATION_058 = "058_book_inventory";
+const MIGRATION_059 = "059_customer_transfers";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -612,6 +613,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!(await hasRunMigration(db, MIGRATION_056))) await runMigration056(db);
   if (!(await hasRunMigration(db, MIGRATION_057))) await runMigration057(db);
   if (!(await hasRunMigration(db, MIGRATION_058))) await runMigration058(db);
+  if (!(await hasRunMigration(db, MIGRATION_059))) await runMigration059(db);
 }
 
 async function hasRunMigration(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -4033,6 +4035,34 @@ async function runMigration058(db: SQLite.SQLiteDatabase): Promise<void> {
   });
 }
 
+async function runMigration059(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    if (!(await columnExists(db, "entries", "transfer_id")))
+      await db.execAsync("ALTER TABLE entries ADD COLUMN transfer_id TEXT");
+    if (!(await columnExists(db, "entries", "transfer_side")))
+      await db.execAsync("ALTER TABLE entries ADD COLUMN transfer_side TEXT");
+    // Previous builds could replay the ordinary tallies before upgrading.
+    await db.execAsync(`UPDATE entries AS e SET
+      (transfer_id,transfer_side) = (SELECT json_extract(payload_json,'$.transfer_id'),
+        json_extract(payload_json,'$.transfer_side') FROM event_log
+        WHERE event_id=e.current_event_id AND vault_id=e.vault_id)
+      WHERE e.current_event_id IN (SELECT event_id FROM event_log
+        WHERE event_type='entry_created' AND json_valid(payload_json)
+          AND json_extract(payload_json,'$.transfer_id') IS NOT NULL);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_customer_transfer_side
+        ON entries(vault_id,transfer_id,transfer_side) WHERE transfer_id IS NOT NULL;
+      CREATE TRIGGER IF NOT EXISTS immutable_transfer_entry
+        BEFORE UPDATE OF amount_afn,type,note,currency,created_at,deleted_at,is_deleted,relationship_id
+        ON entries WHEN OLD.transfer_id IS NOT NULL
+        BEGIN SELECT RAISE(ABORT,'Transfer entries must be reversed together'); END;`);
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_059,
+      Date.now(),
+    );
+  });
+}
+
 async function getLocalSelfUserId(db: SQLite.SQLiteDatabase): Promise<string | null> {
   const row = await db.getFirstAsync<{ id: string }>(
     "SELECT id FROM users WHERE is_local_self = 1 LIMIT 1",
@@ -5407,7 +5437,7 @@ export async function listEntries(
       db.getAllAsync<Entry>(
         `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
                 e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.deleted_at, e.proposed_by_user_id,
-                e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at
+                e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side
          FROM entries e
          WHERE e.relationship_id = ?
            AND e.vault_id        = ?
@@ -5426,7 +5456,7 @@ export async function listEntries(
   return db.getAllAsync<Entry>(
     `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
             e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.deleted_at, e.proposed_by_user_id,
-            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at
+            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side
      FROM entries e
      INNER JOIN relationships r ON r.id = e.relationship_id
      WHERE r.user_b_id  = ?
@@ -6148,7 +6178,7 @@ export async function getEntry(id: string): Promise<Entry | null> {
   const row = await db.getFirstAsync<Entry>(
     `SELECT id, relationship_id, type, amount_afn, note, ${effectiveEntryCurrencySql("entries")} AS currency,
             created_at, ${entryRecordedAtSql("entries")} AS recorded_at_ms, updated_at, deleted_at, proposed_by_user_id,
-            accepted_at, disputed_at, disputed_reason, settled_at
+            accepted_at, disputed_at, disputed_reason, settled_at, transfer_id, transfer_side
      FROM entries
      WHERE id = ?
        AND vault_id = ?

@@ -66,6 +66,8 @@ export type EntryCreatedEvent = EventEnvelope & {
   payload: {
     entry_id: string;
     relationship_id: string;
+    transfer_id?: string;
+    transfer_side?: "from" | "to";
     type: EntryType; // 'debt' = I gave; 'payment' = I received
     amount_afn: number; // Major units, up to two decimals; never rescale old events.
     note: string | null;

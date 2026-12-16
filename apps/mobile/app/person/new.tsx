@@ -85,7 +85,7 @@ type Row = MergedRow<PersonWithBalance, DeviceContact>;
 // person here also writes them to the device Contacts app (see contacts-sync).
 export default function PersonAddOrFindScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ mode?: string }>();
+  const params = useLocalSearchParams<{ mode?: string; returnTo?: string }>();
   const toast = useToast();
   // Subscribes to locale changes — flipping language in Settings live-updates
   // this screen if it happens to be focused.
@@ -356,6 +356,14 @@ export default function PersonAddOrFindScreen() {
         return;
       }
       saveStage = "open_person";
+      if (addOnly && params.returnTo === "transfer") {
+        if (!mounted.current || !focused.current || getActiveVaultIdSyncMaybe() !== activeVaultId)
+          return;
+        if (router.canGoBack()) {
+          router.back();
+          return;
+        }
+      }
       openPerson(result.id);
     } catch (err) {
       if (err instanceof EventSigningUnavailableError) {

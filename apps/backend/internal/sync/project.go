@@ -121,6 +121,8 @@ type LedgerEvent struct {
 
 type entryCreatedPayload struct {
 	EntryID                string      `json:"entry_id"`
+	TransferID             string      `json:"transfer_id,omitempty"`
+	TransferSide           string      `json:"transfer_side,omitempty"`
 	RelationshipID         string      `json:"relationship_id"`
 	Type                   string      `json:"type"`
 	AmountAFN              json.Number `json:"amount_afn"`
@@ -229,6 +231,8 @@ type RelationshipProjection struct {
 
 type EntryProjection struct {
 	ID             string `json:"id"`
+	TransferID     string `json:"transfer_id,omitempty"`
+	TransferSide   string `json:"transfer_side,omitempty"`
 	VaultID        string `json:"vault_id"`
 	RelationshipID string `json:"relationship_id"`
 	Type           string `json:"type"`
@@ -445,6 +449,8 @@ func applyEntryCreated(p *Projection, e *LedgerEvent) error {
 	entry := &EntryProjection{
 		creatorAccountID: derefStr(e.ActorAccountID),
 		ID:               payload.EntryID,
+		TransferID:       payload.TransferID,
+		TransferSide:     payload.TransferSide,
 		VaultID:          e.VaultID,
 		RelationshipID:   payload.RelationshipID,
 		Type:             payload.Type,

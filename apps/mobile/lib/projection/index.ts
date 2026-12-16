@@ -303,6 +303,8 @@ export async function applyEvent(
   event: LedgerEvent,
   opts: ApplyEventOptions,
 ): Promise<ApplyEventResult> {
+  if (opts.origin === "local" && event.event_type === "entry_created" && event.payload.transfer_id)
+    throw new Error("Transfer entries must be saved together");
   validateEventForApply(event, opts);
   const signer = opts.origin === "local" ? await getLocalEventSigner() : null;
   const db = await getDb();
@@ -341,11 +343,26 @@ export async function applyLocalEventsAtomically(
   opts: {
     preflight?: (tx: SQLiteTx) => Promise<void>;
     expectedSignerPubkey?: string;
+    /** If either transfer account requires admission, hold both entries. */
+    onTransferPending?: () => void;
     /** Synchronous session/scope check, including after asynchronous signing. */
     guard?: () => void;
   } = {},
 ): Promise<void> {
   if (events.length === 0) throw new Error("An atomic event batch cannot be empty");
+  const transfer = events.some((e) => e.event_type === "entry_created" && !!e.payload.transfer_id);
+  if (
+    transfer &&
+    (events.length !== 2 ||
+      events[0].event_type !== "entry_created" ||
+      events[1].event_type !== "entry_created" ||
+      !events[0].payload.transfer_id ||
+      events[0].payload.transfer_id !== events[1].payload.transfer_id ||
+      events[0].payload.transfer_side !== "from" ||
+      events[1].payload.transfer_side !== "to")
+  )
+    throw new Error("Expected a pair of transfer entries");
+  let pending = 0;
   const vaultId = events[0].vault_id;
   const deviceId = events[0].device_id;
   for (const event of events) {
@@ -366,10 +383,21 @@ export async function applyLocalEventsAtomically(
           await opts.preflight?.(db);
           for (const [index, event] of events.entries()) {
             opts.guard?.();
-            const result = await applyEventInTransaction(db, event, { origin: "local" }, signer);
-            if (!result.applied) throw new AtomicEventRejectionError(index, result);
+            const result = await applyEventInTransaction(
+              db,
+              event,
+              { origin: "local" },
+              signer,
+              transfer ? events[1 - index] : undefined,
+            );
+            if (!result.applied) {
+              if (!transfer || result.reason !== "credit_admission")
+                throw new AtomicEventRejectionError(index, result);
+              pending++;
+            }
             opts.guard?.();
           }
+          if (pending === 1) throw new Error("Transfer admission changed during save");
         });
       } catch (err) {
         // A gate may have cached authority from an earlier event in the now
@@ -381,6 +409,7 @@ export async function applyLocalEventsAtomically(
   );
   // One committed change notification is enough for the entire vault. No
   // subscriber, sweep or network worker sees only the promotion half.
+  if (pending) opts.onTransferPending?.();
   notifyAppliedEvent(events[0], "local", { applied: true });
 }
 
@@ -391,6 +420,7 @@ async function applyEventInTransaction(
   event: LedgerEvent,
   opts: ApplyEventOptions,
   signer: DeviceSigner | null,
+  creditPeer?: LedgerEvent,
 ): Promise<ApplyEventResult> {
   const applier = validateEventForApply(event, opts);
   let applied = false;
@@ -638,7 +668,14 @@ async function applyEventInTransaction(
 
   await captureCreditMutationBaseline(db, stamped);
   if (
-    (await requiresCreditAdmission(db, stamped, gate.current_role, gate.current_account_id)) &&
+    ((await requiresCreditAdmission(db, stamped, gate.current_role, gate.current_account_id)) ||
+      (creditPeer &&
+        (await requiresCreditAdmission(
+          db,
+          creditPeer,
+          gate.current_role,
+          gate.current_account_id,
+        )))) &&
     (stamped.event_type === "entry_created" ||
       stamped.event_type === "entry_amended" ||
       stamped.event_type === "entry_deleted")

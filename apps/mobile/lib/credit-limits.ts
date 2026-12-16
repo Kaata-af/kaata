@@ -699,6 +699,7 @@ export async function creditWarningForEdit(
 }
 
 export type CreditIntent = {
+  transferRefused?: boolean;
   currency?: string;
   id: string;
   type: "debt" | "payment";
@@ -724,13 +725,14 @@ export async function listCreditIntents(
     event_id: string;
     payload_json: string;
     status: "pending" | "refused";
+    reason: string | null;
     event_type: string;
     appended_at: number;
     entry_type: "debt" | "payment" | null;
     entry_amount: number | null;
     entry_note: string | null;
   }>(
-    `SELECT ${entryCurrency} AS currency,i.event_id,e.payload_json,e.event_type,e.appended_at,i.status,x.type AS entry_type,x.amount_afn AS entry_amount,x.note AS entry_note FROM credit_admission_intents i JOIN event_log e ON e.event_id=i.event_id LEFT JOIN entries x ON x.id=e.target_id AND x.vault_id=e.vault_id WHERE i.vault_id=? AND i.relationship_id=? AND e.server_acked_at IS NULL ${options?.allCurrencies ? "" : `AND ${entryCurrency}=${currencySqlLiteral(currencyCode)}`} ORDER BY e.appended_at DESC`,
+    `SELECT ${entryCurrency} AS currency,i.event_id,e.payload_json,e.event_type,e.appended_at,i.status,i.reason,x.type AS entry_type,x.amount_afn AS entry_amount,x.note AS entry_note FROM credit_admission_intents i JOIN event_log e ON e.event_id=i.event_id LEFT JOIN entries x ON x.id=e.target_id AND x.vault_id=e.vault_id WHERE i.vault_id=? AND i.relationship_id=? AND e.server_acked_at IS NULL ${options?.allCurrencies ? "" : `AND ${entryCurrency}=${currencySqlLiteral(currencyCode)}`} ORDER BY e.appended_at DESC`,
     vaultId,
     rel,
   );
@@ -744,6 +746,9 @@ export async function listCreditIntents(
       note: p.note ?? p.changes?.note ?? r.entry_note,
       created_at: p.occurred_at_ms ?? r.appended_at,
       admission_status: r.status,
+      ...(r.status === "refused" && p.transfer_id && r.reason !== "credit_limit_exceeded"
+        ? { transferRefused: true }
+        : {}),
       ...(r.event_type === "entry_amended"
         ? { mutation: "edit" as const }
         : r.event_type === "entry_deleted"

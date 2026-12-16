@@ -41,6 +41,10 @@ export async function captureCreditMutationBaseline(
     event.vault_id,
   );
   if (!row) return;
+  // Refuse before deferring a hard-limit edit or deleting stock. A transfer
+  // can only be corrected by a new pair in the opposite direction.
+  if (row.transfer_id && event.origin === "local")
+    throw new Error("Transfer entries must be reversed together");
   await tx.runAsync(
     "DELETE FROM credit_mutation_baselines WHERE vault_id=? AND event_id IN (SELECT event_id FROM event_log WHERE server_acked_at IS NOT NULL)",
     event.vault_id,

@@ -11,6 +11,8 @@ import {
   webBookScope,
 } from "../../lib/web-visibility";
 import { PersonPane } from "./PersonPane";
+import { TransferDialog } from "./TransferDialog";
+import { EntryHistory } from "./EntryHistory";
 
 const person: WebPerson = {
   relationship_id: "customer",
@@ -110,6 +112,7 @@ test("a limited clerk can record entries without balances, exports, or customer 
         onBack={noop}
         onEditPerson={noop}
         onNewEntry={noop}
+        onTransfer={noop}
         onEditEntry={noop}
         onDeleteEntry={noop}
         onExport={noop}
@@ -125,6 +128,63 @@ test("a limited clerk can record entries without balances, exports, or customer 
   assert.match(html, /person-entry-actions/);
   assert.doesNotMatch(
     html,
-    /987\.65|person-balances|entry-history-summary|person-details|person-share-actions|export/i,
+    /987\.65|person-balances|entry-history-summary|person-details|person-share-actions|export|transfer/i,
   );
+});
+
+test("the transfer draft offers private accounts and review before recording", () => {
+  function render(people: WebPerson[]) {
+    return renderToStaticMarkup(
+      <I18nProvider>
+        <TransferDialog
+          ledger={{ ...book, people }}
+          initialFrom={person}
+          canWrite
+          onRefresh={async () => {}}
+          onClose={() => {}}
+        />
+      </I18nProvider>,
+    );
+  }
+  const unavailable = render(book.people);
+  assert.match(unavailable, /two private customer accounts/);
+  assert.doesNotMatch(unavailable, /Review transfer/);
+  const draft = render([...book.people, { ...person, relationship_id: "other", user_id: "other" }]);
+  assert.match(draft, /Private customer/);
+  assert.match(draft, /Swap accounts/);
+  assert.match(draft, /No money is sent/);
+  assert.match(draft, /Review transfer/);
+  assert.doesNotMatch(draft, /Record transfer/);
+  assert.equal(draft.match(/inputMode="decimal"/gi)?.length, 1);
+});
+
+test("a transfer reference replaces the controls for independently editing or deleting its leg", () => {
+  const html = renderToStaticMarkup(
+    <I18nProvider>
+      <EntryHistory
+        vaultID={book.vault_id}
+        entries={[
+          {
+            ...book.entries[0],
+            read_only: false,
+            note: null,
+            transfer_id: "abcdef123456",
+            transfer_side: "from",
+          },
+        ]}
+        canAmend
+        hideTotals={false}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        peers={{
+          linked: new Map([["abcdef123456", { ...person, name: "Recipient" }]]),
+          open: () => {},
+        }}
+      />
+    </I18nProvider>,
+  );
+  assert.match(html, /Transfer out #ABCDEF123456/);
+  assert.match(html, /Recipient/);
+  assert.match(html, /opposite direction/);
+  assert.doesNotMatch(html, /entry-history-controls/);
 });

@@ -455,6 +455,7 @@ const mocks: Record<string, any> = {
   "../lib/tokens": { icon: {}, typography: {}, TOUCH_MIN: 44 },
   "../lib/transaction-copy": require("../transaction-copy"),
   "../lib/inventory-copy": require("../inventory-copy"),
+  "../lib/transfer-copy": require("../transfer-copy"),
   "../lib/people-search": {
     usePeopleSearch: () => ({
       visible: false,
@@ -1461,11 +1462,14 @@ async function main() {
   sponsorPlacement = null;
   render();
   assert.equal(addButton(), undefined, "Cold unresolved permissions never invent a writer action");
+  const transferButton = () => homeNodes().find((node) => node.props.testID === "home-transfer");
+  assert.equal(transferButton(), undefined);
   const searchBeforePermissions = input().props.ref;
   writeCaps = { resolved: true, canCreate: true, canAmend: true };
   render();
   const confirmedAdd = addButton()!;
   assert.ok(confirmedAdd, "Confirmed writer permissions reveal Add");
+  assert.ok(transferButton(), "A writer can open transfers from the business tools");
   assert.equal(confirmedAdd.props.disabled, false);
   const nativeSearchBeforeRefresh = input().props.ref.current;
   const addGeometry = (node: UINode) => {
@@ -1564,6 +1568,7 @@ async function main() {
   writeCaps = { resolved: true, canCreate: false, canAmend: false };
   render();
   assert.equal(addButton(), undefined, "A confirmed viewer role removes the writer action");
+  assert.equal(transferButton(), undefined, "Viewers cannot start a transfer");
   writeCaps = { ...writeCaps, resolved: false };
   render();
   assert.equal(

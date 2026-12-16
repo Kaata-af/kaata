@@ -68,7 +68,11 @@ export function CreditIntentList({
           );
           statuses.current = new Map(next.map((row) => [row.id, row.admission_status]));
           setSignedIn(session.jwt != null);
-          if (refusedNow.length > 0) toastRef.current.push(t("credit.blocked"), "error");
+          if (refusedNow.length > 0)
+            toastRef.current.push(
+              t(refusedNow[0].transferRefused ? "transfer.refused" : "credit.blocked"),
+              "error",
+            );
           setSnapshot({ scope, rows: next });
         }).catch(() => undefined);
       }
@@ -135,7 +139,13 @@ export function CreditIntentList({
                 ]}
               >
                 {t(
-                  refused ? "credit.refused" : signedIn ? "credit.pending" : "credit.signInToSend",
+                  r.transferRefused
+                    ? "transfer.refused"
+                    : refused
+                      ? "credit.refused"
+                      : signedIn
+                        ? "credit.pending"
+                        : "credit.signInToSend",
                 )}
                 {/* A middle dot beside Persian digits reads as a zero. */}
                 {getLocale() !== "en" ? "، " : " · "}

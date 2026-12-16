@@ -10,7 +10,8 @@ import {
   getInstallIdSync,
 } from "../../../lib/db-tx";
 import { useIsRTL } from "../../../lib/direction";
-import { t } from "../../../lib/i18n";
+import { getLocale, t } from "../../../lib/i18n";
+import { transferCopy } from "../../../lib/transfer-copy";
 import { getTabLinkForRelationship } from "../../../lib/tabs/db";
 import type { Entry } from "../../../lib/types";
 
@@ -67,7 +68,7 @@ export default function EditEntryScreen() {
             scope: scopeKey,
             entry: relationship ? entry : undefined,
             personId: relationship?.person_id,
-            locked: Boolean(link),
+            locked: Boolean(link || entry.transfer_id),
           });
         } catch (error) {
           if (!current()) return;
@@ -93,7 +94,9 @@ export default function EditEntryScreen() {
       isRTL={isRTL}
       message={
         loaded?.scope === scopeKey
-          ? t(loaded.locked ? "tab.editLocked" : "entry.notFound")
+          ? loaded.entry?.transfer_id
+            ? transferCopy[getLocale()].reverseHint
+            : t(loaded.locked ? "tab.editLocked" : "entry.notFound")
           : undefined
       }
       edges={MODAL_EDGES}

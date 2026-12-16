@@ -44,6 +44,8 @@ export type Relationship = {
 export type EntryType = "debt" | "payment";
 
 export type Entry = {
+  transfer_id?: string | null;
+  transfer_side?: "from" | "to" | null;
   /** Immutable denomination; old fixtures may omit it, persisted reads resolve it. */
   currency?: string;
   id: string;

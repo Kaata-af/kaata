@@ -1,0 +1,329 @@
+// Exercise the signed local write, SQLite rollback, admission and replay
+// together. All customers, device keys and balances live in this process.
+import assert from "node:assert/strict";
+import { randomUUID, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import Database from "better-sqlite3";
+import ts from "typescript";
+import * as ed from "@noble/ed25519";
+import {
+  transferBalances,
+  transferRate,
+  validateTransfer,
+  transferNote,
+  type TransferDraft,
+} from "../transfer-model";
+
+const vault = randomUUID();
+const device = randomUUID();
+const session = { accountId: null, jwt: null, bindingVersion: 0 };
+const draft: TransferDraft = {
+  fromId: "a",
+  toId: "b",
+  fromCurrency: "USD",
+  toCurrency: "AFN",
+  fromAmount: 1.29,
+  toAmount: 90.3,
+  occurredAtMs: 100,
+  note: "Exchange 🤝",
+  locale: "en",
+};
+const codes = ["USD", "AFN"];
+validateTransfer(draft, codes);
+validateTransfer({ ...draft, fromCurrency: "AFN", fromAmount: 90.3 }, codes);
+for (const patch of [
+  { fromId: "" },
+  { toId: "a" },
+  { toAmount: -1 },
+  { fromAmount: 0 },
+  { fromAmount: NaN },
+  { toAmount: Infinity },
+  { toAmount: 0.001 },
+  { toAmount: 10_000_000_000 },
+  { fromCurrency: "AFN" },
+  { fromCurrency: "XYZ" },
+  { occurredAtMs: 0 },
+  { occurredAtMs: 1.5 },
+  { note: "x".repeat(421) },
+  { note: "\uD800" },
+])
+  assert.throws(() => validateTransfer({ ...draft, ...patch }, codes));
+assert.deepEqual(transferBalances(-0.3, 0.3, 0.1, 0.1), { from: -0.2, to: 0.2 });
+assert.equal(transferRate(1.29, 90.3), "70");
+assert.equal(transferRate(100_000_000, 0.01), "0.0000000001");
+for (const lang of ["fa", "ps", "en"] as const)
+  assert.ok(transferNote(randomUUID(), "from", "x".repeat(420), lang).length <= 500);
+
+const sql = new Database(":memory:");
+sql.exec(`
+CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
+CREATE TABLE vaults(id TEXT PRIMARY KEY,currency TEXT,legacy_currency TEXT);
+CREATE TABLE users(id TEXT PRIMARY KEY,is_local_self INTEGER,display_name TEXT);
+CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_b_id TEXT,archived_at INTEGER,default_entry_currency TEXT);
+CREATE TABLE tab_links(vault_id TEXT,relationship_id TEXT,closed_at INTEGER,linked_at INTEGER,
+  tab_id TEXT,role TEXT,other_joined_at INTEGER,unjoined_invitation INTEGER);
+CREATE TABLE tab_entries(tab_id TEXT,kind TEXT,status TEXT,voided_by_entry_id TEXT,created_by TEXT,
+  local_pending INTEGER,local_action_pending INTEGER);
+CREATE TABLE settlements(vault_id TEXT,relationship_id TEXT,settled_at_ms INTEGER,currency TEXT);
+CREATE TABLE schema_migrations(name TEXT PRIMARY KEY, applied_at INTEGER);
+CREATE TABLE event_log(event_id TEXT PRIMARY KEY,event_type TEXT,vault_id TEXT,target_id TEXT,relationship_id TEXT,
+  hlc_physical_ms INTEGER,hlc_logical INTEGER,hlc_device_id TEXT,device_id TEXT,author_user_id_local_only TEXT,
+  actor_account_id TEXT,payload_json TEXT,payload_schema INTEGER,appended_at INTEGER,server_acked_at INTEGER,
+  rejected_at INTEGER,origin TEXT,event_sig_b64 TEXT,signer_device_pubkey TEXT,ingested_at INTEGER,
+  applied_at INTEGER,author_seq INTEGER,quarantine_reason TEXT,tombstone_reason TEXT,last_reject_reason TEXT);
+CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,note TEXT,
+  currency TEXT,created_at INTEGER,updated_at INTEGER,proposed_by_user_id TEXT,current_event_id TEXT,is_deleted INTEGER,
+  is_settled INTEGER,accepted_at INTEGER,disputed_at INTEGER,disputed_reason TEXT,settled_at INTEGER,deleted_at INTEGER,field_hlcs TEXT);
+CREATE TABLE customer_credit_limits(vault_id TEXT,relationship_id TEXT,currency TEXT,mode TEXT,restrict_editors INTEGER);
+CREATE TABLE kaata_credit_defaults(vault_id TEXT,currency TEXT,mode TEXT,restrict_editors INTEGER);
+CREATE TABLE credit_admission_intents(event_id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,status TEXT,reason TEXT);
+CREATE TABLE credit_mutation_baselines(event_id TEXT,vault_id TEXT,entry_id TEXT,row_json TEXT);
+INSERT INTO users VALUES('a',0,'Adam'),('b',0,'Maryam'),('c',0,'Jane');
+INSERT INTO relationships VALUES('ra','${vault}','a',NULL,'USD'),('rb','${vault}','b',NULL,'AFN'),('rc','${vault}','c',NULL,NULL);
+INSERT INTO tab_links(vault_id,relationship_id,closed_at,linked_at) VALUES('${vault}','rc',NULL,10);
+INSERT INTO settlements VALUES('${vault}','rb',9000000000000,'AFN');`);
+const tx = {
+  getFirstAsync: async (q: string, ...args: unknown[]) => sql.prepare(q).get(...args) ?? null,
+  getAllAsync: async (q: string, ...args: unknown[]) => sql.prepare(q).all(...args),
+  execAsync: async (q: string) => sql.exec(q),
+  runAsync: async (q: string, ...args: unknown[]) => sql.prepare(q).run(...args),
+  withTransactionAsync: async (fn: () => Promise<void>) => {
+    sql.exec("BEGIN");
+    try {
+      await fn();
+      sql.exec("COMMIT");
+    } catch (error) {
+      sql.exec("ROLLBACK");
+      throw error;
+    }
+  },
+};
+function stub(path: string, exports: object) {
+  const filename = require.resolve(path);
+  require.cache[filename] = { id: filename, filename, loaded: true, exports } as NodeJS.Module;
+}
+let canCreate = true;
+let role = "owner";
+let balance = 0;
+let failSecond = false;
+let notifications = 0;
+const db = {
+  getDb: async () => tx,
+  getActiveVaultIdSyncMaybe: () => vault,
+  getActiveVaultIdSync: () => vault,
+  getLocalSelfUserIdSync: () => "self",
+  getAccountIdSync: () => null,
+  getInstallIdSync: () => device,
+  getAppMetaInTx: async (_: unknown, key: string) =>
+    sql.prepare("SELECT value FROM app_meta WHERE key=?").pluck().get(key) ?? null,
+  setAppMetaInTx: async (_: unknown, key: string, value: string) =>
+    sql.prepare("INSERT OR REPLACE INTO app_meta VALUES(?,?)").run(key, value),
+  getPerson: async () => ({ balance }),
+  listLedgerCurrencies: async () => codes,
+  listAllPeopleForSearch: async () => ["a", "b", "c"].map((id) => ({ id, name: id, balance })),
+};
+// Exercise the production migration against a previous-version entries table.
+const schema = readFileSync(require.resolve("../db"), "utf8");
+const migration = schema.slice(
+  schema.indexOf("async function runMigration059"),
+  schema.indexOf("async function getLocalSelfUserId("),
+);
+const migrate = new Function(
+  "columnExists",
+  "MIGRATION_059",
+  ts.transpile(migration, { target: ts.ScriptTarget.ES2022 }) + "\nreturn runMigration059;",
+)(async () => false, "059_customer_transfers");
+stub("expo-crypto", { randomUUID, getRandomBytes: randomBytes });
+stub("../db-tx", db);
+stub("../db", db);
+stub("../auth", {
+  SessionChangedError: class extends Error {},
+  applyForUnchangedLocalSession: async (_: unknown, fn: () => unknown) => fn(),
+});
+stub("../currency", { getEnabledCurrencies: async () => codes });
+stub("../transaction-store", {
+  TransactionAccessError: class extends Error {},
+  bookAccess: async () => ({ canCreate }),
+  withBookStore: async (
+    _: unknown,
+    _v: string,
+    _mode: string,
+    work: (db: unknown, access: unknown) => unknown,
+  ) => work(tx, { canCreate }),
+});
+stub("../credit-limits", {
+  creditWarning: async (id: string) => id === "b",
+  finishCreditAdmission: async () => "pending",
+});
+stub("../projection/role-gate", {
+  checkRoleForEvent: async () => ({ ok: true, current_role: role }),
+});
+stub("../use-vault-role", {
+  withDeferredVaultRoleNotifications: (fn: () => unknown) => fn(),
+  invalidateVaultRoleCache: () => {},
+});
+stub("../vault-custom-role-policy", { deniedCustomRoleForEvent: async () => false });
+stub("../ledger-events", {
+  emitLedgerApplied: () => {
+    assert.ok(!sql.inTransaction);
+    notifications++;
+  },
+});
+stub("../projection-conflicts", {});
+for (const name of [
+  "account",
+  "customer_groups",
+  "persons",
+  "shop",
+  "tally_notes",
+  "vault_devices",
+  "vault_members",
+  "vault_settings",
+])
+  stub("../projection/" + name, {});
+const key = new Uint8Array(32).fill(3);
+stub("../mesh/device-key", {
+  getDeviceSigner: async () => {
+    let n = 0;
+    return {
+      pubkey_b64: Buffer.from(ed.getPublicKey(key)).toString("base64"),
+      sign: async (bytes: Uint8Array) => {
+        if (++n === 2 && failSecond) throw new Error("second signature failed");
+        return ed.sign(bytes, key);
+      },
+    };
+  },
+});
+const { createTransfer, readTransferAccounts, transferCreditWarning } =
+  require("../transfers") as typeof import("../transfers");
+const { sweepVaultNow } = require("../projection/sweep") as typeof import("../projection/sweep");
+const count = (table: string) =>
+  sql
+    .prepare("SELECT COUNT(*) FROM " + table)
+    .pluck()
+    .get();
+
+async function run() {
+  await migrate(tx);
+  const accounts = await readTransferAccounts(session, vault);
+  assert.deepEqual(
+    accounts.accounts.map((a) => a.id),
+    ["a", "b"],
+  );
+  assert.ok(await transferCreditWarning(session, vault, draft));
+  canCreate = false;
+  await assert.rejects(createTransfer(session, vault, draft), { code: "access" });
+  canCreate = true;
+  await assert.rejects(createTransfer(session, vault, { ...draft, toId: "c" }), { code: "shared" });
+  sql
+    .prepare("INSERT INTO app_meta VALUES(?, 'pending')")
+    .run("tab_group_pending_join:null:" + vault + ":rb");
+  await assert.rejects(createTransfer(session, vault, draft), { code: "shared" });
+  sql.exec("DELETE FROM app_meta");
+  balance = 1;
+  await assert.rejects(createTransfer(session, vault, draft, { from: 0, to: 0 }), {
+    code: "changed",
+  });
+  balance = 0;
+  failSecond = true;
+  await assert.rejects(createTransfer(session, vault, draft), { code: "storage" });
+  assert.equal(count("event_log"), 0);
+  assert.equal(count("entries"), 0);
+  assert.equal(notifications, 0);
+  failSecond = false;
+  const saved = await createTransfer(session, vault, draft);
+  assert.equal(saved.pending, false);
+  assert.equal(notifications, 1);
+  const pair = sql.prepare("SELECT * FROM entries ORDER BY transfer_side").all() as any[];
+  assert.deepEqual(
+    pair.map((p) => [p.transfer_id, p.transfer_side, p.type, p.currency, p.amount_afn]),
+    [
+      [saved.transferId, "from", "debt", "USD", 1.29],
+      [saved.transferId, "to", "payment", "AFN", 90.3],
+    ],
+  );
+  assert.equal(pair[0].note.match(/#\w+/)[0], pair[1].note.match(/#\w+/)[0]);
+  assert.ok(!pair[0].note.includes("Maryam"));
+  const { readTransferPeer } = require("../transfers") as typeof import("../transfers");
+  assert.deepEqual(await readTransferPeer(session, vault, pair[0].id), {
+    name: "Maryam",
+    currency: "AFN",
+    amount: 90.3,
+    side: "to",
+  });
+  assert.equal(count("event_log"), 2);
+  for (const p of pair) {
+    assert.equal(p.created_at, 100);
+    assert.equal(JSON.parse(p.field_hlcs).recorded_at_ms.pms, 9000000000001);
+    assert.throws(
+      () => sql.prepare("UPDATE entries SET amount_afn=33 WHERE id=?").run(p.id),
+      /reversed/,
+    );
+    assert.throws(
+      () => sql.prepare("UPDATE entries SET is_deleted=1 WHERE id=?").run(p.id),
+      /reversed/,
+    );
+  }
+  // Simulate delivery with only one acknowledged leg, then a failure in
+  // the second projection. Neither attempt may expose half the transfer.
+  sql.exec(
+    "DELETE FROM entries; UPDATE event_log SET applied_at=NULL,origin='remote'; UPDATE event_log SET server_acked_at=1 WHERE author_seq=1",
+  );
+  await sweepVaultNow(vault);
+  assert.equal(count("entries"), 0);
+  sql.exec(`UPDATE event_log SET server_acked_at=1;
+    CREATE TRIGGER fail_second BEFORE INSERT ON entries WHEN NEW.type='payment'
+    BEGIN SELECT RAISE(ABORT,'synthetic interrupted projection'); END;`);
+  await sweepVaultNow(vault);
+  assert.equal(count("entries"), 0);
+  // The copy pulled via HTTPS can have a post-sign-in actor even if the
+  // counterpart previously ingested from a nearby phone has none.
+  sql.exec("DROP TRIGGER fail_second; UPDATE event_log SET actor_account_id='bound' WHERE author_seq=2");
+  await sweepVaultNow(vault);
+  assert.equal(count("entries"), 2);
+  sql.prepare("INSERT INTO customer_credit_limits VALUES(?,'rb','AFN','clerk_block',0)").run(vault);
+  role = "clerk";
+  assert.equal((await createTransfer(session, vault, draft)).pending, true);
+  assert.equal(count("credit_admission_intents"), 2);
+  await sweepVaultNow(vault);
+  assert.equal(count("entries"), 2);
+  sql.exec("UPDATE event_log SET server_acked_at=2");
+  await sweepVaultNow(vault);
+  assert.equal(count("entries"), 4);
+  assert.equal(
+    sql.prepare("SELECT count(*) FROM event_log WHERE length(event_sig_b64)=88").pluck().get(),
+    4,
+  );
+  // An optimistic pair refused after the other device opened a shared
+  // account must remain auditable and must not return on the next sweep.
+  role = "owner";
+  const optimistic = await createTransfer(session, vault, draft);
+  const ids = sql
+    .prepare("SELECT current_event_id FROM entries WHERE transfer_id=?")
+    .pluck()
+    .all(optimistic.transferId) as string[];
+  assert.equal(ids.length, 2);
+  const { revertRefusedClerkTally } = require("../credit-admission");
+  await tx.withTransactionAsync(async () => {
+    for (const id of ids)
+      assert.ok(
+        await revertRefusedClerkTally(tx, id, "transfer_requires_private_accounts", Date.now()),
+      );
+  });
+  await sweepVaultNow(vault);
+  assert.equal(count("entries"), 4);
+  assert.equal(
+    sql
+      .prepare("SELECT COUNT(*) FROM credit_admission_intents WHERE status='refused'")
+      .pluck()
+      .get(),
+    2,
+  );
+  console.log(
+    "PASS transfer math, eligibility, stale review, atomic signing, paired admission, immutable history and interrupted replica replay",
+  );
+}
+run().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

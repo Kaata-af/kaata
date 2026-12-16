@@ -4,6 +4,8 @@ import { useI18n } from "../../lib/i18n";
 import { createWebLive, type WebLiveState } from "../../lib/web-live";
 import { createWebRefresh } from "../../lib/web-refresh";
 import { transactionAccess } from "../../lib/web-transactions";
+import { canWebTransfer, isTransferAccount } from "../../lib/web-transfer";
+import { transferCopy } from "../../lib/mobile-domain";
 import {
   canCreateInWebBook,
   hideWebTotals,
@@ -39,6 +41,7 @@ import { CustomerGroupsDialog } from "./CustomerGroups";
 import { WebVaultSettings } from "./WebVaultSettings";
 import { BalanceOverview } from "./BalanceOverview";
 import { Transactions } from "./Transactions";
+import { TransferDialog } from "./TransferDialog";
 import { Inventory } from "./Inventory";
 import { inventoryCopy } from "./inventory-copy";
 import { PeoplePane } from "./PeoplePane";
@@ -80,7 +83,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const [groupFilter, setGroupFilter] = useState("");
   const [archivedPeople, setArchivedPeople] = useState(false);
   const [toolsDialog, setToolsDialog] = useState<
-    "groups" | "assign-group" | "vault-settings" | null
+    "groups" | "assign-group" | "vault-settings" | "transfer" | "customer-transfer" | null
   >(null);
   const [personID, setPersonID] = useState<string | null>(null);
   const personTrigger = useRef<HTMLButtonElement | null>(null);
@@ -353,6 +356,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     !pending;
   const allowNewPerson = !!ledger && canCreateInWebBook(ledger, "person.add");
   const allowNewEntry = !!ledger && canCreateInWebBook(ledger, "entry.create");
+  const allowTransfer = !!ledger && canWebTransfer(ledger);
   const canWritePerson =
     canWrite &&
     allowNewEntry &&
@@ -460,6 +464,11 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   return (
     <div className="workspace" dir={lang === "en" ? "ltr" : "rtl"}>
       <WorkspaceSidebar
+        transfer={
+          allowTransfer
+            ? { disabled: !canWrite, onOpen: () => setToolsDialog("transfer") }
+            : undefined
+        }
         transactions={
           transactionAccessAllowed
             ? {
@@ -730,6 +739,12 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                   onBack={returnToPeople}
                   onEditPerson={() => setModal({ kind: "person", person })}
                   onNewEntry={(direction) => setModal({ kind: "entry", person, direction })}
+                  onTransfer={
+                    allowTransfer && isTransferAccount(person)
+                      ? () => setToolsDialog("customer-transfer")
+                      : undefined
+                  }
+                  onOpenPeer={selectPerson}
                   onEditEntry={(entry) =>
                     setModal({ kind: "entry", person, entry, direction: entry.type })
                   }
@@ -856,6 +871,26 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
             onChanged={async () => {
               if (activeVault.current === ledger.vault_id) await refresh(ledger.vault_id);
               if (activeVault.current === ledger.vault_id) toast.push(c.saved, "success");
+            }}
+          />
+        )}
+      {ledger &&
+        allowTransfer &&
+        (toolsDialog === "transfer" || toolsDialog === "customer-transfer") && (
+          <TransferDialog
+            key={ledger.vault_id}
+            ledger={ledger}
+            initialFrom={toolsDialog === "customer-transfer" ? person : null}
+            canWrite={canWrite}
+            onRefresh={refreshCurrentLedger}
+            onClose={(saved) => {
+              setPending(hasPendingWebWrite());
+              if (activeVault.current !== ledger.vault_id) return;
+              setToolsDialog(null);
+              if (saved) {
+                toast.push(transferCopy[lang].saved, "success");
+                void refreshCurrentLedger();
+              }
             }}
           />
         )}

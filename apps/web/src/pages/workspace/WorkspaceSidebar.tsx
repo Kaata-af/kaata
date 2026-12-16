@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
+import { transferCopy } from "../../lib/mobile-domain";
 import type { WebSession } from "../../lib/web-auth";
 import type { WebVault } from "../../lib/web-ledger";
 import { WEB_ROUTES } from "../../lib/web-routes";
@@ -31,6 +32,7 @@ export function WorkspaceSidebar({
   accountTools,
   transactions,
   inventory,
+  transfer,
   plan,
 }: {
   user: WebSession["user"];
@@ -46,6 +48,7 @@ export function WorkspaceSidebar({
   accountTools: ReactNode;
   transactions?: { active: boolean; onChange: (active: boolean) => void };
   inventory?: { active: boolean; onOpen: () => void };
+  transfer?: { disabled: boolean; onOpen: () => void };
   plan?: "trial" | "active";
 }) {
   const { lang, setLang, t } = useI18n();
@@ -121,6 +124,18 @@ export function WorkspaceSidebar({
             <Icon name="inventory" />
             {inventoryCopy[lang].title}
           </a>
+        )}
+        {transfer && (
+          <button
+            type="button"
+            disabled={transfer.disabled}
+            onClick={transfer.onOpen}
+            aria-haspopup="dialog"
+            title={transferCopy[lang].hint}
+          >
+            <Icon name="transfer" />
+            {transferCopy[lang].title}
+          </button>
         )}
         <Link className="workspace-nav-plan" to={WEB_ROUTES.subscription}>
           <Icon name="subscription" />

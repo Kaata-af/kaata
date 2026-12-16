@@ -17,6 +17,8 @@
 !apps/mobile/lib/group-name.ts
 !apps/mobile/lib/transaction-model.ts
 !apps/mobile/lib/inventory-model.ts
+!apps/mobile/lib/transfer-model.ts
+!apps/mobile/lib/transfer-copy.ts
 !apps/mobile/lib/group-memberships.ts
 
 # Keep local dependencies, generated output and private environment files out.

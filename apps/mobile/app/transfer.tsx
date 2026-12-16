@@ -1,0 +1,731 @@
+import { Ionicons } from "@expo/vector-icons";
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  AppState,
+  BackHandler,
+  FlatList,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { BalanceCardGlass } from "../components/BalanceCardGlass";
+import { Button } from "../components/Button";
+import { CalendarDayPicker } from "../components/CalendarDayPicker";
+import { CurrencySelector } from "../components/CurrencySelector";
+import { EmptyState } from "../components/EmptyState";
+import { FormField, LTR_INPUT } from "../components/FormField";
+import { ScreenHeader } from "../components/SettingsScreen";
+import { useToast } from "../components/Toast";
+import { captureCurrentSession } from "../lib/auth";
+import { useCalendar } from "../lib/calendar";
+import { colors } from "../lib/colors";
+import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
+import {
+  getAccountIdSync,
+  getActiveVaultIdSyncMaybe,
+  isLimitedVault,
+  onAccountIdentityChanged,
+  onLimitedAccessChanged,
+} from "../lib/db-tx";
+import { toAsciiDigits } from "../lib/digits";
+import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { withEntryDay } from "../lib/entry-date";
+import { formatAmount, formatDate } from "../lib/format";
+import { getLocale, t } from "../lib/i18n";
+import { useLedgerRefresh } from "../lib/ledger-events";
+import { parseAmountInput } from "../lib/money";
+import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
+import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
+import { transferCopy } from "../lib/transfer-copy";
+import {
+  transferBalances,
+  transferRate,
+  validateTransfer,
+  type TransferAccount,
+  type TransferDraft,
+} from "../lib/transfer-model";
+import {
+  createTransfer,
+  readTransferAccounts,
+  TransferError,
+  transferCreditWarning,
+} from "../lib/transfers";
+import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
+
+type Side = "from" | "to";
+type Leg = { id: string; currency: string; text: string; currencyChosen?: boolean };
+type Book = { accounts: TransferAccount[]; currencies: string[] };
+type Review = {
+  draft: TransferDraft;
+  from: TransferAccount;
+  to: TransferAccount;
+  after: { from: number; to: number };
+  warning: boolean;
+};
+
+// Do not silently confirm a changed balance or a renamed customer. Activity
+// on unrelated customers or in other currencies doesn't interrupt a review.
+function unchanged(review: Review, book: Book) {
+  return (["from", "to"] as const).every((side) => {
+    const previous = review[side];
+    const current = book.accounts.find((a) => a.id === previous.id);
+    const code = side === "from" ? review.draft.fromCurrency : review.draft.toCurrency;
+    return (
+      book.currencies.includes(code) &&
+      current?.name === previous.name &&
+      current.phone === previous.phone &&
+      (current.balances[code] ?? 0) === (previous.balances[code] ?? 0)
+    );
+  });
+}
+
+export default function TransferScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ from?: string; currency?: string }>();
+  const toast = useToast();
+  const locale = getLocale(),
+    copy = transferCopy[locale];
+  const rtl = useIsRTL(),
+    dir = textDir(rtl),
+    row = rowDir(rtl);
+  const calendar = useCalendar();
+  const { fontScale, width } = useWindowDimensions();
+  const stackFields = fontScale > 1.3 || width < 350;
+  const [{ vault, account }] = useState(() => ({
+    vault: getActiveVaultIdSyncMaybe(),
+    account: getAccountIdSync(),
+  }));
+  const caps = useActiveVaultWriteCaps(vault);
+  const addingCustomer = useRef(false);
+  const focused = useRef(false);
+  const generation = useRef(0);
+  const writing = useRef(false);
+  const savedWhileAway = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [book, setBook] = useState<Book | null>(null);
+  const [failure, setFailure] = useState("");
+  const [error, setError] = useState("");
+  const [picker, setPicker] = useState<Side | null>(null);
+  const [search, setSearch] = useState("");
+  const [from, setFrom] = useState<Leg>({ id: params.from ?? "", currency: "", text: "" });
+  const [to, setTo] = useState<Leg>({ id: "", currency: "", text: "" });
+  const [day, setDay] = useState(Date.now);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [review, setReview] = useState<Review | null>(null);
+
+  const current = useCallback(
+    () =>
+      focused.current &&
+      !!vault &&
+      getActiveVaultIdSyncMaybe() === vault &&
+      getAccountIdSync() === account &&
+      !isLimitedVault(vault),
+    [vault, account],
+  );
+
+  const load = useCallback(async () => {
+    const run = ++generation.current;
+    try {
+      if (!vault || !current()) throw new TransferError("access");
+      const session = await captureCurrentSession();
+      if (!current()) throw new TransferError("access");
+      const [{ accounts, canCreate }, currencies] = await Promise.all([
+        readTransferAccounts(session, vault),
+        getEnabledCurrencies(vault),
+      ]);
+      if (generation.current !== run) return;
+      if (!current() || !canCreate) throw new TransferError("access");
+      const defaultCode =
+        [params.currency, getCurrentCurrencyCode()].find((c) => c && currencies.includes(c)) ??
+        currencies[0];
+      setFrom((prev) => (prev.currency ? prev : { ...prev, currency: defaultCode }));
+      setTo((prev) => (prev.currency ? prev : { ...prev, currency: defaultCode }));
+      setBook({ accounts, currencies });
+      setFailure("");
+    } catch (e) {
+      if (generation.current !== run) return;
+      setBook(null);
+      setReview(null);
+      setPicker(null);
+      setFailure(e instanceof TransferError ? copy[e.code] : copy.failed);
+    }
+  }, [vault, current, params.currency, copy]);
+
+  useLedgerRefresh(vault, () => {
+    if (focused.current && !writing.current) void load();
+  });
+  useFocusEffect(
+    useCallback(() => {
+      focused.current = true;
+      addingCustomer.current = false;
+      setBusy(writing.current);
+      const refresh = () => {
+        void load();
+      };
+      refresh();
+      const stopIdentity = onAccountIdentityChanged(refresh);
+      const stopAccess = onLimitedAccessChanged(refresh);
+      const state = AppState.addEventListener("change", (next) => {
+        if (next === "active") refresh();
+      });
+      return () => {
+        focused.current = false;
+        generation.current++;
+        stopIdentity();
+        stopAccess();
+        state.remove();
+      };
+    }, [load]),
+  );
+
+  const back = useCallback(() => {
+    if (writing.current) return;
+    if (picker) setPicker(null);
+    else if (review) {
+      setReview(null);
+      setError("");
+    } else if (calendarOpen) setCalendarOpen(false);
+    else router.back();
+  }, [picker, review, calendarOpen, router]);
+  useFocusEffect(
+    useCallback(() => {
+      if (savedWhileAway.current) {
+        savedWhileAway.current = false;
+        router.back();
+        return;
+      }
+      const listener = BackHandler.addEventListener("hardwareBackPress", () => {
+        back();
+        return true;
+      });
+      return () => listener.remove();
+    }, [back, router]),
+  );
+
+  const source = book?.accounts.find((a) => a.id === from.id);
+  const destination = book?.accounts.find((a) => a.id === to.id);
+  const same = from.currency === to.currency;
+  const sent = parseAmountInput(from.text);
+  const received = same ? sent : parseAmountInput(to.text);
+  const stale = !!review && (!book || !unchanged(review, book));
+  const disabledCode =
+    book && (!book.currencies.includes(from.currency) || !book.currencies.includes(to.currency));
+  const choices = useMemo(() => {
+    if (!picker || !book) return [];
+    const omit = picker === "from" ? to.id : from.id;
+    const list = book.accounts.filter((a) => a.id !== omit);
+    const query = toAsciiDigits(search.trim());
+    return /^[+\d\s()-]+$/.test(query) && query.replace(/\D/g, "").length >= PHONE_SEARCH_MIN_DIGITS
+      ? searchContacts("", "", query, list)
+      : searchPeople(query, list);
+  }, [book, picker, from.id, to.id, search]);
+
+  function changeCurrency(side: Side, currency: string) {
+    setError("");
+    if (side === "from" && currency !== from.currency) {
+      setFrom({ ...from, currency, text: "", currencyChosen: true });
+      if (currency === to.currency) setTo({ ...to, text: "" });
+    } else if (side === "to" && currency !== to.currency) {
+      setTo({ ...to, currency, text: "", currencyChosen: true });
+    }
+  }
+
+  async function submit() {
+    if (!book || !vault || writing.current || !current()) return;
+    Keyboard.dismiss();
+    if (!source || !destination) return setError(copy.shared);
+    if (source.id === destination.id) return setError(copy.sameCustomer);
+    if (!sent || !received) return setError(t("entry.invalidAmount"));
+    if (disabledCode) return setError(t("entry.currency.disabled"));
+    if (note.trim().length > 420) return setError(copy.noteLimit);
+    const draft: TransferDraft = review?.draft ?? {
+      locale,
+      fromId: source.id,
+      toId: destination.id,
+      fromAmount: sent,
+      toAmount: received,
+      fromCurrency: from.currency,
+      toCurrency: to.currency,
+      note: note.trim(),
+      occurredAtMs: withEntryDay(Date.now(), day),
+    };
+    let after: Review["after"];
+    try {
+      validateTransfer(draft, book.currencies);
+      after = transferBalances(
+        source.balances[from.currency] ?? 0,
+        destination.balances[to.currency] ?? 0,
+        sent,
+        received,
+      );
+    } catch {
+      return setError(copy.invalid);
+    }
+
+    writing.current = true;
+    setBusy(true);
+    setError("");
+    let saved = false;
+    try {
+      const session = await captureCurrentSession();
+      if (!current()) throw new TransferError("access");
+      const warning = await transferCreditWarning(session, vault, draft);
+      if (!current()) throw new TransferError("access");
+      if (!review) {
+        setReview({ draft, from: source, to: destination, after, warning });
+        return;
+      }
+      // Re-read on confirmation even if a live refresh hasn't yet reached this screen.
+      const [{ accounts, canCreate }, currencies] = await Promise.all([
+        readTransferAccounts(session, vault),
+        getEnabledCurrencies(vault),
+      ]);
+      if (!current() || !canCreate) throw new TransferError("access");
+      if (!unchanged(review, { accounts, currencies }) || (warning && !review.warning)) {
+        throw new TransferError("changed");
+      }
+      const result = await createTransfer(session, vault, draft, {
+        from: review.from.balances[draft.fromCurrency] ?? 0,
+        to: review.to.balances[draft.toCurrency] ?? 0,
+      });
+      saved = true;
+      if (current()) {
+        toast.push(result.pending ? copy.pending : copy.saved, result.pending ? "info" : "success");
+      }
+      if (focused.current) router.back();
+      else savedWhileAway.current = true;
+    } catch (e) {
+      if (!focused.current || saved) return;
+      setReview(null);
+      setError(e instanceof TransferError ? copy[e.code] : copy.storage);
+      void load();
+    } finally {
+      // Keep the lock through the exit transition after a successful write.
+      if (!saved) {
+        writing.current = false;
+        if (focused.current) setBusy(false);
+      }
+    }
+  }
+
+  function balance(value: number, code: string) {
+    if (value === 0) return copy.settled;
+    return `${value > 0 ? copy.theyOwe : copy.weOwe} ${ltrIsolate(`${value > 0 ? "+" : "−"}${formatAmount(value)} ${code}`)}`;
+  }
+
+  function accountRow(side: Side, leg: Leg, customer?: TransferAccount) {
+    const outgoing = side === "from";
+    const title = outgoing ? copy.chooseFrom : copy.chooseTo;
+    const ink = outgoing ? colors.payText : colors.collectText;
+    return (
+      <View style={[s.account, !stackFields && row]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={title}
+          accessibilityValue={{ text: customer?.name }}
+          testID={`transfer-${side}`}
+          disabled={busy}
+          style={[s.choice, row, !stackFields && s.grow]}
+          onPress={() => {
+            Keyboard.dismiss();
+            setSearch("");
+            setPicker(side);
+            setCalendarOpen(false);
+          }}
+        >
+          <Ionicons
+            name={outgoing ? "arrow-up-circle-outline" : "arrow-down-circle-outline"}
+            size={24}
+            color={ink}
+          />
+          <View style={s.grow}>
+            <Text style={[s.label, dir, { color: ink }]}>{copy[side]}</Text>
+            <Text style={[s.title, dir]}>{customer?.name ?? title}</Text>
+            {!!customer?.phone && <Text style={[s.body, dir]}>{ltrIsolate(customer.phone)}</Text>}
+            {customer && (
+              <Text style={[s.body, dir]}>
+                {balance(customer.balances[leg.currency] ?? 0, leg.currency)}
+              </Text>
+            )}
+          </View>
+          <Ionicons
+            name={rtl ? "chevron-back" : "chevron-forward"}
+            size={16}
+            color={colors.textSubtle}
+          />
+        </Pressable>
+        <CurrencySelector
+          value={leg.currency}
+          label={`${copy[side]} · ${copy.currency}`}
+          onChange={(code) => changeCurrency(side, code)}
+          disabled={busy}
+          allowedCurrencies={book?.currencies}
+          onOpen={Keyboard.dismiss}
+        />
+      </View>
+    );
+  }
+
+  function amountField(side: Side, leg: Leg) {
+    const title = same ? copy.amount : side === "from" ? copy.sourceAmount : copy.destinationAmount;
+    return (
+      <FormField
+        label={`${title} (${ltrIsolate(leg.currency)})`}
+        testID={`transfer-${side}-amount`}
+        keyboardType="decimal-pad"
+        value={leg.text}
+        placeholder="0"
+        style={[s.amount, LTR_INPUT]}
+        maxLength={24}
+        editable={!busy}
+        onChangeText={(text) => {
+          setError("");
+          (side === "from" ? setFrom : setTo)({ ...leg, text });
+        }}
+      />
+    );
+  }
+
+  function reviewCard(data: Review, side: Side) {
+    const outgoing = side === "from";
+    const customer = data[side];
+    const code = outgoing ? data.draft.fromCurrency : data.draft.toCurrency;
+    const amount = outgoing ? data.draft.fromAmount : data.draft.toAmount;
+    const ink = outgoing ? colors.payText : colors.collectText;
+    const before = customer.balances[code] ?? 0;
+    return (
+      <View style={s.card}>
+        <BalanceCardGlass tone={outgoing ? "pay" : "collect"} />
+        <Text style={[s.title, dir]}>
+          {copy[side]} · {bidiIsolate(customer.name)}
+        </Text>
+        {!!customer.phone && <Text style={[s.body, dir]}>{ltrIsolate(customer.phone)}</Text>}
+        <View style={[row, s.line]}>
+          <Ionicons
+            name={outgoing ? "arrow-up-circle-outline" : "arrow-down-circle-outline"}
+            size={22}
+            color={ink}
+          />
+          <Text style={[s.title, dir, s.grow, { color: ink }]}>
+            {outgoing ? copy.gave : copy.received} {ltrIsolate(`${formatAmount(amount)} ${code}`)}
+          </Text>
+        </View>
+        <Text style={[s.body, dir]}>
+          {copy.before} · {balance(before, code)}
+        </Text>
+        <Text style={[s.label, dir]}>
+          {copy.after} · {balance(data.after[side], code)}
+        </Text>
+      </View>
+    );
+  }
+
+  const heading = picker
+    ? picker === "from"
+      ? copy.chooseFrom
+      : copy.chooseTo
+    : review
+      ? copy.review
+      : copy.title;
+  const rate =
+    !same && sent && received ? (
+      <Text style={[s.label, dir]}>
+        {copy.rate} ·{" "}
+        {ltrIsolate(`1 ${from.currency} ≈ ${transferRate(sent, received)} ${to.currency}`)}
+      </Text>
+    ) : null;
+  const message = stale
+    ? copy.changed
+    : disabledCode
+      ? t("entry.currency.disabled")
+      : (from.id && !source) || (to.id && !destination)
+        ? copy.shared
+        : (from.text && !sent) || (!same && to.text && !received)
+          ? t("entry.invalidAmount")
+          : error;
+  const action = (
+    <>
+      {!!message && (
+        <Text style={[s.error, dir]} accessibilityLiveRegion="polite">
+          {message}
+        </Text>
+      )}
+      <Button
+        label={stale ? copy.back : review ? copy.confirm : copy.review}
+        loading={busy}
+        disabled={!stale && (!source || !destination || !sent || !received || !!disabledCode)}
+        onPress={stale ? back : submit}
+      />
+    </>
+  );
+  return (
+    <SafeAreaView style={s.page}>
+      <Stack.Screen options={{ gestureEnabled: !busy && !review && !picker }} />
+      <ScreenHeader title={heading} isRTL={rtl} onBack={back} backDisabled={busy} />
+      <KeyboardAvoidingView style={s.grow} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+        {!book ? (
+          failure ? (
+            <EmptyState
+              title={failure}
+              isRTL={rtl}
+              action={<Button label={t("common.retry")} onPress={load} />}
+            />
+          ) : (
+            <ActivityIndicator style={s.grow} color={colors.textDefault} />
+          )
+        ) : book.accounts.length < 2 ? (
+          <EmptyState
+            title={copy.noAccounts}
+            subtitle={copy.privateOnly}
+            isRTL={rtl}
+            icon="swap-horizontal-outline"
+            action={
+              caps.resolved && caps.canAddPerson && caps.canCreate ? (
+                <Button
+                  label={t("personAdd.new")}
+                  onPress={() => {
+                    if (!current() || addingCustomer.current) return;
+                    addingCustomer.current = true;
+                    router.push({
+                      pathname: "/person/new",
+                      params: { mode: "add", returnTo: "transfer" },
+                    });
+                  }}
+                />
+              ) : undefined
+            }
+          />
+        ) : picker ? (
+          <View style={[s.form, s.grow]}>
+            <FormField
+              autoFocus
+              value={search}
+              placeholder={copy.search}
+              accessibilityLabel={copy.search}
+              onChangeText={setSearch}
+              autoCorrect={false}
+              returnKeyType="search"
+            />
+            <Text style={[s.body, dir]}>{copy.privateOnly}</Text>
+            <FlatList
+              data={choices}
+              keyboardShouldPersistTaps="handled"
+              keyExtractor={(a) => a.id}
+              ListEmptyComponent={<EmptyState size="inline" title={copy.noMatches} isRTL={rtl} />}
+              renderItem={({ item }) => {
+                const leg = picker === "from" ? from : to;
+                // Suggest the customer's default on first selection. Keep any
+                // explicit choice and never relabel an amount already entered.
+                const currency =
+                  !leg.currencyChosen &&
+                  !leg.text &&
+                  !leg.id &&
+                  item.currency &&
+                  book.currencies.includes(item.currency)
+                    ? item.currency
+                    : leg.currency;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: item.id === leg.id }}
+                    style={({ pressed }) => [s.customer, row, pressed && s.pressed]}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      (picker === "from" ? setFrom : setTo)({ ...leg, id: item.id, currency });
+                      if (picker === "from" && !to.id && !to.text && !to.currencyChosen)
+                        setTo({ ...to, currency });
+                      setPicker(null);
+                      setError("");
+                    }}
+                  >
+                    <View style={s.grow}>
+                      <Text style={[s.title, dir]}>{item.name}</Text>
+                      {!!item.phone && <Text style={[s.body, dir]}>{ltrIsolate(item.phone)}</Text>}
+                      <Text style={[s.body, dir]}>
+                        {balance(item.balances[currency] ?? 0, currency)}
+                      </Text>
+                    </View>
+                    {item.id === leg.id && (
+                      <Ionicons name="checkmark" size={20} color={colors.textDefault} />
+                    )}
+                  </Pressable>
+                );
+              }}
+            />
+          </View>
+        ) : (
+          <>
+            <ScrollView
+              key={review ? "review" : "form"}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={s.form}
+            >
+              {review ? (
+                <>
+                  {reviewCard(review, "from")}
+                  {reviewCard(review, "to")}
+                  {rate}
+                  <Text style={[s.body, dir]}>
+                    {copy.date} · {formatDate(review.draft.occurredAtMs)}
+                  </Text>
+                  {!!review.draft.note && <Text style={[s.label, dir]}>{review.draft.note}</Text>}
+                  {review.warning && <Text style={[s.warning, dir]}>{copy.creditWarning}</Text>}
+                  <Text style={[s.body, dir]}>
+                    {copy.recordOnly} {copy.reverseHint}
+                  </Text>
+                  {/* On small screens, pass the amounts and credit warning before confirming. */}
+                  {action}
+                </>
+              ) : (
+                <>
+                  <Text style={[s.body, dir]}>
+                    {copy.intro} {copy.recordOnly}
+                  </Text>
+                  <View style={s.card}>
+                    <BalanceCardGlass />
+                    {accountRow("from", from, source)}
+                    <View style={[row, s.line]}>
+                      <View style={s.divider} />
+                      <Pressable
+                        accessibilityRole="button"
+                        testID="transfer-swap"
+                        disabled={busy}
+                        style={({ pressed }) => [s.swap, row, pressed && s.pressed]}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setFrom({ ...to, text: same ? from.text : to.text });
+                          setTo({ ...from, text: same ? "" : from.text });
+                          setError("");
+                        }}
+                      >
+                        <Ionicons
+                          name="swap-vertical-outline"
+                          size={18}
+                          color={colors.textEmphasis}
+                        />
+                        <Text style={s.label}>{copy.swap}</Text>
+                      </Pressable>
+                      <View style={s.divider} />
+                    </View>
+                    {accountRow("to", to, destination)}
+                  </View>
+                  {amountField("from", from)}
+                  {!same && amountField("to", to)}
+                  {rate}
+                  <Pressable
+                    style={[s.date, row]}
+                    accessibilityRole="button"
+                    disabled={busy}
+                    accessibilityState={{ expanded: calendarOpen }}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setCalendarOpen(!calendarOpen);
+                    }}
+                  >
+                    <Ionicons name="calendar-outline" size={20} color={colors.textSubtle} />
+                    <Text style={[s.label, dir, s.grow]}>
+                      {copy.date} · {formatDate(day)}
+                    </Text>
+                    <Ionicons
+                      name={calendarOpen ? "chevron-up" : "chevron-down"}
+                      size={16}
+                      color={colors.textSubtle}
+                    />
+                  </Pressable>
+                  {calendarOpen && (
+                    <CalendarDayPicker
+                      value={day}
+                      calendar={calendar}
+                      isRTL={rtl}
+                      disabled={busy}
+                      minimum={new Date(1970, 0, 2).getTime()}
+                      onChange={(value) => {
+                        setDay(value);
+                        setCalendarOpen(false);
+                      }}
+                    />
+                  )}
+                  <FormField
+                    label={t("entry.note.label")}
+                    value={note}
+                    maxLength={420}
+                    placeholder={copy.optional}
+                    multiline
+                    editable={!busy}
+                    onChangeText={setNote}
+                  />
+                </>
+              )}
+            </ScrollView>
+            {!review && <View style={s.actions}>{action}</View>}
+          </>
+        )}
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.bgDefault },
+  grow: { flex: 1, minWidth: 0 },
+  form: { padding: space.lg, gap: space.lg },
+  account: { gap: space.md, alignItems: "stretch" },
+  choice: { gap: space.sm, alignItems: "center", minHeight: TOUCH_MIN },
+  title: { ...typography.title, color: colors.textEmphasis },
+  body: { ...typography.body, color: colors.textSubtle },
+  label: { ...typography.labelBold, color: colors.textDefault },
+  card: {
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.borderBalanceGlass,
+    padding: space.lg,
+    gap: space.sm,
+    overflow: "hidden",
+  },
+  line: { gap: space.sm, alignItems: "center" },
+  swap: {
+    backgroundColor: colors.bgDefault,
+    borderRadius: radius.pill,
+    borderColor: colors.borderDefault,
+    borderWidth: 1,
+    paddingHorizontal: space.md,
+    minHeight: TOUCH_MIN,
+    gap: space.xs,
+    alignItems: "center",
+  },
+  divider: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.borderEmphasis },
+  amount: { ...typography.heading },
+  date: { gap: space.sm, alignItems: "center", minHeight: TOUCH_MIN },
+  actions: {
+    padding: space.lg,
+    gap: space.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderDefault,
+  },
+  warning: {
+    ...typography.label,
+    padding: space.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.payBg,
+    color: colors.payText,
+  },
+  error: { ...typography.body, color: colors.payText },
+  customer: {
+    alignItems: "center",
+    minHeight: TOUCH_MIN,
+    paddingVertical: space.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderDefault,
+  },
+  pressed: { backgroundColor: colors.bgMuted },
+});

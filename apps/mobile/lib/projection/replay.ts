@@ -32,7 +32,7 @@
 
 import * as SQLite from "expo-sqlite";
 
-import type { LedgerEvent } from "../events";
+import type { EntryCreatedEvent, LedgerEvent } from "../events";
 import { getDb } from "../db";
 import { APPLIERS, applyEventMutex } from "./index";
 import { MissingPrereqError } from "./errors";
@@ -170,7 +170,25 @@ function classifyRoleGateRefusal(
  */
 export async function applyAlreadyIngestedEvent(
   event: LedgerEvent,
+  peer?: EntryCreatedEvent,
 ): Promise<ApplyAlreadyIngestedVerdict> {
+  if (
+    peer &&
+    (event.event_type !== "entry_created" ||
+      event.vault_id !== peer.vault_id ||
+      !event.payload.transfer_id ||
+      event.payload.transfer_id !== peer.payload.transfer_id ||
+      event.payload.transfer_side === peer.payload.transfer_side ||
+      event.payload.relationship_id === peer.payload.relationship_id ||
+      event.target_id === peer.target_id ||
+      event.device_id !== peer.device_id ||
+      (event.actor_account_id !== peer.actor_account_id &&
+        (event.server_acked_at == null || peer.server_acked_at == null ||
+          (event.actor_account_id != null && peer.actor_account_id != null))))
+  )
+    return { kind: "quarantined", reason: "missing_prereq" };
+  if (!peer && event.event_type === "entry_created" && event.payload?.transfer_id)
+    return { kind: "quarantined", reason: "missing_prereq" };
   if (!isKnownEventType(event.event_type)) {
     // Unknown event_type means THIS BUILD doesn't know the type yet — not
     // that the row is garbage. A co-member on a newer release can author
@@ -231,10 +249,29 @@ export async function applyAlreadyIngestedEvent(
           verdict = { kind: "quarantined", reason: "missing_prereq" };
           return;
         }
+        if (peer) {
+          const peerGate = await checkRoleForEvent(db, peer);
+          if (!peerGate.ok) {
+            verdict = classifyRoleGateRefusal(peerGate, peer.event_type);
+            return;
+          }
+          if (
+            await requiresCreditAdmission(
+              db,
+              peer,
+              peerGate.current_role,
+              peerGate.current_account_id,
+            )
+          ) {
+            verdict = { kind: "quarantined", reason: "missing_prereq" };
+            return;
+          }
+        }
 
         // 2. applier dispatch. Throws roll the sub-txn back; we classify
         // the throw outside the await so the verdict survives the rollback.
         try {
+          if (peer) await applier(db as SQLiteTx, peer, gate.current_account_id ?? null);
           await captureCreditMutationBaseline(db, event);
           await applier(db as SQLiteTx, event, gate.current_account_id ?? null);
         } catch (err) {
@@ -243,13 +280,15 @@ export async function applyAlreadyIngestedEvent(
           // projection. The verdict is captured already.
           throw new Error("__replay_rollback__");
         }
-        const marked = await db.runAsync(
-          `UPDATE event_log SET applied_at = ?, quarantine_reason = NULL, tombstone_reason = NULL
-            WHERE event_id = ? AND applied_at IS NULL AND tombstone_reason IS NULL`,
-          Date.now(),
-          event.event_id,
-        );
-        if (marked.changes !== 1) throw new Error("Pending event changed during replay");
+        for (const member of peer ? [peer, event] : [event]) {
+          const marked = await db.runAsync(
+            `UPDATE event_log SET applied_at = ?, quarantine_reason = NULL, tombstone_reason = NULL
+              WHERE event_id = ? AND applied_at IS NULL AND tombstone_reason IS NULL`,
+            Date.now(),
+            member.event_id,
+          );
+          if (marked.changes !== 1) throw new Error("Pending event changed during replay");
+        }
         verdict = { kind: "applied" };
       }),
     )

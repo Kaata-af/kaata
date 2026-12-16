@@ -213,6 +213,8 @@ type PushInput struct {
 	Session *auth.SessionClaims
 	// ReadmissionInviteID is set only on the dedicated atomic owner approval.
 	ReadmissionInviteID string
+	// Transfer is set by the dedicated route, never by the client envelope.
+	Transfer bool
 }
 
 // PushEvents validates membership, then inserts events one-by-one inside a
@@ -296,10 +298,10 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 	if err != nil {
 		return nil, fmt.Errorf("recheck push membership: %w", err)
 	}
-	if archived && role != "owner" {
+	if archived && (role != "owner" || in.Transfer) {
 		return nil, ErrVaultArchived
 	}
-	if limited && (in.ReadmissionInviteID != "" || len(in.Events) == 0) {
+	if limited && (in.Transfer || in.ReadmissionInviteID != "" || len(in.Events) == 0) {
 		return nil, ErrVisibilityRestricted
 	}
 	if in.Session != nil {
@@ -380,14 +382,47 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		}
 	}
 
+	initialSeq := curSeq
+	var guards []string
+	if in.Transfer {
+		if result, err := prepareTransfer(ctx, tx, in, role, curSeq, sharedScopes, creditState); result != nil || err != nil {
+			return result, err
+		}
+		// A hard credit refusal must remain durable on retry even if the
+		// first leg was already inserted. Keep the locks through rollback.
+		if _, err := tx.Exec(ctx, "SAVEPOINT transfer_pair"); err != nil {
+			return nil, err
+		}
+	} else {
+		guards, err = transferGuards(ctx, tx, in.VaultID, ordered)
+		if err != nil {
+			return nil, fmt.Errorf("check protected transfers: %w", err)
+		}
+	}
+
 	nowMS := time.Now().UnixMilli()
 
 	for i := range ordered {
+		if in.Transfer && len(rejected) != 0 {
+			break
+		}
 		ev := ordered[i]
 		if limited {
 			if err := admitLimitedEvent(ctx, tx, in, role, &ev, creditState); err != nil {
 				return nil, fmt.Errorf("limited write: %w", err)
 			}
+		}
+		if !in.Transfer && guards[i] != "" {
+			match, err := creditDuplicateMatches(ctx, tx, in.VaultID, ev)
+			if err != nil {
+				return nil, fmt.Errorf("transfer duplicate check: %w", err)
+			}
+			if match {
+				duplicates = append(duplicates, ev.EventID)
+			} else {
+				rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: guards[i]})
+			}
+			continue
 		}
 		if readmissionSeatID == 0 {
 			fresh, err := isUncommittedReadmissionEvent(ctx, tx, in.VaultID, &ev)
@@ -702,13 +737,16 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: reason})
 			continue
 		}
-		if limited {
+		if limited || (in.Transfer && roleRank[role] < roleRank[eventRole]) {
 			// A formerly higher role at the event's clock cannot bypass
 			// the credit checks on a new clerk's append.
 			eventRole = role
 		}
 		if err := creditAdmit(ctx, tx, in.VaultID, ev, eventRole, eventActor, creditState); err != nil {
 			if errors.Is(err, credit.ErrLimit) {
+				if in.Transfer {
+					return refuseTransferCredit(ctx, tx, in, initialSeq, ev.EventID, errors.Is(err, errCreditOverLimit))
+				}
 				// The signed author is the member; the pusher only relays.
 				if err := recordCreditRefusal(ctx, tx, in.VaultID, ev, eventActor, errors.Is(err, errCreditOverLimit)); err != nil {
 					return nil, fmt.Errorf("record credit refusal: %w", err)
@@ -1017,6 +1055,14 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		}
 		creditState.accepted(in.VaultID, ev)
 		curSeq = nextSeq
+	}
+	if in.Transfer && len(accepted) != 2 {
+		// The deferred rollback discards both sides and any author slots.
+		reason := RejectedEvent{Reason: rejectTransferConflict}
+		if len(rejected) != 0 {
+			reason = rejected[0]
+		}
+		return rejectTransfer(in, initialSeq, reason), nil
 	}
 	if readmissionSeatID != 0 {
 		if len(accepted) != 2 {
@@ -1329,13 +1375,14 @@ func (s *Service) PullEvents(ctx context.Context, in PullInput) (*PullResult, er
 		LIMIT $3
 	`
 
-	rows, err := s.pool.Query(ctx, pageSQL, in.VaultID, in.AfterServerSeq, in.Limit)
+	// A single lookahead keeps both transfer legs on one pull page.
+	rows, err := s.pool.Query(ctx, pageSQL, in.VaultID, in.AfterServerSeq, in.Limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("pull events: query: %w", err)
 	}
 	defer rows.Close()
 
-	events := make([]PulledEvent, 0, in.Limit)
+	events := make([]PulledEvent, 0, in.Limit+1)
 	for rows.Next() {
 		var (
 			ev               PulledEvent
@@ -1379,6 +1426,8 @@ func (s *Service) PullEvents(ctx context.Context, in PullInput) (*PullResult, er
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("pull events: rows: %w", err)
 	}
+	hasMore := len(events) >= in.Limit
+	events = trimTransferPage(events, in.Limit)
 
 	// Phase 4.1: re-stamp account_id on events that had NULL stored
 	// account_id but are covered by a subsequent account_bound binding.
@@ -1407,8 +1456,6 @@ func (s *Service) PullEvents(ctx context.Context, in PullInput) (*PullResult, er
 	// next_after_server_seq > their input even though events is empty,
 	// and step forward. Returning has_more=true on an empty page is still
 	// a contract violation per pull.ts's loop invariant.
-	hasMore := len(events) == in.Limit && len(events) > 0
-
 	result := &PullResult{
 		VaultID:            in.VaultID,
 		Events:             events,

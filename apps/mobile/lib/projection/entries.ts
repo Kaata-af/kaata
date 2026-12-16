@@ -97,6 +97,15 @@ export async function applyEntryCreated(tx: SQLiteTx, event: EntryCreatedEvent):
     p.backfill_settled_at ?? null,
     serializeFieldHLCs(seed),
   );
+  if (p.transfer_id) {
+    await tx.runAsync(
+      "UPDATE entries SET transfer_id=?, transfer_side=? WHERE id=? AND vault_id=?",
+      p.transfer_id,
+      p.transfer_side ?? null,
+      p.entry_id,
+      event.vault_id,
+    );
+  }
 }
 
 export async function applyEntryAmended(tx: SQLiteTx, event: EntryAmendedEvent): Promise<void> {

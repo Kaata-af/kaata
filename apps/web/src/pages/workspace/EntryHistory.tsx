@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
 import type { WebEntry } from "../../lib/web-ledger";
+import { EntryNote, type TransferPeers } from "./EntryNote";
 import {
   EMPTY_HISTORY_FILTERS,
   filterEntryHistory,
@@ -131,6 +132,7 @@ export function EntryHistory({
   onDelete,
   onExport,
   hideTotals,
+  peers,
 }: {
   vaultID: string;
   entries: readonly WebEntry[];
@@ -139,6 +141,7 @@ export function EntryHistory({
   onDelete: (entry: WebEntry) => void;
   onExport?: () => void;
   hideTotals: boolean;
+  peers?: TransferPeers;
 }) {
   const { lang } = useI18n();
   const c = copies[lang];
@@ -195,7 +198,8 @@ export function EntryHistory({
       const amount = money(minorUnits(String(entry.amount_afn)));
       const amountLabel = `${amount} ${entry.currency}`;
       const given = entry.type === "debt";
-      const amendable = canAmend && !entry.read_only && entry.disputed_at == null;
+      const amendable =
+        canAmend && !entry.read_only && !entry.transfer_id && entry.disputed_at == null;
       return (
         <li className="entry-history-row" key={entry.id}>
           <span
@@ -207,7 +211,7 @@ export function EntryHistory({
           <div className="entry-history-description">
             <strong>{given ? c.given : c.received}</strong>
             <time dateTime={new Date(entry.created_at).toISOString()}>{date}</time>
-            {entry.note && <p dir="auto">{entry.note}</p>}
+            <EntryNote entry={entry} peers={peers} />
             {media.button(entry.id)}
             {(entry.settled_at != null || entry.disputed_at != null) && (
               <div className="entry-history-tags">

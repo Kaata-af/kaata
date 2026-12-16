@@ -99,6 +99,7 @@
 }
 
 .workspace-nav > a,
+.workspace-nav > button,
 .workspace-sidebar-disclosure > summary {
   display: flex;
   align-items: center;
@@ -173,6 +174,7 @@
   :is(
     .workspace-new-book,
     .workspace-nav > a:not(.workspace-nav-current),
+    .workspace-nav > button,
     summary,
     .workspace-sidebar-options > a,
     .workspace-sidebar-options > button
@@ -369,6 +371,7 @@
   }
 
   .workspace-nav > a,
+  .workspace-nav > button,
   .workspace-nav summary {
     min-height: 36px;
     padding-block: 5px;

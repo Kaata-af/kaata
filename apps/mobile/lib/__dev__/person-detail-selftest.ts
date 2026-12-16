@@ -499,7 +499,9 @@ const mocks: Record<string, any> = {
     },
     SettledChapterError: dummyError,
   },
+  "../../lib/transfer-copy": require("../transfer-copy"),
   "../../lib/db-tx": {
+    isLimitedVault: () => false,
     getAccountIdSync: () => accountId,
     getActiveVaultIdSyncMaybe: () => vaultId,
     onAccountIdentityChanged: (fn: () => void) => {
@@ -1879,6 +1881,21 @@ async function sharedRemovalTests() {
 }
 
 async function inlineSearchScopeTests() {
+  const transfer = () =>
+    find("OverflowMenu")!.props.actions.find((action: any) => action.icon === "swap-horizontal-outline");
+  fixture();
+  entries[0].transfer_id = "paired";
+  await flush();
+  const paired = tallies().find((row) => row.props.entry.id === "new-rice")!;
+  assert.equal(paired.props.onLongPress, undefined, "Transfer halves have no edit/delete sheet");
+  assert.equal(paired.props.onToggleSelection, undefined, "Bulk deletion excludes transfer halves");
+  transfer().onPress();
+  assert.equal(routes.at(-1).pathname, "/transfer");
+  assert.equal(routes.at(-1).params.from, "person");
+  fixture(true);
+  await flush();
+  assert.equal(transfer(), undefined, "Shared customers cannot initiate private transfers");
+
   const actionSheet = () =>
     nodes(tree).find((node) => node.type === "BottomSheet" && node.props.visible);
   fixture();

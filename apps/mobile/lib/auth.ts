@@ -2544,8 +2544,9 @@ async function postSignInHousekeeping(args: {
     // system, so the retroactive cutoff must be the HLC-latest event,
     // otherwise a clock-anomaly write would land OUTSIDE the
     // re-attribution window even though it's causally before sign-in.
-    const last = await db.getFirstAsync<{ event_id: string }>(
-      `SELECT event_id FROM event_log
+    const last = await db.getFirstAsync<{ event_id: string; transfer_id?: string }>(
+      `SELECT event_id, CASE WHEN event_type='entry_created' AND json_valid(payload_json)
+          THEN json_extract(payload_json,'$.transfer_id') END AS transfer_id FROM event_log
         WHERE vault_id = ?
         ORDER BY hlc_physical_ms DESC, hlc_logical DESC, hlc_device_id DESC
         LIMIT 1`,
@@ -2560,7 +2561,11 @@ async function postSignInHousekeeping(args: {
         accountId,
         // Synthetic zero-UUID when the log is empty — backend interprets
         // that as "no retroactive re-stamping needed."
-        retroactiveThroughEventId: last?.event_id ?? "00000000-0000-0000-0000-000000000000",
+        // A pair needs its customers to have already synced. The binding
+        // itself is a signed, independently publishable cutoff in that case.
+        retroactiveThroughEventId: last?.transfer_id
+          ? "binding"
+          : last?.event_id ?? "00000000-0000-0000-0000-000000000000",
         vaultId,
       });
     }

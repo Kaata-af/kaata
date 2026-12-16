@@ -38,7 +38,7 @@ const changeCurrency = (code: string) => {
 };
 let screenWidth = 390,
   screenFontScale = 1;
-let routeParams: { mode?: string } = {};
+let routeParams: { mode?: string; returnTo?: string } = {};
 let keyboardDismissals = 0;
 let searchInputBlurs = 0,
   searchInputFocuses = 0,
@@ -260,7 +260,8 @@ const nodePath = (root: any, target: Node): string | undefined => {
 const router = {
   push: (route: any) => routes.push(route),
   replace: (route: any) => routes.push(route),
-  back() {},
+  canGoBack: () => true,
+  back: () => routes.push("back"),
 };
 const toast = { push: (...args: any[]) => toasts.push(args) };
 const people = [
@@ -579,6 +580,9 @@ const libMocks: Record<string, any> = {
       };
     },
     getActiveVaultIdSyncMaybe: () => vaultId,
+    isLimitedVault: () => false,
+    getLimitedState: () => ({ books: [] }),
+    onLimitedAccessChanged: () => () => {},
     getActiveVaultId: async () => vaultId,
     setActiveVaultId: async (id: string | null) => {
       vaultId = id;
@@ -656,6 +660,9 @@ const libMocks: Record<string, any> = {
   },
   auth: { getSessionUser: async () => null, signOut: async () => {} },
   "ledger-events": ledgerEvents,
+  "inventory-copy": require("../inventory-copy"),
+  "transaction-copy": require("../transaction-copy"),
+  "transfer-copy": require("../transfer-copy"),
   "app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
   "sponsor-placement": {
     useSponsorPlacement: (_locale: string, context: typeof sponsorContext) => {
@@ -1406,7 +1413,9 @@ async function main() {
     assert.ok(action);
     action.onPress();
     await flush();
-    const dialog = find("ConfirmDialog")!;
+    const dialog = nodes(tree).find(
+      (node) => node.type === "ConfirmDialog" && node.props.title === "selection.removeContactsTitle",
+    )!;
     assert.ok(dialog.props.visible, "bulk removal waits for confirmation");
     return dialog;
   };
@@ -3316,6 +3325,14 @@ async function main() {
     assert.equal(writes.length, 1, "add-only mode still creates authorized people");
     deviceContacts.pop();
   }
+  fixture(addOrFind, "owner");
+  routeParams = { mode: "add", returnTo: "transfer" };
+  await flush();
+  byLabel("personEdit.firstName.label")!.props.onChangeText("Nadia");
+  await flush();
+  find("Button")!.props.onPress();
+  await flush();
+  assert.deepEqual(routes, ["back"], "Customer creation returns to the open transfer");
   fixture(addOrFind, "viewer");
   routeParams = { mode: "add" };
   await flush();

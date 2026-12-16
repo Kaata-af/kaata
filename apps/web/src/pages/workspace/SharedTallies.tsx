@@ -13,6 +13,7 @@ import { inventoryCopy } from "./inventory-copy";
 import { useStockPicker } from "./StockPicker";
 import { workspaceCopy } from "./copy";
 import { Icon } from "./WorkspaceUI";
+import { EntryNote, type TransferPeers } from "./EntryNote";
 import { CURRENCIES, getCurrencyNameForLocale } from "../../lib/mobile-domain";
 import {
   acceptWebTabEntry,
@@ -61,6 +62,7 @@ type Props = {
   onChanged: () => Promise<void>;
   refreshKey?: number;
   onPrivateEdit?: (entry: WebEntry) => void;
+  peers?: TransferPeers;
   onPrivateDelete?: (entry: WebEntry) => void;
   onPendingChange?: (pending: boolean) => void;
 };
@@ -106,6 +108,7 @@ export function SharedTallies({
   onChanged,
   refreshKey,
   onPrivateEdit,
+  peers,
   onPrivateDelete,
   onPendingChange,
 }: Props) {
@@ -770,6 +773,7 @@ export function SharedTallies({
             })}
           </ol>
           <PrivateHistory
+            peers={peers}
             ledger={ledger}
             person={person}
             currency={selectedCurrency}
@@ -1193,6 +1197,7 @@ function SharedEntryForm({
 
 function PrivateHistory({
   ledger,
+  peers,
   person,
   currency,
   disabled,
@@ -1202,6 +1207,7 @@ function PrivateHistory({
   ledger: WebLedger;
   person: WebPerson;
   currency: string;
+  peers?: TransferPeers;
   disabled: boolean;
   onEdit?: (entry: WebEntry) => void;
   onDelete?: (entry: WebEntry) => void;
@@ -1244,9 +1250,9 @@ function PrivateHistory({
               <p className="shared-status status-disputed">{c.disputed}</p>
             )}
             {entry.settled_at != null && <p className="shared-status">{c.settled}</p>}
-            {entry.note && <p dir="auto">{entry.note}</p>}
+            <EntryNote entry={entry} peers={peers} />
             {media.button(entry.id)}
-            {!entry.read_only && (onEdit || onDelete) && (
+            {!entry.read_only && !entry.transfer_id && (onEdit || onDelete) && (
               <div className="shared-actions">
                 {onEdit && (
                   <Button

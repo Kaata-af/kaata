@@ -121,16 +121,30 @@ type RejectedEvent struct {
 
 // Push — POST /v1/sync/push (PROTECTED).
 func (h *Handler) Push(w http.ResponseWriter, r *http.Request) {
-	h.push(w, r, false)
+	h.push(w, r, pushOrdinary)
 }
 
 // A separate route keeps readmission fail-closed on servers that only
 // understand ordinary event pushes.
 func (h *Handler) PushMemberReadmission(w http.ResponseWriter, r *http.Request) {
-	h.push(w, r, true)
+	h.push(w, r, pushReadmission)
 }
 
-func (h *Handler) push(w http.ResponseWriter, r *http.Request, readmission bool) {
+// A server without atomic transfers must never process the legs independently.
+func (h *Handler) PushTransfer(w http.ResponseWriter, r *http.Request) {
+	h.push(w, r, pushTransfer)
+}
+
+type pushMode int
+
+const (
+	pushOrdinary pushMode = iota
+	pushReadmission
+	pushTransfer
+)
+
+func (h *Handler) push(w http.ResponseWriter, r *http.Request, mode pushMode) {
+	readmission := mode == pushReadmission
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.Error(w, http.StatusUnauthorized, "authentication required")
@@ -172,6 +186,10 @@ func (h *Handler) push(w http.ResponseWriter, r *http.Request, readmission bool)
 		}
 	} else if req.ReadmissionInviteID != "" {
 		httpx.Error(w, http.StatusBadRequest, "member return approvals require the dedicated route")
+		return
+	}
+	if mode == pushTransfer && len(req.Events) != 2 {
+		httpx.Error(w, http.StatusBadRequest, "a transfer requires exactly two entries")
 		return
 	}
 	if !readmission && !h.allowLedgerClient(w, r, req.VaultID, claims.AccountID, true) {
@@ -354,6 +372,7 @@ func (h *Handler) push(w http.ResponseWriter, r *http.Request, readmission bool)
 		DeviceID:            req.DeviceID,
 		Events:              req.Events,
 		ReadmissionInviteID: req.ReadmissionInviteID,
+		Transfer:            mode == pushTransfer,
 	})
 	if err != nil {
 		switch {

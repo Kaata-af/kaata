@@ -128,6 +128,31 @@ type PushResponse = {
   vault_server_seq_high: number;
 };
 
+function transferId(row: EventRow): string | undefined {
+  if (row.event_type !== "entry_created" || !row.payload_json.includes('"transfer_id"')) return;
+  const payload = safeParseJSON(row.payload_json) as { transfer_id?: string } | null;
+  return payload?.transfer_id;
+}
+
+// Never acknowledge or reject one leg on a partial, unrelated or mixed response.
+function checkTransferResponse(rows: EventRow[], result: PushResponse) {
+  const ids = new Set(rows.map((row) => row.event_id));
+  const confirmed = [
+    ...(result.accepted ?? []).map((row) => row.event_id),
+    ...(result.duplicates ?? []),
+  ];
+  const refused = result.rejected ?? [];
+  const seen = [...confirmed, ...refused.map((row) => row.event_id)];
+  if (
+    seen.length !== 2 ||
+    new Set(seen).size !== 2 ||
+    !seen.every((id) => ids.has(id)) ||
+    (refused.length &&
+      (confirmed.length || !refused[0].reason || refused[0].reason !== refused[1].reason))
+  )
+    throw new Error("Incomplete transfer response");
+}
+
 export type PushResult = {
   pushed: number;
   duplicates: number;
@@ -320,6 +345,47 @@ async function pushBatch(
   // relays carry the event seq-less until M3 puts author-asserted seqs on
   // the mesh wire.
   const ownDeviceId = getInstallIdSync();
+  // A normal batch may end halfway through a transfer. Drain the ordinary
+  // prefix, then give exactly one pair its own all-or-nothing request.
+  const firstTransfer = rows.findIndex((row) => !!transferId(row));
+  const pairId = firstTransfer === 0 ? transferId(rows[0]) : undefined;
+  const postponePair = async () => {
+    // An older server or an incomplete local copy must not block unrelated
+    // writes. Keep the signed records untouched for the next attempt.
+    await applyEventMutex.runExclusive(() =>
+      db.runAsync(
+        `UPDATE event_log SET next_push_at=? WHERE vault_id=? AND event_type='entry_created'
+         AND json_valid(payload_json) AND json_extract(payload_json,'$.transfer_id')=?
+         AND rejected_at IS NULL AND server_acked_at IS NULL`,
+        Date.now() + REJECT_BACKOFF_BASE_MS,
+        vaultId,
+        pairId!,
+      ),
+    );
+    return { pushed: 0, duplicates: 0, rejected: 0, continueDrain: true };
+  };
+  if (firstTransfer > 0) rows = rows.slice(0, firstTransfer);
+  if (pairId) {
+    rows = rows.filter((row) => transferId(row) === pairId);
+    if (rows.length === 1) {
+      // Pull may have acknowledged a peer independently on a restored phone.
+      const peer = await applyEventMutex.runExclusive(() =>
+        db.getFirstAsync<EventRow>(
+          `SELECT * FROM event_log WHERE vault_id=? AND device_id=? AND event_type='entry_created'
+           AND actor_account_id IS ? AND server_acked_at IS NOT NULL AND event_id<>?
+           AND rejected_at IS NULL AND tombstone_reason IS NULL AND json_valid(payload_json)
+           AND json_extract(payload_json,'$.transfer_id')=? LIMIT 1`,
+          vaultId,
+          rows[0].device_id,
+          rows[0].actor_account_id,
+          rows[0].event_id,
+          pairId,
+        ),
+      );
+      if (peer) rows.push(peer);
+    }
+    if (rows.length !== 2) return postponePair();
+  }
   const events: WireEvent[] = rows.map((r) => ({
     event_id: r.event_id,
     event_type: r.event_type,
@@ -359,7 +425,7 @@ async function pushBatch(
   let res: Response;
   let responseBody: unknown;
   try {
-    res = await fetch(`${baseUrl}/v1/sync/push`, {
+    res = await fetch(`${baseUrl}/v1/sync/${pairId ? "transfer" : "push"}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -430,11 +496,13 @@ async function pushBatch(
     }
     throw new VaultNotRegisteredError();
   }
+  if (pairId && (res.status === 404 || res.status === 405)) return postponePair();
   if (!res.ok) {
     throw new Error(pushFailureMessage(res.status, responseBody));
   }
 
   const body = responseBody as PushResponse;
+  if (pairId) checkTransferResponse(rows, body);
   const acceptedSet = new Set((body.accepted ?? []).map((a) => a.event_id));
   const duplicatesSet = new Set(body.duplicates ?? []);
   const rejectedList = body.rejected ?? [];
@@ -469,7 +537,21 @@ async function pushBatch(
         );
       }
       for (const r of rejectedList) {
-        if (r.reason === "shared_tally_required") {
+        const refusedPair =
+          pairId &&
+          [
+            "transfer_requires_private_accounts",
+            "transfer_conflict",
+            "invalid_transfer",
+            "shared_tally_required",
+          ].includes(r.reason);
+        if (refusedPair) {
+          // The second customer may have been shared or archived on a
+          // different phone. Reverse both projections in this same transaction.
+          const { revertRefusedClerkTally } = await import("../credit-admission");
+          await revertRefusedClerkTally(db, r.event_id, r.reason, now);
+        }
+        if (refusedPair || r.reason === "shared_tally_required") {
           // The original signed intent remains on this device. It must never
           // be retried as a private transfer into an account shared by both
           // parties, nor silently converted into a shared acknowledgement.
@@ -668,7 +750,10 @@ async function pushBatch(
   const fullyAcked = rows.every(
     (row) => acceptedSet.has(row.event_id) || duplicatesSet.has(row.event_id),
   );
-  let continueDrain = false;
+  let continueDrain =
+    !!pairId &&
+    rejectedList.length > 0 &&
+    !["future_hlc", "seq_conflict"].includes(rejectedList[0].reason);
   if (fullyAcked) {
     // A fully-acked BATCH no longer implies a fully-acked OUTBOX: migration
     // 022's backoff gate excludes reject-backoff rows from the batch SELECT,
@@ -686,7 +771,7 @@ async function pushBatch(
     );
     if (remaining == null) {
       await markPushDone(vaultId);
-    } else if (rows.length === MAX_BATCH_SIZE && rejectedList.length === 0) {
+    } else if ((rows.length === MAX_BATCH_SIZE || firstTransfer >= 0) && rejectedList.length === 0) {
       // Re-read the outbox with the usual backoff and capability gates. Never
       // retry a partially accepted batch inside the same call.
       continueDrain = true;
@@ -710,6 +795,7 @@ async function pushBatch(
   if (
     acceptedSet.size > 0 ||
     duplicatesSet.size > 0 ||
+    (pairId && rejectedList.length > 0) ||
     rejectedList.some((r) => r.reason === "credit_limit_exceeded")
   )
     emitLedgerApplied(vaultId, "remote");

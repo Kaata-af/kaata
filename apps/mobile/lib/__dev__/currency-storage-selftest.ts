@@ -26,6 +26,8 @@ CREATE TABLE vault_member_credit_permissions(vault_id TEXT,account_id TEXT,credi
 INSERT INTO vaults(id,name,currency,created_at,updated_at,is_default) VALUES('v','Book','AFN',1,1,1);
 INSERT INTO users(id,display_name,created_at,is_local_self) VALUES('self','Owner',1,1),('p','Person',1,0);
 INSERT INTO relationships(id,vault_id,user_a_id,user_b_id,context,created_at,updated_at) VALUES('r','v','self','p','peer',1,1);
+ALTER TABLE entries ADD COLUMN transfer_id TEXT;
+ALTER TABLE entries ADD COLUMN transfer_side TEXT;
 INSERT INTO entries(id,vault_id,relationship_id,type,amount_afn,created_at,updated_at) VALUES('legacy','v','r','debt',100,100,100);
 INSERT INTO customer_credit_limits VALUES('v','r',15000,0,'clerk_block',0,1,0);`);
 const source = readFileSync(require.resolve("../db"), "utf8");

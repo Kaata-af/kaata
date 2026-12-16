@@ -41,3 +41,10 @@ export {
   type StockLine,
   type Movement,
 } from "../../../mobile/lib/inventory-model";
+export {
+  transferNote,
+  transferRate,
+  validateTransfer,
+  type TransferDraft,
+} from "../../../mobile/lib/transfer-model";
+export { transferCopy } from "../../../mobile/lib/transfer-copy";
