@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { AppState, Platform, type AppStateStatus } from "react-native";
 import * as SecureStore from "expo-secure-store";
-import { t } from "./i18n";
 import {
   supportsDevicePasscode,
   authenticateWithDevicePasscode,
@@ -27,6 +26,8 @@ export type AppLockSnapshot = {
   initialized: boolean;
   enabled: boolean;
   locked: boolean;
+  /** A cancelled or failed prompt needs the manual unlock controls. */
+  needsUnlockAction: boolean;
   busy: boolean;
   error: AppLockError | null;
   capability: AppLockCapability;
@@ -55,6 +56,7 @@ let snapshot: AppLockSnapshot = {
   initialized: !mobile,
   enabled: false,
   locked: mobile,
+  needsUnlockAction: false,
   busy: false,
   error: null,
   capability: mobile ? "unknown" : "no_hardware",
@@ -96,6 +98,7 @@ function update(patch: Partial<AppLockSnapshot>) {
   const next = { ...snapshot, ...patch };
   // An unreadable preference never silently turns a previously enabled lock off.
   if (!next.initialized) next.locked = mobile;
+  if (!next.locked || next.appState === "background") next.needsUnlockAction = false;
   if (
     Object.keys(next).every((key) =>
       Object.is(next[key as keyof AppLockSnapshot], snapshot[key as keyof AppLockSnapshot]),
@@ -236,12 +239,15 @@ function current(job: Operation) {
 
 function settle(job: Operation, result: boolean) {
   if (job.settled) return;
+  // Ignore retired requests. A stale cancellation must never put the full
+  // retry screen in front of a new foreground's automatic prompt.
+  const retry = job.kind === "unlock" && !result && current(job);
   job.settled = true;
   job.resume?.(false);
   job.resume = null;
   if (operation === job) {
     operation = null;
-    update({ busy: false });
+    update({ busy: false, ...(retry ? { needsUnlockAction: true } : {}) });
   }
   job.resolve(result);
 }
@@ -354,6 +360,9 @@ async function authenticate(
   job.phase = "authenticate";
   const promise = Promise.resolve().then<AuthResult>(() => {
     if (!current(job) || !isForeground()) return { success: false, error: "app_cancel" };
+    // i18n imports the ledger. Keep it out of the early SecureStore read.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { t } = require("./i18n") as typeof import("./i18n");
     if (method === "passcode")
       return authenticateWithDevicePasscode(
         job.id,
@@ -398,7 +407,13 @@ const isForeground = () => snapshot.appState === "active";
 function run(kind: OperationKind, work: (job: Operation) => Promise<boolean>): Promise<boolean> {
   resampleAppState();
   if (operation) return operation.kind === kind ? operation.promise : Promise.resolve(false);
-  if (!mobile || snapshot.appState !== "active") return Promise.resolve(false);
+  if (!mobile || snapshot.appState !== "active") {
+    // iOS can go inactive between the gate commit and this resample. No job
+    // will settle in that case. Keep retry reachable when focus returns.
+    if (kind === "unlock" && snapshot.initialized && snapshot.enabled && snapshot.locked)
+      update({ needsUnlockAction: true });
+    return Promise.resolve(false);
+  }
   let resolve!: (value: boolean) => void;
   const promise = new Promise<boolean>((done) => {
     resolve = done;

@@ -58,6 +58,7 @@ function fixture(os: "ios" | "android", locale: "en" | "fa" | "ps") {
     initialized: true,
     enabled: true,
     locked: true,
+    needsUnlockAction: true,
     busy: false,
     error: null as string | null,
     capability: "available",

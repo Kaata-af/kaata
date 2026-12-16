@@ -26,6 +26,7 @@ function fixture(
     initialized: true,
     enabled: false,
     locked: false,
+    needsUnlockAction: false,
     busy: false,
     error: null,
     capability: "available",

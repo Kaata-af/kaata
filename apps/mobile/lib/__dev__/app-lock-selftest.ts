@@ -567,7 +567,43 @@ async function recoveryTests() {
   }
 }
 
+function launchAndResumeTests() {
+  for (const currentState of [null, "inactive", "background", "active"]) {
+    let reads = 0;
+    compileUI("../app-lock-startup", {
+      "react-native": { AppState: { currentState } },
+      "./app-lock": { initializeAppLock: () => reads++ },
+    });
+    assert.equal(reads, currentState === "active" ? 1 : 0);
+  }
+
+  let change!: (state: string) => void;
+  const { subscribeBackgroundCycle } = compileUI("../background-cycle", {
+    "react-native": {
+      AppState: {
+        currentState: "active",
+        addEventListener: (name: string, fn: typeof change) => {
+          assert.equal(name, "change");
+          change = fn;
+        },
+      },
+    },
+  });
+  const events: string[] = [];
+  subscribeBackgroundCycle(() => events.push("reload"), () => events.push("backup"));
+  change("inactive");
+  change("active");
+  assert.deepEqual(events, [], "Face ID alone must not start a backup or reload the ledger");
+  for (const next of ["inactive", "background", "background", "inactive", "active", "active"])
+    change(next);
+  assert.deepEqual(events, ["backup", "reload"]);
+  change("background");
+  change("active");
+  assert.deepEqual(events, ["backup", "reload", "backup", "reload"]);
+}
+
 async function main() {
+  launchAndResumeTests();
   await defaultTests();
   await recoveryTests();
   for (const platform of ["ios", "android"]) {
@@ -911,15 +947,28 @@ async function main() {
     stop();
   }
 
+  const interrupted = fixture({ stored: "1", platform: "ios" });
+  const stopInterrupted = interrupted.start();
+  await interrupted.api.initializeAppLock();
+  interrupted.setCurrentState("inactive");
+  assert.equal(await interrupted.api.unlockApp(), false);
+  interrupted.state("active");
+  assert.equal(interrupted.prompts.length, 0);
+  assert.equal(interrupted.snapshot().needsUnlockAction, true);
+  assert.equal(interrupted.snapshot().locked, true);
+  stopInterrupted();
+
   const unlock = fixture({ stored: "1", platform: "ios" });
   const stopUnlock = unlock.start();
   await unlock.api.initializeAppLock();
   const failed = unlock.api.unlockApp();
   await waitFor(() => unlock.prompts.length === 1);
+  assert.equal(unlock.snapshot().needsUnlockAction, false);
   unlock.prompts[0].response.resolve({ success: false, error: "authentication_failed" });
   assert.equal(await failed, false);
   assert.equal(unlock.snapshot().locked, true);
   assert.equal(unlock.snapshot().error, "authentication");
+  assert.equal(unlock.snapshot().needsUnlockAction, true);
   const valid = unlock.api.unlockApp();
   await waitFor(() => unlock.prompts.length === 2);
   unlock.state("inactive");
@@ -930,6 +979,7 @@ async function main() {
   unlock.state("active");
   assert.equal(await valid, true);
   assert.equal(unlock.snapshot().locked, false);
+  assert.equal(unlock.snapshot().needsUnlockAction, false);
   assert.equal(
     unlock.snapshot().foregroundVersion,
     0,
@@ -957,6 +1007,7 @@ async function main() {
   stale.state("background");
   assert.equal(await old, false);
   assert.equal(stale.snapshot().busy, false);
+  assert.equal(stale.snapshot().needsUnlockAction, false, "Retired prompts cannot show retry");
   stale.state("active");
   const fresh = stale.api.unlockApp();
   await settleUI();
@@ -1060,6 +1111,10 @@ async function main() {
     );
     assert.equal(f.snapshot().busy, false);
     assert.equal(f.prompts.length, 1);
+    assert.equal(f.snapshot().needsUnlockAction, true, "Even a silent cancellation offers retry");
+    f.state("background");
+    f.state("active");
+    assert.equal(f.snapshot().needsUnlockAction, false, "The next automatic prompt starts cleanly");
     stop();
   }
   await passcodeTests();

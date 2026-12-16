@@ -213,7 +213,7 @@ const MIGRATION_060 = "060_receipt_method";
 export const FIELD_HLC_INIT = { pms: 0, l: 0, did: "init" } as const;
 
 // initDb is split into two implicit phases: schema bootstrap (always runs)
-// and migrations 001..006 (run once each, tracked in schema_migrations).
+// and ordered migrations (run once each, tracked in schema_migrations).
 // Pass installId so migration 006 has it without falling back to a zero
 // UUID — call ensureInstallId() first, then initDb({installId}). If
 // installId is omitted, migration 006 will read it from app_meta itself;
@@ -310,7 +310,11 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       .catch(() => {});
   }
 
-  if (!(await hasRunMigration(db, MIGRATION_001))) {
+  // Read exact names once so gaps in older backups still get their upgrades.
+  // Keep this snapshot local to each initDb call for resets, restores and retries.
+  const markers = await db.getAllAsync<{ name: string }>("SELECT name FROM schema_migrations");
+  const applied = new Set(markers.map((row) => row.name));
+  if (!applied.has(MIGRATION_001)) {
     try {
       await runMigration001(db);
     } catch (err) {
@@ -318,7 +322,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration001 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_002))) {
+  if (!applied.has(MIGRATION_002)) {
     try {
       await runMigration002(db);
     } catch (err) {
@@ -326,7 +330,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration002 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_003))) {
+  if (!applied.has(MIGRATION_003)) {
     try {
       await runMigration003(db);
     } catch (err) {
@@ -334,7 +338,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration003 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_004))) {
+  if (!applied.has(MIGRATION_004)) {
     try {
       await runMigration004(db);
     } catch (err) {
@@ -342,7 +346,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration004 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_005))) {
+  if (!applied.has(MIGRATION_005)) {
     try {
       await runMigration005(db);
     } catch (err) {
@@ -350,7 +354,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration005 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_006))) {
+  if (!applied.has(MIGRATION_006)) {
     try {
       await runMigration006(db, opts.installId);
     } catch (err) {
@@ -358,7 +362,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration006 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_007))) {
+  if (!applied.has(MIGRATION_007)) {
     try {
       await runMigration007(db);
     } catch (err) {
@@ -366,7 +370,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration007 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_008))) {
+  if (!applied.has(MIGRATION_008)) {
     try {
       await runMigration008(db);
     } catch (err) {
@@ -374,7 +378,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration008 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_009))) {
+  if (!applied.has(MIGRATION_009)) {
     try {
       await runMigration009(db);
     } catch (err) {
@@ -382,7 +386,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration009 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_010))) {
+  if (!applied.has(MIGRATION_010)) {
     try {
       await runMigration010(db);
     } catch (err) {
@@ -390,7 +394,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration010 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_011))) {
+  if (!applied.has(MIGRATION_011)) {
     try {
       await runMigration011(db);
     } catch (err) {
@@ -398,7 +402,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration011 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_012))) {
+  if (!applied.has(MIGRATION_012)) {
     try {
       await runMigration012(db);
     } catch (err) {
@@ -406,7 +410,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration012 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_013))) {
+  if (!applied.has(MIGRATION_013)) {
     try {
       await runMigration013(db);
     } catch (err) {
@@ -414,7 +418,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration013 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_014))) {
+  if (!applied.has(MIGRATION_014)) {
     try {
       await runMigration014(db);
     } catch (err) {
@@ -422,7 +426,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration014 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_015))) {
+  if (!applied.has(MIGRATION_015)) {
     try {
       await runMigration015(db);
     } catch (err) {
@@ -430,7 +434,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration015 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_016))) {
+  if (!applied.has(MIGRATION_016)) {
     try {
       await runMigration016(db);
     } catch (err) {
@@ -438,7 +442,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration016 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_017))) {
+  if (!applied.has(MIGRATION_017)) {
     try {
       await runMigration017(db);
     } catch (err) {
@@ -446,7 +450,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration017 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_018))) {
+  if (!applied.has(MIGRATION_018)) {
     try {
       await runMigration018(db, opts.installId);
     } catch (err) {
@@ -454,7 +458,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration018 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_019))) {
+  if (!applied.has(MIGRATION_019)) {
     try {
       await runMigration019(db);
     } catch (err) {
@@ -462,7 +466,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration019 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_020))) {
+  if (!applied.has(MIGRATION_020)) {
     try {
       await runMigration020(db);
     } catch (err) {
@@ -470,7 +474,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration020 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_021))) {
+  if (!applied.has(MIGRATION_021)) {
     try {
       await runMigration021(db);
     } catch (err) {
@@ -478,7 +482,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration021 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_022))) {
+  if (!applied.has(MIGRATION_022)) {
     try {
       await runMigration022(db);
     } catch (err) {
@@ -486,7 +490,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration022 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_023))) {
+  if (!applied.has(MIGRATION_023)) {
     try {
       await runMigration023(db);
     } catch (err) {
@@ -494,7 +498,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration023 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_024))) {
+  if (!applied.has(MIGRATION_024)) {
     try {
       await runMigration024(db);
     } catch (err) {
@@ -502,7 +506,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration024 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_025))) {
+  if (!applied.has(MIGRATION_025)) {
     try {
       await runMigration025(db);
     } catch (err) {
@@ -510,7 +514,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration025 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_026))) {
+  if (!applied.has(MIGRATION_026)) {
     try {
       await runMigration026(db);
     } catch (err) {
@@ -518,7 +522,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration026 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_027))) {
+  if (!applied.has(MIGRATION_027)) {
     try {
       await runMigration027(db);
     } catch (err) {
@@ -526,7 +530,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration027 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_028))) {
+  if (!applied.has(MIGRATION_028)) {
     try {
       await runMigration028(db);
     } catch (err) {
@@ -534,22 +538,22 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       throw new Error("runMigration028 failed: " + String(err));
     }
   }
-  if (!(await hasRunMigration(db, MIGRATION_029))) {
+  if (!applied.has(MIGRATION_029)) {
     await runMigration029(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_030))) {
+  if (!applied.has(MIGRATION_030)) {
     await runMigration030(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_031))) {
+  if (!applied.has(MIGRATION_031)) {
     await runMigration031(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_032))) {
+  if (!applied.has(MIGRATION_032)) {
     await runMigration032(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_033))) {
+  if (!applied.has(MIGRATION_033)) {
     await runMigration033(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_034))) {
+  if (!applied.has(MIGRATION_034)) {
     await db.withTransactionAsync(async () => {
       await db.execAsync(`CREATE TABLE IF NOT EXISTS customer_credit_limits (
         vault_id TEXT NOT NULL REFERENCES vaults(id) ON DELETE CASCADE,
@@ -572,59 +576,51 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       );
     });
   }
-  if (!(await hasRunMigration(db, MIGRATION_035))) {
+  if (!applied.has(MIGRATION_035)) {
     await runMigration035(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_036))) {
+  if (!applied.has(MIGRATION_036)) {
     const { migrateCustomerReminders } = await import("./customer-reminders");
     await migrateCustomerReminders(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_037))) {
+  if (!applied.has(MIGRATION_037)) {
     await runMigration037(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_038))) {
+  if (!applied.has(MIGRATION_038)) {
     await runMigration038(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_039))) {
+  if (!applied.has(MIGRATION_039)) {
     await runMigration039(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_040))) {
+  if (!applied.has(MIGRATION_040)) {
     await runMigration040(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_041))) {
+  if (!applied.has(MIGRATION_041)) {
     await runMigration041(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_042))) {
+  if (!applied.has(MIGRATION_042)) {
     await runMigration042(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_043))) {
+  if (!applied.has(MIGRATION_043)) {
     await runMigration043(db);
   }
-  if (!(await hasRunMigration(db, MIGRATION_044))) await runMigration044(db);
-  if (!(await hasRunMigration(db, MIGRATION_045))) await runMigration045(db);
-  if (!(await hasRunMigration(db, MIGRATION_046))) await runMigration046(db);
-  if (!(await hasRunMigration(db, MIGRATION_047))) await runMigration047(db);
-  if (!(await hasRunMigration(db, MIGRATION_048))) await runMigration048(db);
-  if (!(await hasRunMigration(db, MIGRATION_049))) await runMigration049(db);
-  if (!(await hasRunMigration(db, MIGRATION_050))) await runMigration050(db);
-  if (!(await hasRunMigration(db, MIGRATION_051))) await runMigration051(db);
-  if (!(await hasRunMigration(db, MIGRATION_052))) await runMigration052(db);
-  if (!(await hasRunMigration(db, MIGRATION_053))) await runMigration053(db);
-  if (!(await hasRunMigration(db, MIGRATION_054))) await runMigration054(db);
-  if (!(await hasRunMigration(db, MIGRATION_055))) await runMigration055(db);
-  if (!(await hasRunMigration(db, MIGRATION_056))) await runMigration056(db);
-  if (!(await hasRunMigration(db, MIGRATION_057))) await runMigration057(db);
-  if (!(await hasRunMigration(db, MIGRATION_058))) await runMigration058(db);
-  if (!(await hasRunMigration(db, MIGRATION_059))) await runMigration059(db);
-  if (!(await hasRunMigration(db, MIGRATION_060))) await runMigration060(db);
-}
-
-async function hasRunMigration(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
-  const row = await db.getFirstAsync<{ count: number }>(
-    "SELECT COUNT(*) AS count FROM schema_migrations WHERE name = ?",
-    name,
-  );
-  return (row?.count ?? 0) > 0;
+  if (!applied.has(MIGRATION_044)) await runMigration044(db);
+  if (!applied.has(MIGRATION_045)) await runMigration045(db);
+  if (!applied.has(MIGRATION_046)) await runMigration046(db);
+  if (!applied.has(MIGRATION_047)) await runMigration047(db);
+  if (!applied.has(MIGRATION_048)) await runMigration048(db);
+  if (!applied.has(MIGRATION_049)) await runMigration049(db);
+  if (!applied.has(MIGRATION_050)) await runMigration050(db);
+  if (!applied.has(MIGRATION_051)) await runMigration051(db);
+  if (!applied.has(MIGRATION_052)) await runMigration052(db);
+  if (!applied.has(MIGRATION_053)) await runMigration053(db);
+  if (!applied.has(MIGRATION_054)) await runMigration054(db);
+  if (!applied.has(MIGRATION_055)) await runMigration055(db);
+  if (!applied.has(MIGRATION_056)) await runMigration056(db);
+  if (!applied.has(MIGRATION_057)) await runMigration057(db);
+  if (!applied.has(MIGRATION_058)) await runMigration058(db);
+  if (!applied.has(MIGRATION_059)) await runMigration059(db);
+  if (!applied.has(MIGRATION_060)) await runMigration060(db);
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {

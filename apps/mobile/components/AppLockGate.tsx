@@ -73,33 +73,36 @@ export function AppLockGate({ children }: PropsWithChildren) {
   useEffect(() => {
     setSetupFailed(false);
   }, [state.appState, state.locked]);
-  // Layout, the protected preference and foreground activation can arrive in
-  // any order. Start on the last of those signals, without another render.
+  // Called from the protected commit or its layout callback. The ledger is
+  // already concealed, so the OS prompt needn't wait for a layout round trip.
   const promptIfReady = useCallback(() => {
     const current = getAppLockSnapshot();
     if (
       !mounted.current ||
-      !laidOut.current ||
       !current.initialized ||
       !current.enabled ||
       !current.locked ||
       current.appState !== "active"
     )
       return;
-    // The opaque cover can take over while fonts and ledger data still load.
-    // RootLayout continues to own splash dismissal for normal boot and errors.
-    if (!splashReleased.current) {
+    // Only hand the native splash off to a fully laid-out opaque cover.
+    if (laidOut.current && !splashReleased.current) {
       splashReleased.current = true;
       void SplashScreen.hideAsync().catch(() => {});
     }
-    if (current.busy || automaticAttempt.current === current.foregroundVersion) return;
+    if (
+      current.busy ||
+      current.needsUnlockAction ||
+      automaticAttempt.current === current.foregroundVersion
+    )
+      return;
     automaticAttempt.current = current.foregroundVersion;
     void unlockApp();
   }, []);
   useLayoutEffect(() => {
     if (!blocked) laidOut.current = false;
     if (!state.locked) automaticAttempt.current = null;
-    promptIfReady();
+    if (blocked) promptIfReady();
   }, [blocked, state, promptIfReady]);
 
   const requestUnlock = () => {
@@ -155,9 +158,11 @@ export function AppLockGate({ children }: PropsWithChildren) {
     void unlockAppWithPasscode();
   };
 
-  // Privacy starts before the preference is known. On iOS this overlay sits
-  // above even the native splash, so match it until a lock or retry is needed.
-  const showLockScreen = state.initialized ? state.enabled && state.locked : state.error !== null;
+  // The opaque logo is enough behind the system prompt. Don't mount the
+  // scroll view, icons, passcode bridge or animated card on the success path.
+  const showLockScreen = state.initialized
+    ? state.enabled && state.locked && state.needsUnlockAction
+    : state.error !== null;
   const cover = blocked ? (
     <View
       testID="app-lock-cover"

@@ -6,6 +6,7 @@ let state = {
   initialized: false,
   enabled: false,
   locked: true,
+  needsUnlockAction: false,
   busy: false,
   error: null as string | null,
   capability: "unknown",
@@ -178,18 +179,19 @@ platform.OS = "android";
 
 state = { ...state, enabled: true, locked: true, appState: "active" };
 render();
-assertHidden();
-assert.equal(unlocks, 0, "Wait until the opaque lock cover is laid out");
-assert.equal(splashHides, 0);
+assertLaunchCover();
+assert.equal(unlocks, 1, "Prompt on the protected commit before waiting for native layout");
+assert.equal(splashHides, 0, "Keep the native splash until the opaque cover has layout");
 cover()!.props.onLayout();
-assert.equal(unlocks, 1, "The layout callback prompts without waiting on another render");
+assert.equal(unlocks, 1, "Layout must not start a second prompt");
 assert.equal(splashHides, 1, "A confirmed, opaque active lock can replace the splash immediately");
 cover()!.props.onLayout();
 render();
 assert.equal(unlocks, 1, "Layout, rerender and focus cannot prompt twice");
 state = { ...state, busy: true };
 render();
-state = { ...state, busy: false, error: "authentication" };
+assertLaunchCover();
+state = { ...state, busy: false, error: "authentication", needsUnlockAction: true };
 render();
 assert.equal(unlocks, 1, "Native failure/cancellation does not create an automatic retry loop");
 const staleUnlock = button().props.onPress;
@@ -205,10 +207,11 @@ state = { ...state, appState: "active" };
 render();
 assert.equal(unlocks, 2, "The native prompt's inactive/active cycle cannot reopen it");
 
-state = { ...state, appState: "background" };
+state = { ...state, appState: "background", needsUnlockAction: false };
 render();
 state = { ...state, appState: "active", foregroundVersion: 1 };
 render();
+assertLaunchCover();
 assert.equal(unlocks, 3, "One new automatic attempt per true background/foreground");
 assert.equal(splashHides, 1, "Resuming does not repeat cold-start work");
 
@@ -260,6 +263,9 @@ assert.equal(unlocks, 4, "A preference resolving after layout starts authenticat
 cover()!.props.onLayout();
 render();
 assert.equal(unlocks, 4);
+assertLaunchCover();
+state = { ...state, needsUnlockAction: true };
+render();
 assert.ok(nodes(hooks.tree).some((node) => node.type === "FullWindowOverlay"));
 assert.ok(!nodes(hooks.tree).some((node) => node.type === "NativeModal"));
 const passcodeButton = () =>
@@ -296,7 +302,7 @@ state = { ...state, appState: "background" };
 render();
 assertHidden();
 assert.ok(cover(), "A quick Home/return never dismisses the privacy cover");
-state = { ...state, appState: "active", locked: false };
+state = { ...state, appState: "active", locked: false, needsUnlockAction: false };
 render();
 assert.equal(cover(), undefined);
 assert.equal(content().props.pointerEvents, "auto");
@@ -313,7 +319,7 @@ assert.equal(unlocks, 4, "A background layout waits until active");
 state = { ...state, appState: "active", foregroundVersion: 3 };
 render();
 assert.equal(unlocks, 5, "A cover laid out in the background prompts on activation");
-state = { ...state, error: "lockout" };
+state = { ...state, error: "lockout", needsUnlockAction: true };
 render();
 cover()!.props.onLayout();
 render();
@@ -335,7 +341,14 @@ assert.equal(
   "A stale recovery action cannot open system settings in background",
 );
 
-state = { ...state, appState: "active", locked: false, error: null, foregroundVersion: 4 };
+state = {
+  ...state,
+  appState: "active",
+  locked: false,
+  needsUnlockAction: false,
+  error: null,
+  foregroundVersion: 4,
+};
 render();
 state = { ...state, appState: "background", locked: true };
 render();
@@ -344,6 +357,8 @@ cover()!.props.onLayout();
 assert.equal(unlocks, 6, "Layout checks the live foreground state before React renders the update");
 render();
 assert.equal(unlocks, 6);
+state = { ...state, needsUnlockAction: true };
+render();
 
 const lateShow = cover()!.props.onLayout;
 const latePress = button().props.onPress;

@@ -46,7 +46,7 @@ import { queuePendingToast, ToastProvider } from "../components/Toast";
 import { SheetBlurProvider } from "../components/SheetBackdrop";
 import { MotionStack } from "../components/MotionStack";
 import { AppLockGate } from "../components/AppLockGate";
-import { initializeAppLock } from "../lib/app-lock";
+import { subscribeBackgroundCycle } from "../lib/background-cycle";
 import { SearchKeyboardProvider } from "../components/SearchKeyboardMotion";
 import { stopShopModeForegroundService } from "../lib/mesh/foreground";
 import {
@@ -56,10 +56,6 @@ import {
 } from "../lib/onboarding-route";
 
 export const unstable_settings = { anchor: "index" };
-
-// Start the device-only read alongside route setup. Background tasks must
-// never prompt or read a locked Keychain. Only the mounted gate prompts.
-if (AppState.currentState === "active") void initializeAppLock();
 
 // ============================================================================
 // Kaata handles Dari/Pashto direction inside the React tree (direction.ts).
@@ -340,8 +336,8 @@ function RootLayoutContent() {
     // Hoisted out of the IIFE so the cleanup below can abort a run that is
     // still in flight when bootNonce changes. Without that, a retry would
     // start a SECOND boot sequence alongside the first, and two concurrent
-    // initDb() calls share one connection — hasRunMigration is checked outside
-    // the transaction, so both can decide the same migration is unapplied and
+    // initDb() calls share one connection — migration names are read outside
+    // the transactions, so both can decide the same migration is unapplied and
     // run it twice.
     let aborted = false;
     (async () => {
@@ -701,17 +697,12 @@ function RootLayoutContent() {
       void import("../lib/db-backup").then((b) => b.backupIfDue());
     }, 20_000);
 
-    let last = AppState.currentState;
-    const sub = AppState.addEventListener("change", (next) => {
-      const cameToForeground = (last === "inactive" || last === "background") && next === "active";
-      const wentToBackground = last === "active" && next.match(/inactive|background/) != null;
-      last = next;
-      if (cameToForeground) void sweepAllQuarantinedVaults();
-      // Taken on the way OUT so it can't delay a cold start.
-      if (wentToBackground) {
+    const sub = subscribeBackgroundCycle(
+      () => void sweepAllQuarantinedVaults(),
+      () => {
         void import("../lib/db-backup").then((b) => b.backupIfDue());
-      }
-    });
+      },
+    );
     return () => {
       clearTimeout(launchBackup);
       sub.remove();

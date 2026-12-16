@@ -262,6 +262,7 @@ const mocks: Record<string, any> = {
   react,
   "react/jsx-runtime": { jsx: homeJsx, jsxs: homeJsx, Fragment: "Fragment" },
   "react-native": native,
+  "../lib/background-cycle": compileUI("../background-cycle", { "react-native": native }),
   "react-native-gesture-handler": {
     GestureDetector: "GestureDetector",
     Gesture: {

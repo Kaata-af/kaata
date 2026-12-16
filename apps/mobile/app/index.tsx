@@ -15,7 +15,6 @@ import {
 import {
   ActivityIndicator,
   Animated,
-  AppState,
   BackHandler,
   Image,
   Keyboard,
@@ -70,6 +69,7 @@ import { TOAST_LIFT, useToast, useToastOffset } from "../components/Toast";
 import { UpdateBanner } from "../components/UpdateBanner";
 import { useAppMeta } from "../lib/app-meta-context";
 import { colors } from "../lib/colors";
+import { subscribeBackgroundCycle } from "../lib/background-cycle";
 import { splitSearchQuery } from "../lib/contacts-merge";
 import { searchCustomerMatches } from "../lib/search";
 import {
@@ -696,11 +696,9 @@ export default function HomeScreen() {
       const policies = onCreditPoliciesChanged((vaultId) => {
         if (getActiveVaultIdSyncMaybe() === vaultId) void load();
       });
-      const app = AppState.addEventListener("change", (state) => {
-        if (state === "active") {
-          void load();
-          refresh();
-        }
+      const app = subscribeBackgroundCycle(() => {
+        void load();
+        refresh();
       });
       return () => {
         policies();

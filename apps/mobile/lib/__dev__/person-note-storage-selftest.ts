@@ -1,21 +1,34 @@
 // Additive upgrade of a synthetic old database; no phone or user records.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import Database from "better-sqlite3";
-import { compile, declaration } from "./person-currency-selftest";
+import { assertLedgerReadable } from "../db-health";
+import { compile } from "./person-currency-selftest";
 
-const migrations = compile(
-  `const MIGRATION_048="048_customer_notes";
-   ${declaration("../db", "columnExists")}
-   export ${declaration("../db", "hasRunMigration")}
-   export ${declaration("../db", "runMigration048")}`,
-  (name) => {
-    throw new Error(`Unexpected migration dependency: ${name}`);
-  },
-);
+// Drive the real startup dispatcher against two different databases in one
+// runtime. A later marker must never hide a missing upgrade in the middle.
+const source = readFileSync(require.resolve("../db"), "utf8");
+const names = Array.from(source.matchAll(/^const MIGRATION_\d+ = "([^"]+)";/gm), (m) => m[1]);
+const note = "048_customer_notes";
+assert.ok(names.includes(note) && names.at(-1) !== note);
+let connection: unknown;
+const { initDb } = compile(source, (name) => {
+  if (name === "./db-tx") return { getDb: async () => connection };
+  if (name === "./db-health") return { assertLedgerReadable };
+  if (name === "./tabs/history") return require("../tabs/history");
+  if (name === "./tabs/direction") return require("../tabs/direction");
+  if (name === "./money-sql") return require("../money-sql");
+  return {};
+});
 
 async function main() {
   for (const alreadyHasColumn of [false, true]) {
-    const sql = new Database(":memory:");
+    let markerReads = 0;
+    const sql = new Database(":memory:", {
+      verbose: (statement) => {
+        if (/\bFROM\s+schema_migrations\b/i.test(String(statement))) markerReads++;
+      },
+    });
     try {
       sql.exec(`CREATE TABLE schema_migrations(name TEXT PRIMARY KEY,applied_at INTEGER);
         CREATE TABLE relationships(id TEXT PRIMARY KEY,field_hlcs TEXT${alreadyHasColumn ? ",note TEXT" : ""});
@@ -27,11 +40,13 @@ async function main() {
         INSERT INTO entries VALUES('money',12345,456);
         INSERT INTO event_log VALUES('signed-event',789,NULL);`);
       if (alreadyHasColumn) sql.exec("UPDATE relationships SET note='Keep existing instructions'");
+      const stamp = sql.prepare("INSERT INTO schema_migrations VALUES (?, 1)");
+      for (const name of names) if (name !== note) stamp.run(name);
       const moneyBefore = sql.prepare("SELECT * FROM entries").all();
       const eventsBefore = sql.prepare("SELECT * FROM event_log").all();
       const cursorsBefore = sql.prepare("SELECT * FROM sync_state").all();
       const clocksBefore = sql.prepare("SELECT field_hlcs FROM relationships").get();
-      const db = {
+      connection = {
         execAsync: async (query: string) => sql.exec(query),
         getAllAsync: async (query: string, ...args: any[]) => sql.prepare(query).all(...args),
         getFirstAsync: async (query: string, ...args: any[]) => sql.prepare(query).get(...args),
@@ -47,9 +62,21 @@ async function main() {
           }
         },
       };
-      assert.equal(await migrations.hasRunMigration(db, "048_customer_notes"), false);
-      await migrations.runMigration048(db);
-      assert.equal(await migrations.hasRunMigration(db, "048_customer_notes"), true);
+      if (!alreadyHasColumn) {
+        sql.exec(`CREATE TRIGGER fail_stamp BEFORE INSERT ON schema_migrations
+          BEGIN SELECT RAISE(ABORT, 'stamp failed'); END;`);
+        await assert.rejects(initDb(), /stamp failed/);
+        assert.throws(() => sql.prepare("SELECT note FROM relationships"), /no such column/);
+        sql.exec("DROP TRIGGER fail_stamp");
+      }
+      markerReads = 0;
+      await initDb();
+      assert.equal(markerReads, 1, "One marker read for an upgrade or retry");
+      await initDb();
+      assert.equal(markerReads, 2, "A new launch reads the current database exactly once");
+      assert.deepEqual(sql.prepare("SELECT name FROM schema_migrations WHERE applied_at > 1").all(), [
+        { name: note },
+      ]);
       assert.deepEqual(sql.prepare("SELECT * FROM entries").all(), moneyBefore);
       assert.deepEqual(sql.prepare("SELECT * FROM event_log").all(), eventsBefore);
       assert.deepEqual(sql.prepare("SELECT * FROM sync_state").all(), cursorsBefore);
@@ -63,7 +90,7 @@ async function main() {
     }
   }
   console.log(
-    "PASS customer note upgrade preserves records, signatures, clocks, sync positions and existing notes",
+    "PASS one migration read per launch, middle gap, rollback, retry and customer note preservation across databases",
   );
 }
 void main().catch((error) => {

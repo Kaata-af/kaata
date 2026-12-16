@@ -30,12 +30,15 @@ missing setting allows a biometric eligibility check to decide the default.
 If the phone cannot report support, Kaata leaves that choice unset and checks
 again on a future launch.
 
-When App lock is on, the phone prompts once the app is active and the opaque
-cover is laid out. Fonts and ledger data can finish loading in parallel.
+On a foreground launch, Kaata starts reading the saved setting before loading
+the router. When App lock is on, the phone can prompt as soon as the active
+app has mounted its privacy cover and hidden the ledger. The cover takes over
+from the launch screen once it has layout. Fonts and ledger data load in parallel.
 Returning from the background prompts again. A brief interruption from the
-phone's own authentication dialog keeps content private without starting a
-second prompt. Canceling or failing authentication leaves the lock in place
-with a manual retry. Backgrounding the app invalidates a pending result.
+phone's authentication dialog keeps content private without starting a second
+prompt, backup, or home screen reload. Canceling or failing authentication
+leaves the lock in place with a manual retry. Backgrounding the app invalidates
+a pending result.
 
 On iOS, the lock uses the existing `react-native-screens` full-window overlay,
 which covers native-stack modal screens without a competing UIKit presentation.
@@ -73,8 +76,9 @@ notification settings.
 
 The light frosted card uses the balance cards' decorative glass and soft colors,
 inside the existing opaque privacy cover. It never blurs or previews ledger
-content. A locked-device status and hidden-until-unlock message appear only
-after the enabled lock is confirmed. Initialization uses neutral wording.
+content. The startup logo stays visible while Kaata reads the setting and
+the phone authenticates automatically. Kaata mounts the card only if it needs
+to offer manual unlock controls or retry a failed settings read.
 
 Headings and body text occupy the available width, remain centered in every
 language and use the font's natural line height. Text and action labels wrap for
