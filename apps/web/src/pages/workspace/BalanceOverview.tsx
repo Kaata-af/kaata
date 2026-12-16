@@ -1,15 +1,8 @@
-import { useI18n } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
 import { Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
 import { money, type CurrencyTotal } from "./model";
 import "./BalanceOverview.css";
-
-const moreCurrencies = {
-  en: "Other currencies",
-  fa: "واحدهای پول دیگر",
-  ps: "نورې پولي واحدونه",
-};
 
 export function BalanceOverview({
   totals,
@@ -18,7 +11,6 @@ export function BalanceOverview({
   totals: readonly CurrencyTotal[];
   copy: WorkspaceCopy;
 }) {
-  const { lang } = useI18n();
   const [primary, ...others] = totals;
   if (!primary) return null;
 
@@ -38,38 +30,75 @@ export function BalanceOverview({
           side="pay"
         />
       </div>
+      <NetBalance total={primary} copy={copy} />
       {others.length > 0 && (
         <details className="balance-overview-currencies">
           <summary>
-            {moreCurrencies[lang]} <span>({others.length})</span>
+            {copy.moreCurrencies} <span>({others.length})</span>
           </summary>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">{copy.currency}</th>
-                <th scope="col">{copy.totalCollect}</th>
-                <th scope="col">{copy.totalPay}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {others.map(({ currency, collect, pay }) => (
-                <tr key={currency}>
-                  <th scope="row">
-                    <bdi>{metalUnitLabel(currency)}</bdi>
-                  </th>
-                  <td>
-                    <bdi>{money(collect)}</bdi>
-                  </td>
-                  <td>
-                    <bdi>{money(pay)}</bdi>
-                  </td>
+          <div
+            className="balance-overview-scroll"
+            role="region"
+            aria-label={copy.moreCurrencies}
+            tabIndex={0}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{copy.currency}</th>
+                  <th scope="col">{copy.totalCollect}</th>
+                  <th scope="col">{copy.totalPay}</th>
+                  <th scope="col">{copy.netBalance}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {others.map((total) => (
+                  <tr key={total.currency}>
+                    <th scope="row">
+                      <bdi>{metalUnitLabel(total.currency)}</bdi>
+                    </th>
+                    <td>
+                      <bdi>{money(total.collect)}</bdi>
+                    </td>
+                    <td>
+                      <bdi>{money(total.pay)}</bdi>
+                    </td>
+                    <td>
+                      <NetBalance total={total} copy={copy} compact />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </details>
       )}
     </section>
+  );
+}
+
+function NetBalance({
+  total,
+  copy,
+  compact = false,
+}: {
+  total: CurrencyTotal;
+  copy: WorkspaceCopy;
+  compact?: boolean;
+}) {
+  const net = total.collect - total.pay;
+  const side = net > 0n ? "collect" : net < 0n ? "pay" : "even";
+  const label =
+    side === "collect" ? copy.netCollect : side === "pay" ? copy.netPay : copy.netBalance;
+  return (
+    <div className="balance-overview-net" data-side={side} title={compact ? label : undefined}>
+      {side !== "even" && <Icon name={side === "collect" ? "down" : "up"} />}
+      <span className={compact ? "sr-only" : undefined}>{label}</span>
+      <bdi dir="ltr">
+        <strong>{money(net)}</strong>
+        {!compact && <> {metalUnitLabel(total.currency)}</>}
+      </bdi>
+    </div>
   );
 }
 

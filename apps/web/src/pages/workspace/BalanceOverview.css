@@ -87,6 +87,47 @@
   font-weight: 650;
 }
 
+.balance-overview-net {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #4b5e52;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.balance-overview-net > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.balance-overview > .balance-overview-net {
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-block-start: 12px;
+  font-size: 13px;
+}
+
+.balance-overview > .balance-overview-net::before,
+.balance-overview > .balance-overview-net::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  margin-inline: 6px;
+  background: #dfe6e1;
+}
+
+.balance-overview > .balance-overview-net > bdi {
+  margin-inline: 4px;
+  font-size: 11px;
+}
+
+.balance-overview > .balance-overview-net strong {
+  font-size: 16px;
+}
+
 .balance-overview-currencies {
   margin-block-start: 8px;
 }
@@ -112,9 +153,19 @@
   outline-offset: 2px;
 }
 
-.balance-overview-currencies > table {
-  width: 100%;
+.balance-overview-scroll {
   margin-block-start: 6px;
+  overflow-x: auto;
+  border-radius: 10px;
+}
+
+.balance-overview-scroll:focus-visible {
+  outline: 2px solid #3e6149;
+  outline-offset: 2px;
+}
+
+.balance-overview-scroll table {
+  width: 100%;
   border: 1px solid #dfe6e1;
   border-radius: 10px;
   border-collapse: separate;
@@ -129,7 +180,11 @@
 .balance-overview-currencies td {
   padding: 8px 12px;
   text-align: start;
-  overflow-wrap: anywhere;
+}
+
+.balance-overview-currencies bdi,
+.balance-overview-net bdi {
+  white-space: nowrap;
 }
 
 .balance-overview-currencies th {
@@ -140,11 +195,13 @@
   border-block-start: 1px solid #e9eeeb;
 }
 
-.balance-overview-currencies tbody td:nth-child(2) {
+.balance-overview-currencies tbody td:nth-child(2),
+.balance-overview-net[data-side="collect"] {
   color: #0a5a46;
 }
 
-.balance-overview-currencies tbody td:nth-child(3) {
+.balance-overview-currencies tbody td:nth-child(3),
+.balance-overview-net[data-side="pay"] {
   color: #7e1b30;
 }
 
@@ -177,6 +234,11 @@
 
   .balance-overview-value {
     gap: 0 4px;
+  }
+
+  .balance-overview-currencies th,
+  .balance-overview-currencies td {
+    padding-inline: 5px;
   }
 }
 

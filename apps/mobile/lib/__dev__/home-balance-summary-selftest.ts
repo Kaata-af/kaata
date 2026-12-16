@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { colors } from "../colors";
-import { formatMoneyAmount, fromMinorUnits } from "../money";
+import { formatMinorAmount, formatMoneyAmount, fromMinorUnits, toMinorUnits } from "../money";
 import { currencyBalances, personCurrencyRows } from "../multi-currency-view";
 import type { PersonWithBalance } from "../types";
 import type { HomeCurrencyBalance } from "../../components/HomeBalanceSummary";
@@ -267,6 +267,7 @@ function fixture(
       },
       "../lib/fonts": { fonts: { sansSemi: "sans", sansMedium: "sans", monoBold: "mono" } },
       "../lib/format": { formatAmount: formatMoneyAmount },
+      "../lib/money": { formatMinorAmount, toMinorUnits },
       "../lib/i18n": language,
       "../lib/multi-currency-view": { currencyBalances },
     },
@@ -841,7 +842,8 @@ async function main() {
             .map(text),
           [
             currencyLabel(row.currency),
-            language.t("home.total.title"),
+            language.t(index === 0 ? "home.total.net" : "home.total.net.pay"),
+            index === 0 ? "0" : "8.82",
             language.t("home.total.label.collect"),
             formatMoneyAmount(row.collect),
             customerCount(row.collectCount),
@@ -849,7 +851,7 @@ async function main() {
             formatMoneyAmount(row.pay),
             customerCount(row.payCount),
           ],
-          "the board contains the currency, both labeled balances, and no invented rates, trends or percentages",
+          "net uses only this currency and keeps both original balances and customer counts",
         );
         assert.equal(style(pay).borderLeftWidth, 1, "a fine separator divides the paired values");
         const amounts = nodes(page).filter((node) =>
@@ -930,6 +932,15 @@ async function main() {
         const page = realPages(current.scroll())[0];
         assert.equal(children(current.scroll()).length, 1);
         assert.equal(byId(root, `home-balance-currency-${currency}`), undefined);
+        const net = byId(root, `home-balance-net-${currency}`);
+        assert.ok(text(net).includes(language.t("home.total.net.collect")));
+        assert.equal(text(byId(net, `home-balance-net-amount-${currency}`)), "6.67");
+        assert.ok(
+          net.props.accessibilityLabel.includes(
+            `${currency}, ${language.t("home.total.net.collect")}: 6.67`,
+          ),
+        );
+        assert.equal(style(net).flexWrap, "wrap");
         assert.ok(
           !nodes(page).some((node) => style(node).backgroundColor === colors.bgMuted),
           "one visible currency has no gray header or reserved header row",
@@ -1018,6 +1029,10 @@ async function main() {
       /-amount-(collect|pay)-/.test(node.props.testID ?? ""),
     );
     assert.deepEqual(pendingAmounts.map(text), ["…", "…"]);
+    const pendingNet = byId(pending, "home-balance-net-USD");
+    assert.equal(text(byId(pendingNet, "home-balance-net-amount-USD")), "…");
+    assert.ok(pendingNet.props.accessibilityLabel.includes(language.t("home.total.pending")));
+    assert.ok(!nodes(pendingNet).some((node) => node.type === "Icon"));
     for (const side of ["collect", "pay"])
       assert.equal(
         text(byId(pending, `home-balance-count-${side}-USD`)),
@@ -1033,6 +1048,7 @@ async function main() {
       /-amount-(collect|pay)-/.test(node.props.testID ?? ""),
     );
     assert.deepEqual(zeroAmounts.map(text), ["0", "0"]);
+    assert.equal(text(byId(empty, "home-balance-net-amount-USD")), "0");
     for (const side of ["collect", "pay"])
       assert.equal(text(byId(empty, `home-balance-count-${side}-USD`)), customerCount(0));
     assert.ok(zeroAmounts.every((amount) => style(amount).color === colors.textSubtle));
@@ -1107,6 +1123,40 @@ async function main() {
   const largestExactTotal = fromMinorUnits(Number.MAX_SAFE_INTEGER - 1);
   const largestExactText = "90,071,992,547,409.90";
   assert.equal(formatMoneyAmount(largestExactTotal), largestExactText);
+  for (const platform of ["ios", "android"]) {
+    const current = fixture("en", 320, 1, 568, platform);
+    for (const [collect, pay, label, value, color, icon] of [
+      [0.3, 0.1, "Net to collect", "0.20", colors.collectStrong, "arrow-down-outline"],
+      [0.1, 0.3, "Net to pay", "0.20", colors.payStrong, "arrow-up-outline"],
+      [50, 50, "Net balance", "0", colors.textSubtle, undefined],
+      [
+        largestExactTotal,
+        0.03,
+        "Net to collect",
+        "90,071,992,547,409.87",
+        colors.collectStrong,
+        "arrow-down-outline",
+      ],
+    ] as const) {
+      const root = current.render({
+        direction: "pay",
+        balances: [
+          { currency: "AFN", collect, pay, pending: false },
+          { currency: "USD", collect: 33, pay: 71, pending: false },
+        ],
+      });
+      const net = byId(root, "home-balance-net-AFN");
+      const amount = byId(net, "home-balance-net-amount-AFN");
+      assert.equal(text(amount), value);
+      assert.equal(style(amount).color, color);
+      assert.equal(style(amount).writingDirection, "ltr");
+      assert.equal(nodes(net).find((node) => node.type === "Icon")?.props.name, icon);
+      assert.equal(net.props.accessibilityLabel, `AFN, ${label}: ${value}`);
+      assert.ok(summaryLabel(root).includes(`${label}: ${value}`));
+      assert.equal(text(byId(root, "home-balance-net-amount-USD")), "38");
+    }
+    current.hooks.unmount();
+  }
   for (const searchOpen of [false, true]) {
     const current = fixture("fa", 320, 1.8);
     current.render({

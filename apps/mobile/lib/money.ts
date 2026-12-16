@@ -65,7 +65,13 @@ let wholeAmountFormatter: Intl.NumberFormat | undefined;
 
 /** Unsigned Latin digits in every language; whole amounts retain their shape. */
 export function formatMoneyAmount(amount: number): string {
-  const minor = Math.abs(toMinorUnits(amount));
+  return formatMinorAmount(toMinorUnits(amount));
+}
+
+/** Format exact cents without a potentially lossy round trip through major units. */
+export function formatMinorAmount(signedMinor: number): string {
+  if (!Number.isSafeInteger(signedMinor)) throw new RangeError("Cents must be a safe integer");
+  const minor = Math.abs(signedMinor);
   const whole = (wholeAmountFormatter ??= new Intl.NumberFormat("en-US")).format(
     Math.floor(minor / 100),
   );
