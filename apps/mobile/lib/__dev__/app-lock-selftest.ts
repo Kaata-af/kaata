@@ -8,7 +8,7 @@ type AuthResult = { success: true } | { success: false; error: string };
 function fixture({
   platform = "android",
   platformVersion = 31 as number | string,
-  stored = null as string | null,
+  stored = "0" as string | null,
   initialState = "active" as string | null,
   passcodeAvailable = false,
 } = {}) {
@@ -222,6 +222,7 @@ async function passcodeTests() {
   const stop = f.start();
   await f.api.initializeAppLock();
   assert.equal(f.api.canUseAppLockPasscode(), true);
+  const prepared = f.counts.imports;
   const unlocking = f.api.unlockAppWithPasscode();
   assert.equal(
     f.api.unlockAppWithPasscode(),
@@ -236,7 +237,7 @@ async function passcodeTests() {
   );
   await waitFor(() => f.passcodes.length === 1);
   assert.equal(f.prompts.length, 0, "Explicit passcode bypasses Expo's Face ID-first prompt");
-  assert.equal(f.counts.imports, 0);
+  assert.equal(f.counts.imports, prepared, "Explicit passcode does not reload biometrics");
   assert.equal(f.passcodes[0].reason, "appLock.auth.unlock");
   assert.equal(f.passcodes[0].cancelLabel, "common.cancel");
   assert.ok(f.passcodes[0].requestId);
@@ -253,7 +254,7 @@ async function passcodeTests() {
   assert.equal(await unlocking, true);
   assert.equal(f.snapshot().locked, false);
   assert.equal(f.snapshot().enabled, true);
-  assert.equal(f.writes.length, 0, "Unlock does not change the durable opt-in preference");
+  assert.equal(f.writes.length, 0, "Unlock does not rewrite a stored preference");
   stop();
 
   for (const response of [
@@ -371,6 +372,7 @@ async function passcodeTests() {
     });
     const stopBackground = background.start();
     await background.api.initializeAppLock();
+    assert.equal(background.counts.reads, 0, "Do not read protected storage before activation");
     assert.equal(await background.api.unlockAppWithPasscode(), false);
     assert.equal(background.passcodes.length, 0);
     assert.equal(background.snapshot().locked, true);
@@ -379,7 +381,9 @@ async function passcodeTests() {
   const unreadable = fixture({ platform: "ios", passcodeAvailable: true });
   unreadable.setRead(() => Promise.reject(Error("synthetic storage error")));
   const stopUnreadable = unreadable.start();
-  assert.equal(await unreadable.api.unlockAppWithPasscode(), false);
+  const unavailable = unreadable.api.unlockAppWithPasscode();
+  await unreadable.advance(150);
+  assert.equal(await unavailable, false);
   assert.equal(unreadable.passcodes.length, 0);
   assert.equal(unreadable.snapshot().locked, true);
   stopUnreadable();
@@ -388,9 +392,186 @@ async function passcodeTests() {
   );
 }
 
+async function defaultTests() {
+  for (const platform of ["ios", "android"]) {
+    const fresh = fixture({ platform, stored: null, passcodeAvailable: true });
+    const warmup = fresh.api.initializeAppLock();
+    const stop = fresh.start();
+    assert.equal(fresh.api.initializeAppLock(), warmup);
+    await warmup;
+    assert.equal(fresh.counts.reads, 1);
+    assert.equal(fresh.snapshot().capability, "available");
+    assert.equal(fresh.snapshot().enabled, true);
+    assert.equal(fresh.snapshot().locked, true);
+    assert.equal(fresh.prompts.length + fresh.writes.length, 0);
+    const cancel = fresh.api.unlockApp();
+    await waitFor(() => fresh.prompts.length === 1);
+    fresh.prompts[0].response.resolve({ success: false, error: "user_cancel" });
+    assert.equal(await cancel, false);
+    assert.equal(fresh.snapshot().locked, true);
+    assert.equal(fresh.stored, null, "Cancelling does not create a preference");
+    const successful =
+      platform === "ios" ? fresh.api.unlockAppWithPasscode() : fresh.api.unlockApp();
+    if (platform === "ios") {
+      await waitFor(() => fresh.passcodes.length === 1);
+      fresh.passcodes[0].response.resolve({ success: true });
+    } else {
+      await waitFor(() => fresh.prompts.length === 2);
+      fresh.prompts[1].response.resolve({ success: true });
+    }
+    assert.equal(await successful, true);
+    assert.equal(fresh.snapshot().locked, false);
+    assert.deepEqual(fresh.writes, [{ value: "1", options: { keychainAccessible: 12 } }]);
+    const disable = fresh.api.setAppLockEnabled(false);
+    await waitFor(() => fresh.prompts.length === (platform === "ios" ? 2 : 3));
+    fresh.prompts.at(-1)!.response.resolve({ success: true });
+    assert.equal(await disable, true);
+    assert.equal(fresh.stored, "0");
+    stop();
+  }
+
+  for (const unsupported of [
+    { hardware: false },
+    { enrolled: false },
+    { level: 1 },
+    { level: 2 },
+  ]) {
+    const f = fixture({ stored: null });
+    f.setCapabilities(unsupported);
+    const stop = f.start();
+    await f.api.initializeAppLock();
+    assert.equal(f.snapshot().initialized, true);
+    assert.equal(f.snapshot().enabled, false);
+    assert.equal(f.snapshot().locked, false);
+    assert.equal(f.writes.length + f.prompts.length, 0);
+    stop();
+  }
+
+  for (const failure of [{ failure: true }, { missing: true }]) {
+    const f = fixture({ stored: null });
+    f.setCapabilities(failure);
+    const stop = f.start();
+    await f.advance(150);
+    assert.equal(f.snapshot().capability, "unavailable");
+    assert.equal(f.snapshot().enabled, false);
+    assert.equal(f.snapshot().locked, false, "A new user can still open an unsupported device");
+    assert.equal(f.writes.length, 0);
+    stop();
+  }
+
+  for (const interruption of ["inactive", "background", "save_error"]) {
+    const f = fixture({ platform: "ios", stored: null });
+    const stop = f.start();
+    await f.api.initializeAppLock();
+    const write = deferred<void>();
+    f.setWrite(() => write.promise);
+    const attempt = f.api.unlockApp();
+    await waitFor(() => f.prompts.length === 1);
+    f.prompts[0].response.resolve({ success: true });
+    await waitFor(() => f.writes.length === 1);
+    assert.equal(f.snapshot().locked, false, "A validated first unlock need not wait for storage");
+    assert.equal(
+      await f.api.setAppLockEnabled(false),
+      false,
+      "A pending write cannot overtake an opt-out",
+    );
+    if (interruption === "save_error") {
+      write.reject(Error("Unavailable"));
+      assert.equal(await attempt, true);
+      assert.equal(f.snapshot().enabled, true);
+      f.state("background");
+      f.state("active");
+      assert.equal(f.snapshot().locked, true);
+      f.setWrite(() => Promise.resolve());
+      const next = f.api.unlockApp();
+      await waitFor(() => f.prompts.length === 2);
+      f.prompts[1].response.resolve({ success: true });
+      assert.equal(await next, true);
+      assert.equal(f.stored, "1");
+    } else {
+      f.state(interruption);
+      write.resolve();
+      assert.equal(await attempt, interruption === "inactive");
+      f.state("active");
+      assert.equal(f.snapshot().locked, interruption === "background");
+      assert.equal(f.stored, "1");
+    }
+    stop();
+  }
+
+  const saved = fixture({ stored: "1" });
+  saved.setCapabilities({ hardware: false, enrolled: false });
+  const stop = saved.start();
+  await saved.api.initializeAppLock();
+  assert.equal(saved.snapshot().locked, true);
+  assert.equal(saved.counts.hardwareReads, 0, "No enrollment check on a returning locked phone");
+  stop();
+}
+
+async function recoveryTests() {
+  for (const stored of ["0", "1"]) {
+    const f = fixture({ platform: "ios", initialState: "background", stored });
+    f.setRead(() => Promise.reject(Error("Keychain temporarily unavailable")));
+    const stop = f.start();
+    await f.advance(10_000);
+    assert.equal(f.counts.reads, 0);
+    f.state("active");
+    await f.advance(149);
+    assert.equal(f.snapshot().error, null);
+    assert.equal(f.snapshot().locked, true);
+    f.setRead(() => Promise.resolve(stored));
+    await f.advance(1);
+    assert.equal(f.counts.reads, 2);
+    assert.equal(f.snapshot().initialized, true);
+    assert.equal(f.snapshot().locked, stored === "1");
+    assert.equal(f.snapshot().error, null);
+    assert.equal(f.pendingTimers, 0);
+    stop();
+  }
+
+  const f = fixture({ platform: "ios" });
+  f.setRead(() => Promise.reject(Error("Unavailable")));
+  const stop = f.start();
+  await f.advance(5000);
+  assert.equal(f.snapshot().error, "storage");
+  assert.equal(f.counts.reads, 2, "No endless retry loop");
+  f.state("background");
+  f.setRead(() => Promise.resolve("0"));
+  f.state("active");
+  await settleUI();
+  assert.equal(f.snapshot().error, null, "Returning recovers without a manual retry");
+  assert.equal(f.snapshot().locked, false);
+  stop();
+
+  for (const interruptedBy of ["background", "timeout"]) {
+    const delayed = deferred<string | null>();
+    const race = fixture({ platform: "ios" });
+    race.setRead(() => delayed.promise);
+    const end = race.start();
+    race.setRead(() => Promise.resolve("1"));
+    if (interruptedBy === "background") {
+      race.state("inactive");
+      race.state("background");
+      assert.equal(race.pendingTimers, 0);
+      race.state("active");
+    } else {
+      await race.advance(1_400);
+    }
+    await race.api.initializeAppLock();
+    assert.equal(race.snapshot().locked, true);
+    assert.equal(race.snapshot().enabled, true);
+    delayed.resolve("0");
+    await settleUI();
+    assert.equal(race.snapshot().locked, true, "Retired storage reads cannot unlock");
+    end();
+  }
+}
+
 async function main() {
-  for (const stored of [null, "0"]) {
-    const f = fixture({ stored });
+  await defaultTests();
+  await recoveryTests();
+  for (const platform of ["ios", "android"]) {
+    const f = fixture({ platform, stored: "0" });
     assert.equal(f.snapshot().initialized, false);
     assert.equal(f.snapshot().locked, true, "Never show content before reading the switch");
     const stop = f.start(),
@@ -400,7 +581,7 @@ async function main() {
     assert.equal(f.snapshot().enabled, false);
     assert.equal(f.snapshot().locked, false);
     assert.equal(f.prompts.length, 0);
-    assert.equal(f.counts.imports, 0, "Default Off never imports or prompts for biometrics");
+    assert.equal(f.counts.imports, 0, "An explicit Off skips enrollment and authentication");
     assert.equal(f.counts.reads, 1);
     assert.equal(f.listeners.size, 1);
     const snapshot = f.snapshot();
@@ -424,13 +605,18 @@ async function main() {
         : Promise.reject(Error("read error"));
     });
     const stop = f.start();
-    await f.api.initializeAppLock();
+    const first = f.api.initializeAppLock();
+    await f.advance(150);
+    await first;
     assert.equal(f.snapshot().initialized, false);
     assert.equal(f.snapshot().locked, true);
     assert.equal(f.snapshot().error, "storage");
-    assert.equal(await f.api.setAppLockEnabled(false), false);
+    assert.equal(f.counts.reads, failure === "corrupt" ? 1 : 2);
+    const disable = f.api.setAppLockEnabled(false);
+    await f.advance(150);
+    assert.equal(await disable, false);
     assert.equal(f.prompts.length, 0);
-    f.setRead(() => Promise.resolve(null));
+    f.setRead(() => Promise.resolve("0"));
     await f.api.initializeAppLock();
     assert.equal(f.snapshot().initialized, true);
     assert.equal(f.snapshot().locked, false);
@@ -486,6 +672,7 @@ async function main() {
   await unknownState.api.initializeAppLock();
   await unknownState.advance(10_000);
   assert.equal(unknownState.snapshot().appState, null);
+  assert.equal(unknownState.snapshot().error, "unavailable");
   assert.equal(unknownState.snapshot().locked, true);
   assert.equal(
     unknownState.pendingTimers,
@@ -494,6 +681,8 @@ async function main() {
   );
   unknownState.setCurrentState("active");
   await unknownState.api.initializeAppLock();
+  assert.equal(unknownState.snapshot().initialized, true);
+  assert.equal(unknownState.snapshot().error, null);
   assert.equal(
     unknownState.snapshot().appState,
     "active",
@@ -507,7 +696,7 @@ async function main() {
     f.setRead(() => read.promise);
     const stop = f.start();
     const loading = f.api.initializeAppLock();
-    await f.advance(4_999);
+    await f.advance(2_649);
     assert.equal(f.snapshot().error, null);
     assert.equal(f.snapshot().initialized, false);
     await f.advance(1);
@@ -557,7 +746,7 @@ async function main() {
       "A retired read cannot override a successful retry or error state",
     );
     assert.equal(f.snapshot().enabled, true);
-    assert.equal(f.counts.reads, 2);
+    assert.equal(f.counts.reads, 3, "One timed retry before a manual retry");
     stop();
   }
 
@@ -566,7 +755,7 @@ async function main() {
   savedAfterRetry.setRead(() => oldPreference.promise);
   const stopSavedAfterRetry = savedAfterRetry.start();
   await savedAfterRetry.advance(5_000);
-  savedAfterRetry.setRead(() => Promise.resolve(null));
+  savedAfterRetry.setRead(() => Promise.resolve("0"));
   await savedAfterRetry.api.initializeAppLock();
   const savedChoice = savedAfterRetry.api.setAppLockEnabled(true);
   await waitFor(() => savedAfterRetry.prompts.length === 1);
@@ -706,7 +895,7 @@ async function main() {
   stopCapabilities();
 
   for (const enabling of [true, false]) {
-    const f = fixture({ stored: enabling ? null : "1" });
+    const f = fixture({ stored: enabling ? "0" : "1" });
     const stop = f.start();
     await f.api.initializeAppLock();
     f.setWrite(() => Promise.reject(Error("synthetic write failure")));
@@ -875,8 +1064,12 @@ async function main() {
   }
   await passcodeTests();
   console.log(
-    "PASS app lock: default Off and device-only durability, fail-closed startup/retry, strong enrollment, authenticated enable/disable, single-flight prompts, cancellation/error recovery, inactive privacy, foreground/background/unmount races, stale native results and credential fallback",
+    "PASS app lock: eligible defaults and explicit choices, device-only durability, fail-closed startup/retry, strong enrollment, authenticated enable/disable, single-flight prompts, cancellation/error recovery, inactive privacy, foreground/background/unmount races, stale native results and credential fallback",
   );
 }
 
-void main();
+// Fail if a synthetic clock leaves an awaited operation unresolved.
+const watchdog = setTimeout(() => {
+  throw Error("App lock selftest did not finish");
+}, 30_000);
+void main().finally(() => clearTimeout(watchdog));

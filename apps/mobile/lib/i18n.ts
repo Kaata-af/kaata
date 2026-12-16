@@ -1176,7 +1176,7 @@ const en = {
   "settings.appLock.openSettings": "Open phone settings",
   "settings.appLock.openSettingsFailed":
     "Couldn’t open phone settings. Open Settings on your phone to set up biometrics.",
-  "settings.appLock.error.storage": "Couldn’t read or save app lock. Try again.",
+  "settings.appLock.error.storage": "Kaata couldn’t access the app lock setting.",
   "settings.appLock.error.unavailable": "Authentication is unavailable right now. Try again.",
   "settings.appLock.error.not_enrolled":
     "Set up a fingerprint or Face ID in your phone settings first.",
@@ -1202,6 +1202,7 @@ const en = {
   "appLock.unlock": "Unlock",
   "appLock.unlocking": "Unlocking…",
   "appLock.loading": "Checking app lock…",
+  "appLock.checkFailed": "Unlock your phone, then try again.",
   "appLock.retry": "Try again",
   "appLock.privacyTitle": "Kaata",
   "settings.language.option.system": "System default",
@@ -4097,7 +4098,7 @@ const fa: Partial<Record<Key, string>> = {
   "settings.appLock.openSettings": "باز کردن تنظیمات تلفن",
   "settings.appLock.openSettingsFailed":
     "تنظیمات تلفن باز نشد. برای فعال‌سازی اثر انگشت یا شناسایی چهره، تنظیمات تلفن را باز کنید.",
-  "settings.appLock.error.storage": "تنظیم قفل برنامه خوانده یا ذخیره نشد. دوباره تلاش کنید.",
+  "settings.appLock.error.storage": "کاتا به تنظیم قفل برنامه دسترسی پیدا نکرد.",
   "settings.appLock.error.unavailable": "تأیید هویت فعلاً در دسترس نیست. دوباره تلاش کنید.",
   "settings.appLock.error.not_enrolled":
     "نخست اثر انگشت یا شناسایی چهره را در تنظیمات تلفن فعال کنید.",
@@ -4123,6 +4124,7 @@ const fa: Partial<Record<Key, string>> = {
   "appLock.unlock": "باز کردن قفل",
   "appLock.unlocking": "در حال باز کردن قفل…",
   "appLock.loading": "در حال بررسی قفل برنامه…",
+  "appLock.checkFailed": "قفل تلفن خود را باز کنید و دوباره تلاش کنید.",
   "appLock.retry": "تلاش دوباره",
   "appLock.privacyTitle": "کاتا",
   "settings.language.option.system": "پیش‌فرض سیستم",
@@ -6040,7 +6042,7 @@ const ps: Record<Key, string> = {
   "settings.appLock.openSettings": "د ټیلیفون تنظیمات پرانیزئ",
   "settings.appLock.openSettingsFailed":
     "د ټیلیفون تنظیمات پرانیستل نه شول. د ګوتې نښې یا د مخ پېژندنې د فعالولو لپاره یې په خپله پرانیزئ.",
-  "settings.appLock.error.storage": "د اپ د قلف تنظیم لوستل یا خوندي کول ونه شول. بیا هڅه وکړئ.",
+  "settings.appLock.error.storage": "کاتا د اپ د قلف تنظیم ته لاسرسی ونه موند.",
   "settings.appLock.error.unavailable": "اوس هویت نه شي تاییدېدای. بیا هڅه وکړئ.",
   "settings.appLock.error.not_enrolled":
     "لومړی د ټیلیفون په تنظیماتو کې د ګوتې نښه یا د مخ پېژندنه فعاله کړئ.",
@@ -6066,6 +6068,7 @@ const ps: Record<Key, string> = {
   "appLock.unlock": "قلف خلاص کړئ",
   "appLock.unlocking": "قلف خلاصېږي…",
   "appLock.loading": "د اپ قلف کتل کېږي…",
+  "appLock.checkFailed": "د خپل ټیلیفون قلف خلاص کړئ او بیا هڅه وکړئ.",
   "appLock.retry": "بیا هڅه وکړئ",
   "appLock.privacyTitle": "کاتا",
   "settings.language.option.system": "د ټیلیفون ټاکل شوې ژبه",

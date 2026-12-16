@@ -107,7 +107,7 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "Unlock Kaata with Face ID when you enable app lock."
+          "faceIDPermission": "Kaata uses Face ID to unlock the app and protect your records."
         }
       ],
       "expo-apple-authentication",

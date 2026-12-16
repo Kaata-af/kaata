@@ -13,6 +13,7 @@ let state = {
   foregroundVersion: 0,
 };
 let unlocks = 0;
+let splashHides = 0;
 let passcodeUnlocks = 0;
 let explicitPasscode = true;
 let retries = 0;
@@ -27,7 +28,12 @@ const runtimeJSX = (type: any, props: any) =>
   typeof type === "function" && type.name === "LockScreen" ? type(props) : jsx(type, props);
 const { AppLockGate } = compileUI("../../components/AppLockGate", {
   "react/jsx-runtime": { jsx: runtimeJSX, jsxs: runtimeJSX },
-  react: hooks.react,
+  react: { ...hooks.react, useLayoutEffect: hooks.react.useEffect },
+  "expo-splash-screen": {
+    hideAsync: async () => {
+      splashHides++;
+    },
+  },
   "@expo/vector-icons": { Ionicons: "Icon" },
   "react-native": {
     View: "View",
@@ -79,6 +85,7 @@ const { AppLockGate } = compileUI("../../components/AppLockGate", {
   },
   "../lib/app-lock-privacy": {
     useAppLockPrivacy: privacy,
+    getAppLockPrivacy: privacy,
   },
   "../lib/app-lock-screen-privacy": { useAppLockScreenPrivacy: () => {} },
   "../lib/colors": {
@@ -122,16 +129,20 @@ assert.ok(cover());
 assert.equal(cover()!.props.pointerEvents, "auto");
 assert.equal(cover()!.props.onStartShouldSetResponder(), true);
 assert.equal(backHandler!(), true, "Android Back cannot discard a concealed draft");
-cover()!.props.onLayout();
+const initialLayout = cover()!.props.onLayout;
+initialLayout();
 render();
 assert.equal(unlocks, 0, "Loading cannot start authentication");
+assert.equal(splashHides, 0, "An unresolved switch leaves the boot splash alone");
 
 state = { ...state, initialized: true, locked: false };
 render();
 assert.equal(cover(), undefined);
 assert.equal(backHandler, null);
 assert.equal(content().props.pointerEvents, "auto");
-assert.equal(unlocks, 0, "Default Off never prompts");
+assert.equal(unlocks, 0, "An explicit opt-out never prompts");
+initialLayout();
+assert.equal(splashHides, 0, "A late layout after opt-out cannot release the splash");
 state = { ...state, appState: "background" };
 render();
 assert.equal(privacy(), false, "Off has no background lock");
@@ -140,9 +151,13 @@ state = { ...state, enabled: true, locked: true, appState: "active" };
 render();
 assertHidden();
 assert.equal(unlocks, 0, "Wait until the opaque lock cover is laid out");
+assert.equal(splashHides, 0);
+cover()!.props.onLayout();
+assert.equal(unlocks, 1, "The layout callback prompts without waiting on another render");
+assert.equal(splashHides, 1, "A confirmed, opaque active lock can replace the splash immediately");
 cover()!.props.onLayout();
 render();
-assert.equal(unlocks, 1);
+assert.equal(unlocks, 1, "Layout, rerender and focus cannot prompt twice");
 state = { ...state, busy: true };
 render();
 state = { ...state, busy: false, error: "authentication" };
@@ -166,6 +181,7 @@ render();
 state = { ...state, appState: "active", foregroundVersion: 1 };
 render();
 assert.equal(unlocks, 3, "One new automatic attempt per true background/foreground");
+assert.equal(splashHides, 1, "Resuming does not repeat cold-start work");
 
 state = { ...state, locked: false };
 render();
@@ -187,15 +203,23 @@ cover()!.props.onLayout();
 render();
 assertHidden();
 assert.equal(button().props.label, "appLock.retry");
+assert.equal(button().props.icon, "refresh-outline");
 button().props.onPress();
 assert.equal(retries, 1);
 assert.equal(unlocks, 3, "Unreadable lock preferences have no unauthenticated bypass");
+state = { ...state, appState: null, error: "unavailable" };
+render();
+assert.equal(button().props.disabled, false);
+button().props.onPress();
+assert.equal(retries, 2, "A missing initial lifecycle event can be resampled");
+assert.equal(unlocks, 3);
 
 // iOS covers native-stack modal screens directly in UIWindow. There is no
 // UIKit lock-modal presentation/dismissal to collide with preserved sheets.
 platform.OS = "ios";
 state = {
   ...state,
+  appState: "active",
   initialized: true,
   enabled: true,
   locked: true,
@@ -203,8 +227,10 @@ state = {
   foregroundVersion: 2,
 };
 render();
+assert.equal(unlocks, 4, "A preference resolving after layout starts authentication immediately");
 cover()!.props.onLayout();
 render();
+assert.equal(unlocks, 4);
 assert.ok(nodes(hooks.tree).some((node) => node.type === "FullWindowOverlay"));
 assert.ok(!nodes(hooks.tree).some((node) => node.type === "NativeModal"));
 const passcodeButton = () =>
@@ -251,10 +277,18 @@ assert.equal(passcodeUnlocks, 1, "A queued passcode action cannot unlock an alre
 
 platform.OS = "android";
 deviceFallback = false;
-state = { ...state, locked: true, error: "lockout", foregroundVersion: 3 };
+state = { ...state, locked: true, appState: "background", error: null };
+render();
+cover()!.props.onLayout();
+assert.equal(unlocks, 4, "A background layout waits until active");
+state = { ...state, appState: "active", foregroundVersion: 3 };
+render();
+assert.equal(unlocks, 5, "A cover laid out in the background prompts on activation");
+state = { ...state, error: "lockout" };
 render();
 cover()!.props.onLayout();
 render();
+assert.equal(unlocks, 5, "Re-laying out the error state cannot repeat a prompt");
 assert.equal(passcodeButton(), undefined, "Android keeps its existing native credential fallback");
 assert.ok(
   nodes(hooks.tree).some((node) => node.props.children === "settings.appLock.error.legacyLockout"),
@@ -272,13 +306,25 @@ assert.equal(
   "A stale recovery action cannot open system settings in background",
 );
 
+state = { ...state, appState: "active", locked: false, error: null, foregroundVersion: 4 };
+render();
+state = { ...state, appState: "background", locked: true };
+render();
+state = { ...state, appState: "active", foregroundVersion: 5 };
+cover()!.props.onLayout();
+assert.equal(unlocks, 6, "Layout checks the live foreground state before React renders the update");
+render();
+assert.equal(unlocks, 6);
+
 const lateShow = cover()!.props.onLayout;
 const latePress = button().props.onPress;
+const retriesBeforeUnmount = retries;
 hooks.unmount();
 lateShow();
 latePress();
 passcodePress();
-assert.equal(retries, 1);
+assert.equal(retries, retriesBeforeUnmount);
+assert.equal(unlocks, 6, "Unmounted handlers cannot prompt again");
 assert.equal(passcodeUnlocks, 1, "Unmounted passcode actions cannot authenticate");
 assert.equal(hooks.lateWrites, 0);
 assert.ok(keyboardDismissals > 0);

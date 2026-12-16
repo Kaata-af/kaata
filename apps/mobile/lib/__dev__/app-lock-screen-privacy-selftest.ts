@@ -54,7 +54,7 @@ function fixture(platform: string) {
 async function main() {
   const android = fixture("android");
   await android.api.setAppLockScreenPrivacy(false);
-  assert.equal(android.imports, 0, "Default Off does not load native capture protection");
+  assert.equal(android.imports, 0, "An explicit opt-out does not load native capture protection");
   const pending = deferred<void>();
   android.setPrevent(() => pending.promise);
   const on = android.api.setAppLockScreenPrivacy(true);
@@ -126,7 +126,7 @@ async function main() {
   await settleUI();
   assert.deepEqual(lifecycle.calls, ["prevent", "prevent", "allow"]);
   console.log(
-    "PASS app lock capture privacy: zero default-Off native work, serialized enable/disable, iOS preview-only protection, foreground failure recovery and unmount cleanup",
+    "PASS app lock capture privacy: no native work while off, serialized enable/disable, iOS preview-only protection, foreground failure recovery and unmount cleanup",
   );
 }
 void main();

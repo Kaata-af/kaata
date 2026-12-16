@@ -66,6 +66,8 @@ function fixture(os: "ios" | "android", locale: "en" | "fa" | "ps") {
   let fallback = true;
   let passcodeAvailable = true;
   const rtl = locale !== "en";
+  const privacy = () =>
+    !state.initialized || state.locked || (state.enabled && state.appState !== "active");
   const { AppLockGate } = compileUI("../../components/AppLockGate", {
     "react/jsx-runtime": {
       jsx: (type: any, props: any) =>
@@ -73,7 +75,8 @@ function fixture(os: "ios" | "android", locale: "en" | "fa" | "ps") {
       jsxs: (type: any, props: any) =>
         typeof type === "function" && type.name === "LockScreen" ? type(props) : jsx(type, props),
     },
-    react: hooks.react,
+    react: { ...hooks.react, useLayoutEffect: hooks.react.useEffect },
+    "expo-splash-screen": { hideAsync: async () => {} },
     "@expo/vector-icons": { Ionicons: "Icon" },
     "react-native": native,
     "react-native-screens": { FullWindowOverlay: "FullWindowOverlay" },
@@ -92,8 +95,8 @@ function fixture(os: "ios" | "android", locale: "en" | "fa" | "ps") {
       supportsAppLockDeviceFallback: () => fallback,
     },
     "../lib/app-lock-privacy": {
-      useAppLockPrivacy: () =>
-        !state.initialized || state.locked || (state.enabled && state.appState !== "active"),
+      getAppLockPrivacy: privacy,
+      useAppLockPrivacy: privacy,
     },
     "../lib/app-lock-screen-privacy": { useAppLockScreenPrivacy() {} },
     "../lib/colors": { colors },
@@ -253,6 +256,7 @@ for (const os of ["ios", "android"] as const)
       "Unknown preferences do not start lock-screen motion",
     );
     assert.equal(words(f.byId("app-lock-title")), language.t("appLock.privacyTitle"));
+    assert.equal(words(f.byId("app-lock-subtitle")), language.t("appLock.loading"));
     assert.ok(
       !words(f.byId("app-lock-screen")).includes(language.t("appLock.reassurance")),
       "Initialization cannot claim an enabled biometric lock",
@@ -263,10 +267,19 @@ for (const os of ["ios", "android"] as const)
       undefined,
       "Unknown lock settings never expose an authentication bypass",
     );
-    f.render({ error: "storage" });
-    assert.equal(f.buttons()[0].props.label, language.t("appLock.retry"));
-    assert.equal(f.buttons()[0].props.wrapLabel, true);
-    assert.equal(explicitPasscode(), undefined);
+    for (const error of ["storage", "unavailable"] as const) {
+      f.render({ error });
+      assert.equal(words(f.byId("app-lock-title")), language.t("appLock.privacyTitle"));
+      assert.equal(words(f.byId("app-lock-subtitle")), language.t("appLock.checkFailed"));
+      assert.notEqual(words(f.byId("app-lock-subtitle")), "appLock.checkFailed");
+      assert.ok(
+        words(f.byId("app-lock-screen")).includes(language.t(`settings.appLock.error.${error}`)),
+      );
+      assert.equal(f.buttons()[0].props.label, language.t("appLock.retry"));
+      assert.equal(f.buttons()[0].props.icon, "refresh-outline");
+      assert.equal(f.buttons()[0].props.wrapLabel, true);
+      assert.equal(explicitPasscode(), undefined);
+    }
     if (os === "android") {
       f.setFallback(false);
       f.render({ initialized: true, enabled: true, locked: true, error: "lockout" });

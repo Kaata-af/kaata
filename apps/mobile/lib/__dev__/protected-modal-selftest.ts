@@ -276,7 +276,17 @@ function audit(directory: string) {
 }
 audit(join(mobile, "components"));
 audit(join(mobile, "app"));
-assert.equal(guardedConsumers.size, 16, "every existing sensitive modal host uses the common gate");
+assert.equal(guardedConsumers.size, 22, "every existing sensitive modal host uses the common gate");
+for (const host of [
+  "app/inventory.tsx",
+  "components/InventoryControls.tsx",
+  "components/StockPicker.tsx",
+  "components/TallyMediaPicker.tsx",
+  "components/TransactionEditor.tsx",
+  "components/WhatsAppMessageEditor.tsx",
+]) {
+  assert.ok(guardedConsumers.has(host), `${host} must keep private drafts behind App Lock`);
+}
 assert.ok(
   guardedConsumers.has("components/SponsorVideoPlayer.tsx"),
   "the video player uses the same lock protection",

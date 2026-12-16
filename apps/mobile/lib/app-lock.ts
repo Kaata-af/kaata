@@ -36,8 +36,10 @@ export type AppLockSnapshot = {
 };
 
 const mobile = Platform.OS === "android" || Platform.OS === "ios";
-const INITIAL_READ_TIMEOUT_MS = 5_000;
+const INITIAL_STATE_TIMEOUT_MS = 5_000;
 const INITIAL_STATE_RECHECK_MS = 50;
+const READ_TIMEOUT_MS = 1_250;
+const READ_RETRY_DELAY_MS = 150;
 /** Older Android cannot combine strong biometrics with a credential fallback. */
 export function supportsAppLockDeviceFallback() {
   const sdk = Number(Platform.Version);
@@ -60,8 +62,9 @@ let snapshot: AppLockSnapshot = {
   foregroundVersion: 0,
 };
 const listeners = new Set<() => void>();
-let initialization: Promise<void> | null = null;
+let initialization: { promise: Promise<void>; finish: () => void } | null = null;
 let readVersion = 0;
+let saveDefaultOnUnlock = false;
 let subscription: { remove(): void } | null = null;
 let subscriptionVersion = 0;
 let initialStateTimer: ReturnType<typeof setTimeout> | null = null;
@@ -113,71 +116,112 @@ function authenticationModule() {
   return pending;
 }
 
+// Protected storage can be temporarily unavailable on a locked phone. Never
+// carry a failed background read (or its timer) into a foreground launch.
+function stopInitialization() {
+  readVersion++;
+  initialization?.finish();
+}
+
 /** This device-only switch is intentionally outside ledger backups and sync. */
 export function initializeAppLock(): Promise<void> {
   resampleAppState();
-  if (snapshot.initialized) return Promise.resolve();
-  if (initialization) return initialization;
-  const version = ++readVersion;
-  let finish!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    finish = resolve;
+  if (snapshot.initialized || !isForeground()) return Promise.resolve();
+  if (initialization) return initialization.promise;
+  let done!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    done = resolve;
   });
-  initialization = pending;
-  update({ error: null });
-  const complete = () => {
+  let timer: ReturnType<typeof setTimeout>;
+  const finish = () => {
+    if (initialization?.promise !== promise) return;
     clearTimeout(timer);
-    if (initialization === pending) initialization = null;
-    finish();
+    initialization = null;
+    done();
   };
-  const timer = setTimeout(() => {
-    if (version === readVersion && !snapshot.initialized) {
+  initialization = { promise, finish };
+  update({ error: null });
+
+  const read = async (retry: boolean) => {
+    resampleAppState();
+    if (!isForeground() || initialization?.promise !== promise) return;
+    const version = ++readVersion;
+    const live = () => {
+      if (version !== readVersion || snapshot.initialized) return false;
       resampleAppState();
-      if (version === readVersion) update({ initialized: false, locked: true, error: "storage" });
+      return version === readVersion && isForeground();
+    };
+    let checkingSupport = false;
+    const failed = (canRetry = true) => {
+      if (!live()) return;
+      clearTimeout(timer);
+      if (canRetry && !retry) {
+        readVersion++; // Ignore any late result from this attempt.
+        timer = setTimeout(() => void read(true), READ_RETRY_DELAY_MS);
+        return;
+      }
+      if (checkingSupport) {
+        // A valid null was already read. A missing or broken biometric module
+        // cannot enroll a new user. Never save an opt-out based on this probe.
+        update({
+          initialized: true,
+          enabled: false,
+          locked: false,
+          capability: "unavailable",
+          error: null,
+        });
+      } else {
+        update({ error: "storage" });
+      }
+      finish();
+    };
+    timer = setTimeout(failed, READ_TIMEOUT_MS);
+    try {
+      const stored = await SecureStore.getItemAsync(APP_LOCK_KEY);
+      if (!live()) return;
+      if (stored !== null && stored !== "0" && stored !== "1") {
+        failed(false);
+        return;
+      }
+      // Only a positively absent preference is eligible. Never re-evaluate a
+      // saved choice against today's enrollment, even if fingerprints changed.
+      let capability = snapshot.capability;
+      if (stored === null) {
+        checkingSupport = true;
+        capability = await queryAppLockCapability();
+        if (!live()) return;
+      }
+      const enabled = stored === "1" || (stored === null && capability === "available");
+      saveDefaultOnUnlock = stored === null && enabled;
+      if (enabled) void authenticationModule().catch(() => {});
+      update({ initialized: true, enabled, locked: enabled, capability, error: null });
+      finish();
+    } catch {
+      failed();
     }
-    complete();
-  }, INITIAL_READ_TIMEOUT_MS);
-  void Promise.resolve()
-    .then(() => SecureStore.getItemAsync(APP_LOCK_KEY))
-    .then((stored) => {
-      if (version !== readVersion) return;
-      if (stored !== null && stored !== "0" && stored !== "1") throw Error("Invalid app-lock flag");
-      const enabled = stored === "1";
-      resampleAppState();
-      if (version !== readVersion) return;
-      update({ initialized: true, enabled, locked: enabled, error: null });
-      recheckInitialAppState();
-    })
-    .catch(() => {
-      if (version !== readVersion) return;
-      resampleAppState();
-      if (version === readVersion) update({ initialized: false, locked: true, error: "storage" });
-    })
-    .finally(complete);
-  return pending;
+  };
+  void read(false);
+  return promise;
+}
+
+async function queryAppLockCapability(): Promise<AppLockCapability> {
+  const auth = await authenticationModule();
+  const [hardware, enrolled, level] = await Promise.all([
+    auth.hasHardwareAsync(),
+    auth.isEnrolledAsync(),
+    Platform.OS === "android" ? auth.getEnrolledLevelAsync() : Promise.resolve(3),
+  ]);
+  if (!hardware) return "no_hardware";
+  if (!enrolled) return "not_enrolled";
+  return level === 3 ? "available" : "weak";
 }
 
 /** Capability checks never display a native authentication prompt. */
 export function refreshAppLockCapability(): Promise<void> {
   if (!mobile) return Promise.resolve();
   if (capabilityTask) return capabilityTask;
-  const pending = authenticationModule()
-    .then(async (auth) => {
-      const [hardware, enrolled, level] = await Promise.all([
-        auth.hasHardwareAsync(),
-        auth.isEnrolledAsync(),
-        Platform.OS === "android" ? auth.getEnrolledLevelAsync() : Promise.resolve(3),
-      ]);
-      update({
-        capability: !hardware
-          ? "no_hardware"
-          : !enrolled
-            ? "not_enrolled"
-            : level !== 3
-              ? "weak"
-              : "available",
-      });
-    })
+  const pending = queryAppLockCapability()
+    .then((capability) => update({ capability }))
     .catch(() => update({ capability: "unavailable" }));
   capabilityTask = pending;
   void pending.finally(() => {
@@ -216,6 +260,7 @@ function retireAuthentication() {
 }
 
 function handleAppState(next: AppStateStatus | null) {
+  if (!snapshot.initialized && next !== "active") stopInitialization();
   if (next === "background") {
     lifecycleVersion++;
     wasBackground = true;
@@ -228,7 +273,10 @@ function handleAppState(next: AppStateStatus | null) {
     appState: next,
     ...(resumed ? { foregroundVersion: snapshot.foregroundVersion + 1 } : {}),
   });
-  if (next === "active") operation?.resume?.(true);
+  if (next === "active") {
+    if (!snapshot.initialized && listeners.size > 0) void initializeAppLock();
+    operation?.resume?.(true);
+  }
 }
 
 function resampleAppState() {
@@ -246,13 +294,11 @@ function recheckInitialAppState() {
     initialStateTimer = null;
     if (version !== subscriptionVersion || listeners.size === 0) return;
     resampleAppState();
-    if (
-      version === subscriptionVersion &&
-      listeners.size > 0 &&
-      snapshot.appState === null &&
-      Date.now() - started < INITIAL_READ_TIMEOUT_MS
-    )
+    if (version !== subscriptionVersion || listeners.size === 0 || snapshot.appState !== null)
+      return;
+    if (Date.now() - started < INITIAL_STATE_TIMEOUT_MS)
       initialStateTimer = setTimeout(check, INITIAL_STATE_RECHECK_MS);
+    else if (!snapshot.initialized) update({ error: "unavailable" });
   };
   initialStateTimer = setTimeout(check, INITIAL_STATE_RECHECK_MS);
 }
@@ -277,6 +323,7 @@ export function subscribeAppLock(listener: () => void) {
     initialStateTimer = null;
     subscription?.remove();
     subscription = null;
+    if (!snapshot.initialized) stopInitialization();
     lifecycleVersion++;
     if (snapshot.enabled) update({ locked: true });
     retireAuthentication();
@@ -349,6 +396,7 @@ async function authenticate(
 const isForeground = () => snapshot.appState === "active";
 
 function run(kind: OperationKind, work: (job: Operation) => Promise<boolean>): Promise<boolean> {
+  resampleAppState();
   if (operation) return operation.kind === kind ? operation.promise : Promise.resolve(false);
   if (!mobile || snapshot.appState !== "active") return Promise.resolve(false);
   let resolve!: (value: boolean) => void;
@@ -377,6 +425,14 @@ function run(kind: OperationKind, work: (job: Operation) => Promise<boolean>): P
   return promise;
 }
 
+async function savePreference(enabled: boolean) {
+  await SecureStore.setItemAsync(APP_LOCK_KEY, enabled ? "1" : "0", {
+    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  });
+  readVersion++;
+  saveDefaultOnUnlock = false;
+}
+
 /** Successful enabling/disabling is authenticated before the durable flag changes. */
 export function setAppLockEnabled(enabled: boolean): Promise<boolean> {
   if (snapshot.initialized && snapshot.enabled === enabled && !operation)
@@ -402,10 +458,7 @@ export function setAppLockEnabled(enabled: boolean): Promise<boolean> {
     // Older Android users can re-enroll a fingerprint in system security settings.
     if (!(await authenticate(job))) return false;
     job.phase = "persist";
-    await SecureStore.setItemAsync(APP_LOCK_KEY, enabled ? "1" : "0", {
-      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-    });
-    readVersion++;
+    await savePreference(enabled);
     update({
       enabled,
       locked: enabled && (job.version !== lifecycleVersion || snapshot.appState !== "active"),
@@ -415,28 +468,39 @@ export function setAppLockEnabled(enabled: boolean): Promise<boolean> {
   });
 }
 
+function requestUnlock(method: "biometric" | "passcode"): Promise<boolean> {
+  return run("unlock", async (job) => {
+    if (!snapshot.initialized) await initializeAppLock();
+    if (!current(job) || !snapshot.initialized) return false;
+    if (!snapshot.enabled) return method === "biometric";
+    if (!(await authenticate(job, method)) || !current(job) || !isForeground()) return false;
+    // The device just authenticated this session. Let it open immediately.
+    // A settings change still serializes behind the first preference write.
+    update({ locked: false, error: null });
+    if (saveDefaultOnUnlock) {
+      // Remember a successfully used default, so changes to enrollment on
+      // subsequent launches cannot silently disable protection.
+      job.phase = "persist";
+      try {
+        await savePreference(true);
+      } catch {
+        // Keep the in-memory lock enabled and retry on the next actual unlock.
+        if (current(job)) update({ error: "storage" });
+      }
+    }
+    return current(job);
+  });
+}
+
 export function unlockApp(): Promise<boolean> {
   if (snapshot.initialized && !snapshot.enabled && !operation) return Promise.resolve(true);
-  return run("unlock", async (job) => {
-    await initializeAppLock();
-    if (!current(job) || !snapshot.initialized) return false;
-    if (!snapshot.enabled) return true;
-    if (!(await authenticate(job))) return false;
-    update({ locked: false, error: null });
-    return true;
-  });
+  return requestUnlock("biometric");
 }
 
 /** Explicit device passcode, without restarting Face ID or accepting an app PIN. */
 export function unlockAppWithPasscode(): Promise<boolean> {
   if (!canUseAppLockPasscode()) return Promise.resolve(false);
-  return run("unlock", async (job) => {
-    await initializeAppLock();
-    if (!current(job) || !snapshot.initialized || !snapshot.enabled) return false;
-    if (!(await authenticate(job, "passcode"))) return false;
-    update({ locked: false, error: null });
-    return true;
-  });
+  return requestUnlock("passcode");
 }
 
 export const getAppLockSnapshot = () => snapshot;

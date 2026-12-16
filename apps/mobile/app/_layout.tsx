@@ -46,6 +46,7 @@ import { queuePendingToast, ToastProvider } from "../components/Toast";
 import { SheetBlurProvider } from "../components/SheetBackdrop";
 import { MotionStack } from "../components/MotionStack";
 import { AppLockGate } from "../components/AppLockGate";
+import { initializeAppLock } from "../lib/app-lock";
 import { SearchKeyboardProvider } from "../components/SearchKeyboardMotion";
 import { stopShopModeForegroundService } from "../lib/mesh/foreground";
 import {
@@ -55,6 +56,10 @@ import {
 } from "../lib/onboarding-route";
 
 export const unstable_settings = { anchor: "index" };
+
+// Start the device-only read alongside route setup. Background tasks must
+// never prompt or read a locked Keychain. Only the mounted gate prompts.
+if (AppState.currentState === "active") void initializeAppLock();
 
 // ============================================================================
 // Kaata handles Dari/Pashto direction inside the React tree (direction.ts).

@@ -1,5 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useRef, useState, type PropsWithChildren } from "react";
+import * as SplashScreen from "expo-splash-screen";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PropsWithChildren,
+} from "react";
 import {
   ActivityIndicator,
   BackHandler,
@@ -27,7 +35,7 @@ import {
   useAppLock,
   type AppLockSnapshot,
 } from "../lib/app-lock";
-import { useAppLockPrivacy } from "../lib/app-lock-privacy";
+import { getAppLockPrivacy, useAppLockPrivacy } from "../lib/app-lock-privacy";
 import { useAppLockScreenPrivacy } from "../lib/app-lock-screen-privacy";
 import { colors } from "../lib/colors";
 import { textDir, useIsRTL } from "../lib/direction";
@@ -41,13 +49,14 @@ import { AppLockBackground } from "./AppLockBackground";
 export function AppLockGate({ children }: PropsWithChildren) {
   const state = useAppLock();
   const blocked = useAppLockPrivacy();
-  const [laidOut, setLaidOut] = useState(false);
+  const laidOut = useRef(false);
+  const splashReleased = useRef(false);
   const [setupFailed, setSetupFailed] = useState(false);
   const automaticAttempt = useRef<number | null>(null);
   const mounted = useRef(true);
   useAppLockScreenPrivacy(state.initialized && state.enabled, state.appState);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
@@ -57,7 +66,6 @@ export function AppLockGate({ children }: PropsWithChildren) {
     if (blocked) Keyboard.dismiss();
   }, [blocked]);
   useEffect(() => {
-    if (!blocked) setLaidOut(false);
     if (!blocked || Platform.OS !== "android") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => true);
     return () => subscription.remove();
@@ -65,36 +73,47 @@ export function AppLockGate({ children }: PropsWithChildren) {
   useEffect(() => {
     setSetupFailed(false);
   }, [state.appState, state.locked]);
-  useEffect(() => {
-    if (!state.locked) automaticAttempt.current = null;
+  // Layout, the protected preference and foreground activation can arrive in
+  // any order. Start on the last of those signals, without another render.
+  const promptIfReady = useCallback(() => {
+    const current = getAppLockSnapshot();
     if (
       !mounted.current ||
-      !laidOut ||
-      !state.initialized ||
-      !state.enabled ||
-      !state.locked ||
-      state.busy ||
-      state.appState !== "active" ||
-      automaticAttempt.current === state.foregroundVersion
+      !laidOut.current ||
+      !current.initialized ||
+      !current.enabled ||
+      !current.locked ||
+      current.appState !== "active"
     )
       return;
-    automaticAttempt.current = state.foregroundVersion;
+    // The opaque cover can take over while fonts and ledger data still load.
+    // RootLayout continues to own splash dismissal for normal boot and errors.
+    if (!splashReleased.current) {
+      splashReleased.current = true;
+      void SplashScreen.hideAsync().catch(() => {});
+    }
+    if (current.busy || automaticAttempt.current === current.foregroundVersion) return;
+    automaticAttempt.current = current.foregroundVersion;
     void unlockApp();
-  }, [
-    laidOut,
-    state.initialized,
-    state.enabled,
-    state.locked,
-    state.busy,
-    state.appState,
-    state.foregroundVersion,
-  ]);
+  }, []);
+  useLayoutEffect(() => {
+    if (!blocked) laidOut.current = false;
+    if (!state.locked) automaticAttempt.current = null;
+    promptIfReady();
+  }, [blocked, state, promptIfReady]);
 
   const requestUnlock = () => {
     const current = getAppLockSnapshot();
-    if (!mounted.current || !laidOut || current.busy || current.appState !== "active") return;
-    if (!current.initialized) void initializeAppLock();
-    else if (current.enabled && current.locked) {
+    if (!mounted.current || !laidOut.current || current.busy) return;
+    if (!current.initialized && (current.appState === null || current.appState === "active")) {
+      // Re-sample RN's cached state if launch never delivered an active event.
+      void initializeAppLock();
+    } else if (
+      current.initialized &&
+      current.appState === "active" &&
+      current.enabled &&
+      current.locked
+    ) {
       automaticAttempt.current = current.foregroundVersion;
       void unlockApp();
     }
@@ -123,7 +142,7 @@ export function AppLockGate({ children }: PropsWithChildren) {
     const current = getAppLockSnapshot();
     if (
       !mounted.current ||
-      !laidOut ||
+      !laidOut.current ||
       current.busy ||
       current.appState !== "active" ||
       !current.initialized ||
@@ -144,7 +163,9 @@ export function AppLockGate({ children }: PropsWithChildren) {
       accessibilityViewIsModal
       onStartShouldSetResponder={() => true}
       onLayout={() => {
-        if (mounted.current) setLaidOut(true);
+        if (!mounted.current || !getAppLockPrivacy()) return;
+        laidOut.current = true;
+        promptIfReady();
       }}
     >
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
@@ -243,15 +264,17 @@ function LockScreen({
               style={[styles.title, textDir(isRTL), styles.centered]}
               accessibilityRole="header"
             >
-              {t(checking ? "appLock.privacyTitle" : "appLock.title")}
+              {t(!state.initialized ? "appLock.privacyTitle" : "appLock.title")}
             </Text>
             <Text
               testID="app-lock-subtitle"
               style={[styles.subtitle, textDir(isRTL), styles.centered]}
             >
               {t(
-                checking
-                  ? "appLock.loading"
+                !state.initialized
+                  ? checking
+                    ? "appLock.loading"
+                    : "appLock.checkFailed"
                   : legacyAndroid
                     ? "appLock.biometricOnlySubtitle"
                     : "appLock.subtitle",
@@ -289,13 +312,13 @@ function LockScreen({
                         ? "appLock.unlocking"
                         : "appLock.unlock",
                   )}
-                  icon="finger-print-outline"
+                  icon={state.initialized ? "finger-print-outline" : "refresh-outline"}
                   size="hero"
                   fullWidth
                   loading={state.busy}
                   showLabelWhileLoading
                   wrapLabel
-                  disabled={!active}
+                  disabled={!active && (state.initialized || state.appState !== null)}
                   onPress={onUnlock}
                 />
               </View>
