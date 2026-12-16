@@ -168,11 +168,10 @@ export function DeleteAccount() {
               member does not close an otherwise represented shared account.
             </li>
             <li>
-              <strong>Sent bills.</strong> If you ever sent a customer their balance through a Kaata
-              bill link (kaata.af/v/…), that link holds a dated snapshot of that one customer’s name
-              and entries. Like a paper bill handed across the counter, a sent bill belongs to the
-              person you gave it to: it is <strong>not removed when you delete your account</strong>{" "}
-              and does not expire. Bills are stored without any connection to your account.
+              <strong>Sent bills.</strong> A bill link holds a dated copy of that customer’s name,
+              balance, entries, notes and any photos or voice notes included with the bill.
+              <strong> Deleting your account leaves these copies intact.</strong> Anyone with the
+              link can still open the bill and its attachments.
             </li>
             <li>
               <strong>Shared ledgers owned by someone else.</strong> If you took part in a ledger

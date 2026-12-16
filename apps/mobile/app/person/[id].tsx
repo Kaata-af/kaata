@@ -126,10 +126,12 @@ import { transferCopy } from "../../lib/transfer-copy";
 import { formatSettlementDate } from "../../lib/jalali";
 import { useCalendar } from "../../lib/calendar";
 import {
+  BillMediaShareError,
   billSenderName,
   shareKaataCurrenciesViaWhatsApp,
   type WhatsAppShareStage,
 } from "../../lib/share";
+import { reviewBillMedia, type ApprovedBillMedia } from "../../lib/bill-media";
 import { getBillLinksEnabled, getBillPreferences } from "../../lib/bill-link-settings";
 import type { TallyNote } from "../../lib/tally-notes";
 import { filterTallies, filterTalliesByNote, noteSearchTerms } from "../../lib/tally-search";
@@ -1965,6 +1967,7 @@ export default function PersonDetailScreen() {
           }));
       const messageLanguage = lang;
       const messageTemplate = preferences.messages[messageLanguage];
+      let approvedMedia: ApprovedBillMedia | undefined;
       const editMessage = async (initialMessage: string) => {
         if (!current()) return null;
         const message = await new Promise<string | null>((resolve) => {
@@ -1974,8 +1977,15 @@ export default function PersonDetailScreen() {
             initialMessage,
             lang: messageLanguage,
             includeBillLink,
+            loadMedia: includeBillLink
+              ? (retry) => reviewBillMedia(vault, statements, current, retry)
+              : undefined,
             onCancel: () => controller.abort(),
-            onConfirm: resolve,
+            onConfirm: (text, media) => {
+              if (!current()) return;
+              approvedMedia = media;
+              resolve(text);
+            },
           });
         });
         if (pingAbortRef.current === controller && loadMounted.current) setPingEditor(null);
@@ -1991,6 +2001,7 @@ export default function PersonDetailScreen() {
         const latest = pingSource.current;
         if (
           linksNow !== includeBillLink ||
+          isLimitedVault(vault) ||
           preferencesNow.language !== preferences.language ||
           preferencesNow.messages[messageLanguage] !== messageTemplate ||
           latest.person?.id !== recipient.id ||
@@ -2020,13 +2031,32 @@ export default function PersonDetailScreen() {
           if (current()) setPingStage(stage);
         },
         controller.signal,
-        { includeBillLink, messageTemplate, editMessage },
+        {
+          includeBillLink,
+          messageTemplate,
+          editMessage,
+          billMedia: includeBillLink
+            ? async () => {
+                if (!current()) throw new BillMediaShareError();
+                if (!approvedMedia) return null;
+                try {
+                  return await approvedMedia();
+                } catch {
+                  throw new BillMediaShareError();
+                }
+              }
+            : undefined,
+        },
       );
       if (!ok && current()) toast.push(t("share.whatsappUnavailable"), "error");
     } catch (err) {
       if (current()) {
-        console.warn("[person] WhatsApp reminder failed", err);
-        toast.push(t("share.whatsappUnavailable"), "error");
+        if (err instanceof BillMediaShareError) {
+          toast.push(t("share.media.sendFailed"), "error");
+        } else {
+          console.warn("[person] WhatsApp reminder failed", err);
+          toast.push(t("share.whatsappUnavailable"), "error");
+        }
       }
     } finally {
       if (pingAbortRef.current === controller) {

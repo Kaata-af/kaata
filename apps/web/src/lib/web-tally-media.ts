@@ -51,10 +51,11 @@ function route(ctx: MediaContext, entry: string, id: string) {
   return `${base(ctx)}/${ctx.scope}/${entry}/${id}`;
 }
 
-export function mediaBatches(ids: readonly string[]) {
+export function mediaBatches(ids: readonly string[], billReview = false) {
   const unique = [...new Set(ids.filter((id) => uuid.test(id)))];
   const batches: string[][] = [];
-  for (let i = 0; i < unique.length; i += 100) batches.push(unique.slice(i, i + 100));
+  const size = billReview ? 1000 : 100;
+  for (let i = 0; i < unique.length; i += size) batches.push(unique.slice(i, i + size));
   return batches;
 }
 
@@ -80,19 +81,33 @@ export function mediaIndex(scope: MediaScope, ids: readonly string[], result: Me
   return rows;
 }
 
-export async function fetchTallyMedia(ctx: MediaContext, ids: readonly string[]) {
+export async function fetchTallyMedia(
+  ctx: MediaContext,
+  ids: readonly string[],
+  requireComplete = false,
+) {
   const rows = new Map<string, MediaRow>();
-  for (const batch of mediaBatches(ids)) {
+  for (const batch of mediaBatches(ids, requireComplete)) {
     const result = await webRequest<MediaResult>(base(ctx) + "/query", {
       method: "POST",
       signal: ctx.signal,
       body: JSON.stringify({
+        ...(batch.length > 100 ? { bill_review: true } : {}),
         private_ids: ctx.scope === "private" ? batch : [],
         shared_ids: ctx.scope === "shared" ? batch : [],
       }),
     });
     current(ctx);
-    for (const [id, row] of mediaIndex(ctx.scope, batch, result)) rows.set(id, row);
+    const selected = mediaIndex(ctx.scope, batch, result);
+    // Ordinary row rendering ignores malformed files. For publication even
+    // one skipped file would make the reviewed bill look complete incorrectly.
+    if (
+      requireComplete &&
+      [...selected.values()].reduce((total, row) => total + row.items.length, 0) !==
+        result.attachments.length
+    )
+      throw new Error("Incomplete attachment index");
+    for (const [id, row] of selected) rows.set(id, row);
   }
   return rows;
 }
@@ -113,8 +128,8 @@ export async function uploadTallyMedia(ctx: MediaContext, entryID: string, draft
     draft.file.size > MAX_MEDIA_BYTES
   )
     throw new Error("Invalid media type or size");
-  // A retry uses the same UUID and bytes. Neither notes nor attachment data
-  // are ever put into the public link or the browser's pending event storage.
+  // A retry uses the same UUID and bytes. Uploads never publish a bill or
+  // place attachment data in the browser's pending event storage.
   const saved = await webRequest<MediaItem>(route(ctx, entryID, draft.id), {
     method: "PUT",
     signal: ctx.signal,

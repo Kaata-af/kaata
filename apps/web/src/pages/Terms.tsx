@@ -85,10 +85,9 @@ export function Terms() {
             enforce debts, is not a lender, bank, or payment service, and does not move money.
           </p>
           <p>
-            Reminder links you generate and share (for example over WhatsApp) show the recipient a
-            dated bill: a snapshot of their balance and entries with you at the moment you sent it.
-            Like a paper bill handed across the counter, a sent bill belongs to the person you gave
-            it to — it is <strong>permanent and cannot be withdrawn</strong> after sending. Share
+            Anyone with a bill link can open a dated copy of the customer’s balance, entries,
+            notes and any photos or voice notes you include. The bill and its included files are{" "}
+            <strong>permanent and cannot be withdrawn</strong> once you create the link. Share
             bills only with the person they’re meant for.
           </p>
         </Section>

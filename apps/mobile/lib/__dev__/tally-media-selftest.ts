@@ -33,6 +33,7 @@ async function main() {
   const bytes = new Uint8Array(1300000).fill(123);
   const vault = randomUUID();
   const entry = randomUUID();
+  const review = Array.from({ length: 1000 }, () => randomUUID());
   const target = { entry_id: entry, scope: "private" };
   const photo = {
     id: randomUUID(),
@@ -74,6 +75,18 @@ async function main() {
         const root = "https://fixture.invalid/v1/vaults/" + vault + "/tally-attachments/";
         assert.ok(url.startsWith(root));
         if (init.method === "POST") {
+          if (JSON.parse(init.body).bill_review) {
+            assert.deepEqual(JSON.parse(init.body), {
+              private_ids: review,
+              shared_ids: [],
+              bill_review: true,
+            });
+            return Response.json({
+              attachments: [{ ...photo, ...target, entry_id: review[0], byte_size: bytes.length }],
+              writable_private_ids: [],
+              writable_shared_ids: [],
+            });
+          }
           assert.deepEqual(JSON.parse(init.body), { private_ids: [entry], shared_ids: [] });
           return Response.json({
             attachments: confirmed
@@ -140,6 +153,10 @@ async function main() {
     await api.removeTallyMedia(session, vault, local);
     assert.equal(count(), 0, "cancel a never-sent file without a server call");
     await assert.rejects(api.queryTallyMedia(session, vault, Array(101).fill(target)));
+    const batch = review.map((entry_id) => ({ scope: "private" as const, entry_id }));
+    const catalog = await api.queryTallyMedia(session, vault, batch, "bill");
+    assert.equal(catalog.attachments[0].entry_id, review[0]);
+    await assert.rejects(api.queryTallyMedia(session, vault, [...batch, batch[0]], "bill"));
     console.log(
       "PASS attachment scope, upload bytes, deferred and duplicate saves, shared refusal and cancellation",
     );

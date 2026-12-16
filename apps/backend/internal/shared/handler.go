@@ -50,7 +50,7 @@ func NewHandler(svc snapshotStore, webBaseURL, shareLinkBaseURL, apiBaseURL stri
 // Capabilities keeps versioned bills away from renderers that would omit data.
 func (h *Handler) Capabilities(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	httpx.JSON(w, http.StatusOK, map[string]any{"bill_versions": []int{1, 2, 3}, "multi_currency": true})
+	httpx.JSON(w, http.StatusOK, map[string]any{"bill_versions": []int{1, 2, 3}, "multi_currency": true, "bill_attachments": true})
 }
 
 // sharePayload is the snapshot shape the mobile app sends and the SSR shell
@@ -60,9 +60,9 @@ type sharePayload struct {
 	V            int     `json:"v"`
 	Shop         string  `json:"shop"`
 	Person       string  `json:"person"`
-	Currency     string  `json:"currency"`
-	CurrencyCode string  `json:"currency_code"`
-	Balance      float64 `json:"balance"`
+	Currency     string  `json:"currency,omitempty"`
+	CurrencyCode string  `json:"currency_code,omitempty"`
+	Balance      float64 `json:"balance,omitempty"`
 	Locale       string  `json:"locale"`
 	// Calendar the shopkeeper had selected when this bill was cut:
 	// "gregorian" | "jalali" | "qamari". FROZEN at issue time under the paper rule — a
@@ -76,7 +76,7 @@ type sharePayload struct {
 	// sighting. Absent on other calendars and on older bills; see
 	// resolveQamariOffset.
 	QamariOffset *float64              `json:"qamari_offset"`
-	Entries      []shareEntry          `json:"entries"`
+	Entries      []shareEntry          `json:"entries,omitempty"`
 	Currencies   []shareCurrencyLedger `json:"currencies"`
 	GeneratedAt  int64                 `json:"generated_at"`
 }
@@ -131,12 +131,23 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// This public route still stores the exact bytes older clients send.
+	// Only authenticated publishing can create file references.
+	if hasMediaFields(raw) {
+		httpx.Error(w, http.StatusBadRequest, "attachments require authenticated publishing")
+		return
+	}
 	token, err := h.svc.Create(r.Context(), raw)
 	if err != nil {
 		log.Printf("shared: create failed: %v", err)
 		httpx.Error(w, http.StatusInternalServerError, "could not create share")
 		return
 	}
+	h.WriteCreated(w, token, p.V, 0)
+}
+
+// WriteCreated returns the same versioned URL for both publishing routes.
+func (h *Handler) WriteCreated(w http.ResponseWriter, token string, version, attachmentCount int) {
 	// PAPER RULE: no revoke_secret in the response. Bills are permanent —
 	// see the package comment. (1.0.5-and-earlier clients look for the field
 	// to register a revocable link; its absence simply skips that write.)
@@ -144,10 +155,13 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		"token": token,
 		"url":   h.shareBaseURL + "/v/" + token,
 	}
-	if p.V == 2 || p.V == 3 {
-		response["bill_version"] = p.V
+	if attachmentCount > 0 {
+		response["attachment_count"] = attachmentCount
+	}
+	if version == 2 || version == 3 {
+		response["bill_version"] = version
 		path := "/v2/"
-		if p.V == 3 {
+		if version == 3 {
 			path = "/v3/"
 		}
 		response["url"] = h.shareBaseURL + path + token

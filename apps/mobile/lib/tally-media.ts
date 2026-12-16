@@ -154,10 +154,14 @@ async function request<T>(
   }
 }
 
+// Normal row lookups stay small. A bill can cover up to 5,000 tallies, so
+// the review route accepts larger batches of IDs without transferring files.
+export const BILL_MEDIA_BATCH = 1000;
 export async function queryTallyMedia(
   session: SessionSnapshot,
   vault: string,
   targets: MediaTarget[],
+  purpose: "display" | "bill" = "display",
 ): Promise<MediaCatalog> {
   const private_ids: string[] = [],
     shared_ids: string[] = [];
@@ -165,7 +169,8 @@ export async function queryTallyMedia(
     if (uuid.test(row.entry_id))
       (row.scope === "shared" ? shared_ids : private_ids).push(row.entry_id);
   }
-  if (private_ids.length + shared_ids.length > 100) throw new MediaError(400);
+  const count = private_ids.length + shared_ids.length;
+  if (count > (purpose === "bill" ? BILL_MEDIA_BATCH : 100)) throw new MediaError(400);
   if (!private_ids.length && !shared_ids.length)
     return { attachments: [], writable_private_ids: [], writable_shared_ids: [] };
   const catalog = await request<MediaCatalog>(
@@ -175,7 +180,7 @@ export async function queryTallyMedia(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ private_ids, shared_ids }),
+      body: JSON.stringify({ private_ids, shared_ids, ...(count > 100 && { bill_review: true }) }),
     },
     (r) => r.json(),
   );
@@ -186,17 +191,19 @@ export async function queryTallyMedia(
   )
     throw new MediaError(502);
   const keys = new Set(targets.map(mediaTargetKey));
-  return {
-    ...catalog,
-    attachments: catalog.attachments.filter(
-      (item) =>
-        uuid.test(item.id) &&
-        keys.has(mediaTargetKey(item)) &&
-        validKind(item) &&
-        item.byte_size > 0 &&
-        item.byte_size <= MAX_BYTES,
-    ),
-  };
+  const attachments = catalog.attachments.filter(
+    (item) =>
+      uuid.test(item.id) &&
+      keys.has(mediaTargetKey(item)) &&
+      validKind(item) &&
+      Number.isInteger(item.byte_size) &&
+      item.byte_size > 0 &&
+      item.byte_size <= MAX_BYTES,
+  );
+  // A partial preview could lead the sender to approve a misleading bill.
+  if (purpose === "bill" && attachments.length !== catalog.attachments.length)
+    throw new MediaError(502);
+  return { ...catalog, attachments };
 }
 
 export function canAddMedia(catalog: MediaCatalog, target: MediaTarget) {

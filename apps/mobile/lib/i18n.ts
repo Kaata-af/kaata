@@ -1292,6 +1292,18 @@ const en = {
     "Kaata adds a permanent bill link when available. Anyone with the link can see the entries and notes.",
   "share.edit.withoutBill": "Kaata adds its website address. No bill is attached.",
   "share.edit.changed": "The account changed. Reopen the message to review the latest details.",
+  "share.media.label": "Include photos and voice notes",
+  "share.media.files": "Include photos and voice notes ({count})",
+  "share.media.loading": "Checking for attachments…",
+  "share.media.signIn": "Sign in to include files, or turn off attachments to send without them.",
+  "share.media.permanent":
+    "Anyone with the link can read the entries and notes, view photos and play voice notes. Files stay on this bill even if you delete them later.",
+  "share.media.pending":
+    "Some files are still on this phone. Sync and retry, or turn off attachments to send the bill without files.",
+  "share.media.failed":
+    "Couldn't check the files. Retry, or turn off attachments to send the bill without files.",
+  "share.media.sendFailed": "Couldn't share the bill with files. Retry or send without files.",
+  "share.media.audience": "Files included in a bill stay available to anyone with its link.",
 
   // Brand
   "brand.wordmark": "kaata.",
@@ -2089,7 +2101,7 @@ const en = {
   "vaultSettings.billMessage.changed": "Someone changed this message. Reopen the editor to see the latest version.",
   "vaultSettings.billMessage.invalid": "Enter a message of up to {max} characters.",
   "vaultSettings.billLinks.label": "Send bill links",
-  "vaultSettings.billLinks.hint": "Anyone with the link can read the bill and its notes. Turning this off stops new links.",
+  "vaultSettings.billLinks.hint": "Anyone with the link can open the bill, notes and included files. Turning this off stops new links.",
   "vaultSettings.billLinks.saved": "Bill links updated",
   "vaultSettings.billLinks.enabled": "Bill links enabled",
   "vaultSettings.billLinks.disabled": "Bill links disabled",
@@ -4217,6 +4229,18 @@ const fa: Partial<Record<Key, string>> = {
     "در صورت امکان، لینک دایمی بیل به پیام اضافه می‌شود. هر کسی که لینک را داشته باشد می‌تواند ثبت‌ها و یادداشت‌های آن‌ها را ببیند.",
   "share.edit.withoutBill": "آدرس سایت کاتا به پیام اضافه می‌شود. بیل ضمیمه نمی‌شود.",
   "share.edit.changed": "حساب تغییر کرده است. پیام را دوباره باز کنید تا جزئیات تازه را ببینید.",
+  "share.media.label": "افزودن عکس‌ها و پیام‌های صوتی",
+  "share.media.files": "افزودن عکس‌ها و پیام‌های صوتی ({count})",
+  "share.media.loading": "در حال بررسی پیوست‌ها…",
+  "share.media.signIn": "برای افزودن فایل‌ها وارد حساب شوید یا پیوست‌ها را خاموش کنید تا بیل بدون فایل فرستاده شود.",
+  "share.media.permanent":
+    "هر کسی که لینک را دارد، ثبت‌ها، یادداشت‌ها و عکس‌ها را می‌بیند و پیام‌های صوتی را می‌شنود. حتی اگر فایل‌ها را بعداً حذف کنید، در این بیل باقی می‌مانند.",
+  "share.media.pending":
+    "بعضی فایل‌ها هنوز در این تلفن‌اند. همگام‌سازی کنید و دوباره تلاش کنید یا پیوست‌ها را خاموش کنید تا بیل بدون فایل فرستاده شود.",
+  "share.media.failed":
+    "فایل‌ها بررسی نشدند. دوباره تلاش کنید یا پیوست‌ها را خاموش کنید تا بیل بدون فایل فرستاده شود.",
+  "share.media.sendFailed": "بیل با فایل‌ها فرستاده نشد. دوباره تلاش کنید یا بدون فایل بفرستید.",
+  "share.media.audience": "فایل‌های بیل برای هر کسی که لینک آن را دارد، در دسترس می‌مانند.",
 
   // Brand
   "brand.wordmark": "کاتا.",
@@ -4843,7 +4867,7 @@ const fa: Partial<Record<Key, string>> = {
   "vaultSettings.billMessage.changed": "این پیام تغییر کرده است. برای دیدن متن تازه، دوباره آن را باز کنید.",
   "vaultSettings.billMessage.invalid": "پیامی تا {max} نویسه وارد کنید.",
   "vaultSettings.billLinks.label": "ارسال لینک بیل",
-  "vaultSettings.billLinks.hint": "هر کسی که لینک را دارد، بیل و یادداشت‌های آن را می‌بیند. با خاموش کردن، لینک تازه فرستاده نمی‌شود.",
+  "vaultSettings.billLinks.hint": "هر کسی که لینک را دارد، بیل، یادداشت‌ها و پیوست‌های آن را می‌بیند. با خاموش کردن، لینک تازه فرستاده نمی‌شود.",
   "vaultSettings.billLinks.saved": "تنظیم لینک بیل به‌روز شد",
   "vaultSettings.billLinks.enabled": "ارسال لینک بیل فعال شد",
   "vaultSettings.billLinks.disabled": "ارسال لینک بیل غیرفعال شد",
@@ -7836,7 +7860,7 @@ const ps: Record<Key, string> = {
   "vaultSettings.billMessage.changed": "دا پیغام بدل شوی. د نوي متن لیدلو لپاره یې بیا پرانیزئ.",
   "vaultSettings.billMessage.invalid": "تر {max} تورو پورې یو پیغام ولیکئ.",
   "vaultSettings.billLinks.label": "د بشپړ حساب لینک",
-  "vaultSettings.billLinks.hint": "هر څوک چې لینک لري، بل او یادښتونه یې لیدلی شي. په بندولو سره یې نوی لینک نه لېږل کېږي.",
+  "vaultSettings.billLinks.hint": "هر څوک چې لینک لري، بل، یادښتونه او ضمیمې یې لیدلی شي. په بندولو سره یې نوی لینک نه لېږل کېږي.",
   "vaultSettings.billLinks.saved": "د حساب د لینک امستنې تازه شوې",
   "vaultSettings.billLinks.enabled": "د حساب لینکونه فعال شول",
   "vaultSettings.billLinks.disabled": "د حساب لینکونه بند شول",
@@ -7929,6 +7953,18 @@ const ps: Record<Key, string> = {
     "که شونې وي، د بل دایمي لینک ورزیاتېږي. هر څوک چې لینک ولري، ثبتونه او د هغو یادښتونه لیدلی شي.",
   "share.edit.withoutBill": "د کاټې د وېبپاڼې پته ورزیاتېږي. بل نه ورسره نښلول کېږي.",
   "share.edit.changed": "حساب بدل شوی دی. د تازه معلوماتو لپاره پیغام بیا پرانیزئ.",
+  "share.media.label": "انځورونه او غږیز پیغامونه ورزیات کړئ",
+  "share.media.files": "انځورونه او غږیز پیغامونه ورزیات کړئ ({count})",
+  "share.media.loading": "ضمیمې کتل کېږي…",
+  "share.media.signIn": "د فایلونو زیاتولو لپاره ننوزئ یا ضمیمې بندې کړئ چې بل له فایلونو پرته ولېږئ.",
+  "share.media.permanent":
+    "هر څوک چې لینک لري، ثبتونه، یادښتونه او انځورونه لیدلی شي او غږیز پیغامونه اورېدلی شي. که فایلونه وروسته ړنګ هم کړئ، په دې بل کې پاتې کېږي.",
+  "share.media.pending":
+    "ځینې فایلونه لا هم په دې موبایل کې دي. همغږي وکړئ او بیا هڅه وکړئ یا ضمیمې بندې کړئ چې بل له فایلونو پرته ولېږئ.",
+  "share.media.failed":
+    "فایلونه ونه کتل شول. بیا هڅه وکړئ یا ضمیمې بندې کړئ چې بل له فایلونو پرته ولېږئ.",
+  "share.media.sendFailed": "بل له فایلونو سره ونه لېږل شو. بیا هڅه وکړئ یا یې له فایلونو پرته ولېږئ.",
+  "share.media.audience": "د بل فایلونه د هر هغه چا لپاره د لاسرسي وړ پاتې کېږي چې لینک یې لري.",
   "brand.wordmark": "کاټه.",
   "format.justNow": "همدا اوس",
   "format.minutesAgo": "{n} دقیقې مخکې",

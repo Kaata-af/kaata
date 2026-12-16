@@ -1,5 +1,6 @@
 import { Linking } from "react-native";
 import { getBackendUrl } from "./api";
+import { applyForCurrentSession, type SessionSnapshot } from "./auth";
 import { renderBillTemplate } from "./bill-template";
 import { getEffectiveCalendar, getQamariOffset } from "./calendar";
 import { getCurrentCurrencyCode, getCurrencyLabel } from "./currency";
@@ -89,18 +90,37 @@ function buildSharedLedger(args: {
   };
 }
 
+type SelectedMedia = {
+  vaultId: string;
+  session: SessionSnapshot;
+  attachments: readonly { id: string; entry_id: string; scope: "private" | "shared" }[];
+};
+
+export class BillMediaShareError extends Error {
+  constructor() {
+    super("bill_media_share_failed");
+  }
+}
+
 async function uploadSharedSnapshot(
   snapshot: object,
   signal?: AbortSignal,
   billVersion?: 2 | 3,
+  media?: (SelectedMedia & { customerId: string }) | null,
 ): Promise<string | null> {
   // Freeze the complete packet before awaiting the backend address/network.
-  const body = JSON.stringify(snapshot);
+  // Never send session data, local file paths, or an attachment index to the
+  // unauthenticated snapshot endpoint. Only the approved references go on wire.
+  const body = JSON.stringify(
+    media
+      ? { customer_id: media.customerId, bill: snapshot, attachments: media.attachments }
+      : snapshot,
+  );
   const controller = new AbortController();
   const cancel = () => controller.abort();
   if (signal?.aborted) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
-  const timer = setTimeout(() => controller.abort(), SHARE_UPLOAD_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), media ? 30_000 : SHARE_UPLOAD_TIMEOUT_MS);
   try {
     const baseUrl = await getBackendUrl();
     if (billVersion) {
@@ -108,13 +128,26 @@ async function uploadSharedSnapshot(
         signal: controller.signal,
       });
       if (!capability.ok) return null;
-      const supported = (await capability.json()) as { bill_versions?: unknown };
+      const supported = (await capability.json()) as {
+        bill_versions?: unknown;
+        bill_attachments?: boolean;
+      };
+      if (media && supported.bill_attachments !== true) return null;
       if (!Array.isArray(supported.bill_versions) || !supported.bill_versions.includes(billVersion))
         return null;
     }
-    const res = await fetch(`${baseUrl}/v1/shared`, {
+    let path = "/v1/shared";
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (media) {
+      if (!media.session.jwt || !media.session.accountId || !media.vaultId) return null;
+      await applyForCurrentSession(media.session, async () => {});
+      path = "/v1/vaults/" + encodeURIComponent(media.vaultId) + "/shared";
+      headers.Authorization = "Bearer " + media.session.jwt;
+    }
+    if (controller.signal.aborted) return null;
+    const res = await fetch(baseUrl + path, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body,
       signal: controller.signal,
     });
@@ -123,12 +156,20 @@ async function uploadSharedSnapshot(
     // permanent and unrevocable, like a paper bill handed across the counter.
     // The 2026-07-26 revocation registry (shared_links table + revoke_secret)
     // was deliberately removed; migration 026 dropped the table.
-    const response = (await res.json()) as { url?: string; bill_version?: number };
+    const response = (await res.json()) as {
+      url?: string;
+      bill_version?: number;
+      attachment_count?: number;
+    };
+    if (media) {
+      await applyForCurrentSession(media.session, async () => {});
+      if (response.attachment_count !== media.attachments.length) return null;
+    }
     if (billVersion && response.bill_version !== billVersion) return null;
     if (typeof response.url !== "string" || response.url.length === 0) return null;
     return response.url;
   } catch (err) {
-    if (__DEV__) console.warn("[share] bill upload failed (sharing without link)", err);
+    if (__DEV__ && !media) console.warn("[share] bill upload failed (sharing without link)", err);
     return null;
   } finally {
     clearTimeout(timer);
@@ -167,6 +208,8 @@ export function billSenderName(self: Self | null): string {
 export type WhatsAppShareStage = "preparing" | "opening";
 export type WhatsAppShareOptions = {
   includeBillLink?: boolean;
+  /** Called only after the sender has confirmed the exact files in the editor. */
+  billMedia?: () => Promise<SelectedMedia | null>;
   messageTemplate?: string;
   /** Review the body before any upload. Null or a blank message cancels. */
   editMessage?: (initialMessage: string) => Promise<string | null>;
@@ -269,7 +312,7 @@ export async function shareKaataCurrenciesViaWhatsApp(
     signal,
   };
   if (options?.includeBillLink === false) return sendWhatsAppDraft(draft);
-  const ids = new Set<string>();
+  const rows = new Map<string, { scope: "private" | "shared"; entry: { id?: string } }>();
   const version = statements.some((statement) =>
     statement.history?.some((group) => group.entries.some(countsTowardBalance)),
   )
@@ -277,10 +320,9 @@ export async function shareKaataCurrenciesViaWhatsApp(
     : 2;
   const billEntry = (entry: Entry, code: string) => {
     if (!entry.id) throw new Error("Missing bill entry");
-    if (ids.has(entry.id)) throw new Error("Duplicate bill entry");
-    ids.add(entry.id);
+    if (rows.has(entry.id)) throw new Error("Duplicate bill entry");
     toMinorUnits(entry.amount_afn);
-    return {
+    const row = {
       ...(version === 3 ? { id: entry.id } : {}),
       currency: code,
       type: entry.type,
@@ -289,6 +331,8 @@ export async function shareKaataCurrenciesViaWhatsApp(
       date: entry.created_at,
       recorded_at_ms: entry.tab?.recorded_at ?? entryRecordedAt(entry),
     };
+    rows.set(entry.id, { scope: entry.tab ? "shared" : "private", entry: row });
+    return row;
   };
   const sections = statements.map((statement, index) => {
     const code = statement.currency;
@@ -381,7 +425,30 @@ export async function shareKaataCurrenciesViaWhatsApp(
     count > MAX_SHARED_BILL_ENTRIES ||
     markerCount > MAX_SHARED_BILL_ENTRIES ||
     sections.length > MAX_SHARED_BILL_CURRENCIES;
-  return sendWhatsAppDraft(draft, { snapshot: oversized ? null : snapshot, version });
+  const customerId = person.id;
+  const selectMedia = options?.billMedia;
+  return sendWhatsAppDraft(draft, {
+    snapshot: oversized ? null : snapshot,
+    version,
+    prepareMedia: selectMedia
+      ? async () => {
+          const selected = await selectMedia();
+          if (!selected) return null;
+          if (!customerId || !selected.attachments.length) throw new BillMediaShareError();
+          const seen = new Set<string>();
+          const attachments = selected.attachments.map(({ id, entry_id, scope }) => {
+            const row = rows.get(entry_id);
+            if (!row || row.scope !== scope || seen.has(id)) throw new BillMediaShareError();
+            seen.add(id);
+            // V2 normally carries no entry IDs. Only tag the selected rows,
+            // leaving old snapshots and sends without media exactly as before.
+            row.entry.id = entry_id;
+            return { id, entry_id, scope };
+          });
+          return { ...selected, customerId, attachments };
+        }
+      : undefined,
+  });
 }
 
 async function sendWhatsAppDraft(
@@ -393,7 +460,11 @@ async function sendWhatsAppDraft(
     onStage?: (stage: WhatsAppShareStage) => void;
     signal?: AbortSignal;
   },
-  bill?: { snapshot: object | null; version?: 2 | 3 },
+  bill?: {
+    snapshot: object | null;
+    version?: 2 | 3;
+    prepareMedia?: () => Promise<(SelectedMedia & { customerId: string }) | null>;
+  },
 ): Promise<boolean> {
   const { lang, signal, onStage, editMessage } = draft;
   onStage?.("preparing");
@@ -403,10 +474,14 @@ async function sendWhatsAppDraft(
 
   // Keep the permanent link, fallback and attribution outside the editable
   // text. No capability probe or upload starts before confirmation.
+  const media = bill?.prepareMedia ? await bill.prepareMedia() : null;
+  if (signal?.aborted) return false;
   const link = bill?.snapshot
-    ? await uploadSharedSnapshot(bill.snapshot, signal, bill.version)
+    ? await uploadSharedSnapshot(bill.snapshot, signal, bill.version, media)
     : null;
   if (signal?.aborted) return false;
+  // A sender who approved files must never send a partial bill by accident.
+  if (media && !link) throw new BillMediaShareError();
   const lines = [body, ""];
   if (link) lines.push(tIn(lang, "share.fullLedger"), link);
   else {
@@ -456,6 +531,17 @@ export async function shareKaataViaWhatsApp(
     options?.includeBillLink === false ? [person] : [person, ...entries],
     currencyCode,
   );
+  if (options?.billMedia && options.includeBillLink !== false) {
+    return shareKaataCurrenciesViaWhatsApp(
+      person,
+      self,
+      [{ currency: currencyCode, balance, entries, settled }],
+      lang,
+      onStage,
+      signal,
+      options,
+    );
+  }
   const accountWith = billSenderName(self);
   // Freeze the selected currency before upload; changing the view while the
   // request is in flight must never relabel this permanent statement.

@@ -100,6 +100,36 @@ test("metadata batches only request the presented tallies and reject unrelated r
   assert.deepEqual(await fetchTallyMedia(ctx, [entryID]), index);
 });
 
+test("complete bill review reads up to 1000 entries per batch and preserves the legacy small query", async () => {
+  const ids = Array.from({ length: 5000 }, () => crypto.randomUUID());
+  const batches: string[][] = [];
+  globalThis.fetch = (async (url, init) => {
+    assert.ok(String(url).endsWith(`/v1/vaults/${vaultID}/tally-attachments/query`));
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body.shared_ids, []);
+    assert.equal(body.bill_review, body.private_ids.length > 100 ? true : undefined);
+    batches.push(body.private_ids);
+    return Response.json({ attachments: [], writable_private_ids: [], writable_shared_ids: [] });
+  }) as typeof fetch;
+  const ctx = { ...context(), scope: "private" as const };
+  const reviewed = await fetchTallyMedia(ctx, ids, true);
+  assert.deepEqual([...reviewed.keys()], ids);
+  assert.deepEqual(
+    batches.splice(0).map((b) => b.length),
+    [1000, 1000, 1000, 1000, 1000],
+  );
+  await fetchTallyMedia(ctx, ids.slice(0, 1100), true);
+  assert.deepEqual(
+    batches.splice(0).map((b) => b.length),
+    [1000, 100],
+  );
+  await fetchTallyMedia(ctx, ids.slice(0, 101));
+  assert.deepEqual(
+    batches.map((b) => b.length),
+    [100, 1],
+  );
+});
+
 test("authenticated binary transfer, stable retry IDs and deletion rights", async () => {
   const ctx = context();
   const methods: string[] = [];

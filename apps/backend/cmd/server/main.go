@@ -431,6 +431,9 @@ func main() {
 		Post("/v1/shared", sharedH.Create)
 	r.Get("/v1/shared/capabilities", sharedH.Capabilities)
 	r.Get("/v1/shared/{token}", sharedH.Get)
+	billFiles := r.With(httpx.RateLimitPerIP(1200, time.Minute))
+	billFiles.Get("/v1/shared/{token}/media/{id}", sharedSvc.ServeAttachment)
+	billFiles.Head("/v1/shared/{token}/media/{id}", sharedSvc.ServeAttachment)
 	// Revocation tombstone (paper rule 2026-08-07: bills are unrevocable, the
 	// real endpoint is gone). MUST return a status outside {204, 404}: shipped
 	// 1.0.5 clients treat BOTH of those as "link dead" — they'd wipe their
@@ -633,7 +636,10 @@ func main() {
 		const inventory = "/v1/vaults/{vault_id}/inventory"
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(inventory, syncH.Inventory)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(inventory+"/{kind}/{id}", syncH.Inventory)
-		// Keep binary data out of the compressed event stream and public share routes.
+		// Media publishing accepts references only. Binary uploads stay on
+		// the authenticated attachment route, separate from signed events.
+		pr.With(httpx.RateLimitPerAccount(120, time.Minute)).
+			Post("/v1/vaults/{vault_id}/shared", syncH.ShareBill(sharedH))
 		const mediaBase = "/v1/vaults/{vault_id}/tally-attachments"
 		const mediaItem = mediaBase + "/{scope}/{entry_id}/{attachment_id}"
 		pr.With(httpx.RateLimitPerAccount(120, time.Minute)).Post(mediaBase+"/query", syncH.TallyAttachments)

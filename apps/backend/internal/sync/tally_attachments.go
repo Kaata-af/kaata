@@ -21,6 +21,7 @@ const (
 	maxTallyFile       = 4 << 20
 	maxBookMedia       = 512 << 20
 	maxAttachmentBatch = 100
+	maxBillReviewBatch = 1000
 )
 
 var (
@@ -47,8 +48,9 @@ type attachmentIndex struct {
 }
 
 type attachmentQuery struct {
-	Private []string `json:"private_ids"`
-	Shared  []string `json:"shared_ids"`
+	Private    []string `json:"private_ids"`
+	Shared     []string `json:"shared_ids"`
+	BillReview bool     `json:"bill_review,omitempty"`
 }
 
 type tallyRef struct{ scope, id string }
@@ -84,9 +86,17 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost {
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+		// A complete bill can span 5,000 rows. Its review needs a larger
+		// metadata-only batch, with the same per-tally visibility checks.
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.DisallowUnknownFields()
-		if decoder.Decode(&req.ids) != nil || decoder.Decode(new(any)) != io.EOF || len(req.ids.Private)+len(req.ids.Shared) > maxAttachmentBatch {
+		if err != nil || decoder.Decode(&req.ids) != nil || decoder.Decode(new(any)) != io.EOF {
+			httpx.Error(w, 400, "invalid attachment query")
+			return
+		}
+		count := len(req.ids.Private) + len(req.ids.Shared)
+		if count > maxBillReviewBatch || (!req.ids.BillReview && (len(raw) > 16<<10 || count > maxAttachmentBatch)) {
 			httpx.Error(w, 400, "invalid attachment query")
 			return
 		}

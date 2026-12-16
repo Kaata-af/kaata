@@ -18,7 +18,7 @@ const copy = {
     title: "Bills",
     links: "Send bill links",
     privacy:
-      "Anyone with a link can see the bill and entry notes. Turning this off stops new links. Existing links stay active.",
+      "Anyone with the link can see the bill, entry notes and any included files. Turning this off stops new links. Existing links stay active.",
     language: "Bill and reminder language",
     auto: "Use app language",
     ask: "Ask each time",
@@ -42,7 +42,7 @@ const copy = {
     title: "بیل‌ها",
     links: "ارسال لینک بیل",
     privacy:
-      "هر کسی که لینک را داشته باشد می‌تواند بیل و یادداشت‌های ثبت را ببیند. با خاموش کردن این گزینه، لینک تازه ساخته نمی‌شود و لینک‌های قبلی فعال می‌مانند.",
+      "هر کسی که لینک را داشته باشد می‌تواند بیل، یادداشت‌های ثبت و پیوست‌های شامل آن را ببیند. با خاموش کردن این گزینه، لینک تازه ساخته نمی‌شود و لینک‌های قبلی فعال می‌مانند.",
     language: "زبان بیل و یادآوری",
     auto: "زبان برنامه",
     ask: "هر بار بپرس",
@@ -66,7 +66,7 @@ const copy = {
     title: "بلونه",
     links: "د بشپړ حساب لینک",
     privacy:
-      "هر څوک چې لینک ولري، بل او د ثبت یادښتونه لیدلی شي. په بندولو سره یې نوي لینکونه نه جوړېږي او پخواني لینکونه فعال پاتې کېږي.",
+      "هر څوک چې لینک ولري، بل، د ثبت یادښتونه او ورسره شریکې شوې ضمیمې لیدلی شي. په بندولو سره یې نوي لینکونه نه جوړېږي او پخواني لینکونه فعال پاتې کېږي.",
     language: "د بل او یادونې ژبه",
     auto: "د اپلېکېشن ژبه",
     ask: "هر ځل وپوښته",

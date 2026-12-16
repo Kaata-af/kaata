@@ -10,6 +10,7 @@ import ts from "typescript";
 import {
   billCurrencyLabel,
   parseSharedLedger,
+  sharedMediaPath,
   type MultiCurrencyBill,
   type SharedEntry,
 } from "./shared-ledger";
@@ -137,8 +138,10 @@ new Function("require", "exports", code)(
         : requireView(name),
   output,
 );
-const render = (data: unknown) =>
-  renderToStaticMarkup(createElement(MemoryRouter, null, createElement(output.Ledger, { data })));
+const render = (data: unknown, token?: string) =>
+  renderToStaticMarkup(
+    createElement(MemoryRouter, null, createElement(output.Ledger, { data, token })),
+  );
 
 test("actual SPA renders all three currencies independently, including zero and own settled cutoffs", () => {
   const html = render(fixture());
@@ -298,6 +301,55 @@ const historyFixture = (): MultiCurrencyBill => ({
       ],
     },
   ],
+});
+
+test("public bill files use only the current token and appear on the right current and historical rows", () => {
+  const token = "abcDEF_012-34567";
+  const image = {
+    id: crypto.randomUUID(),
+    kind: "image",
+    content_type: "image/jpeg",
+    url: "https://evil.invalid",
+  } as const;
+  const voice = { id: crypto.randomUUID(), kind: "voice", content_type: "audio/mp4" } as const;
+  const bill = fixture();
+  bill.currencies[0].entries[0].attachments = [image, voice];
+  assert.equal(parseSharedLedger(bill), bill);
+  assert.doesNotMatch(
+    render(bill),
+    /\/media\//,
+    "local preview never tries to fetch a published file",
+  );
+  assert.doesNotMatch(render(bill, "../bad token"), /\/media\//);
+  assert.equal(sharedMediaPath(token, "//offsite.invalid"), null);
+  const html = render(bill, token);
+  assert.match(html, /<img [^>]*loading="lazy"/);
+  assert.match(html, /<audio [^>]*controls[^>]*preload="none"/);
+  assert.doesNotMatch(html, /evil\.invalid|autoplay/i);
+  for (const file of [image, voice]) {
+    const path = `/v1/shared/${token}/media/${file.id}`;
+    assert.ok(html.indexOf(path) > html.indexOf("afn current"));
+    assert.ok(html.indexOf(path) < html.indexOf("usd current"));
+  }
+  const historical = historyFixture();
+  historical.locale = "fa";
+  historical.currencies[0].history![0].entries[0].attachments = [
+    image,
+    { ...voice, content_type: "audio/webm" },
+  ];
+  assert.equal(parseSharedLedger(historical), historical);
+  const earlier = render(historical, token);
+  assert.match(earlier, /پیام صوتی/);
+  assert.ok(earlier.indexOf(image.id) > earlier.indexOf("private original"));
+  for (const files of [
+    [{ ...image, id: "../media" }],
+    [image, image],
+    [{ ...voice, content_type: "text/html" }],
+    [null],
+  ]) {
+    Object.assign(bill.currencies[0].entries[0], { attachments: files });
+    assert.equal(parseSharedLedger(bill), null);
+  }
 });
 
 test("v3 validates complete frozen history without changing v1/v2 interpretation", () => {

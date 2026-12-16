@@ -11,6 +11,7 @@ import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import { resolveBillLanguage, webBillSettings } from "../../lib/web-bill-settings";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { BillLanguageDialog } from "./BillLanguageDialog";
+import { useBillMediaChoice } from "./BillMediaChoice";
 import { workspaceCopy } from "./copy";
 import type { CurrencyBalance } from "./model";
 import {
@@ -130,9 +131,16 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
   const [preparing, setPreparing] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [refreshNeeded, setRefreshNeeded] = useState(false);
+  const [mediaFailed, setMediaFailed] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"copied" | "manual" | "">("");
   const linksEnabled = ledger.bill_links_enabled === true;
   const canAttach = linksEnabled && canPreviewWebBill(person);
+  const attachments = useBillMediaChoice(
+    editor?.session,
+    editor?.ledger,
+    person.relationship_id,
+    canAttach,
+  );
   const hint = ready ? (canAttach ? c.withBill : undefined) : c.unavailable;
   const editing = editor !== null;
 
@@ -171,12 +179,14 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
       balances,
       template: ledger.bill_messages?.[language],
     });
+    setMediaFailed(false);
     setEditor({ session, ledger, language, original: body, body });
   }
 
   async function openReminder() {
-    if (!ready || active.current || !editor?.body.trim()) return;
+    if (!ready || active.current || !editor?.body.trim() || attachments.blocked) return;
     const { session, body, language } = editor;
+    const sendingFiles = !!attachments.media?.files.length;
     setEditor(null);
     if (!isSameWebSession(getWebSession(), session)) {
       setRefreshNeeded(true);
@@ -206,7 +216,7 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
       attempt.tab = null;
     }
 
-    const timer = window.setTimeout(() => controller.abort(), 8_000);
+    const timer = window.setTimeout(() => controller.abort(), sendingFiles ? 25_000 : 8_000);
     let bill: WhatsAppReminderBill = { status: linksEnabled ? "unavailable" : "disabled" };
     try {
       if (canAttach) {
@@ -222,6 +232,7 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
           controller.signal,
           person.phone_e164,
           webBillSettings(editor.ledger),
+          attachments.media,
         );
         bill = { status: "ready", url };
       }
@@ -229,12 +240,17 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
       const changed =
         (error instanceof WebBillError && ["stale", "unavailable"].includes(error.code)) ||
         (error instanceof WebApiError && [401, 403, 404, 410].includes(error.status));
-      if (changed) {
+      // A person who included files must never be handed a silent balance-only fallback.
+      if (changed || sendingFiles) {
         if (active.current === attempt) {
           active.current = null;
           attempt.tab?.close();
           setPreparing(false);
-          setRefreshNeeded(true);
+          if (changed || !isSameWebSession(getWebSession(), session)) setRefreshNeeded(true);
+          else {
+            setEditor(editor);
+            setMediaFailed(true);
+          }
         }
         return;
       }
@@ -347,6 +363,12 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
                   status: linksEnabled ? "unavailable" : "disabled",
                 })}
           </p>
+          {attachments.control}
+          {mediaFailed && (
+            <p role="alert" className="workspace-form-error">
+              {attachments.sendFailed}
+            </p>
+          )}
           <div className="workspace-dialog-footer">
             <button
               type="button"
@@ -359,7 +381,7 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
             <button
               type="button"
               className="workspace-button primary"
-              disabled={!editor.body.trim()}
+              disabled={!editor.body.trim() || attachments.blocked}
               onClick={() => void openReminder()}
             >
               <WhatsAppGlyph />

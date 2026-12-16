@@ -155,10 +155,11 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
                 "د دې شریک حساب دواړه خواوې دا فایلونه لیدلی شي.",
               )
             : copy(
-                "Only members who can see this tally can open its files.",
-                "تنها اعضایی که این ثبت را می‌بینند، به فایل‌های آن دسترسی دارند.",
-                "یوازې هغه غړي چې دا ثبت لیدلی شي، فایلونه یې پرانیستلی شي.",
-              )}
+                "Members who can see this tally can open its files.",
+                "اعضایی که این ثبت را می‌بینند، به فایل‌های آن دسترسی دارند.",
+                "هغه غړي چې دا ثبت لیدلی شي، فایلونه یې پرانیستلی شي.",
+              )}{" "}
+          {t("share.media.audience")}
         </Text>
       </View>
       {access &&
@@ -255,9 +256,9 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
         visible={!!removing}
         title={copy("Remove attachment?", "پیوست حذف شود؟", "ضمیمه لرې کړئ؟")}
         description={copy(
-          "The file will be removed for everyone. The tally stays unchanged.",
-          "فایل برای همه حذف می‌شود. ثبت تغییری نمی‌کند.",
-          "فایل به د ټولو لپاره لرې شي. ثبت به بدل نه شي.",
+          "This removes the file from the tally for everyone. Copies on bills already shared stay available.",
+          "فایل از این ثبت برای همه حذف می‌شود. نسخه‌های آن در بیل‌های قبلاً فرستاده‌شده باقی می‌مانند.",
+          "فایل د ټولو لپاره له دې ثبت څخه لرې کېږي. په پخوا لېږل شویو بلونو کې یې کاپۍ پاتې کېږي.",
         )}
         confirmLabel={t("common.remove")}
         destructive

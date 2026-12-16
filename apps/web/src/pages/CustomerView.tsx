@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { Link, useParams } from "react-router-dom";
 import { BACKEND_URL } from "../env";
 import { useI18n } from "../lib/i18n";
 import { isRtlLanguage, languageForLocale, type Lang } from "../lib/language";
 import { brand, ledger } from "../theme";
+import { BillAttachments, BillToken } from "./BillAttachments";
 import {
   billCurrencyLabel,
   isMultiCurrencyBill,
@@ -194,7 +195,20 @@ function ArrowDown() {
 // row darkens on press for tactile feedback, just like the app's list rows, even
 // when there's nothing to expand. Direction is carried by the arrow alone (the
 // old "I gave/received" label is gone), exposed to screen readers via aria-label.
-function Row({
+function Row(props: ComponentProps<typeof EntryRow>) {
+  const token = useContext(BillToken);
+  const files = props.e.attachments;
+  if (!token || !files?.length) return <EntryRow {...props} />;
+  // Keep native media controls outside the expandable note's button.
+  return (
+    <div className="border-b last:border-b-0" style={{ borderColor: C.hair }}>
+      <EntryRow {...props} withFiles />
+      <BillAttachments token={token} files={files} lang={props.lang} />
+    </div>
+  );
+}
+
+function EntryRow({
   e,
   currency,
   lang,
@@ -202,6 +216,7 @@ function Row({
   qamariOffset,
   L,
   historicalBalance,
+  withFiles,
 }: {
   e: SharedEntry;
   currency: string;
@@ -212,6 +227,7 @@ function Row({
   qamariOffset: number;
   L: ReturnType<typeof pickLabels>;
   historicalBalance?: number;
+  withFiles?: boolean;
 }) {
   const gave = e.type !== "payment"; // debt → "I gave" (up); payment → "I received" (down)
   const noteRef = useRef<HTMLParagraphElement>(null);
@@ -231,7 +247,8 @@ function Row({
         // the app's rows — whether or not it expands. hover + pointer only when
         // there's a clipped note to open. The --hair icon chip stays visible on
         // the lighter active tint.
-        "flex items-center gap-3 border-b px-4 py-[13px] transition-colors last:border-b-0 active:bg-brand-faint" +
+        "flex items-center gap-3 px-4 py-[13px] transition-colors active:bg-brand-faint" +
+        (withFiles ? "" : " border-b last:border-b-0") +
         (interactive ? " cursor-pointer hover:bg-brand-ivory" : "")
       }
       style={{ borderColor: C.hair }}
@@ -323,6 +340,10 @@ function pickLabels(locale: string) {
 
 export function CustomerView() {
   const { token } = useParams<{ token: string }>();
+  return <CustomerBill key={token} token={token} />;
+}
+
+function CustomerBill({ token }: { token?: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
 
   // iOS Safari only fires :active on an element if some ancestor has a touch
@@ -364,14 +385,14 @@ export function CustomerView() {
         ) : phase.kind === "error" ? (
           <LedgerError />
         ) : (
-          <Ledger data={phase.data} />
+          <Ledger data={phase.data} token={token} />
         )}
       </div>
     </main>
   );
 }
 
-export function Ledger({ data }: { data: SharedLedger }) {
+export function Ledger({ data, token }: { data: SharedLedger; token?: string }) {
   if (!isMultiCurrencyBill(data))
     return (
       <SingleLedger
@@ -379,7 +400,7 @@ export function Ledger({ data }: { data: SharedLedger }) {
       />
     );
   return (
-    <>
+    <BillToken.Provider value={token}>
       {data.currencies.map((section, index) => (
         <SingleLedger
           key={section.currency_code}
@@ -401,7 +422,7 @@ export function Ledger({ data }: { data: SharedLedger }) {
           history={data.v === 3 ? section.history : undefined}
         />
       ))}
-    </>
+    </BillToken.Provider>
   );
 }
 

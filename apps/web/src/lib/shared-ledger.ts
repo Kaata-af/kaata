@@ -1,7 +1,43 @@
 import { metalUnitLabel } from "../../../mobile/lib/metal-weight";
 
+export type SharedAttachment = {
+  id: string;
+} & (
+  | { kind: "image"; content_type: "image/jpeg" }
+  | { kind: "voice"; content_type: "audio/mp4" | "audio/webm" }
+);
+
+const fileID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+
+export function sharedMediaPath(token: string, id: string) {
+  // Never follow a URL from a bill. Only fetch from the current bill on this origin.
+  if (!/^[A-Za-z0-9_-]{16}$/.test(token) || !fileID.test(id)) return null;
+  return `/v1/shared/${token}/media/${id}`;
+}
+
+function validAttachments(raw: unknown) {
+  if (raw == null) return true;
+  if (!Array.isArray(raw) || raw.length > 5) return false;
+  const ids = new Set<string>();
+  let photos = 0,
+    voices = 0;
+  for (const file of raw) {
+    if (typeof file?.id !== "string" || !fileID.test(file.id) || ids.has(file.id)) return false;
+    ids.add(file.id);
+    if (file.kind === "image" && file.content_type === "image/jpeg") photos++;
+    else if (
+      file.kind === "voice" &&
+      (file.content_type === "audio/mp4" || file.content_type === "audio/webm")
+    )
+      voices++;
+    else return false;
+  }
+  return photos <= 4 && voices <= 1;
+}
+
 export type SharedEntry = {
   id?: string;
+  attachments?: SharedAttachment[];
   type: "debt" | "payment";
   amount: number;
   note: string | null;
@@ -99,6 +135,7 @@ export function parseSharedLedger(raw: unknown): SharedLedger | null {
       !validMoney(entry.amount) ||
       entry.amount < 0 ||
       !validDate(entry.date) ||
+      !validAttachments(entry.attachments) ||
       (entry.recorded_at_ms != null && !validDate(entry.recorded_at_ms)) ||
       (entry.note != null && typeof entry.note !== "string")
     )

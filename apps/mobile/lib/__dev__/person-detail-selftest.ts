@@ -371,6 +371,14 @@ const components = Object.fromEntries(
 );
 const mocks: Record<string, any> = {
   "../../lib/use-tally-attachments": { useTallyAttachments: () => () => undefined },
+  "../../lib/bill-media": {
+    reviewBillMedia: async (vault: string, statements: unknown[], current: () => boolean) => {
+      assert.equal(vault, "vault");
+      assert.equal(current(), true);
+      assert.equal(statements, shares.at(-1).args[2]);
+      return { state: "ready", count: 1, approve: async () => "reviewed file" };
+    },
+  },
   ...components,
   "../../components/TallyNotes": {
     TallyNoteRow: "TallyNoteRow",
@@ -571,13 +579,15 @@ const mocks: Record<string, any> = {
   "../../lib/jalali": { formatSettlementDate: () => "fixture date" },
   "../../lib/calendar": { useCalendar: () => calendar },
   "../../lib/share": {
+    BillMediaShareError: class extends Error {},
     billSenderName: (self: any) => self?.kaata_name ?? self?.shop_name ?? self?.name ?? "Kaata",
     shareKaataCurrenciesViaWhatsApp: (...args: any[]) => {
       const call: any = { args };
       shares.push(call);
       args[4]?.("preparing");
-      return new Promise<boolean>((resolve) => {
+      return new Promise<boolean>((resolve, reject) => {
         call.resolve = resolve;
+        call.reject = reject;
       });
     },
   },
@@ -2214,6 +2224,8 @@ async function whatsappEditorTests() {
     assert.equal(editor.lang, "fa");
     assert.equal(editor.includeBillLink, true);
     assert.equal(billLinksReads.length, 1);
+    const review = await editor.loadMedia(false);
+    assert.equal(await share.args[6].billMedia(), null, "discovery is not consent");
     if (action === "balance" || action === "phone") {
       person = action === "balance" ? { ...person, balance: 8 } : { ...person, phone: null };
       await ledgerRefresh();
@@ -2224,8 +2236,10 @@ async function whatsappEditorTests() {
     if (action === "links") billLinksEnabled = false;
     if (action === "cancel") editor.onCancel();
     if (action === "blur") blur();
-    editor.onConfirm("سلام، تشکر");
+    editor.onConfirm("سلام، تشکر", review.approve);
     assert.equal(await edited, action === "confirm" ? "سلام، تشکر" : null, action);
+    if (action === "confirm") assert.equal(await share.args[6].billMedia(), "reviewed file");
+    else await assert.rejects(share.args[6].billMedia());
     assert.equal(share.args[5].aborted, action !== "confirm");
     share.resolve(action === "confirm");
     await flush();
@@ -2239,6 +2253,26 @@ async function whatsappEditorTests() {
     );
     unmount();
   }
+  fixture();
+  await flush();
+  pingButton().props.onPress();
+  await flush();
+  const share = shares[0];
+  const message = share.args[6].editMessage("Hi");
+  await flush();
+  const editor = find("WhatsAppMessageEditor")!.props;
+  await editor.loadMedia(false);
+  editor.onConfirm("Hi");
+  assert.equal(await message, "Hi");
+  assert.equal(await share.args[6].billMedia(), null, "the sender can exclude files");
+  share.resolve(true);
+  await flush();
+  pingButton().props.onPress();
+  await flush();
+  shares[1].reject(new mocks["../../lib/share"].BillMediaShareError());
+  await flush();
+  assert.equal(toasts.at(-1)?.[0], "share.media.sendFailed");
+  unmount();
 }
 
 async function billLinkPreferenceTests() {
@@ -2279,6 +2313,7 @@ async function billLinkPreferenceTests() {
     "Known current balances can be sent without downloading old bill history",
   );
   assert.equal(shares[0].args[6].includeBillLink, false);
+  assert.equal(shares[0].args[6].billMedia, undefined);
   assert.deepEqual(shares[0].args[2], [{ currency: "AFN", balance: 5, entries: [] }]);
   assert.equal(historicalReadAttempts, 0, "Link-free sends never inspect historical readiness");
   assert.deepEqual(billLinksReads, [

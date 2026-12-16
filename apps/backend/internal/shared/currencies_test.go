@@ -409,6 +409,27 @@ async function run(payload){
  assert.ok(!/AFN ؋|\$ USD|USD \$|AUD A\$/.test(clean.print()),'all rows and printed sections use one denomination');
  assert.equal(JSON.stringify(composite),frozenComposite);
  const historyPayload=` + string(historyPayload) + `;
+ const withFiles=JSON.parse(JSON.stringify(historyPayload));
+ const photo={id:'b3318740-3911-4516-9862-0373915bf726',kind:'image',content_type:'image/jpeg',url:'https://unsafe.invalid/pixel'};
+ const voice={id:'c46389ff-93ee-407f-993b-d707d00b409c',kind:'voice',content_type:'audio/mp4'};
+ const webm={...voice,id:'cf8d9943-fb29-4377-b11a-e448cd22023f',content_type:'audio/webm'};
+ const invalid=[{...photo,id:'../bad" onerror="fake'},{...photo,content_type:'text/html'},null];
+ const currency=withFiles.currencies[0];
+ currency.entries.forEach(e=>{ e.attachments=[photo,voice,...invalid]; });
+ currency.history[0].entries[0].attachments=[webm];
+ currency.history[1].entries[0].attachments=[photo];
+ const attached=await run(withFiles), active=attached.groups[0].innerHTML;
+ const src=id=>'/v1/shared/synthetic/media/'+id;
+ assert.ok(active.includes('src="'+src(photo.id)+'"') && active.includes('src="'+src(voice.id)+'"'));
+ assert.equal((active.match(/<img /g)||[]).length,1,'ignore bad paths, kinds and types');
+ assert.equal((active.match(/<audio controls preload="none"/g)||[]).length,1);
+ assert.doesNotMatch(active,/onerror|unsafe\.invalid|autoplay/);
+ assert.ok(attached.histories[0].innerHTML.includes(src(webm.id)));
+ assert.ok(attached.histories[1].innerHTML.includes(src(photo.id)));
+ assert.equal(attached.ids.txCount.textContent,'6','attachments do not add any entries');
+ assert.ok(!attached.groups[1].innerHTML.includes('/media/'),'no spill across currencies');
+ attached.groups[0].querySelector('.histbtn').listeners.click();
+ assert.ok((attached.groups[0].innerHTML.match(/<audio /g)||[]).length>1,'settled files reappear on expansion');
  const historical=await run(historyPayload);
  for(const group of [historical.groups[0],...historical.histories]){
   const row=group.noteRow, events=historical.ids.entries.listeners;

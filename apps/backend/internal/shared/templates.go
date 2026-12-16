@@ -80,6 +80,7 @@ const viewHTML = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#FFFFFF">
 <meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
 <!-- "only light" disables Chrome's Auto Dark Theme on Android, which would
      otherwise darken this light page when the phone is in dark mode. -->
 <meta name="color-scheme" content="only light">
@@ -151,6 +152,22 @@ a{color:inherit;text-decoration:none;}
 .rmore{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--ink);cursor:pointer;}
 .row[aria-expanded=true] .rnote{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word;}
 .row[aria-expanded=true] .rmore{display:none;}
+/* Media is outside the expandable note button so a tap on playback or a
+   photo never toggles the note. Photos load only when near the viewport. */
+.filed{break-inside:avoid;border-bottom:1px solid var(--hair);}
+.filed:last-child,.filed .row{border-bottom:none;}
+.billfiles{padding:0 16px 14px;display:flex;gap:8px;flex-wrap:wrap;}
+.billphoto{display:block;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--hair);cursor:zoom-in;}
+.billphoto img{display:block;width:84px;height:84px;object-fit:cover;font-size:12px;}
+.billvoice{width:100%;min-width:0;display:grid;gap:6px;}
+.billvoice a{width:fit-content;color:var(--sub);text-decoration:underline;font-size:13px;}
+.billvoice audio{display:block;max-width:100%;width:100%;height:44px;}
+.photo-view{position:fixed;max-width:96vw;max-height:96vh;border:0;padding:0;background:transparent;color:#fff;}
+.photo-view::backdrop{background:rgba(0,0,0,.94);}
+.photo-view img{display:block;max-width:96vw;max-height:78vh;object-fit:contain;border-radius:8px;margin:auto;}
+.photo-toolbar{display:flex;align-items:center;gap:24px;justify-content:space-between;padding:4px 0;}
+.photo-toolbar a,.photo-toolbar button{color:inherit;background:transparent;border:0;font:inherit;min-height:44px;display:flex;align-items:center;padding:0 10px;cursor:pointer;}
+.photo-toolbar a{text-decoration:underline;}
 /* Every row darkens on press (parity with the app's rows), whether or not it
    expands; hover + pointer only on a clipped row that can open. The --hair icon
    chip stays visible on the lighter active tint. */
@@ -200,6 +217,8 @@ a{color:inherit;text-decoration:none;}
   .chrule{border-top:0.75pt solid #595959;opacity:1;}
   /* Controls are not part of the document. */
   .dl,.histbtn,.rmore{display:none !important;}
+  .photo-view,.billvoice audio{display:none !important;}
+  .filed .row{border-bottom:none;}
   /* Notes are clipped to one line on screen and the "more" cue is gone above,
      so a printed note must wrap or the reader loses what the entry was FOR. */
   .rnoterow{display:block;}
@@ -354,9 +373,63 @@ a{color:inherit;text-decoration:none;}
   var genMs = {{.GeneratedAtMs}};
   var bd = document.getElementById('billDate');
   if (bd && genMs > 0) { bd.textContent = L.bill.replace('{d}', fmtDate(genMs)); bd.hidden = false; }
+  var filesText = lang === 'ps'
+    ? {photo:'د راکړې ورکړې انځور',voice:'غږیز پیغام',open:'انځور پرانیزئ',close:'بندول'}
+    : rtl
+      ? {photo:'عکس معامله',voice:'پیام صوتی',open:'باز کردن عکس',close:'بستن'}
+      : {photo:'Tally photo',voice:'Voice note',open:'Open full photo',close:'Close'};
+  var mediaToken = {{.Token}};
+  function filesHtml(files){
+    if(!Array.isArray(files) || !/^[A-Za-z0-9_-]+$/.test(mediaToken)) return '';
+    var html = '', photos = 0, voices = 0;
+    files.forEach(function(file){
+      // The server binds each public ID to this specific bill. Never use
+      // URLs, filenames, HTML or source attachment paths from a snapshot.
+      if(!file || typeof file.id !== 'string' ||
+         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(file.id)) return;
+      var path = '/v1/shared/' + mediaToken + '/media/' + file.id;
+      var anchor = ' href="' + path + '" target="_blank" rel="noopener noreferrer"';
+      if(file.kind === 'image' && file.content_type === 'image/jpeg'){
+        var alt = filesText.photo + ' ' + fmtAmt(++photos);
+        html += '<a class="billphoto"' + anchor + '><img loading="lazy" decoding="async" alt="'+alt+'" src="'+path+'"></a>';
+      } else if(file.kind === 'voice' && (file.content_type === 'audio/mp4' || file.content_type === 'audio/webm')){
+        var label = filesText.voice + ' ' + fmtAmt(++voices);
+        html += '<div class="billvoice"><a' + anchor + '>' + label + '</a>'
+          + '<audio controls preload="none" aria-label="' + label + '" src="' + path + '"></audio></div>';
+      }
+    });
+    return html ? '<div class="billfiles">' + html + '</div>' : '';
+  }
+  function openPhoto(ev){
+    var link = ev.target.closest('.billphoto');
+    if(!link || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    var dialog = document.createElement('dialog');
+    if(!dialog.showModal) return; // Native link still works in older browsers.
+    ev.preventDefault();
+    var img = document.createElement('img');
+    img.alt = link.querySelector('img').alt;
+    img.src = link.href;
+    dialog.className = 'photo-view';
+    dialog.setAttribute('aria-label',img.alt);
+    var bar = document.createElement('div');
+    bar.className = 'photo-toolbar';
+    var full = document.createElement('a');
+    full.href = link.href; full.rel = 'noopener noreferrer'; full.target = '_blank';
+    full.textContent = filesText.open;
+    var close = document.createElement('button');
+    close.textContent = filesText.close;
+    close.addEventListener('click', function(){ dialog.close(); });
+    bar.appendChild(full); bar.appendChild(close);
+    dialog.appendChild(bar); dialog.appendChild(img);
+    dialog.addEventListener('click',function(e){ if(e.target === dialog) dialog.close(); });
+    dialog.addEventListener('close',function(){ dialog.remove(); link.focus(); });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    close.focus();
+  }
   function rowHtml(e, cur){
     var gave = e.type !== 'payment'; // debt → "I gave" (up); payment → "I received" (down)
-    return '<div class="row">'
+    var row = '<div class="row">'
       + '<div class="ic '+(gave?'gave':'recv')+'" role="img" aria-label="'+esc(gave?L.debt:L.payment)+'">'+(gave?UP:DOWN)+'</div>'
       + '<div class="rmid">'
       +   '<div class="rtop">'
@@ -366,6 +439,8 @@ a{color:inherit;text-decoration:none;}
       +   (e.note ? '<div class="rnoterow"><div class="rnote">'+esc(e.note)+'</div></div>' : '')
       + '</div>'
     + '</div>';
+    var files = filesHtml(e.attachments);
+    return files ? '<div class="filed">' + row + files + '</div>' : row;
   }
   var historyCopy = lang === 'ps' ? {
     pre_link:'له شریک حساب مخکې',closed_shared:'پخوانی شریک حساب',balance:'د پخواني حساب بیلانس',note:'دا پخوانۍ راکړې ورکړې په اوسني بیلانس کې بیا نه جمع کېږي.'
@@ -398,6 +473,13 @@ a{color:inherit;text-decoration:none;}
     .then(function(r){ if(!r.ok) throw 0; return r.json(); })
     .then(function(payload){
       var container = document.getElementById('entries');
+      container.addEventListener('click', openPhoto);
+      container.addEventListener('play', function(ev){
+        if(ev.target.tagName !== 'AUDIO') return;
+        container.querySelectorAll('audio').forEach(function(other){
+          if(other !== ev.target && !other.paused) other.pause();
+        });
+      }, true);
       container.addEventListener('click', toggleNote);
       container.addEventListener('keydown', toggleNote);
       var sectioned = payload && (payload.v === 2 || payload.v === 3);

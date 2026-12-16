@@ -14,6 +14,7 @@ import { resolveBillLanguage, webBillSettings } from "../../lib/web-bill-setting
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { Ledger } from "../CustomerView";
 import { BillLanguageDialog } from "./BillLanguageDialog";
+import { useBillMediaChoice } from "./BillMediaChoice";
 import { whatsAppBillURL } from "./whatsapp-message";
 import "./WebBillShare.css";
 
@@ -104,6 +105,7 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
   const [choosing, setChoosing] = useState(false);
   const [review, setReview] = useState<{
     bill: MultiCurrencyBill;
+    ledger: WebLedger;
     session: WebSession;
     language: Lang;
   } | null>(null);
@@ -113,7 +115,14 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<WebBillError["code"] | null>(null);
   const open = review !== null || error !== null;
+  const reviewInvalid = error !== null && error !== "publish_failed";
   const linksEnabled = ledger.bill_links_enabled === true;
+  const attachments = useBillMediaChoice(
+    review?.session,
+    review?.ledger,
+    person.relationship_id,
+    linksEnabled && !link,
+  );
 
   useEffect(() => {
     if (open && dialog.current) return openWebRouteDialog(dialog.current);
@@ -137,6 +146,7 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
     try {
       setReview({
         bill: buildWebBill(ledger, person.relationship_id, language),
+        ledger,
         session,
         language,
       });
@@ -156,9 +166,19 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
   }
 
   async function publish() {
-    if (!review || !online || active.current || link || error || !linksEnabled) return;
+    if (
+      !review ||
+      !online ||
+      active.current ||
+      link ||
+      reviewInvalid ||
+      !linksEnabled ||
+      attachments.blocked
+    )
+      return;
     const controller = new AbortController();
     active.current = controller;
+    setError(null);
     setBusy(true);
     const timer = window.setTimeout(() => controller.abort(), 25_000);
     try {
@@ -169,8 +189,9 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
         review.language,
         review.bill,
         controller.signal,
-        undefined,
+        review.ledger.people.find((p) => p.relationship_id === person.relationship_id)?.phone_e164,
         webBillSettings(ledger),
+        attachments.media,
       );
       if (active.current === controller) setLink(created);
     } catch (cause) {
@@ -268,15 +289,20 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
                   <p role="status">{copyStatus ? c[copyStatus] : null}</p>
                 </div>
               ) : (
-                <p className="workspace-dialog-description">
-                  {linksEnabled ? c.privacy : c.disabled}
-                </p>
+                <>
+                  <p className="workspace-dialog-description">
+                    {linksEnabled ? c.privacy : c.disabled}
+                  </p>
+                  {linksEnabled && <fieldset disabled={busy}>{attachments.control}</fieldset>}
+                </>
               )}
             </>
           ) : null}
           {error ? (
             <p role="alert" className="workspace-form-error">
-              {c[error]}
+              {error === "publish_failed" && attachments.media?.files.length
+                ? attachments.sendFailed
+                : c[error]}
             </p>
           ) : null}
           {review ? (
@@ -296,7 +322,7 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
                 <button
                   type="button"
                   className="workspace-button primary"
-                  disabled={busy || !online || error !== null}
+                  disabled={busy || !online || reviewInvalid || attachments.blocked}
                   onClick={() => void publish()}
                 >
                   {busy ? c.publishing : c.publish}

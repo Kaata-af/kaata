@@ -205,13 +205,15 @@ export function Privacy() {
 
         <Section title="Sharing a bill over WhatsApp">
           <p>
-            When you send a customer a reminder, Kaata creates a link (kaata.af/v/…) that shows that
-            one customer a dated bill: their balance and entries with you at that moment, plus your
-            shop name. Like a paper bill handed across the counter, a sent bill{" "}
-            <strong>belongs to the person you gave it to</strong> — it is permanent, it never
-            changes after it is sent, and we do not take it back, edit it, or remove it, even if you
-            delete your account. Anyone with the link can view it, so share it only with the
-            intended person.
+            When you create a bill link, Kaata saves a dated copy of the customer’s name, balance,
+            entries and entry notes, along with your shop name. You can leave photos and voice notes
+            out before creating the link. Anyone with the link can see the bill and open any included
+            attachments without signing in. Share the link only with the intended person.
+          </p>
+          <p>
+            <strong>The bill and any included files are permanent.</strong> Removing an attachment
+            from the tally, changing your settings or deleting your account leaves the copy in a
+            previously created bill unchanged.
           </p>
         </Section>
 
@@ -301,8 +303,8 @@ export function Privacy() {
           <p>
             Pro lets you add photos and voice notes to tallies. We store uploaded files on our
             server. Anyone with permission to view the tally can open its attachments for free,
-            including the other side of a shared tally. Public bill links exclude attachments.
-            Existing files remain subject to the same access permissions when your membership ends.
+            including the other side of a shared tally. These permissions continue when your
+            membership ends. Bill links can also contain permanent copies as described above.
           </p>
         </Section>
 

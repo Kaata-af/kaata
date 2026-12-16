@@ -18,6 +18,13 @@ const opens: string[] = [];
 let openError = false;
 let counterError = false;
 let counters = 0;
+let sessionValid = true;
+stub("../auth", {
+  applyForCurrentSession: async (session: { accountId: string }, action: () => Promise<void>) => {
+    if (!sessionValid || session.accountId !== "test-account") throw new Error("session changed");
+    await action();
+  },
+});
 stub("react-native", {
   Linking: {
     openURL: async (url: string) => {
@@ -102,7 +109,7 @@ const entries = [
 ];
 
 async function main() {
-  const { shareKaataViaWhatsApp, shareKaataCurrenciesViaWhatsApp } =
+  const { shareKaataViaWhatsApp, shareKaataCurrenciesViaWhatsApp, BillMediaShareError } =
     require("../share") as typeof import("../share");
   const person = { id: "synthetic", name: "Test person", phone: "+93 (700) 000 001" };
   const stages: string[] = [];
@@ -438,7 +445,11 @@ async function main() {
   const singleSettledText = new URL(opens.at(-1)!).searchParams.get("text")!;
   assert.match(singleSettledText, /share.billSettled/, "a single settled bill has a plain status");
   assert.doesNotMatch(singleSettledText, /AUD|share.currencySettled/);
-  assert.equal(snapshot!.currencies[0].currency_code, "AUD", "the bill retains its actual currency");
+  assert.equal(
+    snapshot!.currencies[0].currency_code,
+    "AUD",
+    "the bill retains its actual currency",
+  );
   const capacity = Array.from({ length: 5000 }, (_, i) => ({
     ...tally(`capacity-${i}`, "Complete maximum-size bill"),
     currency: "AFN",
@@ -1089,8 +1100,15 @@ async function main() {
   );
   assert.ok(new URL(opens.at(-1)!).searchParams.get("text")!.endsWith("Thanks!\n\nshare.footer"));
   await shareKaataViaWhatsApp(
-    { ...person, currency: "USD" }, 0, null, unreadableRows, "en",
-    undefined, undefined, undefined, "USD",
+    { ...person, currency: "USD" },
+    0,
+    null,
+    unreadableRows,
+    "en",
+    undefined,
+    undefined,
+    undefined,
+    "USD",
     { ...noBill, messageTemplate: "Thank you {name}" },
   );
   assert.equal(
@@ -1174,6 +1192,130 @@ async function main() {
   assert.equal(backendReads, beforeBalanceBackend, "bill links off never reads the backend URL");
   assert.equal(calendarReads, beforeBalanceCalendar, "bill links off never builds a snapshot");
   assert.equal(balanceRequests, 0, "bill links off never probes or uploads a bill");
+  const session = { jwt: "test-bearer", accountId: "test-account", bindingVersion: 4 };
+  const photo = { id: "p", entry_id: "usd-receipt", scope: "private" as const, uri: "local-only" };
+  const old = { id: "r", entry_id: "private-old", scope: "private" as const };
+  const voice = { id: "v", entry_id: "shared-old", scope: "shared" as const };
+  const selection = { session, vaultId: "test-book", attachments: [photo] };
+  const mediaOps = {
+    editMessage: async () => "Reviewed text",
+    billMedia: async () => selection,
+  };
+  const mediaPosts: { path: string; init: RequestInit; body: any }[] = [];
+  let supportedMedia = true;
+  let mediaStatus = 200;
+  let responseCount = 1;
+  let switchAccount = false;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/capabilities")) {
+      assert.equal(new Headers(init?.headers).has("Authorization"), false);
+      return Response.json({ bill_versions: [1, 2, 3], bill_attachments: supportedMedia });
+    }
+    const body = JSON.parse(String(init!.body));
+    mediaPosts.push({ path: new URL(String(url)).pathname, init: init!, body });
+    if (switchAccount) sessionValid = false;
+    const version = body.bill?.v ?? body.v;
+    return Response.json(
+      {
+        bill_version: version,
+        url: "https://example.invalid/v" + version + "/test",
+        attachment_count: responseCount,
+      },
+      { status: mediaStatus },
+    );
+  };
+  const shareMedia = (opts: import("../share").WhatsAppShareOptions = mediaOps) =>
+    shareKaataCurrenciesViaWhatsApp(person, null, statements, "en", undefined, undefined, opts);
+  const beforePosts = opens.length;
+  assert.equal(
+    await shareMedia({
+      ...mediaOps,
+      editMessage: async () => null,
+      billMedia: async () => assert.fail("cancelled review must not request files"),
+    }),
+    false,
+  );
+  assert.equal(opens.length, beforePosts);
+  await shareMedia({
+    includeBillLink: false,
+    billMedia: async () => assert.fail("balance-only sends never access files"),
+  });
+  assert.equal(mediaPosts.length, 0);
+  assert.equal(await shareMedia(), true);
+  const published = mediaPosts.at(-1)!;
+  assert.equal(published.path, "/v1/vaults/test-book/shared");
+  assert.equal(new Headers(published.init.headers).get("Authorization"), "Bearer test-bearer");
+  assert.equal(published.body.customer_id, person.id);
+  assert.deepEqual(published.body.attachments, [
+    { id: "p", entry_id: "usd-receipt", scope: "private" },
+  ]);
+  assert.equal(published.body.bill.currencies[1].entries[0].id, "usd-receipt");
+  assert.equal(published.body.bill.currencies[0].entries[0].id, undefined);
+  assert.doesNotMatch(String(published.init.body), /local-only|test-bearer|Reviewed text/);
+  assert.equal(
+    new URL(opens.at(-1)!).searchParams.get("text"),
+    "Reviewed text\n\nshare.fullLedger\nhttps://example.invalid/v2/test",
+  );
+  responseCount = 2;
+  await shareKaataCurrenciesViaWhatsApp(
+    person,
+    null,
+    historyStatements,
+    "fa",
+    undefined,
+    undefined,
+    {
+      ...mediaOps,
+      billMedia: async () => ({ ...selection, attachments: [old, voice] }),
+    },
+  );
+  assert.equal(mediaPosts.at(-1)!.body.bill.v, 3);
+  assert.deepEqual(mediaPosts.at(-1)!.body.attachments, [old, voice]);
+  const beforeFailure = opens.length;
+  const uploads = mediaPosts.length;
+  for (const attachments of [[voice], [photo, photo], [{ ...photo, scope: "shared" as const }]]) {
+    await assert.rejects(
+      shareMedia({
+        ...mediaOps,
+        billMedia: async () => ({ ...selection, attachments }),
+      }),
+      BillMediaShareError,
+    );
+  }
+  supportedMedia = false;
+  await assert.rejects(shareMedia(), BillMediaShareError);
+  supportedMedia = true;
+  sessionValid = false;
+  await assert.rejects(shareMedia(), BillMediaShareError);
+  sessionValid = true;
+  assert.equal(
+    mediaPosts.length,
+    uploads,
+    "ineligible files, old servers and stale sessions do not publish",
+  );
+  await assert.rejects(shareMedia(), BillMediaShareError, "wrong published file count");
+  responseCount = 1;
+  mediaStatus = 409;
+  await assert.rejects(shareMedia(), BillMediaShareError);
+  mediaStatus = 200;
+  switchAccount = true;
+  await assert.rejects(shareMedia(), BillMediaShareError);
+  sessionValid = true;
+  switchAccount = false;
+  assert.equal(
+    opens.length,
+    beforeFailure,
+    "never silently send a partial bill or open a stale link",
+  );
+  assert.equal(await shareMedia({ ...mediaOps, billMedia: async () => null }), true);
+  const ordinary = mediaPosts.at(-1)!;
+  assert.equal(ordinary.path, "/v1/shared");
+  assert.equal(new Headers(ordinary.init.headers).has("Authorization"), false);
+  assert.equal(ordinary.body.attachments, undefined);
+  assert.equal(ordinary.body.currencies[1].entries[0].id, undefined);
+  console.log(
+    "PASS authenticated bill media, explicit opt-out, private and shared history, old servers, session changes and failure handling",
+  );
   console.log(
     "PASS: complete multi-currency WhatsApp bills, optional balance-only reminders without history/network access, scoped rows, exact balances/chapters, version/limit/offline fallback and abort guards",
   );

@@ -662,13 +662,16 @@ export function TallyMediaPicker(props: PickerProps) {
           ))}
         </View>
       )}
-      {shared && drafts.length > 0 && (
+      {drafts.length > 0 && (
         <Text style={[s.hint, textDir(rtl)]}>
-          {copy(
-            "The other party can see these attachments.",
-            "طرف مقابل این ضمیمه‌ها را می‌بیند.",
-            "بل لوری دا ضمیمې لیدلی شي.",
-          )}
+          {shared
+            ? copy(
+                "The other party can see these attachments.",
+                "طرف مقابل این ضمیمه‌ها را می‌بیند.",
+                "بل لوری دا ضمیمې لیدلی شي.",
+              ) + " "
+            : ""}
+          {t("share.media.audience")}
         </Text>
       )}
     </View>

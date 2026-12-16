@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { parseSharedLedger } from "./shared-ledger";
-import { buildWebBill, createWebBillLink } from "./web-bill";
+import { buildWebBill, createWebBillLink, reviewBillMedia } from "./web-bill";
 import { resolveBillLanguage, validBillMessage, webBillSettings } from "./web-bill-settings";
 import { clearWebSession, type WebSession } from "./web-auth";
 import type { WebEntry, WebLedger, WebPerson } from "./web-ledger";
@@ -128,7 +128,7 @@ test("partial shared histories and amounts the bill format cannot represent are 
   assert.throws(() => buildWebBill(large, customer.relationship_id, "en"), { message: "invalid" });
 });
 
-test("publication requires a fresh authorized read of the exact preview and honors book settings", async (t) => {
+function signedIn(t: TestContext) {
   const session: WebSession = {
     account_id: "fixture-account",
     install_id: "fixture-install",
@@ -165,12 +165,16 @@ test("publication requires a fresh authorized read of the exact preview and hono
     else Reflect.deleteProperty(globalThis, "window");
   });
 
-  const book = ledger([entry("one")]);
-  const reviewed = buildWebBill(book, customer.relationship_id, "en", 50);
-  const signal = new AbortController().signal;
-  const requests: string[] = [];
   const token = "abcDEF_012-34567";
   const link = `https://kaata.af/v2/${token}`;
+  return { session, token, link, signal: new AbortController().signal };
+}
+
+test("publication requires a fresh authorized read of the exact preview and honors book settings", async (t) => {
+  const { session, token, link, signal } = signedIn(t);
+  const book = ledger([entry("one")]);
+  const reviewed = buildWebBill(book, customer.relationship_id, "en", 50);
+  const requests: string[] = [];
   let responseURL = link;
   let denyRead = false;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -253,4 +257,117 @@ test("publication requires a fresh authorized read of the exact preview and hono
   denyRead = true;
   await assert.rejects(publish(), { status: 403 });
   assert.deepEqual(requests, ["/v1/shared/capabilities", "/v1/sync/ledger"]);
+});
+
+test("bill files require the reviewed authenticated customer, rows, media, and complete response", async (t) => {
+  const { session, token, link, signal } = signedIn(t);
+  const row = crypto.randomUUID();
+  const bookWithFiles = ledger([
+    entry(row),
+    entry(crypto.randomUUID(), { relationship_id: "another person" }),
+    entry(crypto.randomUUID(), { is_deleted: true }),
+    entry(crypto.randomUUID(), { disputed_at: 1 }),
+  ]);
+  bookWithFiles.vault_id = crypto.randomUUID();
+  const { vault_id: vault } = bookWithFiles;
+  const base = `/v1/vaults/${vault}`;
+  const photo = {
+    id: crypto.randomUUID(),
+    scope: "private",
+    entry_id: row,
+    kind: "image",
+    content_type: "image/jpeg",
+    byte_size: 100,
+    can_delete: false,
+  };
+  const voice = { ...photo, id: crypto.randomUUID(), kind: "voice", content_type: "audio/webm" };
+  const preview = buildWebBill(bookWithFiles, customer.relationship_id, "en", 50);
+  const inspect = () => reviewBillMedia(session, bookWithFiles, customer.relationship_id, signal);
+  let media = [photo, voice];
+  let supported = true;
+  let attachment_count = 2;
+  let publicPosts = 0;
+  let mediaPosts = 0;
+  let conflict = false;
+  globalThis.fetch = (async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    const bearer = new Headers(init?.headers).get("authorization");
+    if (path === "/v1/shared/capabilities") {
+      assert.equal(bearer, null);
+      return Response.json({ bill_versions: [2], bill_attachments: supported });
+    }
+    if (path === "/v1/shared") {
+      assert.equal(bearer, null);
+      publicPosts++;
+      assert.deepEqual(JSON.parse(String(init?.body)), preview);
+      assert.ok(!String(init?.body).includes(row));
+      return Response.json({ token, url: link, bill_version: 2 });
+    }
+    assert.equal(bearer, `Bearer ${session.session_jwt}`);
+    if (path === "/v1/sync/ledger") return Response.json(bookWithFiles);
+    if (path === base + "/tally-attachments/query") {
+      assert.deepEqual(JSON.parse(String(init?.body)), { private_ids: [row], shared_ids: [] });
+      return Response.json({
+        attachments: media,
+        writable_private_ids: [],
+        writable_shared_ids: [],
+      });
+    }
+    assert.equal(path, base + "/shared");
+    assert.equal(init?.method, "POST");
+    mediaPosts++;
+    const payload = JSON.parse(String(init?.body));
+    assert.equal(payload.customer_id, customer.user_id);
+    assert.equal(payload.bill.currencies[0].entries[0].id, row);
+    assert.deepEqual(
+      payload.attachments,
+      [photo, voice].map(({ id, entry_id, scope }) => ({ id, entry_id, scope })),
+    );
+    assert.doesNotMatch(String(init?.body), /can_delete|byte_size|staff note|93700123456/);
+    return conflict
+      ? Response.json({ error_code: "bill_changed" }, { status: 409 })
+      : Response.json({ token, url: link, bill_version: 2, attachment_count });
+  }) as typeof fetch;
+  const approved = await inspect();
+  const createLink = (include = true) =>
+    createWebBillLink(
+      session,
+      vault,
+      customer.relationship_id,
+      "en",
+      preview,
+      signal,
+      customer.phone_e164,
+      webBillSettings(bookWithFiles),
+      include ? approved : undefined,
+    );
+  assert.equal(approved.files.length, 2);
+  assert.equal(mediaPosts, 0, "review alone never publishes");
+  assert.equal(await createLink(), link);
+  assert.equal(mediaPosts, 1);
+  media = [voice];
+  await assert.rejects(createLink(), { message: "stale" });
+  media = [photo, { ...voice, entry_id: crypto.randomUUID() }];
+  await assert.rejects(inspect(), /Incomplete attachment/);
+  media = [photo, photo];
+  await assert.rejects(inspect(), { message: "invalid" });
+  media = [photo, voice];
+  supported = false;
+  await assert.rejects(createLink(), { message: "publish_failed" });
+  assert.equal(mediaPosts, 1);
+  supported = true;
+  conflict = true;
+  await assert.rejects(createLink(), { message: "stale" });
+  conflict = false;
+  attachment_count = 1;
+  await assert.rejects(createLink(), { message: "publish_failed" });
+  assert.equal(
+    publicPosts,
+    0,
+    "a failed media publication never falls back to an unauthenticated bill",
+  );
+  assert.equal(await createLink(false), link);
+  assert.equal(publicPosts, 1);
+  bookWithFiles.bill_links_enabled = false;
+  await assert.rejects(inspect(), { message: "unavailable" });
 });

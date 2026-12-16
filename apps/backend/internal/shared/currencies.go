@@ -9,13 +9,14 @@ import (
 )
 
 type shareEntry struct {
-	ID           string  `json:"id,omitempty"`
-	Type         string  `json:"type"`
-	Amount       float64 `json:"amount"`
-	Note         *string `json:"note"`
-	Date         int64   `json:"date"`
-	RecordedAtMS *int64  `json:"recorded_at_ms,omitempty"`
-	Currency     string  `json:"currency"`
+	ID           string          `json:"id,omitempty"`
+	Type         string          `json:"type"`
+	Amount       float64         `json:"amount"`
+	Note         *string         `json:"note"`
+	Date         int64           `json:"date"`
+	RecordedAtMS *int64          `json:"recorded_at_ms,omitempty"`
+	Currency     string          `json:"currency"`
+	Attachments  []publishedFile `json:"attachments,omitempty"`
 }
 
 type shareHistorySettlement struct {

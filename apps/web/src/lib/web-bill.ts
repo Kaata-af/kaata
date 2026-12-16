@@ -1,10 +1,17 @@
 import { BACKEND_URL } from "../env";
 import type { Lang } from "./language";
 import { parseSharedLedger, type MultiCurrencyBill, type SharedEntry } from "./shared-ledger";
-import { getWebSession, isSameWebSession, type WebSession } from "./web-auth";
+import {
+  getWebSession,
+  isSameWebSession,
+  WebApiError,
+  webRequest,
+  type WebSession,
+} from "./web-auth";
 import { sameBillSettings, webBillSettings, type WebBillSettings } from "./web-bill-settings";
 import { getWebLedger, type WebLedger, type WebPerson } from "./web-ledger";
 import { webAmountMinor } from "./web-ledger-protocol";
+import { fetchTallyMedia, type MediaItem } from "./web-tally-media";
 
 export class WebBillError extends Error {
   constructor(public code: "unavailable" | "invalid" | "stale" | "publish_failed") {
@@ -29,12 +36,7 @@ function majorUnits(minor: bigint): number {
   return amount;
 }
 
-export function buildWebBill(
-  ledger: WebLedger,
-  personID: string,
-  locale: Lang,
-  generatedAt = Date.now(),
-): MultiCurrencyBill {
+function billRows(ledger: WebLedger, personID: string) {
   const person = ledger.people.find((row) => row.relationship_id === personID);
   if (!person || !canPreviewWebBill(person)) throw new WebBillError("unavailable");
   const entries = ledger.entries
@@ -44,6 +46,49 @@ export function buildWebBill(
     )
     .sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id));
   if (entries.length > 5000) throw new WebBillError("invalid");
+  return { person, entries };
+}
+
+export type BillMediaReview = {
+  customerID: string;
+  entryIDs: string[];
+  files: Pick<MediaItem, "id" | "entry_id" | "scope" | "kind">[];
+};
+
+/** Read only attachment metadata for rows that the bill actually includes. */
+export async function reviewBillMedia(
+  session: WebSession,
+  ledger: WebLedger,
+  personID: string,
+  signal: AbortSignal,
+): Promise<BillMediaReview> {
+  if (!ledger.bill_links_enabled || !isSameWebSession(getWebSession(), session))
+    throw new WebBillError("unavailable");
+  const { person, entries } = billRows(ledger, personID);
+  const entryIDs = entries.map((entry) => entry.id);
+  const rows = await fetchTallyMedia(
+    { session, vaultID: ledger.vault_id, scope: "private", signal },
+    entryIDs,
+    true,
+  );
+  signal.throwIfAborted();
+  // The index already orders each tally's photos by upload time.
+  const files = [...rows.values()].flatMap((row) =>
+    row.items.map(({ id, entry_id, scope, kind }) => ({ id, entry_id, scope, kind })),
+  );
+  if (new Set(files.map((file) => file.id)).size !== files.length)
+    throw new WebBillError("invalid");
+  return { customerID: person.user_id, entryIDs, files };
+}
+
+export function buildWebBill(
+  ledger: WebLedger,
+  personID: string,
+  locale: Lang,
+  generatedAt = Date.now(),
+  includeEntryIDs = false,
+): MultiCurrencyBill {
+  const { person, entries } = billRows(ledger, personID);
 
   const currencies = new Map<
     string,
@@ -63,6 +108,7 @@ export function buildWebBill(
     }
     section.balance += entry.type === "debt" ? minor : -minor;
     section.entries.push({
+      ...(includeEntryIDs ? { id: entry.id } : {}),
       currency: entry.currency,
       type: entry.type,
       amount: majorUnits(minor),
@@ -143,6 +189,7 @@ export async function createWebBillLink(
   signal: AbortSignal,
   expectedPhone?: string | null,
   expectedSettings?: WebBillSettings,
+  media?: BillMediaReview,
 ): Promise<string> {
   function ensureCurrent() {
     signal.throwIfAborted();
@@ -159,12 +206,14 @@ export async function createWebBillLink(
   };
   const capability = await fetch(`${url}/capabilities`, options);
   if (!capability.ok) throw new WebBillError("publish_failed");
-  const supported = (await capability.json()) as { bill_versions?: unknown } | null;
+  const supported = (await capability.json()) as {
+    bill_versions?: unknown;
+    bill_attachments?: boolean;
+  } | null;
   if (!Array.isArray(supported?.bill_versions) || !supported.bill_versions.includes(2))
     throw new WebBillError("publish_failed");
 
-  // The public upload has no membership check. Re-read the private ledger before
-  // sending and confirm that the exact payload the user reviewed is still current.
+  // Re-read the private ledger before publishing the exact rows the sender reviewed.
   ensureCurrent();
   const ledger = await getWebLedger(vaultID);
   ensureCurrent();
@@ -183,6 +232,28 @@ export async function createWebBillLink(
   const body = JSON.stringify(snapshot);
   if (body !== JSON.stringify(reviewed)) throw new WebBillError("stale");
   if (new TextEncoder().encode(body).length > 4 * 1024 * 1024) throw new WebBillError("invalid");
+
+  if (media?.files.length) {
+    if (supported.bill_attachments !== true) throw new WebBillError("publish_failed");
+    const current = await reviewBillMedia(session, ledger, personID, signal);
+    ensureCurrent();
+    if (JSON.stringify(media) !== JSON.stringify(current)) throw new WebBillError("stale");
+    // Only the authenticated endpoint receives the binding IDs. The server
+    // takes immutable copies of exactly these files, without browser uploads.
+    const bill = buildWebBill(ledger, personID, locale, reviewed.generated_at, true);
+    const attachments = current.files.map(({ id, entry_id, scope }) => ({ id, entry_id, scope }));
+    const result = await webRequest<{ attachment_count?: number }>(`/v1/vaults/${vaultID}/shared`, {
+      method: "POST",
+      signal,
+      body: JSON.stringify({ bill, customer_id: current.customerID, attachments }),
+    }).catch((error) => {
+      if (error instanceof WebApiError && error.status === 409) throw new WebBillError("stale");
+      throw error;
+    });
+    ensureCurrent();
+    if (result.attachment_count !== attachments.length) throw new WebBillError("publish_failed");
+    return billURL(result);
+  }
 
   const response = await fetch(url, {
     ...options,

@@ -76,7 +76,7 @@ const en = {
   "pricing.pro.payment": "Pay in advance for one month or one year. You choose when to renew.",
   "pricing.pro.cta": "View Kaata Pro",
   "pricing.pro.viewing":
-    "Anyone with access to a tally can open its attachments for free. Public bill links leave them out.",
+    "Anyone with access to a tally can open its attachments for free. You can include photos and voice notes when sharing a bill link.",
   "pricing.reassurance.title": "What happens when Pro ends?",
   "pricing.reassurance.body":
     "Your tallies and existing attachments stay available. You can keep adding customers, sharing tallies and inviting team members for free.",
@@ -451,7 +451,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.pro.payment": "هزینۀ یک ماه یا یک سال را پیشاپیش می‌پردازید. زمان تمدید با خودتان است.",
   "pricing.pro.cta": "دیدن کاتا پرو",
   "pricing.pro.viewing":
-    "هر کسی که به یک ثبت دسترسی دارد، می‌تواند پیوست‌های آن را رایگان باز کند. پیوست‌ها در لینک عمومی بل نشان داده نمی‌شوند.",
+    "هر کسی که به یک ثبت دسترسی دارد، می‌تواند پیوست‌های آن را رایگان باز کند. هنگام فرستادن لینک بل می‌توانید عکس‌ها و پیام‌های صوتی را هم شریک سازید.",
   "pricing.reassurance.title": "پس از پایان پرو چه می‌شود؟",
   "pricing.reassurance.body":
     "ثبت‌ها و پیوست‌های قبلی شما در دسترس می‌مانند. افزودن مشتری، شریک ساختن ثبت‌ها و دعوت اعضای تیم همچنان رایگان است.",
@@ -822,7 +822,7 @@ const ps: Record<keyof typeof en, string> = {
     "د یوې میاشتې یا یوه کال پیسې مخکې ورکوئ. د ګډون د نوي کولو وخت پخپله ټاکئ.",
   "pricing.pro.cta": "کاټا پرو وګورئ",
   "pricing.pro.viewing":
-    "هر څوک چې راکړه ورکړه لیدلی شي، ضمیمې یې هم وړیا پرانیستلی شي. د بل په عامه تړوني کې ضمیمې نه ښکاري.",
+    "هر څوک چې راکړه ورکړه لیدلی شي، ضمیمې یې هم وړیا پرانیستلی شي. د بل د لینک لېږلو پر مهال انځورونه او غږیز پیغامونه هم ورسره شریکولی شئ.",
   "pricing.reassurance.title": "د پرو له پای وروسته څه کېږي؟",
   "pricing.reassurance.body":
     "راکړې ورکړې او پخوانۍ ضمیمې مو پاتې کېږي. پېرودونکي، د راکړې ورکړې شریکول او د ټیم د غړو رابلل لا هم وړیا دي.",

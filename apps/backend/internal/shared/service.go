@@ -2,7 +2,8 @@
 // opaque token. The mobile app POSTs a small per-person ledger snapshot
 // (POST /v1/shared); the WhatsApp ping links to kaata.af/v/<token>; the web
 // client fetches GET /v1/shared/<token> and renders the full list. The backend
-// only stores the small packet + serves it — no auth, no ledger compute.
+// only stores the small packet for ordinary bills. Bills with attachments
+// additionally require an authenticated sender and freeze the authorized files.
 //
 // PAPER RULE (2026-08-07, deliberate product decision): a bill is the
 // RECIPIENT'S asset, exactly like a paper bill handed across the counter —
