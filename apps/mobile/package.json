@@ -5,7 +5,7 @@
   "expo": {
     "autolinking": {
       "apple": {
-        "buildFromSource": ["expo-video"]
+        "buildFromSource": ["expo-video", "expo-image-manipulator"]
       }
     }
   },

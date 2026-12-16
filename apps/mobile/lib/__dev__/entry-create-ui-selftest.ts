@@ -849,6 +849,7 @@ async function main() {
     await f.ready();
     const picker = () => nodes(f.hooks.tree).find((node) => node.type === "StockPicker")!;
     assert.equal(picker().props.selection.direction, "out");
+    f.input().props.onChangeText("");
     f.stockDraft.lines = [{product_id:"tea", qty_milli:1500, unit_minor:125}];
     f.stockDraft.dirty = true;
     f.note().props.onChangeText("Tea on credit");

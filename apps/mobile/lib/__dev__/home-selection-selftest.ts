@@ -453,6 +453,8 @@ const mocks: Record<string, any> = {
       key === "selection.contactsRemoved" ? `${params?.count} contacts removed` : key,
   },
   "../lib/tokens": { icon: {}, typography: {}, TOUCH_MIN: 44 },
+  "../lib/transaction-copy": require("../transaction-copy"),
+  "../lib/inventory-copy": require("../inventory-copy"),
   "../lib/people-search": {
     usePeopleSearch: () => ({
       visible: false,
@@ -981,6 +983,7 @@ async function settledHomeAccounts() {
     await action.onPress();
     await flush();
   };
+  const beforePinToasts = toasts.length;
   await pinAction("home.pinCustomer");
   assert.equal(searchIds()[0], "settled");
   assert.equal(disclosure(), undefined, "A pinned settled customer is listed only once");
@@ -995,6 +998,10 @@ async function settledHomeAccounts() {
     "Pinning never moves money between sections or changes totals",
   );
   await pinAction("home.unpinCustomer");
+  assert.deepEqual(toasts.splice(beforePinToasts), [
+    { message: "home.customerPinned", kind: "success" },
+    { message: "home.customerUnpinned", kind: "success" },
+  ]);
   assert.equal(disclosure().props.count, 1);
   assert.equal(searchIds().at(-1), "settled");
   disclosure().props.onToggle();
@@ -2612,7 +2619,7 @@ async function main() {
   const visibleBeforeOffline = searchIds();
   await refresh().onRefresh();
   await flush();
-  assert.equal(toasts.at(-1)?.message, "menu.sync.offline");
+  assert.deepEqual(toasts.pop(), { message: "menu.sync.offline", kind: "info" });
   assert.deepEqual(searchIds(), visibleBeforeOffline);
   let queued = 0;
   const missing = () =>
