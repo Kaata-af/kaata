@@ -221,7 +221,7 @@ async function main() {
       1,
     );
     assert.ok(!nodes(f.hooks.tree).some((node) => node.type === "CurrencyPickerSheet"));
-    assert.equal(f.enabled().props.options.length, 155);
+    assert.equal(f.enabled().props.options.length, currencies.length);
     const originalOptions = f.enabled().props.options;
     const originalNameReads = f.currencyNameReads;
     assert.deepEqual(f.enabled().props.selected, ["AFN"]);
@@ -256,7 +256,7 @@ async function main() {
     assert.equal(
       f.currencyNameReads,
       originalNameReads,
-      "Selection does not translate all155currency names again",
+      "Selection does not translate all currency names again",
     );
     discarded.onToggle("AFN");
     f.render();

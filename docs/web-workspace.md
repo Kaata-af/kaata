@@ -15,7 +15,7 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 - Per-currency credit limits and remaining-credit status, with owner/admin configuration for customer overrides and kaata defaults. Shared or incomplete exposure remains unavailable.
 - The mobile app's exact calculator inside the tally form, plus explicit tally time selection.
 - Search tally notes and exact amounts, filter by currency or inclusive Gregorian date ranges, and expand settled history. Given/received totals and exports always retain whole-history scope.
-- Search all 155 currencies when creating a kaata, enable up to 64, and change future-entry defaults without relabeling saved money.
+- Search the 155 ISO currencies and Iranian toman (IRT) when creating a kaata, enable up to 64, and change future-entry defaults without relabeling saved money.
 - English, Dari, Pashto, RTL, desktop and narrow layouts.
 
 This release deliberately excludes reminders, contact import, shared-account financial actions/history, member administration, combined credit-alert rule configuration, settlement actions and offline browser editing. People ever linked to a mutual tab are clearly labeled and their incomplete local balances are excluded from totals; their internal team notes and credit settings remain available. Use the phone app for the excluded features. Archived kaatas are view-only for their owner; archived people are hidden. Settled chapters remain visible and immutable.

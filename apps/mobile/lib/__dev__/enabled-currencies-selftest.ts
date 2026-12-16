@@ -552,7 +552,7 @@ function checkSearchAndLimit() {
   const checks = () => nodes(tree).filter((node) => node.props.accessibilityRole === "checkbox");
   const checkbox = (code: string) => currencyCheckbox(tree, code)!;
   const list = () => nodes(tree).find((node) => node.type === "FlatList")!;
-  for (const code of ["AFN", "USD", "AUD"]) {
+  for (const code of ["AFN", "USD", "AUD", "IRT", "IRR"]) {
     const option = props.options.find((item) => item.code === code)!;
     assert.deepEqual(
       nodes(currencyRow(tree, code))
@@ -564,7 +564,7 @@ function checkSearchAndLimit() {
   }
   assert.equal(
     list().props.data.length,
-    156,
+    CURRENCIES.length + 1,
     "all catalog and existing historical options remain available",
   );
   assert.equal(checks().length, 10, "the initial native window mounts a bounded set of real rows");
@@ -592,6 +592,11 @@ function checkSearchAndLimit() {
   assert.deepEqual(toggles, [], "search never toggles hidden selections");
   search(CURRENCIES.find((item) => item.code === "CAD")!.nameFa);
   assert.ok(checkbox("CAD"), "Dari catalog names are searchable in the English interface");
+  search("ایران");
+  assert.ok(checkbox("IRT") && checkbox("IRR"), "both Iranian units are selectable");
+  search("تومن");
+  assert.ok(checkbox("IRT"));
+  assert.equal(checkbox("IRR"), undefined);
   search("A$");
   assert.ok(checkbox("AUD"), "Symbol search still finds a currency without displaying it twice");
   search("Historical unit");
@@ -607,7 +612,7 @@ function checkSearchAndLimit() {
   assert.equal(nodes(tree).find((node) => node.type === "TextInput")!.props.value, "");
   assert.equal(
     list().props.data.length,
-    156,
+    CURRENCIES.length + 1,
     "reopening restores the complete choices without changing the draft",
   );
   assert.equal(checks().length, 10);
@@ -968,7 +973,10 @@ async function main() {
       "toggling one mounted currency skips work for every unchanged memoized row",
     );
     assert.equal(currencyCheckbox(tree, "USD")!.props.accessibilityState.checked, false);
-    assert.equal(nodes(tree).find((node) => node.type === "FlatList")!.props.data.length, 155);
+    assert.equal(
+      nodes(tree).find((node) => node.type === "FlatList")!.props.data.length,
+      CURRENCIES.length,
+    );
     virtual.store.close();
   }
   checkSearchAndLimit();

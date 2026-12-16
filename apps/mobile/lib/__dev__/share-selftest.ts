@@ -465,7 +465,7 @@ async function main() {
   assert.deepEqual(
     snapshot!.currencies.map((section: any) => section.currency_code),
     CURRENCIES.map(({ code }) => code),
-    "All155 catalog currencies reach one complete bill",
+    "All catalog currencies reach one complete bill",
   );
   assert.deepEqual(
     snapshot!.currencies.map((section: any) => section.currency),
@@ -672,8 +672,8 @@ async function main() {
   assert.equal(snapshot!.v, 3);
   assert.equal(
     snapshot!.currencies.length,
-    155,
-    "All155currencies plus complete historical books remain in one versioned bill",
+    CURRENCIES.length,
+    "All currencies and complete historical books remain in one versioned bill",
   );
   assert.equal(snapshot!.currencies[0].history.length, 2);
   const beforeHistoryOversize = historyRequests.length;

@@ -1134,7 +1134,7 @@ async function main() {
     const f = fixture();
     f.setEnabledCurrencies(currencyMetadata.CURRENCIES.map((item) => item.code));
     await f.ready();
-    assert.equal(f.linkedCurrencyReads, 1, "155 enabled currencies use one scoped link read");
+    assert.equal(f.linkedCurrencyReads, 1, "the full catalog uses one scoped link read");
     f.emitLedger();
     await f.flush();
     assert.equal(

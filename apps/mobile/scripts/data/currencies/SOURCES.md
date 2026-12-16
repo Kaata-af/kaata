@@ -25,6 +25,14 @@ The ISO minor-unit value is retained as metadata. It does not change Kaata's
 existing two-decimal amount-storage contract, convert balances, or apply a
 new rounding policy.
 
+## Iranian toman
+
+The generator adds Iranian toman (`IRT`) alongside Iranian rial (`IRR`) after
+validating the ISO list. Kaata uses `IRT` as a local code for separately
+entered toman amounts. Each unit has its own totals, and switching between
+them leaves existing entries unchanged. Toman uses Kaata's two-decimal
+precision. Its localized names, symbol and search aliases live in the generator.
+
 ## Localized labels, symbols, and country search
 
 All Unicode snapshots are pinned to [CLDR JSON 49.0.0](https://github.com/unicode-org/cldr-json/tree/49.0.0/cldr-json):
@@ -45,5 +53,5 @@ not a narrow symbol that would collapse many currencies into `$` or `Rs`.
 Search aliases include the ISO English currency/entity names, original CLDR
 currency labels, and localized names of territories using each currency on
 2026-10-24 according to CLDR. They are search aids, not a statement that a
-currency is the only tender in a territory. The picker displays the ISO code
+currency is the only tender in a territory. The picker displays the currency code
 alongside the localized name so shared symbols remain distinguishable.

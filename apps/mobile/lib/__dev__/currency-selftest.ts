@@ -5,6 +5,7 @@ import { compileUI, jsx, uiHooks } from "./ui-fixture";
 import { formatMoneyAmount, parseAmountInput, sumAmounts } from "../money";
 import * as currencyScope from "../currency-scope";
 import * as currencySettings from "../currency-settings";
+import { assertSingleCurrency } from "../currency-totals";
 
 let locale = "en";
 const preferences = new Map<string, string>();
@@ -68,18 +69,18 @@ const currency = compileUI("../currency", {
 
 async function main() {
   assert.equal(
-    CURRENCIES.length,
+    CURRENCIES.filter((item) => item.code !== "IRT").length,
     155,
     "all current non-fund monetary currencies in pinned ISO list",
   );
   assert.equal(new Set(CURRENCIES.map((c) => c.code)).size, CURRENCIES.length);
   assert.deepEqual(
-    CURRENCIES.slice(0, 9).map((c) => c.code),
-    ["AFN", "USD", "EUR", "AUD", "GBP", "PKR", "IRR", "AED", "TRY"],
+    CURRENCIES.slice(0, 10).map((c) => c.code),
+    ["AFN", "USD", "EUR", "AUD", "GBP", "PKR", "IRT", "IRR", "AED", "TRY"],
   );
   assert.deepEqual(
-    CURRENCIES.slice(0, 9).map((c) => c.symbol),
-    ["؋", "$", "€", "A$", "£", "₨", "﷼", "د.إ", "₺"],
+    CURRENCIES.slice(0, 10).map((c) => c.symbol),
+    ["؋", "$", "€", "A$", "£", "₨", "تومان", "﷼", "د.إ", "₺"],
     "existing currency symbols stay stable",
   );
   for (const code of [
@@ -141,7 +142,7 @@ async function main() {
       );
       assert.ok(
         searchCurrencies(item.code.toLowerCase(), lang).some((c) => c.code === item.code),
-        `${lang} ISO search finds ${item.code}`,
+        `${lang} code search finds ${item.code}`,
       );
       locale = lang;
       assert.equal(currency.getCurrencyName(item.code), name);
@@ -193,9 +194,27 @@ async function main() {
   for (const query of ["Canada", "کانادا", "کاناډا"]) {
     assert.ok(searchCurrencies(query, "ps").some((c) => c.code === "CAD"));
   }
-  for (const query of ["ایرانی", "ايراني", "IRR"]) {
-    assert.ok(searchCurrencies(query, "en").some((c) => c.code === "IRR"));
+  for (const query of ["Iran", "ایران", "ایرانی", "ايراني"]) {
+    const codes = searchCurrencies(query, "en").map((item) => item.code);
+    assert.ok(codes.includes("IRT") && codes.includes("IRR"));
   }
+  for (const query of ["IRT", "toman", "Tooman", "تومان", "تومن"]) {
+    assert.equal(searchCurrencies(query, "fa")[0]?.code, "IRT");
+  }
+  assert.equal(searchCurrencies("IRR", "fa")[0]?.code, "IRR");
+  assert.equal(getCurrencyNameForLocale("IRT", "en"), "Iranian Toman");
+  assert.equal(getCurrencyNameForLocale("IRT", "fa-AF"), "تومان ایران");
+  assert.equal(getCurrencyNameForLocale("IRT", "ps"), "ایراني تومان");
+  assert.throws(() => assertSingleCurrency([{ currency: "IRR" }, { currency: "IRT" }]));
+  vaults.set("iran", {
+    currency: "IRR",
+    legacy_currency: "IRR",
+    default_entry_currency: "IRT",
+    enabledValue: '["IRR","IRT"]',
+  });
+  assert.deepEqual(await currency.getEnabledCurrencies("iran"), ["IRR", "IRT"]);
+  assert.equal(await currency.getDefaultEntryCurrency("iran"), "IRT");
+  assert.equal(vaults.get("iran")!.legacy_currency, "IRR");
   assert.ok(searchCurrencies(" rupee ", "en").some((c) => c.code === "INR"));
   assert.equal(currency.getCurrencyName("XYZ"), "XYZ", "unknown names are never mislabeled as AFN");
   assert.equal(currency.getCurrencySymbol("XYZ"), "XYZ");
@@ -325,7 +344,7 @@ async function main() {
   assert.equal(currency.currencyNeedsPrecisionHint(), false);
   hooks.unmount();
   console.log(
-    "Currency selftest passed: 155 currencies, localized search, scoped selected/default/enabled settings, late-read guards and two-decimal money contract.",
+    "Currency selftest passed: ISO currencies and Iranian toman, localized search, scoped selected/default/enabled settings, late-read guards and two-decimal money contract.",
   );
 }
 void main().catch((err) => {
