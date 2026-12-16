@@ -37,6 +37,7 @@ const { AppLockGate } = compileUI("../../components/AppLockGate", {
   "@expo/vector-icons": { Ionicons: "Icon" },
   "react-native": {
     View: "View",
+    Image: "Image",
     Text: "Text",
     ScrollView: "ScrollView",
     BackHandler: {
@@ -61,6 +62,7 @@ const { AppLockGate } = compileUI("../../components/AppLockGate", {
     StyleSheet: { create: (value: any) => value, absoluteFillObject: { position: "absolute" } },
   },
   "react-native-screens": { FullWindowOverlay: "FullWindowOverlay" },
+  "../assets/splash-icon.png": "splash-icon",
   "react-native-safe-area-context": {
     SafeAreaProvider: "SafeAreaProvider",
     initialWindowMetrics: { insets: { top: 30, bottom: 20 } },
@@ -122,9 +124,16 @@ const assertHidden = () => {
   assert.equal(content().props.importantForAccessibility, "no-hide-descendants");
   assert.equal(content().props.children, draft, "The draft/navigation subtree stays mounted");
 };
+const assertLaunchCover = () => {
+  assertHidden();
+  assert.equal(flattenStyle(cover()!.props.style).backgroundColor, "#000000");
+  assert.ok(nodes(cover()).some((n) => n.type === "Image" && n.props.source === "splash-icon"));
+  assert.equal(nodes(cover()).some((n) => n.props.testID === "app-lock-screen"), false);
+  assert.equal(button(), undefined);
+};
 
 render();
-assertHidden();
+assertLaunchCover();
 assert.ok(cover());
 assert.equal(cover()!.props.pointerEvents, "auto");
 assert.equal(cover()!.props.onStartShouldSetResponder(), true);
@@ -146,6 +155,26 @@ assert.equal(splashHides, 0, "A late layout after opt-out cannot release the spl
 state = { ...state, appState: "background" };
 render();
 assert.equal(privacy(), false, "Off has no background lock");
+
+// The iOS window overlay sits above the native splash. Exercise every frame
+// from an unknown foreground state through a slow read of a saved opt-out.
+platform.OS = "ios";
+state = { ...state, initialized: false, locked: true, appState: null };
+render();
+assertLaunchCover();
+assert.ok(nodes(hooks.tree).some((node) => node.type === "FullWindowOverlay"));
+cover()!.props.onLayout();
+state = { ...state, appState: "active" };
+render();
+assertLaunchCover();
+state = { ...state, initialized: true, locked: false };
+render();
+assert.equal(cover(), undefined);
+assert.equal(nodes(hooks.tree).some((node) => node.type === "FullWindowOverlay"), false);
+assert.equal(content().props.pointerEvents, "auto");
+assert.equal(unlocks, 0);
+assert.equal(splashHides, 0);
+platform.OS = "android";
 
 state = { ...state, enabled: true, locked: true, appState: "active" };
 render();
@@ -191,7 +220,7 @@ staleUnlock();
 assert.equal(unlocks, 3, "A queued locked-screen action cannot authenticate an unlocked app");
 state = { ...state, appState: "inactive" };
 render();
-assertHidden();
+assertLaunchCover();
 state = { ...state, appState: "active" };
 render();
 assert.equal(cover(), undefined);

@@ -9,8 +9,8 @@ import {
   type PropsWithChildren,
 } from "react";
 import {
-  ActivityIndicator,
   BackHandler,
+  Image,
   Keyboard,
   Linking,
   Platform,
@@ -155,10 +155,13 @@ export function AppLockGate({ children }: PropsWithChildren) {
     void unlockAppWithPasscode();
   };
 
+  // Privacy starts before the preference is known. On iOS this overlay sits
+  // above even the native splash, so match it until a lock or retry is needed.
+  const showLockScreen = state.initialized ? state.enabled && state.locked : state.error !== null;
   const cover = blocked ? (
     <View
       testID="app-lock-cover"
-      style={styles.cover}
+      style={[styles.cover, !showLockScreen && styles.launch]}
       pointerEvents="auto"
       accessibilityViewIsModal
       onStartShouldSetResponder={() => true}
@@ -168,15 +171,25 @@ export function AppLockGate({ children }: PropsWithChildren) {
         promptIfReady();
       }}
     >
-      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-        <LockScreen
-          state={state}
-          onUnlock={requestUnlock}
-          onOpenSettings={openSecuritySettings}
-          onUnlockPasscode={requestPasscode}
-          setupFailed={setupFailed}
+      {showLockScreen ? (
+        <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+          <LockScreen
+            state={state}
+            onUnlock={requestUnlock}
+            onOpenSettings={openSecuritySettings}
+            onUnlockPasscode={requestPasscode}
+            setupFailed={setupFailed}
+          />
+        </SafeAreaProvider>
+      ) : (
+        <Image
+          source={require("../assets/splash-icon.png")}
+          style={styles.launchLogo}
+          resizeMode="contain"
+          fadeDuration={0}
+          accessible={false}
         />
-      </SafeAreaProvider>
+      )}
     </View>
   ) : null;
 
@@ -214,7 +227,6 @@ function LockScreen({
   const isRTL = useIsRTL();
   const insets = useSafeAreaInsets();
   const active = state.appState === "active";
-  const checking = !state.initialized && !state.error;
   const locked = state.initialized && state.enabled && state.locked;
   const legacyAndroid = Platform.OS === "android" && !supportsAppLockDeviceFallback();
   return (
@@ -272,9 +284,7 @@ function LockScreen({
             >
               {t(
                 !state.initialized
-                  ? checking
-                    ? "appLock.loading"
-                    : "appLock.checkFailed"
+                  ? "appLock.checkFailed"
                   : legacyAndroid
                     ? "appLock.biometricOnlySubtitle"
                     : "appLock.subtitle",
@@ -300,29 +310,25 @@ function LockScreen({
                 {t("settings.appLock.openSettingsFailed")}
               </Text>
             ) : null}
-            {checking ? (
-              <ActivityIndicator style={styles.progress} color={colors.textEmphasis} />
-            ) : (
-              <View style={styles.action}>
-                <Button
-                  label={t(
-                    !state.initialized
-                      ? "appLock.retry"
-                      : state.busy
-                        ? "appLock.unlocking"
-                        : "appLock.unlock",
-                  )}
-                  icon={state.initialized ? "finger-print-outline" : "refresh-outline"}
-                  size="hero"
-                  fullWidth
-                  loading={state.busy}
-                  showLabelWhileLoading
-                  wrapLabel
-                  disabled={!active && (state.initialized || state.appState !== null)}
-                  onPress={onUnlock}
-                />
-              </View>
-            )}
+            <View style={styles.action}>
+              <Button
+                label={t(
+                  !state.initialized
+                    ? "appLock.retry"
+                    : state.busy
+                      ? "appLock.unlocking"
+                      : "appLock.unlock",
+                )}
+                icon={state.initialized ? "finger-print-outline" : "refresh-outline"}
+                size="hero"
+                fullWidth
+                loading={state.busy}
+                showLabelWhileLoading
+                wrapLabel
+                disabled={!active && (state.initialized || state.appState !== null)}
+                onPress={onUnlock}
+              />
+            </View>
             {locked && canUseAppLockPasscode() ? (
               <View testID="app-lock-passcode" style={styles.passcodeAction}>
                 <Button
@@ -379,6 +385,9 @@ const styles = StyleSheet.create({
     left: 0,
     backgroundColor: colors.bgDefault,
   },
+  // Match the native expo-splash-screen configuration in app.json.
+  launch: { backgroundColor: "#000000", alignItems: "center", justifyContent: "center" },
+  launchLogo: { width: 100, height: 100 },
   screenScroll: { flex: 1, backgroundColor: colors.bgDefault },
   screen: {
     flexGrow: 1,
@@ -480,7 +489,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: 20,
   },
-  progress: { marginTop: 28 },
   action: { width: "100%", marginTop: 28 },
   passcodeAction: { width: "100%", marginTop: 12 },
   recovery: { width: "100%", marginTop: 20 },

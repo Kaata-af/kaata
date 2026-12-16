@@ -30,6 +30,7 @@ function fixture(os: "ios" | "android", locale: "en" | "fa" | "ps") {
   const tokens = compileUI("../tokens", { "./fonts": fontModule });
   const native = {
     View: "View",
+    Image: "Image",
     Text: "Text",
     Pressable: "Pressable",
     ActivityIndicator: "Spinner",
@@ -80,6 +81,7 @@ function fixture(os: "ios" | "android", locale: "en" | "fa" | "ps") {
     "@expo/vector-icons": { Ionicons: "Icon" },
     "react-native": native,
     "react-native-screens": { FullWindowOverlay: "FullWindowOverlay" },
+    "../assets/splash-icon.png": "splash-icon",
     "react-native-safe-area-context": {
       SafeAreaProvider: "SafeAreaProvider",
       initialWindowMetrics: { insets: { top: 62, bottom: 34 } },
@@ -249,18 +251,16 @@ for (const os of ["ios", "android"] as const)
     if (os === "ios") assert.equal(explicitPasscode()!.props.disabled, true);
 
     f.render({ initialized: false, enabled: false, locked: true, error: null, appState: "active" });
-    assert.equal(
-      nodes(f.byId("app-lock-card")).find((node) => node.type === "AppLockBackground")!.props
-        .active,
-      false,
-      "Unknown preferences do not start lock-screen motion",
-    );
-    assert.equal(words(f.byId("app-lock-title")), language.t("appLock.privacyTitle"));
-    assert.equal(words(f.byId("app-lock-subtitle")), language.t("appLock.loading"));
-    assert.ok(
-      !words(f.byId("app-lock-screen")).includes(language.t("appLock.reassurance")),
-      "Initialization cannot claim an enabled biometric lock",
-    );
+    const launch = f.byId("app-lock-cover");
+    assert.ok(launch);
+    assert.equal(words(launch), "", "No lock message is shown before the preference is known");
+    assert.equal(f.byId("app-lock-screen"), undefined);
+    assert.equal(f.byId("app-lock-card"), undefined);
+    assert.equal(nodes(launch).some((node) => node.type === "AppLockBackground"), false);
+    const logo = nodes(launch).find((node) => node.type === "Image")!;
+    assert.equal(logo.props.source, "splash-icon");
+    assert.equal(logo.props.fadeDuration, 0);
+    assert.equal(logo.props.accessible, false);
     assert.equal(f.buttons().length, 0);
     assert.equal(
       explicitPasscode(),
