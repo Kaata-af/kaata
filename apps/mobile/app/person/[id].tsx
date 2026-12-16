@@ -8,7 +8,7 @@ import {
   useLocalSearchParams,
   useRouter,
 } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -56,6 +56,7 @@ import { useCustomerGroups } from "../../lib/use-customer-groups";
 import { LinkAccountDialog } from "../../components/LinkAccountDialog";
 import { OverflowMenu } from "../../components/OverflowMenu";
 import { OptionSheet } from "../../components/OptionSheet";
+import { WhatsAppMessageEditor } from "../../components/WhatsAppMessageEditor";
 import { TOAST_LIFT, useToast, useToastOffset } from "../../components/Toast";
 import { loadRelationshipAttribution, type EntryAttribution } from "../../lib/attribution";
 import { colors } from "../../lib/colors";
@@ -838,9 +839,12 @@ export default function PersonDetailScreen() {
   }, [revealNotificationTally, entries]);
   const [confirmSettle, setConfirmSettle] = useState(false);
   const settlingRef = useRef(false);
-  // L12: synchronous re-entry guard for the WhatsApp ping — the share awaits an
-  // up-to-8s snapshot upload before opening WhatsApp, and without this a user
-  // tapping repeatedly minted a separate 90-day shared-ledger token per tap.
+  // Hold a single share from language selection through review and upload.
+  const [pingEditor, setPingEditor] = useState<ComponentProps<typeof WhatsAppMessageEditor> | null>(
+    null,
+  );
+  const pingSource = useRef({ person, self, currencyPeriods });
+  pingSource.current = { person, self, currencyPeriods };
   const [pingStage, setPingStage] = useState<WhatsAppShareStage | null>(null);
   const pinging = pingStage != null;
   // Offer a ping after a new tally or an in-app reminder View. Native taps
@@ -860,13 +864,14 @@ export default function PersonDetailScreen() {
     pingLanguageChosen.current = true;
     setAskLangVisible(false);
     pingAbortRef.current?.abort();
+    setPingEditor(null);
     pingAbortRef.current = null;
     pingBusyRef.current = false;
     if (pingLanguageTimer.current) clearTimeout(pingLanguageTimer.current);
     pingLanguageTimer.current = null;
     setPingStage(null);
   }, []);
-  useEffect(() => () => cancelPing(), [cancelPing, selectedCurrency]);
+  useEffect(() => () => cancelPing(), [cancelPing, flowScope]);
   // Statement export. It used to live on the EDIT screen, behind the pencil —
   // which hid it twice over. Nobody looks for "give me a copy of this account"
   // inside a form for changing someone's name, and the pencil only renders
@@ -1843,7 +1848,7 @@ export default function PersonDetailScreen() {
   const sendPing = async (lang?: LocaleCode) => {
     if (!person || !screenIsCurrent() || pingBusyRef.current || (lang == null && askLangVisible))
       return;
-    if (currencyPeriods.length === 0) return;
+    if (currencyPeriods.length === 0 || person.id !== id || flowHistory?.scope !== flowScope) return;
     const vault = getActiveVaultIdSyncMaybe();
     if (!vault) return;
     const account = getAccountIdSync();
@@ -1923,6 +1928,48 @@ export default function PersonDetailScreen() {
             balance: period.person.balance,
             entries: [],
           }));
+      const messageLanguage = lang;
+      const editMessage = async (initialMessage: string) => {
+        if (!current()) return null;
+        const message = await new Promise<string | null>((resolve) => {
+          const abort = () => resolve(null);
+          controller.signal.addEventListener("abort", abort, { once: true });
+          setPingEditor({
+            initialMessage,
+            lang: messageLanguage,
+            includeBillLink,
+            onCancel: () => controller.abort(),
+            onConfirm: resolve,
+          });
+        });
+        if (pingAbortRef.current === controller && loadMounted.current) setPingEditor(null);
+        if (!current() || !message?.trim()) return null;
+
+        // The user may have been editing while another phone updated the
+        // balance or disabled public bills. Recheck before publishing anything.
+        const linksNow = await getBillLinksEnabled(vault);
+        if (!current()) return null;
+        const latest = pingSource.current;
+        if (
+          linksNow !== includeBillLink ||
+          latest.person?.id !== recipient.id ||
+          latest.person.name !== recipient.name ||
+          latest.person.phone !== recipient.phone ||
+          (latest.self?.shop_name ?? latest.self?.name) !== (sender?.shop_name ?? sender?.name) ||
+          latest.currencyPeriods.length !== periods.length ||
+          latest.currencyPeriods.some((period, index) =>
+            period.currency !== periods[index].currency ||
+            period.person.balance !== periods[index].person.balance ||
+            period.person.tab_unsynced === 1 ||
+            period.tab?.tab_id !== periods[index].tab?.tab_id
+          )
+        ) {
+          controller.abort();
+          toast.push(t("share.edit.changed"), "info");
+          return null;
+        }
+        return message;
+      };
       const ok = await shareKaataCurrenciesViaWhatsApp(
         recipient,
         sender,
@@ -1932,7 +1979,7 @@ export default function PersonDetailScreen() {
           if (current()) setPingStage(stage);
         },
         controller.signal,
-        { includeBillLink },
+        { includeBillLink, editMessage },
       );
       if (!ok && current()) toast.push(t("share.whatsappUnavailable"), "error");
     } catch (err) {
@@ -4606,8 +4653,7 @@ export default function PersonDetailScreen() {
         onCancel={() => setConfirmUnlink(false)}
       />
 
-      {/* Per-send message-language picker (share_lang_pref = 'ask'). Dari
-          first — the common pick. No persisted selection: it's per-send. */}
+      {pingEditor ? <WhatsAppMessageEditor {...pingEditor} /> : null}
       {linkCurrencyVisible ? (
         <OptionSheet
           visible={linkCurrencyVisible}
@@ -4635,6 +4681,7 @@ export default function PersonDetailScreen() {
           isRTL={isRTL}
         />
       ) : null}
+      {/* Per-send message-language picker (share_lang_pref = 'ask'). */}
       <OptionSheet
         visible={askLangVisible}
         title={t("share.askLang.title")}

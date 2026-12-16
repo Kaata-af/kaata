@@ -364,6 +364,7 @@ const components = Object.fromEntries(
     "LinkAccountDialog",
     "OverflowMenu",
     "OptionSheet",
+    "WhatsAppMessageEditor",
   ].map((name) => [`../../components/${name}`, { [name]: name }]),
 );
 const mocks: Record<string, any> = {
@@ -2146,6 +2147,44 @@ async function sharedClosureReviewTests() {
   );
 }
 
+async function whatsappEditorTests() {
+  for (const action of ["confirm", "cancel", "blur", "balance", "phone", "links"] as const) {
+    fixture();
+    preference = "fa";
+    await flush();
+    pingButton().props.onPress();
+    await flush();
+    const share = shares[0];
+    const edited = share.args[6].editMessage("سلام");
+    await flush();
+    const editor = find("WhatsAppMessageEditor")!.props;
+    assert.equal(editor.initialMessage, "سلام");
+    assert.equal(editor.lang, "fa");
+    assert.equal(editor.includeBillLink, true);
+    assert.equal(billLinksReads.length, 1);
+    if (action === "balance" || action === "phone") {
+      person = action === "balance" ? { ...person, balance: 8 } : { ...person, phone: null };
+      await ledgerRefresh();
+      await flush();
+    }
+    if (action === "links") billLinksEnabled = false;
+    if (action === "cancel") editor.onCancel();
+    if (action === "blur") blur();
+    editor.onConfirm("سلام، تشکر");
+    assert.equal(await edited, action === "confirm" ? "سلام، تشکر" : null, action);
+    assert.equal(share.args[5].aborted, action !== "confirm");
+    share.resolve(action === "confirm");
+    await flush();
+    assert.equal(find("WhatsAppMessageEditor"), undefined);
+    assert.equal(
+      toasts.at(-1)?.[0],
+      ["balance", "phone", "links"].includes(action) ? "share.edit.changed" : undefined,
+      "cancelling or leaving is silent, a stale reminder asks for review",
+    );
+    unmount();
+  }
+}
+
 async function billLinkPreferenceTests() {
   fixture(true);
   link = { ...link, closed_at: 1000 };
@@ -2183,7 +2222,7 @@ async function billLinkPreferenceTests() {
     1,
     "Known current balances can be sent without downloading old bill history",
   );
-  assert.deepEqual(shares[0].args[6], { includeBillLink: false });
+  assert.equal(shares[0].args[6].includeBillLink, false);
   assert.deepEqual(shares[0].args[2], [{ currency: "AFN", balance: 5, entries: [] }]);
   assert.equal(historicalReadAttempts, 0, "Link-free sends never inspect historical readiness");
   assert.deepEqual(billLinksReads, [
@@ -2233,7 +2272,7 @@ async function billLinkPreferenceTests() {
     ],
     "Plain reminders preserve every separate current balance, including zero, without serializing rows or histories",
   );
-  assert.deepEqual(shares[0].args[6], { includeBillLink: false });
+  assert.equal(shares[0].args[6].includeBillLink, false);
   shares[0].resolve(true);
   await flush();
   unmount();
@@ -2257,7 +2296,7 @@ async function billLinkPreferenceTests() {
   pendingSetting.resolve(false);
   billLinksReadGate = null;
   await flush();
-  assert.deepEqual(shares[0].args[6], { includeBillLink: false });
+  assert.equal(shares[0].args[6].includeBillLink, false);
   shares[0].resolve(true);
   await flush();
   pingButton().props.onPress();
@@ -2267,7 +2306,7 @@ async function billLinkPreferenceTests() {
     2,
     "Each later send rereads the setting rather than reusing the previous result",
   );
-  assert.deepEqual(shares[1].args[6], { includeBillLink: true });
+  assert.equal(shares[1].args[6].includeBillLink, true);
   shares[1].resolve(true);
   await flush();
   unmount();
@@ -2286,9 +2325,9 @@ async function billLinkPreferenceTests() {
   billLinksEnabled = false;
   pingButton().props.onPress();
   await flush();
-  assert.deepEqual(
-    shares[0].args[6],
-    { includeBillLink: false },
+  assert.equal(
+    shares[0].args[6].includeBillLink,
+    false,
     "Preference failures release the guard for a fresh retry",
   );
   shares[0].resolve(true);
@@ -2312,7 +2351,7 @@ async function billLinkPreferenceTests() {
     "The deferred language choice also gets the latest bill-link preference",
   );
   assert.equal(shares[0].args[3], "fa");
-  assert.deepEqual(shares[0].args[6], { includeBillLink: false });
+  assert.equal(shares[0].args[6].includeBillLink, false);
   shares[0].resolve(true);
   await flush();
   unmount();
@@ -5455,6 +5494,7 @@ async function main() {
   await inlineSearchScopeTests();
   await notificationReminderFlowTests();
   await billLinkPreferenceTests();
+  await whatsappEditorTests();
   for (const p of ["android", "ios"])
     for (const r of [false, true]) {
       platform = p;

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { whatsAppReminderMessage, whatsAppReminderURL } from "./whatsapp-message";
+import {
+  whatsAppReminderBody,
+  whatsAppReminderMessage,
+  whatsAppReminderURL,
+} from "./whatsapp-message";
 
 const billURL = "https://kaata.af/v2/FixtureToken_123";
 const draft = {
@@ -18,7 +22,7 @@ test("the direct WhatsApp draft retains the green circle, plus sign and bill lin
     "Our kaata:",
     "\u{1f7e2} I owe you: +459 AUD",
     "",
-    "I will settle soon.",
+    "Let me know if you have any questions.",
     "",
     "See the full ledger here:",
     billURL,
@@ -59,9 +63,43 @@ test("multi-currency reminders distinguish directions and settled balances", () 
   assert.match(message, /\u{1f534} You owe: −1,234.56 AFN/u);
   assert.match(message, /\u{1f7e2} I owe you: \+459 AUD/u);
   assert.match(message, /\u{1f91d} USD: settled\./u);
-  assert.match(message, /Please settle when you can\.\nI will settle soon\./);
+  assert.equal(message.split("Let me know if you have any questions.").length, 2);
   assert.match(message, /— Sent via https:\/\/kaata\.af$/);
   assert.doesNotMatch(message, /full ledger|could not be attached|\/v2\//);
+});
+
+test("one friendly closing in either direction, with thanks for settled accounts", () => {
+  for (const [lang, closing, thanks] of [
+    ["en", "Let me know if you have any questions.", "Thank you."],
+    ["fa", "اگر سوالی داشتید، خوش می‌شوم کمک کنم.", "تشکر."],
+    ["ps", "که کومه پوښتنه لرئ، راته ووایاست.", "مننه."],
+  ] as const) {
+    for (const balance of [20n, -20n, 0n]) {
+      const body = whatsAppReminderBody({
+        ...draft,
+        lang,
+        balances: [{ currency: "AFN", balance }],
+      });
+      assert.equal(body.split("\n\n").at(-1), balance ? closing : thanks);
+      assert.ok(!body.includes("https://"), "the editable draft has no generated link");
+    }
+  }
+});
+
+test("custom text reaches WhatsApp and copy intact, with the automatic bill or footer", () => {
+  const body = "سلام و تشکر 👋\nBalance +459 & 2% #custom?phone=000";
+  for (const bill of [draft.bill, { status: "disabled" }, { status: "unavailable" }] as const) {
+    const input = { ...draft, bill, body };
+    const copied = whatsAppReminderMessage(input);
+    const url = new URL(whatsAppReminderURL(input));
+    assert.equal(url.searchParams.get("phone"), "93700000001");
+    assert.equal(url.searchParams.get("text"), copied);
+    assert.ok(copied.startsWith(body + "\n\n"));
+    assert.ok(!copied.includes("Salaam Sample Customer"));
+    assert.equal(copied.includes(billURL), bill.status === "ready");
+    assert.equal(copied.includes("could not be attached"), bill.status === "unavailable");
+    assert.equal(copied.endsWith("— Sent via https://kaata.af"), bill.status !== "ready");
+  }
 });
 
 test("bill labels and balance fallback match the message language", () => {

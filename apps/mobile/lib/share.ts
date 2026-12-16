@@ -19,11 +19,9 @@ const MAX_SHARED_BILL_ENTRIES = 5_000;
 const MAX_SHARED_BILL_CURRENCIES = 256;
 const SHARE_UPLOAD_TIMEOUT_MS = 8_000;
 
-// Upload a small read-only snapshot of one person's ledger to the backend and
-// return the public link (kaata.af/v/<token>) the customer can open to see the
-// FULL ledger. Best-effort: returns null on any failure (offline / slow / error)
-// so the WhatsApp share still works as a plain text message without a link.
-async function uploadSharedLedger(args: {
+// Capture the legacy single-currency bill before the message editor opens.
+// Editing the WhatsApp draft must never change what goes into the bill.
+function buildSharedLedger(args: {
   person: { id?: string; name: string };
   balance: number;
   entries: Entry[];
@@ -32,9 +30,8 @@ async function uploadSharedLedger(args: {
   currencyCode: string;
   currencyLabel: string;
   settled?: SettledInfo;
-  signal?: AbortSignal;
-}): Promise<string | null> {
-  const snapshot = {
+}): object {
+  return {
     v: 1,
     shop: args.self?.shop_name ?? args.self?.name ?? "Kaata",
     person: args.person.name,
@@ -86,11 +83,9 @@ async function uploadSharedLedger(args: {
     // so no server change is needed; old payloads simply lack the fields.
     settled_chapters: args.settled?.settledChapters ?? 0,
     settled_boundary_ms: args.settled?.settledBoundaryMs ?? null,
-    settled_boundaries: args.settled?.settledBoundaries ?? [],
+    settled_boundaries: [...(args.settled?.settledBoundaries ?? [])],
     generated_at: Date.now(),
   };
-
-  return uploadSharedSnapshot(snapshot, args.signal);
 }
 
 async function uploadSharedSnapshot(
@@ -132,7 +127,7 @@ async function uploadSharedSnapshot(
     if (typeof response.url !== "string" || response.url.length === 0) return null;
     return response.url;
   } catch (err) {
-    if (__DEV__) console.warn("[share] uploadSharedLedger failed (sharing without link)", err);
+    if (__DEV__) console.warn("[share] bill upload failed (sharing without link)", err);
     return null;
   } finally {
     clearTimeout(timer);
@@ -145,8 +140,8 @@ async function uploadSharedSnapshot(
 // reading. App's internal balance flips:
 //   sender balance > 0 → receiver is debtor → "🔴 You owe: −X"
 //   sender balance < 0 → receiver is creditor → "🟢 I owe you: +X"
-// A short action line ("Please settle when you can." etc.) sits alongside
-// the number so users who don't intuit "owe" still get a clear ask.
+// End with a single invitation to ask questions, regardless of how many
+// currencies or balance directions appear in the statement.
 //
 // Message body uses the caller-chosen `lang` (from share_lang_pref — may
 // differ from the app UI language; most users keep the app in English but
@@ -164,7 +159,11 @@ export type SettledInfo = {
 };
 
 export type WhatsAppShareStage = "preparing" | "opening";
-export type WhatsAppShareOptions = { includeBillLink?: boolean };
+export type WhatsAppShareOptions = {
+  includeBillLink?: boolean;
+  /** Review the body before any upload. Null or a blank message cancels. */
+  editMessage?: (initialMessage: string) => Promise<string | null>;
+};
 
 export type WhatsAppCurrencyStatement = {
   currency: string;
@@ -183,44 +182,22 @@ export type WhatsAppCurrencyStatement = {
   }[];
 };
 
-function currencyMessageLines(
+function currencyMessage(
   personName: string,
   accountWith: string,
   sections: readonly { currency: string; balance: number }[],
   lang: LocaleCode,
-): string[] {
+  settledKey: "share.billSettled" | "share.settled.line" = "share.billSettled",
+): string {
   const lines = [tIn(lang, "share.greeting", { name: personName }), ""];
-  if (sections.length === 1) {
-    // Keep the familiar single-currency reminder wording.
-    const section = sections[0];
-    if (section.balance > 0)
-      lines.push(
-        tIn(lang, "share.theyOwe.header", { accountWith }),
-        tIn(lang, "share.theyOwe.amount", {
-          amount: formatAmount(section.balance),
-          currency: section.currency,
-        }),
-        "",
-        tIn(lang, "share.theyOwe.cta"),
-      );
-    else if (section.balance < 0)
-      lines.push(
-        tIn(lang, "share.youOwe.header"),
-        tIn(lang, "share.youOwe.amount", {
-          amount: formatAmount(section.balance),
-          currency: section.currency,
-        }),
-        "",
-        tIn(lang, "share.youOwe.cta"),
-      );
-    else
-      lines.push(
-        tIn(lang, "share.billSettled"),
-        "",
-        tIn(lang, "share.settled.cta"),
-      );
+  if (sections.length === 1 && sections[0].balance === 0) {
+    lines.push(tIn(lang, settledKey));
   } else {
-    lines.push(tIn(lang, "share.theyOwe.header", { accountWith }));
+    lines.push(
+      sections.length === 1 && sections[0].balance < 0
+        ? tIn(lang, "share.youOwe.header")
+        : tIn(lang, "share.theyOwe.header", { accountWith }),
+    );
     for (const section of sections)
       lines.push(
         section.balance === 0
@@ -230,13 +207,10 @@ function currencyMessageLines(
               currency: section.currency,
             }),
       );
-    lines.push("");
-    if (sections.some((section) => section.balance > 0)) lines.push(tIn(lang, "share.theyOwe.cta"));
-    if (sections.some((section) => section.balance < 0)) lines.push(tIn(lang, "share.youOwe.cta"));
-    if (sections.every((section) => section.balance === 0))
-      lines.push(tIn(lang, "share.settled.cta"));
   }
-  return lines;
+  const settled = sections.every((section) => section.balance === 0);
+  lines.push("", tIn(lang, settled ? "share.settled.cta" : "share.balanceClosing"));
+  return lines.join("\n");
 }
 
 /** One permanent bill with independent balances and complete currency sections.
@@ -252,7 +226,6 @@ export async function shareKaataCurrenciesViaWhatsApp(
   options?: WhatsAppShareOptions,
 ): Promise<boolean> {
   if (signal?.aborted) return false;
-  const recipient = { name: person.name, phone: person.phone };
   if (statements.length === 0) throw new Error("No bill currencies");
   const codes = new Set<string>();
   const balances = statements.map((statement) => {
@@ -264,12 +237,15 @@ export async function shareKaataCurrenciesViaWhatsApp(
     return { currency: getCurrencyLabel(code), balance: statement.balance };
   });
   const accountWith = self?.shop_name ?? self?.name ?? "Kaata";
-  if (options?.includeBillLink === false) {
-    onStage?.("preparing");
-    const lines = currencyMessageLines(person.name, accountWith, balances, lang);
-    lines.push("", tIn(lang, "share.footer"));
-    return openWhatsApp(recipient, lines, onStage, signal);
-  }
+  const draft = {
+    phone: person.phone,
+    message: currencyMessage(person.name, accountWith, balances, lang),
+    lang,
+    editMessage: options?.editMessage,
+    onStage,
+    signal,
+  };
+  if (options?.includeBillLink === false) return sendWhatsAppDraft(draft);
   const ids = new Set<string>();
   const version = statements.some((statement) =>
     statement.history?.some((group) => group.entries.some(countsTowardBalance)),
@@ -361,8 +337,6 @@ export async function shareKaataCurrenciesViaWhatsApp(
     currencies: sections,
     generated_at: Date.now(),
   };
-  const lines = currencyMessageLines(person.name, accountWith, balances, lang);
-  onStage?.("preparing");
   const count = sections.reduce(
     (count, section) =>
       count +
@@ -380,28 +354,44 @@ export async function shareKaataCurrenciesViaWhatsApp(
           0,
         )
       : 0;
-  const link =
+  const oversized =
     count > MAX_SHARED_BILL_ENTRIES ||
     markerCount > MAX_SHARED_BILL_ENTRIES ||
-    sections.length > MAX_SHARED_BILL_CURRENCIES
-      ? null
-      : await uploadSharedSnapshot(snapshot, signal, version);
-  if (signal?.aborted) return false;
-  lines.push("");
-  if (link) lines.push(tIn(lang, "share.fullLedger"), link);
-  else lines.push(tIn(lang, "share.billUnavailable"), tIn(lang, "share.footer"));
-  return openWhatsApp(recipient, lines, onStage, signal);
+    sections.length > MAX_SHARED_BILL_CURRENCIES;
+  return sendWhatsAppDraft(draft, { snapshot: oversized ? null : snapshot, version });
 }
 
-async function openWhatsApp(
-  person: { phone: string | null },
-  lines: readonly string[],
-  onStage?: (stage: WhatsAppShareStage) => void,
-  signal?: AbortSignal,
+async function sendWhatsAppDraft(
+  draft: {
+    phone: string | null;
+    message: string;
+    lang: LocaleCode;
+    editMessage?: WhatsAppShareOptions["editMessage"];
+    onStage?: (stage: WhatsAppShareStage) => void;
+    signal?: AbortSignal;
+  },
+  bill?: { snapshot: object | null; version?: 2 | 3 },
 ): Promise<boolean> {
+  const { lang, signal, onStage, editMessage } = draft;
+  onStage?.("preparing");
   if (signal?.aborted) return false;
+  const body = editMessage ? await editMessage(draft.message) : draft.message;
+  if (!body?.trim() || signal?.aborted) return false;
+
+  // Keep the permanent link, fallback and attribution outside the editable
+  // text. No capability probe or upload starts before confirmation.
+  const link = bill?.snapshot
+    ? await uploadSharedSnapshot(bill.snapshot, signal, bill.version)
+    : null;
+  if (signal?.aborted) return false;
+  const lines = [body, ""];
+  if (link) lines.push(tIn(lang, "share.fullLedger"), link);
+  else {
+    if (bill?.version) lines.push(tIn(lang, "share.billUnavailable"));
+    lines.push(tIn(lang, "share.footer"));
+  }
   const text = lines.join("\n");
-  const phone = person.phone ? person.phone.replace(/[^0-9+]/g, "") : "";
+  const phone = draft.phone ? draft.phone.replace(/[^0-9+]/g, "") : "";
   const url = phone
     ? `whatsapp://send?phone=${encodeURIComponent(phone)}&text=${encodeURIComponent(text)}`
     : `whatsapp://send?text=${encodeURIComponent(text)}`;
@@ -443,62 +433,34 @@ export async function shareKaataViaWhatsApp(
     options?.includeBillLink === false ? [person] : [person, ...entries],
     currencyCode,
   );
-  onStage?.("preparing");
   const accountWith = self?.shop_name ?? self?.name ?? "Kaata";
   // Freeze the selected currency before upload; changing the view while the
   // request is in flight must never relabel this permanent statement.
   const currency = getCurrencyLabel(currencyCode);
-  const amount = formatAmount(balance);
-  const lines: string[] = [tIn(lang, "share.greeting", { name: person.name }), ""];
-
-  if (balance > 0) {
-    lines.push(tIn(lang, "share.theyOwe.header", { accountWith }));
-    lines.push(tIn(lang, "share.theyOwe.amount", { amount, currency }));
-    lines.push("");
-    lines.push(tIn(lang, "share.theyOwe.cta"));
-  } else if (balance < 0) {
-    lines.push(tIn(lang, "share.youOwe.header"));
-    lines.push(tIn(lang, "share.youOwe.amount", { amount, currency }));
-    lines.push("");
-    lines.push(tIn(lang, "share.youOwe.cta"));
-  } else {
-    lines.push(tIn(lang, "share.settled.line"));
-    lines.push("");
-    lines.push(tIn(lang, "share.settled.cta"));
-  }
-
-  // NOTE: the "N accounts settled together" trust line lives on the WEB page
-  // only (statement card) — operator decision 2026-07-27: the prewritten
-  // WhatsApp text stays short; the page carries the track record.
-
-  if (options?.includeBillLink === false) {
-    lines.push("", tIn(lang, "share.footer"));
-    return openWhatsApp(person, lines, onStage, signal);
-  }
-
-  // "See the full ledger on kaata.af" + link. Falls back to the plain tagline
-  // when the snapshot upload couldn't produce a link (offline / error).
-  const link = await uploadSharedLedger({
+  const draft = {
+    phone: person.phone,
+    message: currencyMessage(
+      person.name,
+      accountWith,
+      [{ currency, balance }],
+      lang,
+      "share.settled.line",
+    ),
+    lang,
+    editMessage: options?.editMessage,
+    onStage,
+    signal,
+  };
+  if (options?.includeBillLink === false) return sendWhatsAppDraft(draft);
+  const snapshot = buildSharedLedger({
     person,
     balance,
     entries,
     self,
     lang,
     settled,
-    signal,
     currencyCode,
     currencyLabel: currency,
   });
-  // Leaving the contact cancels its pending reminder. A late upload must not
-  // launch another app from the screen the user navigated to in the meantime.
-  if (signal?.aborted) return false;
-  lines.push("");
-  if (link) {
-    lines.push(tIn(lang, "share.fullLedger"));
-    lines.push(link);
-  } else {
-    lines.push(tIn(lang, "share.footer"));
-  }
-
-  return openWhatsApp(person, lines, onStage, signal);
+  return sendWhatsAppDraft(draft, { snapshot });
 }

@@ -8,10 +8,9 @@ const copy = {
     greeting: "Salaam {name}.",
     theyOweHeader: "Your kaata at {shop}:",
     theyOweAmount: "🔴 You owe: −{amount} {currency}",
-    theyOweCta: "Please settle when you can.",
+    closing: "Let me know if you have any questions.",
     youOweHeader: "Our kaata:",
     youOweAmount: "🟢 I owe you: +{amount} {currency}",
-    youOweCta: "I will settle soon.",
     settled: "🤝 Settled.",
     currencySettled: "🤝 {currency}: settled.",
     settledCta: "Thank you.",
@@ -23,10 +22,9 @@ const copy = {
     greeting: "سلام {name}.",
     theyOweHeader: "کاتای شما با {shop}:",
     theyOweAmount: "🔴 قرض شما: −{amount} {currency}",
-    theyOweCta: "لطفاً وقتی توانستید تصفیه کنید.",
+    closing: "اگر سوالی داشتید، خوش می‌شوم کمک کنم.",
     youOweHeader: "کاتای ما:",
     youOweAmount: "🟢 قرضدار تان هستم: +{amount} {currency}",
-    youOweCta: "به‌زودی تصفیه می‌کنم.",
     settled: "🤝 حساب ما تصفیه شد.",
     currencySettled: "🤝 {currency}: تصفیه شده.",
     settledCta: "تشکر.",
@@ -38,10 +36,9 @@ const copy = {
     greeting: "سلام {name}.",
     theyOweHeader: "له {shop} سره ستاسو کاټه:",
     theyOweAmount: "🔴 ستاسو پور: −{amount} {currency}",
-    theyOweCta: "مهرباني وکړئ چې وس مو وشو، حساب تصفیه کړئ.",
+    closing: "که کومه پوښتنه لرئ، راته ووایاست.",
     youOweHeader: "زموږ کاټه:",
     youOweAmount: "🟢 ستاسو پر ما پور: +{amount} {currency}",
-    youOweCta: "ژر به حساب تصفیه کړم.",
     settled: "🤝 تصفیه شو.",
     currencySettled: "🤝 {currency}: تصفیه شوی.",
     settledCta: "مننه.",
@@ -55,11 +52,15 @@ export type WhatsAppReminderBill =
   | { status: "disabled" | "unavailable" }
   | { status: "ready"; url: string };
 
-type WhatsAppReminder = {
+type ReminderDetails = {
   lang: Lang;
   person: Pick<WebPerson, "name" | "phone_e164">;
   shop: string;
   balances: readonly CurrencyBalance[];
+};
+
+type WhatsAppReminder = ReminderDetails & {
+  body?: string;
   bill: WhatsAppReminderBill;
 };
 
@@ -67,13 +68,7 @@ function format(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? "");
 }
 
-export function whatsAppReminderMessage({
-  lang,
-  person,
-  shop,
-  balances,
-  bill,
-}: WhatsAppReminder): string {
+export function whatsAppReminderBody({ lang, person, shop, balances }: ReminderDetails): string {
   const c = copy[lang];
   const lines = [format(c.greeting, { name: person.name }), ""];
 
@@ -88,30 +83,32 @@ export function whatsAppReminderMessage({
   if (balances.length < 2) {
     const balance = balances[0];
     if (!balance || balance.balance === 0n) {
-      lines.push(c.settled, "", c.settledCta);
+      lines.push(c.settled);
     } else {
       const theyOwe = balance.balance > 0n;
       lines.push(
         theyOwe ? format(c.theyOweHeader, { shop }) : c.youOweHeader,
         balanceLine(balance),
-        "",
-        theyOwe ? c.theyOweCta : c.youOweCta,
       );
     }
   } else {
-    lines.push(format(c.theyOweHeader, { shop }), ...balances.map(balanceLine), "");
-    if (balances.some(({ balance }) => balance > 0n)) lines.push(c.theyOweCta);
-    if (balances.some(({ balance }) => balance < 0n)) lines.push(c.youOweCta);
-    if (balances.every(({ balance }) => balance === 0n)) lines.push(c.settledCta);
+    lines.push(format(c.theyOweHeader, { shop }), ...balances.map(balanceLine));
   }
-
-  lines.push("");
-  if (bill.status === "ready") lines.push(c.fullLedger, bill.url);
-  else {
-    if (bill.status === "unavailable") lines.push(c.billUnavailable);
-    lines.push(c.footer);
-  }
+  lines.push("", balances.some(({ balance }) => balance !== 0n) ? c.closing : c.settledCta);
   return lines.join("\n");
+}
+
+// Keep generated links outside the editable text. Only the balance message
+// goes through the editor, and no custom text is ever part of the public bill.
+export function whatsAppReminderFooter(lang: Lang, bill: WhatsAppReminderBill): string {
+  const c = copy[lang];
+  if (bill.status === "ready") return [c.fullLedger, bill.url].join("\n");
+  return bill.status === "unavailable" ? [c.billUnavailable, c.footer].join("\n") : c.footer;
+}
+
+export function whatsAppReminderMessage(draft: WhatsAppReminder): string {
+  const body = draft.body ?? whatsAppReminderBody(draft);
+  return [body, whatsAppReminderFooter(draft.lang, draft.bill)].join("\n\n");
 }
 
 export function whatsAppReminderURL(draft: WhatsAppReminder): string {

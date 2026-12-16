@@ -1,3 +1,23 @@
+.workspace-reminder-dialog .workspace-dialog-person {
+  margin-block-end: 18px;
+  overflow-wrap: anywhere;
+}
+
+.workspace-reminder-dialog label > textarea {
+  resize: vertical;
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+.workspace-reminder-dialog .workspace-dialog-description {
+  margin-block-start: 10px;
+  white-space: pre-line;
+}
+
+.workspace-reminder-dialog .workspace-dialog-footer {
+  flex-wrap: wrap;
+}
+
 .workspace-reminder-followup {
   flex-basis: 100%;
   color: var(--workspace-muted);

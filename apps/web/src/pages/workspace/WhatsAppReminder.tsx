@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useI18n, type Lang } from "../../lib/i18n";
-import { getWebSession, isSameWebSession, WebApiError } from "../../lib/web-auth";
+import { getWebSession, isSameWebSession, WebApiError, type WebSession } from "../../lib/web-auth";
 import {
   buildWebBill,
   canPreviewWebBill,
@@ -8,8 +8,12 @@ import {
   WebBillError,
 } from "../../lib/web-bill";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
+import { openWebRouteDialog } from "../../lib/web-route-dialog";
+import { workspaceCopy } from "./copy";
 import type { CurrencyBalance } from "./model";
 import {
+  whatsAppReminderBody,
+  whatsAppReminderFooter,
   whatsAppReminderMessage,
   whatsAppReminderURL,
   type WhatsAppReminderBill,
@@ -29,6 +33,7 @@ const copy = {
     copied: "Message copied.",
     manual: "Select and copy the message below.",
     message: "Reminder message",
+    reset: "Restore default",
   },
   fa: {
     button: "یادآوری در واتساپ",
@@ -42,6 +47,7 @@ const copy = {
     copied: "پیام کاپی شد.",
     manual: "پیام زیر را انتخاب و کاپی کنید.",
     message: "پیام یادآوری",
+    reset: "بازگرداندن متن اصلی",
   },
   ps: {
     button: "په واټساپ کې یادونه",
@@ -54,6 +60,7 @@ const copy = {
     copied: "پیغام کاپي شو.",
     manual: "لاندې پیغام وټاکئ او کاپي یې کړئ.",
     message: "د یادونې پیغام",
+    reset: "اصلي متن بېرته راوړئ",
   },
 } satisfies Record<Lang, Record<string, string>>;
 
@@ -90,6 +97,7 @@ export function WhatsAppReminder(props: Props) {
     person.relationship_id,
     person.name,
     person.phone_e164,
+    balances.map(({ currency, balance }) => [currency, balance.toString()]),
     ledger.bill_links_enabled,
     canPreviewWebBill(person),
     lang,
@@ -100,12 +108,16 @@ export function WhatsAppReminder(props: Props) {
 
 type Attempt = { controller: AbortController; tab: Window | null };
 type Draft = { href: string; message: string; opened: boolean };
+type Editor = { session: WebSession; ledger: WebLedger; original: string; body: string };
 
 function ReminderControl({ ledger, person, balances, ready, lang }: Props & { lang: Lang }) {
   const c = copy[lang];
   const hintId = useId();
+  const headingId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
   const active = useRef<Attempt | null>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
+  const [editor, setEditor] = useState<Editor | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [refreshNeeded, setRefreshNeeded] = useState(false);
@@ -113,6 +125,14 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
   const linksEnabled = ledger.bill_links_enabled === true;
   const canAttach = linksEnabled && canPreviewWebBill(person);
   const hint = ready ? (canAttach ? c.withBill : undefined) : c.unavailable;
+  const editing = editor !== null;
+
+  useLayoutEffect(() => {
+    if (!editing || !dialog.current) return;
+    const close = openWebRouteDialog(dialog.current);
+    dialog.current.querySelector("textarea")?.focus({ preventScroll: true });
+    return close;
+  }, [editing]);
 
   useLayoutEffect(
     () => () => {
@@ -130,9 +150,21 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
     draftField.current?.select();
   }, [copyStatus]);
 
-  async function openReminder() {
+  function editReminder() {
     const session = getWebSession();
     if (!ready || active.current || !session) return;
+    const body = whatsAppReminderBody({ lang, person, shop: ledger.name, balances });
+    setEditor({ session, ledger, original: body, body });
+  }
+
+  async function openReminder() {
+    if (!ready || active.current || !editor?.body.trim()) return;
+    const { session, body } = editor;
+    setEditor(null);
+    if (!isSameWebSession(getWebSession(), session)) {
+      setRefreshNeeded(true);
+      return;
+    }
     const controller = new AbortController();
     const attempt: Attempt = { controller, tab: null };
     active.current = attempt;
@@ -161,7 +193,9 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
     let bill: WhatsAppReminderBill = { status: linksEnabled ? "unavailable" : "disabled" };
     try {
       if (canAttach) {
-        const reviewed = buildWebBill(ledger, person.relationship_id, lang);
+        // Revalidate exactly the statement that was current when editing
+        // began, including any notes which changed without moving a balance.
+        const reviewed = buildWebBill(editor.ledger, person.relationship_id, lang);
         const url = await createWebBillLink(
           session,
           ledger.vault_id,
@@ -200,7 +234,7 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
       return;
     }
 
-    const input = { lang, person, shop: ledger.name, balances, bill };
+    const input = { lang, person, shop: ledger.name, balances, bill, body };
     const message = whatsAppReminderMessage(input);
     const href = whatsAppReminderURL(input);
     let opened = false;
@@ -232,9 +266,10 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
         className="workspace-button workspace-whatsapp"
         disabled={!ready || preparing}
         aria-busy={preparing}
+        aria-haspopup="dialog"
         aria-describedby={hint ? hintId : undefined}
         title={hint}
-        onClick={() => void openReminder()}
+        onClick={editReminder}
       >
         <WhatsAppGlyph />
         {preparing ? c.preparing : c.button}
@@ -243,6 +278,71 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
         <span className="sr-only" id={hintId}>
           {hint}
         </span>
+      )}
+      {editor && (
+        <dialog
+          ref={dialog}
+          className="workspace-dialog workspace-reminder-dialog"
+          aria-labelledby={headingId}
+          onCancel={(event) => {
+            event.preventDefault();
+            setEditor(null);
+          }}
+        >
+          <div className="workspace-dialog-heading">
+            <h2 id={headingId}>{c.button}</h2>
+            <button
+              type="button"
+              className="workspace-icon-button"
+              aria-label={workspaceCopy[lang].close}
+              onClick={() => setEditor(null)}
+            >
+              ×
+            </button>
+          </div>
+          <p className="workspace-dialog-person">
+            <bdi>{person.name}</bdi>
+            {person.phone_e164 && (
+              <>
+                {" "}
+                · <bdi dir="ltr">{person.phone_e164}</bdi>
+              </>
+            )}
+          </p>
+          <label>
+            {c.message}
+            <textarea
+              dir="auto"
+              rows={7}
+              value={editor.body}
+              onChange={(event) => setEditor({ ...editor, body: event.target.value })}
+            />
+          </label>
+          <p className="workspace-dialog-description">
+            {canAttach
+              ? c.withBill
+              : whatsAppReminderFooter(lang, { status: linksEnabled ? "unavailable" : "disabled" })}
+          </p>
+          <div className="workspace-dialog-footer">
+            <button
+              type="button"
+              className="workspace-button"
+              disabled={editor.body === editor.original}
+              onClick={() => setEditor({ ...editor, body: editor.original })}
+            >
+              {c.reset}
+            </button>
+            <button
+              type="button"
+              className="workspace-button primary"
+              disabled={!editor.body.trim()}
+              onClick={() => void openReminder()}
+            >
+              <WhatsAppGlyph />
+              {c.open}
+            </button>
+          </div>
+        </dialog>
       )}
       {refreshNeeded && (
         <p className="workspace-reminder-followup" role="alert">

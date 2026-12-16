@@ -380,6 +380,11 @@ async function main() {
   assert.match(fullText, /share.theyOwe.amount.*700.*AFN/);
   assert.match(fullText, /share.youOwe.amount.*700.*USD/);
   assert.match(fullText, /share.currencySettled.*AUD/);
+  assert.equal(
+    fullText.match(/share\.balanceClosing/g)?.length,
+    1,
+    "one closing for mixed balances",
+  );
   assert.doesNotMatch(fullText, /[؋$]/, "all currency labels use codes without extra symbols");
   assert.doesNotMatch(fullText, /share.settled.line/);
   assert.match(fullText, /https:\/\/example.invalid\/v2\/all-currencies/);
@@ -887,6 +892,78 @@ async function main() {
     "late all-currency uploads cannot open another app after leaving",
   );
 
+  // Review happens before even the capabilities request. The edited text
+  // belongs in WhatsApp only, never in the public bill.
+  const beforeEdit = { backendReads, counters, opens: opens.length };
+  let draftRequests = 0;
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    draftRequests++;
+    if (String(url).endsWith("/capabilities")) return Response.json({ bill_versions: [2] });
+    snapshot = JSON.parse(String(init?.body));
+    return Response.json({ bill_version: 2, url: "https://example.invalid/v2/edit" });
+  }) as typeof fetch;
+  for (const reply of [null, "  \n ", "late confirmation"]) {
+    const abort = new AbortController();
+    const sent = await shareKaataCurrenciesViaWhatsApp(
+      person,
+      null,
+      statements,
+      "fa",
+      undefined,
+      abort.signal,
+      {
+        editMessage: async (initial) => {
+          assert.equal(initial, fullText.split("\n\nshare.fullLedger")[0]);
+          if (reply === "late confirmation") abort.abort();
+          return reply;
+        },
+      },
+    );
+    assert.equal(sent, false);
+  }
+  assert.deepEqual({ backendReads, counters, opens: opens.length }, beforeEdit);
+  assert.equal(draftRequests, 0);
+
+  const custom = "سلام و تشکر 🙏\nA & B + C? #1";
+  const editablePerson = { ...person };
+  const editableEntry = { ...afnHistory[0] };
+  const edited = await shareKaataCurrenciesViaWhatsApp(
+    editablePerson,
+    null,
+    [{ currency: "AFN", balance: 5, entries: [editableEntry] }],
+    "fa",
+    undefined,
+    undefined,
+    {
+      editMessage: async (initial) => {
+        assert.match(initial, /share\.theyOwe\.amount.*5.*AFN/);
+        assert.doesNotMatch(initial, /share\.footer|share\.fullLedger/);
+        assert.equal(draftRequests, 0);
+        editablePerson.phone = "+61499999999";
+        editableEntry.amount_afn = 999;
+        return custom;
+      },
+    },
+  );
+  assert.equal(edited, true);
+  assert.equal(draftRequests, 2);
+  assert.equal(snapshot!.currencies[0].entries[0].amount, 5);
+  assert.ok(!JSON.stringify(snapshot).includes("🙏"));
+  const handoff = new URL(opens.at(-1)!);
+  assert.equal(handoff.searchParams.get("phone"), "+93700000001");
+  assert.equal(
+    handoff.searchParams.get("text"),
+    `${custom}\n\nshare.fullLedger\nhttps://example.invalid/v2/edit`,
+  );
+  globalThis.fetch = async () => new Response("", { status: 503 });
+  await shareKaataCurrenciesViaWhatsApp(person, null, statements, "en", undefined, undefined, {
+    editMessage: async () => custom,
+  });
+  assert.equal(
+    new URL(opens.at(-1)!).searchParams.get("text"),
+    `${custom}\n\nshare.billUnavailable\nshare.footer`,
+  );
+
   // Deliberately omitting a bill must never inspect ledger history, even when
   // that history is unavailable, invalid or beyond the public bill's limits.
   const historyMustStayPrivate = () => {
@@ -930,8 +1007,7 @@ async function main() {
   assert.match(balanceText, /share.youOwe.amount.*"amount":"0.01".*USD/);
   assert.match(balanceText, /share.currencySettled.*AUD/);
   assert.doesNotMatch(balanceText, /[؋$]/, "balance-only reminders use one label too");
-  assert.match(balanceText, /share.theyOwe.cta/);
-  assert.match(balanceText, /share.youOwe.cta/);
+  assert.equal(balanceText.match(/share\.balanceClosing/g)?.length, 1);
   assert.match(balanceText, /share.footer/);
   assert.doesNotMatch(balanceText, /share.billUnavailable|share.fullLedger|example.invalid/);
   assert.deepEqual(balanceStages, ["preparing", "opening"]);
@@ -949,6 +1025,8 @@ async function main() {
     new RegExp(allCodes.at(-1)!),
     "public bill section limits never shorten an intentional balance-only message",
   );
+  assert.match(new URL(opens.at(-1)!).searchParams.get("text")!, /share\.settled\.cta/);
+  assert.doesNotMatch(new URL(opens.at(-1)!).searchParams.get("text")!, /share\.balanceClosing/);
   const unreadableRows = new Proxy([] as Entry[], { get: historyMustStayPrivate });
   assert.equal(
     await shareKaataViaWhatsApp(
@@ -967,9 +1045,28 @@ async function main() {
   );
   const singleBalanceText = new URL(opens.at(-1)!).searchParams.get("text")!;
   assert.match(singleBalanceText, /share.youOwe.amount.*"amount":"0.29".*USD/);
-  assert.match(singleBalanceText, /share.youOwe.cta/);
+  assert.match(singleBalanceText, /share\.balanceClosing/);
   assert.match(singleBalanceText, /share.footer/);
   assert.doesNotMatch(singleBalanceText, /share.billUnavailable|share.fullLedger/);
+  await shareKaataViaWhatsApp(
+    { ...person, currency: "USD" },
+    -0.29,
+    null,
+    unreadableRows,
+    "en",
+    undefined,
+    undefined,
+    undefined,
+    "USD",
+    {
+      ...noBill,
+      editMessage: async (initial) => {
+        assert.equal(initial, singleBalanceText.split("\n\nshare.footer")[0]);
+        return custom;
+      },
+    },
+  );
+  assert.equal(new URL(opens.at(-1)!).searchParams.get("text"), `${custom}\n\nshare.footer`);
 
   const beforeInvalidBalance = opens.length;
   for (const invalid of [
