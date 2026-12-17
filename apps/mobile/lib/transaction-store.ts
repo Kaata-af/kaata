@@ -268,6 +268,7 @@ export function writeTransaction(
     }
     await put(db, vault, caps.owner, id, next);
     await markBackupChange(db);
+    return id;
   });
 }
 
@@ -334,16 +335,25 @@ export function receiveTransactions(
   });
 }
 
-export function nextTransaction(session: SessionSnapshot, vault: string, stockAvailable = true) {
+export function nextTransaction(
+  session: SessionSnapshot,
+  vault: string,
+  stockAvailable = true,
+  cashAvailable = true,
+) {
   return store(session, vault, "sync", async (db, caps) => {
     if (!caps.canAccessTransactions) return null;
     const row = await db.getFirstAsync<StoredTransaction>(
       `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? AND account_id IN ('',?)
         AND pending IS NOT NULL AND problem IS NULL
-        AND (?=1 OR json_type(COALESCE(sending,pending),'$.stock') IS NULL) ORDER BY rowid LIMIT 1`,
+        AND (?=1 OR json_type(COALESCE(sending,pending),'$.stock') IS NULL)
+        AND (?=1 OR (json_type(COALESCE(sending,pending),'$.bill') IS NULL
+          AND json_type(COALESCE(sending,pending),'$.payment_method') IS NULL))
+        ORDER BY rowid LIMIT 1`,
       vault,
       caps.owner,
       stockAvailable ? 1 : 0,
+      cashAvailable ? 1 : 0,
     );
     if (!row) return null;
     const state = decodeTransaction(row);

@@ -11,6 +11,7 @@ type CloudVault = { id: string; name: string; lastPushAt: number | null; pending
 type CloudVaultRow = Omit<CloudVault, "pending"> & {
   pending: number;
   transactionsPending: number;
+  cashPending: number;
   archived: number;
 };
 type BackupStatus = {
@@ -38,6 +39,8 @@ async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
                        AND b.account_id IN ('',?) AND b.pending IS NOT NULL)
                OR EXISTS (SELECT 1 FROM book_inventory b WHERE b.vault_id=v.id
                        AND b.account_id IN ('',?) AND b.pending IS NOT NULL)) AS transactionsPending,
+              EXISTS (SELECT 1 FROM book_cashbook b WHERE b.vault_id=v.id
+                       AND b.account_id IN ('',?) AND b.pending IS NOT NULL) AS cashPending,
               (EXISTS (SELECT 1 FROM event_log e WHERE e.vault_id=v.id AND e.server_acked_at IS NULL
                          AND e.tombstone_reason IS NULL)
                OR EXISTS (SELECT 1 FROM tab_links t JOIN tab_outbox o ON o.tab_id=t.tab_id AND o.vault_id=t.vault_id
@@ -58,10 +61,14 @@ async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
       session.accountId,
       session.accountId,
       session.accountId,
+      session.accountId,
     );
     // A refused or conflicting transaction still needs review on this phone.
     // A successful tally push alone cannot make its backup complete.
-    return rows.map((row) => ({ ...row, pending: row.pending || row.transactionsPending }));
+    return rows.map((row) => ({
+      ...row,
+      pending: row.pending || row.transactionsPending || row.cashPending,
+    }));
   });
 }
 
@@ -118,10 +125,10 @@ export async function syncBackupNow(): Promise<void> {
     } catch {
       failed = true;
     }
-    if (vault.transactionsPending) {
+    if (vault.transactionsPending || vault.cashPending) {
       await applyForCurrentSession(session, async () => {});
       try {
-        await syncTransactions(vault.id);
+        await syncTransactions(vault.id, !!vault.cashPending);
       } catch {
         failed = true;
       }

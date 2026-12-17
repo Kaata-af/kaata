@@ -32,6 +32,7 @@ import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
+import { receiptMethodCopy } from "../lib/receipt-method";
 import { datePresetRange, shiftLocalDay } from "../lib/tally-date-filter";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
@@ -139,6 +140,7 @@ function TransactionList({
   embedded: boolean;
   bottomClearance: number;
 }) {
+  const router = useRouter();
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const copy = transactionCopy[getLocale()];
@@ -250,6 +252,10 @@ function TransactionList({
   };
   function open(row?: BookTransaction) {
     Keyboard.dismiss();
+    if (row?.bill) {
+      router.push({ pathname: "/bill-book", params: { id: row.id } });
+      return;
+    }
     setEditor({ row });
   }
   function close(saved?: TransactionInput) {
@@ -513,7 +519,7 @@ function TransactionRow({
       <View style={s.grow}>
         <View style={[s.top, rowDir(rtl)]}>
           <Text numberOfLines={2} style={[s.title, s.grow, dir]}>
-            {copy[row.kind]}
+            {row.bill?.customer || copy[row.kind]}
           </Text>
           <Text
             numberOfLines={1}
@@ -535,6 +541,9 @@ function TransactionRow({
             </Text>
           )}
           <Text style={[s.hint, dir]}>{formatDate(transactionTime(row.date))}</Text>
+          {row.payment_method && (
+            <Text style={[s.hint, dir]}>{receiptMethodCopy[getLocale()][row.payment_method]}</Text>
+          )}
         </View>
         {!!row.note && (
           <Text numberOfLines={2} style={[s.hint, dir]}>

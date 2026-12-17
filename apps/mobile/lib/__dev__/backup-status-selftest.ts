@@ -10,6 +10,7 @@ async function main() {
     CREATE TABLE sync_state (vault_id TEXT, last_push_at INTEGER, last_pull_at INTEGER);
     CREATE TABLE book_transactions (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
     CREATE TABLE book_inventory (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
+    CREATE TABLE book_cashbook (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
     CREATE TABLE event_log (vault_id TEXT, server_acked_at INTEGER, tombstone_reason TEXT);
     CREATE TABLE tab_links (tab_id TEXT, vault_id TEXT, closed_at INTEGER);
     CREATE TABLE tab_outbox (tab_id TEXT, vault_id TEXT);
@@ -69,8 +70,13 @@ async function main() {
       },
     },
     "./transaction-sync": {
-      syncTransactions: async (vault: string) => {
+      syncTransactions: async (vault: string, includeCash: boolean) => {
         transactionCalls.push(vault);
+        if (uploads && includeCash)
+          db.prepare(
+            `UPDATE book_cashbook SET pending=NULL
+             WHERE vault_id=? AND account_id IN ('',?) AND problem IS NULL`,
+          ).run(vault, account);
         if (uploads)
           db.prepare(
             `UPDATE book_transactions SET pending=NULL
@@ -124,8 +130,12 @@ async function main() {
   db.exec("DELETE FROM book_transactions WHERE problem IS NOT NULL");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
   db.exec("INSERT INTO book_inventory VALUES ('owned','me','new product',NULL)");
-  assert.equal((await status.readBackupStatus()).cloudUpToDate,false);
+  assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
   db.exec("DELETE FROM book_inventory");
+  db.exec("INSERT INTO book_cashbook VALUES ('owned','me','count',NULL)");
+  assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
+  await status.syncBackupNow();
+  assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
   db.exec("INSERT INTO tab_outbox VALUES ('tab','joined')");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
   account = null;

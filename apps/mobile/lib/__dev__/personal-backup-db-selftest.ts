@@ -43,7 +43,10 @@ const transactionMigration = "057_book_transactions";
 const inventoryMigration = "058_book_inventory";
 const transferMigration = "059_customer_transfers";
 const receiptMigration = "060_receipt_method";
+const cashMigration = "061_book_cashbook";
 const dbSource = readFileSync(require.resolve("../db"), "utf8");
+const cashSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_cashbook [^`]+/)?.[0];
+assert.ok(cashSchema?.includes("book_cashbook_pending"));
 const settingsSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS vault_settings [^`]+/)?.[0];
 assert.ok(settingsSchema?.includes("idx_vault_settings_vault"));
 const transferSchema = dbSource.match(
@@ -101,13 +104,16 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 60) {
+function fixture(name: string, account: string | null = null, schemaVersion = 61) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
   const raw = new Database(dbPath);
   raw.exec(schema(schemaVersion));
   raw.exec(settingsSchema!);
+  if (schemaVersion < 61)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(cashMigration);
+  else raw.exec(cashSchema!);
   if (schemaVersion < 59)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(transferMigration);
   else
@@ -260,6 +266,7 @@ CREATE INDEX idx_tally_notes_relationship ON tally_notes(vault_id,relationship_i
         "./drive-backup": require("../drive-backup"),
         "./transaction-model": require("../transaction-model"),
         "./inventory-state": require("../inventory-state"),
+        "./cash-book-model": require("../cash-book-model"),
         "./db-backup": {
           PERSONAL_BACKUP_EXPORT: "kaata.personal.export.db",
           PERSONAL_BACKUP_RESTORE_STAGE: "kaata.personal.restore.db",
@@ -447,6 +454,20 @@ async function main() {
     product,
     product,
   );
+  const count = JSON.stringify({
+    id: "AFN-2026-12-15",
+    mutation_id: TARGET,
+    revision: 0,
+    kind: "day",
+    opening_minor: 0,
+    counted_minor: 2190,
+  });
+  source.sql(
+    "INSERT INTO book_cashbook(vault_id,kind,id,account_id,pending,sending) VALUES(?,'day','AFN-2026-12-15','',?,?)",
+    VAULT,
+    count,
+    count,
+  );
   const sale = JSON.stringify({
     id: INSTALL,
     mutation_id: TARGET,
@@ -540,6 +561,11 @@ async function main() {
     target.rows("SELECT pending,sending,problem FROM book_inventory"),
     [{ pending: product, sending: null, problem: "blocked" }],
     "restore preserves stock but requires review before upload",
+  );
+  assert.deepEqual(
+    target.rows("SELECT pending,sending,problem FROM book_cashbook"),
+    [{ pending: count, sending: null, problem: "blocked" }],
+    "restored cash counts retain explicit zero and need review before upload",
   );
   assert.deepEqual(
     target.rows("SELECT pending,sending,problem FROM book_transactions"),
@@ -665,6 +691,11 @@ async function main() {
   await afterTransfers.module.stagePersonalBackupRestore(await exported(beforeTransfers));
   ok(await afterTransfers.boot(), "schema58 restores without transfer metadata");
   const beforeReceipts = fixture("before-receipts", null, 59);
+  const beforeCash = fixture("before-cash", null, 60);
+  beforeCash.seed();
+  const afterCash = fixture("after-cash");
+  await afterCash.module.stagePersonalBackupRestore(await exported(beforeCash));
+  ok(await afterCash.boot(), "schema60 restores without cash counts");
   beforeReceipts.seed();
   beforeReceipts.sql(
     "UPDATE entries SET transfer_id=?,transfer_side='from' WHERE id='tally'",
@@ -1125,6 +1156,9 @@ async function main() {
   );
   for (const statement of [
     "DELETE FROM schema_migrations WHERE name='060_receipt_method'",
+    "DELETE FROM schema_migrations WHERE name='061_book_cashbook'",
+    "DROP INDEX book_cashbook_pending",
+    "DROP TABLE book_cashbook",
     "DELETE FROM schema_migrations WHERE name='059_customer_transfers'",
     "ALTER TABLE entries DROP COLUMN receipt_method",
     "ALTER TABLE tab_entries DROP COLUMN receipt_method",

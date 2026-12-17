@@ -43,7 +43,7 @@ import { EmptyState } from "../components/EmptyState";
 import { AddPage } from "../components/AddPage";
 import { HomeTabBar, homeTabClearance, homeTabCopy, type HomeTab } from "../components/HomeTabBar";
 import { DashboardPage } from "./summary";
-import { TransactionsPage } from "./transactions";
+import { CashBookPage } from "../components/CashBookPage";
 import { AllKaataResults, SearchScope } from "../components/AllKaataResults";
 import type { AllKaataSearchResult } from "../lib/all-kaata-search";
 import { NotificationBell } from "../components/NotificationInbox";
@@ -2382,11 +2382,7 @@ export default function HomeScreen() {
                 />
               ) : tab === "transactions" ? (
                 showTransactions ? (
-                  <TransactionsPage
-                    embedded
-                    key={summaryScopeKey}
-                    bottomClearance={bottomClearance}
-                  />
+                  <CashBookPage key={summaryScopeKey} bottomClearance={bottomClearance} />
                 ) : null
               ) : tab === "dashboard" ? (
                 fullBook ? (

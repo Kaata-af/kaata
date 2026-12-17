@@ -221,18 +221,21 @@ export function useTransactions(includeInventory = false) {
     async (edit: TransactionInput | "delete" | "discard", original?: BookTransaction) => {
       const session = await captureCurrentSession();
       if (!vault || !current() || !focused.current) throw new TransactionAccessError();
-      await writeTransaction(session, vault, edit, original);
+      const id = await writeTransaction(session, vault, edit, original);
       // Successful local commit is final for this form. Network failure must
       // never turn a retry of sync into another sale.
       notifyTransactions(vault);
+      // A new bill opens its receipt immediately, including when offline.
+      if (typeof edit !== "string" && edit.bill && focused.current) await load();
       if (session.jwt)
         void syncTransactions(vault)
           .then(() => {
             if (focused.current) setSyncFailed(false);
           })
           .catch(() => {});
+      return id;
     },
-    [current, vault],
+    [current, vault, load],
   );
 
   const data = current() && !unavailable ? snapshot : null;

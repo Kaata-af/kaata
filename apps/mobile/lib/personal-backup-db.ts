@@ -27,6 +27,7 @@ import {
 import { buildLocalAccountId } from "./trust/account-id";
 import { decodeTransaction, type StoredTransaction } from "./transaction-model";
 import { decodeInventory, type StoredInventory } from "./inventory-state";
+import { decodeCash, type StoredCash } from "./cash-book-model";
 export type PersonalBackupErrorCode =
   | "ownership"
   | "ownershipUnavailable"
@@ -57,6 +58,7 @@ const TRANSACTION_SCHEMA = "057_book_transactions";
 const INVENTORY_SCHEMA = "058_book_inventory";
 const TRANSFER_SCHEMA = "059_customer_transfers";
 const RECEIPT_SCHEMA = "060_receipt_method";
+const CASH_SCHEMA = "061_book_cashbook";
 const TRANSFER_TRIGGER = "immutable_transfer_entry";
 const TRANSFER_INDEX = "idx_customer_transfer_side";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -72,6 +74,7 @@ const TABLES = new Set([
   "tally_media_outbox",
   "book_transactions",
   "book_inventory",
+  "book_cashbook",
   "event_log",
   "vaults",
   "vault_members_mirror",
@@ -372,6 +375,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasInventory = migrations.some((row) => row.name === INVENTORY_SCHEMA);
   const hasTransfers = migrations.some((row) => row.name === TRANSFER_SCHEMA);
   const hasReceipts = migrations.some((row) => row.name === RECEIPT_SCHEMA);
+  const hasCash = migrations.some((row) => row.name === CASH_SCHEMA);
   const expectedMigrations =
     51 +
     [
@@ -384,6 +388,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasInventory,
       hasTransfers,
       hasReceipts,
+      hasCash,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -396,6 +401,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasInventory && !hasTransactions) ||
     (hasTransfers && !hasInventory) ||
     (hasReceipts && !hasTransfers) ||
+    (hasCash && !hasReceipts) ||
+    names.has("book_cashbook") !== hasCash ||
     names.has("book_inventory") !== hasInventory ||
     names.has("book_transactions") !== hasTransactions ||
     names.has("tally_media_outbox") !== hasMedia ||
@@ -456,6 +463,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
         (row) => hasTransfers || (row.name !== TRANSFER_TRIGGER && row.name !== TRANSFER_INDEX),
       )
       .filter((row) => hasInventory || row.tbl_name !== "book_inventory")
+      .filter((row) => hasCash || row.tbl_name !== "book_cashbook")
       .filter((row) => hasTransactions || row.tbl_name !== "book_transactions")
       .filter((row) => hasMedia || row.tbl_name !== "tally_media_outbox")
       .filter((row) => hasTallyNotes || row.tbl_name !== "tally_notes")
@@ -476,7 +484,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasTransactions || name !== TRANSACTION_SCHEMA)
           .filter((name) => hasInventory || name !== INVENTORY_SCHEMA)
           .filter((name) => hasTransfers || name !== TRANSFER_SCHEMA)
-          .filter((name) => hasReceipts || name !== RECEIPT_SCHEMA),
+          .filter((name) => hasReceipts || name !== RECEIPT_SCHEMA)
+          .filter((name) => hasCash || name !== CASH_SCHEMA),
       )
     )
       fail("unsupported");
@@ -586,6 +595,16 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     if (hasMedia && (await count(db, "tally_media_outbox"))) fail("invalid");
     if (hasTransactions) {
       const owner = (await meta(db)).get("account_id") || "";
+      if (hasCash) {
+        for (const row of await db.getAllAsync<StoredCash>("SELECT * FROM book_cashbook")) {
+          try {
+            decodeCash(row);
+          } catch {
+            fail("invalid");
+          }
+          if (row.account_id !== "" && row.account_id !== owner) fail("invalid");
+        }
+      }
       if (hasInventory) {
         for (const row of await db.getAllAsync<StoredInventory>("SELECT * FROM book_inventory")) {
           try {
@@ -735,6 +754,7 @@ async function assertLedgerScope(db: DB, accountId: string | null): Promise<void
     "tally_notes",
     "book_transactions",
     "book_inventory",
+    "book_cashbook",
     "event_log",
     "shop_profile",
     "tab_links",
@@ -792,6 +812,10 @@ async function pruneJoinedVaults(
   if (names.has("book_inventory"))
     pending.push(
       "EXISTS (SELECT 1 FROM book_inventory b WHERE b.vault_id=v.id AND b.pending IS NOT NULL)",
+    );
+  if (names.has("book_cashbook"))
+    pending.push(
+      "EXISTS (SELECT 1 FROM book_cashbook b WHERE b.vault_id=v.id AND b.pending IS NOT NULL)",
     );
   if (names.has("book_transactions"))
     pending.push(
@@ -984,6 +1008,7 @@ async function assertEmpty(db: DB, exporting = false): Promise<void> {
     "tally_notes",
     "book_transactions",
     "book_inventory",
+    "book_cashbook",
     "tab_links",
     "tab_entries",
     "tab_outbox",
@@ -1110,6 +1135,10 @@ async function sanitize(db: DB, target?: Meta): Promise<void> {
       await db.execAsync(
         "UPDATE book_inventory SET sending=NULL, problem=COALESCE(problem,'blocked') WHERE pending IS NOT NULL;",
       );
+    if (names.has("book_cashbook"))
+      await db.execAsync(
+        "UPDATE book_cashbook SET sending=NULL, problem=COALESCE(problem,'blocked') WHERE pending IS NOT NULL;",
+      );
     for (const key of TARGET_META) {
       const value = target.get(key);
       if (value !== undefined) await setMeta(db, key, value);
@@ -1206,6 +1235,7 @@ export async function createPersonalBackupSnapshot(
           (await count(source, "event_log")) +
           (await count(source, "book_transactions")) +
           (await count(source, "book_inventory")) +
+          (await count(source, "book_cashbook")) +
           (await count(source, "entries")) +
           (await count(source, "relationships"));
         await SQLite.backupDatabaseAsync({ sourceDatabase: source, destDatabase: copy! });
@@ -1215,6 +1245,7 @@ export async function createPersonalBackupSnapshot(
           (await count(copy!, "event_log")) +
             (await count(copy!, "book_transactions")) +
             (await count(copy!, "book_inventory")) +
+            (await count(copy!, "book_cashbook")) +
             (await count(copy!, "entries")) +
             (await count(copy!, "relationships")) <
           before
@@ -1235,6 +1266,16 @@ export async function createPersonalBackupSnapshot(
           );
           await copy!.runAsync(
             "UPDATE book_inventory SET pending=NULL,sending=NULL,problem=NULL,account_id='',event_id=NULL,prior='[]' WHERE account_id NOT IN ('',?)",
+            accountId ?? "",
+          );
+        }
+        if ((await tables(copy!)).has("book_cashbook")) {
+          await copy!.runAsync(
+            "DELETE FROM book_cashbook WHERE confirmed IS NULL AND account_id NOT IN ('',?)",
+            accountId ?? "",
+          );
+          await copy!.runAsync(
+            "UPDATE book_cashbook SET pending=NULL,sending=NULL,problem=NULL,account_id='' WHERE account_id NOT IN ('',?)",
             accountId ?? "",
           );
         }

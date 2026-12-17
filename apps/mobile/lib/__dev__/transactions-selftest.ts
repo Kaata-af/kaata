@@ -101,6 +101,7 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     "../lib/format": { formatDate: String },
     "../lib/i18n": { getLocale: () => locale, t: String },
     "../lib/ledger-events": { useLedgerRefresh: () => {} },
+    "../lib/receipt-method": require("../receipt-method"),
     "../lib/tally-date-filter": require("../tally-date-filter"),
     "../lib/tokens": { radius: {}, space: { lg: 16 }, TOUCH_MIN: 44, typography: {} },
     "../lib/transaction-copy": { transactionCopy },
@@ -311,6 +312,18 @@ async function main() {
   assert.equal(formatTransactionAmount(BigInt("9007199254740993")), "90,071,992,547,409.93");
   assert.equal(transactionDay(transactionTime(sale.date)), sale.date);
   assert.deepEqual(transactionSearch([example], "food ۰٫۲۹", transactionCopy.en), [example]);
+  const receipt = {
+    ...example,
+    bill: {
+      customer: "Samira",
+      items: [{ name: "Tea", qty_milli: 1000, unit_minor: 29 }],
+      discount_minor: 0,
+      paid_minor: 0,
+    },
+  };
+  assert.deepEqual(transactionSearch([example, receipt], "samira tea", transactionCopy.en), [
+    receipt,
+  ]);
   for (const invalid of [
     { amount_minor: -1 },
     { amount_minor: 0 },
@@ -457,6 +470,7 @@ async function main() {
           const after = Number(new URL(url).searchParams.get("after"));
           return Response.json({
             can_access_transactions: true,
+            supports_cashbook: true,
             transactions: remote && remote.revision > after ? [remote] : [],
             has_more: false,
             permissions: ["entry.create", "entry.amend", "entry.delete"],
@@ -482,8 +496,9 @@ async function main() {
     await assert.rejects(write({ ...sale, currency: "XAU" }));
     await assert.rejects(store.readTransactions(session, vault, true));
     gold = true;
-    await write(sale);
+    const transactionId = await write(sale);
     const [first] = await rows();
+    assert.equal(transactionId, first.id, "The receipt should open the exact saved sale");
     assert.equal(first.status, "pending");
     assert.equal(
       sql.prepare("SELECT value FROM app_meta WHERE key='book_transactions_changes'").get()?.value,

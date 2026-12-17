@@ -342,6 +342,63 @@ async function printToTarget(html: string, fileName: string): Promise<File> {
   return printed;
 }
 
+/** One itemized sale. No customer ledger history, staff notes or internal IDs. */
+export async function renderBillPdf(
+  bill: {
+    locale: LocaleCode;
+    shop: string;
+    title: string;
+    number: string;
+    date: string;
+    currency: string;
+    customerLabel: string;
+    customer: string;
+    columns: string[];
+    items: { name: string; quantity: string; price: string; amount: string }[];
+    totals: { label: string; value: string; strong?: boolean }[];
+  },
+  fileName: string,
+): Promise<File> {
+  const head = masthead({
+    brand: bill.shop,
+    docTitle: bill.title,
+    meta: [code(bill.number), isolated(bill.date), code(bill.currency)],
+  });
+  const columns = bill.columns
+    .map((label, i) => `<th class="${i ? "n" : ""}">${esc(label)}</th>`)
+    .join("");
+  const items = bill.items
+    .map(
+      (item) => `<tr>
+    <td style="overflow-wrap:anywhere">${isolated(item.name)}</td>
+    <td class="n">${num(esc(item.quantity))}</td>
+    <td class="n">${num(esc(item.price))}</td>
+    <td class="n amount">${num(esc(item.amount))}</td>
+  </tr>`,
+    )
+    .join("");
+  const totals = bill.totals
+    .map(
+      ({ label, value, strong }) =>
+        `<tr style="font-weight:${strong ? 700 : 400}"><td>${isolated(label)}</td><td class="n">${num(esc(value))}</td></tr>`,
+    )
+    .join("");
+  return printToTarget(
+    htmlShell({
+      locale: bill.locale,
+      fontCss: await vazirmatnCss(),
+      title: bill.title + " " + bill.number,
+      body: `${head}<main class="content">
+      <div class="partyRow"><span class="partyLabel">${esc(bill.customerLabel)}</span>
+      <strong style="overflow-wrap:anywhere">${isolated(bill.customer)}</strong></div>
+      <table class="section"><thead><tr>${columns}</tr></thead><tbody>${items}</tbody></table>
+      <table class="section" style="width:60%;margin-inline-start:auto;break-inside:avoid"><tbody>${totals}</tbody></table>
+    </main>`,
+    }),
+    fileName,
+  );
+}
+
 type EvidenceKey = (typeof EVIDENCE_KEYS)[number];
 
 // Evidence values that are machine identifiers, UTC stamps or record numbers.

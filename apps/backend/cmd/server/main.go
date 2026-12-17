@@ -634,6 +634,9 @@ func main() {
 		const transactions = "/v1/vaults/{vault_id}/transactions"
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(transactions, syncH.BookTransactions)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(transactions+"/{id}", syncH.BookTransactions)
+		const cashbook = "/v1/vaults/{vault_id}/cashbook"
+		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(cashbook, syncH.Cashbook)
+		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(cashbook+"/{kind}/{id}", syncH.Cashbook)
 		const inventory = "/v1/vaults/{vault_id}/inventory"
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(inventory, syncH.Inventory)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(inventory+"/{kind}/{id}", syncH.Inventory)

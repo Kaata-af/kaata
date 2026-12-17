@@ -1,0 +1,227 @@
+import { useRef, useState } from "react";
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import type { CashDay } from "../lib/cash-book";
+import { cashCopy } from "../lib/cash-copy";
+import { parseCount, previewCount, sameCountBasis } from "../lib/cash-count";
+import { colors } from "../lib/colors";
+import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { formatDate } from "../lib/format";
+import { getLocale, t } from "../lib/i18n";
+import { fromMinorUnits } from "../lib/money";
+import { space, typography } from "../lib/tokens";
+import { transactionCopy } from "../lib/transaction-copy";
+import { formatTransactionAmount, transactionTime } from "../lib/transaction-view";
+import { Button } from "./Button";
+import { FormField, LTR_INPUT } from "./FormField";
+import { ProtectedModal } from "./ProtectedModal";
+import { ScreenHeader } from "./SettingsScreen";
+import { SheetSurface } from "./SheetSurface";
+import { useSheetMotionPreference } from "./SheetBackdrop";
+
+export function CashLine({
+  label,
+  value,
+  emphasis,
+  signed,
+}: {
+  label: string;
+  value: bigint;
+  emphasis?: boolean;
+  signed?: boolean;
+}) {
+  const rtl = useIsRTL();
+  return (
+    <View style={[s.row, rowDir(rtl)]}>
+      <Text style={[emphasis ? s.emphasis : s.label, textDir(rtl)]}>{label}</Text>
+      <Text
+        style={[
+          s.value,
+          signed &&
+            value !== BigInt(0) && {
+              color: value > 0 ? colors.collectText : colors.payText,
+            },
+        ]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+      >
+        {ltrIsolate((signed && value > 0 ? "+" : "") + formatTransactionAmount(value))}
+      </Text>
+    </View>
+  );
+}
+
+export function Difference({ value, warning }: { value: bigint; warning: boolean }) {
+  const c = cashCopy[getLocale()];
+  return (
+    <CashLine
+      label={warning ? c.tentative : value === BigInt(0) ? c.exact : value > 0 ? c.over : c.short}
+      value={value}
+      emphasis
+      signed
+    />
+  );
+}
+
+const inputText = (n: number | null) => (n === null ? "" : String(fromMinorUnits(n)));
+
+export function CashCount({
+  day,
+  currency,
+  save,
+  close,
+  warning,
+  firstField,
+}: {
+  day: CashDay;
+  currency: string;
+  warning: boolean;
+  firstField: "opening" | "counted";
+  save: (opening: number | null, counted: number | null, original: CashDay) => Promise<void>;
+  close: () => void;
+}) {
+  const c = cashCopy[getLocale()];
+  const rtl = useIsRTL(),
+    dir = textDir(rtl);
+  const [initial] = useState(day);
+  const [opening, setOpening] = useState(() => inputText(initial.explicitOpening));
+  const [count, setCount] = useState(() => inputText(initial.counted));
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
+  const start = parseCount(opening),
+    actual = parseCount(count);
+  const valid = start !== undefined && actual !== undefined;
+  const unchanged = initial.explicitOpening === start && initial.counted === actual;
+  const stale = !sameCountBasis(initial, day);
+  const preview = valid ? previewCount(initial, start, actual) : null;
+  const inferred = preview?.inferred;
+  const reduced = useSheetMotionPreference();
+  const leave = () => {
+    if (!writing.current) close();
+  };
+
+  async function submit() {
+    if (!valid || writing.current || stale || (unchanged && !initial.problem)) return;
+    writing.current = true;
+    Keyboard.dismiss();
+    setBusy(true);
+    setError(false);
+    try {
+      await save(start, actual, initial);
+      close();
+    } catch {
+      setError(true);
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={leave}>
+      <SheetSurface fullScreen style={s.page}>
+        <ScreenHeader title={c.count} onBack={leave} isRTL={rtl} backDisabled={busy} />
+        <KeyboardAvoidingView
+          style={s.grow}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
+            <Text style={[s.emphasis, dir]}>
+              {formatDate(transactionTime(initial.date))} {ltrIsolate(currency)}
+            </Text>
+            <FormField
+              label={c.opening}
+              keyboardType="decimal-pad"
+              maxLength={22}
+              autoFocus={firstField === "opening"}
+              editable={!busy}
+              placeholder={
+                initial.noBaseline || initial.carry === null
+                  ? "—"
+                  : formatTransactionAmount(initial.carry)
+              }
+              value={opening}
+              onChangeText={setOpening}
+              error={start === undefined ? c.invalid : null}
+              style={LTR_INPUT}
+            />
+            {!opening && initial.noBaseline && <Text style={[s.hint, dir]}>{c.noOpening}</Text>}
+            <View style={s.group}>
+              {preview && <CashLine label={c.net} value={preview.net} signed />}
+              {preview && preview.expected !== null && (
+                <CashLine label={c.expected} value={preview.expected} emphasis />
+              )}
+            </View>
+            <FormField
+              label={c.counted}
+              keyboardType="decimal-pad"
+              maxLength={22}
+              autoFocus={firstField === "counted"}
+              editable={!busy}
+              placeholder="—"
+              value={count}
+              onChangeText={setCount}
+              error={actual === undefined ? c.invalid : null}
+              style={LTR_INPUT}
+            />
+            <Text style={[s.hint, dir]}>{c.countedHint}</Text>
+            {preview && preview.difference !== null && (
+              <Difference value={preview.difference} warning={warning || stale} />
+            )}
+            {inferred != null && (
+              <View style={s.group}>
+                <CashLine label={c.reverse} value={inferred} emphasis />
+                {inferred >= 0 && inferred <= 999999999999 && (
+                  <Button
+                    variant="secondary"
+                    label={c.useOpening}
+                    disabled={busy}
+                    onPress={() => setOpening(inputText(Number(inferred)))}
+                  />
+                )}
+              </View>
+            )}
+            {warning && <Text style={[s.hint, dir]}>{c.warning}</Text>}
+            {(stale || error) && !busy && (
+              <Text accessibilityLiveRegion="polite" style={[s.error, dir]}>
+                {stale ? c.changed : transactionCopy[getLocale()].saveFailed}
+              </Text>
+            )}
+          </ScrollView>
+          <View style={s.footer}>
+            <Button
+              size="hero"
+              fullWidth
+              loading={busy}
+              disabled={stale || !valid || (unchanged && !initial.problem)}
+              label={t("entry.save")}
+              onPress={submit}
+            />
+          </View>
+        </KeyboardAvoidingView>
+      </SheetSurface>
+    </ProtectedModal>
+  );
+}
+
+const s = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.bgDefault },
+  grow: { flex: 1 },
+  form: { padding: space.lg, gap: space.sm },
+  footer: { padding: space.lg },
+  row: { alignItems: "center", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" },
+  label: { ...typography.body, color: colors.textSubtle, flexShrink: 1 },
+  value: { ...typography.numRow, color: colors.textDefault, maxWidth: "100%" },
+  emphasis: { ...typography.labelBold, color: colors.textEmphasis, flexShrink: 1 },
+  hint: { ...typography.bodySm, color: colors.textSubtle },
+  error: { ...typography.body, color: colors.danger },
+  group: { gap: space.sm, paddingVertical: space.md },
+});

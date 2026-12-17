@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/auth"
+	"github.com/matee/kaata-backend/internal/credit"
 	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
@@ -30,24 +31,31 @@ var (
 )
 
 type transactionFields struct {
-	Kind        string `json:"kind"`
-	AmountMinor int64  `json:"amount_minor"`
-	Currency    string `json:"currency"`
-	Date        string `json:"date"`
-	Category    string `json:"category"`
-	Note        string `json:"note"`
+	Kind          string `json:"kind"`
+	AmountMinor   int64  `json:"amount_minor"`
+	Currency      string `json:"currency"`
+	Date          string `json:"date"`
+	Category      string `json:"category"`
+	Note          string `json:"note"`
+	PaymentMethod string `json:"payment_method,omitempty"`
 }
 
 type transactionChange struct {
-	MutationID string     `json:"mutation_id"`
-	Deleted    bool       `json:"deleted"`
-	Stock      stockLines `json:"stock,omitempty"`
+	MutationID string           `json:"mutation_id"`
+	Deleted    bool             `json:"deleted"`
+	Stock      stockLines       `json:"stock,omitempty"`
+	Bill       *transactionBill `json:"bill,omitempty"`
 	transactionFields
 }
 
 func (c transactionChange) equal(other transactionChange) bool {
 	return c.MutationID == other.MutationID && c.Deleted == other.Deleted &&
-		c.transactionFields == other.transactionFields && slices.Equal(c.Stock, other.Stock)
+		c.sameDetails(other)
+}
+
+func (c transactionChange) sameDetails(other transactionChange) bool {
+	return c.transactionFields == other.transactionFields && slices.Equal(c.Stock, other.Stock) &&
+		c.Bill.equal(other.Bill)
 }
 
 type transactionInput struct {
@@ -63,6 +71,7 @@ type bookTransaction struct {
 
 type transactionPage struct {
 	CanAccessTransactions bool              `json:"can_access_transactions"`
+	SupportsCashbook      bool              `json:"supports_cashbook"`
 	Transactions          []bookTransaction `json:"transactions"`
 	Permissions           []string          `json:"permissions"`
 	HasMore               bool              `json:"has_more"`
@@ -72,6 +81,10 @@ type transactionPage struct {
 // amounts and partial edits that might silently erase fields. Fields is local
 // to each caller and consumed here.
 func decodeBookObject(raw []byte, fields map[string]any, optional ...string) bool {
+	return decodeBookFields(raw, fields, nil, optional...)
+}
+
+func decodeBookFields(raw []byte, fields map[string]any, nullable []string, optional ...string) bool {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if token, err := d.Token(); !utf8.Valid(raw) || err != nil || token != json.Delim('{') {
 		return false
@@ -81,7 +94,7 @@ func decodeBookObject(raw []byte, fields map[string]any, optional ...string) boo
 		key, ok := token.(string)
 		var value json.RawMessage
 		if err != nil || !ok || fields[key] == nil || d.Decode(&value) != nil ||
-			string(value) == "null" || json.Unmarshal(value, fields[key]) != nil {
+			(string(value) == "null" && !slices.Contains(nullable, key)) || json.Unmarshal(value, fields[key]) != nil {
 			return false
 		}
 		delete(fields, key)
@@ -95,13 +108,16 @@ func decodeBookObject(raw []byte, fields map[string]any, optional ...string) boo
 
 func parseTransaction(raw []byte) (transactionInput, bool) {
 	var in transactionInput
+	var method json.RawMessage
 	fields := map[string]any{
 		"base_revision": &in.BaseRevision, "mutation_id": &in.MutationID,
 		"kind": &in.Kind, "amount_minor": &in.AmountMinor, "currency": &in.Currency,
 		"date": &in.Date, "category": &in.Category, "note": &in.Note, "deleted": &in.Deleted,
-		"stock": &in.Stock,
+		"stock": &in.Stock, "bill": &in.Bill, "payment_method": &method,
 	}
-	if !decodeBookObject(raw, fields, "stock") {
+	if !decodeBookObject(raw, fields, "stock", "bill", "payment_method") ||
+		(method != nil && (json.Unmarshal(method, &in.PaymentMethod) != nil || !credit.ValidReceiptMethod(in.PaymentMethod))) ||
+		(in.Bill != nil && (in.Kind != "sale" || !in.Bill.matches(in.AmountMinor))) {
 		return in, false
 	}
 	switch in.Kind {
@@ -149,7 +165,7 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 			after = n
 		}
 	case http.MethodPut:
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 24<<10))
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 		in, valid := parseTransaction(raw)
 		if !ledgerUUID(id) || err != nil || !valid {
 			httpx.ErrorCode(w, http.StatusBadRequest, "invalid_transaction", "invalid transaction")
@@ -161,7 +177,15 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.svc.bookTransactions(r.Context(), vault, claims.AccountID, claims.InstallID, id, after, input)
+	writeTransactionResponse(w, result, err)
+}
+
+func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
 	switch {
+	case errors.Is(err, errCashbookConflict):
+		httpx.ErrorCode(w, http.StatusConflict, "cashbook_conflict", err.Error())
+	case errors.Is(err, errInventoryParentMissing):
+		httpx.ErrorCode(w, http.StatusNotFound, "tally_missing", err.Error())
 	case errors.Is(err, gold.ErrRequired):
 		httpx.ErrorCode(w, http.StatusForbidden, gold.RequiredCode, err.Error())
 	case errors.Is(err, errStockProductMissing):
@@ -181,8 +205,30 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) bookTransactions(ctx context.Context, vault, account, device, id string, after int64, input *transactionInput) (any, error) {
-	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	var required string
 	if input != nil {
+		required = rolepolicy.EntryAmend
+		if input.Deleted {
+			required = rolepolicy.EntryDelete
+		} else if input.BaseRevision == 0 {
+			required = rolepolicy.EntryCreate
+		}
+	}
+	return s.withTransactionAccess(ctx, vault, account, device, required, func(tx pgx.Tx, permissions []string) (any, bool, error) {
+		if input == nil {
+			page, err := readTransactions(ctx, tx, vault, after, permissions)
+			return page, false, err
+		}
+		return saveTransaction(ctx, tx, vault, account, id, *input)
+	})
+}
+
+// Both streams share a single admission path so a grant cannot change
+// between the role check and a daily count or transaction write.
+func (s *Service) withTransactionAccess(ctx context.Context, vault, account, device, required string,
+	work func(pgx.Tx, []string) (any, bool, error)) (any, error) {
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	if required != "" {
 		opts = pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
 	}
 	tx, err := s.pool.BeginTx(ctx, opts)
@@ -190,7 +236,7 @@ func (s *Service) bookTransactions(ctx context.Context, vault, account, device, 
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	permissions, err := bookPermissions(ctx, tx, vault, account, device, input != nil)
+	permissions, err := bookPermissions(ctx, tx, vault, account, device, required != "")
 	if err != nil {
 		return nil, err
 	}
@@ -199,22 +245,10 @@ func (s *Service) bookTransactions(ctx context.Context, vault, account, device, 
 	} else if !allowed {
 		return nil, errTransactionDenied
 	}
-	var result any
-	var changed bool
-	if input == nil {
-		result, err = readTransactions(ctx, tx, vault, after, permissions)
-	} else {
-		required := rolepolicy.EntryAmend
-		if input.Deleted {
-			required = rolepolicy.EntryDelete
-		} else if input.BaseRevision == 0 {
-			required = rolepolicy.EntryCreate
-		}
-		if !slices.Contains(permissions, required) {
-			return nil, errTransactionDenied
-		}
-		result, changed, err = saveTransaction(ctx, tx, vault, account, id, *input)
+	if required != "" && !slices.Contains(permissions, required) {
+		return nil, errTransactionDenied
 	}
+	result, changed, err := work(tx, permissions)
 	if err != nil {
 		return nil, err
 	}
@@ -283,15 +317,15 @@ func bookPermissions(ctx context.Context, tx pgx.Tx, vault, account, device stri
 }
 
 const transactionColumns = `id::text, revision, mutation_id::text, kind, amount_minor, currency,
- to_char(occurred_on, 'YYYY-MM-DD'), category, note, deleted, stock`
+ to_char(occurred_on, 'YYYY-MM-DD'), category, note, deleted, stock, COALESCE(payment_method,''), bill`
 
 func (v *bookTransaction) columns() []any {
 	return []any{&v.ID, &v.Revision, &v.MutationID, &v.Kind, &v.AmountMinor, &v.Currency,
-		&v.Date, &v.Category, &v.Note, &v.Deleted, &v.Stock}
+		&v.Date, &v.Category, &v.Note, &v.Deleted, &v.Stock, &v.PaymentMethod, &v.Bill}
 }
 
 func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string) (transactionPage, error) {
-	page := transactionPage{CanAccessTransactions: true, Transactions: []bookTransaction{}, Permissions: permissions}
+	page := transactionPage{CanAccessTransactions: true, SupportsCashbook: true, Transactions: []bookTransaction{}, Permissions: permissions}
 	rows, err := tx.Query(ctx, `SELECT `+transactionColumns+` FROM book_transactions
  WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`,
 		vault, after, transactionPageSize+1)
@@ -333,6 +367,18 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 		}
 		input.Stock = current.Stock
 	}
+	if err == nil {
+		if input.PaymentMethod == "" {
+			input.PaymentMethod = current.PaymentMethod
+		}
+		if current.Bill != nil && input.Bill == nil {
+			if current.Kind != input.Kind || current.Currency != input.Currency ||
+				current.AmountMinor != input.AmountMinor || !slices.Equal(current.Stock, input.Stock) {
+				return bookTransaction{}, false, errTransactionConflict
+			}
+			input.Bill = current.Bill
+		}
+	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		if input.BaseRevision != 0 || input.Deleted {
@@ -347,7 +393,7 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 		return current, false, nil
 	case current.Deleted || current.Revision != input.BaseRevision:
 		return bookTransaction{}, false, errTransactionConflict
-	case input.Deleted && (current.transactionFields != input.transactionFields || !slices.Equal(current.Stock, input.Stock)):
+	case input.Deleted && !current.sameDetails(input.transactionChange):
 		// Deletion alone never grants the ability to alter the amount.
 		return bookTransaction{}, false, errTransactionConflict
 	}
@@ -380,12 +426,12 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 	}
 	saved := bookTransaction{ID: id, transactionChange: input.transactionChange}
 	err = tx.QueryRow(ctx, `INSERT INTO book_transactions (
- vault_id,revision,id,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted,stock)
+ vault_id,revision,id,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted,stock,payment_method,bill)
  VALUES ($1::uuid,(SELECT COALESCE(MAX(revision),0)+1 FROM book_transactions WHERE vault_id=$1::uuid),
- $2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8,$9::text::date,$10,$11,$12,$13::jsonb)
+ $2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8,$9::text::date,$10,$11,$12,$13::jsonb,NULLIF($14,''),$15::jsonb)
  ON CONFLICT (vault_id,mutation_id) DO NOTHING RETURNING revision`, vault, id, input.BaseRevision,
 		input.MutationID, account, input.Kind, input.AmountMinor, input.Currency, input.Date,
-		input.Category, input.Note, input.Deleted, input.Stock).Scan(&saved.Revision)
+		input.Category, input.Note, input.Deleted, input.Stock, input.PaymentMethod, input.Bill).Scan(&saved.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bookTransaction{}, false, errTransactionConflict
 	}

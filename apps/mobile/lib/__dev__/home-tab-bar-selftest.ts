@@ -6,9 +6,9 @@ import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 const tabs = ["home", "search", "add", "transactions", "dashboard", "profile"] as const;
 type Tab = (typeof tabs)[number];
 const labels = {
-  en: ["Home", "Search", "Add", "Income & expenses", "Dashboard", "Profile"],
-  fa: ["خانه", "جستجو", "افزودن", "دخل و خرچ", "داشبورد", "پروفایل"],
-  ps: ["کور", "لټون", "زیاتول", "عاید او لګښتونه", "ډشبورډ", "پروفایل"],
+  en: ["Home", "Search", "Add", "Cash book", "Dashboard", "Profile"],
+  fa: ["خانه", "جستجو", "افزودن", "دفتر نقدی", "داشبورد", "پروفایل"],
+  ps: ["کور", "لټون", "زیاتول", "د نغدو کتاب", "ډشبورډ", "پروفایل"],
 };
 const icons = ["home", "search", "add-circle", "wallet", "stats-chart", "person-circle"];
 

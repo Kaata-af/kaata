@@ -10,16 +10,19 @@ export function ReceiptMethodPicker({
   value,
   onChange,
   disabled,
+  transaction,
 }: {
   value: ReceiptMethod | null;
   onChange: (method: ReceiptMethod | null) => void;
   disabled: boolean;
+  /** Existing transaction methods can be corrected, never silently erased. */
+  transaction?: { label: string; hint: string };
 }) {
   const rtl = useIsRTL();
   const c = receiptMethodCopy[getLocale()];
   return (
     <View style={styles.field}>
-      <Text style={[styles.label, textDir(rtl)]}>{c.label}</Text>
+      <Text style={[styles.label, textDir(rtl)]}>{transaction?.label ?? c.label}</Text>
       <View style={[styles.row, rowDir(rtl)]}>
         {receiptMethods.map((method) => {
           const selected = value === method;
@@ -27,24 +30,32 @@ export function ReceiptMethodPicker({
             <Pressable
               key={method}
               disabled={disabled}
-              onPress={() => onChange(selected ? null : method)}
+              onPress={() => onChange(selected && !transaction ? null : method)}
               accessibilityRole="button"
               accessibilityState={{ selected, disabled }}
               accessibilityLabel={c[method]}
               style={[
                 styles.choice,
                 rowDir(rtl),
-                selected && styles.selected,
+                selected && (transaction ? styles.selectedMethod : styles.selected),
                 disabled && styles.disabled,
               ]}
             >
-              {selected && <Ionicons name="checkmark" size={16} color={colors.collectText} />}
-              <Text style={[styles.text, selected && styles.active]}>{c[method]}</Text>
+              {selected && (
+                <Ionicons
+                  name="checkmark"
+                  size={16}
+                  color={transaction ? colors.textEmphasis : colors.collectText}
+                />
+              )}
+              <Text style={[styles.text, selected && !transaction && styles.active]}>
+                {c[method]}
+              </Text>
             </Pressable>
           );
         })}
       </View>
-      <Text style={[styles.hint, textDir(rtl)]}>{c.hint}</Text>
+      <Text style={[styles.hint, textDir(rtl)]}>{transaction?.hint ?? c.hint}</Text>
     </View>
   );
 }
@@ -65,6 +76,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   selected: { backgroundColor: colors.collectBg, borderColor: colors.collectStrong },
+  selectedMethod: { backgroundColor: colors.bgMuted, borderColor: colors.textEmphasis },
   disabled: { opacity: 0.55 },
   text: { ...typography.body, color: colors.textDefault, textAlign: "center", flexShrink: 1 },
   active: { color: colors.collectText },

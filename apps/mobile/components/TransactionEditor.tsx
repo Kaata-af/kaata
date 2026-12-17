@@ -17,7 +17,9 @@ import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { fromMinorUnits, parseAmountInput, toMinorUnits } from "../lib/money";
 import { proCopy } from "../lib/pro-copy";
-import { isMetal } from "../lib/receipt-method";
+import { isMetal, receiptMethodCopy } from "../lib/receipt-method";
+import { cashCopy } from "../lib/cash-copy";
+import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import type { BookTransaction, TransactionInput, useTransactions } from "../lib/transactions";
@@ -53,6 +55,9 @@ function TransactionDetails({ row, products }: { row: TransactionInput; products
         {copy[row.kind]} {ltrIsolate(amount + " " + row.currency)}
       </Text>
       <Text style={[s.body, dir]}>{formatDate(transactionTime(row.date))}</Text>
+      {row.payment_method && (
+        <Text style={[s.body, dir]}>{receiptMethodCopy[getLocale()][row.payment_method]}</Text>
+      )}
       {!!row.stock?.length && (
         <StockSummary items={row.stock} products={products} currency={row.currency} />
       )}
@@ -65,12 +70,14 @@ function TransactionDetails({ row, products }: { row: TransactionInput; products
 export function TransactionEditor(props: {
   book: ReturnType<typeof useTransactions>;
   original?: BookTransaction;
+  cashEntry?: { kind: "sale" | "expense"; date: string };
   currency: string;
   enabled: readonly string[];
   close: (saved?: TransactionInput) => void;
 }) {
   const { book, original, enabled, close } = props;
   const copy = transactionCopy[getLocale()];
+  const cash = cashCopy[getLocale()];
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const calendar = useCalendar();
@@ -80,14 +87,16 @@ export function TransactionEditor(props: {
   // never retarget this editor to a newer revision without the user's consent.
   const [start] = useState(() => ({
     currency: original?.currency ?? props.currency,
-    date: original?.date ?? transactionDay(Date.now()),
+    date: original?.date ?? props.cashEntry?.date ?? transactionDay(Date.now()),
     amount: original ? String(fromMinorUnits(original.amount_minor)) : "",
     category: original?.category ?? "",
     note: original?.note ?? "",
-    kind: original?.kind ?? "sale",
+    kind: original?.kind ?? props.cashEntry?.kind ?? "sale",
+    method: original ? original.payment_method : ("cash" as const),
   }));
   const [amount, setAmount] = useState(start.amount);
   const [kind, setKind] = useState<Kind>(start.kind);
+  const [method, setMethod] = useState(start.method);
   const [currency, setCurrency] = useState(start.currency);
   const [day, setDay] = useState(start.date);
   const [category, setCategory] = useState(start.category);
@@ -116,11 +125,20 @@ export function TransactionEditor(props: {
   const locked =
     lockedMetal || (lockedStock && (kind !== start.kind || currency !== start.currency));
   const deletable = original && book.canDelete && !removed && !lockedStock;
-  const title = !original ? copy.create : editable ? copy.edit : copy.details;
+  const title = props.cashEntry
+    ? isIncome(kind)
+      ? cash.cashIn
+      : cash.cashOut
+    : !original
+      ? copy.create
+      : editable
+        ? copy.edit
+        : copy.details;
   const dirty =
     stock.dirty ||
     amount !== start.amount ||
     kind !== start.kind ||
+    method !== start.method ||
     day !== start.date ||
     currency !== start.currency ||
     note !== start.note ||
@@ -181,6 +199,7 @@ export function TransactionEditor(props: {
         }
         const next = {
           ...(stock.dirty ? { stock: stock.lines } : {}),
+          ...(method && !isMetal(currency) ? { payment_method: method } : {}),
           amount_minor: toMinorUnits(major),
           currency,
           date: day,
@@ -257,49 +276,53 @@ export function TransactionEditor(props: {
                       ["sale", "income"],
                       ["purchase", "expense"],
                     ] as const
-                  ).map((pair) => (
-                    <View key={pair[0]} style={[s.line, rowDir(rtl)]}>
-                      {pair.map((key) => {
-                        const selected = key === kind;
-                        const incoming = isIncome(key);
-                        const ink = incoming ? colors.collectText : colors.payText;
-                        return (
-                          <Pressable
-                            key={key}
-                            accessibilityRole="radio"
-                            accessibilityState={{ checked: selected }}
-                            disabled={busy}
-                            onPress={() => setKind(key)}
-                            style={[
-                              s.choice,
-                              rowDir(rtl),
-                              selected && {
-                                borderColor: ink,
-                                backgroundColor: incoming ? colors.collectBg : colors.payBg,
-                              },
-                            ]}
-                          >
-                            <Ionicons
-                              name={
-                                incoming ? "arrow-down-circle-outline" : "arrow-up-circle-outline"
-                              }
-                              color={ink}
-                              size={20}
-                            />
-                            <Text
+                  ).map((pair) =>
+                    props.cashEntry &&
+                    isIncome(pair[0]) !== isIncome(props.cashEntry.kind) ? null : (
+                      <View key={pair[0]} style={[s.line, rowDir(rtl)]}>
+                        {pair.map((key) => {
+                          const selected = key === kind;
+                          const incoming = isIncome(key);
+                          const ink = incoming ? colors.collectText : colors.payText;
+                          return (
+                            <Pressable
+                              key={key}
+                              accessibilityRole="radio"
+                              accessibilityState={{ checked: selected }}
+                              disabled={busy}
+                              onPress={() => setKind(key)}
                               style={[
-                                s.choiceLabel,
-                                { color: selected ? ink : colors.textDefault },
+                                s.choice,
+                                rowDir(rtl),
+                                selected && {
+                                  borderColor: ink,
+                                  backgroundColor: incoming ? colors.collectBg : colors.payBg,
+                                },
                               ]}
                             >
-                              {copy[key]}
-                            </Text>
-                            {selected && <Ionicons name="checkmark" size={16} color={ink} />}
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  ))}
+                              <Ionicons
+                                name={
+                                  incoming ? "arrow-down-circle-outline" : "arrow-up-circle-outline"
+                                }
+                                color={ink}
+                                size={20}
+                              />
+                              <Text
+                                style={[
+                                  s.choiceLabel,
+                                  { color: selected ? ink : colors.textDefault },
+                                ]}
+                              >
+                                {copy[key]}
+                              </Text>
+                              {selected && <Ionicons name="checkmark" size={16} color={ink} />}
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    ),
+                  )}
+                  {props.cashEntry && <Text style={[s.hint, dir]}>{cash.customerHint}</Text>}
                 </View>
 
                 <View style={[s.fields, rowDir(rtl)]}>
@@ -334,6 +357,14 @@ export function TransactionEditor(props: {
                 ) : (
                   currency !== start.currency &&
                   !!amount && <Text style={[s.hint, dir]}>{t("entry.currency.editHint")}</Text>
+                )}
+                {!props.cashEntry && !isMetal(currency) && (
+                  <ReceiptMethodPicker
+                    transaction={{ label: cash.method, hint: cash.methodHint }}
+                    value={method ?? null}
+                    onChange={(value) => setMethod(value ?? undefined)}
+                    disabled={busy}
+                  />
                 )}
                 <StockPicker
                   selection={stock}

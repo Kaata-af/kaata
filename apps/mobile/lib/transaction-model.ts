@@ -1,4 +1,13 @@
-import { stockLines, type StockLine } from "./inventory-model";
+import { stockLines, stockTotal, type StockLine } from "./inventory-model";
+import { isReceiptMethod, type ReceiptMethod } from "./receipt-method";
+
+export type BillItem = { name: string; qty_milli: number; unit_minor: number };
+export type Bill = {
+  customer: string;
+  items: BillItem[];
+  discount_minor: number;
+  paid_minor: number;
+};
 
 // Transactions move money in or out of a book. They never point to a customer,
 // a shared tab or a credit balance. All amounts are positive integer hundredths.
@@ -9,6 +18,9 @@ export type TransactionInput = {
   date: string;
   category: string;
   note: string;
+  payment_method?: ReceiptMethod;
+  /** A printed customer name is independent of the customer ledger and inventory. */
+  bill?: Bill;
   /** Missing preserves previous links on a legacy edit. [] deliberately clears them. */
   stock?: StockLine[];
 };
@@ -44,6 +56,7 @@ export type StoredTransaction = {
 
 export const transactionUUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const kinds = new Set(["sale", "income", "purchase", "expense"]);
+const maxMoney = 999999999999;
 
 function text(value: string, max: number) {
   return (
@@ -53,13 +66,61 @@ function text(value: string, max: number) {
   );
 }
 
+export function billSubtotal(items: readonly BillItem[]): number {
+  for (const line of items) {
+    if (
+      !line ||
+      !Number.isSafeInteger(line.qty_milli) ||
+      line.qty_milli < 1 ||
+      line.qty_milli > 999999999 ||
+      !Number.isSafeInteger(line.unit_minor) ||
+      line.unit_minor < 1 ||
+      line.unit_minor > maxMoney
+    )
+      return Infinity;
+  }
+  // Use exactly the same per-line rounding as the inventory editor. The
+  // placeholder ID is never stored or interpreted as a product reference.
+  const total = stockTotal(items.map((item) => ({ ...item, product_id: "" })));
+  return total <= maxMoney ? total : Infinity;
+}
+
+function saleBill(bill: Bill, amount: number): Bill {
+  if (
+    !bill ||
+    !text(bill.customer, 100) ||
+    !Array.isArray(bill.items) ||
+    bill.items.length < 1 ||
+    bill.items.length > 50 ||
+    !Number.isSafeInteger(bill.discount_minor) ||
+    bill.discount_minor < 0 ||
+    !Number.isSafeInteger(bill.paid_minor) ||
+    bill.paid_minor < 0 ||
+    bill.paid_minor > amount ||
+    billSubtotal(bill.items) - bill.discount_minor !== amount
+  )
+    throw new Error("Invalid bill");
+  const items = bill.items.map(({ name, qty_milli, unit_minor }) => {
+    if (!text(name, 100) || !name.trim()) throw new Error("Invalid bill item");
+    return { name, qty_milli, unit_minor };
+  });
+  return {
+    customer: bill.customer,
+    items,
+    discount_minor: bill.discount_minor,
+    paid_minor: bill.paid_minor,
+  };
+}
+
 export function transactionInput(data: TransactionInput): TransactionInput {
-  const { kind, amount_minor, currency, date, category, note } = data;
+  const { kind, amount_minor, currency, date, category, note, payment_method, bill } = data;
   if (
     !kinds.has(kind) ||
     !Number.isSafeInteger(amount_minor) ||
     amount_minor <= 0 ||
-    amount_minor > 999999999999 ||
+    amount_minor > maxMoney ||
+    (payment_method !== undefined && !isReceiptMethod(payment_method)) ||
+    (bill !== undefined && kind !== "sale") ||
     typeof currency !== "string" ||
     !/^[A-Z]{3}$/.test(currency) ||
     typeof date !== "string" ||
@@ -72,7 +133,17 @@ export function transactionInput(data: TransactionInput): TransactionInput {
   const stock = data.stock === undefined ? undefined : stockLines(data.stock);
   if (stock?.length && kind !== "sale" && kind !== "purchase")
     throw new Error("Only sales and purchases can move stock");
-  return { kind, amount_minor, currency, date, category, note, ...(stock ? { stock } : {}) };
+  return {
+    kind,
+    amount_minor,
+    currency,
+    date,
+    category,
+    note,
+    ...(payment_method ? { payment_method } : {}),
+    ...(bill === undefined ? {} : { bill: saleBill(bill, amount_minor) }),
+    ...(stock ? { stock } : {}),
+  };
 }
 
 function sameFields(a: TransactionInput, b: TransactionInput) {
@@ -199,12 +270,26 @@ export function changeTransaction(
   if (confirmed?.deleted || (pending?.deleted && !state.problem))
     throw new Error("Transaction removed");
   if (edit === "delete" && !confirmed && !sending) return confirmedState(null);
-  const data =
+  const data: TransactionInput =
     edit === "delete"
       ? (confirmed ?? sending)!
-      : edit.stock === undefined && original?.stock !== undefined
-        ? { ...edit, stock: original.stock }
-        : edit;
+      : {
+          ...edit,
+          stock: edit.stock === undefined ? original?.stock : edit.stock,
+          payment_method:
+            edit.payment_method === undefined ? original?.payment_method : edit.payment_method,
+          bill: edit.bill === undefined ? original?.bill : edit.bill,
+        };
+  if (
+    edit !== "delete" &&
+    original?.bill &&
+    edit.bill === undefined &&
+    (edit.currency !== original.currency ||
+      edit.amount_minor !== original.amount_minor ||
+      edit.kind !== original.kind ||
+      JSON.stringify(data.stock ?? []) !== JSON.stringify(original.stock ?? []))
+  )
+    throw new Error("Reopen the bill to change its items or amount");
   const next = transactionRecord(
     {
       ...transactionInput(data),

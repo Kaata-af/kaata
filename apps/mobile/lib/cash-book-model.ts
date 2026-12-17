@@ -1,0 +1,433 @@
+import { isMetal } from "./receipt-method";
+import { transactionUUID, type BookTransaction } from "./transaction-model";
+import { isIncome, needsReview, transactionDay } from "./transaction-view";
+
+export type CashMovement = {
+  source: "private" | "shared" | "transaction";
+  id: string;
+  name: string;
+  kind: "received" | "lent" | "income" | "spent";
+  amount: bigint;
+  cash: boolean | null;
+  canClassify: boolean;
+  problem: boolean;
+  transaction?: BookTransaction;
+  date: string;
+  occurredAt: number | null;
+  token: string;
+};
+
+export type CashDay = {
+  date: string;
+  opening: bigint;
+  explicitOpening: number | null;
+  carriedFrom: string | null;
+  carry: bigint | null;
+  noBaseline: boolean;
+  incompleteCarry: boolean;
+  counted: number | null;
+  received: bigint;
+  lent: bigint;
+  spent: bigint;
+  income: bigint;
+  expected: bigint;
+  difference: bigint | null;
+  unclassified: number;
+  problem: boolean;
+  token: string;
+};
+
+export type CashBook = {
+  day: CashDay;
+  history: CashDay[];
+  rows: CashMovement[];
+  currency: string;
+  currencies: string[];
+  enabled: string[];
+  canSave: boolean;
+  canCreate: boolean;
+  canEdit: boolean;
+  missing: boolean;
+  pending: boolean;
+  review: boolean;
+  transactionProblem: boolean;
+};
+
+type CashDayRecord = {
+  kind: "day";
+  opening_minor: number | null;
+  counted_minor: number | null;
+};
+type CashMark = {
+  kind: "private" | "shared";
+  direction: "in" | "out";
+  currency: string;
+  amount_minor: number;
+  occurred_at_ms: number;
+  cash: boolean;
+};
+
+export type CashRecord = (CashDayRecord | CashMark) & {
+  id: string;
+  mutation_id: string;
+  revision: number;
+};
+
+export type CashState = {
+  confirmed: CashRecord | null;
+  pending: CashRecord | null;
+  sending: CashRecord | null;
+  problem: "conflict" | "blocked" | null;
+};
+export type StoredCash = {
+  account_id: string;
+  kind: CashRecord["kind"];
+  id: string;
+  confirmed: string | null;
+  pending: string | null;
+  sending: string | null;
+  problem: CashState["problem"];
+};
+
+export function cashCurrency(currency: string) {
+  return typeof currency === "string" && /^[A-Z]{3}$/.test(currency) && !isMetal(currency);
+}
+
+export function cashDayId(currency: string, date: string) {
+  if (
+    !cashCurrency(currency) ||
+    typeof date !== "string" ||
+    !/^(?:19|[2-9]\d)\d{2}-\d{2}-\d{2}$/.test(date) ||
+    new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date
+  )
+    throw new Error("Invalid cash book day");
+  return currency + "-" + date;
+}
+
+function validCount(amount: number | null) {
+  return amount === null || (Number.isSafeInteger(amount) && amount >= 0 && amount <= 999999999999);
+}
+
+// Discard extra wire fields. Only the validated, canonical shape may be
+// replayed as an offline mutation or imported from a portable backup.
+export function cashRecord(input: unknown, local = false): CashRecord {
+  const row = input as CashRecord;
+  if (
+    !row ||
+    typeof row.id !== "string" ||
+    typeof row.mutation_id !== "string" ||
+    !transactionUUID.test(row.mutation_id) ||
+    !Number.isSafeInteger(row.revision) ||
+    row.revision < (local ? 0 : 1)
+  )
+    throw new Error("Invalid cash book record");
+  const { kind, id, mutation_id, revision } = row;
+  if (kind === "day") {
+    const { opening_minor, counted_minor } = row;
+    if (
+      id !== cashDayId(id.slice(0, 3), id.slice(4)) ||
+      !validCount(opening_minor) ||
+      !validCount(counted_minor)
+    )
+      throw new Error("Invalid cash count");
+    return { kind, id, mutation_id, revision, opening_minor, counted_minor };
+  }
+  const { direction, currency, amount_minor, occurred_at_ms, cash } = row;
+  if (
+    (kind !== "private" && kind !== "shared") ||
+    !transactionUUID.test(id) ||
+    (direction !== "in" && direction !== "out") ||
+    !cashCurrency(currency) ||
+    !Number.isSafeInteger(amount_minor) ||
+    amount_minor <= 0 ||
+    !Number.isSafeInteger(occurred_at_ms) ||
+    occurred_at_ms < 1 ||
+    occurred_at_ms > 8640000000000000 ||
+    typeof cash !== "boolean"
+  )
+    throw new Error("Invalid cash classification");
+  return {
+    kind,
+    id,
+    mutation_id,
+    revision,
+    direction,
+    currency,
+    amount_minor,
+    occurred_at_ms,
+    cash,
+  };
+}
+
+export function decodeCash(row: StoredCash): CashState {
+  const parse = (raw: string | null, local: boolean) => {
+    if (raw === null) return null;
+    const record = cashRecord(JSON.parse(raw), local);
+    if (record.kind !== row.kind || record.id !== row.id) throw new Error("Wrong cash record");
+    return record;
+  };
+  const confirmed = parse(row.confirmed, false),
+    pending = parse(row.pending, true),
+    sending = parse(row.sending, true);
+  const revision = confirmed?.revision ?? 0;
+  if (
+    (!pending && (!confirmed || sending || row.problem)) ||
+    (pending && !row.problem && pending.revision !== revision) ||
+    (sending && (row.problem || sending.revision !== revision)) ||
+    (row.problem !== null && row.problem !== "conflict" && row.problem !== "blocked")
+  )
+    throw new Error("Inconsistent cash record");
+  return { confirmed, pending, sending, problem: row.problem };
+}
+
+export const cashBase = (confirmed: CashRecord | null): CashState => ({
+  confirmed,
+  pending: null,
+  sending: null,
+  problem: null,
+});
+
+export function mergeCash(state: CashState, remote: CashRecord): CashState {
+  const { confirmed, pending, sending } = state;
+  if (confirmed && remote.revision <= confirmed.revision) return state;
+  const matches = (draft: CashRecord) =>
+    JSON.stringify({ ...draft, revision: remote.revision }) === JSON.stringify(remote);
+  if (!pending || matches(pending)) return cashBase(remote);
+  // An earlier edit can be acknowledged after the user continued working
+  // offline. Rebase only when that exact frozen request reached the server.
+  if (sending && matches(sending))
+    return { ...cashBase(remote), pending: { ...pending, revision: remote.revision } };
+  return { ...cashBase(remote), pending, problem: "conflict" };
+}
+
+export function cashToken(state: CashState | undefined): string {
+  // Acknowledging exactly the displayed value is safe while a form is open.
+  return [
+    state?.pending?.mutation_id ?? state?.confirmed?.mutation_id,
+    state?.problem,
+    state?.problem ? state.confirmed?.mutation_id : "",
+  ].join(":");
+}
+
+export type CashSource = {
+  source: "private" | "shared";
+  id: string;
+  name: string;
+  direction: "in" | "out";
+  currency: string;
+  amount_minor: number;
+  occurred_at_ms: number;
+  method: "cash" | "bank" | "other" | null;
+  pending: number;
+};
+export function matchesSource(mark: CashRecord, source: CashSource) {
+  return (
+    mark.kind === source.source &&
+    mark.id === source.id &&
+    !source.pending &&
+    source.method === null &&
+    mark.currency === source.currency &&
+    mark.direction === source.direction &&
+    mark.amount_minor === source.amount_minor &&
+    mark.occurred_at_ms === source.occurred_at_ms
+  );
+}
+
+type Permissions = { canCreate: boolean; canEdit: boolean; owner: string };
+export function canWriteCash(caps: Permissions, state?: CashState) {
+  return state?.confirmed || state?.sending ? caps.canEdit : caps.canCreate;
+}
+
+/** Recompute in business-day order. Counts replace the next day's opening,
+ * not today's expected balance. A counted zero is as meaningful as a surplus. */
+export function deriveCashBook(
+  currency: string,
+  date: string,
+  currencies: string[],
+  enabled: string[],
+  caps: Permissions,
+  records: StoredCash[],
+  customers: CashSource[],
+  transactions: BookTransaction[],
+  missing: boolean,
+): CashBook {
+  const id = cashDayId(currency || "AFN", date);
+  const choices = new Set(currencies.filter(cashCurrency));
+  const states = new Map<string, CashState>();
+  const foreign = new Set<string>();
+  const days = new Map<string, CashDay>();
+  const rows: CashMovement[] = [];
+  let pending = false,
+    review = false,
+    transactionProblem = false;
+  function day(key: string): CashDay {
+    const existing = days.get(key);
+    if (existing) return existing;
+    const result: CashDay = {
+      date: key,
+      opening: 0n,
+      explicitOpening: null,
+      carriedFrom: null,
+      carry: null,
+      noBaseline: true,
+      incompleteCarry: false,
+      counted: null,
+      received: 0n,
+      lent: 0n,
+      spent: 0n,
+      income: 0n,
+      expected: 0n,
+      difference: null,
+      unclassified: 0,
+      problem: false,
+      token: cashToken(undefined),
+    };
+    days.set(key, result);
+    return result;
+  }
+  const selected = day(date);
+  for (const stored of records) {
+    const key = stored.kind + ":" + stored.id;
+    const own = !stored.account_id || stored.account_id === caps.owner;
+    if (!own) foreign.add(key);
+    const decoded = decodeCash(stored);
+    const state = own ? decoded : cashBase(decoded.confirmed);
+    const record = state.pending ?? state.confirmed;
+    if (!record) continue;
+    states.set(key, state);
+    if (record.kind !== "day") continue;
+    const code = record.id.slice(0, 3),
+      keyDate = record.id.slice(4);
+    choices.add(code);
+    if (code !== currency || keyDate > date) continue;
+    if (state.pending) pending = true;
+    if (state.problem) review = true;
+    if (
+      keyDate !== date &&
+      record.opening_minor === null &&
+      record.counted_minor === null &&
+      !state.problem
+    )
+      continue;
+    Object.assign(day(keyDate), {
+      explicitOpening: record.opening_minor,
+      counted: record.counted_minor,
+      problem: !!state.problem,
+      token: cashToken(state),
+    });
+  }
+
+  function add(entry: CashMovement) {
+    // Keep days marked as credit in history too, so owners can revisit them.
+    const current = day(entry.date);
+    if (entry.cash === true) current[entry.kind] += entry.amount;
+    else if (entry.cash === null) current.unclassified++;
+    if (entry.date === date) rows.push(entry);
+  }
+  for (const item of customers) {
+    if (item.currency !== currency) continue;
+    const keyDate = transactionDay(item.occurred_at_ms);
+    if (keyDate > date) continue;
+    if (item.pending) {
+      pending = true;
+      missing = true;
+      continue;
+    }
+    if (item.method === "bank" || item.method === "other") continue;
+    const key = item.source + ":" + item.id;
+    const state = states.get(key),
+      mark = state?.pending ?? state?.confirmed;
+    const matches = mark && mark.kind !== "day" && matchesSource(mark, item);
+    const problem = !!(matches && state?.problem);
+    if (problem) review = true;
+    if (matches && state?.pending) pending = true;
+    add({
+      source: item.source,
+      id: item.id,
+      name: item.name,
+      kind: item.direction === "in" ? "received" : "lent",
+      amount: BigInt(item.amount_minor),
+      date: keyDate,
+      occurredAt: item.occurred_at_ms,
+      cash: item.method === "cash" ? true : matches ? mark.cash : null,
+      canClassify:
+        item.method === null &&
+        !foreign.has(key) &&
+        transactionUUID.test(item.id) &&
+        canWriteCash(caps, state),
+      problem,
+      token: cashToken(state),
+    });
+  }
+  for (const tx of transactions) {
+    if (!cashCurrency(tx.currency)) continue;
+    if (!tx.deleted) choices.add(tx.currency);
+    if (tx.currency !== currency || tx.date > date) continue;
+    if (needsReview(tx)) {
+      transactionProblem = true;
+      day(tx.date);
+    }
+    if (tx.status === "pending") pending = true;
+    if (tx.deleted || tx.payment_method === "bank" || tx.payment_method === "other") continue;
+    const amount = tx.bill?.paid_minor ?? tx.amount_minor;
+    if (!amount) continue;
+    add({
+      source: "transaction",
+      id: tx.id,
+      name: tx.bill?.customer || tx.category || tx.note,
+      kind: isIncome(tx.kind) ? "income" : "spent",
+      amount: BigInt(amount),
+      cash: tx.payment_method === "cash" ? true : null,
+      canClassify: !tx.payment_method && !needsReview(tx) && caps.canEdit,
+      date: tx.date,
+      occurredAt: null,
+      token: tx.mutation_id,
+      problem: false,
+      transaction: tx,
+    });
+  }
+  const ordered = [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+  let carry: CashDay | undefined;
+  let incomplete = false;
+  let noBaseline = true;
+  for (const entry of ordered) {
+    entry.noBaseline = noBaseline;
+    if (entry.explicitOpening !== null || entry.counted !== null) noBaseline = false;
+    entry.carry = carry ? (carry.counted !== null ? BigInt(carry.counted) : carry.expected) : null;
+    if (entry.explicitOpening !== null) incomplete = false;
+    entry.incompleteCarry = incomplete;
+    incomplete = entry.counted === null && (incomplete || entry.unclassified > 0);
+    if (entry.explicitOpening != null) entry.opening = BigInt(entry.explicitOpening);
+    else if (carry) {
+      entry.carriedFrom = carry.date;
+      entry.opening = entry.carry!;
+    }
+    entry.expected = entry.opening + entry.received + entry.income - entry.spent - entry.lent;
+    if (entry.counted !== null) entry.difference = BigInt(entry.counted) - entry.expected;
+    if (
+      entry.explicitOpening !== null ||
+      entry.counted !== null ||
+      entry.received ||
+      entry.income ||
+      entry.spent ||
+      entry.lent
+    )
+      carry = entry;
+  }
+  rows.sort((a, b) => (b.occurredAt ?? 0) - (a.occurredAt ?? 0) || a.id.localeCompare(b.id));
+  return {
+    day: selected,
+    history: ordered.slice(0, -1).reverse(),
+    rows,
+    currency,
+    currencies: [...choices],
+    enabled,
+    canSave: !!currency && !foreign.has("day:" + id) && canWriteCash(caps, states.get("day:" + id)),
+    canCreate: !!currency && caps.canCreate,
+    canEdit: caps.canEdit,
+    pending,
+    review,
+    transactionProblem,
+    missing,
+  };
+}

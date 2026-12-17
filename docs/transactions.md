@@ -1,6 +1,27 @@
-# Income & expenses (Dakhl o Kharch)
+# Cash book, bill book and income & expenses
 
-Open **Income & expenses** under the balance cards on the mobile home screen or in the web workspace sidebar. Select **Add transaction**, choose a type, enter the amount and currency, and check the date. A category and note are optional. For example, record rent as an expense and use “Shop rent” as the category.
+Open the wallet tab on mobile for **Cash book**, **Bill book** and **Income & expenses**. These are free for the owner. Members need the owner's **Income & expenses** permission in that Kaata.
+
+## Count the cash in the shop
+
+1. Choose a day and currency in **Cash book**. Tap **Set opening cash** and enter how much was in the drawer at the start of the day. Use zero for an empty drawer.
+2. Use **Cash in** for cash sales and other income, and **Cash out** for purchases and expenses. A sale entered as a bill already appears here for the cash paid. Enter each sale once.
+3. Record loans and repayments in the customer's account. Payments marked as cash appear automatically. If an entry has no payment method, tap it in **Cash book** to confirm cash given or received, or choose **No cash changed hands** for goods sold on credit. Until reviewed, these entries stay out of the cash total. Bank payments, account transfers, metals and pending shared entries stay out too.
+4. Tap **Count cash** and enter the amount you physically counted. Kaata shows how much is short or over. **Cash history** lets you check earlier days.
+
+For example, start with 5,000 AFN, sell 2,400 in cash, collect 1,600, spend 440 and lend 2,000. Expected cash is 6,560 AFN. Counting 6,510 leaves a shortage of 50. The next day starts at the actual 6,510. Without a count, Kaata carries the expected balance forward. An explicit opening replaces the carried balance.
+
+If you missed the first opening count, leave it blank and enter the end-of-day count. Kaata subtracts the day's net cash change to estimate the opening amount. **Use as opening cash** is optional. An estimate based on the closing count cannot independently verify a shortage that day.
+
+## Issue a sales bill
+
+Tap **New bill** in the wallet. Pick a customer, enter a name or leave it blank for a walk-in. Add items with quantities and unit prices, enter any discount, check the amount paid and choose the payment method. Save to preview the numbered bill, print it or share a PDF. Find it again in **Bill book**.
+
+Each bill records one sale for the full discounted total in **Income & expenses**. Only the cash paid enters **Cash book**. The remaining amount stays on the bill. Saving a bill does not post a customer debt or deduct inventory. Editing the paid amount changes the original sale day's figures. Record a later repayment on its actual date in the customer's account to keep that day's cash count accurate.
+
+## Income & expenses (Dakhl o Kharch)
+
+Open **Income & expenses** in the mobile wallet or the web workspace sidebar. Select **Add transaction**, choose a type, enter the amount and currency, and check the date. A category and note are optional. For example, record rent as an expense and use “Shop rent” as the category.
 
 | Type | Effect |
 | --- | --- |
@@ -22,6 +43,8 @@ Choose a currency, date range or type to narrow the list. Search for an amount, 
 
 ## Rollout and checks
 
-Deploy the API with migrations through `118_transaction_permissions.sql` before enabling the updated mobile and web clients. The phone uses local migration `057_book_transactions`. The server stores transaction revisions outside the signed tally stream, so older clients can continue using customer tallies.
+Deploy the API with migrations through `119_cashbook.sql` for bill and cash sync. The phone uses local migration `061_book_cashbook`. The client checks the server's `supports_cashbook` flag before sending itemized bills or transactions with a payment method. Transactions, counts and cash classifications sync outside the signed tally stream. Portable SQLite backups preserve these records. The separate transaction CSV remains a summary.
+
+Run `npm run selftest:cash-book`, `npm run selftest:bill-book`, `npm run selftest:transactions` and `npm run selftest:personal-backup` from `apps/mobile`. On a phone, check an offline bill, partial cash payment, bank payment, loan and repayment. Compare the count after syncing a second phone. Test PDF sharing and printing with a sample bill.
 
 Before release, check a sale and an expense in different currencies, a backdated purchase, a limited clerk and a read-only viewer. Check a lost upload response, two simultaneous edits, and a deletion while a phone is offline. Compare the filtered web CSV with its totals. Restore a portable copy on a fresh install and confirm that the phone offers unsynced work for review.

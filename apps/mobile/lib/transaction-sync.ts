@@ -46,7 +46,7 @@ async function request(
   vault: string,
   suffix: string,
   body?: unknown,
-  resource: "inventory" | "transactions" = "transactions",
+  resource: "inventory" | "transactions" | "cashbook" = "transactions",
 ) {
   if (!transactionUUID.test(vault) || !session.jwt || !session.accountId)
     throw new ResponseError(401);
@@ -134,7 +134,7 @@ async function pull(session: SessionSnapshot, vault: string) {
         );
       throw error;
     }
-    if (!page.has_more) return true;
+    if (!page.has_more) return { supportsCash: page.supports_cashbook === true };
   }
 }
 
@@ -210,7 +210,7 @@ async function exchangeInventory(session: SessionSnapshot, vault: string) {
   }
 }
 
-async function exchange(vault: string) {
+async function exchange(vault: string, includeCash: boolean) {
   const session = await captureCurrentSession();
   if (!session.accountId || !session.jwt || isLimitedVault(vault)) return;
   // Fetch concurrent work and check current access first. No transaction data
@@ -234,7 +234,7 @@ async function exchange(vault: string) {
     return;
   }
   for (let count = 0; count < 100; count++) {
-    const next = await nextTransaction(session, vault, !inventoryFailure);
+    const next = await nextTransaction(session, vault, !inventoryFailure, access.supportsCash);
     if (!next) break;
     if (next === "blocked") continue;
     const { id, revision, ...fields } = next;
@@ -263,13 +263,34 @@ async function exchange(vault: string) {
       if (err.status === 409 || err.status === 403) await pull(session, vault);
     }
   }
+  if (includeCash) {
+    if (!access.supportsCash) throw new Error("Cash book sync unavailable");
+    const { exchangeCash } = require("./cash-book-sync") as typeof import("./cash-book-sync");
+    const check = beginTransactionCheck();
+    try {
+      await exchangeCash(session, vault, (suffix, body) =>
+        request(session, vault, suffix, body, "cashbook"),
+      );
+    } catch (error) {
+      if (
+        error instanceof TransactionAccessError ||
+        (error instanceof ResponseError && (error.status === 401 || error.status === 403))
+      )
+        await applyForCurrentSession(session, async () =>
+          setTransactionAccess(session, vault, check, false, false),
+        );
+      throw error;
+    }
+  }
   notifyTransactions(vault);
   if (inventoryFailure) throw inventoryFailure;
 }
 
 const active = new Map<string, Promise<void>>();
 const again = new Set<string>();
-export function syncTransactions(vault: string): Promise<void> {
+const cashRequested = new Set<string>();
+export function syncTransactions(vault: string, includeCash = false): Promise<void> {
+  if (includeCash) cashRequested.add(vault);
   const existing = active.get(vault);
   if (existing) {
     // Include an edit/poke arriving after this pass read the empty queue.
@@ -280,7 +301,7 @@ export function syncTransactions(vault: string): Promise<void> {
     try {
       do {
         again.delete(vault);
-        await exchange(vault);
+        await exchange(vault, cashRequested.delete(vault));
       } while (again.has(vault));
     } catch (error) {
       notifyTransactions(vault, "failed");
@@ -288,6 +309,7 @@ export function syncTransactions(vault: string): Promise<void> {
     } finally {
       active.delete(vault);
       again.delete(vault);
+      cashRequested.delete(vault);
     }
   })();
   active.set(vault, job);
@@ -309,10 +331,19 @@ export async function flushTransactions(checkBook: string | null = null) {
     session.accountId,
   );
   const queue = new Set(books.map((book) => book.vault_id));
+  const cash = new Set(
+    (
+      await db.getAllAsync<{ vault_id: string }>(
+        "SELECT DISTINCT vault_id FROM book_cashbook WHERE pending IS NOT NULL AND problem IS NULL AND account_id IN ('',?)",
+        session.accountId,
+      )
+    ).map((row) => row.vault_id),
+  );
+  for (const id of cash) queue.add(id);
   if (checkBook) queue.add(checkBook);
   for (const vault_id of queue) {
     if (isLimitedVault(vault_id) || active.has(vault_id)) continue;
     await applyForCurrentSession(session, async () => {});
-    await syncTransactions(vault_id).catch(() => {});
+    await syncTransactions(vault_id, cash.has(vault_id)).catch(() => {});
   }
 }

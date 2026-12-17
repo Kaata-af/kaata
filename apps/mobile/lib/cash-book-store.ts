@@ -1,0 +1,391 @@
+import { randomUUID } from "expo-crypto";
+import type { SessionSnapshot } from "./auth";
+import {
+  canWriteCash,
+  cashBase,
+  cashCurrency,
+  cashDayId,
+  cashRecord,
+  cashToken,
+  decodeCash,
+  deriveCashBook,
+  matchesSource,
+  mergeCash,
+  type CashDay,
+  type CashMovement,
+  type CashRecord,
+  type CashSource,
+  type CashState,
+  type StoredCash,
+} from "./cash-book-model";
+import { sameCountBasis } from "./cash-count";
+import { getEnabledCurrencies } from "./currency";
+import { effectiveEntryCurrencySql } from "./currency-scope";
+import { listLedgerCurrencies } from "./db";
+import { getAppMetaInTx, setAppMetaInTx, type SQLiteTx } from "./db-tx";
+import { unknownHistorySql } from "./tabs/history";
+import { shiftLocalDay } from "./tally-date-filter";
+import { transactionTime } from "./transaction-view";
+import {
+  markBackupChange,
+  readTransactionRows,
+  TransactionAccessError,
+  withBookStore,
+  type Access,
+} from "./transaction-store";
+
+const cursorKey = (vault: string) => "book_cashbook_cursor:" + vault;
+const stockKey = (vault: string) => "book_cashbook_stock:" + vault;
+const denied = () => new TransactionAccessError();
+const changed = () => new Error("Cash book changed");
+
+// A private tally's editable business date is created_at. A shared entry
+// keeps its own occurred_at. Count payments across every shared period,
+// including pre-link and settled entries, without ever counting a carry.
+// Archiving a contact hides their name but does not undo cash already moved.
+// Restrict a recheck to one source ID when classifying a displayed row.
+async function customerFlows(
+  db: SQLiteTx,
+  vault: string,
+  owner: string,
+  currency: string,
+  end: number,
+  id?: string,
+) {
+  const args = id ? [vault, currency, end, id] : [vault, currency, end];
+  // A free member may have never downloaded any inventory. The server
+  // supplies only the affected tally keys. Include local offline edits too.
+  const stock = await getAppMetaInTx(db, stockKey(vault));
+  const pending = "CASE WHEN i.account_id IN ('',?) THEN i.pending END";
+  // Once the cash snapshot is available it supersedes old inventory cached
+  // on this device, which may have stopped refreshing after Gold expired.
+  const inventory = stock === null ? `COALESCE(${pending},i.confirmed)` : pending;
+  return db.getAllAsync<CashSource>(
+    `WITH movements AS (
+   SELECT e.vault_id, e.relationship_id,'private' AS source,e.id,
+     CASE e.type WHEN 'payment' THEN 'in' ELSE 'out' END AS direction,
+     CAST(ROUND(e.amount_afn * 100) AS INTEGER) AS amount_minor,
+     e.created_at AS occurred_at_ms, e.receipt_method AS method, 0 AS pending
+   FROM entries e
+   WHERE e.vault_id=? AND ${effectiveEntryCurrencySql("e")}=? AND e.created_at<? ${id ? "AND e.id=?" : ""}
+     AND e.type IN ('payment','debt') AND e.deleted_at IS NULL AND e.is_deleted=0
+     AND e.disputed_at IS NULL AND e.transfer_id IS NULL AND e.transfer_side IS NULL
+   UNION ALL
+   SELECT tl.vault_id,tl.relationship_id,'shared',te.id,
+     CASE WHEN te.direction=CASE tl.role WHEN 'a' THEN 'b_to_a' ELSE 'a_to_b' END THEN 'in' ELSE 'out' END,
+     te.amount_minor,te.occurred_at,te.receipt_method,
+     (te.status='pending' OR te.local_pending<>0 OR te.local_action_pending<>0)
+   FROM tab_links tl JOIN tab_entries te ON te.tab_id=tl.tab_id
+   WHERE tl.vault_id=? AND tl.currency=? AND te.occurred_at<? ${id ? "AND te.id=?" : ""}
+     AND te.kind='entry' AND te.voided_by_entry_id IS NULL AND te.removal_state IS NOT 'approved'
+     AND te.status IN ('accepted','recorded','pending') AND te.direction IN ('a_to_b','b_to_a')
+  )
+  SELECT m.source,m.id,CASE WHEN r.archived_at IS NULL THEN u.display_name ELSE '' END AS name,m.direction,m.amount_minor,
+    m.occurred_at_ms,m.method,m.pending,? AS currency
+  FROM movements m
+  JOIN relationships r ON r.id=m.relationship_id AND r.vault_id=m.vault_id
+  JOIN users u ON u.id=r.user_b_id
+  WHERE m.amount_minor>0
+    AND m.source||':'||m.id NOT IN (SELECT value FROM json_each(?))
+    AND NOT EXISTS (
+    SELECT 1 FROM book_inventory i WHERE i.vault_id=m.vault_id AND i.kind=m.source AND i.id=m.id
+      AND json_array_length(${inventory},'$.stock')>0
+      AND json_extract(${inventory},'$.voided') IS NOT 1)`,
+    ...args,
+    ...args,
+    currency,
+    stock ?? "[]",
+    owner,
+    owner,
+  );
+}
+
+export function readCashBook(
+  session: SessionSnapshot,
+  vault: string,
+  requested: string,
+  date: string,
+) {
+  return withBookStore(session, vault, "read", (db, caps) =>
+    snapshot(db, caps, vault, requested, date),
+  );
+}
+
+async function snapshot(
+  db: SQLiteTx,
+  caps: Access,
+  vault: string,
+  requested: string,
+  date: string,
+) {
+  if (!caps.canAccessTransactions) throw denied();
+  const enabled = (await getEnabledCurrencies(vault)).filter(cashCurrency);
+  const tx = await readTransactionRows(db, vault, caps);
+  const records = await db.getAllAsync<StoredCash>(
+    "SELECT * FROM book_cashbook WHERE vault_id=?",
+    vault,
+  );
+  const choices = new Set([
+    ...enabled,
+    ...(await listLedgerCurrencies(vault)).filter(cashCurrency),
+  ]);
+  for (const row of tx) if (!row.deleted && cashCurrency(row.currency)) choices.add(row.currency);
+  for (const row of records) {
+    if (row.kind === "day" && (row.confirmed || !row.account_id || row.account_id === caps.owner))
+      choices.add(row.id.slice(0, 3));
+  }
+  const currency = choices.has(requested) ? requested : ([...choices][0] ?? "");
+  const missing = currency
+    ? !!(await db.getFirstAsync(
+        `SELECT 1 FROM tab_links tl JOIN relationships r ON r.id=tl.relationship_id AND r.vault_id=tl.vault_id
+    WHERE tl.vault_id=? AND tl.currency=? AND
+    (tl.last_synced_at IS NULL OR tl.last_error IS NOT NULL OR (${unknownHistorySql()})) LIMIT 1`,
+        vault,
+        currency,
+      ))
+    : false;
+  const customers = currency
+    ? await customerFlows(db, vault, caps.owner, currency, shiftLocalDay(transactionTime(date), 1))
+    : [];
+  return deriveCashBook(
+    currency,
+    date,
+    [...choices],
+    enabled,
+    caps,
+    records,
+    customers,
+    tx,
+    missing,
+  );
+}
+
+async function find(
+  db: SQLiteTx,
+  vault: string,
+  caps: Access,
+  kind: CashRecord["kind"],
+  id: string,
+) {
+  const row = await db.getFirstAsync<StoredCash>(
+    "SELECT * FROM book_cashbook WHERE vault_id=? AND kind=? AND id=?",
+    vault,
+    kind,
+    id,
+  );
+  if (row?.account_id && row.account_id !== caps.owner) throw denied();
+  return row ? decodeCash(row) : cashBase(null);
+}
+
+async function put(
+  db: SQLiteTx,
+  vault: string,
+  owner: string,
+  kind: CashRecord["kind"],
+  id: string,
+  state: CashState,
+) {
+  if (!state.confirmed && !state.pending) {
+    await db.runAsync(
+      "DELETE FROM book_cashbook WHERE vault_id=? AND kind=? AND id=?",
+      vault,
+      kind,
+      id,
+    );
+    return;
+  }
+  const encode = (r: CashRecord | null) => (r ? JSON.stringify(r) : null);
+  await db.runAsync(
+    `INSERT INTO book_cashbook(vault_id,kind,id,account_id,confirmed,pending,sending,problem)
+    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(vault_id,kind,id) DO UPDATE SET account_id=excluded.account_id,
+    confirmed=excluded.confirmed,pending=excluded.pending,sending=excluded.sending,problem=excluded.problem`,
+    vault,
+    kind,
+    id,
+    state.pending ? owner : "",
+    encode(state.confirmed),
+    encode(state.pending),
+    encode(state.sending),
+    state.problem,
+  );
+}
+
+type Change =
+  | { day: CashDay; opening: number | null; counted: number | null }
+  | { row: CashMovement; cash: boolean }
+  | { discard: true; row: CashMovement }
+  | { discard: true; day: CashDay };
+
+async function stillMatches(
+  db: SQLiteTx,
+  vault: string,
+  owner: string,
+  mark: Exclude<CashRecord, { kind: "day" }>,
+) {
+  const sources = await customerFlows(
+    db,
+    vault,
+    owner,
+    mark.currency,
+    mark.occurred_at_ms + 1,
+    mark.id,
+  );
+  return sources.some((source) => matchesSource(mark, source));
+}
+
+export function changeCash(
+  session: SessionSnapshot,
+  vault: string,
+  currency: string,
+  edit: Change,
+) {
+  return withBookStore(session, vault, "write", async (db, caps) => {
+    if (!caps.canAccessTransactions || !cashCurrency(currency)) throw denied();
+    const row = "row" in edit ? edit.row : null;
+    const kind = row ? row.source : "day";
+    if (kind === "transaction") throw denied();
+    const id = "day" in edit ? cashDayId(currency, edit.day.date) : edit.row.id;
+    const state = await find(db, vault, caps, kind, id);
+    const token = "day" in edit ? edit.day.token : edit.row.token;
+    if (token !== cashToken(state)) throw changed();
+    if ("discard" in edit) {
+      if (!state.problem || !(caps.canCreate || caps.canEdit)) throw denied();
+      await put(db, vault, caps.owner, kind, id, cashBase(state.confirmed));
+    } else {
+      if (!canWriteCash(caps, state)) throw denied();
+      // The visible totals can change between tapping Save and obtaining the
+      // ledger lock, even when nobody else touched the count itself.
+      if ("day" in edit) {
+        const current = await snapshot(db, caps, vault, currency, edit.day.date);
+        if (current.currency !== currency || !sameCountBasis(edit.day, current.day))
+          throw changed();
+      }
+      const base = {
+        kind,
+        id,
+        mutation_id: randomUUID().toLowerCase(),
+        revision: state.confirmed?.revision ?? 0,
+      };
+      const next = cashRecord(
+        "row" in edit
+          ? {
+              ...base,
+              direction: edit.row.kind === "received" ? "in" : "out",
+              currency,
+              amount_minor: Number(edit.row.amount),
+              occurred_at_ms: edit.row.occurredAt,
+              cash: edit.cash,
+            }
+          : { ...base, opening_minor: edit.opening, counted_minor: edit.counted },
+        true,
+      );
+      if (next.kind !== "day" && !(await stillMatches(db, vault, caps.owner, next)))
+        throw changed();
+      await put(db, vault, caps.owner, kind, id, { ...state, pending: next, problem: null });
+    }
+    await markBackupChange(db);
+  });
+}
+
+export function cashCursor(session: SessionSnapshot, vault: string) {
+  return withBookStore(session, vault, "sync", async (db, caps) => {
+    if (!caps.canAccessTransactions) throw denied();
+    const cursor = Number(await getAppMetaInTx(db, cursorKey(vault)));
+    return Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : 0;
+  });
+}
+
+export function receiveCash(
+  session: SessionSnapshot,
+  vault: string,
+  records: CashRecord[],
+  pull: boolean,
+  stockTallies?: string[],
+) {
+  return withBookStore(session, vault, "sync", async (db, caps) => {
+    if (!caps.canAccessTransactions) throw denied();
+    if (stockTallies !== undefined)
+      await setAppMetaInTx(db, stockKey(vault), JSON.stringify(stockTallies));
+    if (!records.length) return;
+    const rows = await db.getAllAsync<StoredCash>(
+      `SELECT * FROM book_cashbook WHERE vault_id=? AND id IN (${records.map(() => "?").join(",")})`,
+      vault,
+      ...records.map((record) => record.id),
+    );
+    const existing = new Map(rows.map((row) => [row.kind + ":" + row.id, row]));
+    let changed = false;
+    for (const record of records) {
+      const row = existing.get(record.kind + ":" + record.id);
+      const local = row ? decodeCash(row) : cashBase(null);
+      const next = mergeCash(local, record);
+      if (next !== local) {
+        await put(db, vault, row?.account_id || caps.owner, record.kind, record.id, next);
+        changed = true;
+      }
+    }
+    if (changed) await markBackupChange(db);
+    if (pull)
+      await setAppMetaInTx(db, cursorKey(vault), String(records[records.length - 1].revision));
+  });
+}
+
+export function nextCash(session: SessionSnapshot, vault: string, skip: Set<string>) {
+  return withBookStore(session, vault, "sync", async (db, caps) => {
+    if (!caps.canAccessTransactions) throw denied();
+    const row = await db.getFirstAsync<StoredCash>(
+      `SELECT * FROM book_cashbook WHERE vault_id=?
+    AND account_id IN ('',?) AND pending IS NOT NULL AND problem IS NULL
+    AND kind||':'||id NOT IN (SELECT value FROM json_each(?)) ORDER BY rowid LIMIT 1`,
+      vault,
+      caps.owner,
+      JSON.stringify([...skip]),
+    );
+    if (!row) return null;
+    const state = decodeCash(row);
+    const request = (state.sending ?? state.pending)!;
+    if (!(request.revision ? caps.canEdit : caps.canCreate)) {
+      await put(db, vault, caps.owner, row.kind, row.id, {
+        ...state,
+        sending: null,
+        problem: "blocked",
+      });
+      return "blocked" as const;
+    }
+    if (!state.sending)
+      await put(db, vault, caps.owner, row.kind, row.id, { ...state, sending: request });
+    return request;
+  });
+}
+
+export function rejectCash(
+  session: SessionSnapshot,
+  vault: string,
+  request: CashRecord,
+  conflict: boolean,
+) {
+  return withBookStore(session, vault, "sync", async (db, caps) => {
+    if (!caps.canAccessTransactions) throw denied();
+    const { kind, id } = request;
+    const state = await find(db, vault, caps, kind, id);
+    if (state.sending?.mutation_id !== request.mutation_id) return;
+    // When both copies of the tally have changed, its old mark no longer
+    // applies anywhere. Only retire that exact rejected draft. Never drop a
+    // newer edit, a failed count, or a mark waiting for its parent to sync.
+    const obsolete =
+      conflict &&
+      request.kind !== "day" &&
+      state.pending?.mutation_id === request.mutation_id &&
+      !(await stillMatches(db, vault, caps.owner, request));
+    await put(
+      db,
+      vault,
+      caps.owner,
+      kind,
+      id,
+      obsolete
+        ? cashBase(state.confirmed)
+        : { ...state, sending: null, problem: conflict ? "conflict" : "blocked" },
+    );
+    await markBackupChange(db);
+  });
+}

@@ -58,7 +58,13 @@ export function transactionSearch(
     rows.map((row) => ({
       row,
       amount_afn: fromMinorUnits(row.amount_minor),
-      note: [labels[row.kind], row.category, row.note].join(" "),
+      note: [
+        labels[row.kind],
+        row.category,
+        row.note,
+        row.bill?.customer,
+        ...(row.bill?.items.map((item) => item.name) ?? []),
+      ].join(" "),
       created_at: transactionTime(row.date),
     })),
     terms,
