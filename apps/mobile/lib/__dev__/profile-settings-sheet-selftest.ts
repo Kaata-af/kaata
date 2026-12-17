@@ -58,6 +58,7 @@ function fixture({
   const props = {
     visible: true,
     embedded,
+    bottomClearance: 92,
     localName: "Local shopkeeper",
     signedInUser: signedIn
       ? { id: "account-a", name: "Matee", email: "matee@example.invalid" }
@@ -170,6 +171,8 @@ for (const rtl of [false, true]) {
   const scroll = nodes(tree).find((node) => node.type === "ScrollView")!;
   assert.equal(flattenStyle(scroll.props.style).flex, 1);
   assert.equal(flattenStyle(scroll.props.style).minHeight, 0);
+  assert.equal(flattenStyle(scroll.props.contentContainerStyle).paddingBottom, 24);
+  assert.equal(scroll.props.scrollIndicatorInsets, undefined, "Modal has no tab bar");
   assert.equal(scroll.props.keyboardShouldPersistTaps, "handled");
   assert.ok(
     !nodes(scroll).includes(header),
@@ -341,6 +344,8 @@ for (const [label, expected] of [
   const signIn = label === "menu.account.signIn.choose";
   const form = fixture({ embedded: true, signedIn: !signIn });
   assert.equal(form.hooks.tree.type, "ScrollView", "embedded mode leaves the safe areas to Home");
+  assert.equal(flattenStyle(form.hooks.tree.props.contentContainerStyle).paddingBottom, 116);
+  assert.equal(form.hooks.tree.props.scrollIndicatorInsets.bottom, 92);
   assert.ok(!nodes(form.hooks.tree).some((node) => node.type === "ScreenHeader"));
   const action = signIn ? form.row(label) : form.shortcut(label)!;
   if (!signIn) {

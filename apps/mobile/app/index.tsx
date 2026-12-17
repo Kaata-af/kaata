@@ -41,7 +41,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 import { AddPage } from "../components/AddPage";
-import { HomeTabBar, homeTabCopy, type HomeTab } from "../components/HomeTabBar";
+import { HomeTabBar, homeTabClearance, homeTabCopy, type HomeTab } from "../components/HomeTabBar";
 import { DashboardPage } from "./summary";
 import { NotificationBell } from "../components/NotificationInbox";
 import { CustomerRows, type CustomerRowsProps } from "../components/CustomerRows";
@@ -231,11 +231,15 @@ export default function HomeScreen() {
     balances: ReturnType<typeof currencyBalances>;
   } | null>(null);
   const [keyboardShown, setKeyboardShown] = useState(false);
-  const [tabBarHeight, setTabBarHeight] = useState(0);
+  const tabBarHeight = homeTabClearance(insets.bottom);
   const [searchFocused, setSearchFocused] = useState(false);
   // Android's native resize precedes did-show; prepare its controls on focus.
   // iOS movement is driven by native keyboard progress, not these UI flags.
   const keyboardLayoutShown = keyboardShown || (Platform.OS === "android" && searchFocused);
+  // Search's fixed input already reserves space above the dock. Other pages
+  // scroll behind the glass and only need clearance at the end of the list.
+  const bottomClearance = searching || keyboardLayoutShown ? 0 : tabBarHeight;
+  const tabBlurTargetRef = useRef<ViewInstance>(null);
   const searchInputRef = useRef<TextInputInstance>(null);
   const dismissingSearchKeyboard = useRef(false);
   const overlaySurfaceRef = useRef<ViewInstance>(null);
@@ -2293,259 +2297,272 @@ export default function HomeScreen() {
           style={[styles.container, tab === "profile" && styles.profilePage]}
           edges={["top", "left", "right"]}
         >
-          {!browsing ? (
-            !ready ? (
-              <ActivityIndicator color={colors.textDefault} style={styles.body} />
-            ) : tab === "profile" ? (
-              <ProfileSettingsSheet
-                {...profileProps}
-                embedded
-                visible={focused && !settingsVisible}
-                onDismiss={() => selectTab("home")}
-                onNavigate={(path) => router.push(path)}
-              />
-            ) : tab === "dashboard" ? (
-              fullBook ? (
-                <DashboardPage embedded key={summaryScopeKey} />
-              ) : null
-            ) : (
-              <AddPage
-                key={summaryScopeKey}
-                vaultName={currentVaultScope ? bookName : ""}
-                people={visibleAllPeople}
-                gold={gold}
-                onNewVault={() => {
-                  if (addIsCurrent()) router.push("/vault/new");
-                }}
-                onNewCustomer={canCreate && !controlsDisabled ? addCustomer : undefined}
-                onEntry={
-                  availableActions.canAddEntry
-                    ? (personId, type) => {
-                        if (
-                          addIsCurrent() &&
-                          actions.current.canAddEntry &&
-                          visibleAllPeople.some((p) => p.id === personId)
-                        )
-                          router.push({ pathname: "/entry/new", params: { personId, type } });
-                      }
-                    : undefined
-                }
-                onGroups={
-                  canManageGroups && activeVaultId
-                    ? () => {
-                        if (addIsCurrent() && actions.current.canManageGroups)
-                          router.push({ pathname: "/groups", params: { vaultId: activeVaultId } });
-                      }
-                    : undefined
-                }
-                onTransactions={
-                  fullBook && canAccessTransactions ? () => openTool("/transactions") : undefined
-                }
-                onInventory={fullBook ? () => openTool("/inventory") : undefined}
-              />
-            )
-          ) : (
-            <>
-              {searching ? (
-                <View testID="search-page" style={styles.searchHeader}>
-                  <View style={[styles.searchTitle, rowDir(isRTL)]}>
-                    <Text style={[styles.headerTitle, textDir(isRTL)]}>{labels.search}</Text>
-                    <Text numberOfLines={1} style={[styles.searchBook, textDir(isRTL)]}>
-                      {currentVaultScope ? bookName : ""}
-                    </Text>
-                    {friendsAccountId ? (
-                      <Pressable
-                        testID="search-qr"
-                        accessibilityRole="button"
-                        accessibilityLabel={t("peopleQr.title")}
-                        onPress={() => openFriendDestination()}
-                        disabled={friendsDisabled}
-                        style={styles.scanButton}
-                      >
-                        <Ionicons name="qr-code-outline" size={22} color={colors.textDefault} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-                </View>
+          {/* The inner blur target excludes the glass itself. The outer one
+              still covers the whole page and dock while filters are open. */}
+          <BlurTargetView ref={tabBlurTargetRef} collapsable={false} style={styles.body}>
+            {!browsing ? (
+              !ready ? (
+                <ActivityIndicator color={colors.textDefault} style={styles.body} />
+              ) : tab === "profile" ? (
+                <ProfileSettingsSheet
+                  {...profileProps}
+                  bottomClearance={bottomClearance}
+                  embedded
+                  visible={focused && !settingsVisible}
+                  onDismiss={() => selectTab("home")}
+                  onNavigate={(path) => router.push(path)}
+                />
+              ) : tab === "dashboard" ? (
+                fullBook ? (
+                  <DashboardPage embedded key={summaryScopeKey} bottomClearance={bottomClearance} />
+                ) : null
               ) : (
-                <>
-                  <View style={[styles.header, rowDir(isRTL)]}>
-                    {pickerItems.length > 0 ? (
-                      <Pressable
-                        onPress={() => {
-                          // Re-read the book names in case a different phone renamed one.
-                          void load();
-                          setVaultPickerVisible(true);
-                        }}
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel={t("menu.title.vaultSwitcher")}
-                        accessibilityValue={{ text: self?.shop_name ?? self?.name ?? "" }}
-                        accessibilityState={{ expanded: vaultPickerVisible }}
-                        style={({ pressed }) => [
-                          styles.headerTitleBlock,
-                          styles.kaataButton,
-                          rowDir(isRTL),
-                          pressed && styles.kaataButtonPressed,
-                        ]}
-                      >
-                        <View style={styles.headerTitleTextCol}>
-                          {self ? (
-                            <Text
-                              style={[styles.headerTitle, styles.kaataButtonTitle, textDir(isRTL)]}
-                              numberOfLines={largeText ? 2 : 1}
-                            >
-                              {self.shop_name ?? self.name}
-                            </Text>
-                          ) : null}
+                <AddPage
+                  bottomClearance={bottomClearance}
+                  key={summaryScopeKey}
+                  vaultName={currentVaultScope ? bookName : ""}
+                  people={visibleAllPeople}
+                  gold={gold}
+                  onNewVault={() => {
+                    if (addIsCurrent()) router.push("/vault/new");
+                  }}
+                  onNewCustomer={canCreate && !controlsDisabled ? addCustomer : undefined}
+                  onEntry={
+                    availableActions.canAddEntry
+                      ? (personId, type) => {
+                          if (
+                            addIsCurrent() &&
+                            actions.current.canAddEntry &&
+                            visibleAllPeople.some((p) => p.id === personId)
+                          )
+                            router.push({ pathname: "/entry/new", params: { personId, type } });
+                        }
+                      : undefined
+                  }
+                  onGroups={
+                    canManageGroups && activeVaultId
+                      ? () => {
+                          if (addIsCurrent() && actions.current.canManageGroups)
+                            router.push({
+                              pathname: "/groups",
+                              params: { vaultId: activeVaultId },
+                            });
+                        }
+                      : undefined
+                  }
+                  onTransactions={
+                    fullBook && canAccessTransactions ? () => openTool("/transactions") : undefined
+                  }
+                  onInventory={fullBook ? () => openTool("/inventory") : undefined}
+                />
+              )
+            ) : (
+              <>
+                {searching ? (
+                  <View testID="search-page" style={styles.searchHeader}>
+                    <View style={[styles.searchTitle, rowDir(isRTL)]}>
+                      <Text style={[styles.headerTitle, textDir(isRTL)]}>{labels.search}</Text>
+                      <Text numberOfLines={1} style={[styles.searchBook, textDir(isRTL)]}>
+                        {currentVaultScope ? bookName : ""}
+                      </Text>
+                      {friendsAccountId ? (
+                        <Pressable
+                          testID="search-qr"
+                          accessibilityRole="button"
+                          accessibilityLabel={t("peopleQr.title")}
+                          onPress={() => openFriendDestination()}
+                          disabled={friendsDisabled}
+                          style={styles.scanButton}
+                        >
+                          <Ionicons name="qr-code-outline" size={22} color={colors.textDefault} />
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  </View>
+                ) : (
+                  <>
+                    <View style={[styles.header, rowDir(isRTL)]}>
+                      {pickerItems.length > 0 ? (
+                        <Pressable
+                          onPress={() => {
+                            // Re-read the book names in case a different phone renamed one.
+                            void load();
+                            setVaultPickerVisible(true);
+                          }}
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel={t("menu.title.vaultSwitcher")}
+                          accessibilityValue={{ text: self?.shop_name ?? self?.name ?? "" }}
+                          accessibilityState={{ expanded: vaultPickerVisible }}
+                          style={({ pressed }) => [
+                            styles.headerTitleBlock,
+                            styles.kaataButton,
+                            rowDir(isRTL),
+                            pressed && styles.kaataButtonPressed,
+                          ]}
+                        >
+                          <View style={styles.headerTitleTextCol}>
+                            {self ? (
+                              <Text
+                                style={[
+                                  styles.headerTitle,
+                                  styles.kaataButtonTitle,
+                                  textDir(isRTL),
+                                ]}
+                                numberOfLines={largeText ? 2 : 1}
+                              >
+                                {self.shop_name ?? self.name}
+                              </Text>
+                            ) : null}
+                          </View>
+                          {/* The chevron makes the kaata list action visible. */}
+                          <Ionicons
+                            name="chevron-down"
+                            size={icon.trailing}
+                            color={colors.textSubtle}
+                            style={isRTL ? { marginRight: 4 } : { marginLeft: 4 }}
+                          />
+                        </Pressable>
+                      ) : (
+                        // No kaatas yet — there's nothing to switch between, so the title is
+                        // plain text: no chevron, not a button (Matee). The user's own name
+                        // shows here (shop_name is null until a kaata exists).
+                        <View style={[styles.headerTitleBlock, rowDir(isRTL)]}>
+                          <View style={styles.headerTitleTextCol}>
+                            {self ? (
+                              <Text
+                                style={[styles.headerTitle, textDir(isRTL)]}
+                                numberOfLines={largeText ? 2 : 1}
+                              >
+                                {self.shop_name ?? self.name}
+                              </Text>
+                            ) : null}
+                          </View>
                         </View>
-                        {/* The chevron makes the kaata list action visible. */}
-                        <Ionicons
-                          name="chevron-down"
-                          size={icon.trailing}
-                          color={colors.textSubtle}
-                          style={isRTL ? { marginRight: 4 } : { marginLeft: 4 }}
-                        />
-                      </Pressable>
-                    ) : (
-                      // No kaatas yet — there's nothing to switch between, so the title is
-                      // plain text: no chevron, not a button (Matee). The user's own name
-                      // shows here (shop_name is null until a kaata exists).
-                      <View style={[styles.headerTitleBlock, rowDir(isRTL)]}>
-                        <View style={styles.headerTitleTextCol}>
-                          {self ? (
-                            <Text
-                              style={[styles.headerTitle, textDir(isRTL)]}
-                              numberOfLines={largeText ? 2 : 1}
-                            >
-                              {self.shop_name ?? self.name}
-                            </Text>
-                          ) : null}
-                        </View>
-                      </View>
-                    )}
+                      )}
 
-                    {caps.resolved && caps.role === "viewer" && currentVaultScope ? (
-                      <View
-                        style={[
-                          styles.readOnlyBadge,
-                          isRTL ? { marginRight: 8 } : { marginLeft: 8 },
-                        ]}
-                      >
-                        {/* Stays 12, NOT icon.trailing (16): this glyph is optically paired
+                      {caps.resolved && caps.role === "viewer" && currentVaultScope ? (
+                        <View
+                          style={[
+                            styles.readOnlyBadge,
+                            isRTL ? { marginRight: 8 } : { marginLeft: 8 },
+                          ]}
+                        >
+                          {/* Stays 12, NOT icon.trailing (16): this glyph is optically paired
                 to the 11px caption inside a 3px-padded micro-pill — a composed
                 graphic, per the tokens icon-scale exception. 16 would out-weigh
                 the label it annotates. */}
-                        <Ionicons name="eye-outline" size={12} color={colors.textSubtle} />
-                        <Text style={styles.readOnlyBadgeText}>
-                          {t("vaultSettings.role.viewer")}
-                        </Text>
-                      </View>
-                    ) : null}
+                          <Ionicons name="eye-outline" size={12} color={colors.textSubtle} />
+                          <Text style={styles.readOnlyBadgeText}>
+                            {t("vaultSettings.role.viewer")}
+                          </Text>
+                        </View>
+                      ) : null}
 
-                    <View style={{ flex: 1 }} pointerEvents="none" />
+                      <View style={{ flex: 1 }} pointerEvents="none" />
 
-                    {activeVaultId && loaded ? filterButton : null}
-                    <NotificationBell
-                      onOpen={cancelStoreReview}
-                      onVisibilityChange={setNotificationInboxVisible}
+                      {activeVaultId && loaded ? filterButton : null}
+                      <NotificationBell
+                        onOpen={cancelStoreReview}
+                        onVisibilityChange={setNotificationInboxVisible}
+                      />
+                    </View>
+
+                    <UpdateBanner
+                      welcomeGuidance={
+                        loaded &&
+                        !loadError &&
+                        currentPeopleScope &&
+                        currentVaultScope &&
+                        caps.resolved
+                          ? visibleAllPeople.length > 0
+                            ? "open_customer"
+                            : canCreate
+                              ? "add_customer"
+                              : "empty_read_only"
+                          : undefined
+                      }
                     />
-                  </View>
-
-                  <UpdateBanner
-                    welcomeGuidance={
-                      loaded &&
-                      !loadError &&
-                      currentPeopleScope &&
-                      currentVaultScope &&
-                      caps.resolved
-                        ? visibleAllPeople.length > 0
-                          ? "open_customer"
-                          : canCreate
-                            ? "add_customer"
-                            : "empty_read_only"
-                        : undefined
-                    }
-                  />
-                </>
-              )}
-              {/* Keep Search outside the scrolling results and above the keyboard or tabs. */}
-              <SearchKeyboardFrame
-                style={styles.body}
-                avoidAndroidKeyboard
-                iosBottomBar={
-                  searching && Platform.OS === "ios"
-                    ? { height: tabBarHeight, visible: !keyboardLayoutShown }
-                    : undefined
-                }
-              >
-                <View style={styles.body}>
-                  {loaded && !activeVaultId && searching ? (
-                    <ScrollView
-                      keyboardShouldPersistTaps="handled"
-                      keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-                      contentContainerStyle={styles.noBookSearch}
-                    >
-                      {searchFriends}
-                      {directory}
-                      {!peopleSearch.visible && !friendsAccountId && (
-                        <EmptyState
-                          title={t("peopleSearch.title")}
-                          subtitle={t("peopleSearch.placeholder")}
-                          isRTL={isRTL}
-                        />
-                      )}
-                    </ScrollView>
-                  ) : loaded && !activeVaultId ? (
-                    // No kaatas yet — a fresh account that hasn't created one, or one where
-                    // the last kaata was just left/archived. A DELIBERATE "create your
-                    // first kaata" screen; the app never silently auto-creates a kaata.
-                    // (Matee: "don't auto-create ... make a default screen for when there
-                    // are no kaatas, like onboarding the user to make a kaata".)
-                    <ScrollView
-                      alwaysBounceVertical
-                      refreshControl={refreshControl}
-                      contentContainerStyle={{ flexGrow: 1, paddingBottom: 24 }}
-                    >
-                      <View style={styles.noKaataWrap}>
-                        {/* Was a THIRD "there is nothing here" vocabulary: an 18/14 headline
+                  </>
+                )}
+                {/* Keep Search outside the scrolling results and above the keyboard or tabs. */}
+                <SearchKeyboardFrame
+                  style={styles.body}
+                  avoidAndroidKeyboard
+                  iosBottomBar={
+                    searching && Platform.OS === "ios"
+                      ? { height: tabBarHeight, visible: !keyboardLayoutShown }
+                      : undefined
+                  }
+                >
+                  <View style={styles.body}>
+                    {loaded && !activeVaultId && searching ? (
+                      <ScrollView
+                        keyboardShouldPersistTaps="handled"
+                        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+                        contentContainerStyle={styles.noBookSearch}
+                      >
+                        {searchFriends}
+                        {directory}
+                        {!peopleSearch.visible && !friendsAccountId && (
+                          <EmptyState
+                            title={t("peopleSearch.title")}
+                            subtitle={t("peopleSearch.placeholder")}
+                            isRTL={isRTL}
+                          />
+                        )}
+                      </ScrollView>
+                    ) : loaded && !activeVaultId ? (
+                      // No kaatas yet — a fresh account that hasn't created one, or one where
+                      // the last kaata was just left/archived. A DELIBERATE "create your
+                      // first kaata" screen; the app never silently auto-creates a kaata.
+                      // (Matee: "don't auto-create ... make a default screen for when there
+                      // are no kaatas, like onboarding the user to make a kaata".)
+                      <ScrollView
+                        alwaysBounceVertical
+                        refreshControl={refreshControl}
+                        contentContainerStyle={{ flexGrow: 1, paddingBottom: 24 + bottomClearance }}
+                        scrollIndicatorInsets={{ bottom: bottomClearance }}
+                      >
+                        <View style={styles.noKaataWrap}>
+                          {/* Was a THIRD "there is nothing here" vocabulary: an 18/14 headline
               pair, a full step louder than the 15/13 every other empty moment in
               the app uses (home and person detail's fresh page). The
               shared atom now owns the glyph, the copy rhythm and the CTA slot.
               size="inline" (24px own air) rather than "page" (56): the wrapper's
               flex:1 centering already supplies the page air, and "page" would
               open a 56px hole between the icon and the title. */}
-                        <EmptyState
-                          size="inline"
-                          icon="albums-outline"
-                          title={
-                            pickerItems.length
-                              ? t("menu.title.vaultSwitcher")
-                              : t("home.noKaata.title")
-                          }
-                          subtitle={pickerItems.length ? undefined : t("home.noKaata.subtitle")}
-                          action={
-                            <>
-                              {pickerItems.map((item) => (
+                          <EmptyState
+                            size="inline"
+                            icon="albums-outline"
+                            title={
+                              pickerItems.length
+                                ? t("menu.title.vaultSwitcher")
+                                : t("home.noKaata.title")
+                            }
+                            subtitle={pickerItems.length ? undefined : t("home.noKaata.subtitle")}
+                            action={
+                              <>
+                                {pickerItems.map((item) => (
+                                  <Button
+                                    key={item.id}
+                                    label={item.name}
+                                    variant="secondary"
+                                    icon={
+                                      isLimitedVault(item.id)
+                                        ? "lock-closed-outline"
+                                        : "albums-outline"
+                                    }
+                                    onPress={() => {
+                                      if (!openLimited(item.id)) setVaultPickerVisible(true);
+                                    }}
+                                  />
+                                ))}
                                 <Button
-                                  key={item.id}
-                                  label={item.name}
-                                  variant="secondary"
-                                  icon={
-                                    isLimitedVault(item.id)
-                                      ? "lock-closed-outline"
-                                      : "albums-outline"
-                                  }
-                                  onPress={() => {
-                                    if (!openLimited(item.id)) setVaultPickerVisible(true);
-                                  }}
+                                  label={t("home.noKaata.create")}
+                                  onPress={() => router.push("/vault/new")}
                                 />
-                              ))}
-                              <Button
-                                label={t("home.noKaata.create")}
-                                onPress={() => router.push("/vault/new")}
-                              />
-                              {/* PARKED (mesh): "Join an existing kaata" opened the offline QR scan
+                                {/* PARKED (mesh): "Join an existing kaata" opened the offline QR scan
                     (vault/pair-scan), parked with the rest of mesh. Joining online
                     happens by opening an invite link (kaata://invite/<token>). Re-add
                     when mesh ships again.
@@ -2557,197 +2574,202 @@ export default function HomeScreen() {
                   <Text style={styles.noKaataLinkText}>{t("home.noKaata.join")}</Text>
                 </Pressable>
                 */}
-                              {/* The archived link rides in `action` WITH the button rather than
+                                {/* The archived link rides in `action` WITH the button rather than
                     after the atom, so the two stay one cluster — outside, the
                     atom's bottom padding would drop 24px between them. */}
-                              {archivedVaults.length > 0 ? (
-                                <Pressable
-                                  onPress={() => router.push("/vault/archived")}
-                                  accessibilityRole="button"
-                                  style={({ pressed }) => [
-                                    styles.noKaataLink,
-                                    pressed && { opacity: 0.6 },
-                                  ]}
-                                >
-                                  <Text style={styles.noKaataLinkText}>
-                                    {t("home.noKaata.archived", { count: archivedVaults.length })}
-                                  </Text>
-                                </Pressable>
+                                {archivedVaults.length > 0 ? (
+                                  <Pressable
+                                    onPress={() => router.push("/vault/archived")}
+                                    accessibilityRole="button"
+                                    style={({ pressed }) => [
+                                      styles.noKaataLink,
+                                      pressed && { opacity: 0.6 },
+                                    ]}
+                                  >
+                                    <Text style={styles.noKaataLinkText}>
+                                      {t("home.noKaata.archived", { count: archivedVaults.length })}
+                                    </Text>
+                                  </Pressable>
+                                ) : null}
+                              </>
+                            }
+                            isRTL={isRTL}
+                          />
+                        </View>
+                      </ScrollView>
+                    ) : loaded && loadError && allPeople.length === 0 ? (
+                      // Load failed with nothing cached to show. Rendering the page here
+                      // would show "0" totals — the false data-loss signal this audience
+                      // is most sensitive to. A later successful retry clears this.
+                      <View style={[styles.loadingFill, { paddingBottom: bottomClearance }]}>
+                        <Text style={styles.loadErrorText}>{t("home.loadFailed")}</Text>
+                        <View style={{ height: 16 }} />
+                        <Pressable
+                          onPress={() => void load()}
+                          accessibilityRole="button"
+                          style={({ pressed }) => [
+                            styles.loadErrorRetry,
+                            pressed && { opacity: 0.85 },
+                          ]}
+                        >
+                          <Text style={styles.loadErrorRetryText}>{t("common.tryAgain")}</Text>
+                        </Pressable>
+                      </View>
+                    ) : loaded && sponsorshipReady ? (
+                      <HomePage
+                        key={summaryScopeKey + tab}
+                        active={currentPeopleScope && currentVaultScope}
+                        direction={balanceFilter}
+                        directionSwipeEnabled={
+                          !searching && directionControlsEnabled && !keyboardLayoutShown
+                        }
+                        directionContextKey={JSON.stringify([
+                          directionContextKey,
+                          customerQuery,
+                          effectiveGroup,
+                          filterCurrencies,
+                        ])}
+                        directionCurrencyKey={JSON.stringify(selectedFilterCurrencies)}
+                        onDirectionChange={changeSwipedDirection}
+                        people={activeHomePeople}
+                        settledPeople={settledHomePeople}
+                        settledExpanded={settledExpanded}
+                        onToggleSettled={() => {
+                          if (
+                            !isCurrentHome() ||
+                            settledViewOwner.current.epoch !== settledViewEpoch ||
+                            homeInteraction.current.selecting ||
+                            homeInteraction.current.confirming ||
+                            selectionBusyRef.current
+                          )
+                            return;
+                          setSettledDisclosure((previous) => ({
+                            epoch: settledViewEpoch,
+                            expanded: !(previous.epoch === settledViewEpoch
+                              ? previous.expanded
+                              : customerQuery.trim().length > 0),
+                          }));
+                        }}
+                        allPeople={visibleAllPeople}
+                        summary={
+                          searching ? null : (
+                            <>
+                              <HomeBalanceSummary
+                                people={visibleAllPeople}
+                                balances={visibleBalances}
+                                currency={selectedCurrency}
+                                searchOpen={keyboardLayoutShown}
+                                direction={balanceFilter}
+                                currencyFilter={currencyFilter}
+                                onDirectionChange={changeBalanceDirection}
+                                interactionEnabled={directionControlsEnabled}
+                                active={
+                                  currentPeopleScope &&
+                                  currentVaultScope &&
+                                  !filtersExpanded &&
+                                  !selecting
+                                }
+                              />
+                              {canOfferPersonalBackup && activeVaultId ? (
+                                <HomePersonalBackupOffer
+                                  key={JSON.stringify([activeAccountId, activeVaultId, caps.role])}
+                                  accountId={activeAccountId}
+                                  activeVaultId={activeVaultId}
+                                  ownsActiveVault={caps.role === "owner"}
+                                  vaults={vaults}
+                                  visible={showPersonalBackupOffer}
+                                />
+                              ) : null}
+                              {showHomeExtras && sponsorship ? (
+                                <SponsorButton
+                                  {...sponsorship.button}
+                                  interactive={sponsorshipInteractive}
+                                />
                               ) : null}
                             </>
-                          }
-                          isRTL={isRTL}
-                        />
+                          )
+                        }
+                        filtered={
+                          customerQuery.trim().length > 0 ||
+                          effectiveGroup !== "all" ||
+                          balanceFilter !== "all" ||
+                          !!currencyFilter
+                        }
+                        controls={inlineControls}
+                        renderFirstCustomerRow={
+                          showHomeExtras && sponsorship?.banner.slides.length
+                            ? (hasFollowingRows, checkVisibility) => (
+                                <SponsorBanner
+                                  key={JSON.stringify(sponsorship.banner.slides)}
+                                  slides={sponsorship.banner.slides}
+                                  rotationSeconds={sponsorship.banner.rotation_seconds}
+                                  separated={hasFollowingRows}
+                                  interactive={sponsorshipInteractive}
+                                  seen={seenBanners}
+                                  viewport={homeScrollRef}
+                                  bottomClearance={bottomClearance}
+                                  checkVisibility={checkVisibility}
+                                />
+                              )
+                            : undefined
+                        }
+                        discoveryActive={discoveryActive}
+                        friendPersonIds={discoveryActive ? peopleSearch.friendPersonIds : undefined}
+                        friends={searchFriends}
+                        discovery={directory}
+                        selectionControls={selectionToolbar}
+                        selecting={selecting}
+                        selectedIds={selectedIds}
+                        selectionBusy={selectionBusy}
+                        scrollRef={homeScrollRef}
+                        refreshControl={refreshControl}
+                        scrollScope={homeScrollScope}
+                        initialScrollY={homeScrollPosition.offset}
+                        onScrollOffset={(offset) => {
+                          homeScrollPosition.offset = offset;
+                        }}
+                        creditByPerson={creditByPerson}
+                        pinnedPersonIds={pinnedPersonIds}
+                        sharedStatusByPerson={sharedStatusByPerson}
+                        bottomClearance={bottomClearance}
+                        onPersonPress={openPerson}
+                        onPersonLongPress={
+                          canSelect || canPin || canTransfer ? openHomePersonActions : undefined
+                        }
+                      />
+                    ) : (
+                      // Pre-load: spinner instead of the page. Rendering the page before
+                      // load() resolves flashed "0" totals + the first-run empty state at
+                      // every cold launch — a false "my ledger is gone" signal for a
+                      // shopkeeper with a full book.
+                      <View style={styles.loadingFill}>
+                        <ActivityIndicator color={colors.textDefault} />
                       </View>
-                    </ScrollView>
-                  ) : loaded && loadError && allPeople.length === 0 ? (
-                    // Load failed with nothing cached to show. Rendering the page here
-                    // would show "0" totals — the false data-loss signal this audience
-                    // is most sensitive to. A later successful retry clears this.
-                    <View style={styles.loadingFill}>
-                      <Text style={styles.loadErrorText}>{t("home.loadFailed")}</Text>
-                      <View style={{ height: 16 }} />
-                      <Pressable
-                        onPress={() => void load()}
-                        accessibilityRole="button"
-                        style={({ pressed }) => [
-                          styles.loadErrorRetry,
-                          pressed && { opacity: 0.85 },
-                        ]}
-                      >
-                        <Text style={styles.loadErrorRetryText}>{t("common.tryAgain")}</Text>
-                      </Pressable>
-                    </View>
-                  ) : loaded && sponsorshipReady ? (
-                    <HomePage
-                      key={summaryScopeKey + tab}
-                      active={currentPeopleScope && currentVaultScope}
-                      direction={balanceFilter}
-                      directionSwipeEnabled={
-                        !searching && directionControlsEnabled && !keyboardLayoutShown
-                      }
-                      directionContextKey={JSON.stringify([
-                        directionContextKey,
-                        customerQuery,
-                        effectiveGroup,
-                        filterCurrencies,
-                      ])}
-                      directionCurrencyKey={JSON.stringify(selectedFilterCurrencies)}
-                      onDirectionChange={changeSwipedDirection}
-                      people={activeHomePeople}
-                      settledPeople={settledHomePeople}
-                      settledExpanded={settledExpanded}
-                      onToggleSettled={() => {
-                        if (
-                          !isCurrentHome() ||
-                          settledViewOwner.current.epoch !== settledViewEpoch ||
-                          homeInteraction.current.selecting ||
-                          homeInteraction.current.confirming ||
-                          selectionBusyRef.current
-                        )
-                          return;
-                        setSettledDisclosure((previous) => ({
-                          epoch: settledViewEpoch,
-                          expanded: !(previous.epoch === settledViewEpoch
-                            ? previous.expanded
-                            : customerQuery.trim().length > 0),
-                        }));
-                      }}
-                      allPeople={visibleAllPeople}
-                      summary={
-                        searching ? null : (
-                          <>
-                            <HomeBalanceSummary
-                              people={visibleAllPeople}
-                              balances={visibleBalances}
-                              currency={selectedCurrency}
-                              searchOpen={keyboardLayoutShown}
-                              direction={balanceFilter}
-                              currencyFilter={currencyFilter}
-                              onDirectionChange={changeBalanceDirection}
-                              interactionEnabled={directionControlsEnabled}
-                              active={
-                                currentPeopleScope &&
-                                currentVaultScope &&
-                                !filtersExpanded &&
-                                !selecting
-                              }
-                            />
-                            {canOfferPersonalBackup && activeVaultId ? (
-                              <HomePersonalBackupOffer
-                                key={JSON.stringify([activeAccountId, activeVaultId, caps.role])}
-                                accountId={activeAccountId}
-                                activeVaultId={activeVaultId}
-                                ownsActiveVault={caps.role === "owner"}
-                                vaults={vaults}
-                                visible={showPersonalBackupOffer}
-                              />
-                            ) : null}
-                            {showHomeExtras && sponsorship ? (
-                              <SponsorButton
-                                {...sponsorship.button}
-                                interactive={sponsorshipInteractive}
-                              />
-                            ) : null}
-                          </>
-                        )
-                      }
-                      filtered={
-                        customerQuery.trim().length > 0 ||
-                        effectiveGroup !== "all" ||
-                        balanceFilter !== "all" ||
-                        !!currencyFilter
-                      }
-                      controls={inlineControls}
-                      renderFirstCustomerRow={
-                        showHomeExtras && sponsorship?.banner.slides.length
-                          ? (hasFollowingRows, checkVisibility) => (
-                              <SponsorBanner
-                                key={JSON.stringify(sponsorship.banner.slides)}
-                                slides={sponsorship.banner.slides}
-                                rotationSeconds={sponsorship.banner.rotation_seconds}
-                                separated={hasFollowingRows}
-                                interactive={sponsorshipInteractive}
-                                seen={seenBanners}
-                                viewport={homeScrollRef}
-                                checkVisibility={checkVisibility}
-                              />
-                            )
-                          : undefined
-                      }
-                      discoveryActive={discoveryActive}
-                      friendPersonIds={discoveryActive ? peopleSearch.friendPersonIds : undefined}
-                      friends={searchFriends}
-                      discovery={directory}
-                      selectionControls={selectionToolbar}
-                      selecting={selecting}
-                      selectedIds={selectedIds}
-                      selectionBusy={selectionBusy}
-                      scrollRef={homeScrollRef}
-                      refreshControl={refreshControl}
-                      scrollScope={homeScrollScope}
-                      initialScrollY={homeScrollPosition.offset}
-                      onScrollOffset={(offset) => {
-                        homeScrollPosition.offset = offset;
-                      }}
-                      creditByPerson={creditByPerson}
-                      pinnedPersonIds={pinnedPersonIds}
-                      sharedStatusByPerson={sharedStatusByPerson}
-                      paddingBottom={24}
-                      onPersonPress={openPerson}
-                      onPersonLongPress={
-                        canSelect || canPin || canTransfer ? openHomePersonActions : undefined
-                      }
-                    />
-                  ) : (
-                    // Pre-load: spinner instead of the page. Rendering the page before
-                    // load() resolves flashed "0" totals + the first-run empty state at
-                    // every cold launch — a false "my ledger is gone" signal for a
-                    // shopkeeper with a full book.
-                    <View style={styles.loadingFill}>
-                      <ActivityIndicator color={colors.textDefault} />
-                    </View>
-                  )}
-                  {/* The result area already ends above the tabs, search field or keyboard. */}
-                  {focused && loaded ? <ToastHost bottom={TOAST_GAP} /> : null}
-                </View>
-                {searching ? (
-                  <View
-                    testID="search-footer"
-                    style={styles.searchFooter}
-                    onLayout={updateFilterAnchor}
-                  >
-                    {searchField}
+                    )}
+                    {focused && loaded ? <ToastHost bottom={bottomClearance + TOAST_GAP} /> : null}
                   </View>
-                ) : null}
-              </SearchKeyboardFrame>
-            </>
-          )}
+                  {searching ? (
+                    <View
+                      testID="search-footer"
+                      style={styles.searchFooter}
+                      onLayout={updateFilterAnchor}
+                    >
+                      {searchField}
+                    </View>
+                  ) : null}
+                </SearchKeyboardFrame>
+              </>
+            )}
+          </BlurTargetView>
           {loaded && !keyboardLayoutShown && (
             <View
               testID="home-tab-dock"
-              style={styles.tabDock}
-              onLayout={({ nativeEvent }) => setTabBarHeight(nativeEvent.layout.height)}
+              pointerEvents="box-none"
+              style={
+                searching
+                  ? styles.searchDock
+                  : [styles.tabDock, { left: insets.left, right: insets.right }]
+              }
             >
               <HomeTabBar
                 active={tab}
@@ -2756,6 +2778,7 @@ export default function HomeScreen() {
                 picture={ready ? sessionUser?.picture_url : null}
                 profileName={ready ? sessionUser?.name || sessionUser?.email || self?.name : null}
                 bottomInset={insets.bottom}
+                blurTarget={tabBlurTargetRef}
               />
             </View>
           )}
@@ -3075,7 +3098,7 @@ type GroupFilterChipProps = {
 type CustomerScrollProps = {
   scrollRef: React.RefObject<ScrollViewInstance | null>;
   refreshControl: React.ReactElement;
-  paddingBottom: number;
+  bottomClearance: number;
 };
 
 function GroupFilterChip(props: GroupFilterChipProps) {
@@ -3223,6 +3246,7 @@ function HomePage(
           refreshControl={props.refreshControl}
           style={styles.body}
           scrollEnabled={props.active}
+          scrollIndicatorInsets={{ bottom: props.bottomClearance }}
           directionalLockEnabled
           bounces
           alwaysBounceVertical
@@ -3269,7 +3293,7 @@ function HomePage(
               styles.customerContent,
               {
                 paddingTop: props.selecting ? selectionHeight + 12 : 12,
-                paddingBottom: props.paddingBottom,
+                paddingBottom: 24 + props.bottomClearance,
               },
             ]}
           >
@@ -3503,8 +3527,8 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sansSemi,
     color: colors.textInverted,
   },
-  // Keep the tabs at the bottom even when a page briefly has no content.
-  tabDock: { marginTop: "auto", flexShrink: 0 },
+  tabDock: { position: "absolute", bottom: 0 },
+  searchDock: { flexShrink: 0 },
   profilePage: { backgroundColor: colors.bgMuted },
   searchHeader: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
   searchTitle: { alignItems: "center", gap: 12, minHeight: 44 },

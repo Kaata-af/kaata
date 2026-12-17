@@ -6,7 +6,7 @@ import { summaryCopy } from "../business-summary-copy";
 import { calendarDay, shiftLocalDay } from "../tally-date-filter";
 import { transactionDay } from "../transaction-view";
 import { Mutex } from "../util/mutex";
-import { compileUI, jsx, nodes, uiHooks } from "./ui-fixture";
+import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 
 // Run the actual Summary and Transactions reads against a multi-book SQLite
 // replica. Native dependencies are replaced, not the filters or calculations.
@@ -307,7 +307,7 @@ async function run() {
       "../lib/currency": { getCurrentCurrencyCode: () => "AFN" },
       "../lib/currency-scope": require("../currency-scope"),
       "../lib/colors": require("../colors"),
-      "../lib/tokens": { typography: {}, space: {}, TOUCH_MIN: 44 },
+      "../lib/tokens": { typography: {}, space: { xxxl: 32 }, TOUCH_MIN: 44 },
       "../lib/format": {
         formatDate: () => "16 Dec",
         formatTime: () => "12:03",
@@ -345,7 +345,7 @@ async function run() {
   const sheet = () => nodes(hooks.tree).find((n) => n.type === "Sheet")!.props;
   const chart = () => nodes(list().ListHeaderComponent).find((n) => n.props.points)!;
   const dashboard = () => {
-    const tree = screen.DashboardPage({ embedded: true });
+    const tree = screen.DashboardPage({ embedded: true, bottomClearance: 92 });
     const content = nodes(tree).find((n) => n.type === "FlatList")!.props.ListHeaderComponent;
     const bars = nodes(content).find((n) => n.props.points)!;
     return jsx("Dashboard", { children: [tree, bars && bars.type(bars.props)] });
@@ -359,10 +359,15 @@ async function run() {
     return page.type(page.props);
   });
   assert.ok(nodes(route).some((n) => n.type === "Header"));
-  const routeHeader = nodes(route).find((n) => n.type === "FlatList")!.props.ListHeaderComponent;
+  const routeList = nodes(route).find((n) => n.type === "FlatList")!.props;
+  assert.equal(flattenStyle(routeList.contentContainerStyle).paddingBottom, 32);
+  assert.equal(routeList.scrollIndicatorInsets, undefined);
+  const routeHeader = routeList.ListHeaderComponent;
   assert.equal(nodes(routeHeader).find((n) => n.type === "Currency")!.props.value, "USD");
   routeHooks.unmount();
   hooks.render(dashboard);
+  assert.equal(flattenStyle(list().contentContainerStyle).paddingBottom, 124);
+  assert.equal(list().scrollIndicatorInsets.bottom, 92);
   assert.ok(!nodes(hooks.tree).some((n) => n.type === "Header"));
   assert.equal(
     nodes(list().ListHeaderComponent).find((n) => n.type === "Currency")!.props.value,

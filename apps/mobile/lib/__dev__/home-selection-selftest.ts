@@ -299,7 +299,7 @@ const mocks: Record<string, any> = {
   "expo-blur": { BlurTargetView: "BlurTargetView" },
   "react-native-safe-area-context": {
     SafeAreaView: "SafeAreaView",
-    useSafeAreaInsets: () => ({ bottom: 0, top: 0 }),
+    useSafeAreaInsets: () => ({ bottom: dockInset, top: 0, left: 0, right: 0 }),
   },
   "../lib/selection-summary": selectionSummary,
   "../lib/multi-currency-view": { currencyBalances, personCurrencyRows, selectedPeopleByCurrency },
@@ -308,6 +308,7 @@ const mocks: Record<string, any> = {
   "../lib/profile-settings-context": { ProfileSettingsSource: "ProfileSettingsSource" },
   "../components/HomeTabBar": {
     HomeTabBar: "HomeTabBar",
+    homeTabClearance: (inset: number) => 60 + Math.max(14, inset),
     homeTabCopy: { en: { search: "Search", customers: "Customers" } },
   },
   "../components/AddPage": { AddPage: "AddPage" },
@@ -644,6 +645,7 @@ const filterCountHeader = () =>
         .some((child) => child?.props?.testID === "customer-filter-count"),
   )!;
 const bar = () => homeNodes().find((node) => node.type === "HomeTabBar");
+let dockInset = 0;
 const tabDock = () => homeNodes().find((node) => node.props.testID === "home-tab-dock")!;
 const expectStationaryTabs = () => {
   const dock = tabDock();
@@ -1676,11 +1678,20 @@ async function main() {
   const matchesBeforeToast = searchMatchRuns;
   const rowsBeforeToast = homeRows().map((row) => row.props.person);
   expectStationaryTabs();
-  tabDock().props.onLayout({ nativeEvent: { layout: { height: 94 } } });
+  dockInset = 34;
   render();
   expectStationaryTabs();
   const host = homeNodes().find((node) => node.type === "ToastHost")!;
-  assert.equal(host.props.bottom, 12);
+  assert.equal(host.props.bottom, 106);
+  assert.equal(renderedPage!.props.bottomClearance, 94);
+  assert.equal(flattenStyle(tabDock().props.style).position, "absolute");
+  const glassTarget = homeNodes().find(
+    (node) => node.type === "BlurTargetView" && node.props.ref === bar()!.props.blurTarget,
+  );
+  assert.ok(
+    glassTarget && !nodes(glassTarget).includes(tabDock()),
+    "The tab glass never captures itself",
+  );
   assert.equal(nodes(homeScroll()).includes(host), false, "Toasts stay outside the scrolling list");
   assert.equal(rawInput(), undefined);
   assert.deepEqual(
@@ -1690,12 +1701,12 @@ async function main() {
   assert.equal(
     searchSortRuns,
     sortRunsBeforeToast,
-    "Tab measurement does not rerun customer sorting",
+    "Safe-area changes do not rerun customer sorting",
   );
   assert.equal(
     searchMatchRuns,
     matchesBeforeToast,
-    "Tab measurement does not rerun customer matching",
+    "Safe-area changes do not rerun customer matching",
   );
   assert.ok(filterTrigger(), "Home filters do not require the keyboard");
   assert.equal(
@@ -1769,6 +1780,12 @@ async function main() {
   const keyboardBar = () =>
     homeNodes().find((node) => node.type === "SearchKeyboardFrame")!.props.iosBottomBar;
   assert.deepEqual(keyboardBar(), { height: 94, visible: true });
+  assert.equal(renderedPage!.props.bottomClearance, 0);
+  assert.equal(
+    flattenStyle(tabDock().props.style).position,
+    undefined,
+    "Search reserves space for its field",
+  );
   expectStationaryTabs();
   assert.equal(initialSummary(), undefined, "Search hides the balance cards");
   assert.equal(homeSwipe().props.enabled, false);

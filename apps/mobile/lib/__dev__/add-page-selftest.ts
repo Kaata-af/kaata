@@ -26,7 +26,7 @@ function fixture(locale: "en" | "fa" | "ps") {
       gutter: {},
       icon: {},
       radius: {},
-      space: {},
+      space: { xxxl: 32 },
       typography: {},
       ROW_MIN: 52,
       TOUCH_MIN: 44,
@@ -74,6 +74,11 @@ function fixture(locale: "en" | "fa" | "ps") {
 for (const locale of ["en", "fa", "ps"] as const) {
   const { props, actions, get, render } = fixture(locale);
   render();
+  assert.equal(flattenStyle(get("ScrollView")!.contentContainerStyle).paddingBottom, 32);
+  props.bottomClearance = 92;
+  render();
+  assert.equal(flattenStyle(get("ScrollView")!.contentContainerStyle).paddingBottom, 124);
+  assert.equal(get("ScrollView")!.scrollIndicatorInsets.bottom, 92);
   assert.deepEqual(
     nodes(render()).filter((n) => n.type === "Pressable"),
     [],
@@ -114,6 +119,8 @@ for (const locale of ["en", "fa", "ps"] as const) {
     get("TextInput")!.onChangeText(type === "payment" ? "۰۷۰۰" : "ali");
     render();
     const list = get("FlatList")!;
+    assert.equal(flattenStyle(list.contentContainerStyle).paddingBottom, 92);
+    assert.equal(list.scrollIndicatorInsets.bottom, 92);
     assert.equal(list.data.length, 1);
     list.renderItem({ item: list.data[0] }).props.onPress();
     render();

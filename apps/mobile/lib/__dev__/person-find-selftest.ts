@@ -478,7 +478,7 @@ const sharedMocks: Record<string, any> = {
   "expo-blur": { BlurTargetView: "BlurTargetView" },
   "react-native-safe-area-context": {
     SafeAreaView: "SafeArea",
-    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    useSafeAreaInsets: () => ({ top: 0, bottom: dockInset, left: 0, right: 0 }),
   },
 };
 const libMocks: Record<string, any> = {
@@ -762,6 +762,7 @@ const home = compile("../../app/index", {
   ...screenMocks("../"),
   "../components/HomeTabBar": {
     HomeTabBar: "HomeTabBar",
+    homeTabClearance: (inset: number) => 60 + Math.max(14, inset),
     homeTabCopy: { en: { search: "Search" }, fa: { search: "جستجو" } },
   },
   "../components/AddPage": { AddPage: "AddPage" },
@@ -787,6 +788,7 @@ function unmount() {
   identityListeners.clear();
   backListeners.clear();
 }
+let dockInset = 0;
 function fixture(
   component: () => Node,
   nextRole: typeof role,
@@ -800,6 +802,7 @@ function fixture(
   role = nextRole;
   rtl = nextRtl;
   platform = nextPlatform;
+  dockInset = 0;
   vaultId = "kaata";
   archivedState = "active";
   delayedGuard = null;
@@ -1203,7 +1206,8 @@ async function main() {
     assert.equal(nodes(tree).filter((node) => node.type === "ToastHost").length, 1);
     const host = [list.props.children].flat().filter(Boolean).at(-1);
     assert.equal(host.type, "ToastHost", "Messages sit above the tabs or the Search field");
-    assert.equal(host.props.bottom, 12, "The flexible results area already clears the footer");
+    const clearance = searching || !dock ? 0 : 60 + Math.max(14, dockInset);
+    assert.equal(host.props.bottom, clearance + 12, "Only Search already clears the bottom dock");
     assert.equal(
       nodes(list).some((node) => node.type === "TextInput"),
       false,
@@ -1243,7 +1247,8 @@ async function main() {
       assert.equal(dock.props.active, searching ? "search" : "home");
       assert.equal(dockHost.type, "View");
       const hostStyle = flattenStyle(dockHost.props.style) ?? {};
-      assert.notEqual(hostStyle.position, "absolute", "The tabs reserve their own height");
+      assert.equal(hostStyle.position, searching ? undefined : "absolute");
+      assert.equal(dockHost.props.pointerEvents, "box-none");
       assert.equal(hostStyle.transform, undefined, "Toasts cannot translate the tabs");
       assert.equal(hostStyle.paddingBottom ?? 0, 0);
       assert.equal(hostStyle.marginBottom ?? 0, 0);
@@ -1281,6 +1286,7 @@ async function main() {
       [1],
       "Only the divider pins below navigation",
     );
+    assert.equal(flattenStyle(scrollChildren[2].props.style).paddingBottom, 24 + clearance);
     const divider = scrollChildren[1];
     assert.equal(divider.props.pointerEvents, "none");
     assert.equal(divider.props.accessible, false);
@@ -2689,7 +2695,8 @@ async function main() {
       await flush();
       const dockHost = () => nodes(tree).find((node) => node.props.testID === "home-tab-dock")!;
       expectBottomDock();
-      dockHost().props.onLayout({ nativeEvent: { layout: { height: 94 } } });
+      dockInset = 34;
+      dirty = true;
       await flush();
       expectBottomDock();
       for (const tab of ["add", "dashboard", "profile"] as const) {
@@ -2699,7 +2706,7 @@ async function main() {
         assert.equal(
           hosts[0].props.bottom,
           106,
-          "Other tabs clear the measured bar and a 12pt gap",
+          "Other tabs clear the floating bar and a 12pt gap",
         );
         assert.equal(dockHost().type, "View");
         assert.equal(flattenStyle(dockHost().props.style)?.transform, undefined);
@@ -2714,13 +2721,16 @@ async function main() {
         assert.equal(profile.props.embedded, true);
         assert.equal(profile.props.visible, focused);
         assert.equal(find("HomeTabBar")!.props.active, "profile");
-        assert.equal(flattenStyle(dockHost().props.style)?.marginTop, "auto");
+        assert.equal(flattenStyle(dockHost().props.style)?.position, "absolute");
+        assert.equal(flattenStyle(dockHost().props.style)?.bottom, 0);
+        assert.equal(profile.props.bottomClearance, 94);
       }
       goTo("search");
       const nativeInput = homeInput().props.ref.current;
       const ids = homeIds();
       const reads = homeReadScopes.length;
-      dockHost().props.onLayout({ nativeEvent: { layout: { height: 82 } } });
+      dockInset = 22;
+      dirty = true;
       await flush();
       expectBottomDock();
       assert.ok(nodes(dockHost()).includes(find("HomeTabBar")!));

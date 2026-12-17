@@ -36,6 +36,7 @@ export type ProfileSettingsProps = {
   visible: boolean;
   /** Home already owns the safe areas, header and tab bar. */
   embedded?: boolean;
+  bottomClearance?: number;
   localName?: string | null;
 
   // Identity
@@ -188,6 +189,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
     );
   }
 
+  const bottomClearance = props.embedded ? (props.bottomClearance ?? 0) : 0;
   const content = (
     <ScrollView
       style={profileStyles.scroll}
@@ -197,7 +199,13 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      contentContainerStyle={profileStyles.content}
+      contentContainerStyle={[
+        profileStyles.content,
+        bottomClearance > 0 && {
+          paddingBottom: profileStyles.content.paddingBottom + bottomClearance,
+        },
+      ]}
+      scrollIndicatorInsets={props.embedded ? { bottom: bottomClearance } : undefined}
     >
       <ProfileIdentity
         name={name}

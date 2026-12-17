@@ -702,6 +702,7 @@ async function sponsorCarouselChecks() {
     current: { getBoundingClientRect: () => ({ top: 100, bottom: 600, left: 0, right: 400 }) },
   };
   let top = 49;
+  let bottomClearance = 0;
   let openFails = false;
   let onAppState = (_state: string) => {};
   let beforeOpen = () => {};
@@ -835,6 +836,7 @@ async function sponsorCarouselChecks() {
       rotationSeconds: 6,
       separated: true,
       interactive,
+      bottomClearance,
       seen,
       viewport,
       checkVisibility,
@@ -900,6 +902,18 @@ async function sponsorCarouselChecks() {
   top = 551;
   checkVisibility.current?.();
   assert.equal(timers.size, 0, "A brief glimpse does not qualify");
+  top = 471;
+  bottomClearance = 80;
+  hooks.render();
+  assert.equal(timers.size, 0, "The area behind the floating bar does not count as visible");
+  bottomClearance = 79;
+  hooks.render();
+  assert.equal(timers.size, 1, "A bar resize exposing exactly half starts the timer");
+  bottomClearance = 80;
+  hooks.render();
+  assert.equal(timers.size, 0, "Covering the banner cancels the incomplete impression");
+  bottomClearance = 0;
+  hooks.render();
   top = 200;
   checkVisibility.current?.();
   assert.equal(timers.size, 1);

@@ -50,7 +50,13 @@ export default function SummaryScreen() {
   return <DashboardPage />;
 }
 
-export function DashboardPage({ embedded = false }: { embedded?: boolean } = {}) {
+export function DashboardPage({
+  embedded = false,
+  bottomClearance = 0,
+}: {
+  embedded?: boolean;
+  bottomClearance?: number;
+} = {}) {
   const router = useRouter();
   const rtl = useIsRTL();
   const row = rowDir(rtl),
@@ -471,7 +477,11 @@ export function DashboardPage({ embedded = false }: { embedded?: boolean } = {})
           data={pendingSwitch ? [] : rows}
           keyExtractor={(item) => item.key}
           ListHeaderComponent={header}
-          contentContainerStyle={s.body}
+          contentContainerStyle={[
+            s.body,
+            embedded && { paddingBottom: space.xxxl + bottomClearance },
+          ]}
+          scrollIndicatorInsets={embedded ? { bottom: bottomClearance } : undefined}
           onRefresh={refresh}
           refreshing={refreshing}
           renderItem={({ item }) => {

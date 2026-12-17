@@ -51,6 +51,7 @@ const labels = {
 // Home owns permission checks and navigation. An absent callback keeps that
 // action out of both the layout and the accessibility tree.
 export type AddPageProps = {
+  bottomClearance?: number;
   vaultName: string;
   people: readonly PersonWithBalance[];
   gold: { ready: boolean; active: boolean };
@@ -72,6 +73,7 @@ type Tool = {
 };
 
 export function AddPage(props: AddPageProps) {
+  const { bottomClearance = 0 } = props;
   const rtl = useIsRTL();
   const locale = getLocale();
   const copy = labels[locale];
@@ -95,6 +97,7 @@ export function AddPage(props: AddPageProps) {
   if (entry && onEntry && canPick) {
     return (
       <CustomerPicker
+        bottomClearance={bottomClearance}
         people={customers}
         type={entry}
         onBack={dismiss}
@@ -141,7 +144,8 @@ export function AddPage(props: AddPageProps) {
   return (
     <ScrollView
       style={s.page}
-      contentContainerStyle={s.content}
+      contentContainerStyle={[s.content, { paddingBottom: space.xxxl + bottomClearance }]}
+      scrollIndicatorInsets={{ bottom: bottomClearance }}
       showsVerticalScrollIndicator={false}
     >
       <View style={[s.heading, rowDir(rtl)]}>
@@ -251,6 +255,7 @@ export function AddPage(props: AddPageProps) {
 // Search only the current Kaata's local snapshot. No network or address book
 // permission is needed to add a tally while offline.
 function CustomerPicker(props: {
+  bottomClearance: number;
   people: PersonWithBalance[];
   type: EntryType;
   onBack: () => void;
@@ -326,6 +331,8 @@ function CustomerPicker(props: {
       </View>
       <FlatList
         data={matches}
+        contentContainerStyle={{ paddingBottom: props.bottomClearance }}
+        scrollIndicatorInsets={{ bottom: props.bottomClearance }}
         keyExtractor={(person) => person.id}
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
@@ -367,7 +374,7 @@ function CustomerPicker(props: {
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
   flex: { flex: 1 },
-  content: { paddingHorizontal: gutter.settings, paddingTop: space.lg, paddingBottom: space.xxxl },
+  content: { paddingHorizontal: gutter.settings, paddingTop: space.lg },
   heading: {
     alignItems: "center",
     justifyContent: "space-between",

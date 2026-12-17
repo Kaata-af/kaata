@@ -32,13 +32,18 @@ function recordImpression(seen: Set<string>, id: string) {
   recordSponsorEvent(id, "impression");
 }
 
-function isHalfVisible(frame: ViewInstance | null, viewport: ScrollViewInstance | null) {
+function isHalfVisible(
+  frame: ViewInstance | null,
+  viewport: ScrollViewInstance | null,
+  bottomClearance: number,
+) {
   if (!frame || !viewport) return false;
   const ad = frame.getBoundingClientRect();
   const list = viewport.getBoundingClientRect();
   if (ad.width <= 0 || ad.height <= 0) return false;
   const width = Math.min(ad.right, list.right) - Math.max(ad.left, list.left);
-  const height = Math.min(ad.bottom, list.bottom) - Math.max(ad.top, list.top);
+  // A floating tab bar covers part of the measured scroll viewport.
+  const height = Math.min(ad.bottom, list.bottom - bottomClearance) - Math.max(ad.top, list.top);
   return width > 0 && height > 0 && width * height >= ad.width * ad.height * 0.5;
 }
 
@@ -79,6 +84,7 @@ export function SponsorBanner({
   rotationSeconds,
   separated,
   interactive = true,
+  bottomClearance = 0,
   seen,
   viewport,
   checkVisibility,
@@ -87,6 +93,7 @@ export function SponsorBanner({
   rotationSeconds: number;
   separated: boolean;
   interactive?: boolean;
+  bottomClearance?: number;
   seen: React.RefObject<Set<string>>;
   viewport: React.RefObject<ScrollViewInstance | null>;
   checkVisibility: React.RefObject<(() => void) | null>;
@@ -159,7 +166,9 @@ export function SponsorBanner({
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const visible = () =>
-      !transition.current && interaction.current && isHalfVisible(frame.current, viewport.current);
+      !transition.current &&
+      interaction.current &&
+      isHalfVisible(frame.current, viewport.current, bottomClearance);
     const check = () => {
       if (!animation && trackingId && visit.has(trackingId)) return;
       const shown = visible();
@@ -182,7 +191,17 @@ export function SponsorBanner({
       clearTimeout(timer);
       if (checkVisibility.current === check) checkVisibility.current = null;
     };
-  }, [animation, canInteract, checkVisibility, ready, seen, trackingId, viewport, width]);
+  }, [
+    animation,
+    bottomClearance,
+    canInteract,
+    checkVisibility,
+    ready,
+    seen,
+    trackingId,
+    viewport,
+    width,
+  ]);
 
   useLayoutEffect(() => {
     if (!canInteract || !ready || !nextReady || width <= 0) return;
