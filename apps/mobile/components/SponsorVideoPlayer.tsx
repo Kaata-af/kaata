@@ -144,7 +144,12 @@ export function SponsorVideoPlayer({
     >
       <SafeAreaView style={styles.screen} accessibilityViewIsModal onAccessibilityEscape={close}>
         <View style={[styles.header, rowDir(rtl)]}>
-          <Ionicons name="megaphone-outline" size={18} color={colors.textSubtle} />
+          <Ionicons
+            name="megaphone-outline"
+            size={18}
+            color={colors.textSubtle}
+            style={rtl ? { transform: [{ scaleX: -1 }] } : undefined}
+          />
           <Text accessibilityRole="header" style={[styles.title, textDir(rtl)]}>
             {t("sponsorBanner.sponsored")}
           </Text>

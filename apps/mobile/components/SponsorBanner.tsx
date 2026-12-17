@@ -294,7 +294,12 @@ export function SponsorBanner({
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
-        <Ionicons name="megaphone-outline" size={14} color={colors.textSubtle} />
+        <Ionicons
+          name="megaphone-outline"
+          size={14}
+          color={colors.textSubtle}
+          style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
+        />
         <Text style={[styles.disclosureText, textDir(isRTL)]}>{adLabel}</Text>
         {current.video_url && (
           <View testID="home-sponsor-watch" style={[styles.watch, rowDir(isRTL)]}>

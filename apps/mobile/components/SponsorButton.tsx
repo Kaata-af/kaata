@@ -54,7 +54,13 @@ export function SponsorButton({
       }}
       style={({ pressed }) => [styles.button, rowDir(isRTL), pressed && { opacity: 0.6 }]}
     >
-      <Ionicons name="megaphone-outline" size={18} color={colors.textInverted} accessible={false} />
+      <Ionicons
+        name="megaphone-outline"
+        size={18}
+        color={colors.textInverted}
+        accessible={false}
+        style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
+      />
       <Text style={[styles.label, textDir(isRTL)]} numberOfLines={1}>
         {label || t("sponsorBanner.promote")}
       </Text>

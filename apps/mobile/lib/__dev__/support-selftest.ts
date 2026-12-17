@@ -866,6 +866,8 @@ async function sponsorCarouselChecks() {
     assert.equal(text.length, 1, "Only one label is shown while both slides are mounted");
     assert.equal(text[0].props.children, expected);
     const rtl = language.getLocale() !== "en";
+    const icon = nodes(label).find((node) => node.props.name === "megaphone-outline")!;
+    assert.deepEqual(icon.props.style?.transform, rtl ? [{ scaleX: -1 }] : undefined);
     assert.equal(flattenStyle(label.props.style).flexDirection, rtl ? "row-reverse" : "row");
     assert.equal(flattenStyle(text[0].props.style).writingDirection, rtl ? "rtl" : "ltr");
   };
@@ -1221,6 +1223,8 @@ async function main() {
   for (const locale of ["en", "fa", "ps"] as const) {
     const banner = sponsorButtonFixture({ locale });
     assert.equal(banner.tree.props.testID, "home-sponsor-button");
+    const icon = nodes(banner.tree).find((node) => node.props.name === "megaphone-outline")!;
+    assert.deepEqual(icon.props.style?.transform, locale === "en" ? undefined : [{ scaleX: -1 }]);
     const label = nodes(banner.tree).find((node) => node.type === "Text")!;
     assert.equal(label.props.children, language.t("sponsorBanner.promote"));
     assert.equal(label.props.numberOfLines, 1, "The promotion uses one line");

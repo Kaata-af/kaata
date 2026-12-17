@@ -118,6 +118,8 @@ async function main() {
   assert.deepEqual(f.events, ["video_play", "video_complete"], "Replay counts once per opening");
   for (const locale of ["en", "fa", "ps"] as const) {
     language.setLocale(locale);
+    const icon = nodes(f.hooks.render()).find((item) => item.props.name === "megaphone-outline")!;
+    assert.deepEqual(icon.props.style?.transform, locale === "en" ? undefined : [{ scaleX: -1 }]);
     assert.equal(f.node("link").accessibilityLabel, language.t("sponsorBanner.chat"));
   }
   f.state.failLink = true;
