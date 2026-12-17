@@ -68,7 +68,7 @@ export type ProfileSettingsProps = {
   onScanPairingCode?: () => void;
   onManageCurrentKaata: () => void;
 
-  // Account settings (personal: name / phone / language / country / archived)
+  // Account security, personal preferences and privacy.
   onOpenAccount: () => void;
 
   // Sync
@@ -81,6 +81,7 @@ export type ProfileSettingsProps = {
       | "/pro"
       | "/sign-in"
       | "/guide"
+      | "/profile-edit"
       | "/people/qr"
       | "/dev/btc-test"
       | "/notification-settings"
@@ -204,11 +205,8 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
         subtitle={user ? (contact !== name ? contact : undefined) : t("menu.account.localOnlyHint")}
       />
       <View style={[styles.shortcuts, rowDir(isRTL)]}>
-        {shortcut(
-          "create-outline",
-          t("person.sheet.edit"),
-          t("menu.account.settings.hint"),
-          props.onOpenAccount,
+        {shortcut("create-outline", t("person.sheet.edit"), t("account.profile.edit"), () =>
+          navigate("/profile-edit"),
         )}
         {user && props.activeAccountId
           ? shortcut("qr-code-outline", t("peopleQr.myCode"), t("peopleQr.title"), () =>

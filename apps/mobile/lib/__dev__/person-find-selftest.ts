@@ -4030,7 +4030,15 @@ async function main() {
       (node) => node.type === "PersonRow" && node.props.person.id === "ahmad",
     );
   assert.equal(homeAhmad()!.props.isFriend, undefined, "regular Home rows have no friend label");
+  const expectLocalHome = () => {
+    assert.equal(find("HomeFriendsSection"), undefined);
+    assert.equal(find("PeopleSearchSection"), undefined);
+    assert.equal(byLabel("peopleQr.title"), undefined);
+  };
+  expectLocalHome();
   goTo("search");
+  assert.ok(find("HomeFriendsSection"));
+  assert.equal(byLabel("peopleQr.title")?.props.testID, "search-qr");
   homeInput().props.onChangeText("Ahmad");
   await flush();
   let remoteSection = find("PeopleSearchSection")!;
@@ -4070,6 +4078,11 @@ async function main() {
   });
   assert.equal(remoteSection.props.opensProfile, true);
   assert.equal(writes.length, 0, "selecting a directory result creates no financial contact");
+  goTo("home");
+  expectLocalHome();
+  const routeCount = routes.length;
+  remoteSection.props.onSelect(remotePerson);
+  assert.equal(routes.length, routeCount, "An old directory callback cannot navigate from Home");
 
   fixture(addOrFind, "owner");
   cachedAccountId = persistedAccountId = "account-a";

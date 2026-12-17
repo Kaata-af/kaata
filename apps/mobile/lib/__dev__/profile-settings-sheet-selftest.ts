@@ -270,6 +270,17 @@ for (const [label, expected] of [
   form.hooks.unmount();
 }
 {
+  const form = fixture();
+  form.shortcut("person.sheet.edit")!.props.onPress();
+  form.row("menu.account.settings").props.onPress();
+  assert.deepEqual(
+    form.actions,
+    ["/profile-edit"],
+    "Edit replaces the modal with the profile form",
+  );
+  form.hooks.unmount();
+}
+{
   const form = fixture({ signedIn: false, manageable: false });
   const action = form.row("backups.title");
   action.props.onPress();
@@ -322,7 +333,7 @@ for (const rtl of [false, true]) {
 }
 
 for (const [label, expected] of [
-  ["person.sheet.edit", "account"],
+  ["person.sheet.edit", "push /profile-edit"],
   ["peopleQr.myCode", "push /people/qr"],
   ["menu.help", "push /guide"],
   ["menu.account.signIn.choose", "push /sign-in"],
@@ -366,6 +377,11 @@ for (const [label, expected] of [
 }
 for (const signedIn of [true, false]) {
   const form = fixture({ signedIn, embedded: true });
+  const edit = form.shortcut("person.sheet.edit")!;
+  assert.equal(edit.props.accessibilityHint, "account.profile.edit");
+  assert.equal(form.row("menu.account.settings").props.hint, "menu.account.settings.hint");
+  edit.props.onPress();
+  assert.deepEqual(form.actions, ["push /profile-edit"], "Both local and cloud profiles can edit");
   const hero = nodes(form.hooks.tree).find((node) => node.type === identity.ProfileIdentity)!;
   assert.equal(hero.props.name, signedIn ? "Matee" : "Local shopkeeper");
   assert.equal(

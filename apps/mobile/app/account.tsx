@@ -1,13 +1,5 @@
-import type { TextInputInstance } from "react-native";
-// Account — the user's PERSONAL settings (one place, per Matee). Edits the
-// device identity (first/last name + phone) and folds in the personal
-// preferences (language + default country). Distinct from "Manage this Kaata"
-// (per-kaata: name, currency, members). Archived kaatas live in the kaata
-// switcher, not here (Matee).
-//
-// Name + phone are saved via updateSelfProfile (name is event-sourced when a
-// kaata is active so shared members see it; phone is device-local identity).
-// Language + default country auto-commit (no Save) like the old Preferences.
+// Account settings manages sign-in, personal preferences, privacy and account
+// recovery. Name, phone and username editing live on /profile-edit.
 
 import { Ionicons } from "@expo/vector-icons";
 import { Stack, useFocusEffect, usePreventRemove, useRouter } from "expo-router";
@@ -22,20 +14,13 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import {
-  accountFailureText,
-  accountNameProblem,
-  accountRefusal,
-  normalizeAccountName,
-} from "../lib/account-rules";
+import { accountFailureText } from "../lib/account-rules";
 import {
   type AccountMe,
   applyForCurrentSession,
-  accountNameState,
   captureCurrentSession,
   currentSessionKind,
   deleteAccount,
@@ -44,10 +29,8 @@ import {
   hasPendingAccountDeletion,
   removePassword,
   resetRetiredInstall,
-  saveAccountDisplayName,
   setAccountDiscovery,
   SessionChangedError,
-  updateAccountPhone,
 } from "../lib/auth";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -58,18 +41,11 @@ import { ScreenLoading } from "../components/ScreenLoading";
 import { NavRow, ScreenHeader, SectionGap, SectionHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
 import { colors } from "../lib/colors";
-import { joinName, splitName } from "../lib/contacts-sync";
-import { getAppMeta, getLocalSelf, setAppMeta, updateSelfProfile } from "../lib/db";
+import { getAppMeta, setAppMeta } from "../lib/db";
 import { getAccountIdSync } from "../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
-import { EventSigningUnavailableError, RoleGateRejectionError } from "../lib/event-log";
 import { fonts } from "../lib/fonts";
-import {
-  getLocale,
-  setLocale,
-  t,
-  type LocalePref,
-} from "../lib/i18n";
+import { getLocale, setLocale, t, type LocalePref } from "../lib/i18n";
 import {
   CALENDAR_PREF_KEY,
   getQamariOffset,
@@ -87,8 +63,6 @@ import {
   getCountry,
   getCountryName,
   getCurrentDefaultCountryCode,
-  inferCountryFromE164,
-  normalizePhone,
   setCurrentDefaultCountryCode,
 } from "../lib/phone";
 import { gutter, icon, radius, ROW_MIN, TOUCH_MIN, typography } from "../lib/tokens";
@@ -133,19 +107,6 @@ export default function AccountScreen() {
   const insets = useSafeAreaInsets();
 
   const [loaded, setLoaded] = useState(false);
-  // Profile (editable).
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [phoneCountry, setPhoneCountry] = useState(getCurrentDefaultCountryCode);
-  const [phonePickerVisible, setPhonePickerVisible] = useState(false);
-  const [nameError, setNameError] = useState<string | null>(null);
-  const [phoneError, setPhoneError] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
-  const lastNameRef = useRef<TextInputInstance>(null);
-  const phoneRef = useRef<TextInputInstance>(null);
 
   // Preferences (auto-commit).
   const [localePref, setLocalePref] = useState<LocalePref>("system");
@@ -186,8 +147,7 @@ export default function AccountScreen() {
   const [retiredUntil, setRetiredUntil] = useState<number | null>(null);
   const [resetConfirmVisible, setResetConfirmVisible] = useState(false);
   // Sign-in section (docs/kaata-accounts.md §7): how this account signs in, read
-  // from the server on every visit, since the password and username screens
-  // change it. Shown only with a live session.
+  // from the server on every visit after a password change.
   const [hasSession, setHasSession] = useState(false);
   // How this session signed in: Google/Apple ("provider") or a Kaata password
   // ("email"). Only "provider" may remove the password.
@@ -210,13 +170,6 @@ export default function AccountScreen() {
   );
   const [removeConfirmVisible, setRemoveConfirmVisible] = useState(false);
   const removingRef = useRef(false);
-  // The name as it was when the screen opened (a save sends the account's name
-  // only when it changed), and whether the account still owes one or holds an
-  // invalid one (then it is sent even unchanged, to settle it).
-  const initialNameRef = useRef("");
-  const nameUnsettledRef = useRef(false);
-  const nameEditedRef = useRef(false);
-
   const loadMe = useCallback(async () => {
     setMeFailed(false);
     const visibilityRevision = discoveryRevision.current;
@@ -232,22 +185,6 @@ export default function AccountScreen() {
             ? { ...account, discoveryEnabled: current.discoveryEnabled }
             : account,
         );
-        // Another phone may have renamed the account. Prefill its current name
-        // without replacing an in-progress edit or this phone's queued save,
-        // and only a name chosen in Kaata: a Google/Apple profile name used
-        // to replace the phone's own name, and a phone-only save then wrote it
-        // over the name the user picked.
-        if (
-          account.name &&
-          account.nameExplicit &&
-          !nameEditedRef.current &&
-          !nameUnsettledRef.current
-        ) {
-          initialNameRef.current = account.name;
-          const split = splitName(account.name);
-          setFirstName(split.firstName);
-          setLastName(split.lastName ?? "");
-        }
       });
     } catch (err) {
       if (err instanceof SessionChangedError) return;
@@ -264,19 +201,6 @@ export default function AccountScreen() {
 
   useEffect(() => {
     void (async () => {
-      const self = await getLocalSelf();
-      if (self) {
-        initialNameRef.current = self.name;
-        const s = splitName(self.name);
-        setFirstName(s.firstName);
-        setLastName(s.lastName ?? "");
-        if (self.phone) {
-          const inferred = inferCountryFromE164(self.phone);
-          const dial = getCountry(inferred).dialCode;
-          setPhoneCountry(inferred);
-          setPhone(self.phone.startsWith(dial) ? self.phone.slice(dial.length) : self.phone);
-        }
-      }
       const storedPref = await getAppMeta("locale_pref");
       setLocalePref(
         storedPref === "en" || storedPref === "fa" || storedPref === "ps" ? storedPref : "system",
@@ -288,11 +212,6 @@ export default function AccountScreen() {
       setPrefCountry(getCurrentDefaultCountryCode());
       const session = !!(await getSessionJWT());
       setSessionKind(await currentSessionKind().catch(() => null));
-      // An automatic send found the phone's name unusable for the account
-      // (lib/auth syncPendingAccountNameFromSelf): ask for a better one here.
-      const nameState = session ? await accountNameState() : "settled";
-      nameUnsettledRef.current = nameState !== "settled";
-      if (nameState === "invalid") setNameError(t("auth.error.name.invalid"));
       setHasSession(session);
       setSignedIn(session || (await hasPendingAccountDeletion()));
       setDeletionRecoveryNeeded((await getAppMeta("account_deletion_cleanup_blocked")) === "1");
@@ -420,99 +339,6 @@ export default function AccountScreen() {
     }
   }
 
-  async function onSave() {
-    if (savingRef.current) return;
-    // Every signed-in account can choose its Kaata display name. The server
-    // stores it separately from Google/Apple identity and applies the same
-    // whitespace and 2–60 character rule for every sign-in provider.
-    const ours = hasSession;
-    const fn = ours ? normalizeAccountName(firstName) : firstName.trim();
-    const ln = ours ? normalizeAccountName(lastName) : lastName.trim();
-    if (!fn) {
-      setNameError(t("onboarding.nameRequired"));
-      return;
-    }
-    const fullName = joinName(fn, ln || null);
-    const nameChanged =
-      normalizeAccountName(fullName) !== normalizeAccountName(initialNameRef.current);
-    // Imported provider names may predate this validation rule. A phone-only
-    // save keeps one usable; an explicit rename follows the current rule.
-    if (ours && (nameChanged || nameUnsettledRef.current) && accountNameProblem(fullName)) {
-      setNameError(t("auth.error.name.invalid"));
-      return;
-    }
-    setNameError(null);
-    let normalizedPhone: string | null = null;
-    const trimmedPhone = phone.trim();
-    if (trimmedPhone) {
-      normalizedPhone = normalizePhone(trimmedPhone, phoneCountry);
-      if (!normalizedPhone) {
-        setPhoneError(t("personAdd.phone.invalid"));
-        return;
-      }
-    }
-    setPhoneError(null);
-    savingRef.current = true;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      // Capture the intended account before any async local write. A switch
-      // during the save cannot carry this name/phone into the next account.
-      const session = hasSession ? await captureCurrentSession() : null;
-      if (session) {
-        await applyForCurrentSession(session, () =>
-          updateSelfProfile(fullName, null, normalizedPhone),
-        );
-      } else {
-        await updateSelfProfile(fullName, null, normalizedPhone);
-      }
-      // BUG-1: mirror the phone to the account server-side so it survives a
-      // reinstall (the local users.phone_e164 is device-local). Best-effort.
-      void updateAccountPhone(normalizedPhone, session ?? undefined);
-      if (ours && (nameChanged || nameUnsettledRef.current)) {
-        // Only a name that changed (or one the account still owes): sent now,
-        // and a refusal shown instead of "Saved" (the phone keeps the name
-        // either way). An unreachable server queues this exact name for the
-        // same account's check-in; an unsupported endpoint remains an error.
-        const refusal = await saveAccountDisplayName(fullName, session ?? undefined);
-        if (refusal) {
-          const shown = accountRefusal(refusal);
-          if (shown?.field === "name") setNameError(shown.text);
-          else setSaveError(shown?.text ?? accountFailureText(refusal));
-          return;
-        }
-      }
-      // Local saves and failed/offline network replies can also span a
-      // sign-in switch. Check again before claiming success or navigating.
-      const finishSave = async () => {
-        nameUnsettledRef.current = false;
-        initialNameRef.current = fullName;
-        toast.push(t("settings.saved"), "success");
-        router.back();
-      };
-      if (session) await applyForCurrentSession(session, finishSave);
-      else await finishSave();
-    } catch (err) {
-      console.warn("[account] updateSelfProfile failed", err);
-      if (err instanceof EventSigningUnavailableError) {
-        setSaveError(t("entry.signingUnavailable"));
-      } else if (err instanceof RoleGateRejectionError) {
-        setSaveError(t("entry.roleDenied"));
-      } else {
-        // L13: generic failure. The old branch showed the phone-conflict copy
-        // ("Phone already used by {name}") for ANY error, rendering the user's
-        // own typed phone digits in the name slot — or an empty name on a
-        // name-only save. Migration 007 dropped the phone UNIQUE constraint, so
-        // a real conflict wouldn't even surface here; a plain save error should
-        // read as one.
-        setSaveError(t("entry.saveFailed"));
-      }
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
-  }
-
   async function pickLanguage(value: LocalePref) {
     setLangSheetVisible(false);
     if (value === localePref) return;
@@ -557,13 +383,9 @@ export default function AccountScreen() {
   }
 
   if (!loaded) {
-    // Same title / onBack / edges as the loaded branch below, so the chrome is
-    // painted first and nothing moves when getLocalSelf() resolves. Previously
-    // this was a bare spinner on a blank page: no title, and — because this
-    // screen sets its own header — no back affordance at all while loading.
     return (
       <ScreenLoading
-        title={t("account.title")}
+        title={t("menu.account.settings")}
         onBack={() => {
           if (!deletingRef.current) router.back();
         }}
@@ -573,7 +395,6 @@ export default function AccountScreen() {
     );
   }
 
-  const phoneC = getCountry(phoneCountry);
   const selectedLangLabelKey =
     LANGUAGE_OPTIONS.find((o) => o.value === localePref)?.labelKey ??
     "settings.language.option.system";
@@ -603,7 +424,7 @@ export default function AccountScreen() {
   return (
     <SafeAreaView style={styles.container} edges={["top"]}>
       <ScreenHeader
-        title={t("account.title")}
+        title={t("menu.account.settings")}
         onBack={() => {
           if (!deletingRef.current) router.back();
         }}
@@ -656,113 +477,9 @@ export default function AccountScreen() {
             </View>
           ) : null}
 
-          {/* ============ PROFILE ============ */}
-          <SectionHeader label={t("account.profile.section")} isRTL={isRTL} />
-          <View style={styles.formInset}>
-            <Text style={[styles.label, textDir(isRTL)]}>
-              {t("personEdit.name.label")} <Text style={styles.required}>*</Text>
-            </Text>
-            <View style={[styles.nameRow, rowDir(isRTL)]}>
-              <TextInput
-                style={[styles.nameInput, textDir(isRTL), nameError ? styles.inputError : null]}
-                value={firstName}
-                onChangeText={(v) => {
-                  nameEditedRef.current = true;
-                  setNameError(null);
-                  setSaveError(null);
-                  setFirstName(v);
-                }}
-                placeholder={t("personAdd.firstName.placeholder")}
-                placeholderTextColor={colors.textMuted}
-                accessibilityLabel={t("personEdit.firstName.label")}
-                autoCapitalize="words"
-                autoCorrect={false}
-                maxLength={40}
-                returnKeyType="next"
-                onSubmitEditing={() => lastNameRef.current?.focus()}
-                submitBehavior="submit"
-              />
-              <TextInput
-                ref={lastNameRef}
-                style={[styles.nameInput, textDir(isRTL)]}
-                value={lastName}
-                onChangeText={(v) => {
-                  nameEditedRef.current = true;
-                  setNameError(null);
-                  setSaveError(null);
-                  setLastName(v);
-                }}
-                placeholder={t("personAdd.lastName.placeholder")}
-                placeholderTextColor={colors.textMuted}
-                accessibilityLabel={t("personEdit.lastName.label")}
-                autoCapitalize="words"
-                autoCorrect={false}
-                maxLength={40}
-                returnKeyType="next"
-                onSubmitEditing={() => phoneRef.current?.focus()}
-                submitBehavior="submit"
-              />
-            </View>
-            {nameError ? (
-              <Text style={[styles.fieldError, textDir(isRTL)]} accessibilityLiveRegion="polite">
-                {nameError}
-              </Text>
-            ) : null}
-
-            <View style={{ height: 14 }} />
-            <Text style={[styles.label, textDir(isRTL)]}>{t("personEdit.phone.label")}</Text>
-            {/* Phone row stays physical-LTR (digits are LTR via Unicode bidi). */}
-            <View style={styles.phoneRow}>
-              <Pressable
-                onPress={() => setPhonePickerVisible(true)}
-                style={({ pressed }) => [
-                  styles.countryBtn,
-                  pressed && { backgroundColor: colors.bgMuted },
-                ]}
-              >
-                <Text style={styles.countryFlag}>{phoneC.flag}</Text>
-                <Text style={styles.countryDial}>{ltrIsolate(phoneC.dialCode)}</Text>
-                <Ionicons name="chevron-down" size={icon.trailing} color={colors.textMuted} />
-              </Pressable>
-              <TextInput
-                ref={phoneRef}
-                style={[styles.phoneInput, phoneError ? styles.inputError : null]}
-                value={phone}
-                onChangeText={(v) => {
-                  setPhoneError(null);
-                  setSaveError(null);
-                  setPhone(v);
-                }}
-                placeholder={
-                  phoneC.code === "AF" ? "70 123 4567" : t("personAdd.phone.placeholderGeneric")
-                }
-                placeholderTextColor={colors.textMuted}
-                accessibilityLabel={t("personEdit.phone.label")}
-                keyboardType="phone-pad"
-                returnKeyType="done"
-                onSubmitEditing={onSave}
-              />
-            </View>
-            {phoneError ? (
-              <Text style={[styles.fieldError, textDir(isRTL)]} accessibilityLiveRegion="polite">
-                {phoneError}
-              </Text>
-            ) : null}
-            {saveError ? (
-              <Text style={[styles.fieldError, textDir(isRTL)]} accessibilityLiveRegion="polite">
-                {saveError}
-              </Text>
-            ) : null}
-
-            <View style={{ height: 14 }} />
-            <Button label={t("account.save")} onPress={onSave} loading={saving} />
-          </View>
-
-          <SectionGap />
-
           {/* ============ SIGN-IN (signed in only) ============
               How this account signs in: its email (read-only), a Kaata
-              password to set or change, and an optional username. */}
+              password to set or change. */}
           {hasSession ? (
             <>
               <SectionHeader label={t("account.signin.section")} isRTL={isRTL} />
@@ -802,16 +519,6 @@ export default function AccountScreen() {
                     )}
                     hint={me.hasPassword ? undefined : t("account.signin.password.setHint")}
                     onPress={() => router.push("/account-password")}
-                    isRTL={isRTL}
-                  />
-                  <NavRow
-                    icon="at-outline"
-                    label={t("account.signin.username")}
-                    hint={t("account.signin.username.hint")}
-                    trailing={
-                      me.username ? ltrIsolate(me.username) : t("account.signin.username.none")
-                    }
-                    onPress={() => router.push("/account-username")}
                     isRTL={isRTL}
                     isLast={!me.hasPassword || sessionKind !== "provider"}
                   />
@@ -992,12 +699,6 @@ export default function AccountScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <CountryPickerSheet
-        visible={phonePickerVisible}
-        selectedCode={phoneCountry}
-        onSelect={(c) => setPhoneCountry(c)}
-        onDismiss={() => setPhonePickerVisible(false)}
-      />
       <OptionSheet
         visible={langSheetVisible}
         title={t("settings.language.label")}
@@ -1080,55 +781,6 @@ export default function AccountScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgDefault },
-  formInset: { paddingHorizontal: 20, paddingTop: 4 },
-  label: {
-    fontSize: 13,
-    fontFamily: fonts.sansMedium,
-    color: colors.textDefault,
-    marginBottom: 8,
-  },
-  required: { color: colors.danger },
-  nameRow: { flexDirection: "row", gap: 10 },
-  nameInput: {
-    flex: 1,
-    minHeight: TOUCH_MIN,
-    borderWidth: 1,
-    borderColor: colors.borderDefault,
-    borderRadius: radius.sm,
-    paddingHorizontal: 14,
-    fontSize: 15,
-    fontFamily: fonts.sansRegular,
-    color: colors.textEmphasis,
-    backgroundColor: colors.bgDefault,
-  },
-  phoneRow: { flexDirection: "row", gap: 8 },
-  countryBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    // Already at the HIG floor; named so it tracks TOUCH_MIN if that moves.
-    minHeight: TOUCH_MIN,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: colors.borderDefault,
-    borderRadius: radius.sm,
-    backgroundColor: colors.bgDefault,
-  },
-  countryFlag: { fontSize: 18 },
-  countryDial: { fontSize: 14, fontFamily: fonts.monoMedium, color: colors.textEmphasis },
-  phoneInput: {
-    flex: 1,
-    minHeight: TOUCH_MIN,
-    borderWidth: 1,
-    borderColor: colors.borderDefault,
-    borderRadius: radius.sm,
-    paddingHorizontal: 14,
-    fontSize: 15,
-    fontFamily: fonts.sansRegular,
-    color: colors.textEmphasis,
-    backgroundColor: colors.bgDefault,
-  },
-  inputError: { borderColor: colors.danger, backgroundColor: "rgba(220, 38, 38, 0.04)" },
   fieldError: {
     fontSize: 12,
     fontFamily: fonts.sansMedium,

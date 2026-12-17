@@ -44,7 +44,6 @@ export function HomeFriendsSection(props: {
   /** Includes server matches for phone numbers and cross-script spellings. */
   directoryMatches?: readonly DiscoveredPerson[];
   onSelect: (person: DiscoveredPerson) => void;
-  onScanQr?: () => void;
 }) {
   const rtl = useIsRTL();
   const friends = useFriends(props.enabled ?? true);
@@ -72,26 +71,9 @@ export function HomeFriendsSection(props: {
   if (!friends.accountId) return null;
   return (
     <View testID="home-friends-section" style={styles.section}>
-      <View style={[styles.header, rowDir(rtl)]}>
-        <Text accessibilityRole="header" style={[styles.title, textDir(rtl), trackingSafe(rtl)]}>
-          {t("friends.title")}
-        </Text>
-        {props.onScanQr ? (
-          <Pressable
-            testID="home-friends-qr"
-            accessibilityRole="button"
-            accessibilityLabel={t("peopleQr.title")}
-            accessibilityState={{ disabled: !!props.disabled }}
-            disabled={props.disabled}
-            onPress={() => {
-              if (available()) latest.current.onScanQr?.();
-            }}
-            style={({ pressed }) => [styles.qr, pressed && styles.pressed]}
-          >
-            <Ionicons name="qr-code-outline" size={22} color={colors.textEmphasis} />
-          </Pressable>
-        ) : null}
-      </View>
+      <Text accessibilityRole="header" style={[styles.title, textDir(rtl), trackingSafe(rtl)]}>
+        {t("friends.title")}
+      </Text>
       {people.length > 0 ? (
         <View style={styles.card}>
           {people.map((person, index) => (
@@ -164,14 +146,11 @@ export function HomeFriendsSection(props: {
 
 const styles = StyleSheet.create({
   section: { paddingHorizontal: 16, marginTop: 12, marginBottom: 8 },
-  header: { alignItems: "center", gap: 12, minHeight: TOUCH_MIN },
-  title: { ...typography.caption, color: colors.textSubtle, textTransform: "uppercase", flex: 1 },
-  qr: {
-    minWidth: TOUCH_MIN,
-    minHeight: TOUCH_MIN,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.sm,
+  title: {
+    ...typography.caption,
+    color: colors.textSubtle,
+    textTransform: "uppercase",
+    marginBottom: 8,
   },
   card: {
     borderWidth: 1,

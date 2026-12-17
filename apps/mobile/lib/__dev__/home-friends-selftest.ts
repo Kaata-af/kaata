@@ -171,6 +171,20 @@ function dataFixture() {
 async function main() {
   {
     const f = dataFixture();
+    f.hooks.unmount();
+    await settleUI();
+    assert.equal(f.reads.length, 0, "Leaving Search during session capture skips the first page");
+  }
+  {
+    const f = dataFixture();
+    await f.settle();
+    f.hooks.unmount();
+    f.reads[0].reply.resolve({ friends: [JOHN], next_cursor: "second" });
+    await settleUI();
+    assert.equal(f.reads.length, 1, "Leaving Search stops pagination after an in-flight page");
+  }
+  {
+    const f = dataFixture();
     await f.settle();
     assert.equal(f.reads.length, 1);
     f.focus(false);
@@ -386,14 +400,23 @@ function componentChecks() {
   const props: any = {
     query: "",
     onSelect: (person: any) => selected.push(person.account_id),
-    onScanQr: () => selected.push("qr"),
   };
   const render = () => hooks.render(() => HomeFriendsSection(props));
   const all = () => nodes(hooks.tree);
+  const expectNoQr = () =>
+    assert.equal(
+      all().some(
+        (n) =>
+          n.props.accessibilityLabel === "peopleQr.title" || n.props.testID === "home-friends-qr",
+      ),
+      false,
+      "The Friends section never repeats the Search header QR",
+    );
   const row = (id: string) => all().find((n) => n.props.testID === `home-friend-${id}`)!;
   render();
   assert.ok(row("john"));
   assert.ok(row("jane"));
+  expectNoQr();
   assert.ok(flattenStyle(row("john").props.style({ pressed: false })).minHeight >= 64);
   const stale = row("john").props.onPress;
   props.disabled = true;
@@ -469,14 +492,9 @@ function componentChecks() {
   state.rows = [];
   props.query = "";
   render();
-  assert.ok(
-    all().find((n) => n.props.testID === "home-friends-qr"),
-    "QR remains available without friends",
-  );
+  expectNoQr();
   current = false;
-  all()
-    .find((n) => n.props.testID === "home-friends-qr")!
-    .props.onPress();
+  stale();
   assert.deepEqual(selected, []);
   state.accountId = null;
   render();

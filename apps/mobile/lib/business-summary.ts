@@ -8,7 +8,7 @@ import {
   type TallyDateRange,
 } from "./tally-date-filter";
 import type { BookTransaction } from "./transaction-model";
-import { transactionDay } from "./transaction-view";
+import { isIncome, transactionDay } from "./transaction-view";
 
 export const periods = ["today", "yesterday", "last7", "month"] as const;
 export type ReportPeriod = (typeof periods)[number];
@@ -87,6 +87,13 @@ export function businessSummary(books: SummaryBook[], currency: string, range: T
     purchase: BigInt(0),
     expense: BigInt(0),
   };
+  // Sales and costs have a business date, never an inferred time of day.
+  const daily = new Map<string, { start: number; incoming: bigint; outgoing: bigint }>();
+  const hasTransactionsAccess = books.some((book) => book.canAccessTransactions);
+  if (hasTransactionsAccess) {
+    for (let start = range.start; start < range.end; start = shiftLocalDay(start, 1))
+      daily.set(transactionDay(start), { start, incoming: BigInt(0), outgoing: BigInt(0) });
+  }
   let cash = BigInt(0),
     bank = BigInt(0),
     collect = BigInt(0),
@@ -113,7 +120,12 @@ export function businessSummary(books: SummaryBook[], currency: string, range: T
       if (row.currency !== currency || row.date < from || row.date >= until) continue;
       // Match Transactions' local draft totals and surface conflicts explicitly.
       if (row.status === "conflict" || row.status === "blocked") review = true;
-      if (!row.deleted) transactions[row.kind] += BigInt(row.amount_minor);
+      if (row.deleted) continue;
+      const day = daily.get(row.date);
+      if (!day) continue;
+      const value = BigInt(row.amount_minor);
+      transactions[row.kind] += value;
+      day[isIncome(row.kind) ? "incoming" : "outgoing"] += value;
     }
     return {
       id: book.id,
@@ -134,9 +146,10 @@ export function businessSummary(books: SummaryBook[], currency: string, range: T
     pending,
     unclassified,
     count,
-    hasTransactionsAccess: books.some((book) => book.canAccessTransactions),
+    hasTransactionsAccess,
     partialTransactions: books.some((book) => !book.canAccessTransactions),
     transactions,
+    businessTrend: [...daily.values()],
     breakdown,
     missing,
     review,

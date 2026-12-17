@@ -197,6 +197,7 @@ const toast = {
 const navigations: unknown[] = [];
 let hasGold = true;
 let transactionAccess = true;
+let directoryEnabled = false;
 const router = { push: (target: unknown) => navigations.push(target), replace: noop };
 const metadata = new Map<string, string>();
 let extraCurrencyBalances: { currency: string; collect: number; pay: number; pending: boolean }[] =
@@ -466,15 +467,18 @@ const mocks: Record<string, any> = {
   "../lib/pro": { usePro: () => ({ active: hasGold, ready: true }) },
   "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
   "../lib/people-search": {
-    usePeopleSearch: () => ({
-      visible: false,
-      people: [],
-      existingPersonIds: {},
-      loading: false,
-      error: false,
-      hasMore: false,
-      retry: () => {},
-    }),
+    usePeopleSearch: (_query: string, enabled: boolean) => {
+      directoryEnabled = enabled;
+      return {
+        visible: false,
+        people: [],
+        existingPersonIds: {},
+        loading: false,
+        error: false,
+        hasMore: false,
+        retry: () => {},
+      };
+    },
   },
   "../lib/use-vault-role": {
     useActiveVaultWriteCaps: () => ({
@@ -679,14 +683,25 @@ const addPage = () => homeNodes().find((node) => node.type === "AddPage");
 const addCustomer = () => addPage()?.props.onNewCustomer;
 const friend = { account_id: "friend-account", name: "My Friend" };
 const friendsSection = () => homeNodes().find((node) => node.type === "HomeFriendsSection");
+const expectNoHomeDiscovery = () => {
+  assert.equal(bar()!.props.active, "home");
+  assert.equal(directoryEnabled, false, "Home never requests directory results");
+  assert.equal(friendsSection(), undefined, "Home never mounts the Friends feed");
+  assert.equal(
+    homeNodes().some(
+      (node) =>
+        node.type === "PeopleSearchSection" ||
+        node.props.accessibilityLabel === "peopleQr.title" ||
+        node.props.testID === "search-qr",
+    ),
+    false,
+    "Home has no directory or QR shortcut",
+  );
+};
 const qrAction = () => {
+  assert.ok(rawInput(), "QR belongs to Search");
   const section = friendsSection()!;
   const buttons = homeNodes().filter((node) => node.props.accessibilityLabel === "peopleQr.title");
-  if (!rawInput()) {
-    assert.equal(buttons.length, 0, "Home has no duplicate QR action above Friends");
-    assert.equal(typeof section.props.onScanQr, "function");
-    return section.props.onScanQr;
-  }
   const header = homeNodes().find((node) => node.props.testID === "search-page")!;
   assert.equal(buttons.length, 1, "Search has one QR action");
   assert.equal(buttons[0].props.testID, "search-qr");
@@ -697,6 +712,7 @@ const qrAction = () => {
   return buttons[0].props.onPress;
 };
 const expectFriendsUnavailable = () => {
+  if (!rawInput()) return expectNoHomeDiscovery();
   const section = friendsSection()!;
   assert.equal(section.props.disabled, true, "Friends waits while contact selection is active");
   const count = navigations.length;
@@ -742,7 +758,7 @@ const homeRows = searchRows;
 const expectBottomDock = (selecting = false) => {
   const keyboard = homeNodes().find((n) => n.type === "SearchKeyboardFrame")!;
   const nav = bar()!;
-  assert.equal(nav.props.active, "home");
+  expectNoHomeDiscovery();
   assert.equal(nav.props.showDashboard, true);
   assert.equal(rawInput(), undefined, "Home has no idle search field");
   assert.ok(filterTrigger(), "List options are always reachable from Home");
@@ -2796,10 +2812,21 @@ async function main() {
   for (const row of nodes(tree).filter((node) => node.type === "PersonRow"))
     assert.ok(!row.props.selecting, "Homepage rows have no selection checkboxes");
   const initialListReads = listRequests.length;
+  showTab("search");
   const friendsBeforeSelection = friendsSection()!.props.onSelect;
+  const qrBeforeSelection = qrAction();
+  showTab("home");
+  expectNoHomeDiscovery();
+  const beforeRetainedFriends = navigations.length;
+  friendsBeforeSelection(friend);
+  qrBeforeSelection();
+  assert.equal(
+    navigations.length,
+    beforeRetainedFriends,
+    "Search actions expire on returning Home",
+  );
   startFromContactMenu();
   expectFriendsUnavailable();
-  const beforeRetainedFriends = navigations.length;
   friendsBeforeSelection(friend);
   assert.equal(
     navigations.length,
@@ -3220,6 +3247,7 @@ async function main() {
   const originalCaps = writeCaps;
   showTab("search");
   const initialFriends = friendsSection()!;
+  assert.equal(directoryEnabled, true, "Search enables directory results");
   assert.ok(initialFriends, "signed-in Search shows inline friends without another page");
   const initialQr = qrAction();
   assert.equal(initialFriends.props.disabled, false);
@@ -3351,8 +3379,10 @@ async function main() {
   await reload();
   await flush();
   showTab("home");
+  expectNoHomeDiscovery();
+  showTab("search");
   const noBookFriends = friendsSection()!;
-  assert.ok(noBookFriends, "Friends remains available without an active Kaata");
+  assert.ok(noBookFriends, "Search keeps Friends without an active Kaata");
   assert.equal(
     noBookFriends.props.disabled,
     false,
@@ -3362,13 +3392,13 @@ async function main() {
   const beforeFriendsDismiss = keyboardDismissals;
   const beforeFriendsReview = reviewInteractionCancels;
   const beforeQr = navigations.length;
-  const homeQr = qrAction();
-  homeQr();
-  homeQr();
+  const noBookQr = qrAction();
+  noBookQr();
+  noBookQr();
   assert.deepEqual(
     navigations.slice(beforeQr),
     ["/people/qr"],
-    "The inline Friends QR action remains accessible and repeated taps cannot stack pages",
+    "The Search header QR stays accessible and repeated taps cannot stack pages",
   );
   assert.equal(keyboardOpen, false);
   assert.ok(keyboardDismissals > beforeFriendsDismiss, "opening QR dismisses the keyboard");

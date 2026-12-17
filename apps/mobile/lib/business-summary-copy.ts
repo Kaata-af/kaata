@@ -3,7 +3,8 @@ import type { LocaleCode } from "./i18n";
 const en = {
   title: "Dashboard",
   gold: "Kaata Gold",
-  trend: "Collections over time",
+  collections: "Collections",
+  noBusiness: "No sales, income or costs in this period",
   partial: "Includes only Kaatas where you can see income and expenses.",
   book: "Choose Kaata",
   all: "All my Kaatas",
@@ -36,7 +37,8 @@ export const summaryCopy: Record<LocaleCode, typeof en> = {
   fa: {
     title: "داشبورد",
     gold: "کاتا گولد",
-    trend: "روند دریافتی‌ها",
+    collections: "دریافتی‌ها",
+    noBusiness: "در این مدت فروش، درآمد یا مصرفی ثبت نشده است",
     partial: "فقط کاتاهایی که به دخل و خرچ آن‌ها دسترسی دارید حساب شده‌اند.",
     book: "انتخاب کاتا",
     all: "همهٔ کاتاهایم",
@@ -66,7 +68,8 @@ export const summaryCopy: Record<LocaleCode, typeof en> = {
   ps: {
     title: "ډشبورډ",
     gold: "کاټه ګولډ",
-    trend: "د ترلاسه شویو پیسو بهیر",
+    collections: "ترلاسه شوې پیسې",
+    noBusiness: "په دې موده کې پلور، عاید یا لګښت نه دی ثبت شوی",
     partial: "یوازې هغه کاټاګانې پکې دي چې عاید او لګښتونه یې لیدلی شئ.",
     book: "کاتا وټاکئ",
     all: "زما ټولې کاتاګانې",

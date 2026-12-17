@@ -79,7 +79,7 @@ function invalidate(accountId: string) {
   if (previous.accountId !== accountId) return;
   commit({ ...previous, revision: previous.revision + 1 });
 }
-// Keep the in-memory cache scoped even when Home is temporarily unmounted.
+// Keep the in-memory cache scoped even when Search is temporarily unmounted.
 // No friend identities or credentials are written to disk.
 onAccountIdentityChanged(resetIdentity);
 onPeopleSearchChanged(({ accountId, vaultId }) => {
@@ -137,6 +137,8 @@ async function refresh(force = false) {
     let cursor: string | undefined;
     do {
       guard();
+      // The last reader can leave Search during session capture or between pages.
+      if (!activeReaders || AppState.currentState !== "active") return;
       const page = await listFriends(cursor, session);
       await applyForCurrentSession(session, async () => {
         guard();

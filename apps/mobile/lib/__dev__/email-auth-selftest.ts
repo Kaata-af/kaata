@@ -3928,7 +3928,7 @@ let accountDefaultCountry = "AF";
 let accountRemovalPrevented = false;
 let accountDisablePreventionCalls = 0;
 const accountBackHandlers = new Set<() => boolean>();
-const accountModule = load<{ default: () => unknown }>("../../app/account", {
+const accountMocks = {
   "react/jsx-runtime": jsxRuntime,
   react: accountHooks.react,
   "@expo/vector-icons": { Ionicons: "Icon" },
@@ -3942,6 +3942,7 @@ const accountModule = load<{ default: () => unknown }>("../../app/account", {
       };
     },
     useRouter: () => ({
+      canGoBack: () => true,
       back: () => accountRoutes.push("back"),
       push: (r: unknown) => accountRoutes.push(r),
       replace: (r: unknown) => {
@@ -4098,7 +4099,7 @@ const accountModule = load<{ default: () => unknown }>("../../app/account", {
     getCountryName: phoneLabels.getCountryName,
     getCurrentDefaultCountryCode: () => accountDefaultCountry,
     inferCountryFromE164: () => "AF",
-    normalizePhone: (raw: string) => `+93${raw.replace(/^0/, "")}`,
+    normalizePhone: phoneLabels.normalizePhone,
     setCurrentDefaultCountryCode: () => {},
   },
   "../lib/tokens": {
@@ -4109,30 +4110,40 @@ const accountModule = load<{ default: () => unknown }>("../../app/account", {
     TOUCH_MIN: 44,
     typography: {},
   },
-});
+};
 
-const renderAccount = () => accountHooks.render(() => accountModule.default());
+const accountModule = load<{ default: () => unknown }>("../../app/account", accountMocks);
+const editProfileModule = load<{ default: () => unknown }>("../../app/profile-edit", accountMocks);
+let activeAccountScreen = accountModule;
+const renderAccount = () => accountHooks.render(() => activeAccountScreen.default());
 
-async function openAccount(over: {
+type AccountOptions = {
   me?: Record<string, unknown> | null;
   session?: "provider" | "email" | null;
   nameState?: "settled" | "owed" | "invalid";
   locale?: import("../i18n").LocaleCode;
   country?: string;
   signedIn?: boolean;
-}): Promise<Node[]> {
+};
+
+const openProfile = (over: AccountOptions) => openAccount(over, editProfileModule);
+
+async function openAccount(over: AccountOptions, screen = accountModule): Promise<Node[]> {
+  activeAccountScreen = screen;
   accountHooks.reset();
   accountLocale = over.locale ?? "en";
   accountDefaultCountry = over.country ?? "AF";
   accountMe = over.me === undefined ? null : over.me;
-  accountSession = over.session ?? "email";
+  accountSession = over.session === undefined ? "email" : over.session;
   accountSignedIn = over.signedIn ?? true;
   accountNameStateNow = over.nameState ?? "settled";
   accountCalls = [];
   accountToasts = [];
   accountRoutes = [];
   saveNameAnswer = null;
-  accountBinding = { bindingVersion: 0, accountId: "account-a", jwt: "jwt.a" };
+  accountBinding = accountSignedIn
+    ? { bindingVersion: 0, accountId: "account-a", jwt: "jwt.a" }
+    : { bindingVersion: 0, accountId: null, jwt: null };
   accountWriteHook = null;
   accountReadHook = null;
   accountCaptureHook = null;
@@ -4242,24 +4253,26 @@ const accountMeOf = (providers: string[]) => ({
   setupEmail: null,
 });
 
-componentTest("account: a Google account can open Username before setting a password", async () => {
-  const tree = await openAccount({
+componentTest("profile: a Google account can open Username before setting a password", async () => {
+  const options = {
     me: { ...accountMeOf(["google"]), hasPassword: false, loginEmail: null },
-    session: "provider",
-  });
+    session: "provider" as const,
+  };
+  const tree = await openProfile(options);
   const usernameRow = tree.find(
     (node) => node.type === "NavRow" && node.props.label === "account.signin.username",
   );
   assert.ok(usernameRow, "Username is available on a passwordless account");
-  assert.equal(usernameRow.props.trailing, "account.signin.username.none");
+  assert.equal(usernameRow.props.hint, "account.signin.username.hint");
   assert.equal(usernameRow.props.isLast, true);
+  usernameRow.props.onPress();
+  assert.deepEqual(accountRoutes, ["/account-username"]);
+  const settings = await openAccount(options);
   assert.ok(
-    tree.some(
+    settings.some(
       (node) => node.type === "NavRow" && node.props.label === "account.signin.password.set",
     ),
   );
-  usernameRow.props.onPress();
-  assert.deepEqual(accountRoutes, ["/account-username"]);
 });
 
 componentTest(
@@ -4461,8 +4474,107 @@ componentTest(
   },
 );
 
-componentTest("account: an email session on a Google account saves a phone change", async () => {
-  let tree = await openAccount({ me: accountMeOf(["google", "email"]), session: "email" });
+componentTest(
+  "profile: identity editing and account settings are separate in every locale",
+  async () => {
+    for (const locale of ["en", "fa", "ps"] as const) {
+      for (const signedIn of [false, true]) {
+        const options = { locale, signedIn, me: { ...accountMeOf(["google"]), username: "ahmad" } };
+        const settings = await openAccount(options);
+        assert.ok(
+          settings.some(
+            (n) => n.type === "ScreenHeader" && n.props.title === "menu.account.settings",
+          ),
+        );
+        assert.ok(settings.some((n) => n.type === "AppLockSetting"));
+        assert.ok(settings.some((n) => n.props.label === "settings.language.label"));
+        assert.equal(
+          settings.some((n) => n.props.label === "account.signin.password.change"),
+          signedIn,
+        );
+        assert.ok(
+          !settings.some(
+            (n) =>
+              n.type === "TextInput" ||
+              n.props.label === "account.save" ||
+              n.props.label === "account.signin.username",
+          ),
+        );
+        const profile = await openProfile(options);
+        assert.ok(
+          profile.some(
+            (n) =>
+              n.type === "ScreenHeader" &&
+              n.props.title === "account.profile.edit" &&
+              n.props.isRTL === (locale !== "en"),
+          ),
+        );
+        assert.deepEqual(
+          profile.filter((n) => n.type === "TextInput").map((n) => n.props.value),
+          ["Ahmad", "Karimi", "700000001"],
+        );
+        assert.equal(
+          profile.some(
+            (n) => n.props.label === "account.signin.username" && n.props.hint === "@ahmad",
+          ),
+          signedIn,
+        );
+        assert.ok(
+          !profile.some(
+            (n) =>
+              n.type === "AppLockSetting" ||
+              n.type === "Dialog" ||
+              n.type === "OptionSheet" ||
+              n.props.label === "account.signin.password.change",
+          ),
+        );
+        assert.deepEqual(accountRoutes, []);
+      }
+    }
+  },
+);
+
+componentTest("profile: a local name and phone save without any account writes", async () => {
+  const tree = await openProfile({ signedIn: false, session: null });
+  accountInput(tree, "personEdit.firstName.label").props.onChangeText("  ");
+  assert.ok(texts(await saveAccount()).includes("onboarding.nameRequired"));
+  assert.deepEqual(accountCalls, []);
+  accountInput(renderAccount(), "personEdit.firstName.label").props.onChangeText("  Mina ");
+  accountInput(renderAccount(), "personEdit.phone.label").props.onChangeText("12");
+  assert.ok(texts(await saveAccount()).includes("personAdd.phone.invalid"));
+  assert.deepEqual(accountCalls, []);
+  accountInput(renderAccount(), "personEdit.phone.label").props.onChangeText("700000006");
+  await saveAccount();
+  assert.deepEqual(accountCalls, ["updateSelfProfile:Mina Karimi:+93700000006"]);
+  assert.deepEqual(accountToasts, [["settings.saved", "success"]]);
+  assert.deepEqual(accountRoutes, ["back"]);
+});
+
+componentTest(
+  "profile: returning from Username refreshes the handle and preserves unsaved details",
+  async () => {
+    const tree = await openProfile({ me: accountMeOf(["email"]) });
+    accountInput(tree, "personEdit.firstName.label").props.onChangeText("Amina");
+    accountInput(renderAccount(), "personEdit.phone.label").props.onChangeText("700000009");
+    renderAccount()
+      .find((node) => node.props.label === "account.signin.username")!
+      .props.onPress();
+    accountMe = { ...accountMeOf(["email"]), nameExplicit: true, username: "amina" };
+    accountFocus!();
+    await settle();
+    const returned = renderAccount();
+    assert.equal(accountInput(returned, "personEdit.firstName.label").props.value, "Amina");
+    assert.equal(accountInput(returned, "personEdit.phone.label").props.value, "700000009");
+    assert.equal(
+      returned.find((node) => node.props.label === "account.signin.username")?.props.hint,
+      "@amina",
+    );
+    assert.deepEqual(accountCalls, [], "Opening Username must not save the rest of the form");
+  },
+);
+
+componentTest("profile: an email session on a Google account saves a phone change", async () => {
+  let tree = await openProfile({ me: accountMeOf(["google", "email"]), session: "email" });
   accountInput(tree, "personEdit.phone.label").props.onChangeText("700000002");
   tree = await saveAccount();
   assert.equal(nameErrorShown(tree), false, "no name error");
@@ -4473,7 +4585,7 @@ componentTest("account: an email session on a Google account saves a phone chang
   assert.deepEqual(accountToasts, [["settings.saved", "success"]]);
   assert.deepEqual(accountRoutes, ["back"], "and back");
   // The Kaata name can change independently of the linked Google identity.
-  tree = await openAccount({ me: accountMeOf(["google", "email"]), session: "email" });
+  tree = await openProfile({ me: accountMeOf(["google", "email"]), session: "email" });
   accountInput(tree, "personEdit.firstName.label").props.onChangeText("A");
   tree = await saveAccount();
   assert.equal(nameErrorShown(tree), false);
@@ -4482,22 +4594,22 @@ componentTest("account: an email session on a Google account saves a phone chang
 });
 
 componentTest(
-  "account: an email account's name follows the rule and is sent when it changed",
+  "profile: an email account's name follows the rule and is sent when it changed",
   async () => {
     // Unchanged: nothing is sent.
-    let tree = await openAccount({ me: accountMeOf(["email"]) });
+    let tree = await openProfile({ me: accountMeOf(["email"]) });
     accountInput(tree, "personEdit.phone.label").props.onChangeText("700000003");
     await saveAccount();
     assert.ok(!accountCalls.some((c) => c.includes("DisplayName")), "the name did not change");
     // Too short: the rule, nothing saved.
-    tree = await openAccount({ me: accountMeOf(["email"]) });
+    tree = await openProfile({ me: accountMeOf(["email"]) });
     accountInput(tree, "personEdit.firstName.label").props.onChangeText("A");
     accountInput(renderAccount(), "personEdit.lastName.label").props.onChangeText("");
     tree = await saveAccount();
     assert.ok(nameErrorShown(tree));
     assert.equal(accountCalls.length, 0, "nothing saved");
     // Changed and valid, refused by the server: the refusal instead of "Saved".
-    tree = await openAccount({ me: accountMeOf(["email"]) });
+    tree = await openProfile({ me: accountMeOf(["email"]) });
     accountInput(tree, "personEdit.firstName.label").props.onChangeText("Mahmood");
     saveNameAnswer = new auth.EmailAuthError("invalid_name", 400);
     tree = await saveAccount();
@@ -4509,7 +4621,7 @@ componentTest(
     const warn = console.warn;
     console.warn = () => {};
     try {
-      tree = await openAccount({ me: null, session: "email" });
+      tree = await openProfile({ me: null, session: "email" });
     } finally {
       console.warn = warn;
     }
@@ -4520,8 +4632,8 @@ componentTest(
   },
 );
 
-componentTest("account: opens with the name error when the phone's name was unusable", async () => {
-  let tree = await openAccount({ me: accountMeOf(["email"]), nameState: "invalid" });
+componentTest("profile: opens with the name error when the phone's name was unusable", async () => {
+  let tree = await openProfile({ me: accountMeOf(["email"]), nameState: "invalid" });
   assert.ok(nameErrorShown(tree), "shown on open");
   accountInput(tree, "personEdit.firstName.label").props.onChangeText("Mo");
   tree = renderAccount();
@@ -4530,15 +4642,15 @@ componentTest("account: opens with the name error when the phone's name was unus
   assert.ok(accountCalls.includes("saveAccountDisplayName:Mo Karimi"), "the fix is sent");
   assert.deepEqual(accountRoutes, ["back"]);
   // Still owed and unchanged: sent anyway, to settle it.
-  tree = await openAccount({ me: accountMeOf(["email"]), nameState: "owed" });
+  tree = await openProfile({ me: accountMeOf(["email"]), nameState: "owed" });
   await saveAccount();
   assert.ok(accountCalls.includes("saveAccountDisplayName:Ahmad Karimi"));
 });
 
 componentTest(
-  "account: fresh cloud names prefill, provider rename rules apply, unchanged long names permit phone edits",
+  "profile: fresh cloud names prefill, provider rename rules apply, unchanged long names permit phone edits",
   async () => {
-    let tree = await openAccount({
+    let tree = await openProfile({
       me: { ...accountMeOf(["google"]), name: "Current Cloud Name", nameExplicit: true },
       session: "provider",
     });
@@ -4550,7 +4662,7 @@ componentTest(
     assert.ok(nameErrorShown(tree));
     assert.equal(accountCalls.length, 0, "invalid provider rename never writes locally");
     const longName = "Provider " + "Surname".repeat(9);
-    tree = await openAccount({
+    tree = await openProfile({
       me: { ...accountMeOf(["google"]), name: longName },
       session: "provider",
     });
@@ -4558,7 +4670,7 @@ componentTest(
     await saveAccount();
     assert.ok(!accountCalls.some((call) => call.startsWith("saveAccountDisplayName")));
     assert.deepEqual(accountToasts, [["settings.saved", "success"]]);
-    tree = await openAccount({
+    tree = await openProfile({
       me: { ...accountMeOf(["google"]), name: "Old Cloud" },
       session: "provider",
       nameState: "owed",
@@ -4572,12 +4684,12 @@ componentTest(
 );
 
 componentTest(
-  "account: a Google/Apple profile name never replaces the name chosen in Kaata",
+  "profile: a Google/Apple profile name never replaces the name chosen in Kaata",
   async () => {
     // The server's name for a provider account without a Kaata display name is
     // the Google/Apple profile name. It used to fill the form, and a phone-only
     // save then wrote it over the name the user picked in Kaata.
-    const tree = await openAccount({
+    const tree = await openProfile({
       me: { ...accountMeOf(["google"]), name: "Google Profile Name", nameExplicit: false },
       session: "provider",
     });
@@ -4594,9 +4706,9 @@ componentTest(
 );
 
 componentTest(
-  "account: save retains its starting account and late cloud reads cannot repaint a different session",
+  "profile: save retains its starting account and late cloud reads cannot repaint a different session",
   async () => {
-    let tree = await openAccount({ me: accountMeOf(["google"]), session: "provider" });
+    let tree = await openProfile({ me: accountMeOf(["google"]), session: "provider" });
     const intended = { ...accountBinding };
     accountInput(tree, "personEdit.firstName.label").props.onChangeText("Chosen");
     accountWriteHook = () => {
@@ -4607,7 +4719,7 @@ componentTest(
     assert.equal(accountToasts.length, 0, "a session change does not claim Saved");
     assert.equal(accountRoutes.length, 0);
 
-    tree = await openAccount({ me: accountMeOf(["google"]), session: "provider" });
+    tree = await openProfile({ me: accountMeOf(["google"]), session: "provider" });
     const starting = { ...accountBinding };
     let guardCompletions = 0;
     accountGuardCompletionHook = () => {
@@ -4622,7 +4734,7 @@ componentTest(
       "success executes while the starting session is guarded",
     );
 
-    tree = await openAccount({ me: accountMeOf(["google"]), session: "provider" });
+    tree = await openProfile({ me: accountMeOf(["google"]), session: "provider" });
     accountInput(tree, "personEdit.phone.label").props.onChangeText("700000009");
     accountWriteHook = () => {
       accountBinding = { bindingVersion: 1, accountId: "account-b", jwt: "jwt.b" };
@@ -4639,7 +4751,7 @@ componentTest(
 
     // Re-focus begins a fresh server read, and an account switch happens while
     // that read waits. The old name must never be applied to the current form.
-    await openAccount({ me: accountMeOf(["google"]), session: "provider" });
+    await openProfile({ me: accountMeOf(["google"]), session: "provider" });
     let resolve!: (account: Record<string, unknown>) => void;
     accountReadHook = () =>
       new Promise((done) => {

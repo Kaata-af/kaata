@@ -13,10 +13,9 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { BalanceCardGlass } from "../components/BalanceCardGlass";
+import { FlowComparison } from "../components/FlowComparison";
 import { Button } from "../components/Button";
 import { CurrencySelector } from "../components/CurrencySelector";
 import { EmptyState } from "../components/EmptyState";
@@ -369,18 +368,28 @@ function Summary(props: {
 }) {
   const rtl = useIsRTL(),
     dir = textDir(rtl);
-  const { width, fontScale } = useWindowDimensions();
   const copy = transactionCopy[getLocale()];
   const { income, expenses, net } = props.totals;
-  const wide =
-    width / fontScale > 340 &&
-    formatTransactionAmount(income).length < 14 &&
-    formatTransactionAmount(expenses).length < 14;
   return (
     <View style={s.summary}>
-      <BalanceCardGlass />
       <View style={[s.top, rowDir(rtl)]}>
-        <Text style={[s.title, dir, s.grow]}>{props.filtered ? copy.netFiltered : copy.net}</Text>
+        <View style={s.grow}>
+          <Text style={[s.hint, dir]}>{props.filtered ? copy.netFiltered : copy.net}</Text>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[
+              s.net,
+              dir,
+              {
+                color:
+                  net < 0 ? colors.payStrong : net > 0 ? colors.collectStrong : colors.textEmphasis,
+              },
+            ]}
+          >
+            {ltrIsolate(formatTransactionAmount(net))}
+          </Text>
+        </View>
         <CurrencySelector
           compact
           value={props.currency}
@@ -388,46 +397,12 @@ function Summary(props: {
           onChange={props.onChange}
         />
       </View>
-      <Text
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.34}
-        style={[
-          s.net,
-          dir,
-          {
-            color:
-              net < 0 ? colors.payStrong : net > 0 ? colors.collectStrong : colors.textEmphasis,
-          },
-        ]}
-      >
-        {ltrIsolate(formatTransactionAmount(net))}
-      </Text>
-      <View style={[s.sides, wide && rowDir(rtl)]}>
-        {(
-          [
-            ["moneyIn", income],
-            ["moneyOut", expenses],
-          ] as const
-        ).map(([key, value]) => {
-          const ink = key === "moneyIn" ? colors.collectText : colors.payText;
-          return (
-            <View key={key} style={wide && s.grow}>
-              <View style={[s.sideLabel, rowDir(rtl)]}>
-                <Ionicons
-                  name={key === "moneyIn" ? "arrow-down" : "arrow-up"}
-                  color={ink}
-                  size={16}
-                />
-                <Text style={[s.hint, { color: ink }]}>{copy[key]}</Text>
-              </View>
-              <Text numberOfLines={1} adjustsFontSizeToFit style={[s.number, dir, { color: ink }]}>
-                {ltrIsolate(formatTransactionAmount(value))}
-              </Text>
-            </View>
-          );
-        })}
-      </View>
+      <FlowComparison
+        incoming={income}
+        outgoing={expenses}
+        inLabel={copy.moneyIn}
+        outLabel={copy.moneyOut}
+      />
     </View>
   );
 }
@@ -516,27 +491,9 @@ const s = StyleSheet.create({
   warn: { color: colors.payText },
   title: { ...typography.labelBold, color: colors.textEmphasis },
   hint: { ...typography.bodySm, color: colors.textSubtle },
-  summary: {
-    paddingHorizontal: space.lg,
-    paddingTop: space.sm,
-    paddingBottom: space.lg,
-    gap: space.xs,
-    backgroundColor: colors.bgBalanceGlass,
-    borderWidth: 1,
-    borderColor: colors.borderBalanceGlass,
-    borderRadius: radius.lg,
-    overflow: "hidden",
-  },
+  summary: { gap: space.md, paddingBottom: space.xs },
   top: { alignItems: "center", gap: space.sm },
-  net: { ...typography.numHero },
-  sides: {
-    gap: space.md,
-    paddingTop: space.md,
-    borderTopColor: colors.borderBalanceGlass,
-    borderTopWidth: 1,
-    marginTop: space.xs,
-  },
-  sideLabel: { alignItems: "center", gap: space.xs },
+  net: { ...typography.numHero, fontSize: 24, lineHeight: 32 },
   number: { ...typography.numRow },
   controls: { gap: space.sm },
   search: {

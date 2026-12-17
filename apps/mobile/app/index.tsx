@@ -2003,6 +2003,7 @@ export default function HomeScreen() {
   const openFriendDestination = (accountId?: string) => {
     if (
       !mounted.current ||
+      tabRef.current !== "search" ||
       !selectionOwnerActive.current ||
       friendsOpening.current ||
       !friendsAccountId ||
@@ -2017,19 +2018,20 @@ export default function HomeScreen() {
     if (accountId) router.push({ pathname: "/people/[accountId]", params: { accountId } });
     else router.push("/people/qr");
   };
-  const directoryFriends = peopleSearch.visible
+  const discoveryActive = searching && peopleSearch.visible;
+  const directoryFriends = discoveryActive
     ? peopleSearch.people.filter((person) => person.is_friend)
     : [];
-  const homeFriends = friendsAccountId ? (
-    <HomeFriendsSection
-      query={customerQuery}
-      enabled={loaded && !forceUpdate}
-      disabled={friendsDisabled}
-      directoryMatches={searching ? directoryFriends : undefined}
-      onSelect={(person) => openFriendDestination(person.account_id)}
-      onScanQr={searching ? undefined : () => openFriendDestination()}
-    />
-  ) : null;
+  const searchFriends =
+    searching && friendsAccountId ? (
+      <HomeFriendsSection
+        query={customerQuery}
+        enabled={loaded && !forceUpdate}
+        disabled={friendsDisabled}
+        directoryMatches={directoryFriends}
+        onSelect={(person) => openFriendDestination(person.account_id)}
+      />
+    ) : null;
   const filterContent = (
     <>
       <CustomerListOptions
@@ -2252,7 +2254,7 @@ export default function HomeScreen() {
   };
   const bookName =
     pickerItems.find((item) => item.id === activeVaultId)?.name ?? self?.shop_name ?? "";
-  const directory = (
+  const directory = searching ? (
     <PeopleSearchSection
       search={peopleSearch}
       excludeAccountIds={
@@ -2268,7 +2270,7 @@ export default function HomeScreen() {
         router.push({ pathname: "/people/[accountId]", params: { accountId: person.account_id } });
       }}
     />
-  );
+  ) : null;
 
   if (forceUpdate) return <Redirect href="/update-prompt" />;
   if (loaded && !self) return <Redirect href="/onboarding" />;
@@ -2484,7 +2486,7 @@ export default function HomeScreen() {
                       keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
                       contentContainerStyle={styles.noBookSearch}
                     >
-                      {homeFriends}
+                      {searchFriends}
                       {directory}
                       {!peopleSearch.visible && !friendsAccountId && (
                         <EmptyState
@@ -2577,7 +2579,6 @@ export default function HomeScreen() {
                           isRTL={isRTL}
                         />
                       </View>
-                      {homeFriends}
                     </ScrollView>
                   ) : loaded && loadError && allPeople.length === 0 ? (
                     // Load failed with nothing cached to show. Rendering the page here
@@ -2694,12 +2695,10 @@ export default function HomeScreen() {
                             )
                           : undefined
                       }
-                      discoveryActive={peopleSearch.visible}
-                      friendPersonIds={
-                        peopleSearch.visible ? peopleSearch.friendPersonIds : undefined
-                      }
-                      friends={homeFriends}
-                      discovery={searching ? directory : null}
+                      discoveryActive={discoveryActive}
+                      friendPersonIds={discoveryActive ? peopleSearch.friendPersonIds : undefined}
+                      friends={searchFriends}
+                      discovery={directory}
                       selectionControls={selectionToolbar}
                       selecting={selecting}
                       selectedIds={selectedIds}

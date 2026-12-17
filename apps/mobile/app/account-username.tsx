@@ -1,5 +1,5 @@
 import type { TextInputInstance } from "react-native";
-// Account → Sign-in → Username (docs/kaata-accounts.md §6.10, §7).
+// Edit profile → Username (docs/kaata-accounts.md §6.10, §7).
 //
 // An optional handle for account discovery. With a password it can also stand
 // in for the email at sign-in. Validation is mirrored for instant feedback.

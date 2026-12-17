@@ -240,6 +240,17 @@ async function run() {
     points.slice(-2).map((p) => p.total),
     [10000n, 4391n],
   );
+  const weekReport = businessSummary(result.books, "AFN", week);
+  assert.equal(weekReport.businessTrend.length, 7);
+  assert.deepEqual(weekReport.businessTrend.slice(-2), [
+    { start: shiftLocalDay(now, -1), incoming: 0n, outgoing: 0n },
+    { start: range.start, incoming: 421n, outgoing: 110n },
+  ]);
+  const deniedBook = { ...result.books[1], canAccessTransactions: false };
+  const restrictedReport = businessSummary([result.books[0], deniedBook], "AFN", week);
+  assert.equal(restrictedReport.partialTransactions, true);
+  assert.equal(restrictedReport.businessTrend.at(-1)?.incoming, 321n);
+  assert.deepEqual(businessSummary([deniedBook], "AFN", week).businessTrend, []);
   assert.equal(report.count, 5);
   assert.equal(report.cash, 1469n);
   assert.equal(report.bank, 2922n);
@@ -283,7 +294,9 @@ async function run() {
         useLocalSearchParams: () => ({ currency: "USD" }),
       },
       "../lib/pro": { usePro: () => ({ active: gold, ready: true }) },
-      "../components/BalanceCardGlass": { BalanceCardGlass: "Glass" },
+      "../components/FlowComparison": { FlowComparison: "Comparison" },
+      "../lib/jalali": require("../jalali"),
+      "../lib/tally-date-filter": require("../tally-date-filter"),
       "../components/Button": { Button: "Button" },
       "../components/EmptyState": { EmptyState: "EmptyState" },
       "../components/SettingsScreen": { ScreenHeader: "Header" },
@@ -335,7 +348,7 @@ async function run() {
     const tree = screen.DashboardPage({ embedded: true });
     const content = nodes(tree).find((n) => n.type === "FlatList")!.props.ListHeaderComponent;
     const bars = nodes(content).find((n) => n.props.points)!;
-    return jsx("Dashboard", { children: [tree, bars.type(bars.props)] });
+    return jsx("Dashboard", { children: [tree, bars && bars.type(bars.props)] });
   };
   gold = false;
   // An existing link can request a currency, but the tab opens on the active book's currency.
@@ -355,11 +368,19 @@ async function run() {
     nodes(list().ListHeaderComponent).find((n) => n.type === "Currency")!.props.value,
     "AFN",
   );
+  assert.equal(chart().props.points.length, 7);
+  assert.equal(total(), "115.71");
+  assert.equal(control("summary-net").children, "2.11");
+  assert.ok(
+    nodes(routeHeader).some(
+      (n) => n.props.testID === "summary-today" && n.props.accessibilityState.selected,
+    ),
+  );
+  control("summary-today").onPress();
+  hooks.render();
   assert.equal(chart().props.points.length, 6);
   const barControls = () =>
-    nodes(hooks.tree).filter(
-      (n) => n.type === "Pressable" && n.props.accessibilityState?.selected != null,
-    );
+    nodes(hooks.tree).filter((n) => n.props.testID?.startsWith("summary-bar-"));
   assert.equal(barControls().length, 6);
   barControls()[3].props.onPress();
   hooks.render();
@@ -375,7 +396,11 @@ async function run() {
   sheet().onSelect(b);
   hooks.render();
   assert.equal(total(), "28.20");
-  assert.ok(!nodes(list().ListFooterComponent).some((n) => n.props.testID === "summary-sales"));
+  assert.ok(
+    !nodes(list().ListHeaderComponent).some((n) =>
+      ["summary-sales", "summary-net", "sales-chart"].includes(n.props.testID),
+    ),
+  );
   gold = true;
   hooks.render();
   sheet().onSelect("all");
@@ -400,7 +425,26 @@ async function run() {
   control("summary-sales").onPress();
   hooks.render();
   assert.equal(total(), "143.91");
-  assert.ok(nodes(list().ListFooterComponent).some((n) => n.props.children === "4.21"));
+  assert.ok(nodes(list().ListHeaderComponent).some((n) => n.props.children === "4.21"));
+  assert.equal(control("summary-net").children, "3.11");
+  assert.equal(chart().props.paired, true);
+  assert.equal(list().data.length, 0, "repayments are separate from sales");
+  assert.equal(barControls().length, 7);
+  assert.ok(barControls()[6].props.accessibilityLabel.includes("Money out AFN 1.10"));
+  control("summary-today").onPress();
+  hooks.render();
+  assert.equal(chart(), undefined, "transactions don't have a time of day");
+  assert.equal(control("summary-net").children, "3.11");
+  control("summary-last7").onPress();
+  control("summary-collections").onPress();
+  hooks.render();
+  assert.equal(chart().props.paired, false);
+  assert.equal(list().data.length, 2);
+  control("summary-by-book").onPress();
+  hooks.render();
+  assert.ok(
+    nodes(list().ListHeaderComponent).some((n) => n.props.children === result.books[1].name),
+  );
   rtl = true;
   nodes(list().ListHeaderComponent)
     .find((n) => n.type === "Currency")!
