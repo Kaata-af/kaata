@@ -133,6 +133,108 @@ async function main() {
     "read carries native country into E164 while preserving Italian0 and unknown national input",
   );
 
+  const multiple = {
+    id: "many",
+    name: "Ahmad Khan",
+    phoneNumbers: [
+      { number: " " },
+      { number: "۰۷۰۰ ۱۲۳ ۴۵۶", countryCode: "af", isPrimary: true, id: "mobile" },
+      { number: "٠٧٠٠ ١٢٣ ٤٥٦", countryCode: "gb", id: "office" },
+      { digits: "4165551234", countryCode: "ca" },
+      { number: "۰۰۹۳ ۷۰۰۱۲۳۴۵۶" },
+    ],
+  };
+  const secondary = {
+    id: "another",
+    name: "Ahmad Khan",
+    phoneNumbers: [
+      { number: "+14165551234" },
+      { number: "۰۴۱۲ ۳۴۵۶۷۸", id: "reused" },
+      { number: "+93712345678", id: "reused" },
+    ],
+  };
+  reset(multiple, secondary);
+  const rows = (await contacts.readDeviceContacts()).contacts;
+  same(
+    rows.map((row) => row.phone),
+    ["+93700123456", "+44700123456", "+14165551234", "۰۴۱۲ ۳۴۵۶۷۸", "+93712345678"],
+    "all distinct numbers survive missing slots, duplicate numbers on both cards and same names",
+  );
+  same(rows[0].id, multiple.id, "the primary number keeps the native contact key");
+  same(
+    new Set(rows.map((row) => row.id)).size,
+    rows.length,
+    "phone row keys are unique even when native ids repeat",
+  );
+  same(
+    rows.every((row) => row.firstName === "Ahmad" && row.lastName === "Khan"),
+    true,
+    "every number retains the structured contact name",
+  );
+  const lookup = (query: string) =>
+    merge
+      .mergeContactSections({
+        people: [{ id: "ledger", name: "Ahmad", phone: "+93700123456" }],
+        deviceContacts: rows,
+        ...merge.splitSearchQuery(query),
+      })
+      .sections.find((section) => section.key === "device")?.data;
+  same(
+    lookup("۴۴۷۰۰۱۲۳۴۵۶")?.map((row) => row.kind === "device" && row.contact.phone),
+    ["+44700123456"],
+    "the second regional number remains searchable after the first is linked",
+  );
+  same(lookup("٠٤١٢٣٤٥٦٧٨")?.length, 1, "a local number is searchable across digit scripts");
+  same(lookup("Ahmad")?.length, 4, "name search hides only the already-linked number");
+  multiple.phoneNumbers.reverse();
+  secondary.phoneNumbers.reverse();
+  const keysByPhone = (items: typeof rows) => new Map(items.map((row) => [row.phone, row.id]));
+  same(
+    keysByPhone((await contacts.readDeviceContacts()).contacts),
+    keysByPhone(rows),
+    "number keys survive provider reordering even when the primary has a duplicate",
+  );
+  same([writes.length, added.length], [0, 0], "reading and searching never writes to contacts");
+
+  reset({
+    id: "short",
+    name: "Short codes",
+    phoneNumbers: [
+      { number: "1234", countryCode: "AF" },
+      { number: "1234", countryCode: "af" },
+      { number: "+2471234" },
+    ],
+  });
+  same(
+    (await contacts.readDeviceContacts()).contacts.map((row) => row.phone),
+    ["1234", "+2471234"],
+    "repeated short lines collapse on the same card without matching a foreign number",
+  );
+
+  reset(
+    { id: "first", name: "Same Name" },
+    { id: "second", name: "Same Name", phoneNumbers: [{ number: " " }, { number: "null" }] },
+    { id: "invalid", name: "null null", firstName: "undefined", phoneNumbers: [{ number: "+" }] },
+    { id: "only", name: "null null", phoneNumbers: [{ number: "+۹۳۷۰۴۴۴۴۴۴۴" }] },
+  );
+  const named = (await contacts.readDeviceContacts()).contacts;
+  same(
+    named.map((row) => [row.id, row.name, row.phone]),
+    [
+      ["first", "Same Name", null],
+      ["second", "Same Name", null],
+      ["only", "+93704444444", "+93704444444"],
+    ],
+    "name-only cards remain separate, real numbers have fallback labels and empty cards disappear",
+  );
+  same([named[2].firstName, named[2].lastName], ["", null], "a fallback label is not a name");
+  reset(...cards, card("named", "0704 444 444", "Actual Name", "af"));
+  same(
+    (await contacts.readDeviceContacts()).contacts.map((row) => row.name),
+    ["Same Name", "Same Name", "Actual Name"],
+    "a named duplicate supplies the name missing from the earlier contact",
+  );
+
   const result = merge.mergeContactSections({
     people: [{ id: "p", name: "AF", phone: "+93712345678" }],
     deviceContacts: [{ id: "d", name: "AU", phone: "+61412345678" }],

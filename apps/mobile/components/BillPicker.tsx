@@ -4,6 +4,7 @@ import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import type { BillCustomer } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
+import { customerReference } from "../lib/customer-reference";
 import { toAsciiDigits } from "../lib/digits";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
@@ -31,10 +32,6 @@ type Picker = { close: () => void } & (
     }
   | { mode: "product"; products: Product[]; select: (product: Product) => void }
 );
-
-export function customerReference(person: BillCustomer) {
-  return ltrIsolate(person.phone || "#" + person.id.slice(-8).toUpperCase());
-}
 
 export function BillPicker(props: Picker) {
   const [search, setSearch] = useState("");

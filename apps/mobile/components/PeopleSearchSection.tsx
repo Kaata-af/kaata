@@ -35,6 +35,7 @@ function SearchAvatar({ name, pictureUrl }: { name: string; pictureUrl?: string 
 
 /** Continues the existing results list; it has no separate search field or navigation. */
 export function PeopleSearchSection(props: {
+  matchesOnly?: boolean;
   search: ReturnType<typeof usePeopleSearch>;
   onSelect: (person: DiscoveredPerson) => void;
   disabled?: boolean;
@@ -61,6 +62,7 @@ export function PeopleSearchSection(props: {
     (person) =>
       !props.excludeAccountIds?.has(person.account_id) && !visibleIds.has(existingId(person) ?? ""),
   );
+  if (props.matchesOnly && !people.length && !search.error) return null;
   if (
     !search.loading &&
     !search.error &&

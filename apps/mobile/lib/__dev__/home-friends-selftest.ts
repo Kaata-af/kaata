@@ -413,6 +413,15 @@ function componentChecks() {
       "The Friends section never repeats the Search header QR",
     );
   const row = (id: string) => all().find((n) => n.props.testID === `home-friend-${id}`)!;
+  props.matchesOnly = true;
+  assert.equal(render(), null, "No extra friends directory when opening Find or add");
+  props.query = "unmatched";
+  assert.equal(render(), null, "No unrelated empty panel beneath customer results");
+  props.query = "@john";
+  render();
+  assert.ok(row("john"));
+  props.query = "";
+  props.matchesOnly = false;
   render();
   assert.ok(row("john"));
   assert.ok(row("jane"));

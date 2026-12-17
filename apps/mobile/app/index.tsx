@@ -76,7 +76,7 @@ import { SelectionToolbar } from "../components/SelectionToolbar";
 import { SponsorBanner } from "../components/SponsorBanner";
 import { SponsorButton } from "../components/SponsorButton";
 import { useSponsorPlacement } from "../lib/sponsor-placement";
-import { SearchKeyboardFrame } from "../components/SearchKeyboardMotion";
+import { SearchKeyboardFooter, SearchKeyboardFrame } from "../components/SearchKeyboardMotion";
 import {
   currencyBalances,
   personCurrencyRows,
@@ -93,7 +93,9 @@ import { useAppMeta } from "../lib/app-meta-context";
 import { colors } from "../lib/colors";
 import { subscribeBackgroundCycle } from "../lib/background-cycle";
 import { splitSearchQuery } from "../lib/contacts-merge";
-import { searchCustomerMatches } from "../lib/search";
+import { customerReference } from "../lib/customer-reference";
+import { getCurrentDefaultCountryCode, normalizePhone } from "../lib/phone";
+import { normalize, searchCustomerMatches } from "../lib/search";
 import {
   applyVaultCurrency,
   getCurrentCurrencyCode,
@@ -104,6 +106,7 @@ import {
 import { VaultPickerSheet, type VaultPickerItem } from "../components/VaultPickerSheet";
 import {
   applyForCurrentSession,
+  applyForUnchangedLocalSession,
   captureCurrentSession,
   getSessionUser,
   type SessionUser,
@@ -239,7 +242,7 @@ export default function HomeScreen() {
   // this screen (and all its children) without an app restart. Strings via
   // t() refresh on the same render.
   const isRTL = useIsRTL();
-  const friendsAccountId = useSyncExternalStore(
+  const sessionAccountId = useSyncExternalStore(
     onAccountIdentityChanged,
     getSessionAccountIdSync,
     getSessionAccountIdSync,
@@ -260,7 +263,7 @@ export default function HomeScreen() {
   // Android's native resize precedes did-show; prepare its controls on focus.
   // iOS movement is driven by native keyboard progress, not these UI flags.
   const keyboardLayoutShown = keyboardShown || (Platform.OS === "android" && searchFocused);
-  // Search's fixed input already reserves space above the dock. Other pages
+  // Search has its own keyboard-aware footer and no tab bar. Other pages
   // scroll behind the glass and only need clearance at the end of the list.
   const bottomClearance =
     tab === "notifications" ? insets.bottom : searching || keyboardLayoutShown ? 0 : tabBarHeight;
@@ -356,6 +359,7 @@ export default function HomeScreen() {
   const picked = useRef<{ id: string; account: string | null; tab: HomeView } | null>(null);
   const [activeVaultId, setActiveVaultIdState] = useState<string | null>(null);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
+  const [hasAccountBinding, setHasAccountBinding] = useState(false);
   const previousAccount = useRef(activeAccountId);
   // Search is available to every role. Customer and group actions each wait
   // for the permission read for this Kaata and account.
@@ -422,18 +426,23 @@ export default function HomeScreen() {
   const pickerItems = [
     ...vaults.filter((row) => !isLimitedVault(row.id)),
     ...limited.books
-      .filter((row) => row.active && row.owner === friendsAccountId)
+      .filter((row) => row.active && row.owner === sessionAccountId)
       .map(({ id, name, currency }) => ({ id, name, currency, archived: false })),
   ];
-  const canSearchAcross =
+  const multipleBooks =
     fullBook && vaults.some((book) => book.id !== activeVaultId && !isLimitedVault(book.id));
+  // A sign-out keeps the ledger on the phone. Only a never-linked local
+  // owner can search across books without re-establishing their session.
+  const searchNeedsSignIn = hasAccountBinding && !sessionAccountId;
+  const canSearchAcross =
+    multipleBooks && !searchNeedsSignIn && activeAccountId === sessionAccountId;
   useEffect(() => {
-    if (allKaatas && (!searching || !gold.active || !canSearchAcross)) {
-      // Never send a private cross-book query to the directory on entitlement loss.
+    if (allKaatas && (!searching || !multipleBooks)) {
+      // Never send a private cross-book query to the directory on access loss.
       setCustomerQuery("");
       setAllKaatas(false);
     }
-  }, [allKaatas, searching, gold.active, canSearchAcross]);
+  }, [allKaatas, searching, multipleBooks]);
   const openLimited = (vaultId: string) => {
     if (!isLimitedVault(vaultId)) return false;
     router.push({ pathname: "/vault/limited", params: { vaultId } });
@@ -501,7 +510,7 @@ export default function HomeScreen() {
       const peopleRead = listAllPeopleForSearch(requestedVault, requestedCurrency, {
         allCurrencies: true,
       });
-      const [s, searchList, balances, user, vaultId, shopRaw, enabledCurrencies] =
+      const [s, searchList, balances, user, vaultId, shopRaw, enabledCurrencies, binding] =
         await Promise.all([
           getLocalSelf(),
           peopleRead,
@@ -510,6 +519,7 @@ export default function HomeScreen() {
           getActiveVaultId(),
           getAppMeta("shop_mode_enabled"),
           requestedVault ? getEnabledCurrencies(requestedVault) : Promise.resolve([]),
+          requestedAccount ?? getAppMeta("account_id"),
         ]);
       const [groupState, prefRaw, legacySearchRaw, pinsRaw, creditPolicies] = await Promise.all([
         vaultId
@@ -609,6 +619,7 @@ export default function HomeScreen() {
       // cleared cache hid the add button and blocked opening rows until a
       // relaunch.
       setActiveAccountId(requestedAccount);
+      setHasAccountBinding(!!binding);
       setShopModeEnabled(shopRaw === "1");
 
       // D-ARCHIVED-VAULT-FILTER: helpers in lib/db.ts return the two slices
@@ -896,7 +907,8 @@ export default function HomeScreen() {
     canManageGroups,
     canAccessTransactions,
     fullBook,
-    gold,
+    canSearchAcross,
+    multipleBooks,
   };
   const actions = useRef(availableActions);
   actions.current = availableActions;
@@ -997,10 +1009,28 @@ export default function HomeScreen() {
       ),
     [searchMatches, listPreference, groupByPerson, locale],
   );
-  const shownPersonIds = useMemo(
-    () => (searching ? new Set(homePeople.map((p) => p.id)) : undefined),
-    [searching, homePeople],
-  );
+  // Compute ambiguity across the whole Kaata, even when one namesake is
+  // settled or hidden by a filter. Never use the name as an account key.
+  const namesakeIds = useMemo(() => {
+    const firstByName = new Map<string, string>();
+    const ids = new Set<string>();
+    for (const person of visibleAllPeople) {
+      const name = normalize(person.name);
+      const first = firstByName.get(name);
+      if (first) {
+        ids.add(first);
+        ids.add(person.id);
+      } else firstByName.set(name, person.id);
+    }
+    return ids;
+  }, [visibleAllPeople]);
+  const actionName = (person: PersonWithBalance) =>
+    namesakeIds.has(person.id) ? `${person.name} · ${customerReference(person)}` : person.name;
+  const savedPhone = useMemo(() => {
+    if (!splitSearchQuery(localQuery).phoneDigits) return false;
+    const phone = normalizePhone(localQuery, getCurrentDefaultCountryCode());
+    return !!phone && visibleAllPeople.some((person) => person.phone === phone);
+  }, [visibleAllPeople, localQuery]);
   const canSelect = canEditPerson && currentPeopleScope;
   const canPin = currentVaultScope && currentPeopleScope && customerPins !== null;
   const pinnedPersonIds = canPin ? customerPins : EMPTY_PERSON_IDS;
@@ -1399,7 +1429,7 @@ export default function HomeScreen() {
     !!self &&
     currentVaultScope &&
     caps.resolved &&
-    activeAccountId === friendsAccountId;
+    activeAccountId === sessionAccountId;
   const showPersonalBackupOffer =
     showHomeExtras && directionControlsEnabled && !signOutConfirm && !signingOut;
   const hasSelf = !!self;
@@ -1963,80 +1993,72 @@ export default function HomeScreen() {
       ) : null}
     </View>
   );
-  const inlineControls =
-    customerQuery.trim() || listFiltered ? (
-      <View style={styles.inlineControls}>
-        {customerQuery.trim().length > 0 || listFiltered ? (
-          <View style={[styles.resultsHeading, rowDir(isRTL)]}>
-            {customerQuery.trim() || listFiltered ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t("search.clearAll")}
-                disabled={controlsDisabled}
-                onPress={() => {
-                  if (
-                    !isCurrentHome() ||
-                    !homeInteraction.current.canClearFilters ||
-                    selectionBusyRef.current ||
-                    homeInteraction.current.confirming
-                  )
-                    return;
-                  setCustomerQuery("");
-                  changeListPreference({ ...DEFAULT_CUSTOMER_LIST });
-                }}
-              >
-                <Text style={[styles.clearLabel, textDir(isRTL)]}>{t("search.clearAll")}</Text>
-              </Pressable>
-            ) : null}
-            {customerQuery.trim().length > 0 ? (
-              <Text style={[styles.resultCount, textDir(isRTL)]} accessibilityLiveRegion="polite">
-                {t(
-                  homePeople.length === 1 ? "customers.search.result" : "customers.search.results",
-                  {
-                    count: homePeople.length,
-                  },
-                )}
-              </Text>
-            ) : balanceFilter === "collect" || balanceFilter === "pay" ? (
-              <Text
-                testID="customer-filter-count"
-                style={[styles.filterCount, textDir(isRTL)]}
-                accessibilityLabel={t(
-                  homePeople.length === 1
-                    ? "customers.filteredCount.one"
-                    : "customers.filteredCount.other",
-                  { count: homePeople.length },
-                )}
-                accessibilityLiveRegion="polite"
-              >
-                {homePeople.length}
-              </Text>
-            ) : null}
-          </View>
+  const inlineControls = listFiltered ? (
+    <View style={styles.inlineControls}>
+      <View style={[styles.resultsHeading, rowDir(isRTL)]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("search.clearAll")}
+          disabled={controlsDisabled}
+          onPress={() => {
+            if (
+              !isCurrentHome() ||
+              !homeInteraction.current.canClearFilters ||
+              selectionBusyRef.current ||
+              homeInteraction.current.confirming
+            )
+              return;
+            setCustomerQuery("");
+            changeListPreference({ ...DEFAULT_CUSTOMER_LIST });
+          }}
+        >
+          <Text style={[styles.clearLabel, textDir(isRTL)]}>{t("search.clearAll")}</Text>
+        </Pressable>
+        {customerQuery.trim().length > 0 ? (
+          <Text style={[styles.resultCount, textDir(isRTL)]} accessibilityLiveRegion="polite">
+            {t(homePeople.length === 1 ? "customers.search.result" : "customers.search.results", {
+              count: homePeople.length,
+            })}
+          </Text>
+        ) : balanceFilter === "collect" || balanceFilter === "pay" ? (
+          <Text
+            testID="customer-filter-count"
+            style={[styles.filterCount, textDir(isRTL)]}
+            accessibilityLabel={t(
+              homePeople.length === 1
+                ? "customers.filteredCount.one"
+                : "customers.filteredCount.other",
+              { count: homePeople.length },
+            )}
+            accessibilityLiveRegion="polite"
+          >
+            {homePeople.length}
+          </Text>
         ) : null}
-        <View style={[styles.filterChipRow, rowDir(isRTL)]}>
-          {balanceFilter !== "all" ? (
-            <CustomerFilterChip
-              label={t(`customers.balanceFilter.${balanceFilter}`)}
-              clearHint={t("customers.balanceFilter.clear")}
-              onClear={() => changeListPreference({ ...listPreference, direction: "all" })}
-            />
-          ) : null}
-          {currencyFilter ? (
-            <CustomerFilterChip
-              label={`${t("customers.currencyFilter")}: ${selectedFilterCurrencies.map(getCurrencyLabel).join(locale === "en" ? ", " : "، ")}`}
-              clearHint={t("customers.currencyFilter.clear")}
-              onClear={() => changeListPreference({ ...listPreference, currency: undefined })}
-            />
-          ) : null}
-          <GroupFilterChip
-            groupFilterLabel={groupFilterLabel}
-            groupFilterCount={groupFilterCount}
-            onClearGroupFilter={() => changeListPreference({ ...listPreference, group: "all" })}
-          />
-        </View>
       </View>
-    ) : null;
+      <View style={[styles.filterChipRow, rowDir(isRTL)]}>
+        {balanceFilter !== "all" ? (
+          <CustomerFilterChip
+            label={t(`customers.balanceFilter.${balanceFilter}`)}
+            clearHint={t("customers.balanceFilter.clear")}
+            onClear={() => changeListPreference({ ...listPreference, direction: "all" })}
+          />
+        ) : null}
+        {currencyFilter ? (
+          <CustomerFilterChip
+            label={`${t("customers.currencyFilter")}: ${selectedFilterCurrencies.map(getCurrencyLabel).join(locale === "en" ? ", " : "، ")}`}
+            clearHint={t("customers.currencyFilter.clear")}
+            onClear={() => changeListPreference({ ...listPreference, currency: undefined })}
+          />
+        ) : null}
+        <GroupFilterChip
+          groupFilterLabel={groupFilterLabel}
+          groupFilterCount={groupFilterCount}
+          onClearGroupFilter={() => changeListPreference({ ...listPreference, group: "all" })}
+        />
+      </View>
+    </View>
+  ) : null;
 
   const filtersVisible = searching && filtersExpanded && currentPeopleScope && currentVaultScope;
   const headerActionsDisabled =
@@ -2054,19 +2076,19 @@ export default function HomeScreen() {
     signingOut ||
     !!forceUpdate;
   const headerInteraction = useRef({
-    accountId: friendsAccountId,
+    accountId: sessionAccountId,
     disabled: headerActionsDisabled,
   });
-  headerInteraction.current = { accountId: friendsAccountId, disabled: headerActionsDisabled };
+  headerInteraction.current = { accountId: sessionAccountId, disabled: headerActionsDisabled };
   const openFriendDestination = (accountId?: string) => {
     if (
       !mounted.current ||
       tabRef.current !== "search" ||
       !selectionOwnerActive.current ||
       friendsOpening.current ||
-      !friendsAccountId ||
-      friendsAccountId !== getSessionAccountIdSync() ||
-      headerInteraction.current.accountId !== friendsAccountId ||
+      !sessionAccountId ||
+      sessionAccountId !== getSessionAccountIdSync() ||
+      headerInteraction.current.accountId !== sessionAccountId ||
       headerInteraction.current.disabled
     )
       return;
@@ -2081,8 +2103,9 @@ export default function HomeScreen() {
     ? peopleSearch.people.filter((person) => person.is_friend)
     : [];
   const searchFriends =
-    searching && !allKaatas && friendsAccountId ? (
+    searching && !allKaatas && sessionAccountId ? (
       <HomeFriendsSection
+        matchesOnly={!!activeVaultId}
         query={customerQuery}
         enabled={loaded && !forceUpdate}
         disabled={headerActionsDisabled}
@@ -2313,7 +2336,8 @@ export default function HomeScreen() {
     !headerInteraction.current.disabled &&
     !filtersExpandedRef.current &&
     !picked.current;
-  const addCustomer = async (source: DeviceContact | string = customerQuery) => {
+  const manualNameOrNumber = customerQuery.trim().startsWith("@") ? "" : customerQuery.trim();
+  const addCustomer = async (source: DeviceContact | string = manualNameOrNumber) => {
     if (!addIsCurrent() || addBusy.current) return;
     addBusy.current = true;
     try {
@@ -2346,7 +2370,8 @@ export default function HomeScreen() {
       isCurrentHome() &&
       tabRef.current === "search" &&
       homeInteraction.current.allKaatas &&
-      hasGold() &&
+      actions.current.canSearchAcross &&
+      activeAccountId === getSessionAccountIdSync() &&
       !isLimitedVault(vaultId);
     if (!canOpen()) return;
     dismissKeyboard();
@@ -2355,14 +2380,18 @@ export default function HomeScreen() {
       selectionOwnerActive.current &&
       tabRef.current === "search" &&
       activeAccountId === getAccountIdSync() &&
+      activeAccountId === getSessionAccountIdSync() &&
       getActiveVaultIdSyncMaybe() === vaultId &&
-      !isLimitedVault(vaultId) &&
-      hasGold();
+      !isLimitedVault(vaultId);
     if (vaultId !== activeVaultId) {
       // Customer details, edits and tallies use the active Kaata and its own currency.
       const session = await captureCurrentSession();
       if (session.accountId !== activeAccountId || !canOpen()) return;
-      const switched = await applyForCurrentSession(session, async () => {
+      // A guest can switch locally owned Kaatas. A bound account whose
+      // session has expired must never be treated as a guest.
+      if (!!session.jwt !== (session.accountId !== null)) return;
+      const apply = session.jwt ? applyForCurrentSession : applyForUnchangedLocalSession;
+      const switched = await apply(session, async () => {
         if (!canOpen()) return false;
         await setActiveVaultId(vaultId);
         return true;
@@ -2510,9 +2539,10 @@ export default function HomeScreen() {
   const directory =
     searching && !allKaatas ? (
       <PeopleSearchSection
+        matchesOnly={!!activeVaultId && (canCreate || homePeople.length > 0)}
         search={peopleSearch}
         excludeAccountIds={
-          friendsAccountId
+          sessionAccountId
             ? new Set([
                 ...(peopleSearch.matches?.shownAccountIds ?? []),
                 ...directoryFriends.map((person) => person.account_id),
@@ -2598,8 +2628,8 @@ export default function HomeScreen() {
               <>
                 {searching ? (
                   <View testID="search-page">
-                    {pageHeading(t("home.title"), {
-                      beforeSwitcher: friendsAccountId ? (
+                    {pageHeading(labels.search, {
+                      beforeSwitcher: sessionAccountId ? (
                         <Pressable
                           testID="search-qr"
                           accessibilityRole="button"
@@ -2612,24 +2642,20 @@ export default function HomeScreen() {
                         </Pressable>
                       ) : null,
                     })}
-                    {canSearchAcross && (
+                    {multipleBooks && (
                       <SearchScope
                         all={allKaatas}
-                        gold={gold.active}
-                        disabled={controlsDisabled || selecting || filtersExpanded || !gold.ready}
+                        disabled={controlsDisabled || selecting || filtersExpanded}
                         onChange={(all) => {
                           if (
                             !isCurrentHome() ||
                             tabRef.current !== "search" ||
+                            !actions.current.multipleBooks ||
                             homeInteraction.current.selecting ||
                             filtersExpandedRef.current
                           )
                             return;
-                          if (all && !hasGold()) {
-                            dismissKeyboard();
-                            if (actions.current.gold.ready) router.push("/pro");
-                            return;
-                          }
+                          if (all && searchNeedsSignIn) dismissKeyboard();
                           setAllKaatas(all);
                         }}
                       />
@@ -2666,19 +2692,29 @@ export default function HomeScreen() {
                     />
                   </>
                 )}
-                {/* Keep Search outside the scrolling results and above the keyboard or tabs. */}
-                <SearchKeyboardFrame
-                  style={styles.body}
-                  avoidAndroidKeyboard
-                  iosBottomBar={
-                    searching && Platform.OS === "ios"
-                      ? { height: tabBarHeight, visible: !keyboardLayoutShown }
-                      : undefined
-                  }
-                >
+                {/* Keep the same search field mounted through keyboard and filter transitions. */}
+                <SearchKeyboardFrame style={styles.body} avoidAndroidKeyboard>
                   <View style={styles.body}>
                     {searching && allKaatas ? (
-                      canSearchAcross && gold.active && activeVaultId ? (
+                      multipleBooks && searchNeedsSignIn ? (
+                        <EmptyState
+                          isRTL={isRTL}
+                          title={t("search.signInAgain")}
+                          action={
+                            <Button
+                              label={t("menu.account.signIn.choose")}
+                              onPress={() => {
+                                if (
+                                  isCurrentHome() &&
+                                  homeInteraction.current.allKaatas &&
+                                  !getSessionAccountIdSync()
+                                )
+                                  router.push("/sign-in");
+                              }}
+                            />
+                          }
+                        />
+                      ) : canSearchAcross && activeVaultId ? (
                         <AllKaataResults
                           accountId={activeAccountId}
                           activeVaultId={activeVaultId}
@@ -2694,7 +2730,7 @@ export default function HomeScreen() {
                       >
                         {searchFriends}
                         {directory}
-                        {!peopleSearch.visible && !friendsAccountId && (
+                        {!peopleSearch.visible && !sessionAccountId && (
                           <EmptyState
                             title={t("peopleSearch.title")}
                             subtitle={t("peopleSearch.placeholder")}
@@ -2887,7 +2923,7 @@ export default function HomeScreen() {
                         }
                         controls={
                           <>
-                            {searching && canCreate && !selecting && (
+                            {searching && canCreate && !selecting && !savedPhone && (
                               <Pressable
                                 testID="search-new-customer"
                                 accessibilityRole="button"
@@ -2908,7 +2944,9 @@ export default function HomeScreen() {
                                   style={[styles.newCustomerLabel, textDir(isRTL)]}
                                   numberOfLines={1}
                                 >
-                                  {t("home.newCustomer")}
+                                  {manualNameOrNumber
+                                    ? t("personAdd.add", { name: manualNameOrNumber })
+                                    : t("home.newCustomer")}
                                 </Text>
                               </Pressable>
                             )}
@@ -2933,19 +2971,19 @@ export default function HomeScreen() {
                             : undefined
                         }
                         discoveryActive={
-                          discoveryActive || (searching && !customerQuery.trim() && !listFiltered)
+                          discoveryActive ||
+                          (searching && !listFiltered && (canCreate || !customerQuery.trim()))
                         }
+                        namesakeIds={namesakeIds}
                         friendPersonIds={discoveryActive ? peopleSearch.friendPersonIds : undefined}
                         onKaataPersonIds={
                           searching
                             ? (peopleSearch.matches?.onKaataPersonIds ?? EMPTY_PERSON_IDS)
                             : undefined
                         }
-                        friends={searchFriends}
                         discovery={
                           searching ? (
                             <>
-                              {directory}
                               {canCreate && !selecting && (
                                 <DeviceContactResults
                                   key={homeScrollScope}
@@ -2957,7 +2995,7 @@ export default function HomeScreen() {
                                   }
                                   people={visibleAllPeople}
                                   query={customerQuery}
-                                  shownPersonIds={shownPersonIds}
+                                  shownPersonIds={selectableIds}
                                   directoryPhone={peopleSearch.matches?.directoryPhone}
                                   onPick={(contact) => void addCustomer(contact)}
                                   onExisting={(id) => {
@@ -2971,6 +3009,8 @@ export default function HomeScreen() {
                                   }}
                                 />
                               )}
+                              {searchFriends}
+                              {directory}
                             </>
                           ) : null
                         }
@@ -3005,14 +3045,17 @@ export default function HomeScreen() {
                     )}
                     {focused && loaded ? <ToastHost bottom={homeClearance + TOAST_GAP} /> : null}
                   </View>
-                  {searching ? (
-                    <View
+                  {searching && !(allKaatas && searchNeedsSignIn) ? (
+                    <SearchKeyboardFooter
                       testID="search-footer"
                       style={styles.searchFooter}
+                      closedPadding={insets.bottom + 8}
+                      openPadding={8}
+                      keyboardShown={keyboardLayoutShown}
                       onLayout={updateFilterAnchor}
                     >
                       {searchField}
-                    </View>
+                    </SearchKeyboardFooter>
                   ) : null}
                 </SearchKeyboardFrame>
               </>
@@ -3027,18 +3070,14 @@ export default function HomeScreen() {
               bottomClearance={tabBarHeight}
             />
           )}
-          {loaded && !keyboardLayoutShown && tab !== "notifications" && (
+          {loaded && !searching && !keyboardLayoutShown && tab !== "notifications" && (
             <View
               testID="home-tab-dock"
               pointerEvents="box-none"
-              style={
-                searching
-                  ? styles.searchDock
-                  : [styles.tabDock, { left: insets.left, right: insets.right }]
-              }
+              style={[styles.tabDock, { left: insets.left, right: insets.right }]}
             >
               <HomeTabBar
-                active={searching ? "home" : tab}
+                active={tab}
                 scope={homeRequest}
                 picture={sessionUser?.picture_url}
                 profileName={sessionUser?.name || sessionUser?.email || self?.name}
@@ -3146,7 +3185,7 @@ export default function HomeScreen() {
 
       <BottomSheet
         visible={sheetFor !== null && customerActions.length > 0}
-        title={sheetFor?.name}
+        title={sheetFor ? actionName(sheetFor) : undefined}
         onDismiss={() => {
           if (isCurrentHome()) setSheetFor(null);
         }}
@@ -3155,7 +3194,9 @@ export default function HomeScreen() {
 
       <ConfirmDialog
         visible={confirmDeleteFor !== null && canSelect}
-        title={t("common.remove.title", { name: confirmDeleteFor?.name ?? "" })}
+        title={t("common.remove.title", {
+          name: confirmDeleteFor ? actionName(confirmDeleteFor) : "",
+        })}
         description={t("common.remove.description")}
         confirmLabel={t("common.remove")}
         destructive
@@ -3413,7 +3454,6 @@ function HomePage(
         checkVisibility: React.RefObject<(() => void) | null>,
       ) => React.ReactNode;
       discovery?: React.ReactNode;
-      friends?: React.ReactNode;
       discoveryActive?: boolean;
       selectionControls: React.ReactNode;
       summary: React.ReactNode;
@@ -3602,7 +3642,6 @@ function HomePage(
                 separated={props.people.length > 0}
               />
             </SettledAccountsSection>
-            {props.friends}
             {props.discovery}
           </HomeBalanceFilterSwipe>
         </ScrollView>
@@ -3779,7 +3818,6 @@ const styles = StyleSheet.create({
     color: colors.textInverted,
   },
   tabDock: { position: "absolute", bottom: 0 },
-  searchDock: { flexShrink: 0 },
   scanButton: { minWidth: 44, height: 44, alignItems: "center", justifyContent: "center" },
   newCustomer: {
     marginHorizontal: 16,
@@ -3794,7 +3832,7 @@ const styles = StyleSheet.create({
   filterChipRow: { flexWrap: "wrap", alignItems: "center", gap: 8, width: "100%" },
   searchFooter: {
     flexShrink: 0,
-    paddingVertical: 8,
+    paddingTop: 8,
     paddingHorizontal: 16,
     backgroundColor: colors.bgDefault,
     borderTopWidth: StyleSheet.hairlineWidth,

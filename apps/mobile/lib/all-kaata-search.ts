@@ -1,9 +1,13 @@
 import { captureCurrentSession, SessionChangedError, type SessionSnapshot } from "./auth";
 import { splitSearchQuery } from "./contacts-merge";
 import { listActiveVaults } from "./db";
-import { getActiveVaultIdSyncMaybe, getSessionAccountIdSync, isLimitedVault } from "./db-tx";
+import {
+  getAccountIdSync,
+  getActiveVaultIdSyncMaybe,
+  getSessionAccountIdSync,
+  isLimitedVault,
+} from "./db-tx";
 import { restrictedVisibility } from "./limited-access";
-import { hasGold } from "./pro";
 import { normalize, searchCustomerMatches } from "./search";
 import { reportBookAccess, TransactionAccessError, withBookStore } from "./transaction-store";
 import { ApiError, listVaults } from "./vault-api";
@@ -22,12 +26,11 @@ export type AllKaataScope = { accountId: string | null; activeVaultId: string | 
 
 export function currentSearchScope({ accountId, activeVaultId }: AllKaataScope): boolean {
   return (
-    !!accountId &&
     !!activeVaultId &&
+    getAccountIdSync() === accountId &&
     getSessionAccountIdSync() === accountId &&
     getActiveVaultIdSyncMaybe() === activeVaultId &&
-    !isLimitedVault(activeVaultId) &&
-    hasGold()
+    !isLimitedVault(activeVaultId)
   );
 }
 
@@ -50,13 +53,15 @@ export function matchAllKaataCustomers(
 ): AllKaataSearchResult[] {
   if (!query || !currentSearchScope(snapshot.scope)) return [];
   const { people, relevanceById } = searchCustomerMatches(query, snapshot.customers);
-  return people.sort(
-    (a, b) =>
-      (relevanceById.get(b.key) ?? 0) - (relevanceById.get(a.key) ?? 0) ||
-      a.name.localeCompare(b.name) ||
-      a.vaultName.localeCompare(b.vaultName) ||
-      a.key.localeCompare(b.key),
-  );
+  return people
+    .filter((row) => !isLimitedVault(row.vaultId))
+    .sort(
+      (a, b) =>
+        (relevanceById.get(b.key) ?? 0) - (relevanceById.get(a.key) ?? 0) ||
+        a.name.localeCompare(b.name) ||
+        a.vaultName.localeCompare(b.vaultName) ||
+        a.key.localeCompare(b.key),
+    );
 }
 
 // Only membership metadata crosses the network. Keep successful exclusions
@@ -121,27 +126,33 @@ export async function readAllKaataCustomers(
   const active = scope.activeVaultId;
   if (!active || !currentSearchScope(scope)) throw new TransactionAccessError();
   const session = await captureCurrentSession();
+  const guest = session.accountId === null;
   if (
     session.accountId !== scope.accountId ||
+    (guest && session.jwt !== null) ||
     !currentSearchScope(scope) ||
     (target && target.binding !== session.bindingVersion)
   )
     throw new SessionChangedError();
-  const allowed = await allowedBooks(session, refreshMembership);
+  const allowed = guest ? null : await allowedBooks(session, refreshMembership);
   // The session guard and projection mutex cover local reads only. In
   // particular, never hold either during the membership request above.
-  return withBookStore(session, active, "read", async (db) => {
-    if (!currentSearchScope(scope)) throw new TransactionAccessError();
+  return withBookStore(session, active, "read", async (db, activeCaps) => {
+    // Signing out can clear both in-memory IDs while the database still
+    // belongs to an account. reportBookAccess reads that persisted binding.
+    if (!currentSearchScope(scope) || (guest && (activeCaps.owner || !activeCaps.isOwner)))
+      throw new TransactionAccessError();
     const vaults = await listActiveVaults();
-    const registered = new Set(
+    const local = new Set(
       (
         await db.getAllAsync<{ id: string }>(
-          "SELECT id FROM vaults WHERE archived_at IS NULL AND registered_with_server_at IS NOT NULL",
+          `SELECT id FROM vaults WHERE archived_at IS NULL AND registered_with_server_at IS NULL${guest ? " AND account_id IS NULL" : ""}`,
         )
       ).map((v) => v.id),
     );
     const permitted = (id: string) =>
-      !isLimitedVault(id) && (!allowed || (allowed.get(id) ?? !registered.has(id)));
+      !isLimitedVault(id) &&
+      (guest ? local.has(id) : !allowed || (allowed.get(id) ?? local.has(id)));
     if (!vaults.some((v) => v.id === active) || !permitted(active))
       throw new TransactionAccessError();
     const customers: Candidate[] = [];
@@ -150,7 +161,9 @@ export async function readAllKaataCustomers(
       try {
         // Checks accepted membership, revocation, account binding, custom
         // visibility and prior server denial without requiring cashbook access.
-        if (vault.id !== active) await reportBookAccess(db, vault.id, session);
+        const caps =
+          vault.id === active ? activeCaps : await reportBookAccess(db, vault.id, session);
+        if (guest && (caps.owner || !caps.isOwner)) continue;
       } catch (error) {
         if (error instanceof TransactionAccessError) continue;
         throw error;

@@ -669,11 +669,24 @@ const libMocks: Record<string, any> = {
   auth: {
     getSessionUser: async () => null,
     signOut: async () => {},
-    captureCurrentSession: async () => ({ accountId: cachedAccountId }),
+    captureCurrentSession: async () => ({
+      accountId: cachedAccountId,
+      jwt: cachedAccountId ? "test-session" : null,
+    }),
+    applyForUnchangedLocalSession: async (
+      session: { accountId: null; jwt: null },
+      work: () => Promise<boolean>,
+    ) => {
+      assert.equal(cachedAccountId, null);
+      assert.equal(session.jwt, null);
+      assert.equal(session.accountId, null);
+      return work();
+    },
     applyForCurrentSession: async (
       session: { accountId: string },
       work: () => Promise<boolean>,
     ) => {
+      assert.ok(session.accountId);
       assert.equal(session.accountId, cachedAccountId);
       return work();
     },
@@ -699,6 +712,11 @@ const libMocks: Record<string, any> = {
   "battery-exemption": new Proxy({}, { get: () => async () => false }),
   "trust/backfill": { ensureChainBackfill: async () => {} },
   "vault-api": { retryPendingVaultMaterialize: async () => {} },
+  "person-new-matches": require("../person-new-matches"),
+  "customer-reference": {
+    customerReference: (p: { id: string; phone?: string }) =>
+      p.phone || "#" + p.id.slice(-8).toUpperCase(),
+  },
   "contacts-merge": merge,
   "contacts-sync": {
     joinName: (first: string, last: string) => [first, last].filter(Boolean).join(" ").trim(),
@@ -709,6 +727,7 @@ const libMocks: Record<string, any> = {
     RoleGateRejectionError: class extends Error {},
   },
   phone: {
+    normalizePhone: require("../phone-match").normalizeContactPhone,
     getCountry: () => ({ code: "AF", flag: "AF", dialCode: "+93" }),
     getCurrentDefaultCountryCode: () => "AF",
     inferCountryFromE164: () => "AF",
@@ -1314,7 +1333,7 @@ async function main() {
     assert.equal(flattenStyle(list.props.style).flex, 1, "Results fill the remaining space");
     const dockHost = nodes(target).find((node) => node.props.testID === "home-tab-dock");
     const dock = find("HomeTabBar");
-    assert.equal(find("SearchKeyboardFooter"), undefined, "The previous search dock is gone");
+    assert.equal(!!find("SearchKeyboardFooter"), searching);
     assert.equal(nodes(tree).filter((node) => node.type === "ToastHost").length, 1);
     const host = [list.props.children].flat().filter(Boolean).at(-1);
     assert.equal(host.type, "ToastHost", "Messages sit above the tabs or the Search field");
@@ -1339,6 +1358,9 @@ async function main() {
     assert.equal(footers.length, searching ? 1 : 0);
     if (searching) {
       const footer = footers[0];
+      assert.equal(footer.props.closedPadding, dockInset + 8);
+      assert.equal(footer.props.openPadding, 8);
+      assert.equal(keyboard.props.iosBottomBar, undefined);
       assert.equal(children.at(-1), footer, "The Search footer follows the flexible results body");
       assert.equal(keyboard.props.avoidAndroidKeyboard, true);
       const field = nodes(footer).find((node) => node.props.testID === "search-page-field")!;
@@ -1358,7 +1380,7 @@ async function main() {
         !nodes(keyboard).some((node) => node.props.accessibilityLabel === "customers.listOptions"),
       );
     }
-    if (byLabel("common.hideKeyboard")) {
+    if (searching || byLabel("common.hideKeyboard")) {
       assert.equal(dockHost, undefined);
       assert.equal(dock, undefined);
     } else {
@@ -1366,7 +1388,7 @@ async function main() {
       assert.equal(dock.props.active, "home");
       assert.equal(dockHost.type, "View");
       const hostStyle = flattenStyle(dockHost.props.style) ?? {};
-      assert.equal(hostStyle.position, searching ? undefined : "absolute");
+      assert.equal(hostStyle.position, "absolute");
       assert.equal(dockHost.props.pointerEvents, "box-none");
       assert.equal(hostStyle.transform, undefined, "Toasts cannot translate the tabs");
       assert.equal(hostStyle.paddingBottom ?? 0, 0);
@@ -1511,6 +1533,12 @@ async function main() {
         .props.onPress();
       settleHomeCommit();
     }
+    if (tab !== "search" && tab !== "notifications" && homeInput()) {
+      nodes(tree)
+        .find((n) => n.props.testID === "home-mode-back")!
+        .props.onPress();
+      settleHomeCommit();
+    }
     if (tab === "search") {
       if (homeInput()) return;
       if (find("HomeTabBar")!.props.active !== "home") {
@@ -1542,7 +1570,7 @@ async function main() {
       assert.equal(find("HomeTabBar"), undefined);
       return;
     }
-    assert.equal(find("HomeTabBar")!.props.active, tab === "search" ? "home" : tab);
+    assert.equal(find("HomeTabBar")?.props.active, tab === "search" ? undefined : tab);
     assert.equal(
       nodes(tree).some((node) => node.props.testID === "search-page"),
       tab === "search",
@@ -2357,6 +2385,9 @@ async function main() {
   assert.deepEqual(homeIds(), ["zain", "matee", "aa3h"], "Reload preserves an explicit Home sort");
   assert.equal(byLabel("search.clearAll"), undefined, "A sort choice alone is not a filter");
   await changeHomeQuery("Matee");
+  assert.equal(byLabel("search.clearAll"), undefined);
+  homeOptions().props.onChange({ ...homeOptions().props.preference, direction: "collect" });
+  await flush();
   byLabel("search.clearAll")!.props.onPress();
   await flush();
   assert.deepEqual(homeOptions().props.preference, {
@@ -2674,7 +2705,7 @@ async function main() {
   homeInput().props.onFocus();
   await flush();
   assert.equal(
-    !find("HomeTabBar"),
+    find("SearchKeyboardFooter")!.props.keyboardShown,
     false,
     "Confirmation blocks retained and disabled search taps/focus",
   );
@@ -2713,7 +2744,11 @@ async function main() {
   homeInput().props.onPress();
   homeInput().props.onFocus();
   await flush();
-  assert.equal(!find("HomeTabBar"), false, "An in-flight batch blocks disabled search preparation");
+  assert.equal(
+    find("SearchKeyboardFooter")!.props.keyboardShown,
+    false,
+    "An in-flight batch blocks disabled search preparation",
+  );
   assert.equal(byLabel("common.hideKeyboard"), undefined);
   finishArchive();
   await Promise.all([firstRemoval, secondRemoval]);
@@ -2939,21 +2974,17 @@ async function main() {
       dirty = true;
       await flush();
       expectBottomDock();
-      assert.ok(nodes(dockHost()).includes(find("HomeTabBar")!));
-      assert.ok(
-        !nodes(dockHost()).includes(homeInput()),
-        "The Search footer is independent of the stationary tabs",
-      );
+      assert.equal(dockHost(), undefined, "No tab dock in customer search");
       assert.equal(
         homeInput().props.ref.current,
         nativeInput,
-        "Tab measurement preserves the native input",
+        "Safe area resize preserves the native input",
       );
       assert.deepEqual(homeIds(), ids);
       assert.equal(
         homeReadScopes.length,
         reads,
-        "Tab measurement never reloads the customer snapshot",
+        "Safe area resize never reloads the customer snapshot",
       );
 
       homeInput().props.onPress();
@@ -2973,7 +3004,7 @@ async function main() {
       await flush();
       expectBottomDock();
       assert.equal(homeInput().props.ref.current, nativeInput);
-      assert.equal(find("HomeTabBar")!.props.active, "home");
+      assert.equal(find("HomeTabBar"), undefined);
       goTo("dashboard");
       assert.equal(find("ToastHost")!.props.bottom, 94, "Resizing the tab bar updates clearance");
     }
@@ -3040,7 +3071,7 @@ async function main() {
       await flush();
       assert.equal(searchInputFocused, false, "A late focus cannot reclaim the popup's keyboard");
       assert.ok(keyboardDismissals > dismissalsBeforeLateFocus);
-      assert.equal(!find("HomeTabBar"), false);
+      assert.equal(find("SearchKeyboardFooter")!.props.keyboardShown, false);
       const dismissalsBeforeLateShow = keyboardDismissals;
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillShow" : "keyboardDidShow");
       if (nextPlatform === "ios") keyboardEvent("keyboardDidShow");
@@ -3150,7 +3181,7 @@ async function main() {
       await flush();
       assert.equal(vaultId, to);
       if (tab === "notifications") assert.ok(find("FullInbox"));
-      else assert.equal(find("HomeTabBar")!.props.active, tab === "search" ? "home" : tab);
+      else assert.equal(find("HomeTabBar")?.props.active, tab === "search" ? undefined : tab);
       assert.equal(button().props.accessibilityValue.text, to === "kaata" ? "First" : "Second");
       if (tab === "search") assert.equal(homeInput().props.value, "");
     }
@@ -3258,67 +3289,91 @@ async function main() {
   assert.ok(find("FullInbox"));
   assert.equal(find("HomeTabBar"), undefined);
 
-  // The all-Kaata scope is explicit, gated and local. The same input stays
-  // mounted and a search never activates a different Kaata by itself.
-  fixture(home, "owner");
-  cachedAccountId = persistedAccountId = "first-account";
-  activeVaultsOverride = [
-    { id: "kaata", name: "First", currency: "AFN" },
-    { id: "second-kaata", name: "Second", currency: "USD" },
-  ];
-  peopleByVault.set("second-kaata", people);
-  goldActive = false;
-  await flush();
-  await changeHomeQuery("Ahmad");
-  const scopeSwitch = () => find("SearchScope")!.props;
-  const allResults = () => find("AllKaataResults");
-  assert.equal(scopeSwitch().gold, false);
-  scopeSwitch().onChange(true);
-  await flush();
-  assert.equal(routes.pop(), "/pro");
-  assert.ok(!allResults());
-  assert.equal(vaultId, "kaata");
-  goldActive = true;
-  dirty = true;
-  await flush();
-  const inputBefore = homeInput().props.ref;
-  scopeSwitch().onChange(true);
-  await flush();
-  assert.equal(homeInput().props.ref, inputBefore);
-  assert.equal(allResults()!.props.query, "Ahmad");
-  assert.equal(directoryQuery, "");
-  await changeHomeQuery("private term");
-  assert.equal(allResults()!.props.query, "private term");
-  assert.equal(directoryQuery, "");
-  assert.equal(find("DeviceContactResults"), undefined);
-  assert.equal(newCustomer(), undefined);
-  assert.equal(vaultId, "kaata");
-  const staleResult = allResults()!.props.onOpen;
-  const result = {
-    key: "second-kaata/ahmad",
-    personId: "ahmad",
-    vaultId: "second-kaata",
-    name: "Ahmad",
-    vaultName: "Second",
-    phone: null,
-  };
-  goldActive = false;
-  dirty = true;
-  await flush();
-  assert.ok(!allResults());
-  assert.equal(homeInput().props.value, "");
-  await staleResult(result);
-  assert.equal(vaultId, "kaata");
-  assert.equal(routes.length, 0);
-  goldActive = true;
-  dirty = true;
-  await flush();
-  scopeSwitch().onChange(true);
-  await changeHomeQuery("Ahmad");
-  await allResults()!.props.onOpen(result);
-  assert.equal(vaultId, "second-kaata");
-  assert.deepEqual(routes.pop(), { pathname: "/person/[id]", params: { id: "ahmad" } });
-  await flush();
+  // Search is free for guests and signed-in members. Only an explicit tap
+  // on a revalidated result can switch books.
+  for (const account of [null, "first-account"]) {
+    fixture(home, account ? "viewer" : "owner");
+    cachedAccountId = persistedAccountId = account;
+    activeVaultsOverride = [
+      { id: "kaata", name: "First", currency: "AFN" },
+      { id: "second-kaata", name: "Second", currency: "USD" },
+    ];
+    peopleByVault.set("second-kaata", people);
+    goldActive = false;
+    await flush();
+    await changeHomeQuery("Ahmad");
+    const scopeSwitch = () => find("SearchScope")!.props;
+    const allResults = () => find("AllKaataResults");
+    assert.equal(scopeSwitch().gold, undefined);
+    const inputBefore = homeInput().props.ref;
+    scopeSwitch().onChange(true);
+    await flush();
+    assert.equal(homeInput().props.ref, inputBefore);
+    assert.equal(routes.length, 0, "Free search never opens the paywall");
+    assert.equal(allResults()!.props.query, "Ahmad");
+    assert.equal(directoryQuery, "");
+    await changeHomeQuery("private term");
+    assert.equal(allResults()!.props.query, "private term");
+    assert.equal(directoryQuery, "");
+    assert.equal(find("DeviceContactResults"), undefined);
+    assert.equal(newCustomer(), undefined);
+    assert.equal(vaultId, "kaata");
+    const staleResult = allResults()!.props.onOpen;
+    const result = {
+      key: "second-kaata/ahmad",
+      personId: "ahmad",
+      vaultId: "second-kaata",
+      name: "Ahmad",
+      vaultName: "Second",
+      phone: null,
+    };
+    limitedBook = true;
+    dirty = true;
+    await flush();
+    assert.ok(!allResults());
+    assert.equal(homeInput().props.value, "");
+    await staleResult(result);
+    assert.equal(vaultId, "kaata");
+    assert.equal(routes.length, 0);
+    limitedBook = false;
+    dirty = true;
+    await flush();
+    scopeSwitch().onChange(true);
+    await changeHomeQuery("Ahmad");
+    await allResults()!.props.onOpen(result);
+    assert.equal(vaultId, "second-kaata");
+    assert.deepEqual(routes.pop(), { pathname: "/person/[id]", params: { id: "ahmad" } });
+    await flush();
+  }
+
+  // Sign-out clears the cache immediately. A relaunch primes the cache again
+  // from the binding, but neither state qualifies as a never-linked device.
+  for (const cache of [null, "linked-account"]) {
+    fixture(home, "owner");
+    const readSession = libMocks["db-tx"].getSessionAccountIdSync;
+    libMocks["db-tx"].getSessionAccountIdSync = () => null;
+    cachedAccountId = cache;
+    persistedAccountId = "linked-account";
+    activeVaultsOverride = [
+      { id: "kaata", name: "First", currency: "AFN" },
+      { id: "second-kaata", name: "Second", currency: "USD" },
+    ];
+    goldActive = false;
+    await flush();
+    await changeHomeQuery("Ahmad");
+    find("SearchScope")!.props.onChange(true);
+    await flush();
+    assert.equal(find("AllKaataResults"), undefined);
+    assert.equal(find("HomeTabBar"), undefined);
+    const signIn = find("EmptyState")!.props;
+    assert.equal(signIn.title, "search.signInAgain");
+    signIn.action.props.onPress();
+    assert.deepEqual(routes, ["/sign-in"]);
+    find("SearchScope")!.props.onChange(false);
+    await flush();
+    assert.deepEqual(homeIds(), ["ahmad"]);
+    libMocks["db-tx"].getSessionAccountIdSync = readSession;
+  }
 
   // New customer and phone-book suggestions share the same private handoff.
   fixture(home, "owner");
@@ -3487,7 +3542,7 @@ async function main() {
         homeInput().props.onPress();
         await flush();
         assert.equal(
-          !find("HomeTabBar"),
+          find("SearchKeyboardFooter")!.props.keyboardShown,
           nextPlatform === "android",
           "Android prepares on tap while iOS waits for the native keyboard",
         );
@@ -3495,7 +3550,7 @@ async function main() {
         homeInput().props.onFocus();
         await flush();
         assert.equal(
-          !find("HomeTabBar"),
+          find("SearchKeyboardFooter")!.props.keyboardShown,
           nextPlatform === "android",
           "focus preserves Android preparation without starting a second iOS layout clock",
         );
@@ -3513,7 +3568,7 @@ async function main() {
           "the native motion frame owns movement without scheduling a JS layout animation",
         );
         assert.equal(
-          !find("HomeTabBar"),
+          find("SearchKeyboardFooter")!.props.keyboardShown,
           true,
           "Every role and platform marks the search session open while typing",
         );
@@ -3525,32 +3580,32 @@ async function main() {
         homeInput().props.onBlur();
         await flush();
         assert.equal(
-          !find("HomeTabBar"),
+          find("SearchKeyboardFooter")!.props.keyboardShown,
           true,
           "Blur retains search state until the native hide event",
         );
         byLabel("common.hideKeyboard")!.props.onPress();
         await flush();
         assert.equal(
-          !find("HomeTabBar"),
+          find("SearchKeyboardFooter")!.props.keyboardShown,
           true,
           "Explicit dismissal retains search state until the native hide event",
         );
         keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
         keyboardEvent("keyboardDidHide");
         await flush();
-        assert.equal(!find("HomeTabBar"), false);
+        assert.equal(find("SearchKeyboardFooter")!.props.keyboardShown, false);
         assert.equal(byLabel("common.hideKeyboard"), undefined);
-        assert.equal(find("HomeTabBar")!.props.active, "home");
+        assert.equal(find("HomeTabBar"), undefined, "No tabs after dismissing the keyboard");
         if (nextPlatform === "android") {
           homeInput().props.onFocus();
           await flush();
-          assert.equal(!find("HomeTabBar"), true);
+          assert.equal(find("SearchKeyboardFooter")!.props.keyboardShown, true);
           keyboardEvent("keyboardDidShow");
           // Android may consume hardware Back without first blurring TextInput.
           keyboardEvent("keyboardDidHide");
           await flush();
-          assert.equal(!find("HomeTabBar"), false);
+          assert.equal(find("SearchKeyboardFooter")!.props.keyboardShown, false);
           assert.equal(
             byLabel("common.hideKeyboard"),
             undefined,
@@ -3559,14 +3614,14 @@ async function main() {
           homeInput().props.onFocus();
           await flush();
           assert.equal(
-            !find("HomeTabBar"),
+            find("SearchKeyboardFooter")!.props.keyboardShown,
             true,
             "A second keyboard cycle prepares on focus again",
           );
           byLabel("common.hideKeyboard")!.props.onPress();
           await flush();
           assert.equal(
-            !find("HomeTabBar"),
+            find("SearchKeyboardFooter")!.props.keyboardShown,
             false,
             "Dismissing before did-show clears the focus intent",
           );
@@ -3631,11 +3686,7 @@ async function main() {
         assert.equal(scrolls[0].props.keyboardShouldPersistTaps, "always");
         await changeHomeQuery("فاطمه");
         assert.deepEqual(homeIds(), ["fatima"]);
-        assert.deepEqual(
-          resultCounts().map((node) => node.props.children),
-          ["customers.search.result"],
-        );
-        assert.equal(tParams.get("customers.search.result")?.count, 1);
+        assert.equal(resultCounts().length, 0, "No redundant count in unfiltered results");
         assert.equal(find("HomeBalanceSummary"), undefined);
         goTo("home");
         assert.deepEqual(
@@ -3645,6 +3696,7 @@ async function main() {
         );
         await changeHomeQuery("۰۷۰۰۱۲۳۴۵۶");
         assert.deepEqual(homeIds(), ["ahmad"]);
+        assert.equal(newCustomer(), undefined, "An exact saved number has only one destination");
         keyboardEvent("keyboardDidShow");
         homeInput().props.onFocus?.();
         const timersBefore = timers.size;
@@ -3663,17 +3715,16 @@ async function main() {
         assert.equal(keyboardDismissals, dismissalsBefore + 1);
         const staleFilteredRow = homeRow("ahmad");
         await changeHomeQuery("nobody");
-        assert.deepEqual(
-          resultCounts().map((node) => node.props.children),
-          ["customers.search.results"],
-        );
-        assert.equal(tParams.get("customers.search.results")?.count, 0);
+        assert.equal(resultCounts().length, 0, "No empty count above suggestions");
         const routeCount: number = routes.length;
         staleFilteredRow.props.onPress(people[0]);
         await flush();
         assert.equal(routes.length, routeCount, "A filtered-out row cannot navigate later");
         assert.equal(homeIds().length, 0);
-        assert.equal(homeRenderedNodes().filter((node) => node.type === "EmptyState").length, 1);
+        assert.equal(
+          homeRenderedNodes().filter((node) => node.type === "EmptyState").length,
+          newCustomer() ? 0 : 1,
+        );
         await resetInlineSearch();
         assert.equal(homeInput().props.value, "");
         assert.equal(resultCounts().length, 0, "Reset removes the visible query count");
@@ -3924,25 +3975,38 @@ async function main() {
       phone: "+93700123456",
     });
     await flush();
-    assert.equal(find("Header")!.props.title, "personAdd.new");
+    assert.equal(find("Header")!.props.title, "home.newCustomer");
     assert.equal(personRows().length, 0, "add mode hides existing-person find results");
-    assert.ok(
-      text(tree).includes("Zarif Rahimi"),
-      "new phone-book contact remains a creation shortcut",
-    );
-    assert.ok(
-      !text(tree).includes("Ahmad Karimi"),
-      "hidden app contact still deduplicates phone-book shortcut",
-    );
+    assert.equal(contactsReads, 0, "The form never requests the address book a second time");
+    assert.ok(!text(tree).includes("Zarif Rahimi"));
+    assert.ok(!find("PeopleSearchSection"));
+    const match = (id: string) => nodes(tree).find((n) => n.props.testID === id);
     byLabel("personEdit.firstName.label")!.props.onChangeText("Ahmad");
     await flush();
-    assert.ok(
-      personRows().length > 0 && text(tree).includes("personAdd.section.existing"),
-      "typing an existing customer's name shows them as already in this kaata",
+    assert.equal(match("person-same-name"), undefined, "Partial names are not duplicates");
+    byLabel("personEdit.lastName.label")!.props.onChangeText("Karimi");
+    await flush();
+    assert.ok(match("person-same-name"));
+    assert.ok(text(match("person-same-name")!).includes("+93700123456"));
+    assert.equal(find("Button")!.props.disabled, false, "Namesakes are allowed");
+    byLabel("personEdit.phone.label")!.props.onChangeText("۰۷۰۰۱۲۳۴۵۶");
+    await flush();
+    assert.ok(match("person-same-phone"));
+    assert.equal(
+      find("Button")!.props.disabled,
+      true,
+      "The saved number must open the existing customer",
     );
+    find("Button")!.props.onPress();
+    await flush();
+    assert.equal(writes.length, 0, "A duplicate phone cannot be submitted");
+    personRows()[0].props.onPress();
+    assert.deepEqual(routes.pop(), { pathname: "/person/[id]", params: { id: "ahmad" } });
+    byLabel("personEdit.phone.label")!.props.onChangeText("");
+    byLabel("personEdit.lastName.label")!.props.onChangeText("");
     byLabel("personEdit.firstName.label")!.props.onChangeText("");
     await flush();
-    assert.equal(personRows().length, 0, "clearing the name hides them again");
+    assert.equal(match("person-same-name"), undefined);
     assert.equal(find("Button")!.props.label, "personAdd.new");
     byLabel("personEdit.firstName.label")!.props.onChangeText("Nadia");
     await flush();
@@ -3993,7 +4057,8 @@ async function main() {
         const actions = nodes(scroll).find((node) => node.props.testID === "person-add-actions")!;
         const contacts = nodes(scroll).find((node) => node.props.testID === "person-contact-list")!;
         const noteToggle = nodes(form).find((node) => node.props.testID === "person-note-toggle")!;
-        assert.ok(form && actions && contacts && noteToggle);
+        assert.ok(form && actions && noteToggle);
+        assert.equal(!!contacts, mode !== "add");
         assert.equal(form.type, "View");
         for (const section of [form, actions]) {
           const style = flattenStyle(section.props.style);
@@ -4002,7 +4067,7 @@ async function main() {
           assert.notEqual(style.overflow, "hidden");
         }
         assert.ok(nodes(scroll).indexOf(form) < nodes(scroll).indexOf(actions));
-        assert.ok(nodes(scroll).indexOf(actions) < nodes(scroll).indexOf(contacts));
+        if (contacts) assert.ok(nodes(scroll).indexOf(actions) < nodes(scroll).indexOf(contacts));
         assert.ok(nodes(form).includes(noteToggle), "the note toggle scrolls with the name fields");
         const noteLabel = nodes(noteToggle).find((node) => node.type === "Text")!;
         assert.equal(flattenStyle(noteLabel.props.style).flex, 1);

@@ -23,9 +23,11 @@ import * as Crypto from "expo-crypto";
 import {
   getAccountIdSync,
   getActiveVaultIdSync,
+  getActiveVaultIdSyncMaybe,
   getDb,
   getInstallIdSync,
   getLocalSelfUserIdSync,
+  getSessionAccountIdSync,
   type SQLiteTx,
 } from "./db-tx";
 import { ensureDeviceKey, getDevicePubkey, signWithDeviceKey } from "./mesh/device-key";
@@ -654,8 +656,9 @@ export async function findPhoneConflictInVault(
   phoneE164: string,
   vaultId: string,
   excludeUserId: string | null,
+  tx?: SQLiteTx,
 ): Promise<{ id: string; name: string } | null> {
-  const db = await getDb();
+  const db = tx ?? (await getDb());
   const sql = `
     SELECT DISTINCT u.id, u.display_name
       FROM users u
@@ -686,12 +689,34 @@ export async function appendPersonAdded(args: {
   vaultId: string;
   note?: string | null;
   shouldContinue?: () => boolean;
+  preflight?: (tx: SQLiteTx) => Promise<void>;
 }): Promise<{ event_id: string }> {
   const note = args.note === undefined ? null : normalizeCustomerNote(args.note);
   const eventId = Crypto.randomUUID();
   const installId = getInstallIdSync();
   const authorUserId = requireLocalSelfUserId();
   const accountId = getAccountIdSync();
+  const sessionAccount = getSessionAccountIdSync();
+  const guard = () => {
+    if (
+      getActiveVaultIdSyncMaybe() !== args.vaultId ||
+      getAccountIdSync() !== accountId ||
+      getSessionAccountIdSync() !== sessionAccount ||
+      getInstallIdSync() !== installId ||
+      getLocalSelfUserIdSync() !== authorUserId ||
+      args.shouldContinue?.() === false
+    )
+      throw new Error("Contact creation changed scope");
+  };
+  const preflight = async (tx: SQLiteTx) => {
+    const active = await tx.getFirstAsync(
+      "SELECT 1 FROM vaults WHERE id=? AND archived_at IS NULL",
+      args.vaultId,
+    );
+    if (!active) throw new Error("Contact creation changed scope");
+    await args.preflight?.(tx);
+    guard();
+  };
 
   const event: PersonAddedEvent = {
     event_id: eventId,
@@ -727,16 +752,8 @@ export async function appendPersonAdded(args: {
     try {
       // A new contact and its instructions either both exist or neither does.
       await applyLocalEventsAtomically(note !== null ? [event, noteEvent] : [event], {
-        guard: () => {
-          if (
-            getActiveVaultIdSync() !== args.vaultId ||
-            getAccountIdSync() !== accountId ||
-            getInstallIdSync() !== installId ||
-            getLocalSelfUserIdSync() !== authorUserId ||
-            args.shouldContinue?.() === false
-          )
-            throw new Error("Contact creation changed scope");
-        },
+        guard,
+        preflight,
       });
     } catch (error) {
       if (
@@ -749,7 +766,16 @@ export async function appendPersonAdded(args: {
     }
     return { event_id: eventId };
   }
-  const result = await applyEvent(event, { origin: "local" });
+  // Preserve the single-event role-denial audit trail while applying the
+  // same identity checks as the batch path, under the projection mutex.
+  const result = await applyEvent(event, {
+    origin: "local",
+    guard,
+    preflightAbort: async (tx) => {
+      await preflight(tx);
+      return false;
+    },
+  });
   if (!result.applied) {
     if (result.reason === "role_gate" && result.role_gate) {
       throw new RoleGateRejectionError(result.role_gate);

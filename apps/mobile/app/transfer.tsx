@@ -29,6 +29,7 @@ import { captureCurrentSession } from "../lib/auth";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
+import { customerReference } from "../lib/customer-reference";
 import {
   getAccountIdSync,
   getActiveVaultIdSyncMaybe,
@@ -335,12 +336,15 @@ function CustomerTransfer() {
     const outgoing = side === "from";
     const title = outgoing ? copy.chooseFrom : copy.chooseTo;
     const ink = outgoing ? colors.payText : colors.collectText;
+    const reference = customer && customerReference(customer);
     return (
       <View style={[s.account, !stackFields && row]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={title}
-          accessibilityValue={{ text: customer?.name }}
+          accessibilityValue={
+            customer ? { text: `${bidiIsolate(customer.name)} · ${reference}` } : undefined
+          }
           testID={`transfer-${side}`}
           disabled={busy}
           style={[s.choice, row, !stackFields && s.grow]}
@@ -359,7 +363,7 @@ function CustomerTransfer() {
           <View style={s.grow}>
             <Text style={[s.label, dir, { color: ink }]}>{copy[side]}</Text>
             <Text style={[s.title, dir]}>{customer?.name ?? title}</Text>
-            {!!customer?.phone && <Text style={[s.body, dir]}>{ltrIsolate(customer.phone)}</Text>}
+            {reference && <Text style={[s.body, dir]}>{reference}</Text>}
             {customer && (
               <Text style={[s.body, dir]}>
                 {balance(customer.balances[leg.currency] ?? 0, leg.currency)}
@@ -417,7 +421,7 @@ function CustomerTransfer() {
         <Text style={[s.title, dir]}>
           {copy[side]} · {bidiIsolate(customer.name)}
         </Text>
-        {!!customer.phone && <Text style={[s.body, dir]}>{ltrIsolate(customer.phone)}</Text>}
+        <Text style={[s.body, dir]}>{customerReference(customer)}</Text>
         <View style={[row, s.line]}>
           <Ionicons
             name={outgoing ? "arrow-up-circle-outline" : "arrow-down-circle-outline"}
@@ -542,9 +546,12 @@ function CustomerTransfer() {
                   book.currencies.includes(item.currency)
                     ? item.currency
                     : leg.currency;
+                const reference = customerReference(item);
+                const currentBalance = balance(item.balances[currency] ?? 0, currency);
                 return (
                   <Pressable
                     accessibilityRole="button"
+                    accessibilityLabel={`${bidiIsolate(item.name)} · ${reference} · ${currentBalance}`}
                     accessibilityState={{ selected: item.id === leg.id }}
                     style={({ pressed }) => [s.customer, row, pressed && s.pressed]}
                     onPress={() => {
@@ -558,10 +565,8 @@ function CustomerTransfer() {
                   >
                     <View style={s.grow}>
                       <Text style={[s.title, dir]}>{item.name}</Text>
-                      {!!item.phone && <Text style={[s.body, dir]}>{ltrIsolate(item.phone)}</Text>}
-                      <Text style={[s.body, dir]}>
-                        {balance(item.balances[currency] ?? 0, currency)}
-                      </Text>
+                      <Text style={[s.body, dir]}>{reference}</Text>
+                      <Text style={[s.body, dir]}>{currentBalance}</Text>
                     </View>
                     {item.id === leg.id && (
                       <Ionicons name="checkmark" size={20} color={colors.textDefault} />

@@ -38,6 +38,7 @@ function FriendAvatar({ person }: { person: DiscoveredPerson }) {
 }
 
 export function HomeFriendsSection(props: {
+  matchesOnly?: boolean;
   query: string;
   enabled?: boolean;
   disabled?: boolean;
@@ -72,6 +73,7 @@ export function HomeFriendsSection(props: {
     (person) => !props.excludeAccountIds?.has(person.account_id),
   );
   const available = () => friends.isCurrent() && !latest.current.disabled;
+  if (props.matchesOnly && (!query || !people.length)) return null;
   if (!friends.accountId || (byAccount.size > 0 && people.length === 0)) return null;
   return (
     <View testID="home-friends-section" style={styles.section}>

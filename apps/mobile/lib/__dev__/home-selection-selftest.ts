@@ -112,7 +112,7 @@ const people = [
   },
 ].map((person) => ({
   ...person,
-  phone: null,
+  phone: null as string | null,
   is_settled: 0,
   last_entry_at: 1,
   last_entry_type: "debt",
@@ -370,6 +370,17 @@ const mocks: Record<string, any> = {
   },
   "../lib/colors": { colors },
   "../lib/contacts-merge": contactQueries,
+  "../lib/phone": compileUI("../phone", {
+    "./db": {},
+    "./digits": digits,
+    "./phone-countries": require("../phone-countries"),
+    "libphonenumber-js/core": require("libphonenumber-js/core"),
+    "libphonenumber-js/metadata.min.json": require("libphonenumber-js/metadata.min.json"),
+  }),
+  "../lib/customer-reference": {
+    customerReference: ({ id, phone }: { id: string; phone?: string | null }) =>
+      phone || "#" + id.slice(-8).toUpperCase(),
+  },
   "../lib/search": {
     ...search,
     searchCustomerMatches: (...args: Parameters<typeof search.searchCustomerMatches>) => {
@@ -704,6 +715,11 @@ const bell = (page: UINode = tree) =>
   nodes(page).find((node) => node.type === "HomeNotificationButton");
 const modeBack = () => homeNodes().find((node) => node.props.testID === "home-mode-back")!;
 const showTab = (name: "home" | "dashboard" | "inventory" | "transactions" | "profile") => {
+  if (rawInput()) {
+    assert.equal(bar(), undefined, "Search has no bottom tabs");
+    modeBack().props.onPress();
+    render();
+  }
   const nav = bar();
   assert.ok(nav, "The bottom bar is available to switch to " + name);
   nav.props.onSelect(name);
@@ -729,7 +745,8 @@ const input = () => {
     action.props.onPress();
     render();
     assert.ok(rawInput(), "The floating action enters inline search");
-    if (bar()) assert.equal(bar()!.props.active, "home");
+    assert.equal(bar(), undefined, "Search opens without bottom tabs");
+    assert.equal(tabDock(), undefined, "Search reserves no space for a tab dock");
   }
   return rawInput()!;
 };
@@ -1586,6 +1603,30 @@ async function main() {
   writeCaps = { resolved: true, canCreate: true, canAmend: true };
   render();
   assert.equal(findAndAdd()!.props.iconName, "add");
+  peopleByCurrency.set("AFN", [
+    { ...people[0], phone: "+93701234567" },
+    { ...people[1], name: "AHMAD", is_settled: 1, balance: 0 },
+    people[2],
+  ]);
+  await reload();
+  await flush();
+  assert.deepEqual(searchIds(), ["a", "c"]);
+  assert.equal(homeRows()[0].props.showReference, true, "A collapsed namesake still counts");
+  assert.ok(!homeRows()[1].props.showReference, "Unique names keep the normal Home subtitle");
+  input().props.onChangeText("Ahmad");
+  render();
+  assert.deepEqual(searchIds(), ["a", "b"]);
+  assert.ok(searchRows().every((row) => row.props.showReference));
+  assert.ok(addCustomer(), "A matching name allows a separate customer");
+  for (const number of ["۰۷۰۱۲۳۴۵۶۷", "+93 701 234 567"]) {
+    input().props.onChangeText(number);
+    render();
+    assert.deepEqual(searchIds(), ["a"]);
+    assert.equal(addCustomer(), undefined, "A matching number only offers the existing customer");
+  }
+  peopleByCurrency.delete("AFN");
+  await reload();
+  await flush();
   input().props.onChangeText("Zara Kabuli");
   render();
   const confirmedAdd = addCustomer();
@@ -1730,16 +1771,16 @@ async function main() {
   hasGold = true;
   transactionAccess = true;
   render();
+  const retainedIncome = bar()!.props.onSelect;
   input();
   const activeCustomerAction = addCustomer();
-  const retainedIncome = bar()!.props.onSelect;
   const retainedContact = deviceContacts()!.props.onPick;
   transactionAccess = false;
   render();
-  assert.equal(bar()!.props.showTransactions, false);
+  assert.equal(bar(), undefined);
   retainedIncome("transactions");
   render();
-  assert.equal(bar()!.props.active, "home");
+  assert.equal(bar(), undefined);
   assert.ok(rawInput(), "A rejected switch keeps inline search open");
   transactionAccess = true;
   render();
@@ -1956,16 +1997,18 @@ async function main() {
   );
   const retainedSwipe = homeSwipe().props.onDirectionChange;
   input();
-  const keyboardBar = () =>
-    homeNodes().find((node) => node.type === "SearchKeyboardFrame")!.props.iosBottomBar;
-  assert.deepEqual(keyboardBar(), { height: 94, visible: true });
+  const footerKeyboardShown = () => {
+    assert.equal(bar(), undefined, "Search never shows bottom tabs");
+    assert.equal(tabDock(), undefined, "Search has no tab dock");
+    const frame = homeNodes().find((node) => node.type === "SearchKeyboardFrame")!;
+    assert.equal(frame.props.iosBottomBar, undefined);
+    const field = nodes(frame).find((node) => node.type === "SearchKeyboardFooter")!;
+    assert.equal(field.props.closedPadding, dockInset + 8);
+    assert.equal(field.props.openPadding, 8);
+    return field.props.keyboardShown;
+  };
+  assert.equal(footerKeyboardShown(), false);
   assert.equal(renderedPage!.props.bottomClearance, 0);
-  assert.equal(
-    flattenStyle(tabDock().props.style).position,
-    undefined,
-    "Search reserves space for its field",
-  );
-  expectStationaryTabs();
   assert.equal(initialSummary(), undefined, "Search hides the balance cards");
   assert.equal(homeSwipe().props.enabled, false);
   retainedSwipe("pay");
@@ -1986,10 +2029,14 @@ async function main() {
   assert.equal(input().props.onPressIn, undefined, "iOS adds no premature layout intent");
   input().props.onPress();
   render();
-  assert.equal(!bar(), false, "iOS tap leaves keyboard motion to the native frame");
+  assert.equal(footerKeyboardShown(), false, "iOS tap leaves keyboard motion to the native frame");
   input().props.onFocus();
   render();
-  assert.equal(!bar(), false, "iOS focus does not run an independent keyboard animation");
+  assert.equal(
+    footerKeyboardShown(),
+    false,
+    "iOS focus does not run an independent keyboard animation",
+  );
   expectSameInput();
   assert.equal(
     scheduledKeyboardLayouts.length,
@@ -2004,11 +2051,8 @@ async function main() {
   );
   render();
   assert.equal(backupOffer(), undefined, "Search never mounts the backup offer");
-  assert.equal(!bar(), true, "Opening the keyboard marks the summary search session open");
-  assert.equal(bar(), undefined, "The tab bar yields to the keyboard");
-  assert.equal(tabDock(), undefined);
+  assert.equal(footerKeyboardShown(), true, "Opening the keyboard moves the search field above it");
   assert.equal(homeNodes().find((node) => node.type === "ToastHost")?.props.bottom, 12);
-  assert.deepEqual(keyboardBar(), { height: 94, visible: false });
   assert.ok(homeNodes().some((node) => node.props.accessibilityLabel === "common.hideKeyboard"));
   assert.equal(
     homeNodes().some((node) => node.props.accessibilityLabel === "personAdd.new"),
@@ -2017,7 +2061,7 @@ async function main() {
   input().props.onBlur();
   render();
   assert.equal(
-    !bar(),
+    footerKeyboardShown(),
     true,
     "blur retains the search state while the native keyboard remains shown",
   );
@@ -2028,16 +2072,18 @@ async function main() {
   assert.equal(scheduledKeyboardLayouts.length, layoutsBeforePreparation);
   render();
   assert.equal(
-    !bar(),
+    footerKeyboardShown(),
     false,
     "interactive will-hide clears search state even while the input remains focused",
   );
-  assert.deepEqual(keyboardBar(), { height: 94, visible: true });
-  expectStationaryTabs();
   const layoutsBeforeCancelledHide = scheduledKeyboardLayouts.length;
   emitKeyboard("keyboardDidShow");
   render();
-  assert.equal(!bar(), true, "A cancelled interactive hide restores the search state");
+  assert.equal(
+    footerKeyboardShown(),
+    true,
+    "A cancelled interactive hide restores the search state",
+  );
   assert.equal(
     scheduledKeyboardLayouts.length,
     layoutsBeforeCancelledHide,
@@ -2048,7 +2094,7 @@ async function main() {
     .props.onPress();
   render();
   assert.equal(
-    !bar(),
+    footerKeyboardShown(),
     true,
     "explicit dismissal waits for will-hide before clearing the search state",
   );
@@ -2056,12 +2102,15 @@ async function main() {
   emitKeyboard("keyboardWillHide");
   emitKeyboard("keyboardDidHide");
   render();
-  assert.equal(!bar(), false);
-  assert.equal(bar()?.props.active, "home");
+  assert.equal(footerKeyboardShown(), false);
   assert.ok(rawInput());
   emitKeyboard("keyboardWillShow");
   render();
-  assert.equal(!bar(), true, "a later native opening still updates semantic controls");
+  assert.equal(
+    footerKeyboardShown(),
+    true,
+    "a later native opening still updates semantic controls",
+  );
   assert.equal(scheduledKeyboardLayouts.length, layoutsBeforePreparation);
   homeNodes()
     .find((node) => node.props.accessibilityLabel === "common.hideKeyboard")!
@@ -2085,13 +2134,13 @@ async function main() {
   input().props.onFocus();
   emitKeyboard("keyboardWillShow");
   render();
-  assert.equal(!bar(), true, "the new keyboard session remains usable");
+  assert.equal(footerKeyboardShown(), true, "the new keyboard session remains usable");
   expectSameInput();
   inputInstance.blur();
   emitKeyboard("keyboardWillHide");
   emitKeyboard("keyboardDidHide");
   render();
-  assert.equal(!bar(), false);
+  assert.equal(footerKeyboardShown(), false);
   const closedMeasures = filterMeasurements;
   filterTrigger()!.props.onLayout();
   assert.ok(filterTrigger(), "Search keeps its filter button after keyboard dismissal");
@@ -2290,7 +2339,13 @@ async function main() {
   }
   input().props.onChangeText("Cyrus");
   render();
-  assert.ok(clearFilters(), "A search query is still clearable with a custom sort");
+  assert.equal(clearFilters(), undefined, "A query alone has no duplicate Clear all control");
+  homeNodes()
+    .find((node) => node.props.accessibilityLabel === "search.clearQuery")!
+    .props.onPress();
+  render();
+  assert.equal(input().props.value, "");
+  assert.equal(options().props.preference.sort, "amount_desc", "Clearing a query preserves sort");
   input().props.onChangeText("  ");
   render();
   assert.equal(clearFilters(), undefined, "Whitespace does not make sort-only lists filtered");
@@ -2923,10 +2978,7 @@ async function main() {
   input().props.onChangeText("Cyrus");
   render();
   assert.deepEqual(searchIds(), ["c"]);
-  assert.deepEqual(
-    resultCounts().map((node) => node.props.children),
-    ["customers.search.result"],
-  );
+  assert.equal(resultCounts().length, 0, "A query alone has no extra filter heading");
   input().props.onChangeText("");
   render();
   assert.equal(resultCounts().length, 0, "Clearing the query removes its result count");
@@ -3536,11 +3588,13 @@ async function main() {
   assert.equal(initialFriends.props.disabled, false);
   const inlineNodes = homeNodes();
   const friendIndex = inlineNodes.indexOf(initialFriends);
+  const contactsIndex = inlineNodes.findIndex((node) => node.type === "DeviceContactResults");
+  assert.ok(contactsIndex >= 0 && contactsIndex < friendIndex, "Phone contacts precede friends");
   assert.ok(
     inlineNodes
       .filter((node) => node.type === "PersonRow")
-      .every((node) => inlineNodes.indexOf(node) < friendIndex),
-    "Existing contact rows come before friends",
+      .every((node) => inlineNodes.indexOf(node) < contactsIndex),
+    "Saved customers come before phone contacts",
   );
   assert.ok(
     friendIndex < inlineNodes.findIndex((node) => node.type === "PeopleSearchSection"),

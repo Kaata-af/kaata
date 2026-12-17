@@ -80,10 +80,12 @@ async function run() {
     sql
       .prepare("INSERT INTO relationships VALUES(?,?,?)")
       .run(home, id, id === "removed" ? 1 : null);
-  let gold = true,
+  let gold = false,
     active = home,
     binding = 1;
   let signedIn: string | null = account;
+  let cached: string | null = account;
+  let jwt: string | null = "test-session";
   let listCalls = 0,
     offline = false,
     forbidden = false;
@@ -115,6 +117,7 @@ async function run() {
     getDb: async () => db,
     getAppMetaInTx: async (_: unknown, key: string) => meta.get(key) ?? null,
     getActiveVaultIdSyncMaybe: () => active,
+    getAccountIdSync: () => cached,
     getSessionAccountIdSync: () => signedIn,
     isLimitedVault: (id: string) => restrictedIds.has(id),
   };
@@ -125,15 +128,15 @@ async function run() {
     }
   }
   const captureCurrentSession = async () => ({
-    accountId: signedIn,
-    jwt: "test-session",
+    accountId: cached,
+    jwt,
     bindingVersion: binding,
   });
   async function guard(
     session: Awaited<ReturnType<typeof captureCurrentSession>>,
     work: () => Promise<unknown>,
   ) {
-    if (session.bindingVersion !== binding || signedIn !== session.accountId)
+    if (session.bindingVersion !== binding || cached !== session.accountId || jwt !== session.jwt)
       throw new SessionChangedError();
     return work();
   }
@@ -143,7 +146,7 @@ async function run() {
     applyForUnchangedLocalSession: guard,
     applyForCurrentSession: guard,
   };
-  const pro = { hasGold: () => gold, usePro: () => ({ active: gold }) };
+  const pro = { hasGold: () => gold };
   const roles = require("../vault-roles");
   const limitedAccess = compileUI("../limited-access", { "./db-tx": dbTx, "./auth": auth });
   const store = compileUI("../transaction-store", {
@@ -166,12 +169,13 @@ async function run() {
       "./digits": require("../digits"),
       "./events": {},
       "./vault-roles": roles,
-      "./effective-account": { resolveAccountIdCandidates: async (id: string) => [id] },
+      "./effective-account": {
+        resolveAccountIdCandidates: async (id: string | null) => (id ? [id] : ["local-device"]),
+      },
     }),
   });
   const data = compileUI("../all-kaata-search", {
     "./auth": auth,
-    "./pro": pro,
     "./db-tx": dbTx,
     "./transaction-store": store,
     "./db": {
@@ -199,16 +203,22 @@ async function run() {
       },
     },
   }) as typeof import("../all-kaata-search");
-  const scope = { activeVaultId: home, accountId: account };
+  let scope: import("../all-kaata-search").AllKaataScope = {
+    activeVaultId: home,
+    accountId: account,
+  };
   const read = () => data.readAllKaataCustomers(scope);
-  gold = false;
-  await assert.rejects(read);
+  jwt = null;
+  await assert.rejects(read, SessionChangedError);
   assert.equal(listCalls, 0);
-  gold = true;
+  jwt = "test-session";
   const snapshot = await read();
   const { customers } = snapshot;
   assert.deepEqual(scanned, new Set([home, second, local]));
   assert.equal(customers.length, 4);
+  gold = true;
+  assert.deepEqual((await read()).customers, customers, "free and Gold search the same books");
+  gold = false;
   const search = (q: string) => data.matchAllKaataCustomers(snapshot, data.allKaataQuery(q));
   assert.deepEqual(
     search("Ahmad").map((r) => r.vaultId),
@@ -266,7 +276,6 @@ async function run() {
   let accessChanged = () => {};
   const hook = compileUI("../use-all-kaata-search", {
     react: hooks.react,
-    "./pro": pro,
     "./all-kaata-search": data,
     "./db-tx": {
       ...dbTx,
@@ -375,9 +384,78 @@ async function run() {
   state = await settle();
   assert.equal(state.failed, false);
   assert.equal(state.results.length, 2);
-  gold = false;
+  // Two genuine offline books, one legacy owner and one with a local-device
+  // owner row. Skip a local viewer, archived/limited/denied books and any
+  // account-bound or server-registered book, even one with a device seat.
+  const [
+    guestHome,
+    guestOther,
+    guestViewer,
+    guestServer,
+    guestDenied,
+    guestArchived,
+    guestLimited,
+  ] = Array.from({ length: 7 }, () => randomUUID());
+  for (const id of [
+    guestHome,
+    guestOther,
+    guestViewer,
+    guestServer,
+    guestDenied,
+    guestArchived,
+    guestLimited,
+  ]) {
+    sql
+      .prepare("INSERT INTO vaults VALUES(?,?,NULL,?,?)")
+      .run(id, "Local " + id, id === guestServer ? 1 : null, id === guestArchived ? 1 : null);
+    sql.prepare("INSERT INTO relationships VALUES(?,?,NULL)").run(id, "one");
+  }
+  for (const id of [guestOther, guestViewer, guestServer, other])
+    sql
+      .prepare("INSERT INTO vault_members_mirror VALUES(?,'local-device',?,1,NULL)")
+      .run(id, id === guestViewer ? "viewer" : "owner");
+  restrictedIds.add(guestLimited);
+  meta.set("book_transactions_denied:" + guestDenied + ":", "1");
+  const signedCalls = listCalls;
+  offline = true;
+  scanned.clear();
+  active = guestHome;
+  scope = { activeVaultId: active, accountId: null };
+  signedIn = null;
+  jwt = null;
+  binding++;
+  await assert.rejects(read, store.TransactionAccessError, "signed out with a cached account");
+  cached = null;
+  await assert.rejects(read, store.TransactionAccessError, "signed out with a persisted account");
+  meta.delete("account_id");
+  jwt = "leftover-session";
+  await assert.rejects(read, SessionChangedError, "a guest has no token");
+  jwt = null;
+  assert.equal(scanned.size, 0);
+  for (const id of [guestViewer, guestServer, guestDenied, guestArchived, guestLimited, other]) {
+    active = id;
+    await assert.rejects(data.readAllKaataCustomers({ ...scope, activeVaultId: id }));
+  }
+  active = guestHome;
+  assert.equal(render().loading, true);
+  state = await settle();
+  assert.deepEqual(scanned, new Set([guestHome, guestOther]));
+  assert.equal(state.results.length, 2);
+  const guestResult = state.results.find((r) => r.vaultId === guestOther)!;
+  assert.equal(await state.revalidate(guestResult), true);
+  sql.prepare("UPDATE vault_members_mirror SET role='viewer' WHERE vault_id=?").run(guestOther);
+  assert.equal(await state.revalidate(guestResult), false);
+  state = await settle();
+  assert.deepEqual(
+    state.results.map((r) => r.vaultId),
+    [guestHome],
+  );
+  assert.equal(listCalls, signedCalls, "guest search and revalidation stay entirely offline");
+  signedIn = cached = account;
+  jwt = "new-session";
+  binding++;
   assert.equal(render().results.length, 0);
-  assert.deepEqual(search("Ahmad"), []);
+  assert.equal(await state.revalidate(state.results[0]), false);
   hooks.unmount();
   sql.close();
   console.log("All-Kaata search selftest OK");

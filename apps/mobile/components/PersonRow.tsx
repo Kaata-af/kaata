@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-na
 import { colors } from "../lib/colors";
 import { getCurrentCurrencyCode, getCurrencyLabel } from "../lib/currency";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
+import { customerReference } from "../lib/customer-reference";
 import { fonts } from "../lib/fonts";
 import { formatAmount, formatRelative } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -34,6 +35,7 @@ export const PersonRow = memo(function PersonRow(props: {
   sharedStatus?: ReturnType<typeof personSharedAccountStatus>;
   isFriend?: boolean;
   onKaata?: boolean;
+  showReference?: boolean;
   pinned?: boolean;
   showDirection?: boolean;
   selecting?: boolean;
@@ -53,11 +55,12 @@ export const PersonRow = memo(function PersonRow(props: {
   // Deliberately settled (user drew the line, balance zero, nothing since) —
   // NOT the same as a balance that merely sums to zero. Settled rows get a
   // check mark instead of "0 ؋"; zero-but-unsettled rows keep the muted 0.
-  // Every row reads as a plain timeline — no "settled X ago" wording
-  // (operator decision 2026-07-27: the check mark carries the state).
-  const timeline = !person.last_entry_at
-    ? t("person.row.noEntries")
-    : formatRelative(person.last_entry_at);
+  // Namesakes and search results need an identifier even with no entries.
+  const detail = props.showReference
+    ? customerReference(person)
+    : !person.last_entry_at
+      ? t("person.row.noEntries")
+      : formatRelative(person.last_entry_at);
   // Mutual tab (docs/mutual-tab-design.md §4.4): tallies the OTHER party
   // added that this side has not reviewed lead the subtitle. On the sub line,
   // never in the amount column — that column is baseline-aligned between the
@@ -68,12 +71,14 @@ export const PersonRow = memo(function PersonRow(props: {
   // balance: say so rather than show a false 0.
   const unsynced = person.tab_unsynced === 1;
   const activitySubtitle = unsynced
-    ? t("tab.row.notDownloaded")
+    ? props.showReference
+      ? `${detail} · ${t("tab.row.notDownloaded")}`
+      : t("tab.row.notDownloaded")
     : person.tab_id && person.tab_pending > 0
-      ? `${t("tab.row.pending", { count: person.tab_pending })} · ${timeline}`
+      ? `${t("tab.row.pending", { count: person.tab_pending })} · ${detail}`
       : (person.tab_pending_count ?? 0) > 0
-        ? `${t("tab.row.awaiting", { count: person.tab_pending_count ?? 0 })} · ${timeline}`
-        : timeline;
+        ? `${t("tab.row.awaiting", { count: person.tab_pending_count ?? 0 })} · ${detail}`
+        : detail;
   const subtitle =
     sharedStatus === "waiting" || sharedStatus === "declined" || sharedStatus === "expired"
       ? `${t(sharedStatus === "declined" ? "tab.chip.declined" : sharedStatus === "expired" ? "tab.chip.expired" : "tab.chip.waiting")} · ${activitySubtitle}`
@@ -166,7 +171,10 @@ export const PersonRow = memo(function PersonRow(props: {
             />
           ) : null}
         </View>
-        <Text style={[styles.sub, textDir(isRTL)]} numberOfLines={largeText ? undefined : 1}>
+        <Text
+          style={[styles.sub, textDir(isRTL)]}
+          numberOfLines={largeText ? undefined : props.showReference ? 2 : 1}
+        >
           {props.isFriend
             ? `${t("peopleSearch.friend")} · ${subtitle}`
             : props.onKaata

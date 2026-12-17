@@ -15,6 +15,7 @@ import {
   type BillRow,
 } from "../bill-book";
 import { billBookCopy } from "../bill-book-copy";
+import { ltrIsolate } from "../bidi";
 import { inventoryCopy, inventoryPreviewCopy } from "../inventory-copy";
 import { inventoryView, type Product } from "../inventory-model";
 import { transactionCopy } from "../transaction-copy";
@@ -344,6 +345,9 @@ const shared = {
     proCopy: () => ({ title: "Kaata Gold", stockRequired: "stock requires Gold" }),
   },
   "../lib/colors": require("../colors"),
+  "../lib/customer-reference": compileUI("../customer-reference", {
+    "./direction": { ltrIsolate },
+  }),
   "../lib/direction": {
     ltrIsolate: String,
     bidiIsolate: String,
@@ -389,7 +393,7 @@ async function editorTest(original?: BillRow, amountOnly = false) {
       SheetSurface: "SheetSurface",
     }),
     "./FormField": { FormField: "Field", LTR_INPUT: {} },
-    "./BillPicker": { BillPicker: "BillPicker", customerReference: (p: typeof person) => p.phone },
+    "./BillPicker": { BillPicker: "BillPicker" },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/currency": {
@@ -670,6 +674,10 @@ async function editorTest(original?: BillRow, amountOnly = false) {
   get("BillPicker").select(customers[1]);
   render();
   assert.ok(has(c.unlink));
+  assert.equal(
+    get(c.chooseAccount).accessibilityValue.text,
+    `${duplicate.name} · ${ltrIsolate(duplicate.phone)}`,
+  );
   get(c.paid).onChangeText("3");
   render();
   get(c.cash).onPress();
@@ -750,6 +758,15 @@ function pickerTest() {
   render();
   assert.equal(get("ProtectedModal").sheet, "dismissible");
   assert.deepEqual(amounts(0), []);
+  for (const [i, reference] of [
+    person.phone,
+    duplicate.phone,
+    "#" + sharedPerson.id.slice(-8).toUpperCase(),
+  ].entries()) {
+    assert.ok(
+      nodes(option(i).children).some((n) => n.props.children?.includes?.(ltrIsolate(reference))),
+    );
+  }
   render("customer", true, "USD");
   assert.deepEqual(amounts(0), ["home.tab.pay · 12.05 USD"]);
   assert.deepEqual(amounts(1), ["home.tab.collect · 123.45 USD"]);

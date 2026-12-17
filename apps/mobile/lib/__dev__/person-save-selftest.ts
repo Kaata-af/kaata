@@ -23,6 +23,7 @@ let failDiagnosticWrite = false;
 let contactWrites = 0;
 let beforeSelfRead: (() => void) | null = null;
 let beforeSigner: (() => void) | null = null;
+let beforeAppendFailure: (() => Promise<void>) | null = null;
 const usageFailure = new Error("synthetic usage-counter write failure");
 const appendFailure = new Error("synthetic event-log write failure");
 const projectionFailure = new Error("synthetic relationship projection failure");
@@ -46,6 +47,7 @@ const sqlite = {
       throw usageFailure;
     }
     if (/INSERT OR IGNORE INTO event_log/i.test(sql) && args[1] === failEventType) {
+      await beforeAppendFailure?.();
       throw appendFailure;
     }
     if (failRelationshipProjection && /INSERT OR IGNORE INTO relationships/i.test(sql)) {
@@ -177,7 +179,7 @@ function openFixture(): void {
   // lets the projection rollback test catch partial user/relationship writes.
   fixture.exec(`
     CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    CREATE TABLE vaults (id TEXT PRIMARY KEY,currency TEXT DEFAULT 'AFN',legacy_currency TEXT DEFAULT 'AFN');
+    CREATE TABLE vaults (id TEXT PRIMARY KEY,currency TEXT DEFAULT 'AFN',legacy_currency TEXT DEFAULT 'AFN',archived_at INTEGER);
     CREATE TABLE users (
       id TEXT PRIMARY KEY, phone_e164 TEXT, display_name TEXT NOT NULL,
       is_local_self INTEGER NOT NULL, google_sub TEXT, account_id TEXT,
@@ -255,11 +257,13 @@ function openFixture(): void {
   signerUnavailable = null;
   beforeSelfRead = null;
   beforeSigner = null;
+  beforeAppendFailure = null;
   dbTx._resetDbHandleForReset();
   dbTx.setInstallIdCache("fixture-device");
   dbTx.setLocalSelfUserIdCache("fixture-self");
   dbTx.setActiveVaultIdCache("fixture-vault");
   dbTx.setAccountIdCache(null);
+  dbTx.setSessionEndedSync(false);
 }
 
 function savedPhone(id: string): string | null {
@@ -305,27 +309,112 @@ async function test(name: string, run: () => Promise<void>): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  for (const phase of ["self read", "signer"] as const) {
-    for (const scope of ["Kaata", "account", "installation"] as const) {
-      await test(`private notes cannot follow a ${scope} switch during ${phase}`, async () => {
-        const change = () => {
-          if (scope === "Kaata") dbTx.setActiveVaultIdCache("different-book");
-          if (scope === "account") dbTx.setAccountIdCache("different-account");
-          if (scope === "installation") dbTx.setInstallIdCache("different-install");
-        };
-        if (phase === "self read") beforeSelfRead = change;
-        else beforeSigner = change;
-        await assert.rejects(
-          db.createPerson("Synthetic", "Customer", null, "AF", { note: "Private instructions" }),
-          /scope/,
-        );
-        assert.equal(count("event_log"), 0);
-        assert.equal(count("users"), 0);
-        assert.equal(count("relationships"), 0);
-        assert.equal(contactWrites, 0);
-      });
+  for (const note of [undefined, "Private instructions"]) {
+    const mode = note ? "customer with note" : "ordinary customer";
+    for (const phase of ["self read", "signer", "projection"]) {
+      for (const [scope, change] of Object.entries({
+        Kaata: () => dbTx.setActiveVaultIdCache("different-book"),
+        account: () => dbTx.setAccountIdCache("different-account"),
+        installation: () => dbTx.setInstallIdCache("different-install"),
+        self: () => dbTx.setLocalSelfUserIdCache("different-self"),
+        session: () => dbTx.setSessionEndedSync(true),
+      })) {
+        await test(`${mode} cannot follow a ${scope} switch during ${phase}`, async () => {
+          if (scope === "session") dbTx.setAccountIdCache("fixture-account");
+          if (phase === "signer") beforeSigner = change;
+          else
+            beforeSelfRead = () => {
+              if (fixture.inTransaction === (phase === "projection")) change();
+            };
+          await assert.rejects(
+            db.createPerson("Synthetic", "Customer", null, "AF", { note }),
+            /scope/,
+          );
+          assert.equal(count("event_log"), 0);
+          assert.equal(count("users"), 0);
+          assert.equal(count("relationships"), 0);
+          assert.equal(contactWrites, 0);
+          assert.equal(await db.getAppMeta("hlc_last"), null);
+        });
+      }
     }
+    await test(`${mode} cannot be created if its Kaata was just archived`, async () => {
+      beforeSigner = () => fixture.exec("UPDATE vaults SET archived_at=1");
+      await assert.rejects(db.createPerson("Synthetic", null, null, "AF", { note }), /scope/);
+      assert.equal(count("event_log"), 0);
+      assert.equal(count("users"), 0);
+      assert.equal(contactWrites, 0);
+    });
+    await test(`${mode} rechecks the owner's number immediately before writing`, async () => {
+      beforeSigner = () =>
+        fixture.exec("UPDATE users SET phone_e164='+93701234567' WHERE is_local_self=1");
+      assert.deepEqual(await db.createPerson("Synthetic", null, "0701234567", "AF", { note }), {
+        ok: false,
+        error: "phone_is_self",
+      });
+      assert.equal(count("event_log"), 0);
+      assert.equal(contactWrites, 0);
+    });
+    await test(`simultaneous saves of one number create only one ${mode}`, async () => {
+      const results = await Promise.all([
+        db.createPerson("Ahmad", null, "۰۷۰۱۲۳۴۵۶۷", "AF", { note }),
+        db.createPerson("Ali", null, "+93 701 234 567", "AF", { note }),
+      ]);
+      const created = results.find((row) => row.ok);
+      assert.ok(created?.ok);
+      assert.deepEqual(
+        results.find((row) => !row.ok),
+        {
+          ok: false,
+          error: "phone_conflict",
+          existing: { id: created.id, name: results[0].ok ? "Ahmad" : "Ali" },
+        },
+      );
+      assert.equal(count("event_log"), note ? 2 : 1);
+      assert.equal(count("users"), 1);
+      assert.equal(count("relationships"), 1);
+      assert.equal(contactWrites, 1);
+    });
   }
+  await test("a concurrent save never gets a conflict pointing to a rolled-back customer", async () => {
+    let retry: ReturnType<typeof db.createPerson> | undefined;
+    failEventType = "person_note_set";
+    beforeAppendFailure = async () => {
+      // The first person is already visible on the shared SQLite connection.
+      assert.equal(count("users"), 1);
+      retry = db.createPerson("Retry", null, "0701234567", "AF");
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    await assert.rejects(
+      db.createPerson("Fail", null, "0701234567", "AF", { note: "Delivery instructions" }),
+      (error) => error === appendFailure,
+    );
+    assert.ok((await retry)?.ok);
+    assert.equal(count("users"), 1);
+    assert.equal(count("relationships"), 1);
+    assert.equal(contactWrites, 1);
+  });
+  await test("same names and the same number in a different Kaata keep independent identities", async () => {
+    const ids = new Set<string>();
+    for (const phone of [null, null, "0701234567", "0701234568"]) {
+      const result = await db.createPerson("Ahmad", null, phone, "AF");
+      assert.ok(result.ok);
+      ids.add(result.id);
+    }
+    fixture.exec("INSERT INTO vaults(id) VALUES ('other-vault')");
+    dbTx.setActiveVaultIdCache("other-vault");
+    const another = await db.createPerson("Ahmad", null, "+93701234567", "AF");
+    assert.ok(another.ok);
+    assert.equal(ids.size, 4);
+    assert.ok(!ids.has(another.id));
+    assert.equal(count("relationships"), 5);
+    assert.equal(count("users"), 5);
+    assert.deepEqual(await db.createPerson("Other", null, "0701234567", "AF"), {
+      ok: false,
+      error: "phone_conflict",
+      existing: { id: another.id, name: "Ahmad" },
+    });
+  });
   await test("customer instructions are normalized, signed and kept outside person identity", async () => {
     const result = await db.createPerson("Synthetic", "Customer", null, "AF", {
       note: "  Call before delivery.\nتحویل به برادرش مجاز است.  ",

@@ -146,7 +146,7 @@ export function DeviceContactResults(props: Props) {
                 <Text style={[styles.name, dir]} numberOfLines={1}>
                   {contact.name}
                 </Text>
-                <Text style={[styles.hint, dir]}>{existing ? label : phone}</Text>
+                <Text style={[styles.hint, dir]}>{existing ? `${label} · ${phone}` : phone}</Text>
               </View>
               <Ionicons
                 name={existing ? chevron : "add-circle-outline"}

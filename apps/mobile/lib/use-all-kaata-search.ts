@@ -11,16 +11,14 @@ import {
 } from "./all-kaata-search";
 import { isLimitedVault, onAccountIdentityChanged, onLimitedAccessChanged } from "./db-tx";
 import { useLedgerRefresh } from "./ledger-events";
-import { usePro } from "./pro";
 
 type Snapshot = Awaited<ReturnType<typeof readAllKaataCustomers>>;
 type Options = AllKaataScope & { enabled: boolean; query: string };
 
 export function useAllKaataSearch({ enabled, query, accountId, activeVaultId }: Options) {
   const focused = useIsFocused();
-  const gold = usePro();
   const parsed = useMemo(() => allKaataQuery(query), [query]);
-  const searching = enabled && focused && gold.active && !!parsed;
+  const searching = enabled && focused && !!parsed;
   const scope = useMemo(
     () => (searching ? { accountId, activeVaultId } : null),
     [accountId, activeVaultId, searching],

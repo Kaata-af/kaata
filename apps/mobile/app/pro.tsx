@@ -427,7 +427,6 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
               ["cube-outline", c.stock],
               ["swap-horizontal-outline", c.transfer],
               ["bar-chart-outline", c.combined],
-              ["search-outline", c.searchAll],
               ["attach-outline", c.media],
             ] as const
           ).map(([icon, label]) => (

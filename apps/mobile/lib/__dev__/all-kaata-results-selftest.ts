@@ -41,6 +41,9 @@ async function run() {
       "@expo/vector-icons": { Ionicons: "Icon" },
       "../lib/colors": require("../colors"),
       "../lib/tokens": { typography: {}, space: {}, TOUCH_MIN: 44 },
+      "../lib/customer-reference": compileUI("../customer-reference", {
+        "./direction": { ltrIsolate: (value: string) => value },
+      }),
       "../lib/direction": {
         rowDir: () => ({}),
         textDir: () => ({}),
@@ -54,17 +57,20 @@ async function run() {
       "./InitialAvatar": { InitialAvatar: "Avatar" },
       "./Toast": { useToast: () => ({ push: () => assert.fail("unexpected error") }) },
     });
+    const changes: boolean[] = [];
     const tabs = nodes(
       SearchScope({
-        gold: false,
         all: false,
         disabled: false,
-        onChange: () => {},
+        onChange: (all: boolean) => changes.push(all),
       }),
     );
     const across = tabs.find((n) => n.props.testID === "search-all-kaatas")!;
-    assert.ok(nodes(across).some((n) => n.props.name === "lock-closed-outline"));
+    assert.ok(!nodes(across).some((n) => n.props.name === "lock-closed-outline"));
+    assert.equal(across.props.accessibilityLabel, across.props.children.props.children);
     assert.equal(across.props.accessibilityState.selected, false);
+    across.props.onPress();
+    assert.deepEqual(changes, [true]);
     const render = () =>
       hooks.render(() =>
         AllKaataResults({
@@ -83,6 +89,11 @@ async function run() {
       assert.ok(nodes(row).some((n) => n.props.children === customers[i].vaultName));
       assert.equal(!!row.props.accessibilityHint, i === 1);
     }
+    const namesake = list.renderItem({
+      item: { ...customers[0], personId: "second-12ab34cd", phone: null },
+    });
+    assert.match(namesake.props.accessibilityLabel, /#12AB34CD/);
+    assert.ok(nodes(namesake).some((n) => n.props.children === "#12AB34CD"));
     rows[1].props.onPress();
     rows[0].props.onPress();
     assert.equal(attempts, 1, "ignore additional taps while checking access");

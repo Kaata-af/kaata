@@ -29,6 +29,7 @@ import { billBookCopy } from "../lib/bill-book-copy";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
+import { customerReference } from "../lib/customer-reference";
 import { listAllPeopleForSearch } from "../lib/db";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
@@ -51,7 +52,7 @@ import {
   transactionTime,
 } from "../lib/transaction-view";
 import type { useTransactions } from "../lib/transactions";
-import { BillPicker, customerReference } from "./BillPicker";
+import { BillPicker } from "./BillPicker";
 import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -295,6 +296,11 @@ export function BillEditor({
   const selected = draft?.customerId
     ? customers?.find((p) => p.id === draft.customerId)
     : undefined;
+  const reference = selected && customerReference(selected);
+  const customerLabel =
+    draft?.customer && reference
+      ? `${bidiIsolate(draft.customer)} · ${reference}`
+      : draft?.customer;
   const hasStock = draft?.items.some((line) => !!line.productId);
   const owing = (values?.due ?? 0) > 0;
   const needsAccount = party && (!selected || (owing && selected.shared));
@@ -399,7 +405,7 @@ export function BillEditor({
                     style={[s.flex, s.person]}
                     accessibilityRole={locked ? undefined : "button"}
                     accessibilityLabel={locked ? undefined : c.chooseAccount}
-                    accessibilityValue={draft.customer ? { text: draft.customer } : undefined}
+                    accessibilityValue={customerLabel ? { text: customerLabel } : undefined}
                     disabled={busy || locked}
                     onPress={chooseAccount}
                   >
@@ -411,7 +417,7 @@ export function BillEditor({
                     )}
                     {selected && (
                       <Text style={[s.hint, dir]}>
-                        {customerReference(selected)}
+                        {reference}
                         {selected.shared ? " · " + c.shared : ""}
                       </Text>
                     )}

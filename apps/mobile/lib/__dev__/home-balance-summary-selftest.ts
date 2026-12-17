@@ -2223,6 +2223,9 @@ async function main() {
       },
       "@expo/vector-icons": { Ionicons: "Icon" },
       "./SharedAccountBadge": { SharedAccountBadge: "SharedAccountBadge" },
+      "../lib/customer-reference": compileUI("../customer-reference", {
+        "./direction": { ltrIsolate: (value: string) => value },
+      }),
       "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
       "./SelectionMark": { SelectionMark: "SelectionMark" },
       "../lib/colors": { colors },

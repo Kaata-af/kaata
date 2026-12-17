@@ -45,11 +45,6 @@ export function proCopy() {
       "بیلانس را بین مشتریان انتقال دهید",
       "د پېرودونکو ترمنځ بیلانس ولېږدوئ",
     ),
-    searchAll: tr(
-      "Find customers across all your Kaatas",
-      "مشتریان را در همهٔ کاتاهایتان جستجو کنید",
-      "په خپلو ټولو کاټو کې پېرودونکي ولټوئ",
-    ),
     combined: tr(
       "See charts for all your Kaatas together",
       "نمودارهای همهٔ کاتاها را یکجا ببینید",
@@ -71,9 +66,9 @@ export function proCopy() {
       "حسابونو ته انځورونه او غږیز یادښتونه ورزیات کړئ",
     ),
     viewing: tr(
-      "The dashboard for each Kaata, income and expenses, and opening existing attachments are free. Your access depends on the owner’s permissions.",
-      "داشبورد هر کاتا، دخل و خرچ و باز کردن پیوست‌های قبلی رایگان است. دسترسی شما به اجازهٔ مالک بستگی دارد.",
-      "د هرې کاټې ډشبورډ، عاید او لګښت او د شته ضمیمو پرانیستل وړیا دي. ستاسو لاسرسی د مالک په اجازې پورې تړلی دی.",
+      "Customer search across all your Kaatas, each Kaata’s dashboard, income and expenses, and viewing existing attachments are free. Your access depends on the owner’s permissions.",
+      "جستجوی مشتریان در همهٔ کاتاها، داشبورد هر کاتا، دخل و خرچ و باز کردن پیوست‌های قبلی رایگان است. دسترسی شما به اجازهٔ مالک بستگی دارد.",
+      "په ټولو کاټو کې د پېرودونکو لټون، د هرې کاټې ډشبورډ، عاید او لګښت او د شته ضمیمو پرانیستل وړیا دي. ستاسو لاسرسی د مالک په اجازې پورې تړلی دی.",
     ),
     signIn: tr(
       "Sign in to use Kaata Gold",

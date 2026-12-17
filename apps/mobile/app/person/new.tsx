@@ -32,8 +32,9 @@ import { useToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
 import { mergeContactSections, splitSearchQuery, type MergedRow } from "../../lib/contacts-merge";
 import { joinName, type DeviceContact } from "../../lib/contacts-sync";
-import { getCurrentCurrencySymbol } from "../../lib/currency";
+import { getCurrencyLabel, getCurrentCurrencySymbol } from "../../lib/currency";
 import { CUSTOMER_NOTE_MAX_LENGTH, normalizeCustomerNote } from "../../lib/customer-note";
+import { customerReference } from "../../lib/customer-reference";
 import { createPerson, getActiveVaultArchivedState, listAllPeopleForSearch } from "../../lib/db";
 import {
   getActiveVaultIdSyncMaybe,
@@ -52,10 +53,16 @@ import {
 import { EventSigningUnavailableError, RoleGateRejectionError } from "../../lib/event-log";
 import { fonts } from "../../lib/fonts";
 import { formatAmount } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { getLocale, t } from "../../lib/i18n";
 import { useLedgerRefresh } from "../../lib/ledger-events";
-import { getCountry, getCurrentDefaultCountryCode, inferCountryFromE164 } from "../../lib/phone";
+import {
+  getCountry,
+  getCurrentDefaultCountryCode,
+  inferCountryFromE164,
+  normalizePhone,
+} from "../../lib/phone";
 import { clearPersonDraft, getPersonDraft } from "../../lib/person-draft";
+import { indexPersonMatches } from "../../lib/person-new-matches";
 import {
   classifyPersonSaveError,
   recordPersonSaveError,
@@ -88,12 +95,29 @@ function contactCountry(c: Pick<DeviceContact, "phone" | "countryCode">, fallbac
   return native && getCountry(native).code === native ? native : fallback;
 }
 
-// Add-or-find screen. One scrolling page holds the form, Add button and the
-// merged list of people in this kaata and the device's phone book. Typing in
-// EITHER the name fields or the number field filters both (Matee: "list all
-// contacts below the recents", "the phone field should act like the name field
-// too"). The app's contacts are kept "one with" the phone book: creating a
-// person here also writes them to the device Contacts app (see contacts-sync).
+const addCopy = {
+  en: {
+    phone: "Phone number (optional)",
+    samePhone: "This number is already in this kaata. Tap to open the customer.",
+    sameName: "Customers with this name in this Kaata",
+    another: "Add a separate customer",
+  },
+  fa: {
+    phone: "شماره تماس (اختیاری)",
+    samePhone: "این شماره در این کاتا ثبت شده است. برای باز کردن حساب روی نام مشتری بزنید.",
+    sameName: "در این کاتا مشتری هم‌نام دارید. برای باز کردن حساب روی نام مشتری بزنید.",
+    another: "افزودن مشتری جداگانه",
+  },
+  ps: {
+    phone: "د ټیلیفون شمېره (اختیاري)",
+    samePhone: "دا شمېره په دې کاټه کې شته. د حساب پرانیستلو لپاره د پېرودونکي پر نوم ټک وکړئ.",
+    sameName: "په دې کاټه کې په همدې نوم پېرودونکی شته. د حساب پرانیستلو لپاره پر نوم ټک وکړئ.",
+    another: "جلا پېرودونکی زیات کړئ",
+  },
+};
+
+// Home and Transfer open a private form. Older deep links without mode=add
+// keep the combined picker, including read-only search for viewers.
 export default function PersonAddOrFindScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string; returnTo?: string; draft?: string }>();
@@ -101,6 +125,7 @@ export default function PersonAddOrFindScreen() {
   // Subscribes to locale changes — flipping language in Settings live-updates
   // this screen if it happens to be focused.
   const isRTL = useIsRTL();
+  const copy = addCopy[getLocale()];
   const identityRevision = useRef(0);
   const subscribeIdentity = useCallback(
     (notify: () => void) =>
@@ -120,26 +145,33 @@ export default function PersonAddOrFindScreen() {
   const qrOpening = useRef(false);
   const activeVaultId = getActiveVaultIdSyncMaybe();
   const caps = useActiveVaultWriteCaps(activeVaultId);
-  const draftId = params.mode === "add" && typeof params.draft === "string" ? params.draft : null;
-  const [draft] = useState(() => {
-    const fields = draftId ? getPersonDraft(draftId) : null;
-    return fields && { ...fields, draftId, activeVaultId, identity };
-  });
+  const requestedAdd = params.mode === "add";
+  const draftId = requestedAdd && typeof params.draft === "string" ? params.draft : null;
+  // Bind even a blank, manually entered form to its opening account and kaata.
+  // A revoked or expired handoff must never populate a different customer's form.
+  const [origin] = useState(() => ({
+    requestedAdd,
+    draftId,
+    draft: draftId ? getPersonDraft(draftId) : null,
+    activeVaultId,
+    identity,
+  }));
+  const draft = origin.draft;
   const draftCurrent =
-    !draft ||
-    (draft.identity === identity &&
-      draft.activeVaultId === activeVaultId &&
-      draft.draftId === draftId);
+    (!requestedAdd && !origin.requestedAdd) ||
+    (origin.requestedAdd === requestedAdd &&
+      origin.identity === identity &&
+      origin.activeVaultId === activeVaultId &&
+      origin.draftId === draftId &&
+      (!draftId || !!draft));
   useEffect(() => {
     if (draftId) clearPersonDraft(draftId);
   }, [draftId]);
   // Search works during role lookup; creation and phone-book access wait for
   // the current vault's role so a viewer never briefly sees the add flow.
   const canCreate = draftCurrent && caps.resolved && caps.canAddPerson;
-  // Home now searches in place. Its plus opens creation only; old links still
-  // retain the combined picker, and a viewer always falls back to read-only find.
-  const addOnly = params.mode === "add" && canCreate;
-  const reviewingDraft = !!draft && canCreate;
+  const addOnly = requestedAdd && canCreate;
+  const showPicker = draftCurrent && (!requestedAdd || (caps.resolved && !canCreate));
   const canCreateRef = useRef(canCreate);
   canCreateRef.current = canCreate;
   const canWriteNote = caps.resolved && caps.canEditPerson;
@@ -160,11 +192,16 @@ export default function PersonAddOrFindScreen() {
   const [pickerVisible, setPickerVisible] = useState(false);
   const [loadedPeople, setLoadedPeople] = useState<{
     vaultId: string | null;
+    identity: string;
     rows: PersonWithBalance[];
   } | null>(null);
   // Never display the previous kaata's people while the next scoped read is
   // pending, even if a role refresh caused this render before the list reload.
-  const people = loadedPeople?.vaultId === activeVaultId ? loadedPeople.rows : null;
+  const people =
+    loadedPeople?.vaultId === activeVaultId && loadedPeople.identity === identity
+      ? loadedPeople.rows
+      : null;
+  const [loadFailed, setLoadFailed] = useState(false);
   const mounted = useRef(false);
   const loadGeneration = useRef(0);
   // Device phone book + its permission state (null = still loading).
@@ -173,8 +210,8 @@ export default function PersonAddOrFindScreen() {
     busy: contactsBusy,
     failed: contactsFailed,
     requestAccess,
-  } = useDeviceContacts(canCreate && !draft);
-  const deviceContacts = canCreate && !draft ? (contactsAccess?.contacts ?? []) : [];
+  } = useDeviceContacts(canCreate && !requestedAdd);
+  const deviceContacts = canCreate && !requestedAdd ? (contactsAccess?.contacts ?? []) : [];
   const [busy, setBusy] = useState(false);
   // Inline errors — modal screen, toasts can't render above it (Toast.tsx).
   const [phoneError, setPhoneError] = useState<string | null>(null);
@@ -183,19 +220,48 @@ export default function PersonAddOrFindScreen() {
   const findRef = useRef<TextInputInstance>(null);
   const lastNameRef = useRef<TextInputInstance>(null);
   const phoneRef = useRef<TextInputInstance>(null);
+  const noteRef = useRef<TextInputInstance>(null);
   // Synchronous re-entry guard — `busy` state can't stop a same-frame
   // double-tap (setState is async); see entry/new.tsx.
   const savingRef = useRef(false);
   const country = getCountry(countryCode);
 
+  // Legacy picker links can survive a sign-in or a kaata switch in place.
+  // Clear any typed values before allowing add/search in that new scope.
+  const [pickerScope, setPickerScope] = useState({ identity, activeVaultId });
+  const pickerChanged =
+    !requestedAdd &&
+    (pickerScope.identity !== identity || pickerScope.activeVaultId !== activeVaultId);
+  useEffect(() => {
+    if (!pickerChanged) return;
+    setFirstName("");
+    setLastName("");
+    setPhone("");
+    setNoteDraft({ vaultId: activeVaultId, value: "" });
+    setNoteVisible(false);
+    setFindQuery("");
+    setPhoneError(null);
+    setSaveError(null);
+    setCountryCode(getCurrentDefaultCountryCode());
+    setPickerVisible(false);
+    setPickerScope({ identity, activeVaultId });
+  }, [pickerChanged, identity, activeVaultId]);
+
   // D-DEFENSIVE-ARCHIVED-GUARD: see entry/new.tsx. A mesh-sourced archive can
   // land between home's load() and this screen's mount; bail before any write.
   const reload = useCallback(() => {
     const vaultId = getActiveVaultIdSyncMaybe();
+    const session = identitySnapshot();
     const run = ++loadGeneration.current;
-    setLoadedPeople((previous) => (previous?.vaultId === vaultId ? previous : null));
+    setLoadFailed(false);
+    setLoadedPeople((previous) =>
+      previous?.vaultId === vaultId && previous.identity === session ? previous : null,
+    );
     const current = () =>
-      mounted.current && run === loadGeneration.current && getActiveVaultIdSyncMaybe() === vaultId;
+      mounted.current &&
+      run === loadGeneration.current &&
+      getActiveVaultIdSyncMaybe() === vaultId &&
+      identitySnapshot() === session;
     void (async () => {
       const guard = await getActiveVaultArchivedState();
       if (!current()) return;
@@ -209,17 +275,18 @@ export default function PersonAddOrFindScreen() {
         router.replace("/vault/archived");
         return;
       }
-      // Search/add must find people with ZERO tallies too (home hides them).
+      // Match customers even when they have no entries or use another currency.
       const list = await listAllPeopleForSearch(vaultId, undefined, { allCurrencies: true });
       if (!current()) return;
-      setLoadedPeople({ vaultId, rows: list });
+      setLoadedPeople({ vaultId, identity: session, rows: list });
     })().catch((err) => {
+      if (current()) setLoadFailed(true);
       if (__DEV__) console.warn("[person/find] reload failed", err);
     });
     return () => {
       if (run === loadGeneration.current) loadGeneration.current++;
     };
-  }, [router, toast]);
+  }, [router, toast, identitySnapshot]);
   useEffect(() => {
     mounted.current = true;
     let previous = AppState.currentState;
@@ -249,21 +316,52 @@ export default function PersonAddOrFindScreen() {
         focused.current = false;
         cleanup();
       };
-    }, [reload, draftCurrent, router]),
+    }, [reload, draftCurrent, router, identity]),
   );
   // Any applied event may also accompany a change of active kaata. The helper
   // coalesces bursts and catches up events applied while the phone was locked.
   useLedgerRefresh(null, reload);
 
-  // Focus the first-name field via ref + delay, NOT autoFocus: on a stack-modal
-  // screen autoFocus fires before the slide-in finishes, so focus succeeds but
-  // the soft keyboard never opens on Android. 280ms clears the animation.
+  // Android needs the modal transition to finish before requesting the keyboard.
+  // A complete phone-book card is ready to review without obscuring the action.
   useEffect(() => {
-    const tmr = setTimeout(() => (canCreate ? firstNameRef : findRef).current?.focus(), 280);
+    if (!draftCurrent || (requestedAdd && !caps.resolved)) return;
+    if (addOnly && draft?.firstName && draft.phone) return;
+    const target = !canCreate ? findRef : draft?.firstName ? phoneRef : firstNameRef;
+    const tmr = setTimeout(() => {
+      if (
+        [findRef, firstNameRef, lastNameRef, phoneRef, noteRef].some((ref) =>
+          ref.current?.isFocused(),
+        )
+      )
+        return;
+      if (
+        focused.current &&
+        identitySnapshot() === identity &&
+        getActiveVaultIdSyncMaybe() === activeVaultId
+      )
+        target.current?.focus();
+    }, 280);
     return () => clearTimeout(tmr);
-  }, [canCreate]);
+  }, [
+    requestedAdd,
+    caps.resolved,
+    addOnly,
+    draft,
+    draftCurrent,
+    canCreate,
+    identity,
+    identitySnapshot,
+    activeVaultId,
+  ]);
 
   const nameQuery = joinName(firstName, lastName);
+  const lookup = useMemo(
+    () => (addOnly && people ? indexPersonMatches(people) : null),
+    [addOnly, people],
+  );
+  const matches = lookup?.(nameQuery, normalizePhone(phone, countryCode));
+  const duplicatePhone = matches?.kind === "phone";
   const phoneDigits = toAsciiDigits(phone).replace(/\D/g, "");
   const phoneFilter = phoneDigits.length >= PHONE_SEARCH_MIN_DIGITS ? phoneDigits : "";
   const fields = canCreate
@@ -272,11 +370,14 @@ export default function PersonAddOrFindScreen() {
   const querying = canCreate
     ? nameQuery.length > 0 || phoneFilter.length > 0
     : findQuery.trim().length > 0;
-  // Home has already shown matching customers. A picked phone-book card must
-  // never become a directory lookup or an instant-create shortcut here.
+  // Keep drafts and manually entered names/numbers entirely local.
   const peopleSearch = usePeopleSearch(
-    reviewingDraft ? "" : canCreate ? (account && phone.trim()) || nameQuery : findQuery,
-    !reviewingDraft && !busy && !noteVisible,
+    !showPicker || pickerChanged
+      ? ""
+      : canCreate
+        ? (account && phone.trim()) || nameQuery
+        : findQuery,
+    showPicker && !pickerChanged && !busy && !noteVisible,
     { country: countryCode, allowPreview: true },
   );
 
@@ -294,7 +395,7 @@ export default function PersonAddOrFindScreen() {
   // well under the cap; `deviceTruncated` drives the hint under the card.
   const { sections, deviceTruncated } = useMemo(
     () =>
-      reviewingDraft
+      !showPicker || pickerChanged
         ? { sections: [], deviceTruncated: false }
         : mergeContactSections({
             people: people ?? [],
@@ -303,27 +404,20 @@ export default function PersonAddOrFindScreen() {
             last: dLast,
             phoneDigits: dPhone,
           }),
-    [people, deviceContacts, dFirst, dLast, dPhone, reviewingDraft],
+    [people, deviceContacts, dFirst, dLast, dPhone, showPicker, pickerChanged],
   );
-  // Merge against every kaata person before hiding the existing-person section:
-  // phone-book shortcuts must not offer duplicates just because they're hidden.
-  // Add-only mode still shows people already in this kaata once something is
-  // typed, flagged as such, so a second "Ahmad" is a choice, not an accident.
-  // Deferred like the sections themselves, so the heading never sits on the
-  // unfiltered Recent list for a frame while the query catches up.
-  const deferredQuerying = dFirst.length > 0 || dLast.length > 0 || dPhone.length > 0;
-  const visibleSections = addOnly
-    ? sections.flatMap((section) =>
-        section.key === "device"
-          ? [section]
-          : deferredQuerying
-            ? [{ ...section, titleKey: "personAdd.section.existing" as const }]
-            : [],
-      )
-    : sections;
+
+  function currentScreen() {
+    return (
+      mounted.current &&
+      focused.current &&
+      identitySnapshot() === identity &&
+      getActiveVaultIdSyncMaybe() === activeVaultId
+    );
+  }
 
   function openPerson(id: string) {
-    if (!mounted.current || getActiveVaultIdSyncMaybe() !== activeVaultId) return;
+    if (!currentScreen()) return;
     router.replace({ pathname: "/person/[id]", params: { id } });
   }
 
@@ -336,14 +430,7 @@ export default function PersonAddOrFindScreen() {
     cc: string,
     customerNote?: string,
   ) {
-    if (
-      !canCreateRef.current ||
-      identitySnapshot() !== identity ||
-      savingRef.current ||
-      people === null ||
-      getActiveVaultIdSyncMaybe() !== activeVaultId
-    )
-      return;
+    if (!canCreateRef.current || !currentScreen() || savingRef.current || people === null) return;
     const fn = first.trim();
     if (!fn) return; // first name is required to create
     savingRef.current = true;
@@ -354,6 +441,9 @@ export default function PersonAddOrFindScreen() {
     try {
       // Re-check at submit time in case a mesh archive landed mid-screen.
       const guard = await getActiveVaultArchivedState();
+      // A role downgrade can arrive while the archive check is in flight.
+      // The event-log role gate remains the final authority for the write.
+      if (!canCreateRef.current || !currentScreen()) return;
       if (guard.state === "none") {
         toast.push(t("entry.noActiveVault"), "error");
         router.replace("/");
@@ -364,15 +454,6 @@ export default function PersonAddOrFindScreen() {
         router.replace("/vault/archived");
         return;
       }
-      // A role downgrade can arrive while the archive check is in flight.
-      // The event-log role gate remains the final authority for the write.
-      if (
-        !canCreateRef.current ||
-        identitySnapshot() !== identity ||
-        !mounted.current ||
-        getActiveVaultIdSyncMaybe() !== activeVaultId
-      )
-        return;
       saveStage = "create_person";
       const normalizedNote = normalizeCustomerNote(customerNote ?? null);
       if (normalizedNote && !canWriteNoteRef.current) {
@@ -384,6 +465,7 @@ export default function PersonAddOrFindScreen() {
             note: normalizedNote,
           })
         : await createPerson(fn, last?.trim() || null, phoneInput.trim() || null, cc);
+      if (!currentScreen()) return;
       if (!result.ok) {
         if (result.error === "phone_invalid") {
           setPhoneError(t("personAdd.phone.invalid"));
@@ -391,20 +473,19 @@ export default function PersonAddOrFindScreen() {
           setPhoneError(t("personAdd.phone.isSelf"));
         } else if (result.error === "phone_conflict") {
           setPhoneError(t("personAdd.phone.conflict", { name: result.existing.name }));
+          // A concurrent save may have claimed this number after the first read.
+          if (addOnly) reload();
         }
         return;
       }
       saveStage = "open_person";
-      if (addOnly && params.returnTo === "transfer") {
-        if (!mounted.current || !focused.current || getActiveVaultIdSyncMaybe() !== activeVaultId)
-          return;
-        if (router.canGoBack()) {
-          router.back();
-          return;
-        }
+      if (addOnly && params.returnTo === "transfer" && router.canGoBack()) {
+        router.back();
+        return;
       }
       openPerson(result.id);
     } catch (err) {
+      if (!currentScreen()) return;
       if (err instanceof EventSigningUnavailableError) {
         // Recorded too: "which device can't sign" is the question the App
         // health report answers for a restored phone (lib/mesh/device-key.ts).
@@ -432,6 +513,7 @@ export default function PersonAddOrFindScreen() {
   }
 
   function onAddPressed() {
+    if (duplicatePhone) return;
     void runCreate(firstName, lastName, phone, countryCode, canWriteNote ? note : undefined);
   }
 
@@ -443,21 +525,34 @@ export default function PersonAddOrFindScreen() {
   }
 
   const addLabel =
-    nameQuery.length > 0
-      ? t("personAdd.add", { name: nameQuery })
-      : t(addOnly ? "personAdd.new" : "personAdd.title");
-  const canAdd = firstName.trim().length > 0;
+    matches?.kind === "name"
+      ? copy.another
+      : nameQuery.length > 0
+        ? t("personAdd.add", { name: nameQuery })
+        : t(addOnly ? "personAdd.new" : "personAdd.title");
+  const canAdd = firstName.trim().length > 0 && !duplicatePhone && people !== null;
 
   function renderItem({ item }: { item: Row }) {
     if (item.kind === "app") {
       const p = item.person;
       const sharedStatus = personSharedAccountStatus(p);
-      const amountPerson = p.currency_balances?.find((row) => row.currency === p.currency) ?? p;
+      const preferred = p.currency_balances?.find((row) => row.currency === p.currency) ?? p;
+      const balances = addOnly
+        ? p.currency_balances?.filter((row) => row.last_entry_at != null)
+        : null;
+      const amounts = balances?.length ? balances : [preferred];
       const isFriend = peopleSearch.visible && peopleSearch.friendPersonIds?.has(p.id);
-      const phoneLabel = p.phone ? ltrIsolate(p.phone) : t("contacts.noPhone");
+      const phoneLabel = addOnly
+        ? customerReference(p)
+        : p.phone
+          ? ltrIsolate(p.phone)
+          : t("contacts.noPhone");
       return (
         <Pressable
-          onPress={() => openPerson(p.id)}
+          onPress={() => {
+            if (!savingRef.current && (!addOnly || canCreateRef.current)) openPerson(p.id);
+          }}
+          disabled={busy}
           accessibilityRole="button"
           style={({ pressed }) => [styles.row, rowDir(isRTL), pressed && styles.rowPressed]}
         >
@@ -479,10 +574,23 @@ export default function PersonAddOrFindScreen() {
               </Text>
             ) : null}
           </View>
-          <RightAmount
-            balance={amountPerson.balance}
-            hasEntries={amountPerson.last_entry_at != null}
-          />
+          <View style={styles.amounts}>
+            {amounts.map((amount) => (
+              <RightAmount
+                key={amount.currency ?? "default"}
+                balance={amount.balance}
+                hasEntries={amount.last_entry_at != null}
+                currency={addOnly ? amount.currency : undefined}
+              />
+            ))}
+          </View>
+          {addOnly ? (
+            <Ionicons
+              name={isRTL ? "chevron-back" : "chevron-forward"}
+              size={icon.trailing}
+              color={colors.textMuted}
+            />
+          ) : null}
         </Pressable>
       );
     }
@@ -574,7 +682,7 @@ export default function PersonAddOrFindScreen() {
     );
   }
 
-  function renderContactSection(section: (typeof visibleSections)[number]) {
+  function renderContactSection(section: (typeof sections)[number]) {
     return (
       <View key={section.key} style={styles.section}>
         <Text style={[styles.sectionLabel, textDir(isRTL), trackingSafe(isRTL)]}>
@@ -595,17 +703,21 @@ export default function PersonAddOrFindScreen() {
     );
   }
 
+  if (!draftCurrent || pickerChanged) return null;
   return (
     <SafeAreaView style={styles.container}>
       {/* The "Cancel" word becomes the shared chevron; it survives as the a11y
           label so TalkBack still announces "Cancel", not "Back". */}
       <ScreenHeader
-        title={t(canCreate ? (addOnly ? "personAdd.new" : "personAdd.title") : "personFind.title")}
-        onBack={() => router.back()}
+        title={t(
+          !showPicker ? "home.newCustomer" : canCreate ? "personAdd.title" : "personFind.title",
+        )}
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
+        backDisabled={busy}
         isRTL={isRTL}
         backLabel={t("common.cancel")}
         trailing={
-          account ? (
+          account && !requestedAdd ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("peopleQr.scanCode")}
@@ -641,7 +753,9 @@ export default function PersonAddOrFindScreen() {
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        {!canCreate ? (
+        {requestedAdd && !caps.resolved ? (
+          <ActivityIndicator style={styles.centered} color={colors.textDefault} />
+        ) : !canCreate ? (
           <View style={[styles.form, styles.findForm]}>
             <TextInput
               ref={findRef}
@@ -666,13 +780,23 @@ export default function PersonAddOrFindScreen() {
           {canCreate ? (
             <>
               <View testID="person-add-form" style={styles.form}>
-                {/* Fields stay mounted above the filtered contact sections. */}
+                {addOnly ? (
+                  <View style={[styles.nameLabels, rowDir(isRTL)]}>
+                    <Text style={[styles.inputLabel, styles.nameLabel, textDir(isRTL)]}>
+                      {t("personEdit.firstName.label")}
+                    </Text>
+                    <Text style={[styles.inputLabel, styles.nameLabel, textDir(isRTL)]}>
+                      {t("personEdit.lastName.label")}
+                    </Text>
+                  </View>
+                ) : null}
                 {/* In Dari the two name fields mirror: first name sits at the start
               (right) edge, last name to its left. rowDir flips the pair; each
               input's own textDir right-aligns what's typed. */}
                 <View style={[styles.nameRow, rowDir(isRTL)]}>
                   <TextInput
                     ref={firstNameRef}
+                    editable={!busy}
                     style={[styles.nameInput, textDir(isRTL)]}
                     value={firstName}
                     onChangeText={setFirstName}
@@ -688,6 +812,7 @@ export default function PersonAddOrFindScreen() {
                   />
                   <TextInput
                     ref={lastNameRef}
+                    editable={!busy}
                     style={[styles.nameInput, textDir(isRTL)]}
                     value={lastName}
                     onChangeText={setLastName}
@@ -703,11 +828,16 @@ export default function PersonAddOrFindScreen() {
                   />
                 </View>
 
+                {addOnly ? (
+                  <Text style={[styles.inputLabel, textDir(isRTL)]}>{copy.phone}</Text>
+                ) : null}
                 {/* Phone row stays physical-LTR even in Persian: Western digits render
               LTR via Unicode bidi and are entered left-to-right. */}
                 <View style={styles.phoneRow}>
                   <Pressable
                     onPress={() => setPickerVisible(true)}
+                    accessibilityRole="button"
+                    disabled={busy}
                     style={({ pressed }) => [
                       styles.countryBtn,
                       pressed && { backgroundColor: colors.bgMuted },
@@ -719,7 +849,11 @@ export default function PersonAddOrFindScreen() {
                   </Pressable>
                   <TextInput
                     ref={phoneRef}
-                    style={[styles.phoneInput, phoneError ? styles.inputError : null]}
+                    editable={!busy}
+                    style={[
+                      styles.phoneInput,
+                      phoneError && !duplicatePhone ? styles.inputError : null,
+                    ]}
                     value={phone}
                     onChangeText={(v) => {
                       setPhoneError(null);
@@ -734,11 +868,14 @@ export default function PersonAddOrFindScreen() {
                     accessibilityLabel={t("personEdit.phone.label")}
                     keyboardType="phone-pad"
                     returnKeyType="done"
-                    onSubmitEditing={onAddPressed}
+                    onSubmitEditing={() => {
+                      // Use the explicit separate-customer action for same names.
+                      if (!matches) onAddPressed();
+                    }}
                   />
                 </View>
 
-                {phoneError ? (
+                {phoneError && !duplicatePhone ? (
                   <Text
                     style={[styles.fieldError, textDir(isRTL)]}
                     accessibilityLiveRegion="polite"
@@ -772,6 +909,8 @@ export default function PersonAddOrFindScreen() {
                   <View>
                     <TextInput
                       testID="person-note-input"
+                      ref={noteRef}
+                      autoFocus
                       value={note}
                       editable={!busy}
                       accessibilityState={{ disabled: busy }}
@@ -801,7 +940,32 @@ export default function PersonAddOrFindScreen() {
                   </View>
                 ) : null}
               </View>
-              <View testID="person-add-actions" style={styles.formActions}>
+              {matches ? (
+                <View testID={duplicatePhone ? "person-same-phone" : "person-same-name"}>
+                  <Text style={[styles.matchHint, textDir(isRTL)]} accessibilityLiveRegion="polite">
+                    {duplicatePhone ? copy.samePhone : copy.sameName}
+                  </Text>
+                  <View style={styles.peopleCard}>
+                    {matches.people.map((person, index) => (
+                      <View key={person.id}>
+                        {index > 0 ? <View style={styles.divider} /> : null}
+                        {renderItem({ item: { kind: "app", person } })}
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+              <View
+                testID="person-add-actions"
+                style={[styles.formActions, !addOnly && styles.actionDivider]}
+              >
+                {addOnly && people === null ? (
+                  loadFailed ? (
+                    <Button label={t("common.retry")} onPress={reload} />
+                  ) : (
+                    <ActivityIndicator color={colors.textDefault} />
+                  )
+                ) : null}
                 {saveError ? (
                   <Text
                     style={[styles.fieldError, styles.actionError, textDir(isRTL)]}
@@ -818,32 +982,23 @@ export default function PersonAddOrFindScreen() {
           {/* Each section is its OWN bordered card (Recent / All contacts), like
             the home people list (Matee). A single card container per section
             avoids the Android per-row asymmetric-border bug. */}
-          {reviewingDraft || (noteVisible && canWriteNote) ? null : (
+          {!showPicker || (noteVisible && canWriteNote) ? null : (
             <View testID="person-contact-list" style={styles.listContent}>
               {renderContactsAccess()}
-              {people === null
+              {people === null || sections.length === 0
                 ? renderEmpty()
-                : visibleSections.length === 0
-                  ? addOnly
-                    ? null
-                    : renderEmpty()
-                  : visibleSections.map(renderContactSection)}
+                : sections.map(renderContactSection)}
               <PeopleSearchSection
                 search={peopleSearch}
                 localPeople={people ?? []}
-                visiblePeople={visibleSections.flatMap((section) =>
+                visiblePeople={sections.flatMap((section) =>
                   section.data.flatMap((item) => (item.kind === "app" ? [item.person] : [])),
                 )}
                 disabled={busy || people === null}
                 actionLabel={t("peopleProfile.view")}
                 opensProfile
                 onSelect={(person) => {
-                  if (
-                    savingRef.current ||
-                    !mounted.current ||
-                    getActiveVaultIdSyncMaybe() !== activeVaultId
-                  )
-                    return;
+                  if (savingRef.current || !currentScreen()) return;
                   firstNameRef.current?.blur();
                   lastNameRef.current?.blur();
                   phoneRef.current?.blur();
@@ -862,7 +1017,10 @@ export default function PersonAddOrFindScreen() {
         <CountryPickerSheet
           visible={pickerVisible}
           selectedCode={countryCode}
-          onSelect={(c) => setCountryCode(c)}
+          onSelect={(c) => {
+            setPhoneError(null);
+            setCountryCode(c);
+          }}
           onDismiss={() => setPickerVisible(false)}
         />
       ) : null}
@@ -871,7 +1029,7 @@ export default function PersonAddOrFindScreen() {
 }
 
 // Right-aligned amount cell — + / − prefix conveys direction in a monochrome UI.
-function RightAmount(props: { balance: number; hasEntries: boolean }) {
+function RightAmount(props: { balance: number; hasEntries: boolean; currency?: string }) {
   if (!props.hasEntries) {
     return <Text style={styles.rightMuted}>{t("personAdd.rightAmount.new")}</Text>;
   }
@@ -883,7 +1041,9 @@ function RightAmount(props: { balance: number; hasEntries: boolean }) {
     <View style={styles.rightAmountRow}>
       <Text style={styles.rightSign}>{sign}</Text>
       <Text style={styles.rightAmount}>{formatAmount(props.balance)}</Text>
-      <Text style={styles.rightAfn}>{getCurrentCurrencySymbol()}</Text>
+      <Text style={styles.rightAfn}>
+        {props.currency ? getCurrencyLabel(props.currency) : getCurrentCurrencySymbol()}
+      </Text>
     </View>
   );
 }
@@ -912,11 +1072,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 10,
     paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderDefault,
     backgroundColor: colors.bgDefault,
   },
+  actionDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderDefault,
+  },
   actionError: { marginTop: 0, marginBottom: 8 },
+  inputLabel: {
+    marginBottom: 6,
+    color: colors.textDefault,
+    fontFamily: fonts.sansMedium,
+    fontSize: 14,
+  },
+  nameLabels: { gap: 10 },
+  nameLabel: { flex: 1 },
   nameRow: { flexDirection: "row", gap: 10, marginBottom: 10 },
   noteToggle: { minHeight: TOUCH_MIN, flexDirection: "row", alignItems: "center", gap: 6 },
   noteToggleLabel: {
@@ -998,6 +1168,13 @@ const styles = StyleSheet.create({
   // Merged contacts list — each section is its own bordered card.
   listContent: { paddingBottom: 32 },
   section: { marginBottom: 4 },
+  matchHint: {
+    fontSize: 14,
+    fontFamily: fonts.sansMedium,
+    color: colors.textDefault,
+    marginHorizontal: 16,
+    marginVertical: 8,
+  },
   sectionLabel: {
     fontSize: 11,
     fontFamily: fonts.sansSemi,
@@ -1039,6 +1216,7 @@ const styles = StyleSheet.create({
   rowName: { fontSize: 15, fontFamily: fonts.sansSemi, color: colors.textEmphasis },
   rowSub: { fontSize: 12, fontFamily: fonts.sansRegular, color: colors.textSubtle, marginTop: 2 },
 
+  amounts: { alignItems: "flex-end", gap: 3 },
   rightAmountRow: { flexDirection: "row", alignItems: "baseline", gap: 2 },
   rightSign: {
     fontSize: 14,

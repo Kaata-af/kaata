@@ -487,7 +487,7 @@ const en = {
     "Tap a customer on Home. Choose “I gave” for money or goods you give them, or “I received” when they pay you. Enter the amount, check the currency and tap “Save”. On Home, “To collect” shows what customers owe you. “To pay” shows what you owe them.",
   "guide.search.title": "Find and filter customers",
   "guide.search.body":
-    "On Home, tap “Find or add”. If you have read-only access, tap “Search”. Enter a name or phone number. Tap the sliders beside the search field to sort or filter the list. Your choices also apply on Home. With Kaata Gold, choose “All Kaatas” to search across books.",
+    "On Home, tap “Find or add”. If you have read-only access, tap “Search”. Enter a name or phone number. Tap the sliders beside the search field to sort or filter the list. Your choices also apply on Home. “All Kaatas” lets you search your books for free. Each Kaata keeps its own customer balances.",
   "guide.switch.title": "Switch or add a Kaata",
   "guide.switch.body":
     "Each Kaata is a separate ledger with its own customers and balances. Tap the Kaata name at the top of Home. Choose another Kaata or tap “Add a Kaata” to start a new one.",
@@ -686,6 +686,7 @@ const en = {
   "search.filters": "Filters",
   "search.showResults": "Show results",
   "search.clearQuery": "Clear search",
+  "search.signInAgain": "Sign in again to search all your Kaatas",
   "search.clearAll": "Clear all filters",
   "customers.search.clear": "Clear customer search",
   "customers.search.title": "Search results",
@@ -3459,7 +3460,7 @@ const fa: Partial<Record<Key, string>> = {
     "در صفحهٔ خانه حساب مشتری را باز کنید. وقتی پول یا جنس می‌دهید «دادم» و وقتی مشتری به شما پول می‌دهد «گرفتم» را بزنید. مبلغ را بنویسید، واحد پول را بررسی کنید و «ذخیره» را بزنید. در خانه، «قابل وصول» طلب شما و «قابل پرداخت» بدهی شما را نشان می‌دهد.",
   "guide.search.title": "جستجو و فیلتر مشتریان",
   "guide.search.body":
-    "در صفحهٔ خانه روی «جستجو یا افزودن» بزنید. اگر فقط اجازهٔ دیدن دارید، «جستجو» را بزنید. نام یا شماره تلفون را بنویسید. برای ترتیب یا فیلتر کردن فهرست، روی نشان تنظیمات کنار خانهٔ جستجو بزنید. این انتخاب در صفحهٔ خانه هم اعمال می‌شود. با کاتا گولد، «همهٔ کاتاها» را برای جستجو در تمام کاتاها انتخاب کنید.",
+    "در صفحهٔ خانه روی «جستجو یا افزودن» بزنید. اگر فقط اجازهٔ دیدن دارید، «جستجو» را بزنید. نام یا شماره تلفون را بنویسید. برای ترتیب یا فیلتر کردن فهرست، روی نشان تنظیمات کنار خانهٔ جستجو بزنید. این انتخاب در صفحهٔ خانه هم اعمال می‌شود. برای جستجوی رایگان در کاتاهایی که به آن‌ها دسترسی دارید، «همهٔ کاتاها» را انتخاب کنید. بیلانس هر مشتری در هر کاتا جداگانه است.",
   "guide.switch.title": "تبدیل یا افزودن کاتا",
   "guide.switch.body":
     "هر کاتا یک دفتر جداگانه با مشتریان و بیلانس‌های خودش است. در بالای صفحهٔ خانه روی نام کاتا بزنید. کاتای دیگری را انتخاب کنید یا برای ساختن دفتر جدید «افزودن کاتا» را بزنید.",
@@ -3635,6 +3636,7 @@ const fa: Partial<Record<Key, string>> = {
   "search.filters": "فیلترها",
   "search.showResults": "نمایش نتیجه‌ها",
   "search.clearQuery": "پاک‌کردن جستجو",
+  "search.signInAgain": "برای جستجو در همهٔ کاتاهای‌تان دوباره وارد حساب شوید",
   "search.clearAll": "پاک‌کردن همهٔ فیلترها",
   "customers.search.clear": "پاک‌کردن جستجوی مشتری‌ها",
   "customers.search.title": "نتیجه‌های جستجو",
@@ -5976,7 +5978,7 @@ const ps: Record<Key, string> = {
     "په کور پاڼه کې د پېرودونکي حساب پرانیزئ. که پیسې یا توکي ورکوئ، «ورکړل» ووهئ. که پیسې درکوي، «ترلاسه کړل» ووهئ. اندازه ولیکئ، د پیسو ډول وګورئ او «خوندي کړئ» ووهئ. په کور پاڼه کې «د اخیستلو پیسې» ستاسو طلب او «ورکونکې پیسې» ستاسو پور ښيي.",
   "guide.search.title": "پېرودونکي لټول او چاڼول",
   "guide.search.body":
-    "په کور پاڼه کې «ولټوئ یا زیات کړئ» ووهئ. که یوازې د لیدلو اجازه لرئ، «لټون» ووهئ. نوم یا د ټیلیفون شمېره ولیکئ. د لړلیک د ترتیب یا چاڼ لپاره د لټون تر څنګ د تنظیم نښه ووهئ. دا ټاکنه په کور پاڼه کې هم پلي کېږي. له کاټه ګولډ سره په ټولو کاټو کې د لټون لپاره «ټولې کاټې» وټاکئ.",
+    "په کور پاڼه کې «ولټوئ یا زیات کړئ» ووهئ. که یوازې د لیدلو اجازه لرئ، «لټون» ووهئ. نوم یا د ټیلیفون شمېره ولیکئ. د لړلیک د ترتیب یا چاڼ لپاره د لټون تر څنګ د تنظیم نښه ووهئ. دا ټاکنه په کور پاڼه کې هم پلي کېږي. په هغو کاټو کې چې لاسرسی ورته لرئ د وړیا لټون لپاره «ټولې کاټې» وټاکئ. د هر پېرودونکي حساب په هره کاټه کې جلا دی.",
   "guide.switch.title": "کاټه بدلول یا زیاتول",
   "guide.switch.body":
     "هره کاټه جلا دفتر دی او خپل پېرودونکي او حسابونه لري. د کور پاڼې په سر کې د کاټې پر نوم ووهئ. بله کاټه وټاکئ یا د نوي دفتر لپاره «کاټه ورزیاته کړئ» ووهئ.",
@@ -6587,6 +6589,7 @@ const ps: Record<Key, string> = {
   "search.filters": "چاڼونه",
   "search.showResults": "پایلې وښایئ",
   "search.clearQuery": "لټون پاک کړئ",
+  "search.signInAgain": "په خپلو ټولو کاټو کې د لټون لپاره بیا ننوځئ",
   "search.clearAll": "ټول فلټرونه پاک کړئ",
   "customers.search.clear": "د پېرودونکو لټون پاک کړئ",
   "customers.search.title": "د لټون پایلې",

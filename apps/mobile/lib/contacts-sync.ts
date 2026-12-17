@@ -99,9 +99,8 @@ function cleanName(s: string | null | undefined): string {
 
 // A device phone-book entry, normalized for the inline add-screen list. `name` is
 // the combined display string (what we show); firstName/lastName are kept apart
-// for the phone-book round-trip + structured creation. `id` is the stable
-// per-contact identifier used as the list key (so filtering/reordering doesn't
-// shuffle React keys).
+// for the phone-book round-trip + structured creation. `id` identifies a list
+// row (one number, or a name-only card), not a native write target.
 export type DeviceContact = {
   id: string;
   firstName: string;
@@ -122,7 +121,22 @@ export type DeviceContactsResult = {
   limited: boolean;
 };
 
-/** Read the device phone book (name split into first/last + first number) for the
+function contactNumbers(numbers: Contacts.PhoneNumber[]) {
+  return numbers.flatMap((entry) => {
+    // Some providers populate only digits, or return a blank first slot.
+    const raw = [entry?.number, entry?.digits]
+      .find((value) => typeof value === "string" && /[0-9۰-۹٠-٩]/.test(value))
+      ?.trim();
+    if (!raw) return [];
+    const countryCode = cleanToken(entry.countryCode) || undefined;
+    // Region hints belong to the individual number, not the card. Leave an
+    // unknown national number unassigned instead of guessing the app default.
+    const phone = normalizeContactPhone(raw, countryCode) ?? raw;
+    return [{ entry, phone, countryCode }];
+  });
+}
+
+/** Read the device phone book (one suggestion per distinct number) for the
  *  WhatsApp-style inline contacts list on the add screen. Best-effort: returns an
  *  empty list (with the permission state) on no permission or any read error — the
  *  add screen still works (you can type a new name). Only an explicit tap may
@@ -148,53 +162,70 @@ export async function readDeviceContacts({
       sort: Contacts.SortTypes.FirstName,
     });
     const out: DeviceContact[] = [];
-    const seen = new PhoneMatchIndex<DeviceContact>();
+    const seen = new PhoneMatchIndex<DeviceContact & { phone: string }>();
     for (const c of data) {
-      let firstName = cleanToken(c.firstName);
-      let lastName = cleanToken(c.lastName) || null;
-      // Skip nameless contacts (and the "null null" garbage some Android
-      // providers emit for a contact with no name) — cleanName drops "null"
-      // tokens, so an all-null contact resolves to "" and is skipped.
+      let firstName = cleanName(c.firstName);
+      let lastName = cleanName(c.lastName) || null;
       const display = cleanName(c.name) || joinName(firstName, lastName);
-      if (!display) continue;
       // Some Android contacts expose only the combined `name` (no structured
       // first/last). Derive the split so the phone-book round-trip still works.
       if (!firstName) {
         const s = splitName(display);
         firstName = s.firstName;
-        lastName = lastName ?? s.lastName;
+        lastName = lastName === display ? s.lastName : (lastName ?? s.lastName);
       }
-      const firstNumber = c.phoneNumbers?.[0];
-      const rawPhone = firstNumber?.number?.trim() || null;
-      // Keep the native region context before the row reaches the add screen.
-      // A Canadian national number must not be interpreted under the user's
-      // Afghan default merely because the inline row dropped its native hint.
-      const phone = normalizeContactPhone(rawPhone, firstNumber?.countryCode) ?? rawPhone;
-      // Dedup the book against itself by phone (the same person is often listed
-      // twice). Phone-less contacts can't be deduped, so they all pass through.
-      const previous = seen.find(phone, firstNumber?.countryCode);
-      if (previous) {
-        // A later explicit country prefix gives the earlier national-format
-        // row a usable country when it is tapped. Keep the first contact's name.
-        if (isInternationalPhone(phone) && !isInternationalPhone(previous.phone)) {
-          seen.replace(previous.phone!, phone!, previous);
-          previous.phone = phone;
-        }
+      const numbers = contactNumbers(c.phoneNumbers ?? []);
+      if (!numbers.length) {
+        // Two people can share a name. Without a number there is no match.
+        if (display)
+          out.push({
+            id: c.id || JSON.stringify([display, null, out.length]),
+            firstName,
+            lastName,
+            name: display,
+            phone: null,
+          });
         continue;
       }
-      // Prefer the OS contact id (stable across list filtering); fall back to a
-      // content key for the rare contact without one.
-      const id = c.id ?? `${display}-${phone ?? ""}`;
-      const item = {
-        id,
-        firstName,
-        lastName,
-        name: display,
-        phone,
-        countryCode: firstNumber?.countryCode,
-      };
-      out.push(item);
-      seen.add(phone, item, firstNumber?.countryCode);
+      // Process the primary first, even when a duplicate line precedes it.
+      if (numbers.length > 1)
+        numbers.sort((a, b) => Number(!!b.entry.isPrimary) - Number(!!a.entry.isPrimary));
+      const primary = numbers.length === 1 || numbers[0].entry.isPrimary ? numbers[0] : null;
+      const uniqueIds =
+        numbers.length > 1 && new Set(numbers.map((n) => n.entry.id)).size === numbers.length;
+      // A short code may be impossible to parse for its region. Collapse
+      // repeats on this card only, without using it to identify other people.
+      const lines = numbers.length > 1 ? new Set<string>() : null;
+      for (const number of numbers) {
+        const { entry, phone, countryCode } = number;
+        if (lines) {
+          const key = JSON.stringify([phone, countryCode?.toUpperCase()]);
+          if (lines.has(key)) continue;
+          lines.add(key);
+        }
+        const previous = seen.find(phone, countryCode);
+        if (previous) {
+          if (isInternationalPhone(phone) && !isInternationalPhone(previous.phone)) {
+            seen.replace(previous.phone, phone, previous, countryCode);
+            previous.phone = phone;
+            previous.countryCode = countryCode;
+          }
+          // Keep the first real name, even when a phone-only card came first.
+          if (!previous.firstName) {
+            previous.firstName = firstName;
+            previous.lastName = lastName;
+            previous.name = display || previous.phone;
+          }
+          continue;
+        }
+        // Preserve the previous key on a primary number. For other lines, the
+        // number's native id or full regional identity survives reordering.
+        const line = uniqueIds && entry.id ? entry.id : [phone, countryCode];
+        const id = c.id && primary === number ? c.id : JSON.stringify([c.id || display, line]);
+        const item = { id, firstName, lastName, name: display || phone, phone, countryCode };
+        out.push(item);
+        seen.add(phone, item, countryCode);
+      }
     }
     return {
       contacts: out,

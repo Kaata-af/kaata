@@ -803,6 +803,17 @@ async function main() {
   };
   assert.equal(
     section.PeopleSearchSection({
+      search: { ...search, people: [] },
+      matchesOnly: true,
+      localPeople: [known],
+      visiblePeople: [known],
+      onSelect: () => {},
+    }),
+    null,
+    "Customer search omits the empty directory panel",
+  );
+  assert.equal(
+    section.PeopleSearchSection({
       search,
       localPeople: [known],
       visiblePeople: [known],

@@ -15,6 +15,7 @@ import {
   getInstallIdSync,
   isLimitedVault,
   getLocalSelfUserIdSync,
+  getSessionAccountIdSync,
   refreshLocalSelfUserIdCache,
   setActiveVaultId,
   setActiveVaultIdCache,
@@ -4698,6 +4699,14 @@ export async function updateSelfProfile(
   }
 }
 
+// A rejected preflight must roll back the transaction and still give the
+// caller the same structured result as an ordinary validation failure.
+class PersonPhoneConflict extends Error {
+  constructor(readonly result: Extract<CreatePersonResult, { ok: false }>) {
+    super(result.error);
+  }
+}
+
 // Creates a person with a single 'peer' relationship via event-sourced
 // person_added (Phase 2). Return type unchanged.
 //
@@ -4705,8 +4714,8 @@ export async function updateSelfProfile(
 // stores a single display_name, so we join here and split again only for the
 // phone-book write. lastName is optional (single-word names are normal).
 //
-// Per-vault phone uniqueness check runs OUTSIDE the event append so we can
-// return a structured CreatePersonResult error before burning an HLC tick.
+// Names are display labels. Customers in different books may have the same
+// number, and a book can have multiple customers with the same name.
 export async function createPerson(
   firstName: string,
   lastName: string | null,
@@ -4715,76 +4724,69 @@ export async function createPerson(
   options?: { note?: string | null },
 ): Promise<CreatePersonResult> {
   const note = options?.note === undefined ? undefined : normalizeCustomerNote(options.note);
-  // The optional private instructions belong to the form's original Kaata,
-  // even if opening the database or checking a phone yields to a book switch.
-  const noteScope = note
-    ? {
-        vaultId: getActiveVaultIdSync(),
-        accountId: getAccountIdSync(),
-        installId: getInstallIdSync(),
-        self: getLocalSelfUserIdSync(),
-      }
-    : null;
-  const assertNoteScope = () => {
+  // Capture the destination before the first await, even for a name-only save.
+  const vaultId = getActiveVaultIdSync();
+  const accountId = getAccountIdSync();
+  const sessionAccount = getSessionAccountIdSync();
+  const installId = getInstallIdSync();
+  const selfId = getLocalSelfUserIdSync();
+  const assertScope = () => {
     if (
-      noteScope &&
-      (getActiveVaultIdSyncMaybe() !== noteScope.vaultId ||
-        getAccountIdSync() !== noteScope.accountId ||
-        getInstallIdSync() !== noteScope.installId ||
-        getLocalSelfUserIdSync() !== noteScope.self)
+      getActiveVaultIdSyncMaybe() !== vaultId ||
+      getAccountIdSync() !== accountId ||
+      getSessionAccountIdSync() !== sessionAccount ||
+      getInstallIdSync() !== installId ||
+      getLocalSelfUserIdSync() !== selfId
     )
       throw new Error("Contact creation changed scope");
   };
   const db = await getDb();
-  assertNoteScope();
+  assertScope();
   const localSelf = await getLocalSelfUserId(db);
-  assertNoteScope();
+  assertScope();
   if (!localSelf) throw new Error("local user not yet created");
-  const vaultId = getActiveVaultIdSync();
+  if (localSelf !== selfId) throw new Error("Contact creation changed scope");
   const name = joinName(firstName, lastName);
-
-  let phoneE164: string | null = null;
-  if (phone && phone.length > 0) {
-    const np = normalizePhone(phone, countryCode);
-    if (!np) {
-      return { ok: false, error: "phone_invalid" };
-    }
-    // Phone is canonical economic identity: one phone = one actor. The
-    // shopkeeper (local-self) cannot be added as their own counterparty.
-    // This explicit check is deterministic — unlike the contact-dup scan
-    // below, it does NOT depend on the self-row already sitting in a
-    // relationship, so it also blocks the very first self-numbered contact
-    // (which previously slipped through before any relationship existed).
-    const self = await db.getFirstAsync<{ phone_e164: string | null }>(
-      "SELECT phone_e164 FROM users WHERE id = ? LIMIT 1",
+  const phoneE164 = phone ? normalizePhone(phone, countryCode) : null;
+  if (phone && !phoneE164) return { ok: false, error: "phone_invalid" };
+  const checkPhone = async (tx: SQLite.SQLiteDatabase) => {
+    if (!phoneE164) return;
+    // Check the owner separately, even when this is the first relationship.
+    const self = await tx.getFirstAsync<{ phone_e164: string | null }>(
+      "SELECT phone_e164 FROM users WHERE id = ? AND is_local_self = 1",
       localSelf,
     );
-    if (self?.phone_e164 && self.phone_e164 === np) {
-      return { ok: false, error: "phone_is_self" };
-    }
-    const conflict = await findPhoneConflictInVault(np, vaultId, null);
-    assertNoteScope();
-    if (conflict) {
-      return {
-        ok: false,
-        error: "phone_conflict",
-        existing: conflict,
-      };
-    }
-    phoneE164 = np;
-  }
+    if (!self) throw new Error("Contact creation changed scope");
+    if (self.phone_e164 === phoneE164)
+      throw new PersonPhoneConflict({ ok: false, error: "phone_is_self" });
+    const existing = await findPhoneConflictInVault(phoneE164, vaultId, null, tx);
+    if (existing) throw new PersonPhoneConflict({ ok: false, error: "phone_conflict", existing });
+  };
 
   const id = Crypto.randomUUID();
-  const relId = Crypto.randomUUID();
-  assertNoteScope();
-  await appendPersonAdded({
-    userId: id,
-    relationshipId: relId,
-    name,
-    phoneE164,
-    vaultId,
-    note,
-  });
+  try {
+    // Fail fast before opening the signer. Even this read must wait for any
+    // in-progress projection, since the shared connection can see rows that
+    // may still roll back. Recheck inside person_added in case of a later save.
+    if (phoneE164) {
+      const { applyEventMutex } = require("./projection") as typeof import("./projection");
+      await applyEventMutex.runExclusive(() => checkPhone(db));
+    }
+    assertScope();
+    await appendPersonAdded({
+      userId: id,
+      relationshipId: Crypto.randomUUID(),
+      name,
+      phoneE164,
+      vaultId,
+      note,
+      preflight: checkPhone,
+    });
+  } catch (error) {
+    if (!(error instanceof PersonPhoneConflict)) throw error;
+    assertScope();
+    return error.result;
+  }
 
   // Keep the phone book "one with" the app: best-effort, fire-and-forget, deduped.
   // Never blocks/affects the ledger result (Matee: "adding contacts should add it
@@ -6428,7 +6430,7 @@ export async function updatePerson(
               "SELECT phone_e164 FROM users WHERE is_local_self=1 LIMIT 1",
             );
             if (self?.phone_e164 === nextPhone) throw new Error("phone_is_self");
-            if (await findPhoneConflictInVault(nextPhone, vaultId, id))
+            if (await findPhoneConflictInVault(nextPhone, vaultId, id, tx))
               throw new Error("phone_conflict");
           }
           assertScope();

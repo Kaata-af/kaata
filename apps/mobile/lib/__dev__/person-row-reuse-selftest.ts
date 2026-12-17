@@ -28,6 +28,9 @@ const { PersonRow } = compileUI(
     },
     "@expo/vector-icons": { Ionicons: "Icon" },
     "./SharedAccountBadge": { SharedAccountBadge: "SharedAccountBadge" },
+    "../lib/customer-reference": compileUI("../customer-reference", {
+      "./direction": { ltrIsolate: (value: string) => value },
+    }),
     "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
     "./SelectionMark": { SelectionMark: "SelectionMark" },
     "../lib/colors": { colors },
@@ -52,6 +55,7 @@ let props = {
   person: a,
   sharedStatus: undefined as ReturnType<typeof personSharedAccountStatus> | undefined,
   pinned: false,
+  showReference: false,
   selecting: false,
   onPress: (person: PersonWithBalance) => pressed.push(person.id),
   onLongPress: (person: PersonWithBalance) => held.push(person.id),
@@ -77,6 +81,12 @@ const reset = () => {
 let checks = 0;
 
 for (rowRTL of [false, true]) {
+  props.showReference = true;
+  reuse({ ...a, id: "customer-1234abcd" });
+  assert.ok(nodes(row!).some((node) => node.props.children === "#1234ABCD"));
+  reuse({ ...a, phone: "+93701234567" });
+  assert.ok(nodes(row!).some((node) => node.props.children === "+93701234567"));
+  props.showReference = false;
   props.pinned = true;
   reuse(a, false, "joined");
   const pin = nodes(row!).find((node) => node.type === "Icon" && node.props.name === "pin");

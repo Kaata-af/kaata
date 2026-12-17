@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ltrIsolate } from "../bidi";
 import { formatMoneyAmount } from "../money";
 import { transferCopy } from "../transfer-copy";
 import type { TransferAccount, TransferDraft } from "../transfer-model";
@@ -75,6 +76,9 @@ function fixture(locale: TransferDraft["locale"] = "en") {
       getEnabledCurrencies: async () => ["AFN", "USD"],
       getCurrentCurrencyCode: () => "AFN",
     },
+    "../lib/customer-reference": compileUI("../customer-reference", {
+      "./direction": { ltrIsolate },
+    }),
     "../lib/db-tx": {
       getActiveVaultIdSyncMaybe: () => "book",
       getAccountIdSync: () => state.account,
@@ -293,7 +297,7 @@ async function main() {
     const f = fixture(locale);
     await f.ready();
     assert.equal(f.get("Currency").value, "USD");
-    assert.equal(f.id("transfer-from")!.accessibilityValue.text, "Ahmad");
+    assert.equal(f.id("transfer-from")!.accessibilityValue.text, "Ahmad · " + ltrIsolate("#A"));
     f.select();
     f.enter("10.001");
     assert.equal(f.get("Button").disabled, true);
@@ -301,13 +305,18 @@ async function main() {
     assert.equal(f.id("transfer-to-amount"), undefined, "One amount in the same currency");
     f.id("transfer-swap")!.onPress();
     f.render();
-    assert.equal(f.id("transfer-from")!.accessibilityValue.text, "Maryam");
+    assert.equal(
+      f.id("transfer-from")!.accessibilityValue.text,
+      "Maryam · " + ltrIsolate("+93700123456"),
+    );
     assert.equal(f.id("transfer-from-amount")!.value, "۱۰٫۲۵");
     f.id("transfer-swap")!.onPress();
     f.render();
     f.get("Input", 1).onChangeText("  remittance  ");
     f.render();
     await f.review();
+    assert.ok(f.text().includes(ltrIsolate("#A")));
+    assert.ok(f.text().includes(ltrIsolate("+93700123456")));
     assert.ok(f.text().includes("−1.75 USD"));
     assert.ok(f.text().includes("−2 USD"));
     assert.ok(f.text().includes(f.copy.reverseHint));
@@ -350,6 +359,31 @@ async function main() {
     assert.deepEqual(f.messages, [f.state.pending ? f.copy.pending : f.copy.saved]);
     f.hooks.unmount();
   }
+  const namesakes = fixture("fa");
+  namesakes.state.accounts = [
+    { id: "a", name: "Ali", balances: {} },
+    { id: "customer-abc12345", name: "Ali", balances: {} },
+    { id: "customer-abc12346", name: "Ali", balances: {} },
+  ];
+  await namesakes.ready();
+  namesakes.id("transfer-to")!.onPress();
+  namesakes.render();
+  const list = namesakes.get("List");
+  const options = list.data.map((item: TransferAccount) => list.renderItem({ item }).props);
+  for (const [i, reference] of ["#ABC12345", "#ABC12346"].entries()) {
+    assert.ok(options[i].accessibilityLabel.includes(ltrIsolate(reference)));
+    assert.ok(nodes(options[i].children).some((n) => n.props.children === ltrIsolate(reference)));
+  }
+  options[1].onPress();
+  namesakes.render();
+  const selected = ltrIsolate("#ABC12346");
+  assert.equal(namesakes.id("transfer-to")!.accessibilityValue.text, "Ali · " + selected);
+  assert.ok(namesakes.text().includes(selected));
+  namesakes.enter("10");
+  await namesakes.review();
+  assert.ok(namesakes.text().includes(selected));
+  assert.ok(!namesakes.text().includes("#ABC12345"));
+  namesakes.hooks.unmount();
   const fx = fixture();
   fx.state.accounts[1].currency = "AFN";
   await fx.ready();

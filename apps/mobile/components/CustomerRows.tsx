@@ -12,6 +12,7 @@ export type CustomerRowsProps = {
   sharedStatusByPerson: Record<string, ReturnType<typeof personSharedAccountStatus>>;
   friendPersonIds?: ReadonlySet<string>;
   onKaataPersonIds?: ReadonlySet<string>;
+  namesakeIds?: ReadonlySet<string>;
   pinnedPersonIds?: ReadonlySet<string>;
   onPersonPress: (person: PersonWithBalance) => void;
   onPersonLongPress?: (person: PersonWithBalance) => void;
@@ -114,6 +115,9 @@ export function CustomerRows({
             creditStatus={props.creditByPerson[person.id] ?? "none"}
             sharedStatus={props.sharedStatusByPerson[person.id]}
             isFriend={props.friendPersonIds?.has(person.id) || undefined}
+            showReference={
+              props.onKaataPersonIds !== undefined || props.namesakeIds?.has(person.id)
+            }
             onKaata={
               (props.onKaataPersonIds &&
                 (props.onKaataPersonIds.has(person.id) ||
@@ -139,6 +143,7 @@ export function CustomerRows({
     props.sharedStatusByPerson,
     props.friendPersonIds,
     props.onKaataPersonIds,
+    props.namesakeIds,
     props.pinnedPersonIds,
     props.onPersonPress,
     props.onPersonLongPress,
