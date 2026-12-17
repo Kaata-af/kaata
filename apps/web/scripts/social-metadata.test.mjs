@@ -6,7 +6,7 @@ import { test } from "node:test";
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-const image = "https://kaata.af/og/kaata-fa-v3.png?v=3";
+const image = "https://kaata.af/og/kaata-fa-v4.png?v=4";
 const tags = [...html.matchAll(/<meta\b[\s\S]*?>/g)].map(([tag]) =>
   Object.fromEntries(
     [...tag.matchAll(/([\w:.-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value]),
@@ -32,10 +32,10 @@ test("static social metadata uses the Persian large-image preview without changi
   assert.equal(meta.get("og:image"), image);
   assert.equal(meta.get("og:image:secure_url"), image);
   assert.equal(meta.get("twitter:image"), image);
-  assert.equal(meta.get("og:image:width"), "1200");
-  assert.equal(meta.get("og:image:height"), "630");
+  assert.equal(meta.get("og:image:width"), "960");
+  assert.equal(meta.get("og:image:height"), "504");
   assert.equal(meta.get("og:image:type"), "image/png");
-  assert.ok(meta.get("og:image:alt").includes("به همیشه رایگان"));
+  assert.equal(meta.get("og:image:alt"), "کاتا؛ چقدر دادید؟ چقدر گرفتید؟ دانلود رایگان کاتا");
   assert.equal(meta.get("twitter:image:alt"), meta.get("og:image:alt"));
   assert.equal(meta.get("twitter:card"), "summary_large_image");
   assert.equal(meta.get("og:locale"), "fa_AF");
@@ -199,7 +199,19 @@ test("public social-image route keeps PNG MIME/cache headers and avoids SPA fall
   assert.ok(config.includes("script-src 'self';"));
 });
 
-test("versioned social PNGs exist with the advertised dimensions", () => {
+test("the advertised social PNG is compact and matches its metadata", () => {
+  const meta = metadata();
+  const path = new URL(meta.get("og:image")).pathname;
+  const png = readFileSync(new URL("../public" + path, import.meta.url));
+  assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.equal(png.subarray(12, 16).toString(), "IHDR");
+  assert.equal(png.readUInt32BE(16), Number(meta.get("og:image:width")));
+  assert.equal(png.readUInt32BE(20), Number(meta.get("og:image:height")));
+  assert.equal(png.subarray(-8, -4).toString(), "IEND");
+  assert.ok(png.length < 24 * 1024, "Keep the WhatsApp preview under 24 KiB");
+});
+
+test("previously shared v3 PNGs stay available at their original dimensions", () => {
   for (const file of ["kaata-fa-v3.png", "kaata-bill-fa-v3.png"]) {
     const png = readFileSync(new URL("../public/og/" + file, import.meta.url));
     assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");

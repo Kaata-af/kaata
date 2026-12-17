@@ -15,7 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-const billArtworkAlt = "کاتا؛ حساب‌وکتاب شخصی، بدون انترنت، به همیشه رایگان"
+const billArtworkAlt = "کاتا؛ چقدر دادید؟ چقدر گرفتید؟ دانلود رایگان کاتا"
 
 var previewMetaPattern = regexp.MustCompile(`<meta (?:property|name)="([^"]+)" content="([^"]*)">`)
 
@@ -43,7 +43,7 @@ func requireBillArtwork(t *testing.T, meta map[string]string, image string, secu
 	t.Helper()
 	for name, want := range map[string]string{
 		"og:image": image, "og:image:type": "image/png",
-		"og:image:width": "1200", "og:image:height": "630", "og:image:alt": billArtworkAlt,
+		"og:image:width": "960", "og:image:height": "504", "og:image:alt": billArtworkAlt,
 		"twitter:card": "summary_large_image", "twitter:image": image, "twitter:image:alt": billArtworkAlt,
 	} {
 		if meta[name] != want {
@@ -110,7 +110,7 @@ func TestBillOGImageHTTP(t *testing.T) {
 			if meta["robots"] != "noindex, nofollow" {
 				t.Errorf("bill indexing meta = %q", meta["robots"])
 			}
-			requireBillArtwork(t, meta, "https://kaata.af/og/kaata-fa-v3.png?v=3", true)
+			requireBillArtwork(t, meta, "https://kaata.af/og/kaata-fa-v4.png?v=4", true)
 			if meta["og:title"] != tc.title || meta["twitter:title"] != tc.title {
 				t.Fatalf("customer/shop title changed: %#v", meta)
 			}
@@ -143,9 +143,9 @@ func TestBillOGImageOriginsAndEscaping(t *testing.T) {
 		origin, image string
 		secure        bool
 	}{
-		{" https://kaata.af/// ", "https://kaata.af/og/kaata-fa-v3.png?v=3", true},
-		{"http://localhost:8080/", "http://localhost:8080/og/kaata-fa-v3.png?v=3", false},
-		{"https://preview.example&site", "https://preview.example&site/og/kaata-fa-v3.png?v=3", true},
+		{" https://kaata.af/// ", "https://kaata.af/og/kaata-fa-v4.png?v=4", true},
+		{"http://localhost:8080/", "http://localhost:8080/og/kaata-fa-v4.png?v=4", false},
+		{"https://preview.example&site", "https://preview.example&site/og/kaata-fa-v4.png?v=4", true},
 		{"", "", false}, {"/relative", "", false}, {"//kaata.af", "", false},
 		{"javascript:alert(1)", "", false}, {"https://kaata.af?x=1&y=2", "", false},
 		{"https://kaata.af?", "", false}, {"https://kaata.af#", "", false},
@@ -203,7 +203,7 @@ func TestBillOGImageUnavailable(t *testing.T) {
 			if w.Code != tc.status {
 				t.Fatalf("view: %d, want %d", w.Code, tc.status)
 			}
-			for _, forbidden := range []string{"og:image", "twitter:image", "summary_large_image", "kaata-fa-v3.png", "Private customer", "private store error"} {
+			for _, forbidden := range []string{"og:image", "twitter:image", "summary_large_image", "kaata-fa-v4.png", "Private customer", "private store error"} {
 				if strings.Contains(w.Body.String(), forbidden) {
 					t.Errorf("unavailable response leaked preview field %q", forbidden)
 				}
