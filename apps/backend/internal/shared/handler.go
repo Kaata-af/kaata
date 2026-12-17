@@ -419,7 +419,7 @@ func (v viewData) OGImageURL() string {
 		u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(origin, "#") {
 		return ""
 	}
-	return origin + "/og/kaata-fa-v4.png?v=4"
+	return origin + "/og/kaata-fa-v5.png?v=5"
 }
 
 func (v viewData) OGImageSecureURL() string {
