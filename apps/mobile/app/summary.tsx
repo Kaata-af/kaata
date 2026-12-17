@@ -232,10 +232,7 @@ export function DashboardPage({
           { label: copy.purchases, value: purchase, cost: true },
           { label: copy.expenses, value: expense, cost: true },
         ]
-      : [
-          { label: copy.cash, value: report.cash },
-          { label: copy.bank, value: report.bank },
-        ];
+      : [];
     const largest = categories.reduce(
       (max, item) => (item.value > max ? item.value : max),
       BigInt(0),
@@ -431,7 +428,7 @@ export function DashboardPage({
                     monthly={monthly}
                   />
                 )}
-                {hasActivity && (
+                {hasActivity && sales && (
                   <View style={s.categories}>
                     {categories.map(({ label, value, cost }) => (
                       <View
@@ -978,11 +975,7 @@ export function DashboardPage({
               <View style={[s.entry, row, combined && (rtl ? s.insetRight : s.insetLeft)]}>
                 <View style={s.flex}>
                   <Text style={[s.label, dir]}>{receipt.person}</Text>
-                  <Text style={[s.sub, dir]}>
-                    {receipt.method === "bank" ? copy.bank : copy.cash}
-                    {rtl ? "، " : " · "}
-                    {stamp}
-                  </Text>
+                  <Text style={[s.sub, dir]}>{stamp}</Text>
                 </View>
                 <Text style={[s.value, s.green]} adjustsFontSizeToFit numberOfLines={1}>
                   {ltrIsolate(amount(receipt.amount_minor))}

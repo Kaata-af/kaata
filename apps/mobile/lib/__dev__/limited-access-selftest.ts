@@ -112,6 +112,7 @@ async function check() {
   const posted: any[] = [];
   let dropResponse = true;
   let denied = false;
+  let gold = false;
   const ledger = compileUI(
     "../limited-ledger",
     {
@@ -123,7 +124,7 @@ async function check() {
       "./hlc": hlc,
       "./limited-access": access,
       "./receipt-method": require("../receipt-method"),
-      "./pro": { hasGold: () => false },
+      "./pro": { hasGold: () => gold },
       "./mesh/device-key": { ensureDeviceKey: async () => ({ pubkey_b64: "key" }) },
       "./money": money,
       "./vault-api": {
@@ -208,8 +209,12 @@ async function check() {
   await ledger.saveLimitedChange(pending);
   assert.deepEqual(posted[1], posted[0], "timeout retry must reuse all signed bytes");
   assert.equal(posted[1].payload.receipt_method, undefined);
-  await ledger.saveLimitedChange(view, { ...input, type: "payment", receiptMethod: "bank" });
-  assert.equal(posted[2].payload.receipt_method, "bank");
+  await ledger.saveLimitedChange(view, { ...input, type: "payment" });
+  assert.equal(posted[2].payload.receipt_method, "cash");
+  gold = true;
+  view.ledger.enabled_currencies.push("XAG");
+  await ledger.saveLimitedChange(view, { ...input, type: "payment", currency: "XAG" });
+  assert.equal(posted[3].payload.receipt_method, "other", "silver stays noncash");
   assert.equal((await ledger.loadLimitedBook("book")).pending, false);
   denied = true;
   await assert.rejects(ledger.saveLimitedChange(view, input), /visibility_restricted/);

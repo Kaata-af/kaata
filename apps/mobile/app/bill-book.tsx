@@ -13,6 +13,8 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { BillListHeader } from "../components/BillListHeader";
+import { TransactionDates, type TransactionPeriod } from "../components/TransactionDates";
 import { BillEditor } from "../components/BillEditor";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -27,10 +29,13 @@ import {
   canShareBill,
   hasBillDebt,
   listBills,
+  listedBill,
   type BillRow,
 } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { outputBill } from "../lib/bill-receipt";
+import { useCalendar } from "../lib/calendar";
+import { datePresetRange } from "../lib/tally-date-filter";
 import { colors } from "../lib/colors";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe } from "../lib/db-tx";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -40,7 +45,7 @@ import { inventoryCopy } from "../lib/inventory-copy";
 import { formatQuantity } from "../lib/inventory-model";
 import { usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
-import { isMetal, receiptMethodCopy } from "../lib/receipt-method";
+import { isMetal } from "../lib/receipt-method";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { billSubtotal } from "../lib/transaction-model";
@@ -48,6 +53,7 @@ import {
   formatTransactionAmount as money,
   needsReview,
   transactionTime,
+  transactionDay,
 } from "../lib/transaction-view";
 import { useTransactions } from "../lib/transactions";
 
@@ -106,6 +112,42 @@ export default function BillBookScreen() {
   );
 }
 
+export function BillBookSection({
+  book,
+  bottomClearance,
+  onEditorChange,
+}: {
+  book: Book;
+  bottomClearance: number;
+  onEditorChange?: (open: boolean) => void;
+}) {
+  const tx = transactionCopy[getLocale()];
+  const rtl = useIsRTL();
+  const denied = book.unavailable || (book.ready && !book.canAccessTransactions);
+  if (denied || (book.loadingError && !book.ready))
+    return (
+      <EmptyState
+        title={denied ? tx.unavailable : tx.failed}
+        isRTL={rtl}
+        action={
+          <Button label={t("common.retry")} loading={book.refreshing} onPress={book.refresh} />
+        }
+      />
+    );
+  if (!book.ready || !book.vaultId)
+    return <ActivityIndicator style={s.flex} color={colors.textDefault} />;
+  return (
+    <BillBook
+      book={book}
+      vault={book.vaultId}
+      create={false}
+      defaults={{}}
+      bottomClearance={bottomClearance}
+      onEditorChange={onEditorChange}
+    />
+  );
+}
+
 function BillBook({
   vault,
   book,
@@ -113,13 +155,17 @@ function BillBook({
   create,
   defaults,
   back,
+  bottomClearance = 0,
+  onEditorChange,
 }: {
   vault: string;
   book: Book;
   id?: string;
   create: boolean;
   defaults: { currency?: string; date?: string };
-  back: () => void;
+  back?: () => void;
+  bottomClearance?: number;
+  onEditorChange?: (open: boolean) => void;
 }) {
   const router = useRouter();
   const rtl = useIsRTL(),
@@ -144,7 +190,24 @@ function BillBook({
   const [account] = useState(getAccountIdSync);
   const focused = useIsFocused();
   const gold = usePro().active;
-  const bills = useMemo(() => listBills(book.rows, id ? "" : query), [book.rows, id, query]);
+  const calendar = useCalendar();
+  const [period, setPeriod] = useState<TransactionPeriod>("all");
+  const range =
+    period === "all" || id
+      ? null
+      : typeof period === "object"
+        ? period
+        : datePresetRange(period, Date.now(), calendar);
+  const from = range && transactionDay(range.start);
+  const to = range && transactionDay(range.end - 1);
+  const bills = useMemo(() => {
+    const matches = listBills(book.rows, id ? "" : query);
+    if (!from || !to) return matches;
+    return matches.filter((bill) => {
+      const { date } = listedBill(bill);
+      return date >= from && date <= to;
+    });
+  }, [book.rows, id, query, from, to]);
   const detail = id ? bills.find((bill) => bill.id === id) : undefined;
   const viewable = !!detail && !detail.deleted && !needsReview(detail);
   const accepted = detail?.posting?.deferred ? detail.server : detail;
@@ -198,7 +261,7 @@ function BillBook({
       const route = { pathname: "/bill-book", params: { id: saved } } as const;
       if (create) router.replace(route);
       else router.push(route);
-    } else if (create) back();
+    } else if (create) back?.();
   }
   async function run(action: Action) {
     if (
@@ -218,7 +281,7 @@ function BillBook({
     try {
       if (action === "remove" || action === "discard") {
         await book[action](detail);
-        if (current()) back();
+        if (current()) back?.();
       } else {
         await outputBill(
           action,
@@ -252,15 +315,22 @@ function BillBook({
     }
   };
   const editorAllowed = editor && (editor.original ? editable : book.canCreate);
-  const listClearance = book.canCreate ? NEW_BILL_CLEARANCE : 0;
+  useEffect(() => {
+    if (!editorAllowed || !onEditorChange) return;
+    onEditorChange(true);
+    return () => onEditorChange(false);
+  }, [!!editorAllowed, onEditorChange]);
+  const listClearance = bottomClearance + (book.canCreate ? NEW_BILL_CLEARANCE : 0);
   return (
     <>
-      <ScreenHeader
-        title={detail ? c.bill : c.title}
-        isRTL={rtl}
-        onBack={back}
-        backDisabled={!!busy}
-      />
+      {back && (
+        <ScreenHeader
+          title={detail ? c.bill : c.title}
+          isRTL={rtl}
+          onBack={back}
+          backDisabled={!!busy}
+        />
+      )}
       {(book.syncFailed || book.loadingError) && (
         <Pressable accessibilityRole="button" style={s.banner} onPress={book.refresh}>
           <Text style={[s.hint, dir]}>{book.loadingError ? trans.failed : trans.syncFailed}</Text>
@@ -397,29 +467,33 @@ function BillBook({
             keyboardDismissMode="on-drag"
             automaticallyAdjustKeyboardInsets
             ListHeaderComponent={
-              !!(bills.length || query) ? (
-                <View style={[s.search, s.row, row]}>
-                  <Ionicons name="search-outline" size={20} color={colors.textMuted} />
-                  <TextInput
-                    accessibilityLabel={c.search}
-                    placeholder={c.search}
-                    placeholderTextColor={colors.textMuted}
-                    style={[s.input, s.flex, dir]}
-                    value={query}
-                    onChangeText={setQuery}
-                    maxLength={150}
-                    returnKeyType="search"
-                  />
-                  {!!query && (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={t("person.search.clear")}
-                      style={s.clear}
-                      onPress={() => setQuery("")}
-                    >
-                      <Ionicons name="close-circle" size={20} color={colors.textMuted} />
-                    </Pressable>
-                  )}
+              !!(bills.length || query || range) ? (
+                <View style={s.listHeader}>
+                  <TransactionDates value={period} onChange={setPeriod} />
+                  <BillListHeader bills={bills} />
+                  <View style={[s.search, s.row, row]}>
+                    <Ionicons name="search-outline" size={20} color={colors.textMuted} />
+                    <TextInput
+                      accessibilityLabel={c.search}
+                      placeholder={c.search}
+                      placeholderTextColor={colors.textMuted}
+                      style={[s.input, s.flex, dir]}
+                      value={query}
+                      onChangeText={setQuery}
+                      maxLength={150}
+                      returnKeyType="search"
+                    />
+                    {!!query && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t("person.search.clear")}
+                        style={s.clear}
+                        onPress={() => setQuery("")}
+                      >
+                        <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+                      </Pressable>
+                    )}
+                  </View>
                 </View>
               ) : undefined
             }
@@ -427,50 +501,55 @@ function BillBook({
               <EmptyState
                 icon="receipt-outline"
                 isRTL={rtl}
-                title={query ? c.noMatches : c.empty}
-                subtitle={!query && book.canCreate ? c.intro : undefined}
+                title={query || range ? c.noMatches : c.empty}
+                subtitle={!query && !range && book.canCreate ? c.intro : undefined}
               />
             }
-            renderItem={({ item }) => (
-              <Pressable
-                accessibilityRole="button"
-                style={({ pressed }) => [s.listRow, s.row, row, pressed && s.pressed]}
-                onPress={() => open(item)}
-              >
-                <View style={s.flex}>
-                  <Text style={[s.title, dir]} numberOfLines={2}>
-                    {bidiIsolate(item.bill.customer || c.walkIn)}
-                  </Text>
-                  <View style={[s.metadata, row]}>
-                    <Text style={[s.hint, dir]}>{ltrIsolate("#" + billNumber(item.id))}</Text>
-                    <Text style={[s.hint, dir]}>{formatDate(transactionTime(item.date))}</Text>
-                  </View>
-                  {needsReview(item) ? (
-                    <Text style={[s.hint, dir]}>{trans.review}</Text>
-                  ) : (
-                    item.posting?.deferred && <Text style={[s.hint, dir]}>{trans.pending}</Text>
-                  )}
-                </View>
-                <View style={s.listAmounts}>
-                  <Text numberOfLines={1} adjustsFontSizeToFit style={[s.money, trailing]}>
-                    {amount(item.amount_minor, item.currency)}
-                  </Text>
-                  {item.bill.paid_minor < item.amount_minor && (
-                    <Text style={[s.hint, trailing]}>
-                      {c.due} {ltrIsolate(money(item.amount_minor - item.bill.paid_minor))}
+            renderItem={({ item: draft }) => {
+              const item = listedBill(draft);
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  style={({ pressed }) => [s.listRow, s.row, row, pressed && s.pressed]}
+                  onPress={() => open(draft)}
+                >
+                  <View style={s.flex}>
+                    <Text style={[s.title, dir]} numberOfLines={2}>
+                      {bidiIsolate(item.bill.customer || c.cash)}
                     </Text>
-                  )}
-                </View>
-                <Ionicons
-                  name={rtl ? "chevron-back" : "chevron-forward"}
-                  color={colors.textMuted}
-                  size={17}
-                />
-              </Pressable>
-            )}
+                    <View style={[s.metadata, row]}>
+                      <Text style={[s.hint, dir]}>{ltrIsolate("#" + billNumber(item.id))}</Text>
+                      <Text style={[s.hint, dir]}>{formatDate(transactionTime(item.date))}</Text>
+                    </View>
+                    {needsReview(draft) ? (
+                      <Text style={[s.hint, dir]}>{trans.review}</Text>
+                    ) : (
+                      draft.posting?.deferred && <Text style={[s.hint, dir]}>{trans.pending}</Text>
+                    )}
+                  </View>
+                  <View style={s.listAmounts}>
+                    <Text numberOfLines={1} adjustsFontSizeToFit style={[s.money, trailing]}>
+                      {amount(item.amount_minor, item.currency)}
+                    </Text>
+                    {item.bill.paid_minor < item.amount_minor && (
+                      <Text style={[s.hint, trailing]}>
+                        {c.due} {ltrIsolate(money(item.amount_minor - item.bill.paid_minor))}
+                      </Text>
+                    )}
+                  </View>
+                  <Ionicons
+                    name={rtl ? "chevron-back" : "chevron-forward"}
+                    color={colors.textMuted}
+                    size={17}
+                  />
+                </Pressable>
+              );
+            }}
           />
-          {book.canCreate && !editorAllowed && <NewBillButton onPress={createBill} />}
-          {focused && book.canCreate && !editorAllowed && (
+          {book.canCreate && !editorAllowed && (
+            <NewBillButton onPress={createBill} bottomClearance={bottomClearance} />
+          )}
+          {back && focused && book.canCreate && !editorAllowed && (
             <ToastHost bottom={listClearance + space.md} />
           )}
         </View>
@@ -498,15 +577,11 @@ function BillReceipt({ bill, online }: { bill: BillRow; online: boolean }) {
     trans = transactionCopy[locale];
   const { items, customer, discount_minor, paid_minor } = bill.bill;
   const due = bill.amount_minor - paid_minor;
-  const paidLabel =
-    bill.payment_method && paid_minor
-      ? c.paid + " · " + receiptMethodCopy[locale][bill.payment_method]
-      : c.paid;
   const totals = [
     [c.subtotal, billSubtotal(items)],
     [c.discount, discount_minor],
     [c.total, bill.amount_minor],
-    [paidLabel, paid_minor],
+    [c.paid, paid_minor],
     [c.due, due],
   ] as const;
   return (
@@ -563,6 +638,7 @@ const s = StyleSheet.create({
   row: { alignItems: "center", gap: space.md },
   banner: { padding: space.md, backgroundColor: colors.bgMuted },
   list: { paddingHorizontal: space.lg },
+  listHeader: { paddingTop: space.md, gap: space.sm },
   listRow: {
     paddingVertical: space.lg,
     borderBottomColor: colors.borderDefault,

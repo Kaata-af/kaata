@@ -8,9 +8,8 @@ import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { fromMinorUnits, parseAmountInput, toMinorUnits } from "../lib/money";
 import { proCopy } from "../lib/pro-copy";
-import { isMetal, receiptMethodCopy } from "../lib/receipt-method";
+import { isMetal } from "../lib/receipt-method";
 import { cashCopy } from "../lib/cash-copy";
-import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import type { BookTransaction, TransactionInput, useTransactions } from "../lib/transactions";
@@ -47,9 +46,6 @@ function TransactionDetails({ row, products }: { row: TransactionInput; products
         {copy[row.kind]} {ltrIsolate(amount + " " + row.currency)}
       </Text>
       <Text style={[s.body, dir]}>{formatDate(transactionTime(row.date))}</Text>
-      {row.payment_method && (
-        <Text style={[s.body, dir]}>{receiptMethodCopy[getLocale()][row.payment_method]}</Text>
-      )}
       {!!row.stock?.length && (
         <StockSummary items={row.stock} products={products} currency={row.currency} />
       )}
@@ -62,7 +58,7 @@ function TransactionDetails({ row, products }: { row: TransactionInput; products
 export function TransactionEditor(props: {
   book: ReturnType<typeof useTransactions>;
   original?: BookTransaction;
-  cashEntry?: { kind: "sale" | "expense"; date: string };
+  cashEntry?: { kind: "income" | "expense"; date: string };
   currency: string;
   enabled: readonly string[];
   close: (saved?: TransactionInput) => void;
@@ -84,11 +80,9 @@ export function TransactionEditor(props: {
     category: original?.category ?? "",
     note: original?.note ?? "",
     kind: original?.kind ?? props.cashEntry?.kind ?? "sale",
-    method: original ? original.payment_method : ("cash" as const),
   }));
   const [amount, setAmount] = useState(start.amount);
   const [kind, setKind] = useState<Kind>(start.kind);
-  const [method, setMethod] = useState(start.method);
   const [currency, setCurrency] = useState(start.currency);
   const [day, setDay] = useState(start.date);
   const [category, setCategory] = useState(start.category);
@@ -130,7 +124,6 @@ export function TransactionEditor(props: {
     stock.dirty ||
     amount !== start.amount ||
     kind !== start.kind ||
-    method !== start.method ||
     day !== start.date ||
     currency !== start.currency ||
     note !== start.note ||
@@ -138,9 +131,10 @@ export function TransactionEditor(props: {
   const choices =
     original && !enabled.includes(original.currency) ? [original.currency, ...enabled] : enabled;
   const suggestions = useMemo(() => {
+    if (props.cashEntry) return [];
     const list = new Set<string>();
     for (const row of book.rows) {
-      if (row.deleted || !row.category || row.kind !== kind) continue;
+      if (row.bill || row.deleted || !row.category || row.kind !== kind) continue;
       if (
         !row.category.toLowerCase().startsWith(category.trim().toLowerCase()) ||
         row.category === category
@@ -150,7 +144,7 @@ export function TransactionEditor(props: {
       if (list.size === 4) break;
     }
     return [...list];
-  }, [book.rows, kind, category]);
+  }, [book.rows, kind, category, props.cashEntry]);
 
   // Keep the action and its copy stable through the dialog's exit animation.
   const ask = (action: Action) => {
@@ -189,7 +183,10 @@ export function TransactionEditor(props: {
           setError(t("entry.currency.disabled"));
           return;
         }
-        const next = {
+        // A new money entry affects cash. Editing older records must not
+        // reclassify a bank, non-cash or unclassified transaction.
+        const method = original ? original.payment_method : "cash";
+        const next: TransactionInput = {
           ...(stock.dirty ? { stock: stock.lines } : {}),
           ...(method && !isMetal(currency) ? { payment_method: method } : {}),
           amount_minor: toMinorUnits(major),
@@ -267,15 +264,14 @@ export function TransactionEditor(props: {
               )
             ) : (
               <>
-                <View style={s.kinds}>
-                  {(
-                    [
-                      ["sale", "income"],
-                      ["purchase", "expense"],
-                    ] as const
-                  ).map((pair) =>
-                    props.cashEntry &&
-                    isIncome(pair[0]) !== isIncome(props.cashEntry.kind) ? null : (
+                {!props.cashEntry && (
+                  <View style={s.kinds}>
+                    {(
+                      [
+                        ["sale", "income"],
+                        ["purchase", "expense"],
+                      ] as const
+                    ).map((pair) => (
                       <View key={pair[0]} style={[s.line, rowDir(rtl)]}>
                         {pair.map((key) => {
                           const selected = key === kind;
@@ -317,10 +313,9 @@ export function TransactionEditor(props: {
                           );
                         })}
                       </View>
-                    ),
-                  )}
-                  {props.cashEntry && <Text style={[s.hint, dir]}>{cash.customerHint}</Text>}
-                </View>
+                    ))}
+                  </View>
+                )}
 
                 <View style={[s.fields, rowDir(rtl)]}>
                   <View style={s.grow}>
@@ -355,23 +350,17 @@ export function TransactionEditor(props: {
                   currency !== start.currency &&
                   !!amount && <Text style={[s.hint, dir]}>{t("entry.currency.editHint")}</Text>
                 )}
-                {!props.cashEntry && !isMetal(currency) && (
-                  <ReceiptMethodPicker
-                    transaction={{ label: cash.method, hint: cash.methodHint }}
-                    value={method ?? null}
-                    onChange={(value) => setMethod(value ?? undefined)}
+                {!props.cashEntry && (
+                  <StockPicker
+                    selection={stock}
+                    amount={amount}
+                    changeAmount={(value) => {
+                      setAmount(value);
+                      setError("");
+                    }}
                     disabled={busy}
                   />
                 )}
-                <StockPicker
-                  selection={stock}
-                  amount={amount}
-                  changeAmount={(value) => {
-                    setAmount(value);
-                    setError("");
-                  }}
-                  disabled={busy}
-                />
                 {lockedMetal && <Text style={[s.hint, dir]}>{proCopy().metalRequired}</Text>}
                 <View style={s.date}>
                   <Text style={[s.label, dir]}>{copy.date}</Text>
@@ -407,14 +396,16 @@ export function TransactionEditor(props: {
                     />
                   )}
                 </View>
-                <FormField
-                  label={copy.category}
-                  value={category}
-                  editable={!busy}
-                  maxLength={120}
-                  onChangeText={setCategory}
-                  placeholder={copy.categoryHint}
-                />
+                {!props.cashEntry && (
+                  <FormField
+                    label={copy.category}
+                    value={category}
+                    editable={!busy}
+                    maxLength={120}
+                    onChangeText={setCategory}
+                    placeholder={copy.categoryHint}
+                  />
+                )}
                 {suggestions.length > 0 && (
                   <View style={[s.suggestions, rowDir(rtl)]}>
                     {suggestions.map((item) => (
@@ -433,7 +424,7 @@ export function TransactionEditor(props: {
                   </View>
                 )}
                 <FormField
-                  label={t("entry.note.label")}
+                  label={props.cashEntry ? copy.cashDetails : t("entry.note.label")}
                   value={note}
                   editable={!busy}
                   maxLength={1000}

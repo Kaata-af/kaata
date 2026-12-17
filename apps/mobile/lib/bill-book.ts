@@ -1,7 +1,7 @@
 import { formatQuantity, parseQuantity, type Product, type StockLine } from "./inventory-model";
 import { parsePrice, sameStock, stockProblem } from "./inventory-view";
 import { fromMinorUnits, toMinorUnits } from "./money";
-import { isMetal, isReceiptMethod, type ReceiptMethod } from "./receipt-method";
+import { isMetal } from "./receipt-method";
 import { normalize } from "./search";
 import {
   billSubtotal,
@@ -11,7 +11,12 @@ import {
   type BookTransaction,
   type TransactionInput,
 } from "./transaction-model";
-import { formatTransactionAmount, needsReview, transactionDay } from "./transaction-view";
+import {
+  formatTransactionAmount,
+  needsReview,
+  postedSale,
+  transactionDay,
+} from "./transaction-view";
 import type { PersonWithBalance } from "./types";
 
 export type BillRow = BookTransaction & { bill: Bill };
@@ -28,6 +33,9 @@ export type DraftLine = {
   quantity: string;
   price: string;
   productId?: string;
+  // Only a draft uses this compact editor. The saved line has a real,
+  // localized description and quantity one, just like any other sale.
+  amountOnly?: boolean;
 };
 export type BillDraft = {
   customer: string;
@@ -38,11 +46,16 @@ export type BillDraft = {
   discount: string;
   // null tracks the total while adding items. An explicit zero means unpaid.
   paid: string | null;
-  method?: ReceiptMethod;
 };
 
-export function blankLine(key: number): DraftLine {
-  return { key, name: "", quantity: "1", price: "" };
+export function blankLine(key: number, amountLabel?: string): DraftLine {
+  return {
+    key,
+    name: amountLabel ?? "",
+    quantity: "1",
+    price: "",
+    ...(amountLabel ? { amountOnly: true } : {}),
+  };
 }
 
 type BalanceRow = Partial<
@@ -125,9 +138,13 @@ export function addBillProduct(draft: BillDraft, product: Product, key: number) 
   // A blank placeholder is replaced, never overwrite a partially typed line.
   const last = draft.items.at(-1);
   const keep =
-    last && !last.productId && !last.name && !last.price && last.quantity === "1"
+    last &&
+    !last.productId &&
+    !last.price &&
+    last.quantity === "1" &&
+    (!last.name || last.amountOnly)
       ? draft.items.slice(0, -1)
-      : draft.items;
+      : draft.items.map((line) => (line.amountOnly ? { ...line, amountOnly: false } : line));
   if (keep.length >= 50) return draft.items;
   return [
     ...keep,
@@ -143,7 +160,7 @@ export function addBillProduct(draft: BillDraft, product: Product, key: number) 
   ];
 }
 
-export function startBill(currency: string, row?: BillRow): BillDraft {
+export function startBill(currency: string, row?: BillRow, amountLabel?: string): BillDraft {
   const bill = row?.bill;
   return {
     currency: row?.currency ?? currency,
@@ -156,13 +173,12 @@ export function startBill(currency: string, row?: BillRow): BillDraft {
       productId: item.product_id,
       quantity: formatQuantity(item.qty_milli),
       price: String(fromMinorUnits(item.unit_minor)),
-    })) ?? [blankLine(0)],
+    })) ?? [blankLine(0, amountLabel)],
     discount: bill?.discount_minor ? String(fromMinorUnits(bill.discount_minor)) : "",
     paid:
       bill && bill.paid_minor !== row?.amount_minor
         ? String(fromMinorUnits(bill.paid_minor))
         : null,
-    method: row ? row.payment_method : "cash",
   };
 }
 
@@ -199,7 +215,6 @@ export type BillProblem =
   | "invalidTotal"
   | "invalidDiscount"
   | "invalidPaid"
-  | "invalidMethod"
   | "invalidCurrency";
 
 export function billFailure(error: unknown) {
@@ -232,12 +247,14 @@ export function prepareBill(
     (item) =>
       !item.name || Array.from(item.name).length > 100 || !item.qty_milli || !item.unit_minor,
   );
-  if (invalid >= 0) return { error: "invalidItem", line: invalid + 1 };
+  if (invalid >= 0)
+    return draft.items[invalid].amountOnly
+      ? { error: "invalidTotal" }
+      : { error: "invalidItem", line: invalid + 1 };
   if (!Number.isFinite(subtotal) || !subtotal || items.length > 50)
     return { error: "invalidTotal" };
   if (discount === null || total === null) return { error: "invalidDiscount" };
   if (paid === null || due === null) return { error: "invalidPaid" };
-  if (paid > 0 && !isReceiptMethod(draft.method)) return { error: "invalidMethod" };
   if (
     original &&
     hasBillDebt(original) &&
@@ -261,7 +278,11 @@ export function prepareBill(
         date: draft.date,
         category: original?.category ?? "",
         note: original?.note ?? "",
-        payment_method: draft.method,
+        // An edit must not reclassify an old payment or change prior cash
+        // counts. Default to cash only for a new bill or its first payment.
+        payment_method:
+          original?.payment_method ??
+          (!original || (!original.bill.paid_minor && paid > 0) ? "cash" : undefined),
         bill: {
           customer,
           ...(draft.customerId ? { customer_id: draft.customerId } : {}),
@@ -281,32 +302,44 @@ export function billNumber(id: string) {
   return id.replaceAll("-", "").slice(0, 10).toUpperCase();
 }
 
+function hasBill(row: BookTransaction | null | undefined): row is BillRow {
+  return !!row?.bill;
+}
+
+// Pending corrections keep the original sale in the totals. Show and search
+// that same sale in the list, while opening the draft for review on tap.
+export function listedBill(row: BillRow): BillRow {
+  const sale = postedSale(row);
+  return hasBill(sale) ? sale : row;
+}
+
 export function listBills(rows: readonly BookTransaction[], query: string) {
   const terms = normalize(query).replace(/^#/, "").split(/\s+/).filter(Boolean);
   return rows
     .filter((row): row is BillRow => {
-      if (!row.bill || (row.deleted && !needsReview(row))) return false;
+      if (!hasBill(row) || (row.deleted && !needsReview(row))) return false;
       if (!terms.length) return true;
+      const shown = listedBill(row);
       const text = normalize(
         [
           billNumber(row.id),
-          row.bill.customer,
-          row.date,
-          row.currency,
-          formatTransactionAmount(row.amount_minor).replaceAll(",", ""),
-          ...row.bill.items.map((item) => item.name),
+          shown.bill.customer,
+          shown.date,
+          shown.currency,
+          formatTransactionAmount(shown.amount_minor).replaceAll(",", ""),
+          ...shown.bill.items.map((item) => item.name),
         ].join(" "),
       );
       return terms.every((term) => text.includes(term));
     })
     .sort(
       (a, b) =>
-        b.date.localeCompare(a.date) ||
+        listedBill(b).date.localeCompare(listedBill(a).date) ||
         Number(a.status === "saved") - Number(b.status === "saved") ||
         b.revision - a.revision,
     );
 }
 
 export function canShareBill(row: BookTransaction | undefined): row is BillRow {
-  return !!row?.bill && !row.deleted && !needsReview(row) && !row.posting?.deferred;
+  return hasBill(row) && !row.deleted && !needsReview(row) && !row.posting?.deferred;
 }

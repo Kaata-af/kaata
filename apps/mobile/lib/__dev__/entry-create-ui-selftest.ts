@@ -217,7 +217,6 @@ function fixture({
     {
       "../../components/MetalWeight": { MetalWeight: "MetalWeight" },
       "../../lib/metal-weight": require("../metal-weight"),
-      "../../components/ReceiptMethodPicker": { ReceiptMethodPicker: "ReceiptMethodPicker" },
       "../../lib/receipt-method": require("../receipt-method"),
       "../../lib/pro": { usePro: () => ({ active: gold, ready: true }) },
       "../../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold", metalRequired: "Metal requires Gold" }) },
@@ -736,6 +735,7 @@ function editFixture(
   initialNote: string,
   entryCurrency = "AFN",
   enabledCurrencies?: string[],
+  receipt?: Entry["receipt_method"],
 ) {
   return fixture({
     os,
@@ -744,7 +744,8 @@ function editFixture(
     editingEntry: {
       id: "entry",
       relationship_id: "relationship",
-      type: "debt",
+      type: receipt === undefined ? "debt" : "payment",
+      receipt_method: receipt,
       amount_afn: 125.5,
       currency: entryCurrency,
       note: initialNote,
@@ -964,21 +965,37 @@ async function main() {
     await f.button().props.onPress();
     assert.equal(f.writes[0][2], 219056.25);
     assert.equal(f.writes[0][4].currency, code);
-    assert.equal(f.writes[0][4].receiptMethod, undefined, "the DB classifies metal without a user-selected method");
+    assert.equal(f.writes[0][4].receiptMethod, "other", "metal receipts are noncash");
     f.hooks.unmount();
     cases++;
   }
-  {
+  for (const linked of [false, true]) {
     const f = fixture();
+    if (linked)
+      f.setCurrencyLink("AFN", { role: "a", recording_mode: "review", recording_mode_known: 1 });
     f.transitions.type();
     await f.ready();
-    const method = () => nodes(f.hooks.tree).find((node) => node.type === "ReceiptMethodPicker");
-    assert.equal(method()?.props.value, null, "there is no assumed cash method");
-    method()!.props.onChange("bank");
-    f.render();
-    assert.equal(method()?.props.value, "bank");
+    assert.equal(
+      nodes(f.hooks.tree).some((node) => node.type === "ReceiptMethodPicker"),
+      false,
+    );
     await f.button().props.onPress();
-    assert.equal(f.writes[0][4].receiptMethod, "bank");
+    assert.equal(f.writes[0][4].receiptMethod, "cash");
+    f.hooks.unmount();
+    cases++;
+  }
+  for (const original of [null, "cash", "bank", "other"] as const) {
+    const f = editFixture("android", false, "Original note", "AFN", undefined, original);
+    await f.ready();
+    f.note().props.onChangeText("Updated note");
+    f.render();
+    await f.button().props.onPress();
+    assert.equal(f.writes[0][5].original.receipt_method, original);
+    assert.equal(
+      f.writes[0][5].receiptMethod,
+      undefined,
+      "an edit must preserve the classification",
+    );
     f.hooks.unmount();
     cases++;
   }
@@ -987,8 +1004,11 @@ async function main() {
     f.transitions.type();
     await f.ready();
     f.stockDraft.lines = [{ product_id: "tea", qty_milli: 1000, unit_minor: 75 }];
+    f.input().props.onChangeText("0.75");
     f.render();
     assert.equal(nodes(f.hooks.tree).some((n) => n.type === "ReceiptMethodPicker"), false);
+    await f.button().props.onPress();
+    assert.equal(f.writes[0][4].receiptMethod, "other", "a product return is noncash");
     f.hooks.unmount();
     cases++;
   }
@@ -1013,6 +1033,7 @@ async function main() {
     f.render();
     await f.button().props.onPress();
     assert.equal(f.writes[0][2], 1.88);
+    assert.equal(f.writes[0][4].receiptMethod, undefined, "stock sold on credit is not cash");
     assert.deepEqual(f.writes[0][4].inventory, {stock:f.stockDraft.lines});
     f.hooks.unmount();
     cases++;
@@ -1048,6 +1069,7 @@ async function main() {
     await f.button().props.onPress();
     assert.equal(f.writes.length, 1);
     assert.equal(typeof f.writes[0][4].media, "function");
+    assert.equal(f.writes[0][4].receiptMethod, undefined, "a debt stays unclassified");
     f.hooks.unmount();
     cases++;
   }

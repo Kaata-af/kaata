@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, Text, View } from "react-native";
 import { useCalendar } from "../lib/calendar";
-import { cashCopy } from "../lib/cash-copy";
 import { colors } from "../lib/colors";
 import { getEnabledCurrencies } from "../lib/currency";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -16,7 +15,6 @@ import {
   type TradeDraft,
   type TradeKind,
 } from "../lib/inventory-trade";
-import { isMetal, receiptMethodCopy } from "../lib/receipt-method";
 import { space } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import type { TransactionInput } from "../lib/transaction-model";
@@ -34,7 +32,6 @@ import {
 } from "./InventoryControls";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
-import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetSurface } from "./SheetSurface";
@@ -66,8 +63,7 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
   const locale = getLocale();
   const c = copy[locale],
     stock = inventoryCopy[locale],
-    tx = transactionCopy[locale],
-    cash = cashCopy[locale];
+    tx = transactionCopy[locale];
   const rtl = useIsRTL(),
     dir = textDir(rtl),
     row = rowDir(rtl);
@@ -81,7 +77,6 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
       quantity: "1",
       price: priceInput(kind === "purchase" ? product.cost_minor : product.price_minor),
       date: transactionDay(Date.now()),
-      method: "cash" as const,
       note: "",
     },
   }));
@@ -191,7 +186,6 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
     }
   };
 
-  const metal = isMetal(product.currency);
   const total = ltrIsolate(
     (result.total === null ? "—" : formatTransactionAmount(result.total)) + " " + product.currency,
   );
@@ -209,9 +203,7 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
         " = " +
         total
       : "",
-    [bidiIsolate(day), !metal && receiptMethodCopy[locale][draft.method]]
-      .filter(Boolean)
-      .join("  ·  "),
+    bidiIsolate(day),
     stock.after + "  " + after,
     negative && stock.negative,
   ]
@@ -280,14 +272,6 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
                   </View>
                   {negative && <Text style={[s.warn, dir]}>{stock.negative}</Text>}
                 </View>
-                {!metal && (
-                  <ReceiptMethodPicker
-                    transaction={{ label: cash.method, hint: cash.methodHint }}
-                    value={draft.method}
-                    disabled={busy}
-                    onChange={(method) => method && update({ method })}
-                  />
-                )}
                 <View style={{ marginVertical: space.md }}>
                   <Pressable
                     accessibilityRole="button"

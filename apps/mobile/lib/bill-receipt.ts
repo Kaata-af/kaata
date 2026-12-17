@@ -14,7 +14,6 @@ import { renderBillPdf } from "./export/pdf";
 import { formatDate } from "./format";
 import { getLocale } from "./i18n";
 import { formatQuantity } from "./inventory-model";
-import { receiptMethodCopy } from "./receipt-method";
 import { onTransactionAccessChanged } from "./transaction-access";
 import { billSubtotal } from "./transaction-model";
 import { readTransactions } from "./transaction-store";
@@ -26,8 +25,6 @@ export function billDocument(row: BillRow, shop: string) {
   const c = billBookCopy[locale];
   const bill = row.bill;
   const due = row.amount_minor - bill.paid_minor;
-  const method =
-    bill.paid_minor && row.payment_method ? receiptMethodCopy[locale][row.payment_method] : "";
   return {
     locale,
     shop,
@@ -48,7 +45,7 @@ export function billDocument(row: BillRow, shop: string) {
       { label: c.subtotal, value: money(billSubtotal(bill.items)) },
       { label: c.discount, value: money(bill.discount_minor) },
       { label: c.total, value: money(row.amount_minor) + " " + row.currency, strong: true },
-      { label: method ? c.paid + " · " + method : c.paid, value: money(bill.paid_minor) },
+      { label: c.paid, value: money(bill.paid_minor) },
       { label: c.due, value: money(due) + " " + row.currency, strong: true },
     ],
   };

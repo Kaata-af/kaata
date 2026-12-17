@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -26,7 +27,6 @@ import {
 } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { useCalendar } from "../lib/calendar";
-import { cashCopy } from "../lib/cash-copy";
 import { colors } from "../lib/colors";
 import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
 import { listAllPeopleForSearch } from "../lib/db";
@@ -34,14 +34,14 @@ import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direc
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
-import { inventoryCopy } from "../lib/inventory-copy";
+import { inventoryCopy, inventoryPreviewCopy } from "../lib/inventory-copy";
 import { formatQuantity, stockSource, type Product } from "../lib/inventory-model";
 import { projectedStock, sameStock, stockProblem } from "../lib/inventory-view";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { fromMinorUnits } from "../lib/money";
 import { usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
-import { isMetal, receiptMethodCopy } from "../lib/receipt-method";
+import { isMetal } from "../lib/receipt-method";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { billSubtotal } from "../lib/transaction-model";
@@ -59,7 +59,6 @@ import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
-import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetSurface } from "./SheetSurface";
@@ -87,8 +86,9 @@ export function BillEditor({
     row = rowDir(rtl),
     dir = textDir(rtl);
   const locale = getLocale();
+  const router = useRouter();
+  const focused = useIsFocused();
   const c = billBookCopy[locale],
-    cash = cashCopy[locale],
     stock = inventoryCopy[locale],
     trans = transactionCopy[locale];
   const calendar = useCalendar();
@@ -99,6 +99,7 @@ export function BillEditor({
   const [failedCustomers, setFailedCustomers] = useState(false);
   const [revision, setRevision] = useState(0);
   const [picker, setPicker] = useState<"customer" | "product" | null>(null);
+  const [upgrade, setUpgrade] = useState(false);
   const gold = usePro().active;
   const inventory = useInventory();
   const stockReady =
@@ -107,6 +108,14 @@ export function BillEditor({
   const stockBaseline = original ? stockSource(original)?.stock : undefined;
   const legacy =
     original && !original.bill.customer_id && original.bill.paid_minor < original.amount_minor;
+  const [party, setParty] = useState(!!(original?.bill.customer_id || legacy));
+  // Keep both sides of the switch while editing. A walk-in sale is paid in
+  // full and must never inherit a previously selected account or its debt.
+  const walkIn = useRef(legacy ? original.bill.customer : "");
+  const previousParty = useRef<Pick<BillDraft, "customer" | "customerId" | "paid">>({
+    customer: "",
+    paid: null,
+  });
   const [initial, setInitial] = useState<BillDraft>();
   const [draft, setDraft] = useState<BillDraft>();
   const latest = useRef<BillDraft | undefined>(undefined);
@@ -120,6 +129,9 @@ export function BillEditor({
 
   useEffect(() => {
     mounted.current = true;
+    walkIn.current = legacy ? original.bill.customer : "";
+    previousParty.current = { customer: "", customerId: undefined, paid: null };
+    setParty(!!(original?.bill.customer_id || legacy));
     let active = true;
     void getEnabledCurrencies(vault)
       .then((codes) => {
@@ -129,7 +141,11 @@ export function BillEditor({
           initialCurrency && choices.includes(initialCurrency)
             ? initialCurrency
             : getCurrentCurrencyCode();
-        const start = startBill(choices.includes(current) ? current : (choices[0] ?? ""), original);
+        const start = startBill(
+          choices.includes(current) ? current : (choices[0] ?? ""),
+          original,
+          billBookCopy[getLocale()].amount,
+        );
         if (!original && initialProduct) {
           if (!choices.includes(initialProduct.currency)) {
             setError(t("entry.currency.disabled"));
@@ -200,6 +216,22 @@ export function BillEditor({
       setError("");
     }
   };
+  const changeParty = (next: boolean) => {
+    const current = latest.current;
+    if (!current || writing.current || locked || party === next) return;
+    Keyboard.dismiss();
+    setParty(next);
+    if (next) {
+      walkIn.current = current.customer;
+      update(previousParty.current);
+      if (!previousParty.current.customerId) chooseAccount();
+    } else {
+      const { customer, customerId, paid } = current;
+      previousParty.current = { customer, customerId, paid };
+      setPicker(null);
+      update({ customer: walkIn.current, customerId: undefined, paid: null });
+    }
+  };
   const lineChange = (key: number, patch: Partial<DraftLine>) => {
     if (latest.current)
       update({
@@ -216,8 +248,9 @@ export function BillEditor({
     else setConfirmLeave(true);
   };
   async function save() {
-    if (!latest.current || writing.current || !mounted.current) return;
+    if (!latest.current || writing.current || !mounted.current || !focused) return;
     Keyboard.dismiss();
+    if (party && !latest.current.customerId) return chooseAccount();
     const prepared = prepareBill(latest.current, original, customers);
     if ("error" in prepared) {
       setError((prepared.line ? c.item + " " + prepared.line + " · " : "") + c[prepared.error]);
@@ -264,11 +297,12 @@ export function BillEditor({
     : undefined;
   const hasStock = draft?.items.some((line) => !!line.productId);
   const owing = (values?.due ?? 0) > 0;
-  const needsAccount = owing && (!selected || selected.shared);
+  const needsAccount = party && (!selected || (owing && selected.shared));
+  const quick = draft?.items.length === 1 && draft.items[0].amountOnly;
   return (
     <ProtectedModal
-      sheet={busy || confirmLeave ? "locked" : dirty ? "guarded" : "dismissible"}
-      visible
+      sheet={busy || confirmLeave || upgrade ? "locked" : dirty ? "guarded" : "dismissible"}
+      visible={focused}
       animationType={reduced ? "none" : "slide"}
       onRequestClose={leave}
     >
@@ -297,6 +331,32 @@ export function BillEditor({
               keyboardDismissMode="on-drag"
               contentContainerStyle={s.body}
             >
+              {!locked && (
+                <View style={[s.switcher, row]}>
+                  {[false, true].map((isParty) => {
+                    const active = party === isParty;
+                    const label = isParty ? c.party : c.cash;
+                    return (
+                      <Pressable
+                        key={label}
+                        accessibilityRole="radio"
+                        accessibilityLabel={label}
+                        accessibilityState={{ checked: active, disabled: busy }}
+                        disabled={busy}
+                        onPress={() => changeParty(isParty)}
+                        style={[s.choice, row, active && s.selected]}
+                      >
+                        <Ionicons
+                          name={isParty ? "person-outline" : "cash-outline"}
+                          size={18}
+                          color={active ? colors.textEmphasis : colors.textSubtle}
+                        />
+                        <Text style={[active ? s.title : s.label, dir]}>{label}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
               <View style={[s.row, row]}>
                 <Pressable
                   accessibilityRole="button"
@@ -333,39 +393,34 @@ export function BillEditor({
                   }}
                 />
               )}
-              <View style={[s.row, row]}>
-                <Text style={[s.label, s.flex, dir]}>
-                  {draft.customerId ? c.account : c.customer}
-                </Text>
-                {!locked && (
+              {party ? (
+                <View style={[s.notice, s.row, row]}>
                   <Pressable
-                    style={[s.row, row, s.person]}
-                    accessibilityRole="button"
-                    accessibilityLabel={c.chooseAccount}
-                    disabled={busy}
+                    style={[s.flex, s.person]}
+                    accessibilityRole={locked ? undefined : "button"}
+                    accessibilityLabel={locked ? undefined : c.chooseAccount}
+                    accessibilityValue={draft.customer ? { text: draft.customer } : undefined}
+                    disabled={busy || locked}
                     onPress={chooseAccount}
                   >
-                    <Ionicons name="person-outline" size={17} color={colors.textDefault} />
-                    <Text style={[s.title, dir]}>{c.chooseAccount}</Text>
-                  </Pressable>
-                )}
-              </View>
-              {draft.customerId ? (
-                <View style={[s.notice, s.row, row]}>
-                  <View style={s.flex}>
-                    <Text style={[s.title, dir]}>{bidiIsolate(draft.customer)}</Text>
+                    <Text style={[s.title, dir]}>
+                      {draft.customerId ? bidiIsolate(draft.customer) : c.chooseAccount}
+                    </Text>
+                    {!draft.customerId && !!draft.customer && (
+                      <Text style={[s.hint, dir]}>{bidiIsolate(draft.customer)}</Text>
+                    )}
                     {selected && (
                       <Text style={[s.hint, dir]}>
                         {customerReference(selected)}
                         {selected.shared ? " · " + c.shared : ""}
                       </Text>
                     )}
-                    {!selected && (customers || failedCustomers) && (
+                    {draft.customerId && !selected && (customers || failedCustomers) && (
                       <Text style={[s.hint, dir]}>{c.customerUnavailable}</Text>
                     )}
                     {locked && <Text style={[s.hint, dir]}>{c.lockedCustomer}</Text>}
-                  </View>
-                  {!locked && (
+                  </Pressable>
+                  {!locked && !!draft.customerId && (
                     <Pressable
                       style={s.remove}
                       accessibilityRole="button"
@@ -379,7 +434,7 @@ export function BillEditor({
                 </View>
               ) : (
                 <FormField
-                  accessibilityLabel={c.customer}
+                  accessibilityLabel={c.customerHint}
                   placeholder={c.customerHint}
                   value={draft.customer}
                   editable={!busy}
@@ -418,6 +473,20 @@ export function BillEditor({
                 </Text>
               )}
               {draft.items.map((item, index) => {
+                if (quick)
+                  return (
+                    <FormField
+                      key={item.key}
+                      label={c.amount}
+                      placeholder="0"
+                      keyboardType="decimal-pad"
+                      style={LTR_INPUT}
+                      maxLength={24}
+                      editable={!busy}
+                      value={item.price}
+                      onChangeText={(price) => lineChange(item.key, { price })}
+                    />
+                  );
                 const amount = billSubtotal([values.items[index]]);
                 const product =
                   stockReady && item.productId
@@ -448,7 +517,7 @@ export function BillEditor({
                       <Text style={s.amount}>
                         {Number.isFinite(amount) ? ltrIsolate(money(amount)) : "—"}
                       </Text>
-                      {removable && (item.productId || draft.items.length > 1) && (
+                      {removable && (
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={c.remove + " " + (index + 1)}
@@ -458,7 +527,7 @@ export function BillEditor({
                             update({
                               items:
                                 draft.items.length === 1
-                                  ? [blankLine(nextKey.current++)]
+                                  ? [blankLine(nextKey.current++, c.amount)]
                                   : draft.items.filter((line) => line.key !== item.key),
                             })
                           }
@@ -529,42 +598,52 @@ export function BillEditor({
                 );
               })}
               {draft.items.length < 50 && (
-                <View style={[s.row, row]}>
-                  <View style={s.flex}>
-                    <Button
-                      fullWidth
-                      icon="add"
-                      label={c.addItem}
-                      variant="secondary"
-                      disabled={busy}
-                      onPress={() =>
-                        update({ items: [...draft.items, blankLine(nextKey.current++)] })
-                      }
-                    />
-                  </View>
-                  {stockReady && (
-                    <View style={s.price}>
-                      <Button
-                        fullWidth
-                        variant="muted"
-                        icon="cube-outline"
-                        label={c.addStock}
-                        disabled={busy}
-                        onPress={() => {
-                          Keyboard.dismiss();
-                          setPicker("product");
-                        }}
-                      />
-                    </View>
-                  )}
+                <View style={[s.actions, row]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={c.addStock + " · " + proCopy().title}
+                    disabled={busy || (gold && !stockReady)}
+                    style={[s.addStock, row, gold && !stockReady && s.waiting]}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      if (stockReady) setPicker("product");
+                      else if (!gold) setUpgrade(true);
+                    }}
+                  >
+                    <Ionicons name="cube-outline" size={18} color={colors.gold} />
+                    <Text style={[s.title, s.goldAction, dir]}>{c.addItem}</Text>
+                    <Text style={[s.gold, dir]}>{c.gold}</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={c.manual}
+                    disabled={busy}
+                    style={[s.manual, row]}
+                    onPress={() => {
+                      const current = latest.current?.items;
+                      if (!current) return;
+                      const item = blankLine(nextKey.current++);
+                      // Expand an amount to a named line without losing its price.
+                      update({
+                        items: current[0]?.amountOnly
+                          ? [{ ...item, price: current[0].price }]
+                          : [...current, item],
+                      });
+                    }}
+                  >
+                    <Ionicons name="add" size={18} color={colors.textDefault} />
+                    <Text style={[s.label, dir]}>{c.manual}</Text>
+                  </Pressable>
                 </View>
               )}
-              <View style={[s.row, row]}>
-                <Text style={[s.label, s.flex, dir]}>{c.subtotal}</Text>
-                <Text style={s.amount}>
-                  {Number.isFinite(values.subtotal) ? money(values.subtotal) : "—"}
-                </Text>
-              </View>
+              {!quick && (
+                <View style={[s.row, row]}>
+                  <Text style={[s.label, s.flex, dir]}>{c.subtotal}</Text>
+                  <Text style={s.amount}>
+                    {Number.isFinite(values.subtotal) ? money(values.subtotal) : "—"}
+                  </Text>
+                </View>
+              )}
               <FormField
                 label={c.discount}
                 placeholder="0"
@@ -575,62 +654,48 @@ export function BillEditor({
                 value={draft.discount}
                 onChangeText={(discount) => update({ discount })}
               />
-              <View style={[s.row, s.paymentRow, row]}>
-                <Text style={[s.label, s.flex, dir]}>{c.paid}</Text>
-                <View style={[s.row, row, s.presets]}>
-                  <Button
-                    label={c.unpaid}
-                    variant="muted"
-                    disabled={busy || values.paid === 0}
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      update({ paid: "0" });
-                    }}
+              {party && (
+                <>
+                  <View style={[s.row, s.paymentRow, row]}>
+                    <Text style={[s.label, s.flex, dir]}>{c.paid}</Text>
+                    <View style={[s.row, row, s.presets]}>
+                      <Button
+                        label={c.unpaid}
+                        variant="muted"
+                        disabled={busy || values.paid === 0}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          update({ paid: "0" });
+                        }}
+                      />
+                      <Button
+                        label={c.full}
+                        variant="muted"
+                        disabled={busy || draft.paid === null}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          update({ paid: null });
+                        }}
+                      />
+                    </View>
+                  </View>
+                  <FormField
+                    accessibilityLabel={c.paid}
+                    style={LTR_INPUT}
+                    keyboardType="decimal-pad"
+                    selectTextOnFocus
+                    maxLength={24}
+                    editable={!busy}
+                    value={
+                      draft.paid ??
+                      (values.total != null ? String(fromMinorUnits(values.total)) : "")
+                    }
+                    onChangeText={(paid) => update({ paid })}
                   />
-                  <Button
-                    label={c.full}
-                    variant="muted"
-                    disabled={busy || draft.paid === null}
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      update({ paid: null });
-                    }}
-                  />
-                </View>
-              </View>
-              <FormField
-                accessibilityLabel={c.paid}
-                style={LTR_INPUT}
-                keyboardType="decimal-pad"
-                selectTextOnFocus
-                maxLength={24}
-                editable={!busy}
-                value={
-                  draft.paid ?? (values.total != null ? String(fromMinorUnits(values.total)) : "")
-                }
-                onChangeText={(paid) => update({ paid })}
-              />
-              {values.paid !== 0 && (
-                <ReceiptMethodPicker
-                  value={draft.method ?? null}
-                  onChange={(method) => {
-                    if (method) update({ method });
-                  }}
-                  disabled={busy}
-                  transaction={{
-                    label: cash.method,
-                    hint: [
-                      cash.methodHint,
-                      original
-                        ? c.originalDate
-                        : draft.date !== transactionDay(Date.now())
-                          ? c.paidDate
-                          : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" "),
-                  }}
-                />
+                </>
+              )}
+              {values.paid !== 0 && (original || draft.date !== transactionDay(Date.now())) && (
+                <Text style={[s.hint, dir]}>{original ? c.originalDate : c.paidDate}</Text>
               )}
               {values.due != null && values.due > 0 && (
                 <View style={s.notice}>
@@ -664,12 +729,7 @@ export function BillEditor({
               )}
               <View style={[s.row, row]}>
                 <View style={s.flex}>
-                  <Text style={[s.hint, dir]}>
-                    {c.total}
-                    {values.paid !== 0 && draft.method
-                      ? " · " + receiptMethodCopy[locale][draft.method]
-                      : ""}
-                  </Text>
+                  <Text style={[s.hint, dir]}>{c.total}</Text>
                   <Text style={[s.amount, dir]} adjustsFontSizeToFit numberOfLines={1}>
                     {ltrIsolate(
                       (values.total == null ? "—" : money(values.total)) + " " + draft.currency,
@@ -744,6 +804,20 @@ export function BillEditor({
           onCancel={() => setConfirmLeave(false)}
           onConfirm={() => close()}
         />
+        {upgrade && (
+          <ConfirmDialog
+            visible
+            stacked
+            title={proCopy().title}
+            description={c.inventoryGold}
+            confirmLabel={inventoryPreviewCopy[locale].upgrade}
+            onCancel={() => setUpgrade(false)}
+            onConfirm={() => {
+              setUpgrade(false);
+              if (focused && !gold && !writing.current) router.push("/pro");
+            }}
+          />
+        )}
       </SheetSurface>
     </ProtectedModal>
   );
@@ -755,7 +829,59 @@ const s = StyleSheet.create({
   price: { flex: 1.45 },
   row: { alignItems: "center", gap: space.md },
   date: { minHeight: TOUCH_MIN },
-  person: { minHeight: TOUCH_MIN, paddingHorizontal: space.sm },
+  person: { minHeight: TOUCH_MIN, justifyContent: "center" },
+  switcher: {
+    backgroundColor: colors.bgMuted,
+    borderRadius: radius.lg,
+    padding: space.xs,
+  },
+  choice: {
+    flex: 1,
+    minHeight: TOUCH_MIN,
+    borderRadius: radius.md,
+    gap: space.sm,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selected: {
+    backgroundColor: colors.bgDefault,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderDefault,
+  },
+  actions: { gap: space.sm, flexWrap: "wrap" },
+  addStock: {
+    flexGrow: 1,
+    minHeight: TOUCH_MIN,
+    paddingHorizontal: space.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.gold + "55",
+    backgroundColor: colors.gold + "0B",
+    gap: space.xs,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  manual: {
+    flexGrow: 1,
+    minHeight: TOUCH_MIN,
+    backgroundColor: colors.bgMuted,
+    borderRadius: radius.md,
+    paddingHorizontal: space.sm,
+    gap: space.xs,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  waiting: { opacity: 0.5 },
+  goldAction: { color: colors.gold },
+  gold: {
+    ...typography.caption,
+    color: colors.gold,
+    backgroundColor: colors.gold + "19",
+    overflow: "hidden",
+    borderRadius: radius.pill,
+    paddingHorizontal: space.sm,
+    paddingVertical: 2,
+  },
   message: { ...typography.body, color: colors.textDefault, padding: space.xl },
   label: { ...typography.label, color: colors.textDefault, flexShrink: 1 },
   title: { ...typography.labelBold, color: colors.textEmphasis },

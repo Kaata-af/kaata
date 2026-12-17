@@ -20,6 +20,7 @@ import { FlowComparison } from "../components/FlowComparison";
 import { Button } from "../components/Button";
 import { CurrencySelector } from "../components/CurrencySelector";
 import { EmptyState } from "../components/EmptyState";
+import { FLOATING_ADD_CLEARANCE, FloatingAddButton } from "../components/NewBillButton";
 import { OptionSheet } from "../components/OptionSheet";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { TransactionDates, type TransactionPeriod } from "../components/TransactionDates";
@@ -32,7 +33,6 @@ import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
-import { receiptMethodCopy } from "../lib/receipt-method";
 import { datePresetRange, shiftLocalDay } from "../lib/tally-date-filter";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
@@ -53,16 +53,25 @@ export default function TransactionsScreen() {
   return <TransactionsPage />;
 }
 
-export function TransactionsPage({
-  embedded = false,
-  bottomClearance = 0,
-}: {
+type TransactionsPageProps = {
   embedded?: boolean;
   bottomClearance?: number;
-} = {}) {
+  onEditorChange?: (open: boolean) => void;
+};
+
+export function TransactionsPage(props: TransactionsPageProps = {}) {
+  const book = useTransactions();
+  return <TransactionSection {...props} book={book} />;
+}
+
+export function TransactionSection({
+  book,
+  embedded = false,
+  bottomClearance = 0,
+  onEditorChange,
+}: TransactionsPageProps & { book: Book }) {
   const router = useRouter();
   const rtl = useIsRTL();
-  const book = useTransactions();
   const copy = transactionCopy[getLocale()];
   const denied = book.unavailable || (book.ready && !book.canAccessTransactions);
   const content =
@@ -73,10 +82,10 @@ export function TransactionsPage({
         book={book}
         embedded={embedded}
         bottomClearance={bottomClearance}
+        onEditorChange={onEditorChange}
       />
     ) : (
       <View style={[s.grow, { paddingBottom: bottomClearance }]}>
-        {embedded && <TransactionsHeading />}
         {denied || book.loadingError ? (
           <EmptyState
             title={denied ? copy.unavailable : copy.failed}
@@ -103,44 +112,19 @@ export function TransactionsPage({
   );
 }
 
-function TransactionsHeading({ onCreate }: { onCreate?: () => void }) {
-  const { width } = useWindowDimensions();
-  const rtl = useIsRTL();
-  const copy = transactionCopy[getLocale()];
-  return (
-    <View style={[s.heading, rowDir(rtl)]}>
-      <Text
-        accessibilityRole="header"
-        style={[s.headingTitle, width < 350 && s.compactTitle, s.grow, textDir(rtl)]}
-      >
-        {copy.title}
-      </Text>
-      {onCreate && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={copy.create}
-          onPress={onCreate}
-          style={({ pressed }) => [s.create, pressed && { opacity: 0.7 }]}
-        >
-          <Ionicons name="add" size={26} color={colors.textInverted} />
-        </Pressable>
-      )}
-    </View>
-  );
-}
-
 function TransactionList({
   vault,
   book,
   embedded,
   bottomClearance,
+  onEditorChange,
 }: {
   vault: string;
   book: Book;
   embedded: boolean;
   bottomClearance: number;
+  onEditorChange?: (open: boolean) => void;
 }) {
-  const router = useRouter();
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const copy = transactionCopy[getLocale()];
@@ -154,6 +138,12 @@ function TransactionList({
   const [selectKind, setSelectKind] = useState(false);
   const [search, setSearch] = useState("");
   const [editor, setEditor] = useState<{ row?: BookTransaction } | null>(null);
+  const sheetOpen = !!editor || selectKind;
+  useEffect(() => {
+    if (!sheetOpen || !onEditorChange) return;
+    onEditorChange(true);
+    return () => onEditorChange(false);
+  }, [sheetOpen, onEditorChange]);
   const [today, setToday] = useState(() => transactionDay(Date.now()));
   const list = useRef<FlatList<BookTransaction>>(null);
   const generation = useRef(0);
@@ -197,18 +187,18 @@ function TransactionList({
     readCurrencies();
     void book.refresh().catch(() => undefined);
   }
+  // Bills have their own ledger and review flow. Keep ordinary inventory trades here.
+  const rows = useMemo(
+    () => book.rows.filter((row) => !row.bill && (!row.deleted || needsReview(row))),
+    [book.rows],
+  );
   const choices = useMemo(
-    () => [
-      ...new Set([
-        ...(enabled ?? []),
-        ...book.rows.filter((row) => !row.deleted || needsReview(row)).map((row) => row.currency),
-      ]),
-    ],
-    [enabled, book.rows],
+    () => [...new Set([...(enabled ?? []), ...rows.map((row) => row.currency)])],
+    [enabled, rows],
   );
   const selectedCurrency = choices.includes(currency) ? currency : (choices[0] ?? currency);
-  const review = book.rows.find(needsReview);
-  const anyRows = book.rows.some((row) => !row.deleted || needsReview(row));
+  const review = rows.find(needsReview);
+  const anyRows = rows.length > 0;
   const range =
     period === "all"
       ? null
@@ -219,11 +209,10 @@ function TransactionList({
     to = range && transactionDay(range.end - 1);
   const available = useMemo(
     () =>
-      book.rows
+      rows
         .filter(
           (row) =>
             row.currency === selectedCurrency &&
-            (!row.deleted || needsReview(row)) &&
             (!from || row.date >= from) &&
             (!to || row.date <= to) &&
             (!kind || kind === row.kind),
@@ -234,7 +223,7 @@ function TransactionList({
             Number(b.status !== "saved") - Number(a.status !== "saved") || b.revision - a.revision
           );
         }),
-    [book.rows, selectedCurrency, from, to, kind],
+    [rows, selectedCurrency, from, to, kind],
   );
   const visible = useMemo(
     () => transactionSearch(available, search, copy),
@@ -252,10 +241,6 @@ function TransactionList({
   };
   function open(row?: BookTransaction) {
     Keyboard.dismiss();
-    if (row?.bill) {
-      router.push({ pathname: "/bill-book", params: { id: row.id } });
-      return;
-    }
     setEditor({ row });
   }
   function close(saved?: TransactionInput) {
@@ -270,13 +255,9 @@ function TransactionList({
     list.current?.scrollToOffset({ offset: 0, animated: false });
   }
 
-  const heading = embedded && (
-    <TransactionsHeading onCreate={book.canCreate && enabled ? () => open() : undefined} />
-  );
   if (!enabled)
     return (
       <View style={[s.grow, { paddingBottom: bottomClearance }]}>
-        {heading}
         {currencyError ? (
           <EmptyState
             title={copy.failed}
@@ -288,6 +269,7 @@ function TransactionList({
         )}
       </View>
     );
+  const listClearance = bottomClearance + (embedded && book.canCreate ? FLOATING_ADD_CLEARANCE : 0);
   const header = (
     <View style={s.header}>
       {(book.loadingError || book.syncFailed || currencyError) && (
@@ -385,14 +367,14 @@ function TransactionList({
   );
   return (
     <KeyboardAvoidingView style={s.grow} enabled={Platform.OS === "android"} behavior="height">
-      {heading}
       <FlatList
         ref={list}
         data={visible}
         keyExtractor={(row) => row.id}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[s.body, { paddingBottom: space.lg + bottomClearance }]}
-        scrollIndicatorInsets={{ bottom: bottomClearance }}
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={[s.body, { paddingBottom: space.lg + listClearance }]}
+        scrollIndicatorInsets={{ bottom: listClearance }}
         automaticallyAdjustKeyboardInsets
         refreshing={book.refreshing}
         onRefresh={refresh}
@@ -402,6 +384,14 @@ function TransactionList({
           <TransactionRow row={item} signedIn={book.onlineAccount} onOpen={() => open(item)} />
         )}
       />
+      {embedded && book.canCreate && (
+        <FloatingAddButton
+          testID="new-transaction"
+          label={copy.create}
+          bottomClearance={bottomClearance}
+          onPress={() => open()}
+        />
+      )}
       {!embedded && book.canCreate && (
         <View style={s.footer}>
           <Button label={copy.create} icon="add" onPress={() => open()} size="hero" fullWidth />
@@ -519,7 +509,7 @@ function TransactionRow({
       <View style={s.grow}>
         <View style={[s.top, rowDir(rtl)]}>
           <Text numberOfLines={2} style={[s.title, s.grow, dir]}>
-            {row.bill?.customer || copy[row.kind]}
+            {copy[row.kind]}
           </Text>
           <Text
             numberOfLines={1}
@@ -541,9 +531,6 @@ function TransactionRow({
             </Text>
           )}
           <Text style={[s.hint, dir]}>{formatDate(transactionTime(row.date))}</Text>
-          {row.payment_method && (
-            <Text style={[s.hint, dir]}>{receiptMethodCopy[getLocale()][row.payment_method]}</Text>
-          )}
         </View>
         {!!row.note && (
           <Text numberOfLines={2} style={[s.hint, dir]}>
@@ -559,23 +546,6 @@ function TransactionRow({
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
   grow: { flex: 1 },
-  heading: {
-    alignItems: "center",
-    gap: space.md,
-    paddingHorizontal: space.lg,
-    paddingTop: 12,
-    paddingBottom: 6,
-  },
-  compactTitle: { fontSize: 24, lineHeight: 36 },
-  headingTitle: { ...typography.display, color: colors.textEmphasis },
-  create: {
-    width: TOUCH_MIN,
-    height: TOUCH_MIN,
-    borderRadius: TOUCH_MIN / 2,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.actionPrimary,
-  },
   body: { paddingHorizontal: space.lg },
   header: { paddingVertical: space.md, gap: space.md },
   footer: { padding: space.lg, borderTopColor: colors.borderSubtle, borderTopWidth: 1 },

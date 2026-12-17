@@ -1,6 +1,6 @@
 import { parseQuantity, stockTotal, type Product } from "./inventory-model";
 import { parsePrice, projectedStock, stockProblem } from "./inventory-view";
-import { isMetal, type ReceiptMethod } from "./receipt-method";
+import { isMetal } from "./receipt-method";
 import { transactionInput, type TransactionInput } from "./transaction-model";
 
 export type TradeKind = "purchase" | "sale";
@@ -8,7 +8,6 @@ export type TradeDraft = {
   quantity: string;
   price: string;
   date: string;
-  method: ReceiptMethod;
   note: string;
 };
 
@@ -61,7 +60,7 @@ export function prepareTrade(product: Product, kind: TradeKind, draft: TradeDraf
       date: draft.date,
       category: product.category,
       note,
-      ...(!isMetal(product.currency) ? { payment_method: draft.method } : {}),
+      ...(!isMetal(product.currency) ? { payment_method: "cash" } : {}),
       stock: [line],
     });
     return { after, total, input };

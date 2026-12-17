@@ -19,13 +19,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { Button } from "../../components/Button";
 import { EntryCalculator } from "../../components/EntryCalculator";
 import { EntryDateField } from "../../components/EntryDateField";
-import { ReceiptMethodPicker } from "../../components/ReceiptMethodPicker";
-import {
-  canClassifyReceipt,
-  isMetal,
-  receiptForTally,
-  type ReceiptMethod,
-} from "../../lib/receipt-method";
+import { isMetal, receiptForTally } from "../../lib/receipt-method";
 import { usePro } from "../../lib/pro";
 import { proCopy } from "../../lib/pro-copy";
 import { StockPicker, useStockSelection } from "../../components/StockPicker";
@@ -274,12 +268,6 @@ export default function EntryFormScreen({
     entryId: editingEntry?.id,
   });
   const hasProducts = stock.lines.length > 0;
-  const [methodDraft, setMethodDraft] = useState<{
-    key: string;
-    value: ReceiptMethod | null;
-  } | null>(null);
-  const receiptMethod =
-    methodDraft?.key === stock.scope ? methodDraft.value : (editingEntry?.receipt_method ?? null);
   const drafts = media.key === mediaKey ? media.drafts : [];
   const draftsRef = useRef(media);
   draftsRef.current = media;
@@ -721,10 +709,9 @@ export default function EntryFormScreen({
       if (editingEntry) {
         const updateStock = stock.dirty ||
           (hasProducts && occurredAtMs !== undefined && occurredAtMs !== editingEntry.created_at);
+        // Edits preserve the stored classification, including unclassified
+        // receipts. The store still handles changes to products or metals.
         await updateEntry(editingEntry.id, parsedAmount, savedNote, occurredAtMs, currency, {
-          ...(type === "payment"
-            ? { receiptMethod: receiptForTally(type, currency, hasProducts, receiptMethod) }
-            : {}),
           ...(updateStock ? { inventory: { stock: stock.lines, original: stock.original } } : {}),
           session,
           vaultId,
@@ -752,7 +739,9 @@ export default function EntryFormScreen({
         savedNote,
         {
           session, vaultId, occurredAtMs, currency,
-          ...(type === "payment" && receiptMethod ? { receiptMethod } : {}),
+          ...(attempt.type === "payment"
+            ? { receiptMethod: receiptForTally(attempt.type, currency, hasProducts, "cash") }
+            : {}),
           ...(attachments ? { media: attachments } : {}),
           ...(hasProducts ? { inventory: { stock: stock.lines } } : {}),
         },
@@ -1403,13 +1392,6 @@ export default function EntryFormScreen({
                   onApply={(value) => changeCalculation(calculatorDraft(value))}
                 />
               )}
-              {!noteOnly && canClassifyReceipt(type, currency, hasProducts) ? (
-                <ReceiptMethodPicker
-                  value={receiptMethod}
-                  onChange={(value) => setMethodDraft({ key: stock.scope, value })}
-                  disabled={busy || !currencyWritable || mediaBusy}
-                />
-              ) : null}
               <StockPicker
                 selection={stock}
                 amount={calculation.expression}

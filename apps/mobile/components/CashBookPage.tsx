@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -8,9 +8,12 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
+import { billNumber } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
+import { normalize } from "../lib/search";
 import { useCalendar } from "../lib/calendar";
 import { type CashBook, type CashDay, type CashMovement, useCashBook } from "../lib/cash-book";
 import { cashCopy } from "../lib/cash-copy";
@@ -30,8 +33,7 @@ import {
   transactionDay,
   transactionTime,
 } from "../lib/transaction-view";
-import { useTransactions, type BookTransaction, type TransactionInput } from "../lib/transactions";
-import { BillEditor } from "./BillEditor";
+import type { useTransactions, BookTransaction, TransactionInput } from "../lib/transactions";
 import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { CashCount, CashLine, Difference } from "./CashCount";
@@ -39,7 +41,6 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { EmptyState } from "./EmptyState";
 import { FlowComparison } from "./FlowComparison";
-import { NEW_BILL_CLEARANCE, NewBillButton } from "./NewBillButton";
 import { OptionSheet } from "./OptionSheet";
 import { SheetFlatList } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
@@ -49,25 +50,27 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
 import { useToast } from "./Toast";
 import { TransactionEditor } from "./TransactionEditor";
 
-type Editor = { original: BookTransaction } | { bill: true } | { kind: "sale" | "expense" };
+type Editor = { original: BookTransaction } | { kind: "income" | "expense" };
+type Book = ReturnType<typeof useTransactions>;
+type PageProps = { book: Book; bottomClearance: number; onEditorChange?: (open: boolean) => void };
+const CASH_ACTION_HEIGHT = 52;
 type SavedDay = Pick<TransactionInput, "date" | "currency">;
 const money = (amount: number | bigint) => ltrIsolate(formatTransactionAmount(amount));
 const dayLabel = (day: string) => formatDate(transactionTime(day));
 
-// Only mount the transaction hook while a record is open. The cash view has
-// its own permission checks, reloads and sync subscription.
 function CashEditor({
+  book,
   editor,
   data,
   vault,
   close,
 }: {
+  book: Book;
   editor: Editor;
   data: CashBook;
   vault: string;
   close: (saved?: SavedDay) => void;
 }) {
-  const book = useTransactions();
   const rtl = useIsRTL();
   const tx = transactionCopy[getLocale()];
   const denied =
@@ -90,17 +93,6 @@ function CashEditor({
         )}
         <Button variant="secondary" label={t("common.cancel")} onPress={() => close()} />
       </View>
-    );
-  }
-  if ("bill" in editor) {
-    return (
-      <BillEditor
-        vault={vault}
-        initialCurrency={data.currency}
-        initialDate={data.day.date}
-        book={book}
-        close={(_, saved) => close(saved)}
-      />
     );
   }
   return (
@@ -225,7 +217,11 @@ function MovementRow({ row, open }: { row: CashMovement; open: () => void }) {
   const ink =
     row.cash !== true ? colors.textSubtle : incoming ? colors.collectText : colors.payText;
   const editable = !!row.transaction || row.canClassify || row.problem;
-  const label = row.transaction ? tx[row.transaction.kind] : c[row.kind];
+  const label = row.transaction?.bill
+    ? billBookCopy[getLocale()].bill + " #" + billNumber(row.id)
+    : row.transaction
+      ? tx[row.transaction.kind]
+      : c[row.kind];
   const question = incoming ? c.receivedQuestion : c.givenQuestion;
   const note = row.cash === null ? question : !row.cash ? c.noncash : row.name ? label : "";
   const description = [note, row.occurredAt === null ? null : formatTime(row.occurredAt)]
@@ -307,13 +303,7 @@ function useToday() {
 }
 
 // The wallet lives inside Home, below its own safe area and above the floating tab bar.
-export function CashBookPage({
-  bottomClearance,
-  header,
-}: {
-  bottomClearance: number;
-  header: ReactNode;
-}) {
+export function CashBookPage({ bottomClearance, book, onEditorChange }: PageProps) {
   const [currency, setCurrency] = useState(getCurrentCurrencyCode);
   const [date, setDate] = useState<string | null>(null);
   const today = useToday();
@@ -323,7 +313,6 @@ export function CashBookPage({
   if (!cash.data)
     return (
       <View style={[s.page, { paddingBottom: bottomClearance }]}>
-        {header}
         {cash.loadingError || cash.unavailable ? (
           <EmptyState
             title={cash.unavailable ? tx.unavailable : tx.failed}
@@ -341,7 +330,8 @@ export function CashBookPage({
     <CashDayView
       key={JSON.stringify([cash.vaultId, cash.data.currency, cash.data.day.date])}
       cash={cash}
-      header={header}
+      book={book}
+      onEditorChange={onEditorChange}
       data={cash.data}
       today={today}
       bottomClearance={bottomClearance}
@@ -365,26 +355,24 @@ function needsCashReview(data: CashBook, day: CashDay, syncFailed: boolean) {
 }
 
 function CashDayView({
-  header,
+  book,
+  onEditorChange,
   cash,
   data,
   today,
   bottomClearance,
   choose,
 }: {
-  header: ReactNode;
   cash: ReturnType<typeof useCashBook>;
   data: CashBook;
   today: string;
-  bottomClearance: number;
   choose: (day: string, code: string) => void;
-}) {
+} & PageProps) {
   const rtl = useIsRTL(),
     dir = textDir(rtl),
     row = rowDir(rtl);
   const c = cashCopy[getLocale()],
-    tx = transactionCopy[getLocale()],
-    bills = billBookCopy[getLocale()];
+    tx = transactionCopy[getLocale()];
   const router = useRouter();
   const toast = useToast();
   const [history, setHistory] = useState(false);
@@ -401,7 +389,39 @@ function CashDayView({
   const [discard, setDiscard] = useState<CashMovement | "day" | null>(null);
   const working = useRef(false);
   const { day, currency } = data;
-  const review = day.unclassified > 0;
+  const [query, setQuery] = useState("");
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const busy = !!(editor || count || history || mark || discard);
+  useEffect(() => {
+    if (!data.canSave) setCount(null);
+  }, [data.canSave]);
+  useEffect(() => {
+    if (!busy || !onEditorChange) return;
+    onEditorChange(true);
+    return () => onEditorChange(false);
+  }, [busy, onEditorChange]);
+  const reviewCount = data.rows.filter((r) => r.cash !== true).length;
+  const reviewing = reviewOpen && reviewCount > 0;
+  const rows = useMemo(() => {
+    const term = normalize(query.trim());
+    return data.rows.filter((entry) => {
+      if ((entry.cash !== true) !== reviewing) return false;
+      if (!term) return true;
+      const tx = entry.transaction;
+      return normalize(
+        [
+          entry.name,
+          tx?.note,
+          tx?.category,
+          tx?.bill && billNumber(entry.id),
+          formatTransactionAmount(entry.amount).replaceAll(",", ""),
+        ]
+          .filter(Boolean)
+          .join(" "),
+      ).includes(term.replaceAll(",", ""));
+    });
+  }, [data.rows, reviewing, query]);
   const summary = previewCount(day, day.explicitOpening, day.counted);
   const warning = needsCashReview(data, day, cash.syncFailed);
   const noStart = summary.expected === null;
@@ -411,7 +431,7 @@ function CashDayView({
     activeEditor.current = next;
     setEditor(next);
   };
-  const listClearance = bottomClearance + (canAdd ? NEW_BILL_CLEARANCE : 0);
+  const listClearance = bottomClearance + (canAdd ? CASH_ACTION_HEIGHT + space.md : 0);
   const selectDay = (date: string) => {
     setHistory(false);
     choose(date, currency);
@@ -419,7 +439,8 @@ function CashDayView({
   const go = (offset: number) =>
     selectDay(transactionDay(shiftLocalDay(transactionTime(day.date), offset)));
   const open = (entry: CashMovement) => {
-    if (entry.transaction?.bill) {
+    if (entry.cash !== true && (entry.canClassify || entry.problem)) setMark(entry);
+    else if (entry.transaction?.bill) {
       router.push({ pathname: "/bill-book", params: { id: entry.id } });
     } else if (entry.transaction) {
       openEditor({ original: entry.transaction });
@@ -436,31 +457,9 @@ function CashDayView({
       working.current = false;
     }
   }
-  const links = (
-    <View style={[s.links, row]}>
-      <Pressable
-        accessibilityRole="button"
-        style={({ pressed }) => [s.link, row, pressed && s.pressed]}
-        onPress={() => router.push("/bill-book")}
-      >
-        <Ionicons name="receipt-outline" size={18} color={colors.textDefault} />
-        <Text style={s.action}>{bills.title}</Text>
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        style={({ pressed }) => [s.link, s.wide, row, pressed && s.pressed]}
-        onPress={() => router.push("/transactions")}
-      >
-        <Ionicons name="swap-vertical-outline" size={18} color={colors.textDefault} />
-        <Text style={s.action}>{tx.title}</Text>
-      </Pressable>
-    </View>
-  );
   if (!currency)
     return (
       <View style={[s.page, { paddingBottom: bottomClearance }]}>
-        {header}
-        {links}
         <EmptyState title={c.noCurrency} isRTL={rtl} />
       </View>
     );
@@ -527,22 +526,37 @@ function CashDayView({
           </Text>
           {data.canSave && <Ionicons name="pencil-outline" color={colors.textSubtle} size={16} />}
         </Pressable>
-        <FlowComparison
-          incoming={day.income + day.received}
-          outgoing={day.spent + day.lent}
-          inLabel={c.cashIn}
-          outLabel={c.cashOut}
-        />
-        {(["income", "received", "spent", "lent"] as const).map((key) =>
-          day[key] > 0 ? (
-            <CashLine
-              key={key}
-              label={c[key]}
-              signed
-              value={key === "spent" || key === "lent" ? -day[key] : day[key]}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => setExpanded((v) => !v)}
+          style={[s.breakdown, row]}
+        >
+          <View style={s.grow}>
+            <FlowComparison
+              incoming={day.income + day.received}
+              outgoing={day.spent + day.lent}
+              inLabel={c.cashIn}
+              outLabel={c.cashOut}
             />
-          ) : null,
-        )}
+          </View>
+          <Ionicons
+            name={expanded ? "chevron-up" : "chevron-down"}
+            color={colors.textSubtle}
+            size={15}
+          />
+        </Pressable>
+        {expanded &&
+          (["income", "received", "spent", "lent"] as const).map((key) =>
+            day[key] > 0 ? (
+              <CashLine
+                key={key}
+                label={c[key]}
+                signed
+                value={key === "spent" || key === "lent" ? -day[key] : day[key]}
+              />
+            ) : null,
+          )}
         <View style={[s.between, row, s.balance]}>
           <View style={s.grow}>
             <Text style={[s.note, dir]}>{noStart ? c.net : c.expected}</Text>
@@ -586,16 +600,103 @@ function CashDayView({
           data.pending &&
           !!getSessionAccountIdSync() && <Text style={[s.note, dir]}>{tx.pending}</Text>
         )}
-        {canAdd && (
-          <View style={[s.buttons, row]}>
-            {(["expense", "sale"] as const).map((kind) => {
-              const income = kind === "sale",
+      </View>
+      <View style={[s.between, row]}>
+        <Text accessibilityRole="header" style={[s.section, dir]}>
+          {c.records}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          style={[s.date, row]}
+          onPress={() => setHistory(true)}
+        >
+          <Ionicons name="time-outline" size={17} color={colors.textDefault} />
+          <Text style={s.action}>{c.history}</Text>
+        </Pressable>
+      </View>
+      {!!reviewCount && (
+        <Pressable
+          style={[s.review, row]}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: reviewing }}
+          onPress={() => {
+            setReviewOpen(!reviewing);
+            setQuery("");
+          }}
+        >
+          <Ionicons
+            name={reviewing ? "arrow-undo-outline" : "help-circle-outline"}
+            size={18}
+            color={colors.textSubtle}
+          />
+          <Text style={[s.label, dir]}>
+            {reviewing ? c.records : c.review + " (" + reviewCount + ")"}
+          </Text>
+        </Pressable>
+      )}
+      {reviewing && <Text style={[s.note, dir]}>{c.reviewHint}</Text>}
+      {(rows.length > 0 || !!query) && (
+        <View style={[s.search, row]}>
+          <Ionicons name="search-outline" color={colors.textMuted} size={18} />
+          <TextInput
+            accessibilityLabel={c.search}
+            placeholder={c.search}
+            placeholderTextColor={colors.textMuted}
+            style={[s.grow, s.searchText, dir]}
+            value={query}
+            onChangeText={setQuery}
+            returnKeyType="search"
+            maxLength={140}
+          />
+          {!!query && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("person.search.clear")}
+              style={s.arrow}
+              onPress={() => setQuery("")}
+            >
+              <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+            </Pressable>
+          )}
+        </View>
+      )}
+    </>
+  );
+  return (
+    <View style={s.page}>
+      <View
+        testID="cash-book-content"
+        style={s.grow}
+        pointerEvents={editor ? "none" : "auto"}
+        accessibilityElementsHidden={!!editor}
+        importantForAccessibility={editor ? "no-hide-descendants" : "auto"}
+      >
+        <FlatList
+          data={rows}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          keyExtractor={(entry) => entry.source + ":" + entry.id}
+          refreshing={cash.refreshing}
+          onRefresh={cash.refresh}
+          contentContainerStyle={[s.body, { paddingBottom: listClearance + space.xl }]}
+          scrollIndicatorInsets={{ bottom: listClearance }}
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={
+            <Text style={[s.note, dir, s.block]}>{query ? tx.noMatches : c.empty}</Text>
+          }
+          renderItem={({ item }) => <MovementRow row={item} open={() => open(item)} />}
+        />
+        {canAdd && !editor && (
+          <View style={[s.buttons, row, { bottom: bottomClearance + space.md }]}>
+            {(["expense", "income"] as const).map((kind) => {
+              const income = kind === "income",
                 ink = income ? colors.collectText : colors.payText;
               return (
                 <Pressable
                   key={kind}
                   accessibilityRole="button"
                   onPress={() => openEditor({ kind })}
+                  testID={"cash-action-" + kind}
                   style={({ pressed }) => [
                     s.cashAction,
                     row,
@@ -611,56 +712,6 @@ function CashDayView({
           </View>
         )}
       </View>
-      <View style={[s.between, row]}>
-        <Text accessibilityRole="header" style={[s.section, dir]}>
-          {c.records}
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          style={[s.date, row]}
-          onPress={() => setHistory(true)}
-        >
-          <Ionicons name="time-outline" size={17} color={colors.textDefault} />
-          <Text style={s.action}>{c.history}</Text>
-        </Pressable>
-      </View>
-      {review && (
-        <View style={s.notice}>
-          <Text style={[s.label, dir]}>{c.review}</Text>
-          <Text style={[s.note, dir]}>{c.reviewHint}</Text>
-        </View>
-      )}
-    </>
-  );
-  return (
-    <View style={s.page}>
-      <View
-        testID="cash-book-content"
-        style={s.grow}
-        pointerEvents={editor ? "none" : "auto"}
-        accessibilityElementsHidden={!!editor}
-        importantForAccessibility={editor ? "no-hide-descendants" : "auto"}
-      >
-        {header}
-        {links}
-        <FlatList
-          data={data.rows}
-          keyExtractor={(entry) => entry.source + ":" + entry.id}
-          refreshing={cash.refreshing}
-          onRefresh={cash.refresh}
-          contentContainerStyle={[s.body, { paddingBottom: listClearance + space.xl }]}
-          scrollIndicatorInsets={{ bottom: listClearance }}
-          ListHeaderComponent={listHeader}
-          ListEmptyComponent={<Text style={[s.note, dir, s.block]}>{c.empty}</Text>}
-          renderItem={({ item }) => <MovementRow row={item} open={() => open(item)} />}
-        />
-        {canAdd && !editor && (
-          <NewBillButton
-            bottomClearance={bottomClearance}
-            onPress={() => openEditor({ bill: true })}
-          />
-        )}
-      </View>
       {history && (
         <CashHistory
           data={data}
@@ -671,6 +722,7 @@ function CashDayView({
       )}
       {editor && cash.vaultId && (
         <CashEditor
+          book={book}
           editor={editor}
           data={data}
           vault={cash.vaultId}
@@ -741,18 +793,6 @@ const s = StyleSheet.create({
     gap: space.lg,
   },
   grow: { flex: 1, minWidth: 0 },
-  links: { paddingHorizontal: space.lg, gap: space.sm, paddingBottom: space.sm },
-  link: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.bgMuted,
-    borderRadius: radius.md,
-    paddingHorizontal: space.sm,
-    minHeight: TOUCH_MIN,
-    gap: space.sm,
-  },
-  wide: { flex: 1.55 },
   body: { paddingHorizontal: space.lg },
   between: { alignItems: "center", justifyContent: "space-between", gap: space.sm },
   dateGroup: { alignItems: "center", flexShrink: 1, marginHorizontal: -space.sm },
@@ -783,10 +823,21 @@ const s = StyleSheet.create({
   amount: { ...typography.numRow, color: colors.textDefault, maxWidth: "50%" },
   label: { ...typography.labelBold, color: colors.textDefault },
   note: { ...typography.bodySm, color: colors.textSubtle },
-  buttons: { gap: space.md, paddingTop: space.sm },
+  buttons: { position: "absolute", left: space.lg, right: space.lg, gap: space.md },
+  breakdown: { minHeight: TOUCH_MIN, alignItems: "center", gap: space.xs },
+  search: {
+    backgroundColor: colors.bgMuted,
+    borderRadius: radius.md,
+    paddingHorizontal: space.md,
+    alignItems: "center",
+    gap: space.sm,
+    marginVertical: space.xs,
+  },
+  searchText: { ...typography.body, color: colors.textDefault, minHeight: TOUCH_MIN },
+  review: { minHeight: TOUCH_MIN, alignItems: "center", gap: space.xs },
   cashAction: {
     flex: 1,
-    minHeight: 48,
+    minHeight: CASH_ACTION_HEIGHT,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: radius.pill,
@@ -816,13 +867,6 @@ const s = StyleSheet.create({
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-  },
-  notice: {
-    backgroundColor: colors.bgMuted,
-    borderRadius: radius.md,
-    padding: space.md,
-    marginVertical: space.sm,
-    gap: space.xs,
   },
   pressed: { opacity: 0.62 },
   history: { padding: space.lg },

@@ -763,7 +763,7 @@ const componentMocks: Record<string, any> = {
     FullNotificationInbox: "FullInbox",
     useNotificationInbox: () => ({ count: 5 }),
   },
-  CashBookPage: { CashBookPage: "CashBookPage" },
+  BooksPage: { BooksPage: "BooksPage" },
   NewBillButton: {
     NEW_BILL_CLEARANCE: 64,
     FLOATING_ADD_CLEARANCE: 64,
@@ -1524,7 +1524,7 @@ async function main() {
     } else if (tab === "notifications") {
       const heading =
         find("DashboardPage")?.props.header ??
-        find("CashBookPage")?.props.header ??
+        find("BooksPage")?.props.header ??
         find("InventoryPage")?.props.header ??
         find("ProfileSettingsSheet")?.props.header ??
         tree;
@@ -3119,7 +3119,7 @@ async function main() {
       const heading = () =>
         nodes(
           find("DashboardPage")?.props.header ??
-            find("CashBookPage")?.props.header ??
+            find("BooksPage")?.props.header ??
             find("InventoryPage")?.props.header ??
             find("ProfileSettingsSheet")?.props.header ??
             tree,
@@ -3155,7 +3155,7 @@ async function main() {
       if (tab === "search") assert.equal(homeInput().props.value, "");
     }
     goTo("transactions");
-    nodes(find("CashBookPage")!.props.header)
+    nodes(find("BooksPage")!.props.header)
       .find((n) => n.props.testID === "kaata-switcher")!
       .props.onPress();
     await flush();
@@ -3167,7 +3167,7 @@ async function main() {
     await flush();
     assert.equal(vaultId, target);
     assert.equal(find("HomeTabBar")!.props.active, "home");
-    assert.ok(!find("CashBookPage"));
+    assert.ok(!find("BooksPage"));
     assert.ok(!find("HomeTabBar")!.props.showTransactions);
   }
 

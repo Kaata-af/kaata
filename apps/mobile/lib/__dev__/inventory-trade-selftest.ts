@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { cashCopy } from "../cash-copy";
 import { inventoryCopy } from "../inventory-copy";
 import { formatQuantity, type Product } from "../inventory-model";
 import { prepareTrade, type TradeDraft, type TradeKind } from "../inventory-trade";
 import { fromMinorUnits } from "../money";
-import * as receipt from "../receipt-method";
 import { transactionCopy } from "../transaction-copy";
 import type { TransactionInput } from "../transaction-model";
 import * as dates from "../transaction-view";
@@ -34,7 +32,6 @@ const draft: TradeDraft = {
   quantity: "۰٫۵",
   price: "۱٫۲۵",
   date: "2026-01-02",
-  method: "bank",
   note: "  Saturday  ",
 };
 const sale = prepareTrade(product, "sale", draft);
@@ -44,7 +41,7 @@ assert.deepEqual(sale.input, {
   currency: "USD",
   amount_minor: 63,
   date: draft.date,
-  payment_method: "bank",
+  payment_method: "cash",
   category: product.category,
   note: "Saturday",
   stock: [{ product_id: product.id, qty_milli: 500, unit_minor: 125 }],
@@ -106,7 +103,6 @@ async function editor(
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/colors": { colors: {} },
     "../lib/tokens": { space: {} },
-    "../lib/cash-copy": { cashCopy },
     "../lib/currency": {
       getEnabledCurrencies(vault: string) {
         assert.equal(vault, "shop");
@@ -126,7 +122,6 @@ async function editor(
     "../lib/inventory-copy": { inventoryCopy },
     "../lib/inventory-trade": require("../inventory-trade"),
     "../lib/transaction-copy": { transactionCopy },
-    "../lib/receipt-method": receipt,
     "../lib/transaction-view": dates,
     "./InventoryControls": {
       inventoryStyles: {},
@@ -146,7 +141,6 @@ async function editor(
     "./Button": { Button: "Button" },
     "./CalendarDayPicker": { CalendarDayPicker: "CalendarDayPicker" },
     "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
-    "./ReceiptMethodPicker": { ReceiptMethodPicker: "ReceiptMethodPicker" },
   });
   const render = () =>
     hooks.render(() =>
@@ -183,11 +177,10 @@ async function main() {
   const sell = await editor();
   assert.equal(sell.fields()[1].value, "1.25");
   assert.match(sell.fields()[1].label, /USD/);
-  assert.equal(sell.one("ReceiptMethodPicker")!.value, "cash");
+  assert.equal(sell.one("ReceiptMethodPicker"), undefined);
   sell.fields()[0].onChangeText("4");
   sell.fields()[1].onChangeText("2,30");
   sell.fields()[2].onChangeText("  Special price  ");
-  sell.one("ReceiptMethodPicker")!.onChange("bank");
   sell.one("Pressable")!.onPress();
   sell.render();
   const picker = sell.one("CalendarDayPicker")!;
@@ -205,7 +198,6 @@ async function main() {
   sell.render();
   assert.equal(sell.state.closes, 0);
   assert.equal(sell.fields()[0].value, "4");
-  assert.equal(sell.one("ReceiptMethodPicker")!.value, "bank");
   const canceled = sell.review();
   canceled.onCancel();
   canceled.onConfirm();
@@ -213,7 +205,7 @@ async function main() {
   assert.equal(sell.state.checks, 0);
   const dialog = sell.review();
   assert.ok(dialog.description.includes("2026-02-01"));
-  assert.ok(dialog.description.includes("Bank"));
+  assert.doesNotMatch(dialog.description, /Cash|Bank|Other/);
   assert.ok(dialog.description.includes(inventoryCopy.en.negative));
   dialog.onConfirm();
   dialog.onConfirm();
@@ -231,7 +223,7 @@ async function main() {
       amount_minor: 920,
       date: "2026-02-01",
       category: product.category,
-      payment_method: "bank",
+      payment_method: "cash",
       note: "Special price",
       stock: [{ product_id: product.id, qty_milli: 4000, unit_minor: 230 }],
     },
@@ -333,7 +325,7 @@ async function main() {
     assert.equal(trade.hooks.lateWrites, 0);
   }
   console.log(
-    "PASS inventory trade totals, stock effects, date and method, confirmations and stale permissions",
+    "PASS inventory trade totals, stock effects, date, cash defaults, confirmations and stale permissions",
   );
 }
 

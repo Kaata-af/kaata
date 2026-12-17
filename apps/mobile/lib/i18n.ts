@@ -1277,6 +1277,7 @@ const en = {
     "This relabels how amounts are shown. It does not convert existing entries.",
   "settings.currency.changed": "Currency updated.",
   "home.title": "Kaata.",
+  "books.title": "Books",
   "home.exit.hint": "Press back again to exit.",
   "entry.amount.labelTemplate": "Amount ({code})",
 
@@ -4264,6 +4265,7 @@ const fa: Partial<Record<Key, string>> = {
   "settings.currency.hint": "این فقط برچسب است. اعداد تغییر نمیکند.",
   "settings.currency.changed": "ارز تغییر کرد.",
   "home.title": "کاتا.",
+  "books.title": "دفترها",
   "home.exit.hint": "برای خروج دوباره برگشت را بزنید.",
   "entry.amount.labelTemplate": "مقدار ({code})",
 
@@ -6621,6 +6623,7 @@ const ps: Record<Key, string> = {
   "customers.noGroupResults": "په دې خوا کې د غوره شویو ډلو پېرودونکي نشته.",
   "home.fab.blockedArchived": "دا کاټه آرشیف شوې ده. بېرته یې را وګرځوئ یا بله وټاکئ.",
   "home.title": "کاتا.",
+  "books.title": "کتابونه",
   "home.exit.hint": "د وتلو لپاره د بېرته تګ تڼۍ بیا ووهئ.",
   "home.loadFailed": "ستاسو د کاټې معلومات راوړل نه شول. ستاسو راکړې ورکړې خوندي دي؛ بیا هڅه وکړئ.",
   "home.refreshSignedOut": "د دې کاټې د همغږۍ لپاره بیا ننوځئ.",

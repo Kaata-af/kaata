@@ -1,32 +1,7 @@
 import type { EntryType } from "./types";
 
 /** Unset means unclassified. Never guess cash from the direction of a tally. */
-export const receiptMethods = ["cash", "bank", "other"] as const;
-export type ReceiptMethod = (typeof receiptMethods)[number];
-
-export const receiptMethodCopy = {
-  en: {
-    label: "Payment method (optional)",
-    cash: "Cash",
-    bank: "Bank",
-    other: "Other",
-    hint: "Only cash and bank payments count toward collections.",
-  },
-  fa: {
-    label: "روش پرداخت (اختیاری)",
-    cash: "نقدی",
-    bank: "بانک",
-    other: "سایر",
-    hint: "فقط پرداخت‌های نقدی و بانکی در جمع دریافتی‌ها حساب می‌شوند.",
-  },
-  ps: {
-    label: "د تادیې طریقه (اختیاري)",
-    cash: "نغدې",
-    bank: "بانک",
-    other: "نور",
-    hint: "یوازې نغدې او بانکي تادیې د ترلاسه شویو پیسو په ټولګه کې حسابېږي.",
-  },
-};
+export type ReceiptMethod = "cash" | "bank" | "other";
 
 export function isReceiptMethod(value: unknown): value is ReceiptMethod {
   return value === "cash" || value === "bank" || value === "other";

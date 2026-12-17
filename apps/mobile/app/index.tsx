@@ -54,7 +54,7 @@ import {
   type HomeTab,
 } from "../components/HomeTabBar";
 import { DashboardPage } from "./summary";
-import { CashBookPage } from "../components/CashBookPage";
+import { BooksPage } from "../components/BooksPage";
 import { FloatingAddButton, FLOATING_ADD_CLEARANCE } from "../components/NewBillButton";
 import { AllKaataResults, SearchScope } from "../components/AllKaataResults";
 import type { AllKaataSearchResult } from "../lib/all-kaata-search";
@@ -2569,8 +2569,8 @@ export default function HomeScreen() {
                 <ProfileSettingsSheet {...profileProps} header={pageHeading(labels.profile)} />
               ) : tab === "transactions" ? (
                 showTransactions ? (
-                  <CashBookPage
-                    header={pageHeading(labels.transactions)}
+                  <BooksPage
+                    header={pageHeading(t("books.title"))}
                     key={summaryScopeKey}
                     bottomClearance={bottomClearance}
                   />

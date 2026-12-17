@@ -486,6 +486,12 @@ async function run() {
   control("summary-collections").onPress();
   hooks.render();
   assert.ok(
+    !nodes(list().ListHeaderComponent).some(
+      (n) => n.props.children === "Cash" || n.props.children === "Bank",
+    ),
+    "The collections dashboard no longer groups receipts by payment method",
+  );
+  assert.ok(
     nodes(routeHeader).some(
       (n) => n.props.testID === "summary-today" && n.props.accessibilityState.selected,
     ),
@@ -539,7 +545,7 @@ async function run() {
   assert.equal(chart().props.paired, true);
   assert.equal(list().data.length, 0, "repayments are separate from sales");
   assert.equal(barControls().length, 7);
-  assert.ok(barControls()[6].props.accessibilityLabel.includes("Money out AFN 1.10"));
+  assert.ok(barControls()[6].props.accessibilityLabel.includes("Expenses AFN 1.10"));
   control("summary-today").onPress();
   hooks.render();
   assert.equal(chart(), undefined, "transactions don't have a time of day");

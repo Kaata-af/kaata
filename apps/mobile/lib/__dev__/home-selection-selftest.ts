@@ -333,7 +333,7 @@ const mocks: Record<string, any> = {
   },
   "../components/DeviceContactResults": { DeviceContactResults: "DeviceContactResults" },
   "../components/InventoryPage": { InventoryPage: "InventoryPage" },
-  "../components/CashBookPage": { CashBookPage: "CashBookPage" },
+  "../components/BooksPage": { BooksPage: "BooksPage" },
   "../components/NewBillButton": {
     FloatingAddButton: "FloatingAddButton",
     FLOATING_ADD_CLEARANCE: 64,
@@ -1567,7 +1567,7 @@ async function main() {
     assert.equal(balance.props.renderFooter, undefined, "No Dashboard shortcut under balances");
     for (const node of content) {
       assert.ok(
-        !["HomeCollections", "DashboardPage", "InventoryPage", "CashBookPage"].includes(node.type),
+        !["HomeCollections", "DashboardPage", "InventoryPage", "BooksPage"].includes(node.type),
       );
       assert.doesNotMatch(
         node.props.testID ?? "",
@@ -1690,7 +1690,7 @@ async function main() {
   assert.equal(bar()!.props.showTransactions, true);
   showTab("transactions");
   assert.ok(
-    nodes(homeNodes().find((n) => n.type === "CashBookPage")?.props.header).some(
+    nodes(homeNodes().find((n) => n.type === "BooksPage")?.props.header).some(
       (n) => n.props.testID === "kaata-switcher",
     ),
     "The wallet and its Kaata picker remain free",
@@ -1708,7 +1708,7 @@ async function main() {
     "home",
     "Losing a grant immediately closes the transaction tab",
   );
-  assert.ok(!homeNodes().some((n) => n.type === "CashBookPage"));
+  assert.ok(!homeNodes().some((n) => n.type === "BooksPage"));
   showTab("inventory");
   const inventory = expectInventory();
   bell(inventory.props.header)!.props.onPress();

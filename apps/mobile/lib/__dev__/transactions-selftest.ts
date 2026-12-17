@@ -34,16 +34,43 @@ const example: model.BookTransaction = {
   mutation_id: randomUUID(),
   status: "saved",
 };
+const stockLine = { product_id: randomUUID(), qty_milli: 1000, unit_minor: 29 };
+const receipt: model.BookTransaction = {
+  ...example,
+  id: randomUUID(),
+  category: "Bill only",
+  stock: [stockLine],
+  bill: {
+    customer: "Samira",
+    items: [{ name: "Tea", ...stockLine }],
+    discount_minor: 0,
+    paid_minor: 0,
+  },
+};
 
 async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "ps") {
   const hooks = uiHooks();
   const copy = transactionCopy[locale];
+  const trade: model.BookTransaction = {
+    ...example,
+    id: randomUUID(),
+    kind: "purchase",
+    stock: [stockLine],
+    payment_method: "bank",
+    revision: 2,
+  };
+  const blockedBill: model.BookTransaction = {
+    ...receipt,
+    id: randomUUID(),
+    currency: "USD",
+    status: "blocked",
+  };
   const book = {
     vaultId: "shop",
     ready: true,
     canAccessTransactions: true,
     canCreate: true,
-    rows: [example],
+    rows: [example, receipt, blockedBill, trade],
     refresh: async () => {},
   };
   const rtl = locale !== "en";
@@ -51,6 +78,8 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
   let dismissed = 0;
   let back = "";
   let clearance = 92;
+  const sheets: boolean[] = [];
+  const onEditorChange = (open: boolean) => sheets.push(open);
   const screen = compileUI("../../app/transactions", {
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx },
@@ -82,6 +111,7 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     "../components/Button": { Button: "Button" },
     "../components/CurrencySelector": { CurrencySelector: "Currency" },
     "../components/EmptyState": { EmptyState: "EmptyState" },
+    "../components/NewBillButton": { FloatingAddButton: "FloatingAdd", FLOATING_ADD_CLEARANCE: 64 },
     "../components/OptionSheet": { OptionSheet: "Sheet" },
     "../components/TransactionDates": { TransactionDates: "Dates" },
     "../components/TransactionEditor": { TransactionEditor: "Editor" },
@@ -101,11 +131,15 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     "../lib/format": { formatDate: String },
     "../lib/i18n": { getLocale: () => locale, t: String },
     "../lib/ledger-events": { useLedgerRefresh: () => {} },
-    "../lib/receipt-method": require("../receipt-method"),
     "../lib/tally-date-filter": require("../tally-date-filter"),
     "../lib/tokens": { radius: {}, space: { lg: 16 }, TOUCH_MIN: 44, typography: {} },
     "../lib/transaction-copy": { transactionCopy },
-    "../lib/transactions": { useTransactions: () => book },
+    "../lib/transactions": {
+      useTransactions: () => {
+        assert.ok(!embedded, "The shared tab reuses its parent's subscription");
+        return book;
+      },
+    },
     "../lib/transaction-view": require("../transaction-view"),
   });
   function expand(node: any): any {
@@ -118,7 +152,12 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     hooks.render(() =>
       expand(
         embedded
-          ? screen.TransactionsPage({ embedded, bottomClearance: clearance })
+          ? screen.TransactionSection({
+              book,
+              embedded,
+              bottomClearance: clearance,
+              onEditorChange,
+            })
           : screen.default(),
       ),
     );
@@ -128,7 +167,7 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
       (n) => n.props.label === copy.create || n.props.accessibilityLabel === copy.create,
     );
   const list = () => get("FlatList")!;
-  const controls = () => nodes(list().ListHeaderComponent);
+  const controls = () => nodes(expand(list().ListHeaderComponent));
   try {
     render();
     assert.equal(create().length, 0, "Wait for enabled currencies before allowing entry");
@@ -137,35 +176,56 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     assert.equal(!!get("SafeAreaView"), !embedded);
     assert.equal(!!get("Header"), !embedded);
     if (embedded) {
-      const headings = nodes(hooks.tree).filter((n) => n.props.accessibilityRole === "header");
-      assert.equal(headings.length, 1);
-      assert.equal(headings[0].props.children, copy.title);
-      assert.equal(flattenStyle(headings[0].props.style).textAlign, rtl ? "right" : "left");
+      assert.ok(!nodes(hooks.tree).some((n) => n.props.accessibilityRole === "header"));
+      assert.equal(get("FloatingAdd")!.label, copy.create);
+      assert.equal(get("FloatingAdd")!.bottomClearance, clearance);
     } else {
+      assert.equal(get("Header")!.title, copy.title);
       get("Header")!.onBack();
       assert.equal(back, "back");
       assert.equal(get("Button")!.label, copy.create);
     }
-    assert.equal(flattenStyle(list().contentContainerStyle).paddingBottom, embedded ? 108 : 16);
-    assert.equal(list().scrollIndicatorInsets.bottom, embedded ? 92 : 0);
+    assert.equal(flattenStyle(list().contentContainerStyle).paddingBottom, embedded ? 172 : 16);
+    assert.equal(list().scrollIndicatorInsets.bottom, embedded ? 156 : 0);
     assert.equal(list().automaticallyAdjustKeyboardInsets, true);
     assert.equal(get("KeyboardAvoidingView")!.enabled, android);
     assert.equal(create().length, 1, "One create action in either layout");
     assert.ok(controls().some((n) => n.type === "Dates"));
+    assert.deepEqual(list().data, [trade, example], "Stock trades stay, itemized bills do not");
+    const totals = controls().find((n) => n.type === "Flow")!.props;
+    assert.deepEqual([totals.incoming, totals.outgoing], [BigInt(29), BigInt(29)]);
+    assert.deepEqual(controls().find((n) => n.type === "Currency")!.props.allowedCurrencies, [
+      "AFN",
+    ]);
+    assert.ok(!controls().some((n) => n.props.children === copy.review));
+    const tradeRow = nodes(expand(list().renderItem({ item: trade })));
+    assert.ok(tradeRow.some((n) => n.props.children === copy.purchase));
+    assert.ok(!tradeRow.some((n) => n.props.children === "Bank"));
+    book.rows = [receipt, blockedBill];
+    render();
+    assert.equal(list().ListEmptyComponent.props.title, copy.empty);
+    assert.ok(!controls().some((n) => n.type === "TextInput"));
+    book.rows = [example, trade];
+    render();
     controls()
       .find((n) => n.type === "TextInput")!
       .props.onChangeText("elsewhere");
     clearance = 0;
     render();
-    assert.equal(flattenStyle(list().contentContainerStyle).paddingBottom, 16);
+    assert.equal(flattenStyle(list().contentContainerStyle).paddingBottom, embedded ? 80 : 16);
     assert.equal(list().data.length, 0);
     create()[0].props.onPress();
     render();
     assert.equal(dismissed, 1);
     assert.equal(get("Editor")!.currency, "AFN");
+    if (embedded) assert.deepEqual(sheets, [true]);
     get("Editor")!.close(sale);
     render();
-    assert.deepEqual(list().data, [example], "Saving resets a search that would hide the entry");
+    assert.deepEqual(
+      list().data,
+      [trade, example],
+      "Saving resets a search that would hide the entry",
+    );
     controls()
       .find((n) => n.props.accessibilityLabel === copy.allKinds)!
       .props.onPress();
@@ -174,10 +234,12 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     get("Sheet")!.onSelect("expense");
     render();
     assert.equal(list().data.length, 0);
+    if (embedded) assert.deepEqual(sheets, [true, false, true, false]);
     get("Sheet")!.onSelect("");
     book.canCreate = false;
     render();
     assert.equal(create().length, 0);
+    assert.equal(list().scrollIndicatorInsets.bottom, 0);
     list().renderItem({ item: example }).props.onOpen();
     render();
     assert.equal(get("Editor")!.original, example, "Viewers can inspect entries");
@@ -188,6 +250,137 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     assert.equal(get("EmptyState")!.title, copy.unavailable);
   } finally {
     hooks.unmount();
+  }
+  if (embedded) assert.equal(sheets.at(-1), false);
+}
+
+async function checkTransactionEditors() {
+  let hooks = uiHooks();
+  const { TransactionEditor } = compileUI("../../components/TransactionEditor", {
+    react: {
+      useMemo: (...args: Parameters<typeof hooks.react.useMemo>) => hooks.react.useMemo(...args),
+      useRef: (value: unknown) => hooks.react.useRef(value),
+      useState: (value: unknown) => hooks.react.useState(value),
+    },
+    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+    "react-native": {
+      Platform: { OS: "android" },
+      StyleSheet: { create: (styles: unknown) => styles },
+      Keyboard: { dismiss() {} },
+      Pressable: "Pressable",
+      Text: "Text",
+      View: "View",
+    },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "../lib/calendar": { useCalendar: () => "gregorian" },
+    "../lib/colors": require("../colors"),
+    "../lib/direction": {
+      useIsRTL: () => false,
+      rowDir: () => ({}),
+      textDir: () => ({}),
+      ltrIsolate: String,
+      bidiIsolate: String,
+    },
+    "../lib/format": { formatDate: transactionDay },
+    "../lib/i18n": { getLocale: () => "en", t: String },
+    "../lib/money": require("../money"),
+    "../lib/pro-copy": { proCopy: () => ({ metalRequired: "Gold" }) },
+    "../lib/receipt-method": { isMetal: require("../receipt-method").isMetal },
+    "../lib/cash-copy": require("../cash-copy"),
+    "../lib/tokens": { radius: {}, space: {}, TOUCH_MIN: 44, typography: {} },
+    "../lib/transaction-copy": { transactionCopy },
+    "../lib/transaction-view": require("../transaction-view"),
+    "./Button": { Button: "Button" },
+    "./CalendarDayPicker": { CalendarDayPicker: "Calendar" },
+    "./ConfirmDialog": { ConfirmDialog: "Confirm" },
+    "./CurrencySelector": { CurrencySelector: "Currency" },
+    "./FormField": { FormField: "Field" },
+    "./PageSheet": { SheetScrollView: "Scroll", SheetKeyboardAvoidingView: "Keyboard" },
+    "./ProtectedModal": { ProtectedModal: "Modal" },
+    "./SettingsScreen": { ScreenHeader: "Header" },
+    "./StockPicker": {
+      StockPicker: "Stock",
+      StockSummary: "StockSummary",
+      useStockSelection: () => ({
+        gold: true,
+        dirty: false,
+        invalid: false,
+        inventory: { products: [] },
+      }),
+    },
+    "./SheetBackdrop": { useSheetMotionPreference: () => false },
+    "./SheetSurface": { SheetSurface: "Sheet" },
+  });
+  async function save(options: {
+    original?: model.BookTransaction;
+    cashEntry?: { kind: "income" | "expense"; date: string };
+    currency?: string;
+  }) {
+    hooks = uiHooks();
+    const saved: model.TransactionInput[] = [];
+    const book = {
+      vaultId: "shop",
+      rows: [receipt],
+      canCreate: true,
+      canEdit: true,
+      save: async (input: model.TransactionInput, original?: model.BookTransaction) => {
+        assert.equal(original, options.original);
+        saved.push(model.transactionInput(input));
+      },
+    };
+    const render = () =>
+      hooks.render(() =>
+        TransactionEditor({
+          book,
+          currency: "AFN",
+          enabled: ["AFN", "USD", "XAU"],
+          close() {},
+          ...options,
+        }),
+      );
+    const one = (type: string) => nodes(hooks.tree).find((node) => node.type === type)!.props;
+    render();
+    const fields = nodes(hooks.tree).filter((node) => node.type === "Field");
+    assert.equal(fields[0].props.keyboardType, "decimal-pad");
+    assert.equal(one("Modal").sheet, "dismissible");
+    const radios = nodes(hooks.tree).filter((node) => node.props.accessibilityRole === "radio");
+    assert.equal(radios.length, options.cashEntry ? 0 : 4);
+    assert.equal(
+      nodes(hooks.tree).some((n) => n.type === "Stock"),
+      !options.cashEntry,
+    );
+    assert.ok(!nodes(hooks.tree).some((n) => n.props.children === receipt.category));
+    if (options.cashEntry) {
+      assert.equal(fields.length, 2);
+      assert.equal(fields[1].props.label, transactionCopy.en.cashDetails);
+      one("Currency").onChange("USD");
+    }
+    fields[0].props.onChangeText("12.30");
+    fields.at(-1)!.props.onChangeText("  Delivery  ");
+    render();
+    assert.equal(one("Modal").sheet, "guarded");
+    one("Button").onPress();
+    render();
+    assert.equal(one("Modal").sheet, "locked");
+    await settleUI();
+    hooks.unmount();
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].amount_minor, 1230);
+    assert.equal(saved[0].note, "Delivery");
+    return saved[0];
+  }
+  assert.equal((await save({})).payment_method, "cash");
+  assert.equal((await save({ currency: "XAU" })).payment_method, undefined);
+  for (const kind of ["income", "expense"] as const) {
+    const cash = await save({ cashEntry: { kind, date: sale.date } });
+    assert.equal(cash.kind, kind);
+    assert.equal(cash.date, sale.date);
+    assert.equal(cash.currency, "USD");
+    assert.equal(cash.payment_method, "cash");
+  }
+  for (const payment_method of ["bank", "other", "cash", undefined] as const) {
+    const edit = await save({ original: { ...example, payment_method } });
+    assert.equal(edit.payment_method, payment_method, "Editing never reclassifies old entries");
   }
 }
 
@@ -293,6 +486,7 @@ async function checkAccessAcrossFocus() {
 
 async function main() {
   await checkAccessAcrossFocus();
+  await checkTransactionEditors();
   await checkTransactionsPage(false, "en");
   for (const locale of ["en", "fa", "ps"] as const) await checkTransactionsPage(true, locale);
   const mixed: model.BookTransaction[] = [
@@ -312,15 +506,6 @@ async function main() {
   assert.equal(formatTransactionAmount(BigInt("9007199254740993")), "90,071,992,547,409.93");
   assert.equal(transactionDay(transactionTime(sale.date)), sale.date);
   assert.deepEqual(transactionSearch([example], "food ۰٫۲۹", transactionCopy.en), [example]);
-  const receipt = {
-    ...example,
-    bill: {
-      customer: "Samira",
-      items: [{ name: "Tea", qty_milli: 1000, unit_minor: 29 }],
-      discount_minor: 0,
-      paid_minor: 0,
-    },
-  };
   assert.deepEqual(transactionSearch([example, receipt], "samira tea", transactionCopy.en), [
     receipt,
   ]);
