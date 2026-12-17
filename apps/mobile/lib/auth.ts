@@ -2046,6 +2046,82 @@ export async function fetchAccountMe(expectedSession?: SessionSnapshot): Promise
   };
 }
 
+export type AccountDevice = {
+  platform: "android" | "ios" | "web" | "unknown";
+  current: boolean;
+  lastSeenAtMs: number;
+  appVersion: string | null;
+  provider: "google" | "apple" | "email" | "unknown";
+  lastSignInAtMs: number;
+};
+
+function deviceTimestamp(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value > 0 &&
+    Number.isFinite(new Date(value).getTime())
+  );
+}
+
+/** Only the server can identify this session's installation. Never infer it from a model or date. */
+export async function fetchAccountDevices(session: SessionSnapshot): Promise<AccountDevice[]> {
+  if (!session.jwt || !session.accountId) throw new EmailAuthError("session_expired", 401);
+  await applyForCurrentSession(session, async () => {});
+  let body: Record<string, unknown>;
+  try {
+    body = await accountRequest("GET", "/v1/account/devices", undefined, session.jwt);
+  } finally {
+    // A late refusal belongs to the old account just as much as a successful reply.
+    await applyForCurrentSession(session, async () => {});
+  }
+  const invalid = () => new SignInFailedError("server", "The device list is unavailable.");
+  if (!Array.isArray(body.devices)) throw invalid();
+  const devices = body.devices.map((item: unknown): AccountDevice => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw invalid();
+    const {
+      platform,
+      current,
+      provider,
+      last_seen_at_ms: lastSeenAtMs,
+      last_sign_in_at_ms: lastSignInAtMs,
+      app_version: appVersion,
+    } = item as Record<string, unknown>;
+    if (
+      (platform !== "android" &&
+        platform !== "ios" &&
+        platform !== "web" &&
+        platform !== "unknown") ||
+      (provider !== "google" &&
+        provider !== "apple" &&
+        provider !== "email" &&
+        provider !== "unknown") ||
+      typeof current !== "boolean" ||
+      !deviceTimestamp(lastSeenAtMs) ||
+      !deviceTimestamp(lastSignInAtMs) ||
+      lastSeenAtMs < lastSignInAtMs ||
+      (appVersion !== undefined &&
+        (typeof appVersion !== "string" || !/^[0-9]{1,6}(\.[0-9]{1,6}){1,3}$/.test(appVersion)))
+    )
+      throw invalid();
+    return {
+      platform,
+      current,
+      provider,
+      lastSeenAtMs,
+      lastSignInAtMs,
+      appVersion: appVersion ?? null,
+    };
+  });
+  if (devices.filter((device) => device.current).length !== 1) throw invalid();
+  return devices.sort(
+    (a, b) =>
+      Number(b.current) - Number(a.current) ||
+      b.lastSeenAtMs - a.lastSeenAtMs ||
+      b.lastSignInAtMs - a.lastSignInAtMs,
+  );
+}
+
 /**
  * First password for a Google/Apple account: a code to `email`, or to the
  * account's own email when null (refused with email_required for an Apple

@@ -520,7 +520,6 @@ export default function AccountScreen() {
                     hint={me.hasPassword ? undefined : t("account.signin.password.setHint")}
                     onPress={() => router.push("/account-password")}
                     isRTL={isRTL}
-                    isLast={!me.hasPassword || sessionKind !== "provider"}
                   />
                   {/* Only from a Google or Apple session (the server refuses an
                       email session): the way out when someone else added a
@@ -533,7 +532,6 @@ export default function AccountScreen() {
                       onPress={() => setRemoveConfirmVisible(true)}
                       isRTL={isRTL}
                       danger
-                      isLast
                     />
                   ) : null}
                 </>
@@ -543,13 +541,22 @@ export default function AccountScreen() {
                   label={t("account.signin.failed")}
                   onPress={() => void loadMe()}
                   isRTL={isRTL}
-                  isLast
                 />
               ) : (
                 <Text style={[styles.infoLoading, textDir(isRTL)]}>
                   {t("account.signin.loading")}
                 </Text>
               )}
+              <NavRow
+                icon="phone-portrait-outline"
+                label={t("account.devices.title")}
+                hint={t("account.devices.hint")}
+                hintLines={2}
+                accessibilityHint={t("account.devices.hint")}
+                onPress={() => router.push("/account-devices")}
+                isRTL={isRTL}
+                isLast
+              />
               <SectionGap />
             </>
           ) : null}

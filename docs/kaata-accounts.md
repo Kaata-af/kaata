@@ -436,6 +436,15 @@ providers: ["google","apple","email"...], name, setup_email}`. `setup_email` is 
     session of the account, and mails a "password sign-in removed" notice to the
     old sign-in address. The account keeps its username for discovery. This is
     the way out when someone else added a password.
+13. `GET /v1/account/devices` returns a `devices` array for the authenticated
+    account. The server checks the requesting credential again when reading
+    the list. It marks the installation from the signed session as `current`
+    and puts it first. Other installations follow in descending order of
+    `last_seen_at_ms`, the later of the last sign-in and the last check-in.
+    Each entry includes `platform`, `provider`, `last_sign_in_at_ms` and, when
+    available, a numeric native `app_version`. The response omits identifiers.
+    An installation stays linked while its credential belongs to the account
+    and remains unrevoked. Its token may have expired since the last check-in.
 
 ## 7. Mobile
 
@@ -518,9 +527,10 @@ providers: ["google","apple","email"...], name, setup_email}`. `setup_email` is 
   Email, username, password and code fields are LTR in both languages. Results and
   failures go back to AuthScreen (completeSignIn, showSignInFailure, the retired
   notice).
-- **Account settings**, signed in: a "Sign-in" section with Email (read-only),
+- **Account settings** shows signed-in users a "Sign-in" section with Email (read-only),
   "Add email sign-in" for an optional backup (setup start/verify) or "Change
-  password", and Username. During backup setup, the screen shows `setup_email`
+  password", and Devices. Username editing lives in Edit profile.
+  During backup setup, the screen shows `setup_email`
   read-only when the server provides it. People using an Apple relay address can
   verify an address they can access. In a
   Google or Apple session with a password, a destructive "Remove password" (a
@@ -529,6 +539,10 @@ providers: ["google","apple","email"...], name, setup_email}`. `setup_email` is 
 enabled={Platform.OS === "android"}` around a ScrollView using
   `useOnboardingKeyboardScroll`, ref + setTimeout(280) focus, toasts on success.
   `selftest:onboarding-keyboard` checks both files.
+- **Devices** shows local device information immediately. Tap a linked phone,
+  tablet or browser for sign-in details and pull down to refresh the list.
+  Reinstalling the app or using another browser can create a separate entry.
+  The screen discards the previous list when the account changes.
 - **Profile sheet**, signed out: one "Sign in" row on both platforms → `/sign-in`.
   The dedicated page offers email, Google (when configured) and Apple. All three
   use the same existing-account, recovery and different-account guards. The sheet

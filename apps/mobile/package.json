@@ -49,6 +49,7 @@
     "selftest:recovery-session": "tsx lib/__dev__/recovery-session-selftest.ts",
     "selftest:install-retired": "tsx lib/__dev__/install-retired-selftest.ts",
     "selftest:email-auth": "tsx lib/__dev__/email-auth-selftest.ts",
+    "selftest:account-devices": "tsx lib/__dev__/account-devices-selftest.ts",
     "selftest:onboarding-keyboard": "tsx lib/__dev__/onboarding-keyboard-selftest.ts",
     "selftest:onboarding-ui": "tsx lib/__dev__/onboarding-ui-selftest.ts",
     "selftest:vault-create-ui": "tsx lib/__dev__/vault-create-ui-selftest.ts",

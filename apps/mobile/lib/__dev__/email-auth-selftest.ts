@@ -1554,6 +1554,121 @@ test("discovery visibility: explicit choice, old-server refusal and session-boun
   assert.equal(calls.length, count, "stale choices are rejected before sending");
 });
 
+const thisDevice = {
+  platform: "ios",
+  provider: "apple",
+  current: true,
+  app_version: "2.4.0",
+  last_seen_at_ms: 1700000001000,
+  last_sign_in_at_ms: 1700000000000,
+};
+
+test("account devices: session-bound, current first, newest others first, no private IDs", async () => {
+  boundPhone("device-owner");
+  accountCache = "device-owner";
+  const signedOut = await auth.captureCurrentSession();
+  signedIn("jwt.device-owner");
+  refusal(await rejection(auth.fetchAccountDevices(signedOut)), "session_expired", 401);
+  assert.equal(calls.length, 0, "Never fall back to the token of a later sign-in");
+  const session = await auth.captureCurrentSession();
+  const other = {
+    current: false,
+    platform: "android",
+    provider: "google",
+    last_seen_at_ms: 1700000004000,
+    last_sign_in_at_ms: 1700000001000,
+  };
+  script = [
+    reply(200, {
+      devices: [
+        { ...other, platform: "unknown", provider: "unknown", last_seen_at_ms: 1700000002000 },
+        other,
+        { ...thisDevice, install_id: "private", account_id: "private" },
+        { ...other, platform: "web", provider: "email", last_sign_in_at_ms: 1700000003000 },
+      ],
+    }),
+  ];
+  const devices = await auth.fetchAccountDevices(session);
+  assert.deepEqual(calls, [
+    {
+      url: `${BASE}/v1/account/devices`,
+      method: "GET",
+      body: undefined,
+      auth: "Bearer jwt.device-owner",
+    },
+  ]);
+  assert.deepEqual(devices[0], {
+    platform: "ios",
+    provider: "apple",
+    current: true,
+    appVersion: "2.4.0",
+    lastSeenAtMs: thisDevice.last_seen_at_ms,
+    lastSignInAtMs: thisDevice.last_sign_in_at_ms,
+  });
+  assert.deepEqual(
+    devices.slice(1).map((d) => [d.platform, d.provider, d.appVersion]),
+    [
+      ["web", "email", null],
+      ["android", "google", null],
+      ["unknown", "unknown", null],
+    ],
+  );
+  script = [reply(401, {})];
+  refusal(await rejection(auth.fetchAccountDevices(session)), "session_expired", 401);
+  script = [lost];
+  const offline = await rejection(auth.fetchAccountDevices(session));
+  assert.ok(offline instanceof auth.SignInFailedError && offline.stage === "network");
+  assert.equal(calls.length, 3, "Offline failure never returns a stale list or retries");
+});
+
+test("account devices: malformed or ambiguous lists are rejected in full", async () => {
+  boundPhone("device-owner");
+  accountCache = "device-owner";
+  signedIn();
+  const session = await auth.captureCurrentSession();
+  for (const devices of [
+    undefined,
+    {},
+    [],
+    [null],
+    [thisDevice, null],
+    [thisDevice, thisDevice],
+    [{ ...thisDevice, current: false }],
+    [{ ...thisDevice, current: "true" }],
+    [{ ...thisDevice, platform: "unexpected" }],
+    [{ ...thisDevice, provider: "unexpected" }],
+    [{ ...thisDevice, app_version: 1 }],
+    [{ ...thisDevice, app_version: "2.4.0\nCurrent device" }],
+    [{ ...thisDevice, last_seen_at_ms: "1" }],
+    [{ ...thisDevice, last_seen_at_ms: Number.MAX_SAFE_INTEGER }],
+    [{ ...thisDevice, last_sign_in_at_ms: 0 }],
+    [{ ...thisDevice, last_sign_in_at_ms: thisDevice.last_seen_at_ms + 1 }],
+  ]) {
+    script = [reply(200, { devices })];
+    const error = await rejection(auth.fetchAccountDevices(session));
+    assert.ok(error instanceof auth.SignInFailedError && error.stage === "server");
+  }
+});
+
+test("account devices: a switch discards late replies and blocks stale requests", async () => {
+  for (const status of [200, 401]) {
+    boundPhone("device-owner");
+    accountCache = "device-owner";
+    signedIn("jwt.device-owner");
+    const session = await auth.captureCurrentSession();
+    script = [
+      () => {
+        accountCache = "replacement";
+        signedIn("jwt.replacement");
+        return reply(status, { devices: [thisDevice] })();
+      },
+    ];
+    await assert.rejects(auth.fetchAccountDevices(session), auth.SessionChangedError);
+    await assert.rejects(auth.fetchAccountDevices(session), auth.SessionChangedError);
+    assert.equal(calls.length, 1);
+  }
+});
+
 test("account endpoints: session-bound, sent once, typed refusals", async () => {
   freshPhone();
   refusal(await rejection(auth.fetchAccountMe()), "session_expired", 401);
@@ -4426,6 +4541,22 @@ componentTest(
     );
   },
 );
+
+componentTest("account: only signed-in users can open their devices", async () => {
+  for (const locale of ["en", "fa", "ps"] as const) {
+    for (const signedIn of [false, true]) {
+      const tree = await openAccount({ locale, signedIn, me: accountMeOf(["email"]) });
+      const devices = tree.filter(
+        (node) => node.type === "NavRow" && node.props.label === "account.devices.title",
+      );
+      assert.equal(devices.length, signedIn ? 1 : 0);
+      if (signedIn) {
+        devices[0].props.onPress();
+        assert.deepEqual(accountRoutes, ["/account-devices"]);
+      }
+    }
+  }
+});
 
 componentTest("account: global notifications have one home in Profile settings", async () => {
   for (const locale of ["en", "fa", "ps"] as const)
