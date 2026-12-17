@@ -22,6 +22,7 @@ func TestBillAttachments(t *testing.T) {
 	otherPerson, otherRel := uuid.NewString(), uuid.NewString()
 	closedRel, tab, sharedID := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	photoID, voiceID, otherID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	pdfID := uuid.NewString()
 	photo, voice := attachmentJPEG(t), attachmentMP4("soun")
 	type object = map[string]any
 	exec := func(sql string, args ...any) {
@@ -100,6 +101,7 @@ func TestBillAttachments(t *testing.T) {
 	voicePath := base + "/tally-attachments/shared/" + sharedID + "/" + voiceID
 	call(200, "PUT", actor, photoPath, "image/jpeg", photo)
 	call(200, "PUT", actor, voicePath, "audio/mp4", voice)
+	call(200, "PUT", actor, base+"/tally-attachments/private/"+entry+"/"+pdfID, "application/pdf", attachmentPDF())
 	// Full-bill review has its own count and byte limits. Ordinary single
 	// screen requests keep their smaller limits.
 	review := func(count, size int, bill bool, want int) {
@@ -115,9 +117,16 @@ func TestBillAttachments(t *testing.T) {
 		if size > len(data) {
 			data = append(data, bytes.Repeat([]byte(" "), size-len(data))...)
 		}
-		r := call(want, "POST", actor, base+"/tally-attachments/query", "application/json", data)
+		path := base + "/tally-attachments/query"
+		if bill {
+			path += "?include_pdf=true" // Even opted-in clients must not publish documents.
+		}
+		r := call(want, "POST", actor, path, "application/json", data)
 		if want == 200 && (!strings.Contains(r.Body.String(), photoID) || !strings.Contains(r.Body.String(), voiceID)) {
 			t.Fatal("review lost authorized files")
+		}
+		if strings.Contains(r.Body.String(), pdfID) {
+			t.Fatal("legacy query or bill review included a private PDF")
 		}
 	}
 	review(100, 16<<10, false, 200)
@@ -173,6 +182,8 @@ func TestBillAttachments(t *testing.T) {
 	body["customer_id"] = person
 	image["id"] = otherID
 	post(409, actor)
+	image["id"] = pdfID
+	post(409, actor) // Explicit references cannot publish authenticated PDFs, either.
 	image["id"] = photoID
 	image["scope"] = "shared"
 	post(409, actor)

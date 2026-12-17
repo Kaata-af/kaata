@@ -879,7 +879,7 @@ export async function addTabEntry(
   expected?: {
     receiptMethod?: import("../receipt-method").ReceiptMethod | null;
     media?: import("../tally-media").PreparedMedia;
-    saveStock?: (
+    saveBookDetails?: (
       tx: import("../db-tx").SQLiteTx,
       id: string,
       kind: "shared",
@@ -940,7 +940,7 @@ export async function addTabEntry(
       {
         deferAppend: admission,
         ...(expected?.media ? { media: expected.media } : {}),
-        ...(expected?.saveStock ? { saveStock: expected.saveStock } : {}),
+        ...(expected?.saveBookDetails ? { saveBookDetails: expected.saveBookDetails } : {}),
       },
     );
   });

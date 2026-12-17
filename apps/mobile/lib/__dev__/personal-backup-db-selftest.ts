@@ -17,6 +17,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { sha256 } from "@noble/hashes/sha256";
 import { createDriveBackup, openDriveBackup } from "../drive-backup";
+import { compile, declaration } from "./person-currency-selftest";
 import { compileUI } from "./ui-fixture";
 const temporaryParent = path.resolve(__dirname, "../../../../build");
 const temporaryRoot = path.resolve(
@@ -45,6 +46,7 @@ const inventoryMigration = "058_book_inventory";
 const transferMigration = "059_customer_transfers";
 const receiptMigration = "060_receipt_method";
 const cashMigration = "061_book_cashbook";
+const pdfMigration = "062_tally_pdf";
 const dbSource = readFileSync(require.resolve("../db"), "utf8");
 const cashSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_cashbook [^`]+/)?.[0];
 assert.ok(cashSchema?.includes("book_cashbook_pending"));
@@ -107,13 +109,15 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 61) {
+function fixture(name: string, account: string | null = null, schemaVersion = 62) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
   const raw = new Database(dbPath);
   raw.exec(schema(schemaVersion));
   raw.exec(settingsSchema!);
+  if (schemaVersion < 62)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(pdfMigration);
   if (schemaVersion < 61)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(cashMigration);
   else raw.exec(cashSchema!);
@@ -134,7 +138,7 @@ function fixture(name: string, account: string | null = null, schemaVersion = 61
   else raw.exec(transactionSchema!);
   if (schemaVersion < 56)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(mediaMigration);
-  else raw.exec(mediaSchema!);
+  else raw.exec(schemaVersion < 62 ? mediaSchema!.replace(",'pdf'", "") : mediaSchema!);
   if (schemaVersion < 55)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(sharedTabBindingsMigration);
   if (schemaVersion < 54)
@@ -555,7 +559,66 @@ async function billPreviews() {
     "owner can review the complete pending bill and posting",
   );
 }
+async function upgradeMediaQueue() {
+  // Portable backups deliberately omit attachments. A device upgrade, on
+  // the other hand, must preserve the complete outbox, including retries.
+  const raw = new Database(":memory:");
+  const { runMigration062 } = compile(
+    `const mediaOutboxSchema = ${JSON.stringify(mediaSchema)};
+     const MIGRATION_062 = ${JSON.stringify(pdfMigration)};
+     export ${declaration("../db", "runMigration062")}`,
+    assert.fail,
+  );
+  const db = {
+    withTransactionAsync: async (work: () => Promise<void>) => {
+      raw.exec("BEGIN");
+      try {
+        await work();
+        raw.exec("COMMIT");
+      } catch (error) {
+        raw.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    execAsync: async (sql: string) => raw.exec(sql),
+    runAsync: async (sql: string, ...args: unknown[]) => raw.prepare(sql).run(...args),
+  };
+  try {
+    raw.exec("CREATE TABLE schema_migrations(name TEXT PRIMARY KEY,applied_at INTEGER)");
+    raw.exec(mediaSchema!.replace(",'pdf'", ""));
+    raw.exec(`INSERT INTO tally_media_outbox VALUES
+      ('photo','a','','phone','one','private','image','image/jpeg',X'00FF01',2,900,0,0),
+      ('voice','b','user','phone','two','shared','voice','audio/mp4',X'0002FF',4,300,1,1)`);
+    const rows = () => raw.prepare("SELECT * FROM tally_media_outbox ORDER BY id").all();
+    const before = rows();
+    const insertPdf = () =>
+      raw.exec(`INSERT INTO tally_media_outbox VALUES
+        ('pdf','b','user','phone','two','shared','pdf','application/pdf',X'25504446',0,0,0,0)`);
+    assert.throws(insertPdf, /CHECK constraint failed/);
+    await runMigration062(db, true);
+    assert.deepEqual(rows(), before, "schema 062 preserves upload bytes and delivery status");
+    assert.deepEqual(raw.prepare("SELECT name FROM schema_migrations").all(), [
+      { name: pdfMigration },
+    ]);
+    assert.deepEqual(
+      raw
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'tally_media_%' ORDER BY name",
+        )
+        .all(),
+      [{ name: "tally_media_next" }, { name: "tally_media_parent" }],
+    );
+    insertPdf();
+    ok(rows().length === 3, "an upgraded queue accepts PDFs beside old photos and recordings");
+    await assert.rejects(runMigration062(db, true), /UNIQUE constraint failed/);
+    ok(rows().length === 3, "a failed rebuild rolls back the entire queue");
+  } finally {
+    raw.close();
+  }
+}
+
 async function main() {
+  await upgradeMediaQueue();
   await billPreviews();
   const source = fixture("ninja-source");
   source.seed();
@@ -644,9 +707,10 @@ async function main() {
     sale,
     sale,
   );
-  for (const [id, account, blocked, sent] of [
-    ["IMAGE_SECRET_001", "", 0, 0],
-    ["VOICE_SECRET_002", OTHER, 1, 1],
+  for (const [id, account, kind, mime, blocked, sent] of [
+    ["IMAGE_SECRET_001", "", "image", "image/jpeg", 0, 0],
+    ["VOICE_SECRET_002", OTHER, "voice", "audio/mp4", 1, 1],
+    ["PDF_SECRET_003", "", "pdf", "application/pdf", 0, 0],
   ] as const) {
     source.sql(
       "INSERT INTO tally_media_outbox (id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data,blocked,sent) VALUES(?,?,?,?,?,'private',?,?,?,?,?)",
@@ -655,8 +719,8 @@ async function main() {
       account,
       INSTALL,
       "entry",
-      blocked ? "voice" : "image",
-      blocked ? "audio/mp4" : "image/jpeg",
+      kind,
+      mime,
       Buffer.from("BINARY_" + id),
       blocked,
       sent,
@@ -673,6 +737,7 @@ async function main() {
     "URL_SECRET_321",
     "BINARY_IMAGE_SECRET_001",
     "BINARY_VOICE_SECRET_002",
+    "BINARY_PDF_SECRET_003",
     "untrusted.example",
   ])
     ok(!Buffer.from(bytes).includes(Buffer.from(secret)), `portable bytes remove ${secret}`);
@@ -681,7 +746,7 @@ async function main() {
     "source invitations remain untouched",
   );
   ok(source.rows("SELECT note FROM entries").length === 1, "source ledger untouched");
-  ok(source.rows("SELECT * FROM tally_media_outbox").length === 2, "source upload queue untouched");
+  ok(source.rows("SELECT * FROM tally_media_outbox").length === 3, "source upload queue untouched");
   const target = fixture("ninja-target");
   target.seed(false);
   await errorCode(
@@ -848,6 +913,11 @@ async function main() {
   await afterTransfers.module.stagePersonalBackupRestore(await exported(beforeTransfers));
   ok(await afterTransfers.boot(), "schema58 restores without transfer metadata");
   const beforeReceipts = fixture("before-receipts", null, 59);
+  const beforePdf = fixture("before-pdf", null, 61);
+  beforePdf.seed();
+  const afterPdf = fixture("after-pdf");
+  await afterPdf.module.stagePersonalBackupRestore(await exported(beforePdf));
+  ok(await afterPdf.boot(), "schema61 restores with its original media queue constraints");
   const beforeCash = fixture("before-cash", null, 60);
   beforeCash.seed();
   const afterCash = fixture("after-cash");
@@ -1314,6 +1384,7 @@ async function main() {
   for (const statement of [
     "DELETE FROM schema_migrations WHERE name='060_receipt_method'",
     "DELETE FROM schema_migrations WHERE name='061_book_cashbook'",
+    "DELETE FROM schema_migrations WHERE name='062_tally_pdf'",
     "DROP INDEX book_cashbook_pending",
     "DROP TABLE book_cashbook",
     "DELETE FROM schema_migrations WHERE name='059_customer_transfers'",

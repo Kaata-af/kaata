@@ -9,13 +9,14 @@ import {
 } from "./auth";
 import { getDb, getInstallIdSync, isLimitedVault, type SQLiteTx } from "./db-tx";
 import type { TabLink } from "./tabs/types";
+import { isTallyPdf, MAX_TALLY_MEDIA_BYTES as MAX_BYTES } from "./tally-media-format";
 import { Mutex } from "./util/mutex";
 
 export type MediaDraft = {
   id: string;
-  kind: "image" | "voice";
+  kind: "image" | "voice" | "pdf";
   uri: string;
-  content_type: "image/jpeg" | "audio/mp4" | "audio/webm";
+  content_type: "image/jpeg" | "audio/mp4" | "audio/webm" | "application/pdf";
 };
 export type MediaTarget = { entry_id: string; scope: "private" | "shared" };
 export type MediaItem = Omit<MediaDraft, "uri"> &
@@ -26,6 +27,7 @@ export type MediaItem = Omit<MediaDraft, "uri"> &
   };
 export type MediaCatalog = {
   attachments: MediaItem[];
+  supports_pdf?: boolean;
   writable_private_ids: string[];
   writable_shared_ids: string[];
 };
@@ -35,7 +37,6 @@ export type PreparedMedia = (
   entryId: string,
   link: TabLink | null,
 ) => Promise<void>;
-const MAX_BYTES = 4 * 1024 * 1024;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const pendingLock = new Mutex();
 const listeners = new Set<(vaultId: string) => void>();
@@ -52,6 +53,7 @@ export function mediaTargetKey(target: MediaTarget) {
   return target.scope + ":" + target.entry_id;
 }
 function validKind(file: Pick<MediaDraft, "content_type" | "kind">) {
+  if (file.kind === "pdf") return file.content_type === "application/pdf";
   return file.kind === "image"
     ? file.content_type === "image/jpeg"
     : file.kind === "voice" &&
@@ -66,6 +68,16 @@ export class MediaError extends Error {
   }
 }
 
+async function readDraft(draft: MediaDraft) {
+  if (!uuid.test(draft.id) || !validKind(draft)) throw new MediaError(415);
+  const file = new File(draft.uri);
+  if (!file.exists || file.size > MAX_BYTES) throw new MediaError(413);
+  const bytes = await file.bytes();
+  if (!bytes.length || bytes.length > MAX_BYTES) throw new MediaError(413);
+  if (draft.kind === "pdf" && !isTallyPdf(bytes)) throw new MediaError(415);
+  return bytes;
+}
+
 // Read before the money write. Only the resulting bounded byte arrays enter
 // SQLite, in the same transaction as the locally authored tally or tab op.
 export async function prepareTallyMedia(
@@ -76,21 +88,16 @@ export async function prepareTallyMedia(
 ): Promise<PreparedMedia> {
   if (
     !drafts.length ||
+    drafts.filter((d) => d.kind === "pdf").length > 1 ||
     drafts.filter((d) => d.kind === "voice").length > 1 ||
     drafts.filter((d) => d.kind === "image").length > 4
   )
     throw new MediaError(409);
   const install = getInstallIdSync();
-  const parts = [];
+  const files: { draft: MediaDraft; bytes: Uint8Array }[] = [];
   for (const draft of drafts) {
-    const file = new File(draft.uri);
-    if (!uuid.test(draft.id) || !validKind(draft) || !file.exists || file.size > MAX_BYTES)
-      throw new MediaError(413);
-    const bytes = await file.bytes();
-    if (!bytes.length || bytes.length > MAX_BYTES) throw new MediaError(413);
-    parts.push({ draft, bytes });
+    files.push({ draft, bytes: await readDraft(draft) });
   }
-  const files = parts;
   return async (tx, vaultId, entryId, link) => {
     if (
       vaultId !== vault ||
@@ -176,7 +183,8 @@ export async function queryTallyMedia(
   const catalog = await request<MediaCatalog>(
     session,
     vault,
-    "/query",
+    // Only PDF-aware clients request documents. Bill links never include PDFs.
+    purpose === "display" ? "/query?include_pdf=true" : "/query",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -203,7 +211,11 @@ export async function queryTallyMedia(
   // A partial preview could lead the sender to approve a misleading bill.
   if (purpose === "bill" && attachments.length !== catalog.attachments.length)
     throw new MediaError(502);
-  return { ...catalog, attachments };
+  return {
+    ...catalog,
+    attachments:
+      purpose === "bill" ? attachments.filter((item) => item.kind !== "pdf") : attachments,
+  };
 }
 
 export function canAddMedia(catalog: MediaCatalog, target: MediaTarget) {
@@ -368,6 +380,9 @@ async function drain() {
           )
         ) {
           if (!canAddMedia(catalog, item)) throw new MediaError(404);
+          // Leave a PDF queued when talking to a pre-PDF server. Never send
+          // document bytes to a server that hasn't advertised support.
+          if (item.kind === "pdf" && catalog.supports_pdf !== true) throw new MediaError(404);
           const bytes = await localBytes(session, vault, item);
           // Remember an uncertain PUT before it can reach the server. This
           // also binds a pre-sign-in save to the first authorized account.
@@ -432,8 +447,7 @@ export async function addTallyMedia(
   target: MediaTarget,
   draft: MediaDraft,
 ) {
-  if (!validKind(draft)) throw new MediaError(415);
-  await upload(session, vault, { ...target, ...draft }, await new File(draft.uri).bytes());
+  await upload(session, vault, { ...target, ...draft }, await readDraft(draft));
   notifyTallyMedia(vault);
 }
 
@@ -488,7 +502,15 @@ export async function previewTallyMedia(
         async (r) => new Uint8Array(await r.arrayBuffer()),
       );
   if (bytes.length !== item.byte_size || bytes.length > MAX_BYTES) throw new MediaError(502);
-  const ext = item.kind === "image" ? "jpg" : item.content_type === "audio/mp4" ? "m4a" : "webm";
+  if (!validKind(item) || (item.kind === "pdf" && !isTallyPdf(bytes))) throw new MediaError(415);
+  const ext =
+    item.kind === "pdf"
+      ? "pdf"
+      : item.kind === "image"
+        ? "jpg"
+        : item.content_type === "audio/mp4"
+          ? "m4a"
+          : "webm";
   const file = new File(Paths.cache, "tally-preview-" + randomUUID() + "." + ext);
   try {
     await file.write(bytes);

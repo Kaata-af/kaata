@@ -23,12 +23,14 @@ import { getEnabledCurrencies } from "./currency";
 import { effectiveEntryCurrencySql } from "./currency-scope";
 import { listLedgerCurrencies } from "./db";
 import { getAppMetaInTx, setAppMetaInTx, type SQLiteTx } from "./db-tx";
+import { toMinorUnits } from "./money";
 import { unknownHistorySql } from "./tabs/history";
 import { shiftLocalDay } from "./tally-date-filter";
 import { transactionTime } from "./transaction-view";
 import {
   markBackupChange,
   readTransactionRows,
+  reportBookAccess,
   TransactionAccessError,
   withBookStore,
   type Access,
@@ -222,6 +224,47 @@ type Change =
   | { discard: true; row: CashMovement }
   | { discard: true; day: CashDay };
 
+// Called inside the tally's own SQLite transaction. A shared proposal or
+// credit hold may have no visible ledger row yet. The mark is inert until
+// that exact amount, date, direction and currency are admitted.
+export async function saveOutgoingCash(
+  db: SQLiteTx,
+  vault: string,
+  session: SessionSnapshot,
+  kind: "private" | "shared",
+  id: string,
+  occurredAt: number,
+  currency: string,
+  amount: number,
+  cash: boolean,
+) {
+  const caps = await reportBookAccess(db, vault, session);
+  if (!caps.canAccessTransactions || !caps.canCreate) throw denied();
+  const mark = cashRecord(
+    {
+      kind,
+      id,
+      mutation_id: randomUUID().toLowerCase(),
+      revision: 0,
+      direction: "out",
+      currency,
+      amount_minor: toMinorUnits(amount),
+      occurred_at_ms: occurredAt,
+      cash,
+    },
+    true,
+  );
+  await db.runAsync(
+    "INSERT INTO book_cashbook(vault_id,kind,id,account_id,pending) VALUES(?,?,?,?,?)",
+    vault,
+    kind,
+    id,
+    caps.owner,
+    JSON.stringify(mark),
+  );
+  await markBackupChange(db);
+}
+
 async function stillMatches(
   db: SQLiteTx,
   vault: string,
@@ -310,8 +353,26 @@ export function receiveCash(
 ) {
   return withBookStore(session, vault, "sync", async (db, caps) => {
     if (!caps.canAccessTransactions) throw denied();
-    if (stockTallies !== undefined)
+    if (stockTallies !== undefined) {
       await setAppMetaInTx(db, stockKey(vault), JSON.stringify(stockTallies));
+      // A refused or voided append can never move cash. Only retire
+      // an unconfirmed mark. A credit hold or pending review can still pass.
+      const retired = await db.runAsync(
+        `DELETE FROM book_cashbook AS m WHERE vault_id=? AND account_id IN ('',?)
+         AND confirmed IS NULL AND pending IS NOT NULL AND (
+           (kind='private' AND EXISTS (SELECT 1 FROM event_log ev WHERE ev.vault_id=m.vault_id
+             AND ev.target_id=m.id AND ev.event_type='entry_created' AND ev.rejected_at IS NOT NULL))
+           OR (kind='shared' AND EXISTS (SELECT 1 FROM tab_failed_ops f WHERE f.vault_id=m.vault_id
+             AND f.id=m.id AND f.op='append'))
+           OR (kind='shared' AND EXISTS (SELECT 1 FROM tab_entries e JOIN tab_links l ON l.tab_id=e.tab_id
+             WHERE l.vault_id=m.vault_id AND e.id=m.id AND e.local_pending=0 AND e.local_action_pending=0
+             AND (e.voided_by_entry_id IS NOT NULL OR e.removal_state='approved' OR e.status='disputed')))
+         )`,
+        vault,
+        caps.owner,
+      );
+      if (retired.changes) await markBackupChange(db);
+    }
     if (!records.length) return;
     const rows = await db.getAllAsync<StoredCash>(
       `SELECT * FROM book_cashbook WHERE vault_id=? AND id IN (${records.map(() => "?").join(",")})`,
@@ -339,8 +400,13 @@ export function nextCash(session: SessionSnapshot, vault: string, skip: Set<stri
   return withBookStore(session, vault, "sync", async (db, caps) => {
     if (!caps.canAccessTransactions) throw denied();
     const row = await db.getFirstAsync<StoredCash>(
-      `SELECT * FROM book_cashbook WHERE vault_id=?
+      `SELECT * FROM book_cashbook m WHERE vault_id=?
     AND account_id IN ('',?) AND pending IS NOT NULL AND problem IS NULL
+    AND (kind='day'
+      OR (kind='private' AND EXISTS (SELECT 1 FROM entries e WHERE e.vault_id=m.vault_id AND e.id=m.id))
+      OR (kind='shared' AND EXISTS (SELECT 1 FROM tab_entries e JOIN tab_links l ON l.tab_id=e.tab_id
+        WHERE l.vault_id=m.vault_id AND e.id=m.id AND e.status<>'pending'
+        AND e.local_pending=0 AND e.local_action_pending=0)))
     AND kind||':'||id NOT IN (SELECT value FROM json_each(?)) ORDER BY rowid LIMIT 1`,
       vault,
       caps.owner,

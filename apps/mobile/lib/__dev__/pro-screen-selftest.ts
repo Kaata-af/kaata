@@ -138,7 +138,8 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
       assert.ok(feature && contains(feature));
     }
     assert.ok(c.signIn.includes(titles[locale]));
-    for (const label of [c.attach, c.extend, c.checked, c.checkAccount]) {
+    assert.ok(c.attach.includes("PDF") && c.media.includes("PDF"));
+    for (const label of [c.gold, c.extend, c.checked, c.checkAccount]) {
       assert.ok(label.includes(titles[locale].split(" ")[1]), label);
     }
     assert.ok(find(c.checking)?.loading);

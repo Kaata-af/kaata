@@ -6,12 +6,13 @@ export function proCopy() {
     locale === "fa" ? fa : locale === "ps" ? ps : en;
   return {
     title: tr("Kaata Gold", "کاتا گولد", "کاټه ګولډ"),
+    gold: tr("Gold", "گولد", "ګولډ"),
     hint: tr("View Gold plans and access", "طرح‌ها و وضعیت گولد", "د ګولډ پلانونه او حالت وګورئ"),
     manage: tr("Manage your membership", "مدیریت اشتراک", "خپل ګډون اداره کړئ"),
     attach: tr(
-      "Photos & voice notes · Gold",
-      "عکس و پیام صوتی · گولد",
-      "انځور او غږیز یادښت · ګولډ",
+      "Photos, PDF & voice notes",
+      "عکس، PDF و پیام صوتی",
+      "انځورونه، PDF او غږیز یادښتونه",
     ),
     active: tr("Active until", "فعال تا", "تر دې نېټې فعال دی"),
     freePlan: tr("Free plan", "طرح رایگان", "وړیا پلان"),
@@ -61,9 +62,9 @@ export function proCopy() {
       "د زېرمې د بدلون لپاره کاټه ګولډ ته اړتیا ده.",
     ),
     media: tr(
-      "Attach photos and voice notes to tallies",
-      "به حساب‌ها عکس و پیام صوتی اضافه کنید",
-      "حسابونو ته انځورونه او غږیز یادښتونه ورزیات کړئ",
+      "Attach photos, PDFs and voice notes to tallies",
+      "به حساب‌ها عکس، PDF و پیام صوتی اضافه کنید",
+      "حسابونو ته انځورونه، PDF او غږیز یادښتونه ورزیات کړئ",
     ),
     viewing: tr(
       "Customer search across all your Kaatas, each Kaata’s dashboard, income and expenses, and viewing existing attachments are free. Your access depends on the owner’s permissions.",

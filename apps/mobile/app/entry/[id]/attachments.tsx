@@ -104,7 +104,9 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
   const existing = files.filter((item) => !drafts.some((d) => d.id === item.id));
   const local = existing.some((item) => item.local);
   const blocked = existing.some((item) => item.local === "blocked");
+  const allowPdf = !!access?.supportsPdf && !existing.some((item) => item.kind === "pdf");
   const full =
+    !allowPdf &&
     existing.filter((item) => item.kind === "image").length >= 4 &&
     existing.some((item) => item.kind === "voice");
   const dir = textDir(rtl);
@@ -205,7 +207,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
                 )}
           </Text>
           <Button
-            label={pro.active ? t("common.retry") : proCopy().attach}
+            label={pro.active ? t("common.retry") : proCopy().title}
             variant="secondary"
             disabled={busy || !pro.ready}
             loading={working}
@@ -231,13 +233,16 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
             onBusyChange={setRecording}
             imageCount={existing.filter((item) => item.kind === "image").length}
             voiceCount={existing.filter((item) => item.kind === "voice").length}
+            allowPdf={allowPdf}
             shared={target.scope === "shared"}
           />
           {drafts.length > 0 && pro.active && (
             <Button
               label={copy("Save attachments", "ذخیرهٔ پیوست‌ها", "ضمیمې خوندي کړئ")}
               loading={working}
-              disabled={busy || !access.writable}
+              disabled={
+                busy || !access.writable || (drafts.some((d) => d.kind === "pdf") && !allowPdf)
+              }
               onPress={() =>
                 void perform(async () => {
                   for (const draft of drafts) {
@@ -255,11 +260,19 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
       <ConfirmDialog
         visible={!!removing}
         title={copy("Remove attachment?", "پیوست حذف شود؟", "ضمیمه لرې کړئ؟")}
-        description={copy(
-          "This removes the file from the tally for everyone. Copies on bills already shared stay available.",
-          "فایل از این ثبت برای همه حذف می‌شود. نسخه‌های آن در بیل‌های قبلاً فرستاده‌شده باقی می‌مانند.",
-          "فایل د ټولو لپاره له دې ثبت څخه لرې کېږي. په پخوا لېږل شویو بلونو کې یې کاپۍ پاتې کېږي.",
-        )}
+        description={
+          removing?.kind === "pdf"
+            ? copy(
+                "This removes the PDF from the tally for everyone.",
+                "فایل PDF از این ثبت برای همه حذف می‌شود.",
+                "د PDF فایل د ټولو لپاره له دې ثبت څخه لرې کېږي.",
+              )
+            : copy(
+                "This removes the file from the tally for everyone. Copies on bills already shared stay available.",
+                "فایل از این ثبت برای همه حذف می‌شود. نسخه‌های آن در بیل‌های قبلاً فرستاده‌شده باقی می‌مانند.",
+                "فایل د ټولو لپاره له دې ثبت څخه لرې کېږي. په پخوا لېږل شویو بلونو کې یې کاپۍ پاتې کېږي.",
+              )
+        }
         confirmLabel={t("common.remove")}
         destructive
         onCancel={() => setRemoving(null)}
@@ -316,9 +329,11 @@ function Attachment({
     <View style={styles.card}>
       <View style={[styles.line, rowDir(rtl)]}>
         <Text style={[styles.hint, styles.flex, textDir(rtl)]}>
-          {item.kind === "image"
-            ? copy("Photo", "عکس", "انځور")
-            : copy("Voice note", "پیام صوتی", "غږیز پیغام")}
+          {item.kind === "pdf"
+            ? "PDF"
+            : item.kind === "image"
+              ? copy("Photo", "عکس", "انځور")
+              : copy("Voice note", "پیام صوتی", "غږیز پیغام")}
           {item.local ? " · " + copy("On this phone", "در این تلفن", "په دې موبایل کې") : ""}
         </Text>
         {item.can_delete && (

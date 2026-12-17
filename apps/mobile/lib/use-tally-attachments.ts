@@ -26,7 +26,13 @@ export type AttachmentButton = {
   press: () => void;
 };
 type Row = Pick<Entry, "id" | "tab"> | MediaTarget;
-type Access = { items: MediaItem[]; writable: boolean; session: SessionSnapshot; offline: boolean };
+type Access = {
+  items: MediaItem[];
+  writable: boolean;
+  supportsPdf: boolean;
+  session: SessionSnapshot;
+  offline: boolean;
+};
 
 export function targetFor(row: Row): MediaTarget {
   if ("entry_id" in row) return row;
@@ -108,6 +114,7 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
             session,
             items: [...remote, ...local],
             writable: !!catalog && canAddMedia(catalog, target),
+            supportsPdf: catalog?.supports_pdf === true,
             offline: !catalog,
           });
         }
@@ -120,6 +127,7 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
               session,
               items: queued.filter((row) => mediaTargetKey(row) === k),
               writable: false,
+              supportsPdf: false,
               offline: true,
             });
           }

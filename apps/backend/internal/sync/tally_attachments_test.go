@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -45,8 +46,32 @@ func attachmentWebM() []byte {
 		"\x1f\x43\xb6\x75\xff\xa3\x85\x81\x00\x00\x80\x01")
 }
 
+func attachmentPDF() []byte {
+	var file bytes.Buffer
+	file.WriteString("%PDF-1.4\n")
+	var offsets []int
+	for i, object := range []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
+	} {
+		offsets = append(offsets, file.Len())
+		fmt.Fprintf(&file, "%d 0 obj\n%s\nendobj\n", i+1, object)
+	}
+	offset := file.Len()
+	file.WriteString("xref\n0 4\n0000000000 65535 f \n")
+	for _, n := range offsets {
+		fmt.Fprintf(&file, "%010d 00000 n \n", n)
+	}
+	fmt.Fprintf(&file, "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n%d\n", offset)
+	file.WriteString("%%EOF\n")
+	return file.Bytes()
+}
+
 func TestTallyMediaTypes(t *testing.T) {
 	photo, aac, opus := attachmentJPEG(t), attachmentMP4("soun"), attachmentWebM()
+	pdf := attachmentPDF()
+	stream := []byte("%PDF-2.0\r\n1 0 obj<</Type/XRef/Size 1/W[1 1 1]/Length 3>>\nstream\n\x00\x00\x00\nendstream\nendobj\nstartxref\r\n10\r\n%%EOF")
 	for _, c := range []struct {
 		header string
 		data   []byte
@@ -61,6 +86,17 @@ func TestTallyMediaTypes(t *testing.T) {
 		{"image/jpeg", photo[:len(photo)/2], ""}, {"image/jpeg", []byte("<html>"), ""},
 		{"image/png", photo, ""}, {"audio/webm", opus[:len(opus)-1], ""},
 		{"audio/mp4", aac[:len(aac)-1], ""},
+		{"application/pdf", pdf, "application/pdf"},
+		{"application/pdf", stream, "application/pdf"},
+		{"application/pdf", photo, ""},
+		{"image/jpeg", pdf, ""},
+		{"application/pdf", append(pdf, []byte("<html>")...), ""},
+		{"application/pdf", pdf[:len(pdf)-2], ""},
+		{"application/pdf", bytes.ReplaceAll(stream, []byte("10\r"), []byte("9999999999\r")), ""},
+		{"application/pdf", bytes.ReplaceAll(stream, []byte("10\r"), []byte("-1\r")), ""},
+		{"application/pdf", bytes.ReplaceAll(stream, []byte("/XRef"), []byte("/Test")), ""},
+		{"application/pdf", []byte("%PDF-1.4\n%%EOF\n"), ""},
+		{"application/pdf", bytes.ReplaceAll(pdf, []byte("trailer"), []byte("junk")), ""},
 	} {
 		if got := validateTallyMedia(c.header, c.data); got != c.want {
 			t.Errorf("type %s got %q, want %q", c.header, got, c.want)
@@ -127,13 +163,17 @@ func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 		if want == 200 && method == "GET" && (rec.Header().Get("Content-Type") != header || rec.Header().Get("Cache-Control") != "private, no-store") {
 			t.Fatalf("unsafe file headers: %v", rec.Header())
 		}
+		if want == 200 && method == "GET" && header == "application/pdf" &&
+			(rec.Header().Get("Content-Disposition") != `attachment; filename="tally.pdf"` || rec.Header().Get("X-Content-Type-Options") != "nosniff") {
+			t.Fatalf("unsafe PDF headers: %v", rec.Header())
+		}
 		return rec.Body.Bytes()
 	}
-	index := func(actor, vault string) attachmentIndex {
+	queryIndex := func(actor, vault, path string) attachmentIndex {
 		t.Helper()
 		body, _ := json.Marshal(attachmentQuery{Private: []string{private, own}, Shared: []string{shared}})
 		var entries attachmentIndex
-		if err := json.Unmarshal(do(200, http.MethodPost, actor, vault, "query", "application/json", body), &entries); err != nil {
+		if err := json.Unmarshal(do(200, http.MethodPost, actor, vault, path, "application/json", body), &entries); err != nil {
 			t.Fatal(err)
 		}
 		if entries.Attachments == nil || entries.WritablePrivateIDs == nil || entries.WritableSharedIDs == nil {
@@ -141,19 +181,25 @@ func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 		}
 		return entries
 	}
+	index := func(actor, vault string) attachmentIndex { return queryIndex(actor, vault, "query") }
 	photo, voice := attachmentJPEG(t), attachmentMP4("soun")
+	pdf := attachmentPDF()
 	path := "private/" + private + "/" + uuid.NewString()
+	document := "private/" + private + "/" + uuid.NewString()
 	mine := "private/" + own + "/" + uuid.NewString()
 	receipt := "shared/" + shared + "/" + uuid.NewString()
+	sharedDoc := "shared/" + shared + "/" + uuid.NewString()
 	do(401, "GET", "", book, path, "image/jpeg", nil)
 	if !bytes.Contains(do(403, "PUT", owner, book, path, "image/jpeg", photo), []byte("pro_required")) {
 		t.Fatal("trial allowed upload")
 	}
+	do(403, "PUT", owner, book, document, "application/pdf", pdf)
 	exec(`INSERT INTO web_pro_subscriptions(account_id,valid_until) VALUES ($1,NOW()+INTERVAL '1 month')`, owner)
 	do(403, "PUT", clerk, book, mine, "audio/mp4", voice)
 	exec(`INSERT INTO kaata_store_customers(account_id,store,valid_until) VALUES ($1,'play_store',NOW()+INTERVAL '1 month')`, clerk)
 	do(404, "PUT", owner, book, "private/"+uuid.NewString()+"/"+uuid.NewString(), "image/jpeg", photo)
 	do(415, "PUT", owner, book, path, "audio/mp4", photo)
+	do(415, "PUT", owner, book, document, "application/pdf", photo)
 	do(413, "PUT", owner, book, path, "image/jpeg", make([]byte, maxTallyFile+1))
 	for range 2 {
 		var saved attachmentInfo
@@ -166,6 +212,23 @@ func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 	do(200, "PUT", clerk, book, mine, "audio/mp4", voice)
 	do(409, "PUT", clerk, book, "private/"+own+"/"+uuid.NewString(), "audio/webm", attachmentWebM())
 	do(200, "PUT", owner, book, receipt, "image/jpeg", photo)
+	for range 2 {
+		var saved attachmentInfo
+		if err := json.Unmarshal(do(200, "PUT", owner, book, document, "application/pdf", pdf), &saved); err != nil || saved.Kind != "pdf" || saved.ByteSize != len(pdf) || !saved.CanDelete {
+			t.Fatalf("PDF upload/retry %+v, %v", saved, err)
+		}
+	}
+	do(409, "PUT", owner, book, "private/"+private+"/"+uuid.NewString(), "application/pdf", pdf)
+	do(200, "PUT", owner, book, sharedDoc, "application/pdf", pdf)
+	do(403, "DELETE", peer, peerBook, sharedDoc, "", nil)
+	do(404, "GET", peer, peerBook, document, "application/pdf", nil)
+	if got := do(200, "GET", peer, peerBook, sharedDoc, "application/pdf", nil); !bytes.Equal(got, pdf) {
+		t.Fatal("shared PDF mismatch")
+	}
+	got := queryIndex(peer, peerBook, "query?include_pdf=true")
+	if !got.SupportsPDF || len(got.Attachments) != 2 || got.Attachments[1].Kind != "pdf" || got.Attachments[1].CanDelete {
+		t.Fatalf("shared PDF listing: %+v", got)
+	}
 	if got := index(peer, peerBook); len(got.Attachments) != 1 || got.Attachments[0].Scope != "shared" || got.Attachments[0].CanDelete || len(got.WritableSharedIDs) != 0 {
 		t.Fatalf("wrong disclosure to shared customer: %+v", got)
 	}
@@ -187,6 +250,8 @@ func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 		t.Fatalf("limited clerk: %+v", got)
 	}
 	do(404, "GET", clerk, book, path, "image/jpeg", nil)
+	do(404, "GET", clerk, book, document, "application/pdf", nil)
+	do(404, "GET", clerk, book, sharedDoc, "application/pdf", nil)
 	do(404, "GET", clerk, book, receipt, "image/jpeg", nil)
 	exec(`UPDATE kaata_store_customers SET valid_until=NOW()-INTERVAL '1 minute' WHERE account_id=$1`, clerk)
 	do(403, "PUT", clerk, book, mine, "audio/mp4", voice)
@@ -217,6 +282,10 @@ func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 		do(200, "PUT", owner, book, "private/"+private+"/"+uuid.NewString(), "image/jpeg", photo)
 	}
 	do(409, "PUT", owner, book, "private/"+private+"/"+uuid.NewString(), "image/jpeg", photo)
+	do(200, "PUT", owner, book, "private/"+private+"/"+uuid.NewString(), "audio/mp4", voice)
+	do(204, "DELETE", owner, book, document, "", nil)
+	do(404, "GET", owner, book, document, "application/pdf", nil)
+	do(200, "PUT", owner, book, "private/"+private+"/"+uuid.NewString(), "application/pdf", pdf)
 
 	event(4, owner, private, EventEntryDeleted, map[string]any{"entry_id": private})
 	do(404, "GET", owner, book, path, "image/jpeg", nil)

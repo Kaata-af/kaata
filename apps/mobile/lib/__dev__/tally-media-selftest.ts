@@ -41,6 +41,19 @@ async function main() {
     kind: "image",
     content_type: "image/jpeg",
   };
+  const pdf = {
+    id: randomUUID(),
+    uri: "file:///receipt.pdf",
+    kind: "pdf",
+    content_type: "application/pdf",
+  };
+  const pdfBytes = new TextEncoder().encode(
+    "%PDF-1.7\nxref\n0 1\n0000000000 65535 f\ntrailer\n<< /Size 1 >>\nstartxref\n9\n%%EOF\n",
+  );
+  const pdfItem = { ...pdf, ...target, byte_size: pdfBytes.length, can_delete: true };
+  let pdfServer = false;
+  let pdfUploads = 0;
+  let preview: Uint8Array | undefined;
   let writable = false,
     limited = false,
     confirmed = false,
@@ -49,10 +62,20 @@ async function main() {
     "../tally-media",
     {
       "expo-file-system": {
+        Paths: { cache: "file:///cache/" },
         File: class {
+          uri: string;
+          constructor(...paths: string[]) {
+            this.uri = paths.join("");
+          }
           exists = true;
-          size = bytes.length;
-          bytes = async () => bytes;
+          get size() {
+            return this.uri === pdf.uri ? pdfBytes.length : bytes.length;
+          }
+          bytes = async () => (this.uri === pdf.uri ? pdfBytes : bytes);
+          async write(data: Uint8Array) {
+            preview = data;
+          }
         },
       },
       "expo-crypto": { randomUUID },
@@ -68,6 +91,7 @@ async function main() {
         isLimitedVault: () => limited,
       },
       "./util/mutex": require("../util/mutex"),
+      "./tally-media-format": require("../tally-media-format"),
     },
     {
       fetch: async (url: string, init: any) => {
@@ -76,6 +100,7 @@ async function main() {
         assert.ok(url.startsWith(root));
         if (init.method === "POST") {
           if (JSON.parse(init.body).bill_review) {
+            assert.equal(url, root + "query");
             assert.deepEqual(JSON.parse(init.body), {
               private_ids: review,
               shared_ids: [],
@@ -88,13 +113,34 @@ async function main() {
             });
           }
           assert.deepEqual(JSON.parse(init.body), { private_ids: [entry], shared_ids: [] });
+          if (url === root + "query") {
+            // Public bill selection fails closed even if a server leaks a PDF in the catalog.
+            return Response.json({
+              attachments: [pdfItem],
+              writable_private_ids: [],
+              writable_shared_ids: [],
+            });
+          }
+          assert.equal(url, root + "query?include_pdf=true");
           return Response.json({
-            attachments: confirmed
-              ? [{ ...photo, ...target, byte_size: bytes.length, can_delete: true }]
-              : [],
+            attachments: [
+              ...(confirmed
+                ? [{ ...photo, ...target, byte_size: bytes.length, can_delete: true }]
+                : []),
+              ...(pdfUploads ? [pdfItem] : []),
+            ],
+            ...(pdfServer && { supports_pdf: true }),
             writable_private_ids: writable ? [entry] : [],
             writable_shared_ids: [],
           });
+        }
+        if (url === root + "private/" + entry + "/" + pdf.id) {
+          if (!init.method) return new Response(pdfBytes);
+          assert.equal(init.method, "PUT");
+          assert.equal(init.headers["Content-Type"], "application/pdf");
+          assert.deepEqual(new Uint8Array(init.body), pdfBytes);
+          pdfUploads++;
+          return Response.json(pdfItem);
         }
         assert.equal(init.method, "PUT");
         assert.equal(url, root + "private/" + entry + "/" + photo.id);
@@ -157,8 +203,39 @@ async function main() {
     const catalog = await api.queryTallyMedia(session, vault, batch, "bill");
     assert.equal(catalog.attachments[0].entry_id, review[0]);
     await assert.rejects(api.queryTallyMedia(session, vault, [...batch, batch[0]], "bill"));
+    await assert.rejects(api.prepareTallyMedia([pdf, pdf], session, vault, "private"));
+    await assert.rejects(
+      api.prepareTallyMedia([{ ...pdf, uri: photo.uri }], session, vault, "private"),
+    );
+    await assert.rejects(
+      api.prepareTallyMedia([{ ...pdf, content_type: "image/jpeg" }], session, vault, "private"),
+    );
+    const preparePdf = await api.prepareTallyMedia([pdf], session, vault, "private");
+    await preparePdf(db, vault, entry, null);
+    const [queuedPdf] = await api.queuedTallyMedia(session, vault, [target]);
+    assert.equal(queuedPdf.kind, "pdf");
+    assert.equal(queuedPdf.byte_size, pdfBytes.length);
+    const localCopy = await api.previewTallyMedia(session, vault, queuedPdf);
+    assert.equal(localCopy.kind, "pdf");
+    assert.match(localCopy.uri, /\.pdf$/);
+    assert.deepEqual(preview, pdfBytes);
+    await api.retryTallyMedia(session, vault, target);
+    assert.equal(pdfUploads, 0, "no PDF upload before the server advertises support");
+    assert.equal(count(), 1);
+    assert.equal((await api.queuedTallyMedia(session, vault, [target]))[0].local, "waiting");
+    pdfServer = true;
+    await api.retryTallyMedia(session, vault, target);
+    assert.equal(pdfUploads, 1);
+    assert.equal(count(), 0);
+    const display = await api.queryTallyMedia(session, vault, [target]);
+    assert.equal(display.attachments[1].kind, "pdf");
+    preview = undefined;
+    const remoteCopy = await api.previewTallyMedia(session, vault, display.attachments[1]);
+    assert.deepEqual(preview, pdfBytes);
+    assert.match(remoteCopy.uri, /\.pdf$/);
+    assert.deepEqual((await api.queryTallyMedia(session, vault, [target], "bill")).attachments, []);
     console.log(
-      "PASS attachment scope, upload bytes, deferred and duplicate saves, shared refusal and cancellation",
+      "PASS attachment scope, PDF privacy and previews, upload bytes, deferred and duplicate saves, shared refusal and cancellation",
     );
   } finally {
     sql.close();

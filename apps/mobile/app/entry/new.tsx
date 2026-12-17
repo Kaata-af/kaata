@@ -19,6 +19,26 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { Button } from "../../components/Button";
 import { EntryCalculator } from "../../components/EntryCalculator";
 import { EntryDateField } from "../../components/EntryDateField";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { GoldFeatureButton } from "../../components/GoldFeatureButton";
+import { TallyCashParty } from "../../components/TallyCashParty";
+import { TallyPartyPicker } from "../../components/TallyPartyPicker";
+import { billBookCopy } from "../../lib/bill-book-copy";
+import {
+  BILL_REFERENCE_LIMIT,
+  extraCopy,
+  splitTallyNote,
+  withBillReference,
+} from "../../lib/tally-extras";
+import {
+  confirmTallyTransfer,
+  reviewTallyTransfer,
+  transferDescription,
+  type TallyReview,
+} from "../../lib/tally-transfer";
+import { useTransactionAccess } from "../../lib/transactions";
+import { transferCopy } from "../../lib/transfer-copy";
+import { TransferError, type TransferAccount } from "../../lib/transfers";
 import { isMetal, receiptForTally } from "../../lib/receipt-method";
 import { usePro } from "../../lib/pro";
 import { proCopy } from "../../lib/pro-copy";
@@ -115,6 +135,9 @@ export default function EntryFormScreen({
 }: { editingEntry?: Entry; editPersonId?: string } = {}) {
   const router = useRouter();
   const gold = usePro();
+  const locale = getLocale();
+  const details = extraCopy[locale];
+  const transfer = transferCopy[locale];
   const isRTL = useIsRTL();
   const safeArea = useSafeAreaInsets();
   const { height: windowHeight, fontScale } = useWindowDimensions();
@@ -142,9 +165,20 @@ export default function EntryFormScreen({
     calculationResult.status === "valid" ||
     (calculationResult.status === "incomplete" && calculationResult.normalizedExpression === "");
   const amount = calculationResult.canApply ? calculationResult.amount : "";
-  const [note, setNote] = useState(editingEntry?.note ?? "");
+  const [initialNote] = useState(() => splitTallyNote(editingEntry?.note));
+  const [note, setNote] = useState(initialNote.text);
+  const [billNumber, setBillNumber] = useState(initialNote.bill);
+  const [cashChoice, setCashChoice] = useState<boolean | null>(null);
+  const [party, setParty] = useState<TransferAccount | null>(null);
+  const [choosingParty, setChoosingParty] = useState(false);
+  const [partyHint, setPartyHint] = useState(false);
+  const [review, setReview] = useState<TallyReview | null>(null);
+  const billField = useRef({ y: 0, height: 0 });
+  const noteField = useRef({ y: 0, height: 0 });
   const [media, setMedia] = useState<{ key: string; drafts: MediaDraft[]; audience: string }>({
-    key: "", drafts: [], audience: "",
+    key: "",
+    drafts: [],
+    audience: "",
   });
   const [mediaBusy, setMediaBusy] = useState(false);
   const [currency, setCurrency] = useState<string>(editingEntry?.currency ?? DEFAULT_CURRENCY);
@@ -176,12 +210,13 @@ export default function EntryFormScreen({
   );
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
   const moreOptionsRef = useRef(false);
+  const revealOptions = useRef(false);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const datePickerRef = useRef(false);
   const [calculatorAttempt, setCalculatorAttempt] = useState<UIAttempt | null>(null);
   const calculatorRef = useRef<UIAttempt | null>(null);
   const [calculatorHistory, setCalculatorHistory] = useState<CalculatorRecord[]>([]);
-  const activeField = useRef<"amount" | "note" | null>(null);
+  const activeField = useRef<"amount" | "note" | "bill" | null>(null);
   const amountSelectionIntent = useRef(false);
   const [nativeKeyboardOpen, setNativeKeyboardOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -259,7 +294,13 @@ export default function EntryFormScreen({
   };
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
-  const mediaKey = JSON.stringify([scope.vaultId, scope.accountId, scope.installId, personId, type]);
+  const mediaKey = JSON.stringify([
+    scope.vaultId,
+    scope.accountId,
+    scope.installId,
+    personId,
+    type,
+  ]);
   const stock = useStockSelection({
     scope: JSON.stringify([mediaKey, editingEntry?.id]),
     direction: type === "debt" ? "out" : "in",
@@ -268,18 +309,31 @@ export default function EntryFormScreen({
     entryId: editingEntry?.id,
   });
   const hasProducts = stock.lines.length > 0;
+  const cashAccess = useTransactionAccess(scope.vaultId);
+  const allowCash = cashAccess === true && !isMetal(currency) && !hasProducts;
+  const cash = allowCash && !party && (cashChoice ?? type === "payment");
+  const allowParty = !currentCurrencyLink && !editingEntry;
   const drafts = media.key === mediaKey ? media.drafts : [];
+  const hasEvidence = drafts.length > 0 || hasProducts;
   const draftsRef = useRef(media);
   draftsRef.current = media;
-  useEffect(() => () => {
-    const remaining = draftsRef.current;
-    if (remaining.key === mediaKey)
-      for (const file of remaining.drafts) discardDraft(file.uri);
-  }, [mediaKey]);
-  const audienceChanged = drafts.length > 0 && media.audience !== sharedAudience(currentCurrencyLink);
+  useEffect(
+    () => () => {
+      const remaining = draftsRef.current;
+      if (remaining.key === mediaKey) for (const file of remaining.drafts) discardDraft(file.uri);
+    },
+    [mediaKey],
+  );
+  const audienceChanged =
+    drafts.length > 0 && media.audience !== sharedAudience(currentCurrencyLink);
   // Note-only records have no financial entry id. Never silently drop a file.
-  const noteOnly =
-    !editingEntry && !drafts.length && !hasProducts && calculation.expression.trim() === "" && note.trim() !== "";
+  const canSaveNote =
+    !editingEntry && !drafts.length && !hasProducts && !party && !billNumber.trim();
+  const noteOnly = canSaveNote && calculation.expression.trim() === "" && note.trim() !== "";
+  const combinedNote = withBillReference(note, billNumber, initialNote.prefix ?? details.prefix);
+  const noteTooLong =
+    (combinedNote?.length ?? 0) > (party ? 420 : ENTRY_NOTE_MAX_LENGTH) &&
+    (!!billNumber.trim() || !!party);
   const isCurrent = (attempt: UIAttempt) =>
     mounted.current &&
     focused.current &&
@@ -365,6 +419,7 @@ export default function EntryFormScreen({
   }
 
   function cancelNoteReveal() {
+    revealOptions.current = false;
     noteScrollRequest.current = null;
     cancelNoteScrollFrame();
   }
@@ -390,9 +445,8 @@ export default function EntryFormScreen({
         if (!current()) return;
         // Consume before dispatch: late keyboard/layout events cannot restart it.
         noteScrollRequest.current = null;
-        scrollRef.current?.scrollToEnd({
-          animated: !getReducedMotion(),
-        });
+        if (moreOptionsRef.current) revealField(noteField.current);
+        else scrollRef.current?.scrollToEnd({ animated: !getReducedMotion() });
       });
       noteScrollFrame.current = layoutFrame;
     });
@@ -400,6 +454,8 @@ export default function EntryFormScreen({
   }
 
   function revealSaveError() {
+    if (activeField.current === "bill" && nativeKeyboardReady.current)
+      revealField({ y: billField.current.y, height: billField.current.height + 20 });
     if (activeField.current === "note" && saveErrorRef.current && saveErrorField.current)
       revealField(saveErrorField.current);
   }
@@ -487,6 +543,7 @@ export default function EntryFormScreen({
       setCalculatorAttempt(null);
       setCalculatorHistory([]);
       moreOptionsRef.current = false;
+      revealOptions.current = false;
       setMoreOptionsOpen(false);
       datePickerRef.current = false;
       setDatePickerOpen(false);
@@ -521,6 +578,9 @@ export default function EntryFormScreen({
           ]);
           if (attempt.vaultId && currencyScope.current !== currencyKey) {
             setEntryTimestamp(editingEntry?.created_at ?? null);
+            setBillNumber(initialNote.bill);
+            setCashChoice(null);
+            setParty(null);
             const [defaultCurrency] = await Promise.all([
               editingEntry
                 ? Promise.resolve(editingEntry.currency ?? DEFAULT_CURRENCY)
@@ -551,6 +611,11 @@ export default function EntryFormScreen({
       })();
       return () => {
         unsubscribe();
+        if (mounted.current) {
+          setReview(null);
+          setChoosingParty(false);
+          setPartyHint(false);
+        }
         focused.current = false;
         cancelNoteReveal();
         focusGeneration.current++;
@@ -587,10 +652,14 @@ export default function EntryFormScreen({
     };
   }, [loading, person, focusVersion, currencyWritable]);
 
-  async function onSave() {
+  async function onSave(confirmation?: TallyReview) {
     const attempt = { ...scope, focus: focusGeneration.current };
     if (
       savingRef.current ||
+      noteTooLong ||
+      (review !== null && confirmation !== review) ||
+      (confirmation && (!party || confirmation !== review)) ||
+      (party && (!allowParty || hasProducts || drafts.length > 0)) ||
       mediaBusy ||
       stock.invalid ||
       audienceChanged ||
@@ -605,7 +674,7 @@ export default function EntryFormScreen({
     const expression = calculationRef.current.expression;
     const result = evaluateCalculation(expression);
     const parsedAmount = result.canApply ? parseAmountInput(result.amount) : null;
-    const noteOnly = !editingEntry && !drafts.length && !hasProducts && expression.trim() === "" && note.trim() !== "";
+    const noteOnly = canSaveNote && expression.trim() === "" && note.trim() !== "";
     if (!noteOnly && metalLocked) {
       if (gold.ready) router.push("/pro");
       return;
@@ -614,7 +683,7 @@ export default function EntryFormScreen({
       setAmountError(t("entry.invalidAmount"));
       return;
     }
-    const savedNote = note.trim().slice(0, ENTRY_NOTE_MAX_LENGTH) || null;
+    const savedNote = combinedNote?.slice(0, ENTRY_NOTE_MAX_LENGTH) || null;
     const occurredAtMs = entryTimestamp ?? undefined;
     savingRef.current = true;
     setBusy(true);
@@ -707,7 +776,8 @@ export default function EntryFormScreen({
         return;
       }
       if (editingEntry) {
-        const updateStock = stock.dirty ||
+        const updateStock =
+          stock.dirty ||
           (hasProducts && occurredAtMs !== undefined && occurredAtMs !== editingEntry.created_at);
         // Edits preserve the stored classification, including unclassified
         // receipts. The store still handles changes to products or metals.
@@ -725,6 +795,44 @@ export default function EntryFormScreen({
         });
         return;
       }
+      if (party) {
+        if (currencyPermission) throw new TransferError("shared");
+        if (!gold.active) throw new TransferError("access");
+        if (!confirmation) {
+          Keyboard.dismiss();
+          const next = await reviewTallyTransfer(
+            session,
+            vaultId,
+            {
+              locale,
+              fromId: type === "debt" ? personId : party.id,
+              toId: type === "debt" ? party.id : personId,
+              fromAmount: parsedAmount,
+              toAmount: parsedAmount,
+              fromCurrency: currency,
+              toCurrency: currency,
+              occurredAtMs: occurredAtMs ?? Date.now(),
+              note: savedNote ?? "",
+            },
+            party,
+            person,
+          );
+          await present(() => setReview(next));
+          return;
+        }
+        const saved = await confirmTallyTransfer(session, vaultId, confirmation, () =>
+          isCurrent(attempt),
+        );
+        await present(() => {
+          setReview(null);
+          toast.push(
+            saved.pending ? transfer.pending : transfer.saved,
+            saved.pending ? "info" : "success",
+          );
+          router.back();
+        });
+        return;
+      }
       // createEntryDetailed routes a LINKED contact's tally to the mutual tab
       // (docs/mutual-tab-design.md §4.3) with no branching here; the only
       // extra it hands back is the D17 duplicate hint.
@@ -738,10 +846,22 @@ export default function EntryFormScreen({
         parsedAmount,
         savedNote,
         {
-          session, vaultId, occurredAtMs, currency,
+          session,
+          vaultId,
+          occurredAtMs,
+          currency,
           ...(attempt.type === "payment"
-            ? { receiptMethod: receiptForTally(attempt.type, currency, hasProducts, "cash") }
-            : {}),
+            ? {
+                receiptMethod: receiptForTally(
+                  attempt.type,
+                  currency,
+                  hasProducts,
+                  cashChoice === false ? "other" : "cash",
+                ),
+              }
+            : !hasProducts && !isMetal(currency) && (allowCash || cashChoice !== null)
+              ? { cash: cashChoice ?? false }
+              : {}),
           ...(attachments ? { media: attachments } : {}),
           ...(hasProducts ? { inventory: { stock: stock.lines } } : {}),
         },
@@ -819,6 +939,11 @@ export default function EntryFormScreen({
       // same generic "couldn't save" copy in both cases and assumes the
       // app is broken, when the real story is "you're now a viewer".
       if (err instanceof SessionChangedError || !isCurrent(attempt)) return;
+      if (party) {
+        setReview(null);
+        setSaveError(err instanceof TransferError ? transfer[err.code] : transfer.storage);
+        return;
+      }
       let errorKey: Parameters<typeof t>[0];
       if (err instanceof Error && err.name === "CreditMutationAdmissionError") {
         errorKey =
@@ -983,8 +1108,9 @@ export default function EntryFormScreen({
   }
 
   function toggleMoreOptions() {
-    if (!prepareForPicker()) return;
+    if (mediaBusy || !prepareForPicker()) return;
     moreOptionsRef.current = !moreOptionsRef.current;
+    revealOptions.current = moreOptionsRef.current;
     setMoreOptionsOpen(moreOptionsRef.current);
   }
 
@@ -1082,7 +1208,9 @@ export default function EntryFormScreen({
   }
 
   const noteKeyboardShown =
-    Platform.OS === "ios" && nativeKeyboardOpen && activeField.current === "note";
+    Platform.OS === "ios" &&
+    nativeKeyboardOpen &&
+    (activeField.current === "note" || activeField.current === "bill");
   const KeyboardFrame = Platform.OS === "android" ? AndroidKeyboardFrame : View;
   const saveBar = (
     <View
@@ -1095,16 +1223,23 @@ export default function EntryFormScreen({
       <Button
         label={
           metalLocked && !noteOnly
-            ? gold.ready ? proCopy().title : proCopy().checking
-            : t(noteOnly ? "tallyNotes.save" : editingEntry ? "entry.saveChanges" : "entry.save")
+            ? gold.ready
+              ? proCopy().title
+              : proCopy().checking
+            : party
+              ? transfer.review
+              : t(noteOnly ? "tallyNotes.save" : editingEntry ? "entry.saveChanges" : "entry.save")
         }
-        onPress={onSave}
+        onPress={() => onSave()}
         loading={busy}
         disabled={
           mediaBusy ||
+          noteTooLong ||
+          (!!party && !allowParty) ||
           stock.invalid ||
           audienceChanged ||
-          (!noteOnly && (!currencyWritable || (metalLocked ? !gold.ready : !calculationResult.canApply)))
+          (!noteOnly &&
+            (!currencyWritable || (metalLocked ? !gold.ready : !calculationResult.canApply)))
         }
         fullWidth
       />
@@ -1175,7 +1310,16 @@ export default function EntryFormScreen({
               alwaysBounceVertical={false}
               overScrollMode="never"
               automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-              onContentSizeChange={() => {
+              onContentSizeChange={(_, height) => {
+                if (revealOptions.current && moreOptionsOpen && isCurrent(renderAttempt)) {
+                  revealOptions.current = false;
+                  // Scroll just far enough to reveal the new controls. With a
+                  // long draft, keep the first option and toggle within reach.
+                  const top = noteField.current.y + noteField.current.height;
+                  const offset = Math.min(top, height - formViewport.current);
+                  if (offset > formScrollY.current && activeField.current === null)
+                    scrollRef.current?.scrollTo({ y: offset, animated: !getReducedMotion() });
+                }
                 revealSaveError();
               }}
               onScrollBeginDrag={cancelNoteReveal}
@@ -1258,7 +1402,7 @@ export default function EntryFormScreen({
                       onKeyPress={armAmountSelection}
                       onPressIn={() => {
                         armAmountSelection();
-                        if (activeField.current === "note") {
+                        if (activeField.current === "note" || activeField.current === "bill") {
                           noteRef.current?.blur();
                           Keyboard.dismiss();
                         }
@@ -1380,40 +1524,15 @@ export default function EntryFormScreen({
               </View>
 
               {metalLocked && !noteOnly && gold.ready && (
-                <Text style={[styles.calculationHint, textDir(isRTL)]}>{proCopy().metalRequired}</Text>
+                <Text style={[styles.calculationHint, textDir(isRTL)]}>
+                  {proCopy().metalRequired}
+                </Text>
               )}
-              {gold.active && isFineMetal(currency) && (
-                <MetalWeight
-                  key={JSON.stringify([renderAttempt, currency])}
-                  code={currency}
-                  amount={amount}
-                  disabled={busy || !currencyWritable || mediaBusy}
-                  onOpen={prepareForPicker}
-                  onApply={(value) => changeCalculation(calculatorDraft(value))}
-                />
-              )}
-              <StockPicker
-                selection={stock}
-                amount={calculation.expression}
-                changeAmount={(value) => changeCalculation(calculatorDraft(value))}
-                disabled={busy || !currencyWritable || mediaBusy}
-                shared={!!currentCurrencyLink}
-                onOpen={() => {
-                  cancelNoteReveal();
-                  if (initialFocusTimer.current !== null) {
-                    clearTimeout(initialFocusTimer.current);
-                    initialFocusTimer.current = null;
-                  }
-                  calculatorRef.current = null;
-                  setCalculatorAttempt(null);
-                  activeField.current = null;
-                  amountSelectionIntent.current = false;
-                  amountRef.current?.blur();
-                  noteRef.current?.blur();
-                  Keyboard.dismiss();
+              <View
+                onLayout={(event) => {
+                  noteField.current = event.nativeEvent.layout;
                 }}
-              />
-              <View>
+              >
                 <Text style={[styles.label, textDir(isRTL)]}>{t("entry.note.label")}</Text>
                 <TextInput
                   ref={noteRef}
@@ -1445,13 +1564,15 @@ export default function EntryFormScreen({
                   submitBehavior="newline"
                   scrollEnabled
                 />
-                {editingEntry || drafts.length || hasProducts ? null : (
+                {!canSaveNote ? null : (
                   <Text style={[styles.calculationHint, textDir(isRTL)]}>
                     {t("tallyNotes.blankAmountHint")}
                   </Text>
                 )}
                 {audienceChanged ? (
-                  <Text style={[styles.fieldError, textDir(isRTL)]}>{t("tab.history.changed")}</Text>
+                  <Text style={[styles.fieldError, textDir(isRTL)]}>
+                    {t("tab.history.changed")}
+                  </Text>
                 ) : drafts.length > 0 && !calculationResult.canApply ? (
                   <Text style={[styles.calculationHint, textDir(isRTL)]}>
                     {getLocale() === "fa"
@@ -1462,26 +1583,18 @@ export default function EntryFormScreen({
                   </Text>
                 ) : null}
               </View>
-              {!editingEntry ? (
-                <TallyMediaPicker
-                  key={mediaKey}
-                  drafts={drafts}
-                  onChange={(next) => setMedia({
-                    key: mediaKey,
-                    drafts: next,
-                    audience: drafts.length ? media.audience : sharedAudience(currentCurrencyLink),
-                  })}
-                  onBusyChange={setMediaBusy}
-                  disabled={busy || !currencyWritable}
-                  shared={!!currentCurrencyLink}
-                />
-              ) : null}
+
+              {noteTooLong && (
+                <Text accessibilityRole="alert" style={[styles.fieldError, textDir(isRTL)]}>
+                  {party && !billNumber.trim() ? transfer.noteLimit : details.tooLong}
+                </Text>
+              )}
               <Pressable
                 testID="entry-more-options"
                 accessibilityRole="button"
                 accessibilityLabel={t(moreOptionsOpen ? "entry.more.hide" : "entry.more.show")}
-                accessibilityState={{ expanded: moreOptionsOpen, disabled: busy }}
-                disabled={busy}
+                accessibilityState={{ expanded: moreOptionsOpen, disabled: busy || mediaBusy }}
+                disabled={busy || mediaBusy}
                 onPress={toggleMoreOptions}
                 style={({ pressed }) => [
                   styles.moreOptions,
@@ -1490,32 +1603,165 @@ export default function EntryFormScreen({
                   busy && { opacity: 0.4 },
                 ]}
               >
-                {!moreOptionsOpen ? (
-                  <Text style={[styles.moreOptionsText, textDir(isRTL)]}>{t("entry.more.show")}</Text>
-                ) : null}
+                <Text style={[styles.moreOptionsText, textDir(isRTL)]}>
+                  {t(moreOptionsOpen ? "entry.more.hide" : "entry.more.show")}
+                </Text>
                 <Ionicons
                   name={moreOptionsOpen ? "chevron-up" : "chevron-down"}
                   size={16}
                   color={colors.textSubtle}
                 />
               </Pressable>
+
               {moreOptionsOpen ? (
-                <EntryDateField
-                  value={entryTimestamp ?? Date.now()}
-                  expanded={datePickerOpen}
-                  disabled={busy}
-                  onToggle={toggleDatePicker}
-                  onChange={(timestamp) => {
-                    if (
-                      savingRef.current ||
-                      !isCurrent(renderAttempt) ||
-                      !moreOptionsRef.current ||
-                      !datePickerRef.current
-                    )
-                      return;
-                    setEntryTimestamp(timestamp);
-                  }}
-                />
+                <>
+                  {!editingEntry && (
+                    <TallyCashParty
+                      allowCash={allowCash}
+                      cash={cash}
+                      incoming={type === "payment"}
+                      allowParty={allowParty}
+                      party={party}
+                      gold={gold.active}
+                      disabled={busy || mediaBusy || !currencyWritable || !gold.ready}
+                      onCash={(next) => {
+                        if (!prepareForPicker()) return;
+                        setPartyHint(false);
+                        setParty(null);
+                        setCashChoice(next);
+                        setSaveError(null);
+                      }}
+                      onClear={() => {
+                        if (!prepareForPicker()) return;
+                        setParty(null);
+                        setSaveError(null);
+                      }}
+                      onParty={() => {
+                        if (!prepareForPicker()) return;
+                        if (!gold.active) return router.push("/pro");
+                        if (hasEvidence) return setPartyHint(true);
+                        setPartyHint(false);
+                        setSaveError(null);
+                        setChoosingParty(true);
+                      }}
+                    />
+                  )}
+                  {partyHint && hasEvidence && allowParty && (
+                    <Text
+                      accessibilityRole="alert"
+                      style={[styles.calculationHint, textDir(isRTL)]}
+                    >
+                      {details.transferOnly}
+                    </Text>
+                  )}
+                  {party && !allowParty ? (
+                    <Text accessibilityRole="alert" style={[styles.fieldError, textDir(isRTL)]}>
+                      {transfer.shared}
+                    </Text>
+                  ) : null}
+                  {gold.active && isFineMetal(currency) && (
+                    <MetalWeight
+                      key={JSON.stringify([renderAttempt, currency])}
+                      code={currency}
+                      amount={amount}
+                      disabled={busy || !currencyWritable || mediaBusy}
+                      onOpen={prepareForPicker}
+                      onApply={(value) => changeCalculation(calculatorDraft(value))}
+                    />
+                  )}
+
+                  {!party &&
+                    (!gold.active && !hasProducts && !stock.dirty ? (
+                      <GoldFeatureButton
+                        icon="cube-outline"
+                        label={billBookCopy[locale].addItem}
+                        disabled={busy || mediaBusy || !currencyWritable || !gold.ready}
+                        onPress={() => {
+                          if (prepareForPicker()) router.push("/pro");
+                        }}
+                      />
+                    ) : (
+                      <StockPicker
+                        selection={stock}
+                        amount={calculation.expression}
+                        changeAmount={(value) => changeCalculation(calculatorDraft(value))}
+                        disabled={busy || !currencyWritable || mediaBusy}
+                        shared={!!currentCurrencyLink}
+                        onOpen={prepareForPicker}
+                        addLabel={billBookCopy[locale].addItem}
+                      />
+                    ))}
+                  {!editingEntry && !party ? (
+                    <TallyMediaPicker
+                      key={mediaKey}
+                      drafts={drafts}
+                      onChange={(next) =>
+                        setMedia({
+                          key: mediaKey,
+                          drafts: next,
+                          audience: drafts.length
+                            ? media.audience
+                            : sharedAudience(currentCurrencyLink),
+                        })
+                      }
+                      onBusyChange={setMediaBusy}
+                      disabled={busy || !currencyWritable}
+                      shared={!!currentCurrencyLink}
+                    />
+                  ) : null}
+
+                  <View
+                    style={[styles.billRow, rowDir(isRTL)]}
+                    onLayout={(event) => {
+                      billField.current = event.nativeEvent.layout;
+                    }}
+                  >
+                    <Ionicons name="receipt-outline" size={19} color={colors.textSubtle} />
+                    <TextInput
+                      testID="entry-bill-number"
+                      style={[styles.billInput, textDir(isRTL)]}
+                      placeholder={details.bill}
+                      accessibilityLabel={details.bill}
+                      placeholderTextColor={colors.textSubtle}
+                      value={billNumber}
+                      editable={!busy && !mediaBusy && currencyWritable}
+                      onChangeText={(value) => setBillNumber(value.replace(/[\r\n\u0000]/g, ""))}
+                      maxLength={BILL_REFERENCE_LIMIT}
+                      autoCorrect={false}
+                      autoCapitalize="none"
+                      returnKeyType="done"
+                      onFocus={() => {
+                        cancelNoteReveal();
+                        activeField.current = "bill";
+                        calculatorRef.current = null;
+                        setCalculatorAttempt(null);
+                        datePickerRef.current = false;
+                        setDatePickerOpen(false);
+                        if (nativeKeyboardReady.current) revealSaveError();
+                      }}
+                      onBlur={() => {
+                        if (activeField.current === "bill") activeField.current = null;
+                      }}
+                      inputAccessoryViewID={Platform.OS === "ios" ? noteAccessoryId : undefined}
+                    />
+                  </View>
+                  <EntryDateField
+                    value={entryTimestamp ?? Date.now()}
+                    expanded={datePickerOpen}
+                    disabled={busy || mediaBusy}
+                    onToggle={toggleDatePicker}
+                    onChange={(timestamp) => {
+                      if (
+                        savingRef.current ||
+                        !isCurrent(renderAttempt) ||
+                        !moreOptionsRef.current ||
+                        !datePickerRef.current
+                      )
+                        return;
+                      setEntryTimestamp(timestamp);
+                    }}
+                  />
+                </>
               ) : null}
               {saveError ? (
                 <Text
@@ -1594,6 +1840,32 @@ export default function EntryFormScreen({
           </View>
         </View>
       </KeyboardFrame>
+      {choosingParty && scope.vaultId && allowParty && gold.active && (
+        <TallyPartyPicker
+          vault={scope.vaultId}
+          personId={personId}
+          currency={currency}
+          selectedId={party?.id}
+          onClose={() => setChoosingParty(false)}
+          onPick={(next) => {
+            if (!isCurrent(renderAttempt) || savingRef.current) return;
+            setParty(next);
+            setChoosingParty(false);
+          }}
+        />
+      )}
+      {review && (
+        <ConfirmDialog
+          visible
+          title={transfer.review}
+          description={transferDescription(review)}
+          confirmLabel={transfer.confirm}
+          onConfirm={() => onSave(review)}
+          onCancel={() => {
+            if (!savingRef.current) setReview(null);
+          }}
+        />
+      )}
       {/* Mount before Note is focused so UIKit can attach it to that input.
           Only Save is in the accessory; the multiline Note stays in the form.
           UIKit keeps this toolbar above every native keyboard frame. */}
@@ -1661,6 +1933,16 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 8,
   },
+  billRow: {
+    minHeight: TOUCH_MIN + 4,
+    alignItems: "center",
+    paddingHorizontal: 12,
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    borderColor: colors.borderDefault,
+  },
+  billInput: { flex: 1, minHeight: TOUCH_MIN, ...typography.label, color: colors.textDefault },
   moreOptionsText: {
     ...typography.bodySm,
     fontFamily: fonts.sansMedium,

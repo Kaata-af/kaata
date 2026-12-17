@@ -272,7 +272,7 @@ export function preparePrivateEntry(args: PrivateEntryInput): EntryCreatedEvent 
 
 export async function appendEntryCreated(args: PrivateEntryInput & {
   media?: import("./tally-media").PreparedMedia;
-  saveStock?: (tx:SQLiteTx,id:string,kind:"private",ms:number,eventId:string)=>Promise<void>;
+  saveBookDetails?: (tx: SQLiteTx, id: string, kind: "private", ms: number, eventId: string) => Promise<void>;
 }): Promise<{ event_id: string; entry_id: string; pending_admission?: boolean }> {
   const event = preparePrivateEntry(args);
   const { event_id: eventId, target_id: entryId } = event;
@@ -286,9 +286,9 @@ export async function appendEntryCreated(args: PrivateEntryInput & {
 
   const result = await applyEvent(event, {
     origin: "local",
-    onLocalAdmission: (args.media || args.saveStock) && (async (tx) => {
+    onLocalAdmission: (args.media || args.saveBookDetails) && (async (tx) => {
       await args.media?.(tx,vaultId,entryId,null);
-      await args.saveStock?.(tx,entryId,"private",occurredAtMs,eventId);
+      await args.saveBookDetails?.(tx, entryId, "private", occurredAtMs, eventId);
     }),
     preflightAbort: async (tx) => {
       const latestBoundary = await assertPrivateGroupWrite(args.relationshipId, vaultId, tx);

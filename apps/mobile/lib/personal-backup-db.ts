@@ -55,6 +55,7 @@ const TALLY_NOTE_NUMBERS_SCHEMA = "053_tally_note_number";
 const SHARED_INVITATION_DECLINE_SCHEMA = "054_shared_invitation_decline";
 const SHARED_TAB_BINDINGS_SCHEMA = "055_shared_tab_bindings";
 const TALLY_MEDIA_SCHEMA = "056_tally_media_outbox";
+const TALLY_PDF_SCHEMA = "062_tally_pdf";
 const TRANSACTION_SCHEMA = "057_book_transactions";
 const INVENTORY_SCHEMA = "058_book_inventory";
 const TRANSFER_SCHEMA = "059_customer_transfers";
@@ -377,6 +378,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasTransfers = migrations.some((row) => row.name === TRANSFER_SCHEMA);
   const hasReceipts = migrations.some((row) => row.name === RECEIPT_SCHEMA);
   const hasCash = migrations.some((row) => row.name === CASH_SCHEMA);
+  const hasPdf = migrations.some((row) => row.name === TALLY_PDF_SCHEMA);
   const expectedMigrations =
     51 +
     [
@@ -390,6 +392,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasTransfers,
       hasReceipts,
       hasCash,
+      hasPdf,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -403,6 +406,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasTransfers && !hasInventory) ||
     (hasReceipts && !hasTransfers) ||
     (hasCash && !hasReceipts) ||
+    (hasPdf && !hasCash) ||
     names.has("book_cashbook") !== hasCash ||
     names.has("book_inventory") !== hasInventory ||
     names.has("book_transactions") !== hasTransactions ||
@@ -486,7 +490,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasInventory || name !== INVENTORY_SCHEMA)
           .filter((name) => hasTransfers || name !== TRANSFER_SCHEMA)
           .filter((name) => hasReceipts || name !== RECEIPT_SCHEMA)
-          .filter((name) => hasCash || name !== CASH_SCHEMA),
+          .filter((name) => hasCash || name !== CASH_SCHEMA)
+          .filter((name) => hasPdf || name !== TALLY_PDF_SCHEMA),
       )
     )
       fail("unsupported");
@@ -504,6 +509,12 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       const prior = known.find((r) => r.name === item.name && r.type === item.type);
       if (!prior) fail("unsupported");
       let expectedSQL = normalizedSQL(prior.sql);
+      if (item.name === "tally_media_outbox" && !hasPdf) {
+        expectedSQL = expectedSQL.replace(
+          normalizedSQL("CHECK(kind IN ('image','voice','pdf'))"),
+          normalizedSQL("CHECK(kind IN ('image','voice'))"),
+        );
+      }
       if (compareLegacyBindings) {
         // Reverse only migration 055's known structural changes. All other
         // constraints, expressions and trigger bodies still compare exactly.

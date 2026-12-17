@@ -6,10 +6,11 @@ import (
 	"image/jpeg"
 	"math/bits"
 	"mime"
+	"regexp"
+	"strconv"
 )
 
-// Only accept the containers produced by Kaata's photo and audio controls.
-// Check the actual image/track and size before storing any MIME declaration.
+// Check the declared file type and size against the bytes before storage.
 // No arbitrary filename, browser-provided URL, or path is persisted.
 func validateTallyMedia(header string, data []byte) string {
 	contentType, _, err := mime.ParseMediaType(header)
@@ -33,10 +34,48 @@ func validateTallyMedia(header string, data []byte) string {
 		if !opusFile(data) {
 			return ""
 		}
+	case "application/pdf":
+		if !pdfFile(data) {
+			return ""
+		}
 	default:
 		return ""
 	}
 	return contentType
+}
+
+var (
+	pdfHeader = regexp.MustCompile(`^%PDF-(1\.[0-7]|2\.0)[\r\n]`)
+	pdfEnd    = regexp.MustCompile(`^startxref\s+([0-9]{1,10})\s+%%EOF[\s\x00]*$`)
+	pdfTable  = regexp.MustCompile(`^xref\s+[0-9]+\s+[0-9]+\s`)
+	pdfStream = regexp.MustCompile(`^[0-9]+\s+[0-9]+\s+obj\s*<<`)
+)
+
+// Check the PDF envelope and the final cross-reference offset. Older PDFs
+// use a table and trailer, newer ones can use a cross-reference stream.
+// Do not expand streams or render untrusted documents on the server.
+func pdfFile(data []byte) bool {
+	if !pdfHeader.Match(data) {
+		return false
+	}
+	end := bytes.LastIndex(data, []byte("startxref"))
+	if end < 0 {
+		return false
+	}
+	match := pdfEnd.FindSubmatch(data[end:])
+	if match == nil {
+		return false
+	}
+	offset, err := strconv.Atoi(string(match[1]))
+	if err != nil || offset < 9 || offset >= end {
+		return false
+	}
+	xref := data[offset:end]
+	if pdfTable.Match(xref) {
+		return bytes.Contains(xref, []byte("trailer"))
+	}
+	dict, _, stream := bytes.Cut(xref, []byte("stream"))
+	return stream && pdfStream.Match(dict) && bytes.Contains(dict, []byte("/XRef"))
 }
 
 // ISO BMFF boxes have a 32-bit size, an extended 64-bit size, or extend

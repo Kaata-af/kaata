@@ -30,7 +30,7 @@ separately. Review unsynced transaction changes after restoring a backup.
 Inventory shows the stock on this phone, including pending sales and purchases.
 Negative counts need review. Prices are per unit in the product's currency.
 
-This ZIP excludes photos and voice notes. They sync separately in Kaata.
+This ZIP excludes photos, PDFs and voice notes. They sync separately in Kaata.
 Finish uploading pending attachments before you reset or replace your phone.
 
 Kaata.sqlite3 is the complete sanitized database. It can be opened with any

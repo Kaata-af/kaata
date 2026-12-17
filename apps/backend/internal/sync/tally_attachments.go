@@ -46,6 +46,7 @@ type attachmentIndex struct {
 	Attachments        []attachmentInfo `json:"attachments"`
 	WritablePrivateIDs []string         `json:"writable_private_ids"`
 	WritableSharedIDs  []string         `json:"writable_shared_ids"`
+	SupportsPDF        bool             `json:"supports_pdf,omitempty"`
 }
 
 type attachmentQuery struct {
@@ -68,6 +69,7 @@ type mediaRequest struct {
 	method, id             string
 	target                 tallyRef
 	ids                    attachmentQuery
+	includePDF             bool
 	contentType            string
 	data                   []byte
 	changed                bool
@@ -96,6 +98,9 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, 400, "invalid attachment query")
 			return
 		}
+		// Older clients reject the entire list on an unknown file kind.
+		// Opt in via the URL so new clients can still query older servers.
+		req.includePDF = !req.ids.BillReview && r.URL.Query().Get("include_pdf") == "true"
 		count := len(req.ids.Private) + len(req.ids.Shared)
 		if count > maxBillReviewBatch || (!req.ids.BillReview && (len(raw) > 16<<10 || count > maxAttachmentBatch)) {
 			httpx.Error(w, 400, "invalid attachment query")
@@ -126,7 +131,7 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 		// Gate before buffering or decoding a potentially large upload. Normal
 		// seat/entry permissions still apply. Reading and removing stay free.
 		if err := gold.Require(r.Context(), h.svc.pool, req.account); errors.Is(err, gold.ErrRequired) {
-			httpx.ErrorCode(w, 403, gold.RequiredCode, "Kaata Gold is required to upload photos and voice notes")
+			httpx.ErrorCode(w, 403, gold.RequiredCode, "Kaata Gold is required to upload photos, PDFs and voice notes")
 			return
 		} else if err != nil {
 			httpx.ErrorCode(w, 503, "pro_unavailable", "Could not check Kaata Gold")
@@ -144,7 +149,7 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 		}
 		req.contentType = validateTallyMedia(r.Header.Get("Content-Type"), data)
 		if req.contentType == "" {
-			httpx.ErrorCode(w, 415, "invalid_attachment", "expected a JPEG photo or AAC/Opus recording")
+			httpx.ErrorCode(w, 415, "invalid_attachment", "expected a JPEG photo, PDF or AAC/Opus recording")
 			return
 		}
 		req.data = data
@@ -166,6 +171,9 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", req.contentType)
 		w.Header().Set("Content-Length", strconv.Itoa(len(req.data)))
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		if req.contentType == "application/pdf" {
+			w.Header().Set("Content-Disposition", `attachment; filename="tally.pdf"`)
+		}
 		_, _ = w.Write(req.data)
 	case r.Method == http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
@@ -325,14 +333,18 @@ func (r *mediaRequest) sharedTargets(ctx context.Context, tx pgx.Tx, out map[tal
 
 func infoForAttachment(ref tallyRef, id, contentType string, size int, canDelete bool) attachmentInfo {
 	kind := "voice"
-	if contentType == "image/jpeg" {
+	switch contentType {
+	case "image/jpeg":
 		kind = "image"
+	case "application/pdf":
+		kind = "pdf"
 	}
 	return attachmentInfo{ID: id, EntryID: ref.id, Scope: ref.scope, Kind: kind, ContentType: contentType, ByteSize: size, CanDelete: canDelete}
 }
 
 func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRef]mediaTarget) (attachmentIndex, error) {
 	result := attachmentIndex{Attachments: []attachmentInfo{}, WritablePrivateIDs: []string{}, WritableSharedIDs: []string{}}
+	result.SupportsPDF = r.includePDF
 	var private, shared []string
 	for ref, target := range targets {
 		if ref.scope == "private" {
@@ -364,7 +376,7 @@ func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRe
 			return result, err
 		}
 		target, ok := targets[ref]
-		if !ok {
+		if !ok || (mime == "application/pdf" && !r.includePDF) {
 			continue
 		}
 		result.Attachments = append(result.Attachments, infoForAttachment(ref, id, mime, size, target.write && (target.edit || own)))
@@ -420,15 +432,24 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget) 
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
+		// One document and one recording are independent of the four photos.
+		// Both audio containers consume the same recording slot.
+		types, limit := []string{r.contentType}, 1
+		switch info.Kind {
+		case "voice":
+			types = []string{"audio/mp4", "audio/webm"}
+		case "image":
+			limit = 4
+		}
 		var used int64
 		var count int
 		if err = tx.QueryRow(ctx, `SELECT
    (SELECT COALESCE(SUM(byte_size),0) FROM tally_attachments WHERE vault_id=$1::uuid AND removed_at IS NULL),
    (SELECT COUNT(*) FROM tally_attachments WHERE (private_event_id=$2::uuid OR shared_entry_id=$3::uuid)
-     AND (content_type='image/jpeg')=$4 AND removed_at IS NULL)`, r.vault, private, shared, info.Kind == "image").Scan(&used, &count); err != nil {
+     AND content_type=ANY($4::text[]) AND removed_at IS NULL)`, r.vault, private, shared, types).Scan(&used, &count); err != nil {
 			return nil, err
 		}
-		if used+int64(len(r.data)) > maxBookMedia || count >= 4 || (info.Kind == "voice" && count > 0) {
+		if used+int64(len(r.data)) > maxBookMedia || count >= limit {
 			return nil, errMediaLimit
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO tally_attachments(id,vault_id,entry_id,uploader_id,private_event_id,shared_entry_id,content_type,byte_size,media)

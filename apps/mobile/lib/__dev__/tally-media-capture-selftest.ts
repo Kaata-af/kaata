@@ -1,12 +1,150 @@
 import assert from "node:assert/strict";
-import { compileUI } from "./ui-fixture";
+import { PDFDocument } from "pdf-lib";
+import { isTallyPdf } from "../tally-media-format";
+import type { MediaDraft } from "../tally-media";
+import { compileUI, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+
+async function picker() {
+  const hooks = uiHooks();
+  const pro = { ready: true, active: false };
+  const pushes: string[] = [];
+  const busy: boolean[] = [];
+  const viewers: unknown[][] = [];
+  const file = {
+    uri: "file:///cache/doc.pdf",
+    id: "pdf",
+    kind: "pdf",
+    content_type: "application/pdf",
+  };
+  const platform = { OS: "android" };
+  let locked = false;
+  const runtime = (type: any, props: any) =>
+    typeof type === "function" ? type(props) : jsx(type, props);
+  const shared = {
+    "react/jsx-runtime": { jsx: runtime, jsxs: runtime },
+    "react-native": {
+      AppState: { currentState: "active" },
+      Keyboard: { dismiss() {} },
+      Platform: platform,
+      Pressable: "Pressable",
+      StyleSheet: { create: (s: unknown) => s },
+      Text: "Text",
+      View: "View",
+    },
+    "@expo/vector-icons": { Ionicons: "Ionicons" },
+    "../lib/colors": require("../colors"),
+    "../lib/direction": { rowDir: () => ({}), textDir: () => ({}), useIsRTL: () => false },
+    "../lib/pro-copy": compileUI("../pro-copy", { "./i18n": { getLocale: () => "en" } }),
+    "../lib/tokens": { radius: {}, space: {}, TOUCH_MIN: 44, typography: {} },
+  };
+  const { TallyMediaPicker } = compileUI("../../components/TallyMediaPicker", {
+    ...shared,
+    react: hooks.react,
+    "react-native-safe-area-context": {},
+    "react-native-gesture-handler": {},
+    "react-native-reanimated": {},
+    "expo-file-system": {
+      File: class {
+        contentUri = "content://cache/doc.pdf";
+      },
+    },
+    "expo-intent-launcher": { startActivityAsync: async (...a: unknown[]) => viewers.push(a) },
+    "expo-sharing": { shareAsync: async (...a: unknown[]) => viewers.push(a) },
+    "expo-modules-core": { requireOptionalNativeModule: () => true },
+    "expo-router": {
+      useRouter: () => ({ push: (path: string) => pushes.push(path) }),
+      useFocusEffect: (fn: () => void) => hooks.react.useEffect(fn, [fn]),
+    },
+    "../lib/pro": { usePro: () => pro },
+    "../lib/i18n": { getLocale: () => "en", t: (v: string) => v },
+    "../lib/tally-media-capture": { pickPdf: async () => [file] },
+    "../lib/app-lock-privacy": { getAppLockPrivacy: () => locked },
+    "./ProtectedModal": {},
+    "./GoldFeatureButton": compileUI("../../components/GoldFeatureButton", shared),
+  });
+  let drafts: MediaDraft[] = [];
+  let allowPdf = false;
+  const buttons = () =>
+    nodes(
+      hooks.render(() =>
+        TallyMediaPicker({
+          drafts,
+          allowPdf,
+          onChange: (next: MediaDraft[]) => {
+            drafts = next;
+          },
+          onBusyChange: (flag: boolean) => busy.push(flag),
+        }),
+      ),
+    )
+      .filter((node) => node.type === "Pressable")
+      .map((n) => n.props);
+  const [offer] = buttons();
+  assert.match(offer.accessibilityLabel, /Photos, PDF & voice notes · Kaata Gold/);
+  offer.onPress();
+  assert.deepEqual(pushes, ["/pro"]);
+  pro.active = true;
+  assert.deepEqual(
+    buttons().map((b) => b.accessibilityLabel),
+    ["Camera", "Photos", "Audio"],
+  );
+  allowPdf = true;
+  buttons()
+    .find((b) => b.accessibilityLabel === "PDF")!
+    .onPress();
+  await settleUI();
+  assert.deepEqual(drafts, [file]);
+  assert.deepEqual(busy, [true, false]);
+  assert.equal(
+    buttons().some((b) => b.accessibilityLabel === "PDF"),
+    false,
+  );
+  const open = () =>
+    buttons()
+      .find((b) => b.accessibilityLabel === "Open PDF")!
+      .onPress();
+  locked = true;
+  open();
+  await settleUI();
+  assert.deepEqual(viewers, [], "never hand a document off while locked");
+  locked = false;
+  open();
+  await settleUI();
+  assert.deepEqual(viewers.pop(), [
+    "android.intent.action.VIEW",
+    { type: "application/pdf", data: "content://cache/doc.pdf", flags: 1 },
+  ]);
+  platform.OS = "ios";
+  open();
+  await settleUI();
+  assert.deepEqual(viewers.pop(), [
+    file.uri,
+    { mimeType: "application/pdf", UTI: "com.adobe.pdf" },
+  ]);
+  hooks.unmount();
+}
 
 async function main() {
+  await picker();
   let supported = false;
   let permission = false;
   let sequence = 0;
   let requests = 0;
   let index = 0;
+  const receipt = await PDFDocument.create();
+  receipt.addPage();
+  const pdf = await receipt.save();
+  assert.ok(isTallyPdf(pdf), "xref stream");
+  assert.ok(isTallyPdf(await receipt.save({ useObjectStreams: false })), "xref table");
+  for (const input of [
+    "",
+    "%PDF-1.7\n",
+    "%PDF-1.7\nxref\nstartxref\n9999\n%%EOF",
+    "%PDF-1.7\nxref\nstartxref\n9\n%%EOF\njunk",
+    "%PDF-1.7\nwrong\nstartxref\n9\n%%EOF",
+  ])
+    assert.equal(isTallyPdf(Buffer.from(input)), false);
+  let pdfUri = "";
   const sizes = new Map<string, number>([
     ["file:///pictures/photo.heic", 8_000_000],
     ["file:///cache/camera.jpg", 500_000],
@@ -15,6 +153,19 @@ async function main() {
     ["file:///cache/large.m4a", 4 * 1024 * 1024 + 1],
   ]);
   const capture = compileUI("../tally-media-capture", {
+    "./tally-media-format": require("../tally-media-format"),
+    "expo-document-picker": {
+      getDocumentAsync: async (options: unknown) => {
+        assert.deepEqual(options, {
+          type: "application/pdf",
+          multiple: false,
+          copyToCacheDirectory: true,
+        });
+        return pdfUri
+          ? { canceled: false, assets: [{ uri: pdfUri, name: "Original.pdf" }] }
+          : { canceled: true };
+      },
+    },
     "expo-crypto": { randomUUID: () => String(++sequence) },
     "expo-file-system": {
       File: class {
@@ -24,6 +175,9 @@ async function main() {
         }
         get size() {
           return sizes.get(this.uri) ?? 0;
+        }
+        async bytes() {
+          return this.uri.endsWith("receipt.pdf") ? pdf : new Uint8Array(10);
         }
         delete() {
           sizes.delete(this.uri);
@@ -73,6 +227,7 @@ async function main() {
   assert.equal(await capture.microphone(), "update");
   assert.equal(requests, 0, "An old iOS build has no mic purpose string");
   assert.equal(await capture.photos(false, 2, current), "update");
+  assert.equal(await capture.pickPdf(current), "update");
   supported = true;
   assert.equal(await capture.microphone(), "microphone");
   assert.equal(await capture.photos(true, 1, current), "camera");
@@ -96,6 +251,38 @@ async function main() {
   for (const name of ["missing", "empty", "large"])
     assert.throws(() => capture.voiceDraft("file:///cache/" + name + ".m4a"));
 
+  assert.deepEqual(await capture.pickPdf(current), [], "cancel returns no drafts");
+  pdfUri = "file:///cache/receipt.pdf";
+  sizes.set(pdfUri, pdf.length);
+  const [draft] = await capture.pickPdf(current);
+  assert.deepEqual(draft, {
+    id: String(sequence),
+    uri: pdfUri,
+    kind: "pdf",
+    content_type: "application/pdf",
+  });
+  assert.ok(sizes.has(pdfUri));
+  capture.discardDraft(draft.uri);
+  assert.ok(!sizes.has(pdfUri));
+  pdfUri = "file:///cache/fake.pdf";
+  sizes.set(pdfUri, 100);
+  assert.equal(await capture.pickPdf(current), "pdf");
+  assert.ok(!sizes.has(pdfUri), "invalid picker copy discarded");
+  pdfUri = "file:///cache/tooLarge.pdf";
+  sizes.set(pdfUri, 4 * 1024 * 1024 + 1);
+  assert.equal(await capture.pickPdf(current), "pdfSize");
+  assert.ok(!sizes.has(pdfUri), "oversized document discarded");
+  pdfUri = "file:///cache/late.pdf";
+  sizes.set(pdfUri, 10);
+  let live = true;
+  const late = capture.pickPdf(() => {
+    const allowed = live;
+    live = false;
+    return allowed;
+  });
+  assert.deepEqual(await late, []);
+  assert.ok(!sizes.has(pdfUri), "a late document is discarded when the editor closes");
+
   const modes: boolean[] = [];
   const audio = {
     setAudioModeAsync: async ({ allowsRecording }: any) => modes.push(allowsRecording),
@@ -112,7 +299,9 @@ async function main() {
   assert.deepEqual(modes, [false, true], "a stale player cannot reset the recording mode");
   capture.endVoice(audio, recording);
   assert.deepEqual(modes, [false, true, false]);
-  console.log("PASS tally media capture guards, JPEG normalization and voice session ownership");
+  console.log(
+    "PASS tally media capture guards, PDF validation, JPEG normalization and voice session ownership",
+  );
 }
 
 void main().catch((error) => {

@@ -3956,6 +3956,35 @@ async function main(): Promise<void> {
     assert.equal((await db.getEntry(debt.entry_id))?.receipt_method, null);
   });
 
+  await test("the cash switch belongs to the same save as a private or shared tally", async () => {
+    const marks: unknown[][] = [];
+    stub("../cash-book-store", {
+      saveOutgoingCash: async (tx: SQLiteTx, vault: string, _session: unknown, ...details: unknown[]) => {
+        assert.equal(tx, sqlite);
+        assert.equal(fixture.inTransaction, true);
+        assert.equal(vault, VAULT);
+        marks.push(details);
+      },
+    });
+    for (const cash of [true, false]) {
+      const received = await db.createEntryDetailed(CONTACT, "payment", 15, null, { cash });
+      assert.equal((await db.getEntry(received.entry_id))?.receipt_method, cash ? "cash" : "other");
+    }
+    const options = { occurredAtMs: 2_500, cash: true, currency: "AFN" };
+    const loan = await db.createEntryDetailed(CONTACT, "debt", 3.29, null, options);
+    assert.equal((await db.getEntry(loan.entry_id))?.receipt_method, null);
+    await tabsDb.upsertTabLink(link());
+    server.parties.b.joined_at_ms = 2_000;
+    net.connected = false;
+    const credit = await db.createEntryDetailed(CONTACT, "debt", 2, null, { ...options, cash: false });
+    const payload = JSON.parse((await tabsDb.listDueTabOps(TAB))[0].payload);
+    assert.equal(payload.receipt_method, undefined, "the sender cannot classify a peer's receipt");
+    assert.deepEqual(marks, [
+      ["private", loan.entry_id, 2_500, "AFN", 3.29, true],
+      ["shared", credit.entry_id, 2_500, "AFN", 2, false],
+    ]);
+  });
+
   await test("shared receipts keep their method from optimistic save through acknowledgement and full refresh", async () => {
     await tabsDb.upsertTabLink(link());
     server.parties.b.joined_at_ms = 2_000;

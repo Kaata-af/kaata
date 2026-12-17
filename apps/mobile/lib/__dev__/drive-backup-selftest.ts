@@ -67,7 +67,7 @@ async function main() {
     assert.doesNotMatch(strFromU8(members["Transactions.csv"]), /removed/);
     assert.match(strFromU8(members["Inventory.csv"]), /"Flour","F","Food","kg",7.25,1,"AFN",50,44/);
     assert.match(strFromU8(members["Read me.txt"]), /unencrypted/);
-    assert.match(strFromU8(members["Read me.txt"]), /excludes photos and voice notes/);
+    assert.match(strFromU8(members["Read me.txt"]), /excludes photos, PDFs and voice notes/);
     const rawDb = new Database(Buffer.from(members["Kaata.sqlite3"]));
     try {
       assert.deepEqual(rawDb.prepare("SELECT amount_afn FROM entries WHERE id='private'").get(), {

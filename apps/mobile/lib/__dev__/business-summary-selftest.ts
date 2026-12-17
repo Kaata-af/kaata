@@ -174,6 +174,7 @@ async function run() {
   });
   const cashStore = compileUI("../cash-book-store", {
     "expo-crypto": { randomUUID },
+    "./money": require("../money"),
     "./cash-book-model": require("../cash-book-model"),
     "./cash-count": require("../cash-count"),
     "./currency": {},

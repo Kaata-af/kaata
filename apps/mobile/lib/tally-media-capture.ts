@@ -3,19 +3,51 @@ import { File, Paths } from "expo-file-system";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { setTallyVoiceActive } from "./foreground-notification-cue";
 import type { MediaDraft } from "./tally-media";
+import { isTallyPdf, MAX_TALLY_MEDIA_BYTES as maxBytes } from "./tally-media-format";
 
 export const maxRecordingSeconds = 120;
-const maxBytes = 4 * 1024 * 1024;
 export type Audio = typeof import("expo-audio");
-export type CaptureFailure = "update" | "camera" | "microphone" | "image" | "voice";
+export type CaptureFailure =
+  | "update"
+  | "camera"
+  | "microphone"
+  | "image"
+  | "voice"
+  | "pdf"
+  | "pdfSize";
 
 export function discardDraft(uri: string) {
-  // Never delete the user's original photo or a persistent attachment.
+  // Never delete the user's original photo, document or a persistent attachment.
   try {
     const file = new File(uri);
     if (file.uri.startsWith(Paths.cache.uri.replace(/\/?$/, "/")) && file.exists) file.delete();
   } catch {
     // Best effort. The OS can reclaim a cache file at any time.
+  }
+}
+
+export async function pickPdf(current: () => boolean): Promise<MediaDraft[] | CaptureFailure> {
+  if (!requireOptionalNativeModule("ExpoDocumentPicker")) return "update";
+  const { getDocumentAsync } = await import("expo-document-picker");
+  if (!current()) return [];
+  const result = await getDocumentAsync({
+    type: "application/pdf",
+    multiple: false,
+    copyToCacheDirectory: true,
+  });
+  if (result.canceled) return [];
+  const { uri } = result.assets[0];
+  let keep = false;
+  try {
+    if (!current()) return [];
+    const file = new File(uri);
+    if (file.size > maxBytes) return "pdfSize";
+    if (!file.size || !isTallyPdf(await file.bytes())) return "pdf";
+    const id = randomUUID();
+    keep = true;
+    return [{ id, uri, kind: "pdf", content_type: "application/pdf" }];
+  } finally {
+    if (!keep) discardDraft(uri);
   }
 }
 

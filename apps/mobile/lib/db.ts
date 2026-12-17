@@ -165,6 +165,7 @@ const MIGRATION_058 = "058_book_inventory";
 const MIGRATION_059 = "059_customer_transfers";
 const MIGRATION_060 = "060_receipt_method";
 const MIGRATION_061 = "061_book_cashbook";
+const MIGRATION_062 = "062_tally_pdf";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -624,6 +625,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!applied.has(MIGRATION_059)) await runMigration059(db);
   if (!applied.has(MIGRATION_060)) await runMigration060(db);
   if (!applied.has(MIGRATION_061)) await runMigration061(db);
+  if (!applied.has(MIGRATION_062)) await runMigration062(db, applied.has(MIGRATION_056));
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -3970,19 +3972,21 @@ async function runMigration055(db: SQLite.SQLiteDatabase): Promise<void> {
 
 // Media stays outside event payloads, snapshots and mesh. A local save
 // commits its upload bytes alongside the tally, even with no network.
-async function runMigration056(db: SQLite.SQLiteDatabase): Promise<void> {
-  await db.withTransactionAsync(async () => {
-    await db.execAsync(`CREATE TABLE IF NOT EXISTS tally_media_outbox (
+const mediaOutboxSchema = `CREATE TABLE IF NOT EXISTS tally_media_outbox (
       id TEXT PRIMARY KEY, vault_id TEXT NOT NULL, account_id TEXT NOT NULL,
       install_id TEXT NOT NULL, entry_id TEXT NOT NULL,
       scope TEXT NOT NULL CHECK(scope IN ('private','shared')),
-      kind TEXT NOT NULL CHECK(kind IN ('image','voice')),
+      kind TEXT NOT NULL CHECK(kind IN ('image','voice','pdf')),
       content_type TEXT NOT NULL, data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 4194304),
       attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0,
       blocked INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS tally_media_next ON tally_media_outbox(install_id, account_id, blocked, next_at);
-    CREATE INDEX IF NOT EXISTS tally_media_parent ON tally_media_outbox(vault_id, scope, entry_id);`);
+    CREATE INDEX IF NOT EXISTS tally_media_parent ON tally_media_outbox(vault_id, scope, entry_id);`;
+
+async function runMigration056(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(mediaOutboxSchema);
     await db.runAsync(
       "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
       MIGRATION_056,
@@ -4119,6 +4123,26 @@ async function runMigration061(db: SQLite.SQLiteDatabase): Promise<void> {
     await db.runAsync(
       "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
       MIGRATION_061,
+      Date.now(),
+    );
+  });
+}
+
+async function runMigration062(db: SQLite.SQLiteDatabase, existingQueue: boolean): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    // Older installations need a wider CHECK constraint. Keep the upload bytes,
+    // retry schedule and acknowledgement state together through the rebuild.
+    if (existingQueue) {
+      await db.execAsync(`ALTER TABLE tally_media_outbox RENAME TO tally_media_before_pdf;
+        DROP INDEX IF EXISTS tally_media_next;
+        DROP INDEX IF EXISTS tally_media_parent;
+        ${mediaOutboxSchema}
+        INSERT INTO tally_media_outbox SELECT * FROM tally_media_before_pdf;
+        DROP TABLE tally_media_before_pdf;`);
+    }
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_062,
       Date.now(),
     );
   });
@@ -5831,6 +5855,7 @@ export async function createEntryDetailed(
   amountAfn: number,
   note: string | null,
   expected?: {
+    cash?: boolean;
     receiptMethod?: ReceiptMethod | null;
     media?: import("./tally-media").PreparedMedia;
     inventory?: import("./inventory-store").TallyInventory;
@@ -5856,8 +5881,16 @@ export async function createEntryDetailed(
   const credit = await import("./credit-limits");
   const warning = await credit.creditWarning(personId, type, amountAfn, vaultId, currency);
   const selection = expected?.inventory;
-  const receiptMethod = receiptForTally(type, currency, !!selection?.stock.length, expected?.receiptMethod);
-  const saveStock = selection?.stock.length
+  const cash = expected?.cash;
+  const receiptMethod = receiptForTally(
+    type,
+    currency,
+    !!selection?.stock.length,
+    cash === undefined ? expected?.receiptMethod : cash ? "cash" : "other",
+  );
+  // Only a receiver may attest a receipt. The sender's cash decision belongs
+  // to this book alone and never changes the customer's own cash drawer.
+  const saveBookDetails = selection?.stock.length
     ? async (
         tx: SQLite.SQLiteDatabase,
         id: string,
@@ -5880,7 +5913,12 @@ export async function createEntryDetailed(
           eventId,
         );
       }
-    : undefined;
+    : type === "debt" && cash !== undefined && !isMetal(currency)
+      ? async (tx: SQLite.SQLiteDatabase, id: string, source: "private" | "shared", ms: number) => {
+          const { saveOutgoingCash } = await import("./cash-book-store");
+          await saveOutgoingCash(tx, vaultId, session, source, id, ms, currency, amountAfn, cash);
+        }
+      : undefined;
   let link = await getTabLinkForPerson(personId, currency);
   if (!link && (await getTabGroupLinkForPerson(personId))) {
     const { ensureContactGroupCurrency } = await import("./tabs/groups");
@@ -5891,7 +5929,7 @@ export async function createEntryDetailed(
     const { addTabEntry } = await import("./tabs/link");
     const r = await addTabEntry(personId, type, amountAfn, note, {
       receiptMethod,
-      ...(saveStock ? { saveStock } : {}),
+      ...(saveBookDetails ? { saveBookDetails } : {}),
       ...(expected?.media ? { media: expected.media } : {}),
       session,
       vaultId,
@@ -5922,7 +5960,7 @@ export async function createEntryDetailed(
     if (getActiveVaultIdSync() !== vaultId) throw new SessionChangedError();
     return appendEntryCreated({
       receiptMethod,
-      ...(saveStock ? { saveStock } : {}),
+      ...(saveBookDetails ? { saveBookDetails } : {}),
       ...(expected?.media ? { media: expected.media } : {}),
       relationshipId: relId,
       type,

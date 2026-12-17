@@ -17,7 +17,7 @@ async function discovery() {
     { id: "voice", scope: "shared", entry_id: "earlier", content_type: "audio/mp4" },
     { id: "photo", scope: "private", entry_id: "current", content_type: "image/jpeg" },
   ];
-  let pending: { id: string }[] = [];
+  let pending: { id: string; kind?: string }[] = [];
   const { reviewBillMedia } = compileUI("../bill-media", {
     "./auth": {
       captureCurrentSession: async () => active,
@@ -115,6 +115,8 @@ async function discovery() {
   await assert.rejects(ready.approve());
   await assert.rejects(run());
   limited = false;
+  pending = [{ id: "waiting-pdf", kind: "pdf" }];
+  assert.equal((await run())?.state, "ready", "a queued PDF cannot hold up a public bill");
   pending = [{ id: "voice" }, { id: "waiting" }];
   assert.deepEqual(await run(), { state: "pending" });
   pending = [{ id: "voice" }];
@@ -132,6 +134,8 @@ async function discovery() {
   assert.deepEqual(await run(), { state: "signIn" });
   previousAccount = null;
   assert.equal(await run(), null, "local books with no queued files keep their existing flow");
+  pending = [{ id: "waiting-pdf", kind: "pdf" }];
+  assert.equal(await run(), null, "a private PDF alone does not require sign-in for public links");
 }
 
 function editor(loadMedia: (retry: boolean) => Promise<BillMediaReview>, links = true) {

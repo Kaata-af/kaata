@@ -24,6 +24,8 @@ async function run() {
  CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT);
  CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_b_id TEXT,archived_at INTEGER);
  CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,created_at INTEGER,deleted_at INTEGER,is_deleted INTEGER DEFAULT 0,settled_at INTEGER,disputed_at INTEGER,transfer_id TEXT,transfer_side TEXT,receipt_method TEXT,field_hlcs TEXT);
+ CREATE TABLE event_log(vault_id TEXT,target_id TEXT,event_type TEXT,rejected_at INTEGER);
+ CREATE TABLE tab_failed_ops(vault_id TEXT,id TEXT,op TEXT);
  CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT,relationship_id TEXT,role TEXT,currency TEXT,last_synced_at INTEGER,last_error TEXT,history_order TEXT,closed_at INTEGER,PRIMARY KEY(tab_id,vault_id));
  CREATE TABLE tab_entries(id TEXT PRIMARY KEY,tab_id TEXT,kind TEXT,status TEXT,local_pending INTEGER DEFAULT 0,local_action_pending INTEGER DEFAULT 0,direction TEXT,occurred_at INTEGER,amount_minor INTEGER,receipt_method TEXT,voided_by_entry_id TEXT,removal_state TEXT);
  INSERT INTO users VALUES('customer','Farid');`);
@@ -65,6 +67,7 @@ async function run() {
     "./receipt-method": require("../receipt-method"),
     "./cash-book-model": model,
     "./cash-count": require("../cash-count"),
+    "./money": require("../money"),
     "./auth": {
       captureCurrentSession: async () => session,
       applyForCurrentSession: guard,
@@ -552,6 +555,64 @@ async function run() {
   await sync.syncTransactions(vault, true);
   assert.ok(get(await read(), unmarked), "a fresh exclusion list supersedes outdated inventory");
   assert.equal(get(await read(), stock), undefined, "local stock edits still apply");
+
+  // Exercise the same transaction hook as the I gave sheet. An explicit
+  // credit sale stays out of the drawer even when money is lent separately.
+  const outgoing = (id: string, cash: boolean, shared = false, currency = "AFN") =>
+    store.saveOutgoingCash(
+      db as unknown as import("../db-tx").SQLiteTx,
+      vault,
+      session,
+      shared ? "shared" : "private",
+      id,
+      shared ? end - 1 : now,
+      currency,
+      shared ? 1.25 : 3.29,
+      cash,
+    );
+  const beforeCash = (await read()).day;
+  const given = add("debt", 3.29, null);
+  const credit = add("debt", 3.29, null);
+  await outgoing(given, true);
+  await outgoing(credit, false);
+  const posted = await read();
+  assert.equal(posted.day.expected, beforeCash.expected - 329n);
+  assert.equal(posted.day.unclassified, beforeCash.unclassified);
+  assert.equal(get(posted, credit).cash, false);
+  assert.equal(get(posted, given).cash, true);
+  await assert.rejects(outgoing(given, false), "a duplicate create cannot replace a decision");
+  await assert.rejects(outgoing(randomUUID(), true, false, "XAU"));
+  grants.setTransactionAccess(session, vault, grants.beginTransactionCheck(), false, true);
+  const count = () => sql.prepare("SELECT COUNT(*) AS n FROM entries").get()?.n;
+  const beforeDenied = count();
+  await assert.rejects(
+    db.withTransactionAsync(async () => outgoing(add("debt", 3.29, null), true)),
+  );
+  assert.equal(count(), beforeDenied, "losing book access rolls back the linked tally");
+  grants.setTransactionAccess(session, vault, grants.beginTransactionCheck(), true, true);
+
+  const proposal = shared("a", "a_to_b", null, "pending");
+  const held = randomUUID();
+  const refused = randomUUID();
+  await outgoing(proposal, true, true);
+  await outgoing(held, true);
+  await outgoing(refused, true, true);
+  const skip = new Set(["private:" + given, "private:" + credit]);
+  assert.equal(await store.nextCash(session, vault, skip), null);
+  assert.equal((await read()).day.expected, posted.day.expected);
+  sql.prepare("INSERT INTO event_log VALUES(?,?,'entry_created',1)").run(vault, held);
+  sql.prepare("INSERT INTO tab_failed_ops VALUES(?,?,'append')").run(vault, refused);
+  await store.receiveCash(session, vault, [], true, []);
+  assert.equal(
+    sql.prepare("SELECT id FROM book_cashbook WHERE id IN (?,?)").get(held, refused),
+    undefined,
+  );
+  sql.prepare("UPDATE tab_entries SET status='accepted' WHERE id=?").run(proposal);
+  const ready = await store.nextCash(session, vault, skip);
+  assert.ok(ready && ready !== "blocked" && ready.kind === "shared" && ready.id === proposal);
+  assert.equal(ready.direction, "out");
+  await store.receiveCash(session, vault, [{ ...ready, revision: 5 }], false);
+  assert.equal((await read()).day.expected, posted.day.expected - 125n);
   supported = false;
   await tx.writeTransaction(session, vault, {
     ...sale,

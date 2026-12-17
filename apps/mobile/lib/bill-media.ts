@@ -56,7 +56,10 @@ export async function reviewBillMedia(
     await flushTallyMedia();
     check();
   }
-  const pending = await queuedTallyMedia(session, vaultId, targets);
+  // PDF receipts stay in the tally, including while waiting for sync.
+  const pending = (await queuedTallyMedia(session, vaultId, targets)).filter(
+    (file) => file.kind !== "pdf",
+  );
   check();
   if (!session.jwt || !session.accountId) {
     // Signing out clears the active account cache but keeps the binding in

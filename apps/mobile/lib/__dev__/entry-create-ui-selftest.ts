@@ -87,6 +87,8 @@ function fixture({
   personCurrency = null,
   enabledCurrencies = ["AFN", "USD", "EUR"],
   gold = true,
+  cashAccess = true,
+  privateOnly = false,
   editingEntry,
 }: {
   os?: PlatformOS;
@@ -102,6 +104,8 @@ function fixture({
   personCurrency?: string | null;
   enabledCurrencies?: string[];
   gold?: boolean;
+  cashAccess?: boolean;
+  privateOnly?: boolean;
   editingEntry?: Entry;
 } = {}) {
   const screenId = `entry-fixture-${++fixtureSequence}`;
@@ -212,10 +216,44 @@ function fixture({
     "./projection": { applyEventMutex: { runExclusive: (work: () => Promise<unknown>) => work() } },
     "./currency": currencyEdges,
   });
+  const party = { id: "other", name: "Other customer", balances: { AFN: 23 } };
+  const transfers: any[] = [];
+  class TransferError extends Error {
+    constructor(public code: string) { super(code); }
+  }
+  const transferApi = {
+    TransferError,
+    readTransferAccounts: async () => ({
+      canCreate: true,
+      accounts: [{ id: "customer", name: "Customer:customer", balances: { AFN: 15 } }, party],
+    }),
+    transferCreditWarning: async () => false,
+    createTransfer: async (...args: any[]) => {
+      transfers.push(args);
+      return { pending: false };
+    },
+  };
   const Screen = compileUI(
     "../../app/entry/new",
     {
       "../../components/MetalWeight": { MetalWeight: "MetalWeight" },
+      "../../components/TallyCashParty": { TallyCashParty: "TallyCashParty" },
+      "../../components/TallyPartyPicker": { TallyPartyPicker: "TallyPartyPicker" },
+      "../../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+      "../../components/GoldFeatureButton": { GoldFeatureButton: "GoldFeatureButton" },
+      "../../lib/bill-book-copy": require("../bill-book-copy"),
+      "../../lib/transactions": { useTransactionAccess: () => cashAccess },
+      "../../lib/transfers": transferApi,
+      "../../lib/transfer-copy": require("../transfer-copy"),
+      "../../lib/tally-extras": require("../tally-extras"),
+      "../../lib/tally-transfer": compileUI("../tally-transfer", {
+        "./transfers": transferApi,
+        "./transfer-model": require("../transfer-model"),
+        "./transfer-copy": require("../transfer-copy"),
+        "./format": { formatAmount: String },
+        "./customer-reference": { customerReference: (p: any) => p.id },
+        "./direction": { bidiIsolate: String, ltrIsolate: String },
+      }),
       "../../lib/metal-weight": require("../metal-weight"),
       "../../lib/receipt-method": require("../receipt-method"),
       "../../lib/pro": { usePro: () => ({ active: gold, ready: true }) },
@@ -407,7 +445,7 @@ function fixture({
           duplicateGate
             ? duplicateGate.promise
             : (linkedCurrencies.get(code) ??
-              ([...linkedCurrencies.values()].some((link) => link.group_id)
+              (privateOnly || [...linkedCurrencies.values()].some((link) => link.group_id)
                 ? null
                 : { other_label: "Peer" })),
       },
@@ -471,7 +509,7 @@ function fixture({
   const accessory = () => nodes(hooks.tree).find((n) => n.type === "InputAccessoryView");
   const isSaveButton = (n: { type: string; props: any }) =>
     n.type === "Button" &&
-    ["entry.saveChanges", "entry.save", "tallyNotes.save", "Kaata Gold"].includes(n.props.label);
+    ["entry.saveChanges", "entry.save", "tallyNotes.save", "Kaata Gold", "Review transfer"].includes(n.props.label);
   const accessoryButton = () => nodes(accessory()).find(isSaveButton);
   const bodyButton = () =>
     nodes(nodes(hooks.tree).find((n) => n.props.testID === "entry-keyboard-viewport")).find(
@@ -599,6 +637,8 @@ function fixture({
     queued,
     writes,
     tallyNotes,
+    transfers,
+    party,
     stockDraft,
     creditChecks,
     reviewTallies,
@@ -920,6 +960,12 @@ function testWeightPicker(locale: "en" | "fa" | "ps", code: "AUM" | "AGM") {
 
 async function main() {
   let cases = 0;
+  const moreOptions = (form: { hooks: ReturnType<typeof uiHooks> }) =>
+    nodes(form.hooks.tree).find((node) => node.props.testID === "entry-more-options")!;
+  function toggle(form: ReturnType<typeof fixture>) {
+    moreOptions(form).props.onPress();
+    form.render();
+  }
   for (const locale of ["en", "fa", "ps"] as const) {
     testWeightPicker(locale, "AUM");
     testWeightPicker(locale, "AGM");
@@ -950,6 +996,8 @@ async function main() {
     f.render();
     assert.equal(f.input().props.value, "", "cash must not be reinterpreted as metal");
     const weight = () => nodes(f.hooks.tree).find((node) => node.type === "MetalWeight")!;
+    assert.equal(weight(), undefined);
+    toggle(f);
     assert.equal(weight().props.code, code);
     assert.equal(nodes(f.hooks.tree).some((node) => node.type === "ReceiptMethodPicker"), false);
     weight().props.onApply("219056.25");
@@ -1017,6 +1065,8 @@ async function main() {
     await f.ready();
     assert.equal(nodes(f.hooks.tree).some((n) => n.type === "ReceiptMethodPicker"), false);
     const picker = () => nodes(f.hooks.tree).find((node) => node.type === "StockPicker")!;
+    assert.equal(picker(), undefined);
+    toggle(f);
     assert.equal(picker().props.selection.direction, "out");
     f.input().props.onChangeText("");
     f.stockDraft.lines = [{product_id:"tea", qty_milli:1500, unit_minor:125}];
@@ -1053,8 +1103,11 @@ async function main() {
     const f = fixture();
     await f.ready();
     const picker = () => nodes(f.hooks.tree).find((node) => node.type === "TallyMediaPicker")!;
+    assert.equal(picker(), undefined);
+    toggle(f);
     picker().props.onBusyChange(true);
     f.render();
+    assert.equal(moreOptions(f).props.disabled, true);
     assert.equal(f.button().props.disabled, true);
     await f.button().props.onPress();
     assert.equal(f.writes.length, 0);
@@ -1850,8 +1903,135 @@ async function main() {
   }
   const dateField = (form: { hooks: ReturnType<typeof uiHooks> }) =>
     nodes(form.hooks.tree).find((node) => node.type === "EntryDateField")!;
-  const moreOptions = (form: { hooks: ReturnType<typeof uiHooks> }) =>
-    nodes(form.hooks.tree).find((node) => node.props.testID === "entry-more-options")!;
+  const flow = (f: ReturnType<typeof fixture>) =>
+    nodes(f.hooks.tree).find((n) => n.type === "TallyCashParty")!;
+  const bill = (f: ReturnType<typeof fixture>) =>
+    nodes(f.hooks.tree).find((n) => n.props.testID === "entry-bill-number")!;
+  for (const incoming of [true, false]) {
+    const f = fixture({ gold: false });
+    if (incoming) f.transitions.type();
+    await f.ready();
+    const add = () => nodes(f.hooks.tree).find(n => n.type === "GoldFeatureButton");
+    const media = () => nodes(f.hooks.tree).find(n => n.type === "TallyMediaPicker");
+    assert.deepEqual([flow(f), add(), media(), bill(f), dateField(f)], Array(5).fill(undefined));
+    toggle(f);
+    const expanded = nodes(f.hooks.tree);
+    const positions = [moreOptions(f), flow(f), add()!, media()!, bill(f), dateField(f)]
+      .map(n => expanded.indexOf(n));
+    assert.ok(positions.every((p, i) => p >= 0 && (!i || p > positions[i-1])));
+    assert.equal(add()!.props.label, "Add item");
+    add()!.props.onPress();
+    flow(f).props.onParty();
+    assert.deepEqual(f.routes, ["/pro", "/pro"]);
+    assert.equal(flow(f).props.cash, incoming);
+    flow(f).props.onCash(!incoming);
+    bill(f).props.onChangeText("  QA-004/5  ");
+    f.note().props.onChangeText("Test note");
+    f.render();
+    toggle(f);
+    assert.equal(bill(f), undefined);
+    toggle(f);
+    assert.equal(bill(f).props.value.trim(), "QA-004/5");
+    assert.equal(flow(f).props.cash, !incoming);
+    toggle(f);
+    await f.button().props.onPress();
+    assert.equal(f.writes[0][3], "Test note\nBill № QA-004/5");
+    if (incoming) assert.equal(f.writes[0][4].receiptMethod, "other");
+    else assert.equal(f.writes[0][4].cash, true);
+    f.hooks.unmount();
+    cases++;
+  }
+  {
+    const f = fixture({ cashAccess: false });
+    await f.ready();
+    toggle(f);
+    assert.equal(flow(f).props.allowCash, false);
+    await f.button().props.onPress();
+    assert.equal(f.writes[0][4].cash, undefined);
+    f.hooks.unmount();
+    cases++;
+  }
+  {
+    const f = editFixture("ios", true, "Tea\nبل № ۰۲۴");
+    await f.ready();
+    assert.equal(f.note().props.value, "Tea");
+    toggle(f);
+    assert.equal(bill(f).props.value, "۰۲۴");
+    assert.equal(flow(f), undefined, "edits preserve the existing cash classification");
+    f.note().props.onChangeText("x".repeat(500));
+    f.render();
+    assert.ok(f.button().props.disabled, "never silently truncate the note to add a reference");
+    f.note().props.onChangeText("Sugar");
+    bill(f).props.onChangeText("۰۲۵");
+    f.render();
+    await f.button().props.onPress();
+    assert.equal(f.writes[0][2], "Sugar\nبل № ۰۲۵");
+    f.hooks.unmount();
+    cases++;
+  }
+  for (const kind of ["stock", "file"] as const) {
+    const f = fixture({ privateOnly: true });
+    await f.ready();
+    toggle(f);
+    if (kind === "stock") {
+      f.stockDraft.lines = [{ product_id: "tea", qty_milli: 1000, unit_minor: 12550 }];
+    } else {
+      const media = nodes(f.hooks.tree).find((n) => n.type === "TallyMediaPicker")!;
+      media.props.onChange([{ id: "pdf", kind: "pdf", content_type: "application/pdf", uri: "file:///bill.pdf" }]);
+    }
+    f.render();
+    flow(f).props.onParty();
+    f.render();
+    assert.ok(!nodes(f.hooks.tree).some((n) => n.type === "TallyPartyPicker"));
+    assert.match(words(f.hooks.tree), /Remove items and attachments/);
+    toggle(f);
+    await f.button().props.onPress();
+    assert.equal(f.transfers.length, 0);
+    assert.ok(f.writes[0][4][kind === "stock" ? "inventory" : "media"]);
+    if (kind === "stock") assert.equal(f.writes[0][4].cash, undefined);
+    f.hooks.unmount();
+    cases++;
+  }
+  for (const incoming of [true, false]) {
+    const f = fixture({ privateOnly: true });
+    if (incoming) f.transitions.type();
+    await f.ready();
+    toggle(f);
+    bill(f).props.onChangeText("003");
+    f.input().props.onChangeText("");
+    f.note().props.onChangeText("Test");
+    f.render();
+    assert.equal(f.button().props.disabled, true, "bill references need a financial tally");
+    f.input().props.onChangeText("80");
+    f.render();
+    flow(f).props.onParty();
+    f.render();
+    const picker = nodes(f.hooks.tree).find(n => n.type === "TallyPartyPicker")!;
+    picker.props.onPick(f.party);
+    f.render();
+    assert.equal(flow(f).props.cash, false);
+    assert.ok(!nodes(f.hooks.tree).some(n => ["StockPicker", "TallyMediaPicker"].includes(n.type)));
+    toggle(f);
+    assert.equal(f.button().props.label, "Review transfer");
+    await f.button().props.onPress();
+    f.render();
+    assert.equal(f.transfers.length, 0);
+    const confirm = nodes(f.hooks.tree).find(n => n.type === "ConfirmDialog")!;
+    assert.ok(confirm, words(f.hooks.tree));
+    assert.ok(confirm.props.description.includes("Other customer"));
+    await confirm.props.onConfirm();
+    assert.equal(f.writes.length, 0, "a transfer cannot also create a regular tally");
+    assert.equal(f.transfers.length, 1);
+    const draft = f.transfers[0][2];
+    assert.equal(draft.fromId, incoming ? "other" : "customer");
+    assert.equal(draft.toId, incoming ? "customer" : "other");
+    assert.equal(draft.fromAmount, 80);
+    assert.equal(draft.toAmount, 80);
+    assert.equal(draft.note, "Test\nBill № 003");
+    assert.deepEqual(f.transfers[0][3], incoming ? {from:23, to:15} : {from:15, to:23});
+    f.hooks.unmount();
+    cases++;
+  }
   const showDate = (form: { hooks: ReturnType<typeof uiHooks>; render: () => unknown }) => {
     if (!dateField(form)) {
       moreOptions(form).props.onPress();
@@ -1879,7 +2059,7 @@ async function main() {
       f.render();
       assert.equal(f.calculator()!.props.visible, false, "Show more closes the amount keypad");
       assert.equal(moreOptions(f).props.accessibilityLabel, "entry.more.hide");
-      assert.equal(words(moreOptions(f)), "", "The expanded toggle only shows the chevron");
+      assert.equal(words(moreOptions(f)), "entry.more.hide");
       assert.equal(moreOptions(f).props.accessibilityState.expanded, true);
       const newFields = nodes(f.hooks.tree);
       assert.ok(

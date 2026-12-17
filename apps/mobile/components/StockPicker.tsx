@@ -142,6 +142,7 @@ type PickerProps = {
   changeAmount: (amount: string) => void;
   disabled: boolean;
   onOpen?: () => void;
+  addLabel?: string;
   shared?: boolean;
 };
 export function StockPicker({
@@ -150,6 +151,7 @@ export function StockPicker({
   changeAmount,
   disabled,
   onOpen,
+  addLabel,
   shared,
 }: PickerProps) {
   const { inventory, direction, lines, currency, currencyChanged } = selection;
@@ -250,7 +252,7 @@ export function StockPicker({
         style={({ pressed }) => [s.line, rowDir(rtl), local.link, pressed && s.pressed]}
       >
         <Ionicons name="cube-outline" size={20} color={colors.textDefault} />
-        <Text style={[s.title, dir, s.grow]}>{lines.length ? copy.select : copy.products}</Text>
+        <Text style={[s.title, dir, s.grow]}>{lines.length ? copy.select : (addLabel ?? copy.products)}</Text>
         <Text style={[s.hint, dir, { color: ink }]}>
           {direction === "in" ? copy.stockIn : copy.stockOut}
         </Text>
