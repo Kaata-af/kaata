@@ -1316,7 +1316,10 @@ Phone checks still required on new testing binaries:
    above the footer. WhatsApp is the first bottom-sheet row; PDF/share still works.
 6. Xiaomi lock-screen/status-bar icon is the Kaata silhouette, no square block.
 7. Check all seven bottom tabs in English, Dari and Pashto, including after rotation.
-   Open the same Kaata picker from the top left of each tab. Switch Kaatas and
+   Check the Kaata title on Home. Open the same picker on every tab from the top
+   right in English and the top left in Dari and Pashto. With permission to create
+   bills, check that New bill stays at the bottom right in Cash book and Bill book
+   and the last row can scroll clear of the button. Switch Kaatas and
    confirm the tab stays open when authorized. From Cash book, switch to a Kaata
    without access and confirm Home opens and the wallet disappears. Scroll the
    last notification above the dock and check that Profile opens notification settings.

@@ -744,6 +744,7 @@ const componentMocks: Record<string, any> = {
     useNotificationInbox: () => ({ count: 5 }),
   },
   CashBookPage: { CashBookPage: "CashBookPage" },
+  NewBillButton: { NEW_BILL_CLEARANCE: 64 },
   PersonRow: { PersonRow: "PersonRow" },
   HomeBalanceSummary: { HomeBalanceSummary: "HomeBalanceSummary" },
   HomeFriendsSection: { HomeFriendsSection: "HomeFriendsSection" },
@@ -782,7 +783,22 @@ const home = compile("../../app/index", {
   "../components/HomeTabBar": {
     HomeTabBar: "HomeTabBar",
     homeTabClearance: (inset: number) => 60 + Math.max(14, inset),
-    homeTabCopy: { en: { search: "Search" }, fa: { search: "جستجو" } },
+    homeTabCopy: {
+      en: {
+        search: "Search",
+        transactions: "Cash book",
+        dashboard: "Dashboard",
+        profile: "Profile",
+        add: "Add",
+      },
+      fa: {
+        search: "جستجو",
+        transactions: "دفتر نقدی",
+        dashboard: "داشبورد",
+        profile: "پروفایل",
+        add: "افزودن",
+      },
+    },
   },
   "../components/AddPage": { AddPage: "AddPage" },
   "./summary": { DashboardPage: "DashboardPage" },
@@ -2733,8 +2749,8 @@ async function main() {
         assert.equal(hosts.length, 1);
         assert.equal(
           hosts[0].props.bottom,
-          106,
-          "Other tabs clear the floating bar and a 12pt gap",
+          tab === "transactions" ? 106 + 64 : 106,
+          "Toasts clear the floating bar and the wallet's New bill action",
         );
         assert.equal(dockHost().type, "View");
         assert.equal(flattenStyle(dockHost().props.style)?.transform, undefined);
@@ -2938,12 +2954,23 @@ async function main() {
     ] as const) {
       goTo(tab);
       await flush();
-      const button = () =>
-        find("DashboardPage")?.props.kaataSwitcher ??
-        find("CashBookPage")?.props.kaataSwitcher ??
-        nodes(find("AddPage")?.props.header ?? tree).find(
-          (n) => n.props.testID === "kaata-switcher",
-        );
+      const heading = () =>
+        nodes(
+          find("DashboardPage")?.props.header ??
+            find("CashBookPage")?.props.header ??
+            find("AddPage")?.props.header ??
+            tree,
+        ).find((n) => n.props.testID === "kaata-page-header")!;
+      const button = () => nodes(heading()).find((n) => n.props.testID === "kaata-switcher")!;
+      assert.equal(
+        flattenStyle(heading().props.style).flexDirection,
+        nextRtl ? "row-reverse" : "row",
+      );
+      const children = heading().props.children.filter(Boolean);
+      assert.equal(children[0].props.testID, "kaata-page-title");
+      assert.ok(children[0].props.children, "Each tab has a visible heading");
+      if (tab === "home") assert.equal(children[0].props.children, "home.title");
+      assert.equal(children.at(-1), button(), "The picker occupies the trailing edge");
       const from: string | null = vaultId;
       const to: string = from === "kaata" ? "second-kaata" : "kaata";
       assert.equal(button().props.accessibilityValue.text, from === "kaata" ? "First" : "Second");
@@ -2962,7 +2989,9 @@ async function main() {
       if (tab === "search") assert.equal(homeInput().props.value, "");
     }
     goTo("transactions");
-    find("CashBookPage")!.props.kaataSwitcher.props.onPress();
+    nodes(find("CashBookPage")!.props.header)
+      .find((n) => n.props.testID === "kaata-switcher")!
+      .props.onPress();
     await flush();
     const picker = find("VaultPicker")!.props;
     picker.onDismiss();

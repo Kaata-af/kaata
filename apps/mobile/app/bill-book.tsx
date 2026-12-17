@@ -17,7 +17,9 @@ import { BillEditor } from "../components/BillEditor";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
+import { NEW_BILL_CLEARANCE, NewBillButton } from "../components/NewBillButton";
 import { ScreenHeader } from "../components/SettingsScreen";
+import { ToastHost } from "../components/Toast";
 import {
   billFailure,
   billNumber,
@@ -250,6 +252,7 @@ function BillBook({
     }
   };
   const editorAllowed = editor && (editor.original ? editable : book.canCreate);
+  const listClearance = book.canCreate ? NEW_BILL_CLEARANCE : 0;
   return (
     <>
       <ScreenHeader
@@ -382,11 +385,12 @@ function BillBook({
           <EmptyState title={c.missing} isRTL={rtl} />
         )
       ) : (
-        <>
+        <View style={s.flex}>
           <FlatList
             data={bills}
             keyExtractor={(item) => item.id}
-            contentContainerStyle={s.list}
+            contentContainerStyle={[s.list, { paddingBottom: space.xl + listClearance }]}
+            scrollIndicatorInsets={{ bottom: listClearance }}
             refreshing={book.refreshing}
             onRefresh={book.refresh}
             keyboardShouldPersistTaps="handled"
@@ -465,12 +469,11 @@ function BillBook({
               </Pressable>
             )}
           />
-          {book.canCreate && (
-            <View style={s.footer}>
-              <Button fullWidth size="hero" label={c.create} icon="add" onPress={createBill} />
-            </View>
+          {book.canCreate && !editorAllowed && <NewBillButton onPress={createBill} />}
+          {focused && book.canCreate && !editorAllowed && (
+            <ToastHost bottom={listClearance + space.md} />
           )}
-        </>
+        </View>
       )}
       {editorAllowed && (
         <BillEditor
@@ -559,7 +562,7 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   row: { alignItems: "center", gap: space.md },
   banner: { padding: space.md, backgroundColor: colors.bgMuted },
-  list: { paddingHorizontal: space.lg, paddingBottom: space.xl },
+  list: { paddingHorizontal: space.lg },
   listRow: {
     paddingVertical: space.lg,
     borderBottomColor: colors.borderDefault,

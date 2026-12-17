@@ -327,7 +327,7 @@ const shared = {
   },
   "../lib/i18n": { getLocale: () => locale, t: String },
   "../lib/format": { formatDate: String },
-  "../lib/tokens": { space: {}, radius: {}, typography: {}, TOUCH_MIN: 44 },
+  "../lib/tokens": { space: { md: 12, xl: 20 }, radius: {}, typography: {}, TOUCH_MIN: 44 },
   "../lib/transaction-copy": { transactionCopy },
   "../lib/transaction-model": require("../transaction-model"),
   "../lib/transaction-view": require("../transaction-view"),
@@ -645,6 +645,8 @@ function screenTest(params: Record<string, string> = {}) {
   const screen = compileUI("../../app/bill-book", {
     ...shared,
     react: hooks.react,
+    "../components/NewBillButton": { NewBillButton: "NewBillButton", NEW_BILL_CLEARANCE: 64 },
+    "../components/Toast": { ToastHost: "ToastHost" },
     ...components("../components/", {
       ...commonComponents,
       BillEditor: "BillEditor",
@@ -680,11 +682,23 @@ function screenTest(params: Record<string, string> = {}) {
 
 function navigationTest() {
   const c = billBookCopy[locale];
+  const create = screenTest();
+  assert.equal(create.get("FlatList")!.scrollIndicatorInsets.bottom, 64);
+  assert.equal(create.get("FlatList")!.contentContainerStyle.at(-1).paddingBottom, 20 + 64);
+  assert.equal(create.get("ToastHost")!.bottom, 12 + 64);
+  create.get("NewBillButton")!.onPress();
+  create.render();
+  assert.ok(create.get("BillEditor"));
+  assert.equal(create.get("NewBillButton"), undefined);
   const list = screenTest();
+  const newBill = list.get("NewBillButton")!.onPress;
   const open = list.get("FlatList")!.renderItem({ item: row }).props.onPress;
   focused = false;
   list.render();
   open();
+  newBill();
+  list.render();
+  assert.equal(list.get("BillEditor"), undefined);
   assert.equal(list.routes.length, 0);
   focused = true;
   list.render();
@@ -692,7 +706,8 @@ function navigationTest() {
   assert.deepEqual(list.routes, [{ pathname: "/bill-book", params: { id: row.id } }]);
   list.book.canCreate = false;
   list.render();
-  assert.equal(list.get(c.create), undefined);
+  assert.equal(list.get("NewBillButton"), undefined);
+  assert.equal(list.get("FlatList")!.scrollIndicatorInsets.bottom, 0);
   list.book.canAccessTransactions = false;
   list.render();
   assert.equal(list.get("FlatList"), undefined);

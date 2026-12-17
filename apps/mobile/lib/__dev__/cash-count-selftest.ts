@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { billBookCopy } from "../bill-book-copy";
 import { type CashDay, deriveCashBook } from "../cash-book-model";
 import { cashChange, parseCount, previewCount, sameCountBasis } from "../cash-count";
 import { cashCopy } from "../cash-copy";
 import { transactionCopy } from "../transaction-copy";
-import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const base: CashDay = {
   ...deriveCashBook(
@@ -62,22 +63,26 @@ assert.equal(parseCount("9999999999.99"), 999999999999);
 for (const bad of ["-1", "-0", "1e2", "1.001", "00.000", "0,000", "10000000000", "NaN", "x"])
   assert.equal(parseCount(bad), undefined);
 
-async function checkModal(locale: keyof typeof cashCopy) {
+function fixture(locale: keyof typeof cashCopy) {
   const hooks = uiHooks();
-  const rtl = locale !== "en",
-    c = cashCopy[locale];
   const runtime = {
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+    "@expo/vector-icons": { Ionicons: "Icon" },
     "react-native": {
+      ActivityIndicator: "ActivityIndicator",
+      AppState: { addEventListener: () => ({ remove() {} }) },
+      FlatList: "FlatList",
       Keyboard: { dismiss() {} },
       KeyboardAvoidingView: "Avoid",
       Platform: { OS: "android" },
+      Pressable: "Pressable",
       ScrollView: "Scroll",
       Text: "Text",
       View: "View",
       StyleSheet: { create: (s: unknown) => s },
     },
+    "../lib/bill-book-copy": { billBookCopy },
     "../lib/cash-copy": { cashCopy },
     "../lib/cash-count": require("../cash-count"),
     "../lib/transaction-view": require("../transaction-view"),
@@ -85,14 +90,16 @@ async function checkModal(locale: keyof typeof cashCopy) {
     "../lib/money": require("../money"),
     "../lib/colors": require("../colors"),
     "../lib/direction": {
-      useIsRTL: () => rtl,
+      useIsRTL: () => locale !== "en",
       textDir: () => ({}),
-      rowDir: () => ({}),
+      rowDir: (rtl: boolean) => ({ flexDirection: rtl ? "row-reverse" : "row" }),
       ltrIsolate: String,
     },
     "../lib/format": { formatDate: String },
     "../lib/i18n": { getLocale: () => locale, t: String },
-    "../lib/tokens": { space: {}, typography: {} },
+    "../lib/tokens": compileUI("../tokens", {
+      "./fonts": { fonts: {}, monoLineHeight: Number, sansLineHeight: Number },
+    }),
     "./Button": { Button: "Button" },
     "./FormField": { FormField: "Input", LTR_INPUT: {} },
     "./ProtectedModal": { ProtectedModal: "Modal" },
@@ -100,6 +107,107 @@ async function checkModal(locale: keyof typeof cashCopy) {
     "./SheetSurface": { SheetSurface: "Surface" },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
   };
+  return { hooks, runtime };
+}
+
+function checkPage(locale: keyof typeof cashCopy) {
+  const { hooks, runtime } = fixture(locale);
+  const button = compileUI("../../components/NewBillButton", runtime);
+  const routes: unknown[] = [];
+  const book = deriveCashBook(
+    "USD",
+    "2026-02-10",
+    ["AFN", "USD"],
+    ["AFN", "USD"],
+    { owner: "local", canCreate: true, canEdit: true },
+    [],
+    [],
+    [],
+    false,
+  );
+  let data: typeof book | null = null;
+  const { CashBookPage } = compileUI(
+    "../../components/CashBookPage",
+    {
+      ...runtime,
+      "expo-router": { useRouter: () => ({ push: (path: unknown) => routes.push(path) }) },
+      "../lib/calendar": {},
+      "../lib/cash-book": { useCashBook: () => ({ data }) },
+      "../lib/currency": { getCurrentCurrencyCode: () => "AFN" },
+      "../lib/db-tx": {},
+      "../lib/tally-date-filter": require("../tally-date-filter"),
+      "../lib/transactions": {},
+      "./CalendarDayPicker": {},
+      "./CashCount": {},
+      "./ConfirmDialog": {},
+      "./CurrencySelector": {},
+      "./EmptyState": { EmptyState: "EmptyState" },
+      "./FlowComparison": {},
+      "./NewBillButton": button,
+      "./OptionSheet": {},
+      "./Toast": { useToast: () => ({}) },
+      "./TransactionEditor": {},
+    },
+    { setTimeout: () => 1, clearTimeout() {} },
+  );
+  const header = jsx("Header", {});
+  const dock = 94;
+  const view = (next: typeof data) => {
+    data = next;
+    const tree = hooks.render(() => {
+      const page = CashBookPage({ header, bottomClearance: dock });
+      return typeof page.type === "function" ? page.type(page.props) : page;
+    });
+    assert.equal(tree.props.children[0], header);
+    return nodes(tree).filter((n) => n.type === button.NewBillButton);
+  };
+  assert.equal(view(null).length, 0);
+  assert.equal(view({ ...book, currency: "" }).length, 0);
+  const list = () => nodes(hooks.tree).find((n) => n.type === "FlatList")!.props;
+  for (const blocked of [
+    { ...book, canCreate: false },
+    { ...book, enabled: ["AFN"] },
+  ]) {
+    assert.equal(view(blocked).length, 0);
+    assert.equal(flattenStyle(list().contentContainerStyle).paddingBottom, dock + 20);
+  }
+  const actions = view(book);
+  assert.equal(actions.length, 1);
+  assert.ok(hooks.tree.props.children.includes(actions[0]), "action floats outside the list");
+  assert.equal(
+    nodes(list().ListHeaderComponent).find((n) => n.props.accessibilityRole === "header")?.props
+      .children,
+    cashCopy[locale].records,
+  );
+  const action = button.NewBillButton(actions[0].props);
+  const style = flattenStyle(action.props.style({ pressed: false }));
+  assert.equal(action.props.accessibilityRole, "button");
+  assert.equal(action.props.accessibilityLabel, billBookCopy[locale].create);
+  assert.equal(style.position, "absolute");
+  assert.equal(style.right, 16);
+  assert.equal(style.bottom, dock + 12);
+  assert.equal(style.height, 52);
+  const standalone = button.NewBillButton({ onPress: action.props.onPress });
+  assert.equal(flattenStyle(standalone.props.style({ pressed: false })).bottom, 12);
+  assert.equal(style.flexDirection, locale === "en" ? "row" : "row-reverse");
+  assert.equal(style.backgroundColor, "#000000");
+  assert.ok(style.borderRadius >= style.height / 2);
+  assert.equal(style.bottom + style.height, dock + button.NEW_BILL_CLEARANCE);
+  assert.equal(
+    flattenStyle(list().contentContainerStyle).paddingBottom,
+    style.bottom + style.height + 20,
+  );
+  assert.equal(list().scrollIndicatorInsets.bottom, style.bottom + style.height);
+  action.props.onPress();
+  assert.deepEqual(routes, [
+    { pathname: "/bill-book", params: { new: "1", currency: "USD", date: book.day.date } },
+  ]);
+  hooks.unmount();
+}
+
+async function checkModal(locale: keyof typeof cashCopy) {
+  const { hooks, runtime } = fixture(locale);
+  const c = cashCopy[locale];
   const { CashCount } = compileUI("../../components/CashCount", runtime);
   const pending = deferred<void>();
   let closed = 0;
@@ -157,8 +265,13 @@ async function checkModal(locale: keyof typeof cashCopy) {
   hooks.unmount();
 }
 async function main() {
-  for (const locale of ["en", "fa", "ps"] as const) await checkModal(locale);
-  console.log("Cash counts passed for opening, carry, actual, inferred opening and safe edits.");
+  for (const locale of ["en", "fa", "ps"] as const) {
+    checkPage(locale);
+    await checkModal(locale);
+  }
+  console.log(
+    "Cash book passed for bill actions, opening, carry, actual, inferred opening and safe edits.",
+  );
 }
 main().catch((error) => {
   console.error(error);

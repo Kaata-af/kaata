@@ -397,17 +397,17 @@ async function run() {
       (n) => n.props.testID === id,
     )!.props;
   const total = () => control("summary-total").children;
-  const kaataSwitcher = jsx("HomeSwitcher", {});
+  const header = jsx("HomePageHeading", {});
   const switched: string[] = [];
-  const header = () => nodes(hooks.tree).find((n) => n.props.testID === "summary-header")!.props;
   const chart = () => nodes(list().ListHeaderComponent).find((n) => n.props.points)!;
   const dashboard = () => {
     const tree = screen.DashboardPage({
       embedded: true,
       bottomClearance: 92,
-      kaataSwitcher,
+      header,
       onSelectKaata: (id: string) => switched.push(id),
     });
+    assert.equal(tree.props.children[0], header);
     const content = nodes(tree).find((n) => n.type === "FlatList")!.props.ListHeaderComponent;
     const bars = nodes(content).find((n) => n.props.points)!;
     return jsx("Dashboard", { children: [tree, bars && bars.type(bars.props)] });
@@ -426,7 +426,6 @@ async function run() {
   assert.equal(routeList.scrollIndicatorInsets, undefined);
   const routeHeader = routeList.ListHeaderComponent;
   assert.equal(nodes(routeHeader).find((n) => n.type === "Currency")!.props.value, "USD");
-  assert.ok(!nodes(route).some((n) => n.props.testID === "summary-header"));
   assert.ok(!nodes(routeHeader).some((n) => n.props.testID === "summary-all-kaatas"));
   nodes(routeHeader)
     .find((n) => n.type === "Currency")!
@@ -464,14 +463,7 @@ async function run() {
   assert.ok(!nodes(hooks.tree).some((n) => n.type === "Header"));
   assert.ok(!nodes(hooks.tree).some((n) => n.type === "Sheet"));
   assert.ok(!nodes(list().ListHeaderComponent).some((n) => n.props.testID === "summary-scope"));
-  assert.equal(header().children[0].props.children, kaataSwitcher);
-  assert.equal(header().children[0].props.style.flexShrink, 1);
-  assert.equal(header().children[0].props.style.flexDirection, "row");
-  assert.equal(header().children[1].props.children, summaryCopy.en.title);
-  assert.equal(header().style.flexDirection, "row");
-  assert.equal(header().style.paddingHorizontal, 16);
-  assert.equal(header().style.minHeight, 44);
-  assert.equal(header().style.marginTop, 8);
+  assert.equal(nodes(hooks.tree).filter((n) => n === header).length, 1);
   assert.equal(control("summary-current-kaata").accessibilityState.selected, true);
   assert.equal(control("summary-all-kaatas").accessibilityLabel, "All Kaatas, Kaata Gold");
   assert.equal(
@@ -578,9 +570,6 @@ async function run() {
   hooks.render();
   assert.equal(total(), "10");
   assert.equal(control("summary-today").children.props.children, summaryCopy.fa.today);
-  assert.equal(header().style.flexDirection, "row");
-  assert.equal(header().children[0].props.children, kaataSwitcher);
-  assert.equal(header().children[1].props.children, summaryCopy.fa.title);
   assert.equal(control("summary-current-kaata").accessibilityLabel, summaryCopy.fa.currentKaata);
   assert.equal(control("summary-all-kaatas").accessibilityLabel, summaryCopy.fa.allKaatas);
   hooks.unmount();

@@ -38,6 +38,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { EmptyState } from "./EmptyState";
 import { FlowComparison } from "./FlowComparison";
+import { NEW_BILL_CLEARANCE, NewBillButton } from "./NewBillButton";
 import { OptionSheet } from "./OptionSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
@@ -280,10 +281,10 @@ function useToday() {
 // The wallet lives inside Home, below its own safe area and above the floating tab bar.
 export function CashBookPage({
   bottomClearance,
-  kaataSwitcher,
+  header,
 }: {
   bottomClearance: number;
-  kaataSwitcher: ReactNode;
+  header: ReactNode;
 }) {
   const [currency, setCurrency] = useState(getCurrentCurrencyCode);
   const [date, setDate] = useState<string | null>(null);
@@ -294,7 +295,7 @@ export function CashBookPage({
   if (!cash.data)
     return (
       <View style={[s.page, { paddingBottom: bottomClearance }]}>
-        <View style={s.header}>{kaataSwitcher}</View>
+        {header}
         {cash.loadingError || cash.unavailable ? (
           <EmptyState
             title={cash.unavailable ? tx.unavailable : tx.failed}
@@ -312,7 +313,7 @@ export function CashBookPage({
     <CashDayView
       key={JSON.stringify([cash.vaultId, cash.data.currency, cash.data.day.date])}
       cash={cash}
-      kaataSwitcher={kaataSwitcher}
+      header={header}
       data={cash.data}
       today={today}
       bottomClearance={bottomClearance}
@@ -336,14 +337,14 @@ function needsCashReview(data: CashBook, day: CashDay, syncFailed: boolean) {
 }
 
 function CashDayView({
-  kaataSwitcher,
+  header,
   cash,
   data,
   today,
   bottomClearance,
   choose,
 }: {
-  kaataSwitcher: ReactNode;
+  header: ReactNode;
   cash: ReturnType<typeof useCashBook>;
   data: CashBook;
   today: string;
@@ -370,6 +371,7 @@ function CashDayView({
   const warning = needsCashReview(data, day, cash.syncFailed);
   const noStart = summary.expected === null;
   const canAdd = data.canCreate && data.enabled.includes(currency);
+  const listClearance = bottomClearance + (canAdd ? NEW_BILL_CLEARANCE : 0);
   const selectDay = (date: string) => {
     setHistory(false);
     choose(date, currency);
@@ -394,52 +396,35 @@ function CashDayView({
       working.current = false;
     }
   }
-  const title = (
-    <>
-      <View style={[s.between, s.header]}>
-        {kaataSwitcher}
-        {canAdd && (
-          <Button
-            icon="add"
-            size="pill"
-            label={bills.create}
-            onPress={() =>
-              router.push({
-                pathname: "/bill-book",
-                params: { new: "1", currency, date: day.date },
-              })
-            }
-          />
-        )}
-      </View>
-      <View style={[s.links, row]}>
-        <Pressable
-          accessibilityRole="button"
-          style={({ pressed }) => [s.link, row, pressed && s.pressed]}
-          onPress={() => router.push("/bill-book")}
-        >
-          <Ionicons name="receipt-outline" size={18} color={colors.textDefault} />
-          <Text style={s.action}>{bills.title}</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          style={({ pressed }) => [s.link, s.wide, row, pressed && s.pressed]}
-          onPress={() => router.push("/transactions")}
-        >
-          <Ionicons name="swap-vertical-outline" size={18} color={colors.textDefault} />
-          <Text style={s.action}>{tx.title}</Text>
-        </Pressable>
-      </View>
-    </>
+  const links = (
+    <View style={[s.links, row]}>
+      <Pressable
+        accessibilityRole="button"
+        style={({ pressed }) => [s.link, row, pressed && s.pressed]}
+        onPress={() => router.push("/bill-book")}
+      >
+        <Ionicons name="receipt-outline" size={18} color={colors.textDefault} />
+        <Text style={s.action}>{bills.title}</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        style={({ pressed }) => [s.link, s.wide, row, pressed && s.pressed]}
+        onPress={() => router.push("/transactions")}
+      >
+        <Ionicons name="swap-vertical-outline" size={18} color={colors.textDefault} />
+        <Text style={s.action}>{tx.title}</Text>
+      </Pressable>
+    </View>
   );
   if (!currency)
     return (
-      <View style={s.page}>
-        {title}
+      <View style={[s.page, { paddingBottom: bottomClearance }]}>
+        {header}
+        {links}
         <EmptyState title={c.noCurrency} isRTL={rtl} />
       </View>
     );
-  const header = (
+  const listHeader = (
     <>
       <View style={[s.between, row]}>
         <View style={[s.dateGroup, row]}>
@@ -588,7 +573,7 @@ function CashDayView({
       </View>
       <View style={[s.between, row]}>
         <Text accessibilityRole="header" style={[s.section, dir]}>
-          {c.title}
+          {c.records}
         </Text>
         <Pressable
           accessibilityRole="button"
@@ -609,18 +594,30 @@ function CashDayView({
   );
   return (
     <View style={s.page}>
-      {title}
+      {header}
+      {links}
       <FlatList
         data={data.rows}
         keyExtractor={(entry) => entry.source + ":" + entry.id}
         refreshing={cash.refreshing}
         onRefresh={cash.refresh}
-        contentContainerStyle={[s.body, { paddingBottom: bottomClearance + space.xl }]}
-        scrollIndicatorInsets={{ bottom: bottomClearance }}
-        ListHeaderComponent={header}
+        contentContainerStyle={[s.body, { paddingBottom: listClearance + space.xl }]}
+        scrollIndicatorInsets={{ bottom: listClearance }}
+        ListHeaderComponent={listHeader}
         ListEmptyComponent={<Text style={[s.note, dir, s.block]}>{c.empty}</Text>}
         renderItem={({ item }) => <MovementRow row={item} open={() => open(item)} />}
       />
+      {canAdd && (
+        <NewBillButton
+          bottomClearance={bottomClearance}
+          onPress={() =>
+            router.push({
+              pathname: "/bill-book",
+              params: { new: "1", currency, date: day.date },
+            })
+          }
+        />
+      )}
       {history && (
         <CashHistory
           data={data}
@@ -689,12 +686,6 @@ function CashDayView({
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
   grow: { flex: 1, minWidth: 0 },
-  header: {
-    paddingHorizontal: space.lg,
-    flexDirection: "row",
-    paddingVertical: space.sm,
-    minHeight: 60,
-  },
   links: { paddingHorizontal: space.lg, gap: space.sm, paddingBottom: space.sm },
   link: {
     flex: 1,

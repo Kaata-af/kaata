@@ -10,6 +10,7 @@ import {
   useRouter,
 } from "expo-router";
 import {
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -44,6 +45,7 @@ import { AddPage } from "../components/AddPage";
 import { HomeTabBar, homeTabClearance, homeTabCopy, type HomeTab } from "../components/HomeTabBar";
 import { DashboardPage } from "./summary";
 import { CashBookPage } from "../components/CashBookPage";
+import { NEW_BILL_CLEARANCE } from "../components/NewBillButton";
 import { AllKaataResults, SearchScope } from "../components/AllKaataResults";
 import type { AllKaataSearchResult } from "../lib/all-kaata-search";
 import { FullNotificationInbox, useNotificationInbox } from "../components/NotificationInbox";
@@ -2409,15 +2411,20 @@ export default function HomeScreen() {
       {kaataName}
     </Text>
   ) : null;
-  const pageTitle = (label: string) => (
-    <Text accessibilityRole="header" numberOfLines={2} style={[styles.tabTitle, textDir(isRTL)]}>
-      {label}
-    </Text>
-  );
-  const pageHeading = (label: string) => (
-    <View style={styles.header} testID="kaata-page-header">
+  const pageHeading = (label: string, action?: ReactNode, badge?: ReactNode) => (
+    <View style={[styles.header, rowDir(isRTL)]} testID="kaata-page-header">
+      <Text
+        accessibilityRole="header"
+        testID="kaata-page-title"
+        numberOfLines={2}
+        style={[styles.tabTitle, textDir(isRTL)]}
+      >
+        {label}
+      </Text>
+      {badge}
+      <View style={{ flex: 1 }} pointerEvents="none" />
+      {action}
       {kaataSwitcher}
-      {pageTitle(label)}
     </View>
   );
   const directory =
@@ -2491,7 +2498,7 @@ export default function HomeScreen() {
               ) : tab === "transactions" ? (
                 showTransactions ? (
                   <CashBookPage
-                    kaataSwitcher={kaataSwitcher}
+                    header={pageHeading(labels.transactions)}
                     key={summaryScopeKey}
                     bottomClearance={bottomClearance}
                   />
@@ -2500,7 +2507,7 @@ export default function HomeScreen() {
                 fullBook ? (
                   <DashboardPage
                     embedded
-                    kaataSwitcher={kaataSwitcher}
+                    header={pageHeading(labels.dashboard)}
                     onSelectKaata={(id) => {
                       if (hasGold()) void switchKaata(id);
                     }}
@@ -2548,11 +2555,10 @@ export default function HomeScreen() {
             ) : (
               <>
                 {searching ? (
-                  <View testID="search-page" style={styles.searchHeader}>
-                    <View style={styles.searchTitle}>
-                      {kaataSwitcher}
-                      {pageTitle(labels.search)}
-                      {friendsAccountId ? (
+                  <View testID="search-page">
+                    {pageHeading(
+                      labels.search,
+                      friendsAccountId ? (
                         <Pressable
                           testID="search-qr"
                           accessibilityRole="button"
@@ -2563,8 +2569,8 @@ export default function HomeScreen() {
                         >
                           <Ionicons name="qr-code-outline" size={22} color={colors.textDefault} />
                         </Pressable>
-                      ) : null}
-                    </View>
+                      ) : null,
+                    )}
                     {canSearchAcross && (
                       <SearchScope
                         all={allKaatas}
@@ -2590,26 +2596,18 @@ export default function HomeScreen() {
                   </View>
                 ) : (
                   <>
-                    <View testID="kaata-page-header" style={styles.header}>
-                      {kaataSwitcher}
-
-                      {caps.resolved && caps.role === "viewer" && currentVaultScope ? (
+                    {pageHeading(
+                      t("home.title"),
+                      activeVaultId && loaded ? filterButton : null,
+                      caps.resolved && caps.role === "viewer" && currentVaultScope ? (
                         <View style={styles.readOnlyBadge}>
-                          {/* Stays 12, NOT icon.trailing (16): this glyph is optically paired
-                to the 11px caption inside a 3px-padded micro-pill — a composed
-                graphic, per the tokens icon-scale exception. 16 would out-weigh
-                the label it annotates. */}
                           <Ionicons name="eye-outline" size={12} color={colors.textSubtle} />
                           <Text style={styles.readOnlyBadgeText}>
                             {t("vaultSettings.role.viewer")}
                           </Text>
                         </View>
-                      ) : null}
-
-                      <View style={{ flex: 1 }} pointerEvents="none" />
-
-                      {activeVaultId && loaded ? filterButton : null}
-                    </View>
+                      ) : null,
+                    )}
 
                     <UpdateBanner
                       welcomeGuidance={
@@ -2937,7 +2935,15 @@ export default function HomeScreen() {
             </View>
           )}
           {!browsing && focused && loaded ? (
-            <ToastHost bottom={keyboardLayoutShown ? undefined : tabBarHeight + TOAST_GAP} />
+            <ToastHost
+              bottom={
+                keyboardLayoutShown
+                  ? undefined
+                  : tabBarHeight +
+                    TOAST_GAP +
+                    (tab === "transactions" && caps.canCreate ? NEW_BILL_CLEARANCE : 0)
+              }
+            />
           ) : null}
         </SafeAreaView>
       </BlurTargetView>
@@ -3527,15 +3533,14 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingHorizontal: 32,
   },
-  // Keep the switcher on the physical left, including in Dari and Pashto.
   header: {
     paddingHorizontal: 16,
-    flexDirection: "row",
     paddingVertical: 8,
-    gap: 10,
+    gap: 8,
+    minHeight: 60,
     alignItems: "center",
   },
-  tabTitle: { ...typography.title, color: colors.textEmphasis, flexShrink: 1, marginLeft: "auto" },
+  tabTitle: { ...typography.heading, color: colors.textEmphasis, flexShrink: 1 },
   // Keep the switcher tappable only around the name and chevron.
   headerTitleBlock: {
     minWidth: 0,
@@ -3668,8 +3673,6 @@ const styles = StyleSheet.create({
   tabDock: { position: "absolute", bottom: 0 },
   searchDock: { flexShrink: 0 },
   profilePage: { backgroundColor: colors.bgMuted },
-  searchHeader: { paddingHorizontal: 16, paddingVertical: 8 },
-  searchTitle: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
   scanButton: { minWidth: 44, height: 44, alignItems: "center", justifyContent: "center" },
   noBookSearch: { flexGrow: 1, paddingBottom: 24 },
   inlineControls: { marginHorizontal: 16, marginBottom: 12 },

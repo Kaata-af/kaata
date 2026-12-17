@@ -314,6 +314,7 @@ const mocks: Record<string, any> = {
   },
   "../components/AddPage": { AddPage: "AddPage" },
   "../components/CashBookPage": { CashBookPage: "CashBookPage" },
+  "../components/NewBillButton": { NEW_BILL_CLEARANCE: 64 },
   "../components/NotificationInbox": {
     FullNotificationInbox: "FullInbox",
     useNotificationInbox: () => ({ count: 3 }),
@@ -1560,9 +1561,10 @@ async function main() {
   assert.equal(addPage()!.props.onTransactions, undefined);
   assert.equal(bar()!.props.showTransactions, true);
   showTab("transactions");
-  assert.equal(
-    homeNodes().find((n) => n.type === "CashBookPage")?.props.kaataSwitcher.props.testID,
-    "kaata-switcher",
+  assert.ok(
+    nodes(homeNodes().find((n) => n.type === "CashBookPage")?.props.header).some(
+      (n) => n.props.testID === "kaata-switcher",
+    ),
     "The wallet and its Kaata picker remain free",
   );
   hasGold = true;

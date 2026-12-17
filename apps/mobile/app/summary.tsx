@@ -57,12 +57,12 @@ export default function SummaryScreen() {
 export function DashboardPage({
   embedded = false,
   bottomClearance = 0,
-  kaataSwitcher,
+  header,
   onSelectKaata,
 }: {
   embedded?: boolean;
   bottomClearance?: number;
-  kaataSwitcher?: ReactNode;
+  header?: ReactNode;
   onSelectKaata?: (id: string) => void;
 } = {}) {
   const router = useRouter();
@@ -250,7 +250,7 @@ export function DashboardPage({
         {canChoose && <Ionicons name="chevron-down" size={17} color={colors.textDefault} />}
       </View>
     );
-    const header = (
+    const listHeader = (
       <View>
         <View style={[s.filters, row]}>
           {embedded ? (
@@ -934,7 +934,7 @@ export function DashboardPage({
         <FlatList
           data={pendingSwitch ? [] : rows}
           keyExtractor={(item) => item.key}
-          ListHeaderComponent={header}
+          ListHeaderComponent={listHeader}
           contentContainerStyle={[
             s.body,
             embedded && { paddingBottom: space.xxxl + bottomClearance },
@@ -1011,17 +1011,7 @@ export function DashboardPage({
   if (embedded)
     return (
       <View style={s.page}>
-        <View style={s.pageHeader} testID="summary-header">
-          <View style={s.kaataSwitcher}>{kaataSwitcher}</View>
-          <Text
-            accessibilityRole="header"
-            style={[dir, s.pageHeading]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-          >
-            {copy.title}
-          </Text>
-        </View>
+        {header}
         {content()}
       </View>
     );
@@ -1172,31 +1162,6 @@ function Excluded({ label, value }: { label: string; value: bigint }) {
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
-  pageHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: space.sm,
-    minHeight: TOUCH_MIN,
-    paddingHorizontal: space.lg,
-    marginTop: space.sm,
-    marginBottom: space.xs,
-  },
-  kaataSwitcher: {
-    flexDirection: "row",
-    flexGrow: 1,
-    flexBasis: 0,
-    flexShrink: 1,
-    minWidth: 0,
-    alignItems: "center",
-  },
-  pageHeading: {
-    ...typography.title,
-    color: colors.textEmphasis,
-    flexShrink: 1,
-    maxWidth: "45%",
-    textAlign: "right",
-  },
   scope: {
     flex: 1,
     minWidth: 0,

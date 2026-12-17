@@ -15,7 +15,7 @@ If you missed the first opening count, leave it blank and enter the end-of-day c
 
 ## Issue a sales bill
 
-Tap **New bill** in the wallet. Use **Select account** to choose a customer in this Kaata. A typed name only labels the receipt. For a walk-in or shared account, take payment in full. To leave a balance, select a private customer account.
+Tap **New bill** at the bottom right of Cash book or Bill book. Use **Select account** to choose a customer in this Kaata. A typed name only labels the receipt. For a walk-in or shared account, take payment in full. To leave a balance, select a private customer account.
 
 Use **Add item** for a manual line or **Add from inventory** with Gold to deduct stock. Enter quantities, prices and any discount. Choose **In full**, **Unpaid** or enter the amount received, then select the payment method if applicable. Save to preview the numbered bill, print it or share a PDF. Find it again in **Bill book**.
 

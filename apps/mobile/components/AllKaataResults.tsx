@@ -194,7 +194,13 @@ export function AllKaataResults({
 }
 
 const s = StyleSheet.create({
-  switcher: { marginTop: space.sm, padding: 3, borderRadius: 14, backgroundColor: colors.bgMuted },
+  switcher: {
+    marginHorizontal: space.lg,
+    marginBottom: space.sm,
+    padding: 3,
+    borderRadius: 14,
+    backgroundColor: colors.bgMuted,
+  },
   scope: {
     flex: 1,
     minWidth: 0,
