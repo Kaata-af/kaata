@@ -378,6 +378,7 @@ async function main() {
     gold = true,
     forbidden = false,
     stockDenied = false,
+    inventoryPermissions = ["entry.create", "entry.amend"],
     hiddenStock: Record<string, number> = {},
     limited = false,
     role: string | null = "owner";
@@ -459,7 +460,7 @@ async function main() {
             records: [],
             ...(forbidden && { transaction_stock_milli: hiddenStock }),
             has_more: false,
-            permissions: ["entry.create", "entry.amend"],
+            permissions: inventoryPermissions,
           });
         }
         const endpoint = "https://fixture.invalid/v1/vaults/" + vault + "/transactions";
@@ -471,6 +472,7 @@ async function main() {
           return Response.json({
             can_access_transactions: true,
             supports_cashbook: true,
+            supports_bill_links: true,
             transactions: remote && remote.revision > after ? [remote] : [],
             has_more: false,
             permissions: ["entry.create", "entry.amend", "entry.delete"],
@@ -712,8 +714,35 @@ async function main() {
     assert.ok(privateStock.movements.every((m) => m.kind !== "sale" && m.kind !== "purchase"));
     assert.throws(() => inventory.parseTransactionStock({ bad: 5 }));
     assert.throws(() => inventory.parseTransactionStock({ [rice.id]: 0.5 }));
+
+    // The seat used to have read-only cashbook access. Its current entry
+    // permissions arrive only with the redacted inventory page.
+    await store.receiveTransactions(session, vault, [], [], true);
+    role = "manager";
+    inventoryPermissions = [];
+    await sync.syncTransactions(vault);
+    assert.equal((await store.readTransactions(session, vault, true)).canEdit, false);
+    inventoryPermissions = ["entry.amend"];
+    await sync.syncTransactions(vault);
+    const editor = await store.readTransactions(session, vault, true);
+    assert.equal(editor.canEdit, true, "Inventory can reflect a promotion without cashbook access");
+    assert.equal(editor.canCreate, false);
+    assert.equal(editor.canAccessTransactions, false);
+    assert.deepEqual(editor.rows, []);
+    await assert.rejects(rows());
+    await assert.rejects(write(sale));
+    await stock.saveInventory(session, vault, { ...product, sku: "X" });
+    inventoryPermissions = [];
+    await sync.syncTransactions(vault);
+    await assert.rejects(stock.saveInventory(session, vault, { ...product, sku: "Y" }));
+    inventoryPermissions = ["entry.create", "entry.amend", "entry.delete"];
+    role = "viewer";
+    await sync.syncTransactions(vault);
+    await assert.rejects(stock.saveInventory(session, vault, { ...product, sku: "Z" }));
+    role = "manager";
     grants.setTransactionAccess(session, vault, grants.beginTransactionCheck(), true, false);
     assert.equal((await rows()).length, 1, "denial preserved the member's unsynced work");
+    await assert.rejects(write(sale), "inventory permissions never replace cashbook permissions");
     grants.applyTransactionListings(session, grants.beginTransactionCheck(), []);
     await assert.rejects(rows(), "a removed seat loses access before the next transaction request");
     limited = true;
@@ -723,6 +752,37 @@ async function main() {
     role = null;
     await assert.rejects(rows());
     role = "owner";
+    // A new product can still be waiting after the 100-write inventory pass.
+    // Its bill must remain editable and pending until the next pass.
+    forbidden = false;
+    remote = undefined;
+    sql.exec("DELETE FROM book_transactions; DELETE FROM book_inventory; DELETE FROM app_meta;");
+    await sync.syncTransactions(vault);
+    for (let i = 0; i < 101; i++)
+      await stock.saveInventory(session, vault, { ...product, sku: "", name: "Rice " + i });
+    const last = (await view()).products.find((p) => p.name === "Rice 100")!;
+    const linked = { ...line, product_id: last.id };
+    const receiptID = await write({
+      ...sale,
+      amount_minor: 1500,
+      stock: [linked],
+      bill: {
+        customer: "",
+        items: [{ name: last.name, ...linked }],
+        discount_minor: 0,
+        paid_minor: 1500,
+      },
+    });
+    const before = puts;
+    await sync.syncTransactions(vault);
+    assert.equal(puts, before, "no bill upload before the product");
+    assert.equal((await rows())[0].status, "pending");
+    assert.equal((await view()).products.find((p) => p.id === last.id)?.status, "pending");
+    await sync.syncTransactions(vault);
+    assert.equal(puts, before + 1);
+    assert.equal((await rows())[0].id, receiptID);
+    assert.equal((await rows())[0].status, "saved");
+    assert.equal((await view()).products.find((p) => p.id === last.id)?.on_hand_milli, 8500);
     active = randomUUID();
     await assert.rejects(rows());
     await assert.rejects(write(sale));

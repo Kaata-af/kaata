@@ -109,6 +109,7 @@ export function useTransactions(includeInventory = false) {
   const [syncFailed, setSyncFailed] = useState(false);
   const focused = useRef(false);
   const generation = useRef(0);
+  const accessRevision = useRef(0);
   const current = useCallback(
     () =>
       enabled &&
@@ -165,6 +166,7 @@ export function useTransactions(includeInventory = false) {
   useAccessInvalidation(
     enabled ? vault : null,
     useCallback(() => {
+      accessRevision.current++;
       setSnapshot(null);
       if (focused.current) void load();
     }, [load]),
@@ -240,7 +242,11 @@ export function useTransactions(includeInventory = false) {
   );
 
   const data = current() && !unavailable ? snapshot : null;
+  const revision = accessRevision.current;
   return {
+    // A native export can resume after a grant changes, before React has
+    // committed the cleared snapshot to the screen.
+    isCurrent: () => !!data && focused.current && revision === accessRevision.current && current(),
     vaultId: vault,
     rows: data?.rows ?? [],
     inventory: data?.inventory ?? [],

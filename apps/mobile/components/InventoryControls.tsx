@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -23,14 +23,16 @@ import {
   type Product,
   type ProductInput,
 } from "../lib/inventory-model";
-import { parsePrice, stockLevel, stockProblem } from "../lib/inventory-view";
+import { parsePrice, productSuggestions, stockLevel, stockProblem } from "../lib/inventory-view";
 import { fromMinorUnits } from "../lib/money";
+import { sameProductCode } from "../lib/product-barcode";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
+import { ProductBarcodeScanner } from "./ProductBarcodeScanner";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
@@ -41,7 +43,15 @@ export const units = (product: Product, milli = product.on_hand_milli) =>
   ltrIsolate(formatQuantity(milli)) + " " + product.unit;
 export const priceInput = (minor: number) => (minor ? String(fromMinorUnits(minor)) : "");
 
-export function ProductSearch({ value, set }: { value: string; set: (text: string) => void }) {
+export function ProductSearch({
+  value,
+  set,
+  scan,
+}: {
+  value: string;
+  set: (text: string) => void;
+  scan?: (value: string) => void;
+}) {
   const rtl = useIsRTL();
   const copy = inventoryCopy[getLocale()];
   return (
@@ -67,6 +77,7 @@ export function ProductSearch({ value, set }: { value: string; set: (text: strin
           <Ionicons name="close-circle" size={20} color={colors.textSubtle} />
         </Pressable>
       )}
+      {scan && <ProductBarcodeScanner onScan={scan} />}
     </View>
   );
 }
@@ -135,11 +146,28 @@ export function ProductEditor({
     cost: priceInput(original?.cost_minor ?? 0),
   }));
   const [form, setForm] = useState(initial);
+  const [field, setField] = useState<"category" | "unit" | null>(null);
+  const suggestions = useMemo(() => {
+    if (!field) return [];
+    const current = form[field];
+    const isDefault = field === "unit" && current === copy.piece;
+    return productSuggestions(inventory.products, field, isDefault ? "" : current).filter(
+      (value) => value !== current,
+    );
+  }, [field, form.category, form.unit, copy.piece, inventory.products]);
   const [currencies, setCurrencies] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [confirm, setConfirm] = useState<"leave" | "save" | null>(null);
+  const duplicate = useMemo(
+    () =>
+      !!form.sku.trim() &&
+      inventory.products.some(
+        (item) => item.id !== original?.id && sameProductCode(item.sku, form.sku),
+      ),
+    [inventory.products, form.sku, original?.id],
+  );
   const dirty = Object.keys(initial).some(
     (key) => form[key as keyof typeof form] !== initial[key as keyof typeof initial],
   );
@@ -172,7 +200,7 @@ export function ProductEditor({
     },
   });
   const submit = async () => {
-    if (!inventory.canManage || saving.current) return;
+    if (!inventory.canManage || saving.current || duplicate) return;
     const name = form.name.trim(),
       unit = form.unit.trim(),
       sku = form.sku.trim(),
@@ -186,13 +214,6 @@ export function ProductEditor({
       Array.from(unit).length > 20
     )
       return setError(copy.invalidProduct);
-    if (
-      sku &&
-      inventory.products.some(
-        (item) => item.id !== original?.id && item.sku.toLowerCase() === sku.toLowerCase(),
-      )
-    )
-      return setError(copy.duplicate);
     const opening = parseQuantity(form.opening.trim() || "0"),
       low = parseQuantity(form.low.trim() || "0");
     if (opening === null || low === null) return setError(copy.invalidQty);
@@ -238,13 +259,32 @@ export function ProductEditor({
         >
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             <FormField label={copy.name} required {...bind("name")} maxLength={200} />
+            <FormField
+              label={copy.sku}
+              {...bind("sku")}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              error={duplicate ? copy.duplicate : undefined}
+              maxLength={100}
+              style={LTR_INPUT}
+              accessory={
+                <ProductBarcodeScanner
+                  disabled={busy || !inventory.canManage}
+                  onScan={(code) => {
+                    if (saving.current || !inventory.canManage) return;
+                    bind("sku").onChangeText(code);
+                  }}
+                />
+              }
+            />
             <View style={[s.pair, rowDir(rtl)]}>
               <View style={s.grow}>
                 <FormField
-                  label={copy.sku}
-                  {...bind("sku")}
-                  autoCapitalize="characters"
-                  maxLength={100}
+                  label={tx.category}
+                  {...bind("category")}
+                  maxLength={120}
+                  onFocus={() => setField("category")}
+                  onBlur={() => setField(null)}
                 />
               </View>
               <View style={s.grow}>
@@ -252,6 +292,8 @@ export function ProductEditor({
                   label={copy.unit}
                   required
                   {...bind("unit")}
+                  onFocus={() => setField("unit")}
+                  onBlur={() => setField(null)}
                   maxLength={40}
                   selectTextOnFocus
                   placeholder={copy.unitHint}
@@ -259,7 +301,26 @@ export function ProductEditor({
                 />
               </View>
             </View>
-            <FormField label={tx.category} {...bind("category")} maxLength={120} />
+            {field && suggestions.length > 0 && (
+              <View style={[s.suggestions, rowDir(rtl)]}>
+                {suggestions.map((value) => (
+                  <Pressable
+                    key={value}
+                    accessibilityRole="button"
+                    disabled={busy}
+                    style={({ pressed }) => [s.suggestion, pressed && s.pressed]}
+                    onPress={() => {
+                      bind(field).onChangeText(value);
+                      Keyboard.dismiss();
+                    }}
+                  >
+                    <Text numberOfLines={1} style={[s.body, dir]}>
+                      {value}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
             <View style={[s.pair, rowDir(rtl)]}>
               <View style={s.grow}>
                 <FormField
@@ -334,7 +395,11 @@ export function ProductEditor({
               size="hero"
               label={original ? t("entry.saveChanges") : copy.create}
               loading={busy}
-              disabled={!inventory.canManage || (!!original && !stockProblem(original) && !dirty)}
+              disabled={
+                duplicate ||
+                !inventory.canManage ||
+                (!!original && !stockProblem(original) && !dirty)
+              }
               onPress={() => {
                 Keyboard.dismiss();
                 if (original?.server) setConfirm("save");
@@ -383,6 +448,15 @@ export const inventoryStyles = StyleSheet.create({
   clear: { width: TOUCH_MIN, minHeight: TOUCH_MIN, alignItems: "center", justifyContent: "center" },
   line: { alignItems: "center", gap: space.md },
   pair: { alignItems: "flex-start", gap: space.md },
+  suggestions: { flexWrap: "wrap", gap: space.xs, marginTop: -space.md, marginBottom: space.md },
+  suggestion: {
+    maxWidth: "100%",
+    minHeight: TOUCH_MIN,
+    justifyContent: "center",
+    paddingHorizontal: space.md,
+    backgroundColor: colors.bgMuted,
+    borderRadius: radius.md,
+  },
   stock: { maxWidth: "45%" },
   currency: { width: 108 },
   priceRow: { marginTop: space.xl, marginBottom: space.lg },

@@ -14,6 +14,7 @@ import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/se
 import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { formatTransactionAmount as money } from "../lib/transaction-view";
 import { FormField } from "./FormField";
+import { ProductBarcodeScanner } from "./ProductBarcodeScanner";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
@@ -68,6 +69,7 @@ export function BillPicker(props: Picker) {
             autoCorrect={false}
             value={search}
             onChangeText={setSearch}
+            accessory={account ? undefined : <ProductBarcodeScanner onScan={setSearch} />}
             maxLength={150}
             returnKeyType="search"
           />

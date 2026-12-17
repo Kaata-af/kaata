@@ -209,10 +209,9 @@ export function readBusinessSummary(
         let stock: SummaryBook["stock"];
         if (caps.canAccessTransactions && hasGold() && cashCurrency(currency)) {
           const inventory = await readInventoryRows(db, id, caps.owner);
-          const { products } = inventoryView(
-            inventory,
-            records.filter((row) => row.currency === currency),
-          );
+          // Stock follows the product even if a customer paid in another
+          // currency. Only the catalog valuation below is currency-specific.
+          const { products } = inventoryView(inventory, records);
           stock = {
             currency,
             available: 0,

@@ -52,7 +52,7 @@ async function fontBase64(mod: number): Promise<string> {
   return new File(asset.localUri).base64();
 }
 
-async function vazirmatnCss(): Promise<string> {
+export async function vazirmatnCss(): Promise<string> {
   if (cachedFontCss !== null) return cachedFontCss;
   try {
     const [regular, bold] = await Promise.all([

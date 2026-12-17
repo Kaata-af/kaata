@@ -16,6 +16,7 @@ async function main() {
   const sql = new DatabaseSync(":memory:");
   const schema = readFileSync(require.resolve("../db"), "utf8");
   sql.exec(schema.match(/CREATE TABLE IF NOT EXISTS book_transactions [^`]+/)![0]);
+  sql.exec(schema.match(/CREATE TABLE IF NOT EXISTS book_inventory [^`]+/)![0]);
   sql.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
  CREATE TABLE users(id TEXT PRIMARY KEY,is_local_self INTEGER);
  CREATE TABLE vaults(id TEXT PRIMARY KEY,currency TEXT,legacy_currency TEXT);
@@ -274,17 +275,37 @@ async function main() {
   await syncTransactions(vault);
   assert.equal(requests.length, 0);
   supports = true;
-  await write({
+  sql
+    .prepare(
+      "INSERT INTO book_inventory(vault_id,kind,id,account_id,pending) VALUES(?,'product',?,?,?)",
+    )
+    .run(vault, product, session.accountId, JSON.stringify({ archived: false }));
+  const expense: tx.TransactionInput = {
     kind: "expense",
     currency: "AFN",
     date: "2026-12-17",
     amount_minor: 100,
     category: "",
     note: "",
-  });
+  };
+  await write(expense);
   await syncTransactions(vault);
   assert.equal(
     (await read()).find((row) => row.kind === "expense")?.status,
+    "saved",
+    "an offline product must not stall unrelated expenses",
+  );
+  assert.equal(requests.length, 0, "the linked debt waits for its product");
+  assert.equal(balance(), 500);
+  assert.equal(await onHand(), 10000);
+  sql.exec(`UPDATE book_inventory SET confirmed='{"archived":true}'`);
+  await syncTransactions(vault);
+  assert.equal(requests.length, 0, "a queued product restore also precedes the bill");
+  sql.exec("UPDATE book_inventory SET confirmed=pending,pending=NULL");
+  const other = await write(expense);
+  await syncTransactions(vault);
+  assert.equal(
+    (await read()).find((row) => row.id === other)?.status,
     "saved",
     "an offline customer must not stall other sales",
   );

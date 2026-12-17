@@ -47,6 +47,8 @@ export class TransactionAccessError extends Error {}
 const stateColumns = "id,account_id,confirmed,pending,sending,problem";
 const cursorKey = (vault: string) => "book_transactions_cursor:" + vault;
 const stockKey = (vault: string, account: string) => "transaction_stock:" + vault + ":" + account;
+const stockPermissionsKey = (vault: string, account: string) =>
+  "inventory_permissions:" + vault + ":" + account;
 const deniedKey = (vault: string, account: string) =>
   "book_transactions_denied:" + vault + ":" + account;
 const permissionsKey = (vault: string, account: string) =>
@@ -67,7 +69,15 @@ export async function bookAccess(
   const custom = role === "owner" ? null : await readCachedCustomRole(db, vault, owner || null);
   if (!role || custom === "unreadable" || restrictedVisibility(custom?.visibility))
     throw new TransactionAccessError();
-  const cached = await getAppMetaInTx(db, permissionsKey(vault, owner));
+  const financialLimits = await getAppMetaInTx(db, permissionsKey(vault, owner));
+  // A full seat without the cashbook grant only receives current role limits
+  // through inventory. Never use that response to authorize the cashbook.
+  const inventoryLimits =
+    hasGold() && !canAccessTransactions(session, vault, role === "owner")
+      ? await getAppMetaInTx(db, stockPermissionsKey(vault, owner))
+      : null;
+  const access = canAccessTransactions(session, vault, role === "owner");
+  const cached = access ? financialLimits : (inventoryLimits ?? financialLimits);
   const may = (action: VaultAction) =>
     canPerformAction(role, action) &&
     customRoleAllowsAction(custom, action) &&
@@ -75,7 +85,7 @@ export async function bookAccess(
   return {
     owner,
     isOwner: role === "owner",
-    canAccessTransactions: canAccessTransactions(session, vault, role === "owner"),
+    canAccessTransactions: access,
     canCreate: may("entry.create"),
     canEdit: may("entry.amend"),
     canDelete: may("entry.delete"),
@@ -216,10 +226,21 @@ export function readTransactions(
   });
 }
 
-export function saveTransactionStock(session: SessionSnapshot, vault: string, value: unknown) {
+export function saveTransactionStock(
+  session: SessionSnapshot,
+  vault: string,
+  value: unknown,
+  permissions: unknown,
+) {
   const stock = parseTransactionStock(value);
+  if (!Array.isArray(permissions) || !permissions.every((p) => typeof p === "string"))
+    throw new Error("Invalid inventory permissions");
+  const limits = ["entry.create", "entry.amend", "entry.delete"].filter((p) =>
+    permissions.includes(p),
+  );
   return store(session, vault, "sync", async (db, caps) => {
     await setAppMetaInTx(db, stockKey(vault, caps.owner), JSON.stringify(stock));
+    await setAppMetaInTx(db, stockPermissionsKey(vault, caps.owner), limits.join(","));
   });
 }
 
@@ -332,7 +353,11 @@ export async function receiveTransactions(
       if (explicitlyGranted !== true && !(caps.isOwner && explicitlyGranted == null))
         throw new TransactionAccessError();
       await db.runAsync("DELETE FROM app_meta WHERE key=?", deniedKey(vault, caps.owner));
-      await db.runAsync("DELETE FROM app_meta WHERE key=?", stockKey(vault, caps.owner));
+      await db.runAsync(
+        "DELETE FROM app_meta WHERE key IN (?,?)",
+        stockKey(vault, caps.owner),
+        stockPermissionsKey(vault, caps.owner),
+      );
       await setAppMetaInTx(db, permissionsKey(vault, caps.owner), permissions.join(","));
     }
     if (!records.length) return caps.isOwner;
@@ -378,6 +403,9 @@ export function nextTransaction(
 ) {
   return store(session, vault, "sync", async (db, caps) => {
     if (!caps.canAccessTransactions) return null;
+    // The inventory pass is bounded. A new product or a pending restore may
+    // still be queued, so leave its sale and signed balance untouched. A
+    // rejected product goes through the normal conflict/review path.
     const row = await db.getFirstAsync<StoredTransaction>(
       `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? AND account_id IN ('',?)
         AND pending IS NOT NULL AND problem IS NULL
@@ -387,6 +415,13 @@ export function nextTransaction(
           AND NOT EXISTS(SELECT 1 FROM json_each(COALESCE(sending,pending),'$.bill.items') item
             WHERE json_type(item.value,'$.product_id') IS NOT NULL)))
         AND (?=1 OR json_type(COALESCE(sending,pending),'$.stock') IS NULL)
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(COALESCE(book_transactions.sending,book_transactions.pending),'$.stock') line
+          JOIN book_inventory product ON product.vault_id=book_transactions.vault_id
+            AND product.kind='product' AND product.id=json_extract(line.value,'$.product_id')
+          WHERE product.pending IS NOT NULL AND product.problem IS NULL AND product.account_id IN ('',?)
+            AND (product.confirmed IS NULL OR (json_extract(product.confirmed,'$.archived')=1
+              AND json_extract(product.pending,'$.archived')=0)))
         AND (?=1 OR (json_type(COALESCE(sending,pending),'$.bill') IS NULL
           AND json_type(COALESCE(sending,pending),'$.payment_method') IS NULL))
         ORDER BY rowid LIMIT 1`,
@@ -395,6 +430,7 @@ export function nextTransaction(
       JSON.stringify(skip),
       linksAvailable ? 1 : 0,
       stockAvailable ? 1 : 0,
+      caps.owner,
       cashAvailable ? 1 : 0,
     );
     if (!row) return null;

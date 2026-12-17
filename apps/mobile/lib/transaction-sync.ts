@@ -169,7 +169,7 @@ async function pullInventory(session: SessionSnapshot, vault: string) {
     }
     await receiveInventory(session, vault, records, true);
     if (!page.has_more && page.transaction_stock_milli !== undefined) {
-      await saveTransactionStock(session, vault, page.transaction_stock_milli);
+      await saveTransactionStock(session, vault, page.transaction_stock_milli, page.permissions);
     }
     if (!page.has_more) return;
   }

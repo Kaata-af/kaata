@@ -1,23 +1,106 @@
 import { normalizeAmountInput, parseAmountInput, toMinorUnits } from "./money";
-import { stockTotal, type Product, type StockLine, type InventoryRow } from "./inventory-model";
+import {
+  stockTotal,
+  type Product,
+  type Movement,
+  type StockLine,
+  type InventoryRow,
+} from "./inventory-model";
 import { toAsciiDigits } from "./digits";
+import { sameProductCode } from "./product-barcode";
+
+function normalize(raw: string) {
+  return toAsciiDigits(raw)
+    .toLowerCase()
+    .replace(/[يى]/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/[\u064b-\u065f\u200c]/g, "");
+}
 
 export function productSearch(products: readonly Product[], query: string) {
-  const normalize = (raw: string) =>
-    toAsciiDigits(raw)
-      .toLowerCase()
-      .replace(/[يى]/g, "ی")
-      .replace(/ك/g, "ک")
-      .replace(/[\u064b-\u065f\u200c]/g, "");
   const terms = normalize(query).trim().split(/\s+/);
   return products.filter((item) => {
     const text = normalize([item.name, item.sku, item.category].join(" "));
-    return terms.every((term) => text.includes(term));
+    return terms.every(
+      (term) =>
+        text.includes(term) ||
+        ((term.length === 12 || term.length === 13) && sameProductCode(term, item.sku)),
+    );
   });
 }
 
-export function stockProblem(row: InventoryRow) {
+export function stockProblem(row: Pick<InventoryRow, "status">) {
   return row.status === "blocked" || row.status === "conflict";
+}
+
+// Reuse the shop's spelling and units without imposing a fixed vocabulary.
+export function productSuggestions(
+  products: readonly Product[],
+  field: "category" | "unit",
+  typed: string,
+) {
+  const prefix = normalize(typed.trim());
+  const found = new Map<string, string>();
+  for (const p of products) {
+    if (p.archived || stockProblem(p)) continue;
+    const value = p[field].trim();
+    const key = normalize(value);
+    if (key && key.startsWith(prefix) && key !== prefix && !found.has(key)) found.set(key, value);
+    if (found.size === 4) break;
+  }
+  return [...found.values()];
+}
+
+export const catalogOrders = [
+  "nameAsc",
+  "nameDesc",
+  "recent",
+  "earliest",
+  "stockDesc",
+  "stockAsc",
+] as const;
+export type CatalogOrder = (typeof catalogOrders)[number];
+
+export function orderCatalog(
+  products: readonly Product[],
+  movements: readonly Movement[],
+  order: CatalogOrder,
+) {
+  const dates = new Map<string, string>();
+  if (order === "recent" || order === "earliest") {
+    for (const m of movements) {
+      if (m.date > (dates.get(m.product_id) ?? "")) dates.set(m.product_id, m.date);
+    }
+  }
+  return [...products].sort((a, b) => {
+    if (order === "stockAsc" || order === "stockDesc") {
+      const delta = a.on_hand_milli - b.on_hand_milli;
+      if (delta) return order === "stockAsc" ? delta : -delta;
+    }
+    if (order === "recent" || order === "earliest") {
+      const left = dates.get(a.id),
+        right = dates.get(b.id);
+      if (left && !right) return -1;
+      if (right && !left) return 1;
+      if (left && right && left !== right)
+        return order === "recent" ? right.localeCompare(left) : left.localeCompare(right);
+    }
+    const byName = a.name.localeCompare(b.name) || a.sku.localeCompare(b.sku);
+    return order === "nameDesc" ? -byName : byName;
+  });
+}
+
+// The book records business dates, not the order of edits within a date.
+// Show one closing quantity per day instead of inventing an intraday sequence.
+export function closingQuantities(product: Product, newestFirst: readonly Movement[]) {
+  let quantity = product.on_hand_milli;
+  return newestFirst.map((movement, index) => {
+    const closing =
+      movement.date && movement.date !== newestFirst[index - 1]?.date ? quantity : null;
+    quantity -= movement.delta_milli;
+    if (!Number.isSafeInteger(quantity)) throw new Error("Invalid stock history");
+    return closing;
+  });
 }
 
 export function stockLevel(item: Product) {

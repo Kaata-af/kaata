@@ -390,10 +390,11 @@ async function editorTest(original?: BillRow) {
       return wait.promise;
     },
   };
-  const render = (initialCurrency = "USD", initialDate = "2024-02-29") =>
+  const render = (initialCurrency = "USD", initialDate = "2024-02-29", initialProduct?: Product) =>
     hooks.render(() =>
       BillEditor({
         original,
+        initialProduct,
         initialCurrency,
         initialDate,
         book,
@@ -449,6 +450,17 @@ async function editorTest(original?: BillRow) {
     hooks.unmount();
     return;
   }
+  gold = true;
+  render("AFN", undefined, product);
+  await settleUI();
+  render("AFN", undefined, product);
+  assert.equal(get("CurrencySelector").value, product.currency);
+  assert.ok(get("CurrencySelector").disabled);
+  assert.equal(get(c.price).value, "6");
+  assert.equal(get(c.quantity).value, "1");
+  assert.ok(has(c.stockHint) && !has(c.item + " 1"));
+  assert.equal(saved.length, 0, "Opening a prefilled bill does not sell the product");
+  gold = false;
   render("XAU", "2025-02-29");
   await settleUI();
   render("XAU", "2025-02-29");
@@ -586,6 +598,7 @@ function pickerTest() {
       SheetSurface: "SheetSurface",
     }),
     "./FormField": { FormField: "Field" },
+    "./ProductBarcodeScanner": { ProductBarcodeScanner: "Scanner" },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "../lib/digits": require("../digits"),
     "../lib/search": require("../search"),
@@ -623,7 +636,9 @@ function pickerTest() {
   render();
   assert.deepEqual(get("FlatList").data, [customers[1]]);
   option(0).onPress();
-  get("Field").onChangeText("T1");
+  assert.equal(get("Field").accessory, undefined);
+  render("product");
+  get("Field").accessory.props.onScan("T1");
   render("product");
   option(0).onPress();
   assert.deepEqual(selected, [duplicate.id, product.id]);
@@ -810,8 +825,12 @@ function navigationTest() {
   detail.hooks.unmount();
 }
 
-function inventoryNavigationTest() {
+async function inventoryNavigationTest() {
   const routes: any[] = [];
+  let focused = true;
+  let validGrant = true;
+  const exportChecks: (() => void)[] = [];
+  const adjustments: unknown[] = [];
   const copyModule = require("../inventory-copy") as typeof import("../inventory-copy");
   const inventory = {
     ...inventoryView([product], [stockRow]),
@@ -822,6 +841,11 @@ function inventoryNavigationTest() {
     refresh: () => {},
     records: [product],
     canAccessTransactions: true,
+    canCreate: true,
+    isCurrent: () => validGrant,
+    adjust: async (data: unknown) => {
+      adjustments.push(data);
+    },
   };
   const gold = { active: false, ready: false, account: "owner" };
   let reads = 0;
@@ -836,6 +860,7 @@ function inventoryNavigationTest() {
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
     "expo-router": {
       Redirect: "Redirect",
+      useIsFocused: () => focused,
       useRouter: () => ({ push: (path: any) => routes.push(path) }),
     },
     "../lib/pro": { usePro: () => gold },
@@ -847,6 +872,22 @@ function inventoryNavigationTest() {
     },
     "../lib/inventory-copy": copyModule,
     "../lib/inventory-preview": require("../inventory-preview"),
+    "../lib/inventory-report": require("../inventory-report"),
+    "../lib/inventory-report-copy": require("../inventory-report-copy"),
+    "../lib/product-barcode": require("../product-barcode"),
+    "../lib/inventory-output": {
+      outputInventoryReport: (_doc: unknown, _action: string, check: () => void) => {
+        assert.ok(gold.active, "No sample exports");
+        check();
+        exportChecks.push(check);
+      },
+    },
+    "./InventoryReport": { InventoryReport: "InventoryReport" },
+    "./BillEditor": { BillEditor: "BillEditor" },
+    "./CalendarDayPicker": { CalendarDayPicker: "CalendarDayPicker" },
+    "../lib/calendar": { useCalendar: () => "gregorian" },
+    "./InventoryTrade": { InventoryTrade: "InventoryTrade" },
+    "./InventoryArtwork": { StockArtwork: "StockArtwork", SamplePack: "SamplePack" },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "./SearchKeyboardMotion": { SearchKeyboardFrame: "SearchKeyboardFrame" },
     "./InventoryControls": {
@@ -946,13 +987,25 @@ function inventoryNavigationTest() {
   const samples: Product[] = free.list(0).data;
   assert.deepEqual(
     samples.map((item) => item.name).sort(),
-    [example.rice, example.tea, example.soap].sort(),
+    [example.rice, example.tea, example.soap, example.coffee, example.oil, example.flour].sort(),
   );
   assert.ok(samples.every((item) => !item.archived && item.id !== product.id));
   assert.equal(prompt(), undefined);
   requestChange(free.add()!.onPress);
+  const headerControl = (id: string) => controls().find((node) => node.props.testID === id)!.props;
+  for (const kind of ["value", "prices", "in", "out"] as const) {
+    headerControl(kind === "value" ? "inventory-value" : "inventory-report-" + kind).onPress();
+    free.render();
+    const report = free.find("InventoryReport")!;
+    assert.equal(report.kind, kind);
+    assert.equal(report.products.length, 6);
+    requestChange(() => report.onExport({ kind }, "pdf"));
+    assert.equal(free.find("InventoryReport")?.kind, kind);
+    free.find("InventoryReport")!.close();
+    free.render();
+  }
   const low = filter("low");
-  assert.equal(low.length, 1);
+  assert.equal(low.length, 2);
   assert.ok(low[0].on_hand_milli > 0 && low[0].on_hand_milli <= low[0].low_milli);
   const out = filter("out");
   assert.equal(out.length, 1);
@@ -978,7 +1031,14 @@ function inventoryNavigationTest() {
     nodes(free.list(1).ListHeaderComponent).find(
       (n) => n.type === "Button" && n.props.label === label,
     )!.props.onPress;
-  for (const label of [copy.edit, copy.adjust, copy.archive]) {
+  for (const label of [copy.buy, copy.sell]) {
+    requestChange(
+      nodes(free.hooks.tree).find((n) => n.type === "Button" && n.props.label === label)!.props
+        .onPress,
+    );
+    assert.equal(free.find("InventoryTrade"), undefined);
+  }
+  for (const label of [copy.edit, copy.adjust, copy.archive, billBookCopy[locale].create]) {
     requestChange(detailAction(label));
     assert.deepEqual(free.list(1).data, history, "Cancelling leaves stock history open");
     assert.deepEqual(free.list(0).data, [sample], "Cancelling preserves the filtered catalog");
@@ -993,6 +1053,7 @@ function inventoryNavigationTest() {
   assert.ok(controls().some((n) => n.props.children === example.preview));
   assert.equal(free.add()!.accessibilityLabel, copy.create);
   assert.equal(reads, 0, "Browsing the preview must never read the user's inventory");
+  assert.equal(exportChecks.length, 0);
   free.hooks.unmount();
 
   const { hooks, render, renderStandalone, find, add, list } = page();
@@ -1032,7 +1093,83 @@ function inventoryNavigationTest() {
   assert.ok(find("ScreenHeader") && find("SafeAreaView") && !find("ProductEditor"));
   assert.equal(flattenStyle(add()!.style({ pressed: false })).bottom, 12);
   render();
+  const shortcut = (id: string) =>
+    nodes(list(0).ListHeaderComponent).find((n) => n.props.testID === id)?.props;
+  shortcut("inventory-report-out")!.onPress();
+  render();
+  find("InventoryReport")!.onExport({ kind: "out" }, "pdf");
+  assert.equal(exportChecks.length, 1);
+  validGrant = false;
+  assert.throws(exportChecks[0], /no longer available/);
+  inventory.canAccessTransactions = false;
+  render();
+  validGrant = true;
+  assert.ok(
+    !find("InventoryReport") &&
+      !shortcut("inventory-report-in") &&
+      !shortcut("inventory-report-out"),
+  );
+  assert.throws(exportChecks[0], /no longer available/);
+  assert.ok(shortcut("inventory-value"));
+  shortcut("inventory-report-prices")!.onPress();
+  render();
+  find("InventoryReport")!.onExport({ kind: "prices" }, "print");
+  assert.equal(exportChecks.length, 2);
+  focused = false;
+  render();
+  assert.throws(exportChecks[1], /no longer available/);
+  find("InventoryReport")!.close();
+  focused = true;
+  inventory.canAccessTransactions = true;
+  render();
   list(0).renderItem({ item: product }).props.onPress();
+  render();
+  const buy = () =>
+    nodes(hooks.tree).find((n) => n.type === "Button" && n.props.label === copy.buy);
+  buy()!.props.onPress();
+  render();
+  assert.equal(find("InventoryTrade")!.kind, "purchase");
+  inventory.canCreate = false;
+  render();
+  assert.ok(!find("InventoryTrade") && !buy());
+  inventory.canCreate = true;
+  render();
+  assert.ok(!find("InventoryTrade"));
+  const newBill = () =>
+    nodes(list(1).ListHeaderComponent).find((n) => n.props.label === billBookCopy[locale].create);
+  newBill()!.props.onPress();
+  render();
+  assert.equal(find("BillEditor")!.initialProduct.id, product.id);
+  find("BillEditor")!.close();
+  render();
+  assert.ok(!find("BillEditor") && list(1).data.length > 0);
+  nodes(list(1).ListHeaderComponent)
+    .find((n) => n.props.label === copy.adjust)!
+    .props.onPress();
+  render();
+  const fields = nodes(hooks.tree).filter((n) => n.type === "FormField");
+  fields[0].props.onChangeText("1.5");
+  fields[1].props.onChangeText("Stock count");
+  nodes(hooks.tree)
+    .find((n) => n.props.icon === "calendar-outline")!
+    .props.onPress();
+  render();
+  find("CalendarDayPicker")!.onChange(new Date(2026, 1, 10, 16).getTime());
+  render();
+  await nodes(hooks.tree)
+    .find((n) => n.props.label === "entry.save")!
+    .props.onPress();
+  render();
+  assert.deepEqual(adjustments, [
+    { product_id: product.id, delta_milli: 1500, note: "Stock count", date: "2026-02-10" },
+  ]);
+  nodes(list(1).ListHeaderComponent)
+    .find((n) => n.props.testID === "product-report-out")!
+    .props.onPress();
+  render();
+  assert.equal(find("InventoryReport")!.singleProduct, true);
+  assert.equal(find("InventoryReport")!.products[0].id, product.id);
+  find("InventoryReport")!.close();
   render();
   const movement = (kind: string) =>
     expand(list(1).renderItem({ item: inventory.movements.find((m) => m.kind === kind) }));
@@ -1040,6 +1177,7 @@ function inventoryNavigationTest() {
   const tap = movement("sale").props.onPress;
   inventory.canAccessTransactions = false;
   render();
+  assert.ok(!list(1).data.some((m: { kind: string }) => m.kind === "sale") && !buy() && !newBill());
   assert.equal(movement("sale").type, "View");
   tap();
   assert.equal(routes.length, 0, "Revocation prevents a stale drilldown");
@@ -1157,7 +1295,7 @@ async function main() {
     await editorTest(legacy);
     await editorTest(stockRow);
     navigationTest();
-    inventoryNavigationTest();
+    await inventoryNavigationTest();
     await receiptTest();
   }
   console.log(

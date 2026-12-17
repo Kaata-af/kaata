@@ -51,6 +51,9 @@ export type Movement = {
   status: InventoryRow["status"];
   /** The sale's existing transaction ID also opens its itemized receipt. */
   bill?: true;
+  /** Original quoted rate, independent of later catalog edits. Not a payment total. */
+  unit_minor?: number;
+  currency?: string;
 };
 
 const uuid = (s: unknown) =>
@@ -289,6 +292,7 @@ export function inventoryView(
         delta_milli: t.kind === "sale" ? -line.qty_milli : line.qty_milli,
         note: t.note,
         status: row.status ?? "saved",
+        ...(line.unit_minor > 0 ? { unit_minor: line.unit_minor, currency: t.currency } : {}),
         ...(t.kind === "sale" && t.bill && !row.deleted ? { bill: true } : {}),
       });
   }

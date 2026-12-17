@@ -338,6 +338,10 @@ function ChooseProducts({
   const [leaving, setLeaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const list = useRef<FlatList<Product>>(null);
+  const updateSearch = (query: string) => {
+    setSearch(query);
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  };
   const { products } = inventory;
   const original =
     selection.original?.kind === "private"
@@ -430,13 +434,7 @@ function ChooseProducts({
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
           <View style={local.search}>
-            <ProductSearch
-              value={search}
-              set={(query) => {
-                setSearch(query);
-                list.current?.scrollToOffset({ offset: 0, animated: false });
-              }}
-            />
+            <ProductSearch value={search} set={updateSearch} scan={updateSearch} />
           </View>
           <FlatList
             ref={list}

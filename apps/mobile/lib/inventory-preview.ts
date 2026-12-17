@@ -10,6 +10,7 @@ export function inventoryPreview(locale: LocaleCode) {
   const samples = [
     {
       name: c.rice,
+      category: c.grocery,
       sku: "R-101",
       unit: c.bag,
       cost: 1350,
@@ -20,6 +21,7 @@ export function inventoryPreview(locale: LocaleCode) {
     },
     {
       name: c.tea,
+      category: c.drink,
       sku: "T-102",
       unit: c.box,
       cost: 130,
@@ -30,6 +32,7 @@ export function inventoryPreview(locale: LocaleCode) {
     },
     {
       name: c.soap,
+      category: c.care,
       sku: "S-103",
       unit: c.piece,
       cost: 35,
@@ -37,6 +40,39 @@ export function inventoryPreview(locale: LocaleCode) {
       opening: 10,
       bought: 12,
       sold: 22,
+    },
+    {
+      name: c.oil,
+      category: c.grocery,
+      sku: "O-104",
+      unit: c.bottle,
+      cost: 460,
+      price: 540,
+      opening: 9,
+      bought: 14,
+      sold: 7,
+    },
+    {
+      name: c.coffee,
+      category: c.drink,
+      sku: "C-105",
+      unit: c.pack,
+      cost: 280,
+      price: 340,
+      opening: 6,
+      bought: 12,
+      sold: 14,
+    },
+    {
+      name: c.flour,
+      category: c.grocery,
+      sku: "F-106",
+      unit: c.bag,
+      cost: 960,
+      price: 1080,
+      opening: 18,
+      bought: 8,
+      sold: 13,
     },
   ];
   const products: InventoryRow[] = [];
@@ -53,7 +89,7 @@ export function inventoryPreview(locale: LocaleCode) {
       name: item.name,
       sku: item.sku,
       unit: item.unit,
-      category: "",
+      category: item.category,
       currency: "AFN",
       cost_minor: item.cost * 100,
       price_minor: item.price * 100,
@@ -64,9 +100,9 @@ export function inventoryPreview(locale: LocaleCode) {
     purchase.push({ product_id: id, qty_milli: item.bought * 1000, unit_minor: item.cost * 100 });
     sale.push({ product_id: id, qty_milli: item.sold * 1000, unit_minor: item.price * 100 });
   }
-  const day = new Date();
-  const today = transactionDay(day.getTime());
-  const yesterday = transactionDay(day.setDate(day.getDate() - 1));
+  const now = new Date();
+  const day = (ago: number) =>
+    transactionDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago).getTime());
   const common = { revision: 1, deleted: false, currency: "AFN", category: "", note: "" };
   return inventoryView(products, [
     {
@@ -74,18 +110,18 @@ export function inventoryPreview(locale: LocaleCode) {
       id: "sample-purchase",
       mutation_id: "sample-purchase",
       kind: "purchase",
-      date: yesterday,
+      date: day(5),
       stock: purchase,
       amount_minor: stockTotal(purchase),
     },
-    {
+    ...sale.map((line, index) => ({
       ...common,
-      id: "sample-sale",
-      mutation_id: "sample-sale",
-      kind: "sale",
-      date: today,
-      stock: sale,
-      amount_minor: stockTotal(sale),
-    },
+      id: "sample-sale-" + index,
+      mutation_id: "sample-sale-" + index,
+      kind: "sale" as const,
+      date: day(index % 4),
+      stock: [line],
+      amount_minor: stockTotal([line]),
+    })),
   ]);
 }

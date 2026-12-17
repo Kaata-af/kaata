@@ -2,7 +2,7 @@
   "ios": {
     "NSFaceIDUsageDescription": "Kaata uses Face ID to unlock the app and protect your records.",
     "NSContactsUsageDescription": "Kaata uses your contacts so you can add a customer by picking them from your phone book, and saves customers you add in Kaata back to your contacts.",
-    "NSCameraUsageDescription": "Kaata uses the camera to photograph receipts for tallies and scan profile and device pairing codes.",
+    "NSCameraUsageDescription": "Kaata uses the camera to photograph receipts and scan product barcodes, profile codes and device pairing codes.",
     "NSPhotoLibraryUsageDescription": "Kaata uses the photos you select to attach receipts or other images to a tally.",
     "NSMicrophoneUsageDescription": "Kaata uses the microphone when you record a voice note for a tally."
   }

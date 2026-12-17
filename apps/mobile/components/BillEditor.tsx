@@ -37,7 +37,7 @@ import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
 import { inventoryCopy } from "../lib/inventory-copy";
-import { formatQuantity, stockSource } from "../lib/inventory-model";
+import { formatQuantity, stockSource, type Product } from "../lib/inventory-model";
 import { projectedStock, sameStock, stockProblem } from "../lib/inventory-view";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { fromMinorUnits } from "../lib/money";
@@ -71,10 +71,19 @@ type Props = {
   original?: BillRow;
   initialDate?: string;
   initialCurrency?: string;
+  initialProduct?: Product;
   close: (id?: string) => void;
 };
 
-export function BillEditor({ vault, book, original, initialDate, initialCurrency, close }: Props) {
+export function BillEditor({
+  vault,
+  book,
+  original,
+  initialDate,
+  initialCurrency,
+  initialProduct,
+  close,
+}: Props) {
   const rtl = useIsRTL(),
     row = rowDir(rtl),
     dir = textDir(rtl);
@@ -122,6 +131,14 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
             ? initialCurrency
             : getCurrentCurrencyCode();
         const start = startBill(choices.includes(current) ? current : (choices[0] ?? ""), original);
+        if (!original && initialProduct) {
+          if (!choices.includes(initialProduct.currency)) {
+            setError(t("entry.currency.disabled"));
+            return;
+          }
+          start.currency = initialProduct.currency;
+          start.items = addBillProduct(start, initialProduct, 0);
+        }
         if (
           !original &&
           typeof initialDate === "string" &&
@@ -141,7 +158,7 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
       active = false;
       mounted.current = false;
     };
-  }, [vault, original, initialDate, initialCurrency]);
+  }, [vault, original, initialDate, initialCurrency, initialProduct]);
 
   // Check every currency for an open shared account. A typed walk-in name
   // never triggers a directory lookup or silently becomes a customer ID.

@@ -1,6 +1,7 @@
 import { useMemo, useRef } from "react";
 import { captureCurrentSession, type SessionSnapshot } from "./auth";
 import { getActiveVaultIdSyncMaybe, getAccountIdSync } from "./db-tx";
+import { hasGold } from "./pro";
 import {
   inventoryView,
   type Product,
@@ -47,6 +48,8 @@ export function useInventory() {
     onlineAccount: book.onlineAccount,
     canManage: book.canEdit,
     canCreate: book.canCreate,
+    book,
+    isCurrent: () => book.isCurrent() && hasGold(),
     refresh: book.refresh,
     saveProduct: (data: ProductInput, original?: Product) =>
       write((session, vault) =>

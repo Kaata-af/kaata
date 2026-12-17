@@ -123,7 +123,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Kaata uses the camera to photograph receipts for tallies and scan profile and device pairing codes.",
+          "cameraPermission": "Kaata uses the camera to photograph receipts and scan product barcodes, profile codes and device pairing codes.",
           "microphonePermission": "Kaata uses the microphone when you record a voice note for a tally.",
           "recordAudioAndroid": false
         }
@@ -131,7 +131,7 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Kaata uses the camera to photograph receipts for tallies and scan profile and device pairing codes.",
+          "cameraPermission": "Kaata uses the camera to photograph receipts and scan product barcodes, profile codes and device pairing codes.",
           "photosPermission": "Kaata uses the photos you select to attach receipts or other images to a tally.",
           "microphonePermission": "Kaata uses the microphone when you record a voice note for a tally."
         }

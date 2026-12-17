@@ -3,7 +3,10 @@ import { inventoryView, stockSource, type Product } from "../inventory-model";
 import type { BookTransaction } from "../transaction-model";
 import {
   parsePrice,
+  orderCatalog,
+  closingQuantities,
   productSearch,
+  productSuggestions,
   projectedStock,
   sameStock,
   stockLevel,
@@ -31,6 +34,16 @@ const tea: Product = {
 const line = { product_id: tea.id, qty_milli: 1500, unit_minor: tea.price_minor };
 assert.deepEqual(productSearch([tea], "T-۱۲ drink چاي"), [tea]);
 assert.equal(productSearch([tea], "Milk").length, 0);
+assert.equal(productSearch([{ ...tea, sku: "036000291452" }], "0036000291452").length, 1);
+assert.deepEqual(
+  productSuggestions(
+    [tea, { ...tea, category: "drink" }, { ...tea, category: "Dairy", archived: true }],
+    "category",
+    "D",
+  ),
+  ["Drink"],
+);
+assert.deepEqual(productSuggestions([{ ...tea, unit: "کیلو" }, tea], "unit", "كي"), ["کیلو"]);
 assert.equal(parsePrice("۱۲٫۵۰"), 1250);
 assert.equal(parsePrice("1.001"), null);
 assert.equal(parsePrice("-7"), null);
@@ -80,6 +93,25 @@ const sale: BookTransaction = {
 };
 const view = (transaction: BookTransaction) => inventoryView([tea], [transaction]);
 assert.equal(view(sale).movements.find((m) => m.kind === "sale")?.bill, true);
+const historical = inventoryView(
+  [{ ...tea, price_minor: 800 }],
+  [{ ...sale, currency: "USD" }],
+).movements;
+assert.equal(historical[0].unit_minor, line.unit_minor);
+assert.equal(historical[0].currency, "USD");
+const older = { ...historical[0], id: "older", date: "2026-12-16" };
+assert.deepEqual(closingQuantities(tea, [historical[0], historical[0], older, historical[1]]), [
+  8500,
+  null,
+  11500,
+  null,
+]);
+const other = { ...tea, id: "another", sku: "A", on_hand_milli: 0 };
+const updates = [{ ...older, product_id: other.id }, ...historical];
+assert.equal(orderCatalog([other, tea], updates, "recent")[0], tea);
+assert.equal(orderCatalog([other, tea], updates, "earliest")[0], other);
+assert.equal(orderCatalog([other, tea], updates, "stockAsc")[0], other);
+assert.equal(orderCatalog([other, tea], updates, "stockDesc")[0], tea);
 const ordinary = view({ ...sale, bill: undefined });
 assert.equal(ordinary.movements.find((m) => m.kind === "sale")?.bill, undefined);
 const changed = { ...line, qty_milli: 2500 };

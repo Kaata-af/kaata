@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
@@ -15,10 +15,15 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { BalanceCardGlass } from "./BalanceCardGlass";
+import { BillEditor } from "./BillEditor";
+import { CalendarDayPicker } from "./CalendarDayPicker";
 import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EmptyState } from "./EmptyState";
 import { FormField, LTR_INPUT } from "./FormField";
+import { SamplePack, StockArtwork } from "./InventoryArtwork";
+import { InventoryReport } from "./InventoryReport";
+import { InventoryTrade } from "./InventoryTrade";
 import {
   inventoryStyles as s,
   ProductEditor,
@@ -35,6 +40,7 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetSurface } from "./SheetSurface";
 import { billNumber } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
+import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
@@ -44,6 +50,15 @@ import { usePro } from "../lib/pro";
 import { inventoryCopy, inventoryPreviewCopy } from "../lib/inventory-copy";
 import { inventoryPreview } from "../lib/inventory-preview";
 import {
+  inventoryValues,
+  type InventoryReportKind,
+  type InventoryReportDocument,
+} from "../lib/inventory-report";
+import { inventoryReportCopy } from "../lib/inventory-report-copy";
+import { outputInventoryReport } from "../lib/inventory-output";
+import { sameProductCode } from "../lib/product-barcode";
+import { isMetal } from "../lib/receipt-method";
+import {
   formatQuantity,
   parseQuantity,
   type InventoryRecord,
@@ -51,7 +66,15 @@ import {
   type Movement,
   type Product,
 } from "../lib/inventory-model";
-import { productSearch, stockLevel, stockProblem } from "../lib/inventory-view";
+import {
+  catalogOrders,
+  closingQuantities,
+  orderCatalog,
+  productSearch,
+  stockLevel,
+  stockProblem,
+  type CatalogOrder,
+} from "../lib/inventory-view";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { formatTransactionAmount, transactionDay, transactionTime } from "../lib/transaction-view";
@@ -160,7 +183,14 @@ function Catalog({
   const [open, setOpen] = useState<string | null>(null);
   const [upgrade, setUpgrade] = useState(false);
   const [review, setReview] = useState(false);
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
+  const [order, setOrder] = useState<CatalogOrder>("nameAsc");
+  const [sorting, setSorting] = useState(false);
+  const [report, setReport] = useState<InventoryReportKind | null>(null);
+  const canSeeHistory = !inventory || inventory.canAccessTransactions;
+  const reports = inventoryReportCopy[locale];
+  const totals = useMemo(() => inventoryValues(products), [products]);
+  const focused = useIsFocused();
   const list = useRef<FlatList<Product>>(null);
   const focusList = () => list.current?.scrollToOffset({ offset: 0, animated: false });
   const select = (value: Filter) => {
@@ -170,7 +200,7 @@ function Catalog({
   const active = products.find((p) => p.id === open);
   const groups = useMemo(() => {
     const rows: Record<Filter, Product[]> = { active: [], low: [], out: [], archived: [] };
-    for (const item of [...products].sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const item of orderCatalog(products, movements, order)) {
       if (item.archived) rows.archived.push(item);
       else {
         rows.active.push(item);
@@ -179,7 +209,7 @@ function Catalog({
       }
     }
     return rows;
-  }, [products]);
+  }, [products, movements, order]);
   const visible = useMemo(() => productSearch(groups[filter], query), [groups, filter, query]);
   const problems = records.filter(stockProblem);
   const transactionIssue = movements.some(
@@ -190,13 +220,50 @@ function Catalog({
   const waiting =
     records.some((row) => row.status === "pending") ||
     movements.some((m) => m.status === "pending");
+  const moving = report === "in" || report === "out";
+  const reportAvailable = !!report && (!moving || canSeeHistory) && (!open || !!active);
+  useEffect(() => {
+    if (!reportAvailable) setReport(null);
+  }, [reportAvailable]);
+  const openReport = (kind: InventoryReportKind) => {
+    Keyboard.dismiss();
+    setReport(kind);
+  };
+  // A native print or share sheet must not outlive this book, screen or grant.
+  const outputScope = useRef({ inventory, report, open, focused });
+  useEffect(() => {
+    outputScope.current = { inventory, report, open, focused: focused && reportAvailable };
+    return () => {
+      outputScope.current.focused = false;
+    };
+  }, [inventory, report, open, focused, reportAvailable]);
+  const exportReport = (document: InventoryReportDocument, action: "print" | "pdf") => {
+    if (!inventory) {
+      setUpgrade(true);
+      return;
+    }
+    return outputInventoryReport(document, action, () => {
+      const current = outputScope.current;
+      if (
+        !current.focused ||
+        current.report !== document.kind ||
+        current.open !== open ||
+        !inventory.isCurrent() ||
+        !current.inventory?.isCurrent() ||
+        current.inventory.vaultId !== inventory.vaultId ||
+        ((document.kind === "in" || document.kind === "out") &&
+          !current.inventory.canAccessTransactions)
+      )
+        throw new Error("Inventory report no longer available");
+    });
+  };
   // Present inside the current native sheet when a product is open. Cancel
   // leaves the selected filter, search and product exactly as they were.
   const prompt = !inventory && (
     <ConfirmDialog
       visible={upgrade}
       title={preview.title}
-      description={preview.message}
+      description={report || active ? copy.sampleAction : preview.message}
       confirmLabel={preview.upgrade}
       cancelLabel={preview.cancel}
       stacked
@@ -204,21 +271,30 @@ function Catalog({
       onConfirm={() => {
         setUpgrade(false);
         setOpen(null);
+        setReport(null);
         router.push("/pro");
       }}
     />
   );
+  const reportProducts = useMemo(() => (active ? [active] : products), [products, active]);
+  const overlay =
+    report && reportAvailable ? (
+      <InventoryReport
+        key={report}
+        kind={report}
+        singleProduct={!!active}
+        products={reportProducts}
+        movements={movements}
+        close={() => setReport(null)}
+        onExport={exportReport}
+      >
+        {prompt}
+      </InventoryReport>
+    ) : (
+      prompt
+    );
   const header = (
     <View style={local.stack}>
-      {!inventory && (
-        <View testID="inventory-preview" style={[local.preview, rowDir(rtl)]}>
-          <Ionicons name="cube-outline" size={22} color={colors.textSubtle} />
-          <View style={s.grow}>
-            <Text style={[s.title, dir]}>{preview.preview}</Text>
-            <Text style={[s.hint, dir]}>{preview.hint}</Text>
-          </View>
-        </View>
-      )}
       {waiting && (
         <Text style={[s.hint, dir, local.center]}>
           {inventory?.onlineAccount ? tx.pending : tx.local}
@@ -249,8 +325,92 @@ function Catalog({
       )}
       {!!products.length && (
         <>
-          <View style={[local.card, rowDir(rtl), fontScale > 1.3 && local.vertical]}>
-            <BalanceCardGlass />
+          {totals.length > 0 && (
+            <Pressable
+              accessibilityRole="button"
+              testID="inventory-value"
+              onPress={() => openReport("value")}
+              style={({ pressed }) => [local.valuation, rowDir(rtl), pressed && s.pressed]}
+            >
+              <View style={[s.grow, local.amounts]}>
+                <View style={[local.valueHeading, rowDir(rtl)]}>
+                  <Text style={[local.valueTitle, dir]}>{reports.value}</Text>
+                  <Ionicons
+                    name={rtl ? "chevron-back" : "chevron-forward"}
+                    size={16}
+                    color="#E4E4E7"
+                  />
+                </View>
+                {totals.map((total) => (
+                  <View key={total.currency}>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      style={[local.valueNumber, totals.length > 1 && local.smallerAmount, dir]}
+                    >
+                      {ltrIsolate(
+                        (total.valueMinor == null
+                          ? "—"
+                          : formatTransactionAmount(total.valueMinor)) +
+                          " " +
+                          total.currency,
+                      )}
+                    </Text>
+                    {total.incomplete && (
+                      <Text style={[local.valueTitle, dir]}>{copy.partial}</Text>
+                    )}
+                  </View>
+                ))}
+                {inventory ? (
+                  <Text style={[local.valueHint, dir]}>{copy.atCost}</Text>
+                ) : (
+                  <View style={[local.preview, rowDir(rtl)]} testID="inventory-preview">
+                    <Ionicons name="sparkles" size={13} color="#FFDB89" />
+                    <Text style={[local.previewLabel, dir]}>{preview.preview}</Text>
+                  </View>
+                )}
+              </View>
+              {width >= 355 && fontScale <= 1.25 && totals.length < 3 && <StockArtwork />}
+            </Pressable>
+          )}
+          <View style={[rowDir(rtl), local.links, fontScale > 1.35 && local.vertical]}>
+            {(["prices", "in", "out"] as const).map((kind) => {
+              if (kind !== "prices" && !canSeeHistory) return null;
+              const glyph =
+                kind === "prices"
+                  ? "pricetags-outline"
+                  : kind === "in"
+                    ? "arrow-down-circle-outline"
+                    : "arrow-up-circle-outline";
+              return (
+                <Pressable
+                  key={kind}
+                  accessibilityRole="button"
+                  testID={"inventory-report-" + kind}
+                  onPress={() => openReport(kind)}
+                  style={({ pressed }) => [
+                    local.link,
+                    fontScale > 1.35 ? rowDir(rtl) : s.grow,
+                    pressed && s.pressed,
+                  ]}
+                >
+                  <Ionicons
+                    name={glyph}
+                    size={22}
+                    color={
+                      kind === "prices"
+                        ? colors.textDefault
+                        : kind === "in"
+                          ? colors.collectText
+                          : colors.payText
+                    }
+                  />
+                  <Text style={local.linkTitle}>{reports[kind]}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={[local.filterBar, rowDir(rtl), fontScale > 1.3 && local.vertical]}>
             {(["active", "low", "out"] as const).map((key) => (
               <Pressable
                 key={key}
@@ -259,29 +419,77 @@ function Catalog({
                 onPress={() => select(key)}
                 style={({ pressed }) => [
                   local.summary,
-                  fontScale > 1.3 ? [local.wide, rowDir(rtl)] : s.grow,
+                  rowDir(rtl),
+                  fontScale > 1.3 ? local.wide : s.grow,
                   filter === key && local.highlight,
                   pressed && s.pressed,
                 ]}
               >
-                <Text
-                  style={[local.number, key !== "active" && groups[key].length > 0 && local.red]}
-                >
-                  {groups[key].length}
-                </Text>
-                <Text style={[s.body, local.center, filter === key && local.chosen]}>
+                <Text style={[local.filterText, local.center, filter === key && local.chosen]}>
                   {copy[key]}
+                </Text>
+                <Text style={[local.count, filter === key && local.chosen]}>
+                  {groups[key].length}
                 </Text>
               </Pressable>
             ))}
           </View>
-          <ProductSearch
-            value={query}
-            set={(value) => {
-              setQuery(value);
-              focusList();
-            }}
-          />
+          <View style={[local.links, rowDir(rtl)]}>
+            <View style={s.grow}>
+              <ProductSearch
+                value={query}
+                set={(value) => {
+                  setQuery(value);
+                  focusList();
+                }}
+                scan={(code) => {
+                  const match =
+                    products.find((p) => p.sku === code) ??
+                    products.find((p) => sameProductCode(p.sku, code));
+                  setQuery(match?.sku ?? code);
+                  select(match?.archived ? "archived" : "active");
+                  if (match) setOpen(match.id);
+                }}
+              />
+            </View>
+            <Pressable
+              testID="inventory-sort"
+              accessibilityRole="button"
+              accessibilityLabel={copy.order}
+              accessibilityValue={{ text: copy[order] }}
+              accessibilityState={{ expanded: sorting }}
+              onPress={() => {
+                Keyboard.dismiss();
+                setSorting(!sorting);
+              }}
+              style={[local.sort, (sorting || order !== "nameAsc") && local.highlight]}
+            >
+              <Ionicons
+                name="swap-vertical"
+                size={20}
+                color={sorting || order !== "nameAsc" ? colors.textInverted : colors.textDefault}
+              />
+            </Pressable>
+          </View>
+          {sorting && (
+            <View style={[local.orders, rowDir(rtl)]}>
+              {catalogOrders.map((key) => (
+                <Pressable
+                  key={key}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: key === order }}
+                  onPress={() => {
+                    setOrder(key);
+                    setSorting(false);
+                    focusList();
+                  }}
+                  style={[local.order, order === key && local.highlight]}
+                >
+                  <Text style={[local.filterText, order === key && local.chosen]}>{copy[key]}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
           {(groups.archived.length > 0 || filter === "archived") && (
             <View style={[s.line, rowDir(rtl)]}>
               <Pressable
@@ -354,6 +562,7 @@ function Catalog({
             }}
             style={({ pressed }) => [s.row, rowDir(rtl), pressed && s.pressed]}
           >
+            {!inventory && <SamplePack sku={item.sku} />}
             <ProductLabel product={item} online={inventory?.onlineAccount ?? false} />
             <Ionicons
               name={rtl ? "chevron-back" : "chevron-forward"}
@@ -393,13 +602,14 @@ function Catalog({
           product={active}
           inventory={inventory}
           movements={movements}
+          openReport={openReport}
           requestUpgrade={() => setUpgrade(true)}
           close={() => setOpen(null)}
         >
-          {prompt}
+          {overlay}
         </ProductDetails>
       ) : (
-        prompt
+        overlay
       )}
       {inventory && review && (
         <Review inventory={inventory} rows={problems} close={() => setReview(false)} />
@@ -412,6 +622,7 @@ function ProductDetails({
   product,
   inventory,
   movements,
+  openReport,
   requestUpgrade,
   children,
   close,
@@ -419,6 +630,7 @@ function ProductDetails({
   product: Product;
   inventory?: Inventory;
   movements: Movement[];
+  openReport: (kind: InventoryReportKind) => void;
   requestUpgrade: () => void;
   children: ReactNode;
   close: () => void;
@@ -429,17 +641,41 @@ function ProductDetails({
     dir = textDir(rtl);
   const reduced = useSheetMotionPreference();
   const [editor, setEditor] = useState<Product | null>(null);
+  const [trade, setTrade] = useState<"purchase" | "sale" | null>(null);
+  const [billProduct, setBillProduct] = useState<Product | null>(null);
   const [adjust, setAdjust] = useState(false);
   const [archive, setArchive] = useState<Product | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
+  const hasHistory = !inventory || inventory.canAccessTransactions;
   const history = useMemo(
-    () => movements.filter((m) => m.product_id === product.id),
-    [movements, product.id],
+    () =>
+      movements.filter(
+        (m) =>
+          m.product_id === product.id &&
+          (hasHistory || (m.kind !== "sale" && m.kind !== "purchase")),
+      ),
+    [movements, product.id, hasHistory],
   );
   const current = useRef(inventory);
   current.current = inventory;
+  const canTrade =
+    !product.archived &&
+    !stockProblem(product) &&
+    hasHistory &&
+    (!inventory || inventory.canCreate);
+  const canBill = canTrade && !isMetal(product.currency);
+  const balances = useMemo(
+    () => (hasHistory ? closingQuantities(product, history) : []),
+    [product, history, hasHistory],
+  );
+  const value = inventoryValues([product])[0];
+  const reports = inventoryReportCopy[getLocale()];
+  useEffect(() => {
+    if (!canTrade) setTrade(null);
+    if (!canBill) setBillProduct(null);
+  }, [canTrade, canBill]);
   const openBill = (movement: Movement) => {
     if (
       saving.current ||
@@ -454,6 +690,13 @@ function ProductDetails({
   };
   const level = stockLevel(product);
   const manage = !inventory || (inventory.canManage && !stockProblem(product));
+  useEffect(() => {
+    if (!manage) {
+      setEditor(null);
+      setArchive(null);
+    }
+    if (!manage || product.archived) setAdjust(false);
+  }, [manage, product.archived]);
   const action = product.archived ? copy.restore : copy.archive;
   const archiveAction = async () => {
     if (!inventory || !archive || saving.current || !manage) return;
@@ -476,15 +719,32 @@ function ProductDetails({
     <View style={local.stack}>
       <View style={[local.card, local.hero]}>
         <BalanceCardGlass tone={product.on_hand_milli <= 0 ? "pay" : "collect"} />
-        <Text style={[s.title, dir]}>
-          {inventory ? product.name : inventoryPreviewCopy[getLocale()].preview}
-        </Text>
-        <Text
-          style={[typography.display, dir, product.on_hand_milli <= 0 ? local.red : local.green]}
-        >
-          {units(product)}
-        </Text>
-        <Text style={[s.body, dir]}>{copy[level]}</Text>
+        <View style={[s.line, rowDir(rtl)]}>
+          {!inventory && <SamplePack sku={product.sku} />}
+          <View style={s.grow}>
+            <Text style={[s.title, dir]}>
+              {inventory ? copy[level] : inventoryPreviewCopy[getLocale()].preview}
+            </Text>
+            <Text
+              style={[
+                typography.display,
+                dir,
+                product.on_hand_milli <= 0 ? local.red : local.green,
+              ]}
+            >
+              {units(product)}
+            </Text>
+          </View>
+        </View>
+        {value && (
+          <Text style={[s.body, dir]}>
+            {reports.value +
+              "  " +
+              (value.valueMinor === null
+                ? "—"
+                : ltrIsolate(formatTransactionAmount(value.valueMinor) + " " + value.currency))}
+          </Text>
+        )}
         {!!(product.sku || product.category) && (
           <Text style={[s.hint, dir]}>
             {[product.sku, product.category].filter(Boolean).join(" · ")}
@@ -500,6 +760,7 @@ function ProductDetails({
             <View style={local.action}>
               <Button
                 label={copy.adjust}
+                variant="secondary"
                 disabled={busy}
                 onPress={inventory ? () => setAdjust(true) : requestUpgrade}
               />
@@ -516,16 +777,57 @@ function ProductDetails({
         </View>
       )}
       {failed && <Text style={[s.warn, dir]}>{copy.saveFailed}</Text>}
-      {manage && (
-        <Button
-          variant="muted"
-          label={action}
-          disabled={busy}
-          icon={product.archived ? "refresh-outline" : "archive-outline"}
-          onPress={inventory ? () => setArchive(product) : requestUpgrade}
-        />
+      {(canBill || manage) && (
+        <View style={[local.actions, rowDir(rtl)]}>
+          {canBill && (
+            <View style={local.action}>
+              <Button
+                variant="muted"
+                label={billBookCopy[getLocale()].create}
+                icon="receipt-outline"
+                disabled={busy}
+                onPress={inventory ? () => setBillProduct(product) : requestUpgrade}
+              />
+            </View>
+          )}
+          {manage && (
+            <View style={local.action}>
+              <Button
+                variant="muted"
+                label={action}
+                disabled={busy}
+                icon={
+                  canBill ? undefined : product.archived ? "refresh-outline" : "archive-outline"
+                }
+                onPress={inventory ? () => setArchive(product) : requestUpgrade}
+              />
+            </View>
+          )}
+        </View>
       )}
-      <Text style={[s.title, dir]}>{copy.history}</Text>
+      <View style={[local.historyHeading, rowDir(rtl)]}>
+        <Text style={[s.title, dir]}>{copy.history}</Text>
+        {hasHistory && (
+          <View style={[local.links, rowDir(rtl)]}>
+            {(["in", "out"] as const).map((key) => (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => openReport(key)}
+                key={key}
+                testID={"product-report-" + key}
+                style={({ pressed }) => [local.detailLink, rowDir(rtl), pressed && s.pressed]}
+              >
+                <Ionicons
+                  name={key === "in" ? "arrow-down" : "arrow-up"}
+                  color={key === "in" ? colors.collectText : colors.payText}
+                  size={15}
+                />
+                <Text style={s.hint}>{reports[key]}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </View>
     </View>
   );
   return (
@@ -548,9 +850,10 @@ function ProductDetails({
           ListEmptyComponent={
             <Text style={[s.hint, dir]}>{copy.opening + "  " + units(product, 0)}</Text>
           }
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <MovementRow
               movement={item}
+              closing={balances[index]}
               product={product}
               online={inventory?.onlineAccount ?? false}
               openBill={
@@ -561,15 +864,52 @@ function ProductDetails({
             />
           )}
         />
-        {inventory && editor && (
+        {canTrade && (
+          <View style={[s.footer, rowDir(rtl), local.actions]}>
+            {(["purchase", "sale"] as const).map((kind) => (
+              <View style={local.action} key={kind}>
+                <Button
+                  label={kind === "purchase" ? copy.buy : copy.sell}
+                  icon={kind === "purchase" ? "arrow-down" : "arrow-up"}
+                  variant={kind === "purchase" ? "secondary" : "primary"}
+                  disabled={busy}
+                  onPress={inventory ? () => setTrade(kind) : requestUpgrade}
+                />
+              </View>
+            ))}
+          </View>
+        )}
+        {trade && canTrade && inventory && (
+          <InventoryTrade
+            kind={trade}
+            product={product}
+            inventory={inventory}
+            close={() => setTrade(null)}
+          />
+        )}
+        {billProduct && canBill && inventory?.vaultId && (
+          <BillEditor
+            book={inventory.book}
+            vault={inventory.vaultId}
+            initialProduct={billProduct}
+            close={(id) => {
+              setBillProduct(null);
+              if (id && current.current?.isCurrent() && current.current.canAccessTransactions) {
+                close();
+                router.push({ pathname: "/bill-book", params: { id } });
+              }
+            }}
+          />
+        )}
+        {inventory && manage && editor && (
           <ProductEditor inventory={inventory} original={editor} close={() => setEditor(null)} />
         )}
-        {inventory && adjust && (
+        {inventory && manage && !product.archived && adjust && (
           <Adjust inventory={inventory} product={product} close={() => setAdjust(false)} />
         )}
-        {inventory ? (
+        {inventory && (
           <ConfirmDialog
-            visible={!!archive}
+            visible={manage && !!archive}
             title={action}
             description={product.archived ? product.name : copy.archiveHint}
             confirmLabel={action}
@@ -577,9 +917,8 @@ function ProductDetails({
             onCancel={() => setArchive(null)}
             onConfirm={archiveAction}
           />
-        ) : (
-          children
         )}
+        {children}
       </SheetSurface>
     </ProtectedModal>
   );
@@ -600,11 +939,13 @@ function PriceLabels({ product }: { product: Extract<InventoryRecord, { kind: "p
 
 function MovementRow({
   movement: m,
+  closing,
   product,
   online,
   openBill,
 }: {
   movement: Movement;
+  closing?: number | null;
   product: Product;
   online: boolean;
   openBill?: () => void;
@@ -630,6 +971,16 @@ function MovementRow({
             : desc}
         </Text>
         {m.date !== "" && <Text style={[s.hint, dir]}>{formatDate(transactionTime(m.date))}</Text>}
+        {m.unit_minor != null && m.currency && (
+          <Text style={[s.hint, dir]}>
+            {copy.price +
+              "  " +
+              ltrIsolate(formatTransactionAmount(m.unit_minor) + " " + m.currency)}
+          </Text>
+        )}
+        {closing != null && (
+          <Text style={[s.hint, dir]}>{copy.dayEnd + "  " + units(product, closing)}</Text>
+        )}
         {!!m.note && <Text style={[s.body, dir]}>{m.note}</Text>}
         {!!status && <Text style={[s.hint, dir]}>{status}</Text>}
       </View>
@@ -672,6 +1023,9 @@ function Adjust({
     dir = textDir(rtl);
   const reduced = useSheetMotionPreference();
   const [incoming, setIncoming] = useState(true);
+  const calendar = useCalendar();
+  const [day, setDay] = useState(() => Date.now());
+  const [showCalendar, setShowCalendar] = useState(false);
   const [quantity, setQuantity] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false),
@@ -692,7 +1046,7 @@ function Adjust({
         product_id: product.id,
         delta_milli: delta,
         note: reason.trim(),
-        date: transactionDay(Date.now()),
+        date: transactionDay(day),
       });
       close();
     } catch {
@@ -759,6 +1113,29 @@ function Adjust({
                 setError("");
               }}
             />
+            <Button
+              label={transactionCopy[getLocale()].date + "  " + formatDate(day)}
+              icon="calendar-outline"
+              variant="muted"
+              disabled={busy}
+              onPress={() => {
+                Keyboard.dismiss();
+                setShowCalendar(!showCalendar);
+              }}
+            />
+            {showCalendar && (
+              <CalendarDayPicker
+                value={day}
+                calendar={calendar}
+                isRTL={rtl}
+                minimum={new Date(1900, 0, 1).getTime()}
+                disabled={busy}
+                onChange={(value) => {
+                  setDay(value);
+                  setShowCalendar(false);
+                }}
+              />
+            )}
           </ScrollView>
           <View style={s.footer}>
             {!!qty && (
@@ -960,7 +1337,60 @@ function RecordInfo({ row, inventory }: { row: InventoryRecord; inventory: Inven
 
 const local = StyleSheet.create({
   stack: { gap: space.md },
-  preview: { alignItems: "center", gap: space.md, paddingHorizontal: space.xs },
+  valuation: {
+    alignItems: "center",
+    backgroundColor: "#1E1D1B",
+    borderRadius: 20,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.md,
+    gap: 4,
+    minHeight: 118,
+  },
+  amounts: { gap: 5 },
+  valueHeading: { alignItems: "center", gap: 4 },
+  valueTitle: { ...typography.bodySm, flexShrink: 1, color: "#EBE9E4" },
+  valueNumber: { ...typography.display, color: "#FFFFFF", fontVariant: ["tabular-nums"] },
+  smallerAmount: { ...typography.heading },
+  valueHint: { ...typography.bodySm, color: "#CBC7BD" },
+  preview: { alignItems: "center", gap: 5 },
+  previewLabel: { ...typography.bodySm, flexShrink: 1, color: "#FFDB89" },
+  links: { gap: space.sm, alignItems: "stretch" },
+  link: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: space.sm,
+    paddingHorizontal: space.xs,
+    minHeight: TOUCH_MIN,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radius.md,
+    gap: 4,
+  },
+  linkTitle: { ...typography.bodySm, color: colors.textDefault, textAlign: "center" },
+  sort: {
+    width: TOUCH_MIN,
+    minHeight: TOUCH_MIN,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.md,
+    backgroundColor: colors.bgMuted,
+  },
+  orders: { flexWrap: "wrap", gap: 6 },
+  order: {
+    minHeight: TOUCH_MIN,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: space.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.bgMuted,
+  },
+  historyHeading: {
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    paddingTop: space.sm,
+  },
+  detailLink: { minHeight: TOUCH_MIN, alignItems: "center", gap: 3 },
   card: {
     borderWidth: 1,
     borderColor: colors.borderBalanceGlass,
@@ -972,18 +1402,20 @@ const local = StyleSheet.create({
   hero: { padding: space.lg, gap: space.xs },
   vertical: { flexDirection: "column" },
   wide: { justifyContent: "space-between", gap: space.md },
+  filterBar: { gap: 2, backgroundColor: colors.bgMuted, borderRadius: radius.md, padding: 3 },
   summary: {
-    minHeight: TOUCH_MIN,
-    paddingHorizontal: space.xs,
-    paddingVertical: space.sm,
+    minHeight: TOUCH_MIN - 4,
+    paddingHorizontal: 3,
+    paddingVertical: 5,
     alignItems: "center",
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: "transparent",
+    justifyContent: "center",
+    gap: 5,
+    borderRadius: radius.md - 2,
   },
-  highlight: { backgroundColor: colors.bgDefault, borderColor: colors.borderDefault },
-  chosen: { ...typography.labelBold },
-  number: { ...typography.heading, color: colors.textEmphasis },
+  filterText: { ...typography.bodySm, color: colors.textDefault, flexShrink: 1 },
+  highlight: { backgroundColor: colors.actionPrimary },
+  chosen: { color: colors.textInverted },
+  count: { ...typography.caption, color: colors.textSubtle },
   center: { textAlign: "center" },
   archived: { minHeight: TOUCH_MIN, alignItems: "center", gap: space.sm },
   delta: { maxWidth: "43%" },

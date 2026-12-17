@@ -746,6 +746,13 @@ async function run() {
   assert.equal(sales.bills.total, 60000n);
   assert.equal(sales.transactions.sale, 60000n, "stock bill is only one sale");
   assert.equal(sales.drawer.income, 60000n);
+  sql.exec("SAVEPOINT foreign_stock_sale");
+  const foreign = { ...sample, id: randomUUID(), currency: "USD" };
+  insertDraft.run(a, foreign.id, JSON.stringify(foreign), null);
+  const afterForeignSale = businessSummary((await readSingle()).books, "AFN", range, true);
+  assert.equal(afterForeignSale.stock.onHand, 108000n, "six units remain after both sales");
+  assert.equal(afterForeignSale.transactions.sale, 60000n, "USD revenue stays out of AFN totals");
+  sql.exec("ROLLBACK TO foreign_stock_sale; RELEASE foreign_stock_sale");
   assert.equal(
     sales.transactions.purchase + sales.transactions.expense,
     0n,

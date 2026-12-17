@@ -500,7 +500,7 @@ const en = {
     "In Cash book, choose the day and currency. Tap “Set opening cash” to enter the starting amount. Use “Cash in” and “Cash out” during the day. Cash payments on bills already count. Tap “Count cash” and enter what’s in the drawer to see any difference. If Cash book is missing, ask the owner for “Income & expenses” access.",
   "guide.inventory.title": "Explore inventory and add products",
   "guide.inventory.body":
-    "Open Inventory. On the free plan, tap a product in “Sample inventory” to see its stock history. With Kaata Gold and permission to edit, tap “Add product” at the bottom right. Enter the name, unit and quantity in stock, then tap “Add product” to save.",
+    "Explore “Sample inventory” for free. Tap the stock value to see what’s on hand at cost. With Kaata Gold and edit access, tap “Add product” and enter a name, unit and opening stock. You can scan a barcode for the product code. With cash book access, open a product to buy or sell it. Choose “New bill” for a customer sale or partial payment.",
   "guide.dashboard.title": "Read the dashboard",
   "guide.dashboard.body":
     "Open Dashboard and choose a currency and time period to compare sales and costs. Customer balances show what’s owed today. Reports for a single Kaata are free. With Kaata Gold, select “All Kaatas” to see combined totals.",
@@ -3471,7 +3471,7 @@ const fa: Partial<Record<Key, string>> = {
     "در «دفتر نقدی» روز و واحد پول را انتخاب کنید. با «ثبت نقد اول روز» مبلغ آغاز روز را بنویسید. در جریان روز از «ورود نقد» و «خروج نقد» استفاده کنید. پول نقد بل‌ها خودکار حساب می‌شود. «شمارش نقد» را بزنید و پول صندوق را وارد کنید تا تفاوت را ببینید. اگر دفتر نقدی را نمی‌بینید، از مالک دسترسی به «دخل و خرچ» بخواهید.",
   "guide.inventory.title": "دیدن موجودی و افزودن جنس",
   "guide.inventory.body":
-    "«موجودی» را باز کنید. در طرح رایگان «نمونهٔ موجودی» را می‌بینید. روی یک جنس بزنید تا سابقهٔ موجودی آن را ببینید. اگر کاتا گولد و اجازهٔ ویرایش دارید، در پایین سمت راست روی «افزودن جنس» بزنید. نام جنس، واحد و مقدار موجود را بنویسید و برای ذخیره دوباره «افزودن جنس» را بزنید.",
+    "«نمونهٔ موجودی» را رایگان ببینید. روی ارزش موجودی بزنید تا ارزش اجناس را به قیمت خرید ببینید. با کاتا گولد و اجازهٔ ویرایش، «افزودن جنس» را بزنید و نام، واحد و موجودی اولیه را وارد کنید. برای کُد جنس می‌توانید بارکُد را اسکن کنید. اگر به دفتر نقدی دسترسی دارید، جنس را برای ثبت خرید یا فروش باز کنید. برای فروش به مشتری یا پرداخت قسمی، بل جدید بسازید.",
   "guide.dashboard.title": "دیدن گزارش‌های داشبورد",
   "guide.dashboard.body":
     "«داشبورد» را باز کنید و برای مقایسهٔ فروش و مصارف، واحد پول و دورهٔ زمانی را انتخاب کنید. بیلانس مشتریان حساب امروز را نشان می‌دهد. گزارش «این کاتا» رایگان است. با کاتا گولد «همهٔ کاتاها» را انتخاب کنید تا مجموع را ببینید.",
@@ -5987,7 +5987,7 @@ const ps: Record<Key, string> = {
     "په «د نغدو کتاب» کې ورځ او د پیسو ډول وټاکئ. «د پیل نغدې ثبت کړئ» ووهئ او د ورځې د پیل پیسې ولیکئ. د ورځې په اوږدو کې «نغدې راغلې» او «نغدې ووتلې» وکاروئ. د بېلونو نغدې په خپله حسابېږي. «نغدې وشمېرئ» ووهئ او د صندوق پیسې ولیکئ چې توپیر ووینئ. که د نغدو کتاب نه ښکاري، له خاوند څخه «عاید او لګښتونو» ته لاسرسی وغواړئ.",
   "guide.inventory.title": "د زېرمې کتل او د توکو زیاتول",
   "guide.inventory.body":
-    "«توکي» پرانیزئ. په وړیا پلان کې «د زېرمې بېلګه» ښکاري. پر یوه توکي ووهئ چې د زېرمې مخینه یې وګورئ. که کاټه ګولډ او د سمون اجازه لرئ، لاندې ښي اړخ ته «توکی زیاتول» ووهئ. نوم، واحد او په زېرمه کې شته اندازه ولیکئ. د خوندي کولو لپاره بیا «توکی زیاتول» ووهئ.",
+    "«د زېرمې بېلګه» وړیا وګورئ. د زېرمې پر ارزښت ووهئ چې د توکو ارزښت د پېر په بیه وګورئ. له کاټه ګولډ او د سمون له اجازې سره «توکی زیاتول» ووهئ او نوم، واحد او لومړنۍ اندازه ولیکئ. د توکي د کوډ لپاره بارکوډ سکین کولای شئ. که د نغدو کتاب ته لاسرسی لرئ، د پېرود یا پلور ثبتولو لپاره توکی پرانیزئ. پېرېدونکي ته د پلور یا د یوې برخې د پیسو اخیستلو لپاره نوی بېل جوړ کړئ.",
   "guide.dashboard.title": "د ډشبورډ راپورونه کتل",
   "guide.dashboard.body":
     "«ډشبورډ» پرانیزئ او د پلور او لګښتونو د پرتله کولو لپاره د پیسو ډول او موده وټاکئ. د پېرودونکو حسابونه د نن ورځې پاتې پیسې ښيي. د «دا کاټه» راپور وړیا دی. له کاټه ګولډ سره «ټولې کاټې» وټاکئ چې ټولیز حساب ووینئ.",
