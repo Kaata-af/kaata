@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { compileUI } from "./ui-fixture";
+import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 import { Mutex } from "../util/mutex";
 import * as model from "../transaction-model";
 import * as inventory from "../inventory-model";
@@ -35,7 +35,265 @@ const example: model.BookTransaction = {
   status: "saved",
 };
 
+async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "ps") {
+  const hooks = uiHooks();
+  const copy = transactionCopy[locale];
+  const book = {
+    vaultId: "shop",
+    ready: true,
+    canAccessTransactions: true,
+    canCreate: true,
+    rows: [example],
+    refresh: async () => {},
+  };
+  const rtl = locale !== "en";
+  const android = locale === "ps";
+  let dismissed = 0;
+  let back = "";
+  let clearance = 92;
+  const screen = compileUI("../../app/transactions", {
+    react: hooks.react,
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "react-native": {
+      Platform: { OS: android ? "android" : "ios" },
+      useWindowDimensions: () => ({ width: android ? 320 : 390, fontScale: 1 }),
+      AppState: { addEventListener: () => ({ remove() {} }) },
+      StyleSheet: { create: (s: unknown) => s },
+      Keyboard: { dismiss: () => dismissed++ },
+      KeyboardAvoidingView: "KeyboardAvoidingView",
+      FlatList: "FlatList",
+      View: "View",
+      Text: "Text",
+      TextInput: "TextInput",
+      Pressable: "Pressable",
+      ActivityIndicator: "Spinner",
+    },
+    "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "expo-router": {
+      useRouter: () => ({
+        canGoBack: () => true,
+        back: () => (back = "back"),
+        replace: (path: string) => (back = path),
+      }),
+    },
+    "../components/SettingsScreen": { ScreenHeader: "Header" },
+    "../components/FlowComparison": { FlowComparison: "Flow" },
+    "../components/Button": { Button: "Button" },
+    "../components/CurrencySelector": { CurrencySelector: "Currency" },
+    "../components/EmptyState": { EmptyState: "EmptyState" },
+    "../components/OptionSheet": { OptionSheet: "Sheet" },
+    "../components/TransactionDates": { TransactionDates: "Dates" },
+    "../components/TransactionEditor": { TransactionEditor: "Editor" },
+    "../lib/calendar": { useCalendar: () => "gregorian" },
+    "../lib/colors": require("../colors"),
+    "../lib/currency": {
+      getCurrentCurrencyCode: () => "AFN",
+      getEnabledCurrencies: async () => ["AFN"],
+    },
+    "../lib/db-tx": { getAccountIdSync: () => "account" },
+    "../lib/direction": {
+      useIsRTL: () => rtl,
+      rowDir: (r: boolean) => ({ flexDirection: r ? "row-reverse" : "row" }),
+      textDir: (r: boolean) => ({ textAlign: r ? "right" : "left" }),
+      ltrIsolate: String,
+    },
+    "../lib/format": { formatDate: String },
+    "../lib/i18n": { getLocale: () => locale, t: String },
+    "../lib/ledger-events": { useLedgerRefresh: () => {} },
+    "../lib/tally-date-filter": require("../tally-date-filter"),
+    "../lib/tokens": { radius: {}, space: { lg: 16 }, TOUCH_MIN: 44, typography: {} },
+    "../lib/transaction-copy": { transactionCopy },
+    "../lib/transactions": { useTransactions: () => book },
+    "../lib/transaction-view": require("../transaction-view"),
+  });
+  function expand(node: any): any {
+    if (Array.isArray(node)) return node.map(expand);
+    if (!node?.props) return node;
+    if (typeof node.type === "function") return expand(node.type(node.props));
+    return jsx(node.type, { ...node.props, children: expand(node.props.children) });
+  }
+  const render = () =>
+    hooks.render(() =>
+      expand(
+        embedded
+          ? screen.TransactionsPage({ embedded, bottomClearance: clearance })
+          : screen.default(),
+      ),
+    );
+  const get = (type: string) => nodes(hooks.tree).find((n) => n.type === type)?.props;
+  const create = () =>
+    nodes(hooks.tree).filter(
+      (n) => n.props.label === copy.create || n.props.accessibilityLabel === copy.create,
+    );
+  const list = () => get("FlatList")!;
+  const controls = () => nodes(list().ListHeaderComponent);
+  try {
+    render();
+    assert.equal(create().length, 0, "Wait for enabled currencies before allowing entry");
+    await settleUI();
+    render();
+    assert.equal(!!get("SafeAreaView"), !embedded);
+    assert.equal(!!get("Header"), !embedded);
+    if (embedded) {
+      const headings = nodes(hooks.tree).filter((n) => n.props.accessibilityRole === "header");
+      assert.equal(headings.length, 1);
+      assert.equal(headings[0].props.children, copy.title);
+      assert.equal(flattenStyle(headings[0].props.style).textAlign, rtl ? "right" : "left");
+    } else {
+      get("Header")!.onBack();
+      assert.equal(back, "back");
+      assert.equal(get("Button")!.label, copy.create);
+    }
+    assert.equal(flattenStyle(list().contentContainerStyle).paddingBottom, embedded ? 108 : 16);
+    assert.equal(list().scrollIndicatorInsets.bottom, embedded ? 92 : 0);
+    assert.equal(list().automaticallyAdjustKeyboardInsets, true);
+    assert.equal(get("KeyboardAvoidingView")!.enabled, android);
+    assert.equal(create().length, 1, "One create action in either layout");
+    assert.ok(controls().some((n) => n.type === "Dates"));
+    controls()
+      .find((n) => n.type === "TextInput")!
+      .props.onChangeText("elsewhere");
+    clearance = 0;
+    render();
+    assert.equal(flattenStyle(list().contentContainerStyle).paddingBottom, 16);
+    assert.equal(list().data.length, 0);
+    create()[0].props.onPress();
+    render();
+    assert.equal(dismissed, 1);
+    assert.equal(get("Editor")!.currency, "AFN");
+    get("Editor")!.close(sale);
+    render();
+    assert.deepEqual(list().data, [example], "Saving resets a search that would hide the entry");
+    controls()
+      .find((n) => n.props.accessibilityLabel === copy.allKinds)!
+      .props.onPress();
+    render();
+    assert.equal(get("Sheet")!.visible, true);
+    get("Sheet")!.onSelect("expense");
+    render();
+    assert.equal(list().data.length, 0);
+    get("Sheet")!.onSelect("");
+    book.canCreate = false;
+    render();
+    assert.equal(create().length, 0);
+    list().renderItem({ item: example }).props.onOpen();
+    render();
+    assert.equal(get("Editor")!.original, example, "Viewers can inspect entries");
+    book.canAccessTransactions = false;
+    render();
+    assert.equal(get("Editor"), undefined);
+    assert.equal(get("FlatList"), undefined);
+    assert.equal(get("EmptyState")!.title, copy.unavailable);
+  } finally {
+    hooks.unmount();
+  }
+}
+
+async function checkAccessAcrossFocus() {
+  const hooks = uiHooks();
+  const vault = randomUUID();
+  const session = { accountId: randomUUID(), jwt: "token", bindingVersion: 1 };
+  const grant = (allowed: boolean) =>
+    grants.setTransactionAccess(session, vault, grants.beginTransactionCheck(), allowed, false);
+  const access = () => grants.canAccessTransactions(session, vault, false);
+  const noSubscription = () => () => {};
+  const identity = new Set<() => void>();
+  let focused = true;
+  let reads = 0;
+  let pending: Promise<void> | undefined;
+  class TransactionAccessError extends Error {}
+  const { useTransactionAccess, useTransactions } = compileUI("../transactions", {
+    react: hooks.react,
+    "expo-router": {
+      useFocusEffect: (run: () => () => void) =>
+        hooks.react.useEffect(() => (focused ? run() : undefined), [focused, run]),
+    },
+    "react-native": {
+      AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+    },
+    "./auth": {
+      captureCurrentSession: async () => {
+        reads++;
+        await pending;
+        return session;
+      },
+    },
+    "./db-tx": {
+      getAccountIdSync: () => session.accountId,
+      getActiveVaultIdSyncMaybe: () => vault,
+      isLimitedVault: () => false,
+      onAccountIdentityChanged: (listener: () => void) => {
+        identity.add(listener);
+        return () => identity.delete(listener);
+      },
+      onLimitedAccessChanged: noSubscription,
+    },
+    "./ledger-events": { useLedgerRefresh: () => {} },
+    "./pro": { usePro: () => ({ active: false }) },
+    "./transaction-access": grants,
+    "./transaction-store": {
+      transactionAccess: access,
+      readTransactions: async () => {
+        if (!access()) throw new TransactionAccessError();
+        return { rows: [example], canAccessTransactions: true };
+      },
+      TransactionAccessError,
+    },
+    "./transaction-sync": {
+      subscribeTransactions: noSubscription,
+      syncTransactions: async () => {},
+    },
+  });
+  function expectAccess(allowed: boolean, message: string) {
+    const state = hooks.render(() =>
+      jsx("Access", { tab: useTransactionAccess(vault), book: useTransactions() }),
+    ).props;
+    assert.equal(state.tab, allowed, message);
+    assert.equal(state.book.canAccessTransactions, allowed, message);
+    assert.deepEqual(state.book.rows, allowed ? [example] : [], message);
+  }
+  try {
+    grant(true);
+    expectAccess(false, "Initial render waits for permission");
+    await settleUI();
+    expectAccess(true, "Verified member can read the ledger");
+    focused = false;
+    expectAccess(true, "Covering the screen preserves the authorized transition");
+    const before = reads;
+    grant(false);
+    assert.equal(reads, before, "Revocation under another screen performs no background reads");
+    focused = true;
+    expectAccess(false, "The first frame back cannot expose a revoked tab or cached rows");
+    await settleUI();
+    expectAccess(false, "Denial persists after the permission check");
+
+    const verification = deferred<void>();
+    pending = verification.promise;
+    grant(true);
+    await settleUI();
+    expectAccess(false, "A grant notification alone cannot reveal rows");
+    verification.resolve();
+    await settleUI();
+    expectAccess(true, "Fresh verification restores the tab and its rows");
+    focused = false;
+    expectAccess(true, "Authorized at blur");
+    session.bindingVersion++;
+    identity.forEach((listener) => listener());
+    focused = true;
+    expectAccess(false, "Rebinding the same account while covered clears prior grants");
+    await settleUI();
+    expectAccess(false, "The previous session cannot authorize a new one");
+  } finally {
+    hooks.unmount();
+    assert.equal(identity.size, 0);
+  }
+}
+
 async function main() {
+  await checkAccessAcrossFocus();
+  await checkTransactionsPage(false, "en");
+  for (const locale of ["en", "fa", "ps"] as const) await checkTransactionsPage(true, locale);
   const mixed: model.BookTransaction[] = [
     example,
     { ...example, kind: "income", amount_minor: 51 },

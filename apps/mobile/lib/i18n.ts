@@ -451,13 +451,13 @@ const en = {
   "onboardingProfile.shopRequired": "Please name your Kaata",
   "onboardingProfile.joinExisting": "I'll join an existing kaata instead",
 
-  // A kaata holds everyone's accounts for a shop, household, or another purpose.
-  "onboardingKaata.title": "Name your kaata",
-  "onboardingKaata.subtitle":
-    "A kaata keeps everyone's accounts in one place. Give it a name for your shop or household.",
-  "onboardingKaata.name.label": "Kaata name",
+  "onboardingKaata.title": "Do you run a business or store?",
+  "onboardingKaata.subtitle": "Your kaata keeps everyone’s accounts in one place.",
+  "onboardingKaata.yes": "Yes",
+  "onboardingKaata.no": "No",
+  "onboardingKaata.name.label": "Business or store name",
   "onboardingKaata.name.placeholder": "Ahmad Grocery Store",
-  "onboardingKaata.name.required": "Please name your kaata",
+  "onboardingKaata.name.required": "Enter your business or store name",
   "onboardingKaata.submit": "Create my kaata",
 
   // Quiet confirmation after the first kaata is created, with one next step.
@@ -3380,12 +3380,13 @@ const fa: Partial<Record<Key, string>> = {
   "onboardingProfile.shopRequired": "لطفاً برای کاتای خود نام بگذارید",
   "onboardingProfile.joinExisting": "به جای آن به کاتای موجود می‌پیوندم",
 
-  "onboardingKaata.title": "برای کاتای‌تان نام بگذارید",
-  "onboardingKaata.subtitle":
-    "کاتا حساب همه را در یک جا نگه می‌دارد. برای دکان یا خانهٔ خود نامی انتخاب کنید.",
-  "onboardingKaata.name.label": "نام کاتا",
+  "onboardingKaata.title": "آیا کسب‌وکار یا دکان دارید؟",
+  "onboardingKaata.subtitle": "کاتای شما حساب همه را در یک جا نگه می‌دارد.",
+  "onboardingKaata.yes": "بلی",
+  "onboardingKaata.no": "نخیر",
+  "onboardingKaata.name.label": "نام کسب‌وکار یا دکان",
   "onboardingKaata.name.placeholder": "خوراکه فروشی احمد",
-  "onboardingKaata.name.required": "لطفاً برای کاتای‌تان نام بگذارید",
+  "onboardingKaata.name.required": "نام کسب‌وکار یا دکان خود را وارد کنید",
   "onboardingKaata.submit": "ساختن کاتا",
 
   // Onboarding completion (success screen)
@@ -5857,12 +5858,13 @@ const ps: Record<Key, string> = {
   "onboardingProfile.nameRequired": "خپل نوم ولیکئ",
   "onboardingProfile.shopRequired": "خپلې کاټې ته نوم ورکړئ",
   "onboardingProfile.joinExisting": "له مخکې شته کاټې سره یوځای کېږم",
-  "onboardingKaata.title": "خپلې کاټې ته نوم ورکړئ",
-  "onboardingKaata.subtitle":
-    "کاټه د ټولو حسابونه په یوه ځای کې ساتي. د خپل دوکان یا کور لپاره نوم ورکړئ.",
-  "onboardingKaata.name.label": "د کاټې نوم",
+  "onboardingKaata.title": "ایا تاسو کاروبار یا دوکان لرئ؟",
+  "onboardingKaata.subtitle": "ستاسې کاټه د ټولو حسابونه په یوه ځای کې ساتي.",
+  "onboardingKaata.yes": "هو",
+  "onboardingKaata.no": "نه",
+  "onboardingKaata.name.label": "د کاروبار یا دوکان نوم",
   "onboardingKaata.name.placeholder": "د احمد خوراکي توکو دوکان",
-  "onboardingKaata.name.required": "خپلې کاټې ته نوم ورکړئ",
+  "onboardingKaata.name.required": "د خپل کاروبار یا دوکان نوم ولیکئ",
   "onboardingKaata.submit": "زما کاټه جوړه کړئ",
   "onboardingSuccess.title": "ستاسې کاټه چمتو ده",
   "onboardingSuccess.body":

@@ -660,10 +660,25 @@ const libMocks: Record<string, any> = {
       return { ok: true, id: "created" };
     },
   },
-  auth: { getSessionUser: async () => null, signOut: async () => {} },
+  auth: {
+    getSessionUser: async () => null,
+    signOut: async () => {},
+    captureCurrentSession: async () => ({ accountId: cachedAccountId }),
+    applyForCurrentSession: async (
+      session: { accountId: string },
+      work: () => Promise<boolean>,
+    ) => {
+      assert.equal(session.accountId, cachedAccountId);
+      return work();
+    },
+  },
   "ledger-events": ledgerEvents,
   transactions: { useTransactionAccess: () => transactionAccess },
-  pro: { usePro: () => ({ active: goldActive, ready: true }), refreshPro: async () => null },
+  pro: {
+    hasGold: () => goldActive,
+    usePro: () => ({ active: goldActive, ready: true }),
+    refreshPro: async () => null,
+  },
   "pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
   "transfer-copy": require("../transfer-copy"),
   "app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
@@ -767,6 +782,11 @@ const home = compile("../../app/index", {
   },
   "../components/AddPage": { AddPage: "AddPage" },
   "./summary": { DashboardPage: "DashboardPage" },
+  "./transactions": { TransactionsPage: "TransactionsPage" },
+  "../components/AllKaataResults": {
+    AllKaataResults: "AllKaataResults",
+    SearchScope: "SearchScope",
+  },
   "expo-haptics": {
     impactAsync: async () => {},
     selectionAsync: async () => {},
@@ -1370,7 +1390,7 @@ async function main() {
     homeRows()
       .filter((row) => row.props.selected)
       .map((row) => row.props.person.id);
-  const goTo = (tab: "add" | "home" | "search" | "dashboard" | "profile") => {
+  const goTo = (tab: "add" | "home" | "search" | "transactions" | "dashboard" | "profile") => {
     if (find("HomeFilterPopover")?.props.visible) {
       find("HomeFilterPopover")!.props.onDismiss();
       settleHomeCommit();
@@ -2699,7 +2719,7 @@ async function main() {
       dirty = true;
       await flush();
       expectBottomDock();
-      for (const tab of ["add", "dashboard", "profile"] as const) {
+      for (const tab of ["add", "transactions", "dashboard", "profile"] as const) {
         goTo(tab);
         const hosts = nodes(tree).filter((node) => node.type === "ToastHost");
         assert.equal(hosts.length, 1);
@@ -2889,18 +2909,78 @@ async function main() {
       assert.equal(writes.length, 0);
     }
 
+  // The all-Kaata scope is explicit, gated and local. The same input stays
+  // mounted and a search never activates a different Kaata by itself.
+  fixture(home, "owner");
+  cachedAccountId = persistedAccountId = "first-account";
+  activeVaultsOverride = [
+    { id: "kaata", name: "First", currency: "AFN" },
+    { id: "second-kaata", name: "Second", currency: "USD" },
+  ];
+  peopleByVault.set("second-kaata", people);
+  goldActive = false;
+  await flush();
+  await changeHomeQuery("Ahmad");
+  const scopeSwitch = () => find("SearchScope")!.props;
+  const allResults = () => find("AllKaataResults");
+  assert.equal(scopeSwitch().gold, false);
+  scopeSwitch().onChange(true);
+  await flush();
+  assert.equal(routes.pop(), "/pro");
+  assert.ok(!allResults());
+  assert.equal(vaultId, "kaata");
+  goldActive = true;
+  dirty = true;
+  await flush();
+  const inputBefore = homeInput().props.ref;
+  scopeSwitch().onChange(true);
+  await flush();
+  assert.equal(homeInput().props.ref, inputBefore);
+  assert.equal(allResults()!.props.query, "Ahmad");
+  assert.equal(directoryQuery, "");
+  await changeHomeQuery("private term");
+  assert.equal(allResults()!.props.query, "private term");
+  assert.equal(directoryQuery, "");
+  assert.equal(vaultId, "kaata");
+  const staleResult = allResults()!.props.onOpen;
+  const result = {
+    key: "second-kaata/ahmad",
+    personId: "ahmad",
+    vaultId: "second-kaata",
+    name: "Ahmad",
+    vaultName: "Second",
+    phone: null,
+  };
+  goldActive = false;
+  dirty = true;
+  await flush();
+  assert.ok(!allResults());
+  assert.equal(homeInput().props.value, "");
+  await staleResult(result);
+  assert.equal(vaultId, "kaata");
+  assert.equal(routes.length, 0);
+  goldActive = true;
+  dirty = true;
+  await flush();
+  scopeSwitch().onChange(true);
+  await changeHomeQuery("Ahmad");
+  await allResults()!.props.onOpen(result);
+  assert.equal(vaultId, "second-kaata");
+  assert.deepEqual(routes.pop(), { pathname: "/person/[id]", params: { id: "ahmad" } });
+  await flush();
+
   // Permission and membership changes must also invalidate handlers retained
   // by a native control or an archive check that has not settled yet.
   fixture(home, "owner");
   await flush();
   goTo("add");
   const tools = find("AddPage")!.props;
-  tools.onTransactions();
+  const retainedTab = find("HomeTabBar")!.props.onSelect;
+  assert.equal(tools.onTransactions, undefined);
   tools.onInventory();
   tools.onGroups();
   tools.onNewVault();
   assert.deepEqual(routes.splice(0), [
-    "/transactions",
     "/inventory",
     { pathname: "/groups", params: { vaultId: "kaata" } },
     "/vault/new",
@@ -2909,7 +2989,8 @@ async function main() {
   dirty = true;
   await flush();
   assert.equal(find("AddPage")!.props.onTransactions, undefined);
-  tools.onTransactions();
+  retainedTab("transactions");
+  assert.equal(find("HomeTabBar")!.props.showTransactions, false);
   tools.onInventory();
   assert.deepEqual(
     routes.splice(0),
@@ -2941,6 +3022,7 @@ async function main() {
   limitedBook = true;
   await flush();
   assert.equal(find("HomeTabBar")!.props.showDashboard, false);
+  assert.equal(find("HomeTabBar")!.props.showTransactions, false);
   goTo("add");
   const limitedActions = find("AddPage")!.props;
   assert.equal(limitedActions.onEntry, undefined);

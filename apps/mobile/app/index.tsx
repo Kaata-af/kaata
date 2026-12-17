@@ -43,6 +43,9 @@ import { EmptyState } from "../components/EmptyState";
 import { AddPage } from "../components/AddPage";
 import { HomeTabBar, homeTabClearance, homeTabCopy, type HomeTab } from "../components/HomeTabBar";
 import { DashboardPage } from "./summary";
+import { TransactionsPage } from "./transactions";
+import { AllKaataResults, SearchScope } from "../components/AllKaataResults";
+import type { AllKaataSearchResult } from "../lib/all-kaata-search";
 import { NotificationBell } from "../components/NotificationInbox";
 import { CustomerRows, type CustomerRowsProps } from "../components/CustomerRows";
 import { HomeBalanceSummary } from "../components/HomeBalanceSummary";
@@ -88,7 +91,13 @@ import {
   useCurrency,
 } from "../lib/currency";
 import { VaultPickerSheet, type VaultPickerItem } from "../components/VaultPickerSheet";
-import { getSessionUser, type SessionUser, signOut } from "../lib/auth";
+import {
+  applyForCurrentSession,
+  captureCurrentSession,
+  getSessionUser,
+  type SessionUser,
+  signOut,
+} from "../lib/auth";
 import {
   archivePerson,
   getActiveVaultArchivedAt,
@@ -144,7 +153,7 @@ import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
 import { useTransactionAccess } from "../lib/transactions";
 import { transferCopy } from "../lib/transfer-copy";
-import { refreshPro, usePro } from "../lib/pro";
+import { hasGold, refreshPro, usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
 import { icon, TOUCH_MIN, typography } from "../lib/tokens";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
@@ -257,6 +266,8 @@ export default function HomeScreen() {
   } | null>(null);
   const [query, setCustomerQuery] = useState("");
   const customerQuery = searching ? query : "";
+  const [allKaatas, setAllKaatas] = useState(false);
+  const localQuery = allKaatas ? "" : customerQuery;
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const filtersExpandedRef = useRef(filtersExpanded);
   filtersExpandedRef.current = filtersExpanded;
@@ -349,6 +360,7 @@ export default function HomeScreen() {
   const canEditPerson = caps.resolved && caps.canEditPerson && currentVaultScope;
   const canManageGroups = caps.resolved && caps.canManageGroups && currentVaultScope;
   const fullBook = currentVaultScope && !isLimitedVault(activeVaultId);
+  const showTransactions = fullBook && canAccessTransactions;
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -364,12 +376,14 @@ export default function HomeScreen() {
     setFilterAnchor(null);
     setCustomerQuery("");
     setTab("home");
+    setAllKaatas(false);
     setSheetFor(null);
     setConfirmDeleteFor(null);
   }, [activeVaultId, activeAccountId, showMissingBooks]);
   useEffect(() => {
-    if (tab === "dashboard" && !fullBook) setTab("home");
-  }, [tab, fullBook]);
+    if ((tab === "dashboard" && !fullBook) || (tab === "transactions" && !showTransactions))
+      setTab("home");
+  }, [tab, fullBook, showTransactions]);
   // D-ARCHIVED-VAULT-FILTER: the picker and settings sheet consume only
   // non-archived vaults; the archived sub-section (toggle-revealed) reads
   // `archivedVaults`. Two arrays > one array + per-render filter — the
@@ -382,6 +396,15 @@ export default function HomeScreen() {
       .filter((row) => row.active && row.owner === friendsAccountId)
       .map(({ id, name, currency }) => ({ id, name, currency, archived: false })),
   ];
+  const canSearchAcross =
+    fullBook && vaults.some((book) => book.id !== activeVaultId && !isLimitedVault(book.id));
+  useEffect(() => {
+    if (allKaatas && (!searching || !gold.active || !canSearchAcross)) {
+      // Never send a private cross-book query to the directory on entitlement loss.
+      setCustomerQuery("");
+      setAllKaatas(false);
+    }
+  }, [allKaatas, searching, gold.active, canSearchAcross]);
   const openLimited = (vaultId: string) => {
     if (!isLimitedVault(vaultId)) return false;
     router.push({ pathname: "/vault/limited", params: { vaultId } });
@@ -931,10 +954,10 @@ export default function HomeScreen() {
   );
   const searchMatches = useMemo(
     () =>
-      customerQuery.trim()
-        ? searchCustomerMatches(splitSearchQuery(customerQuery), visibleAllPeople)
+      localQuery.trim()
+        ? searchCustomerMatches(splitSearchQuery(localQuery), visibleAllPeople)
         : { people: visibleAllPeople, relevanceById: EMPTY_SEARCH_RELEVANCE },
-    [visibleAllPeople, customerQuery],
+    [visibleAllPeople, localQuery],
   );
   const homePeople = useMemo(
     () =>
@@ -952,8 +975,8 @@ export default function HomeScreen() {
   const pinnedPersonIds = canPin ? customerPins : EMPTY_PINS;
   const selecting = selectionMode && canSelect;
   const peopleSearch = usePeopleSearch(
-    customerQuery,
-    searching && currentPeopleScope && !selecting,
+    localQuery,
+    searching && !allKaatas && currentPeopleScope && !selecting,
     {
       allowPreview: true,
     },
@@ -1286,6 +1309,7 @@ export default function HomeScreen() {
     canTransfer,
     customerPins,
     selecting,
+    allKaatas,
     selectableIds,
     scoped: currentPeopleScope && currentVaultScope,
     confirming: confirmRemoveIds !== null,
@@ -1299,6 +1323,7 @@ export default function HomeScreen() {
     canTransfer,
     customerPins,
     selecting,
+    allKaatas,
     selectableIds,
     scoped: currentPeopleScope && currentVaultScope,
     confirming: confirmRemoveIds !== null,
@@ -1849,7 +1874,7 @@ export default function HomeScreen() {
             width / fontScale < 390
               ? labels.search
               : t(
-                  canCreate && canEditPerson && activeAccountId
+                  !allKaatas && canCreate && canEditPerson && activeAccountId
                     ? "peopleSearch.placeholder"
                     : "customers.search",
                 )
@@ -1900,7 +1925,7 @@ export default function HomeScreen() {
           </Pressable>
         ) : null}
       </View>
-      {activeVaultId ? filterButton : null}
+      {activeVaultId && !allKaatas ? filterButton : null}
       {keyboardLayoutShown ? (
         <Pressable
           accessibilityRole="button"
@@ -2025,12 +2050,12 @@ export default function HomeScreen() {
     if (accountId) router.push({ pathname: "/people/[accountId]", params: { accountId } });
     else router.push("/people/qr");
   };
-  const discoveryActive = searching && peopleSearch.visible;
+  const discoveryActive = searching && !allKaatas && peopleSearch.visible;
   const directoryFriends = discoveryActive
     ? peopleSearch.people.filter((person) => person.is_friend)
     : [];
   const searchFriends =
-    searching && friendsAccountId ? (
+    searching && !allKaatas && friendsAccountId ? (
       <HomeFriendsSection
         query={customerQuery}
         enabled={loaded && !forceUpdate}
@@ -2230,11 +2255,43 @@ export default function HomeScreen() {
       addBusy.current = false;
     }
   };
-  const openTool = (path: "/inventory" | "/transactions") => {
+  const openInventory = () => {
     if (!addIsCurrent() || !actions.current.fullBook) return;
-    if (path === "/transactions" && !actions.current.canAccessTransactions) return;
     const membership = actions.current.gold;
-    router.push(path === "/inventory" && membership.ready && !membership.active ? "/pro" : path);
+    router.push(membership.ready && !membership.active ? "/pro" : "/inventory");
+  };
+  const openSearchResult = async (result: AllKaataSearchResult) => {
+    const { vaultId, personId } = result;
+    const canOpen = () =>
+      isCurrentHome() &&
+      tabRef.current === "search" &&
+      homeInteraction.current.allKaatas &&
+      hasGold() &&
+      !isLimitedVault(vaultId);
+    if (!canOpen()) return;
+    dismissKeyboard();
+    const validTarget = () =>
+      mounted.current &&
+      selectionOwnerActive.current &&
+      tabRef.current === "search" &&
+      activeAccountId === getAccountIdSync() &&
+      getActiveVaultIdSyncMaybe() === vaultId &&
+      !isLimitedVault(vaultId) &&
+      hasGold();
+    if (vaultId !== activeVaultId) {
+      // Customer details, edits and tallies use the active Kaata and its own currency.
+      const session = await captureCurrentSession();
+      if (session.accountId !== activeAccountId || !canOpen()) return;
+      const switched = await applyForCurrentSession(session, async () => {
+        if (!canOpen()) return false;
+        await setActiveVaultId(vaultId);
+        return true;
+      });
+      if (!switched) return;
+      if (validTarget()) await applyVaultCurrency(vaultId);
+      if (mounted.current) void load();
+    }
+    if (validTarget()) router.push({ pathname: "/person/[id]", params: { id: personId } });
   };
   const selectTab = (next: HomeTab) => {
     if (
@@ -2245,7 +2302,9 @@ export default function HomeScreen() {
       selectionBusyRef.current ||
       filtersExpandedRef.current ||
       homeInteraction.current.confirming ||
-      (next === "dashboard" && !actions.current.fullBook)
+      (next === "dashboard" && !actions.current.fullBook) ||
+      (next === "transactions" &&
+        (!actions.current.fullBook || !actions.current.canAccessTransactions))
     )
       return;
     if (next === tab) {
@@ -2261,23 +2320,29 @@ export default function HomeScreen() {
   };
   const bookName =
     pickerItems.find((item) => item.id === activeVaultId)?.name ?? self?.shop_name ?? "";
-  const directory = searching ? (
-    <PeopleSearchSection
-      search={peopleSearch}
-      excludeAccountIds={
-        friendsAccountId ? new Set(directoryFriends.map((person) => person.account_id)) : undefined
-      }
-      localPeople={visibleAllPeople}
-      visiblePeople={homePeople}
-      actionLabel={t("peopleProfile.view")}
-      opensProfile
-      onSelect={(person) => {
-        if (!isHomeScopeCurrent() || tabRef.current !== "search" || selecting) return;
-        dismissKeyboard();
-        router.push({ pathname: "/people/[accountId]", params: { accountId: person.account_id } });
-      }}
-    />
-  ) : null;
+  const directory =
+    searching && !allKaatas ? (
+      <PeopleSearchSection
+        search={peopleSearch}
+        excludeAccountIds={
+          friendsAccountId
+            ? new Set(directoryFriends.map((person) => person.account_id))
+            : undefined
+        }
+        localPeople={visibleAllPeople}
+        visiblePeople={homePeople}
+        actionLabel={t("peopleProfile.view")}
+        opensProfile
+        onSelect={(person) => {
+          if (!isHomeScopeCurrent() || tabRef.current !== "search" || selecting) return;
+          dismissKeyboard();
+          router.push({
+            pathname: "/people/[accountId]",
+            params: { accountId: person.account_id },
+          });
+        }}
+      />
+    ) : null;
 
   if (forceUpdate) return <Redirect href="/update-prompt" />;
   if (loaded && !self) return <Redirect href="/onboarding" />;
@@ -2315,6 +2380,14 @@ export default function HomeScreen() {
                   onDismiss={() => selectTab("home")}
                   onNavigate={(path) => router.push(path)}
                 />
+              ) : tab === "transactions" ? (
+                showTransactions ? (
+                  <TransactionsPage
+                    embedded
+                    key={summaryScopeKey}
+                    bottomClearance={bottomClearance}
+                  />
+                ) : null
               ) : tab === "dashboard" ? (
                 fullBook ? (
                   <DashboardPage embedded key={summaryScopeKey} bottomClearance={bottomClearance} />
@@ -2353,10 +2426,7 @@ export default function HomeScreen() {
                         }
                       : undefined
                   }
-                  onTransactions={
-                    fullBook && canAccessTransactions ? () => openTool("/transactions") : undefined
-                  }
-                  onInventory={fullBook ? () => openTool("/inventory") : undefined}
+                  onInventory={fullBook ? openInventory : undefined}
                 />
               )
             ) : (
@@ -2366,7 +2436,7 @@ export default function HomeScreen() {
                     <View style={[styles.searchTitle, rowDir(isRTL)]}>
                       <Text style={[styles.headerTitle, textDir(isRTL)]}>{labels.search}</Text>
                       <Text numberOfLines={1} style={[styles.searchBook, textDir(isRTL)]}>
-                        {currentVaultScope ? bookName : ""}
+                        {currentVaultScope && !canSearchAcross ? bookName : ""}
                       </Text>
                       {friendsAccountId ? (
                         <Pressable
@@ -2381,6 +2451,29 @@ export default function HomeScreen() {
                         </Pressable>
                       ) : null}
                     </View>
+                    {canSearchAcross && (
+                      <SearchScope
+                        bookName={bookName}
+                        all={allKaatas}
+                        gold={gold.active}
+                        disabled={controlsDisabled || selecting || filtersExpanded || !gold.ready}
+                        onChange={(all) => {
+                          if (
+                            !isCurrentHome() ||
+                            tabRef.current !== "search" ||
+                            homeInteraction.current.selecting ||
+                            filtersExpandedRef.current
+                          )
+                            return;
+                          if (all && !hasGold()) {
+                            dismissKeyboard();
+                            if (actions.current.gold.ready) router.push("/pro");
+                            return;
+                          }
+                          setAllKaatas(all);
+                        }}
+                      />
+                    )}
                   </View>
                 ) : (
                   <>
@@ -2499,7 +2592,16 @@ export default function HomeScreen() {
                   }
                 >
                   <View style={styles.body}>
-                    {loaded && !activeVaultId && searching ? (
+                    {searching && allKaatas ? (
+                      canSearchAcross && gold.active && activeVaultId ? (
+                        <AllKaataResults
+                          accountId={activeAccountId}
+                          activeVaultId={activeVaultId}
+                          query={customerQuery}
+                          onOpen={openSearchResult}
+                        />
+                      ) : null
+                    ) : loaded && !activeVaultId && searching ? (
                       <ScrollView
                         keyboardShouldPersistTaps="handled"
                         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
@@ -2777,6 +2879,7 @@ export default function HomeScreen() {
               <HomeTabBar
                 active={tab}
                 showDashboard={fullBook}
+                showTransactions={showTransactions}
                 onSelect={selectTab}
                 picture={ready ? sessionUser?.picture_url : null}
                 profileName={ready ? sessionUser?.name || sessionUser?.email || self?.name : null}

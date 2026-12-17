@@ -18,19 +18,41 @@ import { getLocale } from "../lib/i18n";
 import { InitialAvatar } from "./InitialAvatar";
 import { useSheetMotionPreference, useSheetTransparencyPreference } from "./SheetBackdrop";
 
-const tabs = ["home", "search", "add", "dashboard", "profile"] as const;
+const tabs = ["home", "search", "add", "transactions", "dashboard", "profile"] as const;
 export type HomeTab = (typeof tabs)[number];
 
 export const homeTabCopy = {
-  en: { home: "Home", search: "Search", add: "Add", dashboard: "Dashboard", profile: "Profile" },
-  fa: { home: "خانه", search: "جستجو", add: "افزودن", dashboard: "داشبورد", profile: "پروفایل" },
-  ps: { home: "کور", search: "لټون", add: "زیاتول", dashboard: "ډشبورډ", profile: "پروفایل" },
+  en: {
+    home: "Home",
+    search: "Search",
+    add: "Add",
+    transactions: "Income & expenses",
+    dashboard: "Dashboard",
+    profile: "Profile",
+  },
+  fa: {
+    home: "خانه",
+    search: "جستجو",
+    add: "افزودن",
+    transactions: "دخل و خرچ",
+    dashboard: "داشبورد",
+    profile: "پروفایل",
+  },
+  ps: {
+    home: "کور",
+    search: "لټون",
+    add: "زیاتول",
+    transactions: "عاید او لګښتونه",
+    dashboard: "ډشبورډ",
+    profile: "پروفایل",
+  },
 };
 
 const glyphs = {
   home: ["home-outline", "home"],
   search: ["search-outline", "search"],
   add: ["add-circle-outline", "add-circle"],
+  transactions: ["wallet-outline", "wallet"],
   dashboard: ["stats-chart-outline", "stats-chart"],
   profile: ["person-circle-outline", "person-circle"],
 } as const;
@@ -39,6 +61,7 @@ type Props = {
   active: HomeTab;
   onSelect: (tab: HomeTab) => void;
   showDashboard: boolean;
+  showTransactions: boolean;
   picture?: string | null;
   profileName?: string | null;
   bottomInset?: number;
@@ -89,6 +112,7 @@ export function HomeTabBar({
   active,
   onSelect,
   showDashboard,
+  showTransactions,
   picture,
   profileName,
   bottomInset = 0,
@@ -97,10 +121,12 @@ export function HomeTabBar({
   const rtl = useIsRTL();
   const labels = homeTabCopy[getLocale()];
   const reducedMotion = useSheetMotionPreference();
-  const visible = showDashboard ? tabs : tabs.filter((tab) => tab !== "dashboard");
+  const visible = tabs.filter(
+    (tab) => (tab !== "dashboard" || showDashboard) && (tab !== "transactions" || showTransactions),
+  );
   const activeIndex = visible.findIndex((tab) => tab === active);
   const index = activeIndex < 0 ? 0 : rtl ? visible.length - 1 - activeIndex : activeIndex;
-  const previous = useRef({ index, rtl, showDashboard });
+  const previous = useRef({ index, rtl, showDashboard, showTransactions });
   const [position] = useState(() => new Animated.Value(index));
   const [railWidth, setRailWidth] = useState(0);
   const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
@@ -111,12 +137,13 @@ export function HomeTabBar({
     // Language and permission changes rearrange the rail under the current tab.
     // Animate only a selection change within an unchanged layout.
     const last = previous.current;
-    previous.current = { index, rtl, showDashboard };
+    previous.current = { index, rtl, showDashboard, showTransactions };
     if (
       reducedMotion ||
       last.index === index ||
       last.rtl !== rtl ||
-      last.showDashboard !== showDashboard
+      last.showDashboard !== showDashboard ||
+      last.showTransactions !== showTransactions
     ) {
       position.setValue(index);
       return;
@@ -131,7 +158,7 @@ export function HomeTabBar({
     });
     movement.start();
     return () => movement.stop();
-  }, [position, index, reducedMotion, rtl, showDashboard]);
+  }, [position, index, reducedMotion, rtl, showDashboard, showTransactions]);
 
   const itemWidth = railWidth / visible.length;
   const translateX = useMemo(() => Animated.multiply(position, itemWidth), [position, itemWidth]);
@@ -140,7 +167,7 @@ export function HomeTabBar({
       testID="home-tab-bar"
       pointerEvents="box-none"
       accessibilityRole="tablist"
-      style={[s.dock, { height: homeTabClearance(bottomInset) }]}
+      style={[s.dock, visible.length === 6 && s.sixTabs, { height: homeTabClearance(bottomInset) }]}
     >
       <View testID="home-tab-pill" style={s.pill}>
         <TabMaterial blurTarget={blurTarget} />
@@ -205,6 +232,7 @@ export function HomeTabBar({
 
 const s = StyleSheet.create({
   dock: { alignItems: "center", paddingHorizontal: 20 },
+  sixTabs: { paddingHorizontal: 12 },
   pill: {
     height: pillHeight,
     width: "100%",

@@ -1,5 +1,5 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { captureCurrentSession } from "./auth";
 import {
@@ -24,12 +24,37 @@ import { notifyTransactions, subscribeTransactions, syncTransactions } from "./t
 export type { BookTransaction, TransactionInput } from "./transaction-model";
 type Snapshot = Awaited<ReturnType<typeof readTransactions>> & { onlineAccount: boolean };
 
+// A pushed screen can cover a mounted tab while its grant is revoked.
+// Invalidate the cached grant and rows even then. Only focused screens reread.
+function useAccessInvalidation(vault: string | null, clear: () => void) {
+  useEffect(() => {
+    if (!vault) return;
+    const stopIdentity = onAccountIdentityChanged(clear);
+    const stopRole = onLimitedAccessChanged(clear);
+    const stopAccess = onTransactionAccessChanged((id) => {
+      if (id === vault) clear();
+    });
+    return () => {
+      stopIdentity();
+      stopRole();
+      stopAccess();
+    };
+  }, [vault, clear]);
+}
+
 /** Home checks access without loading any sales, expenses or inventory. */
 export function useTransactionAccess(vault: string | null) {
   const account = getAccountIdSync();
   const [allowed, setAllowed] = useState<{ vault: string; account: string | null } | null>(null);
   const reload = useRef<() => void>(() => {});
   useLedgerRefresh(vault, () => reload.current());
+  useAccessInvalidation(
+    vault,
+    useCallback(() => {
+      setAllowed(null);
+      reload.current();
+    }, []),
+  );
   useFocusEffect(
     useCallback(() => {
       if (!vault) return;
@@ -46,16 +71,7 @@ export function useTransactionAccess(vault: string | null) {
             if (run === generation) setAllowed(access ? { account, vault } : null);
           });
       };
-      const clear = () => {
-        setAllowed(null);
-        read();
-      };
       reload.current = read;
-      const stopIdentity = onAccountIdentityChanged(clear);
-      const stopRole = onLimitedAccessChanged(clear);
-      const stopAccess = onTransactionAccessChanged((id) => {
-        if (id === vault) clear();
-      });
       const stopData = subscribeTransactions((id, change) => {
         if (id === vault && change === "refresh" && AppState.currentState === "active")
           void syncTransactions(id).catch(() => {});
@@ -64,9 +80,6 @@ export function useTransactionAccess(vault: string | null) {
       return () => {
         generation++;
         reload.current = () => {};
-        stopIdentity();
-        stopRole();
-        stopAccess();
         stopData();
       };
     }, [vault, account]),
@@ -148,6 +161,13 @@ export function useTransactions(includeInventory = false) {
   useLedgerRefresh(vault, () => {
     if (focused.current) void load();
   });
+  useAccessInvalidation(
+    enabled ? vault : null,
+    useCallback(() => {
+      setSnapshot(null);
+      if (focused.current) void load();
+    }, [load]),
+  );
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
@@ -166,15 +186,6 @@ export function useTransactions(includeInventory = false) {
         void refresh();
       };
       resume();
-      const clear = () => {
-        setSnapshot(null);
-        reload();
-      };
-      const stopAccount = onAccountIdentityChanged(clear);
-      const stopAccess = onLimitedAccessChanged(clear);
-      const stopPermission = onTransactionAccessChanged((id) => {
-        if (id === vault) clear();
-      });
       const stopData = subscribeTransactions((id, change) => {
         if (id !== vault) return;
         if (change === "refresh") {
@@ -201,9 +212,6 @@ export function useTransactions(includeInventory = false) {
         generation.current++;
         clearInterval(timer);
         appState.remove();
-        stopAccount();
-        stopAccess();
-        stopPermission();
         stopData();
       };
     }, [vault, current, load, refresh, enabled]),

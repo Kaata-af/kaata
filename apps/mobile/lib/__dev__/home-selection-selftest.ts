@@ -314,6 +314,11 @@ const mocks: Record<string, any> = {
   },
   "../components/AddPage": { AddPage: "AddPage" },
   "./summary": { DashboardPage: "DashboardPage" },
+  "./transactions": { TransactionsPage: "TransactionsPage" },
+  "../components/AllKaataResults": {
+    AllKaataResults: "AllKaataResults",
+    SearchScope: "SearchScope",
+  },
   "../components/Toast": {
     useToast: () => toast,
     ToastHost: "ToastHost",
@@ -468,6 +473,7 @@ const mocks: Record<string, any> = {
   "../lib/transfer-copy": require("../transfer-copy"),
   "../lib/pro": {
     usePro: () => ({ active: hasGold, ready: true }),
+    hasGold: () => hasGold,
     refreshPro: async () => goldRefreshes++,
   },
   "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
@@ -1548,27 +1554,41 @@ async function main() {
   showTab("add");
   addPage()!.props.onInventory();
   assert.equal(navigations.pop(), "/pro");
-  addPage()!.props.onTransactions();
-  assert.equal(navigations.pop(), "/transactions", "ordinary income and expenses are free");
+  assert.equal(addPage()!.props.onTransactions, undefined);
+  assert.equal(bar()!.props.showTransactions, true);
+  showTab("transactions");
+  assert.equal(
+    homeNodes().find((n) => n.type === "TransactionsPage")?.props.embedded,
+    true,
+    "Income and expenses remain free",
+  );
   hasGold = true;
   transactionAccess = false;
   render();
   assert.equal(
-    addPage()!.props.onTransactions,
-    undefined,
+    bar()!.props.showTransactions,
+    false,
     "Gold cannot grant access to income and expenses",
   );
+  assert.equal(
+    bar()!.props.active,
+    "home",
+    "Losing a grant immediately closes the transaction tab",
+  );
+  assert.ok(!homeNodes().some((n) => n.type === "TransactionsPage"));
+  showTab("add");
   addPage()!.props.onInventory();
   assert.equal(navigations.pop(), "/inventory", "Gold inventory is reachable through Add");
   transactionAccess = true;
   render();
   const activeCustomerAction = addCustomer();
-  const retainedIncome = addPage()!.props.onTransactions;
+  const retainedIncome = bar()!.props.onSelect;
   const retainedEntry = addPage()!.props.onEntry;
   transactionAccess = false;
   render();
   assert.equal(addPage()!.props.onTransactions, undefined);
-  retainedIncome();
+  retainedIncome("transactions");
+  assert.equal(bar()!.props.active, "add");
   transactionAccess = true;
   render();
   assert.equal(navigations.length, 0, "Grant removal invalidates the prior action");

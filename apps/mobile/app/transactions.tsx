@@ -12,6 +12,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -48,39 +49,101 @@ import {
 type Book = ReturnType<typeof useTransactions>;
 
 export default function TransactionsScreen() {
+  return <TransactionsPage />;
+}
+
+export function TransactionsPage({
+  embedded = false,
+  bottomClearance = 0,
+}: {
+  embedded?: boolean;
+  bottomClearance?: number;
+} = {}) {
   const router = useRouter();
   const rtl = useIsRTL();
   const book = useTransactions();
   const copy = transactionCopy[getLocale()];
+  const denied = book.unavailable || (book.ready && !book.canAccessTransactions);
+  const content =
+    !denied && book.ready && book.vaultId ? (
+      <TransactionList
+        key={JSON.stringify([getAccountIdSync(), book.vaultId])}
+        vault={book.vaultId}
+        book={book}
+        embedded={embedded}
+        bottomClearance={bottomClearance}
+      />
+    ) : (
+      <View style={[s.grow, { paddingBottom: bottomClearance }]}>
+        {embedded && <TransactionsHeading />}
+        {denied || book.loadingError ? (
+          <EmptyState
+            title={denied ? copy.unavailable : copy.failed}
+            isRTL={rtl}
+            action={
+              <Button label={t("common.retry")} loading={book.refreshing} onPress={book.refresh} />
+            }
+          />
+        ) : (
+          <ActivityIndicator color={colors.textDefault} style={s.grow} />
+        )}
+      </View>
+    );
+  if (embedded) return <View style={s.page}>{content}</View>;
   return (
     <SafeAreaView style={s.page}>
-      <ScreenHeader title={copy.title} onBack={() => router.back()} isRTL={rtl} />
-      {book.unavailable || (book.loadingError && !book.ready) ? (
-        <EmptyState
-          title={book.unavailable ? copy.unavailable : copy.failed}
-          isRTL={rtl}
-          action={
-            <Button label={t("common.retry")} loading={book.refreshing} onPress={book.refresh} />
-          }
-        />
-      ) : book.ready && book.vaultId ? (
-        <TransactionList
-          key={JSON.stringify([getAccountIdSync(), book.vaultId])}
-          vault={book.vaultId}
-          book={book}
-        />
-      ) : (
-        <ActivityIndicator color={colors.textDefault} style={s.grow} />
-      )}
+      <ScreenHeader
+        title={copy.title}
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
+        isRTL={rtl}
+      />
+      {content}
     </SafeAreaView>
   );
 }
 
-function TransactionList({ vault, book }: { vault: string; book: Book }) {
+function TransactionsHeading({ onCreate }: { onCreate?: () => void }) {
+  const { width } = useWindowDimensions();
+  const rtl = useIsRTL();
+  const copy = transactionCopy[getLocale()];
+  return (
+    <View style={[s.heading, rowDir(rtl)]}>
+      <Text
+        accessibilityRole="header"
+        style={[s.headingTitle, width < 350 && s.compactTitle, s.grow, textDir(rtl)]}
+      >
+        {copy.title}
+      </Text>
+      {onCreate && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={copy.create}
+          onPress={onCreate}
+          style={({ pressed }) => [s.create, pressed && { opacity: 0.7 }]}
+        >
+          <Ionicons name="add" size={26} color={colors.textInverted} />
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+function TransactionList({
+  vault,
+  book,
+  embedded,
+  bottomClearance,
+}: {
+  vault: string;
+  book: Book;
+  embedded: boolean;
+  bottomClearance: number;
+}) {
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const copy = transactionCopy[getLocale()];
   const calendar = useCalendar();
+  const { width, fontScale } = useWindowDimensions();
   const [currency, setCurrency] = useState(getCurrentCurrencyCode);
   const [enabled, setEnabled] = useState<string[] | null>(null);
   const [currencyError, setCurrencyError] = useState(false);
@@ -201,15 +264,23 @@ function TransactionList({ vault, book }: { vault: string; book: Book }) {
     list.current?.scrollToOffset({ offset: 0, animated: false });
   }
 
+  const heading = embedded && (
+    <TransactionsHeading onCreate={book.canCreate && enabled ? () => open() : undefined} />
+  );
   if (!enabled)
-    return currencyError ? (
-      <EmptyState
-        title={copy.failed}
-        isRTL={rtl}
-        action={<Button label={t("common.retry")} onPress={refresh} />}
-      />
-    ) : (
-      <ActivityIndicator style={s.grow} />
+    return (
+      <View style={[s.grow, { paddingBottom: bottomClearance }]}>
+        {heading}
+        {currencyError ? (
+          <EmptyState
+            title={copy.failed}
+            isRTL={rtl}
+            action={<Button label={t("common.retry")} onPress={refresh} />}
+          />
+        ) : (
+          <ActivityIndicator style={s.grow} />
+        )}
+      </View>
     );
   const header = (
     <View style={s.header}>
@@ -251,7 +322,7 @@ function TransactionList({ vault, book }: { vault: string; book: Book }) {
           <View style={[s.search, rowDir(rtl)]}>
             <Ionicons name="search" color={colors.textSubtle} size={18} />
             <TextInput
-              placeholder={copy.search}
+              placeholder={width / fontScale < 385 ? copy.searchShort : copy.search}
               accessibilityLabel={copy.search}
               placeholderTextColor={colors.textMuted}
               value={search}
@@ -308,12 +379,14 @@ function TransactionList({ vault, book }: { vault: string; book: Book }) {
   );
   return (
     <KeyboardAvoidingView style={s.grow} enabled={Platform.OS === "android"} behavior="height">
+      {heading}
       <FlatList
         ref={list}
         data={visible}
         keyExtractor={(row) => row.id}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={s.body}
+        contentContainerStyle={[s.body, { paddingBottom: space.lg + bottomClearance }]}
+        scrollIndicatorInsets={{ bottom: bottomClearance }}
         automaticallyAdjustKeyboardInsets
         refreshing={book.refreshing}
         onRefresh={refresh}
@@ -323,7 +396,7 @@ function TransactionList({ vault, book }: { vault: string; book: Book }) {
           <TransactionRow row={item} signedIn={book.onlineAccount} onOpen={() => open(item)} />
         )}
       />
-      {book.canCreate && (
+      {!embedded && book.canCreate && (
         <View style={s.footer}>
           <Button label={copy.create} icon="add" onPress={() => open()} size="hero" fullWidth />
         </View>
@@ -477,7 +550,24 @@ function TransactionRow({
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
   grow: { flex: 1 },
-  body: { paddingHorizontal: space.lg, paddingBottom: space.lg },
+  heading: {
+    alignItems: "center",
+    gap: space.md,
+    paddingHorizontal: space.lg,
+    paddingTop: 12,
+    paddingBottom: 6,
+  },
+  compactTitle: { fontSize: 24, lineHeight: 36 },
+  headingTitle: { ...typography.display, color: colors.textEmphasis },
+  create: {
+    width: TOUCH_MIN,
+    height: TOUCH_MIN,
+    borderRadius: TOUCH_MIN / 2,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.actionPrimary,
+  },
+  body: { paddingHorizontal: space.lg },
   header: { paddingVertical: space.md, gap: space.md },
   footer: { padding: space.lg, borderTopColor: colors.borderSubtle, borderTopWidth: 1 },
   retry: {

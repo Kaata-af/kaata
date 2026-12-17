@@ -11,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -36,11 +35,8 @@ import { fetchSharedInvitation } from "../../lib/tabs/link";
 import { icon, typography } from "../../lib/tokens";
 import { useOnboardingKeyboardScroll } from "../../lib/use-onboarding-keyboard-scroll";
 
-// Onboarding final step — create the shopkeeper's first kaata (their shop's
-// ledger book). The personal-profile step (name + phone) stashed those values
-// in app_meta and advanced onboarding_step to 'kaata'; here we collect the
-// SHOP name + currencies and create the self and its first kaata together,
-// which atomically writes the local-self user AND mints the default vault.
+// The first kaata uses the saved full name for personal use or a business
+// name supplied here. Both paths save the identity and first vault together.
 //
 // Why self-creation is DEFERRED to this screen (not done on the profile step):
 // hasOnboarded is derived from "a local_self row exists" and short-circuits
@@ -61,6 +57,9 @@ export default function OnboardingKaataScreen() {
   const router = useRouter();
   const isRTL = useIsRTL();
 
+  const [runsBusiness, setRunsBusiness] = useState<boolean | null>(null);
+  // A Create tap can arrive before a change of answer renders.
+  const latestChoice = useRef<boolean | null>(null);
   const [shopName, setShopName] = useState("");
   const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
@@ -71,6 +70,7 @@ export default function OnboardingKaataScreen() {
   const [selfName, setSelfName] = useState<string | null>(null);
   const [selfPhone, setSelfPhone] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const kaataName = runsBusiness === null ? null : runsBusiness ? shopName.trim() : selfName;
 
   const shopRef = useRef<TextInputInstance>(null);
   const { scrollProps, focusInput, blurInput } = useOnboardingKeyboardScroll();
@@ -157,17 +157,19 @@ export default function OnboardingKaataScreen() {
     }
   }, [loaded, selfName, selfPhone, router]);
 
-  // Deliberately NO auto-focus on this screen (unlike the profile step): the
-  // subtitle is where "kaata = your whole shop's book" lands, and an
-  // auto-opened keyboard pushes it half off-screen before it's read. The user
-  // taps the field themselves. (Data behind this: most early users created a
-  // tally contact where they should have created their kaata — the concept
-  // needs its few seconds of screen time before the naming happens.)
+  function chooseBusiness(value: boolean) {
+    if (!canEdit() || latestChoice.current === value) return;
+    latestChoice.current = value;
+    if (!value) Keyboard.dismiss();
+    setRunsBusiness(value);
+    setNameError(null);
+    setSubmitError(null);
+  }
 
   async function onCreate() {
-    if (!canEdit() || !selfName || !selfPhone) return;
-    const trimmedShop = shopName.trim();
-    if (!trimmedShop) {
+    if (!canEdit() || !selfName || !selfPhone || runsBusiness === null) return;
+    if (runsBusiness !== latestChoice.current) return;
+    if (!kaataName) {
       setNameError(t("onboardingKaata.name.required"));
       shopRef.current?.focus();
       return;
@@ -185,7 +187,7 @@ export default function OnboardingKaataScreen() {
       // done + navigate home.
       await createSelfProfile(
         selfName,
-        trimmedShop,
+        kaataName,
         selfPhone,
         selection.currency,
         selection.enabledCurrencies,
@@ -209,7 +211,7 @@ export default function OnboardingKaataScreen() {
       Keyboard.dismiss();
       router.replace({
         pathname: "/onboarding/success",
-        params: { name: trimmedShop },
+        params: { name: kaataName },
       });
     } catch (err) {
       if (!mounted.current) return;
@@ -290,25 +292,69 @@ export default function OnboardingKaataScreen() {
             description={t("onboardingKaata.subtitle")}
           />
 
-          <FormField
-            ref={shopRef}
-            onFocus={() => focusInput(shopRef.current)}
-            onBlur={() => blurInput(shopRef.current)}
-            label={t("onboardingKaata.name.label")}
-            required
-            value={shopName}
-            editable={!busy}
-            maxLength={NAME_MAX}
-            autoCapitalize="words"
-            placeholder={t("onboardingKaata.name.placeholder")}
-            style={styles.input}
-            onChangeText={(s) => {
-              if (!mounted.current || savingRef.current) return;
-              setShopName(s);
-              if (nameError) setNameError(null);
-            }}
-            error={nameError}
-          />
+          <View
+            accessibilityRole="radiogroup"
+            accessibilityLabel={t("onboardingKaata.title")}
+            style={[styles.choices, rowDir(isRTL)]}
+          >
+            {[true, false].map((value) => {
+              const checked = runsBusiness === value;
+              const label = t(value ? "onboardingKaata.yes" : "onboardingKaata.no");
+              return (
+                <Pressable
+                  key={String(value)}
+                  accessibilityRole="radio"
+                  accessibilityLabel={label}
+                  accessibilityState={{ checked, disabled: busy }}
+                  disabled={busy}
+                  onPress={() => chooseBusiness(value)}
+                  style={({ pressed }) => [
+                    styles.choice,
+                    rowDir(isRTL),
+                    checked && styles.choiceChecked,
+                    pressed && styles.pressed,
+                    busy && styles.disabled,
+                  ]}
+                >
+                  <Ionicons
+                    name={checked ? "radio-button-on" : "radio-button-off"}
+                    size={20}
+                    color={checked ? colors.actionPrimary : colors.textSubtle}
+                  />
+                  <Text style={[styles.choiceLabel, textDir(isRTL)]}>{label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {runsBusiness ? (
+            <FormField
+              ref={shopRef}
+              onFocus={() => focusInput(shopRef.current)}
+              onBlur={() => blurInput(shopRef.current)}
+              label={t("onboardingKaata.name.label")}
+              required
+              value={shopName}
+              editable={!busy}
+              maxLength={NAME_MAX}
+              autoCapitalize="words"
+              placeholder={t("onboardingKaata.name.placeholder")}
+              style={styles.input}
+              onChangeText={(s) => {
+                if (!canEdit() || !latestChoice.current) return;
+                setShopName(s);
+                if (nameError) setNameError(null);
+              }}
+              error={nameError}
+            />
+          ) : runsBusiness === false && selfName ? (
+            <View accessible accessibilityLiveRegion="polite" style={styles.personalPreview}>
+              <Text style={[styles.fieldLabel, textDir(isRTL)]}>
+                {t("onboardingSuccess.ledgerLabel")}
+              </Text>
+              <Text style={[styles.personalName, textDir(isRTL)]}>{bidiIsolate(selfName)}</Text>
+            </View>
+          ) : null}
 
           <View>
             <Text style={[styles.fieldLabel, textDir(isRTL)]}>{currencyTitle}</Text>
@@ -328,7 +374,7 @@ export default function OnboardingKaataScreen() {
               style={({ pressed }) => [
                 styles.currencyField,
                 rowDir(isRTL),
-                pressed && styles.currencyFieldPressed,
+                pressed && styles.pressed,
                 busy && styles.disabled,
               ]}
             >
@@ -359,7 +405,7 @@ export default function OnboardingKaataScreen() {
           <OnboardingAction
             label={t("onboardingKaata.submit")}
             onPress={onCreate}
-            disabled={busy || !selfName || !selfPhone || shopName.trim().length === 0}
+            disabled={busy || !selfName || !selfPhone || !kaataName}
             loading={busy}
           />
         </ScrollView>
@@ -372,6 +418,22 @@ export default function OnboardingKaataScreen() {
 
 const styles = StyleSheet.create({
   form: { flex: 1 },
+  choices: { gap: 12, marginBottom: 20 },
+  choice: {
+    flex: 1,
+    minHeight: 52,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    alignItems: "center",
+    gap: 10,
+  },
+  choiceChecked: { borderColor: colors.actionPrimary, backgroundColor: colors.bgMuted },
+  choiceLabel: { ...typography.label, color: colors.textEmphasis, flexShrink: 1 },
+  personalPreview: { marginBottom: 20 },
+  personalName: { ...typography.body, color: colors.textEmphasis },
   input: { minHeight: 52, borderRadius: 12 },
   fieldLabel: {
     ...typography.label,
@@ -389,7 +451,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
   },
-  currencyFieldPressed: { backgroundColor: colors.bgMuted },
+  pressed: { backgroundColor: colors.bgMuted },
   currencyValue: {
     ...typography.body,
     color: colors.textEmphasis,

@@ -45,6 +45,11 @@ export function proCopy() {
       "بیلانس را بین مشتریان انتقال دهید",
       "د پېرودونکو ترمنځ بیلانس ولېږدوئ",
     ),
+    searchAll: tr(
+      "Find customers across all your Kaatas",
+      "مشتریان را در همهٔ کاتاهایتان جستجو کنید",
+      "په خپلو ټولو کاټو کې پېرودونکي ولټوئ",
+    ),
     combined: tr(
       "See charts for all your Kaatas together",
       "نمودارهای همهٔ کاتاها را یکجا ببینید",

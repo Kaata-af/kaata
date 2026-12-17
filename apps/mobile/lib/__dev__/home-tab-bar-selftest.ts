@@ -3,14 +3,14 @@ import { SHEET_BLUR_METHOD } from "../blur";
 import { colors } from "../colors";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 
-const tabs = ["home", "search", "add", "dashboard", "profile"] as const;
+const tabs = ["home", "search", "add", "transactions", "dashboard", "profile"] as const;
 type Tab = (typeof tabs)[number];
 const labels = {
-  en: ["Home", "Search", "Add", "Dashboard", "Profile"],
-  fa: ["خانه", "جستجو", "افزودن", "داشبورد", "پروفایل"],
-  ps: ["کور", "لټون", "زیاتول", "ډشبورډ", "پروفایل"],
+  en: ["Home", "Search", "Add", "Income & expenses", "Dashboard", "Profile"],
+  fa: ["خانه", "جستجو", "افزودن", "دخل و خرچ", "داشبورد", "پروفایل"],
+  ps: ["کور", "لټون", "زیاتول", "عاید او لګښتونه", "ډشبورډ", "پروفایل"],
 };
-const icons = ["home", "search", "add-circle", "stats-chart", "person-circle"];
+const icons = ["home", "search", "add-circle", "wallet", "stats-chart", "person-circle"];
 
 function fixture({
   locale = "en" as keyof typeof labels,
@@ -79,6 +79,7 @@ function fixture({
       props.active = tab;
     },
     showDashboard: true,
+    showTransactions: true,
     bottomInset: 28,
     picture: "",
     profileName: "",
@@ -148,17 +149,25 @@ for (const locale of ["en", "fa", "ps"] as const) {
     );
   };
   expectSelection(0);
-  for (const showDashboard of [true, false]) {
+  for (const [showDashboard, showTransactions] of [
+    [true, true],
+    [true, false],
+    [false, false],
+  ]) {
     const before = f.animations.started;
     f.props.showDashboard = showDashboard;
+    f.props.showTransactions = showTransactions;
     f.render();
     assert.equal(f.animations.started, before, "Changing the number of tabs snaps the highlight");
-    const keys = tabs.filter((key) => showDashboard || key !== "dashboard");
+    const keys = tabs.filter(
+      (key) =>
+        (showDashboard || key !== "dashboard") && (showTransactions || key !== "transactions"),
+    );
     assert.deepEqual(
       f.items().map((n) => n.props.testID),
       keys.map((key) => "home-tab-" + key),
     );
-    if (!showDashboard) expectSelection(3); // Profile moved when Dashboard disappeared.
+    if (!showTransactions) expectSelection(keys.length - 1); // Profile stays selected after an access change.
     for (const [index, key] of keys.entries()) {
       f.items()[index].props.onPress();
       f.render();
@@ -203,7 +212,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
   f.props.picture = "https://example.test/updated.png";
   f.render();
   assert.equal(profile().props.source.uri, f.props.picture);
-  assert.equal(f.items().at(-1)!.props.accessibilityLabel, labels[locale][4]);
+  assert.equal(f.items().at(-1)!.props.accessibilityLabel, labels[locale][5]);
   f.unmount();
 }
 

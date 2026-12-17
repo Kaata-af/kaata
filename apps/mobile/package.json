@@ -140,6 +140,7 @@
     "selftest:home-friends": "tsx lib/__dev__/home-friends-selftest.ts",
     "selftest:member-discovery": "tsx lib/trust/__dev__/admin-invite-selftest.ts && tsx lib/__dev__/admin-invite-client-selftest.ts && tsx lib/__dev__/vault-member-requests-selftest.ts && tsx lib/__dev__/vault-member-invite-selftest.ts && tsx lib/__dev__/invite-join-selftest.ts && tsx lib/__dev__/notification-popup-selftest.ts",
     "selftest:search-relevance": "tsx lib/__dev__/search-relevance-selftest.ts",
+    "selftest:all-kaata-search": "tsx lib/__dev__/all-kaata-search-selftest.ts && tsx lib/__dev__/all-kaata-results-selftest.ts",
     "selftest:onboarding-calendar": "tsx lib/__dev__/onboarding-calendar-selftest.ts",
     "selftest:reminder-schedule": "tsx lib/__dev__/reminder-schedule-selftest.ts",
     "selftest:customer-reminders": "tsx lib/__dev__/customer-reminders-selftest.ts",

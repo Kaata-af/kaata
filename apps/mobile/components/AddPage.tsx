@@ -22,7 +22,6 @@ import { inventoryHomeCopy } from "../lib/inventory-copy";
 import { proCopy } from "../lib/pro-copy";
 import { searchCustomerMatches } from "../lib/search";
 import { gutter, icon, radius, ROW_MIN, space, TOUCH_MIN, typography } from "../lib/tokens";
-import { transactionCopy } from "../lib/transaction-copy";
 import type { EntryType, PersonWithBalance } from "../lib/types";
 import { Button } from "./Button";
 import { InitialAvatar } from "./InitialAvatar";
@@ -32,19 +31,19 @@ const labels = {
     title: "Add",
     customer: "New customer",
     choose: "Choose a customer",
-    tools: "More actions",
+    more: "More",
   },
   fa: {
     title: "افزودن",
     customer: "مشتری جدید",
     choose: "مشتری را انتخاب کنید",
-    tools: "گزینه‌های دیگر",
+    more: "بیشتر",
   },
   ps: {
     title: "زیاتول",
     customer: "نوی پېرودونکی",
     choose: "پېرودونکی وټاکئ",
-    tools: "نورې کړنې",
+    more: "نور",
   },
 };
 
@@ -58,7 +57,6 @@ export type AddPageProps = {
   onNewVault: () => void;
   onNewCustomer?: () => void;
   onEntry?: (personId: string, type: EntryType) => void;
-  onTransactions?: () => void;
   onInventory?: () => void;
   onGroups?: () => void;
 };
@@ -80,7 +78,8 @@ export function AddPage(props: AddPageProps) {
   const { width, fontScale } = useWindowDimensions();
   const compact = width / fontScale < 300;
   const [entry, setEntry] = useState<EntryType | null>(null);
-  const { onEntry, onNewCustomer, onTransactions, onInventory, onGroups, onNewVault, gold } = props;
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { onEntry, onNewCustomer, onInventory, onGroups, onNewVault, gold } = props;
   const customers = useMemo(
     () => props.people.filter((person) => person.archived_at == null),
     [props.people],
@@ -110,13 +109,6 @@ export function AddPage(props: AddPageProps) {
   }
 
   const tools: Tool[] = [];
-  if (onTransactions)
-    tools.push({
-      id: "transactions",
-      icon: "receipt-outline",
-      label: transactionCopy[locale].title,
-      onPress: onTransactions,
-    });
   if (onInventory)
     tools.push({
       id: "inventory",
@@ -200,12 +192,25 @@ export function AddPage(props: AddPageProps) {
         </View>
       )}
       {tools.length > 0 && (
-        <View>
-          <Text accessibilityRole="header" style={[s.section, textDir(rtl)]}>
-            {copy.tools}
-          </Text>
-          <View style={s.tools}>
-            {tools.map(({ id, icon: glyph, label, onPress, locked, busy }, index) => (
+        <View style={s.tools}>
+          <Pressable
+            testID="add-more"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: moreOpen }}
+            accessibilityLabel={copy.more}
+            onPress={() => setMoreOpen((previous) => !previous)}
+            style={({ pressed }) => [s.row, rowDir(rtl), pressed && s.pressed]}
+          >
+            <Ionicons name="ellipsis-horizontal" size={icon.row} color={colors.textDefault} />
+            <Text style={[s.label, textDir(rtl)]}>{copy.more}</Text>
+            <Ionicons
+              name={moreOpen ? "chevron-up" : "chevron-down"}
+              size={icon.trailing}
+              color={colors.textMuted}
+            />
+          </Pressable>
+          {moreOpen &&
+            tools.map(({ id, icon: glyph, label, onPress, locked, busy }) => (
               <Pressable
                 key={id}
                 testID={`add-${id}`}
@@ -217,7 +222,7 @@ export function AddPage(props: AddPageProps) {
                 style={({ pressed }) => [
                   s.row,
                   rowDir(rtl),
-                  index > 0 && s.divider,
+                  s.divider,
                   busy && s.busy,
                   pressed && s.pressed,
                 ]}
@@ -245,7 +250,6 @@ export function AddPage(props: AddPageProps) {
                 />
               </Pressable>
             ))}
-          </View>
         </View>
       )}
     </ScrollView>
@@ -404,13 +408,8 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   choiceLabel: { ...typography.labelBold, textAlign: "center", color: colors.textEmphasis },
-  section: {
-    ...typography.labelBold,
-    color: colors.textSubtle,
-    marginTop: space.xxl,
-    marginBottom: space.sm,
-  },
   tools: {
+    marginTop: space.md,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.borderDefault,

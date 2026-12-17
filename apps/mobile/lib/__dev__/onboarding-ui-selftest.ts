@@ -268,6 +268,7 @@ function kaataFixture(
     stashedCurrency?: string;
     preview?: Promise<{ tab: { currency: string } }>;
     groupCurrencies?: string[];
+    fullName?: string;
     phone?: string | null;
     identityReady?: Promise<void>;
   } = {},
@@ -283,7 +284,7 @@ function kaataFixture(
   const routes: unknown[] = [];
   const creations: unknown[][] = [];
   const meta = new Map<string, string>([
-    ["onboarding_self_name", "Ahmad"],
+    ["onboarding_self_name", options.fullName ?? "Ahmad"],
     [
       "onboarding_self_phone",
       options.phone === undefined ? "+93700000001" : (options.phone ?? ""),
@@ -382,6 +383,12 @@ function kaataFixture(
     },
   }).default;
   const render = () => hooks.render(Screen);
+  const businessChoice = (value: boolean) =>
+    nodes(hooks.tree).find(
+      (node) =>
+        node.props.accessibilityRole === "radio" &&
+        node.props.accessibilityLabel === (value ? "onboardingKaata.yes" : "onboardingKaata.no"),
+    )!;
   render();
   return {
     hooks,
@@ -391,6 +398,11 @@ function kaataFixture(
     meta,
     handlers,
     render,
+    businessChoice,
+    chooseBusiness: (value: boolean) => {
+      businessChoice(value).props.onPress();
+      render();
+    },
     back: () => nodes(hooks.tree).find((node) => node.props.accessibilityLabel === "Back")!,
     create: () =>
       nodes(hooks.tree).find((node) => node.props.accessibilityLabel === "onboardingKaata.submit")!,
@@ -516,8 +528,7 @@ async function main() {
       pending: "keep-invitation",
       preview: Promise.resolve({ tab: { currency: "AFN" } }),
     });
-    invalid.field().props.onChangeText("My shop");
-    invalid.render();
+    invalid.chooseBusiness(false);
     await invalid.create().props.onPress();
     assert.deepEqual(
       invalid.creations,
@@ -562,6 +573,7 @@ async function main() {
       [],
       "a valid saved international identity is ready to finish",
     );
+    valid.chooseBusiness(true);
     valid.field().props.onChangeText("Resumed shop");
     valid.render();
     await valid.create().props.onPress();
@@ -576,9 +588,84 @@ async function main() {
     valid.hooks.unmount();
   }
 
+  for (const fullName of ["ژ", "نعمت", "Ahmad Farid Saafi"]) {
+    const personal = kaataFixture({ fullName });
+    personal.meta.set("onboarding_pending_name", "Old provider name");
+    await personal.flush();
+    personal.chooseBusiness(false);
+    assert.equal(personal.field(), undefined);
+    await personal.create().props.onPress();
+    assert.deepEqual(
+      personal.creations,
+      [[fullName, fullName, "+93700000001", "AFN", ["AFN"]]],
+      "No uses the confirmed profile verbatim, including a single name",
+    );
+    personal.hooks.unmount();
+  }
+
+  for (const rtl of [false, true]) {
+    const fullName = rtl ? "احمد فرید صافی" : "Ahmad Farid Saafi";
+    const personal = kaataFixture({
+      rtl,
+      fullName: `  ${fullName}  `,
+      pending: "g_shared",
+      groupCurrencies: ["USD", "AFN"],
+    });
+    await personal.flush();
+    const group = nodes(personal.hooks.tree).find(
+      (node) => node.props.accessibilityRole === "radiogroup",
+    )!;
+    assert.equal(group.props.accessibilityLabel, "onboardingKaata.title");
+    assert.equal(flattenStyle(group.props.style).flexDirection, rtl ? "row-reverse" : "row");
+    assert.equal(personal.businessChoice(true).props.accessibilityState.checked, false);
+    assert.equal(personal.businessChoice(false).props.accessibilityState.checked, false);
+    assert.equal(personal.field(), undefined, "the business name waits for Yes");
+    assert.equal(personal.create().props.disabled, true);
+    await personal.create().props.onPress();
+    assert.deepEqual(personal.creations, [], "an answer is required");
+
+    personal.chooseBusiness(true);
+    assert.equal(personal.businessChoice(true).props.accessibilityState.checked, true);
+    assert.equal(personal.field().props.required, true);
+    personal.field().props.onChangeText("   ");
+    personal.render();
+    assert.equal(personal.create().props.disabled, true);
+    await personal.create().props.onPress();
+    personal.render();
+    assert.equal(personal.field().props.error, "onboardingKaata.name.required");
+    personal.field().props.onChangeText("Shop draft");
+    personal.render();
+    const staleBusinessSubmit = personal.create().props.onPress;
+    personal.chooseBusiness(false);
+    await staleBusinessSubmit();
+    assert.deepEqual(personal.creations, [], "a stale Create tap cannot save a hidden shop name");
+    assert.equal(personal.businessChoice(false).props.accessibilityState.checked, true);
+    assert.equal(personal.businessChoice(true).props.accessibilityState.checked, false);
+    assert.equal(personal.field(), undefined, "No hides the business field");
+    assert.ok(
+      nodes(personal.hooks.tree).some((node) => node.props.children === `\u2068${fullName}\u2069`),
+      "the full personal name appears as a read-only preview",
+    );
+    assert.equal(personal.create().props.disabled, false);
+    assert.deepEqual(personal.creations, [], "users can still change currencies before creation");
+    await personal.create().props.onPress();
+    assert.deepEqual(
+      personal.creations,
+      [[fullName, fullName, "+93700000001", "USD", ["USD", "AFN"]]],
+      "the saved name replaces any hidden draft and keeps the invitation currencies",
+    );
+    assert.deepEqual(personal.routes, [
+      { pathname: "/onboarding/success", params: { name: fullName } },
+    ]);
+    assert.equal(personal.meta.get("pending_tab_token"), "g_shared");
+    assert.equal(personal.meta.get("onboarding_step"), "done");
+    personal.hooks.unmount();
+  }
+
   for (const rtl of [false, true]) {
     const draft = kaataFixture({ rtl });
     await draft.flush();
+    draft.chooseBusiness(true);
     draft.field().props.onChangeText("Shop");
     draft.render();
     assert.equal(
@@ -694,6 +781,7 @@ async function main() {
   await groupPreset.flush();
   assert.equal(groupPreset.currencySheet().props.defaultCurrency, "USD");
   assert.deepEqual(groupPreset.currencySheet().props.selected, ["USD", "AFN"]);
+  groupPreset.chooseBusiness(true);
   groupPreset.field().props.onChangeText("Shared shop");
   groupPreset.render();
   await groupPreset.create().props.onPress();
@@ -745,6 +833,7 @@ async function main() {
 
   const saved = kaataFixture();
   await saved.flush();
+  saved.chooseBusiness(true);
   saved.field().props.onChangeText("  Family kaata  ");
   saved.render();
   saved.currencyField().props.onPress();
@@ -770,6 +859,9 @@ async function main() {
   sheet.onSetDefault("EUR");
   sheet.onSave();
   staleCurrencyField.props.onPress();
+  saved.chooseBusiness(false);
+  assert.equal(saved.businessChoice(true).props.accessibilityState.checked, true);
+  assert.equal(saved.businessChoice(false).props.disabled, true);
   staleNameChange("Changed while saving");
   saved.render();
   assert.equal(saved.currencySheet().props.visible, false);
@@ -795,8 +887,7 @@ async function main() {
   const pendingSubmission = deferred<{ tab: { currency: string } }>();
   const submittedPreset = kaataFixture({ pending: "shared", preview: pendingSubmission.promise });
   await submittedPreset.flush();
-  submittedPreset.field().props.onChangeText("Frozen kaata");
-  submittedPreset.render();
+  submittedPreset.chooseBusiness(false);
   const submission = deferred<void>();
   submittedPreset.gate(submission.promise);
   const pendingCreation = submittedPreset.create().props.onPress();
@@ -827,6 +918,7 @@ async function main() {
 
   const retryBack = kaataFixture();
   await retryBack.flush();
+  retryBack.chooseBusiness(false);
   retryBack.failBack(true);
   await retryBack.back().props.onPress();
   retryBack.render();
@@ -838,7 +930,7 @@ async function main() {
   assert.deepEqual(retryBack.routes, ["/onboarding/profile"]);
   assert.equal(retryBack.meta.get("onboarding_self_name"), "Ahmad");
   console.log(
-    "PASS onboarding Back in both scripts, accessible actions, stable loading, multi-currency drafts and creation, visible success and single-use shared-ledger handoff",
+    "PASS onboarding Back in both scripts, personal and business names, accessible actions, stable loading, multi-currency drafts and creation, visible success and single-use shared-ledger handoff",
   );
 }
 
