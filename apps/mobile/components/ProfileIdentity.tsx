@@ -3,6 +3,7 @@ import { Image, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { fonts } from "../lib/fonts";
 import { InitialAvatar } from "./InitialAvatar";
+import { ProfileGoldRing } from "./ProfileGoldRing";
 
 const AVATAR_SIZE = 104;
 
@@ -11,32 +12,40 @@ export function ProfileIdentity({
   name,
   subtitle,
   picture,
+  gold = false,
 }: {
   name: string;
   subtitle?: string;
   picture?: string;
+  gold?: boolean;
 }) {
   const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
+  const avatar =
+    picture && /^https:\/\//i.test(picture) && failedPhoto !== picture ? (
+      <Image
+        source={{ uri: picture }}
+        style={styles.avatar}
+        onError={() => setFailedPhoto(picture)}
+        accessibilityIgnoresInvertColors
+      />
+    ) : (
+      <InitialAvatar
+        size={AVATAR_SIZE}
+        label={Array.from(name.trim())[0]?.toUpperCase() ?? "?"}
+        backgroundColor={colors.bgSubtle}
+      />
+    );
   return (
     <View style={styles.identity}>
       <View
-        style={styles.ring}
+        style={styles.portrait}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
-        {picture && /^https:\/\//i.test(picture) && failedPhoto !== picture ? (
-          <Image
-            source={{ uri: picture }}
-            style={styles.avatar}
-            onError={() => setFailedPhoto(picture)}
-            accessibilityIgnoresInvertColors
-          />
+        {gold ? (
+          <ProfileGoldRing size={AVATAR_SIZE}>{avatar}</ProfileGoldRing>
         ) : (
-          <InitialAvatar
-            size={AVATAR_SIZE}
-            label={Array.from(name.trim())[0]?.toUpperCase() ?? "?"}
-            backgroundColor={colors.bgSubtle}
-          />
+          <View style={styles.ring}>{avatar}</View>
         )}
       </View>
       <Text style={styles.name} accessibilityRole="header">
@@ -61,11 +70,11 @@ export const profileStyles = StyleSheet.create({
 
 const styles = StyleSheet.create({
   identity: { alignItems: "center", paddingHorizontal: 8, paddingTop: 4 },
+  portrait: { marginBottom: 10 },
   ring: {
     backgroundColor: colors.bgDefault,
     borderRadius: AVATAR_SIZE,
     padding: 4,
-    marginBottom: 10,
   },
   avatar: {
     width: AVATAR_SIZE,

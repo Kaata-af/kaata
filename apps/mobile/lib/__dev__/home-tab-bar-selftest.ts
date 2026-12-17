@@ -54,6 +54,7 @@ function fixture({
     "@expo/vector-icons": { Ionicons: "Icon" },
     "../lib/colors": { colors },
     "./InitialAvatar": { InitialAvatar: "Avatar" },
+    "./ProfileGoldRing": { ProfileGoldRing: "ProfileGoldRing" },
   });
   const { HomeTabBar, HomeNotificationButton, homeTabClearance, homeTabCopy } = compileUI(
     "../../components/HomeTabBar",
@@ -134,6 +135,7 @@ function fixture({
     showTransactions: true,
     picture: null as string | null,
     profileName: null as string | null,
+    profileGold: false,
     bottomInset: 28,
     blurTarget: { current: null as object | null },
   };
@@ -328,6 +330,46 @@ for (const locale of ["en", "fa", "ps"] as const) {
   f.items().at(-1)!.props.onPress();
   assert.deepEqual(f.selected, ["profile"]);
   assert.equal(render(null, null).props.name, "person-circle-outline");
+  f.unmount();
+}
+
+const goldProfileLabels = {
+  en: "Profile · Kaata Gold",
+  fa: "پروفایل · کاتا گولد",
+  ps: "پروفایل · کاټه ګولډ",
+};
+for (const locale of ["en", "fa", "ps"] as const) {
+  const f = fixture({ locale });
+  f.props.profileGold = true;
+  f.props.profileName = "سمیرا";
+  f.props.picture = "https://example.test/self.png";
+  f.layout(320);
+  const avatar = (selected: boolean) => {
+    f.render();
+    const { props } = f.items().at(-1)!;
+    assert.equal(props.accessibilityLabel, goldProfileLabels[locale]);
+    assert.equal(props["aria-selected"], selected);
+    assert.equal(props.children.type, "ProfileGoldRing");
+    assert.equal(props.children.props.size, 32);
+    return props.children.props.children;
+  };
+  const photo = avatar(false);
+  assert.equal(photo.type, "Image");
+  assert.equal(photo.props.source.uri, f.props.picture);
+  photo.props.onError();
+  const initial = avatar(false);
+  assert.equal(initial.type, "Avatar");
+  assert.equal(initial.props.label, "س");
+  f.items().at(-1)!.props.onPress();
+  assert.deepEqual(f.selected, ["profile"]);
+  f.props.profileName = null;
+  assert.equal(avatar(true).props.name, "person-circle-outline");
+  f.props.profileGold = false;
+  f.render();
+  const { props } = f.items().at(-1)!;
+  assert.equal(props.accessibilityLabel, labels[locale].at(-1));
+  assert.equal(props["aria-selected"], true);
+  assert.equal(props.children.type, "Icon", "Gold expiry removes the ring while selected");
   f.unmount();
 }
 

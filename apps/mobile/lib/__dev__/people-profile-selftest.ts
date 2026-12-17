@@ -110,6 +110,7 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     "../lib/fonts": { fonts: {} },
     "../lib/colors": require("../colors"),
     "./InitialAvatar": { InitialAvatar: "Avatar" },
+    "./ProfileGoldRing": { ProfileGoldRing: "ProfileGoldRing" },
   });
   const mocks = {
     react: {
@@ -261,6 +262,7 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
   const screenNodes = () => {
     const header = nodes(hooks.tree).find((node) => node.type === identity.ProfileIdentity);
     const rendered = header && identityHooks.render(() => identity.ProfileIdentity(header.props));
+    assert.ok(!nodes(rendered).some((node) => node.type === "ProfileGoldRing"));
     return nodes([hooks.tree, rendered, qrChild?.hooks.tree]);
   };
   const find = (type: string, label?: string) =>

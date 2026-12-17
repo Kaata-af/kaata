@@ -159,6 +159,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
     ? user.name?.trim() || contact || t("menu.account")
     : props.localName?.trim() || t("menu.account");
   const membership = proCopy();
+  const gold = !!user && pro.active && pro.account === props.activeAccountId;
 
   function shortcut(
     icon: ComponentProps<typeof Ionicons>["name"],
@@ -194,6 +195,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
     >
       <ProfileIdentity
         name={name}
+        gold={gold}
         picture={user?.picture_url}
         subtitle={user ? (contact !== name ? contact : undefined) : t("menu.account.localOnlyHint")}
       />
@@ -232,9 +234,10 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
         />
         {user ? (
           <NavRow
-            icon="diamond-outline"
+            icon={gold ? "diamond" : "diamond-outline"}
+            iconColor={gold ? colors.gold : undefined}
             label={membership.title}
-            hint={pro.active ? membership.checked : membership.hint}
+            hint={gold ? membership.checked : membership.hint}
             hintLines={2}
             onPress={chained(() => navigate("/pro"))}
             isRTL={isRTL}

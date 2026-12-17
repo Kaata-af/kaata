@@ -28,6 +28,22 @@ const settingsAtoms = compileUI("../../components/SettingsScreen", {
   "../lib/i18n": { t: (key: string) => key },
 });
 
+const goldRing = compileUI("../../components/ProfileGoldRing", {
+  "react/jsx-runtime": { jsx, jsxs: jsx },
+  "react-native": {
+    View: "View",
+    StyleSheet: { create: (styles: unknown) => styles, absoluteFill: { position: "absolute" } },
+  },
+  "react-native-svg": {
+    __esModule: true,
+    default: "Svg",
+    Defs: "Defs",
+    LinearGradient: "LinearGradient",
+    Stop: "Stop",
+    Circle: "Circle",
+  },
+  "../lib/colors": require("../colors"),
+});
 const identityHooks = uiHooks();
 const identity = compileUI("../../components/ProfileIdentity", {
   react: identityHooks.react,
@@ -41,6 +57,7 @@ const identity = compileUI("../../components/ProfileIdentity", {
   "../lib/colors": require("../colors"),
   "../lib/fonts": { fonts: settingsFonts },
   "./InitialAvatar": { InitialAvatar: "Avatar" },
+  "./ProfileGoldRing": goldRing,
 });
 
 function fixture({ rtl = false, signedIn = true, solo = false, manageable = true } = {}) {
@@ -49,6 +66,7 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
   let vault: string | null = manageable ? "vault-a" : null;
   let keyboardDismissed = 0;
   let goldRefreshes = 0;
+  const membership = { active: false };
   const actions: string[] = [];
   const props = {
     visible: true,
@@ -83,10 +101,12 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
     "../../components/ProfileSettingsSheet",
     {
       "../lib/pro": {
-        usePro: () => ({ account, active: false }),
+        usePro: () => ({ account, active: membership.active }),
         refreshPro: async () => goldRefreshes++,
       },
-      "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold", hint: "Photos and voice" }) },
+      "../lib/pro-copy": {
+        proCopy: () => ({ title: "Kaata Gold", hint: "Photos and voice", checked: "Gold active" }),
+      },
       react: hooks.react,
       "react/jsx-runtime": { jsx, jsxs: jsx },
       "react-native": {
@@ -134,6 +154,7 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
   return {
     hooks,
     props,
+    membership,
     actions,
     shortcut,
     render,
@@ -388,6 +409,36 @@ for (const signedIn of [true, false]) {
   const fallback = nodes(renderIdentity(photo)).find((node) => node.type === "Avatar")!;
   assert.equal(fallback.props.label, signedIn ? "M" : "L");
   assert.ok(!nodes(renderIdentity("http://example.invalid")).some((node) => node.type === "Image"));
+  form.hooks.unmount();
+}
+for (const rtl of [false, true]) {
+  const form = fixture({ rtl });
+  const ring = () => {
+    const hero = nodes(form.render()).find((node) => node.type === identity.ProfileIdentity)!;
+    const portrait = identityHooks.render(() =>
+      identity.ProfileIdentity({ ...hero.props, picture: "https://example.invalid/gold-" + rtl }),
+    );
+    return nodes(portrait).find((node) => node.type === goldRing.ProfileGoldRing);
+  };
+  assert.equal(ring(), undefined);
+  assert.equal(form.row("Kaata Gold").props.icon, "diamond-outline");
+  form.membership.active = true;
+  const photo = ring()!;
+  const frame = photo.type(photo.props);
+  assert.equal(frame.props.pointerEvents, "none");
+  assert.equal(flattenStyle(frame.props.style).width, 112);
+  assert.equal(nodes(frame).find((node) => node.type === "Svg")!.props.width, 112);
+  assert.equal(form.row("Kaata Gold").props.icon, "diamond");
+  assert.equal(form.row("Kaata Gold").props.iconColor, require("../colors").colors.gold);
+  assert.equal(form.row("Kaata Gold").props.hint, "Gold active");
+  nodes(frame)
+    .find((node) => node.type === "Image")!
+    .props.onError();
+  assert.equal(ring()!.props.children.type, "Avatar");
+  form.changeLiveScope();
+  assert.equal(ring(), undefined, "Gold belongs to the account shown");
+  assert.equal(form.row("Kaata Gold").props.iconColor, undefined);
+  assert.equal(form.row("Kaata Gold").props.hint, "Photos and voice");
   form.hooks.unmount();
 }
 identityHooks.unmount();

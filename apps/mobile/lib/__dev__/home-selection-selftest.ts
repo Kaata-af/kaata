@@ -503,7 +503,7 @@ const mocks: Record<string, any> = {
   "../lib/transactions": { useTransactionAccess: () => transactionAccess },
   "../lib/transfer-copy": require("../transfer-copy"),
   "../lib/pro": {
-    usePro: () => ({ active: hasGold, ready: true }),
+    usePro: () => ({ account: signedIn ? account : null, active: hasGold, ready: true }),
     hasGold: () => hasGold,
     refreshPro: async () => goldRefreshes++,
   },
@@ -1650,6 +1650,7 @@ async function main() {
     render();
     return { action, person: row.props.person };
   };
+  assert.equal(bar()?.props.profileGold, true);
   const { action, person } = transferAction();
   action.onPress();
   assert.deepEqual(navigations.pop(), {
@@ -1658,6 +1659,7 @@ async function main() {
   });
   hasGold = false;
   render();
+  assert.equal(bar()?.props.profileGold, false);
   transferAction().action.onPress();
   assert.equal(navigations.pop(), "/pro");
   expectNoHomeShortcuts();

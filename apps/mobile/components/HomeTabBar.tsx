@@ -79,6 +79,7 @@ type Props = {
   showTransactions: boolean;
   picture?: string | null;
   profileName?: string | null;
+  profileGold?: boolean;
   bottomInset?: number;
   blurTarget?: RefObject<ViewInstance | null>;
 };
@@ -86,7 +87,6 @@ type Props = {
 const pillHeight = 60;
 const inset = 5;
 const gutter = 20;
-const inventoryGold = "#946B0C";
 const badgeHeight = 17;
 const badgeBorder = 1;
 const railHeight = pillHeight - 2 * inset;
@@ -176,6 +176,7 @@ export function HomeTabBar({
   showTransactions,
   picture,
   profileName,
+  profileGold,
   bottomInset = 0,
   blurTarget,
 }: Props) {
@@ -312,7 +313,9 @@ export function HomeTabBar({
                 testID: "home-tab-" + tab,
                 accessibilityRole: "tab" as const,
                 accessibilityLabel:
-                  tab === "inventory" ? labels.inventory + " · " + proCopy().title : labels[tab],
+                  tab === "inventory" || (tab === "profile" && profileGold)
+                    ? labels[tab] + " · " + proCopy().title
+                    : labels[tab],
                 "aria-selected": selected,
                 onPress: () => onSelect(tab),
                 style: ({ pressed }: PressableStateCallbackType) => [
@@ -328,6 +331,7 @@ export function HomeTabBar({
                     {...button}
                     picture={picture}
                     profileName={profileName}
+                    gold={profileGold}
                   />
                 );
               return (
@@ -338,7 +342,7 @@ export function HomeTabBar({
                     <Ionicons
                       name={glyphs[tab][selected ? 1 : 0]}
                       size={26}
-                      color={tab === "inventory" ? inventoryGold : colors.actionPrimary}
+                      color={tab === "inventory" ? colors.gold : colors.actionPrimary}
                     />
                   )}
                 </Pressable>

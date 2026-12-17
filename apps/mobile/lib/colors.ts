@@ -18,6 +18,8 @@ export const colors = {
   // Keep action intent separate from brand identity so ordinary controls do
   // not become purple whenever the brand palette is used elsewhere.
   actionPrimary: "#000000",
+  // Kaata Gold membership and feature icons.
+  gold: "#946B0C",
   // Entry actions identify giving/receiving, independent of asset/liability
   // balances and review outcomes. Keep their arrows and labels as well as hue.
   entryActionGave: "#F6E4D5",

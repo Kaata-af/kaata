@@ -3042,6 +3042,7 @@ export default function HomeScreen() {
                 scope={homeRequest}
                 picture={sessionUser?.picture_url}
                 profileName={sessionUser?.name || sessionUser?.email || self?.name}
+                profileGold={!!sessionUser && gold.active && gold.account === activeAccountId}
                 showDashboard={fullBook}
                 showTransactions={showTransactions}
                 onSelect={selectTab}
