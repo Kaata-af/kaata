@@ -52,6 +52,10 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
   const actions: string[] = [];
   const props = {
     visible: true,
+    focused: true,
+    header: jsx("TabHeader", { title: "Profile" }),
+    bottomClearance: 98,
+    onNavigate: (path: string) => actions.push(path),
     localName: "Local shopkeeper",
     signedInUser: signedIn
       ? { id: "account-a", name: "Matee", email: "matee@example.invalid" }
@@ -95,13 +99,7 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
         Switch: "Switch",
         StyleSheet: { create: (styles: unknown) => styles },
       },
-      "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
       "@expo/vector-icons": { Ionicons: "Icon" },
-      "expo-router": {
-        useRouter: () => ({
-          replace: (path: string) => actions.push(path),
-        }),
-      },
       "../lib/db-tx": { getAccountIdSync: () => account, getActiveVaultIdSyncMaybe: () => vault },
       "../lib/colors": require("../colors"),
       "../lib/design-tokens": require("../design-tokens"),
@@ -163,20 +161,18 @@ for (const rtl of [false, true]) {
   form.render();
   assert.equal(form.goldRefreshes, 1, "an unchanged profile does not keep polling on render");
   const tree = form.hooks.tree;
-  assert.equal(tree.type, "SafeAreaView", "profile is native-route content, with no custom Modal");
+  assert.equal(tree.type, "View", "Profile shares the tab host's safe area");
   assert.equal(flattenStyle(tree.props.style).flex, 1);
-  const header = nodes(tree).find((node) => node.type === "ScreenHeader")!;
-  assert.equal(header.props.title, "menu.title.profile");
-  const back = nodes(settingsAtoms.ScreenHeader(header.props)).find(
-    (node) => node.type === "Pressable",
-  )!;
-  assert.equal(back.props.accessibilityLabel, "common.back");
-  assert.equal(header.props.isRTL, rtl);
+  const header = nodes(tree).find((node) => node.type === "TabHeader")!;
+  assert.equal(header, form.props.header);
   const scroll = nodes(tree).find((node) => node.type === "ScrollView")!;
   assert.equal(flattenStyle(scroll.props.style).flex, 1);
   assert.equal(flattenStyle(scroll.props.style).minHeight, 0);
-  assert.equal(flattenStyle(scroll.props.contentContainerStyle).paddingBottom, 24);
-  assert.equal(scroll.props.scrollIndicatorInsets, undefined, "The profile page has no tab bar");
+  assert.equal(
+    flattenStyle(scroll.props.contentContainerStyle).paddingBottom,
+    24 + form.props.bottomClearance,
+  );
+  assert.equal(scroll.props.scrollIndicatorInsets.bottom, form.props.bottomClearance);
   assert.equal(scroll.props.keyboardShouldPersistTaps, "handled");
   assert.ok(
     !nodes(scroll).includes(header),
@@ -190,8 +186,7 @@ for (const rtl of [false, true]) {
   )!;
   assert.equal(flattenStyle(shortcuts.props.style).flexDirection, rtl ? "row-reverse" : "row");
   assert.equal(form.keyboardDismissed, 1);
-  header.props.onBack();
-  header.props.onBack();
+  tree.props.onAccessibilityEscape();
   tree.props.onAccessibilityEscape();
   assert.deepEqual(form.actions, ["close"], "native close actions coalesce without a timer");
   form.hooks.unmount();
@@ -287,11 +282,7 @@ for (const [label, expected] of [
   const form = fixture();
   form.shortcut("person.sheet.edit")!.props.onPress();
   form.row("menu.account.settings").props.onPress();
-  assert.deepEqual(
-    form.actions,
-    ["/profile-edit"],
-    "Edit replaces the profile page with the profile form",
-  );
+  assert.deepEqual(form.actions, ["/profile-edit"], "Edit opens the profile form");
   form.hooks.unmount();
 }
 {
@@ -309,7 +300,7 @@ for (const [label, expected] of [
 {
   const form = fixture({ signedIn: false });
   form.row("menu.account.signIn.choose").props.onPress();
-  assert.deepEqual(form.actions, ["/sign-in"], "sign-in uses native replacement navigation");
+  assert.deepEqual(form.actions, ["/sign-in"], "Sign in opens the provider page");
   form.hooks.unmount();
 }
 for (const invalidation of ["account", "vault", "live", "unmount"] as const) {
@@ -401,163 +392,44 @@ for (const signedIn of [true, false]) {
 }
 identityHooks.unmount();
 
-const contextModule = compileUI("../profile-settings-context", {
-  react: { createContext: () => ({}) },
-  "react/jsx-runtime": { jsx, jsxs: jsx },
-});
-const createStore = contextModule.createProfileSettingsStore;
+// Old bookmarks and notifications must reach the same Home-owned tab.
 {
-  const store = createStore();
-  const first = {},
-    second = {};
-  let updates = 0;
-  const unsubscribe = store.subscribe(() => updates++);
-  const form = fixture();
-  store.publish(first, true, form.props);
-  const snapshot = store.getSnapshot();
-  assert.equal(store.getSnapshot(), snapshot, "snapshot identity stays stable between publishes");
-  store.publish(second, true, { ...form.props, activePeers: 3 });
-  store.clear(first);
-  assert.equal(store.getSnapshot().owner, second, "departed Home cannot clear a newer source");
-  assert.equal(store.getSnapshot().props.activePeers, 3, "route receives live data and callbacks");
-  store.clear(second);
-  assert.equal(store.getSnapshot(), null);
-  assert.equal(updates, 3);
-  unsubscribe();
-  store.publish(first, true, form.props);
-  assert.equal(updates, 3);
-  form.hooks.unmount();
-}
-{
-  const store = createStore();
   const hooks = uiHooks();
-  const form = fixture();
-  const publisher = compileUI("../profile-settings-context", {
-    react: {
-      ...hooks.react,
-      createContext: () => ({}),
-      useContext: () => store,
-      useLayoutEffect: hooks.react.useEffect,
-    },
-    "react/jsx-runtime": { jsx, jsxs: jsx },
+  const routes: unknown[] = [];
+  const { default: ProfileLink } = compileUI("../../app/profile", {
+    react: hooks.react,
+    "expo-router": { useRouter: () => ({ dismissTo: (href: unknown) => routes.push(href) }) },
   });
-  hooks.render(() => publisher.ProfileSettingsSource({ ...form.props, ready: true }));
-  const owner = store.getSnapshot().owner;
-  assert.equal(store.getSnapshot().props.activeAccountId, "account-a");
-  hooks.render(() =>
-    publisher.ProfileSettingsSource({ ...form.props, activePeers: 4, ready: true }),
-  );
-  assert.equal(store.getSnapshot().owner, owner);
-  assert.equal(store.getSnapshot().props.activePeers, 4);
+  hooks.render(() => ProfileLink());
+  hooks.render();
+  assert.deepEqual(routes, [{ pathname: "/", params: { menu: "profile" } }]);
+  assert.equal(hooks.tree, null);
   hooks.unmount();
-  assert.equal(
-    store.getSnapshot(),
-    null,
-    "unmount clears the bridge instead of retaining stale actions",
-  );
-  form.hooks.unmount();
 }
 
-function routeFixture(cold = false) {
-  const hooks = uiHooks();
-  const store = createStore();
-  const owner = {};
-  const actions: string[] = [];
-  const routes: any[] = [];
-  let account = "account-a",
-    vault = "vault-a";
-  const props = {
-    activeAccountId: account,
-    activeVaultId: vault,
-    visible: true,
-    onDismiss: () => actions.push("close"),
-    onSignOut: () => actions.push("sign-out"),
-    onSelectVault: (id: string) => actions.push(id),
-    onToggleShopMode: () => actions.push("sync"),
-  };
-  if (!cold) store.publish(owner, true, props);
-  const router = {
-    canGoBack: () => true,
-    back: () => routes.push("back"),
-    replace: (path: any) => routes.push(path),
-  };
-  const { default: ProfileScreen } = compileUI("../../app/profile", {
-    react: hooks.react,
-    "react/jsx-runtime": { jsx, jsxs: jsx },
-    "expo-router": {
-      useRouter: () => router,
-      useFocusEffect: (run: () => void) => hooks.react.useEffect(run, [run]),
-    },
-    "../components/ProfileSettingsSheet": { ProfileSettingsSheet: "ProfileSettingsSheet" },
-    "../lib/db-tx": { getAccountIdSync: () => account, getActiveVaultIdSyncMaybe: () => vault },
-    "../lib/profile-settings-context": {
-      useProfileSettingsStore: () => store,
-      useProfileSettingsSource: () => store.getSnapshot(),
-    },
-  });
-  const render = () => hooks.render(() => ProfileScreen());
-  render();
-  return {
-    hooks,
-    store,
-    owner,
-    props,
-    actions,
-    routes,
-    render,
-    changeScope() {
-      account = "account-b";
-      vault = "vault-b";
-      store.publish(owner, true, { ...props, activeAccountId: account, activeVaultId: vault });
-    },
-  };
-}
-for (const [handler, destination] of [
-  ["onOpenAccount", "/account"],
-  ["onManageCurrentKaata", "/vault/settings"],
-  ["onOpenArchived", "/vault/archived"],
-  ["onAddVault", "/vault/new"],
-] as const) {
-  const form = routeFixture();
-  form.hooks.tree.props[handler]();
-  form.hooks.tree.props[handler]();
-  assert.deepEqual(form.routes, [destination], "native route replaces itself exactly once");
-  assert.deepEqual(form.actions, ["close"]);
-  form.hooks.unmount();
-  assert.deepEqual(form.actions, ["close"], "focus cleanup does not dismiss twice");
-}
-for (const kind of ["sign-out", "vault"] as const) {
-  const form = routeFixture();
-  if (kind === "sign-out") form.hooks.tree.props.onSignOut();
-  else form.hooks.tree.props.onSelectVault("vault-2");
-  assert.deepEqual(form.routes, ["back"]);
-  assert.deepEqual(form.actions, ["close", kind === "sign-out" ? kind : "vault-2"]);
-  form.hooks.unmount();
-}
-for (const invalidation of ["scope", "source", "unmount"] as const) {
-  const form = routeFixture();
-  const retained = form.hooks.tree.props.onSignOut;
-  if (invalidation === "scope") form.changeScope();
-  if (invalidation === "source") form.store.clear(form.owner);
-  if (invalidation === "unmount") form.hooks.unmount();
-  else form.render();
-  retained();
-  assert.ok(!form.actions.includes("sign-out"), "departed native profile cannot run old actions");
-  if (invalidation !== "unmount") {
-    assert.deepEqual(form.routes, ["back"]);
-    form.hooks.unmount();
-  }
-  assert.equal(form.hooks.lateWrites, 0);
-}
-{
-  const form = routeFixture(true);
-  form.render();
-  assert.deepEqual(
-    form.routes,
-    [{ pathname: "/", params: { menu: "profile" } }],
-    "cold route bootstraps once through Home's real data",
+for (const rtl of [false, true]) {
+  const form = fixture({ rtl });
+  const help = form.shortcut("menu.help")!.props.onPress;
+  const oldManage = form.row("menu.thisKaata.settings").props.onPress;
+  help();
+  help();
+  assert.deepEqual(form.actions, ["/guide"]);
+  form.props.focused = false;
+  const covered = form.render();
+  assert.ok(
+    nodes(covered).some((node) => node.type === "ScrollView"),
+    "A child keeps the scroll view mounted",
   );
-  assert.equal(form.hooks.tree, null);
+  assert.equal(covered.props.pointerEvents, "none");
+  assert.equal(covered.props.importantForAccessibility, "no-hide-descendants");
+  form.row("menu.thisKaata.settings").props.onPress();
+  form.props.focused = true;
+  form.render();
+  oldManage();
+  assert.deepEqual(form.actions, ["/guide"], "Blur invalidates previous taps");
+  assert.equal(form.goldRefreshes, 2);
+  form.row("menu.thisKaata.settings").props.onPress();
+  assert.deepEqual(form.actions, ["/guide", "manage"], "Back re-enables Profile for another push");
   form.hooks.unmount();
 }
 
@@ -576,5 +448,5 @@ for (const invalidation of ["scope", "source", "unmount"] as const) {
 }
 
 console.log(
-  "PASS profile: grouped settings across auth/RTL/conditional sections, stack navigation, identity fallbacks, live scoped bridge, bounded bootstrap and stale-action protection",
+  "PASS profile: embedded dock clearance, grouped settings in LTR/RTL, child navigation and return, identity fallbacks, deep links and stale-action protection",
 );

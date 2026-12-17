@@ -181,7 +181,7 @@ function reset() {
   rtl = false;
 }
 function settingsSignIn() {
-  // Native profile routes replace themselves with the provider screen.
+  // Sign in should open once above the Profile tab.
   const sheetMocks: Record<string, any> = {
     ...mocks,
     "./SheetBackdrop": { SheetBackdrop: "SheetBackdrop" },
@@ -224,7 +224,10 @@ function settingsSignIn() {
     "../lib/i18n": mocks["../../lib/i18n"],
     "../lib/tokens": { radius: {} },
     "../lib/use-vault-summary": { useMembersCount: () => 1 },
-    "./ProfileIdentity": { ProfileIdentity: "Identity", profileStyles: {} },
+    "./ProfileIdentity": {
+      ProfileIdentity: "Identity",
+      profileStyles: { content: { paddingBottom: 24 } },
+    },
     "./SettingsScreen": {
       ScreenHeader: "ScreenHeader",
       NavRow: "NavRow",
@@ -266,7 +269,7 @@ function settingsSignIn() {
     for (const isRTL of [false, true]) {
       reset();
       rtl = isRTL;
-      // The native route is mounted and visible.
+      // Profile is the active tab.
       slots = [];
       cursor = 0;
       queued = null;
@@ -274,6 +277,9 @@ function settingsSignIn() {
       timers = 0;
       const tree = sheet.ProfileSettingsSheet({
         visible: true,
+        focused: true,
+        bottomClearance: 94,
+        onNavigate: (path: string) => routes.push(path),
         signedInUser: null,
         activeAccountId: null,
         activeVaultId: null,
@@ -291,7 +297,7 @@ function settingsSignIn() {
       assert.equal(signInRows[0].props.icon, "log-in-outline");
       signInRows[0].props.onPress();
       signInRows[0].props.onPress();
-      assert.equal(dismissed, 0, "native route replacement owns dismissal");
+      assert.equal(dismissed, 0, "Sign in leaves Profile selected underneath");
       assert.equal(timers, 0, "native navigation needs no animation timer");
       assert.deepEqual(routes, ["/sign-in"], "open all providers, not the email-only mode");
       assert.equal(authCalls, 0, "choosing Sign in does not start a provider handshake");
@@ -299,7 +305,7 @@ function settingsSignIn() {
   }
   mocks["react-native"].Platform.OS = "android";
   console.log(
-    "PASS: one settings Sign in row in EN/FA on Android/iOS; single native replacement to provider page",
+    "PASS: one settings Sign in row in EN/FA on Android/iOS, single push to provider page",
   );
 }
 async function signIn(profileAccountId?: string, provider = "google") {

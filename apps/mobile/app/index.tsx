@@ -4,6 +4,7 @@ import * as Haptics from "expo-haptics";
 import { BlurTargetView } from "expo-blur";
 import {
   Redirect,
+  type Href,
   useFocusEffect,
   useIsFocused,
   useLocalSearchParams,
@@ -81,8 +82,11 @@ import {
   personCurrencyRows,
   selectedPeopleByCurrency,
 } from "../lib/multi-currency-view";
-import type { ProfileSettingsProps, VaultListItem } from "../components/ProfileSettingsSheet";
-import { ProfileSettingsSource } from "../lib/profile-settings-context";
+import {
+  ProfileSettingsSheet,
+  type ProfileSettingsProps,
+  type VaultListItem,
+} from "../components/ProfileSettingsSheet";
 import { ToastHost, useToast } from "../components/Toast";
 import { UpdateBanner } from "../components/UpdateBanner";
 import { useAppMeta } from "../lib/app-meta-context";
@@ -212,8 +216,8 @@ async function applyFullSync(enabled: boolean): Promise<void> {
   }
 }
 
-// Profile opens on the stack. Find and Notifications are local modes, outside the dock.
-type HomeView = Exclude<HomeTab, "profile"> | "search" | "notifications";
+// Find and Notifications are local modes, outside the dock.
+type HomeView = HomeTab | "search" | "notifications";
 
 export default function HomeScreen() {
   const { width, fontScale = 1 } = useWindowDimensions();
@@ -344,15 +348,7 @@ export default function HomeScreen() {
   }, []);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [settingsVisible, setSettingsVisible] = useState(false);
-  const profileSwitch = useRef<{
-    account: string | null;
-    from: string | null;
-    to: string;
-  } | null>(null);
-  const applyProfileSwitch = useRef<() => void>(() => {});
   const inbox = useNotificationInbox();
-  const profileOpening = useRef(false);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [vaultPickerVisible, setVaultPickerVisible] = useState(false);
   // Carry a tab across a deliberate picker change only. External book changes
@@ -811,32 +807,27 @@ export default function HomeScreen() {
     }, [activeVaultId, load, router]),
   );
 
-  const openProfile = useCallback(() => {
-    if (profileOpening.current) return;
-    profileOpening.current = true;
-    setSettingsVisible(true);
-    router.push("/profile");
-  }, [router]);
-
-  // The existing notification intent also bootstraps a cold /profile link.
-  // Consume it only after Home has published its real current-scope actions.
+  // A sync notification or /profile link selects the tab once the book is ready.
   useEffect(() => {
     if (
       (params.menu !== "sync" && params.menu !== "profile") ||
+      !focused ||
       !loaded ||
       activeAccountId !== getAccountIdSync() ||
-      activeVaultId !== getActiveVaultIdSyncMaybe() ||
-      profileOpening.current
+      activeVaultId !== getActiveVaultIdSyncMaybe()
     )
       return;
     router.setParams({ menu: undefined });
-    openProfile();
-  }, [params.menu, loaded, activeAccountId, activeVaultId, router, openProfile]);
+    closeSelection();
+    setCustomerQuery("");
+    setFiltersExpanded(false);
+    setTab("profile");
+  }, [params.menu, focused, loaded, activeAccountId, activeVaultId, router, closeSelection]);
 
-  // Phase 6: subscribe to mesh status changes so the Sync toggle's
-  // subtitle reflects live peer count only while its settings sheet is open.
+  // Keep the tab mounted under its children, but pause background status reads.
+  const profileFocused = tab === "profile" && focused && !signOutConfirm && !signingOut;
   useEffect(() => {
-    if (!settingsVisible) {
+    if (!profileFocused) {
       setMeshActivePeers(0);
       return;
     }
@@ -861,7 +852,7 @@ export default function HomeScreen() {
       cancelled = true;
       if (unsub) unsub();
     };
-  }, [settingsVisible]);
+  }, [profileFocused]);
 
   useFocusEffect(
     useCallback(() => {
@@ -1106,7 +1097,6 @@ export default function HomeScreen() {
       friendsOpening.current = false;
       dismissingSearchKeyboard.current = false;
       selectionOwnerActive.current = true;
-      applyProfileSwitch.current();
       return () => {
         setKeyboardShown(false);
         setSearchFocused(false);
@@ -1386,7 +1376,6 @@ export default function HomeScreen() {
   const directionControlsEnabled =
     normalCustomerList &&
     !filtersExpanded &&
-    !settingsVisible &&
     !vaultPickerVisible &&
     !sheetFor &&
     !confirmDeleteFor &&
@@ -2055,7 +2044,6 @@ export default function HomeScreen() {
     selectionBusy ||
     confirmRemoveIds !== null ||
     filtersExpanded ||
-    settingsVisible ||
     vaultPickerVisible ||
     !!sheetFor ||
     !!confirmDeleteFor ||
@@ -2184,43 +2172,44 @@ export default function HomeScreen() {
         picked.current = null;
     }
   };
-  // On Android the route can report focus before the focus listener runs.
-  // Consume the choice once both the listener and the profile action have run.
-  applyProfileSwitch.current = () => {
-    const choice = profileSwitch.current;
-    if (!choice || !selectionOwnerActive.current) return;
-    profileSwitch.current = null;
-    if (choice.account === activeAccountId && choice.from === activeVaultId) {
-      void switchKaata(choice.to);
-    }
+  const currentProfile = () =>
+    profileFocused && tabRef.current === "profile" && isHomeScopeCurrent();
+  const navigateFromProfile = (path: Href) => {
+    if (currentProfile()) router.push(path);
   };
 
   const profileProps: ProfileSettingsProps = {
-    visible: settingsVisible,
+    visible: tab === "profile",
+    focused: profileFocused,
+    bottomClearance,
     signedInUser: sessionUser,
     localName: self?.name,
     activeAccountId,
     activeVaultId,
     vaults: pickerItems,
     archivedCount: archivedVaults.length,
-    onOpenArchived: () => router.push("/vault/archived"),
+    onNavigate: navigateFromProfile,
+    onOpenArchived: () => navigateFromProfile("/vault/archived"),
     shopModeEnabled,
     shopModeBusy,
     activePeers: meshActivePeers,
     onDismiss: () => {
-      profileOpening.current = false;
-      setSettingsVisible(false);
+      if (currentProfile()) setTab("home");
     },
-    onSignOut: () => setSignOutConfirm(true),
+    onSignOut: () => {
+      if (currentProfile()) setSignOutConfirm(true);
+    },
     onSelectVault: (to) => {
-      profileSwitch.current = { account: activeAccountId, from: activeVaultId, to };
-      applyProfileSwitch.current();
+      if (!currentProfile()) return;
+      void switchKaata(to);
+      if (!isLimitedVault(to)) setTab("home");
     },
-    onAddVault: () => router.push("/vault/new"),
-    onManageCurrentKaata: () => router.push("/vault/settings"),
-    onOpenAccount: () => router.push("/account"),
+    onAddVault: () => navigateFromProfile("/vault/new"),
+    onManageCurrentKaata: () => navigateFromProfile("/vault/settings"),
+    onOpenAccount: () => navigateFromProfile("/account"),
+    onScanPairingCode: () => navigateFromProfile("/vault/pair-scan"),
     onToggleShopMode: async (next) => {
-      if (shopModeBusy) return;
+      if (!currentProfile() || shopModeBusy) return;
       // Phase 7 D-SHOP-MODE-UNGATING: account_id is NOT required.
       // The pre-condition becomes "has at least one vault with a
       // trust anchor", which startShopMode() enforces by throwing
@@ -2390,7 +2379,6 @@ export default function HomeScreen() {
       !isHomeScopeCurrent() ||
       tabRef.current !== tab ||
       vaultPickerVisible ||
-      profileOpening.current ||
       selectionBusyRef.current ||
       filtersExpandedRef.current ||
       homeInteraction.current.confirming ||
@@ -2410,10 +2398,6 @@ export default function HomeScreen() {
     }
     dismissKeyboard();
     lastBackPressRef.current = 0;
-    if (next === "profile") {
-      openProfile();
-      return;
-    }
     if (next === "notifications" && tab !== "notifications") inboxReturn.current = tab;
     if (selecting && next !== "search" && next !== "home") closeSelection();
     setCustomerQuery("");
@@ -2430,7 +2414,6 @@ export default function HomeScreen() {
         if (
           !isHomeScopeCurrent() ||
           tabRef.current !== tab ||
-          profileOpening.current ||
           selectionBusyRef.current ||
           filtersExpandedRef.current ||
           homeInteraction.current.confirming ||
@@ -2582,6 +2565,8 @@ export default function HomeScreen() {
                 tab === "notifications" ||
                 (tab === "transactions" && canAccessTransactions === null) ? (
                 <ActivityIndicator color={colors.textDefault} style={styles.body} />
+              ) : tab === "profile" ? (
+                <ProfileSettingsSheet {...profileProps} header={pageHeading(labels.profile)} />
               ) : tab === "transactions" ? (
                 showTransactions ? (
                   <CashBookPage
@@ -3109,15 +3094,6 @@ export default function HomeScreen() {
       >
         {filterContent}
       </HomeFilterPopover>
-
-      <ProfileSettingsSource
-        {...profileProps}
-        ready={ready}
-        onPresent={() => {
-          profileOpening.current = true;
-          setSettingsVisible(true);
-        }}
-      />
 
       <ConfirmDialog
         visible={

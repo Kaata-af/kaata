@@ -38,7 +38,8 @@ const changeCurrency = (code: string) => {
 };
 let screenWidth = 390,
   screenFontScale = 1;
-let routeParams: { mode?: string; returnTo?: string; draft?: string } = {};
+let routeParams: { mode?: string; returnTo?: string; draft?: string; menu?: "profile" | "sync" } =
+  {};
 let keyboardDismissals = 0;
 let searchInputBlurs = 0,
   searchInputFocuses = 0,
@@ -262,6 +263,10 @@ const nodePath = (root: any, target: Node): string | undefined => {
 const router = {
   push: (route: any) => routes.push(route),
   replace: (route: any) => routes.push(route),
+  setParams: (params: typeof routeParams) => {
+    routeParams = { ...routeParams, ...params };
+    dirty = true;
+  },
   canGoBack: () => true,
   back: () => routes.push("back"),
 };
@@ -553,7 +558,7 @@ const libMocks: Record<string, any> = {
   "selection-summary": require("../selection-summary"),
   "multi-currency-view": require("../multi-currency-view"),
   "settled-customers": require("../settled-customers"),
-  "profile-settings-context": { ProfileSettingsSource: "Settings" },
+  mesh: {},
   "customer-groups": { readCustomerGroups: async () => ({ ...groupState, groupByPerson: {} }) },
   "credit-limits": {
     readCreditPoliciesForPeople: async () => ({}),
@@ -727,6 +732,7 @@ const drafts = compile("../person-draft", {
 });
 libMocks["person-draft"] = drafts;
 const componentMocks: Record<string, any> = {
+  ProfileSettingsSheet: { ProfileSettingsSheet: "ProfileSettingsSheet" },
   DeviceContactResults: { DeviceContactResults: "DeviceContactResults" },
   InventoryPage: { InventoryPage: "InventoryPage" },
   PeopleSearchSection: { PeopleSearchSection: "PeopleSearchSection" },
@@ -807,6 +813,7 @@ const home = compile("../../app/index", {
         transactions: "Cash book",
         dashboard: "Dashboard",
         inventory: "Inventory",
+        profile: "Profile",
         notifications: "Notifications",
       },
       fa: {
@@ -814,6 +821,7 @@ const home = compile("../../app/index", {
         transactions: "دفتر نقدی",
         dashboard: "داشبورد",
         inventory: "موجودی",
+        profile: "پروفایل",
         notifications: "اعلان‌ها",
       },
     },
@@ -1484,7 +1492,14 @@ async function main() {
   const newCustomer = () =>
     homeRenderedNodes().find((n) => n.props.testID === "search-new-customer");
   const goTo = (
-    tab: "inventory" | "home" | "search" | "transactions" | "dashboard" | "notifications",
+    tab:
+      | "inventory"
+      | "home"
+      | "search"
+      | "transactions"
+      | "dashboard"
+      | "notifications"
+      | "profile",
   ) => {
     if (find("HomeFilterPopover")?.props.visible) {
       find("HomeFilterPopover")!.props.onDismiss();
@@ -1511,6 +1526,7 @@ async function main() {
         find("DashboardPage")?.props.header ??
         find("CashBookPage")?.props.header ??
         find("InventoryPage")?.props.header ??
+        find("ProfileSettingsSheet")?.props.header ??
         tree;
       nodes(heading)
         .find((n) => n.type === "HomeNotificationButton")!
@@ -2874,30 +2890,47 @@ async function main() {
         assert.ok(!nodes(dockHost()).includes(hosts[0]));
       }
       goTo("home");
-      const openProfile = () => find("HomeTabBar")!.props.onSelect("profile");
       assert.equal(byLabel("customers.listOptions"), undefined);
-      openProfile();
-      openProfile();
-      assert.deepEqual(routes, ["/profile"], "Profile opens a single full page");
+      assert.equal(find("ProfileSettingsSheet"), undefined);
+      goTo("profile");
+      goTo("profile");
+      assert.deepEqual(routes, [], "The Profile tab opens without stacking a route");
       await flush();
-      // Both native pushes and pops can draw the tab screen while it is blurred.
+      const source = find("ProfileSettingsSheet")!.props;
+      assert.equal(source.focused, true);
+      source.onManageCurrentKaata();
+      assert.deepEqual(routes, ["/vault/settings"]);
+      // Native pushes and pops can draw the tab screen while it is blurred.
       for (const focused of [false, true]) {
         homeOwnerFocused = focused;
         dirty = true;
         await flush();
-        const profile = find("Settings")!;
-        assert.equal(profile.props.embedded, undefined);
-        assert.equal(profile.props.visible, !focused);
-        assert.equal(find("HomeTabBar")!.props.active, "home");
-        if (!focused) {
-          profile.props.onDismiss();
-          openProfile();
-          assert.deepEqual(routes, ["/profile"], "Blurred Home cannot reopen Profile");
-        }
+        const profile = find("ProfileSettingsSheet")!;
+        assert.equal(profile.props.visible, true);
+        assert.equal(profile.props.focused, focused);
+        assert.equal(find("HomeTabBar")!.props.active, "profile");
         assert.equal(flattenStyle(dockHost().props.style)?.position, "absolute");
         assert.equal(flattenStyle(dockHost().props.style)?.bottom, 0);
-        assert.equal(profile.props.bottomClearance, undefined);
+        assert.equal(profile.props.bottomClearance, 94);
+        if (!focused) {
+          source.onDismiss();
+          source.onManageCurrentKaata();
+          source.onNavigate("/guide");
+          settleHomeCommit();
+          assert.equal(find("HomeTabBar")!.props.active, "profile");
+          assert.deepEqual(routes, ["/vault/settings"], "Blurred Profile ignores stale taps");
+          routes.length = 0;
+        }
       }
+      goTo("notifications");
+      nodes(tree)
+        .find((n) => n.props.testID === "home-mode-back")!
+        .props.onPress();
+      settleHomeCommit();
+      assert.equal(find("HomeTabBar")!.props.active, "profile", "Inbox Back restores Profile");
+      assert.ok(find("ProfileSettingsSheet")?.props.focused);
+      goTo("dashboard");
+      assert.equal(find("ProfileSettingsSheet"), undefined);
       goTo("search");
       const nativeInput = homeInput().props.ref.current;
       const ids = homeIds();
@@ -3076,6 +3109,7 @@ async function main() {
       "home",
       "inventory",
       "dashboard",
+      "profile",
       "notifications",
       "transactions",
       "search",
@@ -3087,6 +3121,7 @@ async function main() {
           find("DashboardPage")?.props.header ??
             find("CashBookPage")?.props.header ??
             find("InventoryPage")?.props.header ??
+            find("ProfileSettingsSheet")?.props.header ??
             tree,
         ).find((n) => n.props.testID === "kaata-page-header")!;
       const button = () => nodes(heading()).find((n) => n.props.testID === "kaata-switcher")!;
@@ -3098,6 +3133,7 @@ async function main() {
       const title = children.find((n: Node) => n.props.testID === "kaata-page-title");
       assert.ok(title?.props.children, "Each tab has a visible heading");
       if (tab === "home") assert.equal(title.props.children, "home.title");
+      if (tab === "profile") assert.equal(title.props.children, nextRtl ? "پروفایل" : "Profile");
       if (tab !== "notifications") assert.equal(children.at(-2).type, "HomeNotificationButton");
       assert.equal(children.at(-1), button(), "The picker occupies the trailing edge");
       const from: string | null = vaultId;
@@ -3126,16 +3162,45 @@ async function main() {
     const picker = find("VaultPicker")!.props;
     picker.onDismiss();
     transactionAccess = false;
-    await picker.onSelectVault("second-kaata");
+    const target: string = vaultId === "kaata" ? "second-kaata" : "kaata";
+    await picker.onSelectVault(target);
     await flush();
+    assert.equal(vaultId, target);
     assert.equal(find("HomeTabBar")!.props.active, "home");
     assert.ok(!find("CashBookPage"));
     assert.ok(!find("HomeTabBar")!.props.showTransactions);
   }
 
-  // Profile hands off its selection after requesting a native pop. Only
-  // the original Home scope can apply it when that transition completes.
-  for (const sourceChanged of ["none", "kaata", "account"]) {
+  // Existing links and sync notifications select the tab once, never pushing a child route.
+  for (const menu of ["profile", "sync"] as const) {
+    fixture(home, "owner");
+    if (menu === "sync") {
+      await flush();
+      homeOwnerFocused = false;
+      dirty = true;
+    }
+    routeParams = { menu };
+    await flush();
+    if (menu === "sync") {
+      assert.equal(find("ProfileSettingsSheet"), undefined);
+      assert.equal(routeParams.menu, "sync", "Background Home defers a notification intent");
+      homeOwnerFocused = true;
+      dirty = true;
+      await flush();
+    }
+    assert.equal(find("HomeTabBar")!.props.active, "profile");
+    assert.ok(find("ProfileSettingsSheet")?.props.focused);
+    assert.equal(routeParams.menu, undefined);
+    find("ProfileSettingsSheet")!.props.onDismiss();
+    await flush();
+    assert.equal(find("HomeTabBar")!.props.active, "home");
+    assert.equal(find("ProfileSettingsSheet"), undefined);
+    assert.deepEqual(routes, []);
+  }
+
+  // Selecting a Kaata in Profile returns to Home in the selected book.
+  // A callback retained after a tab switch, blur or scope change is inert.
+  for (const sourceChanged of ["none", "kaata", "account", "tab", "blur"]) {
     fixture(home, "owner");
     activeVaultsOverride = [
       { id: "kaata", name: "First", currency: "AFN" },
@@ -3145,27 +3210,38 @@ async function main() {
     peopleByVault.set("second-kaata", []);
     peopleByVault.set("other-kaata", []);
     await flush();
-    find("HomeTabBar")!.props.onSelect("profile");
-    homeOwnerFocused = false;
-    await flush();
-    const profile = find("Settings")!.props;
-    profile.onDismiss();
-    profile.onSelectVault("second-kaata");
-    await flush();
-    assert.equal(vaultId, "kaata", "The blurred Home does not switch books");
+    goTo("profile");
+    const profile = find("ProfileSettingsSheet")!.props;
+    if (sourceChanged === "tab") goTo("dashboard");
+    if (sourceChanged === "blur") {
+      homeOwnerFocused = false;
+      dirty = true;
+      await flush();
+    }
     if (sourceChanged === "kaata") vaultId = "other-kaata";
     if (sourceChanged === "account") cachedAccountId = "another-account";
     const expectedVault: string | null = sourceChanged === "none" ? "second-kaata" : vaultId;
-    homeOwnerFocused = true;
-    focusEventPending = true;
-    dirty = true;
+    profile.onSelectVault("second-kaata");
     await flush();
-    assert.equal(vaultId, sourceChanged === "kaata" ? "other-kaata" : "kaata");
-    focusEventPending = false;
-    dirty = true;
-    await flush();
-    assert.equal(vaultId, expectedVault);
-    assert.equal(find("HomeTabBar")!.props.active, "home");
+    assert.equal(vaultId, expectedVault, sourceChanged);
+    assert.deepEqual(routes, [], "Switching Kaata in the tab never pushes or pops a route");
+    if (sourceChanged === "none") {
+      assert.equal(find("HomeTabBar")!.props.active, "home");
+      assert.equal(find("ProfileSettingsSheet"), undefined);
+      assert.deepEqual(homeIds(), []);
+    }
+    if (sourceChanged === "tab") assert.equal(find("HomeTabBar")!.props.active, "dashboard");
+    if (sourceChanged === "blur") {
+      homeOwnerFocused = true;
+      focusEventPending = true;
+      dirty = true;
+      await flush();
+      focusEventPending = false;
+      dirty = true;
+      await flush();
+      assert.equal(vaultId, "kaata", "No hidden Profile selection is replayed on refocus");
+      assert.equal(find("HomeTabBar")!.props.active, "profile");
+    }
   }
 
   // A notice can switch the active Kaata before its guarded route opens.

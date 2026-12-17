@@ -286,7 +286,10 @@ function settingsVisibilityWiring() {
         return 1;
       },
     },
-    "./ProfileIdentity": { ProfileIdentity: "Identity", profileStyles: {} },
+    "./ProfileIdentity": {
+      ProfileIdentity: "Identity",
+      profileStyles: { content: { paddingBottom: 24 } },
+    },
     "./SettingsScreen": {
       ScreenHeader: "ScreenHeader",
       NavRow: "NavRow",
@@ -294,25 +297,27 @@ function settingsVisibilityWiring() {
       SectionHeader: "Header",
     },
   });
-  const props = { visible: false, activeVaultId: "vault-a", vaults: [], signedInUser: null };
+  const props = {
+    visible: false,
+    focused: true,
+    bottomClearance: 96,
+    activeVaultId: "vault-a",
+    vaults: [],
+    signedInUser: null,
+  };
   const render = () => hooks.render(() => sheet.ProfileSettingsSheet(props));
   assert.equal(render(), null);
   assert.deepEqual(reads.at(-1), ["vault-a", false]);
   props.visible = true;
   rendered = true;
-  assert.equal(render().type, "Safe");
+  assert.equal(render().type, "View");
   assert.deepEqual(reads.at(-1), ["vault-a", true]);
-  props.visible = false;
-  assert.equal(
-    render(),
-    null,
-    "native route blur hides profile content without a custom exit animation",
-  );
-  assert.deepEqual(
-    reads.at(-1),
-    ["vault-a", false],
-    "polling stops at dismiss, before the exit completes",
-  );
+  props.focused = false;
+  assert.equal(render().type, "View", "Profile stays mounted behind its child page");
+  assert.deepEqual(reads.at(-1), ["vault-a", false], "polling stops when a child page opens");
+  props.focused = true;
+  render();
+  assert.deepEqual(reads.at(-1), ["vault-a", true]);
   hooks.unmount();
 }
 

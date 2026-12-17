@@ -1,10 +1,8 @@
 import { refreshPro, usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, type ComponentProps } from "react";
+import { useEffect, useMemo, useRef, type ComponentProps, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import type { SessionUser } from "../lib/auth";
 import { colors } from "../lib/colors";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe } from "../lib/db-tx";
@@ -20,7 +18,7 @@ import { SOLO_STORE_MODE } from "../constants/env";
 import { t } from "../lib/i18n";
 import { useMembersCount } from "../lib/use-vault-summary";
 import { ProfileIdentity, profileStyles } from "./ProfileIdentity";
-import { NavRow, ScreenHeader, SectionHeader } from "./SettingsScreen";
+import { NavRow, SectionHeader } from "./SettingsScreen";
 
 export type VaultListItem = {
   id: string;
@@ -32,8 +30,10 @@ export type VaultListItem = {
 };
 
 export type ProfileSettingsProps = {
-  /** Controls the profile route's content and subscriptions. */
+  /** A stacked child leaves Profile visible behind it but takes focus. */
   visible: boolean;
+  focused: boolean;
+  bottomClearance: number;
   localName?: string | null;
 
   // Identity
@@ -74,7 +74,7 @@ export type ProfileSettingsProps = {
 
   // Dismiss
   onDismiss: () => void;
-  onNavigate?: (
+  onNavigate: (
     path:
       | "/pro"
       | "/sign-in"
@@ -87,20 +87,21 @@ export type ProfileSettingsProps = {
   ) => void;
 };
 
-/** The native /profile route receives live account and Kaata actions from Home. */
-export function ProfileSettingsSheet(props: ProfileSettingsProps) {
+/** Home owns the safe area, navigation bar and live account actions. */
+export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: ReactNode }) {
   const pro = usePro();
+  const active = props.visible && props.focused;
   useEffect(() => {
-    if (props.visible && pro.account) void refreshPro();
-  }, [props.visible, pro.account]);
+    if (active && pro.account) void refreshPro();
+  }, [active, pro.account]);
   const isRTL = useIsRTL();
-  const router = useRouter();
   const actionQueued = useRef(false);
   const latest = useRef(props);
   const mounted = useRef(true);
   const presentation = useRef(0);
   if (
     latest.current.visible !== props.visible ||
+    latest.current.focused !== props.focused ||
     latest.current.activeAccountId !== props.activeAccountId ||
     latest.current.activeVaultId !== props.activeVaultId
   ) {
@@ -116,24 +117,25 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
   }, []);
 
   useEffect(() => {
-    if (props.visible) {
+    if (active) {
       Keyboard.dismiss();
       actionQueued.current = false;
     }
-  }, [props.visible, props.activeAccountId, props.activeVaultId]);
+  }, [active, props.activeAccountId, props.activeVaultId]);
 
   function current() {
     return (
       mounted.current &&
       !actionQueued.current &&
       latest.current.visible &&
+      latest.current.focused &&
       presentation.current === currentPresentation &&
       getAccountIdSync() === props.activeAccountId &&
       getActiveVaultIdSyncMaybe() === props.activeVaultId
     );
   }
 
-  // Only one action can dismiss or replace this presentation.
+  // Ignore repeat taps until the tab regains focus or changes scope.
   function chained(action: () => void) {
     return () => {
       if (!current()) return;
@@ -142,12 +144,9 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
     };
   }
 
-  const navigate: NonNullable<ProfileSettingsProps["onNavigate"]> = (path) => {
-    if (props.onNavigate) props.onNavigate(path);
-    else router.replace(path);
-  };
+  const navigate = props.onNavigate;
 
-  const membersCount = useMembersCount(props.activeVaultId, props.visible);
+  const membersCount = useMembersCount(props.activeVaultId, active);
   const activeVaults = useMemo(() => props.vaults.filter((v) => !v.archived), [props.vaults]);
   const activeVault = activeVaults.find((v) => v.id === props.activeVaultId);
   const archivedCount = props.archivedCount ?? 0;
@@ -187,7 +186,11 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      contentContainerStyle={profileStyles.content}
+      contentContainerStyle={[
+        profileStyles.content,
+        { paddingBottom: profileStyles.content.paddingBottom + props.bottomClearance },
+      ]}
+      scrollIndicatorInsets={{ bottom: props.bottomClearance }}
     >
       <ProfileIdentity
         name={name}
@@ -405,14 +408,16 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
   );
 
   return (
-    <SafeAreaView style={styles.screen} onAccessibilityEscape={chained(props.onDismiss)}>
-      <ScreenHeader
-        title={t("menu.title.profile")}
-        onBack={chained(props.onDismiss)}
-        isRTL={isRTL}
-      />
+    <View
+      style={styles.screen}
+      pointerEvents={active ? "auto" : "none"}
+      accessibilityElementsHidden={!active}
+      importantForAccessibility={active ? "auto" : "no-hide-descendants"}
+      onAccessibilityEscape={chained(props.onDismiss)}
+    >
+      {props.header}
       {content}
-    </SafeAreaView>
+    </View>
   );
 }
 

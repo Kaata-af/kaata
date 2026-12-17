@@ -85,7 +85,6 @@ if (NEEDS_RESTART_FOR_LTR) {
 import { checkIn } from "../lib/api";
 import { subscribeCheckInRequests } from "../lib/checkin-trigger";
 import { AppMetaProvider, useAppMeta } from "../lib/app-meta-context";
-import { ProfileSettingsProvider } from "../lib/profile-settings-context";
 import { colors } from "../lib/colors";
 import {
   decrementPendingUsage,
@@ -969,98 +968,97 @@ function RootLayoutContent() {
                     cancelledDeletionAccountId,
                   })}
                 />
-                <ProfileSettingsProvider>
-                  <MotionStack>
-                    <Stack.Screen name="index" />
-                    {/* Resumable onboarding stack. Each screen is registered as
+                <MotionStack>
+                  <Stack.Screen name="index" />
+                  {/* Resumable onboarding stack. Each screen is registered as
                   its own Stack screen so the resumed step doesn't push
                   the earlier ones into history (avoiding back-into-language
                   loops). Gestures off across the whole flow — users
                   navigate forward only, except via explicit on-screen Back
                   on the profile screen. */}
-                    <Stack.Screen name="onboarding/language" options={{ gestureEnabled: false }} />
-                    <Stack.Screen name="onboarding/calendar" options={{ gestureEnabled: false }} />
-                    <Stack.Screen name="sign-in" />
-                    {/* Email sits above its provider selector, making native Back
+                  <Stack.Screen name="onboarding/language" options={{ gestureEnabled: false }} />
+                  <Stack.Screen name="onboarding/calendar" options={{ gestureEnabled: false }} />
+                  <Stack.Screen name="sign-in" />
+                  {/* Email sits above its provider selector, making native Back
                   return to the choices. The form controls gestures while busy
                   or on a deeper code/reset step that must be cancelled first. */}
-                    <Stack.Screen name="auth/email" />
-                    <Stack.Screen name="onboarding/auth" options={{ gestureEnabled: false }} />
-                    {/* Phase 3 restore probe. Sits between auth and profile —
+                  <Stack.Screen name="auth/email" />
+                  <Stack.Screen name="onboarding/auth" options={{ gestureEnabled: false }} />
+                  {/* Phase 3 restore probe. Sits between auth and profile —
                   the screen fetches the snapshot/v0.4-backup endpoints
                   on mount and either restores or forwards to profile.
                   Gestures off so the user can't swipe back into auth and
                   re-trigger sign-in mid-restore. */}
-                    <Stack.Screen name="onboarding/restore" options={{ gestureEnabled: false }} />
-                    <Stack.Screen name="onboarding/profile" options={{ gestureEnabled: false }} />
-                    {/* Kaata step — collects the shop name + currency and mints the
+                  <Stack.Screen name="onboarding/restore" options={{ gestureEnabled: false }} />
+                  <Stack.Screen name="onboarding/profile" options={{ gestureEnabled: false }} />
+                  {/* Kaata step — collects the shop name + currency and mints the
                   shopkeeper's first vault. Gestures off (forward-only flow);
                   it has an explicit on-screen Back to the profile step. */}
-                    <Stack.Screen name="onboarding/kaata" options={{ gestureEnabled: false }} />
-                    {/* Completion ceremony after the kaata step. Pure celebration —
+                  <Stack.Screen name="onboarding/kaata" options={{ gestureEnabled: false }} />
+                  {/* Completion ceremony after the kaata step. Pure celebration —
                   onboarding_step is already 'done' when it mounts, so a
                   force-quit here just lands home on relaunch. */}
-                    <Stack.Screen name="onboarding/success" options={{ gestureEnabled: false }} />
-                    <Stack.Screen name="onboarding/index" />
-                    <Stack.Screen
-                      name="update-prompt"
-                      options={{ presentation: "fullScreenModal", gestureEnabled: false }}
-                    />
-                    <Stack.Screen name="person/[id]" />
-                    <Stack.Screen name="person/[id]/edit" options={{ presentation: "modal" }} />
-                    {/* Opened from Edit customer too: a card pushed from a modal opens
+                  <Stack.Screen name="onboarding/success" options={{ gestureEnabled: false }} />
+                  <Stack.Screen name="onboarding/index" />
+                  <Stack.Screen
+                    name="update-prompt"
+                    options={{ presentation: "fullScreenModal", gestureEnabled: false }}
+                  />
+                  <Stack.Screen name="person/[id]" />
+                  <Stack.Screen name="person/[id]/edit" options={{ presentation: "modal" }} />
+                  {/* Opened from Edit customer too: a card pushed from a modal opens
                     BEHIND it on iOS, so the picker is a modal as well. */}
-                    <Stack.Screen name="person/[id]/group" options={{ presentation: "modal" }} />
-                    {/* Reachable from that modal ("Manage groups"), so these stack
+                  <Stack.Screen name="person/[id]/group" options={{ presentation: "modal" }} />
+                  {/* Reachable from that modal ("Manage groups"), so these stack
                     over it as modals instead of opening behind it. */}
-                    <Stack.Screen name="groups" options={{ presentation: "modal" }} />
-                    <Stack.Screen name="group-members" options={{ presentation: "modal" }} />
-                    {/* Keep Add contact and the profiles it opens in the same
+                  <Stack.Screen name="groups" options={{ presentation: "modal" }} />
+                  <Stack.Screen name="group-members" options={{ presentation: "modal" }} />
+                  {/* Keep Add contact and the profiles it opens in the same
                     iOS push stack so swipe-back returns to the form. */}
-                    <Stack.Screen
-                      name="person/new"
-                      options={{ presentation: Platform.OS === "ios" ? "card" : "modal" }}
-                    />
-                    <Stack.Screen
-                      name="people/[accountId]"
-                      options={{ presentation: Platform.OS === "ios" ? "card" : "fullScreenModal" }}
-                    />
-                    <Stack.Screen name="people/qr" options={{ presentation: "fullScreenModal" }} />
-                    <Stack.Screen name="profile" />
-                    <Stack.Screen name="promote" options={{ presentation: "modal" }} />
-                    <Stack.Screen name="search" options={{ presentation: "modal" }} />
-                    <Stack.Screen name="transactions" />
-                    <Stack.Screen name="summary" />
-                    <Stack.Screen name="pro" options={{ presentation: "modal" }} />
-                    <Stack.Screen name="inventory" />
-                    <Stack.Screen name="transfer" />
-                    <Stack.Screen name="entry/new" options={{ presentation: "modal" }} />
-                    <Stack.Screen name="entry/[id]/edit" options={{ presentation: "modal" }} />
-                    <Stack.Screen name="entry/[id]/attachments" options={{ presentation: "modal" }} />
-                    <Stack.Screen name="tab/dispute" options={{ presentation: "modal" }} />
-                    {/* Mutual-tab join deep link, kaata://t/<token> (D15). Modal so
+                  <Stack.Screen
+                    name="person/new"
+                    options={{ presentation: Platform.OS === "ios" ? "card" : "modal" }}
+                  />
+                  <Stack.Screen
+                    name="people/[accountId]"
+                    options={{ presentation: Platform.OS === "ios" ? "card" : "fullScreenModal" }}
+                  />
+                  <Stack.Screen name="people/qr" options={{ presentation: "fullScreenModal" }} />
+                  <Stack.Screen name="profile" />
+                  <Stack.Screen name="promote" options={{ presentation: "modal" }} />
+                  <Stack.Screen name="search" options={{ presentation: "modal" }} />
+                  <Stack.Screen name="transactions" />
+                  <Stack.Screen name="summary" />
+                  <Stack.Screen name="pro" options={{ presentation: "modal" }} />
+                  <Stack.Screen name="inventory" />
+                  <Stack.Screen name="transfer" />
+                  <Stack.Screen name="entry/new" options={{ presentation: "modal" }} />
+                  <Stack.Screen name="entry/[id]/edit" options={{ presentation: "modal" }} />
+                  <Stack.Screen name="entry/[id]/attachments" options={{ presentation: "modal" }} />
+                  <Stack.Screen name="tab/dispute" options={{ presentation: "modal" }} />
+                  {/* Mutual-tab join deep link, kaata://t/<token> (D15). Modal so
                   it sits over whatever the user was doing and dismisses back
                   to it; signed-out visitors are allowed (D10). */}
-                    <Stack.Screen name="t/[token]" options={{ presentation: "modal" }} />
-                    {/* Phase 7 D-ACCOUNT-PAGE-ROLE: the /account screen was
+                  <Stack.Screen name="t/[token]" options={{ presentation: "modal" }} />
+                  {/* Phase 7 D-ACCOUNT-PAGE-ROLE: the /account screen was
                   killed. Sign-in / sign-out / switch-account all run
                   inline from ProfileSettingsSheet now — the screen had
                   become a redundant extra modal hop on top of the sheet
                   that already exposed every account action. */}
-                    {/* Phase 7 settings-adjacent sub-pages — registered as Stack
+                  {/* Phase 7 settings-adjacent sub-pages — registered as Stack
                   cards (no presentation override) for a consistent push-pop
                   feel with a single back-arrow header per screen. (The old
                   /preferences card was folded into /vault/settings — language /
                   region / currency / diagnostics now live under "Manage this
                   Kaata".) */}
-                    {/* Mythos crash-diagnosis screen — card presentation like
+                  {/* Mythos crash-diagnosis screen — card presentation like
                   the other settings sub-pages. */}
-                    <Stack.Screen name="account" />
-                    {/* "How kaata works" static guide — reachable from the settings
+                  <Stack.Screen name="account" />
+                  {/* "How kaata works" static guide — reachable from the settings
                   sheet's Help section. */}
-                    <Stack.Screen name="guide" />
-                    <Stack.Screen name="diagnostics" />
-                    {/* D-BACKUP-RESTORE-FLOW: in-app "Restore from cloud"
+                  <Stack.Screen name="guide" />
+                  <Stack.Screen name="diagnostics" />
+                  {/* D-BACKUP-RESTORE-FLOW: in-app "Restore from cloud"
                   confirm. Distinct from onboarding/restore (no Start-
                   fresh path, no v0.4 bridge, lands on / on success).
                   Phase 7 coherence pass: card presentation (the
@@ -1068,9 +1066,9 @@ function RootLayoutContent() {
                   design-tokens.ts). Modal-as-sheet was inconsistent
                   with preferences/vault-* which are all cards reached
                   from the same ProfileSettingsSheet. */}
-                    <Stack.Screen name="restore" />
-                    <Stack.Screen name="backups" />
-                    {/* Phase 5.2: "Add a Kaata" — creates an additional vault local-
+                  <Stack.Screen name="restore" />
+                  <Stack.Screen name="backups" />
+                  {/* Phase 5.2: "Add a Kaata" — creates an additional vault local-
                   first. Registered as a regular card push (no presentation
                   override) to match every other vault/* screen (settings,
                   members, invite, pair) which rely on file-based routing
@@ -1080,38 +1078,37 @@ function RootLayoutContent() {
                   area, leaving the form half-cut at the top. The screen
                   still renders its own custom header (Cancel | title | spacer),
                   matching the vault/* convention. */}
-                    <Stack.Screen name="vault/new" />
-                    {/* Phase 7: vault/* sub-pages explicitly registered as
+                  <Stack.Screen name="vault/new" />
+                  {/* Phase 7: vault/* sub-pages explicitly registered as
                   Stack cards so their presentation matches /preferences
                   and /vault/new. File-based routing would default to
                   cards anyway, but the explicit registration is the
                   contract for the post-Phase-7 navigation graph and
                   makes it obvious these are NOT modal sheets. */}
-                    <Stack.Screen name="vault/settings" />
-                    <Stack.Screen name="vault/members" />
-                    <Stack.Screen name="vault/invite" />
-                    <Stack.Screen name="vault/audit-log" />
-                    {/* Phase 7 D-ARCHIVED-SCREEN — dedicated list of archived
+                  <Stack.Screen name="vault/settings" />
+                  <Stack.Screen name="vault/members" />
+                  <Stack.Screen name="vault/invite" />
+                  <Stack.Screen name="vault/audit-log" />
+                  {/* Phase 7 D-ARCHIVED-SCREEN — dedicated list of archived
                   Kaatas reached from a small "Archived (N) >" row in
                   ProfileSettingsSheet and VaultPickerSheet. Card
                   presentation matches every other vault/* sub-page so
                   it shares the push/pop affordance of vault/settings,
                   vault/members, etc. */}
-                    <Stack.Screen name="vault/archived" options={{ presentation: "card" }} />
-                    {/* Removed people — archived contacts with their kept entries,
+                  <Stack.Screen name="vault/archived" options={{ presentation: "card" }} />
+                  {/* Removed people — archived contacts with their kept entries,
                   restorable. Reached from a "Removed people" row in vault
                   settings (rendered only when the active vault has any). */}
-                    <Stack.Screen name="vault/removed-people" options={{ presentation: "card" }} />
-                    <Stack.Screen name="vault/pair" />
-                    <Stack.Screen name="vault/pair-scan" />
-                    {/* DEV: Bluetooth Classic (RFCOMM) transport test — M-BTC-1.
+                  <Stack.Screen name="vault/removed-people" options={{ presentation: "card" }} />
+                  <Stack.Screen name="vault/pair" />
+                  <Stack.Screen name="vault/pair-scan" />
+                  {/* DEV: Bluetooth Classic (RFCOMM) transport test — M-BTC-1.
                   Temporary; remove once RFCOMM is wired into Shop Mode. */}
-                    <Stack.Screen name="dev/btc-test" />
-                    {/* Phase 5.1 deep-link handler for kaata://pair/<token>?p=...
+                  <Stack.Screen name="dev/btc-test" />
+                  {/* Phase 5.1 deep-link handler for kaata://pair/<token>?p=...
                   Reuses the same 5-step issuance as vault/pair-scan.tsx. */}
-                    <Stack.Screen name="pair/[token]" options={{ presentation: "modal" }} />
-                  </MotionStack>
-                </ProfileSettingsProvider>
+                  <Stack.Screen name="pair/[token]" options={{ presentation: "modal" }} />
+                </MotionStack>
                 <PendingEmailFlowResume
                   hasOnboarded={hasOnboarded}
                   launchNotificationsReady={launchNotificationsReady}

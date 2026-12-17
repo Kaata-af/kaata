@@ -307,7 +307,7 @@ const mocks: Record<string, any> = {
   "../lib/multi-currency-view": { currencyBalances, personCurrencyRows, selectedPeopleByCurrency },
   "../lib/tabs/link-status": require("../tabs/link-status"),
   "../lib/tabs/use-invitation-time": { useInvitationTime: () => Date.now() },
-  "../lib/profile-settings-context": { ProfileSettingsSource: "ProfileSettingsSource" },
+  "../components/ProfileSettingsSheet": { ProfileSettingsSheet: "ProfileSettingsSheet" },
   "../components/HomeTabBar": {
     HomeTabBar: "HomeTabBar",
     HomeNotificationButton: "HomeNotificationButton",
@@ -703,7 +703,7 @@ const findAndAdd = () =>
 const bell = (page: UINode = tree) =>
   nodes(page).find((node) => node.type === "HomeNotificationButton");
 const modeBack = () => homeNodes().find((node) => node.props.testID === "home-mode-back")!;
-const showTab = (name: "home" | "dashboard" | "inventory" | "transactions") => {
+const showTab = (name: "home" | "dashboard" | "inventory" | "transactions" | "profile") => {
   const nav = bar();
   assert.ok(nav, "The bottom bar is available to switch to " + name);
   nav.props.onSelect(name);
@@ -2935,32 +2935,35 @@ async function main() {
   assert.equal(meshSubscriptions, 0, "Closed settings owns no peer listener");
   assert.equal(meshSnapshots, 0, "Closed settings reads no peer snapshot");
   showTab("home");
-  const settings = () => homeNodes().find((n) => n.type === "ProfileSettingsSource")!;
+  const settings = () => homeNodes().find((n) => n.type === "ProfileSettingsSheet");
+  const expectProfile = (focused: boolean) => {
+    const screen = settings();
+    assert.ok(screen);
+    assert.equal(homeNodes().filter((n) => n.type === "ProfileSettingsSheet").length, 1);
+    assert.equal(screen.props.visible, true);
+    assert.equal(screen.props.focused, focused);
+    assert.equal(screen.props.bottomClearance, 94);
+    assert.equal(bar()?.props.active, "profile");
+    assert.equal(findAndAdd(), undefined);
+    assert.equal(homeRows().length, 0);
+    assert.equal(sponsorAd(), undefined);
+    return screen.props;
+  };
   const openSettings = () => {
-    assert.equal(settings().props.visible, false);
+    assert.equal(settings(), undefined);
     const before = navigations.length;
     const open = bar()!.props.onSelect;
     open("profile");
     open("profile");
     render();
-    bar()!.props.onSelect("dashboard");
-    render();
-    assert.deepEqual(
-      navigations.slice(before),
-      ["/profile"],
-      "A rapid double tap opens one Profile route",
-    );
-    assert.equal(settings().props.visible, true);
-    assert.equal(bar()?.props.active, "home", "Home stays selected behind the Profile route");
-    assert.equal(
-      homeNodes().some((n) => n.type === "ProfileSettingsSheet"),
-      false,
-    );
+    showTab("profile");
+    assert.equal(navigations.length, before, "Repeated Profile taps never push a route");
+    return expectProfile(true);
   };
   const closeSettings = () => {
-    settings().props.onDismiss();
+    settings()!.props.onDismiss();
     render();
-    assert.equal(settings().props.visible, false);
+    assert.equal(settings(), undefined);
     assert.equal(bar()?.props.active, "home");
   };
   sponsorPlacement = sponsorFixture;
@@ -2968,79 +2971,96 @@ async function main() {
   expectSponsorInteraction(true);
   openSettings();
   await flush();
-  expectSponsorInteraction(false);
-  homeFocused = false;
-  homeFocusEpoch++;
-  render();
-  assert.equal(settings().props.visible, true, "Profile stays visible while Home is blurred");
   assert.equal(meshImports, 1);
   assert.equal(meshSubscriptions, 1);
   assert.equal(meshListeners.size, 1);
   assert.equal(meshSnapshots, 1);
-  assert.equal(
-    settings().props.activePeers,
-    3,
-    "Opening settings immediately seeds current peer status",
-  );
+  assert.equal(expectProfile(true).activePeers, 3);
   const firstPeerCallback = meshCallbacks[0];
   firstPeerCallback({ activePeers: 9 });
   render();
-  assert.equal(settings().props.activePeers, 9, "Open settings receives live peer status");
-  closeSettings();
+  const activeProfile = expectProfile(true);
+  assert.equal(activeProfile.activePeers, 9, "Open Profile receives live peer status");
+  activeProfile.onNavigate("/guide");
+  assert.deepEqual(navigations, ["/guide"], "Only the child page opens on the stack");
+  homeFocused = false;
+  homeFocusEpoch++;
+  await flush();
+  expectProfile(false);
+  assert.equal(meshRemovals, 1);
+  assert.equal(meshListeners.size, 0, "Profile suspends its peer listener behind child screens");
+  firstPeerCallback({ activePeers: 77 });
+  activeProfile.onDismiss();
+  activeProfile.onManageCurrentKaata();
+  activeProfile.onNavigate("/guide");
+  render();
+  assert.notEqual(expectProfile(false).activePeers, 77);
+  assert.deepEqual(navigations, ["/guide"], "Blurred Profile ignores retained navigation");
+  navigations.length = 0;
+  meshSnapshotPeers = 4;
   homeFocused = true;
   homeFocusEpoch++;
   await flush();
+  assert.equal(expectProfile(true).activePeers, 4, "Returning refreshes the Profile snapshot");
+  assert.equal(meshSubscriptions, 2);
+  assert.equal(meshListeners.size, 1);
+  assert.equal(meshSnapshots, 2);
+  closeSettings();
   expectSponsorInteraction(true);
   sponsorPlacement = null;
   render();
-  assert.equal(settings().props.activePeers, 0);
-  assert.equal(meshListeners.size, 0, "Closing settings removes its peer listener immediately");
-  assert.equal(meshRemovals, 1);
+  assert.equal(meshListeners.size, 0, "Leaving Profile removes its peer listener immediately");
+  assert.equal(meshRemovals, 2);
   firstPeerCallback({ activePeers: 77 });
-  render();
   await flush();
-  assert.equal(
-    settings().props.activePeers,
-    0,
-    "An already queued hidden-sheet callback is ignored",
-  );
-  assert.equal(meshImports, 1, "Closed renders do not reload the mesh module");
+  assert.equal(settings(), undefined);
+  assert.equal(meshImports, 2, "Home never reimports the peer status module");
 
   const lateMesh = deferred<any>();
   meshImportPending = lateMesh;
-  openSettings();
+  const staleProfile = openSettings();
   await settleUI();
-  assert.equal(meshImports, 2);
-  assert.equal(meshSubscriptions, 1, "An unresolved import cannot subscribe early");
-  closeSettings();
+  assert.equal(meshImports, 3);
+  assert.equal(meshSubscriptions, 2, "An unresolved import cannot subscribe early");
+  showTab("dashboard");
+  assert.equal(settings(), undefined);
+  staleProfile.onDismiss();
+  staleProfile.onNavigate("/sign-in");
+  staleProfile.onManageCurrentKaata();
+  render();
+  assert.equal(bar()!.props.active, "dashboard");
+  assert.deepEqual(navigations, [], "Old Profile callbacks cannot navigate from another tab");
   lateMesh.resolve(meshMock);
   meshImportPending = null;
   await flush();
-  assert.equal(meshSubscriptions, 1, "An import resolving after close never subscribes");
-  assert.equal(meshSnapshots, 1, "An import resolving after close never reads a stale snapshot");
+  assert.equal(meshSubscriptions, 2, "An import resolving after close never subscribes");
+  assert.equal(meshSnapshots, 2, "An import resolving after close never reads a stale snapshot");
   assert.equal(meshListeners.size, 0);
 
   meshSnapshotPeers = 5;
   openSettings();
   await flush();
-  assert.equal(meshImports, 3);
-  assert.equal(meshSubscriptions, 2);
-  assert.equal(meshSnapshots, 2);
+  assert.equal(meshImports, 4);
+  assert.equal(meshSubscriptions, 3);
+  assert.equal(meshSnapshots, 3);
   assert.equal(meshListeners.size, 1);
-  assert.equal(
-    settings().props.activePeers,
-    5,
-    "Reopening acquires one fresh status lease and snapshot",
-  );
+  assert.equal(expectProfile(true).activePeers, 5);
   firstPeerCallback({ activePeers: 88 });
   render();
-  assert.equal(settings().props.activePeers, 5, "An old lease cannot overwrite reopened settings");
+  assert.equal(
+    expectProfile(true).activePeers,
+    5,
+    "An old listener cannot overwrite reopened Profile",
+  );
   meshCallbacks.at(-1)!({ activePeers: 8 });
   render();
-  assert.equal(settings().props.activePeers, 8);
-  closeSettings();
+  assert.equal(expectProfile(true).activePeers, 8);
+  assert.equal([...backHandlers][0](), true, "Android Back leaves Profile without exiting Home");
+  render();
+  assert.equal(bar()!.props.active, "home");
+  assert.equal(settings(), undefined);
   assert.equal(meshListeners.size, 0);
-  assert.equal(meshRemovals, 2);
+  assert.equal(meshRemovals, 3);
   assert.equal(toolbar(), undefined);
   for (const row of nodes(tree).filter((node) => node.type === "PersonRow"))
     assert.ok(!row.props.selecting, "Homepage rows have no selection checkboxes");
@@ -3050,6 +3070,9 @@ async function main() {
   input();
   const beforeProfile = navigations.length;
   retainedProfile();
+  render();
+  assert.equal(settings(), undefined);
+  assert.ok(rawInput());
   assert.equal(
     navigations.length,
     beforeProfile,
@@ -3069,6 +3092,8 @@ async function main() {
   );
   startFromContactMenu();
   retainedProfile();
+  render();
+  assert.equal(settings(), undefined);
   assert.equal(navigations.length, beforeProfile, "Selection blocks Profile navigation");
   expectFriendsUnavailable();
   friendsBeforeSelection(friend);
