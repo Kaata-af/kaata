@@ -32,6 +32,7 @@ export type VaultListItem = {
 };
 
 export type ProfileSettingsProps = {
+  /** Controls interactions and subscriptions. Embedded content also draws during stack transitions. */
   visible: boolean;
   /** Home already owns the safe areas, header and tab bar. */
   embedded?: boolean;
@@ -155,7 +156,9 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
   const activeVault = activeVaults.find((v) => v.id === props.activeVaultId);
   const archivedCount = props.archivedCount ?? 0;
 
-  if (!props.visible) return null;
+  // A native push blurs Profile before it finishes drawing the outgoing page.
+  // Keep the embedded scroll view and its position for both push and pop.
+  if (!props.visible && !props.embedded) return null;
 
   const user = props.signedInUser;
   const contact = user?.email?.trim() || user?.phone?.trim() || user?.username?.trim();
@@ -187,6 +190,9 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
   const content = (
     <ScrollView
       style={profileStyles.scroll}
+      pointerEvents={props.visible ? "auto" : "none"}
+      accessibilityElementsHidden={!props.visible}
+      importantForAccessibility={props.visible ? "auto" : "no-hide-descendants"}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"

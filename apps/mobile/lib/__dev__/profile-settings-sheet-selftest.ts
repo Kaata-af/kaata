@@ -325,20 +325,35 @@ for (const [label, expected] of [
   ["person.sheet.edit", "account"],
   ["peopleQr.myCode", "push /people/qr"],
   ["menu.help", "push /guide"],
+  ["menu.account.signIn.choose", "push /sign-in"],
 ] as const) {
-  const form = fixture({ embedded: true });
+  const signIn = label === "menu.account.signIn.choose";
+  const form = fixture({ embedded: true, signedIn: !signIn });
   assert.equal(form.hooks.tree.type, "ScrollView", "embedded mode leaves the safe areas to Home");
   assert.ok(!nodes(form.hooks.tree).some((node) => node.type === "ScreenHeader"));
-  const action = form.shortcut(label)!;
-  assert.equal(action.props.accessibilityRole, "button");
-  assert.ok(flattenStyle(action.props.style({ pressed: false })).minHeight >= 44);
+  const action = signIn ? form.row(label) : form.shortcut(label)!;
+  if (!signIn) {
+    assert.equal(action.props.accessibilityRole, "button");
+    assert.ok(flattenStyle(action.props.style({ pressed: false })).minHeight >= 44);
+  }
   action.props.onPress();
   action.props.onPress();
   assert.deepEqual(form.actions, [expected]);
   form.props.visible = false;
-  assert.equal(form.render(), null);
+  const covered = form.render();
+  assert.equal(covered.type, "ScrollView", "The outgoing Profile keeps its layout during the push");
+  assert.equal(flattenStyle(covered.props.style).flex, 1);
+  assert.equal(covered.props.pointerEvents, "none");
+  assert.equal(covered.props.accessibilityElementsHidden, true);
+  assert.equal(covered.props.importantForAccessibility, "no-hide-descendants");
+  form.row("backups.title").props.onPress();
+  assert.deepEqual(form.actions, [expected], "Covered settings cannot launch another screen");
   form.props.visible = true;
-  form.render();
+  const returned = form.render();
+  assert.equal(returned.type, covered.type);
+  assert.equal(returned.props.pointerEvents, "auto");
+  assert.equal(returned.props.accessibilityElementsHidden, false);
+  assert.equal(returned.props.importantForAccessibility, "auto");
   action.props.onPress();
   assert.deepEqual(form.actions, [expected], "stale actions cannot navigate after refocus");
   form.row("backups.title").props.onPress();

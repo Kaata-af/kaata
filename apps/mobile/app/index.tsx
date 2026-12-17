@@ -2747,6 +2747,7 @@ export default function HomeScreen() {
           {loaded && !keyboardLayoutShown && (
             <View
               testID="home-tab-dock"
+              style={styles.tabDock}
               onLayout={({ nativeEvent }) => setTabBarHeight(nativeEvent.layout.height)}
             >
               <HomeTabBar
@@ -3503,6 +3504,8 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sansSemi,
     color: colors.textInverted,
   },
+  // Keep the tabs at the bottom even when a page briefly has no content.
+  tabDock: { marginTop: "auto", flexShrink: 0 },
   profilePage: { backgroundColor: colors.bgMuted },
   searchHeader: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
   searchTitle: { alignItems: "center", gap: 12, minHeight: 44 },

@@ -2705,6 +2705,17 @@ async function main() {
         assert.equal(flattenStyle(dockHost().props.style)?.transform, undefined);
         assert.ok(!nodes(dockHost()).includes(hosts[0]));
       }
+      // Both native pushes and pops can draw the tab screen while it is blurred.
+      for (const focused of [false, true]) {
+        homeOwnerFocused = focused;
+        dirty = true;
+        await flush();
+        const profile = find("Settings")!;
+        assert.equal(profile.props.embedded, true);
+        assert.equal(profile.props.visible, focused);
+        assert.equal(find("HomeTabBar")!.props.active, "profile");
+        assert.equal(flattenStyle(dockHost().props.style)?.marginTop, "auto");
+      }
       goTo("search");
       const nativeInput = homeInput().props.ref.current;
       const ids = homeIds();
