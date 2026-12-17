@@ -1,6 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useState, type ComponentProps } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import {
   BackHandler,
   FlatList,
@@ -28,19 +35,16 @@ import { InitialAvatar } from "./InitialAvatar";
 
 const labels = {
   en: {
-    title: "Add",
     customer: "New customer",
     choose: "Choose a customer",
     more: "More",
   },
   fa: {
-    title: "افزودن",
     customer: "مشتری جدید",
     choose: "مشتری را انتخاب کنید",
     more: "بیشتر",
   },
   ps: {
-    title: "زیاتول",
     customer: "نوی پېرودونکی",
     choose: "پېرودونکی وټاکئ",
     more: "نور",
@@ -51,7 +55,7 @@ const labels = {
 // action out of both the layout and the accessibility tree.
 export type AddPageProps = {
   bottomClearance?: number;
-  vaultName: string;
+  header: ReactNode;
   people: readonly PersonWithBalance[];
   gold: { ready: boolean; active: boolean };
   onNewVault: () => void;
@@ -140,19 +144,7 @@ export function AddPage(props: AddPageProps) {
       scrollIndicatorInsets={{ bottom: bottomClearance }}
       showsVerticalScrollIndicator={false}
     >
-      <View style={[s.heading, rowDir(rtl)]}>
-        <Text accessibilityRole="header" style={[s.title, textDir(rtl)]}>
-          {copy.title}
-        </Text>
-        {props.vaultName ? (
-          <View style={[s.vault, rowDir(rtl)]}>
-            <Ionicons name="book-outline" size={icon.trailing} color={colors.textSubtle} />
-            <Text style={[s.vaultName, textDir(rtl)]} numberOfLines={1}>
-              {bidiIsolate(props.vaultName)}
-            </Text>
-          </View>
-        ) : null}
-      </View>
+      <View style={s.heading}>{props.header}</View>
       <Button
         fullWidth
         size="hero"
@@ -378,16 +370,8 @@ function CustomerPicker(props: {
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
   flex: { flex: 1 },
-  content: { paddingHorizontal: gutter.settings, paddingTop: space.lg },
-  heading: {
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: space.md,
-    marginBottom: space.xl,
-  },
-  title: { ...typography.display, color: colors.textEmphasis },
-  vault: { flexShrink: 1, gap: space.sm, alignItems: "center" },
-  vaultName: { ...typography.body, color: colors.textSubtle, flexShrink: 1 },
+  content: { paddingHorizontal: gutter.settings },
+  heading: { marginHorizontal: -gutter.settings, marginBottom: space.md },
   choices: { flexDirection: "row", gap: space.md, marginTop: space.md },
   stacked: { flexDirection: "column" },
   choice: {

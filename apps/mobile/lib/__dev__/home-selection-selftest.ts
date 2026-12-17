@@ -313,8 +313,12 @@ const mocks: Record<string, any> = {
     homeTabCopy: { en: { search: "Search", customers: "Customers" } },
   },
   "../components/AddPage": { AddPage: "AddPage" },
+  "../components/CashBookPage": { CashBookPage: "CashBookPage" },
+  "../components/NotificationInbox": {
+    FullNotificationInbox: "FullInbox",
+    useNotificationInbox: () => ({ count: 3 }),
+  },
   "./summary": { DashboardPage: "DashboardPage" },
-  "./transactions": { TransactionsPage: "TransactionsPage" },
   "../components/AllKaataResults": {
     AllKaataResults: "AllKaataResults",
     SearchScope: "SearchScope",
@@ -531,7 +535,6 @@ for (const [file, exported] of [
   ["HomePersonalBackupOffer", "HomePersonalBackupOffer"],
   ["HomeFriendsSection", "HomeFriendsSection"],
   ["HomeFilterPopover", "HomeFilterPopover"],
-  ["NotificationInbox", "NotificationBell"],
   ["PersonRow", "PersonRow"],
   ["SelectionToolbar", "SelectionToolbar"],
   ["SettledAccountsSection", "SettledAccountsSection"],
@@ -787,7 +790,7 @@ const expectBottomDock = (selecting = false) => {
   assert.ok(nodes(keyboard).includes(homeScroll()));
   assert.equal(homeNodes().filter((n) => n.type === "HomeTabBar").length, 1);
   assert.equal(!!toolbar(), selecting);
-  assert.ok(homeNodes().find((n) => n.type === "NotificationBell"));
+  assert.equal(bar()?.props.notificationCount, 3);
 };
 const rowKeys = (value: any) =>
   nodes(value)
@@ -1558,9 +1561,9 @@ async function main() {
   assert.equal(bar()!.props.showTransactions, true);
   showTab("transactions");
   assert.equal(
-    homeNodes().find((n) => n.type === "TransactionsPage")?.props.embedded,
-    true,
-    "Income and expenses remain free",
+    homeNodes().find((n) => n.type === "CashBookPage")?.props.kaataSwitcher.props.testID,
+    "kaata-switcher",
+    "The wallet and its Kaata picker remain free",
   );
   hasGold = true;
   transactionAccess = false;
@@ -1575,7 +1578,7 @@ async function main() {
     "home",
     "Losing a grant immediately closes the transaction tab",
   );
-  assert.ok(!homeNodes().some((n) => n.type === "TransactionsPage"));
+  assert.ok(!homeNodes().some((n) => n.type === "CashBookPage"));
   showTab("add");
   addPage()!.props.onInventory();
   assert.equal(navigations.pop(), "/inventory", "Gold inventory is reachable through Add");

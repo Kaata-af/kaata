@@ -1279,7 +1279,7 @@ existing `kaata://` scheme.
 Delivered to testing as recorded above. User confirmed notifications on
 Android 42/iOS 22; these changes build on that working baseline.
 
-- Home bell: preview, unread count, mark all read, and paginated /notifications.
+- The bottom bell opens the full Notifications tab. Check the unread count, mark all read, pagination and the standalone /notifications route.
   History starts at backend migration 041; no fictional past status transitions.
   Persisted independently of push permissions/receipts; read state follows account.
 - Alerts include party label, signed tally amount and ISO currency (recipient view).
@@ -1315,8 +1315,11 @@ Phone checks still required on new testing binaries:
    Both floating buttons rise with a toast and return afterward. Last tally is scrollable
    above the footer. WhatsApp is the first bottom-sheet row; PDF/share still works.
 6. Xiaomi lock-screen/status-bar icon is the Kaata silhouette, no square block.
-7. Bell preview has equal side margins on small/large iPhones, in English/Dari and
-   after rotation. Full inbox title is centered on the back-button row, not duplicated.
+7. Check all seven bottom tabs in English, Dari and Pashto, including after rotation.
+   Open the same Kaata picker from the top left of each tab. Switch Kaatas and
+   confirm the tab stays open when authorized. From Cash book, switch to a Kaata
+   without access and confirm Home opens and the wallet disappears. Scroll the
+   last notification above the dock and check that Profile opens notification settings.
 8. With WARP off, foreground changes arrive via WebSocket pokes immediately; reconnect
    and foreground catch-up still work. Background pushes retain their separate OS path.
 9. Link an unlinked contact from the ellipsis menu: only one confirmation modal.

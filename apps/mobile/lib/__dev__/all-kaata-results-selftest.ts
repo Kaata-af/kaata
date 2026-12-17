@@ -56,7 +56,6 @@ async function run() {
     });
     const tabs = nodes(
       SearchScope({
-        bookName: "Shop A",
         gold: false,
         all: false,
         disabled: false,

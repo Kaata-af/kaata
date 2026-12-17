@@ -108,7 +108,7 @@ reminders looked identical; shared-account alerts already show names), and
 carry only opaque reminder IDs in their data, with no amount or account
 credential. A language switch or a rename rewrites pending alerts; a notice
 already in the tray is left as it is. Reminders alert while Kaata is open too,
-the home bell counts due reminders, and the reminder screens show a notice with
+the bell in the bottom bar counts due reminders, and the reminder screens show a notice with
 an Open settings action while notifications are off. A tap resolves the ID
 against current private storage and rechecks access before navigation.
 

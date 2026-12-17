@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -57,9 +57,13 @@ export default function SummaryScreen() {
 export function DashboardPage({
   embedded = false,
   bottomClearance = 0,
+  kaataSwitcher,
+  onSelectKaata,
 }: {
   embedded?: boolean;
   bottomClearance?: number;
+  kaataSwitcher?: ReactNode;
+  onSelectKaata?: (id: string) => void;
 } = {}) {
   const router = useRouter();
   const rtl = useIsRTL();
@@ -96,6 +100,25 @@ export function DashboardPage({
   const [showCash, setShowCash] = useState(false);
   const canChoose = (data?.choices.length ?? 0) > 1 || !!data?.incomplete || combined;
   const selected = combined ? null : data?.books[0];
+  // Embedded reports always refer to the home switcher's active Kaata or
+  // to all accessible Kaatas. Only the standalone route can preview another.
+  const selectScope = (next?: string) => {
+    setPicker(false);
+    if (next === all && !gold.active) {
+      if (gold.ready) router.push("/pro");
+      return;
+    }
+    if (embedded && next !== undefined && next !== all) {
+      // Drilling into a different Kaata in the aggregate report updates the
+      // shared switcher too. Never display a second book under the old name.
+      if (combined && gold.active) onSelectKaata?.(next);
+      return;
+    }
+    setScope(next);
+    setByBook(false);
+    setExpanded(null);
+  };
+  const canOpen = (id: string) => id === active || (combined && (!embedded || !!onSelectKaata));
   const choices = useMemo(() => [...new Set(data?.books.flatMap((b) => b.currencies))], [data]);
   useEffect(() => {
     // Changing books can leave a selected currency that the new book has
@@ -230,7 +253,40 @@ export function DashboardPage({
     const header = (
       <View>
         <View style={[s.filters, row]}>
-          {canChoose ? (
+          {embedded ? (
+            <View style={[s.pill, s.flex, row]} accessibilityRole="tablist">
+              {[false, true].map((across) => {
+                const chosen = across === combined;
+                const locked = across && !gold.active;
+                const label = across ? copy.allKaatas : copy.currentKaata;
+                return (
+                  <Pressable
+                    key={String(across)}
+                    testID={across ? "summary-all-kaatas" : "summary-current-kaata"}
+                    accessibilityRole="tab"
+                    accessibilityLabel={locked ? label + ", " + copy.gold : label}
+                    hitSlop={{ top: 3, bottom: 3 }}
+                    accessibilityState={{ selected: chosen }}
+                    onPress={() => {
+                      if (!chosen) selectScope(across ? all : undefined);
+                    }}
+                    style={[s.scope, row, chosen && s.selected]}
+                  >
+                    <Text
+                      style={[s.periodLabel, s.shrink, chosen && s.selectedLabel]}
+                      numberOfLines={2}
+                      adjustsFontSizeToFit
+                    >
+                      {label}
+                    </Text>
+                    {locked && (
+                      <Ionicons name="lock-closed-outline" size={14} color={colors.textSubtle} />
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : canChoose ? (
             <Pressable
               accessibilityRole="button"
               accessibilityHint={copy.book}
@@ -471,14 +527,12 @@ export function DashboardPage({
                             <Pressable
                               key={item.book + item.id}
                               style={[s.line, row, s.link]}
-                              disabled={item.book !== active && !combined}
-                              accessibilityRole={
-                                item.book === active || combined ? "button" : "text"
-                              }
+                              disabled={!canOpen(item.book)}
+                              accessibilityRole={canOpen(item.book) ? "button" : "text"}
                               onPress={() =>
                                 item.book === active
                                   ? router.push({ pathname: "/bill-book", params: { id: item.id } })
-                                  : setScope(item.book)
+                                  : selectScope(item.book)
                               }
                             >
                               <View style={s.flex}>
@@ -504,7 +558,7 @@ export function DashboardPage({
                                   </Text>
                                 )}
                               </View>
-                              {(item.book === active || combined) && actionIcon}
+                              {canOpen(item.book) && actionIcon}
                             </Pressable>
                           ))}
                       </>
@@ -624,7 +678,7 @@ export function DashboardPage({
                   {ranked.slice(0, more ? 10 : 3).map((item) => {
                     const share = Number((item.value * 1000n) / report[visibleSide]) / 10;
                     const label = (share === 0 ? "<0.1" : String(share)) + "%";
-                    const actionable = item.book === active || combined;
+                    const actionable = canOpen(item.book);
                     return (
                       <Pressable
                         key={item.book + item.id}
@@ -638,7 +692,7 @@ export function DashboardPage({
                                 pathname: "/person/[id]",
                                 params: { id: item.id, currency: unit },
                               })
-                            : setScope(item.book)
+                            : selectScope(item.book)
                         }
                       >
                         <View style={s.flex}>
@@ -937,36 +991,37 @@ export function DashboardPage({
             );
           }}
         />
-        <OptionSheet
-          visible={picker && canChoose}
-          title={copy.book}
-          isRTL={rtl}
-          options={[
-            { key: all, label: copy.all, hint: gold.active ? undefined : copy.gold },
-            ...data.choices.map((book) => ({ key: book.id, label: book.name })),
-          ]}
-          selected={selected?.id ?? all}
-          onSelect={(key) => {
-            setPicker(false);
-            if (key === all && !gold.active) {
-              if (gold.ready) router.push("/pro");
-              return;
-            }
-            setScope(key);
-            setByBook(false);
-            setExpanded(null);
-          }}
-          onDismiss={() => setPicker(false)}
-        />
+        {!embedded && (
+          <OptionSheet
+            visible={picker && canChoose}
+            title={copy.book}
+            isRTL={rtl}
+            options={[
+              { key: all, label: copy.all, hint: gold.active ? undefined : copy.gold },
+              ...data.choices.map((book) => ({ key: book.id, label: book.name })),
+            ]}
+            selected={selected?.id ?? all}
+            onSelect={selectScope}
+            onDismiss={() => setPicker(false)}
+          />
+        )}
       </>
     );
   };
   if (embedded)
     return (
       <View style={s.page}>
-        <Text accessibilityRole="header" style={[s.pageHeading, dir]}>
-          {copy.title}
-        </Text>
+        <View style={s.pageHeader} testID="summary-header">
+          <View style={s.kaataSwitcher}>{kaataSwitcher}</View>
+          <Text
+            accessibilityRole="header"
+            style={[dir, s.pageHeading]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {copy.title}
+          </Text>
+        </View>
         {content()}
       </View>
     );
@@ -1117,12 +1172,40 @@ function Excluded({ label, value }: { label: string; value: bigint }) {
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
-  pageHeading: {
-    ...typography.display,
-    color: colors.textEmphasis,
+  pageHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.sm,
+    minHeight: TOUCH_MIN,
     paddingHorizontal: space.lg,
-    paddingTop: 12,
-    paddingBottom: 6,
+    marginTop: space.sm,
+    marginBottom: space.xs,
+  },
+  kaataSwitcher: {
+    flexDirection: "row",
+    flexGrow: 1,
+    flexBasis: 0,
+    flexShrink: 1,
+    minWidth: 0,
+    alignItems: "center",
+  },
+  pageHeading: {
+    ...typography.title,
+    color: colors.textEmphasis,
+    flexShrink: 1,
+    maxWidth: "45%",
+    textAlign: "right",
+  },
+  scope: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 38,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: space.xs,
+    borderRadius: 11,
+    paddingHorizontal: 3,
   },
   body: { paddingHorizontal: space.lg, paddingBottom: space.xxxl },
   filters: { alignItems: "center", gap: space.md, marginBottom: space.xs },

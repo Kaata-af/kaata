@@ -8,17 +8,28 @@ import {
   Platform,
   Pressable,
   StyleSheet,
+  Text,
+  useWindowDimensions,
   View,
   type ViewInstance,
 } from "react-native";
 import { SHEET_BLUR_METHOD } from "../lib/blur";
 import { colors } from "../lib/colors";
 import { rowDir, useIsRTL } from "../lib/direction";
+import { fonts, monoLineHeight } from "../lib/fonts";
 import { getLocale } from "../lib/i18n";
 import { InitialAvatar } from "./InitialAvatar";
 import { useSheetMotionPreference, useSheetTransparencyPreference } from "./SheetBackdrop";
 
-const tabs = ["home", "search", "add", "transactions", "dashboard", "profile"] as const;
+const tabs = [
+  "home",
+  "search",
+  "add",
+  "transactions",
+  "dashboard",
+  "notifications",
+  "profile",
+] as const;
 export type HomeTab = (typeof tabs)[number];
 
 export const homeTabCopy = {
@@ -28,6 +39,7 @@ export const homeTabCopy = {
     add: "Add",
     transactions: "Cash book",
     dashboard: "Dashboard",
+    notifications: "Notifications",
     profile: "Profile",
   },
   fa: {
@@ -36,6 +48,7 @@ export const homeTabCopy = {
     add: "افزودن",
     transactions: "دفتر نقدی",
     dashboard: "داشبورد",
+    notifications: "اعلان‌ها",
     profile: "پروفایل",
   },
   ps: {
@@ -44,6 +57,7 @@ export const homeTabCopy = {
     add: "زیاتول",
     transactions: "د نغدو کتاب",
     dashboard: "ډشبورډ",
+    notifications: "خبرتیاوې",
     profile: "پروفایل",
   },
 };
@@ -54,6 +68,7 @@ const glyphs = {
   add: ["add-circle-outline", "add-circle"],
   transactions: ["wallet-outline", "wallet"],
   dashboard: ["stats-chart-outline", "stats-chart"],
+  notifications: ["notifications-outline", "notifications"],
   profile: ["person-circle-outline", "person-circle"],
 } as const;
 
@@ -62,6 +77,7 @@ type Props = {
   onSelect: (tab: HomeTab) => void;
   showDashboard: boolean;
   showTransactions: boolean;
+  notificationCount?: number;
   picture?: string | null;
   profileName?: string | null;
   bottomInset?: number;
@@ -70,6 +86,10 @@ type Props = {
 
 const pillHeight = 60;
 const inset = 5;
+const minTabWidth = 44;
+const wideGutter = 12;
+const badgeHeight = 17;
+const badgeBorder = 1;
 const useNativeGlass =
   Platform.OS === "ios" && isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
 
@@ -113,17 +133,25 @@ export function HomeTabBar({
   onSelect,
   showDashboard,
   showTransactions,
+  notificationCount = 0,
   picture,
   profileName,
   bottomInset = 0,
   blurTarget,
 }: Props) {
   const rtl = useIsRTL();
+  const { width } = useWindowDimensions();
   const labels = homeTabCopy[getLocale()];
   const reducedMotion = useSheetMotionPreference();
   const visible = tabs.filter(
     (tab) => (tab !== "dashboard" || showDashboard) && (tab !== "transactions" || showTransactions),
   );
+  // At 320pt, seven 44pt targets leave just 6pt on either side. Inset
+  // the moving highlight instead of shrinking or overlapping hit areas.
+  const compact = width < minTabWidth * visible.length + 2 * (wideGutter + inset);
+  const highlightInset = compact ? 3 : 0;
+  const count =
+    Number.isSafeInteger(notificationCount) && notificationCount > 0 ? notificationCount : 0;
   const activeIndex = visible.findIndex((tab) => tab === active);
   const index = activeIndex < 0 ? 0 : rtl ? visible.length - 1 - activeIndex : activeIndex;
   const previous = useRef({ index, rtl, showDashboard, showTransactions });
@@ -167,9 +195,14 @@ export function HomeTabBar({
       testID="home-tab-bar"
       pointerEvents="box-none"
       accessibilityRole="tablist"
-      style={[s.dock, visible.length === 6 && s.sixTabs, { height: homeTabClearance(bottomInset) }]}
+      style={[
+        s.dock,
+        visible.length >= 6 && s.moreTabs,
+        compact && s.compactDock,
+        { height: homeTabClearance(bottomInset) },
+      ]}
     >
-      <View testID="home-tab-pill" style={s.pill}>
+      <View testID="home-tab-pill" style={[s.pill, compact && s.compactPill]}>
         <TabMaterial blurTarget={blurTarget} />
         <View
           style={[s.rail, rowDir(rtl)]}
@@ -183,7 +216,8 @@ export function HomeTabBar({
                 s.indicator,
                 s.selected,
                 {
-                  width: itemWidth,
+                  left: highlightInset,
+                  width: itemWidth - 2 * highlightInset,
                   transform: [{ translateX }],
                 },
               ]}
@@ -191,13 +225,23 @@ export function HomeTabBar({
           )}
           {visible.map((tab) => {
             const selected = tab === active;
+            const hasBadge = tab === "notifications" && count > 0;
+            const icon = (
+              <Ionicons
+                name={glyphs[tab][selected ? 1 : 0]}
+                size={tab === "add" ? 30 : 26}
+                color={colors.actionPrimary}
+              />
+            );
             return (
               <Pressable
                 key={tab}
                 testID={"home-tab-" + tab}
                 accessibilityRole="tab"
-                accessibilityLabel={labels[tab]}
-                accessibilityState={{ selected }}
+                accessibilityLabel={
+                  hasBadge ? labels[tab] + (rtl ? "، " : ", ") + count : labels[tab]
+                }
+                aria-selected={selected}
                 onPress={() => onSelect(tab)}
                 style={({ pressed }) => [
                   s.item,
@@ -214,12 +258,25 @@ export function HomeTabBar({
                   />
                 ) : tab === "profile" && initial ? (
                   <InitialAvatar size={28} label={initial} backgroundColor={colors.borderDefault} />
+                ) : hasBadge ? (
+                  <View pointerEvents="none" style={s.bell}>
+                    {icon}
+                    <View
+                      testID="home-tab-notifications-badge"
+                      style={[s.badge, rtl ? { left: 0 } : { right: 0 }]}
+                    >
+                      <Text
+                        accessible={false}
+                        style={s.badgeText}
+                        numberOfLines={1}
+                        allowFontScaling={false}
+                      >
+                        {count > 99 ? "99+" : count}
+                      </Text>
+                    </View>
+                  </View>
                 ) : (
-                  <Ionicons
-                    name={glyphs[tab][selected ? 1 : 0]}
-                    size={tab === "add" ? 30 : 26}
-                    color={colors.actionPrimary}
-                  />
+                  icon
                 )}
               </Pressable>
             );
@@ -232,7 +289,9 @@ export function HomeTabBar({
 
 const s = StyleSheet.create({
   dock: { alignItems: "center", paddingHorizontal: 20 },
-  sixTabs: { paddingHorizontal: 12 },
+  moreTabs: { paddingHorizontal: wideGutter },
+  compactDock: { paddingHorizontal: 6 },
+  compactPill: { paddingHorizontal: 0 },
   pill: {
     height: pillHeight,
     width: "100%",
@@ -255,9 +314,38 @@ const s = StyleSheet.create({
     borderWidth: 1,
   },
   rail: { flex: 1, alignSelf: "stretch" },
-  indicator: { position: "absolute", top: 0, bottom: 0, left: 0 },
+  indicator: { position: "absolute", top: 0, bottom: 0 },
   selected: { borderRadius: (pillHeight - 2 * inset) / 2, backgroundColor: "rgba(0,0,0,0.065)" },
-  item: { flex: 1, minWidth: 44, alignItems: "center", justifyContent: "center" },
+  item: { flex: 1, minWidth: minTabWidth, alignItems: "center", justifyContent: "center" },
+  bell: {
+    width: minTabWidth,
+    height: pillHeight - 2 * inset,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  badge: {
+    position: "absolute",
+    top: -1,
+    minWidth: badgeHeight,
+    height: badgeHeight,
+    borderRadius: badgeHeight / 2,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.actionPrimary,
+    borderWidth: badgeBorder,
+    borderColor: colors.bgDefault,
+  },
+  badgeText: {
+    fontFamily: fonts.monoSemi,
+    fontSize: 10,
+    lineHeight: monoLineHeight(10, badgeHeight - 2 * badgeBorder),
+    color: colors.textInverted,
+    textAlign: "center",
+    textAlignVertical: "center",
+    includeFontPadding: false,
+    writingDirection: "ltr",
+  },
   pressed: { opacity: 0.55 },
   photo: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.bgSubtle },
 });

@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -278,7 +278,13 @@ function useToday() {
 }
 
 // The wallet lives inside Home, below its own safe area and above the floating tab bar.
-export function CashBookPage({ bottomClearance }: { bottomClearance: number }) {
+export function CashBookPage({
+  bottomClearance,
+  kaataSwitcher,
+}: {
+  bottomClearance: number;
+  kaataSwitcher: ReactNode;
+}) {
   const [currency, setCurrency] = useState(getCurrentCurrencyCode);
   const [date, setDate] = useState<string | null>(null);
   const today = useToday();
@@ -288,6 +294,7 @@ export function CashBookPage({ bottomClearance }: { bottomClearance: number }) {
   if (!cash.data)
     return (
       <View style={[s.page, { paddingBottom: bottomClearance }]}>
+        <View style={s.header}>{kaataSwitcher}</View>
         {cash.loadingError || cash.unavailable ? (
           <EmptyState
             title={cash.unavailable ? tx.unavailable : tx.failed}
@@ -305,6 +312,7 @@ export function CashBookPage({ bottomClearance }: { bottomClearance: number }) {
     <CashDayView
       key={JSON.stringify([cash.vaultId, cash.data.currency, cash.data.day.date])}
       cash={cash}
+      kaataSwitcher={kaataSwitcher}
       data={cash.data}
       today={today}
       bottomClearance={bottomClearance}
@@ -328,12 +336,14 @@ function needsCashReview(data: CashBook, day: CashDay, syncFailed: boolean) {
 }
 
 function CashDayView({
+  kaataSwitcher,
   cash,
   data,
   today,
   bottomClearance,
   choose,
 }: {
+  kaataSwitcher: ReactNode;
   cash: ReturnType<typeof useCashBook>;
   data: CashBook;
   today: string;
@@ -386,10 +396,8 @@ function CashDayView({
   }
   const title = (
     <>
-      <View style={[s.between, s.header, row]}>
-        <Text accessibilityRole="header" style={[s.title, s.grow, dir]}>
-          {c.title}
-        </Text>
+      <View style={[s.between, s.header]}>
+        {kaataSwitcher}
         {canAdd && (
           <Button
             icon="add"
@@ -579,7 +587,9 @@ function CashDayView({
         )}
       </View>
       <View style={[s.between, row]}>
-        <Text style={[s.section, dir]}>{c.records}</Text>
+        <Text accessibilityRole="header" style={[s.section, dir]}>
+          {c.title}
+        </Text>
         <Pressable
           accessibilityRole="button"
           style={[s.date, row]}
@@ -681,11 +691,10 @@ const s = StyleSheet.create({
   grow: { flex: 1, minWidth: 0 },
   header: {
     paddingHorizontal: space.lg,
-    paddingTop: space.md,
-    paddingBottom: space.sm,
-    minHeight: 62,
+    flexDirection: "row",
+    paddingVertical: space.sm,
+    minHeight: 60,
   },
-  title: { ...typography.display, color: colors.textEmphasis },
   links: { paddingHorizontal: space.lg, gap: space.sm, paddingBottom: space.sm },
   link: {
     flex: 1,

@@ -250,7 +250,7 @@ async function checkAccessAcrossFocus() {
     const state = hooks.render(() =>
       jsx("Access", { tab: useTransactionAccess(vault), book: useTransactions() }),
     ).props;
-    assert.equal(state.tab, allowed, message);
+    assert.equal(state.tab === true, allowed, message);
     assert.equal(state.book.canAccessTransactions, allowed, message);
     assert.deepEqual(state.book.rows, allowed ? [example] : [], message);
   }

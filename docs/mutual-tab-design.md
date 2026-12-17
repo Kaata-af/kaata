@@ -226,7 +226,7 @@ Redirected sign-in uses a dedicated route, not the optional offline onboarding f
 ## September 25 refinement
 
 Notifications now have durable, per-party history and per-account read state (migration
-041), with a home bell preview and full inbox. Push previews include the actor’s
+041). The bottom bell opens the full inbox. Push previews include the actor’s
 personal account name (042) and the tally’s signed amount/currency, from the recipient’s balance perspective.
 No notes, balance, tokens or authority in the payload. This overrides older generic-only
 copy below. Rejected tallies are gray and crossed out; balances still exclude them.
@@ -250,8 +250,8 @@ UI: one soft-red Voided pill only; Rejected uses a soft red pill with gray struc
 amount/note. Attribution is date-side with bold names. Received/gave buttons sit at
 full touch size in the opaque bottom dock with the search, which takes its own taps
 and lifts over toasts. WhatsApp is a header button beside ⋯ (and a one-tap nudge
-after a save), no longer a bottom-sheet row. The bell preview spans the safe viewport; the full inbox title is
-centered in its back-button row. WebSocket pokes remain the fast sync path; periodic
+after a save), no longer a bottom-sheet row. The Notifications tab shares the homepage Kaata picker.
+The standalone inbox has a back button and a centered title. WebSocket pokes remain the fast sync path; periodic
 pulls are only the existing safety net.
 
 Linking flow: ellipsis-menu action → ONE `LinkAccountDialog`. It keeps the

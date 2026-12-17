@@ -45,13 +45,17 @@ function useAccessInvalidation(vault: string | null, clear: () => void) {
 /** Home checks access without loading any sales, expenses or inventory. */
 export function useTransactionAccess(vault: string | null) {
   const account = getAccountIdSync();
-  const [allowed, setAllowed] = useState<{ vault: string; account: string | null } | null>(null);
+  const [checked, setChecked] = useState<{
+    vault: string;
+    account: string | null;
+    allowed: boolean;
+  } | null>(null);
   const reload = useRef<() => void>(() => {});
   useLedgerRefresh(vault, () => reload.current());
   useAccessInvalidation(
     vault,
     useCallback(() => {
-      setAllowed(null);
+      setChecked(null);
       reload.current();
     }, []),
   );
@@ -68,7 +72,7 @@ export function useTransactionAccess(vault: string | null) {
           )
           .catch(() => false)
           .then((access) => {
-            if (run === generation) setAllowed(access ? { account, vault } : null);
+            if (run === generation) setChecked({ account, vault, allowed: access });
           });
       };
       reload.current = read;
@@ -84,12 +88,9 @@ export function useTransactionAccess(vault: string | null) {
       };
     }, [vault, account]),
   );
-  return (
-    !!allowed &&
-    allowed.vault === vault &&
-    allowed.account === account &&
-    vault === getActiveVaultIdSyncMaybe()
-  );
+  // Null means we are still checking this Kaata. Only true grants access.
+  if (!vault || vault !== getActiveVaultIdSyncMaybe()) return false;
+  return checked?.vault === vault && checked.account === account ? checked.allowed : null;
 }
 
 export function useTransactions(includeInventory = false) {

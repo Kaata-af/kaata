@@ -50,7 +50,7 @@ function fixture(locale: "en" | "fa" | "ps") {
   });
   const actions: string[] = [];
   const props: AddPageProps = {
-    vaultName: "Shop",
+    header: null,
     people: [
       { id: "a", name: "Ali", phone: null },
       { id: "b", name: "مریم", phone: "+93700123456" },
@@ -74,7 +74,6 @@ for (const locale of ["en", "fa", "ps"] as const) {
   const { props, actions, get, render } = fixture(locale);
   const people = props.people;
   props.people = [];
-  props.vaultName = "";
   render();
   assert.equal(flattenStyle(get("ScrollView")!.contentContainerStyle).paddingBottom, 32);
   props.bottomClearance = 92;
@@ -88,7 +87,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
   assert.equal(get("Button")!.label, "menu.allKaatas.add");
   get("Button")!.onPress();
   assert.deepEqual(actions, ["vault"]);
-  props.vaultName = "Shop";
+  props.header = { ...jsx("KaataHeader", {}), key: null };
   props.onNewCustomer = () => actions.push("customer");
   props.onEntry = (id, type) => actions.push(`${id} ${type}`);
   props.onInventory = () => actions.push("inventory");
@@ -101,6 +100,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
   assert.equal(get("add-payment"), undefined, "An empty Kaata starts with New customer");
   props.people = people;
   render();
+  assert.ok(get("KaataHeader"));
   assert.equal(get("add-payment")!.accessibilityLabel, "person.action.iReceived");
   assert.equal(get("add-debt")!.accessibilityLabel, "person.action.iGave");
   assert.equal(get("add-more")!.accessibilityLabel, { en: "More", fa: "بیشتر", ps: "نور" }[locale]);

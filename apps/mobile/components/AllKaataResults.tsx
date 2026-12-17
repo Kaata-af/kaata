@@ -22,18 +22,21 @@ import { useToast } from "./Toast";
 
 const labels = {
   en: {
+    current: "This Kaata",
     all: "All Kaatas",
     gold: "Kaata Gold",
     prompt: "Enter a customer’s name or phone number.",
     hint: "Opening a customer switches to their Kaata.",
   },
   fa: {
+    current: "این کاتا",
     all: "همهٔ کاتاها",
     gold: "کاتا گولد",
     prompt: "نام یا شمارهٔ مشتری را وارد کنید.",
     hint: "با باز کردن مشتری، کاتای او فعال می‌شود.",
   },
   ps: {
+    current: "دا کاټه",
     all: "ټولې کاټې",
     gold: "کاټه ګولډ",
     prompt: "د پېرودونکي نوم یا د ټیلیفون شمېره ولیکئ.",
@@ -43,13 +46,11 @@ const labels = {
 
 export function SearchScope({
   all,
-  bookName,
   disabled,
   gold,
   onChange,
 }: {
   all: boolean;
-  bookName: string;
   disabled: boolean;
   gold: boolean;
   onChange: (all: boolean) => void;
@@ -61,7 +62,7 @@ export function SearchScope({
       {[false, true].map((across) => {
         const selected = all === across;
         const lock = across && !gold;
-        const title = across ? copy.all : bookName;
+        const title = across ? copy.all : copy.current;
         return (
           <Pressable
             key={String(across)}

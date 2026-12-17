@@ -46,7 +46,7 @@ import { DashboardPage } from "./summary";
 import { CashBookPage } from "../components/CashBookPage";
 import { AllKaataResults, SearchScope } from "../components/AllKaataResults";
 import type { AllKaataSearchResult } from "../lib/all-kaata-search";
-import { NotificationBell } from "../components/NotificationInbox";
+import { FullNotificationInbox, useNotificationInbox } from "../components/NotificationInbox";
 import { CustomerRows, type CustomerRowsProps } from "../components/CustomerRows";
 import { HomeBalanceSummary } from "../components/HomeBalanceSummary";
 import { HomeBalanceFilterSwipe } from "../components/HomeBalanceFilterSwipe";
@@ -335,7 +335,7 @@ export default function HomeScreen() {
   // A direct /profile link still presents the native settings modal.
   const [settingsVisible, setSettingsVisible] = useState(false);
   const showingSettings = settingsVisible || (focused && tab === "profile");
-  const [notificationInboxVisible, setNotificationInboxVisible] = useState(false);
+  const inbox = useNotificationInbox();
   const profileOpening = useRef(false);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   // Phase 7 D-TOP-LEFT-SWITCHER — VaultPickerSheet opens on shop-name tap
@@ -344,8 +344,12 @@ export default function HomeScreen() {
   // guards against, but here we prevent it by ensuring only one sheet is
   // ever asked to render at a time).
   const [vaultPickerVisible, setVaultPickerVisible] = useState(false);
+  // Carry a tab across a deliberate picker change only. External book changes
+  // (including a different login or a cross-book customer link) reset to Home.
+  const picked = useRef<{ id: string; account: string | null; tab: HomeTab } | null>(null);
   const [activeVaultId, setActiveVaultIdState] = useState<string | null>(null);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
+  const previousAccount = useRef(activeAccountId);
   // Search is available to every role. Customer and group actions each wait
   // for the permission read for this Kaata and account.
   const caps = useActiveVaultWriteCaps(activeVaultId);
@@ -360,7 +364,7 @@ export default function HomeScreen() {
   const canEditPerson = caps.resolved && caps.canEditPerson && currentVaultScope;
   const canManageGroups = caps.resolved && caps.canManageGroups && currentVaultScope;
   const fullBook = currentVaultScope && !isLimitedVault(activeVaultId);
-  const showTransactions = fullBook && canAccessTransactions;
+  const showTransactions = fullBook && canAccessTransactions === true;
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -375,15 +379,33 @@ export default function HomeScreen() {
     filterMeasureVersion.current++;
     setFilterAnchor(null);
     setCustomerQuery("");
-    setTab("home");
+    const request = picked.current;
+    picked.current = null;
+    // Notification links may have to activate their Kaata before navigating.
+    const inboxOpen =
+      tabRef.current === "notifications" && previousAccount.current === activeAccountId;
+    previousAccount.current = activeAccountId;
+    const deliberate =
+      request &&
+      request.id === activeVaultId &&
+      request.account === activeAccountId &&
+      request.tab === tabRef.current;
+    if (!deliberate && !inboxOpen) setTab("home");
+    setVaultPickerVisible(false);
     setAllKaatas(false);
     setSheetFor(null);
     setConfirmDeleteFor(null);
   }, [activeVaultId, activeAccountId, showMissingBooks]);
   useEffect(() => {
-    if ((tab === "dashboard" && !fullBook) || (tab === "transactions" && !showTransactions))
+    // Switching currency can render before the new book has finished loading.
+    // Keep the old data hidden until both the identity and access check match.
+    if (!currentVaultScope) return;
+    if (
+      (tab === "dashboard" && !fullBook) ||
+      (tab === "transactions" && (!fullBook || canAccessTransactions === false))
+    )
       setTab("home");
-  }, [tab, fullBook, showTransactions]);
+  }, [tab, currentVaultScope, fullBook, canAccessTransactions]);
   // D-ARCHIVED-VAULT-FILTER: the picker and settings sheet consume only
   // non-archived vaults; the archived sub-section (toggle-revealed) reads
   // `archivedVaults`. Two arrays > one array + per-render filter — the
@@ -728,8 +750,7 @@ export default function HomeScreen() {
 
   // D-ACTIVE-VAULT-REACTIVE safety net.
   //
-  // The header binds to `self.shop_name`, which is derived (inside
-  // getLocalSelf) from the row matching `activeVaultId`. The PRIMARY fix
+  // The header follows the active row in the picker. The PRIMARY fix
   // for "archive doesn't update the header" is D-POST-ARCHIVE-SWITCH:
   // settings.tsx calls setActiveVaultId(next) immediately after emitting
   // the vault_setting_set archive event, so activeVaultId actually
@@ -1360,8 +1381,7 @@ export default function HomeScreen() {
     !keyboardLayoutShown &&
     !searchFocused &&
     !customerQuery.trim();
-  const sponsorshipInteractive =
-    tab === "home" && directionControlsEnabled && !notificationInboxVisible;
+  const sponsorshipInteractive = tab === "home" && directionControlsEnabled;
   const canOfferPersonalBackup =
     (Platform.OS === "android" || Platform.OS === "ios") &&
     loaded &&
@@ -1371,11 +1391,7 @@ export default function HomeScreen() {
     caps.resolved &&
     activeAccountId === friendsAccountId;
   const showPersonalBackupOffer =
-    showHomeExtras &&
-    directionControlsEnabled &&
-    !notificationInboxVisible &&
-    !signOutConfirm &&
-    !signingOut;
+    showHomeExtras && directionControlsEnabled && !signOutConfirm && !signingOut;
   const hasSelf = !!self;
   const homeContext = useMemo(() => {
     if (!loaded || !hasSelf || !currentPeopleScope || !currentVaultScope) return null;
@@ -1401,7 +1417,6 @@ export default function HomeScreen() {
       directionControlsEnabled &&
       !forceUpdate &&
       !loadError &&
-      !notificationInboxVisible &&
       !keyboardLayoutShown &&
       !searchFocused &&
       customerQuery.trim().length === 0,
@@ -2026,7 +2041,6 @@ export default function HomeScreen() {
     batteryDialogOpen ||
     oemDialogOpen ||
     bleSettingsDialogOpen ||
-    notificationInboxVisible ||
     signOutConfirm ||
     signingOut ||
     !!forceUpdate;
@@ -2099,10 +2113,50 @@ export default function HomeScreen() {
     </>
   );
 
-  const ready =
-    loaded &&
-    activeAccountId === getAccountIdSync() &&
-    activeVaultId === getActiveVaultIdSyncMaybe();
+  const accountReady = loaded && activeAccountId === getAccountIdSync();
+  const ready = accountReady && activeVaultId === getActiveVaultIdSyncMaybe();
+  const switchKaata = async (vaultId: string) => {
+    if (
+      !isHomeScopeCurrent() ||
+      tabRef.current !== tab ||
+      picked.current ||
+      selectionBusyRef.current ||
+      !pickerItems.some((v) => v.id === vaultId) ||
+      vaultId === activeVaultId ||
+      openLimited(vaultId)
+    )
+      return;
+    const request = { id: vaultId, account: activeAccountId, tab };
+    picked.current = request;
+    dismissKeyboard();
+    setCustomerQuery("");
+    setAllKaatas(false);
+    try {
+      await setActiveVaultId(vaultId);
+      if (
+        !mounted.current ||
+        getAccountIdSync() !== request.account ||
+        getActiveVaultIdSyncMaybe() !== vaultId
+      )
+        return;
+      await load();
+      if (
+        !mounted.current ||
+        getAccountIdSync() !== request.account ||
+        getActiveVaultIdSyncMaybe() !== vaultId
+      )
+        return;
+      void refreshCreditPolicies(vaultId).catch(() => undefined);
+      toast.push(t("menu.allKaatas.switched"), "success");
+    } catch (err) {
+      console.warn("[home] setActiveVaultId failed", err);
+      if (mounted.current && getAccountIdSync() === request.account)
+        toast.push(t("menu.allKaatas.switchFailed"), "error");
+    } finally {
+      if (picked.current === request && getActiveVaultIdSyncMaybe() !== vaultId)
+        picked.current = null;
+    }
+  };
   const profileProps: ProfileSettingsProps = {
     visible: settingsVisible,
     signedInUser: sessionUser,
@@ -2120,18 +2174,7 @@ export default function HomeScreen() {
       setSettingsVisible(false);
     },
     onSignOut: () => setSignOutConfirm(true),
-    onSelectVault: async (vaultId) => {
-      if (openLimited(vaultId)) return;
-      try {
-        await setActiveVaultId(vaultId);
-        await load();
-        void refreshCreditPolicies(vaultId).catch(() => undefined);
-        toast.push(t("menu.allKaatas.switched"), "success");
-      } catch (err) {
-        console.warn("[home] setActiveVaultId failed", err);
-        toast.push(t("menu.allKaatas.switchFailed"), "error");
-      }
-    },
+    onSelectVault: switchKaata,
     onAddVault: () => router.push("/vault/new"),
     onManageCurrentKaata: () => router.push("/vault/settings"),
     onOpenAccount: () => router.push("/account"),
@@ -2298,6 +2341,7 @@ export default function HomeScreen() {
       !ready ||
       !isHomeScopeCurrent() ||
       tabRef.current !== tab ||
+      vaultPickerVisible ||
       settingsVisible ||
       selectionBusyRef.current ||
       filtersExpandedRef.current ||
@@ -2307,6 +2351,7 @@ export default function HomeScreen() {
         (!actions.current.fullBook || !actions.current.canAccessTransactions))
     )
       return;
+    if (next === "notifications") cancelStoreReview();
     if (next === tab) {
       if (searching) searchInputRef.current?.focus();
       if (tab === "home") homeScrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -2320,6 +2365,61 @@ export default function HomeScreen() {
   };
   const bookName =
     pickerItems.find((item) => item.id === activeVaultId)?.name ?? self?.shop_name ?? "";
+  const kaataName = ready ? bookName || self?.name || "" : "";
+  const canSwitch = ready && pickerItems.length > 0;
+  const kaataSwitcher = canSwitch ? (
+    <Pressable
+      testID="kaata-switcher"
+      onPress={() => {
+        if (
+          !isHomeScopeCurrent() ||
+          tabRef.current !== tab ||
+          selectionBusyRef.current ||
+          filtersExpandedRef.current ||
+          homeInteraction.current.confirming ||
+          picked.current
+        )
+          return;
+        dismissKeyboard();
+        void load();
+        setVaultPickerVisible(true);
+      }}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={t("menu.title.vaultSwitcher")}
+      accessibilityValue={{ text: kaataName }}
+      accessibilityState={{ expanded: vaultPickerVisible }}
+      style={({ pressed }) => [
+        styles.headerTitleBlock,
+        styles.kaataButton,
+        rowDir(isRTL),
+        pressed && styles.kaataButtonPressed,
+      ]}
+    >
+      <Text
+        style={[styles.headerTitle, styles.kaataButtonTitle, textDir(isRTL)]}
+        numberOfLines={largeText ? 2 : 1}
+      >
+        {kaataName}
+      </Text>
+      <Ionicons name="chevron-down" size={icon.trailing} color={colors.textSubtle} />
+    </Pressable>
+  ) : kaataName ? (
+    <Text style={[styles.headerTitle, textDir(isRTL)]} numberOfLines={largeText ? 2 : 1}>
+      {kaataName}
+    </Text>
+  ) : null;
+  const pageTitle = (label: string) => (
+    <Text accessibilityRole="header" numberOfLines={2} style={[styles.tabTitle, textDir(isRTL)]}>
+      {label}
+    </Text>
+  );
+  const pageHeading = (label: string) => (
+    <View style={styles.header} testID="kaata-page-header">
+      {kaataSwitcher}
+      {pageTitle(label)}
+    </View>
+  );
   const directory =
     searching && !allKaatas ? (
       <PeopleSearchSection
@@ -2369,30 +2469,50 @@ export default function HomeScreen() {
               still covers the whole page and dock while filters are open. */}
           <BlurTargetView ref={tabBlurTargetRef} collapsable={false} style={styles.body}>
             {!browsing ? (
-              !ready ? (
+              tab === "notifications" && accountReady ? (
+                <>
+                  {pageHeading(t("inbox.title"))}
+                  <FullNotificationInbox source={inbox} bottomClearance={bottomClearance} />
+                </>
+              ) : !ready || (tab === "transactions" && canAccessTransactions === null) ? (
                 <ActivityIndicator color={colors.textDefault} style={styles.body} />
               ) : tab === "profile" ? (
-                <ProfileSettingsSheet
-                  {...profileProps}
-                  bottomClearance={bottomClearance}
-                  embedded
-                  visible={focused && !settingsVisible}
-                  onDismiss={() => selectTab("home")}
-                  onNavigate={(path) => router.push(path)}
-                />
+                <>
+                  {pageHeading(labels.profile)}
+                  <ProfileSettingsSheet
+                    {...profileProps}
+                    bottomClearance={bottomClearance}
+                    embedded
+                    visible={focused && !settingsVisible}
+                    onDismiss={() => selectTab("home")}
+                    onNavigate={(path) => router.push(path)}
+                  />
+                </>
               ) : tab === "transactions" ? (
                 showTransactions ? (
-                  <CashBookPage key={summaryScopeKey} bottomClearance={bottomClearance} />
+                  <CashBookPage
+                    kaataSwitcher={kaataSwitcher}
+                    key={summaryScopeKey}
+                    bottomClearance={bottomClearance}
+                  />
                 ) : null
               ) : tab === "dashboard" ? (
                 fullBook ? (
-                  <DashboardPage embedded key={summaryScopeKey} bottomClearance={bottomClearance} />
+                  <DashboardPage
+                    embedded
+                    kaataSwitcher={kaataSwitcher}
+                    onSelectKaata={(id) => {
+                      if (hasGold()) void switchKaata(id);
+                    }}
+                    key={summaryScopeKey}
+                    bottomClearance={bottomClearance}
+                  />
                 ) : null
               ) : (
                 <AddPage
                   bottomClearance={bottomClearance}
                   key={summaryScopeKey}
-                  vaultName={currentVaultScope ? bookName : ""}
+                  header={pageHeading(labels.add)}
                   people={visibleAllPeople}
                   gold={gold}
                   onNewVault={() => {
@@ -2429,11 +2549,9 @@ export default function HomeScreen() {
               <>
                 {searching ? (
                   <View testID="search-page" style={styles.searchHeader}>
-                    <View style={[styles.searchTitle, rowDir(isRTL)]}>
-                      <Text style={[styles.headerTitle, textDir(isRTL)]}>{labels.search}</Text>
-                      <Text numberOfLines={1} style={[styles.searchBook, textDir(isRTL)]}>
-                        {currentVaultScope && !canSearchAcross ? bookName : ""}
-                      </Text>
+                    <View style={styles.searchTitle}>
+                      {kaataSwitcher}
+                      {pageTitle(labels.search)}
                       {friendsAccountId ? (
                         <Pressable
                           testID="search-qr"
@@ -2449,7 +2567,6 @@ export default function HomeScreen() {
                     </View>
                     {canSearchAcross && (
                       <SearchScope
-                        bookName={bookName}
                         all={allKaatas}
                         gold={gold.active}
                         disabled={controlsDisabled || selecting || filtersExpanded || !gold.ready}
@@ -2473,73 +2590,11 @@ export default function HomeScreen() {
                   </View>
                 ) : (
                   <>
-                    <View style={[styles.header, rowDir(isRTL)]}>
-                      {pickerItems.length > 0 ? (
-                        <Pressable
-                          onPress={() => {
-                            // Re-read the book names in case a different phone renamed one.
-                            void load();
-                            setVaultPickerVisible(true);
-                          }}
-                          hitSlop={8}
-                          accessibilityRole="button"
-                          accessibilityLabel={t("menu.title.vaultSwitcher")}
-                          accessibilityValue={{ text: self?.shop_name ?? self?.name ?? "" }}
-                          accessibilityState={{ expanded: vaultPickerVisible }}
-                          style={({ pressed }) => [
-                            styles.headerTitleBlock,
-                            styles.kaataButton,
-                            rowDir(isRTL),
-                            pressed && styles.kaataButtonPressed,
-                          ]}
-                        >
-                          <View style={styles.headerTitleTextCol}>
-                            {self ? (
-                              <Text
-                                style={[
-                                  styles.headerTitle,
-                                  styles.kaataButtonTitle,
-                                  textDir(isRTL),
-                                ]}
-                                numberOfLines={largeText ? 2 : 1}
-                              >
-                                {self.shop_name ?? self.name}
-                              </Text>
-                            ) : null}
-                          </View>
-                          {/* The chevron makes the kaata list action visible. */}
-                          <Ionicons
-                            name="chevron-down"
-                            size={icon.trailing}
-                            color={colors.textSubtle}
-                            style={isRTL ? { marginRight: 4 } : { marginLeft: 4 }}
-                          />
-                        </Pressable>
-                      ) : (
-                        // No kaatas yet — there's nothing to switch between, so the title is
-                        // plain text: no chevron, not a button (Matee). The user's own name
-                        // shows here (shop_name is null until a kaata exists).
-                        <View style={[styles.headerTitleBlock, rowDir(isRTL)]}>
-                          <View style={styles.headerTitleTextCol}>
-                            {self ? (
-                              <Text
-                                style={[styles.headerTitle, textDir(isRTL)]}
-                                numberOfLines={largeText ? 2 : 1}
-                              >
-                                {self.shop_name ?? self.name}
-                              </Text>
-                            ) : null}
-                          </View>
-                        </View>
-                      )}
+                    <View testID="kaata-page-header" style={styles.header}>
+                      {kaataSwitcher}
 
                       {caps.resolved && caps.role === "viewer" && currentVaultScope ? (
-                        <View
-                          style={[
-                            styles.readOnlyBadge,
-                            isRTL ? { marginRight: 8 } : { marginLeft: 8 },
-                          ]}
-                        >
+                        <View style={styles.readOnlyBadge}>
                           {/* Stays 12, NOT icon.trailing (16): this glyph is optically paired
                 to the 11px caption inside a 3px-padded micro-pill — a composed
                 graphic, per the tokens icon-scale exception. 16 would out-weigh
@@ -2554,10 +2609,6 @@ export default function HomeScreen() {
                       <View style={{ flex: 1 }} pointerEvents="none" />
 
                       {activeVaultId && loaded ? filterButton : null}
-                      <NotificationBell
-                        onOpen={cancelStoreReview}
-                        onVisibilityChange={setNotificationInboxVisible}
-                      />
                     </View>
 
                     <UpdateBanner
@@ -2874,6 +2925,7 @@ export default function HomeScreen() {
             >
               <HomeTabBar
                 active={tab}
+                notificationCount={accountReady ? inbox.count : 0}
                 showDashboard={fullBook}
                 showTransactions={showTransactions}
                 onSelect={selectTab}
@@ -3036,18 +3088,7 @@ export default function HomeScreen() {
           setVaultPickerVisible(false);
           setTimeout(() => router.push("/vault/archived"), 220);
         }}
-        onSelectVault={async (vaultId) => {
-          if (openLimited(vaultId)) return;
-          try {
-            await setActiveVaultId(vaultId);
-            await load();
-            void refreshCreditPolicies(vaultId).catch(() => undefined);
-            toast.push(t("menu.allKaatas.switched"), "success");
-          } catch (err) {
-            console.warn("[home] setActiveVaultId failed", err);
-            toast.push(t("menu.allKaatas.switchFailed"), "error");
-          }
-        }}
+        onSelectVault={switchKaata}
         onAddVault={() => router.push("/vault/new")}
         onDismiss={() => setVaultPickerVisible(false)}
       />
@@ -3486,14 +3527,15 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingHorizontal: 32,
   },
-  // The kaata button, filters and notifications share a compact header. The parent
-  // SafeAreaView owns the status-bar inset.
+  // Keep the switcher on the physical left, including in Dari and Pashto.
   header: {
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
+    flexDirection: "row",
+    paddingVertical: 8,
+    gap: 10,
     alignItems: "center",
   },
+  tabTitle: { ...typography.title, color: colors.textEmphasis, flexShrink: 1, marginLeft: "auto" },
   // Keep the switcher tappable only around the name and chevron.
   headerTitleBlock: {
     minWidth: 0,
@@ -3503,6 +3545,7 @@ const styles = StyleSheet.create({
   },
   kaataButton: {
     minHeight: Math.max(44, sansLineHeight(20, 26) + 14),
+    gap: 4,
     minWidth: 0,
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -3520,14 +3563,6 @@ const styles = StyleSheet.create({
     fontSize: 18,
     lineHeight: sansLineHeight(18, 24),
     letterSpacing: 0,
-  },
-  // Inner column for title + subname. flexShrink:1 (NOT flex:1) so the
-  // column takes its natural content width and the chevron sits IMMEDIATELY
-  // next to the title text — not pushed to the far edge of the header row.
-  // flexShrink lets long names truncate (numberOfLines:1) instead of
-  // pushing the chevron off-screen.
-  headerTitleTextCol: {
-    flexShrink: 1,
   },
   // Display title — 28px bold with -0.5 letter-spacing. Deliberately
   // NOT -0.7 (the SF Pro Display target) because Vazirmatn's Latin
@@ -3548,6 +3583,7 @@ const styles = StyleSheet.create({
     // minHeight above still spells sansLineHeight(28, 32) out longhand because
     // it needs the NUMBER for a layout reserve, not a text style.
     ...typography.display,
+    flexShrink: 1,
     color: colors.textEmphasis,
     // NO letterSpacing, and deliberately NOT trackingSafe(isRTL) either: this
     // renders the shopkeeper's OWN shop name, typed by them. An Afghan
@@ -3632,9 +3668,8 @@ const styles = StyleSheet.create({
   tabDock: { position: "absolute", bottom: 0 },
   searchDock: { flexShrink: 0 },
   profilePage: { backgroundColor: colors.bgMuted },
-  searchHeader: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
-  searchTitle: { alignItems: "center", gap: 12, minHeight: 44 },
-  searchBook: { flex: 1, fontFamily: fonts.sansMedium, fontSize: 14, color: colors.textSubtle },
+  searchHeader: { paddingHorizontal: 16, paddingVertical: 8 },
+  searchTitle: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
   scanButton: { minWidth: 44, height: 44, alignItems: "center", justifyContent: "center" },
   noBookSearch: { flexGrow: 1, paddingBottom: 24 },
   inlineControls: { marginHorizontal: 16, marginBottom: 12 },

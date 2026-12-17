@@ -1,51 +1,41 @@
-// Real NotificationBell with controlled native measurement, motion, animation
-// completion and portal/navigation timing. No server or notification is sent.
+// Run both the embedded notification tab and the standalone route against
+// the same controlled hooks. No real invites, notifications or requests.
 import assert from "node:assert/strict";
 import { compileUI, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
-function fixture(full = false) {
+function fixture(embedded = true) {
   const hooks = uiHooks();
-  let openingCount = 0;
-  const visibility: boolean[] = [];
-  const onVisibilityChange = (visible: boolean) => visibility.push(visible);
-  let reducedMotion = true;
-  const measures: ((...coords: number[]) => void)[] = [];
+  let account: string | null = "test-account";
+  let focused = true;
+  let sources = 0;
+  const refreshes: string[] = [];
   const routes: any[] = [],
     opens: any[] = [],
     reads: any[] = [];
-  const timers = new Map<number, () => void>();
-  let nextTimer = 0;
-  class Value {
-    constructor(public value: number) {}
-    setValue(value: number) {
-      this.value = value;
-    }
-  }
-  const animations: {
-    value: Value;
-    opts: any;
-    callback?: (result: { finished: boolean }) => void;
-    stopped: boolean;
-  }[] = [];
   let inboxCurrent = true;
   const inbox = {
-    page: { unread: 1, items: [] as import("../tabs/api").InboxItem[], next_before: null },
+    page: { unread: 1, items: [] as import("../tabs/api").InboxItem[], next_before: "" },
     loading: false,
     failed: false,
     signedIn: true,
     isCurrent: () => inboxCurrent,
-    reload: async () => {},
+    reload: async (before?: string) => {
+      refreshes.push(before || "inbox");
+    },
     read: async (id: any) => {
       reads.push(id);
     },
   };
   let dueCount = 0;
+  let future = false;
   let requestScope = true;
   const declined: string[] = [];
   const requests = {
     rows: [] as any[],
     failed: false,
-    reload: async () => {},
+    reload: async () => {
+      refreshes.push("shared");
+    },
     decline: async (id: string) => {
       declined.push(id);
       requests.rows = requests.rows.filter((row) => row.id !== id);
@@ -58,7 +48,9 @@ function fixture(full = false) {
   const memberRequests = {
     rows: [] as any[],
     failed: false,
-    reload: async () => {},
+    reload: async () => {
+      refreshes.push("members");
+    },
     decline: async (id: string) => {
       memberRejects.push(id);
       memberRequests.rows = memberRequests.rows.filter((row) => row.id !== id);
@@ -77,681 +69,428 @@ function fixture(full = false) {
     rows: [] as any[],
     failed: false,
     responding: null,
-    reload: async () => {},
+    reload: async () => {
+      refreshes.push("friends");
+    },
     accept: (id: string) => respondToFriend("accept", id),
     decline: (id: string) => respondToFriend("decline", id),
     isCurrent: () => friendScope,
     isRequestCurrent: (id: string): boolean =>
       friendScope && friendRequests.rows.some((row) => row.id === id),
   };
-  const component = compileUI(
-    "../../components/NotificationInbox",
-    {
-      "../lib/use-people-requests": { usePeopleRequests: () => requests },
-      "../lib/use-vault-member-requests": { useVaultMemberRequests: () => memberRequests },
-      "../lib/vault-member-invite-intent": {
-        prepareVaultMemberInviteAcceptance: async (token: string, current: () => boolean) => {
-          if (!current()) return null;
-          memberAccepts.push(token);
-          return "in-app-consent";
-        },
+  const component = compileUI("../../components/NotificationInbox", {
+    "../lib/use-people-requests": { usePeopleRequests: () => requests },
+    "../lib/use-vault-member-requests": { useVaultMemberRequests: () => memberRequests },
+    "../lib/vault-member-invite-intent": {
+      prepareVaultMemberInviteAcceptance: async (token: string, current: () => boolean) => {
+        if (!current()) return null;
+        memberAccepts.push(token);
+        return "in-app-consent";
       },
-      "../lib/use-friend-requests": { useFriendRequests: () => friendRequests },
-      "./ProtectedModal": { ProtectedModal: "Modal" },
-      "./Button": { Button: "Button" },
-      "./SheetBackdrop": {
-        SheetBackdrop: "SheetBackdrop",
-        useSheetMotionPreference: () => reducedMotion,
+    },
+    "../lib/use-friend-requests": { useFriendRequests: () => friendRequests },
+    "./Button": { Button: "Button" },
+    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+    react: hooks.react,
+    "react-native": {
+      ActivityIndicator: "Spinner",
+      Modal: "Modal",
+      Pressable: "Pressable",
+      ScrollView: "ScrollView",
+      Text: "Text",
+      View: "View",
+      StyleSheet: { create: (style: any) => style, absoluteFill: {} },
+    },
+    "expo-router": {
+      router: { push: (route: any) => routes.push(route) },
+      useIsFocused: () => focused,
+    },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "../lib/colors": { colors: require("../colors").colors },
+    "../lib/direction": {
+      ltrIsolate: (text: string) => text,
+      useIsRTL: () => false,
+      rowDir: () => ({}),
+      textDir: () => ({}),
+    },
+    "../lib/format": { formatRelative: () => "now" },
+    "../lib/i18n": { t: (key: string) => key },
+    "../lib/tokens": { TOUCH_MIN: 44, typography: {}, icon: { row: 22 }, radius: { lg: 16 } },
+    "../lib/tabs/use-inbox": {
+      useInbox: () => {
+        sources++;
+        return inbox;
       },
-      "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
-      react: hooks.react,
-      "react-native": {
-        ActivityIndicator: "Spinner",
-        Modal: "Modal",
-        Pressable: "Pressable",
-        ScrollView: "ScrollView",
-        Text: "Text",
-        View: "View",
-        StyleSheet: { create: (style: any) => style, absoluteFill: {} },
-        useWindowDimensions: () => ({ height: 844 }),
-        Animated: {
-          Value,
-          View: "AnimatedView",
-          timing: (value: Value, opts: any) => {
-            const item = { value, opts, stopped: false } as (typeof animations)[number];
-            animations.push(item);
-            return {
-              start: (callback: any) => {
-                item.callback = callback;
-              },
-              stop: () => {
-                item.stopped = true;
-                item.callback?.({ finished: false });
-              },
-            };
+    },
+    "../lib/notification-events": require("../notification-events"),
+    "../lib/db-tx": { getSessionAccountIdSync: () => account },
+    "../lib/open-connection-notification": {
+      openConnectionNotification: async (item: any, current: () => boolean) => {
+        if (current())
+          routes.push({
+            pathname: "/people/[accountId]",
+            params: { accountId: item.actor_account_id },
+          });
+      },
+    },
+    "../lib/tabs/open-notification": {
+      openTabNotification: async (...args: any[]) => {
+        opens.push(args);
+      },
+    },
+    "../lib/use-customer-reminders": {
+      useCustomerReminders: (_vault: any, _person: any, active = true) => {
+        const due = active ? Array.from({ length: dueCount }, (_, id) => ({ id })) : [];
+        return {
+          due,
+          rows: future ? [...due, { id: 100 }] : due,
+          refresh: async () => {
+            refreshes.push("reminders");
           },
-        },
+        };
       },
-      "expo-router": { router: { push: (route: any) => routes.push(route) } },
-      "react-native-safe-area-context": {
-        useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }),
-      },
-      "@expo/vector-icons": { Ionicons: "Icon" },
-      "../lib/colors": { colors: require("../colors").colors },
-      "../lib/direction": {
-        ltrIsolate: (text: string) => text,
-        useIsRTL: () => false,
-        rowDir: () => ({}),
-        textDir: () => ({}),
-      },
-      "../lib/fonts": { fonts: {}, monoLineHeight: (_: number, line: number) => line },
-      "../lib/format": { formatRelative: () => "now" },
-      "../lib/i18n": { t: (key: string) => key },
-      "../lib/tokens": { TOUCH_MIN: 44, typography: {}, icon: { row: 22 }, radius: { lg: 16 } },
-      "../lib/tabs/use-inbox": { useInbox: () => inbox },
-      "../lib/notification-events": require("../notification-events"),
-      "../lib/db-tx": { getSessionAccountIdSync: () => "test-account" },
-      "../lib/open-connection-notification": {
-        openConnectionNotification: async (item: any, current: () => boolean) => {
-          if (current())
-            routes.push({
-              pathname: "/people/[accountId]",
-              params: { accountId: item.actor_account_id },
-            });
-        },
-      },
-      "../lib/tabs/open-notification": {
-        openTabNotification: async (...args: any[]) => {
-          opens.push(args);
-        },
-      },
-      "../lib/use-customer-reminders": {
-        useCustomerReminders: (_vault: any, _person: any, active = true) => {
-          const due = active ? Array.from({ length: dueCount }, (_, id) => ({ id })) : [];
-          return { due, rows: due };
-        },
-      },
-      "./Toast": { useToast: () => ({ push() {} }) },
     },
-    {
-      setTimeout: (fn: () => void) => {
-        timers.set(++nextTimer, fn);
-        return nextTimer;
-      },
-      clearTimeout: (id: number) => timers.delete(id),
-    },
-  );
-  function render() {
+    "./Toast": { useToast: () => ({ push() {} }) },
+  });
+  const expand = (node: any): any => {
+    if (Array.isArray(node)) return node.map(expand);
+    if (!node?.props) return node;
+    if (typeof node.type === "function") return expand(node.type(node.props));
+    return jsx(node.type, { ...node.props, children: expand(node.props.children) });
+  };
+  const render = () =>
     hooks.render(() => {
-      const root = full
-        ? component.FullNotificationInbox()
-        : component.NotificationBell({ onOpen: () => openingCount++, onVisibilityChange });
-      const content = nodes(root).find((node) => typeof node.props.openRequest === "function")!;
-      content.props.children = content.type(content.props);
-      return root;
+      sources = 0;
+      const source = embedded ? component.useNotificationInbox() : undefined;
+      return expand(
+        component.FullNotificationInbox({ source, bottomClearance: embedded ? 108 : 0 }),
+      );
     });
-    if (full) return;
-    const anchor = nodes(hooks.tree).find((node) => node.props.collapsable === false)!;
-    anchor.props.ref.current = {
-      measureInWindow: (fn: (...coords: number[]) => void) => measures.push(fn),
-    };
-  }
   render();
-  const find = (type: string) => nodes(hooks.tree).find((node) => node.type === type)!;
-  const label = (key: string) =>
-    nodes(hooks.tree).find((node) => node.props.accessibilityLabel === key)!;
-  // The label grows a due-reminders suffix when reminders are due.
-  const bell = () =>
+  const find = (type: string) => nodes(hooks.tree).find((n) => n.type === type)!;
+  const label = (key: string) => nodes(hooks.tree).find((n) => n.props.accessibilityLabel === key);
+  const text = (key: string) =>
+    nodes(hooks.tree).find((n) => n.type === "Text" && n.props.children === key);
+  const press = (key: string) =>
     nodes(hooks.tree).find(
-      (node) =>
-        typeof node.props.accessibilityLabel === "string" &&
-        node.props.accessibilityLabel.startsWith("inbox.bell"),
-    )!;
+      (n) =>
+        n.type === "Pressable" &&
+        nodes(n).some((c) => c.type === "Text" && c.props.children === key),
+    )!.props.onPress;
+  const action = (key: string) =>
+    nodes(hooks.tree).find((n) => n.type === "Button" && n.props.label === key);
   return {
     hooks,
-    policy: (reduced: boolean) => {
-      reducedMotion = reduced;
-      render();
-    },
-    measures,
+    render,
+    find,
+    label,
+    text,
+    press,
+    action,
+    refreshes,
     routes,
-    timers,
-    animations,
     opens,
     reads,
     inbox,
-    invalidateInbox: () => {
-      inboxCurrent = false;
-    },
     requests,
     declined,
-    invalidateRequests: () => {
-      requestScope = false;
-    },
     memberRequests,
     memberAccepts,
     memberRejects,
+    friendRequests,
+    friendActions,
+    get sources() {
+      return sources;
+    },
+    invalidateInbox: () => {
+      inboxCurrent = false;
+    },
+    invalidateRequests: () => {
+      requestScope = false;
+    },
     invalidateMembers: () => {
       memberScope = false;
     },
-    friendRequests,
-    friendActions,
     invalidateFriends: () => {
       friendScope = false;
     },
-    render,
-    find,
-    bell,
-    visibility,
-    get openingCount() {
-      return openingCount;
+    switchAccount: () => {
+      account = "other";
     },
-    due: (count: number, active = true) => {
+    signOut: () => {
+      account = null;
+      inbox.signedIn = false;
+    },
+    blur: () => {
+      focused = false;
+      render();
+    },
+    due: (count: number, upcoming = false) => {
+      dueCount = count;
+      future = upcoming;
+      render();
+    },
+    shortcut: (count: number, active = true) => {
       dueCount = count;
       return component.DueRemindersShortcut({ active, onPress: () => routes.push("/reminders") });
-    },
-    top: () =>
-      flattenStyle(
-        nodes(hooks.tree).find((node) => node.props.accessibilityViewIsModal)!.props.style,
-      ).top,
-    measure: (y = 100) => {
-      measures.shift()!(0, y, 44, 44);
-      render();
-    },
-    open: () => {
-      bell().props.onPress();
-      render();
-    },
-    close: () => {
-      find("Modal").props.onRequestClose();
-      render();
-    },
-    finish: (item = animations.at(-1)!, force = false) => {
-      if (!item.stopped || force) {
-        item.value.setValue(item.opts.toValue);
-        item.callback?.({ finished: true });
-      }
-      render();
-    },
-    flushTimers: () => {
-      const pending = [...timers.values()];
-      timers.clear();
-      pending.forEach((fn) => fn());
-      render();
-    },
-    seeAll: () => {
-      nodes(hooks.tree)
-        .find(
-          (node) =>
-            node.type === "Pressable" &&
-            nodes(node).some((child) => child.props.children === "inbox.seeAll"),
-        )!
-        .props.onPress();
-      render();
     },
   };
 }
 
-async function main() {
-  const assertNativeWindow = (popup: ReturnType<typeof fixture>) => {
-    const modal = popup.find("Modal").props;
-    assert.deepEqual(
-      {
-        statusBarTranslucent: modal.statusBarTranslucent,
-        navigationBarTranslucent: modal.navigationBarTranslucent,
-        hardwareAccelerated: modal.hardwareAccelerated,
-      },
-      {
-        statusBarTranslucent: true,
-        navigationBarTranslucent: true,
-        hardwareAccelerated: true,
-      },
-      "The transparent dropdown keeps an accelerated edge-to-edge Android window throughout dismissal",
-    );
-  };
-  const normal = fixture();
-  normal.policy(false);
-  await settleUI();
-  normal.open();
-  assert.equal(normal.openingCount, 1, "Opening inbox cancels an idle review before native layout");
-  normal.measure(120);
-  assert.equal(normal.top(), 170);
-  assert.equal(normal.find("Modal").props.visible, true);
-  assertNativeWindow(normal);
-  assert.equal(normal.visibility.at(-1), true, "An open inbox prevents idle rating requests");
-  normal.finish();
-  normal.close();
-  assert.equal(
-    normal.top(),
-    170,
-    "closing keeps measured placement while native portal is visible",
-  );
-  assert.equal(normal.find("Modal").props.visible, true, "fade completes before portal dismisses");
-  assertNativeWindow(normal);
-  assert.equal(
-    normal.find("AnimatedView").props.pointerEvents,
-    "none",
-    "closing controls cannot queue another action",
-  );
-  normal.finish();
-  assert.equal(normal.find("Modal").props.visible, false);
-  assertNativeWindow(normal);
-  assert.equal(normal.visibility.at(-1), false, "The inbox remains busy until its exit finishes");
-  assert.equal(normal.top(), 170, "last native dismissal frame cannot jump to safe-area top");
-  assert.equal(
-    normal.animations.every((item) => item.opts.useNativeDriver),
-    true,
-  );
+const sharedRequest = {
+  id: "request",
+  token: "r_recipient-bound",
+  from: { account_id: "sender", name: "Sender", username: "sender" },
+};
+const friend = { id: "friend-request", from: { account_id: "peer-account", name: "Peer" } };
+const member = { id: "member-invite", token: "v_account-bound", vault_name: "Demo Kaata" };
+const notice = {
+  id: "42",
+  tab_id: "",
+  role: "" as const,
+  rev: 0,
+  kind: "friend_accepted",
+  entry_id: "",
+  actor_account_id: "peer-account",
+  body: "Peer accepted your friend request.",
+  created_at_ms: 1,
+  read: false,
+};
+const profile = { pathname: "/people/[accountId]", params: { accountId: "peer-account" } };
 
-  // A stopped animation can still deliver its completion through the bridge.
-  normal.open();
-  normal.measure();
-  normal.close();
-  const oldClose = normal.animations.at(-1)!;
-  normal.open();
-  normal.measure(220);
-  normal.finish(oldClose, true);
-  assert.equal(
-    normal.find("Modal").props.visible,
-    true,
-    "old close callback cannot dismiss a new opening",
+async function checkPage(embedded: boolean) {
+  const page = fixture(embedded);
+  assert.equal(page.sources, 1, "The page uses one inbox subscription");
+  assert.deepEqual(
+    page.refreshes,
+    embedded ? ["inbox", "shared", "friends", "members", "reminders"] : [],
   );
-  assert.equal(normal.top(), 270);
-  normal.close();
-  normal.finish();
-
-  // Out-of-order measurement, close-before-measure and unmount are common
-  // during rapid taps/navigation. Only the current open request may paint.
-  const pending = fixture();
-  pending.open();
-  const oldMeasure = pending.measures.shift()!;
-  pending.open();
-  pending.measure(210);
-  oldMeasure(0, 10, 44, 44);
-  pending.render();
-  assert.equal(pending.top(), 260);
-  pending.close();
-  pending.open();
-  const lateMeasure = pending.measures.shift()!;
-  pending.close();
-  lateMeasure(0, 300, 44, 44);
-  pending.render();
-  assert.equal(pending.find("Modal").props.visible, false);
-  pending.open();
-  const unmountedMeasure = pending.measures.shift()!;
-  pending.hooks.unmount();
-  unmountedMeasure(0, 300, 44, 44);
+  page.render();
+  assert.equal(page.refreshes.length, embedded ? 5 : 0, "Repainting never creates a reload loop");
+  const scroll = page.find("ScrollView");
+  assert.equal(flattenStyle(scroll.props.style).flex, 1);
+  assert.equal(flattenStyle(scroll.props.contentContainerStyle).paddingBottom, embedded ? 116 : 8);
+  assert.equal(scroll.props.scrollIndicatorInsets.bottom, embedded ? 108 : 0);
+  assert.ok(!page.find("Modal") && !page.text("inbox.title") && !page.text("inbox.seeAll"));
+  assert.ok(page.text("inbox.empty"));
+  assert.ok(!page.action("menu.account.signIn.choose"));
+  const signedOut = fixture(embedded);
+  signedOut.signOut();
+  signedOut.due(1);
+  assert.ok(signedOut.label("reminders.dueShortcut"), "Local reminders stay accessible");
+  assert.ok(signedOut.text("inbox.signIn"));
+  const signIn = signedOut.action("menu.account.signIn.choose")!.props.onPress;
+  signIn();
+  assert.deepEqual(signedOut.routes, ["/sign-in"]);
+  signedOut.switchAccount();
+  signIn();
+  assert.equal(signedOut.routes.length, 1, "A stale signed-out screen cannot reopen sign-in");
+  signedOut.hooks.unmount();
+  page.inbox.loading = true;
+  page.render();
+  assert.ok(page.find("Spinner"));
+  page.inbox.loading = false;
+  page.inbox.failed = true;
+  page.render();
+  assert.ok(page.text("inbox.unavailable"));
+  page.inbox.failed = false;
+  page.due(0, true);
+  page.label("reminders.title")!.props.onPress();
+  page.due(2);
+  page.label("reminders.dueShortcut")!.props.onPress();
+  assert.deepEqual(page.routes, ["/reminders", "/reminders"]);
+  page.due(0);
+  assert.ok(!page.label("reminders.dueShortcut") && !page.label("reminders.title"));
+  assert.equal(page.shortcut(0), null);
+  assert.ok(page.shortcut(2));
+  assert.equal(page.shortcut(2, false), null);
+  const mark = page.press("inbox.markAll");
+  mark();
+  mark();
   await settleUI();
-  assert.equal(pending.hooks.lateWrites, 0);
-
-  const reduced = fixture();
-  reduced.policy(true);
-  await settleUI();
-  reduced.open();
-  reduced.measure();
-  reduced.close();
-  assert.equal(
-    reduced.animations.length,
-    0,
-    "The shared reduced-motion policy keeps popup transitions instant",
-  );
-  assert.equal(reduced.find("Modal").props.visible, false);
-  assert.equal(reduced.top(), 150);
-  reduced.policy(false);
-  reduced.open();
-  reduced.measure();
-  reduced.close();
-  reduced.policy(true);
-  reduced.render();
-  assert.equal(
-    reduced.find("Modal").props.visible,
-    false,
-    "enabling reduced motion completes a running close immediately",
-  );
-
-  const nav = fixture();
-  nav.policy(true);
-  await settleUI();
-  assert.equal(nav.due(0), null, "due shortcut stays quiet when there are no tasks");
-  const dueShortcut = nav.due(2);
-  assert.ok(dueShortcut && dueShortcut.props.accessibilityLabel === "reminders.dueShortcut");
-  assert.equal(
-    nav.due(2, false),
-    null,
-    "closing/hidden dropdown cannot retain a live private shortcut",
-  );
-  nav.open();
-  nav.measure();
-  nav.seeAll();
-  nav.seeAll();
-  assert.equal(nav.timers.size, 1, "double action queues one navigation");
-  assert.deepEqual(nav.routes, []);
-  nav.flushTimers();
-  assert.deepEqual(nav.routes, ["/notifications"]);
-  nav.open();
-  nav.measure();
-  nav.seeAll();
-  nav.open();
-  nav.measure();
-  nav.flushTimers();
-  assert.equal(nav.routes.length, 1, "reopening cancels pending navigation");
-  nav.seeAll();
-  nav.flushTimers();
-  // Due reminders count on the bell (they used to be invisible until the
-  // dropdown opened), and the dropdown's row takes the bell's count, so it no
-  // longer pops in after opening or vanishes as the fade begins.
-  nav.due(2);
-  nav.render();
-  const badge = nodes(nav.bell()).find(
-    (node) => node.type === "Text" && node.props.allowFontScaling === false,
-  )!;
-  assert.equal(badge.props.children, 3, "1 unread notice + 2 due reminders on the badge");
-  assert.ok(nav.bell().props.accessibilityLabel.includes("reminders.dueShortcut"));
-  const rowCount = () =>
-    nodes(nav.hooks.tree).find((node) => "dueReminders" in node.props)?.props.dueReminders;
-  nav.open();
-  nav.measure();
-  assert.equal(rowCount(), 2, "the open dropdown shows the bell's due count");
-  assert.equal(
-    nodes(nav.hooks.tree).find((node) => "hasReminders" in node.props)?.props.hasReminders,
-    true,
-    "any reminder at all makes the row the way into the full list (audit #25)",
-  );
-  nav.close();
-  assert.equal(rowCount(), 2, "the row keeps its count while the panel fades out");
-  nav.seeAll();
-  nav.hooks.unmount();
-  assert.equal(nav.timers.size, 0, "unmount cancels pending navigation");
-  assert.equal(nav.hooks.lateWrites, 0);
-  const invitation = fixture();
-  const sharedRequest = {
+  assert.deepEqual(page.reads, [undefined], "Only one mark-all operation can be pending");
+  page.inbox.page.next_before = "older";
+  page.inbox.page.items = Array.from({ length: 8 }, (_, i) => ({
+    ...notice,
+    id: String(i + 1),
+    body: "Notice " + i,
+  }));
+  page.friendRequests.rows = Array.from({ length: 6 }, (_, i) => ({
+    ...friend,
+    id: String(i + 1),
+  }));
+  page.inbox.page.items.push({
+    ...notice,
     id: "request",
-    token: "r_recipient-bound",
-    from: { account_id: "sender", name: "Sender", username: "sender" },
-  };
-  invitation.requests.rows = [sharedRequest];
-  invitation.render();
-  const invitationBadge = nodes(invitation.bell()).find(
-    (node) => node.type === "Text" && node.props.allowFontScaling === false,
-  )!;
+    kind: "friend_requested",
+    source_id: "1",
+    body: "Duplicate invitation",
+  });
+  page.render();
   assert.equal(
-    invitationBadge.props.children,
-    2,
-    "pending invitations appear on the existing inbox badge",
+    nodes(page.hooks.tree).filter((n) => n.props.accessibilityLabel === "friends.requestBody")
+      .length,
+    6,
   );
-  invitation.open();
-  invitation.measure();
-  const review = nodes(invitation.hooks.tree).find(
-    (node) => node.props.accessibilityLabel === "peopleSearch.requestBody",
-  )!;
+  assert.ok(
+    !page.text("Duplicate invitation"),
+    "A live request card suppresses its history duplicate",
+  );
+  assert.ok(page.text("Notice 7"), "The notification tab has no compact history cap");
+  page.press("common.more")();
+  assert.equal(page.refreshes.at(-1), "older");
+  page.hooks.unmount();
+}
+
+async function checkRequests(embedded: boolean) {
+  const shared = fixture(embedded);
+  shared.requests.rows = [sharedRequest];
+  shared.render();
+  const review = shared.label("peopleSearch.requestBody")!;
   assert.equal(review.props.accessibilityHint, "peopleSearch.review");
   review.props.onPress();
-  assert.deepEqual(invitation.routes, [], "review waits for the existing inbox to dismiss");
-  invitation.flushTimers();
-  assert.deepEqual(
-    invitation.routes,
-    [{ pathname: "/t/[token]", params: { token: "r_recipient-bound" } }],
-    "review uses the existing invitation screen without creating a contact or binding a ledger",
-  );
-  assert.deepEqual(
-    invitation.opens,
-    [],
-    "an unaccepted request is never opened as an authorized tally",
-  );
-  invitation.hooks.unmount();
-  for (const full of [false, true]) {
-    const inbox = fixture(full);
-    inbox.requests.rows = [sharedRequest];
-    inbox.render();
-    if (!full) {
-      inbox.open();
-      inbox.measure();
-    }
-    const action = (key: string) =>
-      nodes(inbox.hooks.tree).find((node) => node.type === "Button" && node.props.label === key)!;
-    const reject = action("tab.reject").props.onPress;
-    reject();
-    reject();
-    await settleUI();
-    inbox.render();
-    assert.deepEqual(inbox.declined, [sharedRequest.id], "Reject is dispatched once");
-    assert.deepEqual(inbox.routes, [], "Reject stays in the inbox");
-    assert.equal(action("tab.reject"), undefined, "The rejected invitation disappears");
-    inbox.requests.rows = [sharedRequest];
-    inbox.render();
-    action("tab.accept").props.onPress();
-    if (!full) {
-      assert.deepEqual(inbox.routes, [], "Accept waits for the popup to dismiss");
-      inbox.flushTimers();
-    }
-    assert.deepEqual(inbox.routes, [
-      { pathname: "/t/[token]", params: { token: sharedRequest.token, intent: "accept" } },
-    ]);
-    inbox.hooks.unmount();
-  }
-  const stale = fixture();
-  stale.requests.rows = [sharedRequest];
-  stale.open();
-  stale.measure();
-  nodes(stale.hooks.tree)
-    .find((node) => node.type === "Button" && node.props.label === "tab.accept")!
-    .props.onPress();
-  stale.invalidateRequests();
-  stale.flushTimers();
-  assert.deepEqual(stale.routes, [], "Accept cannot open an old account's invitation");
-  stale.hooks.unmount();
-  const member = { id: "member-invite", token: "v_account-bound", vault_name: "Demo Kaata" };
-  const membership = fixture();
-  membership.memberRequests.rows = [member];
-  membership.render();
-  const memberBadge = nodes(membership.bell()).find(
-    (node) => node.type === "Text" && node.props.allowFontScaling === false,
-  )!;
-  assert.equal(
-    memberBadge.props.children,
-    2,
-    "member invitations count on the existing notification badge",
-  );
-  membership.open();
-  membership.measure();
-  const cardBody = nodes(membership.hooks.tree).find(
-    (node) =>
-      node.type === "Pressable" && node.props.accessibilityLabel === "invite.people.requestBody",
-  )!;
-  assert.ok(!nodes(cardBody).some((node) => node.type === "Button"));
-  cardBody.props.onPress();
-  assert.deepEqual(membership.routes, [], "member review waits for the popup to close");
-  membership.flushTimers();
-  assert.deepEqual(
-    membership.routes,
-    [{ pathname: "/invite/[token]", params: { token: "v_account-bound" } }],
-    "member requests reuse the existing access invitation route",
-  );
-  assert.deepEqual(
-    membership.opens,
-    [],
-    "reviewing a member invitation cannot open a financial tally",
-  );
-  assert.deepEqual(membership.memberAccepts, [], "opening details alone does not grant consent");
+  assert.deepEqual(shared.routes, [
+    { pathname: "/t/[token]", params: { token: sharedRequest.token } },
+  ]);
+  assert.deepEqual(shared.opens, []);
+  const reject = shared.action("tab.reject")!.props.onPress;
+  reject();
+  reject();
   await settleUI();
-  membership.hooks.unmount();
-  for (const [full, action] of [
-    [false, "accept"],
-    [true, "accept"],
-    [false, "reject"],
-    [true, "reject"],
-    [false, "stale"],
-  ] as const) {
-    const invite = fixture(full);
-    invite.memberRequests.rows = [member];
-    invite.render();
-    if (!full) {
-      invite.open();
-      invite.measure();
-    }
-    const label = action === "reject" ? "tab.reject" : "tab.accept";
-    const button = nodes(invite.hooks.tree).find(
-      (node) => node.type === "Button" && node.props.label === label,
-    )!;
-    button.props.onPress();
-    button.props.onPress();
-    assert.deepEqual(invite.routes, [], "accept waits for the scoped handoff");
-    if (action === "stale") invite.invalidateMembers();
-    invite.flushTimers();
-    await settleUI();
-    assert.deepEqual(invite.memberAccepts, action === "accept" ? [member.token] : []);
-    assert.deepEqual(invite.memberRejects, action === "reject" ? [member.id] : []);
-    assert.deepEqual(
-      invite.routes,
-      action === "accept"
-        ? [
-            {
-              pathname: "/invite/[token]",
-              params: { token: member.token, acceptance: "in-app-consent" },
-            },
-          ]
-        : [],
-    );
-    if (action === "reject") assert.deepEqual(invite.memberRequests.rows, []);
-    invite.hooks.unmount();
-  }
-  const accepted = {
-    id: "42",
-    tab_id: "",
-    role: "" as const,
-    rev: 0,
-    kind: "friend_accepted",
-    entry_id: "",
-    actor_account_id: "peer-account",
-    body: "Peer accepted your friend request.",
-    created_at_ms: 1,
-    read: false,
-  };
-  for (const kind of ["friend_accepted", "vault_invite_accepted"]) {
-    accepted.kind = kind;
-    for (const [full, current] of [
-      [false, true],
-      [true, true],
-      [false, false],
-    ]) {
-      const confirmations = fixture(full);
-      confirmations.inbox.page.items = [accepted];
-      confirmations.render();
-      if (!full) {
-        confirmations.open();
-        confirmations.measure();
-      }
-      const row = nodes(confirmations.hooks.tree).find((node) => node.props.item === accepted)!;
-      assert.ok(row, "friend acceptance is shown in the notification list");
-      row.props.onPress();
-      if (!current) confirmations.invalidateInbox();
-      confirmations.flushTimers();
+  shared.render();
+  assert.deepEqual(shared.declined, [sharedRequest.id]);
+  assert.ok(!shared.action("tab.reject"));
+  shared.requests.rows = [sharedRequest];
+  shared.render();
+  const accept = shared.action("tab.accept")!.props.onPress;
+  accept();
+  assert.deepEqual(shared.routes.at(-1), {
+    pathname: "/t/[token]",
+    params: { token: sharedRequest.token, intent: "accept" },
+  });
+  shared.requests.rows = [];
+  shared.render();
+  accept();
+  shared.requests.rows = [sharedRequest];
+  shared.invalidateRequests();
+  accept();
+  assert.equal(shared.routes.length, 2, "Expired and stale invitations cannot navigate");
+  shared.hooks.unmount();
+
+  for (const event of ["review", "accept", "reject", "stale", "blur", "unmount"]) {
+    const test = fixture(embedded);
+    test.memberRequests.rows = [member];
+    test.render();
+    const card = test.label("invite.people.requestBody")!;
+    assert.ok(!nodes(card).some((n) => n.type === "Button"));
+    if (event === "review") {
+      card.props.onPress();
+      assert.deepEqual(test.routes, [
+        { pathname: "/invite/[token]", params: { token: member.token } },
+      ]);
+      assert.deepEqual(test.memberAccepts, [], "Opening membership details does not grant consent");
+      assert.deepEqual(test.opens, []);
+    } else {
+      const action = test.action(event === "reject" ? "tab.reject" : "tab.accept")!.props.onPress;
+      action();
+      action();
+      assert.deepEqual(test.routes, [], "Accept waits for the scoped handoff");
+      if (event === "stale") test.invalidateMembers();
+      if (event === "blur") test.blur();
+      if (event === "unmount") test.hooks.unmount();
       await settleUI();
-      assert.deepEqual(confirmations.opens, [], "a friend notice never opens a tally");
+      assert.deepEqual(test.memberAccepts, event === "reject" ? [] : [member.token]);
+      assert.deepEqual(test.memberRejects, event === "reject" ? [member.id] : []);
       assert.deepEqual(
-        confirmations.routes,
-        current ? [{ pathname: "/people/[accountId]", params: { accountId: "peer-account" } }] : [],
+        test.routes,
+        event === "accept"
+          ? [
+              {
+                pathname: "/invite/[token]",
+                params: { token: member.token, acceptance: "in-app-consent" },
+              },
+            ]
+          : [],
       );
-      assert.deepEqual(confirmations.reads, current ? ["42"] : []);
-      confirmations.hooks.unmount();
+      if (event === "reject") assert.deepEqual(test.memberRequests.rows, []);
     }
+    if (event !== "unmount") test.hooks.unmount();
+    assert.equal(test.hooks.lateWrites, 0);
   }
-  const rejected = {
-    ...accepted,
-    id: "43",
-    kind: "vault_invite_rejected",
-    body: "Peer declined your invitation to Demo Kaata.",
-  };
-  for (const full of [false, true]) {
-    const confirmations = fixture(full);
-    confirmations.inbox.page.items = [rejected];
-    confirmations.render();
-    if (!full) {
-      confirmations.open();
-      confirmations.measure();
-    }
-    const row = nodes(confirmations.hooks.tree).find((node) => node.props.item === rejected)!;
-    assert.ok(row, "a rejected invitation appears in the inbox");
-    row.props.onPress();
-    confirmations.flushTimers();
+
+  const friends = fixture(embedded);
+  for (const [label, response] of [
+    ["tab.accept", "accept"],
+    ["tab.reject", "decline"],
+  ]) {
+    friends.friendRequests.rows = [friend];
+    friends.render();
+    const respond = friends.action(label)!.props.onPress;
+    respond();
+    respond();
     await settleUI();
-    assert.deepEqual(confirmations.reads, ["43"]);
-    assert.deepEqual(confirmations.opens, []);
-    assert.deepEqual(
-      confirmations.routes,
-      [{ pathname: "/people/[accountId]", params: { accountId: "peer-account" } }],
-      "responses use the connection destination resolver",
-    );
-    if (!full) {
-      confirmations.render();
-      assert.equal(confirmations.find("Modal").props.visible, false);
-    }
-    confirmations.hooks.unmount();
+    friends.render();
+    assert.ok(!friends.action(label));
+    assert.deepEqual(friends.friendActions.at(-1), [response, friend.id]);
+    assert.deepEqual(friends.routes, []);
   }
-  const friend = { id: "friend-request", from: { account_id: "peer-account", name: "Peer" } };
-  for (const full of [false, true]) {
-    const friendship = fixture(full);
-    const action = (label: string) =>
-      nodes(friendship.hooks.tree).find(
-        (node) => node.type === "Button" && node.props.label === label,
-      );
-    for (const [label, response] of [
-      ["tab.accept", "accept"],
-      ["tab.reject", "decline"],
-    ]) {
-      friendship.friendRequests.rows = [friend];
-      friendship.render();
-      if (!full && !friendship.find("Modal").props.visible) {
-        friendship.open();
-        friendship.measure();
-      }
-      action(label)!.props.onPress();
+  assert.equal(friends.friendActions.length, 2);
+  friends.friendRequests.rows = [friend];
+  friends.render();
+  const body = friends.label("friends.requestBody")!;
+  assert.equal(body.props.accessibilityHint, "peopleProfile.view");
+  assert.ok(!nodes(body).some((n) => n.type === "Button"));
+  body.props.onPress();
+  friends.invalidateFriends();
+  body.props.onPress();
+  friends.action("tab.reject")!.props.onPress();
+  assert.deepEqual(friends.routes, [profile]);
+  assert.equal(friends.friendActions.length, 2);
+  assert.deepEqual(friends.opens, []);
+  friends.hooks.unmount();
+}
+
+async function checkHistory(embedded: boolean) {
+  for (const kind of ["friend_accepted", "vault_invite_accepted", "vault_invite_rejected"]) {
+    for (const state of ["current", "invalid", "switch", "unmount"]) {
+      const page = fixture(embedded);
+      page.inbox.page.items = [{ ...notice, kind }];
+      page.render();
+      const press = page.press(notice.body);
+      if (state === "invalid") page.invalidateInbox();
+      if (state === "switch") page.switchAccount();
+      if (state === "unmount") page.hooks.unmount();
+      press();
+      press();
       await settleUI();
-      friendship.render();
-      assert.equal(action(label), undefined, "the resolved request disappears from the inbox");
-      assert.deepEqual(friendship.friendActions.at(-1), [response, friend.id]);
-      assert.deepEqual(friendship.routes, [], "Accept and Reject never navigate to the profile");
+      assert.deepEqual(page.opens, [], "A connection notification never opens a tally");
+      assert.deepEqual(page.routes, state === "current" ? [profile] : []);
+      assert.deepEqual(page.reads, state === "current" ? ["42"] : []);
+      if (state !== "unmount") page.hooks.unmount();
     }
-    friendship.hooks.unmount();
   }
-  for (const switched of [false, true]) {
-    const friendship = fixture();
-    friendship.friendRequests.rows = [friend];
-    friendship.render();
-    const badge = nodes(friendship.bell()).find(
-      (node) => node.type === "Text" && node.props.allowFontScaling === false,
-    )!;
-    assert.equal(
-      badge.props.children,
-      2,
-      "friend requests are counted in the existing inbox badge",
-    );
-    friendship.open();
-    friendship.measure();
-    const card = nodes(friendship.hooks.tree).find(
-      (node) => node.type === "Pressable" && node.props.accessibilityHint === "peopleProfile.view",
-    )!;
-    assert.equal(card.props.accessibilityLabel, "friends.requestBody");
-    assert.ok(
-      !nodes(card).some((node) => node.type === "Button"),
-      "the action buttons are separate tap targets",
-    );
-    card.props.onPress();
-    assert.deepEqual(friendship.routes, [], "profile waits for the notification popup to dismiss");
-    if (switched) friendship.invalidateFriends();
-    friendship.flushTimers();
-    assert.deepEqual(
-      friendship.routes,
-      switched ? [] : [{ pathname: "/people/[accountId]", params: { accountId: "peer-account" } }],
-      "review navigates only to the profile and only while the original account is current",
-    );
-    assert.deepEqual(friendship.opens, [], "friend requests never open a tally");
-    friendship.hooks.unmount();
+  const page = fixture(embedded);
+  page.inbox.page.items = [
+    { ...notice, kind: "entry_accepted", tab_id: "tab", entry_id: "entry", rev: 12 },
+  ];
+  page.render();
+  page.press(notice.body)();
+  await settleUI();
+  assert.equal(page.opens.length, 1);
+  assert.deepEqual(page.opens[0].slice(0, 3), ["tab", "entry", { notificationId: "42", rev: 12 }]);
+  assert.deepEqual(page.reads, ["42"]);
+  page.hooks.unmount();
+  assert.equal(page.opens[0][3](), false, "Switching tabs invalidates delayed tally navigation");
+}
+
+async function main() {
+  for (const embedded of [true, false]) {
+    await checkPage(embedded);
+    await checkRequests(embedded);
+    await checkHistory(embedded);
   }
-  normal.hooks.unmount();
-  reduced.hooks.unmount();
   console.log(
-    "PASS: notification dropdown keeps accelerated edge-to-edge window flags and placement through dismissal; reduced motion, stale measurements/completions, rapid reopening, navigation and unmount guards",
+    "PASS notification tab and standalone inbox: shared source, full history, reminders, requests, clearance, read actions and stale navigation guards",
   );
 }
 void main().catch((error) => {

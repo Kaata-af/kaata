@@ -1136,28 +1136,16 @@ console.log(
   "PASS: quiet closed rows with pending amber dots, colored opened status labels, accessible final states, start-aligned meta, separate 44pt review targets in EN/FA, cancelled rows hidden, floating full-size controls",
 );
 
-// Render the real bell/header against different safe viewports. In particular,
-// the preview must not retain an x-coordinate from the bell or a 380px width cap.
-let viewport = { width: 390, height: 844, fontScale: 1 };
-let insets = { top: 47, bottom: 34, left: 0, right: 0 };
+// Both notification entry points use the same full-width content. Only the
+// standalone route owns its back button, safe area and title.
 mocks.react.useEffect = () => {};
 Object.assign(mocks["react-native"], {
-  Animated: {
-    View: "AnimatedView",
-    Value: class {
-      constructor(_: number) {}
-      setValue(_: number) {}
-    },
-  },
-  Modal: "Modal",
   ScrollView: "ScrollView",
   ActivityIndicator: "ActivityIndicator",
-  useWindowDimensions: () => viewport,
 });
 Object.assign(mocks["../lib/tokens"], { TOUCH_MIN: 44, typography: {}, icon: {} });
-mocks["expo-router"] = { router: { push() {}, back() {} } };
+mocks["expo-router"] = { router: { push() {}, back() {} }, useIsFocused: () => true };
 mocks["react-native-safe-area-context"] = {
-  useSafeAreaInsets: () => insets,
   SafeAreaView: "SafeAreaView",
 };
 mocks["./Toast"] = { useToast: () => ({ push() {} }) };
@@ -1191,32 +1179,22 @@ mocks["../lib/vault-member-invite-intent"] = {
   prepareVaultMemberInviteAcceptance: async () => null,
 };
 mocks["../lib/use-friend-requests"] = { useFriendRequests: emptyRequests };
-const { NotificationBell, FullNotificationInbox } = compile(
+const { useNotificationInbox, FullNotificationInbox } = compile(
   readFileSync(require.resolve("../../components/NotificationInbox"), "utf8"),
 );
-for (const width of [320, 390, 430, 844]) {
-  viewport = { width, height: width === 844 ? 390 : 844, fontScale: 1 };
-  insets = { top: 47, bottom: 34, left: width === 844 ? 47 : 0, right: 0 };
+for (const bottomClearance of [0, 94, 124]) {
   for (const r of [false, true]) {
     rtl = r;
     slots = [];
     cursor = 0;
-    const tree = NotificationBell();
-    const anchor = nodes(tree).find((n) => n.props.ref)!;
-    anchor.props.ref.current = {
-      measureInWindow: (callback: any) => callback(r ? 30 : width - 90, 48, 44, 44),
-    };
-    nodes(tree)
-      .find((n) => n.type === "Pressable")!
-      .props.onPress();
-    cursor = 0;
-    const opened = NotificationBell();
-    const popup = nodes(opened).find((n) => n.props.accessibilityViewIsModal)!;
-    const frame = style(popup.props.style);
-    assert.equal(frame.left, frame.right, "equal margins independent of bell/locale");
-    assert.equal(frame.left, Math.max(12, insets.left + 12, insets.right + 12));
-    assert.equal(frame.width, undefined, "stretch across viewport without fixed width cap");
-    assert.ok(frame.top >= insets.top);
+    const source = useNotificationInbox();
+    const root = FullNotificationInbox({ source, bottomClearance });
+    const page = root.type(root.props);
+    assert.equal(page.type, "ScrollView");
+    assert.equal(style(page.props.style).flex, 1);
+    assert.ok(style(page.props.contentContainerStyle).paddingBottom >= bottomClearance);
+    assert.equal(page.props.scrollIndicatorInsets.bottom, bottomClearance);
+    assert.ok(!nodes(page).some((n) => n.props.children === "inbox.title"));
   }
 }
 mocks["../components/NotificationInbox"] = { FullNotificationInbox: "FullInbox" };
@@ -1237,7 +1215,8 @@ assert.equal(
 );
 slots = [];
 cursor = 0;
-const content = FullNotificationInbox();
+const standalone = FullNotificationInbox();
+const content = standalone.type(standalone.props);
 const renderedContent = content.type(content.props);
 assert.equal(
   nodes(renderedContent).filter((n) => n.type === "Text" && n.props.children === "inbox.title")
@@ -1246,7 +1225,7 @@ assert.equal(
   "page title is not duplicated in the list",
 );
 console.log(
-  "PASS: centered edge-to-edge inbox in EN/FA at 320/390/430/844px, symmetric page header, no duplicate title",
+  "PASS: English and Dari inbox clears the dock, standalone header stays centered with no duplicate title",
 );
 
 // The identity badge stays a fixed centered scalloped glyph, not a menu icon.

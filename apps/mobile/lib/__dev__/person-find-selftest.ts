@@ -739,7 +739,11 @@ const componentMocks: Record<string, any> = {
   Button: { Button: "Button" },
   EmptyState: { EmptyState: "EmptyState" },
   InitialAvatar: { InitialAvatar: "Avatar" },
-  NotificationInbox: { NotificationBell: "Bell" },
+  NotificationInbox: {
+    FullNotificationInbox: "FullInbox",
+    useNotificationInbox: () => ({ count: 5 }),
+  },
+  CashBookPage: { CashBookPage: "CashBookPage" },
   PersonRow: { PersonRow: "PersonRow" },
   HomeBalanceSummary: { HomeBalanceSummary: "HomeBalanceSummary" },
   HomeFriendsSection: { HomeFriendsSection: "HomeFriendsSection" },
@@ -1390,7 +1394,9 @@ async function main() {
     homeRows()
       .filter((row) => row.props.selected)
       .map((row) => row.props.person.id);
-  const goTo = (tab: "add" | "home" | "search" | "transactions" | "dashboard" | "profile") => {
+  const goTo = (
+    tab: "add" | "home" | "search" | "transactions" | "dashboard" | "notifications" | "profile",
+  ) => {
     if (find("HomeFilterPopover")?.props.visible) {
       find("HomeFilterPopover")!.props.onDismiss();
       settleHomeCommit();
@@ -1478,20 +1484,22 @@ async function main() {
       assert.equal(typeof tree.props.onTouchStart, "function");
       tree.props.onTouchStart();
       assert.equal(reviewInteractionCancels, 1, "Any Home touch cancels a pending review");
-      find("Bell")!.props.onOpen();
+      assert.equal(find("HomeTabBar")!.props.notificationCount, 5);
+      goTo("notifications");
       assert.equal(
         reviewInteractionCancels,
         2,
         "Opening notifications cancels reviews even without a touch event",
       );
-      find("Bell")!.props.onVisibilityChange(true);
+      assert.equal(find("FullInbox")!.props.source.count, 5);
+      assert.ok(find("FullInbox")!.props.bottomClearance >= 74);
       await flush();
       assert.equal(
         reviewPromptOptions?.ready,
         false,
         "An already-open notification inbox also blocks newly arriving review opportunities",
       );
-      find("Bell")!.props.onVisibilityChange(false);
+      goTo("home");
       await flush();
       assert.equal(reviewPromptOptions?.ready, true, "Closing the inbox restores Home readiness");
       const beforeCard = reviewInteractionCancels;
@@ -2908,6 +2916,76 @@ async function main() {
       assert.equal(routes.length, 0);
       assert.equal(writes.length, 0);
     }
+
+  // One switcher and picker on every tab. A deliberate switch stays in
+  // context but cannot preserve a search query or bypass a new wallet grant.
+  for (const nextRtl of [false, true]) {
+    fixture(home, "owner", nextRtl);
+    activeVaultsOverride = [
+      { id: "kaata", name: "First", currency: "AFN" },
+      { id: "second-kaata", name: "Second", currency: "AFN" },
+    ];
+    peopleByVault.set("second-kaata", []);
+    await flush();
+    for (const tab of [
+      "home",
+      "add",
+      "profile",
+      "dashboard",
+      "notifications",
+      "transactions",
+      "search",
+    ] as const) {
+      goTo(tab);
+      await flush();
+      const button = () =>
+        find("DashboardPage")?.props.kaataSwitcher ??
+        find("CashBookPage")?.props.kaataSwitcher ??
+        nodes(find("AddPage")?.props.header ?? tree).find(
+          (n) => n.props.testID === "kaata-switcher",
+        );
+      const from: string | null = vaultId;
+      const to: string = from === "kaata" ? "second-kaata" : "kaata";
+      assert.equal(button().props.accessibilityValue.text, from === "kaata" ? "First" : "Second");
+      if (tab === "search") await changeHomeQuery("Ahmad");
+      button().props.onPress();
+      await flush();
+      const picker = find("VaultPicker")!.props;
+      assert.ok(picker.visible, tab);
+      assert.equal(picker.activeVaultId, from);
+      picker.onDismiss();
+      await picker.onSelectVault(to);
+      await flush();
+      assert.equal(vaultId, to);
+      assert.equal(find("HomeTabBar")!.props.active, tab);
+      assert.equal(button().props.accessibilityValue.text, to === "kaata" ? "First" : "Second");
+      if (tab === "search") assert.equal(homeInput().props.value, "");
+    }
+    goTo("transactions");
+    find("CashBookPage")!.props.kaataSwitcher.props.onPress();
+    await flush();
+    const picker = find("VaultPicker")!.props;
+    picker.onDismiss();
+    transactionAccess = false;
+    await picker.onSelectVault("kaata");
+    await flush();
+    assert.equal(find("HomeTabBar")!.props.active, "home");
+    assert.ok(!find("CashBookPage"));
+    assert.ok(!find("HomeTabBar")!.props.showTransactions);
+  }
+
+  // A notice can switch the active Kaata before its guarded route opens.
+  fixture(home, "owner");
+  await flush();
+  goTo("notifications");
+  vaultId = "second-kaata";
+  dirty = true;
+  await flush();
+  assert.ok(find("FullInbox"), "Changing the vault cannot cancel a pending notification link");
+  ledgerEvents.emitLedgerApplied(vaultId, "remote");
+  await runTimers();
+  await flush();
+  assert.equal(find("HomeTabBar")!.props.active, "notifications");
 
   // The all-Kaata scope is explicit, gated and local. The same input stays
   // mounted and a search never activates a different Kaata by itself.
