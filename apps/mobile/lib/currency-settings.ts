@@ -1,5 +1,7 @@
 import { isValidCurrencyCode } from "./currency-scope";
 
+export const MAX_ENABLED_CURRENCIES = 64;
+
 /** The setting is a small, nonempty set. Raw JSON stays signed and synced. */
 export function parseEnabledCurrencies(value: unknown): string[] | null {
   let parsed = value;
@@ -10,7 +12,8 @@ export function parseEnabledCurrencies(value: unknown): string[] | null {
       return null;
     }
   }
-  if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 64) return null;
+  if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > MAX_ENABLED_CURRENCIES)
+    return null;
   if (!parsed.every(isValidCurrencyCode) || new Set(parsed).size !== parsed.length) return null;
   return [...parsed];
 }

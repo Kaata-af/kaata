@@ -294,6 +294,7 @@ function fixture() {
     { __DEV__: false },
   );
   const Sheet = compileUI("../../components/EnabledCurrenciesSheet", {
+    "../lib/currency-settings": settings,
     react: { ...sheetHooks.react, memo },
     "@expo/vector-icons": { Ionicons: "Ionicons" },
     "react/jsx-runtime": { jsx, jsxs: jsx },

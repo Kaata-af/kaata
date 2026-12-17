@@ -46,6 +46,16 @@ function fixture(
       writes.push({ sql, params });
     },
   };
+  const currency = {
+    CURRENCIES: currencies,
+    DEFAULT_CURRENCY: "AFN",
+    getCurrencyName: (code: string) => {
+      currencyNameReads++;
+      return `${locale}:name:${code}`;
+    },
+    getCurrencyLabel: (code: string) => code,
+    currencyNeedsPrecisionHint: (code: string) => code === "KWD",
+  };
   const Screen = compileUI("../../app/vault/new", {
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx },
@@ -76,16 +86,13 @@ function fixture(
       useToast: () => ({ push: (...args: unknown[]) => toasts.push(args) }),
     },
     "../../lib/colors": { colors: {} },
-    "../../lib/currency": {
-      CURRENCIES: currencies,
-      DEFAULT_CURRENCY: "AFN",
-      getCurrencyName: (code: string) => {
-        currencyNameReads++;
-        return `${locale}:name:${code}`;
-      },
-      getCurrencyLabel: (code: string) => code,
-      currencyNeedsPrecisionHint: (code: string) => code === "KWD",
-    },
+    "../../lib/currency": currency,
+    "../../lib/use-initial-currencies": compileUI("../use-initial-currencies", {
+      react: hooks.react,
+      "./currency": currency,
+      "./i18n": { getLocale: () => locale },
+      "./currency-settings": require("../currency-settings"),
+    }),
     "../../lib/db-tx": {
       ACTIVE_VAULT_META_KEY: "active_vault_id",
       getDb: async () => tx,

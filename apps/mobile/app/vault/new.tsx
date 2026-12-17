@@ -26,7 +26,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Crypto from "expo-crypto";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -43,13 +43,8 @@ import { EnabledCurrenciesSheet } from "../../components/EnabledCurrenciesSheet"
 import { NavRow, ScreenHeader } from "../../components/SettingsScreen";
 import { useToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
-import {
-  CURRENCIES,
-  DEFAULT_CURRENCY,
-  currencyNeedsPrecisionHint,
-  getCurrencyName,
-  getCurrencyLabel,
-} from "../../lib/currency";
+import { currencyNeedsPrecisionHint, getCurrencyLabel } from "../../lib/currency";
+import { useInitialCurrencies } from "../../lib/use-initial-currencies";
 import {
   ACTIVE_VAULT_META_KEY,
   getDb,
@@ -61,7 +56,7 @@ import {
 import { getAppMeta, getLocalSelf, setAppMeta } from "../../lib/db";
 import { bidiIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { appendShopProfileUpdated } from "../../lib/event-log";
-import { getLocale, isPlaceholderSelfName, t } from "../../lib/i18n";
+import { isPlaceholderSelfName, t } from "../../lib/i18n";
 import { ensureDeviceKey, getDevicePubkey } from "../../lib/mesh/device-key";
 import { gutter, icon, radius, space, typography } from "../../lib/tokens";
 import { buildLocalAccountId } from "../../lib/trust/account-id";
@@ -72,22 +67,11 @@ import {
 } from "../../lib/vault-initial-currencies";
 
 const NAME_MAX = 50;
-type CurrencyDraft = { currency: string; enabledCurrencies: string[] };
 
 export default function VaultNewScreen() {
   const router = useRouter();
   const toast = useToast();
   const isRTL = useIsRTL();
-  const locale = getLocale();
-  const currencyOptions = useMemo(
-    () =>
-      CURRENCIES.map((item) => ({
-        code: item.code,
-        label: getCurrencyName(item.code),
-        symbol: item.symbol,
-      })),
-    [locale],
-  );
 
   // UX-fix #1 (Phase 7 finalize): /vault/new?forced=1 is the
   // archive-the-last-vault forced-create entry point. In that mode the
@@ -101,25 +85,7 @@ export default function VaultNewScreen() {
 
   const [shopName, setShopName] = useState("");
   const [selfName, setSelfName] = useState("");
-  const [currency, setCurrency] = useState<string>(DEFAULT_CURRENCY);
-  const [enabledCurrencies, setEnabledCurrencies] = useState<string[]>([DEFAULT_CURRENCY]);
-  const [enabledDraft, setEnabledDraft] = useState<CurrencyDraft | null>(null);
-  const enabledDraftRef = useRef<CurrencyDraft | null>(null);
-  const picker = useRef<{ kind: "enabled" | null; version: number }>({
-    kind: null,
-    version: 0,
-  });
   const mounted = useRef(true);
-  // Mutual-tab handoff (docs/mutual-tab-design.md §4.4, D9): app/t/[token].tsx
-  // sends a user with no kaata in the tab's currency here with
-  // pending_tab_token AND pending_tab_currency armed. The row is preset to that
-  // currency — the kaata they came to make is exactly one in it, and the AFN
-  // default here used to mint the wrong kaata and bounce them straight back
-  // to the same prompt. The row stays changeable; a pick made before the read
-  // resolves wins (currencyDirtyRef), and the hint below the row names the
-  // shared account only while the row still shows its currency.
-  const [presetCurrency, setPresetCurrency] = useState<string | null>(null);
-  const currencyDirtyRef = useRef(false);
   const [creating, setCreating] = useState(false);
   // Synchronous re-entry guard — `creating` state can't stop a same-frame
   // double-tap (setState is async); see entry/new.tsx. Without it a
@@ -130,39 +96,24 @@ export default function VaultNewScreen() {
   // The Button's disabled-on-empty rule still guards the happy path; the
   // inline error is the "tell me why nothing happened" affordance.
   const [nameError, setNameError] = useState<string | null>(null);
-  const form = useRef({ shopName, currency, enabledCurrencies });
-  form.current = { shopName, currency, enabledCurrencies };
-
+  const nameRef = useRef(shopName);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      picker.current = { kind: null, version: picker.current.version + 1 };
     };
   }, []);
 
-  const canEdit = () => mounted.current && !creatingRef.current;
-  const pickerVersion = picker.current.version;
-  const isCurrentPicker = (version: number) =>
-    canEdit() && picker.current.kind === "enabled" && picker.current.version === version;
-  const openPicker = () => {
-    if (!canEdit()) return;
-    Keyboard.dismiss();
-    currencyDirtyRef.current = true;
-    picker.current = { kind: "enabled", version: picker.current.version + 1 };
-    const draft = {
-      currency: form.current.currency,
-      enabledCurrencies: [...form.current.enabledCurrencies],
-    };
-    enabledDraftRef.current = draft;
-    setEnabledDraft(draft);
-  };
-  const dismissPicker = (version: number) => {
-    if (!isCurrentPicker(version)) return;
-    picker.current = { kind: null, version: picker.current.version + 1 };
-    enabledDraftRef.current = null;
-    setEnabledDraft(null);
-  };
+  const canEdit = useCallback(() => mounted.current && !creatingRef.current, []);
+  const {
+    saved: { currency, enabledCurrencies },
+    presetCurrency,
+    preset,
+    open,
+    dismissIfOpen,
+    forCreation,
+    sheet,
+  } = useInitialCurrencies(canEdit);
 
   // Snapshot account presence at mount-time so the local-only hint and the
   // server-POST gate don't flicker if a sign-in completes mid-form (vanishingly
@@ -195,12 +146,7 @@ export default function VaultNewScreen() {
           getAppMeta("pending_tab_token"),
           getAppMeta("pending_tab_currency"),
         ]);
-        if (cancelled || !pendingTab || !code || currencyDirtyRef.current) return;
-        if (!CURRENCIES.some((c) => c.code === code)) return;
-        form.current = { ...form.current, currency: code, enabledCurrencies: [code] };
-        setCurrency(code);
-        setEnabledCurrencies([code]);
-        setPresetCurrency(code);
+        if (!cancelled && pendingTab && code) preset([code]);
       } catch (err) {
         // Best effort: a failed read just keeps the default currency.
         console.warn("[vault/new] pending tab currency read failed", err);
@@ -209,13 +155,13 @@ export default function VaultNewScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [preset]);
 
   async function onCreate() {
-    if (!canEdit() || picker.current.kind !== null) return;
-    currencyDirtyRef.current = true;
-    const { shopName, currency, enabledCurrencies } = form.current;
-    const trimmedShop = shopName.trim();
+    const selection = forCreation();
+    if (!selection) return;
+    const { currency, enabledCurrencies } = selection;
+    const trimmedShop = nameRef.current.trim();
     // Phase 7 D-VAULT-NAME-REQUIRED: name is required. The Button is
     // disabled-on-empty (happy path), but if a future refactor drops
     // that rule the inline error surfaces and we still refuse to INSERT
@@ -503,7 +449,7 @@ export default function VaultNewScreen() {
           forced
             ? null
             : () => {
-                if (canEdit()) router.back();
+                if (canEdit() && !dismissIfOpen()) router.back();
               }
         }
         isRTL={isRTL}
@@ -533,12 +479,12 @@ export default function VaultNewScreen() {
               }
               onChangeText={(s) => {
                 if (!canEdit()) return;
-                form.current = { ...form.current, shopName: s };
+                nameRef.current = s;
                 setShopName(s);
                 if (nameError) setNameError(null);
               }}
               onBlur={() => {
-                if (canEdit() && !form.current.shopName.trim()) {
+                if (canEdit() && !nameRef.current.trim()) {
                   setNameError(t("vaultNew.name.required"));
                 }
               }}
@@ -557,7 +503,9 @@ export default function VaultNewScreen() {
               currencySummary,
               ...enabledCurrencies.map((code) => bidiIsolate(getCurrencyLabel(code))),
             ].join(", ")}
-            onPress={openPicker}
+            onPress={() => {
+              if (open()) Keyboard.dismiss();
+            }}
             disabled={creating}
             isRTL={isRTL}
             isLast
@@ -572,7 +520,7 @@ export default function VaultNewScreen() {
                 ? t("tab.join.currencyPreset", { currency: bidiIsolate(presetCurrency) })
                 : t("vaultNew.currency.hint")}
             </Text>
-            {currencyNeedsPrecisionHint(currency) ? (
+            {enabledCurrencies.some(currencyNeedsPrecisionHint) ? (
               <Text style={[styles.fieldHint, textDir(isRTL)]}>{t("currency.precisionHint")}</Text>
             ) : null}
 
@@ -605,48 +553,7 @@ export default function VaultNewScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <EnabledCurrenciesSheet
-        visible={enabledDraft !== null}
-        options={currencyOptions}
-        selected={enabledDraft?.enabledCurrencies ?? enabledCurrencies}
-        defaultCurrency={enabledDraft?.currency ?? currency}
-        onSetDefault={(code) => {
-          if (!isCurrentPicker(pickerVersion)) return;
-          const draft = enabledDraftRef.current;
-          if (!draft || !draft.enabledCurrencies.includes(code)) return;
-          const next = { ...draft, currency: code };
-          enabledDraftRef.current = next;
-          setEnabledDraft(next);
-        }}
-        onToggle={(code) => {
-          if (!isCurrentPicker(pickerVersion) || !CURRENCIES.some((item) => item.code === code))
-            return;
-          const draft = enabledDraftRef.current;
-          if (!draft || code === draft.currency) return;
-          if (!draft.enabledCurrencies.includes(code) && draft.enabledCurrencies.length >= 64)
-            return;
-          const next = {
-            ...draft,
-            enabledCurrencies: draft.enabledCurrencies.includes(code)
-              ? draft.enabledCurrencies.filter((item) => item !== code)
-              : [...draft.enabledCurrencies, code],
-          };
-          enabledDraftRef.current = next;
-          setEnabledDraft(next);
-        }}
-        onSave={() => {
-          if (!isCurrentPicker(pickerVersion) || !enabledDraftRef.current) return;
-          const draft = enabledDraftRef.current;
-          const enabled = validateInitialVaultCurrencies(draft.currency, draft.enabledCurrencies);
-          form.current = { ...form.current, currency: draft.currency, enabledCurrencies: enabled };
-          setCurrency(draft.currency);
-          setEnabledCurrencies(enabled);
-          dismissPicker(pickerVersion);
-        }}
-        onDismiss={() => dismissPicker(pickerVersion)}
-        saving={creating}
-        isRTL={isRTL}
-      />
+      <EnabledCurrenciesSheet {...sheet} saving={creating} isRTL={isRTL} />
     </SafeAreaView>
   );
 }

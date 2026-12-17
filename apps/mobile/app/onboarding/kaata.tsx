@@ -22,15 +22,11 @@ import {
   OnboardingIntro,
   onboardingStyles,
 } from "../../components/Onboarding";
-import { CurrencyPickerSheet } from "../../components/CurrencyPickerSheet";
+import { EnabledCurrenciesSheet } from "../../components/EnabledCurrenciesSheet";
 import { getSessionJWT, updateAccountPhone } from "../../lib/auth";
 import { colors } from "../../lib/colors";
-import {
-  CURRENCIES,
-  DEFAULT_CURRENCY,
-  currencyNeedsPrecisionHint,
-  getCurrencyName,
-} from "../../lib/currency";
+import { currencyNeedsPrecisionHint, getCurrencyLabel } from "../../lib/currency";
+import { useInitialCurrencies } from "../../lib/use-initial-currencies";
 import { createSelfProfile, getAppMeta, setAppMeta } from "../../lib/db";
 import { bidiIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { EventSigningUnavailableError } from "../../lib/event-log";
@@ -43,7 +39,7 @@ import { useOnboardingKeyboardScroll } from "../../lib/use-onboarding-keyboard-s
 // Onboarding final step — create the shopkeeper's first kaata (their shop's
 // ledger book). The personal-profile step (name + phone) stashed those values
 // in app_meta and advanced onboarding_step to 'kaata'; here we collect the
-// SHOP name + currency and create the self and its first kaata together,
+// SHOP name + currencies and create the self and its first kaata together,
 // which atomically writes the local-self user AND mints the default vault.
 //
 // Why self-creation is DEFERRED to this screen (not done on the profile step):
@@ -66,26 +62,7 @@ export default function OnboardingKaataScreen() {
   const isRTL = useIsRTL();
 
   const [shopName, setShopName] = useState("");
-  const [currency, setCurrency] = useState<string>(DEFAULT_CURRENCY);
-  const currencyRef = useRef<string>(DEFAULT_CURRENCY);
-  const picker = useRef({
-    open: false,
-    version: 0,
-  });
-  const pickerRequest = picker.current.version;
   const mounted = useRef(true);
-  // The field opens the same picker used when editing a kaata.
-  const [currencySheetVisible, setCurrencySheetVisible] = useState(false);
-  // Mutual-tab handoff (docs/mutual-tab-design.md §4.4, D9): a link followed
-  // before this install had a kaata stashed pending_tab_token (app/t/[token])
-  // and sent the user through onboarding; THIS is the screen that mints the
-  // kaata the tab will join, so it should be minted in the tab's currency
-  // rather than the AFN default that bounced the user straight back to "you
-  // need a USD kaata". Preset from the background read below; the row stays
-  // changeable, a pick made before it resolves wins (currencyDirtyRef), and
-  // the hint names the shared account only while the row shows its currency.
-  const [presetCurrency, setPresetCurrency] = useState<string | null>(null);
-  const currencyDirtyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -105,29 +82,19 @@ export default function OnboardingKaataScreen() {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      picker.current = { open: false, version: picker.current.version + 1 };
     };
   }, []);
-  const commitCurrency = (code: string) => {
-    currencyRef.current = code;
-    setCurrency(code);
-  };
-  const closeCurrencyPicker = useCallback(() => {
-    picker.current = { open: false, version: picker.current.version + 1 };
-    setCurrencySheetVisible(false);
-  }, []);
-  const openCurrencyPicker = () => {
-    if (!mounted.current || savingRef.current) return;
-    currencyDirtyRef.current = true;
-    picker.current = { open: true, version: picker.current.version + 1 };
-    setCurrencySheetVisible(true);
-    Keyboard.dismiss();
-  };
-  const currentPicker = () =>
-    mounted.current &&
-    !savingRef.current &&
-    picker.current.open &&
-    picker.current.version === pickerRequest;
+  const canEdit = useCallback(() => mounted.current && !savingRef.current, []);
+  const {
+    saved: { currency, enabledCurrencies },
+    presetCurrency,
+    canPreset,
+    preset,
+    open,
+    dismissIfOpen,
+    forCreation,
+    sheet,
+  } = useInitialCurrencies(canEdit);
 
   useEffect(() => {
     let alive = true;
@@ -157,29 +124,22 @@ export default function OnboardingKaataScreen() {
   // it without a second round trip.
   useEffect(() => {
     let cancelled = false;
-    const canPreset = () =>
-      !cancelled && mounted.current && !savingRef.current && !currencyDirtyRef.current;
+    const current = () => !cancelled && canPreset();
     void (async () => {
       try {
         const token = await getAppMeta("pending_tab_token");
-        if (!token || !canPreset()) return;
+        if (!token || !current()) return;
         const stashed = await getAppMeta("pending_tab_currency");
-        if (!canPreset()) return;
-        if (stashed && CURRENCIES.some((c) => c.code === stashed)) {
-          commitCurrency(stashed);
-          setPresetCurrency(stashed);
-        }
-        if (!(await getSessionJWT()) || !canPreset()) return;
+        if (!current()) return;
+        if (stashed) preset([stashed]);
+        if (!(await getSessionJWT()) || !current()) return;
         const invitation = await fetchSharedInvitation(token);
-        const code =
-          invitation.kind === "group" ? invitation.group.currencies[0] : invitation.tab.currency;
-        if (!canPreset()) return;
-        if (!code) return;
-        if (!CURRENCIES.some((c) => c.code === code)) return;
-        await setAppMeta("pending_tab_currency", code);
-        if (!canPreset()) return;
-        commitCurrency(code);
-        setPresetCurrency(code);
+        if (!current()) return;
+        const codes =
+          invitation.kind === "group" ? invitation.group.currencies : [invitation.tab.currency];
+        // The single-code handoff remains compatible with older clients.
+        const code = preset(codes);
+        if (code) await setAppMeta("pending_tab_currency", code);
       } catch (err) {
         console.warn("[onboarding/kaata] pending tab preview failed", err);
       }
@@ -187,7 +147,7 @@ export default function OnboardingKaataScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canPreset, preset]);
 
   // A missing or invalid draft returns to the profile form for correction.
   useEffect(() => {
@@ -205,19 +165,17 @@ export default function OnboardingKaataScreen() {
   // needs its few seconds of screen time before the naming happens.)
 
   async function onCreate() {
-    if (!mounted.current || savingRef.current) return;
+    if (!canEdit() || !selfName || !selfPhone) return;
     const trimmedShop = shopName.trim();
     if (!trimmedShop) {
       setNameError(t("onboardingKaata.name.required"));
       shopRef.current?.focus();
       return;
     }
-    if (!selfName || !selfPhone) return;
+    const selection = forCreation();
+    if (!selection) return;
     setNameError(null);
     savingRef.current = true;
-    currencyDirtyRef.current = true;
-    closeCurrencyPicker();
-    const selectedCurrency = currencyRef.current;
     setSubmitError(null);
     setBusy(true);
     try {
@@ -225,7 +183,13 @@ export default function OnboardingKaataScreen() {
       // anchor, shop_profile, genesis vault_member_added event). This is what
       // flips hasOnboarded true, so it must succeed BEFORE we mark onboarding
       // done + navigate home.
-      await createSelfProfile(selfName, trimmedShop, selfPhone, selectedCurrency);
+      await createSelfProfile(
+        selfName,
+        trimmedShop,
+        selfPhone,
+        selection.currency,
+        selection.enabledCurrencies,
+      );
       if (!mounted.current) return;
       // Best-effort: back the phone up to the account so it survives a
       // reinstall (signed-in only; no-op offline). Lives here, not on the
@@ -263,14 +227,10 @@ export default function OnboardingKaataScreen() {
 
   const onBack = useCallback(async () => {
     if (!mounted.current || savingRef.current) return;
-    if (picker.current.open) {
-      closeCurrencyPicker();
-      return;
-    }
+    if (dismissIfOpen()) return;
     savingRef.current = true;
     setBusy(true);
     setSubmitError(null);
-    closeCurrencyPicker();
     Keyboard.dismiss();
     // Step back to the profile form. The stashed name/phone stay in app_meta
     // (harmless) and are overwritten when the user submits profile again.
@@ -285,7 +245,7 @@ export default function OnboardingKaataScreen() {
       setBusy(false);
       setSubmitError(t("entry.saveFailed"));
     }
-  }, [router, closeCurrencyPicker]);
+  }, [router, dismissIfOpen]);
 
   useFocusEffect(
     useCallback(() => {
@@ -297,11 +257,13 @@ export default function OnboardingKaataScreen() {
     }, [onBack]),
   );
 
-  // Same trailing composition as vault/settings.tsx's currency row: symbol +
-  // localized name, so "₨  Pakistani Rupee" reads to someone who doesn't know
-  // the ISO codes. Built here (not in a memo) — it's two lookups per render.
-  const currencyValue =
-    `${CURRENCIES.find((c) => c.code === currency)?.symbol ?? ""}  ${getCurrencyName(currency)}`.trim();
+  const currencyTitle = t("vaultSettings.currencies.label");
+  const currencySummary = t("vaultSettings.currencies.defaultSummary", {
+    currency: bidiIsolate(getCurrencyLabel(currency)),
+  });
+  const currencyCount = t("vaultSettings.currencies.selectedCount", {
+    count: enabledCurrencies.length,
+  });
 
   return (
     <SafeAreaView style={onboardingStyles.screen}>
@@ -349,14 +311,19 @@ export default function OnboardingKaataScreen() {
           />
 
           <View>
-            <Text style={[styles.fieldLabel, textDir(isRTL)]}>
-              {t("onboardingKaata.currency.label")}
-            </Text>
+            <Text style={[styles.fieldLabel, textDir(isRTL)]}>{currencyTitle}</Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${t("onboardingKaata.currency.label")}: ${currencyValue}`}
-              accessibilityState={{ disabled: busy, expanded: currencySheetVisible }}
-              onPress={openCurrencyPicker}
+              accessibilityLabel={[
+                currencyTitle,
+                currencyCount,
+                currencySummary,
+                ...enabledCurrencies.map((code) => bidiIsolate(getCurrencyLabel(code))),
+              ].join(", ")}
+              accessibilityState={{ disabled: busy, expanded: sheet.visible }}
+              onPress={() => {
+                if (open()) Keyboard.dismiss();
+              }}
               disabled={busy}
               style={({ pressed }) => [
                 styles.currencyField,
@@ -365,7 +332,8 @@ export default function OnboardingKaataScreen() {
                 busy && styles.disabled,
               ]}
             >
-              <Text style={[styles.currencyValue, textDir(isRTL)]}>{currencyValue}</Text>
+              <Text style={[styles.currencyValue, textDir(isRTL)]}>{currencySummary}</Text>
+              <Text style={[styles.currencyCount, textDir(isRTL)]}>{currencyCount}</Text>
               <Ionicons name="chevron-down" size={icon.trailing} color={colors.textSubtle} />
             </Pressable>
             {/* ONE hint under the row: the shared-account line replaces the
@@ -374,9 +342,9 @@ export default function OnboardingKaataScreen() {
             <Text style={[styles.fieldHint, textDir(isRTL)]}>
               {presetCurrency && currency === presetCurrency
                 ? t("tab.join.currencyPreset", { currency: bidiIsolate(presetCurrency) })
-                : t("onboardingKaata.currency.hint")}
+                : t("vaultNew.currency.hint")}
             </Text>
-            {currencyNeedsPrecisionHint(currency) ? (
+            {enabledCurrencies.some(currencyNeedsPrecisionHint) ? (
               <Text style={[styles.fieldHint, textDir(isRTL)]}>{t("currency.precisionHint")}</Text>
             ) : null}
           </View>
@@ -391,28 +359,13 @@ export default function OnboardingKaataScreen() {
           <OnboardingAction
             label={t("onboardingKaata.submit")}
             onPress={onCreate}
-            disabled={busy || shopName.trim().length === 0}
+            disabled={busy || !selfName || !selfPhone || shopName.trim().length === 0}
             loading={busy}
           />
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* Currency picker — same sheet, same option list and same selection tick
-          as /vault/new and vault/settings. */}
-      <CurrencyPickerSheet
-        visible={currencySheetVisible}
-        title={t("onboardingKaata.currency.label")}
-        disabled={busy}
-        selectedCode={currency}
-        onSelect={(code) => {
-          if (!currentPicker() || !CURRENCIES.some((option) => option.code === code)) return;
-          commitCurrency(code);
-          closeCurrencyPicker();
-        }}
-        onDismiss={() => {
-          if (currentPicker()) closeCurrencyPicker();
-        }}
-      />
+      <EnabledCurrenciesSheet {...sheet} saving={busy} isRTL={isRTL} />
     </SafeAreaView>
   );
 }
@@ -442,6 +395,7 @@ const styles = StyleSheet.create({
     color: colors.textEmphasis,
     flex: 1,
   },
+  currencyCount: { ...typography.bodySm, color: colors.textSubtle, flexShrink: 1 },
   disabled: { opacity: 0.5 },
   fieldHint: { ...typography.hint, color: colors.textSubtle, marginTop: 8 },
   actionSpace: { height: 28 },

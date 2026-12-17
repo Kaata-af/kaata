@@ -458,9 +458,6 @@ const en = {
   "onboardingKaata.name.label": "Kaata name",
   "onboardingKaata.name.placeholder": "Ahmad Grocery Store",
   "onboardingKaata.name.required": "Please name your kaata",
-  "onboardingKaata.currency.label": "Currency",
-  "onboardingKaata.currency.hint":
-    "Default currency for new tallies. You can use other currencies in this Kaata.",
   "onboardingKaata.submit": "Create my kaata",
 
   // Quiet confirmation after the first kaata is created, with one next step.
@@ -1893,7 +1890,7 @@ const en = {
   "vaultNew.name.required": "Name is required",
   "vaultNew.currency.label": "Default currency",
   "vaultNew.currency.hint":
-    "Default currency for new tallies. Other currencies have separate balances in the same Kaata.",
+    "Choose one or more currencies. Star the default for new tallies.",
   "vaultNew.localOnlyHint":
     "You are not signed in. This Kaata will live only on this phone until you sign in.",
   "vaultNew.submit": "Create Kaata",
@@ -3382,9 +3379,6 @@ const fa: Partial<Record<Key, string>> = {
   "onboardingKaata.name.label": "نام کاتا",
   "onboardingKaata.name.placeholder": "خوراکه فروشی احمد",
   "onboardingKaata.name.required": "لطفاً برای کاتای‌تان نام بگذارید",
-  "onboardingKaata.currency.label": "ارز",
-  "onboardingKaata.currency.hint":
-    "ارز پیش‌فرض ثبت‌های تازه. در همین کاتا از ارزهای دیگر هم استفاده کرده می‌توانید.",
   "onboardingKaata.submit": "ساختن کاتا",
 
   // Onboarding completion (success screen)
@@ -4667,7 +4661,7 @@ const fa: Partial<Record<Key, string>> = {
   "vaultNew.name.required": "نام لازم است",
   "vaultNew.currency.label": "ارز پیش‌فرض",
   "vaultNew.currency.hint":
-    "ارز پیش‌فرض ثبت‌های تازه. بیلانس ارزهای دیگر در همین کاتا جدا نگه‌داری می‌شود.",
+    "یک یا چند ارز را انتخاب کنید. برای تعیین ارز پیش‌فرض ثبت‌های تازه، ستاره را بزنید.",
   "vaultNew.localOnlyHint": "وارد نشده‌اید. این کاتا فقط روی همین تلفون می‌ماند تا وقتی وارد شوید.",
   "vaultNew.submit": "ایجاد کاتا",
   "vaultNew.created": "{name} ایجاد شد",
@@ -5855,9 +5849,6 @@ const ps: Record<Key, string> = {
   "onboardingKaata.name.label": "د کاټې نوم",
   "onboardingKaata.name.placeholder": "د احمد خوراکي توکو دوکان",
   "onboardingKaata.name.required": "خپلې کاټې ته نوم ورکړئ",
-  "onboardingKaata.currency.label": "اسعار",
-  "onboardingKaata.currency.hint":
-    "د نویو راکړو ورکړو اصلي اسعار. په همدې کاټه کې نور اسعار هم کارولی شئ.",
   "onboardingKaata.submit": "زما کاټه جوړه کړئ",
   "onboardingSuccess.title": "ستاسې کاټه چمتو ده",
   "onboardingSuccess.body":
@@ -7824,7 +7815,7 @@ const ps: Record<Key, string> = {
   "vaultNew.name.required": "نوم اړین دی",
   "vaultNew.currency.label": "اصلي اسعار",
   "vaultNew.currency.hint":
-    "د نویو راکړو ورکړو اصلي اسعار. په همدې کاټه کې د نورو اسعارو بیلانسونه جلا ساتل کېږي.",
+    "یو یا څو اسعار وټاکئ. د نویو راکړو ورکړو د اصلي اسعارو ټاکلو لپاره پر ستوري ټک وکړئ.",
   "vaultNew.localOnlyHint":
     "حساب ته نه یاست ننوتلي. تر ننوتلو پورې به دا کاټه یوازې په دې ټیلیفون کې وي.",
   "vaultNew.submit": "کاټه جوړه کړئ",

@@ -24,6 +24,7 @@ import { fonts } from "../lib/fonts";
 import { ltrIsolate, rowDir, textDir } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import { searchCurrencies } from "../lib/currency-catalog";
+import { MAX_ENABLED_CURRENCIES } from "../lib/currency-settings";
 import { icon } from "../lib/tokens";
 import {
   SETTINGS_ROW_MIN_HEIGHT,
@@ -31,7 +32,6 @@ import {
   SETTINGS_SHEET_TOP_RADIUS,
 } from "../lib/design-tokens";
 
-const MAX_ENABLED_CURRENCIES = 64;
 type CurrencyOption = { code: string; label: string; symbol: string };
 const currencyKey = (option: CurrencyOption) => option.code;
 

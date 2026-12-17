@@ -341,6 +341,22 @@ function compileModule(path: string, required: (name: string) => unknown): any {
   return exports;
 }
 
+function currencyReader(dbTx: { getDb: () => Promise<unknown> }, historical: string[] = []) {
+  return compileUI("../currency", {
+    "./db": {
+      getAppMeta: async () => null,
+      setAppMeta: async () => {},
+      listLedgerCurrencies: async () => historical,
+    },
+    "./db-tx": dbTx,
+    "./i18n": { getLocale: () => "en" },
+    react: {},
+    "./currency-scope": require("../currency-scope"),
+    "./currency-settings": require("../currency-settings"),
+    "./currency-catalog": require("../currency-catalog"),
+  }) as typeof import("../currency");
+}
+
 async function main() {
   await billLinkSettings();
   await billMessageSettings();
@@ -448,6 +464,29 @@ async function main() {
     );
     assert.equal(genesis.account_id, "account-owner");
     f.sql.close();
+  }
+  {
+    const f = fixture();
+    f.account("account-owner");
+    const selected = ["AFN", "USD", "IRT"];
+    await f.create("Owner", "Shop", null, "USD", selected);
+    const id = f.counts().cachedVault;
+    assert.ok(id);
+    const data = f.sql.serialize();
+    f.sql.close();
+    const reopened = new Database(data);
+    try {
+      const currency = currencyReader({
+        getDb: async () => ({
+          getFirstAsync: async (query: string, ...args: unknown[]) =>
+            reopened.prepare(query).get(...args) ?? null,
+        }),
+      });
+      assert.equal(await currency.getDefaultEntryCurrency(id), "USD");
+      assert.deepEqual(await currency.getEnabledCurrencies(id), selected);
+    } finally {
+      reopened.close();
+    }
   }
   for (const failure of ["setting", "signer", "account"] as const) {
     const f = fixture();
@@ -1262,19 +1301,7 @@ async function snapshotCurrencyRecovery() {
     assert.equal(historical.currency, "USD");
     assert.equal(historical.created_at, 1000);
     assert.equal(JSON.parse(historical.field_hlcs).recorded_at_ms.pms, 2000);
-    const currency = compileUI("../currency", {
-      "./db": {
-        getAppMeta: async () => null,
-        setAppMeta: async () => {},
-        listLedgerCurrencies: async () => ["AFN", "EUR", "USD"],
-      },
-      "./db-tx": dbTx,
-      "./i18n": { getLocale: () => "en" },
-      react: {},
-      "./currency-scope": require("../currency-scope"),
-      "./currency-settings": require("../currency-settings"),
-      "./currency-catalog": require("../currency-catalog"),
-    });
+    const currency = currencyReader(dbTx, ["AFN", "EUR", "USD"]);
     assert.deepEqual(
       await currency.getEnabledCurrencies(vault.id),
       ["AFN", "EUR"],

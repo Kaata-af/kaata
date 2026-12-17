@@ -2,6 +2,7 @@
 // boundaries only. No account, database, network or build is touched.
 import assert from "node:assert/strict";
 import { colors } from "../colors";
+import { CURRENCIES } from "../currency-catalog";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const phone = compileUI("../phone", {
@@ -272,7 +273,12 @@ function kaataFixture(
   } = {},
 ) {
   const hooks = uiHooks();
-  const { ui, direction, i18n } = presentation(options.rtl ?? false);
+  const { ui, direction } = presentation(options.rtl ?? false);
+  const i18n = {
+    getLocale: () => (options.rtl ? "fa" : "en"),
+    t: (key: string, values?: Record<string, string | number>) =>
+      values ? `${key} ${Object.values(values).join(" ")}` : key,
+  };
   const handlers = new Set<() => boolean>();
   const routes: unknown[] = [];
   const creations: unknown[][] = [];
@@ -290,6 +296,13 @@ function kaataFixture(
   const accountPhones: unknown[] = [];
   let failBack = false;
   const router = { replace: (route: unknown) => routes.push(route) };
+  const currency = {
+    CURRENCIES,
+    DEFAULT_CURRENCY: "AFN",
+    getCurrencyName: (code: string) => code,
+    getCurrencyLabel: (code: string) => code,
+    currencyNeedsPrecisionHint: (code: string) => code === "KWD",
+  };
   const Screen = compileUI("../../app/onboarding/kaata", {
     "react/jsx-runtime": jsxRuntime,
     react: hooks.react,
@@ -314,9 +327,9 @@ function kaataFixture(
     "react-native-safe-area-context": { SafeAreaView: "SafeArea" },
     "../../components/Onboarding": ui,
     "../../components/FormField": { FormField: "FormField" },
-    "../../components/CurrencyPickerSheet": { CurrencyPickerSheet: "CurrencyPickerSheet" },
+    "../../components/EnabledCurrenciesSheet": { EnabledCurrenciesSheet: "EnabledCurrenciesSheet" },
     "../../lib/colors": { colors },
-    "../../lib/direction": { ...direction, bidiIsolate: (value: string) => value },
+    "../../lib/direction": { ...direction, bidiIsolate: (value: string) => `\u2068${value}\u2069` },
     "../../lib/i18n": i18n,
     "../../lib/tokens": tokens,
     "../../lib/auth": {
@@ -325,16 +338,13 @@ function kaataFixture(
         accountPhones.push(value);
       },
     },
-    "../../lib/currency": {
-      CURRENCIES: [
-        { code: "AFN", symbol: "؋" },
-        { code: "USD", symbol: "$" },
-        { code: "EUR", symbol: "€" },
-      ],
-      DEFAULT_CURRENCY: "AFN",
-      getCurrencyName: (code: string) => code,
-      currencyNeedsPrecisionHint: () => false,
-    },
+    "../../lib/currency": currency,
+    "../../lib/use-initial-currencies": compileUI("../use-initial-currencies", {
+      react: hooks.react,
+      "./currency": currency,
+      "./i18n": i18n,
+      "./currency-settings": require("../currency-settings"),
+    }),
     "../../lib/db": {
       getAppMeta: async (key: string) => {
         if (key === "onboarding_self_name" || key === "onboarding_self_phone")
@@ -383,12 +393,12 @@ function kaataFixture(
     create: () =>
       nodes(hooks.tree).find((node) => node.props.accessibilityLabel === "onboardingKaata.submit")!,
     field: () => nodes(hooks.tree).find((node) => node.type === "FormField")!,
-    defaultSheet: () => nodes(hooks.tree).find((node) => node.type === "CurrencyPickerSheet")!,
-    defaultField: () =>
+    currencySheet: () => nodes(hooks.tree).find((node) => node.type === "EnabledCurrenciesSheet")!,
+    currencyField: () =>
       nodes(hooks.tree).find(
         (node) =>
           node.type === "Pressable" &&
-          node.props.accessibilityLabel?.startsWith("onboardingKaata.currency.label:"),
+          node.props.accessibilityLabel?.startsWith("vaultSettings.currencies.label"),
       )!,
     gate: (promise: Promise<void>) => {
       createGate = promise;
@@ -554,7 +564,7 @@ async function main() {
     valid.render();
     await valid.create().props.onPress();
     assert.deepEqual(valid.creations, [
-      ["Ahmad", "Resumed shop", validPhone, "AFN"],
+      ["Ahmad", "Resumed shop", validPhone, "AFN", ["AFN"]],
     ]);
     assert.deepEqual(valid.accountPhones, [validPhone]);
     assert.equal(valid.meta.get("onboarding_step"), "done");
@@ -567,65 +577,99 @@ async function main() {
   for (const rtl of [false, true]) {
     const draft = kaataFixture({ rtl });
     await draft.flush();
-    assert.equal(draft.defaultSheet().props.title, "onboardingKaata.currency.label");
-    assert.equal(
-      draft.defaultSheet().props.allowedCurrencies,
-      undefined,
-      "onboarding offers the complete catalog for its single default",
-    );
-    assert.equal(
-      nodes(draft.hooks.tree).some((node) => node.type === "EnabledCurrenciesSheet"),
-      false,
-      "onboarding has no enabled-currencies sheet",
-    );
-    assert.equal(
-      nodes(draft.hooks.tree).some((node) =>
-        node.props.accessibilityLabel?.startsWith("vaultSettings.currencies.label:"),
-      ),
-      false,
-      "onboarding keeps only its single currency field",
-    );
-    draft.defaultField().props.onPress();
-    draft.render();
-    assert.equal(draft.defaultSheet().props.visible, true);
-    assert.equal(draft.defaultSheet().props.disabled, false);
-    assert.equal(draft.defaultSheet().props.selectedCode, "AFN");
-    draft.defaultSheet().props.onSelect("INVALID");
+    draft.field().props.onChangeText("Shop");
     draft.render();
     assert.equal(
-      draft.defaultSheet().props.selectedCode,
+      nodes(draft.hooks.tree).filter((node) => node.type === "EnabledCurrenciesSheet").length,
+      1,
+      "the enabled currencies and default share one settings sheet",
+    );
+    assert.ok(!nodes(draft.hooks.tree).some((node) => node.type === "CurrencyPickerSheet"));
+    const submit = draft.create().props.onPress;
+    draft.currencyField().props.onPress();
+    draft.render();
+    const cancelledDraft = draft.currencySheet().props;
+    assert.equal(cancelledDraft.visible, true);
+    assert.equal(draft.currencyField().props.accessibilityState.expanded, true);
+    assert.equal(cancelledDraft.saving, false);
+    assert.equal(cancelledDraft.isRTL, rtl);
+    assert.equal(cancelledDraft.options.length, CURRENCIES.length);
+    assert.equal(cancelledDraft.defaultCurrency, "AFN");
+    assert.deepEqual(cancelledDraft.selected, ["AFN"]);
+    cancelledDraft.onToggle("INVALID");
+    cancelledDraft.onToggle("AFN");
+    cancelledDraft.onSetDefault("USD");
+    draft.render();
+    assert.equal(
+      draft.currencySheet().props.defaultCurrency,
       "AFN",
-      "unknown currency choices are ignored",
+      "only selected codes can be starred",
     );
-    const cancelledDraft = draft.defaultSheet().props;
+    assert.deepEqual(draft.currencySheet().props.selected, ["AFN"], "the default cannot be removed");
+    cancelledDraft.onToggle("USD");
+    cancelledDraft.onSetDefault("USD");
+    draft.render();
+    assert.equal(draft.currencySheet().props.defaultCurrency, "USD");
+    assert.ok(!draft.currencyField().props.accessibilityLabel.includes("USD"));
+    await submit();
+    assert.equal(draft.creations.length, 0, "Create cannot skip an open currency draft");
     cancelledDraft.onDismiss();
     draft.render();
-    draft.defaultField().props.onPress();
+    assert.equal(draft.currencySheet().props.visible, false);
+    draft.currencyField().props.onPress();
     draft.render();
-    cancelledDraft.onSelect("USD");
+    cancelledDraft.onToggle("EUR");
+    cancelledDraft.onSetDefault("EUR");
+    cancelledDraft.onSave();
     cancelledDraft.onDismiss();
     draft.render();
-    assert.equal(
-      draft.defaultSheet().props.visible,
-      true,
-      "callbacks from an old sheet cannot close a new one",
+    const reopened = draft.currencySheet().props;
+    assert.equal(reopened.visible, true, "callbacks from an old sheet cannot close a new one");
+    assert.equal(reopened.defaultCurrency, "AFN");
+    assert.deepEqual(
+      reopened.selected,
+      ["AFN"],
+      "cancel discards edits and old callbacks are ignored",
     );
-    assert.equal(
-      draft.defaultSheet().props.selectedCode,
-      "AFN",
-      "stale picker callbacks cannot alter the current choice",
-    );
-    draft.defaultSheet().props.onSelect("USD");
+    reopened.onToggle("USD");
+    reopened.onSetDefault("USD");
+    reopened.onToggle("USD");
+    reopened.onToggle("AFN");
+    reopened.onToggle("EUR");
     draft.render();
-    assert.equal(draft.defaultSheet().props.visible, false);
-    assert.ok(draft.defaultField().props.accessibilityLabel.includes("USD"));
-    draft.defaultField().props.onPress();
+    assert.deepEqual(
+      draft.currencySheet().props.selected,
+      ["USD", "EUR"],
+      "same-frame taps can remove the old default but cannot remove the new one",
+    );
+    draft.currencySheet().props.onSave();
+    draft.render();
+    assert.equal(draft.currencySheet().props.visible, false);
+    const savedLabel = draft.currencyField().props.accessibilityLabel;
+    assert.ok(savedLabel.includes("vaultSettings.currencies.selectedCount 2"));
+    assert.ok(savedLabel.includes("vaultSettings.currencies.defaultSummary \u2068USD\u2069"));
+    assert.ok(savedLabel.includes("\u2068EUR\u2069"));
+    assert.ok(!savedLabel.includes("AFN"));
+    draft.currencyField().props.onPress();
+    draft.render();
+    draft.currencySheet().props.onSetDefault("EUR");
+    draft.currencySheet().props.onToggle("USD");
     draft.render();
     assert.equal([...draft.handlers][0](), true);
     draft.render();
-    assert.equal(draft.defaultSheet().props.visible, false);
+    assert.equal(draft.currencySheet().props.visible, false);
     assert.deepEqual(draft.routes, [], "Back dismisses the currency picker before leaving setup");
-    assert.equal(draft.defaultSheet().props.selectedCode, "USD");
+    assert.equal(draft.currencySheet().props.defaultCurrency, "USD");
+    assert.deepEqual(draft.currencySheet().props.selected, ["USD", "EUR"]);
+    draft.currencyField().props.onPress();
+    draft.render();
+    draft.currencySheet().props.onToggle("KWD");
+    draft.currencySheet().props.onSave();
+    draft.render();
+    assert.ok(
+      nodes(draft.hooks.tree).some((node) => node.props.children === "currency.precisionHint"),
+      "a nondefault three-decimal currency still shows Kaata’s two-decimal limit",
+    );
     draft.hooks.unmount();
   }
 
@@ -636,64 +680,83 @@ async function main() {
   });
   await preset.flush();
   await preset.flush();
-  assert.equal(preset.defaultSheet().props.selectedCode, "EUR");
+  assert.equal(preset.currencySheet().props.defaultCurrency, "EUR");
+  assert.deepEqual(preset.currencySheet().props.selected, ["EUR"]);
   assert.ok(
-    preset.defaultField().props.accessibilityLabel.includes("EUR"),
-    "the pending link still presets the single currency field",
+    preset.currencyField().props.accessibilityLabel.includes("EUR"),
+    "the latest preview replaces the stashed currency before editing",
   );
   preset.hooks.unmount();
   const groupPreset = kaataFixture({ pending: "g_shared", groupCurrencies: ["USD", "AFN"] });
   await groupPreset.flush();
   await groupPreset.flush();
-  assert.equal(groupPreset.defaultSheet().props.selectedCode, "USD");
-  assert.equal(
-    nodes(groupPreset.hooks.tree).filter((node) => node.type === "CurrencyPickerSheet").length,
-    1,
-  );
-  assert.equal(
-    nodes(groupPreset.hooks.tree).some((node) => node.type === "EnabledCurrenciesSheet"),
-    false,
-    "A group invitation does not reintroduce a multi-currency onboarding form",
-  );
+  assert.equal(groupPreset.currencySheet().props.defaultCurrency, "USD");
+  assert.deepEqual(groupPreset.currencySheet().props.selected, ["USD", "AFN"]);
+  groupPreset.field().props.onChangeText("Shared shop");
+  groupPreset.render();
+  await groupPreset.create().props.onPress();
+  assert.deepEqual(groupPreset.creations[0].slice(3), ["USD", ["USD", "AFN"]]);
   groupPreset.hooks.unmount();
+  {
+    const codes = CURRENCIES.slice(0, 65).map(({ code }) => code);
+    const largeGroup = kaataFixture({
+      pending: "g_large",
+      groupCurrencies: ["ZZZ", ...codes],
+    });
+    await largeGroup.flush();
+    await largeGroup.flush();
+    assert.equal(largeGroup.currencySheet().props.defaultCurrency, codes[0]);
+    assert.equal(largeGroup.meta.get("pending_tab_currency"), codes[0]);
+    assert.deepEqual(
+      largeGroup.currencySheet().props.selected,
+      codes.slice(0, 64),
+      "only supported invitation codes use a slot in the 64-currency limit",
+    );
+    largeGroup.hooks.unmount();
+  }
   {
     const latePreset = deferred<{ tab: { currency: string } }>();
     const editing = kaataFixture({ pending: "shared", preview: latePreset.promise });
     await editing.flush();
-    editing.defaultField().props.onPress();
+    editing.currencyField().props.onPress();
     editing.render();
+    editing.currencySheet().props.onToggle("EUR");
     latePreset.resolve({ tab: { currency: "USD" } });
     await editing.flush();
     assert.equal(
-      editing.defaultSheet().props.selectedCode,
+      editing.currencySheet().props.defaultCurrency,
       "AFN",
       "opening the currency picker takes ownership before a late preset resolves",
     );
-    assert.equal(editing.defaultSheet().props.visible, true);
-    editing.defaultSheet().props.onDismiss();
+    assert.deepEqual(editing.currencySheet().props.selected, ["AFN", "EUR"]);
+    assert.equal(editing.currencySheet().props.visible, true);
+    editing.currencySheet().props.onDismiss();
     await editing.flush();
     assert.equal(
-      editing.defaultSheet().props.selectedCode,
+      editing.currencySheet().props.defaultCurrency,
       "AFN",
       "dismissing still preserves the user's currency intent",
     );
+    assert.deepEqual(editing.currencySheet().props.selected, ["AFN"]);
     editing.hooks.unmount();
   }
 
   const saved = kaataFixture();
   await saved.flush();
-  saved.defaultField().props.onPress();
-  saved.render();
-  saved.defaultSheet().props.onSelect("USD");
-  saved.render();
   saved.field().props.onChangeText("  Family kaata  ");
   saved.render();
+  saved.currencyField().props.onPress();
+  saved.render();
+  const sheet = saved.currencySheet().props;
+  sheet.onToggle("USD");
+  sheet.onSetDefault("USD");
+  sheet.onToggle("IRT");
+  sheet.onSave();
   const committing = deferred<void>();
   saved.gate(committing.promise);
   const create = saved.create(),
     staleBack = saved.back(),
-    staleDefaultField = saved.defaultField(),
-    staleDefaultSheet = saved.defaultSheet().props,
+    staleCurrencyField = saved.currencyField(),
     staleNameChange = saved.field().props.onChangeText;
   const created = create.props.onPress();
   create.props.onPress();
@@ -701,17 +764,19 @@ async function main() {
   assert.equal([...saved.handlers][0](), true);
   saved.render();
   assert.equal(saved.back().props.disabled, true);
-  staleDefaultSheet.onSelect("EUR");
-  staleDefaultField.props.onPress();
+  sheet.onToggle("EUR");
+  sheet.onSetDefault("EUR");
+  sheet.onSave();
+  staleCurrencyField.props.onPress();
   staleNameChange("Changed while saving");
   saved.render();
-  assert.equal(saved.defaultSheet().props.visible, false);
-  assert.equal(saved.defaultField().props.disabled, true);
+  assert.equal(saved.currencySheet().props.visible, false);
+  assert.equal(saved.currencyField().props.disabled, true);
   assert.equal(saved.field().props.value, "  Family kaata  ");
   assert.deepEqual(
     saved.creations,
-    [["Ahmad", "Family kaata", "+93700000001", "USD"]],
-    "onboarding creates with exactly four arguments and its selected single currency",
+    [["Ahmad", "Family kaata", "+93700000001", "USD", ["AFN", "USD", "IRT"]]],
+    "Create immediately after Save keeps all selected currencies and the starred default",
   );
   assert.deepEqual(
     saved.routes,
@@ -736,16 +801,17 @@ async function main() {
   pendingSubmission.resolve({ tab: { currency: "USD" } });
   await submittedPreset.flush();
   assert.equal(
-    submittedPreset.defaultSheet().props.selectedCode,
+    submittedPreset.currencySheet().props.defaultCurrency,
     "AFN",
     "a late preset cannot change a submitted form",
   );
-  assert.deepEqual(submittedPreset.creations[0].slice(3), ["AFN"]);
+  assert.deepEqual(submittedPreset.creations[0].slice(3), ["AFN", ["AFN"]]);
   const afterUnmountCreate = submittedPreset.create().props.onPress;
-  const afterUnmountSheet = submittedPreset.defaultSheet().props;
+  const afterUnmountSheet = submittedPreset.currencySheet().props;
   submittedPreset.hooks.unmount();
   afterUnmountCreate();
-  afterUnmountSheet.onSelect("USD");
+  afterUnmountSheet.onToggle("USD");
+  afterUnmountSheet.onSave();
   afterUnmountSheet.onDismiss();
   submission.resolve();
   await pendingCreation;
@@ -770,7 +836,7 @@ async function main() {
   assert.deepEqual(retryBack.routes, ["/onboarding/profile"]);
   assert.equal(retryBack.meta.get("onboarding_self_name"), "Ahmad");
   console.log(
-    "PASS: onboarding Back in both scripts, accessible actions, stable loading, safe kaata creation/Back, visible success and single-use shared-ledger handoff",
+    "PASS onboarding Back in both scripts, accessible actions, stable loading, multi-currency drafts and creation, visible success and single-use shared-ledger handoff",
   );
 }
 
