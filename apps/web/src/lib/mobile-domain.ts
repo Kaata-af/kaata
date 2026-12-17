@@ -73,7 +73,5 @@ export {
   isMetal,
   isReceiptMethod,
   receiptForTally,
-  receiptMethodCopy,
-  receiptMethods,
   type ReceiptMethod,
 } from "../../../mobile/lib/receipt-method";
