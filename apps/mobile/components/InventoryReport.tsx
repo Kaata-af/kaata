@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AppState, FlatList, Keyboard, StyleSheet, Text, View } from "react-native";
+import { AppState, Keyboard, StyleSheet, Text, View } from "react-native";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -17,6 +17,7 @@ import { datePresetRange, localDayStart, shiftLocalDay } from "../lib/tally-date
 import { space, typography } from "../lib/tokens";
 import { Button } from "./Button";
 import { inventoryStyles as s, ProductSearch } from "./InventoryControls";
+import { SheetFlatList } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
@@ -137,10 +138,15 @@ export function InventoryReport({
     </View>
   );
   return (
-    <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={dismiss}>
+    <ProtectedModal
+      sheet={busy ? "locked" : "dismissible"}
+      visible
+      animationType={reduced ? "none" : "slide"}
+      onRequestClose={dismiss}
+    >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={report.title} isRTL={rtl} onBack={dismiss} backDisabled={!!busy} />
-        <FlatList
+        <SheetFlatList
           data={report.rows}
           keyExtractor={(_, index) => String(index)}
           contentContainerStyle={s.form}

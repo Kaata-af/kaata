@@ -29,6 +29,14 @@ assert.equal(templates.renderBillTemplate("  Thanks! ", sample), "Thanks!\n\n250
 function fixture(onSave: Parameters<typeof BillMessageEditor>[0]["onSave"]) {
   const hooks = uiHooks();
   const { BillMessageEditor: Editor } = compileUI("../../components/BillMessageEditor", {
+    "./useDraftDismissal": compileUI("../../components/useDraftDismissal", {
+      react: hooks.react,
+      "react/jsx-runtime": { jsx },
+      "react-native": { Keyboard: { dismiss() {} } },
+      "../lib/i18n": i18n,
+      "../lib/transaction-copy": require("../transaction-copy"),
+      "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+    }),
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "react-native": {
@@ -51,6 +59,10 @@ function fixture(onSave: Parameters<typeof BillMessageEditor>[0]["onSave"]) {
       useIsRTL: () => true,
     },
     "../lib/tokens": { space: {}, typography: {}, radius: {}, TOUCH_MIN: 44 },
+    "./PageSheet": {
+      SheetScrollView: "ScrollView",
+      SheetKeyboardAvoidingView: "KeyboardAvoidingView",
+    },
     "./Button": { Button: "Button" },
     "./FormField": { FormField: "FormField" },
     "./ProtectedModal": { ProtectedModal: "ProtectedModal" },
@@ -126,6 +138,11 @@ async function customerLanguages(lang: "en" | "fa" | "ps") {
       bidiIsolate: (text: string) => text,
     },
     "../lib/tokens": { space: {}, typography: {}, TOUCH_MIN: 44 },
+    "./PageSheet": {
+      SheetScrollView: "ScrollView",
+      SheetFlatList: "FlatList",
+      SheetKeyboardAvoidingView: "KeyboardAvoidingView",
+    },
     "./Button": { Button: "Button" },
     "./FormField": { FormField: "FormField" },
     "./ProtectedModal": { ProtectedModal: "ProtectedModal" },
@@ -158,11 +175,18 @@ async function customerLanguages(lang: "en" | "fa" | "ps") {
   assert.equal(get("FlatList").data.length, 1);
   assert.equal(first().trailing, "پښتو");
   first().onPress();
+  assert.equal(get("ProtectedModal").sheet, "guarded");
+  get("ProtectedModal").onRequestClose();
+  assert.equal(closed, 0, "Back from a customer goes to the filtered list");
+  assert.equal(get("ProtectedModal").sheet, "dismissible");
+  assert.equal(get("FlatList").data.length, 1);
+  first().onPress();
   const options = choices();
   assert.equal(options.length, 5);
   assert.equal(options[2].props.accessibilityState.checked, true);
   options[0].props.onPress();
   options[4].props.onPress();
+  assert.equal(get("ProtectedModal").sheet, "locked");
   get("ProtectedModal").onRequestClose();
   assert.equal(closed, 0);
   assert.deepEqual(writes, [["b", "ps", "default"]]);
@@ -223,9 +247,9 @@ async function run() {
   const submit = f.save().onPress;
   submit();
   submit();
-  f.tree()
-    .find((n) => n.type === "ProtectedModal")!
-    .props.onRequestClose();
+  const modal = f.tree().find((n) => n.type === "ProtectedModal")!.props;
+  assert.equal(modal.sheet, "locked");
+  modal.onRequestClose();
   assert.equal(f.closed(), 0);
   assert.equal(writes.length, 1);
   gate.resolve();
@@ -247,6 +271,13 @@ async function run() {
   assert.equal(g.closed(), 0);
   assert.equal(g.field().value, "ویرایش");
   assert.ok(g.tree().some((n) => n.props.accessibilityRole === "alert"));
+  const edited = g.tree().find((n) => n.type === "ProtectedModal")!.props;
+  assert.equal(edited.sheet, "guarded");
+  edited.onRequestClose();
+  const discard = g.tree().find((n) => n.type === "ConfirmDialog")!.props;
+  assert.ok(discard.visible && discard.destructive);
+  discard.onConfirm();
+  assert.equal(g.closed(), 1);
   g.hooks.unmount();
 
   const pending = deferred<void>();

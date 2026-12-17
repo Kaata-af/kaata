@@ -15,6 +15,13 @@ const FLICK_DISTANCE = 20;
 const FLICK_VELOCITY = 0.65;
 const SCROLL_TOP_SLOP = 1;
 
+export function shouldDismissSheet(offset: number, distance: number, velocityPerMs: number) {
+  "worklet";
+  return (
+    offset >= CLOSE_DISTANCE || (distance >= FLICK_DISTANCE && velocityPerMs >= FLICK_VELOCITY)
+  );
+}
+
 /** The handle and panel share dismissal motion. Content can pull the panel down
  * only from the top; a stroke begun in a scrolled list remains a scroll. A
  * separate offset leaves the existing modal exit/defer intact. */
@@ -121,11 +128,7 @@ export function useSheetDrag(visible: boolean, entrance: Animated.Value, onDismi
         return;
       const releasedOffset = Math.max(0, stroke.base + end.dy);
       setOffset(releasedOffset);
-      if (
-        releasedOffset >= CLOSE_DISTANCE ||
-        (end.dy >= FLICK_DISTANCE && end.vy >= FLICK_VELOCITY)
-      )
-        dismiss();
+      if (shouldDismissSheet(releasedOffset, end.dy, end.vy)) dismiss();
       else restore();
     };
     let candidate: { stateID: number; generation: number; dragging: boolean } | null = null;

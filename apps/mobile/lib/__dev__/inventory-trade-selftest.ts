@@ -135,6 +135,10 @@ async function editor(
       priceInput: (n: number) => (n ? String(fromMinorUnits(n)) : ""),
     },
     "./SettingsScreen": { ScreenHeader: "ScreenHeader" },
+    "./PageSheet": {
+      SheetScrollView: "ScrollView",
+      SheetKeyboardAvoidingView: "KeyboardAvoidingView",
+    },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "./SheetSurface": { SheetSurface: "SheetSurface" },
     "./ProtectedModal": { ProtectedModal: "ProtectedModal" },
@@ -171,6 +175,7 @@ async function editor(
     return dialog;
   };
   assert.equal(one("ProtectedModal")!.animationType, "none");
+  assert.equal(one("ProtectedModal")!.sheet, "dismissible");
   return { hooks, render, state, transactions, one, fields, text, review };
 }
 
@@ -192,6 +197,15 @@ async function main() {
   assert.ok(sell.text().includes("-1 kg"));
   assert.ok(sell.text().includes(inventoryCopy.en.negative));
   assert.ok(sell.text().includes("9.20 USD"));
+  assert.equal(sell.one("ProtectedModal")!.sheet, "guarded");
+  sell.one("ProtectedModal")!.onRequestClose();
+  sell.render();
+  assert.ok(sell.one("ConfirmDialog")!.visible && sell.one("ConfirmDialog")!.destructive);
+  sell.one("ConfirmDialog")!.onCancel();
+  sell.render();
+  assert.equal(sell.state.closes, 0);
+  assert.equal(sell.fields()[0].value, "4");
+  assert.equal(sell.one("ReceiptMethodPicker")!.value, "bank");
   const canceled = sell.review();
   canceled.onCancel();
   canceled.onConfirm();
@@ -203,6 +217,10 @@ async function main() {
   assert.ok(dialog.description.includes(inventoryCopy.en.negative));
   dialog.onConfirm();
   dialog.onConfirm();
+  sell.render();
+  assert.equal(sell.one("ProtectedModal")!.sheet, "locked");
+  sell.one("ProtectedModal")!.onRequestClose();
+  assert.equal(sell.state.closes, 0);
   await settleUI();
   assert.equal(sell.state.closes, 1);
   assert.equal(sell.state.checks, 1);
@@ -275,7 +293,7 @@ async function main() {
   invalid.render();
   assert.ok(invalid.text().includes(inventoryCopy.en.invalidPrice));
   assert.equal(invalid.state.checks, 0);
-  invalid.one("ScreenHeader")!.onBack();
+  invalid.one("ProtectedModal")!.onRequestClose();
   invalid.render();
   assert.equal(invalid.one("ConfirmDialog")!.destructive, true);
   invalid.one("ConfirmDialog")!.onConfirm();

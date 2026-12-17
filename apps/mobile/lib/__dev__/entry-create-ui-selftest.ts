@@ -878,6 +878,7 @@ function testWeightPicker(locale: "en" | "fa" | "ps", code: "AUM" | "AGM") {
     "../lib/i18n": { getLocale: () => locale },
     "../lib/metal-weight": metal,
     "../lib/tokens": { space: {}, radius: {}, typography: {} },
+    "./PageSheet": { SheetScrollView: "ScrollView", SheetKeyboardAvoidingView: "Keyboard" },
     "./Button": { Button: "Button" },
     "./FormField": { FormField: "Field", LTR_INPUT: {} },
     "./ProtectedModal": { ProtectedModal: "Modal" },

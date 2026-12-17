@@ -1,12 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -59,6 +57,7 @@ import { CalendarDayPicker } from "./CalendarDayPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
+import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { ScreenHeader } from "./SettingsScreen";
@@ -72,7 +71,7 @@ type Props = {
   initialDate?: string;
   initialCurrency?: string;
   initialProduct?: Product;
-  close: (id?: string) => void;
+  close: (id?: string, saved?: { date: string; currency: string }) => void;
 };
 
 export function BillEditor({
@@ -209,6 +208,7 @@ export function BillEditor({
         ),
       });
   };
+  const dirty = useMemo(() => JSON.stringify(initial) !== JSON.stringify(draft), [initial, draft]);
   const leave = () => {
     if (writing.current) return;
     Keyboard.dismiss();
@@ -247,7 +247,8 @@ export function BillEditor({
     setError("");
     try {
       const id = await book.save(prepared.input, original);
-      if (mounted.current) close(id);
+      if (mounted.current)
+        close(id, { date: prepared.input.date, currency: prepared.input.currency });
     } catch (reason) {
       writing.current = false;
       if (mounted.current) {
@@ -265,7 +266,12 @@ export function BillEditor({
   const owing = (values?.due ?? 0) > 0;
   const needsAccount = owing && (!selected || selected.shared);
   return (
-    <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={leave}>
+    <ProtectedModal
+      sheet={busy || confirmLeave ? "locked" : dirty ? "guarded" : "dismissible"}
+      visible
+      animationType={reduced ? "none" : "slide"}
+      onRequestClose={leave}
+    >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader
           title={original ? c.edit : c.create}
@@ -282,11 +288,11 @@ export function BillEditor({
         ) : !draft.currency ? (
           <Text style={[s.message, dir]}>{c.invalidCurrency}</Text>
         ) : (
-          <KeyboardAvoidingView
+          <SheetKeyboardAvoidingView
             style={s.flex}
             behavior={Platform.OS === "ios" ? "padding" : "height"}
           >
-            <ScrollView
+            <SheetScrollView
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
               contentContainerStyle={s.body}
@@ -649,7 +655,7 @@ export function BillEditor({
                 </View>
               )}
               {locked && values.due === 0 && <Text style={[s.hint, dir]}>{c.willClear}</Text>}
-            </ScrollView>
+            </SheetScrollView>
             <View style={s.footer}>
               {!!error && (
                 <Text accessibilityLiveRegion="polite" style={[s.hint, dir]}>
@@ -691,7 +697,7 @@ export function BillEditor({
                 </View>
               </View>
             </View>
-          </KeyboardAvoidingView>
+          </SheetKeyboardAvoidingView>
         )}
         {picker === "customer" && customers && !locked && (
           <BillPicker

@@ -4,7 +4,16 @@ import { type CashDay, deriveCashBook } from "../cash-book-model";
 import { cashChange, parseCount, previewCount, sameCountBasis } from "../cash-count";
 import { cashCopy } from "../cash-copy";
 import { transactionCopy } from "../transaction-copy";
-import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import {
+  compileUI,
+  deferred,
+  flattenStyle,
+  jsx,
+  nodes,
+  settleUI,
+  uiHooks,
+  type UINode,
+} from "./ui-fixture";
 
 const base: CashDay = {
   ...deriveCashBook(
@@ -103,6 +112,11 @@ function fixture(locale: keyof typeof cashCopy) {
     "./Button": { Button: "Button" },
     "./FormField": { FormField: "Input", LTR_INPUT: {} },
     "./ProtectedModal": { ProtectedModal: "Modal" },
+    "./PageSheet": {
+      SheetKeyboardAvoidingView: "Avoid",
+      SheetScrollView: "ScrollView",
+      SheetFlatList: "FlatList",
+    },
     "./SettingsScreen": { ScreenHeader: "Header" },
     "./SheetSurface": { SheetSurface: "Surface" },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
@@ -110,7 +124,7 @@ function fixture(locale: keyof typeof cashCopy) {
   return { hooks, runtime };
 }
 
-function checkPage(locale: keyof typeof cashCopy) {
+async function checkPage(locale: keyof typeof cashCopy) {
   const { hooks, runtime } = fixture(locale);
   const button = compileUI("../../components/NewBillButton", runtime);
   const routes: unknown[] = [];
@@ -126,17 +140,36 @@ function checkPage(locale: keyof typeof cashCopy) {
     false,
   );
   let data: typeof book | null = null;
+  const requests: string[][] = [];
+  const saved: unknown[] = [];
+  const transactions = {
+    vaultId: "shop",
+    ready: false,
+    canCreate: true,
+    canAccessTransactions: true,
+    loadingError: false,
+    async save(input: unknown) {
+      saved.push(input);
+      return "bill-1";
+    },
+  };
   const { CashBookPage } = compileUI(
     "../../components/CashBookPage",
     {
       ...runtime,
       "expo-router": { useRouter: () => ({ push: (path: unknown) => routes.push(path) }) },
       "../lib/calendar": {},
-      "../lib/cash-book": { useCashBook: () => ({ data }) },
-      "../lib/currency": { getCurrentCurrencyCode: () => "AFN" },
+      "../lib/cash-book": {
+        useCashBook: (currency: string, date: string) => {
+          requests.push([currency, date]);
+          return { data, vaultId: "shop" };
+        },
+      },
+      "../lib/currency": { getCurrentCurrencyCode: () => "USD" },
       "../lib/db-tx": {},
       "../lib/tally-date-filter": require("../tally-date-filter"),
-      "../lib/transactions": {},
+      "../lib/transactions": { useTransactions: () => transactions },
+      "./BillEditor": { BillEditor: "BillEditor" },
       "./CalendarDayPicker": {},
       "./CashCount": {},
       "./ConfirmDialog": {},
@@ -146,19 +179,25 @@ function checkPage(locale: keyof typeof cashCopy) {
       "./NewBillButton": button,
       "./OptionSheet": {},
       "./Toast": { useToast: () => ({}) },
-      "./TransactionEditor": {},
+      "./TransactionEditor": { TransactionEditor: "TransactionEditor" },
     },
     { setTimeout: () => 1, clearTimeout() {} },
   );
   const header = jsx("Header", {});
   const dock = 94;
+  let editor: UINode | undefined;
+  const content = () =>
+    nodes(hooks.tree).find((n) => n.props.testID === "cash-book-content") ?? hooks.tree;
   const view = (next: typeof data) => {
     data = next;
     const tree = hooks.render(() => {
       const page = CashBookPage({ header, bottomClearance: dock });
-      return typeof page.type === "function" ? page.type(page.props) : page;
+      const day = typeof page.type === "function" ? page.type(page.props) : page;
+      const nested = nodes(day).find((n) => n.type?.name === "CashEditor");
+      editor = nested?.type(nested.props);
+      return day;
     });
-    assert.equal(tree.props.children[0], header);
+    assert.equal(content().props.children[0], header);
     return nodes(tree).filter((n) => n.type === button.NewBillButton);
   };
   assert.equal(view(null).length, 0);
@@ -173,7 +212,7 @@ function checkPage(locale: keyof typeof cashCopy) {
   }
   const actions = view(book);
   assert.equal(actions.length, 1);
-  assert.ok(hooks.tree.props.children.includes(actions[0]), "action floats outside the list");
+  assert.ok(content().props.children.includes(actions[0]), "action floats outside the list");
   assert.equal(
     nodes(list().ListHeaderComponent).find((n) => n.props.accessibilityRole === "header")?.props
       .children,
@@ -203,17 +242,122 @@ function checkPage(locale: keyof typeof cashCopy) {
     style.bottom + style.height + 20,
   );
   assert.equal(list().scrollIndicatorInsets.bottom, style.bottom + style.height);
+  const press = (root: UINode, label: string) =>
+    nodes(root)
+      .find(
+        (n) => n.type === "Pressable" && nodes(n).some((child) => child.props.children === label),
+      )!
+      .props.onPress();
+  const renderEditor = (type: string) => {
+    assert.equal(view(book).length, 0, "No second floating action under an editor");
+    assert.equal(content().props.pointerEvents, "none");
+    assert.ok(content().props.accessibilityElementsHidden);
+    assert.equal(content().props.importantForAccessibility, "no-hide-descendants");
+    assert.equal(editor?.type, type);
+    return editor!.props;
+  };
+  const opening = () => {
+    const props = renderEditor("View");
+    assert.equal(props.testID, "cash-editor-opening");
+    assert.ok(props.accessibilityViewIsModal);
+    assert.ok(
+      !nodes(editor).some((n) => n.type === "Modal"),
+      "Loading never opens a second native modal",
+    );
+    return nodes(editor).find((n) => n.type === "Button")!.props.onPress;
+  };
   action.props.onPress();
+  action.props.onPress();
+  press(list().ListHeaderComponent, cashCopy[locale].cashIn);
+  opening();
+  transactions.ready = true;
+  const bill = renderEditor("BillEditor");
+  assert.equal(bill.vault, "shop");
+  assert.equal(bill.initialCurrency, "USD");
+  assert.equal(bill.initialDate, book.day.date);
+  assert.equal(bill.original, undefined);
+  assert.deepEqual(routes, [], "New bill skips the Bill book route");
+  const input = { date: "2026-02-07", currency: "AFN", bill: { customer: "Walk-in" } };
+  const id = await bill.book.save(input);
+  assert.equal(id, "bill-1");
+  assert.deepEqual(saved, [input]);
+  bill.close(id, input);
+  assert.equal(view(book).length, 1);
+  assert.deepEqual(requests.at(-1), ["AFN", input.date]);
+  assert.equal(content().props.pointerEvents, "auto");
+  assert.equal(editor, undefined);
+  assert.deepEqual(routes, [], "Saving stays in Cash book");
+
+  for (const kind of ["sale", "expense"]) {
+    transactions.ready = false;
+    press(
+      list().ListHeaderComponent,
+      kind === "sale" ? cashCopy[locale].cashIn : cashCopy[locale].cashOut,
+    );
+    opening();
+    transactions.ready = true;
+    bill.close(id, input);
+    const form = renderEditor("TransactionEditor");
+    assert.equal(form.book, transactions);
+    assert.deepEqual(form.cashEntry, { kind, date: book.day.date });
+    assert.equal(form.currency, book.currency);
+    assert.deepEqual(form.enabled, book.enabled);
+    form.close(kind === "sale" ? { date: "2026-02-08", currency: "USD" } : undefined);
+    assert.equal(view(book).length, 1);
+    assert.deepEqual(requests.at(-1), ["USD", "2026-02-08"]);
+  }
+  action.props.onPress();
+  renderEditor("BillEditor").close();
+  view(book);
+  assert.deepEqual(requests.at(-1), ["USD", "2026-02-08"], "Cancel preserves the day");
+  for (const denied of [
+    { vaultId: "other" },
+    { canCreate: false },
+    { canAccessTransactions: false },
+    { ready: false },
+    { loadingError: true },
+  ]) {
+    const before = { ...transactions };
+    Object.assign(transactions, denied);
+    action.props.onPress();
+    opening()();
+    Object.assign(transactions, before);
+    assert.equal(view(book).length, 1);
+    assert.equal(editor, undefined, "A canceled load never opens a delayed editor");
+  }
+  assert.deepEqual(routes, []);
+  press(content(), billBookCopy[locale].title);
+  press(content(), transactionCopy[locale].title);
+  list()
+    .renderItem({ item: { id: "bill-1", transaction: { bill: {} } } })
+    .props.open();
   assert.deepEqual(routes, [
-    { pathname: "/bill-book", params: { new: "1", currency: "USD", date: book.day.date } },
+    "/bill-book",
+    "/transactions",
+    { pathname: "/bill-book", params: { id: "bill-1" } },
   ]);
+  const original = { id: "income-1", kind: "income" };
+  transactions.canCreate = false;
+  list()
+    .renderItem({ item: { transaction: original } })
+    .props.open();
+  const detail = renderEditor("TransactionEditor");
+  assert.equal(detail.original, original, "Existing transactions can be viewed without creating");
+  assert.equal(detail.cashEntry, undefined);
+  detail.close();
   hooks.unmount();
 }
 
 async function checkModal(locale: keyof typeof cashCopy) {
   const { hooks, runtime } = fixture(locale);
   const c = cashCopy[locale];
-  const { CashCount } = compileUI("../../components/CashCount", runtime);
+  const { CashCount } = compileUI("../../components/CashCount", {
+    ...runtime,
+    "./useDraftDismissal": compileUI("../../components/useDraftDismissal", {
+      ...runtime,
+      "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+    }),
+  });
   const pending = deferred<void>();
   let closed = 0;
   const saves: unknown[][] = [];
@@ -236,10 +380,19 @@ async function checkModal(locale: keyof typeof cashCopy) {
     nodes(hooks.tree).find((n) => n.type === "Button" && n.props.label === label)!.props;
   const field = (label: string) =>
     nodes(hooks.tree).find((n) => n.type === "Input" && n.props.label === label)!.props;
-  view();
+  assert.equal(view().props.sheet, "dismissible");
   assert.equal(button("entry.save").disabled, true);
   field(c.counted).onChangeText("۶۵۶۰");
-  view();
+  const edited = view();
+  assert.equal(edited.props.sheet, "guarded");
+  edited.props.onRequestClose();
+  assert.equal(view().props.sheet, "locked");
+  const confirm = nodes(hooks.tree).find((n) => n.type === "ConfirmDialog")!.props;
+  assert.ok(confirm.visible && confirm.destructive);
+  confirm.onCancel();
+  assert.equal(view().props.sheet, "guarded");
+  assert.equal(field(c.counted).value, "۶۵۶۰");
+  assert.equal(closed, 0);
   assert.ok(button(c.useOpening));
   assert.equal(field(c.opening).value, "", "reverse calculation must be opt-in");
   button(c.useOpening).onPress();
@@ -271,7 +424,7 @@ async function checkModal(locale: keyof typeof cashCopy) {
 }
 async function main() {
   for (const locale of ["en", "fa", "ps"] as const) {
-    checkPage(locale);
+    await checkPage(locale);
     await checkModal(locale);
   }
   console.log(

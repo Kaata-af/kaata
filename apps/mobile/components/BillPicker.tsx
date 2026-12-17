@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
-import { FlatList, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
+import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import type { BillCustomer } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
@@ -15,6 +15,7 @@ import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { formatTransactionAmount as money } from "../lib/transaction-view";
 import { FormField } from "./FormField";
 import { ProductBarcodeScanner } from "./ProductBarcodeScanner";
+import { SheetFlatList } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
@@ -59,7 +60,12 @@ export function BillPicker(props: Picker) {
     props.close();
   };
   return (
-    <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={close}>
+    <ProtectedModal
+      sheet="dismissible"
+      visible
+      animationType={reduced ? "none" : "slide"}
+      onRequestClose={close}
+    >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={account ? c.chooseAccount : c.addStock} isRTL={rtl} onBack={close} />
         <View style={s.search}>
@@ -76,7 +82,7 @@ export function BillPicker(props: Picker) {
           {account && props.due && <Text style={[s.hint, dir]}>{c.choosePrivate}</Text>}
           {!account && <Text style={[s.hint, dir]}>{c.stockHint}</Text>}
         </View>
-        <FlatList<BillCustomer | Product>
+        <SheetFlatList<BillCustomer | Product>
           data={filtered}
           keyExtractor={(item) => item.id}
           style={s.list}

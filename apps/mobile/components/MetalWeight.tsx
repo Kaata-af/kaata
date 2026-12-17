@@ -1,14 +1,5 @@
 import { useState } from "react";
-import {
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
@@ -22,6 +13,7 @@ import {
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { Button } from "./Button";
 import { FormField, LTR_INPUT } from "./FormField";
+import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
@@ -72,14 +64,19 @@ export function MetalWeight({
         }}
       />
       {open && !disabled && (
-        <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={close}>
+        <ProtectedModal
+          sheet="dismissible"
+          visible
+          animationType={reduced ? "none" : "slide"}
+          onRequestClose={close}
+        >
           <SheetSurface fullScreen style={s.page}>
             <ScreenHeader title={copy.open} onBack={close} isRTL={rtl} />
-            <KeyboardAvoidingView
+            <SheetKeyboardAvoidingView
               style={s.flex}
               behavior={Platform.OS === "ios" ? "padding" : "height"}
             >
-              <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
+              <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
                 <Text style={[s.heading, dir]}>{title}</Text>
                 <Text style={[s.hint, dir]}>{copy.hint}</Text>
                 <FormField
@@ -135,8 +132,8 @@ export function MetalWeight({
                   }}
                 />
                 <Button label={copy.cancel} variant="secondary" onPress={close} />
-              </ScrollView>
-            </KeyboardAvoidingView>
+              </SheetScrollView>
+            </SheetKeyboardAvoidingView>
           </SheetSurface>
         </ProtectedModal>
       )}

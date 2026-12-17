@@ -117,7 +117,12 @@ export function ProductBarcodeScanner({
         )}
       </Pressable>
       {focused && !disabled && scan && scan.phase !== "asking" && (
-        <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={close}>
+        <ProtectedModal
+          sheet="dismissible"
+          visible
+          animationType={reduced ? "none" : "slide"}
+          onRequestClose={close}
+        >
           <SheetSurface fullScreen style={s.page}>
             <ScreenHeader title={copy.title} isRTL={rtl} onBack={close} />
             <View style={s.content}>

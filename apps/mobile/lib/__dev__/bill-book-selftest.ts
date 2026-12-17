@@ -310,6 +310,11 @@ const shared = {
   "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
   "@expo/vector-icons": { Ionicons: "Icon" },
   "react-native": native,
+  "./PageSheet": {
+    SheetScrollView: "ScrollView",
+    SheetFlatList: "FlatList",
+    SheetKeyboardAvoidingView: "KeyboardAvoidingView",
+  },
   "../lib/bill-book": require("../bill-book"),
   "../lib/bill-book-copy": { billBookCopy },
   "../lib/inventory-copy": { inventoryCopy },
@@ -376,6 +381,7 @@ async function editorTest(original?: BillRow) {
   });
   const saved: any[] = [];
   const closes: string[] = [];
+  let savedDay: unknown;
   const wait = deferred<string>();
   const book = {
     canAccessTransactions: true,
@@ -399,7 +405,10 @@ async function editorTest(original?: BillRow) {
         initialDate,
         book,
         vault,
-        close: (id: string) => closes.push(id),
+        close: (id: string, day: unknown) => {
+          closes.push(id);
+          savedDay = day;
+        },
       }),
     );
   const get = (label: string) =>
@@ -427,6 +436,12 @@ async function editorTest(original?: BillRow) {
       get(c.full).onPress();
       render();
       assert.ok(has(c.willClear));
+      get("ProtectedModal").onRequestClose();
+      render();
+      assert.ok(get("ConfirmDialog").visible && get("ConfirmDialog").destructive);
+      get("ConfirmDialog").onConfirm();
+      assert.equal(closes.length, 1);
+      assert.equal(saved.length, 0, "Discarding an edit leaves the original bill alone");
     } else if (original === legacy) {
       assert.ok(has(c.legacy));
       assert.ok(has(c.chooseAccount));
@@ -469,6 +484,7 @@ async function editorTest(original?: BillRow) {
   await settleUI();
   render();
   assert.equal(get("CurrencySelector").value, "USD");
+  assert.equal(get("ProtectedModal").sheet, "dismissible");
   assert.deepEqual(get("CurrencySelector").allowedCurrencies, ["AFN", "USD"]);
   const picker = get("ReceiptMethodPicker");
   assert.equal(picker.value, "cash");
@@ -483,6 +499,17 @@ async function editorTest(original?: BillRow) {
   get(c.customer).onChangeText(person.name);
   render();
   assert.ok(!has(c.unlink), "Typing an exact match never links a name");
+  assert.equal(get("ProtectedModal").sheet, "guarded");
+  get("ProtectedModal").onRequestClose();
+  render();
+  assert.ok(get("ConfirmDialog").visible);
+  assert.equal(get("ProtectedModal").sheet, "locked");
+  assert.equal(closes.length, 0);
+  get("ConfirmDialog").onCancel();
+  render();
+  assert.ok(!get("ConfirmDialog").visible);
+  assert.equal(get(c.customer).value, person.name);
+  assert.equal(get("ProtectedModal").sheet, "guarded");
   get(c.item + " 1").onChangeText("Bread");
   get(c.price).onChangeText("۱۲");
   render();
@@ -569,6 +596,9 @@ async function editorTest(original?: BillRow) {
   render();
   const save = get(c.save).onPress;
   const submitted = save();
+  render();
+  assert.equal(get("ProtectedModal").sheet, "locked");
+  get("ProtectedModal").onRequestClose();
   await save();
   assert.equal(saved.length, 1, "Repeated save never creates a second bill");
   assert.equal(saved[0][0].date, "2024-02-29");
@@ -583,6 +613,7 @@ async function editorTest(original?: BillRow) {
   wait.resolve(row.id);
   await submitted;
   assert.deepEqual(closes, [row.id]);
+  assert.deepEqual(savedDay, { date: saved[0][0].date, currency: saved[0][0].currency });
   gold = false;
   hooks.unmount();
 }
@@ -617,6 +648,7 @@ function pickerTest() {
       .map((n) => n.props?.children)
       .filter((v) => typeof v === "string" && v.startsWith("home.tab."));
   render();
+  assert.equal(get("ProtectedModal").sheet, "dismissible");
   assert.deepEqual(amounts(0), []);
   render("customer", true, "USD");
   assert.deepEqual(amounts(0), ["home.tab.pay · 12.05 USD"]);
@@ -918,6 +950,12 @@ async function inventoryNavigationTest() {
     const hooks = uiHooks();
     const { InventoryPage } = compileUI("../../components/InventoryPage", {
       ...runtime,
+      "./useDraftDismissal": compileUI("../../components/useDraftDismissal", {
+        ...runtime,
+        react: hooks.react,
+        "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+        "../lib/transaction-copy": require("../transaction-copy"),
+      }),
       react: hooks.react,
       "./NewBillButton": compileUI("../../components/NewBillButton", runtime),
     });

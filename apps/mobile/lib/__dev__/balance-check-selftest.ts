@@ -130,6 +130,7 @@ async function screenTest(locale: string) {
       KeyboardAvoidingView: "Keyboard",
       ActivityIndicator: "Busy",
     },
+    "./PageSheet": { SheetScrollView: "ScrollView", SheetKeyboardAvoidingView: "Keyboard" },
     "./SheetSurface": { SheetSurface: "Safe" },
     "../lib/balance-check": require("../balance-check"),
     "../lib/balance-check-data": {

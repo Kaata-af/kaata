@@ -5,10 +5,8 @@ import {
   ActivityIndicator,
   FlatList,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -33,6 +31,8 @@ import {
   type Inventory,
 } from "./InventoryControls";
 import { FLOATING_ADD_CLEARANCE, FloatingAddButton } from "./NewBillButton";
+import { SheetFlatList, SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
+import { useDraftDismissal } from "./useDraftDismissal";
 import { ProtectedModal } from "./ProtectedModal";
 import { SearchKeyboardFrame } from "./SearchKeyboardMotion";
 import { ScreenHeader } from "./SettingsScreen";
@@ -832,6 +832,7 @@ function ProductDetails({
   );
   return (
     <ProtectedModal
+      sheet={busy ? "locked" : "dismissible"}
       visible
       animationType={reduced ? "none" : "slide"}
       onRequestClose={() => {
@@ -840,7 +841,7 @@ function ProductDetails({
     >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={product.name} isRTL={rtl} onBack={close} backDisabled={busy} />
-        <FlatList
+        <SheetFlatList
           data={history}
           keyExtractor={(m) => m.kind + ":" + m.id}
           ListHeaderComponent={header}
@@ -1024,13 +1025,22 @@ function Adjust({
   const reduced = useSheetMotionPreference();
   const [incoming, setIncoming] = useState(true);
   const calendar = useCalendar();
-  const [day, setDay] = useState(() => Date.now());
+  const [initialDay] = useState(() => Date.now());
+  const [day, setDay] = useState(initialDay);
   const [showCalendar, setShowCalendar] = useState(false);
   const [quantity, setQuantity] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false),
     saving = useRef(false);
   const [error, setError] = useState("");
+  const { sheet, dismiss, dialog } = useDraftDismissal(
+    !!quantity || !!reason || !incoming || transactionDay(day) !== transactionDay(initialDay),
+    busy,
+    close,
+  );
+  const leave = () => {
+    if (!saving.current) dismiss();
+  };
   const qty = parseQuantity(quantity);
   const delta = (qty ?? 0) * (incoming ? 1 : -1);
   const after = product.on_hand_milli + delta;
@@ -1058,19 +1068,18 @@ function Adjust({
   };
   return (
     <ProtectedModal
+      sheet={sheet}
       visible
       animationType={reduced ? "none" : "slide"}
-      onRequestClose={() => {
-        if (!saving.current) close();
-      }}
+      onRequestClose={leave}
     >
       <SheetSurface fullScreen style={s.page}>
-        <ScreenHeader title={copy.adjust} isRTL={rtl} onBack={close} backDisabled={busy} />
-        <KeyboardAvoidingView
+        <ScreenHeader title={copy.adjust} isRTL={rtl} onBack={leave} backDisabled={busy} />
+        <SheetKeyboardAvoidingView
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
+          <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             <View style={[local.stack, s.gap]}>
               <ProductLabel product={product} online={inventory.onlineAccount} />
               <Text style={[s.hint, dir]}>{copy.changeHint}</Text>
@@ -1136,7 +1145,7 @@ function Adjust({
                 }}
               />
             )}
-          </ScrollView>
+          </SheetScrollView>
           <View style={s.footer}>
             {!!qty && (
               <Text style={[s.title, dir, after < 0 && local.red]}>
@@ -1158,7 +1167,8 @@ function Adjust({
               label={t("entry.save")}
             />
           </View>
-        </KeyboardAvoidingView>
+        </SheetKeyboardAvoidingView>
+        {dialog}
       </SheetSurface>
     </ProtectedModal>
   );
@@ -1202,6 +1212,7 @@ function Review({
   };
   return (
     <ProtectedModal
+      sheet={busy ? "locked" : "dismissible"}
       visible
       animationType={reduced ? "none" : "slide"}
       onRequestClose={() => {
@@ -1215,7 +1226,7 @@ function Review({
             <Text style={[s.warn, dir]}>{copy.saveFailed}</Text>
           </View>
         )}
-        <FlatList
+        <SheetFlatList
           data={rows}
           keyExtractor={(row) => row.kind + row.id}
           contentContainerStyle={local.reviews}

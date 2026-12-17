@@ -1,14 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BILL_MESSAGE_MAX, defaultBillTemplate, renderBillTemplate } from "../lib/bill-template";
 import { colors } from "../lib/colors";
@@ -17,6 +8,8 @@ import { t, tIn, type LocaleCode } from "../lib/i18n";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { Button } from "./Button";
 import { FormField } from "./FormField";
+import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
+import { useDraftDismissal } from "./useDraftDismissal";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 
@@ -115,12 +108,17 @@ export function BillMessageEditor(props: {
     props.onSaved();
   }
 
+  const {
+    sheet,
+    dismiss: requestDismiss,
+    dialog,
+  } = useDraftDismissal(changed.length > 0, saving, props.onDismiss);
   const dismiss = () => {
-    if (!pending.current) props.onDismiss();
+    if (!pending.current) requestDismiss();
   };
   const defaultText = defaultBillTemplate(lang);
   return (
-    <ProtectedModal visible animationType="slide" onRequestClose={dismiss}>
+    <ProtectedModal sheet={sheet} visible animationType="slide" onRequestClose={dismiss}>
       <SafeAreaView style={styles.page}>
         <ScreenHeader
           title={t("vaultSettings.billMessage.label")}
@@ -129,11 +127,11 @@ export function BillMessageEditor(props: {
           backDisabled={saving}
           isRTL={rtl}
         />
-        <KeyboardAvoidingView
+        <SheetKeyboardAvoidingView
           style={styles.page}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          <ScrollView
+          <SheetScrollView
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             contentContainerStyle={styles.content}
@@ -208,7 +206,7 @@ export function BillMessageEditor(props: {
               </Pressable>
             </View>
             <Text style={[styles.example, textDir(lang !== "en")]}>{example}</Text>
-          </ScrollView>
+          </SheetScrollView>
           <View style={styles.footer}>
             {problem && (
               <Text accessibilityRole="alert" style={[styles.error, textDir(rtl)]}>
@@ -228,7 +226,8 @@ export function BillMessageEditor(props: {
               onPress={() => void save()}
             />
           </View>
-        </KeyboardAvoidingView>
+        </SheetKeyboardAvoidingView>
+        {dialog}
       </SafeAreaView>
     </ProtectedModal>
   );

@@ -1,15 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useMemo, useRef, useState } from "react";
-import {
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -35,6 +26,7 @@ import { CalendarDayPicker } from "./CalendarDayPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
+import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { StockPicker, StockSummary, useStockSelection } from "./StockPicker";
@@ -225,14 +217,19 @@ export function TransactionEditor(props: {
   }
 
   return (
-    <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={dismiss}>
+    <ProtectedModal
+      sheet={busy || confirmOpen ? "locked" : dirty ? "guarded" : "dismissible"}
+      visible
+      animationType={reduced ? "none" : "slide"}
+      onRequestClose={dismiss}
+    >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={title} onBack={dismiss} isRTL={rtl} backDisabled={busy} />
-        <KeyboardAvoidingView
+        <SheetKeyboardAvoidingView
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
+          <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             {review && (
               <View style={s.callout}>
                 <Text style={[s.title, dir]}>
@@ -457,7 +454,7 @@ export function TransactionEditor(props: {
                 <Text style={s.red}>{t("selection.delete")}</Text>
               </Pressable>
             )}
-          </ScrollView>
+          </SheetScrollView>
           {(editable || !!error) && (
             <View style={s.actions}>
               {!!error && (
@@ -486,7 +483,7 @@ export function TransactionEditor(props: {
               )}
             </View>
           )}
-        </KeyboardAvoidingView>
+        </SheetKeyboardAvoidingView>
       </SheetSurface>
       <ConfirmDialog
         visible={confirmOpen}

@@ -314,6 +314,7 @@ function productEditor() {
     "./CurrencySelector": { CurrencySelector: "Currency" },
     "./FormField": { FormField: "Field" },
     "./ProductBarcodeScanner": { ProductBarcodeScanner: "Scanner" },
+    "./PageSheet": { SheetScrollView: "ScrollView", SheetKeyboardAvoidingView: "Keyboard" },
     "./ProtectedModal": { ProtectedModal: "Modal" },
     "./SettingsScreen": { ScreenHeader: "Header" },
     "./SheetBackdrop": { useSheetMotionPreference: () => false },
@@ -338,7 +339,7 @@ function productEditor() {
     assert.equal(keyboard.type, "Keyboard");
     assert.equal(keyboard.props.children[0].type, "ScrollView");
     assert.ok(nodes(keyboard.props.children[1]).some((node) => node.type === "Button"));
-    return { page, header };
+    return { page, header, modal };
   };
   return { render, closed: () => closed, unmount: hooks.unmount };
 }
@@ -366,7 +367,12 @@ for (const top of [59, 47, 20, 59]) {
   insets = { top: 59, left: 0, bottom: 34, right: 0 };
   assert.equal(style(editor.render().page).paddingTop, 59);
   assert.equal(field().props.value, "چای", "inset changes keep the current draft");
+  editor.render().modal.props.onRequestClose();
+  const leave = nodes(editor.render().page).find((node) => node.type === "Confirm")!.props;
+  assert.ok(leave.visible && leave.destructive);
   assert.equal(editor.closed(), 0);
+  leave.onConfirm();
+  assert.equal(editor.closed(), 1);
   editor.unmount();
 }
 {

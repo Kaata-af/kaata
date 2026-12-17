@@ -105,6 +105,7 @@ async function run(locale: keyof typeof inventoryCopy) {
     return props("Camera")!;
   };
   const first = await open();
+  assert.equal(props("Modal")!.sheet, "dismissible");
   assert.deepEqual(first.barcodeScannerSettings.barcodeTypes, [
     "ean13",
     "ean8",
@@ -160,6 +161,10 @@ async function run(locale: keyof typeof inventoryCopy) {
     "./ConfirmDialog": { ConfirmDialog: "Confirm" },
     "./CurrencySelector": { CurrencySelector: "Currency" },
     "./FormField": { FormField: "Field" },
+    "./PageSheet": {
+      SheetScrollView: "ScrollView",
+      SheetKeyboardAvoidingView: "KeyboardAvoidingView",
+    },
     "./ProductBarcodeScanner": { ProductBarcodeScanner },
   });
   const search = (scan?: typeof onScan) =>
@@ -175,7 +180,10 @@ async function run(locale: keyof typeof inventoryCopy) {
     products: [{ id: "item", sku: upc, unit: "kg", category: "Groceries" }],
     saveProduct: async (input: any) => saves.push(input),
   };
-  editor.render(() => ProductEditor({ inventory, close() {} }));
+  let closed = 0;
+  editor.render(() => ProductEditor({ inventory, close: () => closed++ }));
+  const modal = () => editor.tree.props;
+  assert.equal(modal().sheet, "dismissible");
   const field = (label: string) =>
     nodes(editor.tree).find((n) => n.type === "Field" && n.props.label === label)!.props;
   const save = () => nodes(editor.tree).find((n) => n.type === "Button")!.props;
@@ -202,9 +210,24 @@ async function run(locale: keyof typeof inventoryCopy) {
   sku().accessory.props.onScan("000123");
   editor.render();
   assert.ok(!save().disabled);
+  assert.equal(modal().sheet, "guarded");
+  modal().onRequestClose();
+  editor.render();
+  const leave = nodes(editor.tree).find((n) => n.type === "Confirm")!.props;
+  assert.ok(leave.visible && leave.destructive);
+  assert.equal(modal().sheet, "locked");
+  leave.onCancel();
+  editor.render();
+  assert.equal(closed, 0);
+  assert.equal(sku().value, "000123");
   save().onPress();
+  editor.render();
+  assert.equal(modal().sheet, "locked");
+  modal().onRequestClose();
+  assert.equal(closed, 0);
   await settleUI();
   assert.equal(saves[0].sku, "000123");
+  assert.equal(closed, 1);
   editor.unmount();
 }
 

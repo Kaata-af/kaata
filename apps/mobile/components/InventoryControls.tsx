@@ -1,16 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { colors } from "../lib/colors";
 import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -33,6 +23,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
 import { ProductBarcodeScanner } from "./ProductBarcodeScanner";
+import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
@@ -245,7 +236,12 @@ export function ProductEditor({
     }
   };
   return (
-    <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={dismiss}>
+    <ProtectedModal
+      sheet={busy || confirm ? "locked" : dirty ? "guarded" : "dismissible"}
+      visible
+      animationType={reduced ? "none" : "slide"}
+      onRequestClose={dismiss}
+    >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader
           title={original ? copy.edit : copy.create}
@@ -253,11 +249,11 @@ export function ProductEditor({
           onBack={dismiss}
           backDisabled={busy}
         />
-        <KeyboardAvoidingView
+        <SheetKeyboardAvoidingView
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
+          <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             <FormField label={copy.name} required {...bind("name")} maxLength={200} />
             <FormField
               label={copy.sku}
@@ -383,7 +379,7 @@ export function ProductEditor({
                 />
               </View>
             </View>
-          </ScrollView>
+          </SheetScrollView>
           <View style={s.footer}>
             {!!error && (
               <Text style={[s.warn, dir]} accessibilityLiveRegion="polite">
@@ -407,7 +403,7 @@ export function ProductEditor({
               }}
             />
           </View>
-        </KeyboardAvoidingView>
+        </SheetKeyboardAvoidingView>
         <ConfirmDialog
           visible={!!confirm}
           destructive={confirm === "leave"}

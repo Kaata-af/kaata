@@ -220,6 +220,7 @@ async function ui(locale: "en" | "fa" | "ps") {
     "../lib/tokens": { space: {}, typography: {} },
     "./Button": { Button: "Button" },
     "./InventoryControls": { inventoryStyles: {}, ProductSearch: "ProductSearch" },
+    "./PageSheet": { SheetFlatList: "FlatList" },
     "./ProtectedModal": { ProtectedModal: "ProtectedModal" },
     "./SettingsScreen": { ScreenHeader: "ScreenHeader" },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
@@ -253,6 +254,7 @@ async function ui(locale: "en" | "fa" | "ps") {
     nodes(hooks.tree).find((n) => n.type === "Button" && n.props.label === label)!.props;
   render();
   assert.equal(find("ScreenHeader").title, c.out);
+  assert.equal(find("ProtectedModal").sheet, "dismissible");
   assert.equal(find("ScreenHeader").isRTL, locale !== "en");
   assert.ok(find("Upgrade"));
   assert.equal(find("FlatList").data.length, 3);
@@ -279,12 +281,14 @@ async function ui(locale: "en" | "fa" | "ps") {
   assert.equal(jobs[0].action, "pdf");
   assert.deepEqual(jobs[0].doc.rows, list.data);
   assert.ok(action(c.pdf).loading && action(c.print).disabled);
+  assert.equal(find("ProtectedModal").sheet, "locked");
   find("ProtectedModal").onRequestClose();
   assert.ok(!closed);
   failure.reject(new Error("lost access"));
   await run;
   render();
   assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.failed));
+  assert.equal(find("ProtectedModal").sheet, "dismissible");
   await action(c.print).onPress();
   render();
   assert.equal(jobs[1].action, "print");

@@ -10,6 +10,7 @@ const { ProtectedModal } = compileUI("../../components/ProtectedModal", {
   react: hooks.react,
   "react/jsx-runtime": { jsx, jsxs: jsx },
   "react-native": { Modal: "NativeModal", Platform: { OS: "android" } },
+  "./PageSheet": { PageSheetFrame: "PageSheetFrame" },
   "../lib/app-lock-privacy": {
     useAppLockPrivacy: () => privateUIBlocked,
     getAppLockPrivacy: () => privateUIBlocked,
@@ -107,13 +108,14 @@ assert.equal(requestedClose, 1);
 assert.equal(dismissed, 1);
 assert.equal(hooks.lateWrites, 0);
 
-function iosFixture(initialBlocked = false) {
+function iosFixture(initialBlocked = false, platform = "ios") {
   const hooks = uiHooks();
   let blocked = initialBlocked;
   const { ProtectedModal } = compileUI("../../components/ProtectedModal", {
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx },
-    "react-native": { Modal: "NativeModal", Platform: { OS: "ios" } },
+    "react-native": { Modal: "NativeModal", Platform: { OS: platform } },
+    "./PageSheet": { PageSheetFrame: "PageSheetFrame" },
     "../lib/app-lock-privacy": {
       useAppLockPrivacy: () => blocked,
       getAppLockPrivacy: () => blocked,
@@ -126,6 +128,40 @@ function iosFixture(initialBlocked = false) {
     },
     render: (props: any) => hooks.render(() => ProtectedModal(props)),
   };
+}
+
+for (const platform of ["ios", "android"]) {
+  const f = iosFixture(false, platform);
+  let closes = 0;
+  const show = (sheet: string) =>
+    f.render({ visible: true, sheet, children: child, onRequestClose: () => closes++ });
+  const clean = show("dismissible");
+  assert.equal(clean.props.children.type, "PageSheetFrame");
+  assert.equal(clean.props.children.props.children, child);
+  if (platform === "ios") {
+    assert.equal(clean.props.presentationStyle, "pageSheet");
+    assert.equal(clean.props.allowSwipeDismissal, true);
+  } else {
+    assert.equal(clean.props.transparent, true);
+  }
+  clean.props.children.props.close();
+  assert.equal(closes, 1);
+  const dirty = show("guarded");
+  if (platform === "ios") assert.equal(dirty.props.allowSwipeDismissal, false);
+  dirty.props.onRequestClose({});
+  assert.equal(closes, 2, "a guarded swipe requests confirmation without dropping the form");
+  const busy = show("locked");
+  dirty.props.children.props.close();
+  busy.props.onRequestClose({});
+  assert.equal(closes, 2, "an in-flight save blocks even previously captured swipes");
+  const resumed = show("dismissible");
+  f.setBlocked(true);
+  const hidden = show("dismissible");
+  assert.equal(hidden.props.children, null);
+  if (platform === "ios") assert.equal(hidden.props.allowSwipeDismissal, false);
+  resumed.props.children.props.close();
+  assert.equal(closes, 2);
+  f.hooks.unmount();
 }
 
 // A held iOS sheet never dismisses/re-presents across a quick background/auth

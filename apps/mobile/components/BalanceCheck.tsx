@@ -1,14 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { balanceCheckCopy, compareBalances, parseBalanceInput } from "../lib/balance-check";
 import { readBalanceCheck, type BalanceCheckRow } from "../lib/balance-check-data";
 import { colors } from "../lib/colors";
@@ -20,6 +11,7 @@ import { onLedgerApplied } from "../lib/ledger-events";
 import { onTabApplied } from "../lib/tabs/events";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
 import { FormField, LTR_INPUT } from "./FormField";
+import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { SheetSurface } from "./SheetSurface";
@@ -161,14 +153,14 @@ export function BalanceCheck({
     };
   }, [vault, personId]);
   return (
-    <ProtectedModal visible animationType="slide" onRequestClose={onClose}>
+    <ProtectedModal sheet="dismissible" visible animationType="slide" onRequestClose={onClose}>
       <SheetSurface fullScreen style={s.page} onAccessibilityEscape={onClose}>
         <ScreenHeader title={c.title} isRTL={rtl} onBack={onClose} backLabel={c.close} />
-        <KeyboardAvoidingView
+        <SheetKeyboardAvoidingView
           style={s.fill}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          <ScrollView
+          <SheetScrollView
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             contentContainerStyle={s.body}
@@ -188,8 +180,8 @@ export function BalanceCheck({
                 ))}
               </>
             )}
-          </ScrollView>
-        </KeyboardAvoidingView>
+          </SheetScrollView>
+        </SheetKeyboardAvoidingView>
       </SheetSurface>
     </ProtectedModal>
   );

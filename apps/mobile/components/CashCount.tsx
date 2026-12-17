@@ -1,13 +1,5 @@
 import { useRef, useState } from "react";
-import {
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Keyboard, Platform, StyleSheet, Text, View } from "react-native";
 import type { CashDay } from "../lib/cash-book";
 import { cashCopy } from "../lib/cash-copy";
 import { parseCount, previewCount, sameCountBasis } from "../lib/cash-count";
@@ -21,6 +13,8 @@ import { transactionCopy } from "../lib/transaction-copy";
 import { formatTransactionAmount, transactionTime } from "../lib/transaction-view";
 import { Button } from "./Button";
 import { FormField, LTR_INPUT } from "./FormField";
+import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
+import { useDraftDismissal } from "./useDraftDismissal";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { SheetSurface } from "./SheetSurface";
@@ -104,8 +98,9 @@ export function CashCount({
   const preview = valid ? previewCount(initial, start, actual) : null;
   const inferred = preview?.inferred;
   const reduced = useSheetMotionPreference();
+  const { sheet, dismiss, dialog } = useDraftDismissal(!unchanged, busy, close);
   const leave = () => {
-    if (!writing.current) close();
+    if (!writing.current) dismiss();
   };
 
   async function submit() {
@@ -126,14 +121,19 @@ export function CashCount({
   }
 
   return (
-    <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={leave}>
+    <ProtectedModal
+      sheet={sheet}
+      visible
+      animationType={reduced ? "none" : "slide"}
+      onRequestClose={leave}
+    >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={c.count} onBack={leave} isRTL={rtl} backDisabled={busy} />
-        <KeyboardAvoidingView
+        <SheetKeyboardAvoidingView
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
+          <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             <Text style={[s.emphasis, dir]}>
               {formatDate(transactionTime(initial.date))} {ltrIsolate(currency)}
             </Text>
@@ -195,7 +195,7 @@ export function CashCount({
                 {stale ? c.changed : transactionCopy[getLocale()].saveFailed}
               </Text>
             )}
-          </ScrollView>
+          </SheetScrollView>
           <View style={s.footer}>
             <Button
               size="hero"
@@ -206,7 +206,8 @@ export function CashCount({
               onPress={submit}
             />
           </View>
-        </KeyboardAvoidingView>
+        </SheetKeyboardAvoidingView>
+        {dialog}
       </SheetSurface>
     </ProtectedModal>
   );

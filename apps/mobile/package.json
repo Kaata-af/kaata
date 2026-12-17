@@ -72,7 +72,7 @@
     "selftest:tally-capture": "tsx lib/__dev__/tally-media-capture-selftest.ts",
     "selftest:tally-media": "tsx lib/__dev__/tally-media-selftest.ts && tsx lib/__dev__/bill-media-selftest.ts",
     "selftest:transactions": "tsx lib/__dev__/transactions-selftest.ts",
-    "selftest:cash-book": "tsx lib/__dev__/cash-book-selftest.ts && tsx lib/__dev__/cash-count-selftest.ts",
+    "selftest:cash-book": "tsx lib/__dev__/cash-book-selftest.ts && tsx lib/__dev__/cash-count-selftest.ts && tsx lib/__dev__/cash-book-focus-selftest.ts",
     "selftest:bill-book": "tsx lib/__dev__/bill-book-selftest.ts && tsx lib/__dev__/bill-posting-selftest.ts",
     "selftest:business-summary": "tsx lib/__dev__/business-summary-selftest.ts",
     "selftest:pro": "tsx lib/__dev__/pro-selftest.ts && tsx lib/__dev__/pro-screen-selftest.ts",

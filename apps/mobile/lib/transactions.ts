@@ -109,6 +109,7 @@ export function useTransactions(includeInventory = false) {
   const [syncFailed, setSyncFailed] = useState(false);
   const focused = useRef(false);
   const generation = useRef(0);
+  const syncRun = useRef(0);
   const accessRevision = useRef(0);
   const current = useCallback(
     () =>
@@ -121,6 +122,7 @@ export function useTransactions(includeInventory = false) {
   );
 
   const load = useCallback(async () => {
+    if (!focused.current) return;
     const run = ++generation.current;
     if (!vault || !current()) {
       setSnapshot(null);
@@ -129,7 +131,8 @@ export function useTransactions(includeInventory = false) {
     }
     try {
       const session = await captureCurrentSession();
-      if (!current()) throw new TransactionAccessError();
+      if (run !== generation.current) return;
+      if (!current() || session.accountId !== account) throw new TransactionAccessError();
       const result = await readTransactions(session, vault, includeInventory);
       if (run !== generation.current || !focused.current) return;
       if (!current()) throw new TransactionAccessError();
@@ -142,23 +145,26 @@ export function useTransactions(includeInventory = false) {
       setUnavailable(error instanceof TransactionAccessError);
       setLoadingError(!(error instanceof TransactionAccessError));
     }
-  }, [vault, current, includeInventory]);
+  }, [vault, account, current, includeInventory]);
 
-  const refresh = useCallback(async () => {
-    if (!vault || !current()) return load();
-    setRefreshing(true);
-    try {
-      await syncTransactions(vault);
-      if (focused.current) setSyncFailed(false);
-    } catch {
-      if (focused.current) setSyncFailed(true);
-    } finally {
-      if (focused.current) {
-        await load();
-        setRefreshing(false);
+  const sync = useCallback(
+    async (manual = false) => {
+      if (!focused.current || !vault || !current()) return load();
+      const run = ++syncRun.current;
+      if (manual) setRefreshing(true);
+      try {
+        await syncTransactions(vault);
+        if (run === syncRun.current) setSyncFailed(false);
+      } catch {
+        if (run === syncRun.current) setSyncFailed(true);
+      } finally {
+        if (run === syncRun.current) await load();
+        if (run === syncRun.current) setRefreshing(false);
       }
-    }
-  }, [vault, current, load]);
+    },
+    [vault, current, load],
+  );
+  const refresh = useCallback(() => sync(true), [sync]);
 
   useLedgerRefresh(vault, () => {
     if (focused.current) void load();
@@ -174,6 +180,7 @@ export function useTransactions(includeInventory = false) {
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
+      setRefreshing(false);
       if (!enabled) {
         setSnapshot(null);
         setUnavailable(true);
@@ -186,13 +193,13 @@ export function useTransactions(includeInventory = false) {
       };
       const resume = () => {
         reload();
-        void refresh();
+        void sync();
       };
       resume();
       const stopData = subscribeTransactions((id, change) => {
         if (id !== vault) return;
         if (change === "refresh") {
-          if (AppState.currentState === "active") void refresh();
+          if (AppState.currentState === "active") void sync();
         } else {
           if (change === "failed") setSyncFailed(true);
           reload();
@@ -203,21 +210,17 @@ export function useTransactions(includeInventory = false) {
       });
       // Catch missed live hints without adding idle traffic on other screens.
       const timer = setInterval(() => {
-        if (vault && current() && AppState.currentState === "active")
-          void syncTransactions(vault)
-            .then(() => {
-              if (focused.current) setSyncFailed(false);
-            })
-            .catch(() => {});
+        if (AppState.currentState === "active") void sync();
       }, 60000);
       return () => {
         focused.current = false;
         generation.current++;
+        syncRun.current++;
         clearInterval(timer);
         appState.remove();
         stopData();
       };
-    }, [vault, current, load, refresh, enabled]),
+    }, [vault, load, sync, enabled]),
   );
 
   const change = useCallback(
@@ -230,10 +233,11 @@ export function useTransactions(includeInventory = false) {
       notifyTransactions(vault);
       // A new bill opens its receipt immediately, including when offline.
       if (typeof edit !== "string" && edit.bill && focused.current) await load();
+      const run = syncRun.current;
       if (session.jwt)
         void syncTransactions(vault)
           .then(() => {
-            if (focused.current) setSyncFailed(false);
+            if (focused.current && run === syncRun.current) setSyncFailed(false);
           })
           .catch(() => {});
       return id;

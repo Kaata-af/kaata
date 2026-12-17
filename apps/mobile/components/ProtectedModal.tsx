@@ -2,13 +2,19 @@ import type { ComponentProps } from "react";
 import { useEffect, useRef } from "react";
 import { Modal as NativeModal, Platform } from "react-native";
 import { getAppLockPrivacy, useAppLockPrivacy } from "../lib/app-lock-privacy";
+import { PageSheetFrame, type SheetMode } from "./PageSheet";
 
 type ShowEvent = Parameters<NonNullable<ComponentProps<typeof NativeModal>["onShow"]>>[0];
+type NativeProps = ComponentProps<typeof NativeModal>;
+type Props =
+  | (NativeProps & { sheet?: never })
+  | (Omit<NativeProps, "onRequestClose"> & { sheet: SheetMode; onRequestClose: () => void });
 
 /** Preserve sheet owners/drafts, but never expose their contents while locked.
  * iOS retains an existing presentation underneath the full-window lock cover:
  * rapidly dismissing/re-presenting UIKit controllers can lose the sheet. */
-export function ProtectedModal(props: ComponentProps<typeof NativeModal>) {
+export function ProtectedModal(props: Props) {
+  const { sheet, ...nativeProps } = props;
   const blocked = useAppLockPrivacy();
   const requestedVisible = props.visible !== false;
   const ios = Platform.OS === "ios";
@@ -80,9 +86,25 @@ export function ProtectedModal(props: ComponentProps<typeof NativeModal>) {
     latestProps.current.onShow?.(pending.event);
   }, [blocked, nativeVisible, requestedVisible, nativeVersion]);
 
+  const requestSheetClose = () => {
+    const latest = latestProps.current;
+    if (current() && nativeVisible && latest.sheet && latest.sheet !== "locked")
+      latest.onRequestClose();
+  };
+  // UIKit calls onRequestClose after an unrestricted swipe, or on an
+  // attempted swipe when dismissal is guarded. Never let it discard a draft.
+  const sheetPresentation = !sheet
+    ? undefined
+    : ios
+      ? {
+          presentationStyle: "pageSheet" as const,
+          allowSwipeDismissal: !blocked && sheet === "dismissible",
+        }
+      : { transparent: true, statusBarTranslucent: true };
   return (
     <NativeModal
-      {...props}
+      {...nativeProps}
+      {...sheetPresentation}
       visible={nativeVisible}
       animationType={blocked ? "none" : props.animationType}
       onShow={(event) => {
@@ -111,10 +133,17 @@ export function ProtectedModal(props: ComponentProps<typeof NativeModal>) {
         if (!hiddenForPrivacy && current()) props.onDismiss?.();
       }}
       onRequestClose={(event) => {
-        if (current() && nativeVisible && requestedVisible) props.onRequestClose?.(event);
+        if (sheet) requestSheetClose();
+        else if (current() && nativeVisible && requestedVisible) props.onRequestClose?.(event);
       }}
     >
-      {blocked ? null : props.children}
+      {blocked ? null : sheet ? (
+        <PageSheetFrame mode={sheet} close={requestSheetClose}>
+          {props.children}
+        </PageSheetFrame>
+      ) : (
+        props.children
+      )}
     </NativeModal>
   );
 }

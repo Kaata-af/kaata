@@ -31,6 +31,7 @@ import {
   transactionTime,
 } from "../lib/transaction-view";
 import { useTransactions, type BookTransaction, type TransactionInput } from "../lib/transactions";
+import { BillEditor } from "./BillEditor";
 import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { CashCount, CashLine, Difference } from "./CashCount";
@@ -40,6 +41,7 @@ import { EmptyState } from "./EmptyState";
 import { FlowComparison } from "./FlowComparison";
 import { NEW_BILL_CLEARANCE, NewBillButton } from "./NewBillButton";
 import { OptionSheet } from "./OptionSheet";
+import { SheetFlatList } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { SheetSurface } from "./SheetSurface";
@@ -47,7 +49,8 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
 import { useToast } from "./Toast";
 import { TransactionEditor } from "./TransactionEditor";
 
-type Editor = { original: BookTransaction } | { kind: "sale" | "expense" };
+type Editor = { original: BookTransaction } | { bill: true } | { kind: "sale" | "expense" };
+type SavedDay = Pick<TransactionInput, "date" | "currency">;
 const money = (amount: number | bigint) => ltrIsolate(formatTransactionAmount(amount));
 const dayLabel = (day: string) => formatDate(transactionTime(day));
 
@@ -56,28 +59,48 @@ const dayLabel = (day: string) => formatDate(transactionTime(day));
 function CashEditor({
   editor,
   data,
+  vault,
   close,
 }: {
   editor: Editor;
   data: CashBook;
-  close: (saved?: TransactionInput) => void;
+  vault: string;
+  close: (saved?: SavedDay) => void;
 }) {
   const book = useTransactions();
   const rtl = useIsRTL();
   const tx = transactionCopy[getLocale()];
-  if (!book.ready || !book.canAccessTransactions) {
-    const failed = book.loadingError || book.unavailable || book.ready;
+  const denied =
+    book.vaultId !== vault ||
+    book.unavailable ||
+    (book.ready && !book.canAccessTransactions) ||
+    (!("original" in editor) &&
+      (!data.canCreate ||
+        !data.enabled.includes(data.currency) ||
+        (book.ready && !book.canCreate)));
+  if (!book.ready || book.loadingError || denied) {
+    // Swapping a native loading modal for a second modal can leave iOS
+    // dismissing the first one while the actual editor tries to present.
     return (
-      <ProtectedModal visible onRequestClose={() => close()}>
-        <SheetSurface fullScreen style={s.page}>
-          <ScreenHeader title={tx.title} onBack={() => close()} isRTL={rtl} />
-          {failed ? (
-            <EmptyState title={book.loadingError ? tx.failed : tx.unavailable} isRTL={rtl} />
-          ) : (
-            <ActivityIndicator style={s.grow} />
-          )}
-        </SheetSurface>
-      </ProtectedModal>
+      <View style={s.openingEditor} accessibilityViewIsModal testID="cash-editor-opening">
+        {denied || book.loadingError ? (
+          <Text style={[s.note, textDir(rtl)]}>{denied ? tx.unavailable : tx.failed}</Text>
+        ) : (
+          <ActivityIndicator color={colors.textDefault} />
+        )}
+        <Button variant="secondary" label={t("common.cancel")} onPress={() => close()} />
+      </View>
+    );
+  }
+  if ("bill" in editor) {
+    return (
+      <BillEditor
+        vault={vault}
+        initialCurrency={data.currency}
+        initialDate={data.day.date}
+        book={book}
+        close={(_, saved) => close(saved)}
+      />
     );
   }
   return (
@@ -111,7 +134,12 @@ function CashHistory({
   const [picker, setPicker] = useState(false);
   const today = transactionDay(Date.now());
   return (
-    <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={close}>
+    <ProtectedModal
+      sheet="dismissible"
+      visible
+      animationType={reduced ? "none" : "slide"}
+      onRequestClose={close}
+    >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader
           title={c.history}
@@ -119,7 +147,7 @@ function CashHistory({
           isRTL={rtl}
           trailing={<Text style={s.label}>{data.currency}</Text>}
         />
-        <FlatList
+        <SheetFlatList
           data={data.history}
           keyExtractor={(day) => day.date}
           contentContainerStyle={s.history}
@@ -361,6 +389,13 @@ function CashDayView({
   const toast = useToast();
   const [history, setHistory] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
+  const activeEditor = useRef<Editor | null>(null);
+  useEffect(
+    () => () => {
+      activeEditor.current = null;
+    },
+    [],
+  );
   const [count, setCount] = useState<"opening" | "counted" | null>(null);
   const [mark, setMark] = useState<CashMovement | null>(null);
   const [discard, setDiscard] = useState<CashMovement | "day" | null>(null);
@@ -370,7 +405,12 @@ function CashDayView({
   const summary = previewCount(day, day.explicitOpening, day.counted);
   const warning = needsCashReview(data, day, cash.syncFailed);
   const noStart = summary.expected === null;
-  const canAdd = data.canCreate && data.enabled.includes(currency);
+  const canAdd = !!cash.vaultId && data.canCreate && data.enabled.includes(currency);
+  const openEditor = (next: Editor) => {
+    if (!cash.vaultId || activeEditor.current || (!("original" in next) && !canAdd)) return;
+    activeEditor.current = next;
+    setEditor(next);
+  };
   const listClearance = bottomClearance + (canAdd ? NEW_BILL_CLEARANCE : 0);
   const selectDay = (date: string) => {
     setHistory(false);
@@ -382,7 +422,7 @@ function CashDayView({
     if (entry.transaction?.bill) {
       router.push({ pathname: "/bill-book", params: { id: entry.id } });
     } else if (entry.transaction) {
-      setEditor({ original: entry.transaction });
+      openEditor({ original: entry.transaction });
     } else if (entry.canClassify || entry.problem) setMark(entry);
   };
   async function change(run: () => Promise<void>) {
@@ -555,7 +595,7 @@ function CashDayView({
                 <Pressable
                   key={kind}
                   accessibilityRole="button"
-                  onPress={() => setEditor({ kind })}
+                  onPress={() => openEditor({ kind })}
                   style={({ pressed }) => [
                     s.cashAction,
                     row,
@@ -594,30 +634,33 @@ function CashDayView({
   );
   return (
     <View style={s.page}>
-      {header}
-      {links}
-      <FlatList
-        data={data.rows}
-        keyExtractor={(entry) => entry.source + ":" + entry.id}
-        refreshing={cash.refreshing}
-        onRefresh={cash.refresh}
-        contentContainerStyle={[s.body, { paddingBottom: listClearance + space.xl }]}
-        scrollIndicatorInsets={{ bottom: listClearance }}
-        ListHeaderComponent={listHeader}
-        ListEmptyComponent={<Text style={[s.note, dir, s.block]}>{c.empty}</Text>}
-        renderItem={({ item }) => <MovementRow row={item} open={() => open(item)} />}
-      />
-      {canAdd && (
-        <NewBillButton
-          bottomClearance={bottomClearance}
-          onPress={() =>
-            router.push({
-              pathname: "/bill-book",
-              params: { new: "1", currency, date: day.date },
-            })
-          }
+      <View
+        testID="cash-book-content"
+        style={s.grow}
+        pointerEvents={editor ? "none" : "auto"}
+        accessibilityElementsHidden={!!editor}
+        importantForAccessibility={editor ? "no-hide-descendants" : "auto"}
+      >
+        {header}
+        {links}
+        <FlatList
+          data={data.rows}
+          keyExtractor={(entry) => entry.source + ":" + entry.id}
+          refreshing={cash.refreshing}
+          onRefresh={cash.refresh}
+          contentContainerStyle={[s.body, { paddingBottom: listClearance + space.xl }]}
+          scrollIndicatorInsets={{ bottom: listClearance }}
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={<Text style={[s.note, dir, s.block]}>{c.empty}</Text>}
+          renderItem={({ item }) => <MovementRow row={item} open={() => open(item)} />}
         />
-      )}
+        {canAdd && !editor && (
+          <NewBillButton
+            bottomClearance={bottomClearance}
+            onPress={() => openEditor({ bill: true })}
+          />
+        )}
+      </View>
       {history && (
         <CashHistory
           data={data}
@@ -626,13 +669,17 @@ function CashDayView({
           close={() => setHistory(false)}
         />
       )}
-      {editor && (
+      {editor && cash.vaultId && (
         <CashEditor
           editor={editor}
           data={data}
+          vault={cash.vaultId}
           close={(saved) => {
+            if (activeEditor.current !== editor) return;
+            activeEditor.current = null;
             setEditor(null);
-            if (saved) choose(saved.date, saved.currency);
+            if (saved && (saved.date !== day.date || saved.currency !== currency))
+              choose(saved.date, saved.currency);
           }}
         />
       )}
@@ -685,6 +732,14 @@ function CashDayView({
 }
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
+  openingEditor: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: colors.bgDefault,
+    justifyContent: "center",
+    alignItems: "center",
+    padding: space.lg,
+    gap: space.lg,
+  },
   grow: { flex: 1, minWidth: 0 },
   links: { paddingHorizontal: space.lg, gap: space.sm, paddingBottom: space.sm },
   link: {

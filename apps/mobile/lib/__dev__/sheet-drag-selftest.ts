@@ -350,6 +350,137 @@ assert.equal(target.props.accessibilityLabel, "common.close");
 target.props.onPress();
 assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader close action");
 
+// Page sheets have their own native gesture root inside the Android dialog.
+// Run the real pan callbacks and scroll wrappers, mocking just the native bridge.
+{
+  const platform = { OS: "android" };
+  const frame = { width: 390, height: 760 };
+  const failed: number[] = [];
+  let closes = 0,
+    restores = 0;
+  const panel = uiHooks();
+  const content = uiHooks();
+  const find = (type: string) => nodes(panel.tree).find((n) => n.type === type)!.props;
+  const page = compileUI("../../components/PageSheet", {
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    react: {
+      ...content.react,
+      createContext: () => ({ Provider: "ScrollTop" }),
+      useContext: () => find("ScrollTop").value,
+    },
+    "react-native": {
+      Platform: platform,
+      Keyboard: { dismiss: () => keyboardDismisses++ },
+      FlatList: "List",
+      ScrollView: "Scroll",
+      Pressable: "Backdrop",
+      KeyboardAvoidingView: "Avoid",
+      StyleSheet: { create: (style: unknown) => style },
+      useWindowDimensions: () => ({ width: 390, height: 844 }),
+    },
+    "react-native-safe-area-context": {
+      SafeAreaProvider: "Safe",
+      useSafeAreaInsets: () => ({ top: 24 }),
+      useSafeAreaFrame: () => frame,
+    },
+    "react-native-gesture-handler": {
+      GestureDetector: "Detector",
+      GestureHandlerRootView: "Root",
+      GestureStateManager: { fail: (tag: number) => failed.push(tag) },
+      usePanGesture: (events: unknown) => events,
+    },
+    "react-native-reanimated": {
+      __esModule: true,
+      default: { View: "Panel" },
+      useSharedValue: (value: unknown) => ({ value }),
+      useAnimatedStyle: (read: unknown) => read,
+      withSpring: (target: number) => {
+        restores++;
+        return target;
+      },
+    },
+    "react-native-worklets": { scheduleOnRN: (run: () => void) => run() },
+    "../lib/design-tokens": { SETTINGS_HEADER_HEIGHT: 52 },
+    "../lib/colors": { colors: {} },
+    "../lib/tokens": { radius: {}, TOUCH_MIN: 44 },
+    "../lib/use-sheet-drag": module,
+    "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
+    "./SheetHandle": { SheetHandle: "Handle" },
+  });
+  const open = (mode: string) => {
+    const owner = page.PageSheetFrame({ mode, close: () => closes++ });
+    assert.equal(panel.render(() => owner.type(owner.props)).type, "Root");
+    return find("Detector").gesture;
+  };
+  const position = () => find("Panel").style.at(-1)().transform[0].translateY;
+  reducedMotion = false;
+  const pan = open("dismissible");
+  assert.ok(pan.enabled && pan.activeOffsetY > 0 && pan.failOffsetY < 0);
+  assert.equal(pan.maxPointers, 1);
+  for (const wrap of [page.SheetScrollView, page.SheetFlatList]) {
+    const body = content.render(() => wrap({})).props;
+    body.onScroll({ nativeEvent: { contentOffset: { y: 100 } } });
+    pan.onBegin({ handlerTag: 7, y: 160 });
+    pan.onBegin({ handlerTag: 8, y: 65 });
+    body.onScroll({ nativeEvent: { contentOffset: { y: 0 } } });
+    pan.onBegin({ handlerTag: 9, y: 160 });
+    assert.deepEqual(failed.splice(0), [7], "only the scrolled body yields to native scroll");
+  }
+  content.tree.props.onScroll({ nativeEvent: { contentOffset: { y: 80 } } });
+  content.unmount();
+  pan.onBegin({ handlerTag: 10, y: 160 });
+  assert.equal(failed.length, 0, "detaching the list clears its scroll position");
+  const before = keyboardDismisses;
+  pan.onActivate();
+  assert.equal(keyboardDismisses, before + 1);
+  pan.onUpdate({ translationY: -12 });
+  assert.equal(position(), 0);
+  const pull = (gesture: any, translationY: number, velocityY = 0, canceled = false) => {
+    gesture.onUpdate({ translationY });
+    assert.equal(position(), translationY);
+    gesture.onDeactivate({ translationY, velocityY, canceled });
+  };
+  pull(pan, 100, 1500, true);
+  assert.equal(position(), 0);
+  assert.equal(closes, 0);
+  for (const [dy, speed] of [
+    [19, 2000],
+    [20, 649],
+    [20, 650],
+    [71, 0],
+    [72, 0],
+  ]) {
+    const count: number = closes;
+    const leave = module.shouldDismissSheet(dy, dy, speed / 1000);
+    pull(pan, dy, speed);
+    assert.equal(closes - count, Number(leave), "RNGH velocity is per second");
+    assert.equal(position(), leave ? dy : 0);
+  }
+  const prior = closes;
+  pull(open("guarded"), 100);
+  assert.equal(closes, prior + 1, "ask the editor before discarding");
+  assert.equal(position(), 0, "a guarded sheet returns behind its prompt");
+  assert.ok(restores > 0);
+  reducedMotion = true;
+  const priorRestores = restores;
+  pull(open("guarded"), 25);
+  assert.equal(restores, priorRestores);
+  assert.equal(position(), 0);
+  assert.equal(open("locked").enabled, false);
+  assert.ok(find("Backdrop").disabled);
+  find("Handle").onDismiss();
+  assert.equal(closes, prior + 1);
+  panel.unmount();
+
+  const keyboardOffset = () => page.SheetKeyboardAvoidingView({}).props.keyboardVerticalOffset;
+  assert.equal(keyboardOffset(), 0);
+  platform.OS = "ios";
+  assert.equal(page.PageSheetFrame({ mode: "dismissible" }).type, "Safe");
+  assert.equal(keyboardOffset(), 84);
+  frame.width = 320;
+  assert.equal(keyboardOffset(), 42, "centered iPad sheet");
+}
+
 // Exercise the installed RN adapter too: the native responder names, separate
 // state IDs and grant-time dy reset are absent from the callback-only fixture.
 const interactionPath = join(
@@ -474,5 +605,5 @@ for (const surface of ["handle", "header"] as const) {
   nativeHooks.unmount();
 }
 console.log(
-  "PASS: sheet drag direction, cancellation, flicks, re-grabs, missing native replies, lifetimes, accessible handle and installed RN responder adapter",
+  "PASS sheet drag direction, cancellation, flicks, re-grabs, lifetimes, page sheet scroll handoff, keyboard offsets and installed RN responder adapter",
 );

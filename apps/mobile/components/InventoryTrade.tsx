@@ -1,14 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useRef, useState } from "react";
-import {
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from "react-native";
+import { Keyboard, Platform, Pressable, Text, View } from "react-native";
 import { useCalendar } from "../lib/calendar";
 import { cashCopy } from "../lib/cash-copy";
 import { colors } from "../lib/colors";
@@ -40,6 +32,7 @@ import {
   units,
   type Inventory,
 } from "./InventoryControls";
+import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { ScreenHeader } from "./SettingsScreen";
@@ -226,14 +219,25 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
     .join("\n");
 
   return (
-    <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={dismiss}>
+    <ProtectedModal
+      sheet={
+        busy || question
+          ? "locked"
+          : draft !== start.draft && !unavailable
+            ? "guarded"
+            : "dismissible"
+      }
+      visible
+      animationType={reduced ? "none" : "slide"}
+      onRequestClose={dismiss}
+    >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={title} isRTL={rtl} onBack={dismiss} backDisabled={busy} />
-        <KeyboardAvoidingView
+        <SheetKeyboardAvoidingView
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
+          <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             {!unavailable && (
               <>
                 <View style={[s.surface, s.gap, row]}>
@@ -327,7 +331,7 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
                 />
               </>
             )}
-          </ScrollView>
+          </SheetScrollView>
           <View style={s.footer}>
             {!!(unavailable || error) && (
               <Text style={[s.warn, dir]} accessibilityLiveRegion="polite">
@@ -343,7 +347,7 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
               onPress={review}
             />
           </View>
-        </KeyboardAvoidingView>
+        </SheetKeyboardAvoidingView>
       </SheetSurface>
       <ConfirmDialog
         visible={!!question && !unavailable}

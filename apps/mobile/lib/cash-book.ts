@@ -31,7 +31,8 @@ export function useCashBook(currency: string, date: string) {
   const [unavailable, setUnavailable] = useState(!vault);
   const [refreshing, setRefreshing] = useState(false);
   const [syncFailed, setSyncFailed] = useState(false);
-  const generation = useRef(0);
+  const reading = useRef<{ again: boolean } | null>(null);
+  const syncRun = useRef(0);
   const focused = useRef(false);
   const selected = useRef({ currency, date });
   selected.current = { currency, date };
@@ -43,63 +44,83 @@ export function useCashBook(currency: string, date: string) {
       !isLimitedVault(vault),
     [vault, account],
   );
-  const load = useCallback(async () => {
-    if (!focused.current) return;
-    const run = ++generation.current;
-    const { currency: requested, date } = selected.current;
-    try {
-      if (!vault || !valid()) throw new TransactionAccessError();
-      const session = await captureCurrentSession();
-      if (!valid() || session.accountId !== account) throw new TransactionAccessError();
-      const data = await readCashBook(session, vault, requested, date);
-      if (!focused.current || run !== generation.current) return;
-      if (!valid()) throw new TransactionAccessError();
-      setSnapshot({ data, requested, date });
-      setUnavailable(false);
-      setLoadingError(false);
-    } catch (error) {
-      if (!focused.current || run !== generation.current) return;
-      setSnapshot(null);
-      setUnavailable(error instanceof TransactionAccessError);
-      setLoadingError(!(error instanceof TransactionAccessError));
-    }
-  }, [valid, vault, account]);
+  const load = useCallback(
+    async (replace = false) => {
+      if (!focused.current) return;
+      // Ledger and transaction sync can emit several changes together. Let
+      // the current local read finish, then catch up once for the whole burst.
+      if (reading.current && !replace) {
+        reading.current.again = true;
+        return;
+      }
+      const run = { again: false };
+      reading.current = run;
+      do {
+        run.again = false;
+        const { currency: requested, date } = selected.current;
+        try {
+          if (!vault || !valid()) throw new TransactionAccessError();
+          const session = await captureCurrentSession();
+          if (run !== reading.current) return;
+          if (!valid() || session.accountId !== account) throw new TransactionAccessError();
+          const data = await readCashBook(session, vault, requested, date);
+          if (run !== reading.current) return;
+          if (!valid()) throw new TransactionAccessError();
+          setSnapshot({ data, requested, date });
+          setUnavailable(false);
+          setLoadingError(false);
+        } catch (error) {
+          if (run !== reading.current) return;
+          setSnapshot(null);
+          setUnavailable(error instanceof TransactionAccessError);
+          setLoadingError(!(error instanceof TransactionAccessError));
+        }
+      } while (run.again);
+      reading.current = null;
+    },
+    [valid, vault, account],
+  );
 
-  const refresh = useCallback(async () => {
-    if (!focused.current || !vault || !valid()) return load();
-    setRefreshing(true);
-    try {
-      const session = await captureCurrentSession();
-      if (session.jwt && session.accountId === account && valid()) {
-        const [ledger, book] = await Promise.allSettled([
-          syncActiveVaultNow(),
-          syncTransactions(vault, true),
-        ]);
-        if (focused.current && valid())
-          setSyncFailed(
-            book.status === "rejected" ||
-              ledger.status === "rejected" ||
-              (typeof ledger.value === "object" ? ledger.value.status : ledger.value) !== "updated",
-          );
+  const sync = useCallback(
+    async (manual = false) => {
+      if (!focused.current || !vault || !valid()) return load();
+      const run = ++syncRun.current;
+      if (manual) setRefreshing(true);
+      try {
+        const session = await captureCurrentSession();
+        if (run !== syncRun.current) return;
+        if (session.jwt && session.accountId === account && valid()) {
+          const [ledger, book] = await Promise.allSettled([
+            syncActiveVaultNow(),
+            syncTransactions(vault, true),
+          ]);
+          if (run === syncRun.current && valid())
+            setSyncFailed(
+              book.status === "rejected" ||
+                ledger.status === "rejected" ||
+                (typeof ledger.value === "object" ? ledger.value.status : ledger.value) !==
+                  "updated",
+            );
+        }
+      } catch {
+        if (run === syncRun.current) setSyncFailed(true);
+      } finally {
+        if (run === syncRun.current) await load();
+        if (run === syncRun.current) setRefreshing(false);
       }
-    } catch {
-      if (focused.current) setSyncFailed(true);
-    } finally {
-      if (focused.current) {
-        await load();
-        if (focused.current) setRefreshing(false);
-      }
-    }
-  }, [valid, vault, account, load]);
+    },
+    [valid, vault, account, load],
+  );
+  const refresh = useCallback(() => sync(true), [sync]);
 
   useLedgerRefresh(vault, () => void load());
   useEffect(() => {
-    void load();
+    void load(true);
   }, [load, currency, date]);
   useEffect(() => {
     const clear = () => {
       setSnapshot(null);
-      void load();
+      void load(true);
     };
     const identity = onAccountIdentityChanged(clear);
     const role = onLimitedAccessChanged(clear);
@@ -115,14 +136,16 @@ export function useCashBook(currency: string, date: string) {
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
+      // A pull from the previous visit cannot own this visit's spinner.
+      setRefreshing(false);
       const resume = () => {
         void load();
-        void refresh();
+        void sync();
       };
       const changes = subscribeTransactions((id, change) => {
         if (id !== vault) return;
         if (change === "refresh") {
-          if (AppState.currentState === "active") void refresh();
+          if (AppState.currentState === "active") void sync();
           return;
         }
         if (change === "failed") setSyncFailed(true);
@@ -138,12 +161,13 @@ export function useCashBook(currency: string, date: string) {
       resume();
       return () => {
         focused.current = false;
-        generation.current++;
+        reading.current = null;
+        syncRun.current++;
         changes();
         appState.remove();
         clearInterval(timer);
       };
-    }, [load, refresh, vault, valid]),
+    }, [load, sync, vault, valid]),
   );
 
   const data =
@@ -178,14 +202,14 @@ export function useCashBook(currency: string, date: string) {
     notifyTransactions(vault);
     // A lost response is a sync retry, never another local cash movement.
     if (session.jwt) void syncTransactions(vault, true).catch(() => {});
-    await load();
+    await load(true);
   }
 
   return {
     data,
     vaultId: vault,
     loadingError,
-    unavailable,
+    unavailable: !valid() || unavailable,
     refreshing,
     syncFailed,
     refresh,

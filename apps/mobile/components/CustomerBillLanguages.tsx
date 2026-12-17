@@ -2,12 +2,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  FlatList,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -26,6 +23,7 @@ import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/se
 import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { Button } from "./Button";
 import { FormField } from "./FormField";
+import { SheetKeyboardAvoidingView, SheetFlatList, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { NavRow, ScreenHeader } from "./SettingsScreen";
 
@@ -125,7 +123,12 @@ export function CustomerBillLanguages(props: {
   }
 
   return (
-    <ProtectedModal visible animationType="slide" onRequestClose={back}>
+    <ProtectedModal
+      sheet={saving !== null ? "locked" : selected ? "guarded" : "dismissible"}
+      visible
+      animationType="slide"
+      onRequestClose={back}
+    >
       <SafeAreaView style={styles.page}>
         <ScreenHeader
           title={t("vaultSettings.billCustomers.label")}
@@ -139,7 +142,7 @@ export function CustomerBillLanguages(props: {
             {error}
           </Text>
         ) : null}
-        <KeyboardAvoidingView
+        <SheetKeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : "height"}
           style={[styles.page, selected && styles.hidden]}
         >
@@ -167,7 +170,7 @@ export function CustomerBillLanguages(props: {
                   clearButtonMode="while-editing"
                 />
               </View>
-              <FlatList
+              <SheetFlatList
                 data={results}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
@@ -195,9 +198,9 @@ export function CustomerBillLanguages(props: {
               />
             </>
           )}
-        </KeyboardAvoidingView>
+        </SheetKeyboardAvoidingView>
         {selected ? (
-          <ScrollView>
+          <SheetScrollView>
             <View style={styles.inset}>
               <Text style={[styles.name, textDir(rtl)]}>{selected.name}</Text>
               {selected.phone ? (
@@ -229,7 +232,7 @@ export function CustomerBillLanguages(props: {
                 </Pressable>
               );
             })}
-          </ScrollView>
+          </SheetScrollView>
         ) : null}
       </SafeAreaView>
     </ProtectedModal>

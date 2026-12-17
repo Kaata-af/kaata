@@ -1,15 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useMemo, useRef, useState } from "react";
-import {
-  FlatList,
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { FlatList, Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
@@ -36,10 +27,8 @@ import {
 } from "../lib/inventory-view";
 import { parseAmountInput, toMinorUnits } from "../lib/money";
 import { radius, space, TOUCH_MIN } from "../lib/tokens";
-import { transactionCopy } from "../lib/transaction-copy";
 import { formatTransactionAmount } from "../lib/transaction-view";
 import { Button } from "./Button";
-import { ConfirmDialog } from "./ConfirmDialog";
 import { FormField, LTR_INPUT } from "./FormField";
 import {
   inventoryStyles as s,
@@ -50,6 +39,8 @@ import {
   units,
   type Inventory,
 } from "./InventoryControls";
+import { SheetKeyboardAvoidingView, SheetFlatList } from "./PageSheet";
+import { useDraftDismissal } from "./useDraftDismissal";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
@@ -328,14 +319,12 @@ function ChooseProducts({
   apply: (items: StockLine[]) => void;
 }) {
   const { lines, currency, currencyChanged, originalDirection } = selection;
-  const copy = inventoryCopy[getLocale()],
-    tx = transactionCopy[getLocale()];
+  const copy = inventoryCopy[getLocale()];
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const reduced = useSheetMotionPreference();
   const [search, setSearch] = useState("");
   const [create, setCreate] = useState(false);
-  const [leaving, setLeaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const list = useRef<FlatList<Product>>(null);
   const updateSearch = (query: string) => {
@@ -384,11 +373,7 @@ function ChooseProducts({
   const validLines = entries.flatMap((e) => (e.line ? [e.line] : []));
   const valid = validLines.length === drafts.length;
   const total = suggestedAmount(validLines);
-  const dismiss = () => {
-    Keyboard.dismiss();
-    if (dirty) setLeaving(true);
-    else close();
-  };
+  const { sheet, dismiss, dialog } = useDraftDismissal(dirty, create, close);
   const add = (item: Product) => {
     Keyboard.dismiss();
     const price =
@@ -407,7 +392,12 @@ function ChooseProducts({
     setDrafts((current) => current.map((d) => (d.id === id ? { ...d, ...patch } : d)));
   };
   return (
-    <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={dismiss}>
+    <ProtectedModal
+      sheet={sheet}
+      visible
+      animationType={reduced ? "none" : "slide"}
+      onRequestClose={dismiss}
+    >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader
           title={copy.select}
@@ -429,14 +419,14 @@ function ChooseProducts({
             ) : null
           }
         />
-        <KeyboardAvoidingView
+        <SheetKeyboardAvoidingView
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
           <View style={local.search}>
             <ProductSearch value={search} set={updateSearch} scan={updateSearch} />
           </View>
-          <FlatList
+          <SheetFlatList
             ref={list}
             keyboardShouldPersistTaps="handled"
             data={matches}
@@ -577,7 +567,7 @@ function ChooseProducts({
               onPress={() => apply(validLines)}
             />
           </View>
-        </KeyboardAvoidingView>
+        </SheetKeyboardAvoidingView>
         {create && (
           <ProductEditor
             inventory={inventory}
@@ -591,15 +581,7 @@ function ChooseProducts({
             }}
           />
         )}
-        <ConfirmDialog
-          visible={leaving}
-          title={tx.draftTitle}
-          description={tx.draftBody}
-          confirmLabel={t("credit.discard")}
-          destructive
-          onCancel={() => setLeaving(false)}
-          onConfirm={close}
-        />
+        {dialog}
       </SheetSurface>
     </ProtectedModal>
   );
