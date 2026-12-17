@@ -286,7 +286,7 @@ function settingsVisibilityWiring() {
         return 1;
       },
     },
-    "./InitialAvatar": { InitialAvatar: "Avatar" },
+    "./ProfileIdentity": { ProfileIdentity: "Identity", profileStyles: {} },
     "./SettingsScreen": {
       ScreenHeader: "ScreenHeader",
       NavRow: "NavRow",

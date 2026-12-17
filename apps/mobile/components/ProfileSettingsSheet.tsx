@@ -2,27 +2,16 @@ import { usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Image,
-  Keyboard,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from "react-native";
+import { useEffect, useMemo, useRef, type ComponentProps } from "react";
+import { Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { SessionUser } from "../lib/auth";
 import { colors } from "../lib/colors";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe } from "../lib/db-tx";
 import {
-  SETTINGS_AVATAR_HERO,
   SETTINGS_ROW_ICON_GAP,
   SETTINGS_ROW_ICON_SIZE,
   SETTINGS_ROW_PADDING_X,
-  SETTINGS_SECTION_GAP_MARGIN_TOP,
 } from "../lib/design-tokens";
 import { getCurrencySymbol } from "../lib/currency";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -30,41 +19,8 @@ import { fonts } from "../lib/fonts";
 import { SOLO_STORE_MODE } from "../constants/env";
 import { t } from "../lib/i18n";
 import { useMembersCount } from "../lib/use-vault-summary";
-import { InitialAvatar } from "./InitialAvatar";
-import { NavRow, ScreenHeader, SectionGap, SectionHeader } from "./SettingsScreen";
-
-// ProfileSettingsSheet — Phase 7 unified settings surface.
-//
-// Replaces HamburgerMenuSheet (killed in Phase 7) + ProfileMenuSheet
-// (folded in). One sheet, five sections, opens from the profile chip at
-// top-RIGHT of the home header. The top-LEFT kaata name remains the vault
-// switcher (VaultPickerSheet — unchanged).
-//
-// Phase 7 coherence pass: the sheet now imports its row/section atoms
-// from components/SettingsScreen instead of redefining them inline. The
-// shared NavRow carries a11y attrs (accessibilityRole=button,
-// accessibilityState.disabled) and the documented danger variant — so
-// "Sign out" can paint per the design-tokens.ts contract.
-//
-// All transient state (live account, live peer count, vault list,
-// last-synced) is read on every `visible` flip — no useMemo snapshotting —
-// so signing in / out / toggling Shop Mode from a pushed screen and
-// returning never shows a stale paint.
-//
-// Sections, top to bottom. Each is separated from the next by a single
-// SectionGap rendered at the TOP of the following section, so the last
-// rendered section never trails an orphaned gap (matters in SOLO_STORE_MODE
-// where KAATAS + SYNC are absent):
-//   1. ACCOUNT — signed-in avatar+email OR one Sign in row → /sign-in.
-//      "Account settings" row → /account (personal: name + phone + language +
-//      default country + archived kaatas). Sign out (when signed in) is last.
-//   2. CURRENT KAATA — "Manage this Kaata" → /vault/settings: the kaata's
-//      name + currency (per-kaata) + members + danger zone.
-//   3. KAATAS — list of all vaults with current bolded + checkmark;
-//      "+ Add a Kaata" + "Scan a pairing code". (Hidden in SOLO_STORE_MODE.)
-//   4. SYNC — Nearby (Bluetooth/WiFi mesh) toggle only (hidden in
-//      SOLO_STORE_MODE). Cloud backup is now AUTOMATIC for signed-in users —
-//      there is no toggle. App health + version moved to the Account screen.
+import { ProfileIdentity, profileStyles } from "./ProfileIdentity";
+import { NavRow, ScreenHeader, SectionHeader } from "./SettingsScreen";
 
 export type VaultListItem = {
   id: string;
@@ -77,6 +33,9 @@ export type VaultListItem = {
 
 export type ProfileSettingsProps = {
   visible: boolean;
+  /** Home already owns the safe areas, header and tab bar. */
+  embedded?: boolean;
+  localName?: string | null;
 
   // Identity
   signedInUser: SessionUser | null;
@@ -104,12 +63,7 @@ export type ProfileSettingsProps = {
   // Kaatas
   onSelectVault: (vaultId: string) => void;
   onAddVault: () => void;
-  /**
-   * PARKED (mesh): "Scan a pairing code" (entry into the offline QR pair
-   * flow at /vault/pair-scan) is parked with the rest of mesh, so the row
-   * that consumed this is commented out below. Kept optional on the type so
-   * callers don't have to pass it; re-wire it when mesh ships again.
-   */
+  // Mesh pairing remains parked. The people QR shortcut is for user profiles.
   onScanPairingCode?: () => void;
   onManageCurrentKaata: () => void;
 
@@ -126,13 +80,14 @@ export type ProfileSettingsProps = {
       | "/pro"
       | "/sign-in"
       | "/guide"
+      | "/people/qr"
       | "/dev/btc-test"
       | "/notification-settings"
       | "/backups",
   ) => void;
 };
 
-/** Content of the native /profile modal, presented like /person/new. */
+/** Shared between Home’s profile tab and the native /profile route. */
 export function ProfileSettingsSheet(props: ProfileSettingsProps) {
   const pro = usePro();
   const isRTL = useIsRTL();
@@ -155,17 +110,6 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
     };
   }, []);
 
-  // Reactive account_id — same pattern as the old HamburgerMenuSheet.
-  // Reads the synchronous module cache on every `visible` flip so a sign-in
-  // completed on /sign-in is reflected immediately even if the sheet
-  // hasn't been re-rendered yet.
-  const [liveAccountId, setLiveAccountId] = useState<string | null>(props.activeAccountId);
-  useEffect(() => {
-    if (props.visible) {
-      setLiveAccountId(getAccountIdSync() ?? props.activeAccountId);
-    }
-  }, [props.visible, props.activeAccountId]);
-
   useEffect(() => {
     if (props.visible) {
       Keyboard.dismiss();
@@ -185,200 +129,164 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
     );
   }
 
-  // Native navigation owns dismissal; an action never waits for a JS timer.
-  function chained(action: () => void) {
+  // Navigation claims this presentation until the route loses focus. The
+  // embedded tab can also open a confirmation or change books in place.
+  function chained(action: () => void, inPlace = false) {
     return () => {
       if (!current() || actionQueued.current) return;
       actionQueued.current = true;
-      action();
+      const result = action();
+      if (props.embedded && inPlace) {
+        void Promise.resolve(result).finally(() => {
+          if (presentation.current === currentPresentation) actionQueued.current = false;
+        });
+      }
     };
   }
-  const navigate = (
-    path:
-      | "/pro"
-      | "/sign-in"
-      | "/guide"
-      | "/dev/btc-test"
-      | "/notification-settings"
-      | "/backups",
-  ) => (props.onNavigate ? props.onNavigate(path) : router.replace(path));
+
+  const navigate: NonNullable<ProfileSettingsProps["onNavigate"]> = (path) => {
+    if (props.onNavigate) props.onNavigate(path);
+    else if (props.embedded) router.push(path);
+    else router.replace(path);
+  };
 
   const membersCount = useMembersCount(props.activeVaultId, props.visible);
-
-  // D-ARCHIVED-SCREEN: host pre-filters props.vaults to active rows.
-  // Belt-and-suspenders defensive filter. Archived rows live on
-  // /vault/archived, linked from the footer below.
   const activeVaults = useMemo(() => props.vaults.filter((v) => !v.archived), [props.vaults]);
+  const activeVault = activeVaults.find((v) => v.id === props.activeVaultId);
   const archivedCount = props.archivedCount ?? 0;
-  const hasArchived = archivedCount > 0;
-
-  // Only show "Manage this kaata" when there is an active vault and it is
-  // in the list of non-archived vaults. Pre-onboarding edge case otherwise.
-  const hasManageable = useMemo(
-    () => props.activeVaultId != null && activeVaults.some((v) => v.id === props.activeVaultId),
-    [props.activeVaultId, activeVaults],
-  );
 
   if (!props.visible) return null;
 
-  return (
-    <SafeAreaView style={styles.screen} onAccessibilityEscape={chained(props.onDismiss)}>
-      <ScreenHeader
-        title={t("menu.title.profile")}
-        onBack={chained(props.onDismiss)}
-        isRTL={isRTL}
-        backLabel={t("common.close")}
-      />
-      <ScrollView
-        style={styles.scroll}
-        showsVerticalScrollIndicator={false}
-        bounces={false}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        contentContainerStyle={styles.content}
-      >
-        {/* ============ SECTION 1: ACCOUNT ============ */}
-        <SectionHeader label={t("menu.account")} isRTL={isRTL} />
-        {props.signedInUser ? (
-          <>
-            <View style={[styles.identityRow, rowDir(isRTL)]}>
-              {props.signedInUser.picture_url ? (
-                <Image
-                  accessibilityIgnoresInvertColors
-                  source={{ uri: props.signedInUser.picture_url }}
-                  style={[styles.avatar, isRTL ? { marginLeft: 14 } : { marginRight: 14 }]}
-                />
-              ) : (
-                // Metric-corrected letter chip — shared with the home
-                // header's profile slot (see components/InitialAvatar
-                // for the Vazirmatn centering math).
-                <InitialAvatar
-                  size={SETTINGS_AVATAR_HERO}
-                  label={initialFor(props.signedInUser)}
-                  style={isRTL ? { marginLeft: 14 } : { marginRight: 14 }}
-                />
-              )}
-              <View style={{ flex: 1 }}>
-                {props.signedInUser.name ? (
-                  <Text style={[styles.identityName, textDir(isRTL)]} numberOfLines={1}>
-                    {props.signedInUser.name}
-                  </Text>
-                ) : null}
-                <Text style={[styles.identityEmail, textDir(isRTL)]} numberOfLines={1}>
-                  {props.signedInUser.email ?? ""}
-                </Text>
-              </View>
-            </View>
-            {/* design-tokens.ts (line 107): "Sign out" is destructive
-                      and uses `danger` color. Tap routes through the host's
-                      onSignOut which now opens a ConfirmDialog before
-                      actually wiping the session. */}
-            {/* "Switch account" removed (Matee): to use another Google
-                      account, sign out then sign in — the kaatas you have stay
-                      on the phone (each backs up to its own account). */}
-            {/* Account settings belongs UNDER the ACCOUNT section (Matee):
-                      the user's own name + phone, language, default country,
-                      archived kaatas. Sits above the destructive "Sign out". */}
-            <NavRow
-              icon="person-circle-outline"
-              label={t("menu.account.settings")}
-              hint={t("menu.account.settings.hint")}
-              onPress={chained(props.onOpenAccount)}
-              isRTL={isRTL}
-            />
-            <NavRow
-              icon="attach-outline"
-              label={proCopy().title}
-              hint={pro.active ? proCopy().manage : proCopy().hint}
-              onPress={chained(() => navigate("/pro"))}
-              isRTL={isRTL}
-            />
-            <NavRow
-              icon="log-out-outline"
-              label={t("menu.account.signOut")}
-              onPress={chained(props.onSignOut)}
-              isRTL={isRTL}
-              danger
-              isLast
-            />
-          </>
-        ) : (
-          <>
-            <Text style={[styles.emptyHint, textDir(isRTL)]}>
-              {t("menu.account.localOnlyHint")}
-            </Text>
-            {/* Keep the sheet compact; the dedicated page offers email,
-                      Google and Apple with the existing recovery and account
-                      change guards. Close this native Modal before navigating. */}
-            <NavRow
-              icon="log-in-outline"
-              label={t("menu.account.signIn.choose")}
-              onPress={chained(() => navigate("/sign-in"))}
-              isRTL={isRTL}
-              emphasis
-            />
-            {/* Editable while signed out too — it's the local identity. */}
-            <NavRow
-              icon="person-circle-outline"
-              label={t("menu.account.settings")}
-              hint={t("menu.account.settings.hint")}
-              onPress={chained(props.onOpenAccount)}
-              isRTL={isRTL}
-              isLast
-            />
-          </>
-        )}
+  const user = props.signedInUser;
+  const contact = user?.email?.trim() || user?.phone?.trim() || user?.username?.trim();
+  const name = user
+    ? user.name?.trim() || contact || t("menu.account")
+    : props.localName?.trim() || t("menu.account");
+  const membership = proCopy();
 
-        <SectionGap />
+  function shortcut(
+    icon: ComponentProps<typeof Ionicons>["name"],
+    label: string,
+    hint: string,
+    action: () => void,
+  ) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityHint={hint}
+        onPress={chained(action)}
+        style={({ pressed }) => [styles.shortcut, pressed && styles.shortcutPressed]}
+      >
+        <Ionicons name={icon} size={24} color={colors.actionPrimary} />
+        <Text style={styles.shortcutLabel}>{label}</Text>
+      </Pressable>
+    );
+  }
+
+  const content = (
+    <ScrollView
+      style={profileStyles.scroll}
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      contentContainerStyle={profileStyles.content}
+    >
+      <ProfileIdentity
+        name={name}
+        picture={user?.picture_url}
+        subtitle={user ? (contact !== name ? contact : undefined) : t("menu.account.localOnlyHint")}
+      />
+      <View style={[styles.shortcuts, rowDir(isRTL)]}>
+        {shortcut(
+          "create-outline",
+          t("person.sheet.edit"),
+          t("menu.account.settings.hint"),
+          props.onOpenAccount,
+        )}
+        {user && props.activeAccountId
+          ? shortcut("qr-code-outline", t("peopleQr.myCode"), t("peopleQr.title"), () =>
+              navigate("/people/qr"),
+            )
+          : null}
+        {shortcut("help-circle-outline", t("menu.help"), t("menu.guide.hint"), () =>
+          navigate("/guide"),
+        )}
+      </View>
+
+      <View style={profileStyles.group}>
+        {!user ? (
+          <NavRow
+            icon="log-in-outline"
+            label={t("menu.account.signIn.choose")}
+            onPress={chained(() => navigate("/sign-in"))}
+            isRTL={isRTL}
+            emphasis
+          />
+        ) : null}
+        <NavRow
+          icon="person-circle-outline"
+          label={t("menu.account.settings")}
+          hint={t("menu.account.settings.hint")}
+          hintLines={2}
+          onPress={chained(props.onOpenAccount)}
+          isRTL={isRTL}
+          isLast={!user}
+        />
+        {user ? (
+          <NavRow
+            icon="diamond-outline"
+            label={membership.title}
+            hint={pro.active ? membership.manage : membership.hint}
+            hintLines={2}
+            onPress={chained(() => navigate("/pro"))}
+            isRTL={isRTL}
+            isLast
+          />
+        ) : null}
+      </View>
+
+      <View style={profileStyles.group}>
         <NavRow
           icon="notifications-outline"
           label={t("notificationSettings.title")}
           onPress={chained(() => navigate("/notification-settings"))}
           isRTL={isRTL}
-          style={styles.notificationRow}
         />
         <NavRow
           icon="cloud-upload-outline"
           label={t("backups.title")}
           hint={t("backups.menuHint")}
+          hintLines={2}
           onPress={chained(() => navigate("/backups"))}
           isRTL={isRTL}
           isLast
         />
+      </View>
 
-        {/* ============ CURRENT KAATA ============
-                  Settings for the ACTIVE kaata (rename, currency, members, archive),
-                  clearly separated from the USER/ACCOUNT settings. Moved here from
-                  the vault switcher (now switch-only) so "user settings vs
-                  current-kaata settings" is explicit (Matee's ask). Shown whenever
-                  there is a manageable active vault — in solo mode too, so the lone
-                  shopkeeper can still rename their kaata / change currency. */}
-        {hasManageable ? (
-          <>
-            <SectionGap />
-            <SectionHeader label={t("menu.currentKaata")} isRTL={isRTL} />
-            <NavRow
-              icon="cog-outline"
-              label={t("menu.thisKaata.settings")}
-              // Member count only when it means something (multi-member);
-              // a solo shopkeeper doesn't think in "1 member".
-              hint={membersCount > 1 ? pluralizeMembers(membersCount) : undefined}
-              onPress={chained(props.onManageCurrentKaata)}
-              isRTL={isRTL}
-              isLast
-            />
-          </>
-        ) : null}
+      {activeVault ? (
+        <View style={profileStyles.group}>
+          <NavRow
+            icon="settings-outline"
+            label={t("menu.thisKaata.settings")}
+            labelLines={0}
+            hint={
+              membersCount > 1
+                ? `${activeVault.name} · ${t("members.plural", { count: membersCount })}`
+                : activeVault.name
+            }
+            hintLines={0}
+            accessibilityHint={t("peopleProfile.currentKaata", { kaata: activeVault.name })}
+            onPress={chained(props.onManageCurrentKaata)}
+            isRTL={isRTL}
+            isLast
+          />
+        </View>
+      ) : null}
 
-        {/* ============ SECTION 3: KAATAS ============
-                  Hidden in SOLO_STORE_MODE: the kaata list is redundant with the
-                  top-left vault switcher (VaultPickerSheet), and pairing/scan are
-                  multi-employee surfaces a lone shopkeeper doesn't need. (Matee:
-                  "the vaults/kaatas are listed in the settings too, it's not
-                  needed, I see them on the vault/kaata switcher.") */}
-        {!SOLO_STORE_MODE ? (
-          <>
-            <SectionGap />
+      {!SOLO_STORE_MODE ? (
+        <>
+          <View style={profileStyles.group}>
             <SectionHeader label={t("menu.allKaatas")} isRTL={isRTL} />
             {activeVaults.length === 0 ? (
               <Text style={[styles.emptyHint, textDir(isRTL)]}>{t("menu.allKaatas.empty")}</Text>
@@ -391,10 +299,13 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
                     icon={isActive ? "checkmark-circle" : "ellipse-outline"}
                     iconColor={isActive ? colors.actionPrimary : colors.textMuted}
                     label={v.name}
+                    labelLines={0}
                     trailing={v.currency ? getCurrencySymbol(v.currency) : undefined}
                     bold={isActive}
                     onPress={
-                      isActive ? chained(props.onDismiss) : chained(() => props.onSelectVault(v.id))
+                      isActive
+                        ? chained(props.onDismiss, true)
+                        : chained(() => props.onSelectVault(v.id), true)
                     }
                     isRTL={isRTL}
                   />
@@ -407,67 +318,23 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
               onPress={chained(props.onAddVault)}
               isRTL={isRTL}
               emphasis
-              // Last in-section row before the archived footer now that
-              // the parked scan row below no longer renders. The archived
-              // row sits behind a SectionGap so it doesn't influence this
-              // row's divider.
-              isLast={!hasArchived}
+              isLast
             />
-            {/* PARKED (mesh): "Scan a pairing code" opened the offline QR
-                      scan (vault/pair-scan), parked with the rest of mesh.
-                      Re-add when mesh ships again. (props.onScanPairingCode is
-                      kept on the type but is no longer consumed.)
-                  <NavRow
-                    icon="qr-code-outline"
-                    label={t("menu.allKaatas.scan")}
-                    hint={t("menu.allKaatas.scan.hint")}
-                    onPress={chained(props.onScanPairingCode)}
-                    isRTL={isRTL}
-                    isLast={!hasArchived}
-                  />
-                  */}
-            {/* D-ARCHIVED-SCREEN — muted "Archived (N) >" footer link
-                  to /vault/archived. Renders only when the user has at
-                  least one archived Kaata. Placed below the manage row
-                  so primary actions (select / add / scan / manage) stay
-                  above the fold.
+          </View>
+          {archivedCount > 0 && props.onOpenArchived ? (
+            <View style={profileStyles.group}>
+              <NavRow
+                icon="archive-outline"
+                iconColor={colors.textMuted}
+                label={t("menu.allKaatas.archived.view", { count: archivedCount })}
+                onPress={chained(props.onOpenArchived)}
+                isRTL={isRTL}
+                isLast
+              />
+            </View>
+          ) : null}
 
-                  UX-fix #4 (Phase 7 finalize): the Kaatas list and the
-                  archived footer-link are conceptually two separate
-                  destinations — restoring an archived Kaata is a
-                  different mental model from switching between active
-                  ones. Match VaultPickerSheet's treatment: render a
-                  SectionGap above the archived row so it reads as a
-                  distinct footer section rather than "yet another row"
-                  in the Kaatas list. */}
-            {hasArchived ? (
-              <>
-                <SectionGap />
-                <NavRow
-                  icon="archive-outline"
-                  iconColor={colors.textMuted}
-                  label={t("menu.allKaatas.archived.view", {
-                    count: archivedCount,
-                  })}
-                  onPress={chained(() => props.onOpenArchived?.())}
-                  isRTL={isRTL}
-                  isLast
-                />
-              </>
-            ) : null}
-          </>
-        ) : null}
-
-        {/* ============ SECTION 4: SYNC (Nearby/mesh only) ============
-                  Cloud backup is now automatic for signed-in users (no toggle).
-                  This section is ONLY the Nearby (Bluetooth/WiFi) mesh toggle,
-                  which is hidden in SOLO_STORE_MODE — so in the production solo
-                  build the whole section is absent (the header + gap gate on
-                  !SOLO_STORE_MODE). The dev Bluetooth-test row keeps its own
-                  __DEV__ gate inside. */}
-        {!SOLO_STORE_MODE ? (
-          <>
-            <SectionGap />
+          <View style={profileStyles.group}>
             <SectionHeader label={t("menu.sync")} isRTL={isRTL} />
             <View
               style={[
@@ -502,6 +369,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
                 </Text>
               </View>
               <Switch
+                trackColor={{ true: colors.actionPrimary }}
                 value={props.shopModeEnabled}
                 onValueChange={(next) => {
                   if (current()) props.onToggleShopMode(next);
@@ -516,12 +384,6 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
               />
             </View>
 
-            {/* Cloud backup is automatic for signed-in users — no toggle
-                      (Matee). App health + version moved to the Account screen. */}
-
-            {/* DEV-only: Bluetooth Classic (RFCOMM) transport test. Gated
-                      behind __DEV__ so it never appears in preview/production
-                      builds now that RFCOMM is the real mesh transport. */}
             {__DEV__ ? (
               <NavRow
                 icon="bluetooth-outline"
@@ -531,89 +393,61 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
                 isLast
               />
             ) : null}
-          </>
-        ) : null}
+          </View>
+        </>
+      ) : null}
 
-        {/* ============ HELP ============
-                  Permanent home for the kaata-vs-tally guide (app/guide.tsx).
-                  Always rendered — re-readable any time, e.g. when the phone
-                  is handed to staff. */}
-        <SectionGap />
-        <SectionHeader label={t("menu.help")} isRTL={isRTL} />
-        <NavRow
-          icon="help-circle-outline"
-          label={t("menu.guide")}
-          hint={t("menu.guide.hint")}
-          onPress={chained(() => navigate("/guide"))}
-          isRTL={isRTL}
-          isLast
-        />
-      </ScrollView>
+      {user ? (
+        <View style={profileStyles.group}>
+          <NavRow
+            icon="log-out-outline"
+            label={t("menu.account.signOut")}
+            onPress={chained(props.onSignOut, true)}
+            isRTL={isRTL}
+            danger
+            isLast
+          />
+        </View>
+      ) : null}
+    </ScrollView>
+  );
+
+  if (props.embedded) return content;
+  return (
+    <SafeAreaView style={styles.screen} onAccessibilityEscape={chained(props.onDismiss)}>
+      <ScreenHeader
+        title={t("menu.title.profile")}
+        onBack={chained(props.onDismiss)}
+        isRTL={isRTL}
+        backLabel={t("common.close")}
+      />
+      {content}
     </SafeAreaView>
   );
 }
 
-// --------------------------------------------------------------------------
-// Local helpers
-// --------------------------------------------------------------------------
-
-function initialFor(user: SessionUser): string {
-  // `||`, not `??`: an email account starts with an EMPTY name (no provider
-  // asserts one), and an empty name must fall through to the address.
-  const source = user.name?.trim() || user.email || "?";
-  // Take the first non-whitespace grapheme. Array.from copes with emoji /
-  // surrogate pairs without slicing them mid-codepoint.
-  const first = Array.from(source.trim())[0];
-  return (first ?? "?").toUpperCase();
-}
-
-// Localized member-count subtitle. Previously the sheet hard-coded
-// `"${n} ${n === 1 ? 'member' : 'members'}"` which renders raw English
-// on a Persian-locale device (UX critique #3). i18n keys carry both
-// singular and plural forms.
-function pluralizeMembers(count: number): string {
-  return count === 1 ? t("members.singular", { count }) : t("members.plural", { count });
-}
-
-// --------------------------------------------------------------------------
-// Styles — only the surfaces NOT covered by SettingsScreen atoms remain
-// here (sheet chrome, identity row, sync toggle row, about line). The
-// NavRow / SectionHeader / SectionGap visuals come from SettingsScreen.
-// --------------------------------------------------------------------------
-
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bgDefault },
-  scroll: { flex: 1, minHeight: 0 },
-  content: { paddingBottom: 16 },
-  // The following SectionGap supplies this same whitespace below the row.
-  notificationRow: { marginTop: SETTINGS_SECTION_GAP_MARGIN_TOP },
-
-  // Identity (signed in) ----------------------------------------------------
-  identityRow: {
-    flexDirection: "row",
+  shortcuts: { gap: 10 },
+  shortcut: {
+    flex: 1,
+    minHeight: 72,
     alignItems: "center",
-    paddingHorizontal: SETTINGS_ROW_PADDING_X,
-    paddingVertical: 12,
-    minHeight: 64,
+    justifyContent: "center",
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 10,
+    borderRadius: 16,
+    backgroundColor: colors.bgDefault,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderSubtle,
   },
-  avatar: {
-    width: SETTINGS_AVATAR_HERO,
-    height: SETTINGS_AVATAR_HERO,
-    borderRadius: SETTINGS_AVATAR_HERO / 2,
-    backgroundColor: colors.bgMuted,
-  },
-  // avatarFallback/avatarLetter were replaced by the shared InitialAvatar
-  // component (metric-corrected letter centering — see that file).
-  identityName: {
-    fontSize: 16,
-    fontFamily: fonts.sansSemi,
-    color: colors.textEmphasis,
-  },
-  identityEmail: {
+  shortcutPressed: { backgroundColor: colors.bgSubtle },
+  shortcutLabel: {
     fontSize: 13,
-    fontFamily: fonts.sansRegular,
-    color: colors.textSubtle,
-    marginTop: 1,
+    fontFamily: fonts.sansMedium,
+    color: colors.textEmphasis,
+    textAlign: "center",
   },
 
   // Sync toggle ------------------------------------------------------------
@@ -640,20 +474,6 @@ const styles = StyleSheet.create({
     color: colors.textSubtle,
     marginTop: 2,
   },
-  // About ------------------------------------------------------------------
-  aboutRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: SETTINGS_ROW_PADDING_X,
-    paddingVertical: 10,
-  },
-  aboutText: {
-    flex: 1,
-    fontSize: 12,
-    fontFamily: fonts.sansRegular,
-    color: colors.textSubtle,
-  },
-
   emptyHint: {
     fontSize: 13,
     fontFamily: fonts.sansRegular,

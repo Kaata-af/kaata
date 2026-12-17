@@ -212,6 +212,8 @@ function settingsSignIn() {
     },
     "expo-blur": { BlurView: "Blur" },
     "../lib/colors": mocks["../../lib/colors"],
+    "../lib/pro": { usePro: () => ({ active: false }) },
+    "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
     "../lib/blur": { SHEET_BLUR_METHOD: "none" },
     "../lib/db-tx": { getAccountIdSync: () => null, getActiveVaultIdSyncMaybe: () => null },
     "../lib/design-tokens": {},
@@ -222,7 +224,7 @@ function settingsSignIn() {
     "../lib/i18n": mocks["../../lib/i18n"],
     "../lib/tokens": { radius: {} },
     "../lib/use-vault-summary": { useMembersCount: () => 1 },
-    "./InitialAvatar": { InitialAvatar: "Avatar" },
+    "./ProfileIdentity": { ProfileIdentity: "Identity", profileStyles: {} },
     "./SettingsScreen": {
       ScreenHeader: "ScreenHeader",
       NavRow: "NavRow",

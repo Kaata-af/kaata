@@ -44,6 +44,13 @@ type Row = { key: string; book: Breakdown } | { key: string; receipt: Receipt };
 const all = "all";
 
 export default function SummaryScreen() {
+  return <DashboardPage />;
+}
+
+export function DashboardPage({
+  embedded = false,
+  initialCurrency,
+}: { embedded?: boolean; initialCurrency?: string } = {}) {
   const router = useRouter();
   const rtl = useIsRTL();
   const row = rowDir(rtl),
@@ -54,8 +61,9 @@ export default function SummaryScreen() {
   const copy = summaryCopy[locale];
   const trans = transactionCopy[locale];
   const params = useLocalSearchParams<{ currency?: string }>();
+  const requestedCurrency = embedded ? initialCurrency : params.currency;
   const [currency, setCurrency] = useState(() =>
-    isValidCurrencyCode(params.currency) ? params.currency : getCurrentCurrencyCode(),
+    isValidCurrencyCode(requestedCurrency) ? requestedCurrency : getCurrentCurrencyCode(),
   );
   const gold = usePro();
   const [scope, setScope] = useState<string>();
@@ -458,6 +466,15 @@ export default function SummaryScreen() {
       </>
     );
   };
+  if (embedded)
+    return (
+      <View style={s.page}>
+        <Text accessibilityRole="header" style={[s.pageHeading, dir]}>
+          {copy.title}
+        </Text>
+        {content()}
+      </View>
+    );
   return (
     <SafeAreaView style={s.page}>
       <ScreenHeader
@@ -582,6 +599,13 @@ function Excluded({ label, value }: { label: string; value: bigint }) {
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
+  pageHeading: {
+    ...typography.display,
+    color: colors.textEmphasis,
+    paddingHorizontal: space.lg,
+    paddingTop: 12,
+    paddingBottom: 6,
+  },
   body: { paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.xxxl },
   filters: { alignItems: "center", gap: space.md, marginBottom: space.sm },
   title: { alignItems: "center", minHeight: TOUCH_MIN, gap: space.sm },

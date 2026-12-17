@@ -102,6 +102,15 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     "react-native-safe-area-context": safeArea,
     "../lib/colors": { colors: { bgDefault: "#fff" } },
   }).PeopleScreen;
+  const identityHooks = uiHooks();
+  const identity = compileUI("../../components/ProfileIdentity", {
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    react: identityHooks.react,
+    "react-native": native,
+    "../lib/fonts": { fonts: {} },
+    "../lib/colors": require("../colors"),
+    "./InitialAvatar": { InitialAvatar: "Avatar" },
+  });
   const mocks = {
     react: {
       useState: (initial: any) => activeHooks.react.useState(initial),
@@ -152,6 +161,7 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     "../../components/Button": { Button: "Button" },
     "../../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
     "../../components/InitialAvatar": { InitialAvatar: "Avatar" },
+    "../../components/ProfileIdentity": identity,
     "../../components/ProBadge": { ProBadge: "ProBadge" },
     "../../components/PeopleProfileActions": { PeopleProfileActions: "PeopleProfileActions" },
     "../../components/PeopleScreen": { PeopleScreen },
@@ -248,7 +258,11 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     qrChild.hooks.render(() => child.type(child.props));
     activeHooks = hooks;
   };
-  const screenNodes = () => nodes([hooks.tree, qrChild?.hooks.tree]);
+  const screenNodes = () => {
+    const header = nodes(hooks.tree).find((node) => node.type === identity.ProfileIdentity);
+    const rendered = header && identityHooks.render(() => identity.ProfileIdentity(header.props));
+    return nodes([hooks.tree, rendered, qrChild?.hooks.tree]);
+  };
   const find = (type: string, label?: string) =>
     screenNodes().find((node) => node.type === type && (!label || node.props.label === label));
   const button = (key: string) => find("Button", key)!;
@@ -274,6 +288,7 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     text,
     unmount() {
       qrChild?.hooks.unmount();
+      identityHooks.unmount();
       hooks.unmount();
     },
     frame() {
@@ -604,6 +619,9 @@ async function main() {
     get.resolve({ person, friendship: { state: "none" } });
     await f.flush();
     assert.ok(f.text(person.name));
+    assert.ok(f.text("@john"), "public identity uses the allowed username");
+    assert.equal(f.find("Avatar")?.props.label, "J");
+    assert.ok(f.find("Avatar")?.props.size >= 96);
     assert.equal(f.text("UNTRUSTED ROUTE NAME"), false);
     assert.ok(f.find("PeopleProfileActions"), "financial actions remain separate from friendship");
     const change = deferred<any>();

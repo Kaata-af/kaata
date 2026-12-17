@@ -261,63 +261,65 @@ async function run() {
   const hooks = uiHooks();
   let rtl = false;
   let upgrade = "";
-  const screen = compileUI("../../app/summary", {
-    react: hooks.react,
-    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
-    "react-native": {
-      View: "View",
-      Text: "Text",
-      Pressable: "Pressable",
-      FlatList: "FlatList",
-      StyleSheet: { create: (s: unknown) => s },
-      useWindowDimensions: () => ({ width: 320, fontScale: 1.4 }),
-    },
-    "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
-    "@expo/vector-icons": { Ionicons: "Icon" },
-    "expo-router": {
-      useRouter: () => ({ push: (path: string) => (upgrade = path) }),
-      useLocalSearchParams: () => ({ currency: "AFN" }),
-    },
-    "../lib/pro": { usePro: () => ({ active: gold, ready: true }) },
-    "../components/BalanceCardGlass": { BalanceCardGlass: "Glass" },
-    "../components/Button": { Button: "Button" },
-    "../components/EmptyState": { EmptyState: "EmptyState" },
-    "../components/SettingsScreen": { ScreenHeader: "Header" },
-    "../components/CurrencySelector": { CurrencySelector: "Currency" },
-    "../components/OptionSheet": { OptionSheet: "Sheet" },
-    "../lib/business-summary": require("../business-summary"),
-    "../lib/business-summary-copy": { summaryCopy },
-    "../lib/currency": {},
-    "../lib/currency-scope": require("../currency-scope"),
-    "../lib/colors": require("../colors"),
-    "../lib/tokens": { typography: {}, space: {}, TOUCH_MIN: 44 },
-    "../lib/format": {
-      formatDate: () => "16 Dec",
-      formatTime: () => "12:03",
-      formatTimestamp: () => "16 Dec",
-    },
-    "../lib/i18n": { getLocale: () => (rtl ? "fa" : "en"), t: (key: string) => key },
-    "../lib/direction": {
-      rowDir: () => ({}),
-      textDir: () => ({}),
-      useIsRTL: () => rtl,
-      ltrIsolate: (v: string) => v,
-    },
-    "../lib/transaction-copy": require("../transaction-copy"),
-    "../lib/transaction-view": require("../transaction-view"),
-    "../lib/use-business-summary": {
-      useBusinessSummary: (currency: string, book?: string) => ({
-        data: {
-          ...(book === "all" ? result : book === b ? other : single),
-          currency,
-          incomplete: false,
-        },
-        active: a,
-        now,
-        calendar: "gregorian",
-      }),
-    },
-  });
+  const createScreen = (react: typeof hooks.react) =>
+    compileUI("../../app/summary", {
+      react,
+      "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+      "react-native": {
+        View: "View",
+        Text: "Text",
+        Pressable: "Pressable",
+        FlatList: "FlatList",
+        StyleSheet: { create: (s: unknown) => s },
+        useWindowDimensions: () => ({ width: 320, fontScale: 1.4 }),
+      },
+      "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+      "@expo/vector-icons": { Ionicons: "Icon" },
+      "expo-router": {
+        useRouter: () => ({ push: (path: string) => (upgrade = path) }),
+        useLocalSearchParams: () => ({ currency: "USD" }),
+      },
+      "../lib/pro": { usePro: () => ({ active: gold, ready: true }) },
+      "../components/BalanceCardGlass": { BalanceCardGlass: "Glass" },
+      "../components/Button": { Button: "Button" },
+      "../components/EmptyState": { EmptyState: "EmptyState" },
+      "../components/SettingsScreen": { ScreenHeader: "Header" },
+      "../components/CurrencySelector": { CurrencySelector: "Currency" },
+      "../components/OptionSheet": { OptionSheet: "Sheet" },
+      "../lib/business-summary": require("../business-summary"),
+      "../lib/business-summary-copy": { summaryCopy },
+      "../lib/currency": { getCurrentCurrencyCode: () => "AFN" },
+      "../lib/currency-scope": require("../currency-scope"),
+      "../lib/colors": require("../colors"),
+      "../lib/tokens": { typography: {}, space: {}, TOUCH_MIN: 44 },
+      "../lib/format": {
+        formatDate: () => "16 Dec",
+        formatTime: () => "12:03",
+        formatTimestamp: () => "16 Dec",
+      },
+      "../lib/i18n": { getLocale: () => (rtl ? "fa" : "en"), t: (key: string) => key },
+      "../lib/direction": {
+        rowDir: () => ({}),
+        textDir: () => ({}),
+        useIsRTL: () => rtl,
+        ltrIsolate: (v: string) => v,
+      },
+      "../lib/transaction-copy": require("../transaction-copy"),
+      "../lib/transaction-view": require("../transaction-view"),
+      "../lib/use-business-summary": {
+        useBusinessSummary: (currency: string, book?: string) => ({
+          data: {
+            ...(book === "all" ? result : book === b ? other : single),
+            currency,
+            incomplete: false,
+          },
+          active: a,
+          now,
+          calendar: "gregorian",
+        }),
+      },
+    });
+  const screen = createScreen(hooks.react);
   const list = () => nodes(hooks.tree).find((n) => n.type === "FlatList")!.props;
   const control = (id: string) =>
     nodes([list().ListHeaderComponent, list().ListFooterComponent]).find(
@@ -327,13 +329,29 @@ async function run() {
   const sheet = () => nodes(hooks.tree).find((n) => n.type === "Sheet")!.props;
   const chart = () => nodes(list().ListHeaderComponent).find((n) => n.props.points)!;
   const dashboard = () => {
-    const tree = screen.default();
+    const tree = screen.DashboardPage({ embedded: true });
     const content = nodes(tree).find((n) => n.type === "FlatList")!.props.ListHeaderComponent;
     const bars = nodes(content).find((n) => n.props.points)!;
     return jsx("Dashboard", { children: [tree, bars.type(bars.props)] });
   };
   gold = false;
+  // An existing link can request a currency, but the tab opens on the active book's currency.
+  const routeHooks = uiHooks();
+  const routeScreen = createScreen(routeHooks.react);
+  const route = routeHooks.render(() => {
+    const page = routeScreen.default();
+    return page.type(page.props);
+  });
+  assert.ok(nodes(route).some((n) => n.type === "Header"));
+  const routeHeader = nodes(route).find((n) => n.type === "FlatList")!.props.ListHeaderComponent;
+  assert.equal(nodes(routeHeader).find((n) => n.type === "Currency")!.props.value, "USD");
+  routeHooks.unmount();
   hooks.render(dashboard);
+  assert.ok(!nodes(hooks.tree).some((n) => n.type === "Header"));
+  assert.equal(
+    nodes(list().ListHeaderComponent).find((n) => n.type === "Currency")!.props.value,
+    "AFN",
+  );
   assert.equal(chart().props.points.length, 6);
   const barControls = () =>
     nodes(hooks.tree).filter(

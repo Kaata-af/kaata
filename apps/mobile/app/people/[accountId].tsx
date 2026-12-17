@@ -1,21 +1,13 @@
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import * as Network from "expo-network";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import {
-  ActivityIndicator,
-  AppState,
-  Image,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, AppState, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { InitialAvatar } from "../../components/InitialAvatar";
+import { ProfileIdentity, profileStyles } from "../../components/ProfileIdentity";
 import { PeopleProfileActions } from "../../components/PeopleProfileActions";
 import { PeopleScreen } from "../../components/PeopleScreen";
-import { NavRow, ScreenHeader, SectionGap } from "../../components/SettingsScreen";
+import { NavRow, ScreenHeader } from "../../components/SettingsScreen";
 import {
   applyForCurrentSession,
   captureCurrentSession,
@@ -25,7 +17,7 @@ import {
 import { colors } from "../../lib/colors";
 import { getSessionAccountIdSync, onAccountIdentityChanged } from "../../lib/db-tx";
 import { SETTINGS_ROW_PADDING_X } from "../../lib/design-tokens";
-import { ltrIsolate, textDir, useIsRTL } from "../../lib/direction";
+import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import {
   acceptFriendRequest,
   dismissFriendRequest,
@@ -39,7 +31,6 @@ import { typography } from "../../lib/tokens";
 import { TabApiError } from "../../lib/tabs/errors";
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const AVATAR_SIZE = 88;
 type ProfileView = {
   scope: string;
   data?: PersonProfile;
@@ -90,7 +81,6 @@ export default function PeopleProfileScreen() {
     key: "peopleProfile.cooldown" | "peopleProfile.requestLimit";
   } | null>(null);
   const [removeScope, setRemoveScope] = useState<string | null>(null);
-  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
   const current = () =>
     mounted.current &&
     focusedRef.current &&
@@ -248,9 +238,9 @@ export default function PeopleProfileScreen() {
         isRTL={rtl}
         onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
       />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView style={profileStyles.scroll} contentContainerStyle={profileStyles.content}>
         {!viewer ? (
-          <View style={styles.message}>
+          <View style={[profileStyles.group, styles.message]}>
             <Text style={[styles.hint, textDir(rtl)]}>{t("peopleProfile.signIn")}</Text>
             <Button
               label={t("peopleProfile.signInAction")}
@@ -265,56 +255,45 @@ export default function PeopleProfileScreen() {
             />
           </View>
         ) : !accountId || view?.error === "unavailable" ? (
-          <Text style={[styles.message, styles.hint, textDir(rtl)]}>
+          <Text style={[profileStyles.group, styles.message, styles.hint, textDir(rtl)]}>
             {t("peopleProfile.unavailable")}
           </Text>
         ) : offline ? (
-          <Text style={[styles.message, styles.hint, textDir(rtl)]}>
+          <Text style={[profileStyles.group, styles.message, styles.hint, textDir(rtl)]}>
             {t("peopleProfile.offline")}
           </Text>
         ) : view?.error ? (
-          <View style={styles.message}>
+          <View style={[profileStyles.group, styles.message]}>
             <Text style={[styles.hint, textDir(rtl)]}>{t("peopleProfile.failed")}</Text>
             <Button label={t("peopleProfile.retry")} onPress={refresh} variant="secondary" />
           </View>
         ) : !profile || !view?.session ? (
-          <View style={styles.message} accessibilityLiveRegion="polite">
+          <View style={[profileStyles.group, styles.message]} accessibilityLiveRegion="polite">
             <ActivityIndicator color={colors.textSubtle} />
             <Text style={[styles.hint, textDir(rtl)]}>{t("peopleProfile.loading")}</Text>
           </View>
         ) : (
           <>
-            <View style={styles.identity}>
-              {profile.person.picture_url &&
-              /^https:\/\//i.test(profile.person.picture_url) &&
-              failedPhoto !== profile.person.picture_url ? (
-                <Image
-                  source={{ uri: profile.person.picture_url }}
-                  style={styles.avatar}
-                  onError={() => setFailedPhoto(profile.person.picture_url!)}
-                />
-              ) : (
-                <InitialAvatar
-                  size={AVATAR_SIZE}
-                  label={Array.from(profile.person.name)[0]?.toUpperCase() ?? ""}
-                />
-              )}
-              <Text style={[styles.name, textDir(rtl)]}>{profile.person.name}</Text>
-              {profile.person.username ? (
-                <Text style={[styles.hint, textDir(rtl)]}>
-                  {ltrIsolate(`@${profile.person.username}`)}
-                </Text>
-              ) : null}
-            </View>
+            <ProfileIdentity
+              name={profile.person.name}
+              picture={profile.person.picture_url}
+              subtitle={
+                profile.person.username ? ltrIsolate(`@${profile.person.username}`) : undefined
+              }
+            />
             {own ? (
-              <NavRow
-                icon="person-circle-outline"
-                label={t("peopleProfile.ownAccount")}
-                hint={t("peopleProfile.own")}
-                onPress={() => router.push("/account")}
-                isRTL={rtl}
-                isLast
-              />
+              <View style={profileStyles.group}>
+                <NavRow
+                  icon="person-circle-outline"
+                  label={t("peopleProfile.ownAccount")}
+                  hint={t("peopleProfile.own")}
+                  onPress={() => {
+                    if (current()) router.push("/account");
+                  }}
+                  isRTL={rtl}
+                  isLast
+                />
+              </View>
             ) : (
               <>
                 <View style={styles.friendship}>
@@ -325,64 +304,57 @@ export default function PeopleProfileScreen() {
                       disabled={disabled}
                       loading={busy === "send"}
                       onPress={() => void act("send")}
-                      fullWidth
                     />
                   ) : null}
                   {profile.friendship.state === "incoming" ? (
                     <>
-                      <Text style={[styles.status, textDir(rtl)]}>
+                      <Text style={[textDir(rtl), styles.status]}>
                         {t("peopleProfile.incoming", { name: profile.person.name })}
                       </Text>
-                      <Button
-                        label={t("peopleProfile.accept")}
-                        disabled={disabled}
-                        loading={busy === "accept"}
-                        onPress={() => void act("accept")}
-                        fullWidth
-                      />
-                      <Button
-                        label={t("peopleProfile.decline")}
-                        variant="secondary"
-                        disabled={disabled}
-                        loading={busy === "dismiss"}
-                        onPress={() => void act("dismiss")}
-                        fullWidth
-                      />
+                      <View style={[styles.choices, rowDir(rtl)]}>
+                        <Button
+                          label={t("peopleProfile.accept")}
+                          icon="checkmark-outline"
+                          disabled={disabled}
+                          loading={busy === "accept"}
+                          onPress={() => void act("accept")}
+                        />
+                        <Button
+                          label={t("peopleProfile.decline")}
+                          icon="close-outline"
+                          variant="secondary"
+                          disabled={disabled}
+                          loading={busy === "dismiss"}
+                          onPress={() => void act("dismiss")}
+                        />
+                      </View>
                     </>
                   ) : null}
                   {profile.friendship.state === "outgoing" ? (
                     <>
-                      <Text style={[styles.status, textDir(rtl)]} accessibilityLiveRegion="polite">
+                      <Text style={[textDir(rtl), styles.status]} accessibilityLiveRegion="polite">
                         {t("peopleProfile.outgoing")}
                       </Text>
                       <Button
                         label={t("peopleProfile.cancel")}
+                        icon="close-circle-outline"
                         variant="secondary"
                         disabled={disabled}
                         loading={busy === "dismiss"}
                         onPress={() => void act("dismiss")}
-                        fullWidth
                       />
                     </>
                   ) : null}
                   {profile.friendship.state === "friends" ? (
-                    <>
-                      <Text style={[styles.status, textDir(rtl)]} accessibilityLiveRegion="polite">
+                    <View style={styles.friendsBadge}>
+                      <Text style={[textDir(rtl), styles.status]} accessibilityLiveRegion="polite">
                         {t("peopleProfile.friends")}
                       </Text>
-                      <Button
-                        label={t("peopleProfile.remove")}
-                        variant="secondary"
-                        disabled={disabled}
-                        loading={busy === "remove"}
-                        onPress={() => {
-                          if (current() && !busyRef.current) setRemoveScope(scope);
-                        }}
-                        fullWidth
-                      />
-                    </>
+                    </View>
                   ) : null}
-                  <Text style={[styles.hint, textDir(rtl)]}>{t("peopleProfile.friendHint")}</Text>
+                  <Text style={[textDir(rtl), styles.friendHint]}>
+                    {t("peopleProfile.friendHint")}
+                  </Text>
                   {actionNotice?.scope === scope ? (
                     <Text style={[styles.error, textDir(rtl)]} accessibilityRole="alert">
                       {t(actionNotice.key)}
@@ -401,18 +373,32 @@ export default function PeopleProfileScreen() {
                     </>
                   ) : null}
                 </View>
-                <SectionGap />
-                <PeopleProfileActions
-                  person={profile.person}
-                  session={view.session}
-                  isCurrent={current}
-                  disabled={!!busy}
-                  onChanged={refresh}
-                  onOpenLedger={(personId) => {
-                    if (current())
-                      router.dismissTo({ pathname: "/person/[id]", params: { id: personId } });
-                  }}
-                />
+                <View style={profileStyles.group}>
+                  <PeopleProfileActions
+                    person={profile.person}
+                    session={view.session}
+                    isCurrent={current}
+                    disabled={!!busy}
+                    onChanged={refresh}
+                    onOpenLedger={(personId) => {
+                      if (current())
+                        router.dismissTo({ pathname: "/person/[id]", params: { id: personId } });
+                    }}
+                  />
+                </View>
+                {profile.friendship.state === "friends" ? (
+                  <Button
+                    label={t("peopleProfile.remove")}
+                    icon="person-remove-outline"
+                    variant="secondary"
+                    disabled={disabled}
+                    loading={busy === "remove"}
+                    onPress={() => {
+                      if (current() && !busyRef.current) setRemoveScope(scope);
+                    }}
+                    fullWidth
+                  />
+                ) : null}
               </>
             )}
           </>
@@ -432,18 +418,22 @@ export default function PeopleProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingBottom: 32 },
   message: { padding: SETTINGS_ROW_PADDING_X, gap: 16 },
-  identity: { alignItems: "center", padding: SETTINGS_ROW_PADDING_X, paddingTop: 28, gap: 10 },
-  avatar: {
-    width: AVATAR_SIZE,
-    height: AVATAR_SIZE,
-    borderRadius: AVATAR_SIZE / 2,
-    backgroundColor: colors.bgMuted,
+  friendship: { alignItems: "center", gap: 12 },
+  choices: { justifyContent: "center", flexWrap: "wrap", gap: 8 },
+  friendsBadge: {
+    borderRadius: 24,
+    backgroundColor: colors.bgSubtle,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
   },
-  name: { ...typography.heading, color: colors.textEmphasis, textAlign: "center" },
-  friendship: { paddingHorizontal: SETTINGS_ROW_PADDING_X, paddingVertical: 12, gap: 12 },
-  status: { ...typography.labelBold, color: colors.textEmphasis },
+  status: { ...typography.labelBold, color: colors.textEmphasis, textAlign: "center" },
+  friendHint: {
+    ...typography.bodySm,
+    color: colors.textSubtle,
+    textAlign: "center",
+    paddingHorizontal: 8,
+  },
   hint: { ...typography.bodySm, color: colors.textSubtle },
   error: { ...typography.bodySm, color: colors.danger },
 });

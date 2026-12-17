@@ -165,6 +165,8 @@ export function NavRow(props: {
   icon: ComponentProps<typeof Ionicons>["name"];
   iconColor?: string;
   label: string;
+  /** Book names need room to wrap. Other settings use a single line. */
+  labelLines?: number;
   hint?: string;
   hintLines?: number;
   trailing?: string | ReactNode;
@@ -233,7 +235,7 @@ export function NavRow(props: {
               fontFamily: fonts.sansSemi,
             },
           ]}
-          numberOfLines={1}
+          numberOfLines={props.labelLines ?? 1}
         >
           {props.label}
         </Text>

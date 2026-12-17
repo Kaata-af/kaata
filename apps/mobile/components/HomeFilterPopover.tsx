@@ -6,28 +6,45 @@ import { colors } from "../lib/colors";
 import { lift } from "../lib/tokens";
 
 export type FilterAnchor = { x: number; y: number; width: number; height: number };
-export type FilterViewport = { width: number; height: number; topInset?: number };
+export type FilterViewport = {
+  width: number;
+  height: number;
+  topInset?: number;
+  bottomInset?: number;
+};
 
 /** Coordinates are relative to the full-screen host, including the navigation. */
-export function filterPopoverLayout(anchor: FilterAnchor, viewport: FilterViewport) {
+export function filterPopoverLayout(anchor: FilterAnchor, viewport: FilterViewport, below = false) {
   const gutter = 12;
   const gap = 8;
   const top = gutter + Math.max(0, viewport.topInset ?? 0);
   const width = Math.max(0, viewport.width - gutter * 2);
   const anchorY = Math.max(top + gap, Math.min(anchor.y, viewport.height));
   const left = (viewport.width - width) / 2;
+  const arrowLeft = Math.max(12, Math.min(anchor.x + anchor.width / 2 - left - 5, width - 22));
+  if (below) {
+    const panelTop = Math.max(top, anchor.y + anchor.height + gap);
+    return {
+      left,
+      width,
+      top: panelTop,
+      maxHeight: Math.max(0, viewport.height - panelTop - gutter - (viewport.bottomInset ?? 0)),
+      arrowLeft,
+    };
+  }
   return {
     left,
     width,
     bottom: Math.max(gap, viewport.height - anchorY + gap),
     maxHeight: Math.max(0, anchorY - top - gap),
-    arrowLeft: Math.max(12, Math.min(anchor.x + anchor.width / 2 - left - 5, width - 22)),
+    arrowLeft,
   };
 }
 
 /** An anchored overlay: opening filters never changes the customer list's layout. */
 export function HomeFilterPopover(props: {
   visible: boolean;
+  below?: boolean;
   contextKey: string;
   anchor: FilterAnchor | null;
   viewport: FilterViewport;
@@ -80,12 +97,16 @@ export function HomeFilterPopover(props: {
 
   if (!props.visible || !props.anchor || props.viewport.width <= 0 || props.viewport.height <= 0)
     return null;
-  const { arrowLeft, ...position } = filterPopoverLayout(props.anchor, props.viewport);
+  const { arrowLeft, ...position } = filterPopoverLayout(props.anchor, props.viewport, props.below);
   return (
     <View style={styles.overlay} pointerEvents="box-none" accessibilityViewIsModal>
       <SheetBackdrop blurTarget={props.blurTarget} disabled={props.disabled} onDismiss={dismiss} />
       <View style={[styles.panel, position]}>
-        <View pointerEvents="none" style={[styles.arrow, { left: arrowLeft }]} accessible={false} />
+        <View
+          pointerEvents="none"
+          style={[styles.arrow, props.below ? styles.up : styles.down, { left: arrowLeft }]}
+          accessible={false}
+        />
         <ScrollView
           style={styles.scroll}
           contentContainerStyle={styles.content}
@@ -130,12 +151,12 @@ const styles = StyleSheet.create({
   },
   scroll: { flexGrow: 0, flexShrink: 1, minHeight: 0, borderRadius: 14 },
   content: { padding: 8, gap: 8 },
+  down: { bottom: -6, transform: [{ rotate: "45deg" }] },
+  up: { top: -6, transform: [{ rotate: "225deg" }] },
   arrow: {
     position: "absolute",
-    bottom: -6,
     width: 10,
     height: 10,
-    transform: [{ rotate: "45deg" }],
     backgroundColor: colors.bgDefault,
     borderRightWidth: 1,
     borderBottomWidth: 1,

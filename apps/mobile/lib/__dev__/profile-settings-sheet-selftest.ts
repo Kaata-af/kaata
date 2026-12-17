@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 
-// Render the actual row/gap atoms below: the previous fixture hard-coded a
-// notification margin and could pass while its surrounding section was uneven.
+// Keep the actual row geometry and identity styles in the fixture.
 const settingsTokens = require("../design-tokens");
 const settingsFonts = {
   sansMedium: "Vazirmatn_500Medium",
@@ -29,7 +28,28 @@ const settingsAtoms = compileUI("../../components/SettingsScreen", {
   "../lib/i18n": { t: (key: string) => key },
 });
 
-function fixture({ rtl = false, signedIn = true, solo = false, manageable = true } = {}) {
+const identityHooks = uiHooks();
+const identity = compileUI("../../components/ProfileIdentity", {
+  react: identityHooks.react,
+  "react/jsx-runtime": { jsx, jsxs: jsx },
+  "react-native": {
+    View: "View",
+    Text: "Text",
+    Image: "Image",
+    StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.5 },
+  },
+  "../lib/colors": require("../colors"),
+  "../lib/fonts": { fonts: settingsFonts },
+  "./InitialAvatar": { InitialAvatar: "Avatar" },
+});
+
+function fixture({
+  rtl = false,
+  signedIn = true,
+  solo = false,
+  manageable = true,
+  embedded = false,
+} = {}) {
   const hooks = uiHooks();
   let account: string | null = signedIn ? "account-a" : null;
   let vault: string | null = manageable ? "vault-a" : null;
@@ -37,6 +57,8 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
   const actions: string[] = [];
   const props = {
     visible: true,
+    embedded,
+    localName: "Local shopkeeper",
     signedInUser: signedIn
       ? { id: "account-a", name: "Matee", email: "matee@example.invalid" }
       : null,
@@ -78,7 +100,12 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
       },
       "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
       "@expo/vector-icons": { Ionicons: "Icon" },
-      "expo-router": { useRouter: () => ({ replace: (path: string) => actions.push(path) }) },
+      "expo-router": {
+        useRouter: () => ({
+          replace: (path: string) => actions.push(path),
+          push: (path: string) => actions.push("push " + path),
+        }),
+      },
       "../lib/db-tx": { getAccountIdSync: () => account, getActiveVaultIdSyncMaybe: () => vault },
       "../lib/colors": require("../colors"),
       "../lib/design-tokens": require("../design-tokens"),
@@ -92,7 +119,7 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
       "../constants/env": { SOLO_STORE_MODE: solo },
       "../lib/i18n": { t: (key: string) => key },
       "../lib/use-vault-summary": { useMembersCount: () => 2 },
-      "./InitialAvatar": { InitialAvatar: "Avatar" },
+      "./ProfileIdentity": identity,
       "./SettingsScreen": {
         ScreenHeader: "ScreenHeader",
         NavRow: "NavRow",
@@ -105,11 +132,16 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
   const render = () => hooks.render(() => ProfileSettingsSheet({ ...props }));
   const row = (label: string) =>
     nodes(hooks.tree).find((node) => node.type === "NavRow" && node.props.label === label)!;
+  const shortcut = (label: string) =>
+    nodes(hooks.tree).find(
+      (node) => node.type === "Pressable" && node.props.accessibilityLabel === label,
+    );
   render();
   return {
     hooks,
     props,
     actions,
+    shortcut,
     render,
     row,
     get keyboardDismissed() {
@@ -144,17 +176,12 @@ for (const rtl of [false, true]) {
     "the standard header stays above long scrolling content",
   );
   assert.ok(nodes(scroll).filter((node) => node.type === "NavRow").length >= 20);
-  const notifications = form.row("notificationSettings.title");
-  assert.equal(
-    flattenStyle(notifications.props.style).marginTop,
-    flattenStyle(settingsAtoms.SectionGap().props.style).marginTop,
-    "Notifications has the same top whitespace as the following section gap provides below it",
-  );
-  assert.equal(
-    nodes(scroll).filter((node) => node.type === "NavRow" && node.props.style).length,
-    1,
-    "Only the standalone Notifications option adds the matching section whitespace",
-  );
+  const shortcuts = nodes(scroll).find(
+    (node) =>
+      Array.isArray(node.props.children) &&
+      node.props.children.includes(form.shortcut("peopleQr.myCode")),
+  )!;
+  assert.equal(flattenStyle(shortcuts.props.style).flexDirection, rtl ? "row-reverse" : "row");
   assert.equal(form.keyboardDismissed, 1);
   header.props.onBack();
   header.props.onBack();
@@ -186,23 +213,22 @@ for (const rtl of [false, true])
           "Profile settings provides exactly one global notification entry",
         );
         assert.equal(notification.props.hint, undefined, "Notifications remains a single-line row");
-        const index = sections.indexOf(notification);
-        assert.equal(sections[index - 1]?.type, "Gap");
-        const backups = sections[index + 1];
-        assert.equal(
-          backups?.props.label,
-          "backups.title",
-          "Backups stays beside Notifications for every account and vault state",
-        );
+        const group = nodes(scroll).find(
+          (node) =>
+            node.type === "View" &&
+            Array.isArray(node.props.children) &&
+            node.props.children.includes(notification),
+        )!;
+        const backups = form.row("backups.title");
+        assert.deepEqual(group.props.children, [notification, backups]);
         assert.equal(notification.props.isLast, undefined);
         assert.equal(backups.props.isLast, true);
-        assert.equal(
-          sections[index + 2]?.type,
-          "Gap",
-          "The Notifications and Backups group remains separated from conditional sections",
-        );
-        const precedingGap = flattenStyle(settingsAtoms.SectionGap().props.style);
-        const followingGap = flattenStyle(settingsAtoms.SectionGap().props.style);
+        assert.ok(flattenStyle(group.props.style).borderRadius >= 12);
+        assert.ok(flattenStyle(scroll.props.contentContainerStyle).gap >= 12);
+        assert.equal(!!form.shortcut("peopleQr.myCode"), signedIn, "QR access requires sign-in");
+        assert.equal(!!form.row("menu.thisKaata.settings"), manageable);
+        assert.equal(!!form.row("menu.allKaatas.add"), !solo);
+        assert.equal(!!form.row("menu.allKaatas.archived.view"), !solo);
         const row = settingsAtoms.NavRow(notification.props);
         const rowStyle = flattenStyle(row.props.style({ pressed: false }));
         assert.equal(rowStyle.alignItems, "center");
@@ -221,29 +247,15 @@ for (const rtl of [false, true])
         assert.equal(labelStyle.fontFamily, settingsFonts.sansMedium);
         assert.equal(labelStyle.transform, undefined, "Font glyphs need no centering offset");
         assert.equal(labelStyle.lineHeight, undefined, "Natural font metrics remain unclipped");
-        // The row can grow with the user's text size. Its center must agree
-        // with the center of the band between the two actual separator bars.
-        for (const height of [
-          rowStyle.minHeight,
-          rowStyle.minHeight * 1.5,
-          rowStyle.minHeight * 2,
-        ]) {
-          const rowTop = precedingGap.height + rowStyle.marginTop;
-          const followingBarTop = rowTop + height * 2 + followingGap.marginTop;
-          const rowCenter = rowTop + height;
-          const bandCenter = (precedingGap.height + followingBarTop) / 2;
-          assert.equal(
-            rowCenter,
-            bandCenter,
-            "The settings group stays centered at any text-driven row height",
-          );
-        }
+        assert.equal(rowStyle.height, undefined, "Rows can grow with accessibility text size");
+        assert.equal(rowStyle.marginTop, undefined, "Equal spacing is supplied by the card group");
         form.hooks.unmount();
       }
 
 for (const [label, expected] of [
   ["menu.account.settings", "account"],
   ["menu.account.signOut", "sign-out"],
+  ["Kaata Gold", "/pro"],
   ["menu.thisKaata.settings", "manage"],
   ["menu.allKaatas.add", "add"],
   ["notificationSettings.title", "/notification-settings"],
@@ -290,6 +302,77 @@ for (const invalidation of ["account", "vault", "live", "unmount"] as const) {
   if (invalidation !== "unmount") form.hooks.unmount();
   assert.equal(form.hooks.lateWrites, 0);
 }
+
+for (const rtl of [false, true]) {
+  const form = fixture({ rtl, embedded: true });
+  const name = rtl
+    ? "فروشگاه مواد غذایی و لوازم خانگی بهار"
+    : "Bahar Market and Household Supplies";
+  form.props.vaults[0].name = name;
+  form.render();
+  const manage = form.row("menu.thisKaata.settings");
+  assert.equal(manage.props.trailing, undefined, "Long book names cannot crowd the action title");
+  assert.equal(manage.props.hint, name + " · members.plural");
+  assert.equal(manage.props.hintLines, 0, "Full book names can wrap below the action");
+  const book = settingsAtoms.NavRow(form.row(name).props);
+  const title = nodes(book).find((node) => node.props?.children === name)!;
+  assert.equal(title.props.numberOfLines, 0, "Book switcher labels can wrap too");
+  assert.equal(form.row(name).props.trailing, "AFN", "Currency remains visible");
+  form.hooks.unmount();
+}
+
+for (const [label, expected] of [
+  ["person.sheet.edit", "account"],
+  ["peopleQr.myCode", "push /people/qr"],
+  ["menu.help", "push /guide"],
+] as const) {
+  const form = fixture({ embedded: true });
+  assert.equal(form.hooks.tree.type, "ScrollView", "embedded mode leaves the safe areas to Home");
+  assert.ok(!nodes(form.hooks.tree).some((node) => node.type === "ScreenHeader"));
+  const action = form.shortcut(label)!;
+  assert.equal(action.props.accessibilityRole, "button");
+  assert.ok(flattenStyle(action.props.style({ pressed: false })).minHeight >= 44);
+  action.props.onPress();
+  action.props.onPress();
+  assert.deepEqual(form.actions, [expected]);
+  form.props.visible = false;
+  assert.equal(form.render(), null);
+  form.props.visible = true;
+  form.render();
+  action.props.onPress();
+  assert.deepEqual(form.actions, [expected], "stale actions cannot navigate after refocus");
+  form.row("backups.title").props.onPress();
+  assert.deepEqual(
+    form.actions,
+    [expected, "push /backups"],
+    "new presentation accepts navigation",
+  );
+  form.hooks.unmount();
+}
+for (const signedIn of [true, false]) {
+  const form = fixture({ signedIn, embedded: true });
+  const hero = nodes(form.hooks.tree).find((node) => node.type === identity.ProfileIdentity)!;
+  assert.equal(hero.props.name, signedIn ? "Matee" : "Local shopkeeper");
+  assert.equal(
+    hero.props.subtitle,
+    signedIn ? "matee@example.invalid" : "menu.account.localOnlyHint",
+  );
+  const renderIdentity = (picture: string) =>
+    identityHooks.render(() => identity.ProfileIdentity({ ...hero.props, picture }));
+  const photo = "https://example.invalid/" + signedIn;
+  const rendered = renderIdentity(photo);
+  const image = nodes(rendered).find((node) => node.type === "Image")!;
+  assert.equal(image.props.source.uri, photo);
+  assert.ok(flattenStyle(image.props.style).width >= 96);
+  const title = nodes(rendered).find((node) => node.props.accessibilityRole === "header")!;
+  assert.equal(flattenStyle(title.props.style).textAlign, "center");
+  image.props.onError();
+  const fallback = nodes(renderIdentity(photo)).find((node) => node.type === "Avatar")!;
+  assert.equal(fallback.props.label, signedIn ? "M" : "L");
+  assert.ok(!nodes(renderIdentity("http://example.invalid")).some((node) => node.type === "Image"));
+  form.hooks.unmount();
+}
+identityHooks.unmount();
 
 const contextModule = compileUI("../profile-settings-context", {
   react: { createContext: () => ({}) },
@@ -450,6 +533,26 @@ for (const invalidation of ["scope", "source", "unmount"] as const) {
   assert.equal(form.hooks.tree, null);
   form.hooks.unmount();
 }
-console.log(
-  "PASS native profile: centered notification band across auth/RTL/conditional sections and text-driven heights, route presentation content, live scoped bridge, bounded bootstrap, immediate single-use navigation and stale-action protection",
-);
+
+async function embeddedConfirmation() {
+  const form = fixture({ embedded: true });
+  const signOut = form.row("menu.account.signOut").props.onPress;
+  signOut();
+  signOut();
+  assert.deepEqual(form.actions, ["sign-out"], "Confirmation cannot open twice in one frame");
+  await Promise.resolve();
+  form.row("menu.account.settings").props.onPress();
+  assert.deepEqual(form.actions, ["sign-out", "account"], "Cancelling leaves the tab usable");
+  form.hooks.unmount();
+}
+
+embeddedConfirmation()
+  .then(() => {
+    console.log(
+      "PASS profile: grouped settings across auth/RTL/conditional sections, modal and embedded navigation, identity fallbacks, live scoped bridge, bounded bootstrap and stale-action protection",
+    );
+  })
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

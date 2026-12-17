@@ -42,7 +42,8 @@ let vault: string | null = "vault-a";
 let account = "account-a";
 let signedIn = true;
 let cloudRequests = 0;
-let nextRefresh: Promise<string | import("../sync/scheduler").RefreshResult> = Promise.resolve("updated");
+let nextRefresh: Promise<string | import("../sync/scheduler").RefreshResult> =
+  Promise.resolve("updated");
 let homeFocused = true;
 let homeFocusEpoch = 0;
 let appState = "active";
@@ -164,7 +165,7 @@ const homeJsx: typeof jsx = (type, props, key?: string | number) => {
     props.ref.current = {
       measureInWindow: (callback: any) => {
         filterMeasurements++;
-        callback(260, 548, 52, 52);
+        callback(260, 66, 44, 44);
       },
     };
   if (props.ref && !props.ref.current && type === "TextInput")
@@ -280,6 +281,7 @@ const mocks: Record<string, any> = {
   "expo-router": {
     Redirect: "Redirect",
     useRouter: () => router,
+    useIsFocused: () => homeFocused,
     useLocalSearchParams: () => ({}),
     useFocusEffect: (work: () => any) =>
       react.useEffect(() => (homeFocused ? work() : undefined), [work, homeFocusEpoch]),
@@ -304,7 +306,13 @@ const mocks: Record<string, any> = {
   "../lib/multi-currency-view": { currencyBalances, personCurrencyRows, selectedPeopleByCurrency },
   "../lib/tabs/link-status": require("../tabs/link-status"),
   "../lib/tabs/use-invitation-time": { useInvitationTime: () => Date.now() },
-  "../lib/profile-settings-context": { ProfileSettingsSource: "ProfileSettingsSheet" },
+  "../lib/profile-settings-context": { ProfileSettingsSource: "ProfileSettingsSource" },
+  "../components/HomeTabBar": {
+    HomeTabBar: "HomeTabBar",
+    homeTabCopy: { en: { search: "Search", customers: "Customers" } },
+  },
+  "../components/AddPage": { AddPage: "AddPage" },
+  "./summary": { DashboardPage: "DashboardPage" },
   "../components/Toast": {
     useToast: () => toast,
     useToastOffset: (bottom?: number) => {
@@ -319,7 +327,10 @@ const mocks: Record<string, any> = {
   },
   "../lib/app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
   "../lib/sponsor-placement": {
-    useSponsorPlacement: (_locale: string, context: unknown) => ({ ready: true, placement: context ? sponsorPlacement : null }),
+    useSponsorPlacement: (_locale: string, context: unknown) => ({
+      ready: true,
+      placement: context ? sponsorPlacement : null,
+    }),
   },
   "../lib/use-store-review-prompt": {
     useStoreReviewPrompt: (options: NonNullable<typeof reviewPromptOptions>) => {
@@ -637,12 +648,33 @@ const filterCountHeader = () =>
         .flat()
         .some((child) => child?.props?.testID === "customer-filter-count"),
   )!;
-const input = () =>
+const bar = () => homeNodes().find((node) => node.type === "HomeTabBar");
+const showTab = (name: string) => {
+  const nav = bar();
+  assert.ok(nav, "The bottom bar is available to switch to " + name);
+  nav.props.onSelect(name);
+  render();
+  assert.equal(bar()?.props.active, name);
+};
+const closeOptions = () => {
+  homeNodes()
+    .find((node) => node.type === "HomeFilterPopover")
+    ?.props.onDismiss();
+  render();
+};
+const rawInput = () =>
   homeNodes().find(
     (node) => node.type === "TextInput" && node.props.accessibilityLabel === "customers.search",
-  )!;
-const addButton = () =>
-  homeNodes().find((node) => node.props.accessibilityLabel === "personAdd.new");
+  );
+const input = () => {
+  if (!rawInput()) {
+    closeOptions();
+    showTab("search");
+  }
+  return rawInput()!;
+};
+const addPage = () => homeNodes().find((node) => node.type === "AddPage");
+const addCustomer = () => addPage()?.props.onNewCustomer;
 const friend = { account_id: "friend-account", name: "My Friend" };
 const friendsSection = () => homeNodes().find((node) => node.type === "HomeFriendsSection");
 const expectFriendsUnavailable = () => {
@@ -688,98 +720,17 @@ const searchRows = () => homeNodes().filter((node) => node.type === "PersonRow")
 const searchIds = () => searchRows().map((node) => node.props.person.id);
 const homeRows = searchRows;
 const expectBottomDock = (selecting = false) => {
-  const keyboard = homeNodes().find((node) => node.type === "SearchKeyboardFrame")!;
-  assert.ok(keyboard, "native continuous keyboard movement owns the Home frame");
-  assert.equal(
-    keyboard.props.avoidAndroidKeyboard,
-    true,
-    "Home opts into measured Android keyboard avoidance",
-  );
-  assert.equal(
-    homeNodes().some((node) => node.type === "KeyboardAvoidingView"),
-    false,
-  );
-  const surface = tree;
-  const target = [surface.props.children].flat().find((node) => node?.type === "BlurTargetView")!;
-  assert.ok(target, "Home provides a dedicated native blur target");
-  assert.ok(nodes(target).includes(keyboard), "the blur target includes the keyboard-aware body");
-  assert.ok(
-    nodes(target).some((node) => node.props.accessibilityLabel === "menu.title.profile"),
-    "the same target also blurs the top navigation",
-  );
-  assert.equal(
-    nodes(keyboard).some((node) => node.type === "HomeFilterPopover"),
-    false,
-    "the overlay is outside keyboard avoidance and covers the full header",
-  );
-  assert.notEqual(
-    target.props.accessible,
-    true,
-    "the target preserves child controls and accessibility",
-  );
-  assert.equal(
-    nodes(target).some((node) => node.type === "HomeFilterPopover"),
-    false,
-    "the popup stays outside the content being blurred",
-  );
-  const children = [keyboard.props.children].flat().filter((node) => node?.props);
-  const list = children.find((node) => nodes(node).some((child) => child.type === "ScrollView"));
-  const dockHost = children.find((node) => node.props.testID === "home-toast-dock");
-  assert.ok(list && dockHost && list !== dockHost, "The input is fixed outside the scrolling list");
-  assert.equal(dockHost.type, "AnimatedView");
-  const dock = nodes(dockHost).find((node) => node.type === "SearchKeyboardFooter")!;
-  assert.ok(dock, "Keyboard movement keeps its own footer inside the lifted dock");
-  assert.equal(dock.props.closedPadding, 12);
-  assert.equal(homeToastBottomOffset, 12, "Home's toast lift clears its 12px bottom spacing");
-  assert.equal(dock.props.openPadding, 8);
-  assert.equal(
-    flattenStyle(list.props.style).flex,
-    1,
-    "The list uses the space above the reserved dock",
-  );
-  assert.notEqual(flattenStyle(dockHost.props.style).position, "absolute");
-  const hostStyle = flattenStyle(dockHost.props.style);
-  assert.equal(hostStyle.backgroundColor, colors.bgDefault);
-  assert.equal(hostStyle.paddingBottom, 84, "The raised dock keeps an opaque background below it");
-  assert.equal(hostStyle.paddingBottom + hostStyle.marginBottom, 0, "No skirt gap remains at rest");
-  assert.equal(
-    flattenStyle(dock.props.style).backgroundColor,
-    colors.bgDefault,
-    "the fixed controls retain their white footer surface",
-  );
-  assert.equal(flattenStyle(dock.props.style).paddingTop, 8);
-  const searchSurface = nodes(dock).find(
-    (node) =>
-      node.type === "View" &&
-      flattenStyle(node.props.style)?.borderWidth === 1 &&
-      nodes(node).some((child) => child.type === "TextInput"),
-  )!;
-  assert.equal(
-    flattenStyle(searchSurface.props.style).backgroundColor,
-    colors.bgDefault,
-    "the actual search field stays readable on the neutral canvas",
-  );
-  assert.ok(
-    children.indexOf(dockHost) > children.indexOf(list),
-    "Search follows the list at the bottom",
-  );
-  assert.equal(
-    nodes(homeScroll()).some((node) => node.type === "TextInput"),
-    false,
-  );
-  if (selecting) {
-    const contents = nodes(dock);
-    assert.ok(
-      contents.findIndex((node) => node.type === "SelectionToolbar") <
-        contents.findIndex((node) => node.type === "TextInput"),
-      "Selection actions sit above search without an overlay",
-    );
-    assert.equal(contents.filter((node) => node.type === "TextInput").length, 1);
-    assert.equal(
-      contents.some((node) => node.props.accessibilityLabel === "personAdd.new"),
-      false,
-    );
-  }
+  const keyboard = homeNodes().find((n) => n.type === "SearchKeyboardFrame")!;
+  const nav = bar()!;
+  assert.equal(nav.props.active, "home");
+  assert.equal(nav.props.showDashboard, true);
+  assert.equal(rawInput(), undefined, "Home has no idle search field");
+  assert.ok(filterTrigger(), "List options are always reachable from Home");
+  assert.equal(nodes(keyboard).includes(nav), false, "The bar stays outside the scrolling list");
+  assert.ok(nodes(keyboard).includes(homeScroll()));
+  assert.equal(homeNodes().filter((n) => n.type === "HomeTabBar").length, 1);
+  assert.equal(!!toolbar(), selecting);
+  assert.ok(homeNodes().find((n) => n.type === "NotificationBell"));
 };
 const rowKeys = (value: any) =>
   nodes(value)
@@ -851,15 +802,14 @@ const startFromContactMenu = () => {
   menu.props.onDismiss();
   select.onPress();
   render();
-  assert.equal(
-    homeNodes().find((node) => node.type === "HomeBalanceSummary")!.props.active,
-    false,
+  assert.ok(
+    !homeNodes().find((node) => node.type === "HomeBalanceSummary")?.props.active,
     "Selecting contacts pauses automatic balance-page changes",
   );
   const topSelection = homeNodes().find((node) => node.props.testID === "home-selection-toolbar")!;
   const balances = homeNodes().find((node) => node.props.testID === "home-balance-section")!;
   const frame = homeNodes().find((node) => node.type === "SearchKeyboardFrame")!;
-  const footer = homeNodes().find((node) => node.type === "SearchKeyboardFooter")!;
+  const footer = bar()!;
   assert.ok(topSelection, "Selection controls are mounted at the top");
   assert.equal(homeNodes().filter((node) => node.type === "SelectionToolbar").length, 1);
   assert.ok(
@@ -874,9 +824,9 @@ const startFromContactMenu = () => {
   assert.equal(topSelection.props.pointerEvents, "box-none");
   assert.equal(nodes(homeScroll()).includes(toolbar()), false, "Selection controls stay fixed");
   assert.equal(
-    nodes(footer).includes(toolbar()),
+    !!footer && nodes(footer).includes(toolbar()),
     false,
-    "The search footer has no selection panel",
+    "Navigation does not overlap the selection panel",
   );
   assert.equal(flattenStyle(balances.props.style).display, "none");
   assert.equal(balances.props.pointerEvents, "none");
@@ -1245,6 +1195,10 @@ async function homeBackSearch() {
   render();
   assert.equal(toasts.length, beforeBackToasts);
   assert.equal(back(), true);
+  render();
+  assert.equal(bar()?.props.active, "home", "Back leaves empty Search before prompting to exit");
+  assert.equal(toasts.length, beforeBackToasts);
+  assert.equal(back(), true);
   assert.equal(toasts.at(-1)?.message, "home.exit.hint");
   const exitHints = toasts.length;
   backClock += 100;
@@ -1254,6 +1208,8 @@ async function homeBackSearch() {
   assert.equal(input().props.value, "");
   assert.equal(toasts.length, exitHints);
   backClock += 100;
+  assert.equal(back(), true, "Back returns to Home");
+  render();
   assert.equal(back(), true, "clearing a query resets an earlier double-back exit window");
   backClock += 100;
   assert.equal(back(), false, "empty Home still exits on a second Back within the window");
@@ -1465,17 +1421,30 @@ async function main() {
   if (native.Platform.OS === "ios") emitKeyboard("keyboardWillHide");
   emitKeyboard("keyboardDidHide");
   render();
+  assert.equal(sponsorAd(), undefined, "Search never displays the Home sponsor");
+  showTab("home");
   expectSponsorInteraction(true);
   sponsorPlacement = null;
   render();
-  assert.equal(addButton(), undefined, "Cold unresolved permissions never invent a writer action");
+  showTab("add");
+  assert.equal(addCustomer(), undefined, "Unresolved permissions never invent a writer action");
+  showTab("home");
   const transferButton = () => homeNodes().find((node) => node.props.testID === "home-transfer");
   assert.equal(transferButton(), undefined);
-  const searchBeforePermissions = input().props.ref;
   writeCaps = { resolved: true, canCreate: true, canAmend: true };
   render();
-  const confirmedAdd = addButton()!;
-  assert.ok(confirmedAdd, "Confirmed writer permissions reveal Add");
+  showTab("add");
+  const confirmedAdd = addCustomer();
+  assert.ok(confirmedAdd, "Confirmed writer permissions reveal New customer");
+  addPage()!.props.onEntry("a", "payment");
+  assert.deepEqual(navigations.pop(), {
+    pathname: "/entry/new",
+    params: { personId: "a", type: "payment" },
+  });
+  showTab("dashboard");
+  assert.equal(homeNodes().find((node) => node.type === "DashboardPage")?.props.embedded, true);
+  assert.equal(homeRows().length, 0);
+  showTab("home");
   assert.equal(transferButton(), undefined, "Transfer belongs in the customer sheet");
   const transferAction = () => {
     const row = homeRows().find((node) => !node.props.person.tab_id)!;
@@ -1497,7 +1466,9 @@ async function main() {
   render();
   transferAction().action.onPress();
   assert.equal(navigations.pop(), "/pro");
-  homeNodes().find((node) => node.props.testID === "home-inventory")!.props.onPress();
+  homeNodes()
+    .find((node) => node.props.testID === "home-inventory")!
+    .props.onPress();
   assert.equal(navigations.pop(), "/pro");
   const incomeButton = () => homeNodes().find((node) => node.props.testID === "home-transactions");
   incomeButton()!.props.onPress();
@@ -1508,62 +1479,28 @@ async function main() {
   assert.equal(incomeButton(), undefined, "Gold cannot grant access to income and expenses");
   transactionAccess = true;
   render();
-  assert.equal(confirmedAdd.props.disabled, false);
-  const nativeSearchBeforeRefresh = input().props.ref.current;
-  const addGeometry = (node: UINode) => {
-    const style = flattenStyle(node.props.style({ pressed: false }));
-    return {
-      width: style.width,
-      height: style.height,
-      minHeight: style.minHeight,
-      flexShrink: style.flexShrink,
-    };
-  };
-  const confirmedGeometry = addGeometry(confirmedAdd);
-  assert.ok(
-    confirmedGeometry.width > 0 && confirmedGeometry.height > 0,
-    "The existing writer button reserves real layout space",
-  );
-  const dockOrder = () => {
-    const footer = homeNodes().find((node) => node.type === "SearchKeyboardFooter")!;
-    const button = addButton()!;
-    const row = nodes(footer).find(
-      (node) => node.type === "View" && [node.props.children].flat().includes(button),
-    )!;
-    assert.ok(row, "Add and the search field keep the same layout row");
-    return [row.props.children]
-      .flat()
-      .filter((node) => node?.props)
-      .map((node) => [node.type, node.props.accessibilityLabel ?? "search-field"]);
-  };
-  const confirmedOrder = dockOrder();
+  showTab("add");
+  const activeCustomerAction = addCustomer();
+  const retainedIncome = addPage()!.props.onTransactions;
+  const retainedEntry = addPage()!.props.onEntry;
+  transactionAccess = false;
+  render();
+  assert.equal(addPage()!.props.onTransactions, undefined);
+  retainedIncome();
+  transactionAccess = true;
+  render();
+  assert.equal(navigations.length, 0, "Grant removal invalidates the prior action");
   const guardReadsBeforeRefresh = archiveGuardReads;
   const impactsBeforeRefresh = hapticImpacts;
   const navigationsBeforeRefresh = navigations.length;
   // Native modal dismissal refocuses Home while its role is re-read.
   writeCaps = { ...writeCaps, resolved: false };
   render();
-  assert.ok(addButton(), "A same-scope role refresh retains the writer button footprint");
-  assert.deepEqual(
-    dockOrder(),
-    confirmedOrder,
-    "Search does not gain and lose a sibling on sheet dismissal",
-  );
-  assert.deepEqual(
-    addGeometry(addButton()!),
-    confirmedGeometry,
-    "Disabling the pending action does not change its reserved width or height",
-  );
-  assert.equal(input().props.ref, searchBeforePermissions);
-  assert.equal(
-    input().props.ref.current,
-    nativeSearchBeforeRefresh,
-    "The native search input is never remounted during the refresh",
-  );
-  assert.equal(addButton()!.props.disabled, true);
-  assert.equal(addButton()!.props.accessibilityState.disabled, true);
-  await confirmedAdd.props.onPress();
-  await addButton()!.props.onPress();
+  assert.equal(addCustomer(), undefined);
+  assert.equal(addPage()!.props.onEntry, undefined);
+  await activeCustomerAction();
+  await confirmedAdd();
+  retainedEntry("a", "payment");
   assert.equal(
     archiveGuardReads,
     guardReadsBeforeRefresh,
@@ -1581,10 +1518,7 @@ async function main() {
   );
   writeCaps = { ...writeCaps, resolved: true };
   render();
-  assert.deepEqual(dockOrder(), confirmedOrder);
-  assert.deepEqual(addGeometry(addButton()!), confirmedGeometry);
-  assert.equal(addButton()!.props.disabled, false);
-  assert.equal(input().props.ref.current, nativeSearchBeforeRefresh);
+  assert.ok(addCustomer());
   writeCaps = {
     resolved: true,
     role: "editor",
@@ -1593,11 +1527,9 @@ async function main() {
     canAddPerson: true,
   };
   render();
-  assert.equal(
-    addButton()?.props.disabled,
-    false,
-    "customer permission is independent of tally writes",
-  );
+  assert.ok(addCustomer(), "Customer permission is independent of tally writes");
+  assert.equal(addPage()!.props.onEntry, undefined);
+  showTab("home");
   assert.equal(
     homeNodes().some((node) => node.props.children === "vaultSettings.role.viewer"),
     false,
@@ -1605,12 +1537,15 @@ async function main() {
   );
   writeCaps = { resolved: true, canCreate: false, canAmend: false };
   render();
-  assert.equal(addButton(), undefined, "A confirmed viewer role removes the writer action");
+  showTab("add");
+  assert.equal(addCustomer(), undefined, "A confirmed viewer role removes the writer action");
+  showTab("home");
   assert.equal(transferAction().action, undefined, "Viewers cannot start a transfer");
+  showTab("add");
   writeCaps = { ...writeCaps, resolved: false };
   render();
   assert.equal(
-    addButton(),
+    addCustomer(),
     undefined,
     "An unresolved viewer refresh never revives the old writer action",
   );
@@ -1622,32 +1557,33 @@ async function main() {
   vault = "vault-permission-refresh";
   render();
   assert.equal(
-    addButton(),
+    addCustomer(),
     undefined,
     "A different live vault cannot reuse the prior vault's writer footprint",
   );
   await reload();
   await flush();
   assert.equal(
-    addButton(),
+    addCustomer(),
     undefined,
     "Loading the new vault cannot authorize its unresolved writer action",
   );
   writeCaps = { ...writeCaps, resolved: true };
   render();
-  assert.ok(addButton());
+  showTab("add");
+  assert.ok(addCustomer());
   writeCaps = { ...writeCaps, resolved: false };
   account = "account-permission-refresh";
   render();
   assert.equal(
-    addButton(),
+    addCustomer(),
     undefined,
     "A different live account cannot reuse the prior account's writer footprint",
   );
   await reload();
   await flush();
   assert.equal(
-    addButton(),
+    addCustomer(),
     undefined,
     "Loading the new account does not revive another account's permissions",
   );
@@ -1662,16 +1598,14 @@ async function main() {
   expectBottomDock();
   const toastDock = () => homeNodes().find((node) => node.props.testID === "home-toast-dock")!;
   const toastDockOffset = () => flattenStyle(toastDock().props.style).transform[0].translateY;
-  const inputBeforeToast = input().props.ref.current;
   const sortRunsBeforeToast = searchSortRuns;
   const matchesBeforeToast = searchMatchRuns;
   const rowsBeforeToast = homeRows().map((row) => row.props.person);
   homeToastOffset = -72;
   render();
-  assert.equal(toastDockOffset(), -72, "The toast moves Home search and Add as one dock");
-  assert.ok(nodes(toastDock()).includes(input()));
-  assert.ok(nodes(toastDock()).includes(addButton()!));
-  assert.equal(input().props.ref.current, inputBeforeToast);
+  assert.equal(toastDockOffset(), -72, "The toast moves the bottom bar as a unit");
+  assert.ok(nodes(toastDock()).includes(bar()!));
+  assert.equal(rawInput(), undefined);
   assert.deepEqual(
     homeRows().map((row) => row.props.person),
     rowsBeforeToast,
@@ -1685,7 +1619,7 @@ async function main() {
   homeToastOffset = 0;
   render();
   assert.equal(toastDockOffset(), 0, "An empty queue restores the ordinary dock position");
-  assert.equal(filterTrigger(), undefined, "Idle Home has no filter button");
+  assert.ok(filterTrigger(), "Home filters do not require the keyboard");
   assert.equal(
     homeNodes().some((node) => node.type === "HomeFilterPopover"),
     false,
@@ -1744,7 +1678,7 @@ async function main() {
     "all",
     "A repeated-side swipe can clear viewer filters",
   );
-  assert.equal(addButton(), undefined, "Filtering never grants write controls");
+  assert.equal(addCustomer(), undefined, "Filtering never grants write controls");
   writeCaps = { resolved: true, canCreate: true, canAmend: true };
   render();
   assert.equal(
@@ -1752,6 +1686,13 @@ async function main() {
     undefined,
     "Totals have no currency view switch",
   );
+  const retainedSwipe = homeSwipe().props.onDirectionChange;
+  showTab("search");
+  assert.equal(initialSummary(), undefined, "Search hides the balance cards");
+  assert.equal(homeSwipe().props.enabled, false);
+  retainedSwipe("pay");
+  render();
+  assert.equal(renderedPage!.props.direction, "all");
   const inputRef = input().props.ref;
   const inputInstance = inputRef.current;
   const expectSameInput = () => {
@@ -1767,18 +1708,10 @@ async function main() {
   assert.equal(input().props.onPressIn, undefined, "iOS adds no premature layout intent");
   input().props.onPress();
   render();
-  assert.equal(
-    initialSummary().props.searchOpen,
-    false,
-    "iOS tap leaves keyboard motion to the native frame",
-  );
+  assert.equal(!bar(), false, "iOS tap leaves keyboard motion to the native frame");
   input().props.onFocus();
   render();
-  assert.equal(
-    initialSummary().props.searchOpen,
-    false,
-    "iOS focus does not run an independent keyboard animation",
-  );
+  assert.equal(!bar(), false, "iOS focus does not run an independent keyboard animation");
   expectSameInput();
   assert.equal(
     scheduledKeyboardLayouts.length,
@@ -1792,21 +1725,9 @@ async function main() {
     "semantic will-show adds no JavaScript layout clock",
   );
   render();
-  assert.equal(
-    backupOffer()?.props.visible,
-    false,
-    "An open search keyboard hides the backup offer",
-  );
-  assert.equal(
-    initialSummary().props.searchOpen,
-    true,
-    "Opening the keyboard marks the summary search session open",
-  );
-  assert.equal(
-    homeNodes().find((node) => node.type === "SearchKeyboardFooter")!.props.keyboardShown,
-    true,
-    "the footer receives semantic visibility while native progress controls its padding",
-  );
+  assert.equal(backupOffer(), undefined, "Search never mounts the backup offer");
+  assert.equal(!bar(), true, "Opening the keyboard marks the summary search session open");
+  assert.equal(bar(), undefined, "The tab bar yields to the keyboard");
   assert.ok(homeNodes().some((node) => node.props.accessibilityLabel === "common.hideKeyboard"));
   assert.equal(
     homeNodes().some((node) => node.props.accessibilityLabel === "personAdd.new"),
@@ -1815,7 +1736,7 @@ async function main() {
   input().props.onBlur();
   render();
   assert.equal(
-    initialSummary().props.searchOpen,
+    !bar(),
     true,
     "blur retains the search state while the native keyboard remains shown",
   );
@@ -1826,18 +1747,14 @@ async function main() {
   assert.equal(scheduledKeyboardLayouts.length, layoutsBeforePreparation);
   render();
   assert.equal(
-    initialSummary().props.searchOpen,
+    !bar(),
     false,
     "interactive will-hide clears search state even while the input remains focused",
   );
   const layoutsBeforeCancelledHide = scheduledKeyboardLayouts.length;
   emitKeyboard("keyboardDidShow");
   render();
-  assert.equal(
-    initialSummary().props.searchOpen,
-    true,
-    "A cancelled interactive hide restores the search state",
-  );
+  assert.equal(!bar(), true, "A cancelled interactive hide restores the search state");
   assert.equal(
     scheduledKeyboardLayouts.length,
     layoutsBeforeCancelledHide,
@@ -1848,7 +1765,7 @@ async function main() {
     .props.onPress();
   render();
   assert.equal(
-    initialSummary().props.searchOpen,
+    !bar(),
     true,
     "explicit dismissal waits for will-hide before clearing the search state",
   );
@@ -1856,15 +1773,11 @@ async function main() {
   emitKeyboard("keyboardWillHide");
   emitKeyboard("keyboardDidHide");
   render();
-  assert.equal(initialSummary().props.searchOpen, false);
-  assert.ok(homeNodes().some((node) => node.props.accessibilityLabel === "personAdd.new"));
+  assert.equal(!bar(), false);
+  assert.equal(bar()?.props.active, "search");
   emitKeyboard("keyboardWillShow");
   render();
-  assert.equal(
-    initialSummary().props.searchOpen,
-    true,
-    "a later native opening still updates semantic controls",
-  );
+  assert.equal(!bar(), true, "a later native opening still updates semantic controls");
   assert.equal(scheduledKeyboardLayouts.length, layoutsBeforePreparation);
   homeNodes()
     .find((node) => node.props.accessibilityLabel === "common.hideKeyboard")!
@@ -1888,18 +1801,16 @@ async function main() {
   input().props.onFocus();
   emitKeyboard("keyboardWillShow");
   render();
-  assert.equal(initialSummary().props.searchOpen, true, "the new keyboard session remains usable");
+  assert.equal(!bar(), true, "the new keyboard session remains usable");
   expectSameInput();
   inputInstance.blur();
   emitKeyboard("keyboardWillHide");
   emitKeyboard("keyboardDidHide");
   render();
-  assert.equal(initialSummary().props.searchOpen, false);
+  assert.equal(!bar(), false);
   const closedMeasures = filterMeasurements;
-  homeNodes()
-    .find((node) => node.type === "SearchKeyboardFooter")!
-    .props.onLayout();
-  assert.equal(filterTrigger(), undefined, "Closing search removes its filter button");
+  filterTrigger()!.props.onLayout();
+  assert.ok(filterTrigger(), "Search keeps its filter button after keyboard dismissal");
   assert.equal(
     filterMeasurements,
     closedMeasures,
@@ -1926,7 +1837,7 @@ async function main() {
   assert.equal(blurredPage.props.accessibilityElementsHidden, true);
   assert.equal(blurredPage.props.importantForAccessibility, "no-hide-descendants");
   assert.equal(popup.props.viewport.topInset, 0);
-  assert.equal(initialSummary().props.active, false, "The filter popup pauses automatic balances");
+  assert.equal(popup.props.below, true, "The filter popup opens below the header");
   assert.equal(
     nodes(popup.props.children).find((node) => node.type === "CustomerListOptions")!.props
       .preference.sort,
@@ -1979,7 +1890,7 @@ async function main() {
     "auto",
     "closing filters restores navigation and customer accessibility",
   );
-  assert.equal(initialSummary().props.active, true, "Closing filters resumes eligible balances");
+  assert.equal(initialSummary(), undefined, "Closing filters stays on Search");
   assert.equal(
     homeNodes().some((node) => node.type === "HomeFilterPopover"),
     false,
@@ -1990,9 +1901,7 @@ async function main() {
   render();
   const retainedTrigger = filterTrigger()!;
   deferFilterMeasurement = true;
-  homeNodes()
-    .find((node) => node.type === "SearchKeyboardFooter")!
-    .props.onLayout();
+  filterTrigger()!.props.onLayout();
   assert.equal(pendingFilterMeasurements.length, 1);
   homeNodes()
     .find((node) => node.props.accessibilityLabel === "common.hideKeyboard")!
@@ -2010,20 +1919,14 @@ async function main() {
     .find((node) => node.type === "HomeFilterPopover")!
     .props.onDismiss();
   render();
-  assert.equal(filterTrigger(), undefined);
-  assert.equal(
-    homeNodes().some((node) => node.type === "HomeFilterPopover"),
-    false,
-    "Explicitly closing filters removes the idle trigger",
-  );
+  assert.ok(filterTrigger());
   const measurementsAfterClose = filterMeasurements;
-  retainedTrigger.props.onPress();
   retainedTrigger.props.onLayout();
   render();
   assert.equal(
     filterMeasurements,
     measurementsAfterClose,
-    "Retained trigger and layout callbacks cannot measure while search is closed",
+    "Closed filters ignore retained measurements",
   );
   assert.equal(
     homeNodes().some((node) => node.type === "HomeFilterPopover"),
@@ -2117,6 +2020,9 @@ async function main() {
   homeNodes()
     .find((node) => node.type === "HomeFilterPopover")!
     .props.onDismiss();
+  emitKeyboard("keyboardDidHide");
+  render();
+  showTab("home");
   const savedAmountOrder = metadata.get("customer_home:account-a:vault-a");
   const mixedCurrencyPeople = people.map((person) =>
     person.id === "a"
@@ -2247,6 +2153,8 @@ async function main() {
   assert.equal(filterCount(), undefined, "Clear all removes the filtered-customer count");
   // The popup filters the existing all-currency snapshot; it does not change
   // the default currency, top cards, or whole-contact selection/removal scope.
+  closeOptions();
+  showTab("home");
   const currencyRichPeople = people.map((person) => {
     const afn = { ...person, currency: "AFN" };
     if (person.id === "a")
@@ -2345,18 +2253,8 @@ async function main() {
     sort: "name_asc",
     group: ["g"],
   });
-  input().props.onChangeText("Cyrus");
   render();
-  homeNodes()
-    .find((node) => node.type === "HomeFilterPopover")!
-    .props.onDismiss();
-  render();
-  homeNodes()
-    .find((node) => node.props.accessibilityLabel === "common.hideKeyboard")!
-    .props.onPress();
-  emitKeyboard(native.Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide");
-  emitKeyboard("keyboardDidHide");
-  render();
+  closeOptions();
   assert.equal(homeSwipe().props.direction, "pay");
   assert.equal(homeSwipe().props.enabled, true);
   // The shared gesture resolves a repeated-side drag to "all" before calling Home.
@@ -2364,7 +2262,7 @@ async function main() {
   render();
   assert.equal(renderedPage!.props.direction, "all");
   assert.equal(renderedPage!.props.directionCurrencyKey, "[]");
-  assert.equal(input().props.value, "Cyrus", "Swipe reset preserves the customer query");
+
   assert.equal(
     JSON.parse(metadata.get("customer_home:account-a:vault-a")!).sort,
     "name_asc",
@@ -2380,12 +2278,11 @@ async function main() {
   homeSwipe().props.onDirectionChange("all");
   render();
   assert.equal(renderedPage!.props.direction, "all", "Both repeated sides restore all directions");
-  assert.equal(input().props.value, "Cyrus");
-  input().props.onChangeText("");
+
   options().props.onChange(customerList.DEFAULT_CUSTOMER_LIST);
   render();
   const currencyReadCount = listRequests.length;
-  const currencyInputRef = input().props.ref;
+  const currencyBar = bar()?.props.active;
   options().props.onChange({ ...options().props.preference, currency: "USD", sort: "amount_desc" });
   render();
   assert.equal(
@@ -2393,7 +2290,7 @@ async function main() {
     "AFN",
     "a currency filter does not change the book default/view scope",
   );
-  assert.equal(input().props.ref, currencyInputRef);
+  assert.equal(bar()?.props.active, currencyBar);
   assert.deepEqual(searchIds(), ["a", "c"], "USD amount order compares only actual USD rows");
   assert.equal(filterCount(), undefined, "A currency filter alone adds no balance-filter count");
   assert.deepEqual(
@@ -2741,13 +2638,11 @@ async function main() {
   assert.equal(meshImports, 0, "Closed settings never imports the mesh status module");
   assert.equal(meshSubscriptions, 0, "Closed settings owns no peer listener");
   assert.equal(meshSnapshots, 0, "Closed settings reads no peer snapshot");
-  const settings = () => nodes(tree).find((node) => node.type === "ProfileSettingsSheet")!;
-  const openSettings = () => {
-    nodes(tree)
-      .find((node) => node.props.accessibilityLabel === "menu.title.profile")!
-      .props.onPress();
-    render();
-  };
+  showTab("home");
+  const settings = () =>
+    nodes(tree).find((n) => n.type === "ProfileSettingsSheet") ??
+    nodes(tree).find((n) => n.type === "ProfileSettingsSource")!;
+  const openSettings = () => showTab("profile");
   const closeSettings = () => {
     settings().props.onDismiss();
     render();
@@ -2758,7 +2653,8 @@ async function main() {
   openSettings();
   await flush();
   assert.equal(settings().props.visible, true);
-  expectSponsorInteraction(false);
+  assert.equal(settings().props.embedded, true);
+  assert.equal(sponsorAd(), undefined);
   assert.equal(meshImports, 1);
   assert.equal(meshSubscriptions, 1);
   assert.equal(meshListeners.size, 1);
@@ -3029,13 +2925,14 @@ async function main() {
   const remainingFilters = homeNodes().find((node) => node.type === "HomeFilterPopover");
   if (remainingFilters) {
     assert.equal(
-      initialSummary().props.active,
+      !!initialSummary()?.props.active,
       false,
       "Open filters keep balances paused after selection ends",
     );
     remainingFilters.props.onDismiss();
     render();
   }
+  showTab("home");
   assert.equal(initialSummary().props.active, true, "Ending selection permits balance advancement");
   assert.equal(toolbar(), undefined);
   startFromContactMenu();
@@ -3250,6 +3147,7 @@ async function main() {
   // Friends live below contacts, before directory discovery, independently of financial roles.
   const originalVault = vault;
   const originalCaps = writeCaps;
+  showTab("search");
   const initialFriends = friendsSection()!;
   assert.ok(initialFriends, "signed-in Home shows inline friends without another page");
   assert.equal(initialFriends.props.disabled, false);
@@ -3415,7 +3313,7 @@ async function main() {
     "Late row callbacks and reads cannot update unmounted Home",
   );
   console.log(
-    "PASS home selection: keyboard-first Back, idle search clearing, searched-contact/profile return and exit timer guards, inline Friends ordering and search, account/blur/filter/selection/duplicate guards, no-book QR access, one mixed list and simultaneous totals, settled accounts disclosure/search/scoped selection, full-source currency classification, direction labels, stable customer keys, native pull-to-refresh, scoped scroll restoration, instant financial totals without per-tap reads, coherent background snapshots, stale vault/account reads, settings-only mesh leases, fixed bottom search and compact filters, query counts and unique direction-filter counts opposite Clear in LTR/RTL, scoped select-all, search/group preservation, confirmation, duplicate/stale guards, cleanup",
+    "PASS home selection: keyboard-first Back, idle search clearing, searched-contact/profile return and exit timer guards, inline Friends ordering and search, account/blur/filter/selection/duplicate guards, no-book QR access, one mixed list and simultaneous totals, settled accounts disclosure/search/scoped selection, full-source currency classification, direction labels, stable customer keys, native pull-to-refresh, scoped scroll restoration, instant financial totals without per-tap reads, coherent background snapshots, stale vault/account reads, settings-only mesh leases, bottom tabs, dedicated search and compact filters, query counts and unique direction-filter counts opposite Clear in LTR/RTL, scoped select-all, search/group preservation, confirmation, duplicate/stale guards, cleanup",
   );
 }
 void main();

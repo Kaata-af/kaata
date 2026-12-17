@@ -467,7 +467,7 @@ const en = {
   "onboardingSuccess.ledgerLabel": "Your kaata",
   "onboardingSuccess.cta": "Open my kaata",
   "welcomeBanner.title": "Welcome to Kaata",
-  "welcomeBanner.addCustomer": "Tap + below to add your first customer.",
+  "welcomeBanner.addCustomer": "Tap Add, then New customer to start your first tally.",
   "welcomeBanner.openCustomer": "Tap a customer to see their account.",
   "welcomeBanner.emptyReadOnly": "This Kaata has no customers yet.",
 
@@ -3394,7 +3394,7 @@ const fa: Partial<Record<Key, string>> = {
   "onboardingSuccess.ledgerLabel": "کاتای شما",
   "onboardingSuccess.cta": "باز کردن کاتای من",
   "welcomeBanner.title": "به کاتا خوش آمدید",
-  "welcomeBanner.addCustomer": "برای افزودن نخستین مشتری، دکمهٔ + را در پایین بزنید.",
+  "welcomeBanner.addCustomer": "برای افزودن نخستین مشتری، روی «افزودن» و سپس «مشتری جدید» بزنید.",
   "welcomeBanner.openCustomer": "برای دیدن حساب مشتری، روی نام او بزنید.",
   "welcomeBanner.emptyReadOnly": "این کاتا هنوز مشتری ندارد.",
 
@@ -5868,7 +5868,7 @@ const ps: Record<Key, string> = {
   "onboardingSuccess.ledgerLabel": "ستاسې کاټه",
   "onboardingSuccess.cta": "زما کاټه پرانیزئ",
   "welcomeBanner.title": "کاټې ته ښه راغلاست",
-  "welcomeBanner.addCustomer": "د لومړي پېرودونکي د زیاتولو لپاره لاندې + تڼۍ ووهئ.",
+  "welcomeBanner.addCustomer": "د لومړي پېرودونکي لپاره «زیاتول» او بیا «نوی پېرودونکی» ووهئ.",
   "welcomeBanner.openCustomer": "د پېرودونکي د حساب لیدلو لپاره د هغه پر نوم ووهئ.",
   "welcomeBanner.emptyReadOnly": "په دې کاټه کې لا پېرودونکي نشته.",
   "guide.title": "کاټه څنګه کار کوي",

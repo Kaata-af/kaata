@@ -123,6 +123,18 @@ for (const topInset of [24, 47, 59]) {
   assert.equal(layout.left, 12);
 }
 
+for (const width of [320, 390, 768]) {
+  const anchor = { x: width - 64, y: 94, width: 44, height: 44 };
+  const layout = filterPopoverLayout(
+    anchor,
+    { width, height: 640, topInset: 36, bottomInset: 28 },
+    true,
+  );
+  assert.equal(layout.top, 146, "Search filters drop below the header button");
+  assert.equal(layout.maxHeight + layout.top, 600, "A tall filter list clears system gestures");
+  assert.equal(layout.left + layout.arrowLeft + 5, anchor.x + 22);
+}
+
 let props = {
   visible: true,
   contextKey: "account-a:vault-a:AFN",
