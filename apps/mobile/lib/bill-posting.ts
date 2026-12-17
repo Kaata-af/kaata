@@ -12,7 +12,7 @@ import { applyEntryAmended, applyEntryCreated, applyEntryDeleted } from "./proje
 import { privateEntryCurrentSql, unjoinedInvitationSql } from "./tabs/history";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
 import type { Access } from "./transaction-store";
-import type { TransactionRecord, TransactionState } from "./transaction-model";
+import { billNumber, type TransactionRecord, type TransactionState } from "./transaction-model";
 
 function fail(code: string): never {
   throw Object.assign(new Error(code), { code });
@@ -59,7 +59,7 @@ function ledgerEvent(
       type: "debt",
       currency: row.currency,
       recorded_at_ms: post.recorded,
-      note: "#" + row.id.replaceAll("-", "").slice(0, 10).toUpperCase(),
+      note: "#" + billNumber(row.id, row.bill),
     },
   };
 }

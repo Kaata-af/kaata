@@ -23,7 +23,7 @@ export function useInventory() {
     () => inventoryView(inventory, rows, transactionStockMilli),
     [inventory, rows, transactionStockMilli],
   );
-  async function write(commit: (session: SessionSnapshot, vault: string) => Promise<void>) {
+  async function write<T>(commit: (session: SessionSnapshot, vault: string) => Promise<T>) {
     const session = await captureCurrentSession();
     if (
       !book.ready ||
@@ -32,9 +32,10 @@ export function useInventory() {
       session.accountId !== scope.current
     )
       throw new Error("Inventory unavailable");
-    await commit(session, vaultId);
+    const saved = await commit(session, vaultId);
     notifyTransactions(vaultId);
     if (session.jwt) void syncTransactions(vaultId).catch(() => {});
+    return saved;
   }
   return {
     ...view,

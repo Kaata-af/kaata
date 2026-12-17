@@ -3,6 +3,7 @@ package sync
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 )
 
@@ -15,6 +16,8 @@ type billItem struct {
 
 // A snapshot of the printed lines, independent of the optional stock links.
 type transactionBill struct {
+	Number         string     `json:"number,omitempty"`
+	DiscountBPS    int64      `json:"discount_bps,omitempty"`
 	Customer       string     `json:"customer"`
 	CustomerID     string     `json:"customer_id,omitempty"`
 	RelationshipID string     `json:"relationship_id,omitempty"`
@@ -28,26 +31,37 @@ func (b *transactionBill) equal(other *transactionBill) bool {
 	if b == nil || other == nil {
 		return b == other
 	}
-	return b.Customer == other.Customer && b.CustomerID == other.CustomerID &&
+	return b.Number == other.Number && b.DiscountBPS == other.DiscountBPS &&
+		b.Customer == other.Customer && b.CustomerID == other.CustomerID &&
 		b.RelationshipID == other.RelationshipID && b.EntryID == other.EntryID && b.DiscountMinor == other.DiscountMinor &&
 		b.PaidMinor == other.PaidMinor && slices.Equal(b.Items, other.Items)
 }
+
+var billNumberPattern = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}._/-]{0,31}$`)
 
 var errInvalidBill = errors.New("invalid transaction bill")
 
 func (b *transactionBill) UnmarshalJSON(raw []byte) error {
 	var lines []json.RawMessage
-	var customer, relationship, entry *string
+	var customer, relationship, entry, number *string
+	var bps *int64
 	if !decodeBookObject(raw, map[string]any{
+		"number": &number, "discount_bps": &bps,
 		"customer": &b.Customer, "items": &lines, "discount_minor": &b.DiscountMinor, "paid_minor": &b.PaidMinor,
 		"customer_id": &customer, "relationship_id": &relationship, "entry_id": &entry,
-	}, "customer_id", "relationship_id", "entry_id") ||
+	}, "customer_id", "relationship_id", "entry_id", "number", "discount_bps") ||
+		(number != nil && !billNumberPattern.MatchString(*number)) ||
+		(bps != nil && (*bps <= 0 || *bps >= 10000)) ||
 		(customer == nil) != (relationship == nil) ||
 		(customer != nil && (!ledgerUUID(*customer) || !ledgerUUID(*relationship))) ||
 		(entry != nil && (customer == nil || !ledgerUUID(*entry))) ||
 		len(lines) < 1 || len(lines) > maxStockLines || !inventoryText(b.Customer, 100, false) ||
 		b.DiscountMinor < 0 || b.PaidMinor < 0 {
 		return errInvalidBill
+	}
+	b.Number, b.DiscountBPS = derefStr(number), 0
+	if bps != nil {
+		b.DiscountBPS = *bps
 	}
 	b.CustomerID, b.RelationshipID, b.EntryID = derefStr(customer), derefStr(relationship), derefStr(entry)
 	b.Items = make([]billItem, len(lines))
@@ -95,6 +109,9 @@ func (b *transactionBill) matches(amount int64) bool {
 		if subtotal > maxInventoryPrice {
 			return false
 		}
+	}
+	if b.DiscountBPS > 0 && (subtotal*b.DiscountBPS+5000)/10000 != b.DiscountMinor {
+		return false
 	}
 	return amount == subtotal-b.DiscountMinor && b.PaidMinor <= amount
 }

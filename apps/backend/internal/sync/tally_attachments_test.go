@@ -104,6 +104,40 @@ func TestTallyMediaTypes(t *testing.T) {
 	}
 }
 
+func attachmentHTTP(t *testing.T, f *m2Fixture) func(int, string, string, string, string, string, []byte) []byte {
+	t.Helper()
+	router := chi.NewRouter()
+	router.Use(auth.RequireSession(testJWTSecret))
+	h := NewHandler(f.svc)
+	router.Post("/{vault_id}/query", h.TallyAttachments)
+	router.HandleFunc("/{vault_id}/{scope}/{entry_id}/{attachment_id}", h.TallyAttachments)
+	return func(want int, method, actor, vault, path, header string, body []byte) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, "/"+vault+"/"+path, bytes.NewReader(body))
+		if actor != "" {
+			token, err := auth.SignSession(testJWTSecret, actor, uuid.NewString(), "google", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		req.Header.Set("Content-Type", header)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s status %d, want %d: %.180s", method, path, rec.Code, want, rec.Body.String())
+		}
+		if want == 200 && method == "GET" && (rec.Header().Get("Content-Type") != header || rec.Header().Get("Cache-Control") != "private, no-store") {
+			t.Fatalf("unsafe file headers: %v", rec.Header())
+		}
+		if want == 200 && method == "GET" && header == "application/pdf" &&
+			(rec.Header().Get("Content-Disposition") != `attachment; filename="tally.pdf"` || rec.Header().Get("X-Content-Type-Options") != "nosniff") {
+			t.Fatalf("unsafe PDF headers: %v", rec.Header())
+		}
+		return rec.Body.Bytes()
+	}
+}
+
 func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 	f := newM2Fixture(t)
 	owner, book := f.ownerAcct, f.vaultID
@@ -139,36 +173,7 @@ func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 	exec(`INSERT INTO tab_entries(id,tab_id,seq,rev,created_by,direction,amount_minor,occurred_at_ms,status,author_account_id,author_evidence_account_id)
   VALUES($1,$2,1,1,'a','a_to_b',100,1,'pending',$3,$3)`, shared, tab, owner)
 
-	router := chi.NewRouter()
-	router.Use(auth.RequireSession(testJWTSecret))
-	h := NewHandler(f.svc)
-	router.Post("/{vault_id}/query", h.TallyAttachments)
-	router.HandleFunc("/{vault_id}/{scope}/{entry_id}/{attachment_id}", h.TallyAttachments)
-	do := func(want int, method, actor, vault, path, header string, body []byte) []byte {
-		t.Helper()
-		req := httptest.NewRequest(method, "/"+vault+"/"+path, bytes.NewReader(body))
-		if actor != "" {
-			token, err := auth.SignSession(testJWTSecret, actor, uuid.NewString(), "google", "test")
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-		req.Header.Set("Content-Type", header)
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Fatalf("%s %s status %d, want %d: %.180s", method, path, rec.Code, want, rec.Body.String())
-		}
-		if want == 200 && method == "GET" && (rec.Header().Get("Content-Type") != header || rec.Header().Get("Cache-Control") != "private, no-store") {
-			t.Fatalf("unsafe file headers: %v", rec.Header())
-		}
-		if want == 200 && method == "GET" && header == "application/pdf" &&
-			(rec.Header().Get("Content-Disposition") != `attachment; filename="tally.pdf"` || rec.Header().Get("X-Content-Type-Options") != "nosniff") {
-			t.Fatalf("unsafe PDF headers: %v", rec.Header())
-		}
-		return rec.Body.Bytes()
-	}
+	do := attachmentHTTP(t, f)
 	queryIndex := func(actor, vault, path string) attachmentIndex {
 		t.Helper()
 		body, _ := json.Marshal(attachmentQuery{Private: []string{private, own}, Shared: []string{shared}})
@@ -298,4 +303,142 @@ func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 	if err := f.pool.QueryRow(t.Context(), `SELECT COUNT(*) FROM tally_attachments WHERE vault_id=$1 AND media IS NOT NULL`, book).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("deleted or voided parents retained bytes: %d %v", count, err)
 	}
+}
+
+func TestBillBookAttachments(t *testing.T) {
+	f := newM2Fixture(t)
+	ctx, do := t.Context(), attachmentHTTP(t, f)
+	owner, book := f.ownerAcct, f.vaultID
+	clerk, viewer := f.seedAccount(t, "sales@example.test"), f.seedAccount(t, "read@example.test")
+	id, otherBook, plain := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at)
+	 VALUES($1,$2,'clerk',$4,NOW()),($1,$3,'viewer',$4,NOW())`, book, clerk, viewer, owner)
+	exec(`INSERT INTO vaults(vault_id,owner_account_id,name,currency) VALUES($1,$2,'Other','AFN')`, otherBook, clerk)
+	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at) VALUES($1,$2,'owner',$2,NOW())`, otherBook, clerk)
+	sale := billSale()
+	sale.Bill.PaidMinor = sale.AmountMinor
+	row := putBill(t, f, id, sale, nil, 200, "")
+	putBill(t, f, plain, validTransaction(), nil, 200, "")
+	// Both the transaction ID and the creation mutation may be reused by another book.
+	if _, err := f.svc.bookTransactions(ctx, otherBook, clerk, uuid.NewString(), id, 0, &sale); err != nil {
+		t.Fatal(err)
+	}
+	index := func(actor, vault string) attachmentIndex {
+		t.Helper()
+		data, _ := json.Marshal(attachmentQuery{Bills: []string{id, plain}})
+		var result attachmentIndex
+		raw := do(200, "POST", actor, vault, "query?include_pdf=true", "application/json", data)
+		if err := json.Unmarshal(raw, &result); err != nil || result.WritableBillIDs == nil {
+			t.Fatalf("invalid bill index %s: %v", raw, err)
+		}
+		return result
+	}
+	prefix := "bill/" + id + "/"
+	photoID := uuid.NewString()
+	path := prefix + photoID
+	photo, pdf, voice := attachmentJPEG(t), attachmentPDF(), attachmentMP4("soun")
+	do(401, "GET", "", book, path, "image/jpeg", nil)
+	do(403, "PUT", owner, book, path, "image/jpeg", photo)
+	for _, actor := range []string{owner, clerk, viewer} {
+		exec(`INSERT INTO web_pro_subscriptions(account_id,valid_until) VALUES ($1,NOW()+INTERVAL '1 month')`, actor)
+	}
+	do(404, "PUT", owner, book, "bill/"+plain+"/"+photoID, "image/jpeg", photo)
+	do(415, "PUT", owner, book, path, "application/pdf", photo)
+	for range 2 {
+		do(200, "PUT", owner, book, path, "image/jpeg", photo)
+	}
+	for range 3 {
+		do(200, "PUT", owner, book, prefix+uuid.NewString(), "image/jpeg", photo)
+	}
+	do(409, "PUT", owner, book, prefix+uuid.NewString(), "image/jpeg", photo)
+	do(200, "PUT", owner, book, prefix+uuid.NewString(), "audio/mp4", voice)
+	do(409, "PUT", owner, book, prefix+uuid.NewString(), "audio/webm", attachmentWebM())
+	do(200, "PUT", owner, book, prefix+uuid.NewString(), "application/pdf", pdf)
+	do(409, "PUT", owner, book, prefix+uuid.NewString(), "application/pdf", pdf)
+	if got := index(owner, book); len(got.Attachments) != 6 || got.Attachments[0].Scope != "bill" ||
+		got.Attachments[0].EntryID != id || len(got.WritableBillIDs) != 1 || got.WritableBillIDs[0] != id {
+		t.Fatalf("wrong bill index %+v", got)
+	}
+	if got := index(clerk, book); len(got.Attachments)+len(got.WritableBillIDs) != 0 {
+		t.Fatal("no transaction grant, but saw the bill")
+	}
+	do(404, "GET", clerk, book, path, "image/jpeg", nil)
+	do(404, "GET", clerk, otherBook, path, "image/jpeg", nil)
+	do(404, "GET", owner, book, "private/"+id+"/"+photoID, "image/jpeg", nil)
+	do(404, "GET", owner, book, "shared/"+id+"/"+photoID, "image/jpeg", nil)
+	do(200, "PUT", clerk, otherBook, prefix+uuid.NewString(), "application/pdf", pdf)
+	if got := index(clerk, otherBook); len(got.Attachments) != 1 || got.Attachments[0].Kind != "pdf" {
+		t.Fatalf("bill information crossed books %+v", got)
+	}
+	review, _ := json.Marshal(attachmentQuery{Bills: []string{id}, BillReview: true})
+	do(400, "POST", owner, book, "query", "application/json", review)
+
+	exec(`UPDATE vault_members SET can_access_transactions=true WHERE vault_id=$1 AND role<>'owner'`, book)
+	for _, actor := range []string{clerk, viewer} {
+		if got := index(actor, book); len(got.Attachments) != 6 || got.Attachments[0].CanDelete || len(got.WritableBillIDs) != 0 {
+			t.Fatalf("bill view granted write %+v", got)
+		}
+		do(200, "GET", actor, book, path, "image/jpeg", nil)
+		do(403, "PUT", actor, book, prefix+uuid.NewString(), "image/jpeg", photo)
+		do(403, "DELETE", actor, book, path, "", nil)
+	}
+	own, ownSale := uuid.NewString(), billSale()
+	ownSale.Bill.PaidMinor = ownSale.AmountMinor
+	if _, err := f.svc.bookTransactions(ctx, book, clerk, uuid.NewString(), own, 0, &ownSale); err != nil {
+		t.Fatal(err)
+	}
+	ownPath := "bill/" + own + "/" + uuid.NewString()
+	do(200, "PUT", clerk, book, ownPath, "image/jpeg", photo)
+	do(204, "DELETE", clerk, book, ownPath, "", nil)
+	role := uuid.NewString()
+	exec(`INSERT INTO vault_custom_roles(id,vault_id,name,base_role,permissions,own_entries_only,hide_totals)
+	  VALUES($1,$2,'Limited','clerk',ARRAY['entry.create'],true,true)`, role, book)
+	exec(`UPDATE vault_members SET custom_role_id=$3 WHERE vault_id=$1 AND account_id=$2`, book, clerk, role)
+	do(404, "GET", clerk, book, path, "image/jpeg", nil)
+	exec(`UPDATE vault_members SET can_access_transactions=false WHERE vault_id=$1 AND account_id=$2`, book, viewer)
+	do(404, "GET", viewer, book, path, "image/jpeg", nil)
+
+	sale.BaseRevision, sale.MutationID, sale.Note = row.Revision, uuid.NewString(), "Updated"
+	row = putBill(t, f, id, sale, nil, 200, "")
+	if !bytes.Equal(do(200, "GET", owner, book, path, "image/jpeg", nil), photo) {
+		t.Fatal("bill edit lost the file")
+	}
+	sale.BaseRevision, sale.MutationID, sale.Deleted = row.Revision, uuid.NewString(), true
+	putBill(t, f, id, sale, nil, 200, "")
+	do(404, "GET", owner, book, path, "image/jpeg", nil)
+	var count int
+	if err := f.pool.QueryRow(ctx, `SELECT COUNT(*) FROM tally_attachments WHERE vault_id=$1 AND media IS NOT NULL`, book).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("deleted bill retained bytes: %d %v", count, err)
+	}
+	if got := index(clerk, otherBook); len(got.Attachments) != 1 {
+		t.Fatal("deleting a bill removed another book's file")
+	}
+}
+
+func TestBillBookAttachmentsStayWithSaleWhenPaid(t *testing.T) {
+	f := newM2Fixture(t)
+	do := attachmentHTTP(t, f)
+	setGold(t, f, f.ownerAcct, true)
+	person := transferContacts(t, f, f.ownerAcct)[0]
+	requireAccepted(t, f.pushAs(t, f.ownerAcct, person), 1)
+	in := linkedSale(person)
+	id, debt, file := uuid.NewString(), in.Bill.EntryID, uuid.NewString()
+	create := billEvent(t, f, in, EventEntryCreated, debt)
+	row := putBill(t, f, id, in, &create, 200, "")
+	path := "bill/" + id + "/" + file
+	do(200, "PUT", f.ownerAcct, f.vaultID, path, "image/jpeg", attachmentJPEG(t))
+	do(404, "GET", f.ownerAcct, f.vaultID, "private/"+debt+"/"+file, "image/jpeg", nil)
+	in.BaseRevision, in.MutationID = row.Revision, uuid.NewString()
+	in.Bill.PaidMinor, in.Bill.EntryID = in.AmountMinor, ""
+	paid := billEvent(t, f, in, EventEntryDeleted, debt)
+	putBill(t, f, id, in, &paid, 200, "")
+	setGold(t, f, f.ownerAcct, false)
+	do(200, "GET", f.ownerAcct, f.vaultID, path, "image/jpeg", nil)
+	do(204, "DELETE", f.ownerAcct, f.vaultID, path, "", nil)
 }

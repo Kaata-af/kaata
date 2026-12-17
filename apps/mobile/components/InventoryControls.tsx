@@ -113,12 +113,16 @@ export function ProductEditor({
   inventory,
   original,
   currency,
+  initialName,
+  initialSku,
   close,
 }: {
   inventory: Inventory;
   original?: Product;
   currency?: string;
-  close: (saved?: ProductInput) => void;
+  initialName?: string;
+  initialSku?: string;
+  close: (saved?: ProductInput, id?: string) => void;
 }) {
   const rtl = useIsRTL(),
     dir = textDir(rtl);
@@ -126,9 +130,9 @@ export function ProductEditor({
   const tx = transactionCopy[getLocale()];
   const reduced = useSheetMotionPreference();
   const [initial] = useState(() => ({
-    name: original?.name ?? "",
+    name: original?.name ?? initialName ?? "",
     category: original?.category ?? "",
-    sku: original?.sku ?? "",
+    sku: original?.sku ?? initialSku ?? "",
     unit: original?.unit ?? copy.piece,
     opening: formatQuantity(original?.opening_milli ?? 0),
     low: formatQuantity(original?.low_milli ?? 0),
@@ -226,8 +230,8 @@ export function ProductEditor({
     saving.current = true;
     setBusy(true);
     try {
-      await inventory.saveProduct(input, original);
-      close(input);
+      const id = await inventory.saveProduct(input, original);
+      close(input, id);
     } catch {
       setError(copy.saveFailed);
     } finally {

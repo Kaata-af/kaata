@@ -968,7 +968,9 @@ function MovementRow({
       <View style={s.grow}>
         <Text style={[s.title, dir]}>
           {openBill
-            ? billBookCopy[getLocale()].bill + " " + ltrIsolate("#" + billNumber(m.id))
+            ? billBookCopy[getLocale()].bill +
+              " " +
+              ltrIsolate("#" + (m.billNumber ?? billNumber(m.id)))
             : desc}
         </Text>
         {m.date !== "" && <Text style={[s.hint, dir]}>{formatDate(transactionTime(m.date))}</Text>}

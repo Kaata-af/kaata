@@ -51,6 +51,7 @@ export type Movement = {
   status: InventoryRow["status"];
   /** The sale's existing transaction ID also opens its itemized receipt. */
   bill?: true;
+  billNumber?: string;
   /** Original quoted rate, independent of later catalog edits. Not a payment total. */
   unit_minor?: number;
   currency?: string;
@@ -293,7 +294,9 @@ export function inventoryView(
         note: t.note,
         status: row.status ?? "saved",
         ...(line.unit_minor > 0 ? { unit_minor: line.unit_minor, currency: t.currency } : {}),
-        ...(t.kind === "sale" && t.bill && !row.deleted ? { bill: true } : {}),
+        ...(t.kind === "sale" && t.bill && !row.deleted
+          ? { bill: true, ...(t.bill.number && { billNumber: t.bill.number }) }
+          : {}),
       });
   }
   movements.sort((a, b) => (a.date === b.date ? 0 : a.date > b.date ? -1 : 1));

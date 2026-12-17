@@ -590,6 +590,7 @@ type PickerProps = {
   imageCount?: number;
   voiceCount?: number;
   allowPdf?: boolean;
+  billBook?: boolean;
   shared?: boolean;
 };
 
@@ -776,13 +777,19 @@ export function TallyMediaPicker(props: PickerProps) {
                 "بل لوری دا ضمیمې لیدلی شي.",
               ) + " "
             : ""}
-          {drafts.some((draft) => draft.kind !== "pdf")
-            ? t("share.media.audience")
-            : copy(
-                "PDFs stay in the tally and are excluded from bill links.",
-                "فایل‌های PDF در ثبت می‌مانند و در لینک بیل شامل نمی‌شوند.",
-                "د PDF فایلونه په ثبت کې پاتې کېږي او د بل په لینک کې نه شاملېږي.",
-              )}
+          {props.billBook
+            ? copy(
+                "Only people with access to this bill book can see these files. Shared receipts exclude them.",
+                "تنها کسانی که به این کتاب بیل دسترسی دارند، فایل‌ها را می‌بینند. این فایل‌ها با رسید فرستاده نمی‌شوند.",
+                "یوازې د بل کتاب ته لاسرسی لرونکي کسان دا فایلونه لیدلی شي. دا فایلونه له رسید سره نه لېږل کېږي.",
+              )
+            : drafts.some((draft) => draft.kind !== "pdf")
+              ? t("share.media.audience")
+              : copy(
+                  "PDFs stay in the tally and are excluded from bill links.",
+                  "فایل‌های PDF در ثبت می‌مانند و در لینک بیل شامل نمی‌شوند.",
+                  "د PDF فایلونه په ثبت کې پاتې کېږي او د بل په لینک کې نه شاملېږي.",
+                )}
         </Text>
       )}
     </View>

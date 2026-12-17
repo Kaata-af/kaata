@@ -1,13 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../../../components/Button";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { ScreenHeader } from "../../../components/SettingsScreen";
-import { TallyMediaPicker, TallyMediaPreview } from "../../../components/TallyMediaPicker";
-import type { SessionSnapshot } from "../../../lib/auth";
+import { TallyMediaPicker } from "../../../components/TallyMediaPicker";
+import { TallyAttachment } from "../../../components/TallyAttachment";
 import { colors } from "../../../lib/colors";
 import {
   getAccountIdSync,
@@ -24,17 +24,15 @@ import { proCopy } from "../../../lib/pro-copy";
 import { discardDraft } from "../../../lib/tally-media-capture";
 import {
   addTallyMedia,
-  discardPreview,
   mediaTargetKey,
   MediaError,
-  previewTallyMedia,
   removeTallyMedia,
   retryTallyMedia,
   type MediaDraft,
   type MediaItem,
   type MediaTarget,
 } from "../../../lib/tally-media";
-import { radius, typography } from "../../../lib/tokens";
+import { typography } from "../../../lib/tokens";
 import { mediaText as copy, useMediaCatalog } from "../../../lib/use-tally-attachments";
 
 export default function AttachmentsScreen() {
@@ -166,7 +164,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
       </View>
       {access &&
         existing.map((item) => (
-          <Attachment
+          <TallyAttachment
             key={item.id + ":" + String(item.local)}
             item={item}
             vault={vault}
@@ -286,82 +284,6 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
   );
 }
 
-function Attachment({
-  item,
-  vault,
-  session,
-  disabled,
-  onRemove,
-}: {
-  item: MediaItem;
-  vault: string;
-  session: SessionSnapshot;
-  disabled: boolean;
-  onRemove: () => void;
-}) {
-  const rtl = useIsRTL();
-  const [preview, setPreview] = useState<MediaDraft | null>(null);
-  const [retry, setRetry] = useState(0);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let mounted = true;
-    let uri: string | undefined;
-    setFailed(false);
-    setPreview(null);
-    void previewTallyMedia(session, vault, item)
-      .then((draft) => {
-        if (!mounted) {
-          discardPreview(draft.uri);
-          return;
-        }
-        uri = draft.uri;
-        setPreview(draft);
-      })
-      .catch(() => {
-        if (mounted) setFailed(true);
-      });
-    return () => {
-      mounted = false;
-      if (uri) discardPreview(uri);
-    };
-  }, [vault, session.bindingVersion, item.id, item.local, retry]);
-  return (
-    <View style={styles.card}>
-      <View style={[styles.line, rowDir(rtl)]}>
-        <Text style={[styles.hint, styles.flex, textDir(rtl)]}>
-          {item.kind === "pdf"
-            ? "PDF"
-            : item.kind === "image"
-              ? copy("Photo", "عکس", "انځور")
-              : copy("Voice note", "پیام صوتی", "غږیز پیغام")}
-          {item.local ? " · " + copy("On this phone", "در این تلفن", "په دې موبایل کې") : ""}
-        </Text>
-        {item.can_delete && (
-          <Pressable
-            style={styles.remove}
-            accessibilityRole="button"
-            accessibilityLabel={t("common.remove")}
-            disabled={disabled}
-            onPress={onRemove}
-          >
-            <Ionicons name="trash-outline" color={colors.textSubtle} size={20} />
-          </Pressable>
-        )}
-      </View>
-      {preview ? (
-        <TallyMediaPreview media={preview} />
-      ) : failed ? (
-        <Button
-          variant="secondary"
-          label={t("common.retry")}
-          onPress={() => setRetry((n) => n + 1)}
-        />
-      ) : (
-        <ActivityIndicator />
-      )}
-    </View>
-  );
-}
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: colors.bgDefault },
   loader: { marginTop: 40 },
@@ -370,13 +292,4 @@ const styles = StyleSheet.create({
   line: { alignItems: "center", gap: 10 },
   section: { gap: 12 },
   hint: { ...typography.bodySm, color: colors.textSubtle },
-  card: {
-    gap: 6,
-    backgroundColor: colors.bgMuted,
-    borderRadius: radius.lg,
-    paddingHorizontal: 16,
-    paddingBottom: 16,
-    paddingTop: 4,
-  },
-  remove: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 });

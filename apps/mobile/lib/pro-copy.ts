@@ -62,9 +62,9 @@ export function proCopy() {
       "د زېرمې د بدلون لپاره کاټه ګولډ ته اړتیا ده.",
     ),
     media: tr(
-      "Attach photos, PDFs and voice notes to tallies",
-      "به حساب‌ها عکس، PDF و پیام صوتی اضافه کنید",
-      "حسابونو ته انځورونه، PDF او غږیز یادښتونه ورزیات کړئ",
+      "Attach photos, PDFs and voice notes to tallies and bills",
+      "به حساب‌ها و بل‌ها عکس، PDF و پیام صوتی اضافه کنید",
+      "حسابونو او بېلونو ته انځورونه، PDF او غږیز یادښتونه ورزیات کړئ",
     ),
     viewing: tr(
       "Customer search across all your Kaatas, each Kaata’s dashboard, income and expenses, and viewing existing attachments are free. Your access depends on the owner’s permissions.",

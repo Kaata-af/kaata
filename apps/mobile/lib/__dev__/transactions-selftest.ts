@@ -528,6 +528,11 @@ async function main() {
   )?.[0];
   assert.ok(schema);
   sql.exec(schema);
+  sql.exec(
+    readFileSync(require.resolve("../db"), "utf8").match(
+      /CREATE TABLE IF NOT EXISTS tally_media_outbox [^`]+/,
+    )![0],
+  );
   const stockSchema = readFileSync(require.resolve("../db"), "utf8").match(
     /CREATE TABLE IF NOT EXISTS book_inventory [^`]+/,
   )?.[0];

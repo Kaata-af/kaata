@@ -222,9 +222,11 @@ export function saveInventory(
   data: Extract<InventoryInput, { kind: "product" | "adjustment" }>,
   original?: InventoryRow,
 ) {
-  return withBookStore(session, vault, "write", (db, caps) =>
-    saveInTx(db, vault, caps, data, original?.id ?? uuid(), original),
-  );
+  return withBookStore(session, vault, "write", async (db, caps) => {
+    const id = original?.id ?? uuid();
+    await saveInTx(db, vault, caps, data, id, original);
+    return id;
+  });
 }
 
 // Must be invoked inside the same SQLite transaction as admission of the

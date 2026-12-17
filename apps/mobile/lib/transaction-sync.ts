@@ -145,6 +145,7 @@ async function pull(session: SessionSnapshot, vault: string) {
       return {
         supportsCash: page.supports_cashbook === true,
         supportsLinks: page.supports_bill_links === true,
+        supportsDetails: page.supports_bill_details === true,
       };
   }
 }
@@ -253,6 +254,7 @@ async function exchange(vault: string, includeCash: boolean) {
       access.supportsCash,
       access.supportsLinks,
       delayed,
+      access.supportsDetails,
     );
     if (!next) break;
     if (next === "blocked") continue;

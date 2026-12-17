@@ -46,12 +46,14 @@ type attachmentIndex struct {
 	Attachments        []attachmentInfo `json:"attachments"`
 	WritablePrivateIDs []string         `json:"writable_private_ids"`
 	WritableSharedIDs  []string         `json:"writable_shared_ids"`
+	WritableBillIDs    []string         `json:"writable_bill_ids"`
 	SupportsPDF        bool             `json:"supports_pdf,omitempty"`
 }
 
 type attachmentQuery struct {
 	Private    []string `json:"private_ids"`
 	Shared     []string `json:"shared_ids"`
+	Bills      []string `json:"bill_ids,omitempty"`
 	BillReview bool     `json:"bill_review,omitempty"`
 }
 
@@ -59,6 +61,7 @@ type tallyRef struct{ scope, id string }
 type mediaTarget struct {
 	// A private key names a specific creation event, not a mutable entry UUID.
 	// A shared key names the mutual tab entry as seen from either party.
+	// A bill key names the creation mutation within the requesting vault.
 	key         string
 	peerVault   string
 	write, edit bool
@@ -101,12 +104,13 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 		// Older clients reject the entire list on an unknown file kind.
 		// Opt in via the URL so new clients can still query older servers.
 		req.includePDF = !req.ids.BillReview && r.URL.Query().Get("include_pdf") == "true"
-		count := len(req.ids.Private) + len(req.ids.Shared)
-		if count > maxBillReviewBatch || (!req.ids.BillReview && (len(raw) > 16<<10 || count > maxAttachmentBatch)) {
+		count := len(req.ids.Private) + len(req.ids.Shared) + len(req.ids.Bills)
+		if (req.ids.BillReview && len(req.ids.Bills) > 0) || count > maxBillReviewBatch ||
+			(!req.ids.BillReview && (len(raw) > 16<<10 || count > maxAttachmentBatch)) {
 			httpx.Error(w, 400, "invalid attachment query")
 			return
 		}
-		for _, list := range [][]string{req.ids.Private, req.ids.Shared} {
+		for _, list := range [][]string{req.ids.Private, req.ids.Shared, req.ids.Bills} {
 			for _, id := range list {
 				if !ledgerUUID(id) {
 					httpx.Error(w, 400, "invalid entry ID")
@@ -117,14 +121,20 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 	} else {
 		req.target = tallyRef{chi.URLParam(r, "scope"), chi.URLParam(r, "entry_id")}
 		req.id = chi.URLParam(r, "attachment_id")
-		if !ledgerUUID(req.id) || !ledgerUUID(req.target.id) || (req.target.scope != "private" && req.target.scope != "shared") {
+		if !ledgerUUID(req.id) || !ledgerUUID(req.target.id) {
 			httpx.Error(w, 400, "invalid attachment path")
 			return
 		}
-		if req.target.scope == "private" {
+		switch req.target.scope {
+		case "private":
 			req.ids.Private = []string{req.target.id}
-		} else {
+		case "shared":
 			req.ids.Shared = []string{req.target.id}
+		case "bill":
+			req.ids.Bills = []string{req.target.id}
+		default:
+			httpx.Error(w, 400, "invalid attachment path")
+			return
 		}
 	}
 	if r.Method == http.MethodPut {
@@ -250,7 +260,40 @@ func (r *mediaRequest) authorize(ctx context.Context, tx pgx.Tx, write bool) (ma
 			return nil, err
 		}
 	}
+	if len(r.ids.Bills) > 0 && !vis.Limited() && roleSatisfies(role, "viewer") {
+		if err = r.billTargets(ctx, tx, targets, create, edit); err != nil {
+			return nil, err
+		}
+	}
 	return targets, nil
+}
+
+// A bill remains private to readers of this book's transactions, even when
+// its balance is visible on a customer's tally. The same book lock as sale
+// writes and grants is already held for uploads and removals.
+func (r *mediaRequest) billTargets(ctx context.Context, tx pgx.Tx, out map[tallyRef]mediaTarget, create, edit bool) error {
+	allowed, err := transactionAccess(ctx, tx, r.vault, r.account)
+	if err != nil || !allowed {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT sale.id::text,origin.mutation_id::text,COALESCE(origin.account_id=$3::uuid,false)
+ FROM book_transactions sale
+ JOIN book_transactions origin ON origin.vault_id=sale.vault_id AND origin.id=sale.id AND origin.base_revision=0
+ WHERE sale.vault_id=$1::uuid AND sale.id=ANY($2::uuid[]) AND sale.is_current AND NOT sale.deleted
+ AND sale.kind='sale' AND sale.bill IS NOT NULL`, r.vault, r.ids.Bills, r.account)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, key string
+		var own bool
+		if err = rows.Scan(&id, &key, &own); err != nil {
+			return err
+		}
+		out[tallyRef{"bill", id}] = mediaTarget{key: key, write: edit || own && create, edit: edit}
+	}
+	return rows.Err()
 }
 
 // Use the original creation event and the same author field as loadVaultEvents.
@@ -343,26 +386,36 @@ func infoForAttachment(ref tallyRef, id, contentType string, size int, canDelete
 }
 
 func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRef]mediaTarget) (attachmentIndex, error) {
-	result := attachmentIndex{Attachments: []attachmentInfo{}, WritablePrivateIDs: []string{}, WritableSharedIDs: []string{}}
-	result.SupportsPDF = r.includePDF
-	var private, shared []string
+	result := attachmentIndex{
+		Attachments: []attachmentInfo{}, WritablePrivateIDs: []string{},
+		WritableSharedIDs: []string{}, WritableBillIDs: []string{}, SupportsPDF: r.includePDF,
+	}
+	var private, shared, bills []string
 	for ref, target := range targets {
-		if ref.scope == "private" {
+		switch ref.scope {
+		case "private":
 			private = append(private, target.key)
 			if target.write {
 				result.WritablePrivateIDs = append(result.WritablePrivateIDs, ref.id)
 			}
-		} else {
+		case "shared":
 			shared = append(shared, target.key)
 			if target.write {
 				result.WritableSharedIDs = append(result.WritableSharedIDs, ref.id)
 			}
+		case "bill":
+			bills = append(bills, target.key)
+			if target.write {
+				result.WritableBillIDs = append(result.WritableBillIDs, ref.id)
+			}
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT entry_id::text,CASE WHEN private_event_id IS NOT NULL THEN 'private' ELSE 'shared' END,
+	rows, err := tx.Query(ctx, `SELECT entry_id::text,
+ CASE WHEN private_event_id IS NOT NULL THEN 'private' WHEN shared_entry_id IS NOT NULL THEN 'shared' ELSE 'bill' END,
  id::text,content_type,byte_size,COALESCE(uploader_id=$3::uuid,false)
- FROM tally_attachments WHERE removed_at IS NULL AND (private_event_id=ANY($1::uuid[]) OR shared_entry_id=ANY($2::uuid[]))
- ORDER BY created_at,id`, private, shared, r.account)
+ FROM tally_attachments WHERE removed_at IS NULL AND (private_event_id=ANY($1::uuid[]) OR shared_entry_id=ANY($2::uuid[])
+ OR (vault_id=$4::uuid AND bill_mutation_id=ANY($5::uuid[])))
+ ORDER BY created_at,id`, private, shared, r.account, r.vault, bills)
 	if err != nil {
 		return result, err
 	}
@@ -385,15 +438,21 @@ func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRe
 }
 
 func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget) (any, error) {
-	var private, shared *string
-	if r.target.scope == "private" {
+	var private, shared, bill *string
+	switch r.target.scope {
+	case "private":
 		private = &target.key
-	} else {
+	case "shared":
 		shared = &target.key
+	case "bill":
+		bill = &target.key
+	default:
+		return nil, errMediaMissing
 	}
 	// Test both the immutable parent and attachment ID even on a byte read.
-	args := []any{r.id, private, shared}
-	const item = ` WHERE id=$1::uuid AND (private_event_id=$2::uuid OR shared_entry_id=$3::uuid)`
+	args := []any{r.vault, private, shared, bill, r.id}
+	const parent = `(private_event_id=$2::uuid OR shared_entry_id=$3::uuid OR (vault_id=$1::uuid AND bill_mutation_id=$4::uuid))`
+	const item = ` WHERE id=$5::uuid AND ` + parent
 	switch r.method {
 	case http.MethodGet:
 		err := tx.QueryRow(ctx, `SELECT media,content_type FROM tally_attachments`+item+` AND removed_at IS NULL`, args...).Scan(&r.data, &r.contentType)
@@ -403,7 +462,7 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget) 
 		return nil, err
 	case http.MethodDelete:
 		var mine bool
-		err := tx.QueryRow(ctx, `SELECT COALESCE(uploader_id=$4::uuid,false) FROM tally_attachments`+item+
+		err := tx.QueryRow(ctx, `SELECT COALESCE(uploader_id=$6::uuid,false) FROM tally_attachments`+item+
 			` AND removed_at IS NULL FOR UPDATE`, append(args, r.account)...).Scan(&mine)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -422,7 +481,7 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget) 
 		var original []byte
 		var contentType string
 		var mine bool
-		err := tx.QueryRow(ctx, `SELECT media,content_type,COALESCE(uploader_id=$4::uuid,false) FROM tally_attachments`+item, append(args, r.account)...).Scan(&original, &contentType, &mine)
+		err := tx.QueryRow(ctx, `SELECT media,content_type,COALESCE(uploader_id=$6::uuid,false) FROM tally_attachments`+item, append(args, r.account)...).Scan(&original, &contentType, &mine)
 		if err == nil {
 			if !mine || contentType != r.contentType || !bytes.Equal(original, r.data) {
 				return nil, errMediaConflict
@@ -445,16 +504,16 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget) 
 		var count int
 		if err = tx.QueryRow(ctx, `SELECT
    (SELECT COALESCE(SUM(byte_size),0) FROM tally_attachments WHERE vault_id=$1::uuid AND removed_at IS NULL),
-   (SELECT COUNT(*) FROM tally_attachments WHERE (private_event_id=$2::uuid OR shared_entry_id=$3::uuid)
-     AND content_type=ANY($4::text[]) AND removed_at IS NULL)`, r.vault, private, shared, types).Scan(&used, &count); err != nil {
+   (SELECT COUNT(*) FROM tally_attachments WHERE `+parent+`
+     AND content_type=ANY($5::text[]) AND removed_at IS NULL)`, r.vault, private, shared, bill, types).Scan(&used, &count); err != nil {
 			return nil, err
 		}
 		if used+int64(len(r.data)) > maxBookMedia || count >= limit {
 			return nil, errMediaLimit
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO tally_attachments(id,vault_id,entry_id,uploader_id,private_event_id,shared_entry_id,content_type,byte_size,media)
-   VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7,$8,$9) ON CONFLICT(id) DO NOTHING`,
-			r.id, r.vault, r.target.id, r.account, private, shared, r.contentType, len(r.data), r.data)
+		tag, err := tx.Exec(ctx, `INSERT INTO tally_attachments(id,vault_id,entry_id,uploader_id,private_event_id,shared_entry_id,bill_mutation_id,content_type,byte_size,media)
+   VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8,$9,$10) ON CONFLICT(id) DO NOTHING`,
+			r.id, r.vault, r.target.id, r.account, private, shared, bill, r.contentType, len(r.data), r.data)
 		if err != nil {
 			return nil, err
 		}

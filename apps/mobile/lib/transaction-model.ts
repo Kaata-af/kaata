@@ -4,6 +4,8 @@ import type { HLC } from "./hlc";
 
 export type BillItem = { name: string; qty_milli: number; unit_minor: number; product_id?: string };
 export type Bill = {
+  number?: string;
+  discount_bps?: number;
   customer: string;
   customer_id?: string;
   relationship_id?: string;
@@ -101,9 +103,24 @@ export function billSubtotal(items: readonly BillItem[]): number {
   return total <= maxMoney ? total : Infinity;
 }
 
+export function billNumber(id: string, bill?: Bill) {
+  return bill?.number ?? id.replaceAll("-", "").slice(0, 10).toUpperCase();
+}
+
+export const billNumberPattern = /^[\p{L}\p{N}][\p{L}\p{N}._/-]{0,31}$/u;
+
+// Round the percentage once, after summing individually rounded lines.
+export function billDiscount(subtotal: number, bps: number): number | null {
+  if (!Number.isSafeInteger(subtotal) || !Number.isInteger(bps) || bps < 0 || bps >= 10000)
+    return null;
+  return Number((BigInt(subtotal) * BigInt(bps) + BigInt(5000)) / BigInt(10000));
+}
+
 function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
   if (
     !bill ||
+    (bill.number !== undefined &&
+      (!text(bill.number, 32) || !billNumberPattern.test(bill.number))) ||
     [bill.customer_id, bill.relationship_id, bill.entry_id].some(
       (id) => id !== undefined && (typeof id !== "string" || !transactionUUID.test(id)),
     ) ||
@@ -113,6 +130,9 @@ function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
     !Array.isArray(bill.items) ||
     bill.items.length < 1 ||
     bill.items.length > 50 ||
+    (bill.discount_bps !== undefined &&
+      (!bill.discount_bps ||
+        billDiscount(billSubtotal(bill.items), bill.discount_bps) !== bill.discount_minor)) ||
     !Number.isSafeInteger(bill.discount_minor) ||
     bill.discount_minor < 0 ||
     !Number.isSafeInteger(bill.paid_minor) ||
@@ -145,6 +165,8 @@ function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
   )
     throw new Error("Bill stock must match item quantities and prices");
   return {
+    ...(bill.number ? { number: bill.number } : {}),
+    ...(bill.discount_bps ? { discount_bps: bill.discount_bps } : {}),
     customer: bill.customer,
     ...(bill.customer_id ? { customer_id: bill.customer_id } : {}),
     ...(bill.relationship_id ? { relationship_id: bill.relationship_id } : {}),

@@ -1,9 +1,13 @@
+import { toAsciiDigits } from "./digits";
 import { formatQuantity, parseQuantity, type Product, type StockLine } from "./inventory-model";
 import { parsePrice, sameStock, stockProblem } from "./inventory-view";
 import { fromMinorUnits, toMinorUnits } from "./money";
 import { isMetal } from "./receipt-method";
 import { normalize } from "./search";
 import {
+  billDiscount,
+  billNumberPattern,
+  billNumber,
   billSubtotal,
   transactionInput,
   type Bill,
@@ -38,6 +42,10 @@ export type DraftLine = {
   amountOnly?: boolean;
 };
 export type BillDraft = {
+  number: string;
+  note: string;
+  percent: boolean;
+  payment?: "cash" | "bank" | "unpaid";
   customer: string;
   customerId?: string;
   date: string;
@@ -160,21 +168,39 @@ export function addBillProduct(draft: BillDraft, product: Product, key: number) 
   ];
 }
 
-export function startBill(currency: string, row?: BillRow, amountLabel?: string): BillDraft {
+export function startBill(
+  currency: string,
+  row?: BillRow,
+  amountLabel?: string,
+  nextNumber = "1",
+): BillDraft {
   const bill = row?.bill;
   return {
+    number: row ? billNumber(row.id, bill) : nextNumber,
+    note: row?.note ?? "",
+    percent: !!bill?.discount_bps,
     currency: row?.currency ?? currency,
     date: row?.date ?? transactionDay(Date.now()),
     customer: bill?.customer ?? "",
     customerId: bill?.customer_id,
     items: bill?.items.map((item, key) => ({
       key,
+      ...(bill.items.length === 1 &&
+      amountLabel === item.name &&
+      !item.product_id &&
+      item.qty_milli === 1000
+        ? { amountOnly: true }
+        : {}),
       name: item.name,
       productId: item.product_id,
       quantity: formatQuantity(item.qty_milli),
       price: String(fromMinorUnits(item.unit_minor)),
     })) ?? [blankLine(0, amountLabel)],
-    discount: bill?.discount_minor ? String(fromMinorUnits(bill.discount_minor)) : "",
+    discount: bill?.discount_bps
+      ? String(bill.discount_bps / 100)
+      : bill?.discount_minor
+        ? String(fromMinorUnits(bill.discount_minor))
+        : "",
     paid:
       bill && bill.paid_minor !== row?.amount_minor
         ? String(fromMinorUnits(bill.paid_minor))
@@ -194,17 +220,20 @@ export function readBillLine(line: DraftLine): BillItem {
 export function calculateBill(draft: BillDraft) {
   const items = draft.items.map(readBillLine);
   const subtotal = billSubtotal(items);
-  const discount = parsePrice(draft.discount);
+  const entered = parsePrice(draft.discount);
+  const bps = draft.percent ? entered : null;
+  const discount = bps !== null ? billDiscount(subtotal, bps) : entered;
   const total =
     Number.isFinite(subtotal) && discount !== null && discount < subtotal
       ? subtotal - discount
       : null;
   const paid = draft.paid == null ? total : draft.paid.trim() ? parsePrice(draft.paid) : null;
   const due = total !== null && paid !== null && paid <= total ? total - paid : null;
-  return { items, subtotal, discount, total, paid, due };
+  return { items, subtotal, discount, bps, total, paid, due };
 }
 
 export type BillProblem =
+  | "invalidNumber"
   | "invalidCustomer"
   | "choosePrivate"
   | "sharedHint"
@@ -239,7 +268,13 @@ export function prepareBill(
   original?: BillRow,
   customers: readonly BillCustomer[] = [],
 ): { input: TransactionInput } | { error: BillProblem; line?: number } {
-  const { items, subtotal, total, discount, paid, due } = calculateBill(draft);
+  const { items, subtotal, total, discount, bps, paid, due } = calculateBill(draft);
+  // A linked balance carries its original reference in the signed customer entry.
+  const number =
+    original && hasBillDebt(original)
+      ? billNumber(original.id, original.bill)
+      : toAsciiDigits(draft.number.trim());
+  if (!billNumberPattern.test(number)) return { error: "invalidNumber" };
   if (!draft.currency || isMetal(draft.currency)) return { error: "invalidCurrency" };
   const customer = draft.customer.trim();
   if (Array.from(customer).length > 100) return { error: "invalidCustomer" };
@@ -277,13 +312,19 @@ export function prepareBill(
         amount_minor: total,
         date: draft.date,
         category: original?.category ?? "",
-        note: original?.note ?? "",
+        note: draft.note,
         // An edit must not reclassify an old payment or change prior cash
         // counts. Default to cash only for a new bill or its first payment.
         payment_method:
-          original?.payment_method ??
-          (!original || (!original.bill.paid_minor && paid > 0) ? "cash" : undefined),
+          draft.payment === "cash" || draft.payment === "bank"
+            ? draft.payment
+            : (original?.payment_method ??
+              (!original || (!original.bill.paid_minor && paid > 0) ? "cash" : undefined)),
         bill: {
+          ...(!original || original.bill.number || number !== billNumber(original.id)
+            ? { number }
+            : {}),
+          ...(bps ? { discount_bps: bps } : {}),
           customer,
           ...(draft.customerId ? { customer_id: draft.customerId } : {}),
           items,
@@ -298,9 +339,31 @@ export function prepareBill(
   }
 }
 
-export function billNumber(id: string) {
-  return id.replaceAll("-", "").slice(0, 10).toUpperCase();
+export function nextBillNumber(rows: readonly BookTransaction[]) {
+  let highest = 0;
+  for (const row of rows) {
+    const number = toAsciiDigits(row.bill?.number ?? "");
+    if (/^\d{1,15}$/.test(number)) highest = Math.max(highest, Number(number));
+  }
+  return String(highest + 1);
 }
+
+export function duplicateBillNumber(
+  rows: readonly BookTransaction[],
+  value: string,
+  except?: string,
+) {
+  const key = toAsciiDigits(value.trim()).toUpperCase();
+  return rows.some(
+    (row) =>
+      row.id !== except &&
+      !row.deleted &&
+      row.bill &&
+      toAsciiDigits(billNumber(row.id, row.bill)).toUpperCase() === key,
+  );
+}
+
+export { billNumber };
 
 function hasBill(row: BookTransaction | null | undefined): row is BillRow {
   return !!row?.bill;
@@ -322,7 +385,8 @@ export function listBills(rows: readonly BookTransaction[], query: string) {
       const shown = listedBill(row);
       const text = normalize(
         [
-          billNumber(row.id),
+          billNumber(row.id, shown.bill),
+          shown.note,
           shown.bill.customer,
           shown.date,
           shown.currency,

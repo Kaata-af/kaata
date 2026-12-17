@@ -51,6 +51,11 @@ async function main() {
     "%PDF-1.7\nxref\n0 1\n0000000000 65535 f\ntrailer\n<< /Size 1 >>\nstartxref\n9\n%%EOF\n",
   );
   const pdfItem = { ...pdf, ...target, byte_size: pdfBytes.length, can_delete: true };
+  const bill = { ...target, scope: "bill" };
+  let billsAllowed = true;
+  let billWritable = false;
+  let billUploads = 0;
+  let billQueries = 0;
   let pdfServer = false;
   let pdfUploads = 0;
   let preview: Uint8Array | undefined;
@@ -91,6 +96,7 @@ async function main() {
         isLimitedVault: () => limited,
       },
       "./util/mutex": require("../util/mutex"),
+      "./transaction-store": { transactionAccess: async () => billsAllowed },
       "./tally-media-format": require("../tally-media-format"),
     },
     {
@@ -99,6 +105,22 @@ async function main() {
         const root = "https://fixture.invalid/v1/vaults/" + vault + "/tally-attachments/";
         assert.ok(url.startsWith(root));
         if (init.method === "POST") {
+          if (JSON.parse(init.body).bill_ids) {
+            billQueries++;
+            assert.equal(url, root + "query?include_pdf=true");
+            assert.deepEqual(JSON.parse(init.body), {
+              private_ids: [],
+              shared_ids: [],
+              bill_ids: [entry],
+            });
+            return Response.json({
+              attachments: billUploads ? [{ ...pdfItem, ...bill }] : [],
+              writable_private_ids: [entry], // A granted tally never grants access to this bill.
+              writable_shared_ids: [],
+              writable_bill_ids: billWritable ? [entry] : [],
+              supports_pdf: true,
+            });
+          }
           if (JSON.parse(init.body).bill_review) {
             assert.equal(url, root + "query");
             assert.deepEqual(JSON.parse(init.body), {
@@ -133,6 +155,14 @@ async function main() {
             writable_private_ids: writable ? [entry] : [],
             writable_shared_ids: [],
           });
+        }
+        if (url === root + "bill/" + entry + "/" + pdf.id) {
+          if (!init.method) return new Response(pdfBytes);
+          assert.equal(init.method, "PUT");
+          assert.equal(init.headers["Content-Type"], "application/pdf");
+          assert.deepEqual(new Uint8Array(init.body), pdfBytes);
+          billUploads++;
+          return Response.json({ ...pdfItem, ...bill });
         }
         if (url === root + "private/" + entry + "/" + pdf.id) {
           if (!init.method) return new Response(pdfBytes);
@@ -234,6 +264,31 @@ async function main() {
     assert.deepEqual(preview, pdfBytes);
     assert.match(remoteCopy.uri, /\.pdf$/);
     assert.deepEqual((await api.queryTallyMedia(session, vault, [target], "bill")).attachments, []);
+    const mutation = randomUUID();
+    const queueBill = await api.prepareBillMedia([pdf], session, vault);
+    await assert.rejects(queueBill(db, vault, entry, "bad"));
+    await queueBill(db, vault, entry, mutation);
+    assert.equal((await api.queuedTallyMedia(session, vault, [bill])).length, 1);
+    assert.deepEqual(await api.queuedTallyMedia(session, vault, [target]), []);
+    billsAllowed = false;
+    assert.deepEqual(await api.queuedTallyMedia(session, vault, [bill]), []);
+    billsAllowed = true;
+    await api.flushTallyMedia();
+    assert.equal(billQueries, 0, "unconfirmed sale attachments stay offline");
+    await assert.rejects(api.queryTallyMedia(session, vault, [bill], "bill"));
+    sql
+      .prepare("UPDATE tally_media_outbox SET bill_mutation=NULL WHERE bill_mutation=?")
+      .run(mutation);
+    await api.flushTallyMedia();
+    assert.equal(billUploads, 0, "ordinary tally permissions do not authorize bill uploads");
+    billWritable = true;
+    await api.retryTallyMedia(session, vault, bill);
+    assert.equal(billUploads, 1);
+    assert.equal(count(), 0);
+    const fetched = await api.queryTallyMedia(session, vault, [bill]);
+    assert.equal(fetched.attachments[0].scope, "bill");
+    const opened = await api.previewTallyMedia(session, vault, fetched.attachments[0]);
+    assert.equal(opened.kind, "pdf");
     console.log(
       "PASS attachment scope, PDF privacy and previews, upload bytes, deferred and duplicate saves, shared refusal and cancellation",
     );

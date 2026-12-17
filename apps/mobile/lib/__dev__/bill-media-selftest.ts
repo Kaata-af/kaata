@@ -54,8 +54,15 @@ async function discovery() {
         assert.equal(purpose, "bill");
         catalog.push(batch);
         return {
-          attachments: files.filter((file) =>
-            batch.some((row) => row.entry_id === file.entry_id && row.scope === file.scope),
+          attachments: [
+            ...files,
+            { id: "sale-photo", scope: "bill", entry_id: "current", kind: "image" },
+          ].filter((file) =>
+            batch.some(
+              (row) =>
+                row.entry_id === file.entry_id &&
+                (row.scope === file.scope || file.scope === "bill"),
+            ),
           ),
         };
       },

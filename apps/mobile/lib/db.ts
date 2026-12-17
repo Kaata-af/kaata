@@ -166,6 +166,7 @@ const MIGRATION_059 = "059_customer_transfers";
 const MIGRATION_060 = "060_receipt_method";
 const MIGRATION_061 = "061_book_cashbook";
 const MIGRATION_062 = "062_tally_pdf";
+const MIGRATION_063 = "063_bill_attachments";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -625,7 +626,8 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!applied.has(MIGRATION_059)) await runMigration059(db);
   if (!applied.has(MIGRATION_060)) await runMigration060(db);
   if (!applied.has(MIGRATION_061)) await runMigration061(db);
-  if (!applied.has(MIGRATION_062)) await runMigration062(db, applied.has(MIGRATION_056));
+  if (!applied.has(MIGRATION_063))
+    await runMigration063(db, applied.has(MIGRATION_056), !applied.has(MIGRATION_062));
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -3975,11 +3977,12 @@ async function runMigration055(db: SQLite.SQLiteDatabase): Promise<void> {
 const mediaOutboxSchema = `CREATE TABLE IF NOT EXISTS tally_media_outbox (
       id TEXT PRIMARY KEY, vault_id TEXT NOT NULL, account_id TEXT NOT NULL,
       install_id TEXT NOT NULL, entry_id TEXT NOT NULL,
-      scope TEXT NOT NULL CHECK(scope IN ('private','shared')),
+      scope TEXT NOT NULL CHECK(scope IN ('private','shared','bill')),
       kind TEXT NOT NULL CHECK(kind IN ('image','voice','pdf')),
       content_type TEXT NOT NULL, data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 4194304),
       attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0,
-      blocked INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0
+      blocked INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0,
+      bill_mutation TEXT
     );
     CREATE INDEX IF NOT EXISTS tally_media_next ON tally_media_outbox(install_id, account_id, blocked, next_at);
     CREATE INDEX IF NOT EXISTS tally_media_parent ON tally_media_outbox(vault_id, scope, entry_id);`;
@@ -4128,21 +4131,34 @@ async function runMigration061(db: SQLite.SQLiteDatabase): Promise<void> {
   });
 }
 
-async function runMigration062(db: SQLite.SQLiteDatabase, existingQueue: boolean): Promise<void> {
+async function runMigration063(
+  db: SQLite.SQLiteDatabase,
+  existingQueue: boolean,
+  needsPdf: boolean,
+): Promise<void> {
   await db.withTransactionAsync(async () => {
-    // Older installations need a wider CHECK constraint. Keep the upload bytes,
-    // retry schedule and acknowledgement state together through the rebuild.
+    // Both 062 and 063 widen the outbox constraints. Rebuild only once for
+    // older phones, preserving upload bytes, retry state and acknowledgements.
     if (existingQueue) {
-      await db.execAsync(`ALTER TABLE tally_media_outbox RENAME TO tally_media_before_pdf;
+      await db.execAsync(`ALTER TABLE tally_media_outbox RENAME TO tally_media_before_bills;
         DROP INDEX IF EXISTS tally_media_next;
         DROP INDEX IF EXISTS tally_media_parent;
         ${mediaOutboxSchema}
-        INSERT INTO tally_media_outbox SELECT * FROM tally_media_before_pdf;
-        DROP TABLE tally_media_before_pdf;`);
+        INSERT INTO tally_media_outbox (
+          id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data,attempts,next_at,blocked,sent
+        ) SELECT id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data,attempts,next_at,blocked,sent
+          FROM tally_media_before_bills;
+        DROP TABLE tally_media_before_bills;`);
     }
+    if (needsPdf)
+      await db.runAsync(
+        "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+        MIGRATION_062,
+        Date.now(),
+      );
     await db.runAsync(
       "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
-      MIGRATION_062,
+      MIGRATION_063,
       Date.now(),
     );
   });

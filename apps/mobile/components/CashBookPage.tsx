@@ -218,7 +218,7 @@ function MovementRow({ row, open }: { row: CashMovement; open: () => void }) {
     row.cash !== true ? colors.textSubtle : incoming ? colors.collectText : colors.payText;
   const editable = !!row.transaction || row.canClassify || row.problem;
   const label = row.transaction?.bill
-    ? billBookCopy[getLocale()].bill + " #" + billNumber(row.id)
+    ? billBookCopy[getLocale()].bill + " #" + billNumber(row.id, row.transaction.bill)
     : row.transaction
       ? tx[row.transaction.kind]
       : c[row.kind];
@@ -414,7 +414,7 @@ function CashDayView({
           entry.name,
           tx?.note,
           tx?.category,
-          tx?.bill && billNumber(entry.id),
+          tx?.bill && billNumber(entry.id, tx.bill),
           formatTransactionAmount(entry.amount).replaceAll(",", ""),
         ]
           .filter(Boolean)

@@ -16,6 +16,7 @@ async function main() {
   const sql = new DatabaseSync(":memory:");
   const schema = readFileSync(require.resolve("../db"), "utf8");
   sql.exec(schema.match(/CREATE TABLE IF NOT EXISTS book_transactions [^`]+/)![0]);
+  sql.exec(schema.match(/CREATE TABLE IF NOT EXISTS tally_media_outbox [^`]+/)![0]);
   sql.exec(schema.match(/CREATE TABLE IF NOT EXISTS book_inventory [^`]+/)![0]);
   sql.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
  CREATE TABLE users(id TEXT PRIMARY KEY,is_local_self INTEGER);
@@ -134,8 +135,35 @@ async function main() {
       },
     },
   });
+  const file = {
+    id: randomUUID(),
+    uri: "file:///cache/receipt.jpg",
+    kind: "image",
+    content_type: "image/jpeg",
+  } as const;
+  const media = compileUI("../tally-media", {
+    ...common,
+    "./api": {},
+    "./util/mutex": { Mutex },
+    "./tally-media-format": require("../tally-media-format"),
+    "expo-file-system": {
+      File: class {
+        size = 3;
+        exists = true;
+        bytes = async () => new Uint8Array([4, 5, 6]);
+      },
+    },
+  });
+  let mediaFlushes = 0;
+  const queued = () =>
+    sql
+      .prepare(
+        "SELECT entry_id,bill_mutation,hex(data) AS bytes FROM tally_media_outbox WHERE scope='bill'",
+      )
+      .all();
   const store = compileUI("../transaction-store", {
     ...common,
+    "./tally-media": { ...media, flushTallyMedia: async () => mediaFlushes++ },
     "./bill-posting": posting,
     "./projection": { applyEventMutex: new Mutex() },
     "./limited-access": { restrictedVisibility: () => false },
@@ -148,6 +176,7 @@ async function main() {
   const requests: any[] = [];
   let outcome: "missing" | "ok" | "lost" | "refused" = "missing",
     revision = 0,
+    supportsDetails = true,
     supports = true;
   const { syncTransactions } = compileUI(
     "../transaction-sync",
@@ -168,6 +197,7 @@ async function main() {
             permissions: ["entry.create", "entry.amend", "entry.delete"],
             supports_cashbook: true,
             supports_bill_links: supports,
+            supports_bill_details: supportsDetails,
             can_access_transactions: true,
           });
         const body = JSON.parse(String(init.body));
@@ -226,29 +256,65 @@ async function main() {
   await assert.rejects(write(bad), { code: "bill_customer_missing" });
   gold = false;
   await assert.rejects(write(sale(9000)));
+  await assert.rejects(store.writeTransaction(session, vault, sale(9000), undefined, [file]));
   gold = true;
+  await assert.rejects(
+    store.writeTransaction(session, vault, sale(9000), undefined, [file, file]),
+    /UNIQUE/,
+  );
+  assert.deepEqual(queued(), [], "a duplicate file aborts every insertion");
+  assert.equal(balance(), 0, "a failed attachment also rolls back customer debt");
+  assert.equal(
+    (await read()).length,
+    0,
+    "a failed attachment cannot leave a sale or stock posting",
+  );
   assert.throws(() => tx.transactionInput({ ...sale(9000), stock: [] }));
   sql
     .prepare("INSERT INTO tab_links(vault_id,relationship_id) VALUES(?,?)")
     .run(vault, relationship);
   await assert.rejects(write(sale(9000)), { code: "bill_requires_private_customer" });
   sql.exec("DELETE FROM tab_links");
-  await write(sale(9000));
+  await store.writeTransaction(session, vault, sale(9000), undefined, [file]);
+  const [first] = await read();
+  assert.equal(queued()[0].bill_mutation, first.mutation_id);
+  assert.equal(
+    queued()[0].entry_id,
+    first.id,
+    "the sale owns the receipt, never its balance entry",
+  );
+  assert.equal(queued()[0].bytes, "040506");
   assert.equal(balance(), 500);
   assert.equal(await onHand(), 10000);
   await write(sale(19000), (await read())[0]);
+  assert.equal(
+    queued()[0].bill_mutation,
+    (await read())[0].mutation_id,
+    "an offline edit keeps its file",
+  );
   assert.equal(balance(), 400);
   assert.equal(await onHand(), 10000);
   await write("delete", (await read())[0]);
+  assert.deepEqual(queued(), [], "deleting an unconfirmed bill removes its drafts");
   assert.equal(balance(), 0);
   assert.equal(await onHand(), 12000);
   // The same sale must produce four different figures in the four books.
   const demo = sale(10000);
+  demo.bill!.number = "QA-77";
   demo.bill!.discount_minor = 0;
   demo.amount_minor = 60000;
   stock.opening_milli = 10000;
   await write(demo);
   const demoRows = await read();
+  assert.equal(
+    sql.prepare("SELECT note FROM entries WHERE id=?").get(demoRows[0].bill!.entry_id!)?.note,
+    "#QA-77",
+  );
+  assert.equal(
+    inventoryView([stock], demoRows).movements.find((item) => item.id === demoRows[0].id)
+      ?.billNumber,
+    "QA-77",
+  );
   assert.equal(await onHand(), 8000);
   assert.equal(balance(), 500);
   assert.equal(transactionTotals(demoRows, "AFN").income, 60000n);
@@ -264,9 +330,17 @@ async function main() {
     false,
   );
   assert.equal(drawer.day.income, 10000n);
+  supportsDetails = false;
+  await syncTransactions(vault);
+  assert.equal(
+    requests.length,
+    0,
+    "Do not send a numbered bill to a server that rejects its fields",
+  );
+  supportsDetails = true;
   await write("delete", demoRows[0]);
   stock.opening_milli = 12000;
-  const id = await write(sale(9000));
+  const id = await store.writeTransaction(session, vault, sale(9000), undefined, [file]);
   const get = async () => (await read()).find((r) => r.id === id)!;
   const original = await get();
   assert.equal(original.bill?.relationship_id, relationship);
@@ -312,12 +386,23 @@ async function main() {
   await assert.rejects(write(sale(49000), await get()), { code: "bill_pending" });
   outcome = "lost";
   await assert.rejects(syncTransactions(vault), /Lost reply/);
+  assert.equal(
+    queued()[0].bill_mutation,
+    original.mutation_id,
+    "never upload ahead of acknowledgement",
+  );
   outcome = "ok";
   await syncTransactions(vault);
   assert.deepEqual(requests[0], requests[2], "lost replies retry one frozen signed mutation");
   assert.equal(requests[0].event.payload.amount_afn, 500);
   assert.equal(requests[0].event.payload.occurred_at_ms, Date.parse("2026-12-17T12:00:00Z"));
   assert.equal((await get()).status, "saved");
+  assert.equal(queued()[0].bill_mutation, null, "acknowledged sale releases the file");
+  assert.equal(mediaFlushes, 1);
+  assert.ok(
+    !JSON.stringify(requests).includes(file.uri),
+    "draft URIs are never part of the sale payload",
+  );
   assert.equal(balance(), 500);
   await write(sale(60000, 3000), await get());
   assert.equal(balance(), 290);
@@ -331,7 +416,9 @@ async function main() {
     .run(vault, relationship, "AFN", Date.now() + 1000);
   await assert.rejects(write("delete", await get()), { code: "bill_balance_locked" });
   sql.exec("DELETE FROM settlements");
-  await write(sale(89000, 3000), await get());
+  await store.writeTransaction(session, vault, sale(89000, 3000), await get(), [
+    { ...file, id: randomUUID() },
+  ]);
   assert.equal(balance(), 0);
   // The normal ledger pull can arrive behind the sale outbox. Neither
   // accepted event should cancel a newer local payment-in-full preview.
@@ -359,7 +446,13 @@ async function main() {
   assert.equal(balance(), 290, "rejected payment leaves confirmed debt");
   assert.equal((await get()).status, "blocked");
   assert.equal((await get()).posting?.refusal, "credit_limit_exceeded");
+  assert.ok(
+    queued().some((row) => !!row.bill_mutation),
+    "files of rejected edits stay private",
+  );
   await write("discard", await get());
+  assert.equal(queued().length, 1);
+  assert.equal(queued()[0].bill_mutation, null, "discard keeps only previously confirmed media");
   outcome = "ok";
   await write(sale(89000, 3000), await get());
   await syncTransactions(vault);
@@ -378,6 +471,7 @@ async function main() {
   await write("delete", await get());
   assert.equal(balance(), 0);
   await syncTransactions(vault);
+  assert.deepEqual(queued(), [], "deleting a confirmed sale purges queued files");
   assert.equal(await onHand(), 12000);
   assert.equal(await get(), undefined);
   deferred = true;

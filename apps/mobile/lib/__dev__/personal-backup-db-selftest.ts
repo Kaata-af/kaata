@@ -47,6 +47,7 @@ const transferMigration = "059_customer_transfers";
 const receiptMigration = "060_receipt_method";
 const cashMigration = "061_book_cashbook";
 const pdfMigration = "062_tally_pdf";
+const billMediaMigration = "063_bill_attachments";
 const dbSource = readFileSync(require.resolve("../db"), "utf8");
 const cashSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_cashbook [^`]+/)?.[0];
 assert.ok(cashSchema?.includes("book_cashbook_pending"));
@@ -64,6 +65,9 @@ const transactionSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_transa
 assert.ok(transactionSchema?.includes("book_transactions_pending"));
 const mediaSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS tally_media_outbox [^`]+/)?.[0];
 assert.ok(mediaSchema?.includes("tally_media_parent"));
+const preBillMediaSchema = mediaSchema!
+  .replace(",'bill'", "")
+  .replace(/,\s+bill_mutation TEXT/, "");
 const migrationNames = [...dbSource.matchAll(/const MIGRATION_\d+ = "([^"]+)"/g)].map(
   (match) => match[1],
 );
@@ -109,13 +113,15 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 62) {
+function fixture(name: string, account: string | null = null, schemaVersion = 63) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
   const raw = new Database(dbPath);
   raw.exec(schema(schemaVersion));
   raw.exec(settingsSchema!);
+  if (schemaVersion < 63)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(billMediaMigration);
   if (schemaVersion < 62)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(pdfMigration);
   if (schemaVersion < 61)
@@ -138,7 +144,14 @@ function fixture(name: string, account: string | null = null, schemaVersion = 62
   else raw.exec(transactionSchema!);
   if (schemaVersion < 56)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(mediaMigration);
-  else raw.exec(schemaVersion < 62 ? mediaSchema!.replace(",'pdf'", "") : mediaSchema!);
+  else
+    raw.exec(
+      schemaVersion < 62
+        ? preBillMediaSchema.replace(",'pdf'", "")
+        : schemaVersion < 63
+          ? preBillMediaSchema
+          : mediaSchema!,
+    );
   if (schemaVersion < 55)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(sharedTabBindingsMigration);
   if (schemaVersion < 54)
@@ -563,10 +576,11 @@ async function upgradeMediaQueue() {
   // Portable backups deliberately omit attachments. A device upgrade, on
   // the other hand, must preserve the complete outbox, including retries.
   const raw = new Database(":memory:");
-  const { runMigration062 } = compile(
+  const { runMigration063 } = compile(
     `const mediaOutboxSchema = ${JSON.stringify(mediaSchema)};
      const MIGRATION_062 = ${JSON.stringify(pdfMigration)};
-     export ${declaration("../db", "runMigration062")}`,
+     const MIGRATION_063 = ${JSON.stringify(billMediaMigration)};
+     export ${declaration("../db", "runMigration063")}`,
     assert.fail,
   );
   const db = {
@@ -585,20 +599,25 @@ async function upgradeMediaQueue() {
   };
   try {
     raw.exec("CREATE TABLE schema_migrations(name TEXT PRIMARY KEY,applied_at INTEGER)");
-    raw.exec(mediaSchema!.replace(",'pdf'", ""));
+    raw.exec(preBillMediaSchema.replace(",'pdf'", ""));
     raw.exec(`INSERT INTO tally_media_outbox VALUES
       ('photo','a','','phone','one','private','image','image/jpeg',X'00FF01',2,900,0,0),
       ('voice','b','user','phone','two','shared','voice','audio/mp4',X'0002FF',4,300,1,1)`);
     const rows = () => raw.prepare("SELECT * FROM tally_media_outbox ORDER BY id").all();
     const before = rows();
     const insertPdf = () =>
-      raw.exec(`INSERT INTO tally_media_outbox VALUES
+      raw.exec(`INSERT INTO tally_media_outbox(id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data,attempts,next_at,blocked,sent) VALUES
         ('pdf','b','user','phone','two','shared','pdf','application/pdf',X'25504446',0,0,0,0)`);
     assert.throws(insertPdf, /CHECK constraint failed/);
-    await runMigration062(db, true);
-    assert.deepEqual(rows(), before, "schema 062 preserves upload bytes and delivery status");
+    await runMigration063(db, true, true);
+    assert.deepEqual(
+      rows(),
+      before.map((row) => ({ ...(row as object), bill_mutation: null })),
+      "schema 063 preserves upload bytes and delivery status",
+    );
     assert.deepEqual(raw.prepare("SELECT name FROM schema_migrations").all(), [
       { name: pdfMigration },
+      { name: billMediaMigration },
     ]);
     assert.deepEqual(
       raw
@@ -610,8 +629,17 @@ async function upgradeMediaQueue() {
     );
     insertPdf();
     ok(rows().length === 3, "an upgraded queue accepts PDFs beside old photos and recordings");
-    await assert.rejects(runMigration062(db, true), /UNIQUE constraint failed/);
+    await assert.rejects(runMigration063(db, true, false), /UNIQUE constraint failed/);
     ok(rows().length === 3, "a failed rebuild rolls back the entire queue");
+    raw.exec(
+      "DELETE FROM schema_migrations WHERE name='063_bill_attachments'; DROP TABLE tally_media_outbox;",
+    );
+    raw.exec(preBillMediaSchema);
+    insertPdf();
+    await runMigration063(db, true, false);
+    raw.exec(`INSERT INTO tally_media_outbox VALUES
+      ('bill-photo','b','user','phone','sale','bill','image','image/jpeg',X'0102',0,0,0,0,'mutation')`);
+    ok(rows().length === 2, "upgrading schema 062 keeps PDFs and accepts private bill media");
   } finally {
     raw.close();
   }
@@ -726,6 +754,12 @@ async function main() {
       sent,
     );
   }
+  source.sql(
+    "INSERT INTO tally_media_outbox(id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data,bill_mutation) VALUES('receipt',?,'',?,'bill-id','bill','pdf','application/pdf',?,'queued')",
+    VAULT,
+    INSTALL,
+    Buffer.from("BINARY_BILL_SECRET_004"),
+  );
   const bytes = await exported(source, { localOnly: true });
   assert.equal(source.fetchCount, 0, "a Ninja file export makes no request");
   for (const secret of [
@@ -738,6 +772,7 @@ async function main() {
     "BINARY_IMAGE_SECRET_001",
     "BINARY_VOICE_SECRET_002",
     "BINARY_PDF_SECRET_003",
+    "BINARY_BILL_SECRET_004",
     "untrusted.example",
   ])
     ok(!Buffer.from(bytes).includes(Buffer.from(secret)), `portable bytes remove ${secret}`);
@@ -746,7 +781,7 @@ async function main() {
     "source invitations remain untouched",
   );
   ok(source.rows("SELECT note FROM entries").length === 1, "source ledger untouched");
-  ok(source.rows("SELECT * FROM tally_media_outbox").length === 3, "source upload queue untouched");
+  ok(source.rows("SELECT * FROM tally_media_outbox").length === 4, "source upload queue untouched");
   const target = fixture("ninja-target");
   target.seed(false);
   await errorCode(
@@ -918,6 +953,11 @@ async function main() {
   const afterPdf = fixture("after-pdf");
   await afterPdf.module.stagePersonalBackupRestore(await exported(beforePdf));
   ok(await afterPdf.boot(), "schema61 restores with its original media queue constraints");
+  const beforeBillMedia = fixture("before-bill-media", null, 62);
+  beforeBillMedia.seed();
+  const afterBillMedia = fixture("after-bill-media");
+  await afterBillMedia.module.stagePersonalBackupRestore(await exported(beforeBillMedia));
+  ok(await afterBillMedia.boot(), "schema62 restores with its original media queue constraints");
   const beforeCash = fixture("before-cash", null, 60);
   beforeCash.seed();
   const afterCash = fixture("after-cash");
@@ -1385,6 +1425,7 @@ async function main() {
     "DELETE FROM schema_migrations WHERE name='060_receipt_method'",
     "DELETE FROM schema_migrations WHERE name='061_book_cashbook'",
     "DELETE FROM schema_migrations WHERE name='062_tally_pdf'",
+    "DELETE FROM schema_migrations WHERE name='063_bill_attachments'",
     "DROP INDEX book_cashbook_pending",
     "DROP TABLE book_cashbook",
     "DELETE FROM schema_migrations WHERE name='059_customer_transfers'",

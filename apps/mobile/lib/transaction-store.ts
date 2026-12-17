@@ -16,6 +16,7 @@ import { restrictedVisibility } from "./limited-access";
 import { parseTransactionStock } from "./inventory-model";
 import { hasGold } from "./pro";
 import { isMetal } from "./receipt-method";
+import type { MediaDraft } from "./tally-media";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
 import { canAccessTransactions } from "./transaction-access";
 import {
@@ -258,7 +259,20 @@ export async function writeTransaction(
   vault: string,
   edit: TransactionInput | "delete" | "discard",
   original?: BookTransaction,
+  attachments?: MediaDraft[],
 ) {
+  if (attachments?.length && (typeof edit === "string" || !edit.bill || !hasGold()))
+    throw new TransactionAccessError();
+  // Read bounded bytes before entering the database write lock. The outbox
+  // insertion below commits or rolls back with the sale, posting and stock.
+  const media = attachments?.length
+    ? await (require("./tally-media") as typeof import("./tally-media")).prepareBillMedia(
+        attachments,
+        session,
+        vault,
+      )
+    : null;
+  let mediaChanged = !!media;
   let ledgerChanged = false;
   const saved = await store(session, vault, "write", async (db, caps) => {
     if (!caps.canAccessTransactions) throw new TransactionAccessError();
@@ -311,10 +325,37 @@ export async function writeTransaction(
       throw Object.assign(new Error("Bill is syncing"), { code: "bill_pending" });
     }
     await put(db, vault, caps.owner, id, next);
+    if (current.pending?.bill) {
+      // Offline edits supersede the previous unsynced mutation. A discarded
+      // change cannot leak new files into an older confirmed revision.
+      if (after?.bill && !after.deleted) {
+        await db.runAsync(
+          "UPDATE tally_media_outbox SET bill_mutation=? WHERE vault_id=? AND scope='bill' AND entry_id=? AND bill_mutation=?",
+          after.mutation_id,
+          vault,
+          id,
+          current.pending.mutation_id,
+        );
+      } else {
+        const removed = await db.runAsync(
+          "DELETE FROM tally_media_outbox WHERE vault_id=? AND scope='bill' AND entry_id=? AND bill_mutation=?",
+          vault,
+          id,
+          current.pending.mutation_id,
+        );
+        if (removed.changes) mediaChanged = true;
+      }
+    }
+    if (media) {
+      if (!after?.bill || after.deleted || !hasGold()) throw new TransactionAccessError();
+      await media(db, vault, id, after.mutation_id);
+    }
     await markBackupChange(db);
     return id;
   });
   if (ledgerChanged) notifyLedger(vault);
+  if (mediaChanged)
+    (require("./tally-media") as typeof import("./tally-media")).notifyTallyMedia(vault);
   return saved;
 }
 
@@ -348,6 +389,7 @@ export async function receiveTransactions(
   explicitlyGranted?: boolean,
 ) {
   let ledgerChanged = false;
+  let mediaChanged = false;
   const owner = await store(session, vault, "sync", async (db, caps) => {
     if (permissions) {
       if (explicitlyGranted !== true && !(caps.isOwner && explicitlyGranted == null))
@@ -381,6 +423,22 @@ export async function receiveTransactions(
           ledgerChanged = true;
         }
         await put(db, vault, row?.account_id || caps.owner, remote.id, next);
+        if (remote.deleted && (local.confirmed?.bill || local.pending?.bill)) {
+          const removed = await db.runAsync(
+            "DELETE FROM tally_media_outbox WHERE vault_id=? AND scope='bill' AND entry_id=?",
+            vault,
+            remote.id,
+          );
+          if (removed.changes) mediaChanged = true;
+        } else if (local.pending?.bill && remote.bill && !next.problem && !next.pending) {
+          const released = await db.runAsync(
+            "UPDATE tally_media_outbox SET bill_mutation=NULL WHERE vault_id=? AND scope='bill' AND entry_id=? AND bill_mutation=?",
+            vault,
+            remote.id,
+            remote.mutation_id,
+          );
+          if (released.changes) mediaChanged = true;
+        }
         changed = true;
       }
     }
@@ -390,6 +448,12 @@ export async function receiveTransactions(
     return caps.isOwner;
   });
   if (ledgerChanged) notifyLedger(vault);
+  if (mediaChanged) {
+    const { notifyTallyMedia, flushTallyMedia } =
+      require("./tally-media") as typeof import("./tally-media");
+    notifyTallyMedia(vault);
+    void flushTallyMedia().catch(() => {});
+  }
   return owner;
 }
 
@@ -400,9 +464,12 @@ export function nextTransaction(
   cashAvailable = true,
   linksAvailable = true,
   skip: readonly string[] = [],
+  detailsAvailable = true,
 ) {
   return store(session, vault, "sync", async (db, caps) => {
     if (!caps.canAccessTransactions) return null;
+    // Older servers reject unknown bill fields. Hold these requests locally
+    // until supported, without blocking other sales or unrelated expenses.
     // The inventory pass is bounded. A new product or a pending restore may
     // still be queued, so leave its sale and signed balance untouched. A
     // rejected product goes through the normal conflict/review path.
@@ -410,6 +477,8 @@ export function nextTransaction(
       `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? AND account_id IN ('',?)
         AND pending IS NOT NULL AND problem IS NULL
         AND id NOT IN (SELECT value FROM json_each(?))
+        AND (?=1 OR (json_type(COALESCE(sending,pending),'$.bill.number') IS NULL
+          AND json_type(COALESCE(sending,pending),'$.bill.discount_bps') IS NULL))
         AND (?=1 OR (json_type(COALESCE(sending,pending),'$.posting') IS NULL
           AND json_type(COALESCE(sending,pending),'$.bill.customer_id') IS NULL
           AND NOT EXISTS(SELECT 1 FROM json_each(COALESCE(sending,pending),'$.bill.items') item
@@ -428,6 +497,7 @@ export function nextTransaction(
       vault,
       caps.owner,
       JSON.stringify(skip),
+      detailsAvailable ? 1 : 0,
       linksAvailable ? 1 : 0,
       stockAvailable ? 1 : 0,
       caps.owner,

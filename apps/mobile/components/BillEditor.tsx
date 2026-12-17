@@ -17,6 +17,8 @@ import {
   billFailure,
   blankLine,
   calculateBill,
+  duplicateBillNumber,
+  nextBillNumber,
   hasBillDebt,
   prepareBill,
   startBill,
@@ -52,6 +54,7 @@ import {
   transactionTime,
 } from "../lib/transaction-view";
 import type { useTransactions } from "../lib/transactions";
+import { BillAttachments, useBillAttachments } from "./BillAttachments";
 import { BillPicker } from "./BillPicker";
 import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
@@ -109,19 +112,20 @@ export function BillEditor({
   const stockBaseline = original ? stockSource(original)?.stock : undefined;
   const legacy =
     original && !original.bill.customer_id && original.bill.paid_minor < original.amount_minor;
-  const [party, setParty] = useState(!!(original?.bill.customer_id || legacy));
-  // Keep both sides of the switch while editing. A walk-in sale is paid in
-  // full and must never inherit a previously selected account or its debt.
-  const walkIn = useRef(legacy ? original.bill.customer : "");
-  const previousParty = useRef<Pick<BillDraft, "customer" | "customerId" | "paid">>({
-    customer: "",
-    paid: null,
-  });
+  const media = useBillAttachments(vault, original?.id);
+  // Snapshot the suggestion when the sheet opens. A sync while typing must
+  // never reset this draft. Check the latest list again before saving.
+  const [suggested] = useState(() => nextBillNumber(book.rows));
+  const [showName, setShowName] = useState(false);
+  const [showDiscount, setShowDiscount] = useState(false);
+  const walkIn = useRef("");
+  const lastPayment = useRef<string | null>(null);
   const [initial, setInitial] = useState<BillDraft>();
   const [draft, setDraft] = useState<BillDraft>();
   const latest = useRef<BillDraft | undefined>(undefined);
   const [showCalendar, setShowCalendar] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const busy = saving || media.busy;
   const [error, setError] = useState("");
   const [confirmLeave, setConfirmLeave] = useState(false);
   const writing = useRef(false);
@@ -130,9 +134,10 @@ export function BillEditor({
 
   useEffect(() => {
     mounted.current = true;
-    walkIn.current = legacy ? original.bill.customer : "";
-    previousParty.current = { customer: "", customerId: undefined, paid: null };
-    setParty(!!(original?.bill.customer_id || legacy));
+    walkIn.current = "";
+    lastPayment.current = null;
+    setShowName(!!original?.bill.customer && !original.bill.customer_id);
+    setShowDiscount(false);
     let active = true;
     void getEnabledCurrencies(vault)
       .then((codes) => {
@@ -146,6 +151,7 @@ export function BillEditor({
           choices.includes(current) ? current : (choices[0] ?? ""),
           original,
           billBookCopy[getLocale()].amount,
+          suggested,
         );
         if (!original && initialProduct) {
           if (!choices.includes(initialProduct.currency)) {
@@ -174,7 +180,7 @@ export function BillEditor({
       active = false;
       mounted.current = false;
     };
-  }, [vault, original, initialDate, initialCurrency, initialProduct]);
+  }, [vault, original, initialDate, initialCurrency, initialProduct, suggested]);
 
   // Check every currency for an open shared account. A typed walk-in name
   // never triggers a directory lookup or silently becomes a customer ID.
@@ -217,22 +223,6 @@ export function BillEditor({
       setError("");
     }
   };
-  const changeParty = (next: boolean) => {
-    const current = latest.current;
-    if (!current || writing.current || locked || party === next) return;
-    Keyboard.dismiss();
-    setParty(next);
-    if (next) {
-      walkIn.current = current.customer;
-      update(previousParty.current);
-      if (!previousParty.current.customerId) chooseAccount();
-    } else {
-      const { customer, customerId, paid } = current;
-      previousParty.current = { customer, customerId, paid };
-      setPicker(null);
-      update({ customer: walkIn.current, customerId: undefined, paid: null });
-    }
-  };
   const lineChange = (key: number, patch: Partial<DraftLine>) => {
     if (latest.current)
       update({
@@ -241,20 +231,29 @@ export function BillEditor({
         ),
       });
   };
-  const dirty = useMemo(() => JSON.stringify(initial) !== JSON.stringify(draft), [initial, draft]);
+  const dirty =
+    useMemo(() => JSON.stringify(initial) !== JSON.stringify(draft), [initial, draft]) ||
+    !!media.drafts.length;
   const leave = () => {
-    if (writing.current) return;
+    if (writing.current || media.busy) return;
     Keyboard.dismiss();
-    if (JSON.stringify(initial) === JSON.stringify(latest.current)) close();
+    if (!media.drafts.length && JSON.stringify(initial) === JSON.stringify(latest.current)) close();
     else setConfirmLeave(true);
   };
   async function save() {
-    if (!latest.current || writing.current || !mounted.current || !focused) return;
+    if (!latest.current || writing.current || media.busy || !mounted.current || !focused) return;
     Keyboard.dismiss();
-    if (party && !latest.current.customerId) return chooseAccount();
+
     const prepared = prepareBill(latest.current, original, customers);
     if ("error" in prepared) {
       setError((prepared.line ? c.item + " " + prepared.line + " · " : "") + c[prepared.error]);
+      return;
+    }
+    if (
+      (!original || initial?.number !== latest.current.number) &&
+      duplicateBillNumber(book.rows, latest.current.number, original?.id)
+    ) {
+      setError(c.duplicateNumber);
       return;
     }
     if (!book.canAccessTransactions || !(original ? book.canEdit : book.canCreate)) return;
@@ -277,16 +276,16 @@ export function BillEditor({
       }
     }
     writing.current = true;
-    setBusy(true);
+    setSaving(true);
     setError("");
     try {
-      const id = await book.save(prepared.input, original);
+      const id = await book.save(prepared.input, original, media.drafts);
       if (mounted.current)
         close(id, { date: prepared.input.date, currency: prepared.input.currency });
     } catch (reason) {
       writing.current = false;
       if (mounted.current) {
-        setBusy(false);
+        setSaving(false);
         const failure = billFailure(reason);
         setError(failure ? c[failure] : trans.saveFailed);
       }
@@ -303,7 +302,11 @@ export function BillEditor({
       : draft?.customer;
   const hasStock = draft?.items.some((line) => !!line.productId);
   const owing = (values?.due ?? 0) > 0;
-  const needsAccount = party && (!selected || (owing && selected.shared));
+  const needsAccount =
+    (!!draft?.customerId && !selected) || (owing && (!selected || selected.shared));
+  const payment =
+    draft?.payment ??
+    (!original ? "cash" : !original.bill.paid_minor ? "unpaid" : original.payment_method);
   const quick = draft?.items.length === 1 && draft.items[0].amountOnly;
   return (
     <ProtectedModal
@@ -337,54 +340,38 @@ export function BillEditor({
               keyboardDismissMode="on-drag"
               contentContainerStyle={s.body}
             >
-              {!locked && (
-                <View style={[s.switcher, row]}>
-                  {[false, true].map((isParty) => {
-                    const active = party === isParty;
-                    const label = isParty ? c.party : c.cash;
-                    return (
-                      <Pressable
-                        key={label}
-                        accessibilityRole="radio"
-                        accessibilityLabel={label}
-                        accessibilityState={{ checked: active, disabled: busy }}
-                        disabled={busy}
-                        onPress={() => changeParty(isParty)}
-                        style={[s.choice, row, active && s.selected]}
-                      >
-                        <Ionicons
-                          name={isParty ? "person-outline" : "cash-outline"}
-                          size={18}
-                          color={active ? colors.textEmphasis : colors.textSubtle}
-                        />
-                        <Text style={[active ? s.title : s.label, dir]}>{label}</Text>
-                      </Pressable>
-                    );
-                  })}
+              <View style={[s.row, row, s.meta]}>
+                <View style={s.flex}>
+                  <FormField
+                    label={c.number}
+                    value={draft.number}
+                    maxLength={32}
+                    selectTextOnFocus
+                    autoCapitalize="characters"
+                    autoCorrect={false}
+                    editable={!busy && !locked}
+                    style={[LTR_INPUT, s.number]}
+                    onChangeText={(number) => update({ number })}
+                  />
                 </View>
-              )}
-              <View style={[s.row, row]}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: showCalendar }}
-                  disabled={busy}
-                  style={[s.row, row, s.flex, s.date]}
-                  onPress={() => {
-                    Keyboard.dismiss();
-                    setShowCalendar(!showCalendar);
-                  }}
-                >
-                  <Ionicons name="calendar-outline" size={19} color={colors.textSubtle} />
-                  <Text style={[s.label, dir]}>{formatDate(transactionTime(draft.date))}</Text>
-                </Pressable>
-                <CurrencySelector
-                  compact
-                  value={draft.currency}
-                  allowedCurrencies={original ? [original.currency] : choices}
-                  disabled={busy || !!original || !!hasStock}
-                  onOpen={Keyboard.dismiss}
-                  onChange={(currency) => update({ currency })}
-                />
+                <View style={s.price}>
+                  <Text style={[s.caption, dir]}>{trans.date}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={trans.date}
+                    accessibilityValue={{ text: formatDate(transactionTime(draft.date)) }}
+                    accessibilityState={{ expanded: showCalendar }}
+                    disabled={busy}
+                    style={[s.row, row, s.date]}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setShowCalendar(!showCalendar);
+                    }}
+                  >
+                    <Ionicons name="calendar-outline" size={18} color={colors.textSubtle} />
+                    <Text style={[s.label, dir]}>{formatDate(transactionTime(draft.date))}</Text>
+                  </Pressable>
+                </View>
               </View>
               {showCalendar && (
                 <CalendarDayPicker
@@ -399,22 +386,24 @@ export function BillEditor({
                   }}
                 />
               )}
-              {party ? (
-                <View style={[s.notice, s.row, row]}>
-                  <Pressable
-                    style={[s.flex, s.person]}
-                    accessibilityRole={locked ? undefined : "button"}
-                    accessibilityLabel={locked ? undefined : c.chooseAccount}
-                    accessibilityValue={customerLabel ? { text: customerLabel } : undefined}
-                    disabled={busy || locked}
-                    onPress={chooseAccount}
-                  >
+              <View style={[s.customer, s.row, row]}>
+                <Pressable
+                  style={[s.flex, s.person, row]}
+                  accessibilityRole={locked ? undefined : "button"}
+                  accessibilityLabel={locked ? undefined : c.chooseAccount}
+                  accessibilityValue={customerLabel ? { text: customerLabel } : undefined}
+                  disabled={busy || locked}
+                  onPress={chooseAccount}
+                >
+                  <Ionicons
+                    name={draft.customerId ? "person-outline" : "person-add-outline"}
+                    size={19}
+                    color={colors.textDefault}
+                  />
+                  <View style={s.flex}>
                     <Text style={[s.title, dir]}>
-                      {draft.customerId ? bidiIsolate(draft.customer) : c.chooseAccount}
+                      {draft.customerId ? bidiIsolate(draft.customer) : c.addCustomer}
                     </Text>
-                    {!draft.customerId && !!draft.customer && (
-                      <Text style={[s.hint, dir]}>{bidiIsolate(draft.customer)}</Text>
-                    )}
                     {selected && (
                       <Text style={[s.hint, dir]}>
                         {reference}
@@ -425,28 +414,44 @@ export function BillEditor({
                       <Text style={[s.hint, dir]}>{c.customerUnavailable}</Text>
                     )}
                     {locked && <Text style={[s.hint, dir]}>{c.lockedCustomer}</Text>}
-                  </Pressable>
-                  {!locked && !!draft.customerId && (
+                  </View>
+                </Pressable>
+                {!locked &&
+                  (draft.customerId ? (
                     <Pressable
                       style={s.remove}
                       accessibilityRole="button"
                       accessibilityLabel={c.unlink}
                       disabled={busy}
-                      onPress={() => update({ customer: "", customerId: undefined })}
+                      onPress={() => update({ customer: walkIn.current, customerId: undefined })}
                     >
                       <Ionicons name="close-outline" size={24} color={colors.textDefault} />
                     </Pressable>
-                  )}
+                  ) : (
+                    <Pressable
+                      style={[s.walkIn, row]}
+                      accessibilityRole="button"
+                      accessibilityLabel={c.walkIn}
+                      disabled={busy}
+                      accessibilityState={{ expanded: showName }}
+                      onPress={() => setShowName(!showName)}
+                    >
+                      <Text style={[s.hint, dir]}>{c.walkIn}</Text>
+                      <Ionicons name="pencil-outline" size={15} color={colors.textSubtle} />
+                    </Pressable>
+                  ))}
+              </View>
+              {!draft.customerId && showName && (
+                <View style={s.tight}>
+                  <FormField
+                    accessibilityLabel={c.customerHint}
+                    placeholder={c.customerHint}
+                    value={draft.customer}
+                    editable={!busy}
+                    maxLength={200}
+                    onChangeText={(customer) => update({ customer })}
+                  />
                 </View>
-              ) : (
-                <FormField
-                  accessibilityLabel={c.customerHint}
-                  placeholder={c.customerHint}
-                  value={draft.customer}
-                  editable={!busy}
-                  maxLength={200}
-                  onChangeText={(customer) => update({ customer, customerId: undefined })}
-                />
               )}
               {needCustomers &&
                 !customers &&
@@ -479,20 +484,7 @@ export function BillEditor({
                 </Text>
               )}
               {draft.items.map((item, index) => {
-                if (quick)
-                  return (
-                    <FormField
-                      key={item.key}
-                      label={c.amount}
-                      placeholder="0"
-                      keyboardType="decimal-pad"
-                      style={LTR_INPUT}
-                      maxLength={24}
-                      editable={!busy}
-                      value={item.price}
-                      onChangeText={(price) => lineChange(item.key, { price })}
-                    />
-                  );
+                if (quick) return null;
                 const amount = billSubtotal([values.items[index]]);
                 const product =
                   stockReady && item.productId
@@ -642,67 +634,206 @@ export function BillEditor({
                   </Pressable>
                 </View>
               )}
-              {!quick && (
-                <View style={[s.row, row]}>
-                  <Text style={[s.label, s.flex, dir]}>{c.subtotal}</Text>
-                  <Text style={s.amount}>
-                    {Number.isFinite(values.subtotal) ? money(values.subtotal) : "—"}
-                  </Text>
+              <View style={[s.row, row]}>
+                {quick ? (
+                  <View style={[s.flex, s.tight]}>
+                    <FormField
+                      label={c.amount}
+                      placeholder="0"
+                      keyboardType="decimal-pad"
+                      style={[LTR_INPUT, s.invoice]}
+                      maxLength={24}
+                      editable={!busy}
+                      value={draft.items[0].price}
+                      onChangeText={(price) => lineChange(draft.items[0].key, { price })}
+                    />
+                  </View>
+                ) : (
+                  <View style={s.flex}>
+                    <Text style={[s.hint, dir]}>{c.subtotal}</Text>
+                    <Text style={[s.amount, dir]}>
+                      {Number.isFinite(values.subtotal) ? money(values.subtotal) : "—"}
+                    </Text>
+                  </View>
+                )}
+                <View style={quick && s.currency}>
+                  <CurrencySelector
+                    compact
+                    value={draft.currency}
+                    allowedCurrencies={original ? [original.currency] : choices}
+                    disabled={busy || !!original || !!hasStock}
+                    onOpen={Keyboard.dismiss}
+                    onChange={(currency) => update({ currency })}
+                  />
                 </View>
-              )}
-              <FormField
-                label={c.discount}
-                placeholder="0"
-                keyboardType="decimal-pad"
-                style={LTR_INPUT}
-                maxLength={24}
-                editable={!busy}
-                value={draft.discount}
-                onChangeText={(discount) => update({ discount })}
-              />
-              {party && (
+              </View>
+              <Pressable
+                style={[s.row, row, s.disclosure]}
+                accessibilityRole="button"
+                accessibilityLabel={c.discount}
+                accessibilityState={{ expanded: showDiscount }}
+                disabled={busy}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setShowDiscount(!showDiscount);
+                }}
+              >
+                <Ionicons name="pricetag-outline" size={18} color={colors.textSubtle} />
+                <Text style={[s.label, s.flex, dir]}>{c.discount}</Text>
+                <Text style={[s.label, dir]}>
+                  {draft.percent && draft.discount ? ltrIsolate(draft.discount + "%") + " · " : ""}
+                  {values.discount == null
+                    ? "—"
+                    : ltrIsolate(money(values.discount) + " " + draft.currency)}
+                </Text>
+                <Ionicons
+                  name={showDiscount ? "chevron-up" : "chevron-down"}
+                  size={17}
+                  color={colors.textSubtle}
+                />
+              </Pressable>
+              {showDiscount && (
                 <>
-                  <View style={[s.row, s.paymentRow, row]}>
-                    <Text style={[s.label, s.flex, dir]}>{c.paid}</Text>
-                    <View style={[s.row, row, s.presets]}>
-                      <Button
-                        label={c.unpaid}
-                        variant="muted"
-                        disabled={busy || values.paid === 0}
+                  <View style={[s.row, row]}>
+                    <View style={[s.flex, s.tight]}>
+                      <FormField
+                        accessibilityLabel={draft.percent ? c.percentage : c.fixed}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                        style={LTR_INPUT}
+                        selectTextOnFocus
+                        maxLength={24}
+                        editable={!busy}
+                        value={draft.discount}
+                        onChangeText={(discount) => update({ discount })}
+                      />
+                    </View>
+                    <View style={[s.price, s.switcher, row]}>
+                      {[false, true].map((percent) => (
+                        <Pressable
+                          key={String(percent)}
+                          style={[s.choice, draft.percent === percent && s.selected]}
+                          accessibilityRole="radio"
+                          accessibilityLabel={percent ? c.percentage : c.fixed}
+                          accessibilityState={{ checked: draft.percent === percent }}
+                          disabled={busy}
+                          onPress={() => update({ percent })}
+                        >
+                          <Text style={s.title}>{percent ? "%" : draft.currency}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                  <View style={[s.presets, row]}>
+                    {[5, 10, 15, 16].map((rate) => (
+                      <Pressable
+                        key={rate}
+                        style={s.rate}
+                        accessibilityRole="button"
+                        accessibilityLabel={rate + "%"}
+                        disabled={busy}
                         onPress={() => {
                           Keyboard.dismiss();
-                          update({ paid: "0" });
+                          update({ percent: true, discount: String(rate) });
                         }}
-                      />
-                      <Button
-                        label={c.full}
-                        variant="muted"
+                      >
+                        <Text style={s.label}>{rate}%</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              )}
+              {values.discount === null ||
+              (Number.isFinite(values.subtotal) && values.discount >= values.subtotal) ? (
+                <Text style={[s.problem, dir]}>{c.invalidDiscount}</Text>
+              ) : null}
+              <View style={s.tight}>
+                <FormField
+                  placeholder={c.note}
+                  accessibilityLabel={c.note}
+                  editable={!busy}
+                  multiline
+                  maxLength={500}
+                  value={draft.note}
+                  onChangeText={(note) => update({ note })}
+                />
+              </View>
+              <BillAttachments media={media} disabled={saving} />
+              {values.total !== null && (
+                <>
+                  <View
+                    style={[s.switcher, row]}
+                    accessibilityRole="radiogroup"
+                    accessibilityLabel={c.payment}
+                  >
+                    {(["unpaid", "cash", "bank"] as const).map((method) => {
+                      const active = payment === method;
+                      const label =
+                        method === "unpaid" ? c.unpaid : method === "cash" ? c.cash : c.online;
+                      return (
+                        <Pressable
+                          key={method}
+                          style={[s.choice, active && s.selected]}
+                          accessibilityRole="radio"
+                          accessibilityLabel={label}
+                          accessibilityState={{ checked: active }}
+                          disabled={busy}
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            if (method === payment) return;
+                            if (method === "unpaid") lastPayment.current = draft.paid;
+                            update({
+                              payment: method,
+                              paid:
+                                method === "unpaid"
+                                  ? "0"
+                                  : payment === "unpaid"
+                                    ? lastPayment.current
+                                    : draft.paid,
+                            });
+                          }}
+                        >
+                          <Text style={[active ? s.title : s.label, dir]}>{label}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  {payment !== "unpaid" && (
+                    <View style={[s.row, row]}>
+                      <View style={[s.flex, s.tight]}>
+                        <FormField
+                          label={c.advance}
+                          style={LTR_INPUT}
+                          keyboardType="decimal-pad"
+                          selectTextOnFocus
+                          maxLength={24}
+                          editable={!busy}
+                          value={draft.paid ?? String(fromMinorUnits(values.total))}
+                          onChangeText={(paid) => update({ paid })}
+                        />
+                      </View>
+                      <Pressable
+                        style={[s.full, s.currency]}
+                        accessibilityRole="button"
+                        accessibilityLabel={c.full}
                         disabled={busy || draft.paid === null}
                         onPress={() => {
                           Keyboard.dismiss();
                           update({ paid: null });
                         }}
-                      />
+                      >
+                        <Text style={[s.label, dir]}>{c.full}</Text>
+                      </Pressable>
                     </View>
-                  </View>
-                  <FormField
-                    accessibilityLabel={c.paid}
-                    style={LTR_INPUT}
-                    keyboardType="decimal-pad"
-                    selectTextOnFocus
-                    maxLength={24}
-                    editable={!busy}
-                    value={
-                      draft.paid ??
-                      (values.total != null ? String(fromMinorUnits(values.total)) : "")
-                    }
-                    onChangeText={(paid) => update({ paid })}
-                  />
+                  )}
+                  {values.due === null && <Text style={[s.problem, dir]}>{c.invalidPaid}</Text>}
                 </>
               )}
-              {values.paid !== 0 && (original || draft.date !== transactionDay(Date.now())) && (
-                <Text style={[s.hint, dir]}>{original ? c.originalDate : c.paidDate}</Text>
-              )}
+              {values.total != null &&
+                values.paid !== 0 &&
+                (original || draft.date !== transactionDay(Date.now())) && (
+                  <Text style={[s.hint, dir]}>{original ? c.originalDate : c.paidDate}</Text>
+                )}
               {values.due != null && values.due > 0 && (
                 <View style={s.notice}>
                   <View style={[s.row, row]}>
@@ -757,7 +888,8 @@ export function BillEditor({
                           ? t("entry.saveChanges")
                           : c.save
                     }
-                    loading={busy}
+                    loading={saving}
+                    disabled={media.busy}
                     onPress={needsAccount && !locked ? chooseAccount : save}
                   />
                 </View>
@@ -768,6 +900,8 @@ export function BillEditor({
         {picker === "customer" && customers && !locked && (
           <BillPicker
             mode="customer"
+            vault={vault}
+            initialCustomerName={draft?.customerId ? undefined : draft?.customer}
             customers={customers}
             balanceCurrency={
               directory?.revision === revision &&
@@ -784,6 +918,7 @@ export function BillEditor({
             close={() => setPicker(null)}
             select={(person) => {
               if (owing && person.shared) return;
+              if (!draft?.customerId) walkIn.current = draft?.customer ?? "";
               update({ customer: person.name, customerId: person.id });
               setPicker(null);
             }}
@@ -792,6 +927,9 @@ export function BillEditor({
         {picker === "product" && stockReady && draft && (
           <BillPicker
             mode="product"
+            vault={vault}
+            inventory={inventory}
+            currency={draft.currency}
             products={availableBillProducts(inventory.products, draft.items)}
             close={() => setPicker(null)}
             select={(product) => {
@@ -834,8 +972,51 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   price: { flex: 1.45 },
   row: { alignItems: "center", gap: space.md },
-  date: { minHeight: TOUCH_MIN },
-  person: { minHeight: TOUCH_MIN, justifyContent: "center" },
+  meta: { alignItems: "flex-start", marginBottom: -space.md },
+  caption: {
+    fontSize: 13,
+    fontFamily: typography.label.fontFamily,
+    color: colors.textDefault,
+    marginBottom: space.sm,
+  },
+  date: {
+    minHeight: TOUCH_MIN,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    borderRadius: radius.md,
+    paddingHorizontal: space.md,
+    gap: space.sm,
+  },
+  person: { minHeight: TOUCH_MIN, alignItems: "center", gap: space.sm },
+  customer: {
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    borderRadius: radius.md,
+    paddingHorizontal: space.md,
+    paddingVertical: space.xs,
+  },
+  walkIn: { minHeight: TOUCH_MIN, alignItems: "center", gap: space.xs },
+  disclosure: { minHeight: TOUCH_MIN, gap: space.sm },
+  currency: { marginTop: space.sm },
+  tight: { marginBottom: -space.md },
+  invoice: { ...typography.numRow },
+  number: { paddingVertical: 0 },
+  rate: {
+    backgroundColor: colors.bgMuted,
+    borderRadius: radius.md,
+    flex: 1,
+    minHeight: TOUCH_MIN,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  full: {
+    minHeight: TOUCH_MIN,
+    paddingHorizontal: space.md,
+    justifyContent: "center",
+    backgroundColor: colors.bgMuted,
+    borderRadius: radius.md,
+  },
+  problem: { ...typography.bodySm, color: colors.danger },
   switcher: {
     backgroundColor: colors.bgMuted,
     borderRadius: radius.lg,
@@ -896,7 +1077,7 @@ const s = StyleSheet.create({
   body: {
     paddingHorizontal: space.lg,
     paddingTop: space.sm,
-    paddingBottom: space.xxxl,
+    paddingBottom: space.lg,
     gap: space.sm,
   },
   itemHeader: { marginBottom: space.sm },
@@ -913,7 +1094,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  paymentRow: { flexWrap: "wrap" },
+
   presets: { gap: space.sm, flexWrap: "wrap", maxWidth: "100%" },
   notice: {
     gap: space.xs,

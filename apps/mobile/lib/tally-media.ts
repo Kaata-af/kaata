@@ -18,7 +18,7 @@ export type MediaDraft = {
   uri: string;
   content_type: "image/jpeg" | "audio/mp4" | "audio/webm" | "application/pdf";
 };
-export type MediaTarget = { entry_id: string; scope: "private" | "shared" };
+export type MediaTarget = { entry_id: string; scope: "private" | "shared" | "bill" };
 export type MediaItem = Omit<MediaDraft, "uri"> &
   MediaTarget & {
     byte_size: number;
@@ -30,6 +30,7 @@ export type MediaCatalog = {
   supports_pdf?: boolean;
   writable_private_ids: string[];
   writable_shared_ids: string[];
+  writable_bill_ids?: string[];
 };
 export type PreparedMedia = (
   tx: SQLiteTx,
@@ -86,6 +87,28 @@ export async function prepareTallyMedia(
   vault: string,
   audience: string,
 ): Promise<PreparedMedia> {
+  const save = await prepareMedia(drafts, session, vault);
+  return async (tx, vaultId, entryId, link) => {
+    if (audience !== sharedAudience(link)) throw new MediaError(403);
+    await save(tx, vaultId, entryId, link ? "shared" : "private", null);
+  };
+}
+
+// A Bill Book receipt belongs to the sale, never its balance entry or a
+// customer-facing statement. Keep files private until this mutation syncs.
+export async function prepareBillMedia(
+  drafts: MediaDraft[],
+  session: SessionSnapshot,
+  vault: string,
+) {
+  const save = await prepareMedia(drafts, session, vault);
+  return async (tx: SQLiteTx, vaultId: string, id: string, mutation: string) => {
+    if (!uuid.test(mutation)) throw new MediaError(400);
+    await save(tx, vaultId, id, "bill", mutation);
+  };
+}
+
+async function prepareMedia(drafts: MediaDraft[], session: SessionSnapshot, vault: string) {
   if (
     !drafts.length ||
     drafts.filter((d) => d.kind === "pdf").length > 1 ||
@@ -98,10 +121,15 @@ export async function prepareTallyMedia(
   for (const draft of drafts) {
     files.push({ draft, bytes: await readDraft(draft) });
   }
-  return async (tx, vaultId, entryId, link) => {
+  return async (
+    tx: SQLiteTx,
+    vaultId: string,
+    entryId: string,
+    scope: MediaTarget["scope"],
+    mutation: string | null,
+  ) => {
     if (
       vaultId !== vault ||
-      audience !== sharedAudience(link) ||
       !uuid.test(entryId) ||
       getInstallIdSync() !== install ||
       isLimitedVault(vaultId)
@@ -109,17 +137,18 @@ export async function prepareTallyMedia(
       throw new MediaError(403);
     for (const { draft, bytes } of files) {
       await tx.runAsync(
-        `INSERT INTO tally_media_outbox(id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data)
-          VALUES(?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO tally_media_outbox(id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data,bill_mutation)
+          VALUES(?,?,?,?,?,?,?,?,?,?)`,
         draft.id,
         vaultId,
         session.accountId ?? "",
         install,
         entryId,
-        link ? "shared" : "private",
+        scope,
         draft.kind,
         draft.content_type,
         bytes,
+        mutation,
       );
     }
   };
@@ -171,15 +200,18 @@ export async function queryTallyMedia(
   purpose: "display" | "bill" = "display",
 ): Promise<MediaCatalog> {
   const private_ids: string[] = [],
-    shared_ids: string[] = [];
+    shared_ids: string[] = [],
+    bill_ids: string[] = [];
   for (const row of targets) {
-    if (uuid.test(row.entry_id))
-      (row.scope === "shared" ? shared_ids : private_ids).push(row.entry_id);
+    if (!uuid.test(row.entry_id)) continue;
+    if (row.scope === "bill") {
+      if (purpose === "bill") throw new MediaError(400);
+      bill_ids.push(row.entry_id);
+    } else (row.scope === "shared" ? shared_ids : private_ids).push(row.entry_id);
   }
-  const count = private_ids.length + shared_ids.length;
+  const count = private_ids.length + shared_ids.length + bill_ids.length;
   if (count > (purpose === "bill" ? BILL_MEDIA_BATCH : 100)) throw new MediaError(400);
-  if (!private_ids.length && !shared_ids.length)
-    return { attachments: [], writable_private_ids: [], writable_shared_ids: [] };
+  if (!count) return { attachments: [], writable_private_ids: [], writable_shared_ids: [] };
   const catalog = await request<MediaCatalog>(
     session,
     vault,
@@ -188,14 +220,20 @@ export async function queryTallyMedia(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ private_ids, shared_ids, ...(count > 100 && { bill_review: true }) }),
+      body: JSON.stringify({
+        private_ids,
+        shared_ids,
+        ...(bill_ids.length && { bill_ids }),
+        ...(count > 100 && { bill_review: true }),
+      }),
     },
     (r) => r.json(),
   );
   if (
     !Array.isArray(catalog.attachments) ||
     !Array.isArray(catalog.writable_private_ids) ||
-    !Array.isArray(catalog.writable_shared_ids)
+    !Array.isArray(catalog.writable_shared_ids) ||
+    (bill_ids.length > 0 && !Array.isArray(catalog.writable_bill_ids))
   )
     throw new MediaError(502);
   const keys = new Set(targets.map(mediaTargetKey));
@@ -219,6 +257,7 @@ export async function queryTallyMedia(
 }
 
 export function canAddMedia(catalog: MediaCatalog, target: MediaTarget) {
+  if (target.scope === "bill") return !!catalog.writable_bill_ids?.includes(target.entry_id);
   return (
     target.scope === "private" ? catalog.writable_private_ids : catalog.writable_shared_ids
   ).includes(target.entry_id);
@@ -244,6 +283,11 @@ export async function queuedTallyMedia(
   targets: MediaTarget[],
 ): Promise<MediaItem[]> {
   if (!targets.length || isLimitedVault(vault)) return [];
+  if (targets.some((t) => t.scope === "bill")) {
+    const { transactionAccess } =
+      require("./transaction-store") as typeof import("./transaction-store");
+    if (!(await transactionAccess(session, vault))) return [];
+  }
   const keys = new Set(targets.map(mediaTargetKey));
   return applyForUnchangedLocalSession(session, async () => {
     const db = await getDb();
@@ -351,18 +395,23 @@ async function drain() {
     );
     return db.getAllAsync<Pending>(
       `SELECT ${columns} FROM tally_media_outbox WHERE ${owned} AND blocked=0 AND next_at<=?
+      AND bill_mutation IS NULL
       ORDER BY next_at,rowid LIMIT 10`,
       ...principal(session),
       Date.now(),
     );
   });
+  // A pre-Bill Book server may reject bill_ids. Keep those queries separate
+  // so it can still accept ordinary tally photos and recordings.
   const byBook = new Map<string, Pending[]>();
   for (const item of pending) {
-    const list = byBook.get(item.vault_id) ?? [];
+    const key = item.vault_id + (item.scope === "bill" ? ":bill" : "");
+    const list = byBook.get(key) ?? [];
     list.push(item);
-    byBook.set(item.vault_id, list);
+    byBook.set(key, list);
   }
-  for (const [vault, rows] of byBook) {
+  for (const rows of byBook.values()) {
+    const vault = rows[0].vault_id;
     let catalog: MediaCatalog | undefined;
     // Probe the parent before sending any bytes. Old servers and offline or
     // pending-credit tallies will not appear as writable.

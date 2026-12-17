@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BillListHeader } from "../components/BillListHeader";
 import { TransactionDates, type TransactionPeriod } from "../components/TransactionDates";
+import { BillAttachmentList } from "../components/BillAttachments";
 import { BillEditor } from "../components/BillEditor";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -341,6 +342,7 @@ function BillBook({
           <>
             <ScrollView contentContainerStyle={s.detail}>
               <BillReceipt bill={detail} online={book.onlineAccount} />
+              <BillAttachmentList vault={vault} id={detail.id} />
               {detail.bill.customer_id && (
                 <Button
                   disabled={!!busy}
@@ -518,7 +520,9 @@ function BillBook({
                       {bidiIsolate(item.bill.customer || c.cash)}
                     </Text>
                     <View style={[s.metadata, row]}>
-                      <Text style={[s.hint, dir]}>{ltrIsolate("#" + billNumber(item.id))}</Text>
+                      <Text style={[s.hint, dir]}>
+                        {ltrIsolate("#" + billNumber(item.id, item.bill))}
+                      </Text>
                       <Text style={[s.hint, dir]}>{formatDate(transactionTime(item.date))}</Text>
                     </View>
                     {needsReview(draft) ? (
@@ -587,10 +591,13 @@ function BillReceipt({ bill, online }: { bill: BillRow; online: boolean }) {
   return (
     <View style={s.paper}>
       <View style={[s.row, row]}>
-        <Text style={[s.label, s.flex, dir]}>{ltrIsolate("#" + billNumber(bill.id))}</Text>
+        <Text style={[s.label, s.flex, dir]}>
+          {ltrIsolate("#" + billNumber(bill.id, bill.bill))}
+        </Text>
         <Text style={[s.hint, dir]}>{formatDate(transactionTime(bill.date))}</Text>
       </View>
       <Text style={[s.name, dir]}>{bidiIsolate(customer || c.walkIn)}</Text>
+      {!!bill.note && <Text style={[s.hint, dir]}>{bidiIsolate(bill.note)}</Text>}
       {bill.status !== "saved" && (
         <Text style={[s.hint, dir]}>
           {bill.status === "pending" && !online ? trans.local : trans[bill.status]}

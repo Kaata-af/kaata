@@ -11,6 +11,7 @@ import {
 } from "./db-tx";
 import { useLedgerRefresh } from "./ledger-events";
 import { usePro } from "./pro";
+import type { MediaDraft } from "./tally-media";
 import { onTransactionAccessChanged } from "./transaction-access";
 import type { BookTransaction, TransactionInput } from "./transaction-model";
 import {
@@ -224,10 +225,14 @@ export function useTransactions(includeInventory = false) {
   );
 
   const change = useCallback(
-    async (edit: TransactionInput | "delete" | "discard", original?: BookTransaction) => {
+    async (
+      edit: TransactionInput | "delete" | "discard",
+      original?: BookTransaction,
+      attachments?: MediaDraft[],
+    ) => {
       const session = await captureCurrentSession();
       if (!vault || !current() || !focused.current) throw new TransactionAccessError();
-      const id = await writeTransaction(session, vault, edit, original);
+      const id = await writeTransaction(session, vault, edit, original, attachments);
       // Successful local commit is final for this form. Network failure must
       // never turn a retry of sync into another sale.
       notifyTransactions(vault);
@@ -267,7 +272,8 @@ export function useTransactions(includeInventory = false) {
     canDelete: !!data?.canDelete,
     refresh,
     save: useCallback(
-      (input: TransactionInput, original?: BookTransaction) => change(input, original),
+      (input: TransactionInput, original?: BookTransaction, attachments?: MediaDraft[]) =>
+        change(input, original, attachments),
       [change],
     ),
     remove: useCallback((original: BookTransaction) => change("delete", original), [change]),

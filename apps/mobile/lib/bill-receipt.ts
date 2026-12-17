@@ -29,7 +29,7 @@ export function billDocument(row: BillRow, shop: string) {
     locale,
     shop,
     title: c.bill,
-    number: "#" + billNumber(row.id),
+    number: "#" + billNumber(row.id, bill),
     date: formatDate(transactionTime(row.date)),
     currency: row.currency,
     customerLabel: c.customer,

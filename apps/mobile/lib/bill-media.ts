@@ -69,13 +69,14 @@ export async function reviewBillMedia(
     return account || pending.length ? { state: "signIn" } : null;
   }
 
-  const attachments: Array<MediaTarget & { id: string }> = [];
+  const attachments: Array<{ scope: "private" | "shared"; entry_id: string; id: string }> = [];
   const uploaded = new Set<string>();
   for (let i = 0; i < targets.length; i += BILL_MEDIA_BATCH) {
     const batch = targets.slice(i, i + BILL_MEDIA_BATCH);
     const catalog = await queryTallyMedia(session, vaultId, batch, "bill");
     check();
-    for (const { id, scope, entry_id } of catalog.attachments) {
+    for (const { id, scope, entry_id, kind } of catalog.attachments) {
+      if (scope === "bill" || kind === "pdf") continue;
       if (uploaded.has(id)) throw new Error("Duplicate bill attachment");
       uploaded.add(id);
       attachments.push({ id, scope, entry_id });

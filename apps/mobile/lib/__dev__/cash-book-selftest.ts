@@ -14,7 +14,12 @@ import { compileUI, jsx, uiHooks } from "./ui-fixture";
 async function run() {
   const sql = new DatabaseSync(":memory:");
   const source = readFileSync(require.resolve("../db"), "utf8");
-  for (const table of ["book_cashbook", "book_transactions", "book_inventory"]) {
+  for (const table of [
+    "book_cashbook",
+    "book_transactions",
+    "book_inventory",
+    "tally_media_outbox",
+  ]) {
     const schema = source.match(new RegExp("CREATE TABLE IF NOT EXISTS " + table + " [^`]+"))?.[0];
     assert.ok(schema);
     sql.exec(schema);

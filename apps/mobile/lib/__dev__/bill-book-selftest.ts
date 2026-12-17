@@ -6,6 +6,8 @@ import {
   billCustomers,
   billFailure,
   billNumber,
+  duplicateBillNumber,
+  nextBillNumber,
   billStockMatches,
   calculateBill,
   canShareBill,
@@ -156,7 +158,12 @@ for (const override of [
   assert.ok("error" in prepareBill({ ...draft, ...override }, undefined, customers));
 const row: BillRow = {
   ...prepared.input,
-  bill: { ...prepared.input.bill, entry_id: randomUUID(), relationship_id: randomUUID() },
+  bill: {
+    ...prepared.input.bill,
+    number: undefined,
+    entry_id: randomUUID(),
+    relationship_id: randomUUID(),
+  },
   id: randomUUID(),
   mutation_id: randomUUID(),
   note: "private staff note",
@@ -170,6 +177,31 @@ assert.deepEqual(prepareBill({ ...draft, customerId: duplicate.id }, row, custom
 });
 assert.deepEqual(prepareBill({ ...draft, currency: "USD" }, row, customers), {
   error: "lockedCustomer",
+});
+const numbered = { ...row, bill: { ...row.bill, number: "۹" } };
+assert.equal(nextBillNumber([row, numbered]), "10");
+assert.ok(duplicateBillNumber([numbered], "9"));
+assert.ok(!duplicateBillNumber([numbered], "9", row.id));
+assert.equal(listBills([numbered], "#۹").length, 1);
+assert.deepEqual(prepareBill({ ...draft, number: " " }, undefined, customers), {
+  error: "invalidNumber",
+});
+const rate = { ...draft, number: "INV-۲", percent: true, discount: "15", payment: "bank" as const };
+const discounted = prepareBill(rate, undefined, customers);
+assert.ok("input" in discounted && discounted.input.bill);
+assert.equal(discounted.input.bill.discount_minor, 5, "4.5 minor units rounds to five");
+assert.equal(discounted.input.bill.discount_bps, 1500);
+assert.equal(discounted.input.payment_method, "bank");
+assert.equal(discounted.input.bill.number, "INV-2");
+const restoredRate = startBill("USD", { ...row, ...discounted.input, bill: discounted.input.bill });
+assert.equal(restoredRate.discount, "15");
+assert.ok(restoredRate.percent);
+assert.equal(calculateBill({ ...restoredRate, paid: null }).paid, 25);
+assert.deepEqual(prepareBill({ ...rate, discount: "100" }, undefined, customers), {
+  error: "invalidDiscount",
+});
+assert.deepEqual(prepareBill({ ...rate, paid: "0.26" }, undefined, customers), {
+  error: "invalidPaid",
 });
 const legacy: BillRow = {
   ...row,
@@ -357,7 +389,12 @@ const shared = {
   },
   "../lib/i18n": { getLocale: () => locale, t: String },
   "../lib/format": { formatDate: String },
-  "../lib/tokens": { space: { md: 12, xl: 20 }, radius: {}, typography: {}, TOUCH_MIN: 44 },
+  "../lib/tokens": {
+    space: { md: 12, xl: 20 },
+    radius: {},
+    typography: { label: {} },
+    TOUCH_MIN: 44,
+  },
   "../lib/transaction-copy": { transactionCopy },
   "../lib/transaction-model": require("../transaction-model"),
   "../lib/transaction-view": require("../transaction-view"),
@@ -378,6 +415,7 @@ async function editorTest(original?: BillRow, amountOnly = false) {
   const hooks = uiHooks();
   const pushed: string[] = [];
   let focused = true;
+  const media = { busy: false, drafts: [] as unknown[] };
   const { BillEditor } = compileUI("../../components/BillEditor", {
     ...shared,
     react: hooks.react,
@@ -394,6 +432,7 @@ async function editorTest(original?: BillRow, amountOnly = false) {
     }),
     "./FormField": { FormField: "Field", LTR_INPUT: {} },
     "./BillPicker": { BillPicker: "BillPicker" },
+    "./BillAttachments": { BillAttachments: "BillAttachments", useBillAttachments: () => media },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/currency": {
@@ -413,6 +452,7 @@ async function editorTest(original?: BillRow, amountOnly = false) {
   let savedDay: unknown;
   const wait = deferred<string>();
   const book = {
+    rows: [] as BillRow[],
     canAccessTransactions: true,
     ready: true,
     vaultId: vault,
@@ -461,8 +501,9 @@ async function editorTest(original?: BillRow, amountOnly = false) {
     render();
     assert.ok(get("CurrencySelector").disabled);
     if (original === row) {
-      assert.ok(!has(c.chooseAccount) && !has(c.unlink) && !has(c.cash));
+      assert.ok(!has(c.chooseAccount) && !has(c.unlink) && has(c.cash));
       assert.ok(has(c.lockedCustomer));
+      assert.equal(get(c.number).editable, false);
       get(c.full).onPress();
       render();
       assert.ok(has(c.willClear));
@@ -476,7 +517,7 @@ async function editorTest(original?: BillRow, amountOnly = false) {
       assert.ok(has(c.legacy));
       assert.ok(has(c.chooseAccount));
       assert.ok(!has("entry.saveChanges"), "No silent legacy debt posting");
-      get(c.cash).onPress();
+      get(c.full).onPress();
       render();
       assert.equal(get(c.customerHint).value, legacy.bill.customer);
       assert.ok(has("entry.saveChanges"), "A legacy walk-in can explicitly become paid in full");
@@ -520,8 +561,9 @@ async function editorTest(original?: BillRow, amountOnly = false) {
   assert.equal(get("CurrencySelector").value, "USD");
   assert.equal(get("ProtectedModal").sheet, "dismissible");
   assert.deepEqual(get("CurrencySelector").allowedCurrencies, ["AFN", "USD"]);
-  assert.ok(get(c.cash).accessibilityState.checked && !get(c.party).accessibilityState.checked);
-  assert.ok(has(c.amount) && has(c.manual) && has(c.paidDate) && has(stockAction));
+  assert.ok(!has("Party") && has(c.chooseAccount) && has(c.number) && has(c.note));
+  assert.ok(has(c.amount) && has(c.manual) && has(stockAction));
+  assert.equal(get(c.number).value, "1");
   assert.ok(!has(c.paid) && !has(c.unpaid) && !has(c.quantity));
   assert.ok(!nodes(hooks.tree).some((n) => n.type === "ReceiptMethodPicker"));
   if (amountOnly) {
@@ -529,7 +571,23 @@ async function editorTest(original?: BillRow, amountOnly = false) {
     render();
     assert.ok(has(c.invalidTotal));
     get(c.amount).onChangeText("۱۲۰");
-    get(c.discount).onChangeText("۵");
+    get(c.discount).onPress();
+    render();
+    get("15%").onPress();
+    render();
+    assert.equal(get(c.advance).value, "102");
+    get(c.online).onPress();
+    get(c.note).onChangeText("private bill details");
+    get(c.number).onChangeText("۹");
+    render();
+    book.rows.push(numbered);
+    await get(c.save).onPress();
+    render();
+    assert.ok(has(c.duplicateNumber) && !saved.length);
+    get(c.number).onChangeText("INV-۲");
+    get(c.fixed).onPress();
+    render();
+    get(c.fixed).onChangeText("۵");
     render();
     book.canCreate = false;
     await get(c.save).onPress();
@@ -547,12 +605,16 @@ async function editorTest(original?: BillRow, amountOnly = false) {
     assert.equal(input.bill.customer_id, undefined);
     assert.equal(input.amount_minor, 11500);
     assert.equal(input.bill.paid_minor, 11500);
-    assert.equal(input.payment_method, "cash");
+    assert.equal(input.payment_method, "bank");
+    assert.equal(input.bill.number, "INV-2");
+    assert.equal(input.note, "private bill details");
     assert.equal(input.stock, undefined);
     assert.deepEqual(input.bill.items, [{ name: c.amount, qty_milli: 1000, unit_minor: 12000 }]);
     hooks.unmount();
     return;
   }
+  get(c.walkIn).onPress();
+  render();
   get(c.customerHint).onChangeText(person.name);
   get(c.amount).onChangeText("۱۲");
   render();
@@ -620,30 +682,31 @@ async function editorTest(original?: BillRow, amountOnly = false) {
   assert.ok(has("stock requires Gold"));
   gold = true;
   render();
-  get(c.party).onPress();
+  get(c.chooseAccount).onPress();
   render();
   await settleUI();
   render();
   assert.equal(get("BillPicker").mode, "customer");
-  assert.ok(get(c.party).accessibilityState.checked);
+  assert.equal(get("BillPicker").initialCustomerName, person.name);
   get("BillPicker").close();
   render();
-  assert.ok(!has(c.save), "Party bills require a selected account even when paid in full");
-  assert.equal(get(c.paid).value, "21");
+  assert.ok(has(c.save), "A customer is optional for a paid bill");
+  assert.equal(get(c.advance).value, "21");
   assert.ok(get(c.full).disabled);
   get(c.unpaid).onPress();
   render();
-  assert.equal(get(c.paid).value, "0");
-  assert.ok(get(c.unpaid).disabled);
+  assert.ok(!has(c.advance) && get(c.unpaid).accessibilityState.checked);
   assert.ok(has(c.choosePrivate) && !has(c.save));
-  get(c.paid).onChangeText("2.50");
+  get(c.online).onPress();
   render();
-  assert.equal(get(c.paid).value, "2.50");
-  assert.ok(!get(c.unpaid).disabled && !get(c.full).disabled);
+  get(c.advance).onChangeText("2.50");
+  render();
+  assert.equal(get(c.advance).value, "2.50");
+  assert.ok(!get(c.full).disabled);
   get(c.full).onPress();
   render();
-  assert.equal(get(c.paid).value, "21");
-  assert.ok(!has(c.save));
+  assert.equal(get(c.advance).value, "21");
+  assert.ok(has(c.save));
   get(c.unpaid).onPress();
   render();
   assert.ok(!nodes(hooks.tree).some((n) => n.type === "ReceiptMethodPicker"));
@@ -678,18 +741,17 @@ async function editorTest(original?: BillRow, amountOnly = false) {
     get(c.chooseAccount).accessibilityValue.text,
     `${duplicate.name} · ${ltrIsolate(duplicate.phone)}`,
   );
-  get(c.paid).onChangeText("3");
-  render();
   get(c.cash).onPress();
   render();
-  assert.ok(has(c.save) && !has(c.due) && !has(c.paid) && !has(c.unlink));
-  assert.equal(get(c.customerHint).value, person.name);
-  get(c.party).onPress();
+  get(c.advance).onChangeText("3");
   render();
-  await settleUI();
+  get(c.online).onPress();
   render();
-  assert.equal(get(c.paid).value, "3");
-  assert.ok(has(c.unlink), "Switching back restores the intended party and partial payment");
+  assert.equal(get(c.advance).value, "3");
+  assert.ok(
+    has(c.unlink) && has(c.save) && has(c.willPost),
+    "Payment changes preserve the selected customer",
+  );
   get(c.unpaid).onPress();
   render();
   get(c.unlink).onPress();
@@ -701,6 +763,7 @@ async function editorTest(original?: BillRow, amountOnly = false) {
   render();
   get("BillPicker").select(customers[0]);
   render();
+  media.drafts.push({ kind: "pdf" });
   const save = get(c.save).onPress;
   const submitted = save();
   render();
@@ -711,6 +774,7 @@ async function editorTest(original?: BillRow, amountOnly = false) {
   assert.equal(saved[0][0].date, "2024-02-29");
   assert.equal(saved[0][0].currency, "USD");
   assert.equal(saved[0][0].bill.paid_minor, 0);
+  assert.deepEqual(saved[0][2], media.drafts);
   assert.equal(saved[0][0].payment_method, "cash");
   assert.equal(saved[0][0].amount_minor, 2100);
   assert.equal(saved[0][0].bill.customer_id, person.id);
@@ -738,6 +802,8 @@ function pickerTest() {
     }),
     "./FormField": { FormField: "Field" },
     "./ProductBarcodeScanner": { ProductBarcodeScanner: "Scanner" },
+    "./InventoryControls": { ProductEditor: "ProductEditor" },
+    "./BillAddCustomer": { BillAddCustomer: "BillAddCustomer", useBillCustomerAccess: () => false },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "../lib/digits": require("../digits"),
     "../lib/search": require("../search"),
@@ -746,7 +812,16 @@ function pickerTest() {
   const pick = { select: (item: typeof person) => selected.push(item.id), close: () => {} };
   const render = (mode = "customer", due = true, balanceCurrency?: string) =>
     hooks.render(() =>
-      BillPicker({ ...pick, mode, customers, due, balanceCurrency, products: [product] }),
+      BillPicker({
+        ...pick,
+        vault,
+        inventory: { canManage: false },
+        mode,
+        customers,
+        due,
+        balanceCurrency,
+        products: [product],
+      }),
     );
   const get = (type: string) => nodes(hooks.tree).find((n) => n.type === type)!.props;
   const option = (index: number) =>
@@ -816,6 +891,7 @@ function screenTest(params: Record<string, string> = {}, bottomClearance?: numbe
     ...shared,
     react: hooks.react,
     "../components/TransactionDates": { TransactionDates: "TransactionDates" },
+    "../components/BillAttachments": { BillAttachmentList: "BillAttachmentList" },
     "../components/BillListHeader": { BillListHeader: "BillListHeader" },
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/tally-date-filter": require("../tally-date-filter"),
@@ -1599,6 +1675,7 @@ async function receiptTest() {
     assert.ok(html.includes(value), value);
   assert.ok(html.includes(locale === "en" ? 'dir="ltr" lang="en"' : 'dir="rtl"'));
   assert.ok(!html.includes("private staff note"));
+  assert.equal(billDocument(numbered, "Shop").number, "#۹");
   assert.ok(!html.includes(row.id));
   assert.ok(!html.includes(person.id) && !html.includes(row.bill.entry_id!));
   afterOutput = () => {

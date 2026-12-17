@@ -102,6 +102,13 @@ func TestBillAttachments(t *testing.T) {
 	call(200, "PUT", actor, photoPath, "image/jpeg", photo)
 	call(200, "PUT", actor, voicePath, "audio/mp4", voice)
 	call(200, "PUT", actor, base+"/tally-attachments/private/"+entry+"/"+pdfID, "application/pdf", attachmentPDF())
+	// A Bill Book sale can have the same UUID as a ledger entry. A file
+	// belonging to that sale must never be included in a customer link.
+	billFile := uuid.NewString()
+	sale := billSale()
+	sale.Bill.PaidMinor = sale.AmountMinor
+	putBill(t, f, entry, sale, nil, 200, "")
+	call(200, "PUT", actor, base+"/tally-attachments/bill/"+entry+"/"+billFile, "image/jpeg", photo)
 	// Full-bill review has its own count and byte limits. Ordinary single
 	// screen requests keep their smaller limits.
 	review := func(count, size int, bill bool, want int) {
@@ -125,8 +132,8 @@ func TestBillAttachments(t *testing.T) {
 		if want == 200 && (!strings.Contains(r.Body.String(), photoID) || !strings.Contains(r.Body.String(), voiceID)) {
 			t.Fatal("review lost authorized files")
 		}
-		if strings.Contains(r.Body.String(), pdfID) {
-			t.Fatal("legacy query or bill review included a private PDF")
+		if strings.Contains(r.Body.String(), pdfID) || strings.Contains(r.Body.String(), billFile) {
+			t.Fatal("legacy query or bill review included a private file")
 		}
 	}
 	review(100, 16<<10, false, 200)
@@ -184,6 +191,10 @@ func TestBillAttachments(t *testing.T) {
 	post(409, actor)
 	image["id"] = pdfID
 	post(409, actor) // Explicit references cannot publish authenticated PDFs, either.
+	image["id"] = billFile
+	post(409, actor)
+	image["scope"] = "bill"
+	post(400, actor)
 	image["id"] = photoID
 	image["scope"] = "shared"
 	post(409, actor)

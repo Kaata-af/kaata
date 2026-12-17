@@ -124,7 +124,86 @@ async function picker() {
   hooks.unmount();
 }
 
+function billEditor() {
+  const hooks = uiHooks();
+  let account = "owner";
+  const discarded: string[] = [];
+  const stored = { id: "one", kind: "pdf", local: "waiting" };
+  const uploaded = { id: "two", kind: "image" };
+  const runtime = (type: any, props: any, key?: string) => {
+    if (Array.isArray(props.children)) {
+      const keys = props.children.map((n: any) => n?.key).filter(Boolean);
+      assert.equal(
+        keys.length,
+        new Set(keys).size,
+        "bill attachment controls must use distinct keys",
+      );
+    }
+    const child = typeof type === "function" ? type(props) : jsx(type, props);
+    return child && { ...child, key };
+  };
+  const { BillAttachments, useBillAttachments } = compileUI("../../components/BillAttachments", {
+    react: { ...hooks.react, useSyncExternalStore: () => account },
+    "react/jsx-runtime": { jsx: runtime, jsxs: runtime },
+    "react-native": {
+      Pressable: "Pressable",
+      View: "View",
+      Text: "Text",
+      StyleSheet: { create: (v: any) => v },
+    },
+    "@expo/vector-icons": { Ionicons: "Ionicons" },
+    "../lib/db-tx": {},
+    "../lib/colors": require("../colors"),
+    "../lib/direction": { rowDir: () => ({}), textDir: () => ({}), useIsRTL: () => false },
+    "../lib/i18n": { t: (id: string) => id },
+    "../lib/tally-media": { mediaTargetKey: (t: any) => t.scope + ":" + t.entry_id },
+    "../lib/tally-media-capture": { discardDraft: (uri: string) => discarded.push(uri) },
+    "../lib/tokens": { space: {}, TOUCH_MIN: 44, typography: {} },
+    "../lib/use-tally-attachments": {
+      mediaText: (en: string) => en,
+      useMediaCatalog: () => ({
+        catalog: new Map([["bill:one", { session: {}, items: [stored, uploaded] }]]),
+      }),
+    },
+    "./Button": { Button: "Button" },
+    "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+    "./TallyAttachment": { TallyAttachment: "TallyAttachment" },
+    "./TallyMediaPicker": { TallyMediaPicker: "Picker" },
+  });
+  const tree = () =>
+    nodes(
+      hooks.render(() =>
+        BillAttachments({ media: useBillAttachments("shop", "one"), disabled: false }),
+      ),
+    );
+  const control = () => tree().find((node) => node.type === "Picker")!.props;
+  assert.equal(control().billBook, true);
+  assert.equal(control().imageCount, 1);
+  assert.equal(control().allowPdf, false);
+  const attached = () => tree().filter((n) => n.type === "TallyAttachment");
+  assert.equal(attached().length, 0, "receipt downloads require an explicit tap");
+  tree()
+    .find((n) => n.type === "Pressable")!
+    .props.onPress();
+  assert.deepEqual(
+    attached().map((n) => n.props.item),
+    [stored, uploaded],
+  );
+  control().onBusyChange(true);
+  assert.equal(control().disabled, true);
+  control().onBusyChange(false);
+  control().onChange([{ uri: "one" }]);
+  assert.deepEqual(control().drafts, [{ uri: "one" }]);
+  account = "another";
+  assert.deepEqual(control().drafts, []);
+  assert.deepEqual(discarded, ["one"]);
+  control().onChange([{ uri: "two" }]);
+  hooks.unmount();
+  assert.deepEqual(discarded, ["one", "two"]);
+}
+
 async function main() {
+  billEditor();
   await picker();
   let supported = false;
   let permission = false;

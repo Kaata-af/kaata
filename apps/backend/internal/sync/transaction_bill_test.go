@@ -21,6 +21,29 @@ func billSale() transactionInput {
 	return in
 }
 
+func TestBillNumberAndDiscountRate(t *testing.T) {
+	in := billSale()
+	in.Bill.Number, in.Bill.DiscountBPS = "INV-۱۲/۳", 333
+	raw, _ := json.Marshal(in)
+	out, ok := parseTransaction(raw)
+	if !ok || !out.transactionChange.equal(in.transactionChange) {
+		t.Fatalf("bill fields lost: %s", raw)
+	}
+	in.Bill.Number = "B-2"
+	if out.transactionChange.equal(in.transactionChange) {
+		t.Fatal("different references compared equal")
+	}
+	for _, pair := range [][2]string{
+		{"INV-۱۲/۳", ""}, {"INV-۱۲/۳", "#1"}, {"INV-۱۲/۳", strings.Repeat("x", 33)},
+		{`"discount_bps":333`, `"discount_bps":0`}, {`"discount_bps":333`, `"discount_bps":10000`}, {`"discount_bps":333`, `"discount_bps":500`}, {`"discount_bps":333`, `"discount_bps":-1`},
+	} {
+		modified := bytes.Replace(raw, []byte(pair[0]), []byte(pair[1]), 1)
+		if _, ok := parseTransaction(modified); ok {
+			t.Errorf("accepted invalid number or discount %s", modified)
+		}
+	}
+}
+
 func TestTransactionBillWire(t *testing.T) {
 	for _, paid := range []int64{0, 10, 29} {
 		for _, method := range []string{"", "cash", "bank", "other"} {
@@ -112,7 +135,7 @@ func TestTransactionBillLegacyEditsAndStockClassification(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := result.(transactionPage)
-	if !page.SupportsCashbook || !page.SupportsBillLinks {
+	if !page.SupportsCashbook || !page.SupportsBillLinks || !page.SupportsBillDetails {
 		t.Fatal("client cannot send itemized bills without cash book capability")
 	}
 	row := page.Transactions[0]

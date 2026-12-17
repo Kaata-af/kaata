@@ -71,6 +71,7 @@ export function transactionSearch(
         labels[row.kind],
         row.category,
         row.note,
+        row.bill?.number,
         row.bill?.customer,
         ...(row.bill?.items.map((item) => item.name) ?? []),
       ].join(" "),

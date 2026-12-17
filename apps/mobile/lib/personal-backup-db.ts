@@ -56,6 +56,7 @@ const SHARED_INVITATION_DECLINE_SCHEMA = "054_shared_invitation_decline";
 const SHARED_TAB_BINDINGS_SCHEMA = "055_shared_tab_bindings";
 const TALLY_MEDIA_SCHEMA = "056_tally_media_outbox";
 const TALLY_PDF_SCHEMA = "062_tally_pdf";
+const BILL_ATTACHMENTS_SCHEMA = "063_bill_attachments";
 const TRANSACTION_SCHEMA = "057_book_transactions";
 const INVENTORY_SCHEMA = "058_book_inventory";
 const TRANSFER_SCHEMA = "059_customer_transfers";
@@ -379,6 +380,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasReceipts = migrations.some((row) => row.name === RECEIPT_SCHEMA);
   const hasCash = migrations.some((row) => row.name === CASH_SCHEMA);
   const hasPdf = migrations.some((row) => row.name === TALLY_PDF_SCHEMA);
+  const hasBillAttachments = migrations.some((row) => row.name === BILL_ATTACHMENTS_SCHEMA);
   const expectedMigrations =
     51 +
     [
@@ -393,6 +395,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasReceipts,
       hasCash,
       hasPdf,
+      hasBillAttachments,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -407,6 +410,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasReceipts && !hasTransfers) ||
     (hasCash && !hasReceipts) ||
     (hasPdf && !hasCash) ||
+    (hasBillAttachments && !hasPdf) ||
     names.has("book_cashbook") !== hasCash ||
     names.has("book_inventory") !== hasInventory ||
     names.has("book_transactions") !== hasTransactions ||
@@ -491,7 +495,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasTransfers || name !== TRANSFER_SCHEMA)
           .filter((name) => hasReceipts || name !== RECEIPT_SCHEMA)
           .filter((name) => hasCash || name !== CASH_SCHEMA)
-          .filter((name) => hasPdf || name !== TALLY_PDF_SCHEMA),
+          .filter((name) => hasPdf || name !== TALLY_PDF_SCHEMA)
+          .filter((name) => hasBillAttachments || name !== BILL_ATTACHMENTS_SCHEMA),
       )
     )
       fail("unsupported");
@@ -509,6 +514,12 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       const prior = known.find((r) => r.name === item.name && r.type === item.type);
       if (!prior) fail("unsupported");
       let expectedSQL = normalizedSQL(prior.sql);
+      if (item.name === "tally_media_outbox" && !hasBillAttachments) {
+        expectedSQL = expectedSQL.replace(
+          normalizedSQL("CHECK(scope IN ('private','shared','bill'))"),
+          normalizedSQL("CHECK(scope IN ('private','shared'))"),
+        );
+      }
       if (item.name === "tally_media_outbox" && !hasPdf) {
         expectedSQL = expectedSQL.replace(
           normalizedSQL("CHECK(kind IN ('image','voice','pdf'))"),
@@ -540,6 +551,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       // Includes CHECK, FK, UNIQUE, STRICT and table options, not just columns.
       if (item.type === "table") {
         const omittedColumns: Array<{ name: string; definition: string }> = [];
+        if (item.name === "tally_media_outbox" && !hasBillAttachments)
+          omittedColumns.push({ name: "bill_mutation", definition: "bill_mutation text" });
         if (item.name === "entries" && !hasTransfers) {
           omittedColumns.push({ name: "transfer_id", definition: "transfer_id text" });
           omittedColumns.push({ name: "transfer_side", definition: "transfer_side text" });
