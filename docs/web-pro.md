@@ -29,6 +29,12 @@ The latest valid expiry across prepaid web purchases, unrevoked grants and store
 
 The app can resume a pending prepaid order. An expired link requires a charge review before a replacement. A change to the displayed payment, price or membership forces another status check. Existing store records and pending reservations still prevent overlapping purchases. The app never initiates a store transaction.
 
+### Restoring Gold on a phone
+
+Compare the signed-in identity on the Gold screen with the account in Admin. A revoked grant stays in the history. To restore it, issue a new grant and check the current expiry. The screen displays the effective membership first and skips older checkout links while complimentary time covers the account. An unfinished payment can coexist with a valid grant.
+
+Open Profile, pull to refresh Home, or tap **Refresh Gold status** to fetch access again. The app also rechecks when it returns to the foreground or reconnects, once a minute while active, and ten seconds after detecting a revocation. Each account has its own offline expiry.
+
 ### Mobile handoff
 
 HesabPay's [domain verification](https://docs.hesab.com/quickstart/domain-verification/) can require a browser navigation from the verified merchant origin. After creating or resuming an authenticated checkout, the app opens `https://kaata.af/app/hesabpay` with the order ID, locale and a short-lived proof in the URL fragment. Treat this as sensitive. Never log it. The proof is the lowercase hex SHA-256 digest of the UTF-8 string `kaata.pro.handoff.v1`, the order ID and the original high-entropy signed checkout URL, joined by single LF characters with no trailing newline. Preserve the original URL bytes.

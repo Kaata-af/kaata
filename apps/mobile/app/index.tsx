@@ -144,7 +144,7 @@ import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
 import { useTransactionAccess } from "../lib/transactions";
 import { transferCopy } from "../lib/transfer-copy";
-import { usePro } from "../lib/pro";
+import { refreshPro, usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
 import { icon, TOUCH_MIN, typography } from "../lib/tokens";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
@@ -1216,6 +1216,9 @@ export default function HomeScreen() {
       return;
     refreshOwner.current = homeRequest;
     setRefreshingHome(homeRequest);
+    // Check account access independently so a slow billing service never
+    // delays local ledger updates or the end of the refresh animation.
+    if (getSessionAccountIdSync()) void refreshPro();
     try {
       if (offer) {
         await offer.queue();

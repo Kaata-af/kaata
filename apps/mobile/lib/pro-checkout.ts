@@ -1,7 +1,7 @@
 import { Linking, Platform } from "react-native";
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from "expo-crypto";
 import * as WebBrowser from "expo-web-browser";
-import { canOpenHesabPay } from "kaata-storefront";
+import { hesabPayAvailability, type CheckoutAvailability } from "kaata-storefront";
 import { applyForCurrentSession, type SessionSnapshot } from "./auth";
 import { getLocale } from "./i18n";
 import { proRequest } from "./pro";
@@ -9,10 +9,15 @@ import { billingID, checkoutURL, parseStatus, type ProStatus, type Plan } from "
 
 // Only the standalone APK bypasses the store-account check. The device's
 // language, IP address, and Kaata currency never determine eligibility.
-export async function canCheckout() {
+export async function checkoutAvailability(): Promise<CheckoutAvailability> {
   if (Platform.OS === "android" && process.env.EXPO_PUBLIC_ANDROID_CHANNEL === "direct")
-    return true;
-  return canOpenHesabPay();
+    return "available";
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return "unverified";
+  return hesabPayAvailability();
+}
+
+export async function canCheckout() {
+  return (await checkoutAvailability()) === "available";
 }
 
 type Pending = {

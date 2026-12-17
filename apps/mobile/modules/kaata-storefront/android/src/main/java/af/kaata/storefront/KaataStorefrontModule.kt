@@ -21,35 +21,40 @@ class KaataStorefrontModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("KaataStorefront")
 
+    AsyncFunction("hesabPayAvailability") { promise: Promise ->
+      checkStore { result -> promise.resolve(result) }
+    }.runOnQueue(Queues.MAIN)
+
+    // Preserve the old boolean bridge for earlier JS bundles.
     AsyncFunction("canOpenHesabPay") { promise: Promise ->
-      // Each decision needs a fresh Play account check. Never reuse a result
-      // or start a second billing connection while one is already pending.
-      if (destroyed || active != null) {
-        promise.resolve(false)
-        return@AsyncFunction
-      }
-      val check = CountryCheck(promise)
-      active = check
-      check.start()
+      checkStore { result -> promise.resolve(result == AVAILABLE) }
     }.runOnQueue(Queues.MAIN)
 
     OnDestroy {
       destroyed = true
-      main.post { active?.finish(false) }
+      main.post { active?.finish() }
     }
+  }
+
+  // Never reuse a result or start a second billing connection during a check.
+  private fun checkStore(resolve: (String) -> Unit) {
+    if (destroyed || active != null) return resolve(UNVERIFIED)
+    val check = CountryCheck(resolve)
+    active = check
+    check.start()
   }
 
   // Play delivers the setup, disconnect and config callbacks on the main
   // thread. Keep the timeout and teardown on that same queue.
-  private inner class CountryCheck(private val promise: Promise) : BillingClientStateListener {
+  private inner class CountryCheck(private val resolve: (String) -> Unit) : BillingClientStateListener {
     private var client: BillingClient? = null
     private val deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS
-    private val timeout = Runnable { finish(false) }
+    private val timeout = Runnable { finish() }
 
     fun start() {
-      if (!main.postDelayed(timeout, TIMEOUT_MS)) return finish(false)
+      if (!main.postDelayed(timeout, TIMEOUT_MS)) return finish()
       try {
-        val context = appContext.reactContext?.applicationContext ?: return finish(false)
+        val context = appContext.reactContext?.applicationContext ?: return finish()
         val connection = BillingClient.newBuilder(context)
           .setListener { _, _ -> }
           .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
@@ -57,49 +62,57 @@ class KaataStorefrontModule : Module() {
         client = connection
         connection.startConnection(this)
       } catch (_: Exception) {
-        finish(false)
+        finish()
       }
     }
 
     override fun onBillingSetupFinished(result: BillingResult) {
       if (active !== this || destroyed || result.responseCode != BillingClient.BillingResponseCode.OK) {
-        return finish(false)
+        return finish()
       }
       try {
-        val connection = client ?: return finish(false)
+        val connection = client ?: return finish()
         connection.getBillingConfigAsync(GetBillingConfigParams.newBuilder().build()) { status, config ->
           if (active !== this) return@getBillingConfigAsync
-          val eligible = try {
-            status.responseCode == BillingClient.BillingResponseCode.OK &&
-              connection.isReady && config?.countryCode == "AF"
+          val availability = try {
+            val code = config?.countryCode
+            when {
+              status.responseCode != BillingClient.BillingResponseCode.OK || !connection.isReady -> UNVERIFIED
+              code == null || code.length != 2 || code.any { it !in 'A'..'Z' } -> UNVERIFIED
+              code == "AF" -> AVAILABLE
+              else -> UNSUPPORTED
+            }
           } catch (_: Exception) {
-            false
+            UNVERIFIED
           }
-          finish(eligible)
+          finish(availability)
         }
       } catch (_: Exception) {
-        finish(false)
+        finish()
       }
     }
 
-    override fun onBillingServiceDisconnected() = finish(false)
+    override fun onBillingServiceDisconnected() = finish()
 
-    fun finish(eligible: Boolean) {
+    fun finish(result: String = UNVERIFIED) {
       if (active !== this) return
       active = null
       main.removeCallbacks(timeout)
       try {
         client?.endConnection()
       } catch (_: Exception) {
-        return promise.resolve(false)
+        return resolve(UNVERIFIED)
       } finally {
         client = null
       }
-      promise.resolve(eligible && !destroyed && SystemClock.elapsedRealtime() < deadline)
+      resolve(if (destroyed || SystemClock.elapsedRealtime() >= deadline) UNVERIFIED else result)
     }
   }
 
   private companion object {
+    const val AVAILABLE = "available"
+    const val UNSUPPORTED = "unsupported"
+    const val UNVERIFIED = "unverified"
     const val TIMEOUT_MS = 4_000L
   }
 }

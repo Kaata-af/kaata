@@ -48,6 +48,29 @@ async function test() {
   let status: unknown = paid;
   let identity = () => {};
   let foreground = (_state: string) => {};
+  let network = (_state: { isInternetReachable?: boolean; isConnected?: boolean }) => {};
+  let removed = 0;
+  const app = {
+    currentState: "active",
+    addEventListener: (_: string, next: typeof foreground) => {
+      foreground = next;
+      return { remove: () => removed++ };
+    },
+  };
+  const timers = new Map<() => void, number>();
+  const schedule = (fn: () => void, ms: number) => {
+    timers.set(fn, ms);
+    return fn;
+  };
+  const cancel = (fn: () => void) => timers.delete(fn);
+  const timer = (ms: number) => {
+    const task = [...timers.keys()].find((fn) => timers.get(fn) === ms);
+    assert.ok(task, "expected a membership check in " + ms + "ms");
+    return task;
+  };
+  let reads = 0;
+  let renders = 0;
+  let now = Date.now();
   let stop: undefined | (() => void);
   let finish: (() => void) | undefined;
   let hold = false;
@@ -64,16 +87,15 @@ async function test() {
     {
       react: {
         useSyncExternalStore: (subscribe: any, get: any) => {
-          stop ??= subscribe(() => {});
+          stop ??= subscribe(() => renders++);
           return get();
         },
       },
-      "react-native": {
-        AppState: {
-          addEventListener: (_: string, next: typeof foreground) => {
-            foreground = next;
-            return { remove: () => {} };
-          },
+      "react-native": { AppState: app },
+      "expo-network": {
+        addNetworkStateListener: (next: typeof network) => {
+          network = next;
+          return { remove: () => removed++ };
         },
       },
       "expo-secure-store": {
@@ -92,7 +114,13 @@ async function test() {
       "./pro-model": require("../pro-model"),
     },
     {
+      Date: { now: () => now, parse: Date.parse },
+      setTimeout: schedule,
+      clearTimeout: cancel,
+      setInterval: schedule,
+      clearInterval: cancel,
       fetch: async (url: string) => {
+        reads++;
         const value = status;
         assert.ok(url.endsWith("/v1/web-pro"));
         if (hold)
@@ -110,6 +138,68 @@ async function test() {
     assert.equal(pro.usePro().active, true);
     assert.equal(pro.hasGold(), true);
     assert.ok(!("showAds" in pro.usePro()), "membership does not control sponsor placement");
+    const poll = timer(60_000);
+    const readyRenders = renders;
+    const one = pro.refreshPro();
+    poll();
+    assert.equal(pro.refreshPro(), one, "automatic checks share the current request");
+    await one;
+    assert.equal(reads, 2);
+    assert.equal(renders, readyRenders, "an unchanged status does not rerender the ledger");
+
+    // An operator revokes access then issues a replacement in the same session.
+    status = trial;
+    poll();
+    await tick();
+    assert.equal(pro.hasGold(), false);
+    assert.equal(cache.get("pro.expiry.account-a"), "0");
+    const grant = { ...paid, paid_expires_at: null };
+    status = grant;
+    timer(10_000)();
+    await tick();
+    assert.equal(pro.usePro().active, true);
+    assert.equal(pro.hasGold(), true);
+    assert.equal(
+      cache.get("pro.expiry.account-a"),
+      String(Date.parse(grant.subscription_expires_at)),
+    );
+
+    // A delayed response from before the re-grant cannot undo the latest check.
+    status = trial;
+    hold = true;
+    const old = pro.refreshPro();
+    await tick();
+    hold = false;
+    status = grant;
+    const restored = await pro.refreshPro({ accountId: account, jwt: account, bindingVersion: 0 });
+    assert.equal(restored?.status, "active");
+    finish?.();
+    assert.equal(await old, null);
+    assert.equal(pro.hasGold(), true);
+
+    status = trial;
+    await pro.refreshPro();
+    status = null;
+    network({ isInternetReachable: false });
+    await pro.refreshPro();
+    assert.equal(pro.usePro().unavailable, true);
+    status = grant;
+    network({ isInternetReachable: true });
+    await tick();
+    assert.equal(pro.usePro().active, true, "connection recovery reads the latest grant");
+    assert.ok(!pro.usePro().unavailable);
+    const afterReconnect = reads;
+    network({ isConnected: true });
+    app.currentState = "background";
+    poll();
+    network({ isConnected: false });
+    network({ isConnected: true });
+    await tick();
+    assert.equal(reads, afterReconnect, "no duplicate or background polling");
+    app.currentState = "active";
+    foreground("active");
+    await tick();
+    assert.equal(reads, afterReconnect + 1);
     hold = true;
     const read = pro.refreshPro();
     await tick();
@@ -151,10 +241,72 @@ async function test() {
     assert.equal(pro.usePro().unavailable, true);
     assert.equal(pro.usePro().active, true, "offline membership belongs to the original account");
     assert.equal(pro.hasGold(), true);
+    app.currentState = "background";
+    const deadline = Date.parse(grant.subscription_expires_at);
+    const expire = timer(deadline - now + 10);
+    now = deadline + 10;
+    const beforeExpiry = reads;
+    expire();
+    await tick();
+    assert.equal(pro.hasGold(), false, "cached access expires without the server");
+    assert.equal(pro.usePro().active, false);
+    assert.equal(reads, beforeExpiry, "a background expiry waits for the next foreground check");
+    status = { ...grant, subscription_expires_at: new Date(now + 60_000).toISOString() };
+    app.currentState = "active";
+    foreground("active");
+    await tick();
+    assert.equal(pro.hasGold(), true, "a renewal issued during suspension works on return");
   } finally {
     stop?.();
   }
+  assert.equal(timers.size, 0, "the final subscriber removes membership timers");
+  assert.equal(removed, 2, "both foreground and reconnect subscriptions are removed");
 }
+function storefront(native: unknown, globals: Record<string, unknown> = {}) {
+  return compileUI(
+    "../../modules/kaata-storefront",
+    { "expo-modules-core": { requireOptionalNativeModule: () => native } },
+    globals,
+  ) as typeof import("kaata-storefront");
+}
+
+async function storefrontTest() {
+  const offline = async () => {
+    throw Error("offline");
+  };
+  for (const [native, expected] of [
+    [null, "unverified"],
+    [{}, "unverified"],
+    [{ canOpenHesabPay: offline }, "unverified"],
+    [{ canOpenHesabPay: async () => "true" }, "unverified"],
+    [{ canOpenHesabPay: async () => false }, "unverified"],
+    [{ canOpenHesabPay: async () => true }, "available"],
+    [{ hesabPayAvailability: offline, canOpenHesabPay: async () => true }, "unverified"],
+    [{ hesabPayAvailability: async () => true }, "unverified"],
+    [{ hesabPayAvailability: async () => "unknown" }, "unverified"],
+    [{ hesabPayAvailability: async () => "unverified" }, "unverified"],
+    [{ hesabPayAvailability: async () => "unsupported" }, "unsupported"],
+    [{ hesabPayAvailability: async () => "available" }, "available"],
+  ] as const) {
+    const bridge = storefront(native);
+    assert.equal(await bridge.hesabPayAvailability(), expected);
+    assert.equal(await bridge.canOpenHesabPay(), expected === "available");
+  }
+  let timeout: () => void = () => assert.fail("expected a deadline");
+  const stalled = storefront(
+    { hesabPayAvailability: () => new Promise(() => {}) },
+    {
+      setTimeout: (fn: () => void, ms: number) => {
+        assert.equal(ms, 6000);
+        timeout = fn;
+      },
+    },
+  );
+  const checking = stalled.hesabPayAvailability();
+  timeout();
+  assert.equal(await checking, "unverified");
+}
+
 async function checkoutTest() {
   const session = { accountId: "a", bindingVersion: 0, jwt: "test" };
   const opened: string[] = [];
@@ -163,8 +315,8 @@ async function checkoutTest() {
   const plan = display.plans[0];
   const pending = parseStatus({ ...trial, pending_order_id: id });
   let current = display;
-  let eligible = false,
-    expired = false,
+  let availability = "unsupported";
+  let expired = false,
     wrongAccount = false;
   let link = checkout;
   function build(os: string, direct = false) {
@@ -175,7 +327,7 @@ async function checkoutTest() {
           Platform: { OS: os },
           Linking: { openURL: async (url: string) => opened.push("system " + url) },
         },
-        "kaata-storefront": { canOpenHesabPay: async () => eligible },
+        "kaata-storefront": storefront({ hesabPayAvailability: async () => availability }),
         "expo-crypto": {
           randomUUID: () => id,
           CryptoDigestAlgorithm: { SHA256: "sha256" },
@@ -220,15 +372,30 @@ async function checkoutTest() {
   const proof = "b65470eebfc178fc2fb43f2a6a9cc80f92d373d4a1ceddaf3c2e060aa2cbc41f";
   const handoff = "https://kaata.af/app/hesabpay#order=" + id + "&lang=fa&proof=" + proof;
   assert.equal(await direct.canCheckout(), true);
+  assert.equal(await direct.checkoutAvailability(), "available");
   for (const blocked of [play, apple]) {
-    assert.equal(await blocked.canCheckout(), false);
-    await assert.rejects(blocked.payWithHesabPay(session, display, { plan }), /storefront_changed/);
+    for (const reason of ["unsupported", "unverified"]) {
+      availability = "available";
+      assert.equal(await blocked.checkoutAvailability(), "available");
+      availability = reason;
+      await assert.rejects(
+        blocked.payWithHesabPay(session, display, { plan }),
+        /storefront_changed/,
+      );
+      await assert.rejects(
+        blocked.payWithHesabPay(session, pending, { resume: id }),
+        /storefront_changed/,
+      );
+      assert.equal(await blocked.checkoutAvailability(), reason);
+      assert.equal(await blocked.canCheckout(), false);
+    }
   }
   assert.equal(posted.length, 0);
   await direct.payWithHesabPay(session, display, { plan });
   assert.deepEqual(posted, [{ plan_id: plan.id, request_id: id }]);
   assert.deepEqual(opened, [handoff]);
-  eligible = true;
+  availability = "available";
+  assert.equal(await build("web", true).checkoutAvailability(), "unverified");
   await apple.payWithHesabPay(session, display, { plan });
   assert.equal(opened[1], "system " + handoff);
   const pay = () => play.payWithHesabPay(session, display, { plan });
@@ -259,26 +426,9 @@ async function checkoutTest() {
   wrongAccount = true;
   await assert.rejects(pay(), /wrong_account/);
   assert.equal(opened.length, 4);
-  for (const native of [
-    null,
-    {
-      canOpenHesabPay: async () => {
-        throw Error("offline");
-      },
-    },
-    { canOpenHesabPay: async () => "true" },
-    { canOpenHesabPay: async () => true },
-  ]) {
-    const bridge = compileUI("../../modules/kaata-storefront", {
-      "expo-modules-core": { requireOptionalNativeModule: () => native },
-    });
-    assert.equal(
-      await bridge.canOpenHesabPay(),
-      (await native?.canOpenHesabPay().catch(() => false)) === true,
-    );
-  }
 }
 void test()
+  .then(storefrontTest)
   .then(checkoutTest)
   .then(() =>
     console.log("PASS account-wide Gold, fresh storefront gates, AFN checkout, resume and expiry"),

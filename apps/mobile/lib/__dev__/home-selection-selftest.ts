@@ -196,6 +196,7 @@ const toast = {
 };
 const navigations: unknown[] = [];
 let hasGold = true;
+let goldRefreshes = 0;
 let transactionAccess = true;
 let directoryEnabled = false;
 const router = { push: (target: unknown) => navigations.push(target), replace: noop };
@@ -465,7 +466,10 @@ const mocks: Record<string, any> = {
   "../lib/tokens": { icon: {}, typography: {}, TOUCH_MIN: 44 },
   "../lib/transactions": { useTransactionAccess: () => transactionAccess },
   "../lib/transfer-copy": require("../transfer-copy"),
-  "../lib/pro": { usePro: () => ({ active: hasGold, ready: true }) },
+  "../lib/pro": {
+    usePro: () => ({ active: hasGold, ready: true }),
+    refreshPro: async () => goldRefreshes++,
+  },
   "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
   "../lib/people-search": {
     usePeopleSearch: (_query: string, enabled: boolean) => {
@@ -2647,6 +2651,7 @@ async function main() {
   const refresh = () => homeScroll().props.refreshControl.props;
   assert.equal(refresh().refreshing, false);
   const beforeRefresh = listRequests.length;
+  const beforeGold = goldRefreshes;
   const refreshGate = deferred<string>();
   nextRefresh = refreshGate.promise;
   const firstPull = refresh().onRefresh();
@@ -2654,6 +2659,7 @@ async function main() {
   render();
   assert.equal(refresh().refreshing, true);
   assert.equal(cloudRequests, 1, "Repeated pulls share one refresh");
+  assert.equal(goldRefreshes, beforeGold + 1, "one membership refresh per pull");
   refreshGate.resolve("updated");
   await firstPull;
   await flush();

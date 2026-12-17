@@ -24,11 +24,13 @@ type Draft = { reason: string } & (
 export function AdminProGrants({
   accountID,
   accountName,
+  accountContact,
   status,
   unavailable = false,
 }: {
   accountID: string;
   accountName: string;
+  accountContact?: string;
   status: AdminProStatus;
   unavailable?: boolean;
 }) {
@@ -39,7 +41,6 @@ export function AdminProGrants({
   const busy = useIsMutating({ mutationKey, exact: true }) > 0;
   const [draft, setDraft] = useState<Draft | null>(null);
   const [lastAction, setLastAction] = useState<AdminProGrantAction | null>(null);
-  const [notice, setNotice] = useState("");
   const [formError, setFormError] = useState("");
   const dateHint = useId();
   const formHeadingID = useId();
@@ -48,16 +49,7 @@ export function AdminProGrants({
     mutationKey,
     mutationFn: (action: AdminProGrantAction) => changeAdminProGrant(token, accountID, action),
     retry: false,
-    onSuccess: (result, action) => {
-      if (action.kind === "revoke") {
-        setNotice("Complimentary access revoked.");
-      } else {
-        setNotice(
-          result.duplicate
-            ? "The complimentary grant was already recorded."
-            : "Complimentary access granted.",
-        );
-      }
+    onSuccess: () => {
       setDraft(null);
       setLastAction(null);
     },
@@ -69,6 +61,12 @@ export function AdminProGrants({
   }, [editing]);
 
   const active = status.manual_grant;
+  // A successful retry can refer to a grant that was revoked or replaced.
+  // Wait for the account refresh, then describe the current grant.
+  const notice =
+    !unavailable && save.isSuccess
+      ? grantChangeNotice(save.variables.kind, save.data.grant.id, active)
+      : "";
   const conflict = save.error instanceof AdminProGrantError && save.error.kind === "conflict";
   const unconfirmed = save.error instanceof AdminProGrantError && save.error.kind === "unconfirmed";
   const stale =
@@ -76,7 +74,6 @@ export function AdminProGrants({
 
   function begin() {
     save.reset();
-    setNotice("");
     setFormError("");
     setDraft(
       active
@@ -125,7 +122,10 @@ export function AdminProGrants({
   const confirmLabel = draft?.kind === "revoke" ? "Revoke manual grant" : "Grant Gold";
 
   return (
-    <section aria-label="Gold access" className="min-w-0 space-y-3 border-t border-brand-faint pt-3">
+    <section
+      aria-label="Gold access"
+      className="min-w-0 space-y-3 border-t border-brand-faint pt-3"
+    >
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
         <dl className="grid min-w-0 flex-1 gap-x-6 gap-y-2 text-xs leading-5 sm:grid-cols-2">
           <div className="min-w-0">
@@ -137,7 +137,9 @@ export function AdminProGrants({
             </dd>
           </div>
           <div className="min-w-0">
-            <dt className="font-semibold text-brand-sub">Complimentary access</dt>
+            <dt className="font-semibold text-brand-sub">
+              {unavailable ? "Last known complimentary access" : "Complimentary access"}
+            </dt>
             <dd className="text-brand-muted">
               {active ? `Through ${fmtDateTime(active.expires_at)} Kabul time` : "No active grant"}
             </dd>
@@ -161,7 +163,7 @@ export function AdminProGrants({
         )}
       </div>
       {notice && (
-        <p role="status" className="text-xs leading-5 text-emerald-700">
+        <p role="status" className="text-xs leading-5 text-brand-sub">
           {notice}
         </p>
       )}
@@ -181,7 +183,14 @@ export function AdminProGrants({
           </h5>
           <p className="break-words text-xs leading-5 text-brand-sub">
             {draft.kind === "revoke" ? "Revoke access for " : "Grant access to "}
-            <bdi className="font-medium">{accountName}</bdi>.{" "}
+            <bdi className="font-medium">{accountName}</bdi>
+            {accountContact && accountContact !== accountName && (
+              <>
+                {" "}
+                (<bdi>{accountContact}</bdi>)
+              </>
+            )}
+            .{" "}
             {draft.kind === "revoke"
               ? "Any paid Gold time stays active through its paid expiry."
               : "The grant is recorded in access history."}
@@ -292,4 +301,19 @@ export function AdminProGrants({
       )}
     </section>
   );
+}
+
+export function grantChangeNotice(
+  kind: AdminProGrantAction["kind"],
+  grantID: string,
+  active: AdminProGrant | null,
+) {
+  if (active && active.id !== grantID) return "A different complimentary grant is now active.";
+  if (kind === "revoke")
+    return active
+      ? "This grant still appears active. Refresh the account."
+      : "Complimentary access revoked.";
+  return active
+    ? `Complimentary Gold is active through ${fmtDateTime(active.expires_at)} Kabul time.`
+    : "This grant is no longer active. Choose “Grant Gold until…” to restore complimentary access.";
 }

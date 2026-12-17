@@ -1,4 +1,4 @@
-import { usePro } from "../lib/pro";
+import { refreshPro, usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -93,6 +93,9 @@ export type ProfileSettingsProps = {
 /** Shared between Home’s profile tab and the native /profile route. */
 export function ProfileSettingsSheet(props: ProfileSettingsProps) {
   const pro = usePro();
+  useEffect(() => {
+    if (props.visible && pro.account) void refreshPro();
+  }, [props.visible, pro.account]);
   const isRTL = useIsRTL();
   const router = useRouter();
   const actionQueued = useRef(false);
@@ -249,7 +252,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
           <NavRow
             icon="diamond-outline"
             label={membership.title}
-            hint={pro.active ? membership.manage : membership.hint}
+            hint={pro.active ? membership.checked : membership.hint}
             hintLines={2}
             onPress={chained(() => navigate("/pro"))}
             isRTL={isRTL}

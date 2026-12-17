@@ -1,24 +1,36 @@
 import { requireOptionalNativeModule } from "expo-modules-core";
 
-type Storefront = { canOpenHesabPay(): Promise<boolean> };
+export type CheckoutAvailability = "available" | "unsupported" | "unverified";
 
-// Older binaries, Expo Go and signed-out stores can still sync membership.
-export async function canOpenHesabPay(): Promise<boolean> {
+type Storefront = {
+  hesabPayAvailability?: () => Promise<CheckoutAvailability>;
+  canOpenHesabPay?: () => Promise<boolean>;
+};
+
+// Never expose the store's country or reuse a previous result. An old binary
+// returned false for both an unsupported store and a failed lookup.
+export async function hesabPayAvailability(): Promise<CheckoutAvailability> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const store = requireOptionalNativeModule<Storefront>("KaataStorefront");
-    if (!store) return false;
-    return (
-      (await Promise.race([
-        store.canOpenHesabPay(),
-        new Promise<false>((resolve) => {
-          timeout = setTimeout(() => resolve(false), 6000);
-        }),
-      ])) === true
-    );
+    if (!store) return "unverified";
+    const check = store.hesabPayAvailability
+      ? store.hesabPayAvailability()
+      : store.canOpenHesabPay?.().then((ok) => (ok === true ? "available" : "unverified"));
+    const result = await Promise.race([
+      check,
+      new Promise<"unverified">((resolve) => {
+        timeout = setTimeout(() => resolve("unverified"), 6000);
+      }),
+    ]);
+    return result === "available" || result === "unsupported" ? result : "unverified";
   } catch {
-    return false;
+    return "unverified";
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function canOpenHesabPay(): Promise<boolean> {
+  return (await hesabPayAvailability()) === "available";
 }

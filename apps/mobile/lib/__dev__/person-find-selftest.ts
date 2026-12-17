@@ -663,7 +663,7 @@ const libMocks: Record<string, any> = {
   auth: { getSessionUser: async () => null, signOut: async () => {} },
   "ledger-events": ledgerEvents,
   transactions: { useTransactionAccess: () => transactionAccess },
-  pro: { usePro: () => ({ active: goldActive, ready: true }) },
+  pro: { usePro: () => ({ active: goldActive, ready: true }), refreshPro: async () => null },
   "pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
   "transfer-copy": require("../transfer-copy"),
   "app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },

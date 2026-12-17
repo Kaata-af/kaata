@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AdminProGrants } from "./AdminProGrants";
+import { AdminProGrants, grantChangeNotice } from "./AdminProGrants";
 import type { AdminProStatus } from "./admin-pro";
 import {
   AdminProGrantError,
@@ -109,6 +109,29 @@ test("a revoke targets one grant and rejects another grant's confirmation", asyn
     (error: unknown) => error instanceof AdminProGrantError && error.kind === "unconfirmed",
   );
   assert.throws(() => parseAdminProGrant({ ...grant, revoked_at: revoked.revoked_at }));
+});
+
+test("a grant retry after revocation cannot claim restored Gold, and a new grant can", async () => {
+  const replacement = { ...grant, id: "00000000-0000-4000-8000-000000000004" };
+  const operations: string[] = [];
+  globalThis.fetch = async (_, init) => {
+    const { operation_id } = JSON.parse(String(init?.body));
+    operations.push(operation_id);
+    const duplicate = operation_id === GRANT;
+    return Response.json({ grant: duplicate ? revoked : replacement, duplicate });
+  };
+  const prior = await changeAdminProGrant(TOKEN, ACCOUNT, grantAction);
+  assert.match(grantChangeNotice("grant", prior.grant.id, null), /no longer active/);
+  const restored = await changeAdminProGrant(TOKEN, ACCOUNT, {
+    ...grantAction,
+    operation_id: replacement.id,
+  });
+  assert.deepEqual(operations, [GRANT, replacement.id]);
+  assert.match(
+    grantChangeNotice("grant", restored.grant.id, replacement),
+    /Gold is active through Dec 7, 2026, 23:59 Kabul time/,
+  );
+  assert.match(grantChangeNotice("revoke", GRANT, replacement), /different complimentary grant/);
 });
 
 test("outdated access and operator authentication failures remain distinct", async () => {

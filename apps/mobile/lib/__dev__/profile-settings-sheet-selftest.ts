@@ -54,6 +54,7 @@ function fixture({
   let account: string | null = signedIn ? "account-a" : null;
   let vault: string | null = manageable ? "vault-a" : null;
   let keyboardDismissed = 0;
+  let goldRefreshes = 0;
   const actions: string[] = [];
   const props = {
     visible: true,
@@ -85,7 +86,10 @@ function fixture({
   const { ProfileSettingsSheet } = compileUI(
     "../../components/ProfileSettingsSheet",
     {
-      "../lib/pro": { usePro: () => ({ active: false }) },
+      "../lib/pro": {
+        usePro: () => ({ account, active: false }),
+        refreshPro: async () => goldRefreshes++,
+      },
       "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold", hint: "Photos and voice" }) },
       react: hooks.react,
       "react/jsx-runtime": { jsx, jsxs: jsx },
@@ -145,6 +149,9 @@ function fixture({
     shortcut,
     render,
     row,
+    get goldRefreshes() {
+      return goldRefreshes;
+    },
     get keyboardDismissed() {
       return keyboardDismissed;
     },
@@ -161,6 +168,9 @@ function fixture({
 
 for (const rtl of [false, true]) {
   const form = fixture({ rtl });
+  assert.equal(form.goldRefreshes, 1);
+  form.render();
+  assert.equal(form.goldRefreshes, 1, "an unchanged profile does not keep polling on render");
   const tree = form.hooks.tree;
   assert.equal(tree.type, "SafeAreaView", "profile is native-route content, with no custom Modal");
   assert.equal(flattenStyle(tree.props.style).flex, 1);

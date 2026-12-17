@@ -15,17 +15,27 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { BalanceCardGlass } from "../components/BalanceCardGlass";
 import { Button } from "../components/Button";
 import { ScreenHeader } from "../components/SettingsScreen";
-import { captureCurrentSession } from "../lib/auth";
+import { applyForCurrentSession, captureCurrentSession, getSessionUser } from "../lib/auth";
 import { colors } from "../lib/colors";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { formatDate, formatAmount } from "../lib/format";
 import { refreshPro, usePro } from "../lib/pro";
-import { canCheckout, payWithHesabPay, pendingOrder } from "../lib/pro-checkout";
+import { checkoutAvailability, payWithHesabPay, pendingOrder } from "../lib/pro-checkout";
 import { proCopy } from "../lib/pro-copy";
+import type { ProStatus } from "../lib/pro-model";
 
 type Action = "load" | "status" | "pay" | "resume";
 type Feedback = "checked" | "error" | "retry" | "linkError";
+
+// Older servers omit paid_expires_at. Only treat a confirmed grant that
+// extends beyond any paid time as complimentary.
+function hasComplimentaryAccess(status?: ProStatus) {
+  if (status?.status !== "active" || status.active_store || !status.subscription_expires_at)
+    return false;
+  const paid = status.paid_expires_at;
+  return paid === null || (!!paid && Date.parse(paid) < Date.parse(status.subscription_expires_at));
+}
 
 export default function ProScreen() {
   const state = usePro();
@@ -39,7 +49,9 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
   const row = rowDir(rtl);
   const c = proCopy();
   const { account, active, status } = state;
-  const [eligible, setEligible] = useState(false);
+  const [availability, setAvailability] =
+    useState<Awaited<ReturnType<typeof checkoutAvailability>>>("unverified");
+  const [contact, setContact] = useState("");
   const [selected, setSelected] = useState<string>();
   const [working, setWorking] = useState<Action | null>(account ? "load" : null);
   const [notice, setNotice] = useState<Feedback | null>(null);
@@ -63,31 +75,56 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
   const options = status?.plans ?? [];
   const plan = options.find((option) => option.id === selected) ?? options[0];
   const failed = notice === "error" || state.unavailable;
-  const ready = eligible && status?.checkout_ready && !store && !status.store_pending && !failed;
+  const ready =
+    availability === "available" &&
+    status?.checkout_ready &&
+    !store &&
+    !status.store_pending &&
+    !failed &&
+    notice !== "retry";
+  // Access and orders are independent. An abandoned checkout can predate a
+  // complimentary grant, and must never make that account look unpaid.
+  const complimentary = active && hasComplimentaryAccess(status);
   const unresolved = !!waiting && replace !== waiting;
   const canResume =
     ready &&
+    !complimentary &&
     unresolved &&
     prior?.status === "pending" &&
     !!prior.checkout_url &&
     !prior.can_start_new_checkout;
-  const canReplace = ready && unresolved && !!prior?.can_start_new_checkout;
-  // Paid time extends the paid expiry. Don't offer to "extend" a longer
-  // complimentary grant that would overlap the purchased period.
-  const paid = status?.paid_expires_at;
-  const renewable = paid === undefined || (!!paid && Date.parse(paid) >= state.until);
-  const canExtend = ready && active && renewable && !unresolved && !extend;
-  const visibleOffers = ready && !!plan && !unresolved && (!active || (renewable && extend));
+  const canReplace = ready && !complimentary && unresolved && !!prior?.can_start_new_checkout;
+  const canExtend = ready && active && !complimentary && !unresolved && !extend;
+  const visibleOffers = ready && !!plan && !unresolved && (!active || (!complimentary && extend));
   const hasAction = visibleOffers || canResume || canReplace || canExtend || (active && store);
-  const pendingPayment = status?.store_pending || unresolved;
+  const showOrder = unresolved && !complimentary && !store && !status?.store_pending;
   const showInfo =
-    !active && !pendingPayment && !ready && !checking && !failed && !!status && notice !== "retry";
+    !active &&
+    !status?.store_pending &&
+    !ready &&
+    !checking &&
+    !failed &&
+    !!status &&
+    notice !== "retry";
+  const info = !status?.checkout_ready
+    ? c.unavailable
+    : availability === "unverified"
+      ? c.storeUnknown
+      : Platform.OS === "ios"
+        ? c.appleUnavailable
+        : c.playUnavailable;
   const checked = active ? c.checked : c.free;
   let result: string | null = null;
   if (failed) result = c.error;
   else if (notice === "linkError") result = c.linkError;
-  else if (notice === "retry") result = c.retry;
-  else if (pendingPayment) result = c.pending;
+  else if (notice === "retry" && !complimentary) result = c.retry;
+  else if (status?.store_pending && !active) result = c.storePending;
+  else if (showOrder)
+    result = prior?.can_start_new_checkout
+      ? c.expired
+      : prior?.status === "pending"
+        ? c.pending
+        : c.pendingCheck;
   else if (notice === "checked") result = checked;
 
   async function run(action: Action) {
@@ -117,20 +154,27 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
         if (!live.current) return;
         setExtend(false);
       }
-      const [allowed, current] = await Promise.all([
-        paying ? eligible : canCheckout(),
+      const [availabilityNow, current] = await Promise.all([
+        checkoutAvailability(),
         refreshPro(session),
       ]);
       if (!live.current) return;
-      setEligible(allowed && !paymentError);
+      setAvailability(availabilityNow);
       setReplace(undefined);
       setPending(null);
       if (!current) {
         setNotice("error");
         return;
       }
-      if (allowed && current.checkout_ready && current.pending_order_id) {
-        const order = await pendingOrder(session, current);
+      if (
+        current.pending_order_id &&
+        !current.active_store &&
+        !current.store_pending &&
+        !hasComplimentaryAccess(current)
+      ) {
+        // Order details are safe to read even when this store cannot start
+        // a purchase. A lookup failure must not erase a valid membership.
+        const order = await pendingOrder(session, current).catch(() => null);
         if (!live.current) return;
         if (order?.status === "paid" || order?.status === "failed") {
           // Payment settled between the membership and order reads.
@@ -158,10 +202,23 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
   }
   useEffect(() => {
     live.current = true;
+    if (account) {
+      // Only display the identity from the session that owns this screen.
+      void (async () => {
+        const session = await captureCurrentSession();
+        if (!live.current || session.accountId !== account) return;
+        const user = await getSessionUser();
+        const value = user?.email?.trim() || user?.phone?.trim() || user?.username?.trim();
+        if (!value) return;
+        await applyForCurrentSession(session, async () => {
+          if (live.current) setContact(value);
+        });
+      })().catch(() => {});
+    }
     void run("load");
     const subscription = AppState.addEventListener("change", (next) => {
       if (next !== "active") {
-        setEligible(false);
+        setAvailability("unverified");
         return;
       }
       // Re-read the current storefront when the user returns from a browser
@@ -176,7 +233,18 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
     };
   }, [account]);
   useEffect(() => {
-    if (!account || !(status?.store_pending || waiting)) return;
+    if (status && !state.unavailable) {
+      setNotice((value) => (value === "error" || (active && value === "retry") ? null : value));
+    }
+  }, [status, active, state.unavailable]);
+  useEffect(() => {
+    if (
+      !account ||
+      complimentary ||
+      !(status?.store_pending || waiting) ||
+      prior?.can_start_new_checkout
+    )
+      return;
     const checks = [4000, 10000, 22000].map((delay) =>
       setTimeout(() => {
         if (live.current && !running.current && AppState.currentState === "active")
@@ -184,7 +252,7 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
       }, delay),
     );
     return () => checks.forEach(clearTimeout);
-  }, [account, status?.store_pending, waiting, wake]);
+  }, [account, status?.store_pending, waiting, wake, complimentary, prior?.can_start_new_checkout]);
   function open(url: string) {
     void Linking.openURL(url).catch(() => {
       if (live.current) setNotice("linkError");
@@ -200,24 +268,37 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
       <ScrollView contentContainerStyle={s.body}>
         <View style={s.hero}>
           <BalanceCardGlass />
-          <Text style={[s.title, dir]}>{c.same}</Text>
-          {(
-            [
-              ["scale-outline", c.metals],
-              ["cube-outline", c.stock],
-              ["swap-horizontal-outline", c.transfer],
-              ["bar-chart-outline", c.combined],
-              ["attach-outline", c.media],
-            ] as const
-          ).map(([icon, label]) => (
-            <View key={icon} style={[row, s.feature]}>
-              <Ionicons name={icon} size={19} color={colors.textEmphasis} />
-              <Text style={[s.text, dir]}>{label}</Text>
+          <View style={[row, s.feature]}>
+            <Ionicons
+              name={active ? "checkmark-circle" : "diamond-outline"}
+              size={24}
+              color={colors.textEmphasis}
+            />
+            <Text testID="gold-access" style={[s.title, dir]}>
+              {active
+                ? c.activePlan
+                : !account
+                  ? c.same
+                  : status && !failed
+                    ? c.freePlan
+                    : checking
+                      ? c.checking
+                      : c.title}
+            </Text>
+          </View>
+          {active && (
+            <Text style={[s.result, dir]}>{c.active + " " + formatDate(state.until)}</Text>
+          )}
+          {complimentary && <Text style={[s.small, dir]}>{c.complimentary}</Text>}
+          {contact ? (
+            <View style={s.account}>
+              <Text style={[s.small, dir]}>{c.account}</Text>
+              <Text testID="gold-account" selectable style={[s.result, dir]}>
+                {contact}
+              </Text>
             </View>
-          ))}
-          {active && <Text style={[s.small, dir]}>{c.active + " " + formatDate(state.until)}</Text>}
+          ) : null}
         </View>
-        <Text style={[s.small, dir]}>{c.viewing}</Text>
         {!account ? (
           <Button label={c.signIn} onPress={() => router.push("/sign-in")} />
         ) : (
@@ -241,40 +322,56 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
                 onPress={() => setExtend(true)}
               />
             )}
-            {unresolved && (
-              <>
-                {canResume && prior && (
-                  <Text style={[s.result, dir]}>
-                    {prior.plan_id === "web_pro_yearly" ? c.year : c.month}
-                    {" · "}
-                    {formatAmount(prior.amount_minor / 100)} AFN
-                  </Text>
-                )}
-                {canResume && (
-                  <Button
-                    label={c.resume}
-                    size="hero"
-                    disabled={busy}
-                    loading={working === "resume"}
-                    onPress={() => void run("resume")}
-                  />
-                )}
-                {canReplace && prior && (
-                  <Button
-                    variant="primary"
-                    label={c.confirm}
-                    disabled={busy}
-                    onPress={() => {
-                      setNotice(null);
-                      setReplace(prior.order_id);
-                      setExtend(true);
-                    }}
-                  />
-                )}
-              </>
+            {showInfo && (
+              <View style={[s.info, row]}>
+                <Ionicons name="information-circle-outline" color={colors.textDefault} size={21} />
+                <Text style={[s.text, dir]}>{info}</Text>
+              </View>
+            )}
+            {showOrder && prior && !checking && (
+              <View style={s.account}>
+                <Text style={[s.small, dir]}>{c.previous}</Text>
+                <Text style={[s.result, dir]}>
+                  {prior.plan_id === "web_pro_yearly" ? c.year : c.month}
+                  {" · "}
+                  {formatAmount(prior.amount_minor / 100)} AFN
+                </Text>
+              </View>
+            )}
+            {!checking && !!result && (
+              <Text
+                testID="pro-result"
+                accessibilityLiveRegion="polite"
+                accessibilityRole="alert"
+                style={[s.result, dir]}
+              >
+                {result}
+              </Text>
+            )}
+            {canResume && (
+              <Button
+                label={c.resume}
+                size="hero"
+                disabled={busy}
+                loading={working === "resume"}
+                onPress={() => void run("resume")}
+              />
+            )}
+            {canReplace && prior && (
+              <Button
+                variant="primary"
+                label={c.confirm}
+                disabled={busy}
+                onPress={() => {
+                  setNotice(null);
+                  setReplace(prior.order_id);
+                  setExtend(true);
+                }}
+              />
             )}
             {visibleOffers && (
               <View style={s.options}>
+                <Text style={[s.result, dir]}>{c.choose}</Text>
                 {options.map((o) => (
                   <Pressable
                     key={o.id}
@@ -306,21 +403,8 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
                 />
               </View>
             )}
-            {showInfo && (
-              <View style={[s.info, row]}>
-                <Ionicons name="information-circle-outline" color={colors.textDefault} size={21} />
-                <Text style={[s.text, dir]}>{eligible ? c.unavailable : c.noBilling}</Text>
-              </View>
-            )}
-            {!checking && !!result && (
-              <Text
-                testID="pro-result"
-                accessibilityLiveRegion="polite"
-                accessibilityRole="alert"
-                style={[s.result, dir]}
-              >
-                {result}
-              </Text>
+            {!active && !checking && !failed && (
+              <Text style={[s.small, dir]}>{c.checkAccount}</Text>
             )}
             <Button
               label={checking ? c.checking : failed ? c.tryAgain : c.refresh}
@@ -335,6 +419,25 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
             />
           </>
         )}
+        <View style={s.benefits}>
+          <Text style={[s.result, dir]}>{c.included}</Text>
+          {(
+            [
+              ["scale-outline", c.metals],
+              ["cube-outline", c.stock],
+              ["swap-horizontal-outline", c.transfer],
+              ["bar-chart-outline", c.combined],
+              ["attach-outline", c.media],
+            ] as const
+          ).map(([icon, label]) => (
+            <View key={icon} style={[row, s.feature]}>
+              <Ionicons name={icon} size={19} color={colors.textEmphasis} />
+              <Text style={[s.text, dir]}>{label}</Text>
+            </View>
+          ))}
+          <Text style={[s.small, dir]}>{c.same}</Text>
+          <Text style={[s.small, dir]}>{c.viewing}</Text>
+        </View>
         <View style={[s.links, row]}>
           <Pressable
             accessibilityRole="link"
@@ -372,7 +475,20 @@ const s = StyleSheet.create({
     borderColor: colors.borderBalanceGlass,
     gap: 12,
   },
-  title: { fontSize: 23, lineHeight: 34, fontFamily: fonts.sansSemi, color: colors.textEmphasis },
+  title: {
+    flex: 1,
+    fontSize: 23,
+    lineHeight: 34,
+    fontFamily: fonts.sansSemi,
+    color: colors.textEmphasis,
+  },
+  account: { gap: 3 },
+  benefits: {
+    gap: 12,
+    paddingTop: 18,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderDefault,
+  },
   feature: { alignItems: "center", gap: 10 },
   text: {
     fontFamily: fonts.sansRegular,

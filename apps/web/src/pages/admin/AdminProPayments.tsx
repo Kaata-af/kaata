@@ -156,16 +156,10 @@ export function AdminProPayments({
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
         <div>
           <h4 className="text-sm font-semibold text-brand-ink">Kaata Gold</h4>
-          {data && (
+          {data && !query.isError && (
             <p className="mt-1 text-xs leading-5 text-brand-muted">
-              <span
-                className={
-                  data.status === "active"
-                    ? "font-medium text-emerald-700"
-                    : "font-medium text-brand-sub"
-                }
-              >
-                {data.status === "active" ? "Active" : "Trial"}
+              <span className="font-medium text-brand-ink">
+                {data.status === "active" ? "Active" : "Free plan"}
               </span>
               {data.subscription_expires_at && (
                 <>
@@ -203,6 +197,7 @@ export function AdminProPayments({
         <AdminProGrants
           accountID={accountID}
           accountName={accountName}
+          accountContact={accountContact}
           status={data}
           unavailable={query.isError}
         />

@@ -68,13 +68,15 @@ test("account Gold details use the operator key and show confirmed expiry and pa
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
   client.setQueryData(adminProKey(KEY, ACCOUNT), loaded);
-  const html = renderToStaticMarkup(
-    <QueryClientProvider client={client}>
-      <AdminTokenContext.Provider value={KEY}>
-        <AdminProPayments accountID={ACCOUNT} accountName="Fixture user" />
-      </AdminTokenContext.Provider>
-    </QueryClientProvider>,
-  );
+  const render = () =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <AdminTokenContext.Provider value={KEY}>
+          <AdminProPayments accountID={ACCOUNT} accountName="Fixture user" />
+        </AdminTokenContext.Provider>
+      </QueryClientProvider>,
+    );
+  const html = render();
   assert.match(html, /Active/);
   assert.match(html, /Access through Dec 1, 2026, 14:00 Kabul time/);
   assert.match(html, /A HesabPay payment is still unconfirmed/);
@@ -82,6 +84,15 @@ test("account Gold details use the operator key and show confirmed expiry and pa
   assert.match(html, /CASH-1042/);
   assert.match(html, /Record offline payment/);
   assert.doesNotMatch(html, /Review offline payment|>Record payment</);
+  client.setQueryData(adminProKey(KEY, ACCOUNT), {
+    ...loaded,
+    status: "trial",
+    subscription_expires_at: null,
+    paid_expires_at: null,
+  });
+  const free = render();
+  assert.match(free, /Free plan/);
+  assert.doesNotMatch(free, />Trial</);
   client.clear();
 });
 

@@ -2,6 +2,7 @@ package webpro
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/matee/kaata-backend/internal/auth"
+	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/testutil"
 )
@@ -17,8 +20,8 @@ import (
 func TestAdminGrantHTTP(t *testing.T) {
 	pool := testutil.ConnectTestDB(t)
 	svc := NewService(pool, Config{})
-	now := time.Date(2027, time.January, 31, 12, 0, 0, 0, time.UTC)
-	svc.now = func() time.Time { return now }
+	now := time.Now().UTC().Truncate(time.Second)
+	expiry := now.Add(24 * time.Hour)
 	account := seedAccount(t, pool)
 	handler := NewHandler(svc)
 	router := chi.NewRouter()
@@ -28,6 +31,35 @@ func TestAdminGrantHTTP(t *testing.T) {
 		r.Post("/v1/admin/users/{account_id}/pro/grants", handler.AdminGrant)
 		r.Post("/v1/admin/users/{account_id}/pro/grants/{grant_id}/revoke", handler.AdminRevokeGrant)
 	})
+	// Keep one signed-in session throughout. A complimentary grant can be
+	// restored while both checkout and store purchases are unavailable.
+	const secret = "gold-session-test-only"
+	router.With(auth.RequireSession(secret)).Get("/v1/web-pro", handler.Status)
+	token, err := auth.SignSession(secret, account, uuid.NewString(), "google", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGold := func(want string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/v1/web-pro", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		var status Status
+		if res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-store" ||
+			json.Unmarshal(res.Body.Bytes(), &status) != nil || status.Status != want ||
+			status.PaidExpiresAt != nil || status.StoreReady || status.CheckoutReady || status.CheckoutHosts == nil {
+			t.Fatalf("expected %s membership without billing, got %d %s", want, res.Code, res.Body.String())
+		}
+		err := gold.Require(t.Context(), pool, account)
+		if want == "active" {
+			if err != nil || status.SubscriptionExpiresAt == nil || !status.SubscriptionExpiresAt.Equal(expiry) {
+				t.Fatalf("expected active grant through %v, got %+v, %v", expiry, status, err)
+			}
+		} else if !errors.Is(err, gold.ErrRequired) || status.SubscriptionExpiresAt != nil {
+			t.Fatalf("unexpected Gold access: %+v, %v", status, err)
+		}
+	}
 	request := func(suffix, auth, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/admin/users/"+account+"/pro/grants"+suffix, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+auth)
@@ -36,7 +68,7 @@ func TestAdminGrantHTTP(t *testing.T) {
 		return res
 	}
 	grantID := uuid.NewString()
-	grantBody := `{"operation_id":"` + grantID + `","expires_at":"2027-02-05T12:00:00Z","reason":"Courtesy"}`
+	grantBody := `{"operation_id":"` + grantID + `","expires_at":"` + expiry.Format(time.RFC3339) + `","reason":"Courtesy"}`
 	revokeURL := "/" + grantID + "/revoke"
 	revokeBody := `{"operation_id":"` + uuid.NewString() + `","reason":"Courtesy ended"}`
 	for _, route := range []string{"", revokeURL} {
@@ -47,18 +79,29 @@ func TestAdminGrantHTTP(t *testing.T) {
 	if res := request("", key, grantBody+` {}`); res.Code != 400 || res.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("malformed grant request = %d %s", res.Code, res.Body.String())
 	}
-	if res := request("", key, strings.Replace(grantBody, "2027-02-05", "2027-01-25", 1)); res.Code != 400 || !strings.Contains(res.Body.String(), "manual_grant_invalid") {
+	past := strings.Replace(grantBody, expiry.Format(time.RFC3339), now.Add(-time.Hour).Format(time.RFC3339), 1)
+	if res := request("", key, past); res.Code != 400 || !strings.Contains(res.Body.String(), "manual_grant_invalid") {
 		t.Fatalf("past expiry = %d %s", res.Code, res.Body.String())
 	}
 	if res := request("", key, grantBody); res.Code != 200 || res.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("grant request = %d %s", res.Code, res.Body.String())
 	}
+	checkGold("active")
 	if res := request(revokeURL, key, revokeBody); res.Code != 200 {
 		t.Fatalf("revoke request = %d %s", res.Code, res.Body.String())
 	}
+	checkGold("trial")
+	// A fresh operation may restore the same expiry. A delayed retry of
+	// the original revocation must never cancel this replacement grant.
+	replacement := strings.Replace(grantBody, grantID, uuid.NewString(), 1)
+	if res := request("", key, replacement); res.Code != http.StatusOK {
+		t.Fatalf("replacement grant = %d %s", res.Code, res.Body.String())
+	}
+	checkGold("active")
 	res := request(revokeURL, key, revokeBody)
 	var retry ManualGrantResult
 	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &retry) != nil || !retry.Duplicate || retry.Grant.ID != grantID || retry.Grant.RevokedAt == nil {
 		t.Fatalf("revoke retry = %d %s", res.Code, res.Body.String())
 	}
+	checkGold("active")
 }

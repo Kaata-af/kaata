@@ -23,7 +23,7 @@ const paid: ProStatus = {
 
 const titles = { en: "Kaata Gold", fa: "کاتا گولد", ps: "کاټه ګولډ" };
 
-async function checkScreen(locale: keyof typeof titles) {
+async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
   const hooks = uiHooks();
   const runtime = (type: any, props: any) =>
     typeof type === "function" ? type(props) : jsx(type, props);
@@ -31,12 +31,14 @@ async function checkScreen(locale: keyof typeof titles) {
   const c = copy.proCopy();
   const account = "account-a";
   let current: ProStatus = trial;
-  let eligible = false,
-    offline = false,
+  let availability = "unsupported";
+  let offline = false,
+    orderOffline = false,
     expired = false,
     failPayment = false;
   let foreground = (_state: string) => {};
   let reads = 0;
+  let orderReads = 0;
   const payments: any[] = [];
   const hold = deferred<void>();
   const screen = compileUI("../../app/pro", {
@@ -52,7 +54,7 @@ async function checkScreen(locale: keyof typeof titles) {
           return { remove: () => {} };
         },
       },
-      Platform: { OS: "ios" },
+      Platform: { OS: os },
       Pressable: "Pressable",
       ScrollView: "ScrollView",
       View: "View",
@@ -63,7 +65,11 @@ async function checkScreen(locale: keyof typeof titles) {
     "../components/BalanceCardGlass": { BalanceCardGlass: "Glass" },
     "../components/Button": { Button: "Button" },
     "../components/SettingsScreen": { ScreenHeader: "Header" },
-    "../lib/auth": { captureCurrentSession: async () => ({ accountId: account }) },
+    "../lib/auth": {
+      captureCurrentSession: async () => ({ accountId: account }),
+      getSessionUser: async () => ({ email: "user@example.invalid" }),
+      applyForCurrentSession: async (_session: unknown, fn: () => Promise<void>) => fn(),
+    },
     "../lib/colors": { colors: {} },
     "../lib/direction": {
       useIsRTL: () => locale !== "en",
@@ -74,22 +80,32 @@ async function checkScreen(locale: keyof typeof titles) {
     "../lib/format": { formatAmount: String, formatDate: () => "tomorrow" },
     "../lib/pro-copy": copy,
     "../lib/pro": {
-      usePro: () => ({ account, status: current, active: current.status === "active" }),
+      usePro: () => ({
+        account,
+        status: current,
+        active: current.status === "active",
+        until: Date.parse(current.subscription_expires_at ?? "") || 0,
+        unavailable: offline,
+      }),
       refreshPro: async () => {
         reads++;
         return offline ? null : current;
       },
     },
     "../lib/pro-checkout": {
-      canCheckout: async () => eligible,
-      pendingOrder: async () => ({
-        status: "pending",
-        order_id: id,
-        plan_id: "web_pro_yearly",
-        amount_minor: 200000,
-        checkout_url: expired ? undefined : "https://developers.hesab.com/",
-        can_start_new_checkout: expired,
-      }),
+      checkoutAvailability: async () => availability,
+      pendingOrder: async () => {
+        orderReads++;
+        if (orderOffline) throw Error("offline");
+        return {
+          status: "pending",
+          order_id: id,
+          plan_id: "web_pro_yearly",
+          amount_minor: 200000,
+          checkout_url: expired ? undefined : "https://developers.hesab.com/",
+          can_start_new_checkout: expired,
+        };
+      },
       payWithHesabPay: async (_session: unknown, displayed: ProStatus, selection: any) => {
         assert.equal(displayed, current);
         payments.push(selection);
@@ -122,12 +138,14 @@ async function checkScreen(locale: keyof typeof titles) {
       assert.ok(feature && contains(feature));
     }
     assert.ok(c.signIn.includes(titles[locale]));
-    for (const label of [c.attach, c.extend, c.checked, c.noBilling]) {
+    for (const label of [c.attach, c.extend, c.checked, c.checkAccount]) {
       assert.ok(label.includes(titles[locale].split(" ")[1]), label);
     }
     assert.ok(find(c.checking)?.loading);
     await flush();
-    assert.ok(contains(c.noBilling));
+    const unsupported = os === "ios" ? c.appleUnavailable : c.playUnavailable;
+    assert.ok(contains(unsupported));
+    assert.ok(contains("user@example.invalid") && contains(c.freePlan));
     assert.ok(!find(c.pay));
     assert.equal(find(c.refresh)?.variant, "primary");
     press(c.refresh);
@@ -135,12 +153,21 @@ async function checkScreen(locale: keyof typeof titles) {
     await flush();
     assert.equal(reads, 2, "one initial load and one manual refresh");
     assert.equal(result(), c.free);
+    availability = "unverified";
+    press(c.refresh);
+    await flush();
+    assert.ok(contains(c.storeUnknown) && !contains(unsupported) && !find(c.pay));
+    current = { ...trial, checkout_ready: false };
+    availability = "available";
+    press(c.refresh);
+    await flush();
+    assert.ok(contains(c.unavailable) && !find(c.pay));
+    current = trial;
     offline = true;
     press(c.refresh);
     await flush();
     assert.equal(result(), c.error);
     offline = false;
-    eligible = true;
     press(c.tryAgain);
     await flush();
     assert.equal(find(c.pay)?.variant, "primary");
@@ -165,6 +192,7 @@ async function checkScreen(locale: keyof typeof titles) {
     press(c.refresh);
     await flush();
     assert.ok(!find(c.pay) && !find(c.resume));
+    assert.equal(result(), c.expired);
     press(c.confirm);
     hooks.render();
     failPayment = true;
@@ -180,12 +208,50 @@ async function checkScreen(locale: keyof typeof titles) {
     press(c.refresh);
     await flush();
     assert.equal(result(), c.checked);
-    eligible = false;
+    availability = "unsupported";
     foreground("background");
     foreground("active");
     await flush();
     assert.ok(!find(c.extend));
     assert.ok(contains(c.active + " tomorrow"));
+    current = pending;
+    press(c.refresh);
+    await flush();
+    assert.ok(contains(unsupported) && contains(c.expired));
+    assert.ok(!find(c.resume) && !find(c.confirm) && !find(c.pay));
+    orderOffline = true;
+    press(c.refresh);
+    await flush();
+    assert.equal(result(), c.pendingCheck);
+    const granted = { ...paid, paid_expires_at: null, pending_order_id: id };
+    const beforeGrant = orderReads;
+    current = granted;
+    press(c.refresh);
+    await flush();
+    assert.ok(contains(c.activePlan) && contains(c.complimentary));
+    assert.ok(!contains(c.pendingCheck) && !contains(c.pending) && !contains(unsupported));
+    assert.ok(!find(c.pay) && !find(c.confirm) && !find(c.resume));
+    availability = "available";
+    orderOffline = false;
+    expired = false;
+    press(c.refresh);
+    await flush();
+    assert.ok(contains(c.complimentary) && !find(c.resume) && !find(c.extend));
+    assert.equal(orderReads, beforeGrant, "a grant does not wait on an abandoned checkout");
+    current = trial;
+    await flush();
+    assert.ok(contains(c.freePlan) && find(c.pay));
+    offline = true;
+    press(c.refresh);
+    await flush();
+    assert.equal(result(), c.error);
+    offline = false;
+    current = granted;
+    await flush();
+    assert.ok(
+      contains(c.activePlan) && !contains(c.error),
+      "restored access clears an older error",
+    );
     press(c.refresh);
   } finally {
     hooks.unmount();
@@ -194,7 +260,11 @@ async function checkScreen(locale: keyof typeof titles) {
   }
 }
 
-void Promise.all((["en", "fa", "ps"] as const).map(checkScreen))
+void Promise.all(
+  (["en", "fa", "ps"] as const).flatMap((lang) =>
+    (["ios", "android"] as const).map((os) => checkScreen(lang, os)),
+  ),
+)
   .then(() => console.log("PASS Kaata Gold screen in English, Dari and Pashto"))
   .catch((error) => {
     console.error(error);
