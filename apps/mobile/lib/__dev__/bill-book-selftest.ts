@@ -811,8 +811,8 @@ function navigationTest() {
 }
 
 function inventoryNavigationTest() {
-  const hooks = uiHooks(),
-    routes: any[] = [];
+  const routes: any[] = [];
+  const copyModule = require("../inventory-copy") as typeof import("../inventory-copy");
   const inventory = {
     ...inventoryView([product], [stockRow]),
     vaultId: vault,
@@ -827,7 +827,6 @@ function inventoryNavigationTest() {
   let reads = 0;
   const runtime = {
     ...shared,
-    react: hooks.react,
     "react-native": { ...native, useWindowDimensions: () => ({ fontScale: 1 }) },
     "../lib/tokens": {
       ...shared["../lib/tokens"],
@@ -846,7 +845,8 @@ function inventoryNavigationTest() {
         return inventory;
       },
     },
-    "../lib/inventory-copy": require("../inventory-copy"),
+    "../lib/inventory-copy": copyModule,
+    "../lib/inventory-preview": require("../inventory-preview"),
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "./SearchKeyboardMotion": { SearchKeyboardFrame: "SearchKeyboardFrame" },
     "./InventoryControls": {
@@ -865,16 +865,6 @@ function inventoryNavigationTest() {
       BalanceCardGlass: "BalanceCardGlass",
     }),
   };
-  const { InventoryPage } = compileUI("../../components/InventoryPage", {
-    ...runtime,
-    "./NewBillButton": compileUI("../../components/NewBillButton", runtime),
-  });
-  const standalone = compileUI("../../app/inventory", {
-    ...runtime,
-    "../components/InventoryControls": runtime["./InventoryControls"],
-    "../components/InventoryPage": { InventoryPage },
-    "../components/SettingsScreen": { ScreenHeader: "ScreenHeader" },
-  });
   const expand = (node: any): any => {
     if (Array.isArray(node)) return node.map(expand);
     if (!node?.props) return node;
@@ -883,21 +873,129 @@ function inventoryNavigationTest() {
       : jsx(node.type, { ...node.props, children: expand(node.props.children) });
   };
   const dock = 94;
-  const render = () =>
-    hooks.render(() =>
-      expand(InventoryPage({ header: jsx("TabHeader", {}), bottomClearance: dock })),
+  const page = () => {
+    const hooks = uiHooks();
+    const { InventoryPage } = compileUI("../../components/InventoryPage", {
+      ...runtime,
+      react: hooks.react,
+      "./NewBillButton": compileUI("../../components/NewBillButton", runtime),
+    });
+    const standalone = compileUI("../../app/inventory", {
+      ...runtime,
+      react: hooks.react,
+      "../components/InventoryControls": runtime["./InventoryControls"],
+      "../components/InventoryPage": { InventoryPage },
+      "../components/SettingsScreen": { ScreenHeader: "ScreenHeader" },
+    });
+    const renderStandalone = () => hooks.render(() => expand(standalone.default()));
+    const render = () =>
+      hooks.render(() =>
+        expand(InventoryPage({ header: jsx("TabHeader", {}), bottomClearance: dock })),
+      );
+    const find = (type: string) => nodes(hooks.tree).find((n) => n.type === type)?.props;
+    const add = () =>
+      nodes(hooks.tree).find((n) => n.props.testID === "inventory-add-product")?.props;
+    const list = (index: number) =>
+      nodes(hooks.tree).filter((n) => n.type === "FlatList")[index].props;
+    return { hooks, render, renderStandalone, find, add, list };
+  };
+
+  const free = page();
+  const copy = inventoryCopy[locale];
+  const example = copyModule.inventoryPreviewCopy[locale];
+  const controls = () => nodes(free.list(0).ListHeaderComponent);
+  const filter = (key: "active" | "low" | "out") => {
+    const control = controls().find(
+      (n) => n.type === "Pressable" && nodes(n).some((child) => child.props.children === copy[key]),
     );
-  const find = (type: string) => nodes(hooks.tree).find((n) => n.type === type)?.props;
-  const add = () =>
-    nodes(hooks.tree).find((n) => n.props.testID === "inventory-add-product")?.props;
-  const list = (index: number) =>
-    nodes(hooks.tree).filter((n) => n.type === "FlatList")[index].props;
-  render();
-  assert.ok(find("Spinner"));
+    assert.ok(control, key);
+    control.props.onPress();
+    free.render();
+    return free.list(0).data as Product[];
+  };
+  const search = (query: string) => {
+    controls()
+      .find((n) => n.type === "ProductSearch")!
+      .props.set(query);
+    free.render();
+    return free.list(0).data as Product[];
+  };
+  const prompt = () =>
+    nodes(free.hooks.tree).find((n) => n.type === "ConfirmDialog" && n.props.visible)?.props;
+  const requestChange = (press: () => void) => {
+    press();
+    free.render();
+    assert.equal(prompt()!.title, example.title);
+    assert.equal(prompt()!.cancelLabel, example.cancel);
+    assert.equal(prompt()!.confirmLabel, example.upgrade);
+    assert.equal(routes.length, 0, "Only explicit confirmation may open Gold");
+    assert.ok(!free.find("ProductEditor") && !free.find("FormField"));
+    prompt()!.onCancel();
+    free.render();
+    assert.ok(!prompt());
+  };
+
+  free.render();
+  assert.ok(free.find("Spinner") && !free.find("FlatList") && !free.add());
+  assert.equal(reads, 0);
   gold.ready = true;
-  render();
-  assert.equal(find("Redirect")!.href, "/pro");
-  assert.equal(reads, 0, "No inventory reads before Gold is confirmed");
+  free.render();
+  assert.ok(free.find("TabHeader") && !free.find("Redirect"));
+  assert.equal(free.list(0).onRefresh, undefined);
+  assert.ok(controls().some((n) => n.props.children === example.preview));
+  const samples: Product[] = free.list(0).data;
+  assert.deepEqual(
+    samples.map((item) => item.name).sort(),
+    [example.rice, example.tea, example.soap].sort(),
+  );
+  assert.ok(samples.every((item) => !item.archived && item.id !== product.id));
+  assert.equal(prompt(), undefined);
+  requestChange(free.add()!.onPress);
+  const low = filter("low");
+  assert.equal(low.length, 1);
+  assert.ok(low[0].on_hand_milli > 0 && low[0].on_hand_milli <= low[0].low_milli);
+  const out = filter("out");
+  assert.equal(out.length, 1);
+  assert.equal(out[0].on_hand_milli, 0);
+  assert.deepEqual(filter("active"), samples);
+  assert.equal(search("not-a-sample-123").length, 0);
+  const sample = samples.find((item) => item.on_hand_milli > item.low_milli)!;
+  assert.deepEqual(search(sample.name), [sample]);
+  free.list(0).renderItem({ item: sample }).props.onPress();
+  free.render();
+  assert.equal(free.find("ScreenHeader")!.title, sample.name);
+  const history: typeof inventory.movements = free.list(1).data;
+  assert.ok(history.every((item) => item.product_id === sample.id));
+  assert.deepEqual(history.map((item) => item.kind).sort(), ["opening", "purchase", "sale"]);
+  assert.equal(
+    history.reduce((sum, item) => sum + item.delta_milli, 0),
+    sample.on_hand_milli,
+  );
+  for (const item of history) {
+    assert.equal(expand(free.list(1).renderItem({ item })).type, "View", "No real bill links");
+  }
+  const detailAction = (label: string) =>
+    nodes(free.list(1).ListHeaderComponent).find(
+      (n) => n.type === "Button" && n.props.label === label,
+    )!.props.onPress;
+  for (const label of [copy.edit, copy.adjust, copy.archive]) {
+    requestChange(detailAction(label));
+    assert.deepEqual(free.list(1).data, history, "Cancelling leaves stock history open");
+    assert.deepEqual(free.list(0).data, [sample], "Cancelling preserves the filtered catalog");
+  }
+  detailAction(copy.edit)();
+  free.render();
+  prompt()!.onConfirm();
+  assert.deepEqual(routes.splice(0), ["/pro"]);
+  free.renderStandalone();
+  assert.ok(free.find("ScreenHeader") && free.find("SafeAreaView") && !free.find("Redirect"));
+  assert.ok(!prompt() && !free.find("ProtectedModal"));
+  assert.ok(controls().some((n) => n.props.children === example.preview));
+  assert.equal(free.add()!.accessibilityLabel, copy.create);
+  assert.equal(reads, 0, "Browsing the preview must never read the user's inventory");
+  free.hooks.unmount();
+
+  const { hooks, render, renderStandalone, find, add, list } = page();
   gold.active = true;
   inventory.unavailable = true;
   render();
@@ -930,7 +1028,7 @@ function inventoryNavigationTest() {
   render();
   assert.ok(!add() && !find("ProductEditor"));
   inventory.canManage = true;
-  hooks.render(() => expand(standalone.default()));
+  renderStandalone();
   assert.ok(find("ScreenHeader") && find("SafeAreaView") && !find("ProductEditor"));
   assert.equal(flattenStyle(add()!.style({ pressed: false })).bottom, 12);
   render();

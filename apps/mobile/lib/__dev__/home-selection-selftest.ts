@@ -1667,11 +1667,24 @@ async function main() {
     true,
     "The single-Kaata dashboard remains available without Gold",
   );
-  bar()!.props.onSelect("inventory");
+  const expectInventory = () => {
+    assert.equal(bar()?.props.active, "inventory");
+    const page = homeNodes().find((n) => n.type === "InventoryPage");
+    assert.ok(page, "Both sample and live inventory use the same embedded tab");
+    assert.equal(page.props.bottomClearance, 74);
+    assert.ok(nodes(page.props.header).some((n) => n.props.testID === "kaata-switcher"));
+    assert.equal(navigations.length, 0, "Opening Inventory never pushes an upgrade screen");
+    return page;
+  };
+  showTab("inventory");
+  const preview = expectInventory();
+  bell(preview.props.header)!.props.onPress();
   render();
-  assert.equal(navigations.pop(), "/pro");
-  assert.equal(bar()!.props.active, "dashboard", "Gold upsell keeps the current tab selected");
-  assert.ok(!homeNodes().some((n) => n.type === "InventoryPage"));
+  assert.equal(bar(), undefined);
+  assert.ok(homeNodes().some((n) => n.type === "FullInbox"));
+  modeBack().props.onPress();
+  render();
+  expectInventory();
   assert.equal(bar()!.props.showTransactions, true);
   showTab("transactions");
   assert.ok(
@@ -1695,22 +1708,23 @@ async function main() {
   );
   assert.ok(!homeNodes().some((n) => n.type === "CashBookPage"));
   showTab("inventory");
-  const inventory = homeNodes().find((n) => n.type === "InventoryPage")!;
-  assert.ok(inventory, "Gold opens inventory in place even without transaction access");
-  assert.equal(inventory.props.bottomClearance, 74);
-  assert.ok(nodes(inventory.props.header).some((n) => n.props.testID === "kaata-switcher"));
-  assert.equal(navigations.length, 0);
+  const inventory = expectInventory();
   bell(inventory.props.header)!.props.onPress();
   render();
   assert.equal(bar(), undefined);
   assert.ok(homeNodes().some((n) => n.type === "FullInbox"));
-  modeBack().props.onPress();
+  const hardwareBack = () => [...backHandlers][0]();
+  assert.equal(hardwareBack(), true, "Back restores the tab that opened the inbox");
   render();
-  assert.equal(bar()?.props.active, "inventory", "Back restores the tab that opened the inbox");
+  expectInventory();
   hasGold = false;
   render();
-  assert.equal(bar()?.props.active, "home", "Losing Gold immediately closes Inventory");
-  assert.ok(!homeNodes().some((n) => n.type === "InventoryPage"));
+  expectInventory();
+  assert.equal(bar()!.props.showTransactions, false, "The preview respects Cash book permissions");
+  assert.equal(hardwareBack(), true, "Back closes the Inventory preview");
+  render();
+  assert.equal(bar()?.props.active, "home");
+  assert.equal(navigations.length, 0);
   hasGold = true;
   transactionAccess = true;
   render();
@@ -3686,7 +3700,7 @@ async function main() {
     "Late row callbacks and reads cannot update unmounted Home",
   );
   console.log(
-    "PASS home selection: keyboard-first Back, idle search clearing, searched-contact/profile return and exit timer guards, inline Friends ordering and search, account/blur/filter/selection/duplicate guards, no-book QR access, one mixed list and simultaneous totals, settled accounts disclosure/search/scoped selection, full-source currency classification, direction labels, stable customer keys, native pull-to-refresh, scoped scroll restoration, instant financial totals without per-tap reads, coherent background snapshots, stale vault/account reads, settings-only mesh leases, tab and inbox returns, Gold Inventory and Cash book access, inline search, customer drafts, device contact matching, compact filters, query counts and unique direction-filter counts opposite Clear in LTR/RTL, scoped select-all, search/group preservation, confirmation, duplicate/stale guards, cleanup",
+    "PASS home selection: keyboard-first Back, idle search clearing, searched-contact/profile return and exit timer guards, inline Friends ordering and search, account/blur/filter/selection/duplicate guards, no-book QR access, one mixed list and simultaneous totals, settled accounts disclosure/search/scoped selection, full-source currency classification, direction labels, stable customer keys, native pull-to-refresh, scoped scroll restoration, instant financial totals without per-tap reads, coherent background snapshots, stale vault/account reads, settings-only mesh leases, tab and inbox returns, sample and Gold Inventory, Cash book access, inline search, customer drafts, device contact matching, compact filters, query counts and unique direction-filter counts opposite Clear in LTR/RTL, scoped select-all, search/group preservation, confirmation, duplicate/stale guards, cleanup",
   );
 }
 void main();

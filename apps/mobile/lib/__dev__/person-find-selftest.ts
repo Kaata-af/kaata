@@ -3294,13 +3294,14 @@ async function main() {
   dirty = true;
   await flush();
   retainedTab("transactions");
+  settleHomeCommit();
   assert.equal(find("HomeTabBar")!.props.showTransactions, false);
+  assert.equal(find("HomeTabBar")!.props.active, "home");
   retainedTab("inventory");
-  assert.deepEqual(
-    routes.splice(0),
-    ["/pro"],
-    "A retained inventory button reads current Gold status",
-  );
+  settleHomeCommit();
+  assert.equal(find("HomeTabBar")!.props.active, "inventory");
+  assert.ok(find("InventoryPage"), "Inventory stays available without Gold or Cash book access");
+  assert.equal(routes.length, 0, "A retained tab action opens the preview without a redirect");
   goTo("search");
   const add = newCustomer()!.props.onPress;
   const pick = find("DeviceContactResults")!.props.onPick;
@@ -3328,15 +3329,23 @@ async function main() {
     "A role downgrade cancels stale writes including an in-flight Add",
   );
 
-  fixture(home, "owner");
-  limitedBook = true;
-  await flush();
-  assert.equal(find("HomeTabBar")!.props.showDashboard, false);
-  assert.equal(find("HomeTabBar")!.props.showTransactions, false);
-  find("HomeTabBar")!.props.onSelect("inventory");
-  settleHomeCommit();
-  assert.equal(find("InventoryPage"), undefined);
-  assert.equal(find("HomeTabBar")!.props.active, "home");
+  for (const gold of [false, true]) {
+    fixture(home, "owner");
+    goldActive = gold;
+    limitedBook = true;
+    await flush();
+    assert.equal(find("HomeTabBar")!.props.showDashboard, false);
+    assert.equal(find("HomeTabBar")!.props.showTransactions, false);
+    find("HomeTabBar")!.props.onSelect("inventory");
+    settleHomeCommit();
+    assert.equal(
+      find("InventoryPage"),
+      undefined,
+      "Limited books cannot open either Inventory view",
+    );
+    assert.equal(find("HomeTabBar")!.props.active, "home");
+    assert.equal(routes.length, 0);
+  }
 
   fixture(home, "owner");
   await flush();

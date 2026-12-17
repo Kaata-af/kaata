@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { billBookCopy } from "../bill-book-copy";
 import type { LocaleCode } from "../i18n";
-import { inventoryCopy, inventoryHomeCopy } from "../inventory-copy";
+import { inventoryCopy, inventoryHomeCopy, inventoryPreviewCopy } from "../inventory-copy";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const videoURL = "https://www.youtube.com/watch?v=_QmnfAnOM4s";
@@ -88,7 +88,9 @@ async function exerciseGuide(locale: LocaleCode) {
   }
   assert.ok(label("guide.search.body").includes(findAdd));
   assert.ok(label("guide.navigation.body").includes(inventoryHomeCopy[locale].title));
-  assert.ok(label("guide.inventory.body").includes(inventoryCopy[locale].create));
+  const inventoryHelp = label("guide.inventory.body");
+  assert.ok(inventoryHelp.includes(inventoryPreviewCopy[locale].preview));
+  assert.ok(inventoryHelp.includes(inventoryCopy[locale].create));
   assert.ok(label("guide.bill.body").includes(billBookCopy[locale].create));
   assert.equal(header.props.title, label("menu.help"));
   assert.equal(header.props.backLabel, label("common.back"));

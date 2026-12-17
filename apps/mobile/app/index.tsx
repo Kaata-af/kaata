@@ -412,12 +412,11 @@ export default function HomeScreen() {
     // Keep the old data hidden until both the identity and access check match.
     if (!currentVaultScope) return;
     if (
-      (tab === "dashboard" && !fullBook) ||
-      (tab === "inventory" && (!fullBook || (gold.ready && !gold.active))) ||
+      ((tab === "dashboard" || tab === "inventory") && !fullBook) ||
       (tab === "transactions" && (!fullBook || canAccessTransactions === false))
     )
       setTab("home");
-  }, [tab, currentVaultScope, fullBook, canAccessTransactions, gold.ready, gold.active]);
+  }, [tab, currentVaultScope, fullBook, canAccessTransactions]);
   // D-ARCHIVED-VAULT-FILTER: the picker and settings sheet consume only
   // non-archived vaults; the archived sub-section (toggle-revealed) reads
   // `archivedVaults`. Two arrays > one array + per-render filter — the
@@ -2415,13 +2414,6 @@ export default function HomeScreen() {
       openProfile();
       return;
     }
-    if (next === "inventory") {
-      if (!actions.current.gold.ready) return;
-      if (!actions.current.gold.active || !hasGold()) {
-        router.push("/pro");
-        return;
-      }
-    }
     if (next === "notifications" && tab !== "notifications") inboxReturn.current = tab;
     if (selecting && next !== "search" && next !== "home") closeSelection();
     setCustomerQuery("");
@@ -2588,8 +2580,7 @@ export default function HomeScreen() {
                 </>
               ) : !ready ||
                 tab === "notifications" ||
-                (tab === "transactions" && canAccessTransactions === null) ||
-                (tab === "inventory" && !gold.ready) ? (
+                (tab === "transactions" && canAccessTransactions === null) ? (
                 <ActivityIndicator color={colors.textDefault} style={styles.body} />
               ) : tab === "transactions" ? (
                 showTransactions ? (
@@ -2611,7 +2602,7 @@ export default function HomeScreen() {
                     bottomClearance={bottomClearance}
                   />
                 ) : null
-              ) : fullBook && gold.active && hasGold() ? (
+              ) : tab === "inventory" && fullBook ? (
                 <InventoryPage
                   key={summaryScopeKey}
                   header={pageHeading(labels.inventory)}

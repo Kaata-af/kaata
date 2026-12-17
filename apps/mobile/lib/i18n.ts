@@ -498,9 +498,9 @@ const en = {
   "guide.cash.title": "Count cash at the end of the day",
   "guide.cash.body":
     "In Cash book, choose the day and currency. Tap “Set opening cash” to enter the starting amount. Use “Cash in” and “Cash out” during the day. Cash payments on bills already count. Tap “Count cash” and enter what’s in the drawer to see any difference. If Cash book is missing, ask the owner for “Income & expenses” access.",
-  "guide.inventory.title": "Add a product",
+  "guide.inventory.title": "Explore inventory and add products",
   "guide.inventory.body":
-    "With Kaata Gold and permission to edit inventory, open Inventory and tap “Add product” at the bottom right. Enter the product name, unit and quantity in stock. Tap “Add product” to save.",
+    "Open Inventory. On the free plan, tap a product in “Sample inventory” to see its stock history. With Kaata Gold and permission to edit, tap “Add product” at the bottom right. Enter the name, unit and quantity in stock, then tap “Add product” to save.",
   "guide.dashboard.title": "Read the dashboard",
   "guide.dashboard.body":
     "Open Dashboard and choose a currency and time period to compare sales and costs. Customer balances show what’s owed today. Reports for a single Kaata are free. With Kaata Gold, select “All Kaatas” to see combined totals.",
@@ -3469,9 +3469,9 @@ const fa: Partial<Record<Key, string>> = {
   "guide.cash.title": "شمارش نقد در پایان روز",
   "guide.cash.body":
     "در «دفتر نقدی» روز و واحد پول را انتخاب کنید. با «ثبت نقد اول روز» مبلغ آغاز روز را بنویسید. در جریان روز از «ورود نقد» و «خروج نقد» استفاده کنید. پول نقد بل‌ها خودکار حساب می‌شود. «شمارش نقد» را بزنید و پول صندوق را وارد کنید تا تفاوت را ببینید. اگر دفتر نقدی را نمی‌بینید، از مالک دسترسی به «دخل و خرچ» بخواهید.",
-  "guide.inventory.title": "افزودن جنس",
+  "guide.inventory.title": "دیدن موجودی و افزودن جنس",
   "guide.inventory.body":
-    "اگر کاتا گولد و اجازهٔ ویرایش موجودی را دارید، «موجودی» را باز کنید و در پایین سمت راست روی «افزودن جنس» بزنید. نام جنس، واحد و مقدار موجود را بنویسید. برای ذخیره دوباره «افزودن جنس» را بزنید.",
+    "«موجودی» را باز کنید. در طرح رایگان «نمونهٔ موجودی» را می‌بینید. روی یک جنس بزنید تا سابقهٔ موجودی آن را ببینید. اگر کاتا گولد و اجازهٔ ویرایش دارید، در پایین سمت راست روی «افزودن جنس» بزنید. نام جنس، واحد و مقدار موجود را بنویسید و برای ذخیره دوباره «افزودن جنس» را بزنید.",
   "guide.dashboard.title": "دیدن گزارش‌های داشبورد",
   "guide.dashboard.body":
     "«داشبورد» را باز کنید و برای مقایسهٔ فروش و مصارف، واحد پول و دورهٔ زمانی را انتخاب کنید. بیلانس مشتریان حساب امروز را نشان می‌دهد. گزارش «این کاتا» رایگان است. با کاتا گولد «همهٔ کاتاها» را انتخاب کنید تا مجموع را ببینید.",
@@ -5985,9 +5985,9 @@ const ps: Record<Key, string> = {
   "guide.cash.title": "د ورځې په پای کې نغدې شمېرل",
   "guide.cash.body":
     "په «د نغدو کتاب» کې ورځ او د پیسو ډول وټاکئ. «د پیل نغدې ثبت کړئ» ووهئ او د ورځې د پیل پیسې ولیکئ. د ورځې په اوږدو کې «نغدې راغلې» او «نغدې ووتلې» وکاروئ. د بېلونو نغدې په خپله حسابېږي. «نغدې وشمېرئ» ووهئ او د صندوق پیسې ولیکئ چې توپیر ووینئ. که د نغدو کتاب نه ښکاري، له خاوند څخه «عاید او لګښتونو» ته لاسرسی وغواړئ.",
-  "guide.inventory.title": "توکی زیاتول",
+  "guide.inventory.title": "د زېرمې کتل او د توکو زیاتول",
   "guide.inventory.body":
-    "که کاټه ګولډ او د توکو د سمون اجازه لرئ، «توکي» پرانیزئ او لاندې ښي اړخ ته «توکی زیاتول» ووهئ. د توکي نوم، واحد او په زېرمه کې شته اندازه ولیکئ. د خوندي کولو لپاره بیا «توکی زیاتول» ووهئ.",
+    "«توکي» پرانیزئ. په وړیا پلان کې «د زېرمې بېلګه» ښکاري. پر یوه توکي ووهئ چې د زېرمې مخینه یې وګورئ. که کاټه ګولډ او د سمون اجازه لرئ، لاندې ښي اړخ ته «توکی زیاتول» ووهئ. نوم، واحد او په زېرمه کې شته اندازه ولیکئ. د خوندي کولو لپاره بیا «توکی زیاتول» ووهئ.",
   "guide.dashboard.title": "د ډشبورډ راپورونه کتل",
   "guide.dashboard.body":
     "«ډشبورډ» پرانیزئ او د پلور او لګښتونو د پرتله کولو لپاره د پیسو ډول او موده وټاکئ. د پېرودونکو حسابونه د نن ورځې پاتې پیسې ښيي. د «دا کاټه» راپور وړیا دی. له کاټه ګولډ سره «ټولې کاټې» وټاکئ چې ټولیز حساب ووینئ.",

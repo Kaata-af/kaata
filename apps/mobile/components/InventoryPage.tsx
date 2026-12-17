@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Redirect, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
@@ -41,7 +41,8 @@ import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
 import { usePro } from "../lib/pro";
-import { inventoryCopy } from "../lib/inventory-copy";
+import { inventoryCopy, inventoryPreviewCopy } from "../lib/inventory-copy";
+import { inventoryPreview } from "../lib/inventory-preview";
 import {
   formatQuantity,
   parseQuantity,
@@ -67,19 +68,38 @@ type InventoryPageProps = { header: ReactNode; bottomClearance: number };
 
 export function InventoryPage(props: InventoryPageProps) {
   const gold = usePro();
-  if (!gold.ready) return <ActivityIndicator style={s.grow} color={colors.textDefault} />;
-  if (!gold.active) return <Redirect href="/pro" />;
-  return <InventoryBook key={gold.account} {...props} />;
+  if (!gold.ready)
+    return (
+      <View style={s.page}>
+        {props.header}
+        <ActivityIndicator style={s.grow} color={colors.textDefault} />
+      </View>
+    );
+  // Only the paid branch mounts the live data hook. Changing membership
+  // unmounts any open editor, product sheet or sample prompt with its source.
+  return gold.active ? (
+    <LiveInventory key={gold.account} {...props} />
+  ) : (
+    <InventoryBook key={gold.account} {...props} />
+  );
 }
 
-function InventoryBook({ header, bottomClearance }: InventoryPageProps) {
+function LiveInventory(props: InventoryPageProps) {
   const inventory = useInventory();
+  return <InventoryBook {...props} inventory={inventory} />;
+}
+
+function InventoryBook({
+  header,
+  bottomClearance,
+  inventory,
+}: InventoryPageProps & { inventory?: Inventory }) {
   const rtl = useIsRTL();
   const copy = inventoryCopy[getLocale()];
   return (
     <View style={s.page}>
       {header}
-      {inventory.unavailable || (inventory.failed && !inventory.ready) ? (
+      {inventory && (inventory.unavailable || (inventory.failed && !inventory.ready)) ? (
         <View style={[s.grow, { paddingBottom: bottomClearance }]}>
           <EmptyState
             title={inventory.unavailable ? copy.unavailable : copy.failed}
@@ -93,11 +113,11 @@ function InventoryBook({ header, bottomClearance }: InventoryPageProps) {
             }
           />
         </View>
-      ) : inventory.ready && inventory.vaultId ? (
+      ) : !inventory || (inventory.ready && inventory.vaultId) ? (
         <SearchKeyboardFrame style={s.grow} avoidAndroidKeyboard>
           <View style={s.grow}>
             <Catalog
-              key={inventory.vaultId}
+              key={inventory?.vaultId ?? "preview"}
               inventory={inventory}
               bottomClearance={bottomClearance}
             />
@@ -114,10 +134,18 @@ function Catalog({
   inventory,
   bottomClearance,
 }: {
-  inventory: Inventory;
+  inventory?: Inventory;
   bottomClearance: number;
 }) {
-  const { products, records, canManage } = inventory;
+  const locale = getLocale();
+  const preview = inventoryPreviewCopy[locale];
+  const { products, movements } = useMemo(
+    () => inventory ?? inventoryPreview(locale),
+    [inventory, locale],
+  );
+  const records = inventory?.records ?? [];
+  const canManage = inventory?.canManage ?? false;
+  const showAdd = !inventory || canManage;
   const router = useRouter();
   const rtl = useIsRTL(),
     dir = textDir(rtl);
@@ -130,6 +158,7 @@ function Catalog({
     if (!canManage) setCreate(false);
   }, [canManage]);
   const [open, setOpen] = useState<string | null>(null);
+  const [upgrade, setUpgrade] = useState(false);
   const [review, setReview] = useState(false);
   const { fontScale } = useWindowDimensions();
   const list = useRef<FlatList<Product>>(null);
@@ -153,22 +182,49 @@ function Catalog({
   }, [products]);
   const visible = useMemo(() => productSearch(groups[filter], query), [groups, filter, query]);
   const problems = records.filter(stockProblem);
-  const transactionIssue = inventory.movements.some(
+  const transactionIssue = movements.some(
     (m) =>
       (m.kind === "sale" || m.kind === "purchase") &&
       (m.status === "blocked" || m.status === "conflict"),
   );
   const waiting =
     records.some((row) => row.status === "pending") ||
-    inventory.movements.some((m) => m.status === "pending");
+    movements.some((m) => m.status === "pending");
+  // Present inside the current native sheet when a product is open. Cancel
+  // leaves the selected filter, search and product exactly as they were.
+  const prompt = !inventory && (
+    <ConfirmDialog
+      visible={upgrade}
+      title={preview.title}
+      description={preview.message}
+      confirmLabel={preview.upgrade}
+      cancelLabel={preview.cancel}
+      stacked
+      onCancel={() => setUpgrade(false)}
+      onConfirm={() => {
+        setUpgrade(false);
+        setOpen(null);
+        router.push("/pro");
+      }}
+    />
+  );
   const header = (
     <View style={local.stack}>
+      {!inventory && (
+        <View testID="inventory-preview" style={[local.preview, rowDir(rtl)]}>
+          <Ionicons name="cube-outline" size={22} color={colors.textSubtle} />
+          <View style={s.grow}>
+            <Text style={[s.title, dir]}>{preview.preview}</Text>
+            <Text style={[s.hint, dir]}>{preview.hint}</Text>
+          </View>
+        </View>
+      )}
       {waiting && (
         <Text style={[s.hint, dir, local.center]}>
-          {inventory.onlineAccount ? tx.pending : tx.local}
+          {inventory?.onlineAccount ? tx.pending : tx.local}
         </Text>
       )}
-      {inventory.failed && <Text style={[s.warn, dir]}>{tx.syncFailed}</Text>}
+      {inventory?.failed && <Text style={[s.warn, dir]}>{tx.syncFailed}</Text>}
       {!!problems.length && (
         <Pressable
           style={s.banner}
@@ -184,7 +240,7 @@ function Catalog({
           <Text style={[s.hint, dir]}>{copy.reviewHint}</Text>
         </Pressable>
       )}
-      {inventory.canAccessTransactions && transactionIssue && (
+      {inventory?.canAccessTransactions && transactionIssue && (
         <Button
           variant="secondary"
           label={tx.title + " · " + tx.review}
@@ -249,7 +305,7 @@ function Catalog({
       )}
     </View>
   );
-  const listClearance = bottomClearance + (canManage ? FLOATING_ADD_CLEARANCE : 0);
+  const listClearance = bottomClearance + (showAdd ? FLOATING_ADD_CLEARANCE : 0);
   return (
     <>
       <FlatList
@@ -257,8 +313,8 @@ function Catalog({
         data={visible}
         keyExtractor={(item) => item.id}
         ListHeaderComponent={header}
-        refreshing={inventory.refreshing}
-        onRefresh={inventory.refresh}
+        refreshing={inventory?.refreshing}
+        onRefresh={inventory?.refresh}
         contentContainerStyle={[s.form, { paddingBottom: listClearance + space.lg }]}
         scrollIndicatorInsets={{ bottom: listClearance }}
         keyboardShouldPersistTaps="handled"
@@ -298,7 +354,7 @@ function Catalog({
             }}
             style={({ pressed }) => [s.row, rowDir(rtl), pressed && s.pressed]}
           >
-            <ProductLabel product={item} online={inventory.onlineAccount} />
+            <ProductLabel product={item} online={inventory?.onlineAccount ?? false} />
             <Ionicons
               name={rtl ? "chevron-back" : "chevron-forward"}
               size={18}
@@ -307,18 +363,19 @@ function Catalog({
           </Pressable>
         )}
       />
-      {canManage && (
+      {showAdd && (
         <FloatingAddButton
           testID="inventory-add-product"
           label={copy.create}
           bottomClearance={bottomClearance}
           onPress={() => {
             Keyboard.dismiss();
-            setCreate(true);
+            if (inventory) setCreate(true);
+            else setUpgrade(true);
           }}
         />
       )}
-      {canManage && create && (
+      {inventory && canManage && create && (
         <ProductEditor
           inventory={inventory}
           close={(saved) => {
@@ -330,15 +387,23 @@ function Catalog({
           }}
         />
       )}
-      {active && (
+      {active ? (
         <ProductDetails
           key={active.id}
           product={active}
           inventory={inventory}
+          movements={movements}
+          requestUpgrade={() => setUpgrade(true)}
           close={() => setOpen(null)}
-        />
+        >
+          {prompt}
+        </ProductDetails>
+      ) : (
+        prompt
       )}
-      {review && <Review inventory={inventory} rows={problems} close={() => setReview(false)} />}
+      {inventory && review && (
+        <Review inventory={inventory} rows={problems} close={() => setReview(false)} />
+      )}
     </>
   );
 }
@@ -346,10 +411,16 @@ function Catalog({
 function ProductDetails({
   product,
   inventory,
+  movements,
+  requestUpgrade,
+  children,
   close,
 }: {
   product: Product;
-  inventory: Inventory;
+  inventory?: Inventory;
+  movements: Movement[];
+  requestUpgrade: () => void;
+  children: ReactNode;
   close: () => void;
 }) {
   const router = useRouter();
@@ -364,15 +435,15 @@ function ProductDetails({
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const history = useMemo(
-    () => inventory.movements.filter((m) => m.product_id === product.id),
-    [inventory.movements, product.id],
+    () => movements.filter((m) => m.product_id === product.id),
+    [movements, product.id],
   );
   const current = useRef(inventory);
   current.current = inventory;
   const openBill = (movement: Movement) => {
     if (
       saving.current ||
-      !current.current.canAccessTransactions ||
+      !current.current?.canAccessTransactions ||
       !current.current.movements.some(
         (row) => row.bill && row.id === movement.id && row.product_id === product.id,
       )
@@ -382,10 +453,10 @@ function ProductDetails({
     router.push({ pathname: "/bill-book", params: { id: movement.id } });
   };
   const level = stockLevel(product);
-  const manage = inventory.canManage && !stockProblem(product);
+  const manage = !inventory || (inventory.canManage && !stockProblem(product));
   const action = product.archived ? copy.restore : copy.archive;
   const archiveAction = async () => {
-    if (!archive || saving.current || !manage) return;
+    if (!inventory || !archive || saving.current || !manage) return;
     saving.current = true;
     setBusy(true);
     setArchive(null);
@@ -400,12 +471,14 @@ function ProductDetails({
       saving.current = false;
     }
   };
-  const sync = statusText(product.status, inventory.onlineAccount);
+  const sync = statusText(product.status, inventory?.onlineAccount ?? false);
   const header = (
     <View style={local.stack}>
       <View style={[local.card, local.hero]}>
         <BalanceCardGlass tone={product.on_hand_milli <= 0 ? "pay" : "collect"} />
-        <Text style={[s.title, dir]}>{product.name}</Text>
+        <Text style={[s.title, dir]}>
+          {inventory ? product.name : inventoryPreviewCopy[getLocale()].preview}
+        </Text>
         <Text
           style={[typography.display, dir, product.on_hand_milli <= 0 ? local.red : local.green]}
         >
@@ -425,7 +498,11 @@ function ProductDetails({
         <View style={[local.actions, rowDir(rtl)]}>
           {!product.archived && (
             <View style={local.action}>
-              <Button label={copy.adjust} disabled={busy} onPress={() => setAdjust(true)} />
+              <Button
+                label={copy.adjust}
+                disabled={busy}
+                onPress={inventory ? () => setAdjust(true) : requestUpgrade}
+              />
             </View>
           )}
           <View style={local.action}>
@@ -433,7 +510,7 @@ function ProductDetails({
               label={copy.edit}
               disabled={busy}
               variant="secondary"
-              onPress={() => setEditor(product)}
+              onPress={inventory ? () => setEditor(product) : requestUpgrade}
             />
           </View>
         </View>
@@ -445,7 +522,7 @@ function ProductDetails({
           label={action}
           disabled={busy}
           icon={product.archived ? "refresh-outline" : "archive-outline"}
-          onPress={() => setArchive(product)}
+          onPress={inventory ? () => setArchive(product) : requestUpgrade}
         />
       )}
       <Text style={[s.title, dir]}>{copy.history}</Text>
@@ -466,8 +543,8 @@ function ProductDetails({
           keyExtractor={(m) => m.kind + ":" + m.id}
           ListHeaderComponent={header}
           contentContainerStyle={s.form}
-          onRefresh={inventory.refresh}
-          refreshing={inventory.refreshing}
+          onRefresh={inventory?.refresh}
+          refreshing={inventory?.refreshing}
           ListEmptyComponent={
             <Text style={[s.hint, dir]}>{copy.opening + "  " + units(product, 0)}</Text>
           }
@@ -475,30 +552,34 @@ function ProductDetails({
             <MovementRow
               movement={item}
               product={product}
-              online={inventory.onlineAccount}
+              online={inventory?.onlineAccount ?? false}
               openBill={
-                item.bill && inventory.canAccessTransactions && !busy
+                item.bill && inventory?.canAccessTransactions && !busy
                   ? () => openBill(item)
                   : undefined
               }
             />
           )}
         />
-        {editor && (
+        {inventory && editor && (
           <ProductEditor inventory={inventory} original={editor} close={() => setEditor(null)} />
         )}
-        {adjust && (
+        {inventory && adjust && (
           <Adjust inventory={inventory} product={product} close={() => setAdjust(false)} />
         )}
-        <ConfirmDialog
-          visible={!!archive}
-          title={action}
-          description={product.archived ? product.name : copy.archiveHint}
-          confirmLabel={action}
-          destructive={!product.archived}
-          onCancel={() => setArchive(null)}
-          onConfirm={archiveAction}
-        />
+        {inventory ? (
+          <ConfirmDialog
+            visible={!!archive}
+            title={action}
+            description={product.archived ? product.name : copy.archiveHint}
+            confirmLabel={action}
+            destructive={!product.archived}
+            onCancel={() => setArchive(null)}
+            onConfirm={archiveAction}
+          />
+        ) : (
+          children
+        )}
       </SheetSurface>
     </ProtectedModal>
   );
@@ -879,6 +960,7 @@ function RecordInfo({ row, inventory }: { row: InventoryRecord; inventory: Inven
 
 const local = StyleSheet.create({
   stack: { gap: space.md },
+  preview: { alignItems: "center", gap: space.md, paddingHorizontal: space.xs },
   card: {
     borderWidth: 1,
     borderColor: colors.borderBalanceGlass,

@@ -29,6 +29,8 @@ export function ConfirmDialog(props: {
   description?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** Keep longer localized actions readable on narrow screens. */
+  stacked?: boolean;
   // Phase 4.1: optional third action. When present, appears between Cancel
   // and Confirm in the footer. Used by the "different account on this
   // phone?" prompt to surface a destructive "wipe & start fresh" option
@@ -100,7 +102,7 @@ export function ConfirmDialog(props: {
             ) : null}
           </View>
 
-          <View style={[styles.footer, rowDir(isRTL)]}>
+          <View style={[styles.footer, props.stacked ? styles.stacked : rowDir(isRTL)]}>
             <Pressable
               onPress={props.onCancel}
               accessibilityRole="button"
@@ -205,6 +207,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
     color: colors.textSubtle,
   },
+  stacked: { flexDirection: "column-reverse" },
   footer: {
     flexDirection: "row",
     justifyContent: "flex-end",
