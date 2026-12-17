@@ -410,6 +410,7 @@ const screen = load<{ AuthScreen: (props: AuthScreenProps) => unknown }>(
     "../../components/GoogleGIcon": { GoogleGIcon: "Google" },
     "../../components/NinjaIcon": { NinjaIcon: "Ninja" },
     "../../components/ConfirmDialog": { ConfirmDialog: "Dialog" },
+    "../../lib/sign-in-destination": require("../sign-in-destination"),
     "../../lib/recovery": { recoverAllVaults: async () => ({ recovered: [], failed: [] }) },
     "../../lib/account-rules": load("../account-rules", {
       "./digits": require("../digits"),

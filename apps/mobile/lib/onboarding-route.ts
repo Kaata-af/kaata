@@ -26,20 +26,19 @@ export function pickInitialRoute(args: {
   /** Legacy field name: true for recognized Dari or Pashto devices. */
   deviceIsPersian: boolean;
   accountId: string | null;
-  restoreSkipped: boolean;
+  restoreAccountId?: string | null;
   cancelledDeletionAccountId?: string | null;
 }): InitialRoute {
-  if (args.accountId && args.cancelledDeletionAccountId === args.accountId)
-    return "onboarding/restore";
-  if (args.hasOnboarded) return "index";
-  // The restore gate remains between authentication and profile. A calendar
-  // choice is a device preference, so returning to it never clears identity
-  // or the pending invitation/restore intent.
+  // Recovery can create a self row before the first book is complete.
   if (
     args.accountId &&
-    !args.restoreSkipped &&
-    (args.onboardingStep === "profile" || args.onboardingStep === "auth")
-  ) {
+    (args.restoreAccountId === args.accountId || args.cancelledDeletionAccountId === args.accountId)
+  )
+    return "onboarding/restore";
+  if (args.hasOnboarded) return "index";
+  // Older installs can be interrupted before recording a restore marker.
+  // A previous choice to skip recovery cannot stand in for a completed check.
+  if (args.accountId && (args.onboardingStep === "profile" || args.onboardingStep === "auth")) {
     return "onboarding/restore";
   }
   if (args.onboardingStep === "auth") return "onboarding/auth";

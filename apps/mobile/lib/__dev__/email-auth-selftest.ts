@@ -904,6 +904,7 @@ test("sign-in: request, session installed like any provider, pending step cleare
   assert.equal(secure.get(SESSION_KEY), "jwt.acct-email");
   assert.equal(JSON.parse(secure.get(USER_KEY) ?? "{}").has_password, true);
   assert.equal(metaGet("account_id"), "acct-email");
+  assert.equal(metaGet("onboarding_restore_account"), "acct-email");
   assert.equal(metaGet("account_display_email"), "a@example.com");
   assert.equal(metaGet("account_google_sub"), "", "an email session has no provider subject");
   assert.ok(Number(metaGet("account_last_seen_at")) > 0);
@@ -911,11 +912,42 @@ test("sign-in: request, session installed like any provider, pending step cleare
   assert.equal(accountCache, "acct-email");
 });
 
+test("required restore survives a partial self and never transfers to a different account", async () => {
+  freshPhone();
+  script = [reply(200, session("acct-email", "a@example.com"))];
+  await auth.emailSignIn("a@example.com", "secret pass");
+  fixture.exec("INSERT INTO users (id, is_local_self) VALUES ('partial', 1)");
+  script = [reply(200, session("acct-email", "a@example.com"))];
+  await auth.emailSignIn("a@example.com", "secret pass");
+  assert.equal(metaGet("onboarding_restore_account"), "acct-email");
+  script = [reply(200, session("acct-other", "b@example.com"))];
+  await auth.emailSignIn("b@example.com", "secret pass");
+  assert.equal(metaGet("account_id"), "acct-other");
+  assert.equal(metaGet("onboarding_restore_account"), "acct-email");
+
+  boundPhone("acct-email");
+  script = [reply(200, session("acct-email", "a@example.com"))];
+  await auth.emailSignIn("a@example.com", "secret pass");
+  assert.equal(metaGet("onboarding_restore_account"), null, "an established phone stays usable");
+});
+
+test("a fresh phone persists required restore before publishing a session", async () => {
+  freshPhone();
+  fixture.exec(`CREATE TRIGGER fail_gate BEFORE INSERT ON app_meta
+    WHEN NEW.key = 'onboarding_restore_account'
+    BEGIN SELECT RAISE(ABORT, 'cannot persist required restore'); END`);
+  script = [reply(200, session("acct-email", "a@example.com"))];
+  await assert.rejects(auth.emailSignIn("a@example.com", "secret pass"), /cannot persist/);
+  assert.equal(secure.has(SESSION_KEY), false);
+  assert.equal(metaGet("account_id"), null);
+});
+
 test("proved deletion cancellation installs an account-scoped restore marker", async () => {
   freshPhone();
   script = [reply(200, { ...session("acct-email", "a@example.com"), deletion_cancelled: true })];
   await auth.emailSignIn("a@example.com", "secret pass");
   assert.equal(metaGet("account_deletion_cancelled"), "acct-email");
+  assert.equal(metaGet("onboarding_restore_account"), "acct-email");
   freshPhone();
   metaSet("account_deletion_cancelled", "other-account");
   script = [reply(200, session("acct-email", "a@example.com"))];
@@ -1332,6 +1364,7 @@ test("different account (Google): the same three answers, the ID token reused", 
   assert.deepEqual({ ...calls[1].body }, { ...calls[0].body, allow_switch: true });
   assert.equal(calls[1].body?.install_id, install);
   assert.equal(metaGet("account_google_sub"), "g-sub");
+  assert.equal(metaGet("onboarding_restore_account"), null, "Keep retains the local ledger");
 
   install = boundPhone("acct-old");
   script = [differentAccount, reply(200, session("acct-g", "g@gmail.com", { sub: "g-sub" }))];
@@ -1339,6 +1372,7 @@ test("different account (Google): the same three answers, the ID token reused", 
   const fresh = metaGet("install_id");
   assert.ok(fresh && fresh !== install, "a fresh install id");
   assert.equal(calls[1].body?.id_token, "google.id.token", "the unused token is sent again");
+  assert.equal(metaGet("onboarding_restore_account"), "acct-g", "wipe starts a new restore");
   assert.equal(calls[1].body?.install_id, fresh);
   assert.equal("current_account_id" in (calls[1].body ?? {}), false);
   assert.equal("allow_switch" in (calls[1].body ?? {}), false);
@@ -4981,6 +5015,7 @@ const screen = load<{
   "../../components/GoogleGIcon": { GoogleGIcon: "Google" },
   "../../components/NinjaIcon": { NinjaIcon: "Ninja" },
   "../../components/ConfirmDialog": { ConfirmDialog: "Dialog" },
+  "../../lib/sign-in-destination": require("../sign-in-destination"),
   "../../lib/recovery": { recoverAllVaults: async () => ({ recovered: [], failed: [] }) },
   "../../lib/account-rules": keyRules,
   "../../lib/sync/reconcile": { reconcileVaultRegistrations: async () => {} },

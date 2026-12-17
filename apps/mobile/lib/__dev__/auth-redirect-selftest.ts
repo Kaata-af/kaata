@@ -9,6 +9,7 @@ import { compileUI, flattenStyle } from "./ui-fixture";
 let slots: any[] = [],
   cursor = 0,
   self: any = { name: "Matee" };
+let recoveries = 0;
 let recovery = { recovered: [] as string[], failed: [] as any[] };
 let routes: any[] = [],
   authCalls = 0,
@@ -85,7 +86,13 @@ const mocks: Record<string, any> = {
   "../../components/GoogleGIcon": { GoogleGIcon: "Google" },
   "../../components/NinjaIcon": { NinjaIcon: "Ninja" },
   "../../components/ConfirmDialog": { ConfirmDialog: "Dialog" },
-  "../../lib/recovery": { recoverAllVaults: async () => recovery },
+  "../../lib/sign-in-destination": require("../sign-in-destination"),
+  "../../lib/recovery": {
+    recoverAllVaults: async () => {
+      recoveries++;
+      return recovery;
+    },
+  },
   "../../lib/sync/reconcile": { reconcileVaultRegistrations: async () => {} },
   "../../lib/auth": {
     isGoogleSignInAvailable: () => googleAvailable,
@@ -171,6 +178,7 @@ function reset() {
   routes = [];
   meta.clear();
   authCalls = 0;
+  recoveries = 0;
   self = { name: "Matee" };
   recovery = { recovered: [], failed: [] };
   restoredVault = "";
@@ -764,11 +772,12 @@ async function main() {
   );
   reset();
   self = null;
-  recovery.recovered = ["cloud-vault"];
+  meta.set("account_id", "account-a");
   meta.set("pending_tab_token", "invite");
   await signIn();
-  assert.deepEqual(routes, [{ pathname: "/t/[token]", params: { token: "invite" } }]);
-  assert.equal(meta.get("onboarding_step"), "done");
+  assert.deepEqual(routes, ["/onboarding/restore"]);
+  assert.equal(meta.get("pending_tab_token"), "invite");
+  assert.equal(recoveries, 0, "only the required restore screen starts recovery");
   reset();
   meta.set("pending_invite_token", "member");
   await signIn();
@@ -808,37 +817,61 @@ async function main() {
     false,
     "an Apple card that cannot finish is not offered",
   );
-  reset();
-  self = null;
-  await signIn();
-  assert.deepEqual(routes, ["/onboarding/profile"]);
-  // A first-time invitee who signed in from the kaata invite joins it first
-  // and sets up afterwards; the invitation used to be dropped here (audit #7).
-  reset();
-  self = null;
-  meta.set("pending_invite_token", "first-member");
-  await signIn();
-  assert.deepEqual(routes, [{ pathname: "/invite/[token]", params: { token: "first-member" } }]);
-  assert.equal(meta.get("onboarding_step"), "profile", "setup resumes after the join");
-  assert.equal(meta.get("pending_invite_token"), "", "the invitation is consumed once");
-  reset();
-  self = null;
-  recovery.failed = [{ vaultId: "*", error: "offline" }];
-  const warn = console.warn;
-  console.warn = () => {};
-  try {
-    await signIn();
-  } finally {
-    console.warn = warn;
+  // Fresh /sign-in, onboarding and resumed partial restores share one gate.
+  for (const redirected of [true, false]) {
+    for (const provider of ["google", "apple", "email"]) {
+      for (const pending of [true, false]) {
+        reset();
+        meta.set("account_id", "account-a");
+        if (pending) meta.set("onboarding_restore_account", "account-a");
+        else self = null;
+        meta.set("pending_invite_token", "first-member");
+        if (provider === "email") {
+          await nodes(await renderEmail(redirected))
+            .find((n) => n.type === "EmailAuthFlow")
+            .props.onSignedIn({});
+        } else {
+          await nodes(render(redirected))
+            .find((n) => n.props.accessibilityLabel === `onboardingMode.${provider}.title`)
+            .props.onPress();
+        }
+        assert.deepEqual(routes, [
+          ...(provider === "email"
+            ? [{ dismissTo: redirected ? "/sign-in" : "/onboarding/auth" }]
+            : []),
+          "/onboarding/restore",
+        ]);
+        assert.equal(meta.get("pending_invite_token"), "first-member", "restore owns the handoff");
+        assert.equal(meta.get("onboarding_step"), undefined);
+        assert.equal(recoveries, 0);
+      }
+    }
   }
-  assert.equal(routes.length, 0, "failed recovery cannot masquerade as a new account");
-  assert.equal(meta.get("onboarding_step"), undefined);
-  assert.ok(
-    nodes(render()).some((n) => n.props.children === "auth.error.recoveryUnavailable"),
-    "a recovery failure after a good sign-in says so, not 'Sign-in didn't work'",
+  reset();
+  self = null;
+  await signIn(profileAccountId);
+  assert.deepEqual(routes, [{ pathname: "/onboarding/restore", params: { profileAccountId } }]);
+  reset();
+  meta.set("account_id", "account-b");
+  meta.set("onboarding_restore_account", "account-a");
+  await signIn();
+  assert.deepEqual(
+    routes,
+    [{ dismissTo: "/" }],
+    "an unrelated marker cannot block an existing account",
   );
+  reset();
+  const offline = nodes(render(false)).find(
+    (n) => n.props.accessibilityLabel === "onboardingMode.offline.title",
+  );
+  meta.set("account_id", "account-a");
+  meta.set("onboarding_restore_account", "account-a");
+  await offline.props.onPress();
+  assert.deepEqual(routes, ["/onboarding/restore"]);
+  assert.equal(meta.get("onboarding_auth_method"), undefined);
+  assert.equal(meta.get("onboarding_step"), undefined);
   console.log(
-    "PASS: redirect-only sign-in, provider guard, existing/local/restored/new accounts, intent handoff, active vault and retryable recovery failure",
+    "PASS: redirect-only sign-in, provider guard, existing and fresh accounts, required recovery, preserved intent and active vault",
   );
 }
 main().catch((e) => {

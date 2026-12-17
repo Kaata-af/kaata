@@ -1030,13 +1030,30 @@ type AuthResponse = {
 // email): persist the session + user, run the once-per-install housekeeping
 // (vault mirror seed, account_bound emission), reconcile the account phone, and
 // register the mesh device key. Extracted so every provider lands the user in
-// an identical signed-in state. All housekeeping is best-effort — a transient failure must
-// not deny the already-authenticated user their session.
+// an identical signed-in state. Record required recovery before publishing
+// the new session. Profile and mesh housekeeping afterwards is best-effort.
 function applyAuthResponse(body: AuthResponse): Promise<SessionUser> {
   return mutateLocalSession(() => installAuthResponse(body));
 }
 
 async function installAuthResponse(body: AuthResponse): Promise<SessionUser> {
+  if (body.account_id) {
+    // Recovery creates the local self before the first ledger is complete.
+    // Record the gate before publishing the session so a restart cannot treat
+    // that partial profile as a completed setup. Reauthentication after that
+    // point must leave the marker intact. Only its matching account uses it.
+    const db = await getDb();
+    const self = await db.getFirstAsync(
+      "SELECT 1 FROM users WHERE is_local_self = 1 LIMIT 1",
+    );
+    if (!self) {
+      await setAppMetaInTx(db, "onboarding_restore_account", body.account_id);
+      // An account returning from deletion also restores retained archives.
+      // A device that kept its ledger continues to sync normally.
+      if (body.deletion_cancelled)
+        await setAppMetaInTx(db, "account_deletion_cancelled", body.account_id);
+    }
+  }
   sessionBindingVersion++;
   // A receipt from an earlier identity must never erase this new account's
   // records later, even after this session signs out.
@@ -1046,23 +1063,6 @@ async function installAuthResponse(body: AuthResponse): Promise<SessionUser> {
   await SecureStore.setItemAsync(SESSION_KEY, body.session_jwt);
   await SecureStore.setItemAsync(USER_KEY, JSON.stringify(body.user ?? {}));
   await markSessionEnded(false);
-  // Account-scoped, non-secret hint for the returning account's restore flow:
-  // it routes every launch to the strict restore until one completes. Only a
-  // phone without a ledger needs that (the wiped one). A phone that kept its
-  // ledger (the deleting phone whose wipe late edits blocked, or another phone
-  // of the account) used to be trapped behind it on each launch while offline
-  // (audit #27); it keeps its data and syncs as usual.
-  if (body.deletion_cancelled && body.account_id) {
-    try {
-      const db = await getDb();
-      const ledger = await db.getFirstAsync<{ one: number }>(
-        "SELECT 1 AS one FROM users WHERE is_local_self = 1 LIMIT 1",
-      );
-      if (!ledger) await setAppMetaInTx(db, "account_deletion_cancelled", body.account_id);
-    } catch (err) {
-      console.warn("[auth] could not save the account recovery hint", err);
-    }
-  }
   await setAppMetaInTx(await getDb(), "account_deletion_cleanup_blocked", "").catch(() => {});
   // Every sign-in, whatever the provider, ends a pending email code step: it
   // belonged to the flow (or the account) this sign-in replaces.

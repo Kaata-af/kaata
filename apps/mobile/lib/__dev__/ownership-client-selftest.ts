@@ -359,7 +359,12 @@ async function screenCase() {
         getSessionAccountIdSync: () => session.accountId,
         onAccountIdentityChanged: () => () => {},
       },
-      "../../lib/db": { getLocalSelf: async () => ({}), setAppMeta: async () => {} },
+      "../../lib/sign-in-destination": require("../sign-in-destination"),
+      "../../lib/db": {
+        getAppMeta: async () => null,
+        getLocalSelf: async () => ({}),
+        setAppMeta: async () => {},
+      },
       "../../lib/direction": { useIsRTL: () => false, textDir: () => ({}) },
       "../../lib/fonts": { fonts: {} },
       "../../lib/i18n": { t: (k: string) => k },

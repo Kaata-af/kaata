@@ -155,7 +155,7 @@ async function main() {
     onboardingStep: null,
     deviceIsPersian: false,
     accountId: null,
-    restoreSkipped: false,
+    restoreAccountId: null,
   };
   assert.equal(pickInitialRoute(initial), "onboarding/language");
   assert.equal(pickInitialRoute({ ...initial, deviceIsPersian: true }), "onboarding/calendar");
@@ -170,50 +170,66 @@ async function main() {
       "index",
       "existing ledgers bypass onboarding",
     );
-    for (const skipped of [false, true]) {
-      const expected =
-        !skipped && (step === "auth" || step === "profile")
-          ? "onboarding/restore"
-          : step === null || step === "done"
-            ? "onboarding/language"
-            : `onboarding/${step}`;
+    const expected =
+      step === "auth" || step === "profile"
+        ? "onboarding/restore"
+        : step === null || step === "done"
+          ? "onboarding/language"
+          : `onboarding/${step}`;
+    assert.equal(
+      pickInitialRoute({
+        ...initial,
+        accountId: "signed-in",
+        onboardingStep: step as OnboardingStep,
+      }),
+      expected,
+    );
+    for (const hasOnboarded of [true, false]) {
       assert.equal(
         pickInitialRoute({
           ...initial,
           accountId: "signed-in",
+          hasOnboarded,
           onboardingStep: step as OnboardingStep,
-          restoreSkipped: skipped,
+          restoreAccountId: "signed-in",
         }),
-        expected,
+        "onboarding/restore",
+        "a matching recovery marker overrides every step and an incomplete local self",
       );
     }
   }
   const layout = readFileSync(require.resolve("../../app/_layout"), "utf8");
   for (const hasOnboarded of [true, false]) {
-    for (const restoreSkipped of [true, false]) {
+    for (const marker of ["restoreAccountId", "cancelledDeletionAccountId"]) {
       assert.equal(
         pickInitialRoute({
           ...initial,
           accountId: "account-a",
           hasOnboarded,
-          restoreSkipped,
-          cancelledDeletionAccountId: "account-a",
+          [marker]: "account-a",
         }),
         "onboarding/restore",
-        "account-scoped cancellation overrides a partially minted self and prior skip",
+        "account-scoped recovery overrides a partially minted self",
       );
       assert.equal(
         pickInitialRoute({
           ...initial,
           accountId: "account-a",
           hasOnboarded,
-          restoreSkipped,
-          cancelledDeletionAccountId: "account-b",
+          [marker]: "account-b",
         }),
         hasOnboarded ? "index" : "onboarding/language",
       );
+      assert.equal(
+        pickInitialRoute({ ...initial, hasOnboarded, [marker]: "account-a" }),
+        hasOnboarded ? "index" : "onboarding/language",
+        "a marker alone does not sign a user in",
+      );
     }
   }
+  assert.match(layout, /getAppMeta\("onboarding_restore_account"\)/);
+  assert.match(layout, /setRestoreAccountId\(restoreAccount\)/);
+  assert.doesNotMatch(layout, /restore_skipped_for_account/);
   assert.match(layout, /getAppMeta\("account_deletion_cancelled"\)/);
   assert.match(layout, /setCancelledDeletionAccountId\(cancelledDeletion\)/);
   assert.match(
@@ -224,7 +240,7 @@ async function main() {
   assert.match(layout, /name="onboarding\/calendar" options=\{\{ gestureEnabled: false \}\}/);
   assert.match(
     layout,
-    /<InitialRouteRedirect\s+route=\{pickInitialRoute\(/,
+    /const launchRoute = pickInitialRoute\(\{[^}]*restoreAccountId,[\s\S]*<InitialRouteRedirect\s+route=\{launchRoute\}/,
     "the registered calendar resume is passed to the SDK 58 launch redirect",
   );
   assert.doesNotMatch(
@@ -362,7 +378,11 @@ async function main() {
     ["en", "auth", "existing", "/onboarding/restore"],
     ["fa", "kaata", "existing", "/onboarding/kaata"],
   ] as const) {
-    const index = fixture(locale, "auto", "index", { onboarding_step: step, account_id: account });
+    const index = fixture(locale, "auto", "index", {
+      onboarding_step: step,
+      account_id: account,
+      restore_skipped_for_account_existing: "1",
+    });
     await settleUI();
     index.render();
     assert.equal(
@@ -373,22 +393,25 @@ async function main() {
     assert.deepEqual(index.writes, []);
     index.hooks.unmount();
   }
-  for (const marker of ["account-a", "account-b"]) {
-    const index = fixture("en", "auto", "index", {
-      _self: "1",
-      account_id: "account-a",
-      account_deletion_cancelled: marker,
-      onboarding_step: "done",
-      restore_skipped_for_account_account_a: "1",
-    });
-    await settleUI();
-    index.render();
-    assert.equal(
-      nodes(index.tree).find((node) => node.type === "Redirect")?.props.href,
-      marker === "account-a" ? "/onboarding/restore" : "/",
-      "real onboarding index resumes only this account's interrupted cancellation restore",
-    );
-    index.hooks.unmount();
+  for (const key of ["onboarding_restore_account", "account_deletion_cancelled"]) {
+    for (const marker of ["account-a", "account-b"]) {
+      const index = fixture("en", "auto", "index", {
+        _self: "1",
+        account_id: "account-a",
+        [key]: marker,
+        onboarding_step: "done",
+        "restore_skipped_for_account_account-a": "1",
+      });
+      await settleUI();
+      index.render();
+      assert.equal(
+        nodes(index.tree).find((node) => node.type === "Redirect")?.props.href,
+        marker === "account-a" ? "/onboarding/restore" : "/",
+        "real onboarding index resumes only this account's interrupted recovery",
+      );
+      assert.deepEqual(index.writes, [], "the index leaves all pending intents for recovery");
+      index.hooks.unmount();
+    }
   }
   console.log(
     "PASS: onboarding dates follow language; three calendars with Qamari hint, persistent explicit preference, Back/Android Back, restore/resume precedence, pending context and storage/unmount guards",

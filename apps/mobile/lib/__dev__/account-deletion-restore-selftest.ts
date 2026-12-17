@@ -2,11 +2,22 @@ import { onboardingJSX, onboardingMock } from "./onboarding-fixture";
 import assert from "node:assert/strict";
 import { compileUI, deferred, nodes, settleUI, uiHooks } from "./ui-fixture";
 
-function restoreFixture(marker = "account-a", options: { expiredSession?: boolean } = {}) {
+const requiredKey = "onboarding_restore_account";
+const skipKey = "restore_skipped_for_account_account-a";
+const pendingKey = "vault_recovery_pending:account-a";
+type Options = {
+  noSelf?: boolean;
+  missingJwt?: boolean;
+  listing?: "empty" | "archived" | "offline" | "expired" | "unauthorized";
+  meta?: Record<string, string>;
+};
+
+function restoreFixture(marker = "account-a", options: Options = {}) {
   const hooks = uiHooks();
   const meta = new Map<string, string>([
     ["account_id", "account-a"],
     ["account_deletion_cancelled", marker],
+    ...Object.entries(options.meta ?? {}),
   ]);
   const routes: any[] = [],
     toasts: { message: string; kind: string }[] = [],
@@ -16,6 +27,8 @@ function restoreFixture(marker = "account-a", options: { expiredSession?: boolea
     listings = 0;
   const strictRecoveries: boolean[] = [];
   const archivedRecoveries: boolean[] = [];
+  const restoreMarkers: (string | undefined)[] = [];
+  let hasSelf = !options.noSelf;
   let result: any = { recovered: ["kaata-a", "kaata-b"], failed: [] };
   let gate: Promise<any> | null = null;
   let generation = 0,
@@ -25,7 +38,7 @@ function restoreFixture(marker = "account-a", options: { expiredSession?: boolea
     push: (route: any) => routes.push(route),
   };
   const session = () => ({
-    jwt: options.expiredSession ? null : "session-" + meta.get("account_id"),
+    jwt: options.missingJwt ? null : "session-" + meta.get("account_id"),
     accountId: meta.get("account_id"),
     generation,
     bindingVersion: generation,
@@ -36,108 +49,111 @@ function restoreFixture(marker = "account-a", options: { expiredSession?: boolea
   class RestoreSessionExpiredError extends Error {}
   class RestoreTimeoutError extends Error {}
   class SessionChangedError extends Error {}
-  const timers = new Map<number, () => void>();
-  let nextTimer = 0;
-  const Screen = compileUI(
-    "../../app/onboarding/restore",
-    {
-      "react/jsx-runtime": { jsx: onboardingJSX, jsxs: onboardingJSX, Fragment: "Fragment" },
-      react: hooks.react,
-      "expo-router": { useRouter: () => router, useIsFocused: () => focused },
-      "@expo/vector-icons": { Ionicons: "Icon" },
-      "react-native": {
-        View: "View",
-        Text: "Text",
-        Pressable: "Pressable",
-        ScrollView: "ScrollView",
-        BackHandler: {
-          addEventListener: (_event: string, handler: () => boolean) => {
-            backHandlers.add(handler);
-            return { remove: () => backHandlers.delete(handler) };
-          },
-        },
-        ActivityIndicator: "Spinner",
-        Platform: { OS: "android", select: (value: any) => value.android },
-        StyleSheet: { create: (value: any) => value },
-      },
-      "../../components/Onboarding": onboardingMock,
-      "react-native-safe-area-context": { SafeAreaView: "SafeArea" },
-      "../../components/Button": { Button: "Button" },
-      "../../components/ConfirmDialog": { ConfirmDialog: "Confirm" },
-      "../../components/RestoreProgress": {
-        RestoreProgress: "Progress",
-        restoreProgressLabel: () => "normal-progress",
-      },
-      "../../components/Toast": {
-        queuePendingToast: (message: string, kind: string) => toasts.push({ message, kind }),
-      },
-      "../../lib/checkin-trigger": { requestImmediateCheckIn: () => {} },
-      "../../lib/colors": { colors: {} },
-      "../../lib/db": {
-        getAppMeta: async (key: string) => meta.get(key) ?? null,
-        setAppMeta: async (key: string, value: string) => {
-          writes.push([key, value]);
-          meta.set(key, value);
+  const Screen = compileUI("../../app/onboarding/restore", {
+    "react/jsx-runtime": { jsx: onboardingJSX, jsxs: onboardingJSX, Fragment: "Fragment" },
+    react: hooks.react,
+    "expo-router": {
+      useRouter: () => router,
+      useIsFocused: () => focused,
+      useLocalSearchParams: () => ({}),
+    },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "react-native": {
+      View: "View",
+      Text: "Text",
+      Pressable: "Pressable",
+      ScrollView: "ScrollView",
+      BackHandler: {
+        addEventListener: (_event: string, handler: () => boolean) => {
+          backHandlers.add(handler);
+          return { remove: () => backHandlers.delete(handler) };
         },
       },
-      "../../lib/db-tx": { getAccountIdSync: () => meta.get("account_id") },
-      "../../lib/auth": {
-        SessionChangedError,
-        adoptAccountPhoneToSelf: async () => {},
-        captureCurrentSession: async () => session(),
-        isCurrentSession: async (before: any) => sameSession(before),
-        // Like the real guard, the account guard refuses a missing token.
-        applyForCurrentSession: async (before: any, apply: () => Promise<any>) => {
-          if (!before.jwt || !sameSession(before)) throw new SessionChangedError();
-          return apply();
-        },
-        applyForUnchangedLocalSession: async (before: any, apply: () => Promise<any>) => {
-          if (!sameSession(before)) throw new SessionChangedError();
-          return apply();
-        },
-      },
-      "../../lib/direction": {
-        useIsRTL: () => false,
-        rowDir: () => ({}),
-        textDir: () => ({}),
-        trackingSafe: () => ({}),
-      },
-      "../../lib/fonts": { fonts: {}, sansLineHeight: (_: number, height: number) => height },
-      "../../lib/i18n": {
-        t: (key: string, vars?: { count?: string }) =>
-          key === "restore.toast.successVaults" ? `${key} ${vars?.count}` : key,
-      },
-      "../../lib/recovery": {
-        recoveryPendingKey: (id: string) => `vault_recovery_pending:${id}`,
-        recoverAllVaults: async ({ onProgress, requireComplete, includeArchived }: any) => {
-          recoveries++;
-          strictRecoveries.push(requireComplete === true);
-          archivedRecoveries.push(includeArchived === true);
-          onProgress({ fraction: 0.5 });
-          return gate ? gate : result;
-        },
-      },
-      "../../lib/restore": { RestoreSessionExpiredError, RestoreTimeoutError },
-      "../../lib/tokens": { icon: {}, radius: {}, typography: {} },
-      "../../lib/vault-api": {
-        listVaults: async () => {
-          listings++;
-          if (options.expiredSession) throw new RestoreSessionExpiredError();
-          return [
-            { vault_id: "kaata-a", archived_at_ms: null },
-            { vault_id: "kaata-b", archived_at_ms: null },
-          ];
-        },
+      ActivityIndicator: "Spinner",
+      Platform: { OS: "android", select: (value: any) => value.android },
+      StyleSheet: { create: (value: any) => value },
+    },
+    "../../components/Onboarding": onboardingMock,
+    "react-native-safe-area-context": { SafeAreaView: "SafeArea" },
+    "../../components/Button": { Button: "Button" },
+    "../../components/ConfirmDialog": { ConfirmDialog: "Confirm" },
+    "../../components/RestoreProgress": {
+      RestoreProgress: "Progress",
+      restoreProgressLabel: () => "normal-progress",
+    },
+    "../../components/Toast": {
+      queuePendingToast: (message: string, kind: string) => toasts.push({ message, kind }),
+    },
+    "../../lib/checkin-trigger": { requestImmediateCheckIn: () => {} },
+    "../../lib/colors": { colors: {} },
+    "../../lib/db": {
+      getLocalSelf: async () => (hasSelf ? { user_id: "local-self", name: "Shop owner" } : null),
+      getAppMeta: async (key: string) => meta.get(key) ?? null,
+      setAppMeta: async (key: string, value: string) => {
+        writes.push([key, value]);
+        meta.set(key, value);
       },
     },
-    {
-      setTimeout: (fn: () => void) => {
-        timers.set(++nextTimer, fn);
-        return nextTimer;
+    "../../lib/db-tx": { getAccountIdSync: () => meta.get("account_id") },
+    "../../lib/auth": {
+      SessionChangedError,
+      adoptAccountPhoneToSelf: async () => {},
+      captureCurrentSession: async () => session(),
+      isCurrentSession: async (before: any) => sameSession(before),
+      // Like the real guard, the account guard refuses a missing token.
+      applyForCurrentSession: async (before: any, apply: () => Promise<any>) => {
+        if (!before.jwt || !sameSession(before)) throw new SessionChangedError();
+        return apply();
       },
-      clearTimeout: (id: number) => timers.delete(id),
+      applyForUnchangedLocalSession: async (before: any, apply: () => Promise<any>) => {
+        if (!sameSession(before)) throw new SessionChangedError();
+        return apply();
+      },
     },
-  ).default;
+    "../../lib/direction": {
+      useIsRTL: () => false,
+      rowDir: () => ({}),
+      textDir: () => ({}),
+      trackingSafe: () => ({}),
+    },
+    "../../lib/fonts": { fonts: {}, sansLineHeight: (_: number, height: number) => height },
+    "../../lib/i18n": {
+      t: (key: string, vars?: { count?: string }) =>
+        key === "restore.toast.successVaults" ? `${key} ${vars?.count}` : key,
+    },
+    "../../lib/recovery": {
+      recoveryPendingKey: (id: string) => `vault_recovery_pending:${id}`,
+      recoverAllVaults: async ({ onProgress, requireComplete, includeArchived }: any) => {
+        recoveries++;
+        restoreMarkers.push(meta.get(requiredKey));
+        strictRecoveries.push(requireComplete === true);
+        archivedRecoveries.push(includeArchived === true);
+        onProgress({ fraction: 0.5 });
+        const outcome = gate ? await gate : result;
+        // One restored Kaata is enough to recreate the local identity. A
+        // partial restore must still be mandatory on retry or relaunch.
+        if (outcome.recovered.length) hasSelf = true;
+        return outcome;
+      },
+    },
+    "../../lib/restore": { RestoreSessionExpiredError, RestoreTimeoutError },
+    "../../lib/sign-in-destination": require("../sign-in-destination"),
+    "../../lib/tokens": { icon: {}, radius: {}, typography: {} },
+    "../../lib/vault-api": {
+      listVaults: async () => {
+        listings++;
+        if (options.listing === "offline") throw new Error("Offline");
+        if (options.listing === "expired") throw new RestoreSessionExpiredError();
+        if (options.listing === "unauthorized") throw { status: 401 };
+        if (options.listing === "empty") return [];
+        if (options.listing === "archived") return [{ vault_id: "kaata-a", archived_at_ms: 42 }];
+        return [
+          { vault_id: "kaata-a", archived_at_ms: null },
+          { vault_id: "kaata-b", archived_at_ms: null },
+        ];
+      },
+    },
+  }).default;
   const render = () => hooks.render(() => Screen());
   render();
   return {
@@ -150,6 +166,7 @@ function restoreFixture(marker = "account-a", options: { expiredSession?: boolea
     render,
     strictRecoveries,
     archivedRecoveries,
+    restoreMarkers,
     get recoveries() {
       return recoveries;
     },
@@ -182,7 +199,172 @@ function restoreFixture(marker = "account-a", options: { expiredSession?: boolea
 const button = (fixture: ReturnType<typeof restoreFixture>, label: string) =>
   nodes(fixture.hooks.tree).find((node) => node.props.label === label)!;
 
+function assertNoBypass(f: ReturnType<typeof restoreFixture>) {
+  for (const label of [
+    "onboardingRestore.restore.title",
+    "onboardingRestore.fresh.title",
+    "onboardingRestore.startFresh",
+    "backups.restorePersonal",
+  ]) {
+    assert.equal(button(f, label), undefined, label);
+  }
+}
+
+async function freshRestore() {
+  const fresh = restoreFixture("", {
+    noSelf: true,
+    meta: { [skipKey]: "1", [pendingKey]: "kaata-b" },
+  });
+  const first = deferred<any>();
+  fresh.gate(first.promise);
+  await fresh.flush();
+  assert.deepEqual(fresh.strictRecoveries, [true]);
+  assert.deepEqual(fresh.archivedRecoveries, [false]);
+  assert.deepEqual(
+    fresh.restoreMarkers,
+    ["account-a"],
+    "journal before the first Kaata is restored",
+  );
+  assertNoBypass(fresh);
+  assert.ok(button(fresh, "normal-progress"));
+  assert.deepEqual(fresh.routes, []);
+  first.resolve({ recovered: ["kaata-a"], failed: [{ vaultId: "kaata-b", reason: "timeout" }] });
+  await fresh.flush();
+  assertNoBypass(fresh);
+  assert.deepEqual(fresh.routes, []);
+  assert.deepEqual(fresh.toasts, []);
+  assert.notEqual(fresh.meta.get("onboarding_step"), "done");
+  assert.equal(fresh.meta.get(requiredKey), "account-a");
+
+  fresh.gate(null);
+  button(fresh, "onboardingRestore.tryAgain").props.onPress();
+  await fresh.flush();
+  assert.deepEqual(
+    fresh.strictRecoveries,
+    [true, true],
+    "a newly restored self cannot bypass retry",
+  );
+  assert.deepEqual(fresh.routes, ["/"]);
+  assert.equal(fresh.meta.get("onboarding_step"), "done");
+  for (const key of [requiredKey, skipKey, pendingKey]) assert.equal(fresh.meta.get(key), "", key);
+  fresh.hooks.unmount();
+
+  const resumed = restoreFixture("", { meta: { [requiredKey]: "account-a" } });
+  await resumed.flush();
+  assert.deepEqual(resumed.strictRecoveries, [true], "relaunch after restoring the local identity");
+  assert.deepEqual(resumed.archivedRecoveries, [false]);
+  assert.deepEqual(resumed.routes, ["/"]);
+  resumed.hooks.unmount();
+
+  const changed = restoreFixture("", { noSelf: true });
+  changed.result({ recovered: ["kaata-a", "kaata-c"], failed: [] });
+  await changed.flush();
+  assertNoBypass(changed);
+  assert.ok(button(changed, "onboardingRestore.tryAgain"));
+  assert.deepEqual(changed.routes, [], "a different Kaata cannot replace a missing listed one");
+  assert.equal(changed.meta.get(requiredKey), "account-a");
+  changed.hooks.unmount();
+
+  const other = restoreFixture("", { meta: { [requiredKey]: "account-b" } });
+  await other.flush();
+  assert.equal(other.recoveries, 0);
+  assert.ok(button(other, "onboardingRestore.restore.title"));
+  assert.equal(other.meta.get(requiredKey), "account-b");
+  other.hooks.unmount();
+
+  const failure = restoreFixture("", { noSelf: true });
+  const job = deferred<never>();
+  failure.gate(job.promise);
+  await failure.flush();
+  job.reject(new Error("Connection lost"));
+  await failure.flush();
+  assertNoBypass(failure);
+  assert.ok(button(failure, "onboardingRestore.tryAgain"));
+  assert.deepEqual(failure.routes, []);
+  assert.equal(failure.meta.get(requiredKey), "account-a");
+  assert.equal([...failure.backHandlers][0](), true);
+  await failure.flush();
+  assert.deepEqual(failure.routes, ["/onboarding/auth"]);
+  assert.equal(failure.meta.get("onboarding_step"), "auth");
+  failure.hooks.unmount();
+  const offline = restoreFixture("", { noSelf: true, listing: "offline" });
+  await offline.flush();
+  assertNoBypass(offline);
+  assert.equal(offline.recoveries, 0);
+  assert.ok(button(offline, "onboardingRestore.tryAgain"));
+  assert.deepEqual(offline.routes, [], "a failed listing is not proof there are no Kaatas");
+  offline.hooks.unmount();
+
+  for (const listing of ["empty", "archived"] as const) {
+    const empty = restoreFixture("", {
+      noSelf: true,
+      listing,
+      meta: { pending_tab_token: "after-profile" },
+    });
+    await empty.flush();
+    assert.equal(empty.recoveries, 0);
+    assert.deepEqual(empty.routes, ["/onboarding/profile"]);
+    assert.notEqual(empty.meta.get(requiredKey), "account-a");
+    assert.equal(empty.meta.get("pending_tab_token"), "after-profile");
+    empty.hooks.unmount();
+  }
+  const deleted = restoreFixture("account-a", { noSelf: true, listing: "archived" });
+  deleted.result({ recovered: ["kaata-a"], failed: [] });
+  await deleted.flush();
+  assert.deepEqual(
+    deleted.archivedRecoveries,
+    [true],
+    "deletion recovery includes archived Kaatas",
+  );
+  assert.deepEqual(deleted.routes, ["/"]);
+  deleted.hooks.unmount();
+}
+
+async function restoreDestinations() {
+  for (const [key, value, route] of [
+    [
+      "pending_invite_token",
+      "member",
+      { pathname: "/invite/[token]", params: { token: "member" } },
+    ],
+    ["pending_tab_token", "shared", { pathname: "/t/[token]", params: { token: "shared" } }],
+    ["pending_tab_person", "person", { pathname: "/person/[id]", params: { id: "person" } }],
+    [
+      "pending_pair_deeplink",
+      "kaata://pair/device?p=payload",
+      { pathname: "/pair/[token]", params: { token: "device", p: "payload" } },
+    ],
+  ] as const) {
+    const f = restoreFixture("", { noSelf: true, meta: { [key]: value } });
+    const finished = deferred<any>();
+    f.gate(finished.promise);
+    await f.flush();
+    assert.equal(f.meta.get(key), value, "the intent survives until recovery finishes");
+    assert.deepEqual(f.routes, []);
+    finished.resolve({ recovered: ["kaata-a", "kaata-b"], failed: [] });
+    await f.flush();
+    assert.deepEqual(f.routes, [route]);
+    assert.equal(f.meta.get("onboarding_step"), "done");
+    assert.equal(f.meta.get(key), key === "pending_tab_token" ? value : "");
+    f.hooks.unmount();
+  }
+  const invited = restoreFixture("", {
+    noSelf: true,
+    listing: "empty",
+    meta: { pending_invite_token: "first-book" },
+  });
+  await invited.flush();
+  assert.deepEqual(invited.routes, [
+    { pathname: "/invite/[token]", params: { token: "first-book" } },
+  ]);
+  assert.equal(invited.meta.get("pending_invite_token"), "");
+  assert.equal(invited.recoveries, 0);
+  invited.hooks.unmount();
+}
+
 async function main() {
+  await freshRestore();
+  await restoreDestinations();
   const normal = restoreFixture(),
     finished = deferred<any>();
   normal.gate(finished.promise);
@@ -235,6 +417,7 @@ async function main() {
   );
   assert.deepEqual(partial.toasts, [], "An incomplete deletion restore does not announce success");
   assert.equal(partial.meta.get("account_deletion_cancelled"), "account-a");
+  assertNoBypass(partial);
   assert.ok(button(partial, "onboardingRestore.tryAgain"));
   partial.result({ recovered: ["kaata-a", "kaata-b"], failed: [] });
   button(partial, "onboardingRestore.tryAgain").props.onPress();
@@ -252,7 +435,25 @@ async function main() {
   assert.equal(other.meta.get("account_deletion_cancelled"), "account-b");
   const ordinary = restoreFixture("");
   await ordinary.flush();
-  assert.equal(ordinary.recoveries, 0, "ordinary sign-in retains the explicit restore choice");
+  assert.equal(
+    ordinary.recoveries,
+    0,
+    "existing local identity retains the explicit restore choice",
+  );
+  assert.ok(button(ordinary, "onboardingRestore.fresh.title"));
+  const local = restoreFixture("", { meta: { [pendingKey]: "kaata-b" } });
+  await local.flush();
+  button(local, "onboardingRestore.fresh.title").props.onPress();
+  await local.flush();
+  const confirm = nodes(local.hooks.tree).find((n) => n.type === "Confirm" && n.props.visible);
+  assert.ok(confirm);
+  assert.deepEqual(local.routes, []);
+  confirm.props.onConfirm();
+  await local.flush();
+  assert.deepEqual(local.routes, ["/onboarding/profile"]);
+  assert.equal(local.meta.get(pendingKey), "");
+  assert.equal(local.meta.get(skipKey), "1");
+  local.hooks.unmount();
   const personal = restoreFixture("");
   await personal.flush();
   const openPersonal = button(personal, "backups.restorePersonal").props.onPress;
@@ -292,27 +493,50 @@ async function main() {
   assert.deepEqual(incomplete.routes, ["/"]);
   assert.deepEqual(incomplete.toasts, [{ message: "restore.toast.partialVaults", kind: "error" }]);
 
-  // Audit #8: an expired or missing session token used to dead-end here.
-  const expired = restoreFixture("", { expiredSession: true });
-  await expired.flush();
-  assert.ok(button(expired, "onboardingRestore.signInAgain"), "an expired session offers sign-in");
-  assert.equal(button(expired, "onboardingRestore.tryAgain"), undefined);
-  assert.equal(
-    button(expired, "backups.restorePersonal"),
-    undefined,
-    "expired sign-in does not offer account-bound personal restore",
-  );
-  expired.meta.set("vault_recovery_pending:account-a", "kaata-b");
-  button(expired, "onboardingRestore.startFresh").props.onPress();
-  await expired.flush();
-  assert.equal(expired.meta.get("vault_recovery_pending:account-a"), "");
-  assert.deepEqual(expired.routes, ["/onboarding/profile"], "Start fresh escapes without a token");
-  const signInAgain = restoreFixture("", { expiredSession: true });
-  await signInAgain.flush();
-  button(signInAgain, "onboardingRestore.signInAgain").props.onPress();
-  await signInAgain.flush();
-  assert.deepEqual(signInAgain.routes, ["/onboarding/auth"], "Sign in again opens sign-in");
-  assert.equal(signInAgain.meta.get("onboarding_step"), "auth");
+  // A delayed callback from the original optional choice cannot bypass a
+  // session that then expired during restoration.
+  const expiredDuring = restoreFixture("");
+  await expiredDuring.flush();
+  button(expiredDuring, "onboardingRestore.fresh.title").props.onPress();
+  await expiredDuring.flush();
+  const prior = nodes(expiredDuring.hooks.tree).find((n) => n.type === "Confirm")!.props;
+  prior.onCancel();
+  await expiredDuring.flush();
+  const request = deferred<never>();
+  expiredDuring.gate(request.promise);
+  button(expiredDuring, "onboardingRestore.restore.title").props.onPress();
+  await expiredDuring.flush();
+  request.reject({ status: 401 });
+  await expiredDuring.flush();
+  assertNoBypass(expiredDuring);
+  assert.ok(button(expiredDuring, "onboardingRestore.signInAgain"));
+  prior.onConfirm();
+  await expiredDuring.flush();
+  assert.deepEqual(expiredDuring.routes, []);
+  assert.notEqual(expiredDuring.meta.get(skipKey), "1");
+  expiredDuring.hooks.unmount();
+
+  for (const options of [
+    { noSelf: true, missingJwt: true },
+    { noSelf: true, listing: "expired" },
+    { noSelf: true, listing: "unauthorized" },
+    { noSelf: false, listing: "unauthorized" },
+  ] as const) {
+    const expired = restoreFixture("", {
+      ...options,
+      meta: { [pendingKey]: "kaata-b" },
+    });
+    await expired.flush();
+    assertNoBypass(expired);
+    assert.equal(expired.recoveries, 0);
+    assert.equal(button(expired, "onboardingRestore.tryAgain"), undefined);
+    button(expired, "onboardingRestore.signInAgain").props.onPress();
+    await expired.flush();
+    assert.deepEqual(expired.routes, ["/onboarding/auth"]);
+    assert.equal(expired.meta.get("onboarding_step"), "auth");
+    assert.equal(expired.meta.get(pendingKey), "kaata-b");
+    expired.hooks.unmount();
+  }
 
   const switched = restoreFixture(),
     oldResult = deferred<any>();
@@ -320,7 +544,8 @@ async function main() {
   await switched.flush();
   switched.switchAccount("account-b");
   switched.meta.set("account_deletion_cancelled", "account-b");
-  oldResult.resolve({ recovered: ["kaata-a"], failed: [] });
+  switched.meta.set(requiredKey, "account-b");
+  oldResult.resolve({ recovered: ["kaata-a", "kaata-b"], failed: [] });
   await switched.flush();
   assert.equal(
     switched.meta.get("account_deletion_cancelled"),
@@ -328,6 +553,7 @@ async function main() {
     "late recovery cannot clear a new account's marker",
   );
   assert.ok(!switched.writes.some(([key]) => key === "onboarding_step"));
+  assert.equal(switched.meta.get(requiredKey), "account-b");
   assert.deepEqual(
     switched.routes,
     [],
@@ -339,7 +565,7 @@ async function main() {
   unmounted.gate(pending.promise);
   await unmounted.flush();
   unmounted.hooks.unmount();
-  pending.resolve({ recovered: ["kaata-a"], failed: [] });
+  pending.resolve({ recovered: ["kaata-a", "kaata-b"], failed: [] });
   await settleUI();
   assert.deepEqual(unmounted.routes, []);
   assert.equal(unmounted.meta.get("account_deletion_cancelled"), "account-a");
@@ -350,7 +576,7 @@ async function main() {
   unfocused.gate(backgroundResult.promise);
   await unfocused.flush();
   unfocused.focus(false);
-  backgroundResult.resolve({ recovered: ["kaata-a"], failed: [] });
+  backgroundResult.resolve({ recovered: ["kaata-a", "kaata-b"], failed: [] });
   await unfocused.flush();
   assert.deepEqual(
     unfocused.routes,
@@ -359,8 +585,11 @@ async function main() {
   );
   assert.equal(unfocused.meta.get("account_deletion_cancelled"), "account-a");
   assert.ok(!unfocused.writes.some(([key]) => key === "onboarding_step"));
+  unfocused.focus(true);
+  await unfocused.flush();
+  assert.deepEqual(unfocused.routes, ["/"], "returning to recovery resumes after a covered result");
   console.log(
-    "Account deletion restore: automatic recovery, partial retry and account/mount-scoped completion passed.",
+    "PASS mandatory fresh and deletion recovery, pending intents, retry, existing local choices and session guards.",
   );
 }
 void main().catch((error) => {

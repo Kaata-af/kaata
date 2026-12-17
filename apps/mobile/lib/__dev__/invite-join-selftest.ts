@@ -1196,7 +1196,7 @@ async function readmissionCases() {
 }
 
 async function screenCases() {
-  for (const mode of ["pending", "late-success", "late-error", "admin-pending"]) {
+  for (const mode of ["restoring", "pending", "late-success", "late-error", "admin-pending"]) {
     const hooks = uiHooks();
     let token = "A",
       published = mode === "admin-pending";
@@ -1207,7 +1207,12 @@ async function screenCases() {
     const warnings: unknown[][] = [];
     class JoinProofPendingError extends Error {}
     const gate = deferred<any>();
-    const router = { replace: (path: string) => navigations.push(path) };
+    const router = {
+      replace: (path: string) => navigations.push(path),
+      dismissTo: (path: string) => navigations.push(path),
+    };
+    const meta = new Map<string, string>();
+    if (mode === "restoring") meta.set("onboarding_restore_account", "peer");
     const toast = { push: (label: string) => toasts.push(label) };
     const session = { accountId: "peer", jwt: "jwt", bindingVersion: 0 };
     const result = (id: string) => ({
@@ -1254,9 +1259,13 @@ async function screenCases() {
           getSessionAccountIdSync: () => session.accountId,
           onAccountIdentityChanged: () => () => {},
         },
+        "../../lib/sign-in-destination": require("../sign-in-destination"),
         "../../lib/db": {
           getLocalSelf: async () => ({ name: "Ahmad" }),
-          setAppMeta: async () => {},
+          getAppMeta: async (key: string) => meta.get(key) ?? null,
+          setAppMeta: async (key: string, value: string) => {
+            meta.set(key, value);
+          },
         },
         "../../lib/direction": { textDir: () => ({}), useIsRTL: () => false },
         "../../lib/fonts": { fonts: {} },
@@ -1325,6 +1334,13 @@ async function screenCases() {
       assert.ok(button, `${mode}: expected confirmation for ${token}`);
       return button.props.onPress();
     };
+    if (mode === "restoring") {
+      assert.deepEqual(navigations, ["/onboarding/restore"]);
+      assert.equal(meta.get("pending_invite_token"), token);
+      assert.equal(posts.length, 0);
+      hooks.unmount();
+      continue;
+    }
     const a = press();
     if (mode === "pending" || mode === "admin-pending") {
       await a;
@@ -1476,7 +1492,12 @@ async function targetedScreenFixture(shortcut?: "inbox" | "external") {
         },
         setActiveVaultId: async (id: string) => seeds.push(`switch:${id}`),
       },
-      "../../lib/db": { getLocalSelf: async () => ({}), setAppMeta: async () => {} },
+      "../../lib/sign-in-destination": require("../sign-in-destination"),
+      "../../lib/db": {
+        getAppMeta: async () => null,
+        getLocalSelf: async () => ({}),
+        setAppMeta: async () => {},
+      },
       "../../lib/checkin-trigger": { requestImmediateCheckIn: () => {} },
       "../../lib/colors": { colors: {} },
       "../../lib/direction": { textDir: () => ({}), useIsRTL: () => false },

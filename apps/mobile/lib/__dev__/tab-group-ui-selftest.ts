@@ -37,9 +37,10 @@ function fixture(
   rtl: boolean,
   {
     legacy = false,
+    restoring = false,
     direct = false,
     intent,
-  }: { legacy?: boolean; direct?: boolean; intent?: string } = {},
+  }: { legacy?: boolean; restoring?: boolean; direct?: boolean; intent?: string } = {},
 ) {
   const hooks = uiHooks();
   const routes: any[] = [],
@@ -58,6 +59,7 @@ function fixture(
   let joinError: Error | null = null;
   const router = {
     replace: (route: any) => routes.push(route),
+    dismissTo: (route: any) => routes.push(route),
     push: (route: any) => routes.push(route),
     back: () => routes.push("back"),
   };
@@ -71,10 +73,17 @@ function fixture(
     canChangeCurrency: true,
   };
   const candidate = { id: "person", name: "Saved person", phone: null, linked: 0 };
+  const meta = new Map<string, string>();
+  if (restoring) {
+    meta.set("account_id", "current");
+    meta.set("onboarding_restore_account", "current");
+  }
   const data = {
     getLocalSelf: async () => ({ name: "Me" }),
-    getAppMeta: async () => null,
-    setAppMeta: async () => {},
+    getAppMeta: async (key: string) => meta.get(key) ?? null,
+    setAppMeta: async (key: string, value: string) => {
+      meta.set(key, value);
+    },
   };
   const link = {
     tab_id: tab.id,
@@ -136,6 +145,7 @@ function fixture(
       applyVaultCurrency: async () => {},
       selectLedgerCurrency: async (...args: any[]) => currencySelections.push(args),
     },
+    "../../lib/sign-in-destination": require("../sign-in-destination"),
     "../../lib/db": data,
     "../../lib/db-tx": {
       getActiveVaultIdSyncMaybe: () => "vault",
@@ -220,6 +230,7 @@ function fixture(
   render();
   return {
     hooks,
+    meta,
     routes,
     joins,
     currencySelections,
@@ -241,6 +252,12 @@ function fixture(
   };
 }
 async function main() {
+  const waiting = fixture("android", false, { restoring: true });
+  await waiting.flush();
+  assert.deepEqual(waiting.routes, ["/onboarding/restore"]);
+  assert.equal(waiting.meta.get("pending_tab_token"), "g_group-token");
+  assert.equal(waiting.joinButton(), undefined);
+  waiting.hooks.unmount();
   for (const [code, key] of [
     ["shared_account_pending", "tab.group.pending"],
     ["shared_account_source_unsynced", "tab.group.syncFirst"],

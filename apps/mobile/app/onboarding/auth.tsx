@@ -40,6 +40,11 @@ import {
   signInWithGoogle,
   SignInFailedError,
 } from "../../lib/auth";
+import {
+  hasPendingRestore,
+  parseProfileSignInAccountId,
+  pendingSignInDestination,
+} from "../../lib/sign-in-destination";
 import { queueCrashReport } from "../../lib/crash-report";
 import { connectionFailureText } from "../../lib/account-rules";
 import { colors } from "../../lib/colors";
@@ -100,11 +105,6 @@ function describeSignInFailure(err: unknown): {
   if (err instanceof Error && "reason" in err && err.reason === "account_deletion_expired") {
     return { text: t("auth.error.accountDeletionExpired"), retired: false, known: true };
   }
-  // Signed in, but the account's kaatas could not be listed or restored: say
-  // that, not "Sign-in didn't work" (audit #2).
-  if (err instanceof AccountRecoveryUnavailableError) {
-    return { text: t("auth.error.recoveryUnavailable"), retired: false, known: true };
-  }
   if (err instanceof SignInFailedError) {
     // InstallRetiredError is a SignInFailedError ("server 410"), so it is told
     // apart inside this branch, before the generic server copy.
@@ -154,24 +154,7 @@ export default function OnboardingAuthScreen() {
   return <AuthScreen />;
 }
 
-/** Signed in, but no kaata could be listed or restored for a new local book. */
-class AccountRecoveryUnavailableError extends Error {
-  constructor() {
-    super("Account recovery unavailable");
-    this.name = "AccountRecoveryUnavailableError";
-  }
-}
-
-/** A fixed profile route can be resumed only with a valid account identifier. */
-export function parseProfileSignInAccountId(value: unknown): string | undefined {
-  if (
-    typeof value !== "string" ||
-    !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value) ||
-    value === "00000000-0000-0000-0000-000000000000"
-  )
-    return undefined;
-  return value;
-}
+export { parseProfileSignInAccountId };
 
 export function AuthScreen({
   redirected = false,
@@ -221,6 +204,20 @@ export function AuthScreen({
   const [error, setError] = useState<string | null>(null);
   // The last failure was a retired install: offer "Reset this phone".
   const [retired, setRetired] = useState(false);
+  const [restoreRequired, setRestoreRequired] = useState(false);
+  useEffect(() => {
+    if (!isFocused || redirected || emailRoute) return;
+    let active = true;
+    void getAppMeta("account_id")
+      .then((id) => hasPendingRestore(getAppMeta, id))
+      .then((pending) => {
+        if (active) setRestoreRequired(pending);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isFocused, redirected, emailRoute]);
   const profileTarget = redirected ? parseProfileSignInAccountId(profileAccountId) : undefined;
   const providerRoute: Href = profileTarget
     ? { pathname: "/sign-in", params: { profileAccountId: profileTarget } }
@@ -373,9 +370,8 @@ export function AuthScreen({
     router.replace(destination);
   }
 
-  // Post-sign-in navigation shared by every sign-in: stash the returned
-  // profile for the "Signed in as X" subtitle, then honor any pending pair /
-  // invite deep link, else route to the restore probe.
+  // All providers, including a sign-in opened by an invitation, enter the
+  // same recovery screen before setup can create a second, empty ledger.
   async function completeSignIn(user: SessionUser, method: "google" | "apple" | "email") {
     await setAppMeta("onboarding_auth_method", method);
     // Stash the provider-returned display name + email for the profile
@@ -389,14 +385,18 @@ export function AuthScreen({
     // the name. Google itself never provides a phone; this is the only source.
     if (user.phone) await setAppMeta("onboarding_pending_phone", user.phone);
     const accountId = await getAppMeta("account_id");
-    if (accountId && (await getAppMeta("account_deletion_cancelled")) === accountId) {
-      replaceAuthRoute("/onboarding/restore");
+    const hadSelf = await getLocalSelf();
+    if (!hadSelf || (await hasPendingRestore(getAppMeta, accountId))) {
+      if (!focusedRef.current) return;
+      replaceAuthRoute(
+        profileTarget
+          ? { pathname: "/onboarding/restore", params: { profileAccountId: profileTarget } }
+          : "/onboarding/restore",
+      );
       return;
     }
     if (redirected) {
-      // A redirect is authentication, not onboarding. Recover existing books
-      // before deciding this is a new user; a failed lookup is NOT "no books".
-      const hadSelf = await getLocalSelf();
+      // A phone with its own ledger keeps working even during a sync outage.
       const previousVault = getActiveVaultIdSyncMaybe();
       setRestoring("start");
       let result: Awaited<ReturnType<typeof recoverAllVaults>>;
@@ -410,138 +410,40 @@ export function AuthScreen({
       } finally {
         setRestoring(null);
       }
-      if (result.failed.length && !hadSelf && !result.recovered.length) {
-        throw new AccountRecoveryUnavailableError();
+      if (previousVault) {
+        await setActiveVaultId(previousVault);
+        await applyVaultCurrency(previousVault);
       }
-      if (hadSelf || result.recovered.length) {
-        if (hadSelf && previousVault) {
-          await setActiveVaultId(previousVault);
-          await applyVaultCurrency(previousVault);
-        }
-        await setAppMeta("onboarding_step", "done");
-        // Say it worked, and say which kaatas did not come back instead of
-        // letting them go missing silently (audit #2).
-        toast.push(
-          result.failed.length
-            ? t(
-                result.failed.some((failure) => failure.vaultId === "*")
-                  ? "menu.account.signIn.partialToast"
-                  : "restore.toast.partialVaults",
-                { count: result.failed.length },
-              )
-            : t("menu.account.signIn.toast"),
-          result.failed.length ? "error" : "success",
-        );
-        // Left this page while the kaatas restored: a late finish must not
-        // pull the user to another screen (audit #2).
-        if (!focusedRef.current) return;
-        const pendingPerson = await getAppMeta("pending_tab_person");
-        const pendingTab = await getAppMeta("pending_tab_token");
-        const pendingInvite = await getAppMeta("pending_invite_token");
-        if (!focusedRef.current) return;
-        if (pendingPerson) {
-          await setAppMeta("pending_tab_person", "");
-          replaceAuthRoute({ pathname: "/person/[id]", params: { id: pendingPerson } });
-        } else if (pendingTab) {
-          replaceAuthRoute({ pathname: "/t/[token]", params: { token: pendingTab } });
-        } else if (pendingInvite) {
-          await setAppMeta("pending_invite_token", "");
-          replaceAuthRoute({ pathname: "/invite/[token]", params: { token: pendingInvite } });
-        } else if (profileTarget) {
-          if (emailRoute) router.dismissTo(providerRoute);
-          router.dismissTo({
-            pathname: "/people/[accountId]",
-            params: { accountId: profileTarget },
-          });
-        } else {
-          // Back DOWN to the home screen this sign-in was opened from (the
-          // profile sheet pushes /sign-in over it); replace would stack a
-          // second home on top of the first. With no home below, it replaces.
-          router.dismissTo("/");
-        }
-        return;
-      }
-      // Only a genuinely new account without a local ledger needs setup.
-      await setAppMeta("onboarding_step", "profile");
-      // A first-time invitee who signed in FROM the kaata invite joins it first;
-      // setup resumes after the join, as on the onboarding path below. Without
-      // this the stash was left unread and the invitation was lost (audit #7).
-      const firstInvite = await getAppMeta("pending_invite_token");
-      if (firstInvite) {
-        await setAppMeta("pending_invite_token", "");
-        replaceAuthRoute({ pathname: "/invite/[token]", params: { token: firstInvite } });
-        return;
-      }
-      replaceAuthRoute("/onboarding/profile");
-      return;
+      await setAppMeta("onboarding_step", "done");
+      toast.push(
+        result.failed.length
+          ? t(
+              result.failed.some((failure) => failure.vaultId === "*")
+                ? "menu.account.signIn.partialToast"
+                : "restore.toast.partialVaults",
+              { count: result.failed.length },
+            )
+          : t("menu.account.signIn.toast"),
+        result.failed.length ? "error" : "success",
+      );
     }
-    // Phase 5.1: if the user signed in BECAUSE a kaata://pair/<token>
-    // deep link triggered the "needs sign-in" gate, hand off back to
-    // that deep link rather than the restore probe — the pair flow is
-    // the higher-priority intent.
-    //
-    // Use router.replace, NOT Linking.openURL — the latter can:
-    //   1. Spawn a brand-new task instance on Android (singleTask
-    //      intent filter), leaving the previous activity orphaned.
-    //   2. Race with the JWT-write step: if getSessionJWT() in the
-    //      pair screen runs before postSignInHousekeeping has committed
-    //      the JWT to SecureStore, the pair screen will re-stash the
-    //      pending_pair_deeplink and re-route to /onboarding/auth,
-    //      producing an infinite redirect loop.
-    // The parsed-route handoff in-process sidesteps both issues.
-    const pendingPerson = await getAppMeta("pending_tab_person");
-    if (pendingPerson && (await getLocalSelf())) {
-      await setAppMeta("pending_tab_person", "");
-      replaceAuthRoute({ pathname: "/person/[id]", params: { id: pendingPerson } });
-      return;
+    if (!focusedRef.current) return;
+    const pending = await pendingSignInDestination(getAppMeta, true);
+    if (!focusedRef.current) return;
+    if (pending) {
+      if (pending.consume) await setAppMeta(pending.consume, "");
+      replaceAuthRoute(pending.route);
+    } else if (profileTarget) {
+      if (emailRoute) router.dismissTo(providerRoute);
+      router.dismissTo({
+        pathname: "/people/[accountId]",
+        params: { accountId: profileTarget },
+      });
+    } else if (redirected) {
+      router.dismissTo("/");
+    } else {
+      replaceAuthRoute("/onboarding/restore");
     }
-    const pendingTab = await getAppMeta("pending_tab_token");
-    if (pendingTab && (await getLocalSelf())) {
-      replaceAuthRoute({ pathname: "/t/[token]", params: { token: pendingTab } });
-      return;
-    }
-    const pendingPair = await getAppMeta("pending_pair_deeplink");
-    if (pendingPair) {
-      await setAppMeta("pending_pair_deeplink", "");
-      await setAppMeta("onboarding_step", "profile");
-      // Defensive parse: pendingPair is shaped like
-      //   kaata://pair/<token>?p=<base64>
-      // Map it to /pair/<token>?p=<base64> for expo-router.
-      try {
-        const url = new URL(pendingPair);
-        const token = url.pathname.replace(/^\//, "") || "x";
-        const p = url.searchParams.get("p") ?? "";
-        replaceAuthRoute({
-          pathname: "/pair/[token]",
-          params: { token, p },
-        });
-      } catch {
-        // Malformed stash — clear, fall through to restore probe so the
-        // user isn't stranded.
-        replaceAuthRoute("/onboarding/restore");
-      }
-      return;
-    }
-    // Vault-invite deep link parity with the pair flow above: the
-    // invite screen stashes pending_invite_token before sending the
-    // user here to sign in. Without this read, the stash was written
-    // and never consumed — the invitee signed in and got dumped into
-    // onboarding/restore with their invite lost.
-    const pendingInvite = await getAppMeta("pending_invite_token");
-    if (pendingInvite) {
-      await setAppMeta("pending_invite_token", "");
-      await setAppMeta("onboarding_step", "profile");
-      replaceAuthRoute({ pathname: "/invite/[token]", params: { token: pendingInvite } });
-      return;
-    }
-    // Phase 3: route through the restore probe instead of jumping
-    // straight to profile. The probe screen checks the backend for
-    // an existing snapshot or v0.4 backup; if neither is found it
-    // forwards to /onboarding/profile transparently. onboarding_step
-    // stays at 'profile' so a force-quit during the probe still
-    // resumes the flow correctly.
-    await setAppMeta("onboarding_step", "profile");
-    replaceAuthRoute("/onboarding/restore");
   }
 
   const googleAvailable = isGoogleSignInAvailable();
@@ -642,6 +544,11 @@ export function AuthScreen({
     setBusy("offline");
     setError(null);
     try {
+      // A stale tap or Back from reauthentication must not skip a pending restore.
+      if (await hasPendingRestore(getAppMeta, await getAppMeta("account_id"))) {
+        if (focusedRef.current) replaceAuthRoute("/onboarding/restore");
+        return;
+      }
       await setAppMeta("onboarding_auth_method", "offline");
       // Remove a previous provider identity before the offline profile opens.
       await setAppMeta("onboarding_pending_name", "");
@@ -790,7 +697,7 @@ export function AuthScreen({
       {/* Hard break between the two offers — ninja mode is not a
           third sign-in provider, and stacking it flush under the provider
           cards made it read like one. */}
-      {!redirected ? (
+      {!redirected && !restoreRequired ? (
         <>
           <View style={styles.divider} />
 

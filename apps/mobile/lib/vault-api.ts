@@ -171,6 +171,24 @@ export type VaultListing = {
   members?: VaultListingMember[];
 };
 
+// Never silently drop a malformed row. This list decides whether a fresh
+// device can finish setup, which books are archived and which are online-only.
+function hasRecoveryFields(value: unknown): value is VaultListing {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Partial<VaultListing>;
+  const visibility = row.visibility;
+  return (
+    typeof row.vault_id === "string" &&
+    row.vault_id.trim() !== "" &&
+    (row.archived_at_ms == null ||
+      (Number.isSafeInteger(row.archived_at_ms) && row.archived_at_ms > 0)) &&
+    (visibility === undefined ||
+      (typeof visibility?.own_entries_only === "boolean" &&
+        typeof visibility.hide_totals === "boolean" &&
+        typeof visibility.hide_members === "boolean"))
+  );
+}
+
 /**
  * List every vault the signed-in account is a member of, with each vault's
  * role + trust anchor. The driver of multi-vault recovery (lib/recovery.ts)
@@ -178,24 +196,25 @@ export type VaultListing = {
  */
 export async function listVaults(expectedSession?: SessionSnapshot): Promise<VaultListing[]> {
   const session = expectedSession ?? (await captureCurrentSession());
+  if (!session.jwt) throw new ApiError(401, "session_expired", "Sign in to list vaults");
   const { beginLimitedCheck, updateLimitedListings } = await import("./limited-access");
   const { beginTransactionCheck, applyTransactionListings } = await import("./transaction-access");
   const transactionCheck = beginTransactionCheck();
   const request = beginLimitedCheck();
   const body = await httpThrowing("GET", "/v1/vaults", undefined, session);
   const vaults = (body as { vaults?: unknown } | null)?.vaults;
-  if (!Array.isArray(vaults)) {
-    await applyForCurrentSession(session, async () => applyTransactionListings(session, transactionCheck, []));
-    return [];
+  if (!Array.isArray(vaults) || !vaults.every(hasRecoveryFields)) {
+    await applyForCurrentSession(session, async () =>
+      applyTransactionListings(session, transactionCheck, []),
+    );
+    throw new Error("Invalid vault listing");
   }
-  const listings = vaults.filter(
-    (v): v is VaultListing =>
-      v != null && typeof v === "object" && typeof (v as VaultListing).vault_id === "string",
+  if (!vaults.length || vaults.some((item) => item.visibility || item.limited_access_active != null))
+    await updateLimitedListings(vaults, session, request);
+  await applyForCurrentSession(session, async () =>
+    applyTransactionListings(session, transactionCheck, vaults),
   );
-  if (!listings.length || listings.some((item) => item.visibility || item.limited_access_active != null))
-    await updateLimitedListings(listings, session, request);
-  await applyForCurrentSession(session, async () => applyTransactionListings(session, transactionCheck, listings));
-  return listings;
+  return vaults;
 }
 
 export async function saveTransactionPermission(

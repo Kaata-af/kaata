@@ -73,6 +73,7 @@ import {
   applyVaultCurrency,
   selectLedgerCurrency,
 } from "../../lib/currency";
+import { hasPendingRestore } from "../../lib/sign-in-destination";
 import { getAppMeta, getLocalSelf, setAppMeta } from "../../lib/db";
 import { getActiveVaultIdSyncMaybe, setActiveVaultId } from "../../lib/db-tx";
 import { toAsciiDigits } from "../../lib/digits";
@@ -342,6 +343,15 @@ export default function TabJoinScreen() {
         return;
       }
       try {
+        // An incoming link can open while recovery is running. Its temporary
+        // self row does not mean there is a usable local book yet.
+        if (await hasPendingRestore(getAppMeta, await getAppMeta("account_id"))) {
+          if (cancelled) return;
+          await setAppMeta(PENDING_CURRENCY_KEY, "");
+          await setAppMeta(PENDING_TOKEN_KEY, token);
+          if (!cancelled) router.dismissTo("/onboarding/restore");
+          return;
+        }
         // Onboarding handoff. getLocalSelf() is null on a fresh install and
         // through the whole of onboarding until the kaata step mints the self
         // + first vault, and there is nothing to join INTO before that.

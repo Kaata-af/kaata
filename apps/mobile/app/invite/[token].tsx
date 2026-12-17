@@ -49,7 +49,8 @@ import {
   onAccountIdentityChanged,
   setActiveVaultId,
 } from "../../lib/db-tx";
-import { getLocalSelf, setAppMeta } from "../../lib/db";
+import { hasPendingRestore } from "../../lib/sign-in-destination";
+import { getAppMeta, getLocalSelf, setAppMeta } from "../../lib/db";
 import { textDir, useIsRTL } from "../../lib/direction";
 import { fonts } from "../../lib/fonts";
 import { t } from "../../lib/i18n";
@@ -208,6 +209,17 @@ export default function InviteAcceptScreen() {
           return;
         }
 
+        // A link opened mid-restore must wait even if the session already has
+        // a token and recovery has begun creating the local identity.
+        if (await hasPendingRestore(getAppMeta, session.accountId)) {
+          await applyForCurrentSession(session, async () => {
+            if (!current()) return;
+            await setAppMeta(PENDING_TOKEN_KEY, token);
+            if (current()) router.dismissTo("/onboarding/restore");
+          });
+          return;
+        }
+        if (!current()) return;
         const resumed = await resumePendingVaultInvite(token, session);
         if (!current()) return;
         if (resumed) {

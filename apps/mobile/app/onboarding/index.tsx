@@ -19,15 +19,14 @@ export default function OnboardingIndex() {
     const deviceLang = (getLocales()[0]?.languageCode ?? "en").toLowerCase();
     const deviceIsPersian = deviceLang === "fa" || deviceLang === "prs" || deviceLang === "ps";
     void (async () => {
-      const [self, rawStep, accountId, cancelledDeletionAccountId] = await Promise.all([
-        getLocalSelf(),
-        getAppMeta("onboarding_step"),
-        getAppMeta("account_id"),
-        getAppMeta("account_deletion_cancelled"),
-      ]);
-      const skipped = accountId
-        ? await getAppMeta(`restore_skipped_for_account_${accountId}`)
-        : null;
+      const [self, rawStep, accountId, restoreAccountId, cancelledDeletionAccountId] =
+        await Promise.all([
+          getLocalSelf(),
+          getAppMeta("onboarding_step"),
+          getAppMeta("account_id"),
+          getAppMeta("onboarding_restore_account"),
+          getAppMeta("account_deletion_cancelled"),
+        ]);
       if (!cancelled)
         setTarget(
           (
@@ -36,7 +35,7 @@ export default function OnboardingIndex() {
               hasOnboarded: !!self,
               onboardingStep: parseOnboardingStep(rawStep),
               accountId,
-              restoreSkipped: skipped === "1",
+              restoreAccountId,
               deviceIsPersian,
               cancelledDeletionAccountId,
             })

@@ -18,7 +18,7 @@ import "../lib/mesh/foreground-bootstrap";
 import { isRunningInExpoGo } from "expo";
 import * as Application from "expo-application";
 import * as Network from "expo-network";
-import { router, Stack, useRootNavigationState } from "expo-router";
+import { router, Stack, usePathname, useRootNavigationState } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { setStatusBarStyle, StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -249,7 +249,6 @@ function RootLayoutContent() {
   }
 
   const [fontsReady, fontsError] = useAppFontsWithError();
-  const navigationReady = !!useRootNavigationState()?.key;
   const [appReady, setAppReady] = useState(false);
   // D-BOOT-CRASH-DEFENSE: fatal error captured by any boot step. Any
   // non-null value short-circuits the render gates below and shows
@@ -291,14 +290,30 @@ function RootLayoutContent() {
   // SKIP the language picker (their language is already correct; asking
   // them feels like the app doesn't trust their device locale).
   const [deviceIsPersian, setDeviceIsPersian] = useState(false);
-  // Phase 3 restore gate inputs. Both are read once during boot and
-  // passed to pickInitialRoute. accountId is non-null when the user has
-  // signed in on a prior launch (postSignInHousekeeping wrote it to
-  // app_meta). restoreSkipped is true when the user tapped "Start
-  // fresh" on the restore screen for the current account.
+  // Recovery can mint a local profile before it finishes the first book.
+  // The matching account's pending marker takes precedence over that row.
   const [accountId, setAccountId] = useState<string | null>(null);
-  const [restoreSkipped, setRestoreSkipped] = useState(false);
+  const [restoreAccountId, setRestoreAccountId] = useState<string | null>(null);
   const [cancelledDeletionAccountId, setCancelledDeletionAccountId] = useState<string | null>(null);
+  const launchRoute = pickInitialRoute({
+    hasOnboarded,
+    onboardingStep,
+    deviceIsPersian,
+    accountId,
+    restoreAccountId,
+    cancelledDeletionAccountId,
+  });
+  // A retained notification can push its own destination even during a
+  // launch redirect. Leave it with the OS until recovery has run.
+  const pathname = usePathname();
+  const [restoreShown, setRestoreShown] = useState(false);
+  useEffect(() => {
+    if (pathname === "/onboarding/restore") setRestoreShown(true);
+  }, [pathname]);
+  const navigationReady =
+    !!useRootNavigationState()?.key &&
+    pathname !== "/onboarding/restore" &&
+    (launchRoute !== "onboarding/restore" || restoreShown);
   const [launchNotificationsReady, setLaunchNotificationsReady] = useState(false);
   const [launchNotificationOpened, setLaunchNotificationOpened] = useState(false);
 
@@ -322,6 +337,7 @@ function RootLayoutContent() {
     setDbReady(null);
     setAppReady(false);
     setLaunchNotificationsReady(false);
+    setRestoreShown(false);
     setBootNonce((n) => n + 1);
   }, []);
 
@@ -528,10 +544,11 @@ function RootLayoutContent() {
 
       // 6. Self / onboarding / account lookups.
       await step("self_lookup", async () => {
-        const [self, oStep, accountIdRaw, cancelledDeletion] = await Promise.all([
+        const [self, oStep, accountIdRaw, restoreAccount, cancelledDeletion] = await Promise.all([
           getLocalSelf(),
           getAppMeta("onboarding_step"),
           getAppMeta("account_id"),
+          getAppMeta("onboarding_restore_account"),
           getAppMeta("account_deletion_cancelled"),
         ]);
         // Prime the local-self identity cache that lib/event-log.ts
@@ -539,16 +556,9 @@ function RootLayoutContent() {
         setLocalSelfUserIdCache(self?.user_id ?? null);
         setInstallId(id);
         setHasOnboarded(Boolean(self));
-        // Phase 3 restore gate. Only meaningful if accountIdRaw is set —
-        // restore_skipped_for_account_<id> is per-account so signing
-        // into a different Google account on the same device still
-        // triggers the restore prompt.
         setAccountId(accountIdRaw ?? null);
+        setRestoreAccountId(restoreAccount);
         setCancelledDeletionAccountId(cancelledDeletion);
-        if (accountIdRaw) {
-          const skipped = await getAppMeta(`restore_skipped_for_account_${accountIdRaw}`);
-          setRestoreSkipped(skipped === "1");
-        }
         setOnboardingStep(parseOnboardingStep(oStep));
       });
       if (aborted) return;
@@ -958,16 +968,7 @@ function RootLayoutContent() {
                 explaining what happened. Mounted at root so the surface
                 works across every screen. */}
                 <ProjectionConflictsListener />
-                <InitialRouteRedirect
-                  route={pickInitialRoute({
-                    hasOnboarded,
-                    onboardingStep,
-                    deviceIsPersian,
-                    accountId,
-                    restoreSkipped,
-                    cancelledDeletionAccountId,
-                  })}
-                />
+                <InitialRouteRedirect route={launchRoute} />
                 <MotionStack>
                   <Stack.Screen name="index" />
                   {/* Resumable onboarding stack. Each screen is registered as
@@ -1059,8 +1060,7 @@ function RootLayoutContent() {
                   <Stack.Screen name="guide" />
                   <Stack.Screen name="diagnostics" />
                   {/* D-BACKUP-RESTORE-FLOW: in-app "Restore from cloud"
-                  confirm. Distinct from onboarding/restore (no Start-
-                  fresh path, no v0.4 bridge, lands on / on success).
+                  confirm. This in-app flow lands on / on success.
                   Phase 7 coherence pass: card presentation (the
                   documented default for settings sub-pages per
                   design-tokens.ts). Modal-as-sheet was inconsistent

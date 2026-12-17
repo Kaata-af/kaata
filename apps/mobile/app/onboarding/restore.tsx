@@ -1,34 +1,8 @@
-// Onboarding step inserted between auth and profile when the backend has
-// existing ledger state for the freshly-signed-in account.
-//
-// M5 multi-vault recovery (docs/m5-recovery.md §3.2). The freshly-signed-in
-// account may belong to MANY vaults (its own + ones it was invited to). We
-// probe GET /v1/vaults (listVaults) and, if there are any non-archived
-// vaults, show "We found your kaata — restore N vaults?" + the two action
-// cards. Restore = recoverAllVaults() (restores+witness-binds EVERY vault,
-// picks one active/default). Start fresh = skip to onboarding/profile with
-// the local vault intact.
-//
-// If the account belongs to no vaults (or there's no account_id yet —
-// mid-onboarding with no server vault), _layout.tsx / this screen routes
-// the user past straight to profile: they're a fresh install with no
-// recoverable data.
-//
-// State machine on this screen:
-//
-//   loading     → spinner while we list the account's vaults
-//   ready       → show "restore N vaults" UI (N = non-archived vault count)
-//   ready_none  → router.replace('/onboarding/profile') (auto-skip)
-//   restoring   → spinner while recoverAllVaults runs
-//   error       → inline error + "Try again" / "Start fresh"
-//
-// Restore success → router.replace('/'). The home screen will read the
-// just-restored projection rows. Start fresh keeps onboarding flowing
-// normally to /onboarding/profile (the user explicitly chose to discard
-// the cloud copy in favor of a clean slate).
-
+// A signed-in fresh install cannot enter setup until its account has been
+// checked. Recovery creates the self row before downloading the first kaata,
+// so the account marker, not that row, owns a retry after interruption.
 import { Ionicons } from "@expo/vector-icons";
-import { useIsFocused, useRouter } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -44,7 +18,7 @@ import { RestoreProgress, restoreProgressLabel } from "../../components/RestoreP
 import { queuePendingToast } from "../../components/Toast";
 import { requestImmediateCheckIn } from "../../lib/checkin-trigger";
 import { colors } from "../../lib/colors";
-import { getAppMeta, setAppMeta } from "../../lib/db";
+import { getAppMeta, getLocalSelf, setAppMeta } from "../../lib/db";
 import { rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { t } from "../../lib/i18n";
 import {
@@ -57,18 +31,23 @@ import {
 } from "../../lib/auth";
 import { recoverAllVaults, recoveryPendingKey, type RecoveryProgress } from "../../lib/recovery";
 import { RestoreSessionExpiredError, RestoreTimeoutError } from "../../lib/restore";
+import {
+  parseProfileSignInAccountId,
+  pendingSignInDestination,
+} from "../../lib/sign-in-destination";
 import { icon, typography } from "../../lib/tokens";
 import { listVaults } from "../../lib/vault-api";
 
 type Phase =
   | { kind: "loading" }
-  | { kind: "ready"; vaultCount: number }
-  | { kind: "ready_none" }
+  | { kind: "ready"; vaultIds: string[] }
   | { kind: "restoring" }
   | { kind: "error"; message: string; retryable: boolean; expired?: boolean };
 
 export default function OnboardingRestoreScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ profileAccountId?: string }>();
+  const profileTarget = parseProfileSignInAccountId(params.profileAccountId);
   const isFocused = useIsFocused();
   const focused = useRef(isFocused);
   focused.current = isFocused;
@@ -103,8 +82,9 @@ export default function OnboardingRestoreScreen() {
   // Confirmation gate for "Start fresh" on the data-found screen — discarding
   // a found backup from this device shouldn't be a one-tap mistake.
   const [confirmFresh, setConfirmFresh] = useState(false);
+  // A failed read must never enable the optional local-ledger actions.
+  const [required, setRequired] = useState(true);
   const [cancelledDeletion, setCancelledDeletion] = useState(false);
-  const autoRestoreStarted = useRef(false);
 
   // A personal-file picker is a separate settings page. Returning from it
   // restores this choice without leaving a same-frame navigation lock behind.
@@ -115,88 +95,92 @@ export default function OnboardingRestoreScreen() {
     }
   }, [isFocused]);
 
+  // Invoked only inside the originating session's local-write guard. Clear
+  // the marker last, so a killed process always resumes an unfinished restore.
+  async function finish(accountId: string, restored: boolean, mandatory: boolean) {
+    const pending = await pendingSignInDestination(getAppMeta, restored);
+    if (!mounted.current || !focused.current) return;
+    await setAppMeta("onboarding_step", restored ? "done" : "profile");
+    if (mandatory) {
+      await setAppMeta(recoveryPendingKey(accountId), "");
+      await setAppMeta(`restore_skipped_for_account_${accountId}`, "");
+      if ((await getAppMeta("account_deletion_cancelled")) === accountId)
+        await setAppMeta("account_deletion_cancelled", "");
+      if ((await getAppMeta("onboarding_restore_account")) === accountId)
+        await setAppMeta("onboarding_restore_account", "");
+    }
+    if (!mounted.current || !focused.current) return;
+    if (pending) {
+      if (pending.consume) await setAppMeta(pending.consume, "");
+      router.replace(pending.route);
+    } else if (restored && profileTarget) {
+      router.dismissTo({ pathname: "/people/[accountId]", params: { accountId: profileTarget } });
+    } else {
+      router.replace(restored ? "/" : "/onboarding/profile");
+    }
+  }
+
   useEffect(() => {
+    if (!isFocused || phaseRef.current.kind !== "loading") return;
     let cancelled = false;
+    const active = () => !cancelled && mounted.current && focused.current;
     (async () => {
       try {
-        // Without an account_id the user is mid-onboarding with no server
-        // vault yet — skip straight to profile so they can create one.
         const session = await captureCurrentSession();
+        if (!active()) return;
         const accountId = session.accountId;
         probedSession.current = session;
-        if (!accountId) {
-          if (!cancelled) setPhase({ kind: "ready_none" });
-          return;
-        }
-        const recoveringDeletion = (await getAppMeta("account_deletion_cancelled")) === accountId;
-
-        // M5: list every vault this account is a member of. Any non-archived
-        // vault → offer recovery; none → fresh install, skip to profile.
-        const vaults = await listVaults();
-        if (cancelled) return;
+        if (!session.jwt || !accountId) throw new RestoreSessionExpiredError();
+        const { mandatory, deletion } = await applyForCurrentSession(session, async () => {
+          const deletion = (await getAppMeta("account_deletion_cancelled")) === accountId;
+          const pending = (await getAppMeta("onboarding_restore_account")) === accountId;
+          const mandatory = deletion || pending || !(await getLocalSelf());
+          // Also cover upgrades from an earlier build with unfinished onboarding.
+          if (mandatory && !pending && !deletion)
+            await setAppMeta("onboarding_restore_account", accountId);
+          return { mandatory, deletion };
+        });
+        if (!active()) return;
+        setRequired(mandatory);
+        setCancelledDeletion(deletion);
+        const vaults = await listVaults(session);
+        if (!active()) return;
+        const live = deletion ? vaults : vaults.filter((v) => v.archived_at_ms == null);
         await applyForCurrentSession(session, async () => {
-          if (cancelled || !mounted.current || !focused.current) return;
-          setCancelledDeletion(recoveringDeletion);
-          const live = recoveringDeletion ? vaults : vaults.filter((v) => v.archived_at_ms == null);
-          setPhase(
-            live.length === 0 ? { kind: "ready_none" } : { kind: "ready", vaultCount: live.length },
-          );
+          if (!active()) return;
+          if (!live.length) await finish(accountId, false, mandatory);
+          else setPhase({ kind: "ready", vaultIds: live.map((v) => v.vault_id) });
         });
       } catch (err) {
-        if (cancelled || !focused.current || err instanceof SessionChangedError) return;
-        setPhase({
-          kind: "error",
-          message: classifyError(err),
-          retryable: !(err instanceof RestoreSessionExpiredError),
-          expired: err instanceof RestoreSessionExpiredError,
-        });
+        if (!active()) return;
+        if (err instanceof SessionChangedError) setRequired(true);
+        setPhase(restoreError(err));
       }
     })();
     return () => {
       cancelled = true;
     };
-    // The probe deliberately re-runs when "Try again" bumps retryNonce.
+    // Retry rechecks the listing before a new recovery attempt.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [retryNonce]);
+  }, [retryNonce, isFocused]);
 
-  // Auto-redirect when there's nothing to restore. Done in an effect so
-  // the spinner gets at least one render frame and the user perceives
-  // forward motion rather than a confusing flash.
   useEffect(() => {
-    if (phase.kind !== "ready_none") return;
-    const id = setTimeout(() => {
-      const session = probedSession.current;
-      if (!session?.accountId) {
-        if (mounted.current && focused.current) router.replace("/onboarding/profile");
-        return;
-      }
-      void applyForCurrentSession(session, async () => {
-        if (mounted.current && focused.current) router.replace("/onboarding/profile");
-      }).catch(() => {});
-    }, 50);
-    return () => clearTimeout(id);
-  }, [phase.kind, router]);
-
-  // A proved return within the grace window already cancelled deletion. Restore
-  // the kept cloud data automatically, with the normal progress/error UI.
-  useEffect(() => {
-    if (cancelledDeletion && phase.kind === "ready" && !autoRestoreStarted.current) {
-      autoRestoreStarted.current = true;
-      void onRestore();
-    }
-  }, [cancelledDeletion, phase.kind]);
+    if (isFocused && required && phase.kind === "ready") void onRestore();
+  }, [required, phase.kind, isFocused]);
 
   async function onRestore() {
     if (restoringRef.current || navigatingRef.current || phaseRef.current.kind !== "ready") return;
     const session = probedSession.current;
     if (!session?.accountId || !mounted.current || !focused.current) return;
+    const expected = phaseRef.current.vaultIds;
+    const accountId = session.accountId;
     restoringRef.current = true;
     setProgress(null);
     setPhase({ kind: "restoring" });
     try {
       await applyForCurrentSession(session, async () => {});
       const result = await recoverAllVaults({
-        requireComplete: cancelledDeletion,
+        requireComplete: required,
         includeArchived: cancelledDeletion,
         onProgress: (next) => {
           if (mounted.current && focused.current) setProgress(next);
@@ -204,20 +188,15 @@ export default function OnboardingRestoreScreen() {
       });
       await applyForCurrentSession(session, async () => {});
       if (!mounted.current || !focused.current) return;
-      if (result.recovered.length > 0 && (!cancelledDeletion || result.failed.length === 0)) {
-        // At least one vault came back. Mark onboarding done — recovery rebuilt
-        // the ledger AND minted the local-self identity (the snapshot can't carry
-        // it), so getLocalSelf() is non-null and home won't bounce back here; the
-        // profile screen is unnecessary. Going straight to home matches the user's
-        // mental model: "my data is back, take me to it."
+      const restored = new Set(result.recovered);
+      if (
+        restored.size &&
+        (!required || (result.failed.length === 0 && expected.every((id) => restored.has(id))))
+      ) {
         await applyForCurrentSession(session, async () => {
           if (!mounted.current || !focused.current) return;
-          await setAppMeta("onboarding_step", "done");
           await setAppMeta("onboarding_pending_name", "");
           await setAppMeta("onboarding_pending_email", "");
-          if ((await getAppMeta("account_deletion_cancelled")) === session.accountId) {
-            await setAppMeta("account_deletion_cancelled", "");
-          }
           // BUG-1: the restored self user comes back WITHOUT a phone (the self
           // phone is device-local + never event-sourced) AND this screen skips the
           // profile form that would prefill it. Adopt the account-level phone
@@ -232,6 +211,7 @@ export default function OnboardingRestoreScreen() {
           // dashboard until their next launch. (recovery only fired a minimal
           // witness-pin check-in with no identity fields.) Best-effort; offline
           // no-ops and self-heals on the next online check-in.
+          await finish(accountId, true, required);
           requestImmediateCheckIn();
           if (mounted.current && focused.current) {
             queuePendingToast(
@@ -240,37 +220,28 @@ export default function OnboardingRestoreScreen() {
                 : t("restore.toast.successVaults", { count: String(result.recovered.length) }),
               result.failed.length ? "error" : "success",
             );
-            router.replace("/");
           }
         });
         return;
       }
-      // Nothing recovered but at least one vault errored → retryable error.
-      // (recoverAllVaults itself only throws on a total inability to list,
-      // which is caught below; per-vault failures land here.)
-      restoringRef.current = false;
-      setPhase({
-        kind: "error",
-        message: t("onboardingRestore.errorGeneric"),
-        retryable: true,
-      });
+      setPhase({ kind: "error", message: t("auth.error.recoveryUnavailable"), retryable: true });
     } catch (err) {
+      if (!mounted.current || !focused.current) return;
+      if (err instanceof SessionChangedError) setRequired(true);
+      setPhase(restoreError(err));
+    } finally {
       restoringRef.current = false;
-      if (!mounted.current || !focused.current || err instanceof SessionChangedError) return;
-      setPhase({
-        kind: "error",
-        message: classifyError(err),
-        retryable: !(err instanceof RestoreSessionExpiredError),
-        expired: err instanceof RestoreSessionExpiredError,
-      });
+      // A link or external screen can take focus during recovery. Recheck on
+      // return without covering the other screen or leaving a stuck spinner.
+      if (mounted.current && !focused.current) setPhase({ kind: "loading" });
     }
   }
 
-  // Start fresh is local work (a flag and a route), so it uses the local guard:
-  // the account guard demands a session token, and an expired or missing one
-  // made this button a silent no-op on the very screen that offered it.
+  // Only established devices may keep their local ledger without restoring.
   async function onStartFresh(opts: { persistSkip: boolean }) {
     if (
+      required ||
+      (phaseRef.current.kind === "error" && phaseRef.current.expired) ||
       restoringRef.current ||
       navigatingRef.current ||
       (phaseRef.current.kind !== "ready" && phaseRef.current.kind !== "error")
@@ -319,7 +290,7 @@ export default function OnboardingRestoreScreen() {
       !focused.current ||
       restoringRef.current ||
       navigatingRef.current ||
-      cancelledDeletion ||
+      required ||
       confirmFresh ||
       (phaseRef.current.kind === "error" && phaseRef.current.expired) ||
       (phaseRef.current.kind !== "ready" && phaseRef.current.kind !== "error")
@@ -347,7 +318,7 @@ export default function OnboardingRestoreScreen() {
       restoringRef.current ||
       navigatingRef.current ||
       phaseRef.current.kind === "loading" ||
-      phaseRef.current.kind === "ready_none"
+      (required && phaseRef.current.kind !== "error")
     ) {
       return;
     }
@@ -366,7 +337,7 @@ export default function OnboardingRestoreScreen() {
       if (err instanceof SessionChangedError) return;
       setPhase({ kind: "error", message: classifyError(err), retryable: true });
     });
-  }, [router, setPhase]);
+  }, [router, setPhase, required]);
 
   // Android Back follows the same explicit step as the visible return button.
   // During a restore, keep the screen mounted until recovery has finished.
@@ -381,7 +352,7 @@ export default function OnboardingRestoreScreen() {
 
   // ---------- render ----------
 
-  if (phase.kind === "loading" || phase.kind === "ready_none") {
+  if (phase.kind === "loading" || (required && phase.kind === "ready")) {
     return (
       <SafeAreaView style={onboardingStyles.screen}>
         <OnboardingHeader onBack={onSignInAgain} disabled />
@@ -424,18 +395,19 @@ export default function OnboardingRestoreScreen() {
     );
   }
 
-  const personalRestoreAction = !cancelledDeletion && !(phase.kind === "error" && phase.expired) ? (
-    <Button
-      label={t("backups.restorePersonal")}
-      icon="folder-open-outline"
-      variant="secondary"
-      size="hero"
-      fullWidth
-      wrapLabel
-      disabled={navigating}
-      onPress={() => void onPersonalRestore()}
-    />
-  ) : null;
+  const personalRestoreAction =
+    !required && !(phase.kind === "error" && phase.expired) ? (
+      <Button
+        label={t("backups.restorePersonal")}
+        icon="folder-open-outline"
+        variant="secondary"
+        size="hero"
+        fullWidth
+        wrapLabel
+        disabled={navigating}
+        onPress={() => void onPersonalRestore()}
+      />
+    ) : null;
 
   if (phase.kind === "error") {
     return (
@@ -457,7 +429,6 @@ export default function OnboardingRestoreScreen() {
                 disabled={navigating}
                 onPress={() => {
                   if (navigatingRef.current || restoringRef.current) return;
-                  autoRestoreStarted.current = false;
                   setPhase({ kind: "loading" });
                   // Re-run the probe; changing the phase alone cannot retry it.
                   setRetryNonce((n) => n + 1);
@@ -465,13 +436,15 @@ export default function OnboardingRestoreScreen() {
               />
             ) : null}
             {personalRestoreAction}
-            <OnboardingAction
-              variant="outline"
-              label={t("onboardingRestore.startFresh")}
-              disabled={navigating}
-              // A failed restore must be offered again on the next launch.
-              onPress={() => void onStartFresh({ persistSkip: false })}
-            />
+            {!required && !phase.expired && (
+              <OnboardingAction
+                variant="outline"
+                label={t("onboardingRestore.startFresh")}
+                disabled={navigating}
+                // A failed restore must be offered again on the next launch.
+                onPress={() => void onStartFresh({ persistSkip: false })}
+              />
+            )}
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -485,12 +458,14 @@ export default function OnboardingRestoreScreen() {
       <ScrollView contentContainerStyle={onboardingStyles.content}>
         <OnboardingIntro
           title={t("onboardingRestore.title")}
-          description={t("onboardingRestore.subtitleVaults", { count: String(phase.vaultCount) })}
+          description={t("onboardingRestore.subtitleVaults", {
+            count: String(phase.vaultIds.length),
+          })}
         />
         <View style={[styles.backupDetails, rowDir(isRTL)]}>
           <Ionicons name="cloud-download-outline" size={icon.row} color={colors.textSubtle} />
           <Text style={[styles.backupDescription, textDir(isRTL)]}>
-            {t("onboardingRestore.restore.bodyVaults", { count: String(phase.vaultCount) })}
+            {t("onboardingRestore.restore.bodyVaults", { count: String(phase.vaultIds.length) })}
           </Text>
         </View>
         <View style={styles.actions}>
@@ -529,6 +504,18 @@ export default function OnboardingRestoreScreen() {
 }
 
 // ---------- helpers ----------
+
+function restoreError(err: unknown): Phase {
+  const expired =
+    err instanceof RestoreSessionExpiredError ||
+    (typeof err === "object" && err !== null && "status" in err && err.status === 401);
+  return {
+    kind: "error",
+    expired,
+    retryable: !expired,
+    message: expired ? t("onboardingRestore.errorSessionExpired") : classifyError(err),
+  };
+}
 
 function classifyError(err: unknown): string {
   if (err instanceof RestoreSessionExpiredError) {
