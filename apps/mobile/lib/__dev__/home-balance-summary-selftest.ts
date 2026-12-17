@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { colors } from "../colors";
+import { balanceFilterButton } from "./balance-filter-fixture";
 import { formatMinorAmount, formatMoneyAmount, fromMinorUnits, toMinorUnits } from "../money";
 import { currencyBalances, personCurrencyRows } from "../multi-currency-view";
 import type { PersonWithBalance } from "../types";
@@ -89,6 +90,8 @@ const withCounts = (row: Balance): HomeCurrencyBalance => ({
   payCount: row.pay > 0 ? 1 : 0,
   ...row,
 });
+const countHeading = (side: "collect" | "pay", count: number | string) =>
+  `${language.t(side === "collect" ? "home.total.label.collect" : "home.total.label.pay")} (${count})`;
 const customerCount = (count: number | string) =>
   language.t(count === 1 ? "customers.filteredCount.one" : "customers.filteredCount.other", {
     count,
@@ -178,7 +181,11 @@ function fixture(
     return { remove: () => listeners.delete(callback) };
   };
   const summaryJsx = (type: any, props: Record<string, any>, key?: string): UINode => {
-    if (type === balanceCard.BalanceCard || type === balanceCard.BalanceHeadline)
+    if (
+      type === balanceCard.BalanceCard ||
+      type === balanceCard.BalanceHeadline ||
+      type === balanceFilterButton.BalanceFilterButton
+    )
       return type(props);
     if (typeof type === "function") {
       const currency = props.row.currency as string;
@@ -219,12 +226,11 @@ function fixture(
       "expo-router": { useIsFocused: () => focused },
       "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
       "./BalanceCard": balanceCard,
+      "./BalanceFilterButton": balanceFilterButton,
       "./Chip": { Chip: "Chip" },
       "react-native": {
         View: "View",
-        Text: "Text",
         ScrollView: "ScrollView",
-        Pressable: "Pressable",
         Platform: { OS: platform },
         AppState: {
           currentState: "active",
@@ -242,8 +248,6 @@ function fixture(
         useWindowDimensions: () => ({ width, fontScale, height }),
       },
       "react-native-reanimated": {
-        __esModule: true,
-        default: { createAnimatedComponent: () => "AnimatedPressable" },
         useSharedValue: (value: number) =>
           activeHooks.react.useRef({
             get value() {
@@ -269,7 +273,6 @@ function fixture(
           return value;
         },
       },
-      "@expo/vector-icons": { Ionicons: "Icon" },
       "../lib/colors": { colors },
       "../lib/customer-list": { selectedCustomerCurrencyCodes },
       "../lib/currency": {
@@ -278,10 +281,8 @@ function fixture(
         getCurrencySymbol: (code: string) => currencySymbols[code] ?? code,
       },
       "../lib/direction": {
-        textDir: (rtl: boolean) => ({ textAlign: rtl ? "right" : "left" }),
         useIsRTL: () => locale !== "en",
       },
-      "../lib/fonts": { fonts: { sansSemi: "sans", sansMedium: "sans", monoBold: "mono" } },
       "../lib/format": { formatAmount: formatMoneyAmount },
       "../lib/money": { formatMinorAmount, toMinorUnits },
       "../lib/i18n": language,
@@ -451,7 +452,7 @@ async function main() {
           const label = customerCount(count);
           assert.equal(
             text(byId(current.hooks.tree, `home-balance-count-${side}-${row.currency}`)),
-            label,
+            countHeading(side, count),
           );
           assert.ok(
             byId(
@@ -478,9 +479,12 @@ async function main() {
       );
       assert.equal(
         text(byId(current.hooks.tree, "home-balance-count-collect-AFN")),
-        customerCount(4),
+        countHeading("collect", 4),
       );
-      assert.equal(text(byId(current.hooks.tree, "home-balance-count-pay-AFN")), customerCount(5));
+      assert.equal(
+        text(byId(current.hooks.tree, "home-balance-count-pay-AFN")),
+        countHeading("pay", 5),
+      );
       assert.ok(summaryLabel(current.hooks.tree).includes(customerCount(4)));
       current.setFontScale(2);
       for (const side of ["collect", "pay"] as const) {
@@ -533,8 +537,8 @@ async function main() {
       current.setFontScale(1);
       assert.equal(
         style(current.scroll()).height,
-        156,
-        "restoring normal text size restores the compact card height",
+        undefined,
+        "the footer returns to its natural height at normal text size",
       );
       current.hooks.unmount();
       assert.equal(current.hooks.lateWrites, 0);
@@ -573,6 +577,18 @@ async function main() {
       );
       current.render({ direction: "collect" });
       const [expanded, compact] = cells();
+      assert.equal(style(expanded).minHeight, 66);
+      assert.equal(style(expanded).backgroundColor, colors.entryActionReceived);
+      assert.equal(
+        style(byId(expanded, "home-balance-amount-collect-AFN")).color,
+        colors.entryActionReceivedText,
+      );
+      assert.equal(style(byId(expanded, "home-balance-content-collect-AFN")).width, 182);
+      assert.equal(style(byId(compact, "home-balance-content-pay-AFN")).width, 67);
+      assert.equal(
+        style(byId(compact, "home-balance-count-pay-AFN")).writingDirection,
+        locale === "en" ? "ltr" : "rtl",
+      );
       assert.ok(style(expanded).width > style(compact).width);
       assert.equal(
         style(expanded).width + style(compact).width,
@@ -847,7 +863,7 @@ async function main() {
         assert.equal(badge.props.variant, tone);
         assert.equal(
           badge.props.label,
-          language.t(index === 0 ? "home.total.net" : "home.total.net.pay"),
+          language.t(index === 0 ? "home.total.net" : "home.total.net.pay").toUpperCase(),
         );
         assert.equal(collect.props.testID, `home-balance-collect-${row.currency}`);
         assert.equal(pay.props.testID, `home-balance-pay-${row.currency}`);
@@ -868,12 +884,10 @@ async function main() {
           [
             index === 0 ? "0" : "8.82",
             currencyLabel(row.currency),
-            language.t("home.total.label.collect"),
+            countHeading("collect", row.collectCount),
             formatMoneyAmount(row.collect),
-            customerCount(row.collectCount),
-            language.t("home.total.label.pay"),
+            countHeading("pay", row.payCount),
             formatMoneyAmount(row.pay),
-            customerCount(row.payCount),
           ],
           "net uses only this currency and keeps both original balances and customer counts",
         );
@@ -891,6 +905,8 @@ async function main() {
         assert.ok(
           amounts.every(
             (amount) =>
+              style(amount).fontSize === 15 &&
+              style(amount).color === colors.textEmphasis &&
               style(amount).fontFamily === "mono" &&
               style(amount).fontVariant.includes("tabular-nums"),
           ),
@@ -909,8 +925,8 @@ async function main() {
       assert.equal(style(current.scroll()).direction, "ltr");
       assert.equal(
         style(current.scroll()).height,
-        156,
-        "search does not shrink the cards as currencies change",
+        undefined,
+        "search uses the same content-sized card as the customer page",
       );
       current.measure();
       assert.equal(
@@ -957,7 +973,10 @@ async function main() {
         assert.equal(children(current.scroll()).length, 1);
         assert.equal(byId(root, `home-balance-currency-${currency}`), undefined);
         const net = byId(root, `home-balance-net-${currency}`);
-        assert.equal(balanceChip(page)!.props.label, language.t("home.total.net.collect"));
+        assert.equal(
+          balanceChip(page)!.props.label,
+          language.t("home.total.net.collect").toUpperCase(),
+        );
         assert.equal(text(byId(net, `home-balance-net-amount-${currency}`)), "6.67");
         assert.ok(
           net.props.accessibilityLabel.includes(
@@ -1055,27 +1074,27 @@ async function main() {
       nodes(pending).find((node) => node.type === "BalanceCardGlass")!.props.tone,
       "neutral",
     );
-    for (const side of ["collect", "pay"])
+    for (const side of ["collect", "pay"] as const)
       assert.equal(
         text(byId(pending, `home-balance-count-${side}-USD`)),
-        customerCount("…"),
+        countHeading(side, "…"),
         "partial known-customer counts are not presented as complete",
       );
     assert.ok(
-      pendingAmounts.every((amount) => style(amount).color === colors.textSubtle),
+      pendingAmounts.every((amount) => style(amount).color === colors.textEmphasis),
       "unknown balances are neutral rather than directional claims",
     );
     const empty = current.render({ balances: [], currency: "USD" });
-    assert.equal(balanceChip(empty)!.props.label, "Net balance");
+    assert.equal(balanceChip(empty)!.props.label, "NET BALANCE");
     assert.equal(balanceChip(empty)!.props.variant, "neutral");
     const zeroAmounts = nodes(empty).filter((node) =>
       /-amount-(collect|pay)-/.test(node.props.testID ?? ""),
     );
     assert.deepEqual(zeroAmounts.map(text), ["0", "0"]);
     assert.equal(text(byId(empty, "home-balance-net-amount-USD")), "0");
-    for (const side of ["collect", "pay"])
-      assert.equal(text(byId(empty, `home-balance-count-${side}-USD`)), customerCount(0));
-    assert.ok(zeroAmounts.every((amount) => style(amount).color === colors.textSubtle));
+    for (const side of ["collect", "pay"] as const)
+      assert.equal(text(byId(empty, `home-balance-count-${side}-USD`)), countHeading(side, 0));
+    assert.ok(zeroAmounts.every((amount) => style(amount).color === colors.textEmphasis));
     assert.equal(byId(empty, "home-balance-currency-USD"), undefined);
     assert.ok(summaryLabel(empty).includes("USD"));
     assert.ok(!summaryLabel(empty).includes("$"));
@@ -1152,7 +1171,7 @@ async function main() {
     for (const [collect, pay, label, value, color, tone] of [
       [0.3, 0.1, "They owe you", "0.20", colors.collectStrong, "collect"],
       [0.1, 0.3, "You owe them", "0.20", colors.payStrong, "pay"],
-      [50, 50, "Net balance", "0", colors.textSubtle, "neutral"],
+      [50, 50, "Net balance", "0", colors.textEmphasis, "neutral"],
       [
         largestExactTotal,
         0.03,
@@ -1175,7 +1194,7 @@ async function main() {
       assert.equal(style(amount).color, color);
       assert.equal(style(amount).writingDirection, "ltr");
       const page = byId(root, "home-balance-AFN");
-      assert.equal(balanceChip(page)!.props.label, label);
+      assert.equal(balanceChip(page)!.props.label, label.toUpperCase());
       assert.equal(balanceChip(page)!.props.variant, tone);
       assert.equal(nodes(page).find((node) => node.type === "BalanceCardGlass")!.props.tone, tone);
       assert.equal(net.props.accessibilityLabel, `AFN, ${label}: ${value}`);
@@ -1239,7 +1258,7 @@ async function main() {
       .sort();
   const cardWidths = (root: UINode, id: string) =>
     nodes(byId(root, id))
-      .filter((node) => node.type === "AnimatedPressable")
+      .filter((node) => node.type === "Animated.Pressable")
       .map((cell) => style(cell).width);
   {
     const current = fixture("en", 390, 1, 844, "android", { balances: widerBalances });
@@ -1404,7 +1423,7 @@ async function main() {
     for (let turn = 0; turn < 9; turn++) {
       const command = current.advance(false);
       const target = children(current.scroll())[Math.round(command.x / step)];
-      const cells = nodes(target).filter((node) => node.type === "AnimatedPressable");
+      const cells = nodes(target).filter((node) => node.type === "Animated.Pressable");
       assert.deepEqual(
         cells.map((cell) => style(cell).width),
         target.props.testID.endsWith("GBP") ? [80, 276] : [178, 178],
@@ -1429,7 +1448,7 @@ async function main() {
     for (const page of children(current.scroll()))
       assert.deepEqual(
         nodes(page)
-          .filter((node) => node.type === "AnimatedPressable")
+          .filter((node) => node.type === "Animated.Pressable")
           .map((cell) => style(cell).width),
         [80, 276],
       );
@@ -1484,7 +1503,7 @@ async function main() {
       assert.equal(style(page).width, 288);
       assert.deepEqual(
         nodes(page)
-          .filter((node) => node.type === "AnimatedPressable")
+          .filter((node) => node.type === "Animated.Pressable")
           .map((cell) => style(cell).width),
         [206, 80],
         "A geometry change brings every final layout up to date without animation",
@@ -1496,7 +1515,12 @@ async function main() {
     assert.ok(children(current.scroll()).every((page) => style(page).height === undefined));
     before = current.cardRenders();
     current.setScreenHeight(400);
-    assert.deepEqual(changedCards(before, current.cardRenders()), allKeys);
+    assert.deepEqual(
+      changedCards(before, current.cardRenders()),
+      [],
+      "Short screens only adjust spacing around the card",
+    );
+    assert.equal(style(current.hooks.tree).marginBottom, 8);
     assert.ok(children(current.scroll()).every((page) => style(page).height === undefined));
     before = current.cardRenders();
     current.emitAccessibility("reduceMotionChanged", false);
@@ -1512,7 +1536,7 @@ async function main() {
     assert.deepEqual(changedCards(before, current.cardRenders()), allKeys);
     assert.ok(
       nodes(current.hooks.tree)
-        .filter((node) => node.type === "AnimatedPressable")
+        .filter((node) => node.type === "Animated.Pressable")
         .every((node) => node.props.disabled && node.props.accessibilityState.disabled),
       "Interaction/role changes disable every physical card, including far pages",
     );
@@ -1539,7 +1563,7 @@ async function main() {
       "Android only animates the observed physical card; iOS keeps its existing motion",
     );
     for (const page of children(current.scroll())) {
-      const cells = nodes(page).filter((node) => node.type === "AnimatedPressable");
+      const cells = nodes(page).filter((node) => node.type === "Animated.Pressable");
       assert.deepEqual(
         cells.map((cell) => style(cell).width),
         [276, 80],
@@ -2039,7 +2063,7 @@ async function main() {
         current.render({ searchOpen: paused });
         assert.equal(
           style(current.scroll()).height,
-          156,
+          undefined,
           "Android IME window resize keeps card height stable",
         );
         assert.equal(

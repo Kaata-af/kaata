@@ -1,7 +1,6 @@
-import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import Animated, {
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import {
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -16,10 +15,10 @@ import { fonts, monoLineHeight, sansLineHeight } from "../lib/fonts";
 import { t } from "../lib/i18n";
 import type { TallyFlowSummary as FlowSummary } from "../lib/tally-summary";
 import { TOUCH_MIN } from "../lib/tokens";
+import { BalanceFilterButton } from "./BalanceFilterButton";
 import { useCustomerBalancePageMotion } from "./CustomerBalanceCarousel";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 export type TallyFlowDirection = "received" | "gave";
 
 function flowAccessibilityHint(direction: TallyFlowDirection, carryover = 0, selected = false) {
@@ -252,88 +251,37 @@ function TallyFlowFilterFooter({
             : received
               ? targetReceivedWidth
               : width - targetReceivedWidth;
-          // Text fits its final lane once. Measuring it against every animated
-          // button width makes native auto-fit repeatedly shrink/grow glyphs.
-          const contentWidth = Math.max(0, targetWidth - (compact ? 12 : 24) - (received ? 0 : 1));
-          const tone = received ? colors.entryActionReceivedText : colors.payStrong;
+          const amount = formatAmount(flow.amount);
           const label = t(received ? "person.flows.received" : "person.flows.gave", {
             count: flow.count,
           });
           return (
-            <AnimatedPressable
+            <BalanceFilterButton
               key={direction}
-              testID={`tally-flow-filter-${direction}`}
-              accessible
-              accessibilityRole="button"
-              accessibilityLabel={`${label}, ${formatAmount(flow.amount)} ${currency}`}
-              accessibilityHint={flowAccessibilityHint(direction, summary.carryover, selected)}
-              accessibilityState={{ selected, disabled: !interactionEnabled }}
+              ids={{
+                button: `tally-flow-filter-${direction}`,
+                content: `tally-flow-content-${direction}`,
+                label: `tally-flow-label-${direction}`,
+              }}
+              incoming={received}
+              selected={selected}
+              compact={compact}
               disabled={!interactionEnabled}
+              isRTL={isRTL}
+              largeText={largeText}
+              widthStyle={received ? receivedStyle : gaveStyle}
+              targetWidth={targetWidth}
+              label={
+                compact ? t(received ? "person.action.iReceived" : "person.action.iGave") : label
+              }
+              amount={amount}
+              accessibilityLabel={`${label}, ${amount} ${currency}`}
+              accessibilityHint={flowAccessibilityHint(direction, summary.carryover, selected)}
               onPress={() => {
                 if (mounted.current && latest.current.interactionEnabled)
                   onDirectionChange(direction);
               }}
-              style={[
-                styles.flowButton,
-                !received && styles.flowButtonGave,
-                compact && styles.compactFlowButton,
-                selected && {
-                  backgroundColor: received ? colors.entryActionReceived : colors.payBg,
-                },
-                !interactionEnabled && styles.disabledFlowButton,
-                received ? receivedStyle : gaveStyle,
-                largeText && !received && styles.largeFlowButtonGave,
-              ]}
-            >
-              <View
-                testID={`tally-flow-content-${direction}`}
-                style={[
-                  styles.flowContent,
-                  { width: contentWidth, alignSelf: received ? "flex-start" : "flex-end" },
-                ]}
-              >
-                <View style={[styles.flowHeading, compact && styles.compactFlowHeading]}>
-                  <Ionicons
-                    accessible={false}
-                    accessibilityElementsHidden
-                    importantForAccessibility="no-hide-descendants"
-                    name={received ? "arrow-down-outline" : "arrow-up-outline"}
-                    size={compact ? 18 : 12}
-                    color={tone}
-                  />
-                  <Text
-                    testID={`tally-flow-label-${direction}`}
-                    accessible={false}
-                    numberOfLines={largeText ? undefined : compact ? 2 : 1}
-                    adjustsFontSizeToFit={!largeText}
-                    maxFontSizeMultiplier={largeText ? 0 : 1.3}
-                    style={[
-                      styles.footerLabel,
-                      styles.flowButtonLabel,
-                      { writingDirection: isRTL ? "rtl" : "ltr" },
-                      compact && styles.compactFlowLabel,
-                      selected && { color: tone },
-                    ]}
-                  >
-                    {compact
-                      ? t(received ? "person.action.iReceived" : "person.action.iGave")
-                      : label}
-                  </Text>
-                </View>
-                {!compact ? (
-                  <Text
-                    accessible={false}
-                    style={[styles.footerAmount, selected && { color: tone }]}
-                    numberOfLines={largeText ? undefined : 1}
-                    adjustsFontSizeToFit={!largeText}
-                    minimumFontScale={largeText ? undefined : 0.1}
-                    maxFontSizeMultiplier={largeText ? 0 : 1.3}
-                  >
-                    {formatAmount(flow.amount)}
-                  </Text>
-                ) : null}
-              </View>
-            </AnimatedPressable>
+            />
           );
         })}
       </View>
@@ -376,30 +324,8 @@ const styles = StyleSheet.create({
   footerColumns: { direction: "ltr", flexDirection: "row", alignItems: "stretch" },
   largeColumns: { flexDirection: "column", gap: 8 },
   largeFooterColumn: { flex: 0, paddingLeft: 0, paddingRight: 0, borderLeftWidth: 0 },
-  largeFlowButtonGave: {
-    borderLeftWidth: 0,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderDefault,
-  },
   interactiveFooter: { paddingHorizontal: 0, paddingVertical: 0, gap: 0 },
   interactiveCarryover: { marginHorizontal: 12, marginBottom: 10 },
-  flowButton: {
-    flexShrink: 0,
-    minWidth: 0,
-    minHeight: 66,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  flowContent: { flexShrink: 0, gap: 4 },
-  flowButtonGave: { borderLeftWidth: 1, borderLeftColor: colors.borderDefault },
-  flowHeading: { flexDirection: "row", direction: "ltr", alignItems: "center", gap: 5 },
-  flowButtonLabel: { flex: 1, minWidth: 0 },
-  compactFlowButton: { paddingHorizontal: 6, alignItems: "center" },
-  compactFlowHeading: { flexDirection: "column", gap: 4, maxWidth: "100%" },
-  compactFlowLabel: { flex: 0, textAlign: "center", color: colors.textDefault },
-  disabledFlowButton: { opacity: 0.55 },
   footerColumn: { flex: 1, minWidth: 0, gap: 4 },
   footerReceived: { paddingRight: 14 },
   footerGave: { paddingLeft: 14, borderLeftWidth: 1, borderLeftColor: colors.borderDefault },

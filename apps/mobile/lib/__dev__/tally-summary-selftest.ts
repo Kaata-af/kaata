@@ -3,6 +3,7 @@ import { ltrIsolate } from "../bidi";
 import { addAmounts, formatMoneyAmount } from "../money";
 import { summarizeTallyFlows, type TallyFlowSummary as FlowSummary } from "../tally-summary";
 import type { Entry } from "../types";
+import { balanceFilterButton } from "./balance-filter-fixture";
 
 const tally = (
   id: string,
@@ -149,19 +150,15 @@ console.log(
   let translate: typeof language.t = (key, vars) => `${key}(${vars?.count ?? ""})`;
   const { TallyFlowSummary } = compileUI("../../components/TallyFlowSummary", {
     react: {},
-    "@expo/vector-icons": { Ionicons: "Icon" },
+    "./BalanceFilterButton": balanceFilterButton,
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "react-native": {
       useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
       StyleSheet: { create: (s: any) => s },
-      Pressable: "Pressable",
       Text: "Text",
       View: "View",
     },
-    "react-native-reanimated": {
-      __esModule: true,
-      default: { createAnimatedComponent: () => "Animated.Pressable" },
-    },
+    "react-native-reanimated": {},
     "./SheetBackdrop": { useSheetMotionPreference: () => false },
     "./CustomerBalanceCarousel": { useCustomerBalancePageMotion: () => true },
     "../lib/bidi": { ltrIsolate },
@@ -353,19 +350,19 @@ console.log(
       onDirectionChange: (direction: string) => taps.push(direction),
     };
     language.setLocale(locale);
+    const flowJsx: typeof jsx = (type, props) =>
+      type === balanceFilterButton.BalanceFilterButton ? type(props) : jsx(type, props);
     const { TallyFlowSummary } = compileUI("../../components/TallyFlowSummary", {
       react: hooks.react,
-      "react/jsx-runtime": { jsx, jsxs: jsx },
+      "./BalanceFilterButton": balanceFilterButton,
+      "react/jsx-runtime": { jsx: flowJsx, jsxs: flowJsx },
       "react-native": {
         StyleSheet: { create: (value: unknown) => value },
-        Pressable: "Pressable",
         Text: "Text",
         View: "View",
         useWindowDimensions: () => ({ width: windowWidth, fontScale }),
       },
       "react-native-reanimated": {
-        __esModule: true,
-        default: { createAnimatedComponent: () => "Animated.Pressable" },
         ReduceMotion: { System: "system" },
         useSharedValue: (value: number) =>
           hooks.react.useRef({
@@ -400,7 +397,6 @@ console.log(
           return animation;
         },
       },
-      "@expo/vector-icons": { Ionicons: "Icon" },
       "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
       "./CustomerBalanceCarousel": {
         useCustomerBalancePageMotion: () => animationEnabled,

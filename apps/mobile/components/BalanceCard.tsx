@@ -26,7 +26,6 @@ export function BalanceHeadline({
   unit,
   symbol,
   largeText,
-  compact,
   isRTL,
   accessibilityLabel,
   ids,
@@ -37,7 +36,6 @@ export function BalanceHeadline({
   unit?: string;
   symbol: boolean;
   largeText: boolean;
-  compact?: boolean;
   isRTL: boolean;
   accessibilityLabel: string;
   ids: { amount: string; value: string; unit: string; status: string };
@@ -54,7 +52,7 @@ export function BalanceHeadline({
         {typeof value === "string" ? (
           <Text
             testID={ids.value}
-            style={[styles.amount, compact && styles.compactAmount, { color }]}
+            style={[styles.amount, { color }]}
             numberOfLines={largeText ? undefined : 1}
             adjustsFontSizeToFit={!largeText}
             minimumFontScale={largeText ? 1 : 0.1}
@@ -127,7 +125,6 @@ const styles = StyleSheet.create({
     writingDirection: "ltr",
     textAlign: "left",
   },
-  compactAmount: { fontSize: 28, lineHeight: 34 },
   symbol: {
     fontFamily: fonts.sansSemi,
     fontSize: 22,

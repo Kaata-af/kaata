@@ -1,4 +1,3 @@
-import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused } from "expo-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -6,15 +5,13 @@ import {
   AppState,
   Dimensions,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
   type ScrollViewInstance,
 } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { colors } from "../lib/colors";
 import {
   selectedCustomerCurrencyCodes,
@@ -22,8 +19,7 @@ import {
   type CustomerCurrencyFilter,
 } from "../lib/customer-list";
 import { getCurrentCurrencyCode, getCurrencyLabel, getCurrencySymbol } from "../lib/currency";
-import { textDir, useIsRTL } from "../lib/direction";
-import { fonts } from "../lib/fonts";
+import { useIsRTL } from "../lib/direction";
 import { formatAmount } from "../lib/format";
 import { getLocale, t, type LocaleCode } from "../lib/i18n";
 import { formatMinorAmount, toMinorUnits } from "../lib/money";
@@ -31,22 +27,13 @@ import { currencyBalances } from "../lib/multi-currency-view";
 import type { PersonWithBalance } from "../lib/types";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 import { BalanceCard, BalanceHeadline } from "./BalanceCard";
+import { BalanceFilterButton } from "./BalanceFilterButton";
 import { Chip } from "./Chip";
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const PAGE_GAP = 12;
 // Android prefetch catch-up must settle before its page can be painted. Keep
 // iOS's existing passive layout timing and presentation unchanged.
 const useCardLayoutEffect = Platform.OS === "android" ? useLayoutEffect : useEffect;
-
-// Use the same balance colors as the customer page for amounts and arrows.
-const board = {
-  rule: colors.borderDefault,
-  text: colors.textEmphasis,
-  muted: colors.textSubtle,
-  collect: colors.collectStrong,
-  pay: colors.payStrong,
-} as const;
 
 export type HomeCurrencyBalance = ReturnType<typeof currencyBalances>[number];
 
@@ -71,8 +58,12 @@ function netBalance(row: HomeCurrencyBalance) {
   } as const;
 }
 
+function customerCount(row: HomeCurrencyBalance, side: "collect" | "pay") {
+  return row.pending ? "…" : row[side === "collect" ? "collectCount" : "payCount"];
+}
+
 function customerCountLabel(row: HomeCurrencyBalance, side: "collect" | "pay") {
-  const count = row.pending ? "…" : row[side === "collect" ? "collectCount" : "payCount"];
+  const count = customerCount(row, side);
   return t(count === 1 ? "customers.filteredCount.one" : "customers.filteredCount.other", {
     count,
   });
@@ -136,9 +127,6 @@ export function HomeBalanceSummary({
   const multiple = rows.length > 1;
   const pageWidth = Math.max(0, viewport);
   const step = pageWidth + PAGE_GAP;
-  const largeText = fontScale > 1.3;
-  // Large text stacks the amount, status and totals at their natural height.
-  const cardHeight = largeText ? undefined : (small ? 128 : 156) * Math.max(1, fontScale);
   const selectedCurrencies = selectedCustomerCurrencyCodes(currencyFilter);
   const [position, setPosition] = useState(0);
   const selectedCode = useRef(rows[0].currency);
@@ -466,7 +454,7 @@ export function HomeBalanceSummary({
         contentOffset={{ x: initialOffset.current.x, y: 0 }}
         horizontal
         accessible={false}
-        style={{ height: cardHeight, flexGrow: 0, flexShrink: 0, direction: "ltr" }}
+        style={{ flexGrow: 0, flexShrink: 0, direction: "ltr" }}
         contentContainerStyle={{
           gap: PAGE_GAP,
           direction: "ltr",
@@ -542,8 +530,6 @@ export function HomeBalanceSummary({
             row={row}
             multiple={multiple}
             pageWidth={pageWidth}
-            cardHeight={cardHeight}
-            small={small}
             fontScale={fontScale}
             isRTL={isRTL}
             locale={locale}
@@ -612,8 +598,6 @@ type CurrencyBalanceCardProps = {
   row: HomeCurrencyBalance;
   multiple: boolean;
   pageWidth: number;
-  cardHeight: number | undefined;
-  small: boolean;
   fontScale: number;
   isRTL: boolean;
   locale: LocaleCode;
@@ -656,8 +640,6 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
   row,
   multiple,
   pageWidth,
-  cardHeight,
-  small,
   fontScale,
   isRTL,
   reducedMotion,
@@ -670,17 +652,13 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
 }: CurrencyBalanceCardProps) {
   const largeText = fontScale > 1.3;
   const innerWidth = Math.max(0, pageWidth - 2);
-  const compactWidth = Math.min(innerWidth / 2, fontScale > 1.3 ? 92 : 80);
+  const compactWidth = Math.min(innerWidth / 2, largeText ? 104 : 80);
   const targetCollectWidth =
     direction === "collect"
       ? innerWidth - compactWidth
       : direction === "pay"
         ? compactWidth
         : innerWidth / 2;
-  const amountWidth = Math.max(
-    1,
-    (direction === "all" ? innerWidth / 2 : innerWidth - compactWidth) - (small ? 16 : 24) - 1,
-  );
   const collectWidth = useSharedValue(targetCollectWidth);
   const collectStyle = useAnimatedStyle(() => ({
     width: largeText ? innerWidth : Math.max(0, Math.min(innerWidth, collectWidth.value)),
@@ -706,16 +684,22 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
         : withTiming(targetCollectWidth, { duration: 200 });
   }, [targetCollectWidth, pageWidth, reducedMotion, prefetched, animationEnabled, collectWidth]);
   const net = netBalance(row);
-  const netColor = net.side ? board[net.side] : board.muted;
+  const netColor = row.pending
+    ? colors.textMuted
+    : net.side === "collect"
+      ? colors.collectStrong
+      : net.side === "pay"
+        ? colors.payStrong
+        : colors.textEmphasis;
   return (
     <BalanceCard
       tone={net.side ?? "neutral"}
       testID={`${idPrefix}-${row.currency}`}
-      style={{ direction: "ltr", width: pageWidth, height: cardHeight }}
+      style={{ direction: "ltr", width: pageWidth }}
       accessibilityElementsHidden={!visible}
       importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
     >
-      <View style={[styles.header, small && styles.compactHeader]}>
+      <View style={styles.header}>
         <BalanceHeadline
           ids={{
             amount: `${idPrefix}-net-${row.currency}`,
@@ -728,13 +712,12 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
           symbol={!multiple}
           unit={multiple ? getCurrencyLabel(row.currency) : getCurrencySymbol(row.currency)}
           largeText={largeText}
-          compact={small}
           isRTL={isRTL}
           accessibilityLabel={`${getCurrencyLabel(row.currency)}, ${net.spoken}`}
         >
           {!row.pending ? (
             <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-              <Chip label={net.label} variant={net.side ?? "neutral"} />
+              <Chip label={net.label.toUpperCase()} variant={net.side ?? "neutral"} />
             </View>
           ) : null}
         </BalanceHeadline>
@@ -745,99 +728,37 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
           const selected = direction === side;
           const compact = !largeText && direction !== "all" && !selected;
           const title = t(collect ? "home.total.label.collect" : "home.total.label.pay");
-          const tone = collect ? board.collect : board.pay;
           const amount = row.pending ? "…" : formatAmount(row[side]);
-          const countLabel = customerCountLabel(row, side);
-          const amountSize = small || amount.length > 10 ? 16 : 20;
-          // Keep every digit even at the largest supported money values.
-          // Mono glyphs use about 0.6em; leave headroom for scaled fonts.
-          const minimumScale = Math.min(
-            0.5,
-            Math.max(
-              0.01,
-              Math.max(1, amountWidth) /
-                (amount.length * amountSize * 0.65 * Math.max(1, fontScale)),
-            ),
-          );
+          const count = customerCount(row, side);
           return (
-            <AnimatedPressable
+            <BalanceFilterButton
               key={side}
-              testID={`${idPrefix}-${side}-${row.currency}`}
-              accessible
-              accessibilityRole="button"
-              accessibilityLabel={`${getCurrencyLabel(row.currency)}, ${title}: ${amount}, ${countLabel}`}
-              accessibilityHint={selected ? t("customers.balanceFilter.clear") : undefined}
-              accessibilityState={{
-                selected,
-                disabled: !enabled,
+              ids={{
+                button: `${idPrefix}-${side}-${row.currency}`,
+                content: `${idPrefix}-content-${side}-${row.currency}`,
+                label: `${idPrefix}-count-${side}-${row.currency}`,
+                amount: `${idPrefix}-amount-${side}-${row.currency}`,
               }}
+              incoming={collect}
+              selected={selected}
+              compact={compact}
               disabled={!enabled}
+              isRTL={isRTL}
+              largeText={largeText}
+              widthStyle={collect ? collectStyle : payStyle}
+              targetWidth={
+                largeText
+                  ? innerWidth
+                  : collect
+                    ? targetCollectWidth
+                    : innerWidth - targetCollectWidth
+              }
+              label={`${title} (${count})`}
+              amount={amount}
+              accessibilityLabel={`${getCurrencyLabel(row.currency)}, ${title}: ${amount}, ${customerCountLabel(row, side)}`}
+              accessibilityHint={selected ? t("customers.balanceFilter.clear") : undefined}
               onPress={() => onDirectionChange(side, row.currency)}
-              style={[
-                styles.card,
-                !collect && styles.payCard,
-                small && styles.compactCard,
-                compact && styles.collapsedCard,
-                selected && {
-                  backgroundColor: collect ? colors.collectBg : colors.payBg,
-                },
-                collect ? collectStyle : payStyle,
-                largeText && styles.largeCard,
-                largeText && !collect && styles.largePayCard,
-              ]}
-            >
-              <View style={[styles.heading, compact && styles.collapsedHeading]}>
-                <Ionicons
-                  name={collect ? "arrow-down-outline" : "arrow-up-outline"}
-                  size={compact ? 18 : 12}
-                  color={tone}
-                />
-                <Text
-                  accessible={false}
-                  style={[
-                    styles.label,
-                    textDir(isRTL),
-                    compact && styles.collapsedLabel,
-                    selected && { color: tone },
-                  ]}
-                  numberOfLines={largeText ? undefined : compact ? 2 : 1}
-                  adjustsFontSizeToFit={!largeText}
-                  maxFontSizeMultiplier={largeText ? 0 : 1.3}
-                >
-                  {title}
-                </Text>
-              </View>
-              {!compact ? (
-                <View style={[styles.values, largeText && styles.largeValues]}>
-                  <Text
-                    testID={`${idPrefix}-amount-${side}-${row.currency}`}
-                    accessible={false}
-                    style={[
-                      styles.amount,
-                      {
-                        color: row.pending || row[side] === 0 ? board.muted : tone,
-                        fontSize: amountSize,
-                      },
-                    ]}
-                    numberOfLines={largeText ? undefined : 1}
-                    adjustsFontSizeToFit={!largeText}
-                    minimumFontScale={largeText ? undefined : minimumScale}
-                    maxFontSizeMultiplier={0}
-                  >
-                    {amount}
-                  </Text>
-                </View>
-              ) : null}
-              <Text
-                testID={`${idPrefix}-count-${side}-${row.currency}`}
-                accessible={false}
-                style={[styles.customerCount, textDir(isRTL), compact && styles.collapsedCount]}
-                numberOfLines={largeText ? undefined : compact ? 2 : 1}
-                adjustsFontSizeToFit={!largeText}
-              >
-                {countLabel}
-              </Text>
-            </AnimatedPressable>
+            />
           );
         })}
       </View>
@@ -855,42 +776,14 @@ const styles = StyleSheet.create({
   },
   compactSummary: { marginTop: 2, marginBottom: 8 },
   header: { minWidth: 0, paddingHorizontal: 14, paddingVertical: 10 },
-  compactHeader: { paddingHorizontal: 10, paddingVertical: 6 },
-  largeQuoteRow: { flex: 0, flexDirection: "column" },
-  largeCard: { gap: 8 },
-  largePayCard: { borderLeftWidth: 0, borderTopWidth: 1, borderTopColor: board.rule },
-  largeValues: { flex: 0 },
   quoteRow: {
-    flex: 1,
-    minHeight: 0,
     flexDirection: "row",
     direction: "ltr",
+    alignItems: "stretch",
     borderTopWidth: 1,
-    borderTopColor: board.rule,
+    borderTopColor: colors.borderDefault,
   },
-  card: { flexShrink: 0, minWidth: 0, paddingHorizontal: 12, paddingVertical: 10 },
-  payCard: { borderLeftWidth: 1, borderLeftColor: board.rule },
-  compactCard: { paddingHorizontal: 8, paddingVertical: 6 },
-  collapsedCard: { justifyContent: "center", paddingHorizontal: 8 },
-  heading: { flexDirection: "row", alignItems: "center", gap: 5, direction: "ltr" },
-  collapsedHeading: { flexDirection: "column", gap: 6 },
-  collapsedLabel: { flex: 0, textAlign: "center", color: board.text },
-  customerCount: { fontSize: 12, fontFamily: fonts.sansMedium, color: board.muted, marginTop: 4 },
-  collapsedCount: { textAlign: "center" },
-  label: { flex: 1, fontSize: 11, fontFamily: fonts.sansMedium, color: board.muted },
-  values: {
-    flex: 1,
-    justifyContent: "flex-end",
-    alignItems: "flex-start",
-    direction: "ltr",
-  },
-  amount: {
-    flexShrink: 1,
-    maxWidth: "100%",
-    fontFamily: fonts.monoBold,
-    fontVariant: ["tabular-nums"],
-    writingDirection: "ltr",
-  },
+  largeQuoteRow: { flexDirection: "column", gap: 8 },
   track: { height: 2, marginTop: 8, backgroundColor: colors.borderDefault, borderRadius: 1 },
   thumb: { height: 2, backgroundColor: colors.textSubtle, borderRadius: 1 },
 });
