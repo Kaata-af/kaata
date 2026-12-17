@@ -105,6 +105,7 @@ const api = compileUI(
     },
     "./digits": require("../digits"),
     "./phone": phone,
+    "./phone-match": require("../phone-match"),
     "./people-connections": {
       getDiscoveredPersonIds: async () => {
         localLookups++;
@@ -151,13 +152,47 @@ async function main() {
   assert.equal(api.peopleSearchQuery("+61 412 345 678", "AF"), "+61412345678");
   assert.equal(api.peopleSearchQuery("j".repeat(81)), "");
 
+  const matchingCustomers = [
+    { id: "a", phone: "0700123456" },
+    { id: "b", phone: "+93700123457" },
+  ];
+  const page = { people: [person], existingPersonIds: {} };
+  const byPhone = api.matchDirectoryCustomers(matchingCustomers, page, "book", "+93700123456");
+  assert.deepEqual([...byPhone.onKaataPersonIds], ["a"]);
+  assert.deepEqual([...byPhone.shownAccountIds], [accountB]);
+  assert.equal(byPhone.directoryPhone, "+93700123456");
+  assert.equal(
+    api.matchDirectoryCustomers(matchingCustomers, page, "book", "John").shownAccountIds.size,
+    0,
+  );
+  assert.equal(
+    api.matchDirectoryCustomers(
+      [...matchingCustomers, { id: "c", phone: "+93700123456" }],
+      page,
+      "book",
+      "+93700123456",
+    ).shownAccountIds.size,
+    0,
+    "a shared number cannot identify one ledger",
+  );
+  const linked = api.matchDirectoryCustomers(
+    matchingCustomers,
+    { ...page, existingPersonIds: { [accountB]: "b" } },
+    "book",
+    "+93700123456",
+  );
+  assert.deepEqual([...linked.onKaataPersonIds], ["b"], "the account link takes precedence");
+
   let query = "John";
   let enabled = true;
   let allowPreview = false;
   const render = () =>
     hooks.render(() => ({
       type: "result",
-      props: api.usePeopleSearch(query, enabled, { allowPreview }),
+      props: api.usePeopleSearch(query, enabled, {
+        allowPreview,
+        customers: [{ id: "server-linked-john" }],
+      }),
     })).props as ReturnType<typeof api.usePeopleSearch>;
   let result = render();
   assert.equal(result.loading, true);
@@ -204,6 +239,7 @@ async function main() {
   );
   assert.equal(result.hasMore, true);
   assert.deepEqual([...(result.friendPersonIds ?? [])], ["server-linked-john"]);
+  assert.deepEqual([...(result.matches?.shownAccountIds ?? [])], [accountB]);
   assert.ok(!("proPersonIds" in result), "legacy subscription metadata stays out of local rows");
   assert.equal(
     result.existingPersonIds[accountB],
@@ -218,6 +254,7 @@ async function main() {
   await settleUI();
   vault = "vault-b";
   render();
+  assert.equal(render().matches, undefined, "directory links are scoped to the Kaata");
   assert.equal(
     render().friendPersonIds,
     undefined,

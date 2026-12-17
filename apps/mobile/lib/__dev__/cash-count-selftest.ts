@@ -179,7 +179,12 @@ function checkPage(locale: keyof typeof cashCopy) {
       .children,
     cashCopy[locale].records,
   );
-  const action = button.NewBillButton(actions[0].props);
+  const renderBillButton = (props: Record<string, unknown>) => {
+    const floating = button.NewBillButton(props);
+    assert.equal(floating.type, button.FloatingAddButton);
+    return floating.type(floating.props);
+  };
+  const action = renderBillButton(actions[0].props);
   const style = flattenStyle(action.props.style({ pressed: false }));
   assert.equal(action.props.accessibilityRole, "button");
   assert.equal(action.props.accessibilityLabel, billBookCopy[locale].create);
@@ -187,7 +192,7 @@ function checkPage(locale: keyof typeof cashCopy) {
   assert.equal(style.right, 16);
   assert.equal(style.bottom, dock + 12);
   assert.equal(style.height, 52);
-  const standalone = button.NewBillButton({ onPress: action.props.onPress });
+  const standalone = renderBillButton({ onPress: action.props.onPress });
   assert.equal(flattenStyle(standalone.props.style({ pressed: false })).bottom, 12);
   assert.equal(style.flexDirection, locale === "en" ? "row" : "row-reverse");
   assert.equal(style.backgroundColor, "#000000");

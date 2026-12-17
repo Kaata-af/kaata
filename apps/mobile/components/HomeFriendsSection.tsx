@@ -43,6 +43,8 @@ export function HomeFriendsSection(props: {
   disabled?: boolean;
   /** Includes server matches for phone numbers and cross-script spellings. */
   directoryMatches?: readonly DiscoveredPerson[];
+  /** Already represented in the customer list for this search. */
+  excludeAccountIds?: ReadonlySet<string>;
   onSelect: (person: DiscoveredPerson) => void;
 }) {
   const rtl = useIsRTL();
@@ -66,9 +68,11 @@ export function HomeFriendsSection(props: {
     for (const person of props.directoryMatches ?? [])
       if (person.is_friend && !friends.removedAccountIds.has(person.account_id))
         byAccount.set(person.account_id, person);
-  const people = [...byAccount.values()];
+  const people = [...byAccount.values()].filter(
+    (person) => !props.excludeAccountIds?.has(person.account_id),
+  );
   const available = () => friends.isCurrent() && !latest.current.disabled;
-  if (!friends.accountId) return null;
+  if (!friends.accountId || (byAccount.size > 0 && people.length === 0)) return null;
   return (
     <View testID="home-friends-section" style={styles.section}>
       <Text accessibilityRole="header" style={[styles.title, textDir(rtl), trackingSafe(rtl)]}>

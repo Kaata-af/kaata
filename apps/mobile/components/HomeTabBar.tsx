@@ -9,6 +9,7 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type PressableStateCallbackType,
   type ViewInstance,
 } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -24,45 +25,50 @@ import { colors } from "../lib/colors";
 import { rowDir, useIsRTL } from "../lib/direction";
 import { fonts, monoLineHeight } from "../lib/fonts";
 import { getLocale } from "../lib/i18n";
+import { inventoryHomeCopy } from "../lib/inventory-copy";
+import { proCopy } from "../lib/pro-copy";
+import { TOUCH_MIN } from "../lib/tokens";
+import { HomeProfileButton } from "./HomeProfileButton";
 import { KaataBookIcon } from "./KaataBookIcon";
 import { useSheetMotionPreference, useSheetTransparencyPreference } from "./SheetBackdrop";
 
-const tabs = ["home", "search", "add", "transactions", "dashboard", "notifications"] as const;
+const tabs = ["home", "transactions", "inventory", "dashboard", "profile"] as const;
 export type HomeTab = (typeof tabs)[number];
 
 export const homeTabCopy = {
   en: {
     home: "Home",
     search: "Search",
-    add: "Add",
     transactions: "Cash book",
+    inventory: inventoryHomeCopy.en.title,
     dashboard: "Dashboard",
+    profile: "Profile",
     notifications: "Notifications",
   },
   fa: {
     home: "خانه",
     search: "جستجو",
-    add: "افزودن",
     transactions: "دفتر نقدی",
+    inventory: inventoryHomeCopy.fa.title,
     dashboard: "داشبورد",
+    profile: "پروفایل",
     notifications: "اعلان‌ها",
   },
   ps: {
     home: "کور",
     search: "لټون",
-    add: "زیاتول",
     transactions: "د نغدو کتاب",
+    inventory: inventoryHomeCopy.ps.title,
     dashboard: "ډشبورډ",
+    profile: "پروفایل",
     notifications: "خبرتیاوې",
   },
 };
 
 const glyphs = {
-  search: ["search-outline", "search"],
-  add: ["add-circle-outline", "add-circle"],
   transactions: ["wallet-outline", "wallet"],
+  inventory: ["cube-outline", "cube"],
   dashboard: ["stats-chart-outline", "stats-chart"],
-  notifications: ["notifications-outline", "notifications"],
 } as const;
 
 type Props = {
@@ -71,15 +77,16 @@ type Props = {
   onSelect: (tab: HomeTab) => void;
   showDashboard: boolean;
   showTransactions: boolean;
-  notificationCount?: number;
+  picture?: string | null;
+  profileName?: string | null;
   bottomInset?: number;
   blurTarget?: RefObject<ViewInstance | null>;
 };
 
 const pillHeight = 60;
 const inset = 5;
-const minTabWidth = 44;
-const wideGutter = 12;
+const gutter = 20;
+const inventoryGold = "#946B0C";
 const badgeHeight = 17;
 const badgeBorder = 1;
 const railHeight = pillHeight - 2 * inset;
@@ -90,6 +97,44 @@ const useNativeGlass =
 
 export function homeTabClearance(bottomInset: number) {
   return pillHeight + Math.max(bottomInset, 14);
+}
+
+export function HomeNotificationButton({
+  count,
+  disabled,
+  onPress,
+}: {
+  count: number;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  const rtl = useIsRTL();
+  const label = homeTabCopy[getLocale()].notifications;
+  const hasBadge = Number.isSafeInteger(count) && count > 0;
+  return (
+    <Pressable
+      testID="home-notifications"
+      accessibilityRole="button"
+      accessibilityLabel={hasBadge ? label + (rtl ? "، " : ", ") + count : label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [s.bell, (pressed || disabled) && s.pressed]}
+    >
+      <Ionicons name="notifications-outline" size={24} color={colors.actionPrimary} />
+      {hasBadge && (
+        <View
+          pointerEvents="none"
+          testID="home-notifications-badge"
+          style={[s.badge, rtl ? { left: 0 } : { right: 0 }]}
+        >
+          <Text accessible={false} style={s.badgeText} numberOfLines={1} allowFontScaling={false}>
+            {count > 99 ? "99+" : count}
+          </Text>
+        </View>
+      )}
+    </Pressable>
+  );
 }
 
 function TabMaterial({ blurTarget }: Pick<Props, "blurTarget">) {
@@ -129,7 +174,8 @@ export function HomeTabBar({
   onSelect,
   showDashboard,
   showTransactions,
-  notificationCount = 0,
+  picture,
+  profileName,
   bottomInset = 0,
   blurTarget,
 }: Props) {
@@ -138,13 +184,13 @@ export function HomeTabBar({
   const labels = homeTabCopy[getLocale()];
   const reducedMotion = useSheetMotionPreference();
   const visible = tabs.filter(
-    (tab) => (tab !== "dashboard" || showDashboard) && (tab !== "transactions" || showTransactions),
+    (tab) =>
+      (showDashboard || (tab !== "dashboard" && tab !== "inventory")) &&
+      (showTransactions || tab !== "transactions"),
   );
   // On narrow screens, inset the highlight to preserve the 44pt tap targets.
-  const compact = width < minTabWidth * visible.length + 2 * (wideGutter + inset);
+  const compact = width < TOUCH_MIN * visible.length + 2 * (gutter + inset);
   const highlightInset = compact ? 3 : 0;
-  const count =
-    Number.isSafeInteger(notificationCount) && notificationCount > 0 ? notificationCount : 0;
   const activeIndex = visible.findIndex((tab) => tab === active);
   const index = activeIndex < 0 ? 0 : rtl ? visible.length - 1 - activeIndex : activeIndex;
   const [railWidth, setRailWidth] = useState(0);
@@ -235,12 +281,7 @@ export function HomeTabBar({
       testID="home-tab-bar"
       pointerEvents="box-none"
       accessibilityRole="tablist"
-      style={[
-        s.dock,
-        visible.length >= 6 && s.moreTabs,
-        compact && s.compactDock,
-        { height: homeTabClearance(bottomInset) },
-      ]}
+      style={[s.dock, compact && s.compactDock, { height: homeTabClearance(bottomInset) }]}
     >
       <View testID="home-tab-pill" style={[s.pill, compact && s.compactPill]}>
         <TabMaterial blurTarget={blurTarget} />
@@ -267,52 +308,38 @@ export function HomeTabBar({
             )}
             {visible.map((tab) => {
               const selected = tab === active;
-              const hasBadge = tab === "notifications" && count > 0;
-              const icon =
-                tab === "home" ? (
-                  <KaataBookIcon />
-                ) : (
-                  <Ionicons
-                    name={glyphs[tab][selected ? 1 : 0]}
-                    size={tab === "add" ? 30 : 26}
-                    color={colors.actionPrimary}
+              const button = {
+                testID: "home-tab-" + tab,
+                accessibilityRole: "tab" as const,
+                accessibilityLabel:
+                  tab === "inventory" ? labels.inventory + " · " + proCopy().title : labels[tab],
+                "aria-selected": selected,
+                onPress: () => onSelect(tab),
+                style: ({ pressed }: PressableStateCallbackType) => [
+                  s.item,
+                  !railWidth && selected && s.selected,
+                  pressed && s.pressed,
+                ],
+              };
+              if (tab === "profile")
+                return (
+                  <HomeProfileButton
+                    key={tab}
+                    {...button}
+                    picture={picture}
+                    profileName={profileName}
                   />
                 );
               return (
-                <Pressable
-                  key={tab}
-                  testID={"home-tab-" + tab}
-                  accessibilityRole="tab"
-                  accessibilityLabel={
-                    hasBadge ? labels[tab] + (rtl ? "، " : ", ") + count : labels[tab]
-                  }
-                  aria-selected={selected}
-                  onPress={() => onSelect(tab)}
-                  style={({ pressed }) => [
-                    s.item,
-                    !railWidth && selected && s.selected,
-                    pressed && s.pressed,
-                  ]}
-                >
-                  {hasBadge ? (
-                    <View pointerEvents="none" style={s.bell}>
-                      {icon}
-                      <View
-                        testID="home-tab-notifications-badge"
-                        style={[s.badge, rtl ? { left: 0 } : { right: 0 }]}
-                      >
-                        <Text
-                          accessible={false}
-                          style={s.badgeText}
-                          numberOfLines={1}
-                          allowFontScaling={false}
-                        >
-                          {count > 99 ? "99+" : count}
-                        </Text>
-                      </View>
-                    </View>
+                <Pressable key={tab} {...button}>
+                  {tab === "home" ? (
+                    <KaataBookIcon />
                   ) : (
-                    icon
+                    <Ionicons
+                      name={glyphs[tab][selected ? 1 : 0]}
+                      size={26}
+                      color={tab === "inventory" ? inventoryGold : colors.actionPrimary}
+                    />
                   )}
                 </Pressable>
               );
@@ -325,8 +352,7 @@ export function HomeTabBar({
 }
 
 const s = StyleSheet.create({
-  dock: { alignItems: "center", paddingHorizontal: 20 },
-  moreTabs: { paddingHorizontal: wideGutter },
+  dock: { alignItems: "center", paddingHorizontal: gutter },
   compactDock: { paddingHorizontal: 6 },
   compactPill: { paddingHorizontal: 0 },
   pill: {
@@ -353,16 +379,16 @@ const s = StyleSheet.create({
   rail: { flex: 1, alignSelf: "stretch" },
   indicator: { position: "absolute", top: 0, bottom: 0 },
   selected: { borderRadius: (pillHeight - 2 * inset) / 2, backgroundColor: "rgba(0,0,0,0.065)" },
-  item: { flex: 1, minWidth: minTabWidth, alignItems: "center", justifyContent: "center" },
+  item: { flex: 1, minWidth: TOUCH_MIN, alignItems: "center", justifyContent: "center" },
   bell: {
-    width: minTabWidth,
-    height: pillHeight - 2 * inset,
+    width: TOUCH_MIN,
+    height: TOUCH_MIN,
     alignItems: "center",
     justifyContent: "center",
   },
   badge: {
     position: "absolute",
-    top: -1,
+    top: 0,
     minWidth: badgeHeight,
     height: badgeHeight,
     borderRadius: badgeHeight / 2,

@@ -21,7 +21,7 @@ import { inventoryView, type Product } from "../inventory-model";
 import { receiptMethodCopy } from "../receipt-method";
 import { transactionCopy } from "../transaction-copy";
 import { transactionDay } from "../transaction-view";
-import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const person = {
   id: randomUUID(),
@@ -817,26 +817,46 @@ function inventoryNavigationTest() {
     ...inventoryView([product], [stockRow]),
     vaultId: vault,
     ready: true,
+    canManage: false,
+    unavailable: false,
+    refresh: () => {},
     records: [product],
     canAccessTransactions: true,
   };
-  const screen = compileUI("../../app/inventory", {
+  const gold = { active: false, ready: false, account: "owner" };
+  let reads = 0;
+  const runtime = {
     ...shared,
     react: hooks.react,
     "react-native": { ...native, useWindowDimensions: () => ({ fontScale: 1 }) },
+    "../lib/tokens": {
+      ...shared["../lib/tokens"],
+      icon: { row: 22 },
+      space: { sm: 8, md: 12, lg: 16, xl: 20 },
+    },
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
-    "expo-router": { useRouter: () => ({ push: (path: any) => routes.push(path) }) },
-    "../lib/pro": { usePro: () => ({ active: true, ready: true }) },
-    "../lib/inventory": { useInventory: () => inventory },
+    "expo-router": {
+      Redirect: "Redirect",
+      useRouter: () => ({ push: (path: any) => routes.push(path) }),
+    },
+    "../lib/pro": { usePro: () => gold },
+    "../lib/inventory": {
+      useInventory: () => {
+        reads++;
+        return inventory;
+      },
+    },
     "../lib/inventory-copy": require("../inventory-copy"),
-    "../components/SheetBackdrop": { useSheetMotionPreference: () => true },
-    "../components/InventoryControls": {
+    "./SheetBackdrop": { useSheetMotionPreference: () => true },
+    "./SearchKeyboardMotion": { SearchKeyboardFrame: "SearchKeyboardFrame" },
+    "./InventoryControls": {
       inventoryStyles: {},
       units: String,
+      ProductEditor: "ProductEditor",
       ProductSearch: "ProductSearch",
       ProductLabel: "ProductLabel",
     },
-    ...components("../components/", {
+    ...components("./", {
       ...commonComponents,
       EmptyState: "EmptyState",
       FormField: "FormField",
@@ -844,6 +864,16 @@ function inventoryNavigationTest() {
       SheetSurface: "SheetSurface",
       BalanceCardGlass: "BalanceCardGlass",
     }),
+  };
+  const { InventoryPage } = compileUI("../../components/InventoryPage", {
+    ...runtime,
+    "./NewBillButton": compileUI("../../components/NewBillButton", runtime),
+  });
+  const standalone = compileUI("../../app/inventory", {
+    ...runtime,
+    "../components/InventoryControls": runtime["./InventoryControls"],
+    "../components/InventoryPage": { InventoryPage },
+    "../components/SettingsScreen": { ScreenHeader: "ScreenHeader" },
   });
   const expand = (node: any): any => {
     if (Array.isArray(node)) return node.map(expand);
@@ -852,9 +882,57 @@ function inventoryNavigationTest() {
       ? expand(node.type(node.props))
       : jsx(node.type, { ...node.props, children: expand(node.props.children) });
   };
-  const render = () => hooks.render(() => expand(screen.default()));
+  const dock = 94;
+  const render = () =>
+    hooks.render(() =>
+      expand(InventoryPage({ header: jsx("TabHeader", {}), bottomClearance: dock })),
+    );
+  const find = (type: string) => nodes(hooks.tree).find((n) => n.type === type)?.props;
+  const add = () =>
+    nodes(hooks.tree).find((n) => n.props.testID === "inventory-add-product")?.props;
   const list = (index: number) =>
     nodes(hooks.tree).filter((n) => n.type === "FlatList")[index].props;
+  render();
+  assert.ok(find("Spinner"));
+  gold.ready = true;
+  render();
+  assert.equal(find("Redirect")!.href, "/pro");
+  assert.equal(reads, 0, "No inventory reads before Gold is confirmed");
+  gold.active = true;
+  inventory.unavailable = true;
+  render();
+  assert.equal(find("EmptyState")!.title, inventoryCopy[locale].unavailable);
+  assert.ok(!find("FlatList") && !add());
+  inventory.unavailable = false;
+  render();
+  assert.ok(find("TabHeader") && !find("ScreenHeader") && !find("SafeAreaView"));
+  assert.equal(find("SearchKeyboardFrame")!.avoidAndroidKeyboard, true);
+  assert.equal(list(0).onRefresh, inventory.refresh);
+  assert.equal(list(0).scrollIndicatorInsets.bottom, dock);
+  assert.equal(flattenStyle(list(0).contentContainerStyle).paddingBottom, dock + 16);
+  assert.equal(add(), undefined);
+  inventory.canManage = true;
+  render();
+  const button = add()!;
+  assert.equal(button.accessibilityLabel, inventoryCopy[locale].create);
+  const style = flattenStyle(button.style({ pressed: false }));
+  assert.equal(style.right, 16);
+  assert.equal(style.bottom, dock + 12);
+  assert.equal(list(0).scrollIndicatorInsets.bottom, style.height + style.bottom);
+  assert.equal(
+    flattenStyle(list(0).contentContainerStyle).paddingBottom,
+    style.height + style.bottom + 16,
+  );
+  button.onPress();
+  render();
+  assert.ok(find("ProductEditor"));
+  inventory.canManage = false;
+  render();
+  assert.ok(!add() && !find("ProductEditor"));
+  inventory.canManage = true;
+  hooks.render(() => expand(standalone.default()));
+  assert.ok(find("ScreenHeader") && find("SafeAreaView") && !find("ProductEditor"));
+  assert.equal(flattenStyle(add()!.style({ pressed: false })).bottom, 12);
   render();
   list(0).renderItem({ item: product }).props.onPress();
   render();

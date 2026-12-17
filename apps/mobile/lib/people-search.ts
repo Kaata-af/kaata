@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useIsFocused } from "expo-router";
 import { AppState } from "react-native";
 import { getBackendUrl } from "./api";
@@ -11,6 +11,7 @@ import {
 } from "./db-tx";
 import { toAsciiDigits } from "./digits";
 import { getCurrentDefaultCountryCode, normalizePhone } from "./phone";
+import { samePhoneNumber } from "./phone-match";
 import { discoveredPersonId, getDiscoveredPersonIds } from "./people-connections";
 import { onPeopleSearchChanged } from "./people-search-events";
 
@@ -145,12 +146,52 @@ async function readPeoplePage(
   return { people, has_more: (data as PeopleSearchPage).has_more === true };
 }
 
+type VisibleCustomer = { id: string; phone?: string | null };
+
+// Match only for display. Neither a phone lookup nor a name should create a
+// relationship, change a ledger, or grant access to a shared account.
+export function matchDirectoryCustomers(
+  customers: readonly VisibleCustomer[],
+  page: Pick<SearchSnapshot, "people" | "existingPersonIds">,
+  vault: string,
+  query: string,
+) {
+  const directoryPhone = /^\+\d+$/.test(query) && page.people.length === 1 ? query : undefined;
+  const visible = new Set(customers.map((customer) => customer.id));
+  const onKaataPersonIds = new Set<string>();
+  const shownAccountIds = new Set<string>();
+  for (const person of page.people) {
+    const account = person.account_id;
+    const linked = page.existingPersonIds[account] ?? discoveredPersonId(vault, account);
+    let id = visible.has(linked) ? linked : undefined;
+    if (!id && directoryPhone && !page.existingPersonIds[account]) {
+      const matches = customers.filter((customer) =>
+        samePhoneNumber(customer.phone, directoryPhone),
+      );
+      if (matches.length === 1) id = matches[0].id;
+    }
+    if (id) {
+      onKaataPersonIds.add(id);
+      shownAccountIds.add(account);
+    }
+  }
+  return { onKaataPersonIds, shownAccountIds, directoryPhone };
+}
+
 /** Keep this screen's last completed search in memory across temporary interruptions.
  * A different query, account, or book discards it; nothing is persisted to disk. */
 export function usePeopleSearch(
   input: string,
   enabled: boolean,
-  { country, allowPreview = false }: { country?: string; allowPreview?: boolean } = {},
+  {
+    country,
+    allowPreview = false,
+    customers,
+  }: {
+    country?: string;
+    allowPreview?: boolean;
+    customers?: readonly VisibleCustomer[];
+  } = {},
 ) {
   const revision = useRef(0);
   const subscribe = useCallback(
@@ -330,8 +371,16 @@ export function usePeopleSearch(
     };
   }, [active, scope, query, identity, vault, preview, attempt, commit, identitySnapshot]);
   const current = visible && state?.scope === scope ? state : null;
+  const matches = useMemo(
+    () =>
+      customers && current?.people.length && vault && !preview
+        ? matchDirectoryCustomers(customers, current, vault, query)
+        : undefined,
+    [customers, current, vault, preview, query],
+  );
   return {
     visible,
+    ...(matches ? { matches } : {}),
     people: current?.people ?? EMPTY,
     existingPersonIds: current?.existingPersonIds ?? {},
     ...(current?.friendPersonIds?.size ? { friendPersonIds: current.friendPersonIds } : {}),

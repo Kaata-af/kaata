@@ -55,6 +55,7 @@ import { formatAmount } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { useLedgerRefresh } from "../../lib/ledger-events";
 import { getCountry, getCurrentDefaultCountryCode, inferCountryFromE164 } from "../../lib/phone";
+import { clearPersonDraft, getPersonDraft } from "../../lib/person-draft";
 import {
   classifyPersonSaveError,
   recordPersonSaveError,
@@ -77,6 +78,16 @@ import { useActiveVaultWriteCaps } from "../../lib/use-vault-role";
 // selftest:tab-join pins it against this screen's original memo pair.
 type Row = MergedRow<PersonWithBalance, DeviceContact>;
 
+// Choose the matching picker flag, but keep the input verbatim for normalizePhone.
+// In particular, stripping a leading zero can corrupt a 00 international prefix.
+function contactCountry(c: Pick<DeviceContact, "phone" | "countryCode">, fallback: string) {
+  const phone = toAsciiDigits((c.phone ?? "").trim());
+  if (phone.startsWith("+") || phone.startsWith("00"))
+    return inferCountryFromE164(phone.replace(/^00/, "+"));
+  const native = c.countryCode?.toUpperCase();
+  return native && getCountry(native).code === native ? native : fallback;
+}
+
 // Add-or-find screen. One scrolling page holds the form, Add button and the
 // merged list of people in this kaata and the device's phone book. Typing in
 // EITHER the name fields or the number field filters both (Matee: "list all
@@ -85,7 +96,7 @@ type Row = MergedRow<PersonWithBalance, DeviceContact>;
 // person here also writes them to the device Contacts app (see contacts-sync).
 export default function PersonAddOrFindScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ mode?: string; returnTo?: string }>();
+  const params = useLocalSearchParams<{ mode?: string; returnTo?: string; draft?: string }>();
   const toast = useToast();
   // Subscribes to locale changes — flipping language in Settings live-updates
   // this screen if it happens to be focused.
@@ -109,26 +120,43 @@ export default function PersonAddOrFindScreen() {
   const qrOpening = useRef(false);
   const activeVaultId = getActiveVaultIdSyncMaybe();
   const caps = useActiveVaultWriteCaps(activeVaultId);
+  const draftId = params.mode === "add" && typeof params.draft === "string" ? params.draft : null;
+  const [draft] = useState(() => {
+    const fields = draftId ? getPersonDraft(draftId) : null;
+    return fields && { ...fields, draftId, activeVaultId, identity };
+  });
+  const draftCurrent =
+    !draft ||
+    (draft.identity === identity &&
+      draft.activeVaultId === activeVaultId &&
+      draft.draftId === draftId);
+  useEffect(() => {
+    if (draftId) clearPersonDraft(draftId);
+  }, [draftId]);
   // Search works during role lookup; creation and phone-book access wait for
   // the current vault's role so a viewer never briefly sees the add flow.
-  const canCreate = caps.resolved && caps.canAddPerson;
+  const canCreate = draftCurrent && caps.resolved && caps.canAddPerson;
   // Home now searches in place. Its plus opens creation only; old links still
   // retain the combined picker, and a viewer always falls back to read-only find.
   const addOnly = params.mode === "add" && canCreate;
+  const reviewingDraft = !!draft && canCreate;
   const canCreateRef = useRef(canCreate);
   canCreateRef.current = canCreate;
   const canWriteNote = caps.resolved && caps.canEditPerson;
   const canWriteNoteRef = useRef(canWriteNote);
   canWriteNoteRef.current = canWriteNote;
   const [findQuery, setFindQuery] = useState("");
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [phone, setPhone] = useState("");
+  const [firstName, setFirstName] = useState(draft?.firstName ?? "");
+  const [lastName, setLastName] = useState(draft?.lastName ?? "");
+  const [phone, setPhone] = useState(draft?.phone ?? "");
   const [noteDraft, setNoteDraft] = useState({ vaultId: activeVaultId, value: "" });
   const note = noteDraft.vaultId === activeVaultId ? noteDraft.value : "";
   const [noteVisible, setNoteVisible] = useState(false);
   // Initial country defaults to the user's preference (set in Preferences).
-  const [countryCode, setCountryCode] = useState(getCurrentDefaultCountryCode);
+  const [countryCode, setCountryCode] = useState(() => {
+    const fallback = getCurrentDefaultCountryCode();
+    return draft ? contactCountry(draft, fallback) : fallback;
+  });
   const [pickerVisible, setPickerVisible] = useState(false);
   const [loadedPeople, setLoadedPeople] = useState<{
     vaultId: string | null;
@@ -145,8 +173,8 @@ export default function PersonAddOrFindScreen() {
     busy: contactsBusy,
     failed: contactsFailed,
     requestAccess,
-  } = useDeviceContacts(canCreate);
-  const deviceContacts = canCreate ? (contactsAccess?.contacts ?? []) : [];
+  } = useDeviceContacts(canCreate && !draft);
+  const deviceContacts = canCreate && !draft ? (contactsAccess?.contacts ?? []) : [];
   const [busy, setBusy] = useState(false);
   // Inline errors — modal screen, toasts can't render above it (Toast.tsx).
   const [phoneError, setPhoneError] = useState<string | null>(null);
@@ -209,6 +237,11 @@ export default function PersonAddOrFindScreen() {
   }, [reload]);
   useFocusEffect(
     useCallback(() => {
+      if (!draftCurrent) {
+        if (router.canGoBack()) router.back();
+        else router.replace("/");
+        return;
+      }
       focused.current = true;
       qrOpening.current = false;
       const cleanup = reload();
@@ -216,7 +249,7 @@ export default function PersonAddOrFindScreen() {
         focused.current = false;
         cleanup();
       };
-    }, [reload]),
+    }, [reload, draftCurrent, router]),
   );
   // Any applied event may also accompany a change of active kaata. The helper
   // coalesces bursts and catches up events applied while the phone was locked.
@@ -239,9 +272,11 @@ export default function PersonAddOrFindScreen() {
   const querying = canCreate
     ? nameQuery.length > 0 || phoneFilter.length > 0
     : findQuery.trim().length > 0;
+  // Home has already shown matching customers. A picked phone-book card must
+  // never become a directory lookup or an instant-create shortcut here.
   const peopleSearch = usePeopleSearch(
-    canCreate ? (account && phone.trim()) || nameQuery : findQuery,
-    !busy && !noteVisible,
+    reviewingDraft ? "" : canCreate ? (account && phone.trim()) || nameQuery : findQuery,
+    !reviewingDraft && !busy && !noteVisible,
     { country: countryCode, allowPreview: true },
   );
 
@@ -259,14 +294,16 @@ export default function PersonAddOrFindScreen() {
   // well under the cap; `deviceTruncated` drives the hint under the card.
   const { sections, deviceTruncated } = useMemo(
     () =>
-      mergeContactSections({
-        people: people ?? [],
-        deviceContacts,
-        first: dFirst,
-        last: dLast,
-        phoneDigits: dPhone,
-      }),
-    [people, deviceContacts, dFirst, dLast, dPhone],
+      reviewingDraft
+        ? { sections: [], deviceTruncated: false }
+        : mergeContactSections({
+            people: people ?? [],
+            deviceContacts,
+            first: dFirst,
+            last: dLast,
+            phoneDigits: dPhone,
+          }),
+    [people, deviceContacts, dFirst, dLast, dPhone, reviewingDraft],
   );
   // Merge against every kaata person before hiding the existing-person section:
   // phone-book shortcuts must not offer duplicates just because they're hidden.
@@ -301,6 +338,7 @@ export default function PersonAddOrFindScreen() {
   ) {
     if (
       !canCreateRef.current ||
+      identitySnapshot() !== identity ||
       savingRef.current ||
       people === null ||
       getActiveVaultIdSyncMaybe() !== activeVaultId
@@ -330,6 +368,7 @@ export default function PersonAddOrFindScreen() {
       // The event-log role gate remains the final authority for the write.
       if (
         !canCreateRef.current ||
+        identitySnapshot() !== identity ||
         !mounted.current ||
         getActiveVaultIdSyncMaybe() !== activeVaultId
       )
@@ -400,24 +439,7 @@ export default function PersonAddOrFindScreen() {
   // the new person — the fastest path from "browse my phone" to "in the ledger".
   // The form above stays for people who AREN'T in the phone book yet.
   function onDeviceContactTap(c: DeviceContact) {
-    // Hand the phone-book string to createPerson VERBATIM. It used to be
-    // pre-cleaned here (slice off the dial code, drop a leading 0) before
-    // normalizePhone ever saw it, which broke the international-prefix
-    // branch: a contact saved as "0093700123456" lost one 0, stopped looking
-    // like "00…", and came out as +9393700123456 — a doubled country code —
-    // while the same string typed by hand normalized correctly. One function
-    // owns the parsing rules (lib/phone.ts); everyone else passes input
-    // through untouched. The picker country is still inferred so the form
-    // shows the right flag when the number carries its own code.
-    const phoneInput = toAsciiDigits((c.phone ?? "").trim());
-    const nativeCountry = c.countryCode?.toUpperCase();
-    const cc =
-      phoneInput.startsWith("+") || phoneInput.startsWith("00")
-        ? inferCountryFromE164(phoneInput.replace(/^00/, "+"))
-        : nativeCountry && getCountry(nativeCountry).code === nativeCountry
-          ? nativeCountry
-          : countryCode;
-    void runCreate(c.firstName, c.lastName, c.phone ?? "", cc);
+    void runCreate(c.firstName, c.lastName, c.phone ?? "", contactCountry(c, countryCode));
   }
 
   const addLabel =
@@ -796,7 +818,7 @@ export default function PersonAddOrFindScreen() {
           {/* Each section is its OWN bordered card (Recent / All contacts), like
             the home people list (Matee). A single card container per section
             avoids the Android per-row asymmetric-border bug. */}
-          {noteVisible && canWriteNote ? null : (
+          {reviewingDraft || (noteVisible && canWriteNote) ? null : (
             <View testID="person-contact-list" style={styles.listContent}>
               {renderContactsAccess()}
               {people === null

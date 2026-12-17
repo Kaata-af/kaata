@@ -432,6 +432,10 @@ function componentChecks() {
   render();
   assert.ok(!nodes(row("john")).some((n) => n.type === "ProBadge"));
   assert.doesNotMatch(row("john").props.accessibilityLabel, /peopleSearch\.proMember/);
+  props.excludeAccountIds = new Set(["john"]);
+  render();
+  assert.equal(row("john"), undefined, "a customer already in the local results appears only once");
+  props.excludeAccountIds = undefined;
   props.directoryMatches = undefined;
   state.rows = [{ ...JOHN, is_pro: true }, JANE];
   props.query = "j";

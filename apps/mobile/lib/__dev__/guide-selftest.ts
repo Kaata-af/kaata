@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
+import { billBookCopy } from "../bill-book-copy";
 import type { LocaleCode } from "../i18n";
+import { inventoryCopy, inventoryHomeCopy } from "../inventory-copy";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const videoURL = "https://www.youtube.com/watch?v=_QmnfAnOM4s";
-const topics = ["add", "entry", "search", "switch", "cash", "bill", "dashboard"] as const;
+const topics = [
+  "navigation",
+  "add",
+  "entry",
+  "search",
+  "switch",
+  "bill",
+  "cash",
+  "inventory",
+  "dashboard",
+] as const;
 const i18n = compileUI("../i18n", {
   "expo-localization": { getLocales: () => [] },
   "./db": {},
@@ -62,6 +74,22 @@ async function exerciseGuide(locale: LocaleCode) {
     return value;
   };
   const header = nodes(hooks.tree).find((n) => n.type === "Header")!;
+  const findAdd = label("home.findAdd");
+  const newCustomer = label("home.newCustomer");
+  const onKaata = label("peopleSearch.onKaata");
+  if (locale === "en") {
+    assert.equal(findAdd, "Find or add");
+    assert.equal(newCustomer, "New customer");
+    assert.equal(onKaata, "On Kaata");
+  }
+  for (const key of ["welcomeBanner.addCustomer", "guide.add.body"] as const) {
+    const body = label(key);
+    assert.ok(body.includes(findAdd) && body.indexOf(newCustomer) > body.indexOf(findAdd), key);
+  }
+  assert.ok(label("guide.search.body").includes(findAdd));
+  assert.ok(label("guide.navigation.body").includes(inventoryHomeCopy[locale].title));
+  assert.ok(label("guide.inventory.body").includes(inventoryCopy[locale].create));
+  assert.ok(label("guide.bill.body").includes(billBookCopy[locale].create));
   assert.equal(header.props.title, label("menu.help"));
   assert.equal(header.props.backLabel, label("common.back"));
   assert.equal(header.props.isRTL, locale !== "en");

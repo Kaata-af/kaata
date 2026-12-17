@@ -41,12 +41,20 @@ import { CustomerListOptions } from "../components/CustomerListSheet";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
-import { AddPage } from "../components/AddPage";
-import { HomeProfileButton } from "../components/HomeProfileButton";
-import { HomeTabBar, homeTabClearance, homeTabCopy, type HomeTab } from "../components/HomeTabBar";
+import { DeviceContactResults } from "../components/DeviceContactResults";
+import type { DeviceContact } from "../lib/contacts-sync";
+import { preparePersonDraft } from "../lib/person-draft";
+import { InventoryPage } from "../components/InventoryPage";
+import {
+  HomeNotificationButton,
+  HomeTabBar,
+  homeTabClearance,
+  homeTabCopy,
+  type HomeTab,
+} from "../components/HomeTabBar";
 import { DashboardPage } from "./summary";
 import { CashBookPage } from "../components/CashBookPage";
-import { NEW_BILL_CLEARANCE } from "../components/NewBillButton";
+import { FloatingAddButton, FLOATING_ADD_CLEARANCE } from "../components/NewBillButton";
 import { AllKaataResults, SearchScope } from "../components/AllKaataResults";
 import type { AllKaataSearchResult } from "../lib/all-kaata-search";
 import { FullNotificationInbox, useNotificationInbox } from "../components/NotificationInbox";
@@ -173,7 +181,7 @@ import { isSettledCustomer } from "../lib/settled-customers";
 
 const TOAST_GAP = 12;
 const EMPTY_PEOPLE: PersonWithBalance[] = [];
-const EMPTY_PINS: ReadonlySet<string> = new Set();
+const EMPTY_PERSON_IDS: ReadonlySet<string> = new Set();
 const EMPTY_CURRENCIES: string[] = [];
 const EMPTY_SEARCH_RELEVANCE = new Map<string, number>();
 
@@ -204,12 +212,16 @@ async function applyFullSync(enabled: boolean): Promise<void> {
   }
 }
 
+// Profile opens on the stack. Find and Notifications are local modes, outside the dock.
+type HomeView = Exclude<HomeTab, "profile"> | "search" | "notifications";
+
 export default function HomeScreen() {
   const { width, fontScale = 1 } = useWindowDimensions();
   const largeText = fontScale > 1.3;
   const router = useRouter();
   const focused = useIsFocused();
-  const [tab, setTab] = useState<HomeTab>("home");
+  const [tab, setTab] = useState<HomeView>("home");
+  const inboxReturn = useRef<Exclude<HomeView, "notifications">>("home");
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const searching = tab === "search";
@@ -246,7 +258,8 @@ export default function HomeScreen() {
   const keyboardLayoutShown = keyboardShown || (Platform.OS === "android" && searchFocused);
   // Search's fixed input already reserves space above the dock. Other pages
   // scroll behind the glass and only need clearance at the end of the list.
-  const bottomClearance = searching || keyboardLayoutShown ? 0 : tabBarHeight;
+  const bottomClearance =
+    tab === "notifications" ? insets.bottom : searching || keyboardLayoutShown ? 0 : tabBarHeight;
   const tabBlurTargetRef = useRef<ViewInstance>(null);
   const searchInputRef = useRef<TextInputInstance>(null);
   const dismissingSearchKeyboard = useRef(false);
@@ -344,7 +357,7 @@ export default function HomeScreen() {
   const [vaultPickerVisible, setVaultPickerVisible] = useState(false);
   // Carry a tab across a deliberate picker change only. External book changes
   // (including a different login or a cross-book customer link) reset to Home.
-  const picked = useRef<{ id: string; account: string | null; tab: HomeTab } | null>(null);
+  const picked = useRef<{ id: string; account: string | null; tab: HomeView } | null>(null);
   const [activeVaultId, setActiveVaultIdState] = useState<string | null>(null);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
   const previousAccount = useRef(activeAccountId);
@@ -400,10 +413,11 @@ export default function HomeScreen() {
     if (!currentVaultScope) return;
     if (
       (tab === "dashboard" && !fullBook) ||
+      (tab === "inventory" && (!fullBook || (gold.ready && !gold.active))) ||
       (tab === "transactions" && (!fullBook || canAccessTransactions === false))
     )
       setTab("home");
-  }, [tab, currentVaultScope, fullBook, canAccessTransactions]);
+  }, [tab, currentVaultScope, fullBook, canAccessTransactions, gold.ready, gold.active]);
   // D-ARCHIVED-VAULT-FILTER: the picker and settings sheet consume only
   // non-archived vaults; the archived sub-section (toggle-revealed) reads
   // `archivedVaults`. Two arrays > one array + per-render filter — the
@@ -864,7 +878,7 @@ export default function HomeScreen() {
         } else if (interaction.hasSearchText) {
           setCustomerQuery("");
         } else if (tabRef.current !== "home") {
-          setTab("home");
+          setTab(tabRef.current === "notifications" ? inboxReturn.current : "home");
           setCustomerQuery("");
         } else {
           const now = Date.now();
@@ -891,7 +905,6 @@ export default function HomeScreen() {
     canCreate,
     canManageGroups,
     canAccessTransactions,
-    canAddEntry: caps.resolved && caps.canCreate && fullBook && currentPeopleScope,
     fullBook,
     gold,
   };
@@ -994,15 +1007,20 @@ export default function HomeScreen() {
       ),
     [searchMatches, listPreference, groupByPerson, locale],
   );
+  const shownPersonIds = useMemo(
+    () => (searching ? new Set(homePeople.map((p) => p.id)) : undefined),
+    [searching, homePeople],
+  );
   const canSelect = canEditPerson && currentPeopleScope;
   const canPin = currentVaultScope && currentPeopleScope && customerPins !== null;
-  const pinnedPersonIds = canPin ? customerPins : EMPTY_PINS;
+  const pinnedPersonIds = canPin ? customerPins : EMPTY_PERSON_IDS;
   const selecting = selectionMode && canSelect;
   const peopleSearch = usePeopleSearch(
     localQuery,
     searching && !allKaatas && currentPeopleScope && !selecting,
     {
       allowPreview: true,
+      customers: homePeople,
     },
   );
   const canSelectRef = useRef(canSelect);
@@ -2082,6 +2100,7 @@ export default function HomeScreen() {
         enabled={loaded && !forceUpdate}
         disabled={headerActionsDisabled}
         directoryMatches={directoryFriends}
+        excludeAccountIds={peopleSearch.matches?.shownAccountIds}
         onSelect={(person) => openFriendDestination(person.account_id)}
       />
     ) : null;
@@ -2122,6 +2141,8 @@ export default function HomeScreen() {
 
   const accountReady = loaded && activeAccountId === getAccountIdSync();
   const ready = accountReady && activeVaultId === getActiveVaultIdSyncMaybe();
+  const showFind = tab === "home" && ready && !keyboardLayoutShown && !headerActionsDisabled;
+  const homeClearance = bottomClearance + (showFind ? FLOATING_ADD_CLEARANCE : 0);
   const switchKaata = async (vaultId: string) => {
     if (
       !isHomeScopeCurrent() ||
@@ -2296,13 +2317,20 @@ export default function HomeScreen() {
   };
 
   const addBusy = useRef(false);
-  const addIsCurrent = () => tabRef.current === "add" && isHomeScopeCurrent();
-  const addCustomer = async () => {
-    if (!addIsCurrent() || !actions.current.canCreate || addBusy.current) return;
+  const addIsCurrent = () =>
+    tabRef.current === "search" &&
+    isCurrentHome() &&
+    actions.current.canCreate &&
+    !homeInteraction.current.allKaatas &&
+    !headerInteraction.current.disabled &&
+    !filtersExpandedRef.current &&
+    !picked.current;
+  const addCustomer = async (source: DeviceContact | string = customerQuery) => {
+    if (!addIsCurrent() || addBusy.current) return;
     addBusy.current = true;
     try {
       const guard = await getActiveVaultArchivedState();
-      if (!addIsCurrent() || !actions.current.canCreate) return;
+      if (!addIsCurrent()) return;
       if (guard.state === "archived") {
         toast.push(t("home.fab.blockedArchived"), "error");
         return;
@@ -2312,17 +2340,17 @@ export default function HomeScreen() {
         return;
       }
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
-      router.push({ pathname: "/person/new", params: { mode: "add" } });
+      dismissKeyboard();
+      const draft = preparePersonDraft(source);
+      router.push({
+        pathname: "/person/new",
+        params: { mode: "add", ...(draft ? { draft } : {}) },
+      });
     } catch {
       if (addIsCurrent()) toast.push(t("common.refreshFailed"), "error");
     } finally {
       addBusy.current = false;
     }
-  };
-  const openInventory = () => {
-    if (!addIsCurrent() || !actions.current.fullBook) return;
-    const membership = actions.current.gold;
-    router.push(membership.ready && !membership.active ? "/pro" : "/inventory");
   };
   const openSearchResult = async (result: AllKaataSearchResult) => {
     const { vaultId, personId } = result;
@@ -2357,7 +2385,7 @@ export default function HomeScreen() {
     }
     if (validTarget()) router.push({ pathname: "/person/[id]", params: { id: personId } });
   };
-  const selectTab = (next: HomeTab) => {
+  const selectTab = (next: HomeTab | "search" | "notifications") => {
     if (
       !ready ||
       !isHomeScopeCurrent() ||
@@ -2367,21 +2395,36 @@ export default function HomeScreen() {
       selectionBusyRef.current ||
       filtersExpandedRef.current ||
       homeInteraction.current.confirming ||
-      (next === "dashboard" && !actions.current.fullBook) ||
+      picked.current ||
+      ((next === "profile" || next === "notifications" || next === "search") &&
+        headerInteraction.current.disabled) ||
+      ((next === "dashboard" || next === "inventory") && !actions.current.fullBook) ||
       (next === "transactions" &&
         (!actions.current.fullBook || !actions.current.canAccessTransactions))
     )
       return;
-    if (next === "notifications") cancelStoreReview();
+    if (next === "notifications" || next === "profile") cancelStoreReview();
     if (next === tab) {
       if (searching) searchInputRef.current?.focus();
       if (tab === "home") homeScrollRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
     dismissKeyboard();
+    lastBackPressRef.current = 0;
+    if (next === "profile") {
+      openProfile();
+      return;
+    }
+    if (next === "inventory") {
+      if (!actions.current.gold.ready) return;
+      if (!actions.current.gold.active || !hasGold()) {
+        router.push("/pro");
+        return;
+      }
+    }
+    if (next === "notifications" && tab !== "notifications") inboxReturn.current = tab;
     if (selecting && next !== "search" && next !== "home") closeSelection();
     setCustomerQuery("");
-    lastBackPressRef.current = 0;
     setTab(next);
   };
   const bookName =
@@ -2436,14 +2479,38 @@ export default function HomeScreen() {
     {
       badge,
       beforeSwitcher,
-      afterSwitcher,
     }: {
       badge?: ReactNode;
       beforeSwitcher?: ReactNode;
-      afterSwitcher?: ReactNode;
     } = {},
   ) => (
     <View style={[styles.header, rowDir(isRTL)]} testID="kaata-page-header">
+      {(searching || tab === "notifications") && (
+        <Pressable
+          testID="home-mode-back"
+          accessibilityRole="button"
+          accessibilityLabel={t("common.back")}
+          disabled={headerActionsDisabled}
+          onPress={() => {
+            if (
+              !isHomeScopeCurrent() ||
+              tabRef.current !== tab ||
+              headerInteraction.current.disabled
+            )
+              return;
+            dismissKeyboard();
+            setCustomerQuery("");
+            setTab(tab === "notifications" ? inboxReturn.current : "home");
+          }}
+          style={styles.scanButton}
+        >
+          <Ionicons
+            name={isRTL ? "arrow-forward" : "arrow-back"}
+            size={24}
+            color={colors.textDefault}
+          />
+        </Pressable>
+      )}
       <Text
         accessibilityRole="header"
         testID="kaata-page-title"
@@ -2455,8 +2522,14 @@ export default function HomeScreen() {
       {badge}
       <View style={{ flex: 1 }} pointerEvents="none" />
       {beforeSwitcher}
+      {tab !== "notifications" && ready && (
+        <HomeNotificationButton
+          count={inbox.count}
+          disabled={headerActionsDisabled}
+          onPress={() => selectTab("notifications")}
+        />
+      )}
       {kaataSwitcher}
-      {afterSwitcher}
     </View>
   );
   const directory =
@@ -2465,7 +2538,10 @@ export default function HomeScreen() {
         search={peopleSearch}
         excludeAccountIds={
           friendsAccountId
-            ? new Set(directoryFriends.map((person) => person.account_id))
+            ? new Set([
+                ...(peopleSearch.matches?.shownAccountIds ?? []),
+                ...directoryFriends.map((person) => person.account_id),
+              ])
             : undefined
         }
         localPeople={visibleAllPeople}
@@ -2510,7 +2586,10 @@ export default function HomeScreen() {
                   {pageHeading(t("inbox.title"))}
                   <FullNotificationInbox source={inbox} bottomClearance={bottomClearance} />
                 </>
-              ) : !ready || (tab === "transactions" && canAccessTransactions === null) ? (
+              ) : !ready ||
+                tab === "notifications" ||
+                (tab === "transactions" && canAccessTransactions === null) ||
+                (tab === "inventory" && !gold.ready) ? (
                 <ActivityIndicator color={colors.textDefault} style={styles.body} />
               ) : tab === "transactions" ? (
                 showTransactions ? (
@@ -2532,48 +2611,18 @@ export default function HomeScreen() {
                     bottomClearance={bottomClearance}
                   />
                 ) : null
-              ) : (
-                <AddPage
-                  bottomClearance={bottomClearance}
+              ) : fullBook && gold.active && hasGold() ? (
+                <InventoryPage
                   key={summaryScopeKey}
-                  header={pageHeading(labels.add)}
-                  people={visibleAllPeople}
-                  gold={gold}
-                  onNewVault={() => {
-                    if (addIsCurrent()) router.push("/vault/new");
-                  }}
-                  onNewCustomer={canCreate && !controlsDisabled ? addCustomer : undefined}
-                  onEntry={
-                    availableActions.canAddEntry
-                      ? (personId, type) => {
-                          if (
-                            addIsCurrent() &&
-                            actions.current.canAddEntry &&
-                            visibleAllPeople.some((p) => p.id === personId)
-                          )
-                            router.push({ pathname: "/entry/new", params: { personId, type } });
-                        }
-                      : undefined
-                  }
-                  onGroups={
-                    canManageGroups && activeVaultId
-                      ? () => {
-                          if (addIsCurrent() && actions.current.canManageGroups)
-                            router.push({
-                              pathname: "/groups",
-                              params: { vaultId: activeVaultId },
-                            });
-                        }
-                      : undefined
-                  }
-                  onInventory={fullBook ? openInventory : undefined}
+                  header={pageHeading(labels.inventory)}
+                  bottomClearance={bottomClearance}
                 />
-              )
+              ) : null
             ) : (
               <>
                 {searching ? (
                   <View testID="search-page">
-                    {pageHeading(labels.search, {
+                    {pageHeading(t("home.title"), {
                       beforeSwitcher: friendsAccountId ? (
                         <Pressable
                           testID="search-qr"
@@ -2613,26 +2662,6 @@ export default function HomeScreen() {
                 ) : (
                   <>
                     {pageHeading(t("home.title"), {
-                      afterSwitcher: ready ? (
-                        <HomeProfileButton
-                          picture={sessionUser?.picture_url}
-                          profileName={sessionUser?.name || sessionUser?.email || self?.name}
-                          disabled={headerActionsDisabled}
-                          onPress={() => {
-                            if (
-                              !isHomeScopeCurrent() ||
-                              tabRef.current !== "home" ||
-                              headerInteraction.current.disabled ||
-                              picked.current ||
-                              profileOpening.current
-                            )
-                              return;
-                            cancelStoreReview();
-                            lastBackPressRef.current = 0;
-                            openProfile();
-                          }}
-                        />
-                      ) : null,
                       badge:
                         caps.resolved && caps.role === "viewer" && currentVaultScope ? (
                           <View style={styles.readOnlyBadge}>
@@ -2706,8 +2735,8 @@ export default function HomeScreen() {
                       <ScrollView
                         alwaysBounceVertical
                         refreshControl={refreshControl}
-                        contentContainerStyle={{ flexGrow: 1, paddingBottom: 24 + bottomClearance }}
-                        scrollIndicatorInsets={{ bottom: bottomClearance }}
+                        contentContainerStyle={{ flexGrow: 1, paddingBottom: 24 + homeClearance }}
+                        scrollIndicatorInsets={{ bottom: homeClearance }}
                       >
                         <View style={styles.noKaataWrap}>
                           {/* Was a THIRD "there is nothing here" vocabulary: an 18/14 headline
@@ -2786,7 +2815,7 @@ export default function HomeScreen() {
                       // Load failed with nothing cached to show. Rendering the page here
                       // would show "0" totals — the false data-loss signal this audience
                       // is most sensitive to. A later successful retry clears this.
-                      <View style={[styles.loadingFill, { paddingBottom: bottomClearance }]}>
+                      <View style={[styles.loadingFill, { paddingBottom: homeClearance }]}>
                         <Text style={styles.loadErrorText}>{t("home.loadFailed")}</Text>
                         <View style={{ height: 16 }} />
                         <Pressable
@@ -2880,7 +2909,36 @@ export default function HomeScreen() {
                           balanceFilter !== "all" ||
                           !!currencyFilter
                         }
-                        controls={inlineControls}
+                        controls={
+                          <>
+                            {searching && canCreate && !selecting && (
+                              <Pressable
+                                testID="search-new-customer"
+                                accessibilityRole="button"
+                                disabled={controlsDisabled || headerActionsDisabled}
+                                onPress={() => void addCustomer()}
+                                style={({ pressed }) => [
+                                  styles.newCustomer,
+                                  rowDir(isRTL),
+                                  pressed && { opacity: 0.6 },
+                                ]}
+                              >
+                                <Ionicons
+                                  name="add-circle-outline"
+                                  size={24}
+                                  color={colors.textEmphasis}
+                                />
+                                <Text
+                                  style={[styles.newCustomerLabel, textDir(isRTL)]}
+                                  numberOfLines={1}
+                                >
+                                  {t("home.newCustomer")}
+                                </Text>
+                              </Pressable>
+                            )}
+                            {inlineControls}
+                          </>
+                        }
                         renderFirstCustomerRow={
                           showHomeExtras && sponsorship?.banner.slides.length
                             ? (hasFollowingRows, checkVisibility) => (
@@ -2892,16 +2950,54 @@ export default function HomeScreen() {
                                   interactive={sponsorshipInteractive}
                                   seen={seenBanners}
                                   viewport={homeScrollRef}
-                                  bottomClearance={bottomClearance}
+                                  bottomClearance={homeClearance}
                                   checkVisibility={checkVisibility}
                                 />
                               )
                             : undefined
                         }
-                        discoveryActive={discoveryActive}
+                        discoveryActive={
+                          discoveryActive || (searching && !customerQuery.trim() && !listFiltered)
+                        }
                         friendPersonIds={discoveryActive ? peopleSearch.friendPersonIds : undefined}
+                        onKaataPersonIds={
+                          searching
+                            ? (peopleSearch.matches?.onKaataPersonIds ?? EMPTY_PERSON_IDS)
+                            : undefined
+                        }
                         friends={searchFriends}
-                        discovery={directory}
+                        discovery={
+                          searching ? (
+                            <>
+                              {directory}
+                              {canCreate && !selecting && (
+                                <DeviceContactResults
+                                  key={homeScrollScope}
+                                  enabled={
+                                    focused &&
+                                    !controlsDisabled &&
+                                    !headerActionsDisabled &&
+                                    !allKaatas
+                                  }
+                                  people={visibleAllPeople}
+                                  query={customerQuery}
+                                  shownPersonIds={shownPersonIds}
+                                  directoryPhone={peopleSearch.matches?.directoryPhone}
+                                  onPick={(contact) => void addCustomer(contact)}
+                                  onExisting={(id) => {
+                                    if (
+                                      !addIsCurrent() ||
+                                      !visibleAllPeople.some((p) => p.id === id)
+                                    )
+                                      return;
+                                    dismissKeyboard();
+                                    router.push({ pathname: "/person/[id]", params: { id } });
+                                  }}
+                                />
+                              )}
+                            </>
+                          ) : null
+                        }
                         selectionControls={selectionToolbar}
                         selecting={selecting}
                         selectedIds={selectedIds}
@@ -2916,7 +3012,7 @@ export default function HomeScreen() {
                         creditByPerson={creditByPerson}
                         pinnedPersonIds={pinnedPersonIds}
                         sharedStatusByPerson={sharedStatusByPerson}
-                        bottomClearance={bottomClearance}
+                        bottomClearance={homeClearance}
                         onPersonPress={openPerson}
                         onPersonLongPress={
                           canSelect || canPin || canTransfer ? openHomePersonActions : undefined
@@ -2931,7 +3027,7 @@ export default function HomeScreen() {
                         <ActivityIndicator color={colors.textDefault} />
                       </View>
                     )}
-                    {focused && loaded ? <ToastHost bottom={bottomClearance + TOAST_GAP} /> : null}
+                    {focused && loaded ? <ToastHost bottom={homeClearance + TOAST_GAP} /> : null}
                   </View>
                   {searching ? (
                     <View
@@ -2946,7 +3042,16 @@ export default function HomeScreen() {
               </>
             )}
           </BlurTargetView>
-          {loaded && !keyboardLayoutShown && (
+          {showFind && (
+            <FloatingAddButton
+              testID="home-find-add"
+              label={canCreate ? t("home.findAdd") : labels.search}
+              iconName={canCreate ? "add" : "search-outline"}
+              onPress={() => selectTab("search")}
+              bottomClearance={tabBarHeight}
+            />
+          )}
+          {loaded && !keyboardLayoutShown && tab !== "notifications" && (
             <View
               testID="home-tab-dock"
               pointerEvents="box-none"
@@ -2957,9 +3062,10 @@ export default function HomeScreen() {
               }
             >
               <HomeTabBar
-                active={tab}
+                active={searching ? "home" : tab}
                 scope={homeRequest}
-                notificationCount={accountReady ? inbox.count : 0}
+                picture={sessionUser?.picture_url}
+                profileName={sessionUser?.name || sessionUser?.email || self?.name}
                 showDashboard={fullBook}
                 showTransactions={showTransactions}
                 onSelect={selectTab}
@@ -2973,9 +3079,11 @@ export default function HomeScreen() {
               bottom={
                 keyboardLayoutShown
                   ? undefined
-                  : tabBarHeight +
+                  : bottomClearance +
                     TOAST_GAP +
-                    (tab === "transactions" && caps.canCreate ? NEW_BILL_CLEARANCE : 0)
+                    ((tab === "transactions" && caps.canCreate) || tab === "inventory"
+                      ? FLOATING_ADD_CLEARANCE
+                      : 0)
               }
             />
           ) : null}
@@ -3498,18 +3606,14 @@ function HomePage(
                 showDirection
               />
             ) : null}
-            {props.people.length === 0 && props.settledPeople.length === 0 ? (
-              props.discoveryActive ? (
-                <Text style={[styles.localSearchLabel, textDir(isRTL)]}>
-                  {t("customers.noResults")}
-                </Text>
-              ) : (
-                <EmptyState
-                  title={t(props.filtered ? "customers.noResults" : "home.empty.title")}
-                  subtitle={props.filtered ? undefined : t("home.empty.subtitle")}
-                  isRTL={isRTL}
-                />
-              )
+            {!props.discoveryActive &&
+            props.people.length === 0 &&
+            props.settledPeople.length === 0 ? (
+              <EmptyState
+                title={t(props.filtered ? "customers.noResults" : "home.empty.title")}
+                subtitle={props.filtered ? undefined : t("home.empty.subtitle")}
+                isRTL={isRTL}
+              />
             ) : null}
             <SettledAccountsSection
               count={props.settledPeople.length}
@@ -3709,6 +3813,14 @@ const styles = StyleSheet.create({
   tabDock: { position: "absolute", bottom: 0 },
   searchDock: { flexShrink: 0 },
   scanButton: { minWidth: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  newCustomer: {
+    marginHorizontal: 16,
+    gap: 10,
+    minHeight: 48,
+    alignItems: "center",
+    marginBottom: 6,
+  },
+  newCustomerLabel: { ...typography.labelBold, flexShrink: 1, color: colors.textEmphasis },
   noBookSearch: { flexGrow: 1, paddingBottom: 24 },
   inlineControls: { marginHorizontal: 16, marginBottom: 12 },
   filterChipRow: { flexWrap: "wrap", alignItems: "center", gap: 8, width: "100%" },

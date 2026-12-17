@@ -33,6 +33,7 @@ export const PersonRow = memo(function PersonRow(props: {
   creditStatus?: CreditStatus;
   sharedStatus?: ReturnType<typeof personSharedAccountStatus>;
   isFriend?: boolean;
+  onKaata?: boolean;
   pinned?: boolean;
   showDirection?: boolean;
   selecting?: boolean;
@@ -166,7 +167,11 @@ export const PersonRow = memo(function PersonRow(props: {
           ) : null}
         </View>
         <Text style={[styles.sub, textDir(isRTL)]} numberOfLines={largeText ? undefined : 1}>
-          {props.isFriend ? `${t("peopleSearch.friend")} · ${subtitle}` : subtitle}
+          {props.isFriend
+            ? `${t("peopleSearch.friend")} · ${subtitle}`
+            : props.onKaata
+              ? `${t("peopleSearch.onKaata")} · ${subtitle}`
+              : subtitle}
         </Text>
       </View>
       <View

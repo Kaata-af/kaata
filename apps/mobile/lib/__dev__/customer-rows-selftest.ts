@@ -99,6 +99,11 @@ for (const platform of ["android", "ios"]) {
   assert.equal(personRow(rowFor(pins.tree, "b")).props.isFriend, undefined);
   pins.render({ friendPersonIds: undefined });
   assert.equal(personRow(rowFor(pins.tree, "a")).props.isFriend, undefined);
+  pins.render({ onKaataPersonIds: new Set(["a"]) });
+  assert.equal(personRow(rowFor(pins.tree, "a")).props.onKaata, true);
+  assert.equal(personRow(rowFor(pins.tree, "b")).props.onKaata, undefined);
+  pins.render({ onKaataPersonIds: undefined });
+  assert.equal(personRow(rowFor(pins.tree, "a")).props.onKaata, undefined);
   pins.hooks.unmount();
 }
 

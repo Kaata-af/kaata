@@ -8,30 +8,47 @@ import { icon, lift, radius, space, typography } from "../lib/tokens";
 
 const HEIGHT = 52;
 /** Space occupied above the dock or safe area, before list and toast margins. */
-export const NEW_BILL_CLEARANCE = HEIGHT + space.md;
+export const FLOATING_ADD_CLEARANCE = HEIGHT + space.md;
+export const NEW_BILL_CLEARANCE = FLOATING_ADD_CLEARANCE;
 
-export function NewBillButton({
-  onPress,
-  bottomClearance = 0,
-}: {
+type FloatingAddProps = {
+  label: string;
   onPress: () => void;
   bottomClearance?: number;
-}) {
+  testID?: string;
+  disabled?: boolean;
+  iconName?: "add" | "search-outline";
+};
+
+export function NewBillButton(props: Pick<FloatingAddProps, "onPress" | "bottomClearance">) {
+  return <FloatingAddButton {...props} label={billBookCopy[getLocale()].create} />;
+}
+
+export function FloatingAddButton({
+  label,
+  onPress,
+  bottomClearance = 0,
+  testID,
+  disabled = false,
+  iconName = "add",
+}: FloatingAddProps) {
   const row = rowDir(useIsRTL());
-  const label = billBookCopy[getLocale()].create;
   return (
     <Pressable
+      testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
+      disabled={disabled}
+      accessibilityState={{ disabled }}
       onPress={onPress}
       style={({ pressed }) => [
         s.button,
         row,
         { bottom: bottomClearance + space.md },
-        pressed && s.pressed,
+        disabled ? s.disabled : pressed && s.pressed,
       ]}
     >
-      <Ionicons name="add" size={icon.row} color={colors.textInverted} />
+      <Ionicons name={iconName} size={icon.row} color={colors.textInverted} />
       <Text style={s.label} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.7}>
         {label}
       </Text>
@@ -54,5 +71,6 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   label: { ...typography.labelBold, flexShrink: 1, color: colors.textInverted },
+  disabled: { opacity: 0.5 },
   pressed: { opacity: 0.85 },
 });

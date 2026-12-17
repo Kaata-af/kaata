@@ -3,19 +3,19 @@ import { SHEET_BLUR_METHOD } from "../blur";
 import { colors } from "../colors";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 
-const tabs = ["home", "search", "add", "transactions", "dashboard", "notifications"] as const;
+const tabs = ["home", "transactions", "inventory", "dashboard", "profile"] as const;
 type Tab = (typeof tabs)[number];
 const labels = {
-  en: ["Home", "Search", "Add", "Cash book", "Dashboard", "Notifications"],
-  fa: ["خانه", "جستجو", "افزودن", "دفتر نقدی", "داشبورد", "اعلان‌ها"],
-  ps: ["کور", "لټون", "زیاتول", "د نغدو کتاب", "ډشبورډ", "خبرتیاوې"],
+  en: ["Home", "Cash book", "Inventory · Kaata Gold", "Dashboard", "Profile"],
+  fa: ["خانه", "دفتر نقدی", "موجودی · کاتا گولد", "داشبورد", "پروفایل"],
+  ps: ["کور", "د نغدو کتاب", "توکي · کاټه ګولډ", "ډشبورډ", "پروفایل"],
 };
+const notificationLabels = { en: "Notifications", fa: "اعلان‌ها", ps: "خبرتیاوې" };
+const searchLabels = { en: "Search", fa: "جستجو", ps: "لټون" };
 const icons = {
-  search: "search",
-  add: "add-circle",
   transactions: "wallet",
+  inventory: "cube",
   dashboard: "stats-chart",
-  notifications: "notifications",
 };
 
 const bookIcon = compileUI("../../components/KaataBookIcon", {
@@ -42,65 +42,87 @@ function fixture({
   const animations = { started: 0, stopped: 0 };
   const queued: (() => void)[] = [];
   const selected: Tab[] = [];
-  const { HomeTabBar, homeTabClearance } = compileUI("../../components/HomeTabBar", {
-    "./KaataBookIcon": bookIcon,
-    "react-native-gesture-handler": {
-      GestureDetector: "Detector",
-      usePanGesture: (config: object) => config,
-    },
-    "react-native-worklets": {
-      scheduleOnRN: (fn: (slot: number) => void, slot: number) => queued.push(() => fn(slot)),
-    },
-    "react-native-reanimated": {
-      __esModule: true,
-      default: { View: "AnimatedView" },
-      useSharedValue: (value: unknown) => hooks.react.useRef({ value }).current,
-      useAnimatedStyle: (read: () => any) => ({
-        get transform() {
-          return read().transform;
-        },
-      }),
-      withSpring: (target: number) => {
-        animations.started++;
-        return target;
-      },
-      cancelAnimation: () => animations.stopped++,
-    },
-    react: { ...hooks.react, useLayoutEffect: hooks.react.useEffect },
-    "react/jsx-runtime": { jsx, jsxs: jsx },
-    "@expo/vector-icons": { Ionicons: "Icon" },
-    "expo-blur": { BlurView: "Blur" },
-    "expo-glass-effect": {
-      GlassView: "Glass",
-      isGlassEffectAPIAvailable: () => api,
-      isLiquidGlassAvailable: () => liquid,
-    },
+  const avatarHooks = uiHooks();
+  const profile = compileUI("../../components/HomeProfileButton", {
+    react: avatarHooks.react,
+    "react/jsx-runtime": { jsx },
     "react-native": {
-      View: "View",
-      Text: "Text",
-      useWindowDimensions: () => window,
+      Image: "Image",
       Pressable: "Pressable",
-      Platform: { OS: os, Version: version },
-      StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 },
+      StyleSheet: { create: (value: unknown) => value },
     },
-    "../lib/blur": { SHEET_BLUR_METHOD },
+    "@expo/vector-icons": { Ionicons: "Icon" },
     "../lib/colors": { colors },
-    "../lib/fonts": compileUI("../fonts", {
-      "react-native": { Platform: { OS: os } },
-      "@expo-google-fonts/inter": {},
-      "@expo-google-fonts/jetbrains-mono": {},
-      "@expo-google-fonts/vazirmatn": {},
-    }),
-    "../lib/direction": {
-      rowDir: (r: boolean) => ({ flexDirection: r ? "row-reverse" : "row" }),
-      useIsRTL: () => rtl,
-    },
-    "../lib/i18n": { getLocale: () => locale },
-    "./SheetBackdrop": {
-      useSheetMotionPreference: () => preferences.reducedMotion,
-      useSheetTransparencyPreference: () => preferences.opaque,
-    },
+    "./InitialAvatar": { InitialAvatar: "Avatar" },
   });
+  const { HomeTabBar, HomeNotificationButton, homeTabClearance, homeTabCopy } = compileUI(
+    "../../components/HomeTabBar",
+    {
+      "./HomeProfileButton": profile,
+      "./KaataBookIcon": bookIcon,
+      "react-native-gesture-handler": {
+        GestureDetector: "Detector",
+        usePanGesture: (config: object) => config,
+      },
+      "react-native-worklets": {
+        scheduleOnRN: (fn: (slot: number) => void, slot: number) => queued.push(() => fn(slot)),
+      },
+      "react-native-reanimated": {
+        __esModule: true,
+        default: { View: "AnimatedView" },
+        useSharedValue: (value: unknown) => hooks.react.useRef({ value }).current,
+        useAnimatedStyle: (read: () => any) => ({
+          get transform() {
+            return read().transform;
+          },
+        }),
+        withSpring: (target: number) => {
+          animations.started++;
+          return target;
+        },
+        cancelAnimation: () => animations.stopped++,
+      },
+      react: { ...hooks.react, useLayoutEffect: hooks.react.useEffect },
+      "react/jsx-runtime": { jsx, jsxs: jsx },
+      "@expo/vector-icons": { Ionicons: "Icon" },
+      "expo-blur": { BlurView: "Blur" },
+      "expo-glass-effect": {
+        GlassView: "Glass",
+        isGlassEffectAPIAvailable: () => api,
+        isLiquidGlassAvailable: () => liquid,
+      },
+      "react-native": {
+        View: "View",
+        Text: "Text",
+        useWindowDimensions: () => window,
+        Pressable: "Pressable",
+        Platform: { OS: os, Version: version },
+        StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 },
+      },
+      "../lib/blur": { SHEET_BLUR_METHOD },
+      "../lib/colors": { colors },
+      "../lib/fonts": compileUI("../fonts", {
+        "react-native": { Platform: { OS: os } },
+        "@expo-google-fonts/inter": {},
+        "@expo-google-fonts/jetbrains-mono": {},
+        "@expo-google-fonts/vazirmatn": {},
+      }),
+      "../lib/direction": {
+        rowDir: (r: boolean) => ({ flexDirection: r ? "row-reverse" : "row" }),
+        useIsRTL: () => rtl,
+      },
+      "../lib/i18n": { getLocale: () => locale },
+      "../lib/inventory-copy": require("../inventory-copy"),
+      "../lib/pro-copy": compileUI("../pro-copy", { "./i18n": { getLocale: () => locale } }),
+      "../lib/tokens": compileUI("../tokens", {
+        "./fonts": { fonts: {}, monoLineHeight: Number, sansLineHeight: Number },
+      }),
+      "./SheetBackdrop": {
+        useSheetMotionPreference: () => preferences.reducedMotion,
+        useSheetTransparencyPreference: () => preferences.opaque,
+      },
+    },
+  );
   const props = {
     active: "home" as Tab,
     scope: 1,
@@ -110,13 +132,19 @@ function fixture({
     },
     showDashboard: true,
     showTransactions: true,
-    notificationCount: undefined as number | undefined,
+    picture: null as string | null,
+    profileName: null as string | null,
     bottomInset: 28,
     blurTarget: { current: null as object | null },
   };
   const render = () => hooks.render(() => HomeTabBar(props));
   const all = () => nodes(hooks.tree);
-  const items = () => all().filter((n) => n.props.accessibilityRole === "tab");
+  const items = () =>
+    all()
+      .filter((n) => n.props.accessibilityRole === "tab")
+      .map((n) =>
+        n.type === profile.HomeProfileButton ? avatarHooks.render(() => n.type(n.props)) : n,
+      );
   const rail = () => all().find((n) => n.props.onLayout)!;
   const layout = (width: number) => {
     window.width = width;
@@ -144,6 +172,8 @@ function fixture({
   };
   return {
     props,
+    HomeNotificationButton,
+    homeTabCopy,
     render,
     all,
     items,
@@ -160,7 +190,10 @@ function fixture({
     preferences,
     animations,
     homeTabClearance,
-    unmount: hooks.unmount,
+    unmount: () => {
+      avatarHooks.unmount();
+      hooks.unmount();
+    },
   };
 }
 
@@ -168,6 +201,8 @@ for (const locale of ["en", "fa", "ps"] as const) {
   const f = fixture({ locale });
   const rtl = locale !== "en";
   const tree = f.render();
+  assert.equal(f.homeTabCopy[locale].search, searchLabels[locale]);
+  assert.ok(!("add" in f.homeTabCopy[locale]));
   assert.equal(tree.props.accessibilityRole, "tablist");
   assert.equal(flattenStyle(tree.props.style).height, 88);
   assert.equal(f.homeTabClearance(28), 88);
@@ -209,13 +244,14 @@ for (const locale of ["en", "fa", "ps"] as const) {
     assert.equal(f.animations.started, before, "Changing the number of tabs snaps the highlight");
     const keys = tabs.filter(
       (key) =>
-        (showDashboard || key !== "dashboard") && (showTransactions || key !== "transactions"),
+        (showDashboard || (key !== "dashboard" && key !== "inventory")) &&
+        (showTransactions || key !== "transactions"),
     );
     assert.deepEqual(
       f.items().map((n) => n.props.testID),
       keys.map((key) => "home-tab-" + key),
     );
-    if (!showTransactions || !showDashboard) expectSelection(keys.length - 1); // Notifications stays selected after an access change.
+    if (!showTransactions || !showDashboard) expectSelection(keys.length - 1); // Profile remains at the outer edge.
     for (const [index, key] of keys.entries()) {
       f.items()[index].props.onPress();
       f.render();
@@ -224,12 +260,19 @@ for (const locale of ["en", "fa", "ps"] as const) {
       for (const [i, item] of f.items().entries()) {
         const tab = keys[i];
         const original = tabs.indexOf(tab);
+        assert.equal(item.type, "Pressable");
         assert.equal(item.props.accessibilityLabel, labels[locale][original]);
         assert.equal(item.props["aria-selected"], i === index);
         if (tab === "home") {
           assert.equal(item.props.children.type, bookIcon.KaataBookIcon);
+        } else if (tab === "profile") {
+          assert.equal(item.props.children.props.name, "person-circle-outline");
         } else {
           assert.equal(item.props.children.type, "Icon");
+          assert.equal(
+            item.props.children.props.color,
+            tab === "inventory" ? "#946B0C" : colors.actionPrimary,
+          );
           assert.equal(
             item.props.children.props.name,
             icons[tab] + (i === index ? "" : "-outline"),
@@ -253,87 +296,85 @@ for (const locale of ["en", "fa", "ps"] as const) {
 }
 
 {
-  const hooks = uiHooks();
-  const { HomeProfileButton } = compileUI("../../components/HomeProfileButton", {
-    react: hooks.react,
-    "react/jsx-runtime": { jsx },
-    "react-native": {
-      Image: "Image",
-      Pressable: "Pressable",
-      StyleSheet: { create: (value: unknown) => value },
-    },
-    "@expo/vector-icons": { Ionicons: "Icon" },
-    "../lib/colors": { colors },
-    "../lib/i18n": { t: String },
-    "../lib/tokens": compileUI("../tokens", {
-      "./fonts": { fonts: {}, monoLineHeight: Number, sansLineHeight: Number },
-    }),
-    "./InitialAvatar": { InitialAvatar: "Avatar" },
-  });
-  let presses = 0;
-  const render = (profileName?: string | null, picture?: string | null) => {
-    const { props } = hooks.render(() =>
-      HomeProfileButton({ profileName, picture, onPress: () => presses++ }),
-    );
-    assert.equal(props.testID, "home-profile");
-    assert.equal(props.accessibilityRole, "button");
-    assert.equal(props.accessibilityLabel, "menu.title.profile");
-    const style = flattenStyle(props.style({ pressed: false }));
-    assert.equal(style.width, 44);
-    assert.equal(style.height, 44);
+  const f = fixture();
+  const render = (profileName: string | null = null, picture: string | null = null) => {
+    Object.assign(f.props, { profileName, picture });
+    f.render();
+    const { props } = f.items().at(-1)!;
+    assert.equal(props.testID, "home-tab-profile");
+    assert.equal(props.accessibilityRole, "tab");
+    assert.equal(props.accessibilityLabel, "Profile");
     return props.children;
   };
   assert.equal(render().props.name, "person-circle-outline");
-  assert.equal(render("   ", null).props.size, 36);
+  assert.equal(render("   ", null).props.size, 32);
   const fallback = render(" samira", "http://example.test/self.png");
   assert.equal(fallback.type, "Avatar", "Untrusted URLs fall back to the profile initial");
   assert.equal(fallback.props.label, "S");
-  assert.equal(fallback.props.size, 36);
+  assert.equal(fallback.props.size, 32);
   const url = "https://example.test/self.png";
   const photo = render(" سمیرا", url);
   assert.equal(photo.type, "Image");
   assert.equal(photo.props.source.uri, url);
   assert.equal(photo.props.accessible, false);
-  assert.equal(photo.props.style.width, 36);
-  assert.equal(photo.props.style.height, 36);
-  assert.equal(photo.props.style.borderRadius, 18);
+  assert.equal(photo.props.style.width, 32);
+  assert.equal(photo.props.style.height, 32);
+  assert.equal(photo.props.style.borderRadius, 16);
   photo.props.onError();
   assert.equal(render(" سمیرا", url).props.label, "س");
   assert.equal(render(null, url).props.name, "person-circle-outline");
   const updated = "https://example.test/updated.png";
   assert.equal(render("زیبا", updated).props.source.uri, updated);
-  hooks.tree.props.onPress();
-  assert.equal(presses, 1);
+  f.items().at(-1)!.props.onPress();
+  assert.deepEqual(f.selected, ["profile"]);
   assert.equal(render(null, null).props.name, "person-circle-outline");
-  hooks.unmount();
+  f.unmount();
 }
 
 for (const os of ["ios", "android"])
   for (const locale of ["en", "fa", "ps"] as const) {
     const f = fixture({ locale, os });
-    const bell = () => f.items().find((n) => n.props.testID === "home-tab-notifications")!;
-    const badge = () =>
-      nodes(bell()).find((n) => n.props.testID === "home-tab-notifications-badge");
+    let presses = 0;
+    const bell = (count: number, disabled = false) =>
+      f.HomeNotificationButton({
+        count,
+        disabled,
+        onPress: () => presses++,
+      });
     const rtl = locale !== "en";
-    const label = labels[locale][tabs.indexOf("notifications")];
+    const label = notificationLabels[locale];
+    const button = bell(0);
+    assert.equal(button.props.testID, "home-notifications");
+    assert.equal(button.props.accessibilityRole, "button");
+    assert.equal(button.props.disabled, false);
+    assert.equal(bell(2, true).props.disabled, true);
+    assert.equal(bell(2, true).props.accessibilityState.disabled, true);
+    const hit = flattenStyle(button.props.style({ pressed: false }));
+    assert.equal(hit.width, 44);
+    assert.equal(hit.height, 44);
+    button.props.onPress();
+    assert.equal(presses, 1);
     f.layout(320);
-    bell().props.onPress();
+    assert.ok(!f.all().some((n) => n.props.testID === "home-notifications"));
+    f.items().at(-1)!.props.onPress();
     f.render();
     const started = f.animations.started;
     for (const count of [1, 10, 99, 100, 153, 0, -1, Number.NaN]) {
-      f.props.notificationCount = count;
-      f.render();
-      assert.equal(bell().props["aria-selected"], true);
+      const current = bell(count);
+      const badge = nodes(current).find((n) => n.props.testID === "home-notifications-badge");
       if (!(count > 0)) {
-        assert.equal(badge(), undefined);
-        assert.equal(bell().props.accessibilityLabel, label);
+        assert.equal(badge, undefined);
+        assert.equal(current.props.accessibilityLabel, label);
         continue;
       }
-      assert.equal(bell().props.accessibilityLabel, label + (rtl ? "، " : ", ") + count);
-      assert.equal(nodes(bell()).find((n) => n.type === "Icon")!.props.name, "notifications");
-      const badgeStyle = flattenStyle(badge()!.props.style);
+      assert.equal(current.props.accessibilityLabel, label + (rtl ? "، " : ", ") + count);
+      assert.equal(
+        nodes(current).find((n) => n.type === "Icon")!.props.name,
+        "notifications-outline",
+      );
+      const badgeStyle = flattenStyle(badge!.props.style);
       assert.equal(badgeStyle[rtl ? "left" : "right"], 0);
-      const text = badge()!.props.children;
+      const text = badge!.props.children;
       assert.equal(text.props.numberOfLines, 1);
       assert.equal(text.props.allowFontScaling, false);
       assert.equal(text.props.accessible, false);
@@ -348,8 +389,7 @@ for (const os of ["ios", "android"])
           44,
       );
     }
-    f.props.notificationCount = 150;
-    for (const width of [280, 297, 298, 320, 360, 390, 620]) {
+    for (const width of [240, 269, 270, 320, 360, 390, 620]) {
       for (const showDashboard of [true, false])
         for (const showTransactions of [true, false]) {
           Object.assign(f.props, { showDashboard, showTransactions });
@@ -360,10 +400,10 @@ for (const os of ["ios", "android"])
           const center = selection.left + selection.transform[0].translateX + selection.width / 2;
           const distanceFromEnd = rail / (2 * f.items().length);
           assert.ok(Math.abs(center - (rtl ? distanceFromEnd : rail - distanceFromEnd)) < 0.01);
-          assert.equal(f.props.active, "notifications");
+          assert.equal(f.props.active, "profile");
         }
     }
-    assert.equal(f.animations.started, started, "count and layout changes keep the bell selected");
+    assert.equal(f.animations.started, started, "layout changes keep the profile selected");
     f.unmount();
   }
 
@@ -395,67 +435,74 @@ for (const locale of ["en", "fa", "ps"] as const) {
     assert.equal(f.position(), 0);
     f.flush();
     assert.deepEqual(f.selected, [], "crossing another tab must not open it");
-    slide.onDeactivate({ x: cell * 2.1, y: 25, canceled: false });
+    const slot = physical.indexOf(showDashboard ? "inventory" : "profile");
+    slide.onDeactivate({ x: cell * (slot + 0.1), y: 25, canceled: false });
     slide.onFinalize();
     f.flush();
     f.render();
-    assert.deepEqual(f.selected, [physical[2]]);
-    assert.ok(Math.abs(f.position() - 2 * cell) < 0.01);
+    assert.deepEqual(f.selected, [physical[slot]]);
+    assert.ok(Math.abs(f.position() - slot * cell) < 0.01);
     f.unmount();
   }
 }
 {
   const f = fixture({ os: "android" });
-  const cell = f.layout(390) / 6;
-  const toAdd = { x: 2.5 * cell, y: 25, canceled: false };
+  const cell = f.layout(390) / 5;
+  const toInventory = { x: 2.5 * cell, y: 25, canceled: false };
   const begin = () => {
     const pan = f.pan();
     pan.onBegin();
-    pan.onActivate(toAdd);
+    pan.onActivate(toInventory);
     return pan;
   };
-  begin().onDeactivate({ ...toAdd, canceled: true });
+  begin().onDeactivate({ ...toInventory, canceled: true });
   const away = begin();
   away.onUpdate({ x: cell * 3, y: -40 });
-  away.onDeactivate(toAdd);
-  begin().onDeactivate({ ...toAdd, x: cell / 2 });
+  away.onDeactivate(toInventory);
+  begin().onDeactivate({ ...toInventory, x: cell / 2 });
   f.flush();
   assert.equal(f.position(), 0);
   assert.deepEqual(f.selected, [], "cancel and return-to-Home drags do not reselect Home");
   const stale = begin();
   f.props.showTransactions = false;
   f.render();
-  stale.onDeactivate(toAdd);
+  stale.onDeactivate(toInventory);
   f.flush();
   assert.equal(f.position(), 0);
   const resized = begin();
   f.layout(620);
-  resized.onDeactivate(toAdd);
+  resized.onDeactivate(toInventory);
   f.flush();
   assert.deepEqual(f.selected, [], "resizing during a slide invalidates the previous hit areas");
-  const narrowerCell = f.layout(390) / 5;
-  begin().onDeactivate(toAdd);
+  const widerCell = f.layout(390) / 4;
+  const upgrade = { x: 1.5 * widerCell, y: 25, canceled: false };
+  begin().onDeactivate(upgrade);
   f.props.scope++;
   f.render();
   f.flush();
   assert.deepEqual(f.selected, [], "permission and Kaata changes invalidate old gestures");
   f.preferences.reducedMotion = true;
-  f.props.onSelect = (tab) => f.selected.push(tab); // a temporarily blocked switch
+  f.props.onSelect = (tab) => f.selected.push(tab); // These push a route and leave the current tab in place.
   f.render();
   const before = f.animations.started;
   const quiet = begin();
-  quiet.onUpdate({ x: 1.25 * cell, y: 25 });
-  assert.equal(f.position(), narrowerCell);
-  quiet.onDeactivate(toAdd);
+  quiet.onUpdate(upgrade);
+  assert.equal(f.position(), widerCell);
+  quiet.onDeactivate(upgrade);
   f.flush();
   f.render();
-  assert.deepEqual(f.selected, ["add"]);
-  assert.equal(f.position(), 0, "the capsule returns if the screen rejects the switch");
+  assert.deepEqual(f.selected, ["inventory"]);
+  assert.equal(f.position(), 0, "the capsule returns while the Gold page is open");
+  begin().onDeactivate({ ...upgrade, x: 3.5 * widerCell });
+  f.flush();
+  f.render();
+  assert.deepEqual(f.selected, ["inventory", "profile"]);
+  assert.equal(f.position(), 0, "the capsule returns while the profile is open");
   assert.equal(f.animations.started, before);
-  begin().onDeactivate(toAdd);
+  begin().onDeactivate(upgrade);
   f.unmount();
   f.flush();
-  assert.deepEqual(f.selected, ["add"]);
+  assert.deepEqual(f.selected, ["inventory", "profile"]);
 }
 
 const ios = fixture();

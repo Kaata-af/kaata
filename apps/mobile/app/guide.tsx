@@ -16,6 +16,7 @@ const sections = [
   {
     title: "guide.gettingStarted",
     topics: [
+      ["navigation", "compass-outline"],
       ["add", "person-add-outline"],
       ["entry", "swap-vertical-outline"],
       ["search", "search-outline"],
@@ -27,6 +28,7 @@ const sections = [
     topics: [
       ["bill", "receipt-outline"],
       ["cash", "wallet-outline"],
+      ["inventory", "cube-outline"],
       ["dashboard", "stats-chart-outline"],
     ],
   },

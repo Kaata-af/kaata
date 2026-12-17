@@ -38,7 +38,7 @@ const changeCurrency = (code: string) => {
 };
 let screenWidth = 390,
   screenFontScale = 1;
-let routeParams: { mode?: string; returnTo?: string } = {};
+let routeParams: { mode?: string; returnTo?: string; draft?: string } = {};
 let keyboardDismissals = 0;
 let searchInputBlurs = 0,
   searchInputFocuses = 0,
@@ -715,7 +715,20 @@ const libMocks: Record<string, any> = {
   search,
   "use-device-contacts": contactsHook,
 };
+const drafts = compile("../person-draft", {
+  "expo-crypto": require("node:crypto"),
+  "./contacts-merge": merge,
+  "./contacts-sync": compile("../contacts-sync", {
+    "expo-contacts/legacy": {},
+    "./phone-match": require("../phone-match"),
+  }),
+  "./db-tx": libMocks["db-tx"],
+  "./digits": { toAsciiDigits },
+});
+libMocks["person-draft"] = drafts;
 const componentMocks: Record<string, any> = {
+  DeviceContactResults: { DeviceContactResults: "DeviceContactResults" },
+  InventoryPage: { InventoryPage: "InventoryPage" },
   PeopleSearchSection: { PeopleSearchSection: "PeopleSearchSection" },
   DiscoveredPersonDialog: { DiscoveredPersonDialog: "DiscoveredPersonDialog" },
   CustomerRows: compile("../../components/CustomerRows", {
@@ -745,7 +758,11 @@ const componentMocks: Record<string, any> = {
     useNotificationInbox: () => ({ count: 5 }),
   },
   CashBookPage: { CashBookPage: "CashBookPage" },
-  NewBillButton: { NEW_BILL_CLEARANCE: 64 },
+  NewBillButton: {
+    NEW_BILL_CLEARANCE: 64,
+    FLOATING_ADD_CLEARANCE: 64,
+    FloatingAddButton: "FloatingAddButton",
+  },
   PersonRow: { PersonRow: "PersonRow" },
   HomeBalanceSummary: { HomeBalanceSummary: "HomeBalanceSummary" },
   HomeFriendsSection: { HomeFriendsSection: "HomeFriendsSection" },
@@ -757,7 +774,6 @@ const componentMocks: Record<string, any> = {
   SelectionMark: { SelectionMark: "SelectionMark" },
   SponsorBanner: { SponsorBanner: "SponsorBanner" },
   SponsorButton: { SponsorButton: "SponsorButton" },
-  HomeProfileButton: { HomeProfileButton: "HomeProfileButton" },
   Toast: {
     useToast: () => toast,
     ToastHost: "ToastHost",
@@ -783,23 +799,25 @@ const home = compile("../../app/index", {
   ...screenMocks("../"),
   "../components/HomeTabBar": {
     HomeTabBar: "HomeTabBar",
+    HomeNotificationButton: "HomeNotificationButton",
     homeTabClearance: (inset: number) => 60 + Math.max(14, inset),
     homeTabCopy: {
       en: {
         search: "Search",
         transactions: "Cash book",
         dashboard: "Dashboard",
-        add: "Add",
+        inventory: "Inventory",
+        notifications: "Notifications",
       },
       fa: {
         search: "جستجو",
         transactions: "دفتر نقدی",
         dashboard: "داشبورد",
-        add: "افزودن",
+        inventory: "موجودی",
+        notifications: "اعلان‌ها",
       },
     },
   },
-  "../components/AddPage": { AddPage: "AddPage" },
   "./summary": { DashboardPage: "DashboardPage" },
   "./transactions": { TransactionsPage: "TransactionsPage" },
   "../components/AllKaataResults": {
@@ -936,6 +954,51 @@ const personRows = () =>
   );
 
 async function main() {
+  for (const input of [deviceContacts[0], "Zarif Rahimi", "۰۰۹۳۷۸۸۱۱۱۱۱۱"]) {
+    fixture(addOrFind, "owner");
+    cachedAccountId = "signed-in";
+    const draft = drafts.preparePersonDraft(input);
+    routeParams = { mode: "add", draft };
+    await flush();
+    const numberOnly = typeof input === "string" && input.startsWith("۰");
+    const first = byLabel("personEdit.firstName.label")!.props;
+    const last = byLabel("personEdit.lastName.label")!.props;
+    const phone = byLabel("personEdit.phone.label")!.props;
+    assert.equal(first.value, numberOnly ? "" : "Zarif");
+    assert.equal(last.value, numberOnly ? "" : "Rahimi");
+    assert.equal(phone.value, typeof input === "string" ? (numberOnly ? input : "") : input.phone);
+    assert.equal(find("Button")!.props.disabled, numberOnly);
+    assert.equal(drafts.getPersonDraft(draft), null, "The mounted form consumes the handoff");
+    assert.equal(contactsReads, 0, "No second phone-book scan inside a draft");
+    assert.equal(directoryQuery, "", "A contact never becomes a directory lookup");
+    assert.ok(!nodes(tree).some((n) => n.props.testID === "person-contact-list"));
+    assert.equal(writes.length, 0, "A prefill is never a confirmed customer");
+    first.onChangeText("Edited");
+    await flush();
+    const save = find("Button")!.props.onPress;
+    save();
+    save();
+    await flush();
+    assert.deepEqual(writes, [["Edited", last.value || null, phone.value || null, "AF"]]);
+  }
+  for (const change of ["vault", "account", "role"]) {
+    fixture(addOrFind, "owner");
+    routeParams = { mode: "add", draft: drafts.preparePersonDraft(deviceContacts[0]) };
+    await flush();
+    const save = find("Button")!.props.onPress;
+    if (change === "vault") vaultId = "new-vault";
+    if (change === "account") {
+      cachedAccountId = "new-account";
+      for (const fn of [...identityListeners]) fn();
+    }
+    if (change === "role") applyRole("viewer");
+    dirty = true;
+    await runTimers();
+    save();
+    await flush();
+    assert.equal(writes.length, 0, "No stale draft save after " + change);
+    assert.ok(!byLabel("personEdit.firstName.label"), "Hide draft after " + change);
+  }
   for (const qrRole of ["owner", "viewer"] as const) {
     fixture(addOrFind, qrRole);
     await flush();
@@ -1247,7 +1310,14 @@ async function main() {
     assert.equal(nodes(tree).filter((node) => node.type === "ToastHost").length, 1);
     const host = [list.props.children].flat().filter(Boolean).at(-1);
     assert.equal(host.type, "ToastHost", "Messages sit above the tabs or the Search field");
-    const clearance = searching || !dock ? 0 : 60 + Math.max(14, dockInset);
+    const findButton = find("FloatingAddButton");
+    const barHeight = 60 + Math.max(14, dockInset);
+    if (findButton) {
+      assert.equal(findButton.props.testID, "home-find-add");
+      assert.equal(findButton.props.bottomClearance, barHeight);
+      assert.equal(searching || selecting, false);
+    }
+    const clearance = searching || !dock ? 0 : barHeight + (findButton ? 64 : 0);
     assert.equal(host.props.bottom, clearance + 12, "Only Search already clears the bottom dock");
     assert.equal(
       nodes(list).some((node) => node.type === "TextInput"),
@@ -1285,7 +1355,7 @@ async function main() {
       assert.equal(dock, undefined);
     } else {
       assert.ok(dockHost && dock && nodes(dockHost).includes(dock));
-      assert.equal(dock.props.active, searching ? "search" : "home");
+      assert.equal(dock.props.active, "home");
       assert.equal(dockHost.type, "View");
       const hostStyle = flattenStyle(dockHost.props.style) ?? {};
       assert.equal(hostStyle.position, searching ? undefined : "absolute");
@@ -1411,18 +1481,56 @@ async function main() {
     homeRows()
       .filter((row) => row.props.selected)
       .map((row) => row.props.person.id);
+  const newCustomer = () =>
+    homeRenderedNodes().find((n) => n.props.testID === "search-new-customer");
   const goTo = (
-    tab: "add" | "home" | "search" | "transactions" | "dashboard" | "notifications",
+    tab: "inventory" | "home" | "search" | "transactions" | "dashboard" | "notifications",
   ) => {
     if (find("HomeFilterPopover")?.props.visible) {
       find("HomeFilterPopover")!.props.onDismiss();
       settleHomeCommit();
     }
-    const tabs = find("HomeTabBar");
-    assert.ok(tabs, "Bottom tabs are available");
-    tabs.props.onSelect(tab);
+    if (find("FullInbox")) {
+      nodes(tree)
+        .find((n) => n.props.testID === "home-mode-back")!
+        .props.onPress();
+      settleHomeCommit();
+    }
+    if (tab === "search") {
+      if (homeInput()) return;
+      if (find("HomeTabBar")!.props.active !== "home") {
+        find("HomeTabBar")!.props.onSelect("home");
+        settleHomeCommit();
+      }
+      const action = find("FloatingAddButton");
+      assert.ok(action, "The floating action opens inline search");
+      assert.equal(action.props.testID, "home-find-add");
+      action.props.onPress();
+    } else if (tab === "notifications") {
+      const heading =
+        find("DashboardPage")?.props.header ??
+        find("CashBookPage")?.props.header ??
+        find("InventoryPage")?.props.header ??
+        tree;
+      nodes(heading)
+        .find((n) => n.type === "HomeNotificationButton")!
+        .props.onPress();
+    } else {
+      const tabs = find("HomeTabBar");
+      assert.ok(tabs, "Bottom tabs are available");
+      tabs.props.onSelect(tab);
+    }
     settleHomeCommit();
-    assert.equal(find("HomeTabBar")!.props.active, tab);
+    if (tab === "notifications") {
+      assert.ok(find("FullInbox"));
+      assert.equal(find("HomeTabBar"), undefined);
+      return;
+    }
+    assert.equal(find("HomeTabBar")!.props.active, tab === "search" ? "home" : tab);
+    assert.equal(
+      nodes(tree).some((node) => node.props.testID === "search-page"),
+      tab === "search",
+    );
   };
   const showSearch = () => {
     if (!homeInput()) goTo("search");
@@ -1439,6 +1547,7 @@ async function main() {
   };
   const resetInlineSearch = async () => {
     selection()?.props.onClose();
+    settleHomeCommit();
     homeInput()?.props.onChangeText("");
     homeOptions().props.onChange({ sort: "recent", group: "all" });
     await flush();
@@ -1501,7 +1610,7 @@ async function main() {
       assert.equal(typeof tree.props.onTouchStart, "function");
       tree.props.onTouchStart();
       assert.equal(reviewInteractionCancels, 1, "Any Home touch cancels a pending review");
-      assert.equal(find("HomeTabBar")!.props.notificationCount, 5);
+      assert.equal(find("HomeNotificationButton")!.props.count, 5);
       goTo("notifications");
       assert.equal(
         reviewInteractionCancels,
@@ -1509,7 +1618,7 @@ async function main() {
         "Opening notifications cancels reviews even without a touch event",
       );
       assert.equal(find("FullInbox")!.props.source.count, 5);
-      assert.ok(find("FullInbox")!.props.bottomClearance >= 74);
+      assert.equal(find("FullInbox")!.props.bottomClearance, dockInset);
       await flush();
       assert.equal(
         reviewPromptOptions?.ready,
@@ -2751,25 +2860,24 @@ async function main() {
       dirty = true;
       await flush();
       expectBottomDock();
-      for (const tab of ["add", "transactions", "dashboard", "notifications"] as const) {
+      for (const tab of ["inventory", "transactions", "dashboard"] as const) {
         goTo(tab);
         const hosts = nodes(tree).filter((node) => node.type === "ToastHost");
         assert.equal(hosts.length, 1);
         assert.equal(
           hosts[0].props.bottom,
-          tab === "transactions" ? 106 + 64 : 106,
-          "Toasts clear the floating bar and the wallet's New bill action",
+          tab === "dashboard" ? 106 : 106 + 64,
+          "Toasts clear the floating bar and action button",
         );
         assert.equal(dockHost().type, "View");
         assert.equal(flattenStyle(dockHost().props.style)?.transform, undefined);
         assert.ok(!nodes(dockHost()).includes(hosts[0]));
       }
       goTo("home");
-      const profileButton = find("HomeProfileButton")!;
-      assert.ok(profileButton);
+      const openProfile = () => find("HomeTabBar")!.props.onSelect("profile");
       assert.equal(byLabel("customers.listOptions"), undefined);
-      profileButton.props.onPress();
-      profileButton.props.onPress();
+      openProfile();
+      openProfile();
       assert.deepEqual(routes, ["/profile"], "Profile opens a single full page");
       await flush();
       // Both native pushes and pops can draw the tab screen while it is blurred.
@@ -2783,7 +2891,7 @@ async function main() {
         assert.equal(find("HomeTabBar")!.props.active, "home");
         if (!focused) {
           profile.props.onDismiss();
-          profileButton.props.onPress();
+          openProfile();
           assert.deepEqual(routes, ["/profile"], "Blurred Home cannot reopen Profile");
         }
         assert.equal(flattenStyle(dockHost().props.style)?.position, "absolute");
@@ -2832,8 +2940,8 @@ async function main() {
       await flush();
       expectBottomDock();
       assert.equal(homeInput().props.ref.current, nativeInput);
-      assert.equal(find("HomeTabBar")!.props.active, "search");
-      goTo("add");
+      assert.equal(find("HomeTabBar")!.props.active, "home");
+      goTo("dashboard");
       assert.equal(find("ToastHost")!.props.bottom, 94, "Resizing the tab bar updates clearance");
     }
 
@@ -2966,7 +3074,7 @@ async function main() {
     await flush();
     for (const tab of [
       "home",
-      "add",
+      "inventory",
       "dashboard",
       "notifications",
       "transactions",
@@ -2978,7 +3086,7 @@ async function main() {
         nodes(
           find("DashboardPage")?.props.header ??
             find("CashBookPage")?.props.header ??
-            find("AddPage")?.props.header ??
+            find("InventoryPage")?.props.header ??
             tree,
         ).find((n) => n.props.testID === "kaata-page-header")!;
       const button = () => nodes(heading()).find((n) => n.props.testID === "kaata-switcher")!;
@@ -2987,16 +3095,11 @@ async function main() {
         nextRtl ? "row-reverse" : "row",
       );
       const children = heading().props.children.filter(Boolean);
-      assert.equal(children[0].props.testID, "kaata-page-title");
-      assert.ok(children[0].props.children, "Each tab has a visible heading");
-      if (tab === "home") assert.equal(children[0].props.children, "home.title");
-      if (tab === "home") {
-        assert.equal(children.at(-1).type, "HomeProfileButton");
-        assert.equal(children.at(-2), button(), "The Kaata picker sits next to Profile");
-      } else {
-        assert.equal(children.at(-1), button(), "The picker occupies the trailing edge");
-        assert.equal(find("HomeProfileButton"), undefined);
-      }
+      const title = children.find((n: Node) => n.props.testID === "kaata-page-title");
+      assert.ok(title?.props.children, "Each tab has a visible heading");
+      if (tab === "home") assert.equal(title.props.children, "home.title");
+      if (tab !== "notifications") assert.equal(children.at(-2).type, "HomeNotificationButton");
+      assert.equal(children.at(-1), button(), "The picker occupies the trailing edge");
       const from: string | null = vaultId;
       const to: string = from === "kaata" ? "second-kaata" : "kaata";
       assert.equal(button().props.accessibilityValue.text, from === "kaata" ? "First" : "Second");
@@ -3010,7 +3113,8 @@ async function main() {
       await picker.onSelectVault(to);
       await flush();
       assert.equal(vaultId, to);
-      assert.equal(find("HomeTabBar")!.props.active, tab);
+      if (tab === "notifications") assert.ok(find("FullInbox"));
+      else assert.equal(find("HomeTabBar")!.props.active, tab === "search" ? "home" : tab);
       assert.equal(button().props.accessibilityValue.text, to === "kaata" ? "First" : "Second");
       if (tab === "search") assert.equal(homeInput().props.value, "");
     }
@@ -3041,7 +3145,7 @@ async function main() {
     peopleByVault.set("second-kaata", []);
     peopleByVault.set("other-kaata", []);
     await flush();
-    find("HomeProfileButton")!.props.onPress();
+    find("HomeTabBar")!.props.onSelect("profile");
     homeOwnerFocused = false;
     await flush();
     const profile = find("Settings")!.props;
@@ -3075,7 +3179,8 @@ async function main() {
   ledgerEvents.emitLedgerApplied(vaultId, "remote");
   await runTimers();
   await flush();
-  assert.equal(find("HomeTabBar")!.props.active, "notifications");
+  assert.ok(find("FullInbox"));
+  assert.equal(find("HomeTabBar"), undefined);
 
   // The all-Kaata scope is explicit, gated and local. The same input stays
   // mounted and a search never activates a different Kaata by itself.
@@ -3109,6 +3214,8 @@ async function main() {
   await changeHomeQuery("private term");
   assert.equal(allResults()!.props.query, "private term");
   assert.equal(directoryQuery, "");
+  assert.equal(find("DeviceContactResults"), undefined);
+  assert.equal(newCustomer(), undefined);
   assert.equal(vaultId, "kaata");
   const staleResult = allResults()!.props.onOpen;
   const result = {
@@ -3137,49 +3244,84 @@ async function main() {
   assert.deepEqual(routes.pop(), { pathname: "/person/[id]", params: { id: "ahmad" } });
   await flush();
 
+  // New customer and phone-book suggestions share the same private handoff.
+  fixture(home, "owner");
+  await flush();
+  await changeHomeQuery("Zarif");
+  const contacts = find("DeviceContactResults")!.props;
+  assert.equal(contacts.enabled, true);
+  assert.equal(contacts.query, "Zarif");
+  assert.deepEqual(contacts.people.map((p: { id: string }) => p.id).sort(), ["ahmad", "fatima"]);
+  assert.equal(
+    contacts.shownPersonIds.size,
+    0,
+    "The deduplication list is independent of filtering",
+  );
+  contacts.onExisting("ahmad");
+  assert.deepEqual(routes.pop(), { pathname: "/person/[id]", params: { id: "ahmad" } });
+  for (const fromPhone of [true, false]) {
+    const open = fromPhone
+      ? () => contacts.onPick(deviceContacts[0])
+      : newCustomer()!.props.onPress;
+    open();
+    open();
+    await flush();
+    assert.equal(routes.length, 1, "Repeated taps while checking the Kaata open one form");
+    const route = routes.pop();
+    assert.deepEqual(route, {
+      pathname: "/person/new",
+      params: { mode: "add", draft: route.params.draft },
+    });
+    assert.match(route.params.draft, /^[a-f0-9-]{36}$/i, "No contact data in route params");
+    const draft = drafts.getPersonDraft(route.params.draft);
+    assert.equal(draft.firstName, "Zarif");
+    assert.equal(draft.phone, fromPhone ? deviceContacts[0].phone : null);
+    drafts.clearPersonDraft(route.params.draft);
+    assert.equal(writes.length, 0);
+  }
+  goTo("home");
+  contacts.onExisting("ahmad");
+  contacts.onPick(deviceContacts[0]);
+  await flush();
+  assert.equal(routes.length, 0, "Retained suggestions are inert after leaving search");
+
   // Permission and membership changes must also invalidate handlers retained
   // by a native control or an archive check that has not settled yet.
   fixture(home, "owner");
   await flush();
-  goTo("add");
-  const tools = find("AddPage")!.props;
   const retainedTab = find("HomeTabBar")!.props.onSelect;
-  assert.equal(tools.onTransactions, undefined);
-  tools.onInventory();
-  tools.onGroups();
-  tools.onNewVault();
-  assert.deepEqual(routes.splice(0), [
-    "/inventory",
-    { pathname: "/groups", params: { vaultId: "kaata" } },
-    "/vault/new",
-  ]);
   transactionAccess = goldActive = false;
   dirty = true;
   await flush();
-  assert.equal(find("AddPage")!.props.onTransactions, undefined);
   retainedTab("transactions");
   assert.equal(find("HomeTabBar")!.props.showTransactions, false);
-  tools.onInventory();
+  retainedTab("inventory");
   assert.deepEqual(
     routes.splice(0),
     ["/pro"],
     "A retained inventory button reads current Gold status",
   );
+  goTo("search");
+  const add = newCustomer()!.props.onPress;
+  const pick = find("DeviceContactResults")!.props.onPick;
   archivedState = "archived";
-  await tools.onNewCustomer();
+  add();
+  await flush();
   assert.equal(toasts.at(-1)?.[0], "home.fab.blockedArchived");
   let finishAddGuard!: (state: { state: string }) => void;
   delayedGuard = new Promise((resolve) => {
     finishAddGuard = resolve;
   });
-  const opening = tools.onNewCustomer();
+  add();
   applyRole("viewer");
   await runTimers();
   finishAddGuard({ state: "active" });
-  await opening;
-  assert.equal(find("AddPage")!.props.onNewCustomer, undefined);
-  tools.onEntry("ahmad", "debt");
-  tools.onGroups();
+  await flush();
+  assert.equal(newCustomer(), undefined);
+  assert.equal(find("DeviceContactResults"), undefined);
+  add();
+  pick(deviceContacts[0]);
+  await flush();
   assert.equal(
     routes.length,
     0,
@@ -3191,19 +3333,18 @@ async function main() {
   await flush();
   assert.equal(find("HomeTabBar")!.props.showDashboard, false);
   assert.equal(find("HomeTabBar")!.props.showTransactions, false);
-  goTo("add");
-  const limitedActions = find("AddPage")!.props;
-  assert.equal(limitedActions.onEntry, undefined);
-  assert.equal(limitedActions.onInventory, undefined);
-  assert.equal(limitedActions.onTransactions, undefined);
+  find("HomeTabBar")!.props.onSelect("inventory");
+  settleHomeCommit();
+  assert.equal(find("InventoryPage"), undefined);
+  assert.equal(find("HomeTabBar")!.props.active, "home");
 
   fixture(home, "owner");
   await flush();
   goTo("dashboard");
   assert.equal(find("DashboardPage")!.props.embedded, true);
-  assert.equal(find("HomeProfileButton"), undefined);
+  assert.equal(find("FloatingAddButton"), undefined);
   goTo("home");
-  assert.ok(find("HomeProfileButton"));
+  assert.ok(find("FloatingAddButton"));
   assert.ok(find("HomeBalanceSummary"));
   for (const nextRole of ["viewer", "owner", "editor", "clerk"] as const)
     for (const nextPlatform of ["android", "ios"])
@@ -3221,26 +3362,32 @@ async function main() {
         await flush();
         assert.equal(homePages().length, 1);
         expectBottomDock();
-        assert.equal(homeInput(), undefined, "Home has no input or floating Add button");
+        assert.equal(homeInput(), undefined, "Home opens one inline query field on demand");
+        assert.equal(
+          find("FloatingAddButton")!.props.iconName,
+          nextRole === "viewer" ? "search-outline" : "add",
+        );
         assert.equal(byLabel("personAdd.new"), undefined);
         assert.equal(byLabel("customers.listOptions"), undefined);
-        goTo("add");
-        const actions = find("AddPage")!.props;
-        assert.equal(!!actions.onNewCustomer, nextRole !== "viewer");
-        assert.equal(!!actions.onEntry, nextRole !== "viewer");
-        if (actions.onNewCustomer) {
-          await actions.onNewCustomer();
-          assert.deepEqual(routes.pop(), { pathname: "/person/new", params: { mode: "add" } });
-          actions.onEntry("ahmad", "payment");
-          assert.deepEqual(routes.pop(), {
-            pathname: "/entry/new",
-            params: { personId: "ahmad", type: "payment" },
-          });
-        }
         goTo("search");
-        await actions.onNewCustomer?.();
-        actions.onEntry?.("ahmad", "debt");
-        assert.equal(routes.length, 0, "Retained Add actions cannot navigate from Search");
+        const customer = newCustomer();
+        assert.equal(!!customer, nextRole !== "viewer");
+        assert.equal(!!find("DeviceContactResults"), nextRole !== "viewer");
+        if (customer) {
+          customer.props.onPress();
+          await flush();
+          const form = routes.pop();
+          assert.ok(form, "New customer opens an empty draft for review");
+          assert.equal(form.pathname, "/person/new");
+          assert.equal(form.params.mode, "add");
+          assert.equal(drafts.getPersonDraft(form.params.draft)?.firstName, "");
+          drafts.clearPersonDraft(form.params.draft);
+          goTo("home");
+          customer.props.onPress();
+          await flush();
+          assert.equal(routes.length, 0, "A stale Search add action cannot navigate from Home");
+          goTo("search");
+        }
         expectBottomDock();
         assert.equal(homeInput().type, "TextInput");
         assert.equal(typeof homeInput().props.onChangeText, "function");
@@ -3309,7 +3456,7 @@ async function main() {
         await flush();
         assert.equal(!find("HomeTabBar"), false);
         assert.equal(byLabel("common.hideKeyboard"), undefined);
-        assert.equal(find("HomeTabBar")!.props.active, "search");
+        assert.equal(find("HomeTabBar")!.props.active, "home");
         if (nextPlatform === "android") {
           homeInput().props.onFocus();
           await flush();
@@ -4175,8 +4322,8 @@ async function main() {
   fixture(home, "owner");
   persistedAccountId = "acc-1";
   await flush();
-  goTo("add");
-  assert.ok(find("AddPage")!.props.onNewCustomer, "A signed-out owner can add customers");
+  goTo("search");
+  assert.ok(newCustomer(), "A signed-out owner can add customers");
   goTo("home");
   openFirstRow();
   assert.deepEqual(
@@ -4187,13 +4334,13 @@ async function main() {
   fixture(home, "owner");
   persistedAccountId = cachedAccountId = "acc-1";
   await flush();
-  goTo("add");
-  assert.ok(find("AddPage")!.props.onNewCustomer, "A signed-in owner can add customers");
+  goTo("search");
+  assert.ok(newCustomer(), "A signed-in owner can add customers");
   cachedAccountId = null; // signOut() or a 401 clears the cache in place
   for (const listener of [...identityListeners]) listener();
   await flush();
-  goTo("add");
-  assert.ok(find("AddPage")!.props.onNewCustomer, "Adding customers survives sign-out");
+  goTo("search");
+  assert.ok(newCustomer(), "Adding customers survives sign-out");
   goTo("home");
   routes.length = 0;
   openFirstRow();

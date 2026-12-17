@@ -195,6 +195,7 @@ const toast = {
   push: (message: string, kind: string) => toasts.push({ message, kind }),
 };
 const navigations: unknown[] = [];
+const personDrafts: unknown[] = [];
 let hasGold = true;
 let goldRefreshes = 0;
 let transactionAccess = true;
@@ -309,12 +310,34 @@ const mocks: Record<string, any> = {
   "../lib/profile-settings-context": { ProfileSettingsSource: "ProfileSettingsSource" },
   "../components/HomeTabBar": {
     HomeTabBar: "HomeTabBar",
+    HomeNotificationButton: "HomeNotificationButton",
     homeTabClearance: (inset: number) => 60 + Math.max(14, inset),
-    homeTabCopy: { en: { search: "Search", customers: "Customers" } },
+    homeTabCopy: {
+      en: {
+        home: "Home",
+        search: "Search",
+        transactions: "Cash book",
+        inventory: "Inventory",
+        notifications: "Notifications",
+        dashboard: "Dashboard",
+        profile: "Profile",
+      },
+    },
   },
-  "../components/AddPage": { AddPage: "AddPage" },
+  "../lib/person-draft": {
+    preparePersonDraft: (value: unknown) => {
+      if (!value || (typeof value === "string" && !value.trim())) return;
+      personDrafts.push(value);
+      return "draft-" + personDrafts.length;
+    },
+  },
+  "../components/DeviceContactResults": { DeviceContactResults: "DeviceContactResults" },
+  "../components/InventoryPage": { InventoryPage: "InventoryPage" },
   "../components/CashBookPage": { CashBookPage: "CashBookPage" },
-  "../components/NewBillButton": { NEW_BILL_CLEARANCE: 64 },
+  "../components/NewBillButton": {
+    FloatingAddButton: "FloatingAddButton",
+    FLOATING_ADD_CLEARANCE: 64,
+  },
   "../components/NotificationInbox": {
     FullNotificationInbox: "FullInbox",
     useNotificationInbox: () => ({ count: 3 }),
@@ -546,7 +569,6 @@ for (const [file, exported] of [
   ["DiscoveredPersonDialog", "DiscoveredPersonDialog"],
   ["SponsorBanner", "SponsorBanner"],
   ["SponsorButton", "SponsorButton"],
-  ["HomeProfileButton", "HomeProfileButton"],
   ["UpdateBanner", "UpdateBanner"],
   ["VaultPickerSheet", "VaultPickerSheet"],
 ])
@@ -674,12 +696,20 @@ const expectStationaryTabs = () => {
   assert.ok(nodes(dock).includes(bar()!));
   assert.ok(!nodes(dock).some((node) => node.type === "ToastHost"));
 };
-const showTab = (name: string) => {
+const findAndAdd = () =>
+  homeNodes().find(
+    (node) => node.type === "FloatingAddButton" && node.props.testID === "home-find-add",
+  );
+const bell = (page: UINode = tree) =>
+  nodes(page).find((node) => node.type === "HomeNotificationButton");
+const modeBack = () => homeNodes().find((node) => node.props.testID === "home-mode-back")!;
+const showTab = (name: "home" | "dashboard" | "inventory" | "transactions") => {
   const nav = bar();
   assert.ok(nav, "The bottom bar is available to switch to " + name);
   nav.props.onSelect(name);
   render();
   assert.equal(bar()?.props.active, name);
+  assert.equal(rawInput(), undefined);
 };
 const closeOptions = () => {
   homeNodes()
@@ -694,12 +724,20 @@ const rawInput = () =>
 const input = () => {
   if (!rawInput()) {
     closeOptions();
-    showTab("search");
+    const action = findAndAdd();
+    assert.ok(action, "The floating search action is available on Home");
+    action.props.onPress();
+    render();
+    assert.ok(rawInput(), "The floating action enters inline search");
+    if (bar()) assert.equal(bar()!.props.active, "home");
   }
   return rawInput()!;
 };
-const addPage = () => homeNodes().find((node) => node.type === "AddPage");
-const addCustomer = () => addPage()?.props.onNewCustomer;
+const addCustomer = () =>
+  homeNodes().find(
+    (node) => node.type === "Pressable" && node.props.testID === "search-new-customer",
+  )?.props.onPress;
+const deviceContacts = () => homeNodes().find((node) => node.type === "DeviceContactResults");
 const friend = { account_id: "friend-account", name: "My Friend" };
 const friendsSection = () => homeNodes().find((node) => node.type === "HomeFriendsSection");
 const expectNoHomeDiscovery = () => {
@@ -747,7 +785,6 @@ const removalDialog = () =>
   )!;
 const filterTrigger = () =>
   homeNodes().find((node) => node.props.accessibilityLabel === "customers.listOptions");
-const profileButton = () => homeNodes().find((node) => node.type === "HomeProfileButton");
 const openSearch = () => {
   input().props.ref.current.focus();
   input().props.onFocus();
@@ -755,7 +792,7 @@ const openSearch = () => {
   render();
 };
 const options = () => {
-  if (!filterTrigger()) showTab("search");
+  if (!filterTrigger()) input();
   if (!homeNodes().some((node) => node.type === "CustomerListOptions")) {
     filterTrigger()!.props.onPress();
     render();
@@ -789,11 +826,14 @@ const expectBottomDock = (selecting = false) => {
   assert.equal(filterTrigger(), undefined, "List options belong to Search");
   if (!selecting) {
     const header = homeNodes().find((node) => node.props.testID === "kaata-page-header")!;
-    assert.ok(nodes(header).includes(profileButton()!), "Profile belongs in the Home header");
-    assert.equal(profileButton()!.props.profileName, "Self");
-    assert.equal(profileButton()!.props.picture, "https://example.invalid/self.jpg");
-    assert.equal(nav.props.profileName, undefined);
-    assert.equal(nav.props.picture, undefined);
+    assert.ok(nodes(header).includes(bell()!), "Notifications belong in the Home header");
+    assert.equal(bell()!.props.count, 3);
+    assert.equal(nav.props.profileName, "Self");
+    assert.equal(nav.props.picture, "https://example.invalid/self.jpg");
+    assert.ok(findAndAdd());
+  } else {
+    assert.equal(findAndAdd(), undefined, "Selection hides the floating search action");
+    assert.equal(bell()!.props.disabled, true);
   }
   assert.equal(
     homeNodes().some((n) => n.props.testID === "search-footer"),
@@ -803,7 +843,7 @@ const expectBottomDock = (selecting = false) => {
   assert.ok(nodes(keyboard).includes(homeScroll()));
   assert.equal(homeNodes().filter((n) => n.type === "HomeTabBar").length, 1);
   assert.equal(!!toolbar(), selecting);
-  assert.equal(bar()?.props.notificationCount, 3);
+  assert.equal(nav.props.notificationCount, undefined);
 };
 const rowKeys = (value: any) =>
   nodes(value)
@@ -1394,7 +1434,9 @@ async function homeBackSearch() {
     "returning from a searched local contact keeps the Home query",
   );
   setQuery("John");
-  renderedPage!.props.discovery.props.onSelect({ account_id: "directory-account", name: "John" });
+  homeNodes()
+    .find((node) => node.type === "PeopleSearchSection")!
+    .props.onSelect({ account_id: "directory-account", name: "John" });
   assert.deepEqual(navigations.at(-1), {
     pathname: "/people/[accountId]",
     params: { accountId: "directory-account" },
@@ -1499,9 +1541,23 @@ async function main() {
   expectSponsorInteraction(true);
   sponsorPlacement = null;
   render();
-  showTab("add");
+  assert.equal(findAndAdd()?.props.iconName, "search-outline");
+  input();
   assert.equal(addCustomer(), undefined, "Unresolved permissions never invent a writer action");
-  showTab("home");
+  assert.ok(!deviceContacts()?.props.enabled);
+  modeBack().props.onPress();
+  render();
+  assert.equal(rawInput(), undefined, "The search back arrow returns to Home");
+  assert.ok(bell());
+  bell()!.props.onPress();
+  render();
+  assert.ok(homeNodes().some((node) => node.type === "FullInbox"));
+  assert.equal(bar(), undefined, "The inbox has no bottom tabs");
+  assert.equal(bell(), undefined, "The inbox header has no duplicate notification action");
+  assert.equal(findAndAdd(), undefined);
+  modeBack().props.onPress();
+  render();
+  assert.equal(bar()?.props.active, "home", "Back from notifications restores Home");
   const expectNoHomeShortcuts = () => {
     assert.equal(bar()?.props.active, "home");
     assert.equal(bar()?.props.showDashboard, true, "Dashboard stays in the tab bar");
@@ -1510,7 +1566,9 @@ async function main() {
     assert.ok(balance, "Home keeps the balance cards");
     assert.equal(balance.props.renderFooter, undefined, "No Dashboard shortcut under balances");
     for (const node of content) {
-      assert.ok(!["HomeCollections", "DashboardPage", "AddPage"].includes(node.type));
+      assert.ok(
+        !["HomeCollections", "DashboardPage", "InventoryPage", "CashBookPage"].includes(node.type),
+      );
       assert.doesNotMatch(
         node.props.testID ?? "",
         /^home-(inventory|transactions|dashboard|summary|transfer)$/,
@@ -1527,15 +1585,57 @@ async function main() {
   expectNoHomeShortcuts();
   writeCaps = { resolved: true, canCreate: true, canAmend: true };
   render();
-  showTab("add");
+  assert.equal(findAndAdd()!.props.iconName, "add");
+  input().props.onChangeText("Zara Kabuli");
+  render();
   const confirmedAdd = addCustomer();
   assert.ok(confirmedAdd, "Confirmed writer permissions reveal New customer");
-  addPage()!.props.onEntry("a", "payment");
+  assert.equal(findAndAdd(), undefined, "Inline search has no duplicate floating button");
+  await confirmedAdd();
+  await flush();
+  assert.equal(personDrafts.at(-1), "Zara Kabuli");
   assert.deepEqual(navigations.pop(), {
-    pathname: "/entry/new",
-    params: { personId: "a", type: "payment" },
+    pathname: "/person/new",
+    params: { mode: "add", draft: "draft-1" },
   });
+  const contact = {
+    id: "contact-1",
+    name: "Sara Ahmadi",
+    firstName: "Sara",
+    lastName: "Ahmadi",
+    phone: "+93700123456",
+    countryCode: "AF",
+  };
+  input().props.onChangeText("Sara");
+  render();
+  assert.ok(deviceContacts()?.props.enabled);
+  assert.equal(deviceContacts()!.props.query, "Sara");
+  const openExisting = deviceContacts()!.props.onExisting;
+  openExisting("missing");
+  assert.equal(navigations.length, 0, "A device result cannot open an unknown customer");
+  openExisting("a");
+  assert.deepEqual(
+    navigations.pop(),
+    {
+      pathname: "/person/[id]",
+      params: { id: "a" },
+    },
+    "A matching phone opens the existing customer without a new draft",
+  );
+  await deviceContacts()!.props.onPick(contact);
+  await flush();
+  assert.deepEqual(personDrafts.at(-1), contact);
+  assert.deepEqual(
+    navigations.pop(),
+    {
+      pathname: "/person/new",
+      params: { mode: "add", draft: "draft-2" },
+    },
+    "Device contact fields stay out of navigation state",
+  );
   showTab("dashboard");
+  openExisting("a");
+  assert.equal(navigations.length, 0, "Device results expire on leaving search");
   assert.equal(homeNodes().find((node) => node.type === "DashboardPage")?.props.embedded, true);
   assert.equal(homeRows().length, 0);
   showTab("home");
@@ -1567,10 +1667,11 @@ async function main() {
     true,
     "The single-Kaata dashboard remains available without Gold",
   );
-  showTab("add");
-  addPage()!.props.onInventory();
+  bar()!.props.onSelect("inventory");
+  render();
   assert.equal(navigations.pop(), "/pro");
-  assert.equal(addPage()!.props.onTransactions, undefined);
+  assert.equal(bar()!.props.active, "dashboard", "Gold upsell keeps the current tab selected");
+  assert.ok(!homeNodes().some((n) => n.type === "InventoryPage"));
   assert.equal(bar()!.props.showTransactions, true);
   showTab("transactions");
   assert.ok(
@@ -1593,19 +1694,37 @@ async function main() {
     "Losing a grant immediately closes the transaction tab",
   );
   assert.ok(!homeNodes().some((n) => n.type === "CashBookPage"));
-  showTab("add");
-  addPage()!.props.onInventory();
-  assert.equal(navigations.pop(), "/inventory", "Gold inventory is reachable through Add");
+  showTab("inventory");
+  const inventory = homeNodes().find((n) => n.type === "InventoryPage")!;
+  assert.ok(inventory, "Gold opens inventory in place even without transaction access");
+  assert.equal(inventory.props.bottomClearance, 74);
+  assert.ok(nodes(inventory.props.header).some((n) => n.props.testID === "kaata-switcher"));
+  assert.equal(navigations.length, 0);
+  bell(inventory.props.header)!.props.onPress();
+  render();
+  assert.equal(bar(), undefined);
+  assert.ok(homeNodes().some((n) => n.type === "FullInbox"));
+  modeBack().props.onPress();
+  render();
+  assert.equal(bar()?.props.active, "inventory", "Back restores the tab that opened the inbox");
+  hasGold = false;
+  render();
+  assert.equal(bar()?.props.active, "home", "Losing Gold immediately closes Inventory");
+  assert.ok(!homeNodes().some((n) => n.type === "InventoryPage"));
+  hasGold = true;
   transactionAccess = true;
   render();
+  input();
   const activeCustomerAction = addCustomer();
   const retainedIncome = bar()!.props.onSelect;
-  const retainedEntry = addPage()!.props.onEntry;
+  const retainedContact = deviceContacts()!.props.onPick;
   transactionAccess = false;
   render();
-  assert.equal(addPage()!.props.onTransactions, undefined);
+  assert.equal(bar()!.props.showTransactions, false);
   retainedIncome("transactions");
-  assert.equal(bar()!.props.active, "add");
+  render();
+  assert.equal(bar()!.props.active, "home");
+  assert.ok(rawInput(), "A rejected switch keeps inline search open");
   transactionAccess = true;
   render();
   assert.equal(navigations.length, 0, "Grant removal invalidates the prior action");
@@ -1616,10 +1735,11 @@ async function main() {
   writeCaps = { ...writeCaps, resolved: false };
   render();
   assert.equal(addCustomer(), undefined);
-  assert.equal(addPage()!.props.onEntry, undefined);
+  assert.ok(!deviceContacts()?.props.enabled);
   await activeCustomerAction();
   await confirmedAdd();
-  retainedEntry("a", "payment");
+  await retainedContact(contact);
+  assert.equal(personDrafts.length, 2, "Retained contact actions cannot prefill a stale customer");
   assert.equal(
     archiveGuardReads,
     guardReadsBeforeRefresh,
@@ -1647,7 +1767,6 @@ async function main() {
   };
   render();
   assert.ok(addCustomer(), "Customer permission is independent of tally writes");
-  assert.equal(addPage()!.props.onEntry, undefined);
   showTab("home");
   assert.equal(
     homeNodes().some((node) => node.props.children === "vaultSettings.role.viewer"),
@@ -1656,11 +1775,13 @@ async function main() {
   );
   writeCaps = { resolved: true, canCreate: false, canAmend: false };
   render();
-  showTab("add");
+  assert.equal(findAndAdd()?.props.iconName, "search-outline");
+  input();
   assert.equal(addCustomer(), undefined, "A confirmed viewer role removes the writer action");
+  assert.ok(!deviceContacts()?.props.enabled);
   showTab("home");
   assert.equal(transferAction().action, undefined, "Viewers cannot start a transfer");
-  showTab("add");
+  input();
   writeCaps = { ...writeCaps, resolved: false };
   render();
   assert.equal(
@@ -1689,7 +1810,7 @@ async function main() {
   );
   writeCaps = { ...writeCaps, resolved: true };
   render();
-  showTab("add");
+  input();
   assert.ok(addCustomer());
   writeCaps = { ...writeCaps, resolved: false };
   account = "account-permission-refresh";
@@ -1723,8 +1844,9 @@ async function main() {
   render();
   expectStationaryTabs();
   const host = homeNodes().find((node) => node.type === "ToastHost")!;
-  assert.equal(host.props.bottom, 106);
-  assert.equal(renderedPage!.props.bottomClearance, 94);
+  assert.equal(findAndAdd()?.props.bottomClearance, 94);
+  assert.equal(host.props.bottom, 94 + 64 + 12);
+  assert.equal(renderedPage!.props.bottomClearance, 94 + 64);
   assert.equal(flattenStyle(tabDock().props.style).position, "absolute");
   const glassTarget = homeNodes().find(
     (node) => node.type === "BlurTargetView" && node.props.ref === bar()!.props.blurTarget,
@@ -1817,7 +1939,7 @@ async function main() {
     "Totals have no currency view switch",
   );
   const retainedSwipe = homeSwipe().props.onDirectionChange;
-  showTab("search");
+  input();
   const keyboardBar = () =>
     homeNodes().find((node) => node.type === "SearchKeyboardFrame")!.props.iosBottomBar;
   assert.deepEqual(keyboardBar(), { height: 94, visible: true });
@@ -1919,7 +2041,8 @@ async function main() {
   emitKeyboard("keyboardDidHide");
   render();
   assert.equal(!bar(), false);
-  assert.equal(bar()?.props.active, "search");
+  assert.equal(bar()?.props.active, "home");
+  assert.ok(rawInput());
   emitKeyboard("keyboardWillShow");
   render();
   assert.equal(!bar(), true, "a later native opening still updates semantic controls");
@@ -1958,7 +2081,7 @@ async function main() {
   assert.ok(filterTrigger(), "Search keeps its filter button after keyboard dismissal");
   const footer = homeNodes().find((node) => node.props.testID === "search-footer")!;
   assert.ok(nodes(footer).includes(filterTrigger()!), "List options stay with the Search field");
-  assert.equal(profileButton(), undefined, "The Home profile button is absent from Search");
+  assert.equal(findAndAdd(), undefined, "The floating button is absent from Search");
   assert.equal(
     filterMeasurements,
     closedMeasures,
@@ -2139,7 +2262,13 @@ async function main() {
     options().props.onChange({ ...options().props.preference, sort });
     render();
     assert.equal(clearFilters(), undefined, "Sorting alone is not a clearable filter");
-    assert.equal(renderedPage!.props.controls, null, "Sort-only lists have no empty filter gap");
+    assert.deepEqual(
+      renderedPage!.props.controls.props.children
+        .filter(Boolean)
+        .map((node: UINode) => node.props.testID),
+      ["search-new-customer"],
+      "Sort-only lists show New customer with no empty filter gap",
+    );
     assert.equal(filterCount(), undefined, "Sorting alone adds no customer count");
     assert.equal(options().props.preference.sort, sort);
   }
@@ -2796,11 +2925,11 @@ async function main() {
   const openSettings = () => {
     assert.equal(settings().props.visible, false);
     const before = navigations.length;
-    const open = profileButton()!.props.onPress;
-    open();
-    open();
+    const open = bar()!.props.onSelect;
+    open("profile");
+    open("profile");
     render();
-    bar()!.props.onSelect("search");
+    bar()!.props.onSelect("dashboard");
     render();
     assert.deepEqual(
       navigations.slice(before),
@@ -2902,14 +3031,15 @@ async function main() {
   for (const row of nodes(tree).filter((node) => node.type === "PersonRow"))
     assert.ok(!row.props.selecting, "Homepage rows have no selection checkboxes");
   const initialListReads = listRequests.length;
-  const retainedProfile = profileButton()!.props.onPress;
-  showTab("search");
+  const retainedTab = bar()!.props.onSelect;
+  const retainedProfile = () => retainedTab("profile");
+  input();
   const beforeProfile = navigations.length;
   retainedProfile();
   assert.equal(
     navigations.length,
     beforeProfile,
-    "A stale Home header cannot open Profile from Search",
+    "A stale Home tab callback cannot open Profile from Search",
   );
   const friendsBeforeSelection = friendsSection()!.props.onSelect;
   const qrBeforeSelection = qrAction();
@@ -2993,6 +3123,18 @@ async function main() {
   assert.deepEqual(archived, [], "A canceled confirmation cannot later remove contacts");
   assert.deepEqual(toasts, [], "Cancel never reports a removal");
 
+  // Search is entered from the floating action, which stays hidden during selection.
+  toolbar().props.onClose();
+  render();
+  input();
+  startFromContactMenu();
+  assert.equal(addCustomer(), undefined);
+  assert.equal(deviceContacts(), undefined);
+  searchRows()
+    .find((row) => row.props.person.id === "b")!
+    .props.onPress(people[1]);
+  render();
+  expectSummary(2, pairSummary);
   input().props.onChangeText("Cyrus");
   render();
   assert.deepEqual(searchIds(), ["c"]);
@@ -3345,7 +3487,7 @@ async function main() {
   // Friends live below contacts, before directory discovery, independently of financial roles.
   const originalVault = vault;
   const originalCaps = writeCaps;
-  showTab("search");
+  input();
   const initialFriends = friendsSection()!;
   assert.equal(directoryEnabled, true, "Search enables directory results");
   assert.ok(initialFriends, "signed-in Search shows inline friends without another page");
@@ -3382,7 +3524,7 @@ async function main() {
   identityListeners.forEach((listener) => listener());
   render();
   assert.equal(friendsSection(), undefined, "signed-out Home hides Friends immediately");
-  showTab("search");
+  input();
   assert.equal(
     homeNodes().some((node) => node.props.testID === "search-qr"),
     false,
@@ -3480,7 +3622,7 @@ async function main() {
   await flush();
   showTab("home");
   expectNoHomeDiscovery();
-  showTab("search");
+  input();
   const noBookFriends = friendsSection()!;
   assert.ok(noBookFriends, "Search keeps Friends without an active Kaata");
   assert.equal(
@@ -3544,7 +3686,7 @@ async function main() {
     "Late row callbacks and reads cannot update unmounted Home",
   );
   console.log(
-    "PASS home selection: keyboard-first Back, idle search clearing, searched-contact/profile return and exit timer guards, inline Friends ordering and search, account/blur/filter/selection/duplicate guards, no-book QR access, one mixed list and simultaneous totals, settled accounts disclosure/search/scoped selection, full-source currency classification, direction labels, stable customer keys, native pull-to-refresh, scoped scroll restoration, instant financial totals without per-tap reads, coherent background snapshots, stale vault/account reads, settings-only mesh leases, bottom tabs, dedicated search and compact filters, query counts and unique direction-filter counts opposite Clear in LTR/RTL, scoped select-all, search/group preservation, confirmation, duplicate/stale guards, cleanup",
+    "PASS home selection: keyboard-first Back, idle search clearing, searched-contact/profile return and exit timer guards, inline Friends ordering and search, account/blur/filter/selection/duplicate guards, no-book QR access, one mixed list and simultaneous totals, settled accounts disclosure/search/scoped selection, full-source currency classification, direction labels, stable customer keys, native pull-to-refresh, scoped scroll restoration, instant financial totals without per-tap reads, coherent background snapshots, stale vault/account reads, settings-only mesh leases, tab and inbox returns, Gold Inventory and Cash book access, inline search, customer drafts, device contact matching, compact filters, query counts and unique direction-filter counts opposite Clear in LTR/RTL, scoped select-all, search/group preservation, confirmation, duplicate/stale guards, cleanup",
   );
 }
 void main();

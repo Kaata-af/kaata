@@ -278,7 +278,6 @@ audit(join(mobile, "components"));
 audit(join(mobile, "app"));
 assert.equal(guardedConsumers.size, 29, "every existing sensitive modal host uses the common gate");
 for (const host of [
-  "app/inventory.tsx",
   "components/BalanceCheck.tsx",
   "components/BillEditor.tsx",
   "components/BillMessageEditor.tsx",
@@ -287,6 +286,7 @@ for (const host of [
   "components/CashCount.tsx",
   "components/CustomerBillLanguages.tsx",
   "components/InventoryControls.tsx",
+  "components/InventoryPage.tsx",
   "components/MetalWeight.tsx",
   "components/StockPicker.tsx",
   "components/TallyMediaPicker.tsx",

@@ -75,6 +75,7 @@ const { listAllPeopleForSearch, getPerson } = compileUI("../db", {
   "./group-memberships": {},
   "./money-sql": require("../money-sql"),
   "./entry-date": require("../entry-date"),
+  "./receipt-method": require("../receipt-method"),
   "./customer-note": require("../customer-note"),
   "./currency-scope": require("../currency-scope"),
   "./tabs/db": {},
@@ -278,8 +279,14 @@ async function main() {
       "INSERT INTO settlements(vault_id,relationship_id,settled_at_ms,currency) VALUES('book',?,?,'AFN')",
     )
     .run(settled, 10);
+  sql.prepare("UPDATE users SET phone_e164 = ? WHERE id = 'settled'").run("+93700123456");
   await reload();
   assert.equal(peopleSnapshot.find((row) => row.id === "settled")?.is_settled, 1);
+  assert.equal(
+    peopleSnapshot.find((row) => row.id === "settled")?.phone,
+    "+93700123456",
+    "Find or add can match phone contacts to settled customers in the same list read",
+  );
   assert.equal(
     peopleSnapshot.some((row) => row.id === "archived"),
     false,
