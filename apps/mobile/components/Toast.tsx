@@ -9,7 +9,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { AccessibilityInfo, Animated, Platform, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Animated,
+  Platform,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors } from "../lib/colors";
@@ -21,13 +29,9 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
 // rest of the chrome stays monochrome, matching the wider kaata design
 // vocabulary.
 //
-// Rendered as a regular absolute-positioned View at the root of the app
-// (not inside a <Modal>) so taps on the rest of the UI still go through.
-// `pointerEvents="box-none"` on the wrapper lets touches outside the toast
-// items fall through to whatever is behind. Native stack sheets can mount a
-// ToastHost to display this same queue inside their own native surface. Only
-// the latest mounted host renders it, so feedback is not hidden behind the
-// sheet or duplicated in the parent screen.
+// Only the most recent ToastHost draws the queue. The root takes over when
+// no screen or sheet has its own host. The absolute wrapper lets touches
+// outside the cards pass through to the screen.
 
 type ToastKind = "success" | "error" | "info";
 
@@ -35,7 +39,11 @@ type Toast = {
   id: string;
   message: string;
   kind: ToastKind;
+  exiting: boolean;
 };
+
+// A queue item can change native hosts without replaying its entrance.
+const presented = new WeakSet<Toast>();
 
 // Cross-screen pending-toast queue. Used by call sites that fire
 // router.replace("/") right after a success — the navigation happens
@@ -107,7 +115,6 @@ const ANIM_MS = 240;
 // Below both → spring back to zero translation.
 const SWIPE_DISMISS_DISTANCE = 80;
 const SWIPE_DISMISS_VELOCITY = 600;
-const SWIPE_DISMISS_TRAVEL = 400; // px the toast slides off-screen on commit
 const SWIPE_DISMISS_DURATION = 180;
 const VIEWPORT_BOTTOM_MARGIN = 24;
 const BUTTON_OFFSET_ABOVE_SAFE_AREA = 20;
@@ -121,6 +128,7 @@ const MAX_STACK_HEIGHT = 160;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>()).current;
   const [hosts, setHosts] = useState<symbol[]>([]);
   const registerHost = useCallback((id: symbol) => {
     setHosts((current) => [...current.filter((host) => host !== id), id]);
@@ -128,26 +136,46 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
   const activeHost = hosts.at(-1) ?? null;
 
-  // Removal helper used by both the auto-dismiss timer and the user's swipe.
-  // Calls to remove an already-gone id are a no-op (idempotent filter), so a
-  // swipe-then-timer or timer-then-swipe race never causes a crash.
-  const remove = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  const push = useCallback(
-    (message: string, kind: ToastKind = "info") => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      setToasts((prev) => [...prev, { id, message, kind }]);
-      // M39: toasts are the app's ONLY transient-feedback channel (Alert is
-      // banned), but accessibilityLiveRegion is Android-only and role="alert"
-      // does not announce on iOS VoiceOver — so announce explicitly here so
-      // screen-reader users (who can't see a "saved"/"failed" toast) hear it.
-      AccessibilityInfo.announceForAccessibility(message);
-      setTimeout(() => remove(id), DURATION_MS);
+  // Let the active viewport finish sliding the card out before releasing its row.
+  const remove = useCallback(
+    (id: string) => {
+      const timer = timers.get(id);
+      if (timer !== undefined) clearTimeout(timer);
+      timers.delete(id);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
     },
-    [remove],
+    [timers],
   );
+
+  useEffect(
+    () => () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    },
+    [timers],
+  );
+
+  // Start one timer per committed message. Changing screens or adding a
+  // second card keeps the first card's original deadline.
+  useEffect(() => {
+    for (const { id, exiting } of toasts) {
+      if (exiting || timers.has(id)) continue;
+      timers.set(
+        id,
+        setTimeout(() => {
+          timers.delete(id);
+          setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, exiting: true } : t)));
+        }, DURATION_MS),
+      );
+    }
+  }, [timers, toasts]);
+
+  const push = useCallback((message: string, kind: ToastKind = "info") => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setToasts((prev) => [...prev, { id, message, kind, exiting: false }]);
+    // iOS VoiceOver needs an explicit announcement. Host transfers stay silent.
+    AccessibilityInfo.announceForAccessibility(message);
+  }, []);
 
   // Cross-screen pending-toast drain. When a caller fires
   // queuePendingToast() right before navigating, the queue holds the
@@ -188,8 +216,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** Mount inside an active native sheet to bring the existing toast queue above it. */
-export function ToastHost() {
+/** A focused screen or native sheet can position the shared queue in its own content area. */
+export function ToastHost({ bottom }: { bottom?: number } = {}) {
   const context = useContext(ToastViewportContext);
   if (!context) throw new Error("ToastHost must be used inside <ToastProvider>");
   const id = useRef<symbol | null>(null);
@@ -200,7 +228,7 @@ export function ToastHost() {
   // or accessibility announcement when presentation moves between screens.
   useLayoutEffect(() => registerHost(hostId), [registerHost, hostId]);
   return context.activeHost === hostId ? (
-    <ToastViewport toasts={context.toasts} onDismiss={context.onDismiss} />
+    <ToastViewport bottom={bottom} toasts={context.toasts} onDismiss={context.onDismiss} />
   ) : null;
 }
 
@@ -265,9 +293,11 @@ export function useToastOffset(
 function ToastViewport({
   toasts,
   onDismiss,
+  bottom,
 }: {
   toasts: Toast[];
   onDismiss: (id: string) => void;
+  bottom?: number;
 }) {
   const insets = useSafeAreaInsets();
   if (toasts.length === 0) return null;
@@ -275,7 +305,7 @@ function ToastViewport({
     <View
       pointerEvents="box-none"
       onLayout={({ nativeEvent }) => publishToastHeight(nativeEvent.layout.height)}
-      style={[styles.viewport, { bottom: VIEWPORT_BOTTOM_MARGIN + insets.bottom }]}
+      style={[styles.viewport, { bottom: bottom ?? VIEWPORT_BOTTOM_MARGIN + insets.bottom }]}
     >
       {toasts.map((t) => (
         <ToastItem key={t.id} toast={t} onDismiss={onDismiss} />
@@ -293,124 +323,111 @@ const ICON_FOR_KIND = {
 function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string) => void }) {
   const isRTL = useIsRTL();
   const reducedMotion = useSheetMotionPreference();
-  const translateY = useRef(new Animated.Value(40)).current;
-  const translateX = useRef(new Animated.Value(0)).current;
-  const opacity = useRef(new Animated.Value(0)).current;
+  const { width } = useWindowDimensions();
+  // Use the entire window, including room for the card shadow, on phones and tablets.
+  const travel = width + 32;
+  const exitDirection = isRTL ? -1 : 1;
+  const [expiredAtMount] = useState(toast.exiting);
+  const [enter] = useState(() => !reducedMotion && !toast.exiting && !presented.has(toast));
+  const [translateX] = useState(() => new Animated.Value(enter ? -exitDirection * travel : 0));
   const motion = useRef<Animated.CompositeAnimation | null>(null);
-  const dismissal = useRef<Animated.CompositeAnimation | null>(null);
   const dismissing = useRef(false);
-  const mounted = useRef(true);
-  const latest = useRef({ reducedMotion, onDismiss, id: toast.id });
-  latest.current = { reducedMotion, onDismiss, id: toast.id };
-  const finishDismiss = () => {
+  const mounted = useRef(false);
+  const latest = useRef({ reducedMotion, onDismiss, travel });
+  latest.current = { reducedMotion, onDismiss, travel };
+
+  const finishDismiss = useCallback(() => {
     if (!mounted.current || !dismissing.current) return;
     dismissing.current = false;
-    latest.current.onDismiss(latest.current.id);
-  };
+    latest.current.onDismiss(toast.id);
+  }, [toast.id]);
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
+  const dismiss = useCallback(
+    (direction: number, duration: number) => {
+      if (!mounted.current || dismissing.current) return;
+      dismissing.current = true;
       motion.current?.stop();
-      dismissal.current?.stop();
-    };
-  }, []);
-
-  useEffect(() => {
-    motion.current?.stop();
-    if (reducedMotion) {
-      dismissal.current?.stop();
-      translateY.setValue(0);
-      translateX.setValue(0);
-      opacity.setValue(1);
-      finishDismiss();
-      return;
-    }
-    motion.current = Animated.parallel([
-      Animated.spring(translateY, {
-        toValue: 0,
+      if (latest.current.reducedMotion) {
+        finishDismiss();
+        return;
+      }
+      motion.current = Animated.timing(translateX, {
+        toValue: direction * latest.current.travel,
+        duration,
         useNativeDriver: true,
-        friction: 10,
-        tension: 120,
-      }),
-      Animated.timing(opacity, {
-        toValue: 1,
+      });
+      motion.current.start(finishDismiss);
+    },
+    [finishDismiss, translateX],
+  );
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    if (enter) {
+      motion.current = Animated.timing(translateX, {
+        toValue: 0,
         duration: ANIM_MS,
         useNativeDriver: true,
-      }),
-    ]);
-    motion.current.start();
-    return () => motion.current?.stop();
-  }, [translateY, translateX, opacity, reducedMotion]);
+      });
+      motion.current.start();
+    }
+    return () => {
+      mounted.current = false;
+      dismissing.current = false;
+      motion.current?.stop();
+    };
+  }, [enter, translateX]);
 
-  // Horizontal swipe-to-dismiss. Follow the finger via translateX.setValue
-  // during the drag (matches the home-rail pattern), commit on release if
-  // distance OR velocity crosses the threshold, otherwise spring back. The
-  // commit animation fades opacity and slides off-screen in parallel; on
-  // completion, we call onDismiss(id) which removes the toast from the
-  // queue. The 2.5s auto-dismiss timer keeps running independently — its
-  // call to remove(id) is a no-op if we beat it to it.
+  useLayoutEffect(() => {
+    // When navigation replaces a host mid-exit the departing card has already
+    // left with the old host. Never draw it at the center of the new screen.
+    if (expiredAtMount) {
+      latest.current.onDismiss(toast.id);
+      return;
+    }
+    if (!toast.exiting) presented.add(toast);
+    if (reducedMotion) {
+      if (dismissing.current) {
+        finishDismiss();
+        motion.current?.stop();
+        return;
+      }
+      motion.current?.stop();
+      translateX.setValue(0);
+    }
+    if (toast.exiting) dismiss(exitDirection, ANIM_MS);
+  }, [toast, expiredAtMount, reducedMotion, dismiss, exitDirection, finishDismiss, translateX]);
+
+  if (expiredAtMount) return null;
+
+  // A manual swipe uses the finger's direction. Timed exits always use the
+  // trailing edge, even if the user interrupted the entrance with a short drag.
   const pan = Gesture.Pan()
     .activeOffsetX([-8, 8])
-    // Same flag the home rail's pan carries (app/index.tsx), which has never
-    // crashed: it routes the callbacks through the JS event queue instead of
-    // the synchronous native→JS dispatch, so a throw inside them is a normal
-    // uncaught error rather than an abort of the process.
     .runOnJS(true)
-    // These callbacks run on the JS thread with NO Reanimated installed, and
-    // on the new architecture gesture-handler delivers them synchronously from
-    // the native gesture — so anything thrown here is not a red box, it is a
-    // SIGABRT (Hermes throwPendingError → __cxa_throw → abort), which is the
-    // exact stack from the 2026-09-20 iPhone crash log. AnimatedValue.setValue
-    // throws on undefined, so the event fields are coalesced rather than
-    // trusted; a defensive floor, not a diagnosis.
     .onUpdate((e) => {
       if (!mounted.current || dismissing.current) return;
-      if (dismissal.current) {
-        dismissal.current.stop();
-        dismissal.current = null;
-      }
+      motion.current?.stop();
+      motion.current = null;
       translateX.setValue(e.translationX ?? 0);
     })
     .onEnd((e) => {
       if (!mounted.current || dismissing.current) return;
       const tx = e.translationX ?? 0;
       const vx = e.velocityX ?? 0;
-      const shouldDismiss =
-        Math.abs(tx) > SWIPE_DISMISS_DISTANCE || Math.abs(vx) > SWIPE_DISMISS_VELOCITY;
-      if (shouldDismiss) {
-        dismissing.current = true;
-        if (latest.current.reducedMotion) {
-          finishDismiss();
-          return;
-        }
-        const direction = tx === 0 ? Math.sign(vx) || 1 : Math.sign(tx);
-        dismissal.current = Animated.parallel([
-          Animated.timing(translateX, {
-            toValue: direction * SWIPE_DISMISS_TRAVEL,
-            duration: SWIPE_DISMISS_DURATION,
-            useNativeDriver: true,
-          }),
-          Animated.timing(opacity, {
-            toValue: 0,
-            duration: SWIPE_DISMISS_DURATION,
-            useNativeDriver: true,
-          }),
-        ]);
-        dismissal.current.start(({ finished }) => {
-          if (finished) finishDismiss();
-        });
+      if (Math.abs(tx) > SWIPE_DISMISS_DISTANCE || Math.abs(vx) > SWIPE_DISMISS_VELOCITY) {
+        dismiss(Math.sign(tx || vx), SWIPE_DISMISS_DURATION);
       } else if (latest.current.reducedMotion) {
         translateX.setValue(0);
       } else {
-        dismissal.current = Animated.spring(translateX, {
+        motion.current?.stop();
+        motion.current = Animated.spring(translateX, {
           toValue: 0,
           useNativeDriver: true,
           friction: 9,
           tension: 110,
         });
-        dismissal.current.start();
+        motion.current.start();
       }
     });
 
@@ -429,11 +446,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
         // get zero confirmation for any action they take.
         accessibilityLiveRegion="polite"
         accessibilityRole="alert"
-        style={[
-          styles.toast,
-          rowDir(isRTL),
-          { transform: [{ translateX }, { translateY }], opacity },
-        ]}
+        style={[styles.toast, rowDir(isRTL), { transform: [{ translateX }] }]}
       >
         <Ionicons name={ICON_FOR_KIND[toast.kind]} size={22} color={iconColor} />
         <Text style={[styles.message, textDir(isRTL), trackingSafe(isRTL)]} numberOfLines={2}>

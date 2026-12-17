@@ -20,7 +20,6 @@ import {
 } from "react";
 import {
   ActivityIndicator,
-  Animated,
   BackHandler,
   Keyboard,
   Linking,
@@ -74,7 +73,7 @@ import {
   type VaultListItem,
 } from "../components/ProfileSettingsSheet";
 import { ProfileSettingsSource } from "../lib/profile-settings-context";
-import { TOAST_LIFT, useToast, useToastOffset } from "../components/Toast";
+import { ToastHost, useToast } from "../components/Toast";
 import { UpdateBanner } from "../components/UpdateBanner";
 import { useAppMeta } from "../lib/app-meta-context";
 import { colors } from "../lib/colors";
@@ -164,9 +163,7 @@ import { useInvitationTime } from "../lib/tabs/use-invitation-time";
 import { useStoreReviewPrompt } from "../lib/use-store-review-prompt";
 import { isSettledCustomer } from "../lib/settled-customers";
 
-// Keep an opaque surface below the raised controls so taps cannot reach
-// customers through the space where the footer normally sits.
-const HOME_DOCK_SKIRT = TOAST_LIFT + 12;
+const TOAST_GAP = 12;
 const EMPTY_PEOPLE: PersonWithBalance[] = [];
 const EMPTY_PINS: ReadonlySet<string> = new Set();
 const EMPTY_CURRENCIES: string[] = [];
@@ -210,7 +207,6 @@ export default function HomeScreen() {
   const searching = tab === "search";
   const browsing = tab === "home" || searching;
   const toast = useToast();
-  const toastOffset = useToastOffset(12);
   // The foreground sync notification can open settings directly.
   const params = useLocalSearchParams<{ menu?: string }>();
   const insets = useSafeAreaInsets();
@@ -417,13 +413,7 @@ export default function HomeScreen() {
   // local session.
   const [signOutConfirm, setSignOutConfirm] = useState(false);
 
-  // Timestamp of the last hardware back press while home is focused. Lives
-  // OUTSIDE the useFocusEffect callback so it persists across re-subscriptions —
-  // pushing a toast re-renders the ToastProvider, which produces a new context
-  // value object, which invalidates the [toast] dep of the focus effect's
-  // useCallback. Without this ref pinned at the component level the timestamp
-  // would reset to 0 on every back press and the second press would still see
-  // "no recent press" and re-trigger the toast forever.
+  // Keep the exit hint's timestamp across focus-effect subscriptions.
   const lastBackPressRef = useRef(0);
 
   const load = useCallback(async () => {
@@ -2739,6 +2729,8 @@ export default function HomeScreen() {
                       <ActivityIndicator color={colors.textDefault} />
                     </View>
                   )}
+                  {/* The result area already ends above the tabs, search field or keyboard. */}
+                  {focused && loaded ? <ToastHost bottom={TOAST_GAP} /> : null}
                 </View>
                 {searching ? (
                   <View
@@ -2753,19 +2745,9 @@ export default function HomeScreen() {
             </>
           )}
           {loaded && !keyboardLayoutShown && (
-            <Animated.View
-              testID="home-toast-dock"
-              onLayout={
-                Platform.OS === "ios"
-                  ? ({ nativeEvent }) => {
-                      setTabBarHeight(Math.max(0, nativeEvent.layout.height - HOME_DOCK_SKIRT));
-                    }
-                  : undefined
-              }
-              style={[
-                styles.homeToastDock,
-                { transform: [{ translateY: filtersExpanded ? 0 : toastOffset }] },
-              ]}
+            <View
+              testID="home-tab-dock"
+              onLayout={({ nativeEvent }) => setTabBarHeight(nativeEvent.layout.height)}
             >
               <HomeTabBar
                 active={tab}
@@ -2775,8 +2757,11 @@ export default function HomeScreen() {
                 profileName={ready ? sessionUser?.name || sessionUser?.email || self?.name : null}
                 bottomInset={insets.bottom}
               />
-            </Animated.View>
+            </View>
           )}
+          {!browsing && focused && loaded ? (
+            <ToastHost bottom={keyboardLayoutShown ? undefined : tabBarHeight + TOAST_GAP} />
+          ) : null}
         </SafeAreaView>
       </BlurTargetView>
       <HomeFilterPopover
@@ -3517,11 +3502,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: fonts.sansSemi,
     color: colors.textInverted,
-  },
-  homeToastDock: {
-    backgroundColor: colors.bgDefault,
-    paddingBottom: HOME_DOCK_SKIRT,
-    marginBottom: -HOME_DOCK_SKIRT,
   },
   profilePage: { backgroundColor: colors.bgMuted },
   searchHeader: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },

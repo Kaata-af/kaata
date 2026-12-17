@@ -136,8 +136,6 @@ const archived: { id: string; scope: { vaultId: string; accountId: string } }[] 
 let archivePending: ReturnType<typeof deferred<void>> | null = null;
 let keyboardDismissals = 0;
 let keyboardOpen = false;
-let homeToastOffset = 0;
-let homeToastBottomOffset: number | undefined;
 let nativeSearchFocused = false;
 let nativeSearchBlurCalls = 0;
 let searchMatchRuns = 0;
@@ -315,11 +313,7 @@ const mocks: Record<string, any> = {
   "./summary": { DashboardPage: "DashboardPage" },
   "../components/Toast": {
     useToast: () => toast,
-    useToastOffset: (bottom?: number) => {
-      homeToastBottomOffset = bottom;
-      return homeToastOffset;
-    },
-    TOAST_LIFT: 72,
+    ToastHost: "ToastHost",
   },
   "../components/SearchKeyboardMotion": {
     SearchKeyboardFrame: "SearchKeyboardFrame",
@@ -646,6 +640,17 @@ const filterCountHeader = () =>
         .some((child) => child?.props?.testID === "customer-filter-count"),
   )!;
 const bar = () => homeNodes().find((node) => node.type === "HomeTabBar");
+const tabDock = () => homeNodes().find((node) => node.props.testID === "home-tab-dock")!;
+const expectStationaryTabs = () => {
+  const dock = tabDock();
+  assert.equal(dock.type, "View", "The tab bar is outside the toast animation");
+  const style = flattenStyle(dock.props.style) ?? {};
+  assert.equal(style.transform, undefined);
+  assert.equal(style.paddingBottom ?? 0, 0);
+  assert.equal(style.marginBottom ?? 0, 0);
+  assert.ok(nodes(dock).includes(bar()!));
+  assert.ok(!nodes(dock).some((node) => node.type === "ToastHost"));
+};
 const showTab = (name: string) => {
   const nav = bar();
   assert.ok(nav, "The bottom bar is available to switch to " + name);
@@ -1651,29 +1656,31 @@ async function main() {
   assert.ok(searchSortRuns > 0, "Inline results are sorted on the homepage");
   expectPage();
   expectBottomDock();
-  const toastDock = () => homeNodes().find((node) => node.props.testID === "home-toast-dock")!;
-  const toastDockOffset = () => flattenStyle(toastDock().props.style).transform[0].translateY;
   const sortRunsBeforeToast = searchSortRuns;
   const matchesBeforeToast = searchMatchRuns;
   const rowsBeforeToast = homeRows().map((row) => row.props.person);
-  homeToastOffset = -72;
+  expectStationaryTabs();
+  tabDock().props.onLayout({ nativeEvent: { layout: { height: 94 } } });
   render();
-  assert.equal(toastDockOffset(), -72, "The toast moves the bottom bar as a unit");
-  assert.ok(nodes(toastDock()).includes(bar()!));
+  expectStationaryTabs();
+  const host = homeNodes().find((node) => node.type === "ToastHost")!;
+  assert.equal(host.props.bottom, 12);
+  assert.equal(nodes(homeScroll()).includes(host), false, "Toasts stay outside the scrolling list");
   assert.equal(rawInput(), undefined);
   assert.deepEqual(
     homeRows().map((row) => row.props.person),
     rowsBeforeToast,
   );
-  assert.equal(searchSortRuns, sortRunsBeforeToast, "Toast motion does not rerun customer sorting");
+  assert.equal(
+    searchSortRuns,
+    sortRunsBeforeToast,
+    "Tab measurement does not rerun customer sorting",
+  );
   assert.equal(
     searchMatchRuns,
     matchesBeforeToast,
-    "Toast motion does not rerun customer matching",
+    "Tab measurement does not rerun customer matching",
   );
-  homeToastOffset = 0;
-  render();
-  assert.equal(toastDockOffset(), 0, "An empty queue restores the ordinary dock position");
   assert.ok(filterTrigger(), "Home filters do not require the keyboard");
   assert.equal(
     homeNodes().some((node) => node.type === "HomeFilterPopover"),
@@ -1742,12 +1749,11 @@ async function main() {
     "Totals have no currency view switch",
   );
   const retainedSwipe = homeSwipe().props.onDirectionChange;
-  const dockPadding = flattenStyle(toastDock().props.style).paddingBottom;
-  toastDock().props.onLayout({ nativeEvent: { layout: { height: 94 + dockPadding } } });
   showTab("search");
   const keyboardBar = () =>
     homeNodes().find((node) => node.type === "SearchKeyboardFrame")!.props.iosBottomBar;
   assert.deepEqual(keyboardBar(), { height: 94, visible: true });
+  expectStationaryTabs();
   assert.equal(initialSummary(), undefined, "Search hides the balance cards");
   assert.equal(homeSwipe().props.enabled, false);
   retainedSwipe("pay");
@@ -1788,6 +1794,8 @@ async function main() {
   assert.equal(backupOffer(), undefined, "Search never mounts the backup offer");
   assert.equal(!bar(), true, "Opening the keyboard marks the summary search session open");
   assert.equal(bar(), undefined, "The tab bar yields to the keyboard");
+  assert.equal(tabDock(), undefined);
+  assert.equal(homeNodes().find((node) => node.type === "ToastHost")?.props.bottom, 12);
   assert.deepEqual(keyboardBar(), { height: 94, visible: false });
   assert.ok(homeNodes().some((node) => node.props.accessibilityLabel === "common.hideKeyboard"));
   assert.equal(
@@ -1813,6 +1821,7 @@ async function main() {
     "interactive will-hide clears search state even while the input remains focused",
   );
   assert.deepEqual(keyboardBar(), { height: 94, visible: true });
+  expectStationaryTabs();
   const layoutsBeforeCancelledHide = scheduledKeyboardLayouts.length;
   emitKeyboard("keyboardDidShow");
   render();
@@ -3279,6 +3288,11 @@ async function main() {
   homeFocused = false;
   homeFocusEpoch++;
   render();
+  assert.equal(
+    homeNodes().some((node) => node.type === "ToastHost"),
+    false,
+    "Blurred Home releases the toast viewport to the focused screen",
+  );
   blurredFriends.props.onSelect(friend);
   blurredQr();
   assert.equal(

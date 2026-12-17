@@ -1,7 +1,7 @@
 // Execute the real provider/host lifecycle with native drawing mocked. The
 // search route test separately checks that its host is inside the native sheet.
 import assert from "node:assert/strict";
-import { compileUI, jsx, nodes, uiHooks, type UINode } from "./ui-fixture";
+import { compileUI, flattenStyle, jsx, nodes, uiHooks, type UINode } from "./ui-fixture";
 
 const providerHooks = uiHooks();
 let currentHooks = providerHooks;
@@ -80,10 +80,19 @@ const { ToastProvider, ToastHost, useToast, useToastOffset, TOAST_LIFT, queuePen
         timers.set(id, callback);
         return id;
       },
+      clearTimeout: (id: number) => {
+        timers.delete(id);
+      },
     },
   );
 
 let rootViewport: UINode | null = null;
+let queue: {
+  toasts: { id: string; exiting: boolean }[];
+  onDismiss: (id: string) => void;
+};
+const viewportBottom = (viewport: UINode) =>
+  flattenStyle(viewport.type(viewport.props).props.style).bottom;
 const measureViewport = (viewport: UINode, height: number) => {
   const tree = viewport.type(viewport.props);
   tree.props.onLayout({ nativeEvent: { layout: { height } } });
@@ -93,19 +102,22 @@ const renderProvider = () => {
   const tree = providerHooks.render(() => ToastProvider({ children: jsx("AppStack", {}) }));
   contextValues.set(tree.type, tree.props.value);
   const presentation = tree.props.children;
-  contextValues.set(presentation.type, presentation.props.value);
+  queue = presentation.props.value;
+  contextValues.set(presentation.type, queue);
   rootViewport = presentation.props.children[1];
   // Simulate the initial native layout for short messages, including the
   // viewport's spacing. A wrapped filename can subsequently change height.
   const count = rootViewport?.props.toasts.length ?? 0;
   if (rootViewport && count) measureViewport(rootViewport, 52 * count + 10 * (count - 1));
 };
-const makeHost = () => {
+const makeHost = (bottom?: number) => {
   const hooks = uiHooks();
   return {
-    render() {
+    render(nextBottom = bottom) {
       currentHooks = hooks;
-      return hooks.render(() => ToastHost());
+      return hooks.render(() =>
+        nextBottom === undefined ? ToastHost() : ToastHost({ bottom: nextBottom }),
+      );
     },
     unmount: hooks.unmount,
   };
@@ -119,12 +131,30 @@ const messages = (viewport: UINode | null) => {
     .filter((node) => node.props.toast)
     .map((node) => node.props.toast.message);
 };
-const expire = (id: number) => {
+const expire = (id: number, duringExit?: (toastId: string) => void) => {
+  const previousIds = queue.toasts.map((toast) => toast.id);
   const callback = timers.get(id);
   assert.ok(callback);
   timers.delete(id);
   callback();
   renderProvider();
+  assert.deepEqual(
+    queue.toasts.map((toast) => toast.id),
+    previousIds,
+    "Expiry leaves the toast mounted until the exit animation completes",
+  );
+  const exiting = queue.toasts.filter((toast) => toast.exiting);
+  assert.equal(exiting.length, 1, "Only the due toast begins its exit");
+  const toastId = exiting[0].id;
+  duringExit?.(toastId);
+  // Native drawing is mocked. Complete the item's exit via the live provider.
+  queue.onDismiss(toastId);
+  renderProvider();
+  assert.deepEqual(
+    queue.toasts.map((toast) => toast.id),
+    previousIds.filter((id) => id !== toastId),
+    "Exit completion removes just the expired toast",
+  );
 };
 
 renderProvider();
@@ -135,13 +165,28 @@ assert.deepEqual(messages(rootViewport), ["2 customers removed"]);
 assert.deepEqual(announcements, ["2 customers removed"]);
 assert.equal(timers.size, 1);
 const originalTimer = nextTimer;
+const originalToast = queue!.toasts[0];
+assert.equal(originalToast.exiting, false);
+assert.equal(viewportBottom(rootViewport!), 44, "Root rests at the safe inset plus 24");
 
-const firstHost = makeHost();
+const firstHost = makeHost(92);
 firstHost.render();
 renderProvider();
-let firstViewport = firstHost.render();
+const firstViewport = firstHost.render();
 assert.equal(rootViewport, null, "Root has no hidden duplicate while the sheet owns feedback");
 assert.deepEqual(messages(firstViewport), ["2 customers removed"]);
+assert.equal(
+  firstViewport.props.toasts[0],
+  originalToast,
+  "The custom host uses the original queue",
+);
+assert.equal(viewportBottom(firstViewport), 92, "A custom bottom includes all intended clearance");
+assert.equal(viewportBottom(firstHost.render(0)), 0, "A zero bottom is an explicit override");
+assert.equal(
+  viewportBottom(firstHost.render(74)),
+  74,
+  "Host position can change without remounting",
+);
 assert.equal(useToast(), toast, "Moving feedback preserves the stable push context");
 assert.equal(timers.size, 1, "Host mounting does not restart or duplicate expiry");
 assert.deepEqual(announcements, ["2 customers removed"], "Host mounting does not announce again");
@@ -152,12 +197,37 @@ const secondHost = makeHost();
 secondHost.render();
 renderProvider();
 assert.equal(firstHost.render(), null, "Older hosts cannot display a second copy");
+assert.equal(
+  viewportBottom(secondHost.render()),
+  44,
+  "Default sheet host uses the safe inset plus 24",
+);
+assert.equal(secondHost.render().props.toasts[0], originalToast, "A sheet inherits the live queue");
 assert.deepEqual(messages(secondHost.render()), ["2 customers removed"]);
 firstHost.unmount();
 renderProvider();
 assert.equal(rootViewport, null, "Older cleanup leaves the newer host active");
 assert.deepEqual(messages(secondHost.render()), ["2 customers removed"]);
-expire(originalTimer);
+expire(originalTimer, (id) => {
+  assert.equal(id, originalToast.id);
+  const exiting = secondHost.render().props.toasts[0];
+  assert.equal(exiting.exiting, true);
+  const topSheet = makeHost(80);
+  topSheet.render();
+  renderProvider();
+  assert.equal(secondHost.render(), null);
+  assert.equal(
+    topSheet.render().props.toasts[0],
+    exiting,
+    "A new sheet keeps the exit in progress",
+  );
+  assert.equal(viewportBottom(topSheet.render()), 80);
+  topSheet.unmount();
+  renderProvider();
+  assert.equal(secondHost.render().props.toasts[0], exiting);
+  assert.equal(timers.size, 0, "Ownership changes do not restart the timer");
+  assert.deepEqual(announcements, ["2 customers removed"]);
+});
 assert.deepEqual(messages(secondHost.render()), [], "Original expiry also removes sheet feedback");
 
 queuePendingToast("1 customer could not be removed", "error");
@@ -178,7 +248,7 @@ assert.deepEqual(messages(secondHost.render()), []);
 secondHost.unmount();
 renderProvider();
 assert.deepEqual(messages(rootViewport), [], "A sheet-dismissed toast cannot reappear at root");
-expire(nextTimer);
+assert.equal(timers.size, 0, "Manual dismissal cancels the outstanding timer");
 
 toast.push("Saved", "success");
 renderProvider();
@@ -203,7 +273,7 @@ expire(nextTimer);
 assert.deepEqual(messages(rootViewport), []);
 
 // Different resting heights must clear the same toast without adding the
-// device's safe-area inset again. The offset channel does not rerender Home.
+// device's safe-area inset again. The offset channel updates controls directly.
 const makeOffset = (bottom?: number) => {
   const hooks = uiHooks();
   let offset: AnimatedValue;
@@ -218,20 +288,28 @@ const makeOffset = (bottom?: number) => {
   return { render, unmount: hooks.unmount, offset: render() };
 };
 const customer = makeOffset();
-const home = makeOffset(12);
+const secondary = makeOffset(12);
 assert.equal(springs.length, 0, "Empty feedback leaves resting controls in place");
 toast.push("First feedback");
 renderProvider();
 const firstOffsetTimer = nextTimer;
 assert.equal(customer.offset.value, -78, "Existing short iOS toast lift stays unchanged");
-assert.equal(home.offset.value, customer.offset.value - 8, "Home compensates for its lower dock");
 assert.equal(
-  12 - home.offset.value,
+  secondary.offset.value,
+  customer.offset.value - 8,
+  "The secondary control starts lower",
+);
+assert.equal(
+  12 - secondary.offset.value,
   20 - customer.offset.value,
   "Both docks clear the same toast top",
 );
 const late = makeOffset(12);
-assert.equal(late.offset.value, home.offset.value, "A newly mounted dock catches up immediately");
+assert.equal(
+  late.offset.value,
+  secondary.offset.value,
+  "A newly mounted dock catches up immediately",
+);
 const previousSprings = springs.slice();
 toast.push("Second feedback");
 renderProvider();
@@ -241,11 +319,19 @@ assert.ok(
 );
 expire(firstOffsetTimer);
 assert.ok(
-  home.offset.value < 0,
+  secondary.offset.value < 0,
   "One expired message does not drop controls over the remaining toast",
 );
-assert.equal(home.render(20), home.offset, "Changing dock geometry retains its animated value");
-assert.equal(home.offset.value, customer.offset.value, "Live geometry changes update the lift");
+assert.equal(
+  secondary.render(20),
+  secondary.offset,
+  "Changing dock geometry retains its animated value",
+);
+assert.equal(
+  secondary.offset.value,
+  customer.offset.value,
+  "Live geometry changes update the lift",
+);
 expire(nextTimer);
 toast.push("Saved to Downloads as statement-a-long-customer-name-2026-12-16.pdf", "success");
 renderProvider();
@@ -253,19 +339,23 @@ for (const height of [68, 74, 106]) {
   measureViewport(rootViewport!, height);
   const toastTop = 24 + height;
   assert.equal(20 - customer.offset.value - toastTop, 16, "PDF clears the customer actions");
-  assert.equal(20 - home.offset.value - toastTop, 16, "Home clears a wrapped filename");
+  assert.equal(
+    20 - secondary.offset.value - toastTop,
+    16,
+    "The secondary control clears a wrapped filename",
+  );
 }
 measureViewport(rootViewport!, 250);
 assert.equal(customer.offset.value, -TOAST_LIFT, "A large stack stays within the dock background");
 expire(nextTimer);
 assert.equal(customer.offset.value, 0);
 reducedMotion = true;
-home.render(12);
+secondary.render(12);
 const liteSpringCount = springs.length;
 toast.push("Static feedback");
 renderProvider();
 assert.equal(
-  home.offset.value,
+  secondary.offset.value,
   -78 - 8,
   "Reduced motion retains the required toast clearance",
 );
@@ -285,27 +375,27 @@ assert.equal(
   fullyReducedSpringCount,
   "Reduced docks never start spring animations",
 );
-home.offset.setValue(-10);
-home.render(12);
-assert.equal(home.offset.value, -10, "Unrelated renders do not replay lift writes");
+secondary.offset.setValue(-10);
+secondary.render(12);
+assert.equal(secondary.offset.value, -10, "Unrelated renders do not replay lift writes");
 reducedMotion = false;
-home.render(12);
+secondary.render(12);
 assert.equal(
-  home.offset.value,
+  secondary.offset.value,
   -(24 + 52 * 2 + 10 + 16 - 12),
   "Re-enabling animation catches up to the live queue",
 );
 expire(nextTimer);
 expire(nextTimer - 1);
-home.render(20);
+secondary.render(20);
 assert.equal(customer.offset.value, 0);
-assert.equal(home.offset.value, 0);
+assert.equal(secondary.offset.value, 0);
 assert.equal(late.offset.value, 0);
-home.offset.setValue(-10); // Native drawing sampled during the return spring.
-home.render(12);
-assert.equal(home.offset.value, 0, "Idle geometry changes cannot stop the dock partway down");
+secondary.offset.setValue(-10); // Native drawing sampled during the return spring.
+secondary.render(12);
+assert.equal(secondary.offset.value, 0, "Idle geometry changes cannot stop the dock partway down");
 customer.unmount();
-home.unmount();
+secondary.unmount();
 late.unmount();
 const completedSpringCount = springs.length;
 toast.push("Feedback after unmount");
@@ -315,8 +405,11 @@ assert.equal(
   completedSpringCount,
   "Unmounted docks do not keep offset subscriptions",
 );
-expire(nextTimer);
+toast.push("Another pending message");
+renderProvider();
+assert.equal(timers.size, 2);
 providerHooks.unmount();
+assert.equal(timers.size, 0, "Provider unmount cancels every pending timer");
 console.log(
-  "Toast host selftest passed: single queue, native-sheet host transfer, geometry-aware dock lift, interrupted spring cleanup, dismissal and expiry.",
+  "Toast host selftest passed: single queue, exact host placement, sheet transfer, dock lift, interrupted spring cleanup, animated exit and timer cleanup.",
 );

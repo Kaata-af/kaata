@@ -181,12 +181,13 @@ const shared = {
   hooks.unmount();
 }
 
-function toastFixture(initialReduced: boolean) {
+function toastFixture(initialReduced: boolean, rtl = false, width = 390) {
   const provider = uiHooks(),
-    item = uiHooks(),
     native = nativeMotion();
+  let item = uiHooks();
   let active = provider;
   let reduced = initialReduced;
+  let expire: () => void;
   const contexts = new Map<object, any>();
   let pan: any;
   const hook =
@@ -197,6 +198,7 @@ function toastFixture(initialReduced: boolean) {
     "../../components/Toast",
     {
       ...shared,
+      "../lib/direction": { ...shared["../lib/direction"], useIsRTL: () => rtl },
       react: {
         ...Object.fromEntries(Object.keys(provider.react).map((name) => [name, hook(name as any)])),
         useLayoutEffect: hook("useEffect"),
@@ -210,6 +212,7 @@ function toastFixture(initialReduced: boolean) {
       "react-native": {
         Animated: native.Animated,
         AccessibilityInfo: { announceForAccessibility() {} },
+        useWindowDimensions: () => ({ width }),
         Platform: { OS: "android", select: (value: any) => value.android },
         StyleSheet: { create: (v: any) => v },
         Text: "Text",
@@ -234,7 +237,14 @@ function toastFixture(initialReduced: boolean) {
         },
       },
     },
-    { setTimeout: () => 1 },
+    {
+      setTimeout: (callback: () => void, delay: number) => {
+        assert.equal(delay, 2500);
+        expire = callback;
+        return 1;
+      },
+      clearTimeout: () => {},
+    },
   );
   function renderProvider() {
     active = provider;
@@ -245,21 +255,39 @@ function toastFixture(initialReduced: boolean) {
   }
   renderProvider();
   module.useToast().push("Saved");
-  const viewport = renderProvider();
-  const child = nodes(viewport.type(viewport.props)).find((n) => n.props.toast)!;
   const dismissals: string[] = [];
   const render = () => {
+    const viewport = renderProvider();
+    const child = nodes(viewport.type(viewport.props)).find((n) => n.props.toast)!;
     active = item;
     return item.render(() =>
-      child.type({ ...child.props, onDismiss: (id: string) => dismissals.push(id) }),
+      child.type({
+        ...child.props,
+        onDismiss: (id: string) => {
+          dismissals.push(id);
+          child.props.onDismiss(id);
+        },
+      }),
     );
   };
   render();
   return {
     native,
-    item,
+    get item() {
+      return item;
+    },
     render,
     dismissals,
+    moveHost: () => {
+      item.unmount();
+      item = uiHooks();
+      render();
+    },
+    expire: () => {
+      expire();
+      render();
+    },
+    remaining: () => renderProvider().props.toasts.length,
     get pan() {
       return pan;
     },
@@ -270,14 +298,76 @@ function toastFixture(initialReduced: boolean) {
   };
 }
 
+for (const rtl of [false, true]) {
+  const width = rtl ? 1024 : 390;
+  const toast = toastFixture(false, rtl, width);
+  const sign = rtl ? -1 : 1;
+  const style = flattenStyle(toast.item.tree.props.children.props.style);
+  assert.deepEqual(style.transform, [{ translateX: toast.native.values[0] }]);
+  assert.ok(style.transform[0].translateX.value * sign <= -width);
+  const entrance = toast.native.motions.at(-1)!;
+  assert.equal(entrance.options.useNativeDriver, true);
+  assert.equal(entrance.options.toValue, 0);
+  entrance.finish();
+  assert.equal(toast.native.values[0].value, 0);
+  toast.expire();
+  const exit = toast.native.motions.at(-1)!;
+  assert.ok(exit.options.toValue * sign >= width, "Timed exits clear the opposite window edge");
+  assert.equal(exit.options.useNativeDriver, true);
+  assert.equal(toast.remaining(), 1, "The card remains mounted until the exit finishes");
+  toast.pan.onUpdateHandler({ translationX: -50 });
+  toast.pan.onEndHandler({ translationX: -110, velocityX: 0 });
+  assert.equal(exit.stopped, false, "A late swipe cannot interrupt a timed exit");
+  exit.finish();
+  assert.equal(toast.remaining(), 0);
+  assert.equal(toast.dismissals.length, 1);
+  toast.item.unmount();
+}
+
+const reducedExpiry = toastFixture(true);
+reducedExpiry.expire();
+assert.equal(reducedExpiry.native.motions.length, 0);
+assert.equal(reducedExpiry.remaining(), 0);
+reducedExpiry.item.unmount();
+
+const movingToast = toastFixture(false);
+movingToast.native.motions.at(-1)!.finish();
+movingToast.moveHost();
+assert.equal(movingToast.native.motions.length, 1, "Tab changes do not replay the entrance");
+movingToast.expire();
+const interruptedExit = movingToast.native.motions.at(-1)!;
+movingToast.moveHost();
+assert.equal(movingToast.item.tree, null, "Switching tabs mid-exit never redraws an expired card");
+assert.equal(movingToast.remaining(), 0);
+interruptedExit.finish(true);
+assert.equal(movingToast.dismissals.length, 1);
+movingToast.item.unmount();
+
+const racingToast = toastFixture(false);
+racingToast.native.motions.at(-1)!.finish();
+racingToast.pan.onEndHandler({ translationX: -120, velocityX: 0 });
+const swipe = racingToast.native.motions.at(-1)!;
+assert.ok(swipe.options.toValue < 0);
+racingToast.expire();
+assert.equal(racingToast.native.motions.at(-1), swipe, "Expiry keeps the manual swipe direction");
+swipe.finish();
+assert.equal(racingToast.remaining(), 0);
+racingToast.item.unmount();
+
+const changingPreference = toastFixture(false);
+changingPreference.expire();
+changingPreference.systemPreference(true);
+assert.equal(changingPreference.dismissals.length, 1);
+assert.equal(changingPreference.remaining(), 0);
+changingPreference.item.unmount();
+
 const staticToast = toastFixture(true);
 assert.equal(staticToast.native.motions.length, 0);
 assert.equal(staticToast.native.values[0].value, 0);
-assert.equal(staticToast.native.values[2].value, 1);
 staticToast.pan.onUpdateHandler({ translationX: 25 });
-assert.equal(staticToast.native.values[1].value, 25, "Direct touch feedback remains usable");
+assert.equal(staticToast.native.values[0].value, 25, "Direct touch feedback remains usable");
 staticToast.pan.onEndHandler({ translationX: 25, velocityX: 0 });
-assert.equal(staticToast.native.values[1].value, 0);
+assert.equal(staticToast.native.values[0].value, 0);
 staticToast.pan.onEndHandler({ translationX: 100, velocityX: 0 });
 assert.equal(staticToast.dismissals.length, 1);
 assert.equal(staticToast.native.motions.length, 0, "Reduced toast dismissal is immediate");

@@ -47,9 +47,7 @@ let filterViewportHeight = 600,
   filterTriggerY = 548,
   delayFilterMeasurements = false;
 const pendingFilterMeasurements: (() => void)[] = [];
-let reducedMotion = false,
-  homeToastOffset = 0;
-let homeToastBottomOffset: number | undefined;
+let reducedMotion = false;
 let sponsorContext: Parameters<typeof import("../sponsor-placement").useSponsorPlacement>[1];
 let reviewPromptOptions: {
   context: { installId: string; accountId: string | null; vaultId: string | null } | null;
@@ -741,11 +739,7 @@ const componentMocks: Record<string, any> = {
   ProfileSettingsSheet: { ProfileSettingsSheet: "Settings" },
   Toast: {
     useToast: () => toast,
-    useToastOffset: (bottom?: number) => {
-      homeToastBottomOffset = bottom;
-      return homeToastOffset;
-    },
-    TOAST_LIFT: 72,
+    ToastHost: "ToastHost",
   },
   UpdateBanner: { UpdateBanner: "UpdateBanner" },
   VaultPickerSheet: { VaultPickerSheet: "VaultPicker" },
@@ -833,8 +827,6 @@ function fixture(
   delayFilterMeasurements = false;
   pendingFilterMeasurements.length = 0;
   reducedMotion = false;
-  homeToastOffset = 0;
-  homeToastBottomOffset = undefined;
   sponsorContext = null;
   reviewPromptOptions = null;
   reviewInteractionCancels = 0;
@@ -1205,10 +1197,13 @@ async function main() {
     const list = children.find((node) => nodes(node).some((child) => child.type === "ScrollView"));
     assert.ok(list);
     assert.equal(flattenStyle(list.props.style).flex, 1, "Results fill the remaining space");
-    const dockHost = nodes(target).find((node) => node.props.testID === "home-toast-dock");
+    const dockHost = nodes(target).find((node) => node.props.testID === "home-tab-dock");
     const dock = find("HomeTabBar");
     assert.equal(find("SearchKeyboardFooter"), undefined, "The previous search dock is gone");
-    assert.equal(homeToastBottomOffset, 12);
+    assert.equal(nodes(tree).filter((node) => node.type === "ToastHost").length, 1);
+    const host = [list.props.children].flat().filter(Boolean).at(-1);
+    assert.equal(host.type, "ToastHost", "Messages sit above the tabs or the Search field");
+    assert.equal(host.props.bottom, 12, "The flexible results area already clears the footer");
     assert.equal(
       nodes(list).some((node) => node.type === "TextInput"),
       false,
@@ -1246,11 +1241,12 @@ async function main() {
     } else {
       assert.ok(dockHost && dock && nodes(dockHost).includes(dock));
       assert.equal(dock.props.active, searching ? "search" : "home");
-      assert.equal(dockHost.type, "AnimatedView");
-      const hostStyle = flattenStyle(dockHost.props.style);
+      assert.equal(dockHost.type, "View");
+      const hostStyle = flattenStyle(dockHost.props.style) ?? {};
       assert.notEqual(hostStyle.position, "absolute", "The tabs reserve their own height");
-      assert.equal(hostStyle.backgroundColor, colors.bgDefault);
-      assert.equal(hostStyle.paddingBottom + hostStyle.marginBottom, 0);
+      assert.equal(hostStyle.transform, undefined, "Toasts cannot translate the tabs");
+      assert.equal(hostStyle.paddingBottom ?? 0, 0);
+      assert.equal(hostStyle.marginBottom ?? 0, 0);
       assert.equal(
         nodes(keyboard).some((n) => n.type === "HomeTabBar"),
         false,
@@ -2691,34 +2687,46 @@ async function main() {
     for (const nextRtl of [false, true]) {
       fixture(home, "owner", nextRtl, nextPlatform);
       await flush();
-      const dockHost = () => nodes(tree).find((node) => node.props.testID === "home-toast-dock")!;
-      const offset = () => flattenStyle(dockHost().props.style).transform[0].translateY;
+      const dockHost = () => nodes(tree).find((node) => node.props.testID === "home-tab-dock")!;
       expectBottomDock();
+      dockHost().props.onLayout({ nativeEvent: { layout: { height: 94 } } });
+      await flush();
+      expectBottomDock();
+      for (const tab of ["add", "dashboard", "profile"] as const) {
+        goTo(tab);
+        const hosts = nodes(tree).filter((node) => node.type === "ToastHost");
+        assert.equal(hosts.length, 1);
+        assert.equal(
+          hosts[0].props.bottom,
+          106,
+          "Other tabs clear the measured bar and a 12pt gap",
+        );
+        assert.equal(dockHost().type, "View");
+        assert.equal(flattenStyle(dockHost().props.style)?.transform, undefined);
+        assert.ok(!nodes(dockHost()).includes(hosts[0]));
+      }
       goTo("search");
       const nativeInput = homeInput().props.ref.current;
       const ids = homeIds();
       const reads = homeReadScopes.length;
-      assert.equal(offset(), 0, "An empty toast queue leaves the dock at its normal position");
-      homeToastOffset = -72;
-      dirty = true;
+      dockHost().props.onLayout({ nativeEvent: { layout: { height: 82 } } });
       await flush();
       expectBottomDock();
-      assert.equal(offset(), -72, "A toast lifts the whole homepage dock");
       assert.ok(nodes(dockHost()).includes(find("HomeTabBar")!));
       assert.ok(
         !nodes(dockHost()).includes(homeInput()),
-        "Search stays in its keyboard-aware footer when a toast lifts the tabs",
+        "The Search footer is independent of the stationary tabs",
       );
       assert.equal(
         homeInput().props.ref.current,
         nativeInput,
-        "Toast motion preserves the native input",
+        "Tab measurement preserves the native input",
       );
       assert.deepEqual(homeIds(), ids);
       assert.equal(
         homeReadScopes.length,
         reads,
-        "Toast motion never reloads the customer snapshot",
+        "Tab measurement never reloads the customer snapshot",
       );
 
       homeInput().props.onPress();
@@ -2726,22 +2734,21 @@ async function main() {
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillShow" : "keyboardDidShow");
       await flush();
       assert.equal(dockHost(), undefined, "The tabs yield to the keyboard");
+      expectBottomDock();
       byLabel("customers.listOptions")!.props.onPress();
       await flush();
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
       keyboardEvent("keyboardDidHide");
       await flush();
       assert.equal(find("HomeFilterPopover")!.props.visible, true);
-      assert.equal(offset(), 0, "Open filters keep the tabs steady after keyboard hide");
+      expectBottomDock();
       find("HomeFilterPopover")!.props.onDismiss();
       await flush();
-      assert.equal(offset(), -72, "A still-visible toast lifts the dock again after filters close");
-      homeToastOffset = 0;
-      dirty = true;
-      await flush();
-      assert.equal(offset(), 0, "Dismissal or expiry returns the dock to its normal position");
+      expectBottomDock();
       assert.equal(homeInput().props.ref.current, nativeInput);
       assert.equal(find("HomeTabBar")!.props.active, "search");
+      goTo("add");
+      assert.equal(find("ToastHost")!.props.bottom, 94, "Resizing the tab bar updates clearance");
     }
 
   for (const nextPlatform of ["android", "ios"])
