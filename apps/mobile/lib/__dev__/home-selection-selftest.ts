@@ -371,7 +371,10 @@ const mocks: Record<string, any> = {
     },
   },
   "../lib/auth": {
-    getSessionUser: async () => (signedIn ? { id: account, name: "Self" } : null),
+    getSessionUser: async () =>
+      signedIn
+        ? { id: account, name: "Self", picture_url: "https://example.invalid/self.jpg" }
+        : null,
     signOut: asyncNoop,
   },
   "../lib/db": {
@@ -543,7 +546,7 @@ for (const [file, exported] of [
   ["DiscoveredPersonDialog", "DiscoveredPersonDialog"],
   ["SponsorBanner", "SponsorBanner"],
   ["SponsorButton", "SponsorButton"],
-  ["ProfileSettingsSheet", "ProfileSettingsSheet"],
+  ["HomeProfileButton", "HomeProfileButton"],
   ["UpdateBanner", "UpdateBanner"],
   ["VaultPickerSheet", "VaultPickerSheet"],
 ])
@@ -744,6 +747,7 @@ const removalDialog = () =>
   )!;
 const filterTrigger = () =>
   homeNodes().find((node) => node.props.accessibilityLabel === "customers.listOptions");
+const profileButton = () => homeNodes().find((node) => node.type === "HomeProfileButton");
 const openSearch = () => {
   input().props.ref.current.focus();
   input().props.onFocus();
@@ -751,12 +755,17 @@ const openSearch = () => {
   render();
 };
 const options = () => {
-  if (!filterTrigger()) openSearch();
+  if (!filterTrigger()) showTab("search");
   if (!homeNodes().some((node) => node.type === "CustomerListOptions")) {
     filterTrigger()!.props.onPress();
     render();
   }
   return homeNodes().find((node) => node.type === "CustomerListOptions")!;
+};
+const returnToFilteredHome = () => {
+  closeOptions();
+  showTab("home");
+  assert.equal(filterTrigger(), undefined);
 };
 const askRemove = () => {
   toolbar().props.actions[0].onPress();
@@ -777,12 +786,15 @@ const expectBottomDock = (selecting = false) => {
   expectNoHomeDiscovery();
   assert.equal(nav.props.showDashboard, true);
   assert.equal(rawInput(), undefined, "Home has no idle search field");
-  assert.ok(filterTrigger(), "List options are always reachable from Home");
-  assert.equal(
-    nodes(keyboard).includes(filterTrigger()!),
-    false,
-    "Home keeps filters above the list",
-  );
+  assert.equal(filterTrigger(), undefined, "List options belong to Search");
+  if (!selecting) {
+    const header = homeNodes().find((node) => node.props.testID === "kaata-page-header")!;
+    assert.ok(nodes(header).includes(profileButton()!), "Profile belongs in the Home header");
+    assert.equal(profileButton()!.props.profileName, "Self");
+    assert.equal(profileButton()!.props.picture, "https://example.invalid/self.jpg");
+    assert.equal(nav.props.profileName, undefined);
+    assert.equal(nav.props.picture, undefined);
+  }
   assert.equal(
     homeNodes().some((n) => n.props.testID === "search-footer"),
     false,
@@ -1737,7 +1749,7 @@ async function main() {
     matchesBeforeToast,
     "Safe-area changes do not rerun customer matching",
   );
-  assert.ok(filterTrigger(), "Home filters do not require the keyboard");
+  assert.equal(filterTrigger(), undefined, "Safe-area changes keep Home free of list options");
   assert.equal(
     homeNodes().some((node) => node.type === "HomeFilterPopover"),
     false,
@@ -1944,6 +1956,9 @@ async function main() {
   const closedMeasures = filterMeasurements;
   filterTrigger()!.props.onLayout();
   assert.ok(filterTrigger(), "Search keeps its filter button after keyboard dismissal");
+  const footer = homeNodes().find((node) => node.props.testID === "search-footer")!;
+  assert.ok(nodes(footer).includes(filterTrigger()!), "List options stay with the Search field");
+  assert.equal(profileButton(), undefined, "The Home profile button is absent from Search");
   assert.equal(
     filterMeasurements,
     closedMeasures,
@@ -1975,17 +1990,17 @@ async function main() {
     nodes(popup.props.children).find((node) => node.type === "CustomerListOptions")!.props
       .preference.sort,
     "recent",
-    "Home controls expose the recent-activity default",
+    "Search controls expose the recent-activity default",
   );
   assert.notEqual(
     popup.props.children.type,
     "View",
-    "Home adds no second filter content container",
+    "Search adds no second filter content container",
   );
   assert.equal(
     nodes(popup.props.children).find((node) => node.type === "CustomerListOptions")!.props.embedded,
     true,
-    "Home uses the popup's card rather than nesting standalone section cards",
+    "Search embeds the controls in the popup card",
   );
   assert.equal(popup.props.disabled, false, "the popup owns the controls' interaction gate");
   const sharpToggle = popup.props.renderToggle({
@@ -2171,6 +2186,7 @@ async function main() {
   peopleByCurrency.set("AFN", mixedCurrencyPeople);
   await reload();
   await flush();
+  const fullBookBalances = initialSummary().props.balances;
   assert.equal(options().props.amountSortAvailable, false);
   assert.equal(
     options().props.preference.sort,
@@ -2182,7 +2198,6 @@ async function main() {
     savedAmountOrder,
     "Loading another currency does not rewrite saved preferences",
   );
-  const fullBookBalances = initialSummary().props.balances;
   const filterListReads = listRequests.length;
   scrollHome(240);
   const directionOptions = options();
@@ -2208,6 +2223,8 @@ async function main() {
   assert.equal(headingChildren.at(-1)!.props.testID, "customer-filter-count");
   fixtureRTL = false;
   render();
+  returnToFilteredHome();
+  assert.deepEqual(searchIds(), ["a", "c"], "Home uses the direction selected in Search");
   assert.deepEqual(
     initialSummary().props.balances,
     fullBookBalances,
@@ -2286,8 +2303,7 @@ async function main() {
   assert.equal(filterCount(), undefined, "Clear all removes the filtered-customer count");
   // The popup filters the existing all-currency snapshot; it does not change
   // the default currency, top cards, or whole-contact selection/removal scope.
-  closeOptions();
-  showTab("home");
+  returnToFilteredHome();
   const currencyRichPeople = people.map((person) => {
     const afn = { ...person, currency: "AFN" };
     if (person.id === "a")
@@ -2387,7 +2403,7 @@ async function main() {
     group: ["g"],
   });
   render();
-  closeOptions();
+  returnToFilteredHome();
   assert.equal(homeSwipe().props.direction, "pay");
   assert.equal(homeSwipe().props.enabled, true);
   // The shared gesture resolves a repeated-side drag to "all" before calling Home.
@@ -2448,6 +2464,7 @@ async function main() {
     "USD credit status does not inherit an AFN excess",
   );
   assert.equal(options().props.amountSortAvailable, true);
+  returnToFilteredHome();
   assert.deepEqual(initialSummary().props.balances, fullCurrencyCards);
   assert.equal(
     initialSummary().props.people,
@@ -2474,6 +2491,7 @@ async function main() {
   );
   options().props.onChange({ ...options().props.preference, direction: "all" });
   render();
+  returnToFilteredHome();
   const beforeSelectionSwipe = homeSwipe().props.onDirectionChange;
   startFromContactMenu();
   const selectedCurrencyPreference = JSON.parse(metadata.get("customer_home:account-a:vault-a")!);
@@ -2548,6 +2566,7 @@ async function main() {
     "none",
     "unselected AFN cannot contribute a credit warning",
   );
+  returnToFilteredHome();
   assert.deepEqual(initialSummary().props.balances, fullCurrencyCards);
   assert.ok(
     homeNodes().some(
@@ -2617,6 +2636,7 @@ async function main() {
     .props.onPress();
   render();
   assert.deepEqual(options().props.preference, customerList.DEFAULT_CUSTOMER_LIST);
+  returnToFilteredHome();
   assert.deepEqual(initialSummary().props.balances, fullCurrencyCards);
   const unknownCreditPeople = currencyRichPeople.map((person) =>
     person.id === "c"
@@ -2653,9 +2673,7 @@ async function main() {
   render();
   enabledCurrencies = ["AFN"];
   scopedCreditPolicies.clear();
-  homeNodes()
-    .find((node) => node.type === "HomeFilterPopover")!
-    .props.onDismiss();
+  returnToFilteredHome();
   peopleByCurrency.delete("AFN");
   await reload();
   await flush();
@@ -2774,22 +2792,44 @@ async function main() {
   assert.equal(meshSubscriptions, 0, "Closed settings owns no peer listener");
   assert.equal(meshSnapshots, 0, "Closed settings reads no peer snapshot");
   showTab("home");
-  const settings = () =>
-    nodes(tree).find((n) => n.type === "ProfileSettingsSheet") ??
-    nodes(tree).find((n) => n.type === "ProfileSettingsSource")!;
-  const openSettings = () => showTab("profile");
+  const settings = () => homeNodes().find((n) => n.type === "ProfileSettingsSource")!;
+  const openSettings = () => {
+    assert.equal(settings().props.visible, false);
+    const before = navigations.length;
+    const open = profileButton()!.props.onPress;
+    open();
+    open();
+    render();
+    bar()!.props.onSelect("search");
+    render();
+    assert.deepEqual(
+      navigations.slice(before),
+      ["/profile"],
+      "A rapid double tap opens one Profile route",
+    );
+    assert.equal(settings().props.visible, true);
+    assert.equal(bar()?.props.active, "home", "Home stays selected behind the Profile route");
+    assert.equal(
+      homeNodes().some((n) => n.type === "ProfileSettingsSheet"),
+      false,
+    );
+  };
   const closeSettings = () => {
     settings().props.onDismiss();
     render();
+    assert.equal(settings().props.visible, false);
+    assert.equal(bar()?.props.active, "home");
   };
   sponsorPlacement = sponsorFixture;
   render();
   expectSponsorInteraction(true);
   openSettings();
   await flush();
-  assert.equal(settings().props.visible, true);
-  assert.equal(settings().props.embedded, true);
-  assert.equal(sponsorAd(), undefined);
+  expectSponsorInteraction(false);
+  homeFocused = false;
+  homeFocusEpoch++;
+  render();
+  assert.equal(settings().props.visible, true, "Profile stays visible while Home is blurred");
   assert.equal(meshImports, 1);
   assert.equal(meshSubscriptions, 1);
   assert.equal(meshListeners.size, 1);
@@ -2804,6 +2844,9 @@ async function main() {
   render();
   assert.equal(settings().props.activePeers, 9, "Open settings receives live peer status");
   closeSettings();
+  homeFocused = true;
+  homeFocusEpoch++;
+  await flush();
   expectSponsorInteraction(true);
   sponsorPlacement = null;
   render();
@@ -2856,11 +2899,18 @@ async function main() {
   assert.equal(meshListeners.size, 0);
   assert.equal(meshRemovals, 2);
   assert.equal(toolbar(), undefined);
-  assert.equal(toolbar(), undefined);
   for (const row of nodes(tree).filter((node) => node.type === "PersonRow"))
     assert.ok(!row.props.selecting, "Homepage rows have no selection checkboxes");
   const initialListReads = listRequests.length;
+  const retainedProfile = profileButton()!.props.onPress;
   showTab("search");
+  const beforeProfile = navigations.length;
+  retainedProfile();
+  assert.equal(
+    navigations.length,
+    beforeProfile,
+    "A stale Home header cannot open Profile from Search",
+  );
   const friendsBeforeSelection = friendsSection()!.props.onSelect;
   const qrBeforeSelection = qrAction();
   showTab("home");
@@ -2874,6 +2924,8 @@ async function main() {
     "Search actions expire on returning Home",
   );
   startFromContactMenu();
+  retainedProfile();
+  assert.equal(navigations.length, beforeProfile, "Selection blocks Profile navigation");
   expectFriendsUnavailable();
   friendsBeforeSelection(friend);
   assert.equal(

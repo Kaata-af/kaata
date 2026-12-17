@@ -43,13 +43,7 @@ const identity = compileUI("../../components/ProfileIdentity", {
   "./InitialAvatar": { InitialAvatar: "Avatar" },
 });
 
-function fixture({
-  rtl = false,
-  signedIn = true,
-  solo = false,
-  manageable = true,
-  embedded = false,
-} = {}) {
+function fixture({ rtl = false, signedIn = true, solo = false, manageable = true } = {}) {
   const hooks = uiHooks();
   let account: string | null = signedIn ? "account-a" : null;
   let vault: string | null = manageable ? "vault-a" : null;
@@ -58,8 +52,6 @@ function fixture({
   const actions: string[] = [];
   const props = {
     visible: true,
-    embedded,
-    bottomClearance: 92,
     localName: "Local shopkeeper",
     signedInUser: signedIn
       ? { id: "account-a", name: "Matee", email: "matee@example.invalid" }
@@ -108,7 +100,6 @@ function fixture({
       "expo-router": {
         useRouter: () => ({
           replace: (path: string) => actions.push(path),
-          push: (path: string) => actions.push("push " + path),
         }),
       },
       "../lib/db-tx": { getAccountIdSync: () => account, getActiveVaultIdSyncMaybe: () => vault },
@@ -176,13 +167,16 @@ for (const rtl of [false, true]) {
   assert.equal(flattenStyle(tree.props.style).flex, 1);
   const header = nodes(tree).find((node) => node.type === "ScreenHeader")!;
   assert.equal(header.props.title, "menu.title.profile");
-  assert.equal(header.props.backLabel, "common.close");
+  const back = nodes(settingsAtoms.ScreenHeader(header.props)).find(
+    (node) => node.type === "Pressable",
+  )!;
+  assert.equal(back.props.accessibilityLabel, "common.back");
   assert.equal(header.props.isRTL, rtl);
   const scroll = nodes(tree).find((node) => node.type === "ScrollView")!;
   assert.equal(flattenStyle(scroll.props.style).flex, 1);
   assert.equal(flattenStyle(scroll.props.style).minHeight, 0);
   assert.equal(flattenStyle(scroll.props.contentContainerStyle).paddingBottom, 24);
-  assert.equal(scroll.props.scrollIndicatorInsets, undefined, "Modal has no tab bar");
+  assert.equal(scroll.props.scrollIndicatorInsets, undefined, "The profile page has no tab bar");
   assert.equal(scroll.props.keyboardShouldPersistTaps, "handled");
   assert.ok(
     !nodes(scroll).includes(header),
@@ -271,6 +265,9 @@ for (const [label, expected] of [
   ["Kaata Gold", "/pro"],
   ["menu.thisKaata.settings", "manage"],
   ["menu.allKaatas.add", "add"],
+  ["menu.allKaatas.archived.view", "archived"],
+  ["Kaata 0", "close"],
+  ["Kaata 1", "vault-1"],
   ["notificationSettings.title", "/notification-settings"],
   ["backups.title", "/backups"],
 ] as const) {
@@ -279,6 +276,10 @@ for (const [label, expected] of [
   assert.ok(action, label);
   action.props.onPress();
   action.props.onPress();
+  form.shortcut("menu.help")!.props.onPress();
+  nodes(form.hooks.tree)
+    .find((node) => node.type === "Switch")!
+    .props.onValueChange(true);
   assert.deepEqual(form.actions, [expected], "a profile action runs immediately and once");
   form.hooks.unmount();
 }
@@ -289,7 +290,7 @@ for (const [label, expected] of [
   assert.deepEqual(
     form.actions,
     ["/profile-edit"],
-    "Edit replaces the modal with the profile form",
+    "Edit replaces the profile page with the profile form",
   );
   form.hooks.unmount();
 }
@@ -328,7 +329,7 @@ for (const invalidation of ["account", "vault", "live", "unmount"] as const) {
 }
 
 for (const rtl of [false, true]) {
-  const form = fixture({ rtl, embedded: true });
+  const form = fixture({ rtl });
   const name = rtl
     ? "فروشگاه مواد غذایی و لوازم خانگی بهار"
     : "Bahar Market and Household Supplies";
@@ -346,57 +347,37 @@ for (const rtl of [false, true]) {
 }
 
 for (const [label, expected] of [
-  ["person.sheet.edit", "push /profile-edit"],
-  ["peopleQr.myCode", "push /people/qr"],
-  ["menu.help", "push /guide"],
-  ["menu.account.signIn.choose", "push /sign-in"],
+  ["person.sheet.edit", "/profile-edit"],
+  ["peopleQr.myCode", "/people/qr"],
+  ["menu.help", "/guide"],
 ] as const) {
-  const signIn = label === "menu.account.signIn.choose";
-  const form = fixture({ embedded: true, signedIn: !signIn });
-  assert.equal(form.hooks.tree.type, "ScrollView", "embedded mode leaves the safe areas to Home");
-  assert.equal(flattenStyle(form.hooks.tree.props.contentContainerStyle).paddingBottom, 116);
-  assert.equal(form.hooks.tree.props.scrollIndicatorInsets.bottom, 92);
-  assert.ok(!nodes(form.hooks.tree).some((node) => node.type === "ScreenHeader"));
-  const action = signIn ? form.row(label) : form.shortcut(label)!;
-  if (!signIn) {
-    assert.equal(action.props.accessibilityRole, "button");
-    assert.ok(flattenStyle(action.props.style({ pressed: false })).minHeight >= 44);
-  }
+  const form = fixture();
+  const action = form.shortcut(label)!;
+  assert.equal(action.props.accessibilityRole, "button");
+  assert.ok(flattenStyle(action.props.style({ pressed: false })).minHeight >= 44);
+  const retained = form.row("backups.title").props.onPress;
   action.props.onPress();
   action.props.onPress();
   assert.deepEqual(form.actions, [expected]);
   form.props.visible = false;
-  const covered = form.render();
-  assert.equal(covered.type, "ScrollView", "The outgoing Profile keeps its layout during the push");
-  assert.equal(flattenStyle(covered.props.style).flex, 1);
-  assert.equal(covered.props.pointerEvents, "none");
-  assert.equal(covered.props.accessibilityElementsHidden, true);
-  assert.equal(covered.props.importantForAccessibility, "no-hide-descendants");
-  form.row("backups.title").props.onPress();
-  assert.deepEqual(form.actions, [expected], "Covered settings cannot launch another screen");
+  assert.equal(form.render(), null);
+  retained();
+  assert.deepEqual(form.actions, [expected], "Hidden settings cannot launch another screen");
   form.props.visible = true;
-  const returned = form.render();
-  assert.equal(returned.type, covered.type);
-  assert.equal(returned.props.pointerEvents, "auto");
-  assert.equal(returned.props.accessibilityElementsHidden, false);
-  assert.equal(returned.props.importantForAccessibility, "auto");
-  action.props.onPress();
+  form.render();
+  retained();
   assert.deepEqual(form.actions, [expected], "stale actions cannot navigate after refocus");
   form.row("backups.title").props.onPress();
-  assert.deepEqual(
-    form.actions,
-    [expected, "push /backups"],
-    "new presentation accepts navigation",
-  );
+  assert.deepEqual(form.actions, [expected, "/backups"], "new presentation accepts navigation");
   form.hooks.unmount();
 }
 for (const signedIn of [true, false]) {
-  const form = fixture({ signedIn, embedded: true });
+  const form = fixture({ signedIn });
   const edit = form.shortcut("person.sheet.edit")!;
   assert.equal(edit.props.accessibilityHint, "account.profile.edit");
   assert.equal(form.row("menu.account.settings").props.hint, "menu.account.settings.hint");
   edit.props.onPress();
-  assert.deepEqual(form.actions, ["push /profile-edit"], "Both local and cloud profiles can edit");
+  assert.deepEqual(form.actions, ["/profile-edit"], "Both local and cloud profiles can edit");
   const hero = nodes(form.hooks.tree).find((node) => node.type === identity.ProfileIdentity)!;
   assert.equal(hero.props.name, signedIn ? "Matee" : "Local shopkeeper");
   assert.equal(
@@ -580,25 +561,20 @@ for (const invalidation of ["scope", "source", "unmount"] as const) {
   form.hooks.unmount();
 }
 
-async function embeddedConfirmation() {
-  const form = fixture({ embedded: true });
+{
+  const form = fixture();
   const signOut = form.row("menu.account.signOut").props.onPress;
+  form.setScope("account-b", "vault-b");
+  form.render();
+  form.setScope("account-a", "vault-a");
+  form.render();
   signOut();
-  signOut();
-  assert.deepEqual(form.actions, ["sign-out"], "Confirmation cannot open twice in one frame");
-  await Promise.resolve();
-  form.row("menu.account.settings").props.onPress();
-  assert.deepEqual(form.actions, ["sign-out", "account"], "Cancelling leaves the tab usable");
+  assert.deepEqual(form.actions, [], "An old sign-out tap stays stale after returning to a Kaata");
+  form.row("menu.account.signOut").props.onPress();
+  assert.deepEqual(form.actions, ["sign-out"]);
   form.hooks.unmount();
 }
 
-embeddedConfirmation()
-  .then(() => {
-    console.log(
-      "PASS profile: grouped settings across auth/RTL/conditional sections, modal and embedded navigation, identity fallbacks, live scoped bridge, bounded bootstrap and stale-action protection",
-    );
-  })
-  .catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
-  });
+console.log(
+  "PASS profile: grouped settings across auth/RTL/conditional sections, stack navigation, identity fallbacks, live scoped bridge, bounded bootstrap and stale-action protection",
+);

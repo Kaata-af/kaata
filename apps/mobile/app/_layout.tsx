@@ -1026,7 +1026,7 @@ function RootLayoutContent() {
                       options={{ presentation: Platform.OS === "ios" ? "card" : "fullScreenModal" }}
                     />
                     <Stack.Screen name="people/qr" options={{ presentation: "fullScreenModal" }} />
-                    <Stack.Screen name="profile" options={{ presentation: "modal" }} />
+                    <Stack.Screen name="profile" />
                     <Stack.Screen name="promote" options={{ presentation: "modal" }} />
                     <Stack.Screen name="search" options={{ presentation: "modal" }} />
                     <Stack.Screen name="transactions" />

@@ -3,30 +3,14 @@ import { SHEET_BLUR_METHOD } from "../blur";
 import { colors } from "../colors";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 
-const tabs = [
-  "home",
-  "search",
-  "add",
-  "transactions",
-  "dashboard",
-  "notifications",
-  "profile",
-] as const;
+const tabs = ["home", "search", "add", "transactions", "dashboard", "notifications"] as const;
 type Tab = (typeof tabs)[number];
 const labels = {
-  en: ["Home", "Search", "Add", "Cash book", "Dashboard", "Notifications", "Profile"],
-  fa: ["خانه", "جستجو", "افزودن", "دفتر نقدی", "داشبورد", "اعلان‌ها", "پروفایل"],
-  ps: ["کور", "لټون", "زیاتول", "د نغدو کتاب", "ډشبورډ", "خبرتیاوې", "پروفایل"],
+  en: ["Home", "Search", "Add", "Cash book", "Dashboard", "Notifications"],
+  fa: ["خانه", "جستجو", "افزودن", "دفتر نقدی", "داشبورد", "اعلان‌ها"],
+  ps: ["کور", "لټون", "زیاتول", "د نغدو کتاب", "ډشبورډ", "خبرتیاوې"],
 };
-const icons = [
-  "home",
-  "search",
-  "add-circle",
-  "wallet",
-  "stats-chart",
-  "notifications",
-  "person-circle",
-];
+const icons = ["home", "search", "add-circle", "wallet", "stats-chart", "notifications"];
 
 function fixture({
   locale = "en" as keyof typeof labels,
@@ -61,7 +45,6 @@ function fixture({
       Text: "Text",
       useWindowDimensions: () => window,
       Pressable: "Pressable",
-      Image: "Image",
       Platform: { OS: os, Version: version },
       StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 },
       Animated: {
@@ -92,7 +75,6 @@ function fixture({
       useIsRTL: () => rtl,
     },
     "../lib/i18n": { getLocale: () => locale },
-    "./InitialAvatar": { InitialAvatar: "Avatar" },
     "./SheetBackdrop": {
       useSheetMotionPreference: () => preferences.reducedMotion,
       useSheetTransparencyPreference: () => preferences.opaque,
@@ -107,8 +89,6 @@ function fixture({
     showTransactions: true,
     notificationCount: undefined as number | undefined,
     bottomInset: 28,
-    picture: "",
-    profileName: "",
     blurTarget: { current: null as object | null },
   };
   const render = () => hooks.render(() => HomeTabBar(props));
@@ -206,7 +186,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
       f.items().map((n) => n.props.testID),
       keys.map((key) => "home-tab-" + key),
     );
-    if (!showTransactions || !showDashboard) expectSelection(keys.length - 1); // Profile stays selected after an access change.
+    if (!showTransactions || !showDashboard) expectSelection(keys.length - 1); // Notifications stays selected after an access change.
     for (const [index, key] of keys.entries()) {
       f.items()[index].props.onPress();
       f.render();
@@ -236,23 +216,63 @@ for (const locale of ["en", "fa", "ps"] as const) {
   assert.equal(f.animations.started, started, "Reduce Motion moves the selection immediately");
   assert.equal(f.animations.stopped, started, "All previous animations were stopped");
 
-  const profile = () => f.items().at(-1)!.props.children;
-  f.props.profileName = " samira";
-  f.props.picture = "http://example.test/self.png";
-  f.render();
-  assert.equal(profile().type, "Avatar", "Untrusted URLs fall back to the profile initial");
-  f.props.picture = "https://example.test/self.png";
-  f.render();
-  assert.equal(profile().type, "Image");
-  profile().props.onError();
-  f.render();
-  assert.equal(profile().type, "Avatar");
-  assert.equal(profile().props.label, "S");
-  f.props.picture = "https://example.test/updated.png";
-  f.render();
-  assert.equal(profile().props.source.uri, f.props.picture);
-  assert.equal(f.items().at(-1)!.props.accessibilityLabel, labels[locale].at(-1));
   f.unmount();
+}
+
+{
+  const hooks = uiHooks();
+  const { HomeProfileButton } = compileUI("../../components/HomeProfileButton", {
+    react: hooks.react,
+    "react/jsx-runtime": { jsx },
+    "react-native": {
+      Image: "Image",
+      Pressable: "Pressable",
+      StyleSheet: { create: (value: unknown) => value },
+    },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "../lib/colors": { colors },
+    "../lib/i18n": { t: String },
+    "../lib/tokens": compileUI("../tokens", {
+      "./fonts": { fonts: {}, monoLineHeight: Number, sansLineHeight: Number },
+    }),
+    "./InitialAvatar": { InitialAvatar: "Avatar" },
+  });
+  let presses = 0;
+  const render = (profileName?: string | null, picture?: string | null) => {
+    const { props } = hooks.render(() =>
+      HomeProfileButton({ profileName, picture, onPress: () => presses++ }),
+    );
+    assert.equal(props.testID, "home-profile");
+    assert.equal(props.accessibilityRole, "button");
+    assert.equal(props.accessibilityLabel, "menu.title.profile");
+    const style = flattenStyle(props.style({ pressed: false }));
+    assert.equal(style.width, 44);
+    assert.equal(style.height, 44);
+    return props.children;
+  };
+  assert.equal(render().props.name, "person-circle-outline");
+  assert.equal(render("   ", null).props.size, 36);
+  const fallback = render(" samira", "http://example.test/self.png");
+  assert.equal(fallback.type, "Avatar", "Untrusted URLs fall back to the profile initial");
+  assert.equal(fallback.props.label, "S");
+  assert.equal(fallback.props.size, 36);
+  const url = "https://example.test/self.png";
+  const photo = render(" سمیرا", url);
+  assert.equal(photo.type, "Image");
+  assert.equal(photo.props.source.uri, url);
+  assert.equal(photo.props.accessible, false);
+  assert.equal(photo.props.style.width, 36);
+  assert.equal(photo.props.style.height, 36);
+  assert.equal(photo.props.style.borderRadius, 18);
+  photo.props.onError();
+  assert.equal(render(" سمیرا", url).props.label, "س");
+  assert.equal(render(null, url).props.name, "person-circle-outline");
+  const updated = "https://example.test/updated.png";
+  assert.equal(render("زیبا", updated).props.source.uri, updated);
+  hooks.tree.props.onPress();
+  assert.equal(presses, 1);
+  assert.equal(render(null, null).props.name, "person-circle-outline");
+  hooks.unmount();
 }
 
 for (const os of ["ios", "android"])
@@ -296,7 +316,7 @@ for (const os of ["ios", "android"])
       );
     }
     f.props.notificationCount = 150;
-    for (const width of [320, 341, 342, 360, 390, 620]) {
+    for (const width of [280, 297, 298, 320, 360, 390, 620]) {
       for (const showDashboard of [true, false])
         for (const showTransactions of [true, false]) {
           Object.assign(f.props, { showDashboard, showTransactions });
@@ -306,7 +326,7 @@ for (const os of ["ios", "android"])
           );
           const center =
             selection.left + selection.transform[0].translateX.read() + selection.width / 2;
-          const distanceFromEnd = (1.5 * rail) / f.items().length;
+          const distanceFromEnd = rail / (2 * f.items().length);
           assert.ok(Math.abs(center - (rtl ? distanceFromEnd : rail - distanceFromEnd)) < 0.01);
           assert.equal(f.props.active, "notifications");
         }
@@ -343,5 +363,5 @@ older.props.blurTarget.current = {};
 older.expectSolid();
 
 console.log(
-  "Home tab bar passed for English, Dari and Pashto, native glass, blur and accessibility fallbacks",
+  "Home tabs and profile passed for English, Dari and Pashto, native glass, blur and accessibility fallbacks",
 );

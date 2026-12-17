@@ -42,6 +42,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 import { AddPage } from "../components/AddPage";
+import { HomeProfileButton } from "../components/HomeProfileButton";
 import { HomeTabBar, homeTabClearance, homeTabCopy, type HomeTab } from "../components/HomeTabBar";
 import { DashboardPage } from "./summary";
 import { CashBookPage } from "../components/CashBookPage";
@@ -72,11 +73,7 @@ import {
   personCurrencyRows,
   selectedPeopleByCurrency,
 } from "../lib/multi-currency-view";
-import {
-  ProfileSettingsSheet,
-  type ProfileSettingsProps,
-  type VaultListItem,
-} from "../components/ProfileSettingsSheet";
+import type { ProfileSettingsProps, VaultListItem } from "../components/ProfileSettingsSheet";
 import { ProfileSettingsSource } from "../lib/profile-settings-context";
 import { ToastHost, useToast } from "../components/Toast";
 import { UpdateBanner } from "../components/UpdateBanner";
@@ -334,17 +331,16 @@ export default function HomeScreen() {
   }, []);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  // A direct /profile link still presents the native settings modal.
   const [settingsVisible, setSettingsVisible] = useState(false);
-  const showingSettings = settingsVisible || (focused && tab === "profile");
+  const profileSwitch = useRef<{
+    account: string | null;
+    from: string | null;
+    to: string;
+  } | null>(null);
+  const applyProfileSwitch = useRef<() => void>(() => {});
   const inbox = useNotificationInbox();
   const profileOpening = useRef(false);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
-  // Phase 7 D-TOP-LEFT-SWITCHER — VaultPickerSheet opens on shop-name tap
-  // in the header. Mutually exclusive with menuVisible + profileMenuVisible
-  // (the same Android Modal-stacking trap that BottomSheet's 220ms defer
-  // guards against, but here we prevent it by ensuring only one sheet is
-  // ever asked to render at a time).
   const [vaultPickerVisible, setVaultPickerVisible] = useState(false);
   // Carry a tab across a deliberate picker change only. External book changes
   // (including a different login or a cross-book customer link) reset to Home.
@@ -802,6 +798,13 @@ export default function HomeScreen() {
     }, [activeVaultId, load, router]),
   );
 
+  const openProfile = useCallback(() => {
+    if (profileOpening.current) return;
+    profileOpening.current = true;
+    setSettingsVisible(true);
+    router.push("/profile");
+  }, [router]);
+
   // The existing notification intent also bootstraps a cold /profile link.
   // Consume it only after Home has published its real current-scope actions.
   useEffect(() => {
@@ -813,16 +816,14 @@ export default function HomeScreen() {
       profileOpening.current
     )
       return;
-    profileOpening.current = true;
     router.setParams({ menu: undefined });
-    setSettingsVisible(true);
-    router.push("/profile");
-  }, [params.menu, loaded, activeAccountId, activeVaultId, router]);
+    openProfile();
+  }, [params.menu, loaded, activeAccountId, activeVaultId, router, openProfile]);
 
   // Phase 6: subscribe to mesh status changes so the Sync toggle's
   // subtitle reflects live peer count only while its settings sheet is open.
   useEffect(() => {
-    if (!showingSettings) {
+    if (!settingsVisible) {
       setMeshActivePeers(0);
       return;
     }
@@ -847,7 +848,7 @@ export default function HomeScreen() {
       cancelled = true;
       if (unsub) unsub();
     };
-  }, [showingSettings]);
+  }, [settingsVisible]);
 
   useFocusEffect(
     useCallback(() => {
@@ -1088,6 +1089,7 @@ export default function HomeScreen() {
       friendsOpening.current = false;
       dismissingSearchKeyboard.current = false;
       selectionOwnerActive.current = true;
+      applyProfileSwitch.current();
       return () => {
         setKeyboardShown(false);
         setSearchFocused(false);
@@ -2030,8 +2032,8 @@ export default function HomeScreen() {
       </View>
     ) : null;
 
-  const filtersVisible = filtersExpanded && currentPeopleScope && currentVaultScope;
-  const friendsDisabled =
+  const filtersVisible = searching && filtersExpanded && currentPeopleScope && currentVaultScope;
+  const headerActionsDisabled =
     selecting ||
     selectionBusy ||
     confirmRemoveIds !== null ||
@@ -2046,8 +2048,11 @@ export default function HomeScreen() {
     signOutConfirm ||
     signingOut ||
     !!forceUpdate;
-  const friendsInteraction = useRef({ accountId: friendsAccountId, disabled: friendsDisabled });
-  friendsInteraction.current = { accountId: friendsAccountId, disabled: friendsDisabled };
+  const headerInteraction = useRef({
+    accountId: friendsAccountId,
+    disabled: headerActionsDisabled,
+  });
+  headerInteraction.current = { accountId: friendsAccountId, disabled: headerActionsDisabled };
   const openFriendDestination = (accountId?: string) => {
     if (
       !mounted.current ||
@@ -2056,8 +2061,8 @@ export default function HomeScreen() {
       friendsOpening.current ||
       !friendsAccountId ||
       friendsAccountId !== getSessionAccountIdSync() ||
-      friendsInteraction.current.accountId !== friendsAccountId ||
-      friendsInteraction.current.disabled
+      headerInteraction.current.accountId !== friendsAccountId ||
+      headerInteraction.current.disabled
     )
       return;
     friendsOpening.current = true;
@@ -2075,7 +2080,7 @@ export default function HomeScreen() {
       <HomeFriendsSection
         query={customerQuery}
         enabled={loaded && !forceUpdate}
-        disabled={friendsDisabled}
+        disabled={headerActionsDisabled}
         directoryMatches={directoryFriends}
         onSelect={(person) => openFriendDestination(person.account_id)}
       />
@@ -2159,6 +2164,17 @@ export default function HomeScreen() {
         picked.current = null;
     }
   };
+  // On Android the route can report focus before the focus listener runs.
+  // Consume the choice once both the listener and the profile action have run.
+  applyProfileSwitch.current = () => {
+    const choice = profileSwitch.current;
+    if (!choice || !selectionOwnerActive.current) return;
+    profileSwitch.current = null;
+    if (choice.account === activeAccountId && choice.from === activeVaultId) {
+      void switchKaata(choice.to);
+    }
+  };
+
   const profileProps: ProfileSettingsProps = {
     visible: settingsVisible,
     signedInUser: sessionUser,
@@ -2176,7 +2192,10 @@ export default function HomeScreen() {
       setSettingsVisible(false);
     },
     onSignOut: () => setSignOutConfirm(true),
-    onSelectVault: switchKaata,
+    onSelectVault: (to) => {
+      profileSwitch.current = { account: activeAccountId, from: activeVaultId, to };
+      applyProfileSwitch.current();
+    },
     onAddVault: () => router.push("/vault/new"),
     onManageCurrentKaata: () => router.push("/vault/settings"),
     onOpenAccount: () => router.push("/account"),
@@ -2344,7 +2363,7 @@ export default function HomeScreen() {
       !isHomeScopeCurrent() ||
       tabRef.current !== tab ||
       vaultPickerVisible ||
-      settingsVisible ||
+      profileOpening.current ||
       selectionBusyRef.current ||
       filtersExpandedRef.current ||
       homeInteraction.current.confirming ||
@@ -2376,6 +2395,7 @@ export default function HomeScreen() {
         if (
           !isHomeScopeCurrent() ||
           tabRef.current !== tab ||
+          profileOpening.current ||
           selectionBusyRef.current ||
           filtersExpandedRef.current ||
           homeInteraction.current.confirming ||
@@ -2411,7 +2431,18 @@ export default function HomeScreen() {
       {kaataName}
     </Text>
   ) : null;
-  const pageHeading = (label: string, action?: ReactNode, badge?: ReactNode) => (
+  const pageHeading = (
+    label: string,
+    {
+      badge,
+      beforeSwitcher,
+      afterSwitcher,
+    }: {
+      badge?: ReactNode;
+      beforeSwitcher?: ReactNode;
+      afterSwitcher?: ReactNode;
+    } = {},
+  ) => (
     <View style={[styles.header, rowDir(isRTL)]} testID="kaata-page-header">
       <Text
         accessibilityRole="header"
@@ -2423,8 +2454,9 @@ export default function HomeScreen() {
       </Text>
       {badge}
       <View style={{ flex: 1 }} pointerEvents="none" />
-      {action}
+      {beforeSwitcher}
       {kaataSwitcher}
+      {afterSwitcher}
     </View>
   );
   const directory =
@@ -2468,10 +2500,7 @@ export default function HomeScreen() {
         accessibilityElementsHidden={filtersVisible}
         importantForAccessibility={filtersVisible ? "no-hide-descendants" : "auto"}
       >
-        <SafeAreaView
-          style={[styles.container, tab === "profile" && styles.profilePage]}
-          edges={["top", "left", "right"]}
-        >
+        <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
           {/* The inner blur target excludes the glass itself. The outer one
               still covers the whole page and dock while filters are open. */}
           <BlurTargetView ref={tabBlurTargetRef} collapsable={false} style={styles.body}>
@@ -2483,18 +2512,6 @@ export default function HomeScreen() {
                 </>
               ) : !ready || (tab === "transactions" && canAccessTransactions === null) ? (
                 <ActivityIndicator color={colors.textDefault} style={styles.body} />
-              ) : tab === "profile" ? (
-                <>
-                  {pageHeading(labels.profile)}
-                  <ProfileSettingsSheet
-                    {...profileProps}
-                    bottomClearance={bottomClearance}
-                    embedded
-                    visible={focused && !settingsVisible}
-                    onDismiss={() => selectTab("home")}
-                    onNavigate={(path) => router.push(path)}
-                  />
-                </>
               ) : tab === "transactions" ? (
                 showTransactions ? (
                   <CashBookPage
@@ -2556,21 +2573,20 @@ export default function HomeScreen() {
               <>
                 {searching ? (
                   <View testID="search-page">
-                    {pageHeading(
-                      labels.search,
-                      friendsAccountId ? (
+                    {pageHeading(labels.search, {
+                      beforeSwitcher: friendsAccountId ? (
                         <Pressable
                           testID="search-qr"
                           accessibilityRole="button"
                           accessibilityLabel={t("peopleQr.title")}
                           onPress={() => openFriendDestination()}
-                          disabled={friendsDisabled}
+                          disabled={headerActionsDisabled}
                           style={styles.scanButton}
                         >
                           <Ionicons name="qr-code-outline" size={22} color={colors.textDefault} />
                         </Pressable>
                       ) : null,
-                    )}
+                    })}
                     {canSearchAcross && (
                       <SearchScope
                         all={allKaatas}
@@ -2596,18 +2612,37 @@ export default function HomeScreen() {
                   </View>
                 ) : (
                   <>
-                    {pageHeading(
-                      t("home.title"),
-                      activeVaultId && loaded ? filterButton : null,
-                      caps.resolved && caps.role === "viewer" && currentVaultScope ? (
-                        <View style={styles.readOnlyBadge}>
-                          <Ionicons name="eye-outline" size={12} color={colors.textSubtle} />
-                          <Text style={styles.readOnlyBadgeText}>
-                            {t("vaultSettings.role.viewer")}
-                          </Text>
-                        </View>
+                    {pageHeading(t("home.title"), {
+                      afterSwitcher: ready ? (
+                        <HomeProfileButton
+                          picture={sessionUser?.picture_url}
+                          profileName={sessionUser?.name || sessionUser?.email || self?.name}
+                          disabled={headerActionsDisabled}
+                          onPress={() => {
+                            if (
+                              !isHomeScopeCurrent() ||
+                              tabRef.current !== "home" ||
+                              headerInteraction.current.disabled ||
+                              picked.current ||
+                              profileOpening.current
+                            )
+                              return;
+                            cancelStoreReview();
+                            lastBackPressRef.current = 0;
+                            openProfile();
+                          }}
+                        />
                       ) : null,
-                    )}
+                      badge:
+                        caps.resolved && caps.role === "viewer" && currentVaultScope ? (
+                          <View style={styles.readOnlyBadge}>
+                            <Ionicons name="eye-outline" size={12} color={colors.textSubtle} />
+                            <Text style={styles.readOnlyBadgeText}>
+                              {t("vaultSettings.role.viewer")}
+                            </Text>
+                          </View>
+                        ) : null,
+                    })}
 
                     <UpdateBanner
                       welcomeGuidance={
@@ -2927,8 +2962,6 @@ export default function HomeScreen() {
                 showDashboard={fullBook}
                 showTransactions={showTransactions}
                 onSelect={selectTab}
-                picture={ready ? sessionUser?.picture_url : null}
-                profileName={ready ? sessionUser?.name || sessionUser?.email || self?.name : null}
                 bottomInset={insets.bottom}
                 blurTarget={tabBlurTargetRef}
               />
@@ -2948,7 +2981,7 @@ export default function HomeScreen() {
         </SafeAreaView>
       </BlurTargetView>
       <HomeFilterPopover
-        below={!searching}
+        below={false}
         visible={filtersVisible}
         contextKey={homeScrollScope}
         anchor={filterAnchor}
@@ -2987,7 +3020,9 @@ export default function HomeScreen() {
       />
 
       <ConfirmDialog
-        visible={!!missingBooks && !friendsDisabled && missingBooks.accountId === activeAccountId}
+        visible={
+          !!missingBooks && !headerActionsDisabled && missingBooks.accountId === activeAccountId
+        }
         title={t("home.missingBooksTitle")}
         description={t("home.missingBooksDescription", { count: missingBooks?.count ?? 0 })}
         confirmLabel={t("home.downloadBooks")}
@@ -3672,7 +3707,6 @@ const styles = StyleSheet.create({
   },
   tabDock: { position: "absolute", bottom: 0 },
   searchDock: { flexShrink: 0 },
-  profilePage: { backgroundColor: colors.bgMuted },
   scanButton: { minWidth: 44, height: 44, alignItems: "center", justifyContent: "center" },
   noBookSearch: { flexGrow: 1, paddingBottom: 24 },
   inlineControls: { marginHorizontal: 16, marginBottom: 12 },

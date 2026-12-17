@@ -4,7 +4,6 @@ import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from "ex
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Animated,
-  Image,
   Platform,
   Pressable,
   StyleSheet,
@@ -18,18 +17,9 @@ import { colors } from "../lib/colors";
 import { rowDir, useIsRTL } from "../lib/direction";
 import { fonts, monoLineHeight } from "../lib/fonts";
 import { getLocale } from "../lib/i18n";
-import { InitialAvatar } from "./InitialAvatar";
 import { useSheetMotionPreference, useSheetTransparencyPreference } from "./SheetBackdrop";
 
-const tabs = [
-  "home",
-  "search",
-  "add",
-  "transactions",
-  "dashboard",
-  "notifications",
-  "profile",
-] as const;
+const tabs = ["home", "search", "add", "transactions", "dashboard", "notifications"] as const;
 export type HomeTab = (typeof tabs)[number];
 
 export const homeTabCopy = {
@@ -40,7 +30,6 @@ export const homeTabCopy = {
     transactions: "Cash book",
     dashboard: "Dashboard",
     notifications: "Notifications",
-    profile: "Profile",
   },
   fa: {
     home: "خانه",
@@ -49,7 +38,6 @@ export const homeTabCopy = {
     transactions: "دفتر نقدی",
     dashboard: "داشبورد",
     notifications: "اعلان‌ها",
-    profile: "پروفایل",
   },
   ps: {
     home: "کور",
@@ -58,7 +46,6 @@ export const homeTabCopy = {
     transactions: "د نغدو کتاب",
     dashboard: "ډشبورډ",
     notifications: "خبرتیاوې",
-    profile: "پروفایل",
   },
 };
 
@@ -69,7 +56,6 @@ const glyphs = {
   transactions: ["wallet-outline", "wallet"],
   dashboard: ["stats-chart-outline", "stats-chart"],
   notifications: ["notifications-outline", "notifications"],
-  profile: ["person-circle-outline", "person-circle"],
 } as const;
 
 type Props = {
@@ -78,8 +64,6 @@ type Props = {
   showDashboard: boolean;
   showTransactions: boolean;
   notificationCount?: number;
-  picture?: string | null;
-  profileName?: string | null;
   bottomInset?: number;
   blurTarget?: RefObject<ViewInstance | null>;
 };
@@ -134,8 +118,6 @@ export function HomeTabBar({
   showDashboard,
   showTransactions,
   notificationCount = 0,
-  picture,
-  profileName,
   bottomInset = 0,
   blurTarget,
 }: Props) {
@@ -146,8 +128,7 @@ export function HomeTabBar({
   const visible = tabs.filter(
     (tab) => (tab !== "dashboard" || showDashboard) && (tab !== "transactions" || showTransactions),
   );
-  // At 320pt, seven 44pt targets leave just 6pt on either side. Inset
-  // the moving highlight instead of shrinking or overlapping hit areas.
+  // On narrow screens, inset the highlight to preserve the 44pt tap targets.
   const compact = width < minTabWidth * visible.length + 2 * (wideGutter + inset);
   const highlightInset = compact ? 3 : 0;
   const count =
@@ -157,9 +138,6 @@ export function HomeTabBar({
   const previous = useRef({ index, rtl, showDashboard, showTransactions });
   const [position] = useState(() => new Animated.Value(index));
   const [railWidth, setRailWidth] = useState(0);
-  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
-  const photo = picture && /^https:\/\//i.test(picture) && picture !== failedPhoto ? picture : null;
-  const initial = Array.from(profileName?.trim() || "")[0]?.toUpperCase();
 
   useLayoutEffect(() => {
     // Language and permission changes rearrange the rail under the current tab.
@@ -249,16 +227,7 @@ export function HomeTabBar({
                   pressed && s.pressed,
                 ]}
               >
-                {tab === "profile" && photo ? (
-                  <Image
-                    source={{ uri: photo }}
-                    accessibilityIgnoresInvertColors
-                    onError={() => setFailedPhoto(photo)}
-                    style={s.photo}
-                  />
-                ) : tab === "profile" && initial ? (
-                  <InitialAvatar size={28} label={initial} backgroundColor={colors.borderDefault} />
-                ) : hasBadge ? (
+                {hasBadge ? (
                   <View pointerEvents="none" style={s.bell}>
                     {icon}
                     <View
@@ -347,5 +316,4 @@ const s = StyleSheet.create({
     writingDirection: "ltr",
   },
   pressed: { opacity: 0.55 },
-  photo: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.bgSubtle },
 });

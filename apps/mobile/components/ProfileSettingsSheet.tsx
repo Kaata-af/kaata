@@ -32,11 +32,8 @@ export type VaultListItem = {
 };
 
 export type ProfileSettingsProps = {
-  /** Controls interactions and subscriptions. Embedded content also draws during stack transitions. */
+  /** Controls the profile route's content and subscriptions. */
   visible: boolean;
-  /** Home already owns the safe areas, header and tab bar. */
-  embedded?: boolean;
-  bottomClearance?: number;
   localName?: string | null;
 
   // Identity
@@ -90,7 +87,7 @@ export type ProfileSettingsProps = {
   ) => void;
 };
 
-/** Shared between Home’s profile tab and the native /profile route. */
+/** The native /profile route receives live account and Kaata actions from Home. */
 export function ProfileSettingsSheet(props: ProfileSettingsProps) {
   const pro = usePro();
   useEffect(() => {
@@ -100,14 +97,16 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
   const router = useRouter();
   const actionQueued = useRef(false);
   const latest = useRef(props);
-  latest.current = props;
   const mounted = useRef(true);
-  const previousVisible = useRef(props.visible);
   const presentation = useRef(0);
-  if (previousVisible.current !== props.visible) {
-    previousVisible.current = props.visible;
-    if (props.visible) presentation.current++;
+  if (
+    latest.current.visible !== props.visible ||
+    latest.current.activeAccountId !== props.activeAccountId ||
+    latest.current.activeVaultId !== props.activeVaultId
+  ) {
+    presentation.current++;
   }
+  latest.current = props;
   const currentPresentation = presentation.current;
   useEffect(() => {
     mounted.current = true;
@@ -121,38 +120,30 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
       Keyboard.dismiss();
       actionQueued.current = false;
     }
-  }, [props.visible]);
+  }, [props.visible, props.activeAccountId, props.activeVaultId]);
 
   function current() {
     return (
       mounted.current &&
+      !actionQueued.current &&
       latest.current.visible &&
       presentation.current === currentPresentation &&
-      latest.current.activeAccountId === props.activeAccountId &&
-      latest.current.activeVaultId === props.activeVaultId &&
       getAccountIdSync() === props.activeAccountId &&
       getActiveVaultIdSyncMaybe() === props.activeVaultId
     );
   }
 
-  // Navigation claims this presentation until the route loses focus. The
-  // embedded tab can also open a confirmation or change books in place.
-  function chained(action: () => void, inPlace = false) {
+  // Only one action can dismiss or replace this presentation.
+  function chained(action: () => void) {
     return () => {
-      if (!current() || actionQueued.current) return;
+      if (!current()) return;
       actionQueued.current = true;
-      const result = action();
-      if (props.embedded && inPlace) {
-        void Promise.resolve(result).finally(() => {
-          if (presentation.current === currentPresentation) actionQueued.current = false;
-        });
-      }
+      action();
     };
   }
 
   const navigate: NonNullable<ProfileSettingsProps["onNavigate"]> = (path) => {
     if (props.onNavigate) props.onNavigate(path);
-    else if (props.embedded) router.push(path);
     else router.replace(path);
   };
 
@@ -161,9 +152,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
   const activeVault = activeVaults.find((v) => v.id === props.activeVaultId);
   const archivedCount = props.archivedCount ?? 0;
 
-  // A native push blurs Profile before it finishes drawing the outgoing page.
-  // Keep the embedded scroll view and its position for both push and pop.
-  if (!props.visible && !props.embedded) return null;
+  if (!props.visible) return null;
 
   const user = props.signedInUser;
   const contact = user?.email?.trim() || user?.phone?.trim() || user?.username?.trim();
@@ -192,23 +181,13 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
     );
   }
 
-  const bottomClearance = props.embedded ? (props.bottomClearance ?? 0) : 0;
   const content = (
     <ScrollView
       style={profileStyles.scroll}
-      pointerEvents={props.visible ? "auto" : "none"}
-      accessibilityElementsHidden={!props.visible}
-      importantForAccessibility={props.visible ? "auto" : "no-hide-descendants"}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      contentContainerStyle={[
-        profileStyles.content,
-        bottomClearance > 0 && {
-          paddingBottom: profileStyles.content.paddingBottom + bottomClearance,
-        },
-      ]}
-      scrollIndicatorInsets={props.embedded ? { bottom: bottomClearance } : undefined}
+      contentContainerStyle={profileStyles.content}
     >
       <ProfileIdentity
         name={name}
@@ -318,9 +297,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
                     trailing={v.currency ? getCurrencySymbol(v.currency) : undefined}
                     bold={isActive}
                     onPress={
-                      isActive
-                        ? chained(props.onDismiss, true)
-                        : chained(() => props.onSelectVault(v.id), true)
+                      isActive ? chained(props.onDismiss) : chained(() => props.onSelectVault(v.id))
                     }
                     isRTL={isRTL}
                   />
@@ -417,7 +394,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
           <NavRow
             icon="log-out-outline"
             label={t("menu.account.signOut")}
-            onPress={chained(props.onSignOut, true)}
+            onPress={chained(props.onSignOut)}
             isRTL={isRTL}
             danger
             isLast
@@ -427,14 +404,12 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps) {
     </ScrollView>
   );
 
-  if (props.embedded) return content;
   return (
     <SafeAreaView style={styles.screen} onAccessibilityEscape={chained(props.onDismiss)}>
       <ScreenHeader
         title={t("menu.title.profile")}
         onBack={chained(props.onDismiss)}
         isRTL={isRTL}
-        backLabel={t("common.close")}
       />
       {content}
     </SafeAreaView>

@@ -94,6 +94,7 @@ let appState = "active";
 let roleReadFails = false,
   focusEpoch = 0;
 let homeOwnerFocused = true;
+let focusEventPending = false;
 let directoryPeople: import("../people-search").DiscoveredPerson[] = [];
 let directoryFriendPersonIds: ReadonlySet<string> | undefined;
 let directoryQuery = "";
@@ -470,8 +471,8 @@ const sharedMocks: Record<string, any> = {
     Redirect: "Redirect",
     useFocusEffect: (fn: any) =>
       react.useEffect(
-        () => (homeOwnerFocused ? fn() : undefined),
-        [fn, focusEpoch, homeOwnerFocused],
+        () => (homeOwnerFocused && !focusEventPending ? fn() : undefined),
+        [fn, focusEpoch, homeOwnerFocused, focusEventPending],
       ),
   },
   "@expo/vector-icons": { Ionicons: "Icon" },
@@ -756,7 +757,7 @@ const componentMocks: Record<string, any> = {
   SelectionMark: { SelectionMark: "SelectionMark" },
   SponsorBanner: { SponsorBanner: "SponsorBanner" },
   SponsorButton: { SponsorButton: "SponsorButton" },
-  ProfileSettingsSheet: { ProfileSettingsSheet: "Settings" },
+  HomeProfileButton: { HomeProfileButton: "HomeProfileButton" },
   Toast: {
     useToast: () => toast,
     ToastHost: "ToastHost",
@@ -788,14 +789,12 @@ const home = compile("../../app/index", {
         search: "Search",
         transactions: "Cash book",
         dashboard: "Dashboard",
-        profile: "Profile",
         add: "Add",
       },
       fa: {
         search: "جستجو",
         transactions: "دفتر نقدی",
         dashboard: "داشبورد",
-        profile: "پروفایل",
         add: "افزودن",
       },
     },
@@ -878,6 +877,7 @@ function fixture(
   groupState = { groups: [], groupsByPerson: {} };
   focusEpoch = 0;
   homeOwnerFocused = true;
+  focusEventPending = false;
   routes.length = 0;
   toasts.length = 0;
   writes.length = 0;
@@ -1171,6 +1171,7 @@ async function main() {
     }
   };
   const homeOptions = () => {
+    showSearch();
     if (!find("CustomerListOptions")) {
       byLabel("customers.listOptions")!.props.onPress();
       // The popover measures after its expanded commit in useLayoutEffect.
@@ -1179,8 +1180,8 @@ async function main() {
     }
     assert.equal(
       find("HomeFilterPopover")!.props.below,
-      !homeInput(),
-      "Filters open below the Home header and above the Search footer",
+      false,
+      "Filters open above the Search footer",
     );
     return find("CustomerListOptions")!;
   };
@@ -1230,7 +1231,7 @@ async function main() {
           (typeof node.type === "function" && node.type.name === "HomePage"),
       ),
     );
-    assert.ok(byLabel("customers.listOptions"), "Both Home and Search offer filters");
+    assert.equal(!!byLabel("customers.listOptions"), searching, "Only Search offers filters");
     assert.notEqual(target.props.accessible, true);
     assert.equal(
       nodes(target).some((node) => node.type === "HomeFilterPopover"),
@@ -1411,7 +1412,7 @@ async function main() {
       .filter((row) => row.props.selected)
       .map((row) => row.props.person.id);
   const goTo = (
-    tab: "add" | "home" | "search" | "transactions" | "dashboard" | "notifications" | "profile",
+    tab: "add" | "home" | "search" | "transactions" | "dashboard" | "notifications",
   ) => {
     if (find("HomeFilterPopover")?.props.visible) {
       find("HomeFilterPopover")!.props.onDismiss();
@@ -1554,6 +1555,8 @@ async function main() {
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
       keyboardEvent("keyboardDidHide");
       await flush();
+      assert.equal(reviewPromptOptions?.ready, false, "Closing filters stays on Search");
+      goTo("home");
       assert.equal(reviewPromptOptions?.ready, true);
       await openSelection();
       assert.equal(
@@ -1632,6 +1635,7 @@ async function main() {
       initialReads,
       "local currency choices reuse the loaded snapshot",
     );
+    goTo("home");
     assert.deepEqual(
       find("HomeBalanceSummary")!.props.balances,
       cards,
@@ -1825,7 +1829,7 @@ async function main() {
         currency: ["AFN", "USD"],
       });
       await flush();
-      find("HomeFilterPopover")!.props.onDismiss();
+      goTo("home");
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
       keyboardEvent("keyboardDidHide");
       await flush();
@@ -1854,7 +1858,7 @@ async function main() {
           currency: "USD",
         });
         await flush();
-        find("HomeFilterPopover")!.props.onDismiss();
+        goTo("home");
         keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
         keyboardEvent("keyboardDidHide");
         await flush();
@@ -1878,7 +1882,7 @@ async function main() {
 
         homeOptions().props.onChange({ sort, group: "all", direction: "pay", currency: "USD" });
         await flush();
-        find("HomeFilterPopover")!.props.onDismiss();
+        goTo("home");
         keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
         keyboardEvent("keyboardDidHide");
         await flush();
@@ -1909,7 +1913,7 @@ async function main() {
         currency: "USD",
       });
       await flush();
-      find("HomeFilterPopover")!.props.onDismiss();
+      goTo("home");
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
       keyboardEvent("keyboardDidHide");
       await flush();
@@ -1962,8 +1966,12 @@ async function main() {
       retainedCardChange("collect", "USD");
       retainedSwipeChange("collect");
       await flush();
-      assert.equal(summary().direction, "all", "open filters block retained direction controls");
-      find("HomeFilterPopover")!.props.onDismiss();
+      assert.equal(
+        homePreferenceMeta.get("customer_home:local:kaata"),
+        saved,
+        "open filters block retained direction controls",
+      );
+      goTo("home");
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
       keyboardEvent("keyboardDidHide");
       await flush();
@@ -2743,7 +2751,7 @@ async function main() {
       dirty = true;
       await flush();
       expectBottomDock();
-      for (const tab of ["add", "transactions", "dashboard", "profile"] as const) {
+      for (const tab of ["add", "transactions", "dashboard", "notifications"] as const) {
         goTo(tab);
         const hosts = nodes(tree).filter((node) => node.type === "ToastHost");
         assert.equal(hosts.length, 1);
@@ -2756,18 +2764,31 @@ async function main() {
         assert.equal(flattenStyle(dockHost().props.style)?.transform, undefined);
         assert.ok(!nodes(dockHost()).includes(hosts[0]));
       }
+      goTo("home");
+      const profileButton = find("HomeProfileButton")!;
+      assert.ok(profileButton);
+      assert.equal(byLabel("customers.listOptions"), undefined);
+      profileButton.props.onPress();
+      profileButton.props.onPress();
+      assert.deepEqual(routes, ["/profile"], "Profile opens a single full page");
+      await flush();
       // Both native pushes and pops can draw the tab screen while it is blurred.
       for (const focused of [false, true]) {
         homeOwnerFocused = focused;
         dirty = true;
         await flush();
         const profile = find("Settings")!;
-        assert.equal(profile.props.embedded, true);
-        assert.equal(profile.props.visible, focused);
-        assert.equal(find("HomeTabBar")!.props.active, "profile");
+        assert.equal(profile.props.embedded, undefined);
+        assert.equal(profile.props.visible, !focused);
+        assert.equal(find("HomeTabBar")!.props.active, "home");
+        if (!focused) {
+          profile.props.onDismiss();
+          profileButton.props.onPress();
+          assert.deepEqual(routes, ["/profile"], "Blurred Home cannot reopen Profile");
+        }
         assert.equal(flattenStyle(dockHost().props.style)?.position, "absolute");
         assert.equal(flattenStyle(dockHost().props.style)?.bottom, 0);
-        assert.equal(profile.props.bottomClearance, 94);
+        assert.equal(profile.props.bottomClearance, undefined);
       }
       goTo("search");
       const nativeInput = homeInput().props.ref.current;
@@ -2946,7 +2967,6 @@ async function main() {
     for (const tab of [
       "home",
       "add",
-      "profile",
       "dashboard",
       "notifications",
       "transactions",
@@ -2970,7 +2990,13 @@ async function main() {
       assert.equal(children[0].props.testID, "kaata-page-title");
       assert.ok(children[0].props.children, "Each tab has a visible heading");
       if (tab === "home") assert.equal(children[0].props.children, "home.title");
-      assert.equal(children.at(-1), button(), "The picker occupies the trailing edge");
+      if (tab === "home") {
+        assert.equal(children.at(-1).type, "HomeProfileButton");
+        assert.equal(children.at(-2), button(), "The Kaata picker sits next to Profile");
+      } else {
+        assert.equal(children.at(-1), button(), "The picker occupies the trailing edge");
+        assert.equal(find("HomeProfileButton"), undefined);
+      }
       const from: string | null = vaultId;
       const to: string = from === "kaata" ? "second-kaata" : "kaata";
       assert.equal(button().props.accessibilityValue.text, from === "kaata" ? "First" : "Second");
@@ -2996,11 +3022,46 @@ async function main() {
     const picker = find("VaultPicker")!.props;
     picker.onDismiss();
     transactionAccess = false;
-    await picker.onSelectVault("kaata");
+    await picker.onSelectVault("second-kaata");
     await flush();
     assert.equal(find("HomeTabBar")!.props.active, "home");
     assert.ok(!find("CashBookPage"));
     assert.ok(!find("HomeTabBar")!.props.showTransactions);
+  }
+
+  // Profile hands off its selection after requesting a native pop. Only
+  // the original Home scope can apply it when that transition completes.
+  for (const sourceChanged of ["none", "kaata", "account"]) {
+    fixture(home, "owner");
+    activeVaultsOverride = [
+      { id: "kaata", name: "First", currency: "AFN" },
+      { id: "second-kaata", name: "Second", currency: "AFN" },
+      { id: "other-kaata", name: "Third", currency: "AFN" },
+    ];
+    peopleByVault.set("second-kaata", []);
+    peopleByVault.set("other-kaata", []);
+    await flush();
+    find("HomeProfileButton")!.props.onPress();
+    homeOwnerFocused = false;
+    await flush();
+    const profile = find("Settings")!.props;
+    profile.onDismiss();
+    profile.onSelectVault("second-kaata");
+    await flush();
+    assert.equal(vaultId, "kaata", "The blurred Home does not switch books");
+    if (sourceChanged === "kaata") vaultId = "other-kaata";
+    if (sourceChanged === "account") cachedAccountId = "another-account";
+    const expectedVault: string | null = sourceChanged === "none" ? "second-kaata" : vaultId;
+    homeOwnerFocused = true;
+    focusEventPending = true;
+    dirty = true;
+    await flush();
+    assert.equal(vaultId, sourceChanged === "kaata" ? "other-kaata" : "kaata");
+    focusEventPending = false;
+    dirty = true;
+    await flush();
+    assert.equal(vaultId, expectedVault);
+    assert.equal(find("HomeTabBar")!.props.active, "home");
   }
 
   // A notice can switch the active Kaata before its guarded route opens.
@@ -3140,9 +3201,9 @@ async function main() {
   await flush();
   goTo("dashboard");
   assert.equal(find("DashboardPage")!.props.embedded, true);
-  goTo("profile");
-  assert.ok(nodes(tree).some((n) => n.type === "Settings" && n.props.embedded && n.props.visible));
+  assert.equal(find("HomeProfileButton"), undefined);
   goTo("home");
+  assert.ok(find("HomeProfileButton"));
   assert.ok(find("HomeBalanceSummary"));
   for (const nextRole of ["viewer", "owner", "editor", "clerk"] as const)
     for (const nextPlatform of ["android", "ios"])
@@ -3162,7 +3223,7 @@ async function main() {
         expectBottomDock();
         assert.equal(homeInput(), undefined, "Home has no input or floating Add button");
         assert.equal(byLabel("personAdd.new"), undefined);
-        assert.ok(byLabel("customers.listOptions"));
+        assert.equal(byLabel("customers.listOptions"), undefined);
         goTo("add");
         const actions = find("AddPage")!.props;
         assert.equal(!!actions.onNewCustomer, nextRole !== "viewer");

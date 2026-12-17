@@ -1315,9 +1315,13 @@ Phone checks still required on new testing binaries:
    Both floating buttons rise with a toast and return afterward. Last tally is scrollable
    above the footer. WhatsApp is the first bottom-sheet row; PDF/share still works.
 6. Xiaomi lock-screen/status-bar icon is the Kaata silhouette, no square block.
-7. Check all seven bottom tabs in English, Dari and Pashto, including after rotation.
-   Check the Kaata title on Home. Open the same picker on every tab from the top
-   right in English and the top left in Dari and Pashto. With permission to create
+7. Check all six bottom tabs in English, Dari and Pashto, including after rotation.
+   Check the Kaata title on Home. Tap the profile photo at the top right in English
+   or top left in Dari and Pashto. Profile should open full screen without tabs.
+   Switch Kaatas from Profile and check that Home shows the chosen Kaata. Check
+   that the picker sits beside the photo on Home and at the same end of each
+   other tab. Open filters from the Search field and confirm the filter button
+   stays off Home. With permission to create
    bills, check that New bill stays at the bottom right in Cash book and Bill book
    and the last row can scroll clear of the button. Switch Kaatas and
    confirm the tab stays open when authorized. From Cash book, switch to a Kaata
