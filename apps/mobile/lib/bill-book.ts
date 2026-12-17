@@ -24,6 +24,13 @@ import {
 import type { PersonWithBalance } from "./types";
 
 export type BillRow = BookTransaction & { bill: Bill };
+export const billPaperSizes = ["58mm", "80mm", "A4", "A5", "A6"] as const;
+export type BillPaperSize = (typeof billPaperSizes)[number];
+
+export function billPaperSize(value: string | null): BillPaperSize {
+  return billPaperSizes.find((size) => size === value) ?? "A4";
+}
+
 export type BillCustomer = {
   id: string;
   name: string;

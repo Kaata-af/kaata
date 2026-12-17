@@ -1,6 +1,6 @@
 import { printAsync } from "expo-print";
 import { captureCurrentSession } from "./auth";
-import { billNumber, canShareBill, type BillRow } from "./bill-book";
+import { billNumber, canShareBill, type BillPaperSize, type BillRow } from "./bill-book";
 import { billBookCopy } from "./bill-book-copy";
 import { listActiveVaults } from "./db";
 import {
@@ -56,6 +56,7 @@ export async function outputBill(
   vault: string,
   row: BillRow,
   isCurrent: () => boolean,
+  paper: BillPaperSize = "A4",
 ) {
   // A dialog may still be opening when a different session or role takes over.
   const account = getAccountIdSync();
@@ -93,7 +94,8 @@ export async function outputBill(
     if (shop === undefined) throw new Error("Missing Kaata");
     const file = await renderBillPdf(
       billDocument(saved, shop),
-      `kaata-bill-${billNumber(row.id)}-${row.date}.pdf`,
+      `kaata-bill-${billNumber(row.id)}-${row.date}-${paper}.pdf`,
+      paper,
     );
     check();
     if (action === "print") await printAsync({ uri: file.uri });

@@ -17,6 +17,7 @@ import * as Print from "expo-print";
 import { Platform } from "react-native";
 import { Vazirmatn_400Regular, Vazirmatn_700Bold } from "@expo-google-fonts/vazirmatn";
 import { colors } from "../colors";
+import type { BillPaperSize } from "../bill-book";
 import { IS_EXPO_GO } from "../expo-go";
 import { formatAmount } from "../format";
 import { tExtraIn } from "../mobile-copy";
@@ -126,6 +127,7 @@ function htmlShell(opts: {
   fontCss: string;
   title: string;
   body: string;
+  paper?: "A5" | "A6";
 }): string {
   const rtl = opts.locale !== "en";
   // Screen dividers are nearly white on paper. Keep the original line
@@ -140,7 +142,7 @@ function htmlShell(opts: {
 <style>
 ${opts.fontCss}
 /* Reserve the bottom margin for the page number added after printing. */
-@page{size:A4;margin:14mm 12mm 16mm}
+@page{size:${opts.paper ?? "A4"};margin:${Platform.OS === "ios" ? "0" : opts.paper ? "8mm 6mm 13mm" : "14mm 12mm 16mm"}}
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{font-family:'Vazirmatn','Segoe UI',-apple-system,sans-serif;color:${colors.textEmphasis};font-size:12px;line-height:1.45}
@@ -274,6 +276,20 @@ footer{padding:10px 0 0;margin-top:22px;color:#69736c}
 .summaryTop,.facts,.cards,.party{break-inside:avoid;page-break-inside:avoid}
 h2{break-after:avoid;page-break-after:avoid}
 @media print{thead{display:table-header-group}tfoot{display:table-row-group}}
+${
+  opts.paper
+    ? `
+.masthead{padding:12px 8px;overflow-wrap:anywhere}
+.content{padding:10px 0 0}
+.section{margin-top:12px;table-layout:fixed}
+.section th,.section td,.section td .num{white-space:normal;overflow-wrap:anywhere}
+.section th,.section td{padding:5px 3px}
+.section th:first-child{width:34%}
+.section th:nth-child(2){width:14%}
+.partyLabel{min-width:0}
+.partyRow strong{min-width:0}`
+    : ""
+}
 </style>
 </head>
 <body>
@@ -306,30 +322,73 @@ ${opts.note ? `<div class="cardNote" dir="auto">${esc(opts.note)}</div>` : ""}
 </div>`;
 }
 
-async function printToTarget(html: string, fileName: string): Promise<File> {
+type PrintPaper = {
+  width: number;
+  height: number;
+  margins: { top: number; right: number; bottom: number; left: number };
+  roll?: boolean;
+};
+
+const a4: PrintPaper = {
+  width: 595.28,
+  height: 841.89,
+  margins: { top: 40, right: 34, bottom: 45, left: 34 },
+};
+
+// Android's WebView may reject a render or never finish its print callback.
+// Retry only the temporary file. The caller still checks permissions before
+// handing the single completed file to the printer or share sheet.
+async function renderAndroidBill(options: Print.FilePrintOptions) {
+  async function attempt() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        Print.printToFileAsync(options),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Bill PDF render timed out")), 12000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  try {
+    return await attempt();
+  } catch {
+    // Let Android release the previous print adapter before creating another.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return attempt();
+  }
+}
+
+async function printToTarget(html: string, fileName: string, paper?: PrintPaper): Promise<File> {
   // WebKit uses the native printable rectangle; Android uses CSS @page.
   // Keeping the paper size and physical margins explicit avoids a statement
   // that is readable in previews but touches the page edge on iOS.
-  const options = {
-    html: Platform.OS === "ios" ? html.replace("margin:14mm 12mm 16mm", "margin:0") : html,
-    width: 595.28,
-    height: 841.89,
-    ...(Platform.OS === "ios" ? { margins: { top: 40, right: 34, bottom: 45, left: 34 } } : {}),
+  const { width, height, margins } = paper ?? a4;
+  const androidBill = !!paper && Platform.OS === "android";
+  const options: Print.FilePrintOptions = {
+    html,
+    width,
+    height,
+    ...(Platform.OS === "ios" ? { margins } : {}),
+    ...(androidBill ? { textZoom: 100 } : {}),
+    ...(IS_EXPO_GO ? { base64: true } : {}),
   };
+  const result = await (androidBill ? renderAndroidBill(options) : Print.printToFileAsync(options));
   if (IS_EXPO_GO) {
     // Expo Go prints outside the experience's scoped FileSystem directory.
     // Read the bytes through Print, then write only within our own cache.
-    const { base64 } = await Print.printToFileAsync({ ...options, base64: true });
+    const { base64 } = result;
     if (!base64) throw new Error("The printed PDF is unavailable. Please try again.");
-    const numbered = await numberPdfPages(base64);
+    const numbered = paper?.roll ? null : await numberPdfPages(base64);
     const target = exportFileTarget(fileName);
     if (numbered) target.writeSync(numbered);
     else target.writeSync(base64, { encoding: "base64" });
     return target;
   }
-  const { uri } = await Print.printToFileAsync(options);
-  const printed = new File(uri);
-  const numbered = await numberPdfPages(printed);
+  const printed = new File(result.uri);
+  const numbered = paper?.roll ? null : await numberPdfPages(printed);
   if (numbered) await printed.write(numbered);
   const target = exportFileTarget(fileName);
   // AWAIT is load-bearing. Expo SDK 56 made move() asynchronous, and move()
@@ -342,23 +401,113 @@ async function printToTarget(html: string, fileName: string): Promise<File> {
   return printed;
 }
 
+type BillDocument = {
+  locale: LocaleCode;
+  shop: string;
+  title: string;
+  number: string;
+  date: string;
+  currency: string;
+  customerLabel: string;
+  customer: string;
+  columns: string[];
+  items: { name: string; quantity: string; price: string; amount: string }[];
+  totals: { label: string; value: string; strong?: boolean }[];
+};
+
+// Expo Print uses 72 points per inch. Android takes integer point dimensions.
+function points(mm: number) {
+  const pt = (mm * 72) / 25.4;
+  return Platform.OS === "android" ? Math.round(pt) : pt;
+}
+
+async function printRoll(bill: BillDocument, fileName: string, mm: 58 | 80) {
+  const width = points(mm);
+  // A 58 mm roll typically has a 48 mm print head, and 80 mm has 72 mm.
+  // Stack the product name above its arithmetic so neither has to fit into
+  // a narrow column. Let unusually large values wrap onto their own line.
+  const side = mm === 58 ? 5 : 4;
+  const chars = mm === 58 ? 26 : 39;
+  const extra = (text: string, columns = chars) => {
+    // Allow more room for wide glyphs and unbroken catalogue codes.
+    const units = Array.from(text.replace(/[MW@%]/g, "00")).length;
+    return Math.max(0, Math.ceil(units / columns) - 1);
+  };
+  const items = bill.items.map((item) => ({
+    name: item.name,
+    calc: item.quantity + " × " + item.price,
+    amount: item.amount,
+  }));
+  // Reserve space for wrapped names, totals and a short paper feed. Long
+  // receipts can paginate, with each item's name and amount kept together.
+  const wrapped =
+    extra(bill.shop, chars - 6) +
+    extra(bill.title + " " + bill.number) +
+    extra(bill.customerLabel + " " + bill.customer) +
+    items.reduce((n, item) => n + extra(item.name) + extra(item.calc + "  " + item.amount), 0) +
+    bill.totals.reduce((n, t) => n + extra(t.label + "  " + t.value), 0);
+  // Very tall custom media can fail the Android WebView print job. Spread
+  // larger orders across similar lengths instead of feeding an empty tail.
+  const length = 172 + 33 * items.length + 14 * wrapped;
+  const pages = Math.ceil(length / 768);
+  const height = Math.max(width + 1, Math.ceil(length / pages) + (pages > 1 ? 30 : 0));
+  const html = `<!doctype html>
+<html dir="${bill.locale === "en" ? "ltr" : "rtl"}" lang="${bill.locale}">
+<head><meta charset="utf-8"><title>${esc(bill.title + " " + bill.number)}</title>
+<style>
+${await vazirmatnCss()}
+@page{size:${width}pt ${height}pt;margin:${Platform.OS === "ios" ? "0" : "8pt 0"}}
+*{box-sizing:border-box;margin:0;padding:0}
+body{color:#000;background:#fff;font:9pt/13pt 'Vazirmatn',sans-serif;overflow-wrap:anywhere;padding:0 ${side}mm}
+header{text-align:center;margin-bottom:4pt}
+h1{font-size:12pt;line-height:17pt}
+header,.item,.totals{break-inside:avoid;page-break-inside:avoid}
+.items{border-block:1pt dashed #000;margin:4pt 0}
+.item{padding:3pt 0}
+.item+.item{border-top:.5pt dotted #000}
+.pair{display:flex;justify-content:space-between;align-items:baseline;gap:0 4pt;flex-wrap:wrap}
+.pair>*{max-width:100%;min-width:0}
+.pair>:last-child{margin-${bill.locale === "en" ? "left" : "right"}:auto}
+.total{font-weight:700;border-top:1pt solid #000;margin-top:3pt;padding-top:3pt}
+.code{unicode-bidi:isolate;font-variant-numeric:tabular-nums}
+</style></head>
+<body>
+<header><h1>${isolated(bill.shop)}</h1>
+<div>${esc(bill.title)} ${code(bill.number)}</div>
+<div>${isolated(bill.date)} · ${code(bill.currency)}</div></header>
+<div>${esc(bill.customerLabel)} · <strong>${isolated(bill.customer)}</strong></div>
+<section class="items">${items
+    .map(
+      (item) =>
+        `<div class="item"><strong>${isolated(item.name)}</strong>
+   <div class="pair">${code(item.calc)}<strong>${code(item.amount)}</strong></div></div>`,
+    )
+    .join("")}</section>
+<section class="totals">${bill.totals
+    .map(
+      (t) =>
+        `<div class="pair${t.strong ? " total" : ""}">${isolated(t.label)}${code(t.value)}</div>`,
+    )
+    .join("")}</section>
+</body></html>`;
+  return printToTarget(html, fileName, {
+    width,
+    height,
+    roll: true,
+    margins: { top: 8, right: 0, bottom: 8, left: 0 },
+  });
+}
+
 /** One itemized sale. No customer ledger history, staff notes or internal IDs. */
 export async function renderBillPdf(
-  bill: {
-    locale: LocaleCode;
-    shop: string;
-    title: string;
-    number: string;
-    date: string;
-    currency: string;
-    customerLabel: string;
-    customer: string;
-    columns: string[];
-    items: { name: string; quantity: string; price: string; amount: string }[];
-    totals: { label: string; value: string; strong?: boolean }[];
-  },
+  bill: BillDocument,
   fileName: string,
+  size: BillPaperSize = "A4",
 ): Promise<File> {
+  if (size === "58mm" || size === "80mm") {
+    return printRoll(bill, fileName, size === "58mm" ? 58 : 80);
+  }
+  const small = size !== "A4";
   const head = masthead({
     brand: bill.shop,
     docTitle: bill.title,
@@ -388,14 +537,22 @@ export async function renderBillPdf(
       locale: bill.locale,
       fontCss: await vazirmatnCss(),
       title: bill.title + " " + bill.number,
+      paper: small ? size : undefined,
       body: `${head}<main class="content">
       <div class="partyRow"><span class="partyLabel">${esc(bill.customerLabel)}</span>
       <strong style="overflow-wrap:anywhere">${isolated(bill.customer)}</strong></div>
       <table class="section"><thead><tr>${columns}</tr></thead><tbody>${items}</tbody></table>
-      <table class="section" style="width:60%;margin-inline-start:auto;break-inside:avoid"><tbody>${totals}</tbody></table>
+      <table class="section" style="width:${small ? "100%" : "60%"};margin-inline-start:auto;break-inside:avoid"><tbody>${totals}</tbody></table>
     </main>`,
     }),
     fileName,
+    small
+      ? {
+          width: points(size === "A5" ? 148 : 105),
+          height: points(size === "A5" ? 210 : 148),
+          margins: { top: 23, right: 17, bottom: 37, left: 17 },
+        }
+      : a4,
   );
 }
 

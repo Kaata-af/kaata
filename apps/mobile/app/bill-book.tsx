@@ -21,16 +21,20 @@ import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
 import { NEW_BILL_CLEARANCE, NewBillButton } from "../components/NewBillButton";
+import { OptionSheet } from "../components/OptionSheet";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { ToastHost } from "../components/Toast";
 import {
   billFailure,
   billNumber,
+  billPaperSize,
+  billPaperSizes,
   billStockMatches,
   canShareBill,
   hasBillDebt,
   listBills,
   listedBill,
+  type BillPaperSize,
   type BillRow,
 } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
@@ -38,6 +42,7 @@ import { outputBill } from "../lib/bill-receipt";
 import { useCalendar } from "../lib/calendar";
 import { datePresetRange } from "../lib/tally-date-filter";
 import { colors } from "../lib/colors";
+import { getAppMeta, setAppMeta } from "../lib/db";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe } from "../lib/db-tx";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
@@ -189,6 +194,25 @@ function BillBook({
   const acting = useRef(false);
   const mounted = useRef(true);
   const [account] = useState(getAccountIdSync);
+  const [paper, setPaper] = useState<BillPaperSize | null>(null);
+  const [choosingPaper, setChoosingPaper] = useState(false);
+  const paperKey = `bill_paper:${account}:${vault}`;
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    void getAppMeta(paperKey)
+      .then((value) => {
+        if (live) setPaper((chosen) => chosen ?? billPaperSize(value));
+      })
+      .catch(() => {}); // A preference read must never block a receipt.
+    return () => {
+      live = false;
+    };
+  }, [id, paperKey]);
+  const paperLabel = (size: BillPaperSize) =>
+    size === "58mm" || size === "80mm"
+      ? `${c.receiptRoll} · ${size.slice(0, 2)} ${c.millimetres}`
+      : size;
   const focused = useIsFocused();
   const gold = usePro().active;
   const calendar = useCalendar();
@@ -292,6 +316,7 @@ function BillBook({
             current() &&
             canShareBill(latest.current.detail) &&
             latest.current.detail.mutation_id === detail.mutation_id,
+          paper ?? "A4",
         );
       }
     } catch (reason) {
@@ -407,27 +432,60 @@ function BillBook({
               )}
             </ScrollView>
             {viewable && (
-              <View style={[s.footer, s.row, row]}>
-                <View style={s.flex}>
-                  <Button
-                    fullWidth
-                    label={c.print}
-                    icon="print-outline"
-                    variant="secondary"
-                    disabled={!!busy || !canExport}
-                    loading={busy === "print"}
-                    onPress={() => run("print")}
-                  />
-                </View>
-                <View style={s.flex}>
-                  <Button
-                    fullWidth
-                    label={c.share}
-                    icon="share-outline"
-                    disabled={!!busy || !canExport}
-                    loading={busy === "share"}
-                    onPress={() => run("share")}
-                  />
+              <View style={s.footer}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={c.paperSize}
+                  accessibilityValue={{ text: paperLabel(paper ?? "A4") }}
+                  accessibilityState={{ expanded: choosingPaper, disabled: !!busy || !canExport }}
+                  disabled={!!busy || !canExport}
+                  style={({ pressed }) => [s.paperChoice, row, pressed && s.pressed]}
+                  onPress={() => setChoosingPaper(true)}
+                >
+                  <Ionicons name="document-outline" size={19} color={colors.textDefault} />
+                  <Text style={[s.label, dir]}>{c.paperSize}</Text>
+                  <Text style={[s.title, s.flex, trailing]}>{paperLabel(paper ?? "A4")}</Text>
+                  <Ionicons name="chevron-down" size={16} color={colors.textSubtle} />
+                </Pressable>
+                <OptionSheet
+                  visible={choosingPaper && canExport && focused}
+                  title={c.paperSize}
+                  description={c.paperHint}
+                  isRTL={rtl}
+                  selected={paper ?? "A4"}
+                  options={billPaperSizes.map((key) => ({ key, label: paperLabel(key) }))}
+                  onDismiss={() => setChoosingPaper(false)}
+                  onSelect={(key) => {
+                    setChoosingPaper(false);
+                    if (!current() || acting.current || !canShareBill(latest.current.detail))
+                      return;
+                    const size = billPaperSize(key);
+                    setPaper(size);
+                    void setAppMeta(paperKey, size).catch(() => {});
+                  }}
+                />
+                <View style={[s.row, row]}>
+                  <View style={s.flex}>
+                    <Button
+                      fullWidth
+                      label={c.print}
+                      icon="print-outline"
+                      variant="secondary"
+                      disabled={!!busy || !canExport}
+                      loading={busy === "print"}
+                      onPress={() => run("print")}
+                    />
+                  </View>
+                  <View style={s.flex}>
+                    <Button
+                      fullWidth
+                      label={c.share}
+                      icon="share-outline"
+                      disabled={!!busy || !canExport}
+                      loading={busy === "share"}
+                      onPress={() => run("share")}
+                    />
+                  </View>
                 </View>
               </View>
             )}
@@ -674,12 +732,20 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   footer: {
-    padding: space.lg,
+    paddingHorizontal: space.lg,
+    paddingBottom: space.lg,
+    gap: space.xs,
     borderTopColor: colors.borderSubtle,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
+  paperChoice: {
+    alignItems: "center",
+    minHeight: TOUCH_MIN,
+    gap: space.sm,
+    paddingVertical: space.sm,
+  },
   pressed: { backgroundColor: colors.bgSubtle },
-  detail: { padding: space.lg, gap: space.lg },
+  detail: { padding: space.lg, gap: space.md },
   paper: {
     padding: space.lg,
     gap: space.md,

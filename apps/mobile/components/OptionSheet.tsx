@@ -41,6 +41,7 @@ export type OptionSheetItem = { key: string; label: string; leading?: string; hi
 export function OptionSheet(props: {
   visible: boolean;
   title: string;
+  description?: string;
   options: ReadonlyArray<OptionSheetItem>;
   selected: string;
   onSelect: (key: string) => void;
@@ -79,6 +80,9 @@ export function OptionSheet(props: {
               bounces={false}
               contentContainerStyle={{ paddingBottom: 8 }}
             >
+              {props.description && (
+                <Text style={[styles.description, textDir(isRTL)]}>{props.description}</Text>
+              )}
               {options.map((o, i) => {
                 const isSelected = o.key === selected;
                 return (
@@ -132,6 +136,12 @@ const styles = StyleSheet.create({
     borderTopColor: colors.borderDefault,
   },
   sheet: { paddingTop: 8, paddingBottom: 0, flexShrink: 1 },
+  description: {
+    ...typography.bodySm,
+    paddingHorizontal: SETTINGS_ROW_PADDING_X,
+    paddingBottom: 8,
+    color: colors.textSubtle,
+  },
   sheetTitle: {
     fontSize: SETTINGS_SECTION_HEADER_FONT_SIZE,
     fontFamily: fonts.sansSemi,

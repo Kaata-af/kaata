@@ -14,6 +14,7 @@ import {
   listBills,
   prepareBill,
   startBill,
+  type BillPaperSize,
   type BillRow,
 } from "../bill-book";
 import { billBookCopy } from "../bill-book-copy";
@@ -869,9 +870,14 @@ function pickerTest() {
   hooks.unmount();
 }
 
-function screenTest(params: Record<string, string> = {}, bottomClearance?: number) {
+function screenTest(
+  params: Record<string, string> = {},
+  bottomClearance?: number,
+  preferences = new Map<string, string>(),
+) {
   const hooks = uiHooks(),
     routes: any[] = [];
+  const outputs: [string, BillPaperSize][] = [];
   const editorChanges: boolean[] = [];
   const onEditorChange = (open: boolean) => editorChanges.push(open);
   const book = {
@@ -901,6 +907,7 @@ function screenTest(params: Record<string, string> = {}, bottomClearance?: numbe
       ...commonComponents,
       BillEditor: "BillEditor",
       EmptyState: "EmptyState",
+      OptionSheet: "OptionSheet",
     }),
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
     "expo-router": {
@@ -912,6 +919,10 @@ function screenTest(params: Record<string, string> = {}, bottomClearance?: numbe
         push: (path: any) => routes.push(path),
       }),
     },
+    "../lib/db": {
+      getAppMeta: async (key: string) => preferences.get(key) ?? null,
+      setAppMeta: async (key: string, value: string) => preferences.set(key, value),
+    },
     "../lib/db-tx": dbTx,
     "../lib/transactions": {
       useTransactions: () => {
@@ -920,7 +931,17 @@ function screenTest(params: Record<string, string> = {}, bottomClearance?: numbe
       },
     },
     "../lib/inventory-model": require("../inventory-model"),
-    "../lib/bill-receipt": { outputBill: async () => {} },
+    "../lib/bill-receipt": {
+      outputBill: async (
+        action: string,
+        _vault: string,
+        _row: BillRow,
+        _current: unknown,
+        size: BillPaperSize,
+      ) => {
+        outputs.push([action, size]);
+      },
+    },
   };
   const screen = compileUI("../../app/bill-book", mocks, {
     Date: { now: () => new Date(2024, 1, 29, 12).getTime() },
@@ -942,7 +963,69 @@ function screenTest(params: Record<string, string> = {}, bottomClearance?: numbe
   const get = (label: string) =>
     nodes(hooks.tree).find((n) => n.type === label || n.props.label === label)?.props;
   render();
-  return { book, render, get, routes, hooks, editorChanges };
+  return { book, render, get, routes, hooks, editorChanges, outputs };
+}
+
+const papers: Record<BillPaperSize, [number, number?]> = {
+  "58mm": [58],
+  "80mm": [80],
+  A4: [210, 297],
+  A5: [148, 210],
+  A6: [105, 148],
+};
+
+async function paperSelectionTest() {
+  const c = billBookCopy[locale];
+  const preferences = new Map<string, string>();
+  const open = () => screenTest({ id: row.id }, undefined, preferences);
+  const detail = open();
+  const control = () =>
+    nodes(detail.hooks.tree).find((n) => n.props.accessibilityLabel === c.paperSize)!.props;
+  const sheet = () => detail.get("OptionSheet")!;
+  assert.equal(control().accessibilityValue.text, "A4");
+  control().onPress();
+  detail.render();
+  assert.ok(sheet().visible);
+  assert.equal(sheet().isRTL, locale !== "en");
+  assert.deepEqual(
+    sheet()
+      .options.map((o: { key: string }) => o.key)
+      .sort(),
+    Object.keys(papers).sort(),
+  );
+  sheet().onSelect("58mm");
+  await settleUI();
+  detail.render();
+  assert.equal(sheet().visible, false);
+  assert.equal(
+    sheet().selected,
+    "58mm",
+    "Loading the saved preference cannot override a new choice",
+  );
+  assert.ok(control().accessibilityValue.text.includes(c.receiptRoll));
+  await detail.get(c.print)!.onPress();
+  await detail.get(c.share)!.onPress();
+  assert.deepEqual(detail.outputs, [
+    ["print", "58mm"],
+    ["share", "58mm"],
+  ]);
+  control().onPress();
+  detail.render();
+  const stale = sheet().onSelect;
+  detail.book.canAccessTransactions = false;
+  detail.render();
+  stale("80mm");
+  detail.hooks.unmount();
+
+  const reopened = open();
+  await settleUI();
+  reopened.render();
+  assert.equal(
+    reopened.get("OptionSheet")!.selected,
+    "58mm",
+    "A revoked picker cannot overwrite the saved paper",
+  );
+  reopened.hooks.unmount();
 }
 
 function embeddedBillsTest() {
@@ -1586,13 +1669,16 @@ async function inventoryNavigationTest() {
 }
 
 async function receiptTest() {
-  let html = "";
-  let printCount = 0,
-    shares = 0;
+  const platform = { OS: "android" };
+  const prints: string[] = [],
+    shares: string[] = [];
+  type Page = { html: string; width: number; height: number };
+  const pages: Page[] = [];
+  let pageNumbers = false;
   let afterOutput = () => {};
   let current = () => true;
   const pdf = compileUI("../export/pdf", {
-    "react-native": native,
+    "react-native": { ...native, Platform: platform },
     "expo-asset": { Asset: {} },
     "expo-file-system": {
       File: class {
@@ -1603,8 +1689,9 @@ async function receiptTest() {
       },
     },
     "expo-print": {
-      printToFileAsync: async (options: { html: string }) => {
-        html = options.html;
+      printToFileAsync: async (options: Page) => {
+        pages.push(options);
+        pageNumbers = false;
         afterOutput();
         return { uri: "print.pdf" };
       },
@@ -1622,12 +1709,17 @@ async function receiptTest() {
     "./evidence": { EVIDENCE_KEYS: [] },
     "./shared-record": {},
     "./pdf-copy": {},
-    "./pdf-pages": { numberPdfPages: async () => null },
+    "./pdf-pages": {
+      numberPdfPages: async () => {
+        pageNumbers = true;
+        return null;
+      },
+    },
   });
   const { outputBill, billDocument } = compileUI("../bill-receipt", {
     "expo-print": {
-      printAsync: async () => {
-        printCount++;
+      printAsync: async ({ uri }: { uri: string }) => {
+        prints.push(uri);
       },
     },
     "./auth": { captureCurrentSession: async () => ({ accountId: account }) },
@@ -1641,7 +1733,7 @@ async function receiptTest() {
         check();
         assert.ok(uri.includes(billNumber(row.id)));
         assert.equal(format, "pdf");
-        shares++;
+        shares.push(uri);
       },
     },
     "./format": { formatDate: (ms: number) => transactionDay(ms) },
@@ -1659,34 +1751,78 @@ async function receiptTest() {
     assert.equal(doc.totals[3].label, billBookCopy[locale].paid);
     assert.equal(doc.totals[3].value, "0.10");
   }
-  await outputBill("share", vault, row, current);
-  await outputBill("print", vault, row, current);
-  assert.equal(shares, 1);
-  assert.equal(printCount, 1);
-  for (const value of [
-    "Shop &lt;Sample&gt;",
-    "Ali &amp; Sons",
-    "&lt;Honey&gt;",
-    "0.17 AFN",
-    "2024-02-29",
-    billNumber(row.id),
-    billBookCopy[locale].due,
-  ])
-    assert.ok(html.includes(value), value);
-  assert.ok(html.includes(locale === "en" ? 'dir="ltr" lang="en"' : 'dir="rtl"'));
-  assert.ok(!html.includes("private staff note"));
   assert.equal(billDocument(numbered, "Shop").number, "#۹");
-  assert.ok(!html.includes(row.id));
-  assert.ok(!html.includes(person.id) && !html.includes(row.bill.entry_id!));
+  const matchesMm = (points: number, mm: number) => Math.abs(points - (mm * 72) / 25.4) < 1;
+  for (platform.OS of ["android", "ios"]) {
+    for (const size of Object.keys(papers) as BillPaperSize[]) {
+      const [width, height] = papers[size];
+      for (const action of ["print", "share"] as const) {
+        await outputBill(action, vault, row, current, size === "A4" ? undefined : size);
+        const page = pages.at(-1)!;
+        assert.ok(matchesMm(page.width, width), size);
+        if (height) {
+          assert.ok(matchesMm(page.height, height), size);
+          assert.ok(page.html.includes(`size:${size}`));
+        } else {
+          assert.ok(
+            page.height > 0 && page.height < 842,
+            "Short receipts should not feed a full A4 length",
+          );
+          assert.ok(!page.html.includes("size:A4"));
+          assert.ok(page.html.includes("0.5 × 0.29"));
+          assert.equal(pageNumbers, false, "Page numbering would overlap receipt totals");
+        }
+        for (const value of [
+          "Shop &lt;Sample&gt;",
+          "Ali &amp; Sons",
+          "&lt;Honey&gt;",
+          "0.17 AFN",
+          "2024-02-29",
+          billNumber(row.id),
+          billBookCopy[locale].due,
+        ])
+          assert.ok(page.html.includes(value), value);
+        assert.ok(page.html.includes(locale === "en" ? 'dir="ltr" lang="en"' : 'dir="rtl"'));
+        for (const privateValue of ["private staff note", row.id, person.id, row.bill.entry_id!])
+          assert.ok(!page.html.includes(privateValue));
+      }
+      if (!height) {
+        const shortHeight = pages.at(-1)!.height;
+        const doc = billDocument(row, "Shop");
+        await pdf.renderBillPdf({ ...doc, items: Array(10).fill(doc.items[0]) }, "long.pdf", size);
+        assert.ok(pages.at(-1)!.height > shortHeight, "Receipt length grows with the order");
+        await pdf.renderBillPdf({ ...doc, items: Array(50).fill(doc.items[0]) }, "full.pdf", size);
+        assert.ok(pages.at(-1)!.height < 842, "Bound the WebView paper length on large sales");
+        assert.equal(pages.at(-1)!.html.match(/&lt;Honey&gt;/g)?.length, 50);
+      }
+    }
+  }
+  const count = Object.keys(papers).length;
+  assert.equal(prints.length, count * 2);
+  assert.deepEqual(shares, prints);
+  assert.equal(new Set(shares.slice(0, count)).size, count, "Different sizes need separate files");
   afterOutput = () => {
     account = "other";
   };
-  await assert.rejects(outputBill("share", vault, row, current));
-  assert.equal(shares, 1, "Switching accounts during PDF generation cancels sharing");
+  await assert.rejects(outputBill("share", vault, row, current, "58mm"));
+  assert.equal(
+    shares.length,
+    count * 2,
+    "Switching accounts during PDF generation cancels sharing",
+  );
   account = "owner";
   current = () => false;
-  await assert.rejects(outputBill("print", vault, row, current));
-  assert.equal(printCount, 1);
+  await assert.rejects(outputBill("print", vault, row, current, "80mm"));
+  assert.equal(prints.length, count * 2);
+
+  platform.OS = "android";
+  let attempts = 0;
+  afterOutput = () => {
+    if (++attempts === 1) throw new Error("WebView failed to write");
+  };
+  await outputBill("print", vault, row, () => true, "58mm");
+  assert.equal(attempts, 2);
+  assert.equal(prints.length, count * 2 + 1, "A render retry submits just one print job");
 }
 
 async function main() {
@@ -1699,6 +1835,7 @@ async function main() {
     await editorTest(stockRow);
     embeddedBillsTest();
     navigationTest();
+    await paperSelectionTest();
     await inventoryNavigationTest();
     await receiptTest();
   }
