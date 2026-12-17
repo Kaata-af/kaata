@@ -268,6 +268,7 @@ const mocks: Record<string, any> = {
   "../lib/background-cycle": compileUI("../background-cycle", { "react-native": native }),
   "react-native-gesture-handler": {
     GestureDetector: "GestureDetector",
+    useNativeGesture: () => ({ kind: "native" }),
     Gesture: {
       Native: () => {
         const gesture = {
@@ -570,6 +571,7 @@ for (const [file, exported] of [
   ["InitialAvatar", "InitialAvatar"],
   ["HomeBalanceSummary", "HomeBalanceSummary"],
   ["HomeBalanceFilterSwipe", "HomeBalanceFilterSwipe"],
+  ["SearchBackSwipe", "SearchBackSwipe"],
   ["HomePersonalBackupOffer", "HomePersonalBackupOffer"],
   ["HomeFriendsSection", "HomeFriendsSection"],
   ["HomeFilterPopover", "HomeFilterPopover"],
@@ -714,6 +716,7 @@ const findAndAdd = () =>
 const bell = (page: UINode = tree) =>
   nodes(page).find((node) => node.type === "HomeNotificationButton");
 const modeBack = () => homeNodes().find((node) => node.props.testID === "home-mode-back")!;
+const searchBackSwipe = () => homeNodes().find((node) => node.type === "SearchBackSwipe")!.props;
 const showTab = (name: "home" | "dashboard" | "inventory" | "transactions" | "profile") => {
   if (rawInput()) {
     assert.equal(bar(), undefined, "Search has no bottom tabs");
@@ -1345,7 +1348,12 @@ async function homeBackSearch() {
   assert.equal(back(), false, "empty Home still exits on a second Back within the window");
 
   setQuery("Cyrus");
+  const swipeBeforeFilters = searchBackSwipe().onBack;
   options();
+  assert.equal(searchBackSwipe().enabled, false);
+  swipeBeforeFilters();
+  render();
+  assert.equal(rawInput()?.props.value, "Cyrus", "A pending swipe cannot exit behind filters");
   const beforeFiltersBack = toasts.length;
   assert.equal(back(), false, "the filter popup keeps precedence over Home's query/exit handler");
   render();
@@ -1415,9 +1423,16 @@ async function homeBackSearch() {
   emitKeyboard("keyboardDidHide");
   render();
   setQuery("");
+  const swipeBeforeSelection = searchBackSwipe().onBack;
   startFromContactMenu();
   setQuery("Ahmad");
+  assert.equal(searchBackSwipe().enabled, false);
+  swipeBeforeSelection();
+  render();
+  assert.equal(rawInput()?.props.value, "Ahmad", "A pending swipe respects contact selection");
+  assert.ok(toolbar());
   const confirmation = askRemove();
+  assert.equal(searchBackSwipe().enabled, false);
   const beforeConfirmationBack = toasts.length;
   back();
   render();
@@ -1434,8 +1449,15 @@ async function homeBackSearch() {
   assert.equal(toolbar(), undefined);
   assert.equal(input().props.value, "Ahmad");
 
+  assert.equal(searchBackSwipe().enabled, true);
+  const swipeBeforeBlur = searchBackSwipe().onBack;
   await focusHome(false);
+  assert.equal(searchBackSwipe().enabled, false);
+  swipeBeforeBlur();
+  render();
+  assert.equal(rawInput()?.props.value, "Ahmad", "A blurred Search ignores a late swipe");
   await focusHome(true);
+  assert.equal(searchBackSwipe().enabled, true);
   assert.equal(input().props.value, "Ahmad", "an unrelated focus return does not discard search");
   const contact = homeRows()[0];
   contact.props.onPress(contact.props.person);

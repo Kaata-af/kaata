@@ -458,6 +458,7 @@ const sharedMocks: Record<string, any> = {
   "react-native": native,
   "react-native-gesture-handler": {
     GestureDetector: "GestureDetector",
+    useNativeGesture: () => ({ kind: "native" }),
     Gesture: {
       Native: () => {
         const gesture = {
@@ -793,6 +794,7 @@ const componentMocks: Record<string, any> = {
   HomeFriendsSection: { HomeFriendsSection: "HomeFriendsSection" },
   HomePersonalBackupOffer: { HomePersonalBackupOffer: "HomePersonalBackupOffer" },
   HomeBalanceFilterSwipe: { HomeBalanceFilterSwipe: "HomeBalanceFilterSwipe" },
+  SearchBackSwipe: { SearchBackSwipe: "SearchBackSwipe" },
   HomeFilterPopover: { HomeFilterPopover: "HomeFilterPopover" },
   SettledAccountsSection: { SettledAccountsSection: "SettledAccountsSection" },
   SelectionToolbar: { SelectionToolbar: "SelectionToolbar", SelectionMark: "SelectionMark" },
@@ -1330,6 +1332,8 @@ async function main() {
     const children = [keyboard.props.children].flat().filter((node) => node?.props);
     const list = children.find((node) => nodes(node).some((child) => child.type === "ScrollView"));
     assert.ok(list);
+    assert.equal(list.type, "SearchBackSwipe");
+    assert.equal(list.props.active, searching);
     assert.equal(flattenStyle(list.props.style).flex, 1, "Results fill the remaining space");
     const dockHost = nodes(target).find((node) => node.props.testID === "home-tab-dock");
     const dock = find("HomeTabBar");
@@ -1358,6 +1362,11 @@ async function main() {
     assert.equal(footers.length, searching ? 1 : 0);
     if (searching) {
       const footer = footers[0];
+      assert.ok(nodes(list).some((node) => node.props.testID === "search-page"));
+      assert.ok(
+        !nodes(list).includes(footer),
+        "Text selection in the footer stays outside the pan",
+      );
       assert.equal(footer.props.closedPadding, dockInset + 8);
       assert.equal(footer.props.openPadding, 8);
       assert.equal(keyboard.props.iosBottomBar, undefined);
@@ -1408,9 +1417,12 @@ async function main() {
     );
     assert.equal(nativeScroll.props.gesture.kind, "native");
     assert.equal(
-      nodes(scrolling).find((node) => node.type === "HomeBalanceFilterSwipe")!.props.nativeGesture,
+      searching
+        ? list.props.scrollGesture
+        : nodes(scrolling).find((node) => node.type === "HomeBalanceFilterSwipe")!.props
+            .nativeGesture,
       nativeScroll.props.gesture,
-      "List filtering shares the native scroll relationship without wrapping the currency carousel",
+      "The active horizontal gesture shares the vertical scroll recognizer",
     );
     assert.equal(
       nodes(scrolling).some((node) => node.type === "HomeBalanceSummary"),
@@ -1635,6 +1647,65 @@ async function main() {
     assert.ok(dialog.props.visible, "bulk removal waits for confirmation");
     return dialog;
   };
+
+  // Exercise a completed gesture through the screen, independently of the
+  // native pan thresholds. A swipe leaves Search even with an active IME.
+  for (const os of ["android", "ios"])
+    for (const rightToLeft of [false, true]) {
+      fixture(home, "owner", rightToLeft, os);
+      activeVaultsOverride = [
+        { id: "kaata", name: "First", currency: "AFN" },
+        { id: "second-kaata", name: "Second", currency: "USD" },
+      ];
+      await flush();
+      const swipe = () => find("SearchBackSwipe")!.props;
+      assert.equal(swipe().enabled, false, "Home keeps its balance swipe");
+      for (const across of [false, true]) {
+        goTo("search");
+        assert.equal(homeInput().props.value, "", "Reopening Search starts with a clean query");
+        assert.equal(find("SearchScope")!.props.all, false);
+        if (across) find("SearchScope")!.props.onChange(true);
+        await flush();
+        const field = homeInput().props;
+        field.ref.current.focus();
+        field.onFocus();
+        keyboardEvent(os === "ios" ? "keyboardWillShow" : "keyboardDidShow");
+        field.onChangeText("Ahmad");
+        await flush();
+        assert.equal(find("SearchKeyboardFooter")!.props.keyboardShown, true);
+        assert.equal(!!find("AllKaataResults"), across);
+        assert.equal(swipe().active, true);
+        assert.equal(swipe().enabled, true);
+        assert.equal(swipe().rtl, rightToLeft);
+        const dismissals = keyboardDismissals;
+        const finish = swipe().onBack;
+        finish();
+        await flush();
+        assert.equal(homeInput(), undefined, "A swipe closes the whole Search view");
+        assert.equal(searchInputFocused, false);
+        assert.equal(keyboardDismissals, dismissals + 1);
+        assert.equal(find("AllKaataResults"), undefined);
+        assert.equal(find("HomeTabBar"), undefined, "The dock waits for native keyboard hide");
+        if (os === "ios") keyboardEvent("keyboardWillHide");
+        keyboardEvent("keyboardDidHide");
+        await flush();
+        assert.equal(find("HomeTabBar")!.props.active, "home");
+        assert.equal(swipe().enabled, false);
+        assert.equal(find("HomeBalanceFilterSwipe")!.props.enabled, true);
+        finish();
+        await flush();
+        assert.equal(keyboardDismissals, dismissals + 1, "A stale swipe is ignored on Home");
+        assert.equal(vaultId, "kaata");
+        assert.deepEqual(routes, [], "Closing Search never pops the navigation stack");
+      }
+      goTo("search");
+      assert.equal(homeInput().props.value, "");
+      assert.equal(
+        find("SearchScope")!.props.all,
+        false,
+        "A swipe also clears the all-kaata scope",
+      );
+    }
 
   for (const nextPlatform of ["android", "ios"])
     for (const nextRtl of [false, true]) {
