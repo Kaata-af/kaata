@@ -2958,6 +2958,7 @@ export default function HomeScreen() {
             >
               <HomeTabBar
                 active={tab}
+                scope={homeRequest}
                 notificationCount={accountReady ? inbox.count : 0}
                 showDashboard={fullBook}
                 showTransactions={showTransactions}

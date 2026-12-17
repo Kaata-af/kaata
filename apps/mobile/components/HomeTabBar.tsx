@@ -3,7 +3,6 @@ import { BlurView } from "expo-blur";
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from "expo-glass-effect";
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
-  Animated,
   Platform,
   Pressable,
   StyleSheet,
@@ -12,6 +11,14 @@ import {
   View,
   type ViewInstance,
 } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import Animated, {
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { SHEET_BLUR_METHOD } from "../lib/blur";
 import { colors } from "../lib/colors";
 import { rowDir, useIsRTL } from "../lib/direction";
@@ -60,6 +67,7 @@ const glyphs = {
 
 type Props = {
   active: HomeTab;
+  scope: number;
   onSelect: (tab: HomeTab) => void;
   showDashboard: boolean;
   showTransactions: boolean;
@@ -74,6 +82,9 @@ const minTabWidth = 44;
 const wideGutter = 12;
 const badgeHeight = 17;
 const badgeBorder = 1;
+const railHeight = pillHeight - 2 * inset;
+const dragSlop = 12;
+const spring = { stiffness: 440, damping: 36, mass: 0.8, overshootClamping: true };
 const useNativeGlass =
   Platform.OS === "ios" && isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
 
@@ -114,6 +125,7 @@ function TabMaterial({ blurTarget }: Pick<Props, "blurTarget">) {
 /** The glass stays in place while the selected capsule slides behind the icons. */
 export function HomeTabBar({
   active,
+  scope,
   onSelect,
   showDashboard,
   showTransactions,
@@ -135,39 +147,89 @@ export function HomeTabBar({
     Number.isSafeInteger(notificationCount) && notificationCount > 0 ? notificationCount : 0;
   const activeIndex = visible.findIndex((tab) => tab === active);
   const index = activeIndex < 0 ? 0 : rtl ? visible.length - 1 - activeIndex : activeIndex;
-  const previous = useRef({ index, rtl, showDashboard, showTransactions });
-  const [position] = useState(() => new Animated.Value(index));
   const [railWidth, setRailWidth] = useState(0);
+  const itemWidth = railWidth / visible.length;
+  const lastSlot = visible.length - 1;
+  const position = useSharedValue(index);
+  const tracking = useSharedValue(false);
+  const layout = useMemo(
+    () => ({ scope, rtl, showDashboard, showTransactions, railWidth, reducedMotion }),
+    [scope, rtl, showDashboard, showTransactions, railWidth, reducedMotion],
+  );
+  const selection = useMemo(() => ({ layout, active }), [layout, active]);
+  const live = useRef<typeof selection | null>(null);
+  const [release, setRelease] = useState(0);
 
   useLayoutEffect(() => {
-    // Language and permission changes rearrange the rail under the current tab.
-    // Animate only a selection change within an unchanged layout.
-    const last = previous.current;
-    previous.current = { index, rtl, showDashboard, showTransactions };
-    if (
-      reducedMotion ||
-      last.index === index ||
-      last.rtl !== rtl ||
-      last.showDashboard !== showDashboard ||
-      last.showTransactions !== showTransactions
-    ) {
-      position.setValue(index);
+    // A resized or rearranged rail invalidates both the drag and its destination.
+    const animate = live.current?.layout === layout && !reducedMotion;
+    live.current = selection;
+    tracking.value = false;
+    position.value = animate ? withSpring(index, spring) : index;
+  }, [position, tracking, layout, selection, index, reducedMotion, release]);
+  useLayoutEffect(
+    () => () => {
+      live.current = null;
+      cancelAnimation(position);
+    },
+    [position],
+  );
+
+  const commit = (slot: number) => {
+    if (live.current !== selection) return;
+    const tab = visible[rtl ? lastSlot - slot : slot];
+    if (tab && tab !== active) onSelect(tab);
+    // The screen may decline a switch. Settle on its actual controlled tab.
+    setRelease((n) => n + 1);
+  };
+  // Coordinates are relative to the measured rail, including on wide screens.
+  // Allow the finger to drift a little above/below the pill while scrubbing.
+  const slotAt = (x: number, y: number) => {
+    "worklet";
+    if (!Number.isFinite(x) || !(y >= -dragSlop && y <= railHeight + dragSlop)) return -1;
+    return Math.max(0, Math.min(lastSlot, Math.floor(x / itemWidth)));
+  };
+  const follow = ({ x, y }: { x: number; y: number }) => {
+    "worklet";
+    if (!tracking.value) return;
+    const slot = slotAt(x, y);
+    if (slot < 0) {
+      tracking.value = false;
+      position.value = reducedMotion ? index : withSpring(index, spring);
       return;
     }
-    const movement = Animated.spring(position, {
-      toValue: index,
-      stiffness: 440,
-      damping: 36,
-      mass: 0.8,
-      overshootClamping: true,
-      useNativeDriver: Platform.OS !== "web",
-    });
-    movement.start();
-    return () => movement.stop();
-  }, [position, index, reducedMotion, rtl, showDashboard, showTransactions]);
-
-  const itemWidth = railWidth / visible.length;
-  const translateX = useMemo(() => Animated.multiply(position, itemWidth), [position, itemWidth]);
+    position.value = reducedMotion ? slot : Math.max(0, Math.min(lastSlot, x / itemWidth - 0.5));
+  };
+  const slide = usePanGesture({
+    enabled: itemWidth > 0 && activeIndex >= 0,
+    activeOffsetX: [-8, 8],
+    failOffsetY: [-10, 10],
+    maxPointers: 1,
+    cancelsTouchesInView: true,
+    cancelsJSResponder: true,
+    onBegin: () => {
+      "worklet";
+      tracking.value = true;
+    },
+    onActivate: follow,
+    onUpdate: follow,
+    onDeactivate: ({ x, y, canceled }) => {
+      "worklet";
+      if (!tracking.value) return;
+      tracking.value = false;
+      const slot = canceled ? -1 : slotAt(x, y);
+      const destination = slot < 0 ? index : slot;
+      position.value = reducedMotion ? destination : withSpring(destination, spring);
+      if (destination !== index) scheduleOnRN(commit, destination);
+    },
+    onFinalize: () => {
+      "worklet";
+      tracking.value = false;
+    },
+  });
+  const indicator = useAnimatedStyle(() => ({
+    transform: [{ translateX: position.value * itemWidth }],
+  }));
   return (
     <View
       testID="home-tab-bar"
@@ -182,78 +244,81 @@ export function HomeTabBar({
     >
       <View testID="home-tab-pill" style={[s.pill, compact && s.compactPill]}>
         <TabMaterial blurTarget={blurTarget} />
-        <View
-          style={[s.rail, rowDir(rtl)]}
-          onLayout={(e) => setRailWidth(e.nativeEvent.layout.width)}
-        >
-          {railWidth > 0 && activeIndex >= 0 && (
-            <Animated.View
-              pointerEvents="none"
-              testID="home-tab-selection"
-              style={[
-                s.indicator,
-                s.selected,
-                {
-                  left: highlightInset,
-                  width: itemWidth - 2 * highlightInset,
-                  transform: [{ translateX }],
-                },
-              ]}
-            />
-          )}
-          {visible.map((tab) => {
-            const selected = tab === active;
-            const hasBadge = tab === "notifications" && count > 0;
-            const icon =
-              tab === "home" ? (
-                <KaataBookIcon />
-              ) : (
-                <Ionicons
-                  name={glyphs[tab][selected ? 1 : 0]}
-                  size={tab === "add" ? 30 : 26}
-                  color={colors.actionPrimary}
-                />
-              );
-            return (
-              <Pressable
-                key={tab}
-                testID={"home-tab-" + tab}
-                accessibilityRole="tab"
-                accessibilityLabel={
-                  hasBadge ? labels[tab] + (rtl ? "، " : ", ") + count : labels[tab]
-                }
-                aria-selected={selected}
-                onPress={() => onSelect(tab)}
-                style={({ pressed }) => [
-                  s.item,
-                  !railWidth && selected && s.selected,
-                  pressed && s.pressed,
+        <GestureDetector gesture={slide}>
+          <View
+            collapsable={false}
+            style={[s.rail, rowDir(rtl)]}
+            onLayout={(e) => setRailWidth(e.nativeEvent.layout.width)}
+          >
+            {railWidth > 0 && activeIndex >= 0 && (
+              <Animated.View
+                pointerEvents="none"
+                testID="home-tab-selection"
+                style={[
+                  s.indicator,
+                  s.selected,
+                  {
+                    left: highlightInset,
+                    width: itemWidth - 2 * highlightInset,
+                  },
+                  indicator,
                 ]}
-              >
-                {hasBadge ? (
-                  <View pointerEvents="none" style={s.bell}>
-                    {icon}
-                    <View
-                      testID="home-tab-notifications-badge"
-                      style={[s.badge, rtl ? { left: 0 } : { right: 0 }]}
-                    >
-                      <Text
-                        accessible={false}
-                        style={s.badgeText}
-                        numberOfLines={1}
-                        allowFontScaling={false}
-                      >
-                        {count > 99 ? "99+" : count}
-                      </Text>
-                    </View>
-                  </View>
+              />
+            )}
+            {visible.map((tab) => {
+              const selected = tab === active;
+              const hasBadge = tab === "notifications" && count > 0;
+              const icon =
+                tab === "home" ? (
+                  <KaataBookIcon />
                 ) : (
-                  icon
-                )}
-              </Pressable>
-            );
-          })}
-        </View>
+                  <Ionicons
+                    name={glyphs[tab][selected ? 1 : 0]}
+                    size={tab === "add" ? 30 : 26}
+                    color={colors.actionPrimary}
+                  />
+                );
+              return (
+                <Pressable
+                  key={tab}
+                  testID={"home-tab-" + tab}
+                  accessibilityRole="tab"
+                  accessibilityLabel={
+                    hasBadge ? labels[tab] + (rtl ? "، " : ", ") + count : labels[tab]
+                  }
+                  aria-selected={selected}
+                  onPress={() => onSelect(tab)}
+                  style={({ pressed }) => [
+                    s.item,
+                    !railWidth && selected && s.selected,
+                    pressed && s.pressed,
+                  ]}
+                >
+                  {hasBadge ? (
+                    <View pointerEvents="none" style={s.bell}>
+                      {icon}
+                      <View
+                        testID="home-tab-notifications-badge"
+                        style={[s.badge, rtl ? { left: 0 } : { right: 0 }]}
+                      >
+                        <Text
+                          accessible={false}
+                          style={s.badgeText}
+                          numberOfLines={1}
+                          allowFontScaling={false}
+                        >
+                          {count > 99 ? "99+" : count}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : (
+                    icon
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+        </GestureDetector>
       </View>
     </View>
   );

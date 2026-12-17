@@ -40,14 +40,32 @@ function fixture({
   const preferences = { reducedMotion: false, opaque: false };
   const window = { width: 390 };
   const animations = { started: 0, stopped: 0 };
-  class Value {
-    constructor(public current: number) {}
-    setValue(next: number) {
-      this.current = next;
-    }
-  }
+  const queued: (() => void)[] = [];
+  const selected: Tab[] = [];
   const { HomeTabBar, homeTabClearance } = compileUI("../../components/HomeTabBar", {
     "./KaataBookIcon": bookIcon,
+    "react-native-gesture-handler": {
+      GestureDetector: "Detector",
+      usePanGesture: (config: object) => config,
+    },
+    "react-native-worklets": {
+      scheduleOnRN: (fn: (slot: number) => void, slot: number) => queued.push(() => fn(slot)),
+    },
+    "react-native-reanimated": {
+      __esModule: true,
+      default: { View: "AnimatedView" },
+      useSharedValue: (value: unknown) => hooks.react.useRef({ value }).current,
+      useAnimatedStyle: (read: () => any) => ({
+        get transform() {
+          return read().transform;
+        },
+      }),
+      withSpring: (target: number) => {
+        animations.started++;
+        return target;
+      },
+      cancelAnimation: () => animations.stopped++,
+    },
     react: { ...hooks.react, useLayoutEffect: hooks.react.useEffect },
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "@expo/vector-icons": { Ionicons: "Icon" },
@@ -64,20 +82,6 @@ function fixture({
       Pressable: "Pressable",
       Platform: { OS: os, Version: version },
       StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 },
-      Animated: {
-        View: "AnimatedView",
-        Value,
-        // Read the animated value after the effect runs, just as the native driver does.
-        multiply: (value: Value, scale: number) => ({ read: () => value.current * scale }),
-        spring: (value: Value, options: { toValue: number; useNativeDriver: boolean }) => ({
-          start: () => {
-            assert.equal(options.useNativeDriver, true);
-            animations.started++;
-            value.setValue(options.toValue);
-          },
-          stop: () => animations.stopped++,
-        }),
-      },
     },
     "../lib/blur": { SHEET_BLUR_METHOD },
     "../lib/colors": { colors },
@@ -99,7 +103,9 @@ function fixture({
   });
   const props = {
     active: "home" as Tab,
+    scope: 1,
     onSelect: (tab: Tab) => {
+      selected.push(tab);
       props.active = tab;
     },
     showDashboard: true,
@@ -141,6 +147,12 @@ function fixture({
     render,
     all,
     items,
+    selected,
+    pan: () => all().find((n) => n.type === "Detector")!.props.gesture,
+    flush: () => queued.splice(0).forEach((run) => run()),
+    position: () =>
+      flattenStyle(all().find((n) => n.props.testID === "home-tab-selection")!.props.style)
+        .transform[0].translateX,
     rail,
     layout,
     material,
@@ -176,7 +188,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
     const style = flattenStyle(selected.props.style);
     assert.equal(selected.props.pointerEvents, "none");
     assert.ok(style.width <= itemWidth && style.width >= 36);
-    const center = style.left + style.transform[0].translateX.read() + style.width / 2;
+    const center = style.left + style.transform[0].translateX + style.width / 2;
     const expected = (index + 0.5) * itemWidth;
     assert.ok(
       Math.abs(center - (rtl ? width - expected : expected)) < 0.01,
@@ -236,9 +248,8 @@ for (const locale of ["en", "fa", "ps"] as const) {
   f.render();
   expectSelection(1);
   assert.equal(f.animations.started, started, "Reduce Motion moves the selection immediately");
-  assert.equal(f.animations.stopped, started, "All previous animations were stopped");
-
   f.unmount();
+  assert.equal(f.animations.stopped, 1, "An unmounted dock stops its animation");
 }
 
 {
@@ -346,8 +357,7 @@ for (const os of ["ios", "android"])
           const selection = flattenStyle(
             f.all().find((n) => n.props.testID === "home-tab-selection")!.props.style,
           );
-          const center =
-            selection.left + selection.transform[0].translateX.read() + selection.width / 2;
+          const center = selection.left + selection.transform[0].translateX + selection.width / 2;
           const distanceFromEnd = rail / (2 * f.items().length);
           assert.ok(Math.abs(center - (rtl ? distanceFromEnd : rail - distanceFromEnd)) < 0.01);
           assert.equal(f.props.active, "notifications");
@@ -356,6 +366,97 @@ for (const os of ["ios", "android"])
     assert.equal(f.animations.started, started, "count and layout changes keep the bell selected");
     f.unmount();
   }
+
+// A drag previews physical positions. Only the final slot reaches the screen.
+for (const locale of ["en", "fa", "ps"] as const) {
+  for (const [showDashboard, showTransactions, width] of [
+    [true, true, 280],
+    [true, false, 390],
+    [false, true, 390],
+    [false, false, 620],
+  ] as const) {
+    const f = fixture({ locale });
+    Object.assign(f.props, { showDashboard, showTransactions });
+    const rail = f.layout(width);
+    const physical = f.items().map((node) => node.props.testID.slice("home-tab-".length));
+    if (locale !== "en") physical.reverse();
+    const cell = rail / physical.length;
+    const slide = f.pan();
+    assert.deepEqual(slide.activeOffsetX, [-8, 8]);
+    assert.deepEqual(slide.failOffsetY, [-10, 10]);
+    assert.equal(slide.maxPointers, 1);
+    assert.equal(slide.cancelsJSResponder, true);
+    slide.onBegin();
+    slide.onActivate({ x: cell * 1.25, y: 25 });
+    assert.ok(Math.abs(f.position() - cell * 0.75) < 0.01, "the capsule follows the finger");
+    slide.onUpdate({ x: rail + 2, y: 25 });
+    assert.ok(Math.abs(f.position() - (rail - cell)) < 0.01);
+    slide.onUpdate({ x: -2, y: 25 });
+    assert.equal(f.position(), 0);
+    f.flush();
+    assert.deepEqual(f.selected, [], "crossing another tab must not open it");
+    slide.onDeactivate({ x: cell * 2.1, y: 25, canceled: false });
+    slide.onFinalize();
+    f.flush();
+    f.render();
+    assert.deepEqual(f.selected, [physical[2]]);
+    assert.ok(Math.abs(f.position() - 2 * cell) < 0.01);
+    f.unmount();
+  }
+}
+{
+  const f = fixture({ os: "android" });
+  const cell = f.layout(390) / 6;
+  const toAdd = { x: 2.5 * cell, y: 25, canceled: false };
+  const begin = () => {
+    const pan = f.pan();
+    pan.onBegin();
+    pan.onActivate(toAdd);
+    return pan;
+  };
+  begin().onDeactivate({ ...toAdd, canceled: true });
+  const away = begin();
+  away.onUpdate({ x: cell * 3, y: -40 });
+  away.onDeactivate(toAdd);
+  begin().onDeactivate({ ...toAdd, x: cell / 2 });
+  f.flush();
+  assert.equal(f.position(), 0);
+  assert.deepEqual(f.selected, [], "cancel and return-to-Home drags do not reselect Home");
+  const stale = begin();
+  f.props.showTransactions = false;
+  f.render();
+  stale.onDeactivate(toAdd);
+  f.flush();
+  assert.equal(f.position(), 0);
+  const resized = begin();
+  f.layout(620);
+  resized.onDeactivate(toAdd);
+  f.flush();
+  assert.deepEqual(f.selected, [], "resizing during a slide invalidates the previous hit areas");
+  const narrowerCell = f.layout(390) / 5;
+  begin().onDeactivate(toAdd);
+  f.props.scope++;
+  f.render();
+  f.flush();
+  assert.deepEqual(f.selected, [], "permission and Kaata changes invalidate old gestures");
+  f.preferences.reducedMotion = true;
+  f.props.onSelect = (tab) => f.selected.push(tab); // a temporarily blocked switch
+  f.render();
+  const before = f.animations.started;
+  const quiet = begin();
+  quiet.onUpdate({ x: 1.25 * cell, y: 25 });
+  assert.equal(f.position(), narrowerCell);
+  quiet.onDeactivate(toAdd);
+  f.flush();
+  f.render();
+  assert.deepEqual(f.selected, ["add"]);
+  assert.equal(f.position(), 0, "the capsule returns if the screen rejects the switch");
+  assert.equal(f.animations.started, before);
+  begin().onDeactivate(toAdd);
+  f.unmount();
+  f.flush();
+  assert.deepEqual(f.selected, ["add"]);
+}
 
 const ios = fixture();
 const glass = ios.material();
@@ -385,5 +486,5 @@ older.props.blurTarget.current = {};
 older.expectSolid();
 
 console.log(
-  "Home tabs and profile passed for English, Dari and Pashto, native glass, blur and accessibility fallbacks",
+  "Home tabs and profile passed for English, Dari and Pashto, drag selection and cancellation, native glass, blur and accessibility fallbacks",
 );
