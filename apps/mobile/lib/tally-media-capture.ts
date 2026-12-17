@@ -1,6 +1,8 @@
 import { randomUUID } from "expo-crypto";
 import { File, Paths } from "expo-file-system";
 import { requireOptionalNativeModule } from "expo-modules-core";
+import { Platform } from "react-native";
+import { IS_EXPO_GO } from "./expo-go";
 import { setTallyVoiceActive } from "./foreground-notification-cue";
 import type { MediaDraft } from "./tally-media";
 import { isTallyPdf, MAX_TALLY_MEDIA_BYTES as maxBytes } from "./tally-media-format";
@@ -8,13 +10,7 @@ import { isTallyPdf, MAX_TALLY_MEDIA_BYTES as maxBytes } from "./tally-media-for
 export const maxRecordingSeconds = 120;
 export type Audio = typeof import("expo-audio");
 export type CaptureFailure =
-  | "update"
-  | "camera"
-  | "microphone"
-  | "image"
-  | "voice"
-  | "pdf"
-  | "pdfSize";
+  "update" | "camera" | "microphone" | "image" | "voice" | "pdf" | "pdfSize";
 
 export function discardDraft(uri: string) {
   // Never delete the user's original photo, document or a persistent attachment.
@@ -30,24 +26,33 @@ export async function pickPdf(current: () => boolean): Promise<MediaDraft[] | Ca
   if (!requireOptionalNativeModule("ExpoDocumentPicker")) return "update";
   const { getDocumentAsync } = await import("expo-document-picker");
   if (!current()) return [];
+  // Android's Expo Go picker caches documents outside the project's readable
+  // directory. Copy only the document the user granted into our own cache.
+  const copySelected = IS_EXPO_GO && Platform.OS === "android";
   const result = await getDocumentAsync({
     type: "application/pdf",
     multiple: false,
-    copyToCacheDirectory: true,
+    copyToCacheDirectory: !copySelected,
   });
   if (result.canceled) return [];
-  const { uri } = result.assets[0];
+  const source = result.assets[0];
+  const id = randomUUID();
+  const file = copySelected ? new File(Paths.cache, id + ".pdf") : new File(source.uri);
   let keep = false;
   try {
     if (!current()) return [];
-    const file = new File(uri);
+    if (copySelected) {
+      if (!source.uri.startsWith("content://")) return "pdf";
+      if (source.size != null && source.size > maxBytes) return "pdfSize";
+      await new File(source.uri).copy(file);
+      if (!current()) return [];
+    }
     if (file.size > maxBytes) return "pdfSize";
     if (!file.size || !isTallyPdf(await file.bytes())) return "pdf";
-    const id = randomUUID();
     keep = true;
-    return [{ id, uri, kind: "pdf", content_type: "application/pdf" }];
+    return [{ id, uri: file.uri, kind: "pdf", content_type: "application/pdf" }];
   } finally {
-    if (!keep) discardDraft(uri);
+    if (!keep) discardDraft(file.uri);
   }
 }
 

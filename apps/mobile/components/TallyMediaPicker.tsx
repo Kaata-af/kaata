@@ -594,7 +594,81 @@ type PickerProps = {
   shared?: boolean;
 };
 
-export function TallyMediaPicker(props: PickerProps) {
+type FileSource = "camera" | "library" | "pdf";
+
+// A system picker can trigger app lock, which unmounts protected sheet
+// contents. Keep the request with the draft owner, outside that sheet.
+export function useMediaFilePicker(
+  props: Pick<PickerProps, "drafts" | "onChange" | "onBusyChange">,
+  key?: string,
+) {
+  const latest = useRef({ props, key });
+  latest.current = { props, key };
+  const pending = useRef<symbol | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<CaptureFailure | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      setError(null);
+      return () => {
+        if (!pending.current) return;
+        pending.current = null;
+        setBusy(false);
+        if (latest.current.key === key) latest.current.props.onBusyChange(false);
+      };
+    }, [key]),
+  );
+
+  async function select(kind: FileSource, remaining: number) {
+    if (pending.current) return;
+    const request = Symbol();
+    pending.current = request;
+    const current = () => pending.current === request && latest.current.key === key;
+    setBusy(true);
+    props.onBusyChange(true);
+    setError(null);
+    try {
+      const result =
+        kind === "pdf"
+          ? await pickPdf(current)
+          : await photos(kind === "camera", remaining, current);
+      if (typeof result === "string") {
+        if (current()) setError(result);
+      } else if (!current()) {
+        result.forEach((draft) => discardDraft(draft.uri));
+      } else if (result.length) {
+        const owner = latest.current.props;
+        owner.onChange([...owner.drafts, ...result]);
+      }
+    } catch {
+      if (current()) setError(kind === "pdf" ? "pdf" : "image");
+    } finally {
+      if (current()) {
+        pending.current = null;
+        setBusy(false);
+        latest.current.props.onBusyChange(false);
+      }
+    }
+  }
+  return { select, busy, error, setError };
+}
+
+type FilePicker = ReturnType<typeof useMediaFilePicker>;
+
+export function TallyMediaPicker(props: PickerProps & { filePicker?: FilePicker }) {
+  return props.filePicker ? (
+    <MediaControls {...props} filePicker={props.filePicker} />
+  ) : (
+    <InlinePicker {...props} />
+  );
+}
+
+function InlinePicker(props: PickerProps) {
+  const filePicker = useMediaFilePicker(props);
+  return <MediaControls {...props} filePicker={filePicker} />;
+}
+
+function MediaControls(props: PickerProps & { filePicker: FilePicker }) {
   const pro = usePro();
   const router = useRouter();
   const { drafts, disabled, imageCount = 0, voiceCount = 0, allowPdf = true, shared } = props;
@@ -602,8 +676,10 @@ export function TallyMediaPicker(props: PickerProps) {
   const latest = useRef(props);
   latest.current = props;
   const [recording, setRecording] = useState<Audio | null>(null);
-  const [error, setError] = useState<CaptureFailure | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { filePicker } = props;
+  const { error, setError } = filePicker;
+  const [voiceBusy, setBusy] = useState(false);
+  const busy = voiceBusy || filePicker.busy;
   const running = useRef(false);
   const generation = useRef(0);
   const remaining = 4 - imageCount - drafts.filter((draft) => draft.kind === "image").length;
@@ -627,10 +703,12 @@ export function TallyMediaPicker(props: PickerProps) {
     ),
   );
 
-  async function add(kind: "camera" | "library" | "voice" | "pdf") {
+  async function add(kind: FileSource | "voice") {
     const available = kind === "pdf" ? canPickPdf : kind === "voice" ? !voice : remaining > 0;
-    if (!pro.active || running.current || disabled || !available) return;
+    if (!pro.active || busy || running.current || disabled || !available) return;
     Keyboard.dismiss();
+    if (kind !== "voice") return filePicker.select(kind, remaining);
+    // Microphone ownership stays with the visible controls.
     const id = ++generation.current;
     const current = () => generation.current === id;
     running.current = true;
@@ -639,29 +717,15 @@ export function TallyMediaPicker(props: PickerProps) {
     setError(null);
     let started = false;
     try {
-      if (kind === "voice") {
-        const result = await microphone();
-        if (!current()) return;
-        if (typeof result === "string") setError(result);
-        else {
-          started = true;
-          setRecording(result);
-        }
-      } else {
-        const result =
-          kind === "pdf"
-            ? await pickPdf(current)
-            : await photos(kind === "camera", remaining, current);
-        if (typeof result === "string") {
-          if (current()) setError(result);
-        } else if (!current()) {
-          result.forEach((draft) => discardDraft(draft.uri));
-        } else if (result.length) {
-          latest.current.onChange([...latest.current.drafts, ...result]);
-        }
+      const result = await microphone();
+      if (!current()) return;
+      if (typeof result === "string") setError(result);
+      else {
+        started = true;
+        setRecording(result);
       }
     } catch {
-      if (current()) setError(kind === "voice" || kind === "pdf" ? kind : "image");
+      if (current()) setError("voice");
     } finally {
       if (!started && current()) done();
     }

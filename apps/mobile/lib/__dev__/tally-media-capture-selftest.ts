@@ -2,28 +2,20 @@ import assert from "node:assert/strict";
 import { PDFDocument } from "pdf-lib";
 import { isTallyPdf } from "../tally-media-format";
 import type { MediaDraft } from "../tally-media";
-import { compileUI, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
-async function picker() {
-  const hooks = uiHooks();
+function pickerFixture(hooks: ReturnType<typeof uiHooks>, capture: Record<string, unknown>) {
   const pro = { ready: true, active: false };
   const pushes: string[] = [];
-  const busy: boolean[] = [];
   const viewers: unknown[][] = [];
-  const file = {
-    uri: "file:///cache/doc.pdf",
-    id: "pdf",
-    kind: "pdf",
-    content_type: "application/pdf",
-  };
   const platform = { OS: "android" };
-  let locked = false;
+  const privacy = { locked: false };
   const runtime = (type: any, props: any) =>
     typeof type === "function" ? type(props) : jsx(type, props);
   const shared = {
     "react/jsx-runtime": { jsx: runtime, jsxs: runtime },
     "react-native": {
-      AppState: { currentState: "active" },
+      AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
       Keyboard: { dismiss() {} },
       Platform: platform,
       Pressable: "Pressable",
@@ -37,7 +29,7 @@ async function picker() {
     "../lib/pro-copy": compileUI("../pro-copy", { "./i18n": { getLocale: () => "en" } }),
     "../lib/tokens": { radius: {}, space: {}, TOUCH_MIN: 44, typography: {} },
   };
-  const { TallyMediaPicker } = compileUI("../../components/TallyMediaPicker", {
+  const picker = compileUI("../../components/TallyMediaPicker", {
     ...shared,
     react: hooks.react,
     "react-native-safe-area-context": {},
@@ -57,17 +49,32 @@ async function picker() {
     },
     "../lib/pro": { usePro: () => pro },
     "../lib/i18n": { getLocale: () => "en", t: (v: string) => v },
-    "../lib/tally-media-capture": { pickPdf: async () => [file] },
-    "../lib/app-lock-privacy": { getAppLockPrivacy: () => locked },
+    "../lib/tally-media-capture": capture,
+    "../lib/app-lock-privacy": { getAppLockPrivacy: () => privacy.locked },
     "./ProtectedModal": {},
     "./GoldFeatureButton": compileUI("../../components/GoldFeatureButton", shared),
+  });
+  return { picker, pro, pushes, viewers, platform, privacy };
+}
+
+async function picker() {
+  const hooks = uiHooks();
+  const busy: boolean[] = [];
+  const file = {
+    uri: "file:///cache/doc.pdf",
+    id: "pdf",
+    kind: "pdf",
+    content_type: "application/pdf",
+  };
+  const { picker, pro, pushes, viewers, platform, privacy } = pickerFixture(hooks, {
+    pickPdf: async () => [file],
   });
   let drafts: MediaDraft[] = [];
   let allowPdf = false;
   const buttons = () =>
     nodes(
       hooks.render(() =>
-        TallyMediaPicker({
+        picker.TallyMediaPicker({
           drafts,
           allowPdf,
           onChange: (next: MediaDraft[]) => {
@@ -103,11 +110,11 @@ async function picker() {
     buttons()
       .find((b) => b.accessibilityLabel === "Open PDF")!
       .onPress();
-  locked = true;
+  privacy.locked = true;
   open();
   await settleUI();
   assert.deepEqual(viewers, [], "never hand a document off while locked");
-  locked = false;
+  privacy.locked = false;
   open();
   await settleUI();
   assert.deepEqual(viewers.pop(), [
@@ -124,10 +131,19 @@ async function picker() {
   hooks.unmount();
 }
 
-function billEditor() {
+async function billEditor() {
   const hooks = uiHooks();
   let account = "owner";
+  let vault = "shop";
+  let bill: string | undefined = "one";
   const discarded: string[] = [];
+  let selection = deferred<MediaDraft[]>();
+  const capture = {
+    photos: () => selection.promise,
+    pickPdf: () => selection.promise,
+    discardDraft: (uri: string) => discarded.push(uri),
+  };
+  const owner = pickerFixture(hooks, capture);
   const stored = { id: "one", kind: "pdf", local: "waiting" };
   const uploaded = { id: "two", kind: "image" };
   const runtime = (type: any, props: any, key?: string) => {
@@ -157,7 +173,7 @@ function billEditor() {
     "../lib/direction": { rowDir: () => ({}), textDir: () => ({}), useIsRTL: () => false },
     "../lib/i18n": { t: (id: string) => id },
     "../lib/tally-media": { mediaTargetKey: (t: any) => t.scope + ":" + t.entry_id },
-    "../lib/tally-media-capture": { discardDraft: (uri: string) => discarded.push(uri) },
+    "../lib/tally-media-capture": capture,
     "../lib/tokens": { space: {}, TOUCH_MIN: 44, typography: {} },
     "../lib/use-tally-attachments": {
       mediaText: (en: string) => en,
@@ -168,12 +184,12 @@ function billEditor() {
     "./Button": { Button: "Button" },
     "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
     "./TallyAttachment": { TallyAttachment: "TallyAttachment" },
-    "./TallyMediaPicker": { TallyMediaPicker: "Picker" },
+    "./TallyMediaPicker": { ...owner.picker, TallyMediaPicker: "Picker" },
   });
   const tree = () =>
     nodes(
       hooks.render(() =>
-        BillAttachments({ media: useBillAttachments("shop", "one"), disabled: false }),
+        BillAttachments({ media: useBillAttachments(vault, bill), disabled: false }),
       ),
     );
   const control = () => tree().find((node) => node.type === "Picker")!.props;
@@ -197,13 +213,81 @@ function billEditor() {
   account = "another";
   assert.deepEqual(control().drafts, []);
   assert.deepEqual(discarded, ["one"]);
-  control().onChange([{ uri: "two" }]);
+
+  // ProtectedModal removes its children while the system picker triggers app lock.
+  // Only the bill editor above the modal stays mounted across these selections.
+  bill = undefined;
+  const choose = (label: "Photos" | "PDF") => {
+    const child = uiHooks();
+    const sheet = pickerFixture(child, capture);
+    sheet.pro.active = true;
+    const props = control();
+    const buttons = nodes(child.render(() => sheet.picker.TallyMediaPicker(props)));
+    const action = buttons.find((n) => n.props.accessibilityLabel === label)!;
+    assert.equal(action.props.disabled, false);
+    selection = deferred<MediaDraft[]>();
+    action.props.onPress();
+    child.unmount();
+    assert.equal(control().disabled, true, "pending selection still blocks saving after lock");
+    return selection;
+  };
+  const voice: MediaDraft = { id: "v", kind: "voice", content_type: "audio/mp4", uri: "v.m4a" };
+  const photo = (id: string): MediaDraft => ({
+    id,
+    kind: "image",
+    content_type: "image/jpeg",
+    uri: id + ".jpg",
+  });
+  const pdf: MediaDraft = { id: "p", kind: "pdf", content_type: "application/pdf", uri: "p.pdf" };
+  const images = [photo("tea"), photo("rice")];
+  control().onChange([voice]);
+  choose("Photos").resolve(images);
+  await settleUI();
+  assert.deepEqual(control().drafts, [voice, ...images]);
+  choose("PDF").resolve([pdf]);
+  await settleUI();
+  assert.deepEqual(control().drafts, [voice, ...images, pdf]);
+  assert.equal(control().disabled, false);
+
+  const oldAccount = choose("Photos");
+  account = "new owner";
+  assert.deepEqual(control().drafts, []);
+  const oldVault = choose("Photos");
+  oldAccount.resolve([photo("old-owner")]);
+  await settleUI();
+  assert.equal(control().disabled, true, "a stale operation cannot release a newer one");
+  vault = "other shop";
+  assert.deepEqual(control().drafts, []);
+  oldVault.resolve([photo("old-vault")]);
+  await settleUI();
+  assert.deepEqual(control().drafts, []);
+  const oldBill = choose("PDF");
+  bill = "one";
+  assert.deepEqual(control().drafts, []);
+  oldBill.resolve([{ ...pdf, uri: "old-bill.pdf" }]);
+  await settleUI();
+  assert.deepEqual(control().drafts, []);
+  const closed = choose("Photos");
   hooks.unmount();
-  assert.deepEqual(discarded, ["one", "two"]);
+  const writes = hooks.lateWrites;
+  closed.resolve([photo("closed")]);
+  await settleUI();
+  assert.equal(hooks.lateWrites, writes);
+  assert.deepEqual(discarded, [
+    "one",
+    "v.m4a",
+    "tea.jpg",
+    "rice.jpg",
+    "p.pdf",
+    "old-owner.jpg",
+    "old-vault.jpg",
+    "old-bill.pdf",
+    "closed.jpg",
+  ]);
 }
 
 async function main() {
-  billEditor();
+  await billEditor();
   await picker();
   let supported = false;
   let permission = false;
@@ -224,6 +308,12 @@ async function main() {
   ])
     assert.equal(isTallyPdf(Buffer.from(input)), false);
   let pdfUri = "";
+  const runtime = { IS_EXPO_GO: false };
+  const platform = { OS: "android" };
+  let copyToCacheDirectory = true;
+  let declaredSize: number | undefined;
+  let copyGate: Promise<void> | undefined;
+  const copies = new Map<string, string>();
   const sizes = new Map<string, number>([
     ["file:///pictures/photo.heic", 8_000_000],
     ["file:///cache/camera.jpg", 500_000],
@@ -233,22 +323,32 @@ async function main() {
   ]);
   const capture = compileUI("../tally-media-capture", {
     "./tally-media-format": require("../tally-media-format"),
+    "./expo-go": runtime,
+    "react-native": { Platform: platform },
     "expo-document-picker": {
       getDocumentAsync: async (options: unknown) => {
         assert.deepEqual(options, {
           type: "application/pdf",
           multiple: false,
-          copyToCacheDirectory: true,
+          copyToCacheDirectory,
         });
         return pdfUri
-          ? { canceled: false, assets: [{ uri: pdfUri, name: "Original.pdf" }] }
+          ? { canceled: false, assets: [{ uri: pdfUri, name: "Original.pdf", size: declaredSize }] }
           : { canceled: true };
       },
     },
     "expo-crypto": { randomUUID: () => String(++sequence) },
     "expo-file-system": {
       File: class {
-        constructor(readonly uri: string) {}
+        readonly uri: string;
+        constructor(base: string | { uri: string }, name?: string) {
+          this.uri = typeof base === "string" ? base : base.uri + name;
+        }
+        async copy(to: { uri: string }) {
+          copies.set(to.uri, this.uri);
+          await copyGate;
+          sizes.set(to.uri, this.size);
+        }
         get exists() {
           return sizes.has(this.uri);
         }
@@ -256,7 +356,9 @@ async function main() {
           return sizes.get(this.uri) ?? 0;
         }
         async bytes() {
-          return this.uri.endsWith("receipt.pdf") ? pdf : new Uint8Array(10);
+          return (copies.get(this.uri) ?? this.uri).endsWith("receipt.pdf")
+            ? pdf
+            : new Uint8Array(10);
         }
         delete() {
           sizes.delete(this.uri);
@@ -361,6 +463,53 @@ async function main() {
   });
   assert.deepEqual(await late, []);
   assert.ok(!sizes.has(pdfUri), "a late document is discarded when the editor closes");
+  assert.equal(copies.size, 0, "installed Android builds use the picker cache");
+
+  runtime.IS_EXPO_GO = true;
+  platform.OS = "ios";
+  pdfUri = "";
+  assert.deepEqual(await capture.pickPdf(current), [], "iOS keeps the picker cache");
+  platform.OS = "android";
+  copyToCacheDirectory = false;
+  assert.deepEqual(await capture.pickPdf(current), [], "cancel before selecting a document");
+  pdfUri = "file:///pictures/receipt.pdf";
+  sizes.set(pdfUri, pdf.length);
+  assert.equal(await capture.pickPdf(current), "pdf");
+  assert.ok(sizes.has(pdfUri), "unexpected file URI left untouched");
+  pdfUri = "content://documents/receipt.pdf";
+  sizes.set(pdfUri, pdf.length);
+  declaredSize = 4 * 1024 * 1024 + 1;
+  assert.equal(await capture.pickPdf(current), "pdfSize");
+  assert.equal(copies.size, 0, "reject advertised oversize before copying");
+
+  declaredSize = undefined;
+  const [selected] = await capture.pickPdf(current);
+  assert.equal(selected.uri, "file:///cache/" + selected.id + ".pdf");
+  assert.equal(copies.get(selected.uri), pdfUri);
+  assert.equal(sizes.get(selected.uri), pdf.length);
+  capture.discardDraft(selected.uri);
+  assert.ok(!sizes.has(selected.uri));
+  assert.equal(sizes.get(pdfUri), pdf.length, "discard only the private copy");
+
+  sizes.set(pdfUri, 4 * 1024 * 1024 + 1);
+  assert.equal(
+    await capture.pickPdf(current),
+    "pdfSize",
+    "verify size even without provider metadata",
+  );
+  assert.ok(sizes.has(pdfUri), "oversized source stays with its provider");
+  sizes.set(pdfUri, pdf.length);
+  const gate = deferred<void>();
+  copyGate = gate.promise;
+  live = true;
+  const pending = capture.pickPdf(() => live);
+  await settleUI();
+  assert.equal(copies.size, 3, "editor closes mid-copy");
+  live = false;
+  gate.resolve();
+  assert.deepEqual(await pending, []);
+  assert.equal(sizes.get(pdfUri), pdf.length);
+  for (const uri of copies.keys()) assert.ok(!sizes.has(uri), "no abandoned cache copies");
 
   const modes: boolean[] = [];
   const audio = {

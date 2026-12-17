@@ -18,7 +18,7 @@ import { mediaText as copy, useMediaCatalog } from "../lib/use-tally-attachments
 import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { TallyAttachment } from "./TallyAttachment";
-import { TallyMediaPicker } from "./TallyMediaPicker";
+import { TallyMediaPicker, useMediaFilePicker } from "./TallyMediaPicker";
 
 // Keep picker files out of the bill payload, even when the extra controls are
 // collapsed. A successful sale already has its own copy inside the DB.
@@ -42,17 +42,21 @@ export function useBillAttachments(vault: string, id?: string) {
       for (const draft of files.current.drafts) discardDraft(draft.uri);
     };
   }, [key]);
+  const drafts = value.key === key ? value.drafts : [];
+  function onChange(next: MediaDraft[]) {
+    files.current = { key, drafts: next };
+    setValue(files.current);
+  }
+  const filePicker = useMediaFilePicker({ drafts, onChange, onBusyChange: setBusy }, key);
   return {
     vault,
     id,
     key,
     busy,
     setBusy,
-    drafts: value.key === key ? value.drafts : [],
-    onChange(next: MediaDraft[]) {
-      files.current = { key, drafts: next };
-      setValue(files.current);
-    },
+    drafts,
+    onChange,
+    filePicker,
   };
 }
 
@@ -79,6 +83,7 @@ export function BillAttachments({ media, disabled }: { media: Editor; disabled: 
         <TallyMediaPicker
           key={"picker:" + media.key}
           billBook
+          filePicker={media.filePicker}
           imageCount={imageCount}
           voiceCount={voiceCount}
           allowPdf={allowPdf}
