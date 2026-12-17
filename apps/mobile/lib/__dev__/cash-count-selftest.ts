@@ -275,6 +275,11 @@ async function checkPage(locale: keyof typeof cashCopy) {
   const actions = view(book);
   assert.equal(actions.length, 2);
   assert.equal(
+    flattenStyle(list().contentContainerStyle).paddingTop,
+    runtime["../lib/tokens"].space.md,
+    "Leave space between the Books divider and the date and currency controls",
+  );
+  assert.equal(
     header().find((n) => n.props.accessibilityRole === "header")?.props.children,
     c.records,
   );

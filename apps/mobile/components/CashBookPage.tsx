@@ -793,7 +793,7 @@ const s = StyleSheet.create({
     gap: space.lg,
   },
   grow: { flex: 1, minWidth: 0 },
-  body: { paddingHorizontal: space.lg },
+  body: { paddingHorizontal: space.lg, paddingTop: space.md },
   between: { alignItems: "center", justifyContent: "space-between", gap: space.sm },
   dateGroup: { alignItems: "center", flexShrink: 1, marginHorizontal: -space.sm },
   date: {
