@@ -68,6 +68,7 @@ export type EntryCreatedEvent = EventEnvelope & {
     entry_id: string;
     relationship_id: string;
     transfer_id?: string;
+    bill_balance?: true;
     transfer_side?: "from" | "to";
     receipt_method?: ReceiptMethod;
     type: EntryType; // 'debt' = I gave; 'payment' = I received
@@ -98,6 +99,7 @@ export type EntryCreatedEvent = EventEnvelope & {
 export type EntryAmendedEvent = EventEnvelope & {
   event_type: "entry_amended";
   payload: {
+    bill_balance?: true;
     changes: Partial<{
       amount_afn: number;
       receipt_method: ReceiptMethod | null;
@@ -115,7 +117,7 @@ export type EntryAmendedEvent = EventEnvelope & {
 
 export type EntryDeletedEvent = EventEnvelope & {
   event_type: "entry_deleted";
-  payload: Record<string, never>;
+  payload: { bill_balance?: true };
 };
 
 // Reserved for Phase 4 (customer-side ack).

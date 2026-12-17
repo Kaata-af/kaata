@@ -131,6 +131,7 @@ type WebCustomerGroup struct {
 type WebLedgerEntry struct {
 	ReceiptMethod  *string `json:"receipt_method,omitempty"`
 	TransferID     string  `json:"transfer_id,omitempty"`
+	BillBalance    bool    `json:"bill_balance,omitempty"`
 	TransferSide   string  `json:"transfer_side,omitempty"`
 	ID             string  `json:"id"`
 	RelationshipID string  `json:"relationship_id"`
@@ -503,10 +504,11 @@ func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, lin
 		row := WebLedgerEntry{ID: entry.ID, RelationshipID: entry.RelationshipID, Type: entry.Type,
 			ReceiptMethod: entry.ReceiptMethod,
 			TransferID:    entry.TransferID, TransferSide: entry.TransferSide,
-			AmountAFN: amount, Currency: currency, Note: entry.Note,
+			BillBalance: entry.BillBalance,
+			AmountAFN:   amount, Currency: currency, Note: entry.Note,
 			CreatedAt: entry.CreatedAt, RecordedAtMS: recordedAt, UpdatedAt: entry.UpdatedAt, CurrentEventID: entry.CurrentEventID,
 			IsDeleted: entry.IsDeleted || entry.DeletedAt != nil, SettledAt: entry.SettledAt, DisputedAt: entry.DisputedAt,
-			ReadOnly: entry.TransferID != "" || entry.IsSettled || entry.SettledAt != nil || entry.DisputedAt != nil || rel.ArchivedAt != nil || view.ArchivedAtMS != nil}
+			ReadOnly: entry.BillBalance || entry.TransferID != "" || entry.IsSettled || entry.SettledAt != nil || entry.DisputedAt != nil || rel.ArchivedAt != nil || view.ArchivedAtMS != nil}
 		for _, closed := range settlements[entry.RelationshipID] {
 			if closed.currency == currency && recordedAt <= closed.at {
 				row.ReadOnly = true

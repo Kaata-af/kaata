@@ -1498,7 +1498,7 @@ export default function PersonDetailScreen() {
     () =>
       flowHistory?.scope === flowScope && roleResolved
         ? displayedEntries.filter((entry) => {
-            if (entry.transfer_id) return false;
+            if (entry.transfer_id || entry.bill_balance) return false;
             const period = currencyPeriods.find(
               (period) =>
                 period.currency === (entry.currency ?? person?.currency ?? selectedCurrency),
@@ -2816,7 +2816,7 @@ export default function PersonDetailScreen() {
   // One existing menu serves local edits and explicitly requested shared removals.
   const sheetActions = (() => {
     const target = sheetFor;
-    if (!target || target.transfer_id) return [];
+    if (!target || target.transfer_id || target.bill_balance) return [];
     const meta = target.tab;
     if (!meta) {
       return [
@@ -2933,7 +2933,7 @@ export default function PersonDetailScreen() {
   };
   tallyRowActions.current.actions = {
     open: (entry) => {
-      if (!entry.transfer_id && searchIsCurrent() && (entry.tab ? canAmendShared : canAmend || canDelete))
+      if (!entry.transfer_id && !entry.bill_balance && searchIsCurrent() && (entry.tab ? canAmendShared : canAmend || canDelete))
         setSheetFor(entry);
     },
     select: toggleSelection,
@@ -3044,6 +3044,7 @@ export default function PersonDetailScreen() {
           canSelectEntry ||
           (canAmend &&
             !entry.transfer_id &&
+            !entry.bill_balance &&
             !inSettledChapter &&
             !entry.tab &&
             (!period?.tab || period.tab.closed_at != null) &&

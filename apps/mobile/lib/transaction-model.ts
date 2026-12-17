@@ -1,16 +1,19 @@
 import { stockLines, stockTotal, type StockLine } from "./inventory-model";
 import { isReceiptMethod, type ReceiptMethod } from "./receipt-method";
+import type { HLC } from "./hlc";
 
-export type BillItem = { name: string; qty_milli: number; unit_minor: number };
+export type BillItem = { name: string; qty_milli: number; unit_minor: number; product_id?: string };
 export type Bill = {
   customer: string;
+  customer_id?: string;
+  relationship_id?: string;
+  entry_id?: string;
   items: BillItem[];
   discount_minor: number;
   paid_minor: number;
 };
 
-// Transactions move money in or out of a book. They never point to a customer,
-// a shared tab or a credit balance. All amounts are positive integer hundredths.
+// Amounts are positive integer hundredths. Only itemized sales can have a linked debt.
 export type TransactionInput = {
   kind: "sale" | "income" | "purchase" | "expense";
   amount_minor: number;
@@ -19,10 +22,22 @@ export type TransactionInput = {
   category: string;
   note: string;
   payment_method?: ReceiptMethod;
-  /** A printed customer name is independent of the customer ledger and inventory. */
+  /** Printed names and prices are snapshots. IDs identify actual accounts and stock. */
   bill?: Bill;
   /** Missing preserves previous links on a legacy edit. [] deliberately clears them. */
   stock?: StockLine[];
+};
+
+// Only the local outbox carries this clock. The signed debt is admitted with
+// the sale on the server and never goes through ordinary ledger push.
+export type BillPosting = {
+  type: "entry_created" | "entry_amended" | "entry_deleted";
+  entry: string;
+  relationship: string;
+  hlc: HLC;
+  recorded: number;
+  deferred: boolean;
+  refusal?: "credit_limit_exceeded" | "bill_requires_private_customer";
 };
 
 export type TransactionRecord = TransactionInput & {
@@ -30,6 +45,7 @@ export type TransactionRecord = TransactionInput & {
   revision: number;
   mutation_id: string;
   deleted: boolean;
+  posting?: BillPosting;
 };
 export type BookTransaction = TransactionRecord & {
   status: "saved" | "pending" | "conflict" | "blocked";
@@ -85,9 +101,14 @@ export function billSubtotal(items: readonly BillItem[]): number {
   return total <= maxMoney ? total : Infinity;
 }
 
-function saleBill(bill: Bill, amount: number): Bill {
+function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
   if (
     !bill ||
+    [bill.customer_id, bill.relationship_id, bill.entry_id].some(
+      (id) => id !== undefined && (typeof id !== "string" || !transactionUUID.test(id)),
+    ) ||
+    (bill.relationship_id !== undefined && !bill.customer_id) ||
+    (bill.entry_id !== undefined && (!bill.relationship_id || bill.paid_minor === amount)) ||
     !text(bill.customer, 100) ||
     !Array.isArray(bill.items) ||
     bill.items.length < 1 ||
@@ -100,12 +121,34 @@ function saleBill(bill: Bill, amount: number): Bill {
     billSubtotal(bill.items) - bill.discount_minor !== amount
   )
     throw new Error("Invalid bill");
-  const items = bill.items.map(({ name, qty_milli, unit_minor }) => {
+  const items = bill.items.map(({ name, qty_milli, unit_minor, product_id }) => {
     if (!text(name, 100) || !name.trim()) throw new Error("Invalid bill item");
-    return { name, qty_milli, unit_minor };
+    if (
+      product_id !== undefined &&
+      (typeof product_id !== "string" || !transactionUUID.test(product_id))
+    )
+      throw new Error("Invalid product");
+    return { name, qty_milli, unit_minor, ...(product_id ? { product_id } : {}) };
   });
+  const products = items.filter((line) => !!line.product_id);
+  if (
+    (products.length > 0 && products.length !== (stock?.length ?? 0)) ||
+    products.some((line, index) => {
+      const product = stock?.[index];
+      return (
+        !product ||
+        line.product_id !== product.product_id ||
+        line.qty_milli !== product.qty_milli ||
+        line.unit_minor !== product.unit_minor
+      );
+    })
+  )
+    throw new Error("Bill stock must match item quantities and prices");
   return {
     customer: bill.customer,
+    ...(bill.customer_id ? { customer_id: bill.customer_id } : {}),
+    ...(bill.relationship_id ? { relationship_id: bill.relationship_id } : {}),
+    ...(bill.entry_id ? { entry_id: bill.entry_id } : {}),
     items,
     discount_minor: bill.discount_minor,
     paid_minor: bill.paid_minor,
@@ -141,7 +184,7 @@ export function transactionInput(data: TransactionInput): TransactionInput {
     category,
     note,
     ...(payment_method ? { payment_method } : {}),
-    ...(bill === undefined ? {} : { bill: saleBill(bill, amount_minor) }),
+    ...(bill === undefined ? {} : { bill: saleBill(bill, amount_minor, stock) }),
     ...(stock ? { stock } : {}),
   };
 }
@@ -178,7 +221,29 @@ export function transactionRecord(value: unknown, allowLocal = false): Transacti
 export function decodeTransaction(row: StoredTransaction): TransactionState {
   const read = (raw: string | null, local: boolean) => {
     if (raw === null) return null;
-    const record = transactionRecord(JSON.parse(raw), local);
+    const parsed = JSON.parse(raw);
+    const record = transactionRecord(parsed, local);
+    if (local && parsed.posting !== undefined) {
+      const p = parsed.posting as BillPosting;
+      if (
+        !record.bill ||
+        !p ||
+        !["entry_created", "entry_amended", "entry_deleted"].includes(p.type) ||
+        !transactionUUID.test(p.entry) ||
+        !transactionUUID.test(p.relationship) ||
+        !p.hlc ||
+        !Number.isSafeInteger(p.hlc.pms) ||
+        p.hlc.pms < 1 ||
+        !Number.isSafeInteger(p.hlc.l) ||
+        p.hlc.l < 0 ||
+        !transactionUUID.test(p.hlc.did) ||
+        !Number.isSafeInteger(p.recorded) ||
+        p.recorded < 1 ||
+        typeof p.deferred !== "boolean"
+      )
+        throw new Error("Invalid bill posting");
+      record.posting = p;
+    }
     if (record.id !== row.id) throw new Error("Wrong transaction");
     return record;
   };
@@ -202,7 +267,7 @@ export function visibleTransaction(state: TransactionState): BookTransaction | n
     ...pending,
     revision: confirmed?.revision ?? 0,
     status: problem ?? "pending",
-    ...(problem && confirmed ? { server: confirmed } : {}),
+    ...((problem || pending.posting?.deferred) && confirmed ? { server: confirmed } : {}),
   };
 }
 

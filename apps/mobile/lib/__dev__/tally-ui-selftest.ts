@@ -74,6 +74,7 @@ const mocks: Record<string, any> = {
   "./Button": { Button: "Button" },
   "./EntryStock": { EntryStock: "EntryStock" },
   "./TransferPeerDetails": { TransferPeerDetails: "TransferPeerDetails" },
+  "./BillBalanceLink": { BillBalanceLink: "BillBalanceLink" },
   "./InitialAvatar": { InitialAvatar: "Avatar" },
   "./SelectionMark": { SelectionMark: "SelectionMark" },
   "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
@@ -256,6 +257,13 @@ for (const direction of [false, true]) {
   assert.equal(linked(opened({ ...bookRow, tab: { ...accepted, by: "them" } })), undefined);
   assert.equal(linked(opened({ ...bookRow, tab: { ...accepted, kind: "opening" } })), undefined);
   assert.equal(linked(opened({ ...bookRow, stockVaultId: null })), undefined);
+  const unpaid = { ...bookRow, entry: { ...bookRow.entry, bill_balance: 1 } };
+  const receipt = (row: any) => nodes(row).find((node) => node.type === "BillBalanceLink")?.props;
+  slots = [];
+  assert.equal(receipt(render(unpaid)), undefined);
+  assert.equal(receipt(opened(unpaid))?.entry, "1");
+  assert.equal(linked(opened(unpaid)), undefined, "The sale already deducted stock");
+  assert.equal(receipt(opened({ ...unpaid, stockVaultId: null })), undefined);
   const transfer = { ...bookRow, entry: { ...bookRow.entry, transfer_id: "pair" } };
   const peer = (row: any) => nodes(row).find((node) => node.type === "TransferPeerDetails")?.props;
   slots = [];

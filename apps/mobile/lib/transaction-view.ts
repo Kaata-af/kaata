@@ -25,11 +25,20 @@ export function needsReview(row: BookTransaction): boolean {
   return row.status === "blocked" || row.status === "conflict";
 }
 
+// A rejected bill (or a credit sale awaiting admission) has no local debt.
+// Keep the draft visible for correction but total only the accepted sale.
+export function postedSale(row: BookTransaction): BookTransaction | null {
+  if (!row.bill || (!needsReview(row) && !row.posting?.deferred)) return row;
+  return row.server && !row.server.deleted ? { ...row.server, status: "saved" } : null;
+}
+
 // Each amount fits safely in a Number. A busy book's cumulative total may not.
 export function transactionTotals(rows: readonly BookTransaction[], currency: string) {
   let income = BigInt(0),
     expenses = BigInt(0);
-  for (const row of rows) {
+  for (const draft of rows) {
+    const row = postedSale(draft);
+    if (!row) continue;
     if (row.deleted || row.currency !== currency) continue;
     if (isIncome(row.kind)) income += BigInt(row.amount_minor);
     else expenses += BigInt(row.amount_minor);

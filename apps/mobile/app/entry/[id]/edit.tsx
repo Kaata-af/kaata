@@ -2,6 +2,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import EntryFormScreen from "../new";
 import { ScreenLoading } from "../../../components/ScreenLoading";
+import { billBookCopy } from "../../../lib/bill-book-copy";
 import { getEntry } from "../../../lib/db";
 import {
   getAccountIdSync,
@@ -68,7 +69,7 @@ export default function EditEntryScreen() {
             scope: scopeKey,
             entry: relationship ? entry : undefined,
             personId: relationship?.person_id,
-            locked: Boolean(link || entry.transfer_id),
+            locked: Boolean(link || entry.transfer_id || entry.bill_balance),
           });
         } catch (error) {
           if (!current()) return;
@@ -94,9 +95,11 @@ export default function EditEntryScreen() {
       isRTL={isRTL}
       message={
         loaded?.scope === scopeKey
-          ? loaded.entry?.transfer_id
-            ? transferCopy[getLocale()].reverseHint
-            : t(loaded.locked ? "tab.editLocked" : "entry.notFound")
+          ? loaded.entry?.bill_balance
+            ? billBookCopy[getLocale()].editBalance
+            : loaded.entry?.transfer_id
+              ? transferCopy[getLocale()].reverseHint
+              : t(loaded.locked ? "tab.editLocked" : "entry.notFound")
           : undefined
       }
       edges={MODAL_EDGES}

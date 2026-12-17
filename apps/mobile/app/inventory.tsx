@@ -32,6 +32,8 @@ import { ProtectedModal } from "../components/ProtectedModal";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { useSheetMotionPreference } from "../components/SheetBackdrop";
 import { SheetSurface } from "../components/SheetSurface";
+import { billNumber } from "../lib/bill-book";
+import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
@@ -336,6 +338,7 @@ function ProductDetails({
   inventory: Inventory;
   close: () => void;
 }) {
+  const router = useRouter();
   const copy = inventoryCopy[getLocale()];
   const rtl = useIsRTL(),
     dir = textDir(rtl);
@@ -350,6 +353,20 @@ function ProductDetails({
     () => inventory.movements.filter((m) => m.product_id === product.id),
     [inventory.movements, product.id],
   );
+  const current = useRef(inventory);
+  current.current = inventory;
+  const openBill = (movement: Movement) => {
+    if (
+      saving.current ||
+      !current.current.canAccessTransactions ||
+      !current.current.movements.some(
+        (row) => row.bill && row.id === movement.id && row.product_id === product.id,
+      )
+    )
+      return;
+    close();
+    router.push({ pathname: "/bill-book", params: { id: movement.id } });
+  };
   const level = stockLevel(product);
   const manage = inventory.canManage && !stockProblem(product);
   const action = product.archived ? copy.restore : copy.archive;
@@ -441,7 +458,16 @@ function ProductDetails({
             <Text style={[s.hint, dir]}>{copy.opening + "  " + units(product, 0)}</Text>
           }
           renderItem={({ item }) => (
-            <MovementRow movement={item} product={product} online={inventory.onlineAccount} />
+            <MovementRow
+              movement={item}
+              product={product}
+              online={inventory.onlineAccount}
+              openBill={
+                item.bill && inventory.canAccessTransactions && !busy
+                  ? () => openBill(item)
+                  : undefined
+              }
+            />
           )}
         />
         {editor && (
@@ -481,10 +507,12 @@ function MovementRow({
   movement: m,
   product,
   online,
+  openBill,
 }: {
   movement: Movement;
   product: Product;
   online: boolean;
+  openBill?: () => void;
 }) {
   const copy = inventoryCopy[getLocale()],
     tx = transactionCopy[getLocale()];
@@ -493,7 +521,7 @@ function MovementRow({
   const desc = m.kind === "sale" || m.kind === "purchase" ? tx[m.kind] : copy[m.kind];
   const incoming = m.delta_milli > 0;
   const status = statusText(m.status, online);
-  return (
+  const content = (
     <View style={[s.row, rowDir(rtl)]}>
       <Ionicons
         name={incoming ? "arrow-down-circle-outline" : "arrow-up-circle-outline"}
@@ -501,7 +529,11 @@ function MovementRow({
         color={incoming ? colors.collectText : colors.payText}
       />
       <View style={s.grow}>
-        <Text style={[s.title, dir]}>{desc}</Text>
+        <Text style={[s.title, dir]}>
+          {openBill
+            ? billBookCopy[getLocale()].bill + " " + ltrIsolate("#" + billNumber(m.id))
+            : desc}
+        </Text>
         {m.date !== "" && <Text style={[s.hint, dir]}>{formatDate(transactionTime(m.date))}</Text>}
         {!!m.note && <Text style={[s.body, dir]}>{m.note}</Text>}
         {!!status && <Text style={[s.hint, dir]}>{status}</Text>}
@@ -509,7 +541,25 @@ function MovementRow({
       <Text style={[s.title, local.delta, textDir(!rtl), incoming ? local.green : local.red]}>
         {ltrIsolate((incoming ? "+" : "") + formatQuantity(m.delta_milli)) + " " + product.unit}
       </Text>
+      {openBill && (
+        <Ionicons
+          name={rtl ? "chevron-back" : "chevron-forward"}
+          size={17}
+          color={colors.textSubtle}
+        />
+      )}
     </View>
+  );
+  return openBill ? (
+    <Pressable
+      accessibilityRole="button"
+      onPress={openBill}
+      style={({ pressed }) => pressed && s.pressed}
+    >
+      {content}
+    </Pressable>
+  ) : (
+    content
   );
 }
 

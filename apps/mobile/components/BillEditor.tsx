@@ -12,10 +12,16 @@ import {
   View,
 } from "react-native";
 import {
+  addBillProduct,
+  availableBillProducts,
+  billCustomers,
+  billFailure,
   blankLine,
   calculateBill,
+  hasBillDebt,
   prepareBill,
   startBill,
+  type BillCustomer,
   type BillDraft,
   type BillRow,
   type DraftLine,
@@ -29,9 +35,15 @@ import { listAllPeopleForSearch } from "../lib/db";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
+import { useInventory } from "../lib/inventory";
+import { inventoryCopy } from "../lib/inventory-copy";
+import { formatQuantity, stockSource } from "../lib/inventory-model";
+import { projectedStock, sameStock, stockProblem } from "../lib/inventory-view";
+import { useLedgerRefresh } from "../lib/ledger-events";
 import { fromMinorUnits } from "../lib/money";
+import { usePro } from "../lib/pro";
+import { proCopy } from "../lib/pro-copy";
 import { isMetal, receiptMethodCopy } from "../lib/receipt-method";
-import { normalize } from "../lib/search";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { billSubtotal } from "../lib/transaction-model";
@@ -41,6 +53,7 @@ import {
   transactionTime,
 } from "../lib/transaction-view";
 import type { useTransactions } from "../lib/transactions";
+import { BillPicker, customerReference } from "./BillPicker";
 import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -68,15 +81,27 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
   const locale = getLocale();
   const c = billBookCopy[locale],
     cash = cashCopy[locale],
+    stock = inventoryCopy[locale],
     trans = transactionCopy[locale];
   const calendar = useCalendar();
   const reduced = useSheetMotionPreference();
   const [choices, setChoices] = useState<string[]>();
-  const [customers, setCustomers] = useState<string[]>([]);
+  const [directory, setDirectory] = useState<{ revision: number; customers: BillCustomer[] }>();
+  const customers = directory?.customers;
+  const [failedCustomers, setFailedCustomers] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [picker, setPicker] = useState<"customer" | "product" | null>(null);
+  const gold = usePro().active;
+  const inventory = useInventory();
+  const stockReady =
+    gold && inventory.ready && !inventory.unavailable && inventory.vaultId === vault;
+  const locked = hasBillDebt(original);
+  const stockBaseline = original ? stockSource(original)?.stock : undefined;
+  const legacy =
+    original && !original.bill.customer_id && original.bill.paid_minor < original.amount_minor;
   const [initial, setInitial] = useState<BillDraft>();
   const [draft, setDraft] = useState<BillDraft>();
   const latest = useRef<BillDraft | undefined>(undefined);
-  const [suggest, setSuggest] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -112,18 +137,45 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
       .catch(() => {
         if (active) setError(trans.failed);
       });
-    // A typed customer label is a snapshot. Choosing a saved name never writes a tally.
-    void listAllPeopleForSearch(vault)
-      .then((people) => {
-        if (active)
-          setCustomers([...new Set(people.filter((p) => !p.archived_at).map((p) => p.name))]);
-      })
-      .catch(() => {});
     return () => {
       active = false;
       mounted.current = false;
     };
   }, [vault, original, initialDate, initialCurrency]);
+
+  // Check every currency for an open shared account. A typed walk-in name
+  // never triggers a directory lookup or silently becomes a customer ID.
+  const needCustomers = picker === "customer" || !!draft?.customerId;
+  useLedgerRefresh(vault, () => {
+    if (needCustomers) setRevision((n) => n + 1);
+  });
+  useEffect(() => {
+    if (!needCustomers) {
+      setDirectory(undefined);
+      return;
+    }
+    let active = true;
+    setFailedCustomers(false);
+    void listAllPeopleForSearch(vault, undefined, { allCurrencies: true })
+      .then((people) => {
+        if (active) setDirectory({ revision, customers: billCustomers(people) });
+      })
+      .catch(() => {
+        if (active) {
+          setDirectory(undefined);
+          setFailedCustomers(true);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [vault, needCustomers, revision]);
+
+  const chooseAccount = () => {
+    if (writing.current || locked) return;
+    Keyboard.dismiss();
+    setPicker("customer");
+  };
 
   const update = (patch: Partial<BillDraft>) => {
     if (latest.current && !writing.current) {
@@ -149,36 +201,52 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
   async function save() {
     if (!latest.current || writing.current || !mounted.current) return;
     Keyboard.dismiss();
-    const prepared = prepareBill(latest.current, original);
+    const prepared = prepareBill(latest.current, original, customers);
     if ("error" in prepared) {
       setError((prepared.line ? c.item + " " + prepared.line + " · " : "") + c[prepared.error]);
       return;
     }
     if (!book.canAccessTransactions || !(original ? book.canEdit : book.canCreate)) return;
+    const lines = prepared.input.stock ?? [];
+    if (!sameStock(original?.stock ?? [], lines)) {
+      if (!stockReady) {
+        setError(gold ? stock.failed : proCopy().stockRequired);
+        return;
+      }
+      for (const line of lines) {
+        const product = inventory.products.find((p) => p.id === line.product_id);
+        const previous = original?.stock?.find((p) => p.product_id === line.product_id);
+        if (
+          !product ||
+          ((product.archived || stockProblem(product)) && previous?.qty_milli !== line.qty_milli)
+        ) {
+          setError(stock.missing);
+          return;
+        }
+      }
+    }
     writing.current = true;
     setBusy(true);
     setError("");
     try {
       const id = await book.save(prepared.input, original);
       if (mounted.current) close(id);
-    } catch {
+    } catch (reason) {
       writing.current = false;
       if (mounted.current) {
         setBusy(false);
-        setError(trans.saveFailed);
+        const failure = billFailure(reason);
+        setError(failure ? c[failure] : trans.saveFailed);
       }
     }
   }
   const values = draft && calculateBill(draft);
-  const matches =
-    draft && suggest && draft.customer.trim()
-      ? customers
-          .filter(
-            (name) =>
-              normalize(name).includes(normalize(draft.customer)) && name !== draft.customer,
-          )
-          .slice(0, 4)
-      : [];
+  const selected = draft?.customerId
+    ? customers?.find((p) => p.id === draft.customerId)
+    : undefined;
+  const hasStock = draft?.items.some((line) => !!line.productId);
+  const owing = (values?.due ?? 0) > 0;
+  const needsAccount = owing && (!selected || selected.shared);
   return (
     <ProtectedModal visible animationType={reduced ? "none" : "slide"} onRequestClose={leave}>
       <SheetSurface fullScreen style={s.page}>
@@ -224,7 +292,7 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
                   compact
                   value={draft.currency}
                   allowedCurrencies={original ? [original.currency] : choices}
-                  disabled={busy || !!original}
+                  disabled={busy || !!original || !!hasStock}
                   onOpen={Keyboard.dismiss}
                   onChange={(currency) => update({ currency })}
                 />
@@ -242,75 +310,179 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
                   }}
                 />
               )}
-              <View>
+              <View style={[s.row, row]}>
+                <Text style={[s.label, s.flex, dir]}>
+                  {draft.customerId ? c.account : c.customer}
+                </Text>
+                {!locked && (
+                  <Pressable
+                    style={[s.row, row, s.person]}
+                    accessibilityRole="button"
+                    accessibilityLabel={c.chooseAccount}
+                    disabled={busy}
+                    onPress={chooseAccount}
+                  >
+                    <Ionicons name="person-outline" size={17} color={colors.textDefault} />
+                    <Text style={[s.title, dir]}>{c.chooseAccount}</Text>
+                  </Pressable>
+                )}
+              </View>
+              {draft.customerId ? (
+                <View style={[s.notice, s.row, row]}>
+                  <View style={s.flex}>
+                    <Text style={[s.title, dir]}>{bidiIsolate(draft.customer)}</Text>
+                    {selected && (
+                      <Text style={[s.hint, dir]}>
+                        {customerReference(selected)}
+                        {selected.shared ? " · " + c.shared : ""}
+                      </Text>
+                    )}
+                    {!selected && (customers || failedCustomers) && (
+                      <Text style={[s.hint, dir]}>{c.customerUnavailable}</Text>
+                    )}
+                    {locked && <Text style={[s.hint, dir]}>{c.lockedCustomer}</Text>}
+                  </View>
+                  {!locked && (
+                    <Pressable
+                      style={s.remove}
+                      accessibilityRole="button"
+                      accessibilityLabel={c.unlink}
+                      disabled={busy}
+                      onPress={() => update({ customer: "", customerId: undefined })}
+                    >
+                      <Ionicons name="close-outline" size={24} color={colors.textDefault} />
+                    </Pressable>
+                  )}
+                </View>
+              ) : (
                 <FormField
-                  label={c.customer}
+                  accessibilityLabel={c.customer}
                   placeholder={c.customerHint}
                   value={draft.customer}
                   editable={!busy}
                   maxLength={200}
-                  onChangeText={(customer) => {
-                    setSuggest(true);
-                    update({ customer });
-                  }}
+                  onChangeText={(customer) => update({ customer, customerId: undefined })}
                 />
-                {matches.map((name) => (
-                  <Pressable
-                    key={name}
-                    style={[s.row, row, s.person]}
-                    disabled={busy}
-                    accessibilityRole="button"
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      setSuggest(false);
-                      update({ customer: name });
-                    }}
-                  >
-                    <Ionicons name="person-outline" size={18} color={colors.textSubtle} />
-                    <Text style={[s.label, dir]}>{bidiIsolate(name)}</Text>
-                  </Pressable>
+              )}
+              {needCustomers &&
+                !customers &&
+                (failedCustomers ? (
+                  <Button
+                    variant="secondary"
+                    label={t("common.retry")}
+                    onPress={() => setRevision((n) => n + 1)}
+                  />
+                ) : (
+                  <ActivityIndicator color={colors.textDefault} />
                 ))}
-              </View>
+              {legacy && <Text style={[s.hint, dir]}>{c.legacy}</Text>}
+              {original?.posting?.deferred && <Text style={[s.hint, dir]}>{c.deferred}</Text>}
+              {gold && !stockReady && inventory.failed && (
+                <Button
+                  variant="secondary"
+                  label={stock.failed + " " + t("common.retry")}
+                  onPress={inventory.refresh}
+                  loading={inventory.refreshing}
+                />
+              )}
+              {hasStock && (
+                <Text style={[s.hint, dir]}>
+                  {!gold
+                    ? proCopy().stockRequired
+                    : stockBaseline?.length
+                      ? c.stockCorrection
+                      : c.stockHint}
+                </Text>
+              )}
               {draft.items.map((item, index) => {
                 const amount = billSubtotal([values.items[index]]);
+                const product =
+                  stockReady && item.productId
+                    ? inventory.products.find((p) => p.id === item.productId)
+                    : undefined;
+                const frozen =
+                  !!item.productId && (!product || product.archived || stockProblem(product));
+                const line = values.items[index];
+                const after =
+                  product && line.qty_milli
+                    ? projectedStock(
+                        product,
+                        { lines: stockBaseline ?? [], direction: "out" },
+                        { ...line, product_id: product.id },
+                        "out",
+                      )
+                    : null;
+                const removable =
+                  !item.productId ||
+                  stockReady ||
+                  !original?.stock?.some((p) => p.product_id === item.productId);
                 return (
                   <View key={item.key} style={s.card}>
                     <View style={[s.itemHeader, s.row, row]}>
                       <Text style={[s.title, s.flex, dir]}>
-                        {c.item} {index + 1}
+                        {item.productId ? bidiIsolate(item.name) : c.item + " " + (index + 1)}
                       </Text>
                       <Text style={s.amount}>
                         {Number.isFinite(amount) ? ltrIsolate(money(amount)) : "—"}
                       </Text>
-                      {draft.items.length > 1 && (
+                      {removable && (item.productId || draft.items.length > 1) && (
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={c.remove + " " + (index + 1)}
                           disabled={busy}
                           style={s.remove}
                           onPress={() =>
-                            update({ items: draft.items.filter((line) => line.key !== item.key) })
+                            update({
+                              items:
+                                draft.items.length === 1
+                                  ? [blankLine(nextKey.current++)]
+                                  : draft.items.filter((line) => line.key !== item.key),
+                            })
                           }
                         >
                           <Ionicons name="close-outline" size={24} color={colors.textDefault} />
                         </Pressable>
                       )}
                     </View>
-                    <FormField
-                      accessibilityLabel={c.item + " " + (index + 1)}
-                      placeholder={c.item}
-                      editable={!busy}
-                      maxLength={200}
-                      value={item.name}
-                      onChangeText={(name) => lineChange(item.key, { name })}
-                    />
+                    {item.productId ? (
+                      <View style={s.itemHeader}>
+                        <Text style={[s.hint, dir]}>
+                          {[
+                            stock.stockOut,
+                            product?.sku && bidiIsolate(product.sku),
+                            product && after != null
+                              ? stock.after +
+                                " " +
+                                ltrIsolate(formatQuantity(after)) +
+                                " " +
+                                bidiIsolate(product.unit)
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </Text>
+                        {after !== null && after < 0 && (
+                          <Text style={[s.hint, dir]}>{stock.negative}</Text>
+                        )}
+                        {frozen && stockReady && <Text style={[s.hint, dir]}>{stock.missing}</Text>}
+                      </View>
+                    ) : (
+                      <FormField
+                        accessibilityLabel={c.item + " " + (index + 1)}
+                        placeholder={c.item}
+                        editable={!busy}
+                        maxLength={200}
+                        value={item.name}
+                        onChangeText={(name) => lineChange(item.key, { name })}
+                      />
+                    )}
                     <View style={[s.row, row]}>
                       <View style={s.flex}>
                         <FormField
                           label={c.quantity}
                           style={LTR_INPUT}
                           keyboardType="decimal-pad"
-                          editable={!busy}
+                          editable={!busy && !frozen}
                           value={item.quantity}
                           maxLength={16}
                           selectTextOnFocus
@@ -322,7 +494,7 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
                           label={c.price}
                           style={LTR_INPUT}
                           keyboardType="decimal-pad"
-                          editable={!busy}
+                          editable={!busy && !frozen}
                           value={item.price}
                           maxLength={24}
                           placeholder="0"
@@ -334,13 +506,35 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
                 );
               })}
               {draft.items.length < 50 && (
-                <Button
-                  icon="add"
-                  label={c.addItem}
-                  variant="secondary"
-                  disabled={busy}
-                  onPress={() => update({ items: [...draft.items, blankLine(nextKey.current++)] })}
-                />
+                <View style={[s.row, row]}>
+                  <View style={s.flex}>
+                    <Button
+                      fullWidth
+                      icon="add"
+                      label={c.addItem}
+                      variant="secondary"
+                      disabled={busy}
+                      onPress={() =>
+                        update({ items: [...draft.items, blankLine(nextKey.current++)] })
+                      }
+                    />
+                  </View>
+                  {stockReady && (
+                    <View style={s.price}>
+                      <Button
+                        fullWidth
+                        variant="muted"
+                        icon="cube-outline"
+                        label={c.addStock}
+                        disabled={busy}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setPicker("product");
+                        }}
+                      />
+                    </View>
+                  )}
+                </View>
               )}
               <View style={[s.row, row]}>
                 <Text style={[s.label, s.flex, dir]}>{c.subtotal}</Text>
@@ -358,31 +552,41 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
                 value={draft.discount}
                 onChangeText={(discount) => update({ discount })}
               />
-              <View style={[s.row, row]}>
-                <View style={s.flex}>
-                  <FormField
-                    label={c.paid}
-                    style={LTR_INPUT}
-                    keyboardType="decimal-pad"
-                    selectTextOnFocus
-                    maxLength={24}
-                    editable={!busy}
-                    value={
-                      draft.paid ??
-                      (values.total != null ? String(fromMinorUnits(values.total)) : "")
-                    }
-                    onChangeText={(paid) => update({ paid })}
+              <View style={[s.row, s.paymentRow, row]}>
+                <Text style={[s.label, s.flex, dir]}>{c.paid}</Text>
+                <View style={[s.row, row, s.presets]}>
+                  <Button
+                    label={c.unpaid}
+                    variant="muted"
+                    disabled={busy || values.paid === 0}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      update({ paid: "0" });
+                    }}
                   />
-                </View>
-                <View style={s.full}>
                   <Button
                     label={c.full}
                     variant="muted"
                     disabled={busy || draft.paid === null}
-                    onPress={() => update({ paid: null })}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      update({ paid: null });
+                    }}
                   />
                 </View>
               </View>
+              <FormField
+                accessibilityLabel={c.paid}
+                style={LTR_INPUT}
+                keyboardType="decimal-pad"
+                selectTextOnFocus
+                maxLength={24}
+                editable={!busy}
+                value={
+                  draft.paid ?? (values.total != null ? String(fromMinorUnits(values.total)) : "")
+                }
+                onChangeText={(paid) => update({ paid })}
+              />
               {values.paid !== 0 && (
                 <ReceiptMethodPicker
                   value={draft.method ?? null}
@@ -408,14 +612,26 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
               {values.due != null && values.due > 0 && (
                 <View style={s.notice}>
                   <View style={[s.row, row]}>
-                    <Text style={[s.title, s.flex, dir]}>{c.due}</Text>
+                    <Text style={[s.title, s.flex, dir]}>
+                      {c.due}
+                      {!needsAccount ? " · " + bidiIsolate(draft.customer) : ""}
+                    </Text>
                     <Text style={s.amount}>
                       {ltrIsolate(money(values.due) + " " + draft.currency)}
                     </Text>
                   </View>
-                  <Text style={[s.hint, dir]}>{c.noDebt}</Text>
+                  <Text style={[s.hint, dir]}>
+                    {needsAccount
+                      ? selected?.shared
+                        ? c.sharedHint
+                        : c.choosePrivate
+                      : locked
+                        ? c.willCorrect
+                        : c.willPost}
+                  </Text>
                 </View>
               )}
+              {locked && values.due === 0 && <Text style={[s.hint, dir]}>{c.willClear}</Text>}
             </ScrollView>
             <View style={s.footer}>
               {!!error && (
@@ -445,14 +661,56 @@ export function BillEditor({ vault, book, original, initialDate, initialCurrency
                 <View style={s.flex}>
                   <Button
                     fullWidth
-                    label={original ? t("entry.saveChanges") : c.save}
+                    label={
+                      needsAccount && !locked
+                        ? c.chooseAccount
+                        : original
+                          ? t("entry.saveChanges")
+                          : c.save
+                    }
                     loading={busy}
-                    onPress={save}
+                    onPress={needsAccount && !locked ? chooseAccount : save}
                   />
                 </View>
               </View>
             </View>
           </KeyboardAvoidingView>
+        )}
+        {picker === "customer" && customers && !locked && (
+          <BillPicker
+            mode="customer"
+            customers={customers}
+            balanceCurrency={
+              directory?.revision === revision &&
+              book.ready &&
+              book.vaultId === vault &&
+              book.canAccessTransactions &&
+              !book.loadingError &&
+              !book.refreshing &&
+              !book.syncFailed
+                ? draft?.currency
+                : undefined
+            }
+            due={owing}
+            close={() => setPicker(null)}
+            select={(person) => {
+              if (owing && person.shared) return;
+              update({ customer: person.name, customerId: person.id });
+              setPicker(null);
+            }}
+          />
+        )}
+        {picker === "product" && stockReady && draft && (
+          <BillPicker
+            mode="product"
+            products={availableBillProducts(inventory.products, draft.items)}
+            close={() => setPicker(null)}
+            select={(product) => {
+              if (!latest.current || !stockReady) return;
+              update({ items: addBillProduct(latest.current, product, nextKey.current++) });
+              setPicker(null);
+            }}
+          />
         )}
         <ConfirmDialog
           visible={confirmLeave}
@@ -500,8 +758,8 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  // Align the action with the input above FormField's 20-point trailing space.
-  full: { alignSelf: "flex-end", marginBottom: 20 },
+  paymentRow: { flexWrap: "wrap" },
+  presets: { gap: space.sm, flexWrap: "wrap", maxWidth: "100%" },
   notice: {
     gap: space.xs,
     padding: space.md,

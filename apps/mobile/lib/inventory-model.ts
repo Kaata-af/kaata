@@ -49,6 +49,8 @@ export type Movement = {
   delta_milli: number;
   note: string;
   status: InventoryRow["status"];
+  /** The sale's existing transaction ID also opens its itemized receipt. */
+  bill?: true;
 };
 
 const uuid = (s: unknown) =>
@@ -204,11 +206,25 @@ export function parseTransactionStock(value: unknown): Record<string, number> {
   return value as Record<string, number>;
 }
 
+type StockTransaction = TransactionRecord & {
+  status?: InventoryRow["status"];
+  server?: TransactionRecord;
+};
+
+// A failed or deferred bill hasn't replaced its accepted movement. The editor
+// uses the same baseline when previewing a correction to avoid a double return.
+export function stockSource(row: StockTransaction): TransactionRecord | undefined {
+  return row.bill &&
+    (row.status === "conflict" || row.status === "blocked" || row.posting?.deferred)
+    ? row.server
+    : row;
+}
+
 // Derive on-hand from the latest version of each source, never increment a
 // mutable counter on delivery. Replaying the same record cannot sell it twice.
 export function inventoryView(
   rows: readonly InventoryRow[],
-  transactions: readonly (TransactionRecord & { status?: InventoryRow["status"] })[],
+  transactions: readonly StockTransaction[],
   transactionStockMilli?: Record<string, number>,
 ): { products: Product[]; movements: Movement[] } {
   const catalog = new Map<string, Product>();
@@ -261,8 +277,9 @@ export function inventoryView(
         });
     }
   }
-  for (const t of transactionStockMilli ? [] : transactions) {
-    if (t.deleted || (t.kind !== "sale" && t.kind !== "purchase")) continue;
+  for (const row of transactionStockMilli ? [] : transactions) {
+    const t = stockSource(row);
+    if (!t || t.deleted || (t.kind !== "sale" && t.kind !== "purchase")) continue;
     for (const line of t.stock ?? [])
       add({
         kind: t.kind,
@@ -271,7 +288,8 @@ export function inventoryView(
         date: t.date,
         delta_milli: t.kind === "sale" ? -line.qty_milli : line.qty_milli,
         note: t.note,
-        status: t.status ?? "saved",
+        status: row.status ?? "saved",
+        ...(t.kind === "sale" && t.bill && !row.deleted ? { bill: true } : {}),
       });
   }
   movements.sort((a, b) => (a.date === b.date ? 0 : a.date > b.date ? -1 : 1));

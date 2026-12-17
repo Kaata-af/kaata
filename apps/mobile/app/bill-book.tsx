@@ -18,7 +18,15 @@ import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
 import { ScreenHeader } from "../components/SettingsScreen";
-import { billNumber, canShareBill, listBills, type BillRow } from "../lib/bill-book";
+import {
+  billFailure,
+  billNumber,
+  billStockMatches,
+  canShareBill,
+  hasBillDebt,
+  listBills,
+  type BillRow,
+} from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { outputBill } from "../lib/bill-receipt";
 import { colors } from "../lib/colors";
@@ -26,7 +34,10 @@ import { getAccountIdSync, getActiveVaultIdSyncMaybe } from "../lib/db-tx";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
+import { inventoryCopy } from "../lib/inventory-copy";
 import { formatQuantity } from "../lib/inventory-model";
+import { usePro } from "../lib/pro";
+import { proCopy } from "../lib/pro-copy";
 import { isMetal, receiptMethodCopy } from "../lib/receipt-method";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
@@ -130,19 +141,25 @@ function BillBook({
   const mounted = useRef(true);
   const [account] = useState(getAccountIdSync);
   const focused = useIsFocused();
+  const gold = usePro().active;
   const bills = useMemo(() => listBills(book.rows, id ? "" : query), [book.rows, id, query]);
   const detail = id ? bills.find((bill) => bill.id === id) : undefined;
+  const viewable = !!detail && !detail.deleted && !needsReview(detail);
+  const accepted = detail?.posting?.deferred ? detail.server : detail;
+  const canExport = canShareBill(detail);
+  const stockLocked = !!(detail?.stock?.length || accepted?.stock?.length) && !gold;
+  const deletable = viewable && book.canDelete && !stockLocked && billStockMatches(detail);
+  const editable =
+    viewable && book.canEdit && billStockMatches(detail) && !isMetal(detail.currency);
   // A refreshed or corrected sale needs its own destructive confirmation.
   const confirm =
     confirmation &&
     confirmation.mutation === detail?.mutation_id &&
-    (confirmation.action === "discard"
-      ? needsReview(detail)
-      : canShareBill(detail) && book.canDelete && !detail.stock?.length)
+    (confirmation.action === "discard" ? needsReview(detail) : deletable)
       ? confirmation.action
       : null;
-  const latest = useRef({ detail, focused, book });
-  latest.current = { detail, focused, book };
+  const latest = useRef({ detail, focused, book, deletable });
+  latest.current = { detail, focused, book, deletable };
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -159,6 +176,18 @@ function BillBook({
     if (!current() || acting.current) return;
     Keyboard.dismiss();
     router.push({ pathname: "/bill-book", params: { id: bill.id } });
+  }
+  function openCustomer() {
+    const customer = detail?.bill.customer_id;
+    if (
+      !detail ||
+      !customer ||
+      !current() ||
+      acting.current ||
+      latest.current.detail?.mutation_id !== detail.mutation_id
+    )
+      return;
+    router.push({ pathname: "/person/[id]", params: { id: customer, currency: detail.currency } });
   }
   function closeEditor(saved?: string) {
     if (!current()) return;
@@ -177,14 +206,9 @@ function BillBook({
       latest.current.detail?.mutation_id !== detail.mutation_id
     )
       return;
-    if (
-      action === "remove" &&
-      (!latest.current.book.canDelete ||
-        !canShareBill(latest.current.detail) ||
-        latest.current.detail.stock?.length)
-    )
-      return;
+    if (action === "remove" && !latest.current.deletable) return;
     if (action === "discard" && !needsReview(latest.current.detail)) return;
+    if ((action === "print" || action === "share") && !canShareBill(latest.current.detail)) return;
     acting.current = true;
     setConfirm(null);
     setBusy(action);
@@ -204,16 +228,21 @@ function BillBook({
             latest.current.detail.mutation_id === detail.mutation_id,
         );
       }
-    } catch {
+    } catch (reason) {
+      const failure = billFailure(reason);
       if (current())
-        setError(action === "remove" || action === "discard" ? trans.saveFailed : c.failed);
+        setError(
+          failure
+            ? c[failure]
+            : action === "remove" || action === "discard"
+              ? trans.saveFailed
+              : c.failed,
+        );
     } finally {
       acting.current = false;
       if (mounted.current) setBusy(null);
     }
   }
-  const viewable = canShareBill(detail);
-  const editable = viewable && book.canEdit && !detail.stock?.length && !isMetal(detail.currency);
   const createBill = () => {
     if (current() && latest.current.book.canCreate) {
       Keyboard.dismiss();
@@ -239,10 +268,27 @@ function BillBook({
           <>
             <ScrollView contentContainerStyle={s.detail}>
               <BillReceipt bill={detail} online={book.onlineAccount} />
+              {detail.bill.customer_id && (
+                <Button
+                  disabled={!!busy}
+                  label={c.account}
+                  icon="person-outline"
+                  variant="secondary"
+                  onPress={openCustomer}
+                />
+              )}
+              {!billStockMatches(detail) && <Text style={[s.hint, dir]}>{c.unmatchedStock}</Text>}
+              {stockLocked && <Text style={[s.hint, dir]}>{proCopy().stockRequired}</Text>}
               {needsReview(detail) ? (
                 <>
                   <Text style={[s.hint, dir]}>
-                    {detail.status === "blocked" ? trans.blockedHint : trans.conflictHint}
+                    {detail.posting?.refusal === "credit_limit_exceeded"
+                      ? c.creditLimit
+                      : detail.posting?.refusal === "bill_requires_private_customer"
+                        ? c.sharedHint
+                        : detail.status === "blocked"
+                          ? trans.blockedHint
+                          : trans.conflictHint}
                   </Text>
                   <Button
                     label={c.discard}
@@ -264,7 +310,7 @@ function BillBook({
                       />
                     </View>
                   )}
-                  {viewable && book.canDelete && !detail.stock?.length && (
+                  {deletable && (
                     <View style={s.flex}>
                       <Button
                         label={c.removeBill}
@@ -293,7 +339,7 @@ function BillBook({
                     label={c.print}
                     icon="print-outline"
                     variant="secondary"
-                    disabled={!!busy}
+                    disabled={!!busy || !canExport}
                     loading={busy === "print"}
                     onPress={() => run("print")}
                   />
@@ -303,7 +349,7 @@ function BillBook({
                     fullWidth
                     label={c.share}
                     icon="share-outline"
-                    disabled={!!busy}
+                    disabled={!!busy || !canExport}
                     loading={busy === "share"}
                     onPress={() => run("share")}
                   />
@@ -314,7 +360,17 @@ function BillBook({
               visible={!!confirm}
               destructive
               title={confirm === "discard" ? trans.discardTitle : c.removeBill}
-              description={confirm === "discard" ? trans.discardBody : c.removeHint}
+              description={
+                confirm === "discard"
+                  ? trans.discardBody
+                  : [
+                      c.removeHint,
+                      hasBillDebt(accepted) && c.removeDebt,
+                      !!accepted?.stock?.length && c.restoreStock,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")
+              }
               confirmLabel={confirm === "discard" ? c.discard : c.removeBill}
               onCancel={() => setConfirm(null)}
               onConfirm={() => {
@@ -385,7 +441,11 @@ function BillBook({
                     <Text style={[s.hint, dir]}>{ltrIsolate("#" + billNumber(item.id))}</Text>
                     <Text style={[s.hint, dir]}>{formatDate(transactionTime(item.date))}</Text>
                   </View>
-                  {needsReview(item) && <Text style={[s.hint, dir]}>{trans.review}</Text>}
+                  {needsReview(item) ? (
+                    <Text style={[s.hint, dir]}>{trans.review}</Text>
+                  ) : (
+                    item.posting?.deferred && <Text style={[s.hint, dir]}>{trans.pending}</Text>
+                  )}
                 </View>
                 <View style={s.listAmounts}>
                   <Text numberOfLines={1} adjustsFontSizeToFit style={[s.money, trailing]}>
@@ -458,12 +518,16 @@ function BillReceipt({ bill, online }: { bill: BillRow; online: boolean }) {
           {bill.status === "pending" && !online ? trans.local : trans[bill.status]}
         </Text>
       )}
+      {bill.posting?.deferred && !needsReview(bill) && (
+        <Text style={[s.hint, dir]}>{c.deferred}</Text>
+      )}
       {items.map((item, index) => (
         <View style={[s.line, s.row, row]} key={index}>
           <View style={s.flex}>
             <Text style={[s.label, dir]}>{bidiIsolate(item.name)}</Text>
             <Text style={[s.hint, dir]}>
               {ltrIsolate(formatQuantity(item.qty_milli) + " × " + money(item.unit_minor))}
+              {item.product_id ? " · " + inventoryCopy[locale].stockOut : ""}
             </Text>
           </View>
           <Text style={s.money}>{ltrIsolate(money(billSubtotal([item])))}</Text>
@@ -483,7 +547,9 @@ function BillReceipt({ bill, online }: { bill: BillRow; online: boolean }) {
           </View>
         ))}
       </View>
-      {due > 0 && <Text style={[s.hint, dir]}>{c.noDebt}</Text>}
+      {due > 0 && !bill.posting?.deferred && !needsReview(bill) && (
+        <Text style={[s.hint, dir]}>{bill.bill.customer_id ? c.posted : c.noDebt}</Text>
+      )}
     </View>
   );
 }

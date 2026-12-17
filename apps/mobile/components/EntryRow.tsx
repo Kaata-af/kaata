@@ -4,6 +4,7 @@ import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from
 import { Button } from "./Button";
 import { EntryStock } from "./EntryStock";
 import { TransferPeerDetails } from "./TransferPeerDetails";
+import { BillBalanceLink } from "./BillBalanceLink";
 import { InitialAvatar } from "./InitialAvatar";
 import { SelectionMark } from "./SelectionMark";
 import { chipActorFor, initialOf, memberTintFor, type EntryAttribution } from "../lib/attribution";
@@ -463,7 +464,16 @@ export const EntryRow = memo(function EntryRow(props: {
                 id={entry.id}
               />
             ) : null}
-            {rowOpen && !entry.transfer_id && props.stockVaultId && props.selfAccountId !== undefined &&
+            {rowOpen && !props.selecting && !!entry.bill_balance && props.stockVaultId &&
+              props.selfAccountId !== undefined ? (
+              <BillBalanceLink
+                key={JSON.stringify([props.stockVaultId, props.selfAccountId, entry.id])}
+                vault={props.stockVaultId}
+                account={props.selfAccountId}
+                entry={entry.id}
+              />
+            ) : null}
+            {rowOpen && !entry.transfer_id && !entry.bill_balance && props.stockVaultId && props.selfAccountId !== undefined &&
             (!tab || (tab.kind === "entry" && tab.by === "me")) ? (
               <EntryStock
                 key={JSON.stringify([props.stockVaultId, props.selfAccountId, entry.id, tab?.tab_id])}

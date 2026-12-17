@@ -122,6 +122,15 @@ export async function withBookStore<T>(
 
 const store = withBookStore;
 
+function postingStore() {
+  return require("./bill-posting") as typeof import("./bill-posting");
+}
+
+function notifyLedger(vault: string) {
+  const { emitLedgerApplied } = require("./ledger-events") as typeof import("./ledger-events");
+  emitLedgerApplied(vault, "remote");
+}
+
 function belongs(row: StoredTransaction, caps: Access) {
   return !row.pending || !row.account_id || row.account_id === caps.owner;
 }
@@ -223,13 +232,14 @@ export async function markBackupChange(db: SQLiteTx) {
   );
 }
 
-export function writeTransaction(
+export async function writeTransaction(
   session: SessionSnapshot,
   vault: string,
   edit: TransactionInput | "delete" | "discard",
   original?: BookTransaction,
 ) {
-  return store(session, vault, "write", async (db, caps) => {
+  let ledgerChanged = false;
+  const saved = await store(session, vault, "write", async (db, caps) => {
     if (!caps.canAccessTransactions) throw new TransactionAccessError();
     if (
       edit !== "discard" &&
@@ -266,10 +276,25 @@ export function writeTransaction(
         original?.kind === next.pending.kind ? original.stock : undefined,
       );
     }
+    if (
+      current.pending?.posting ||
+      current.confirmed?.bill?.entry_id ||
+      next.pending?.bill?.customer_id ||
+      (next.pending?.bill &&
+        !next.pending.deleted &&
+        next.pending.amount_minor > next.pending.bill.paid_minor)
+    ) {
+      await postingStore().preparePosting(db, vault, session, caps, current, next);
+      ledgerChanged = !!(current.pending?.posting || next.pending?.posting);
+    } else if (current.sending?.bill && next.pending?.bill) {
+      throw Object.assign(new Error("Bill is syncing"), { code: "bill_pending" });
+    }
     await put(db, vault, caps.owner, id, next);
     await markBackupChange(db);
     return id;
   });
+  if (ledgerChanged) notifyLedger(vault);
+  return saved;
 }
 
 export function transactionAccess(session: SessionSnapshot, vault: string) {
@@ -294,14 +319,15 @@ export function setBookDenied(session: SessionSnapshot, vault: string, denied: b
 
 // Only advance after an entire pull page commits. A newly acknowledged PUT
 // can be many revisions ahead of changes from the other phones.
-export function receiveTransactions(
+export async function receiveTransactions(
   session: SessionSnapshot,
   vault: string,
   records: TransactionRecord[],
   permissions: string[] | null,
   explicitlyGranted?: boolean,
 ) {
-  return store(session, vault, "sync", async (db, caps) => {
+  let ledgerChanged = false;
+  const owner = await store(session, vault, "sync", async (db, caps) => {
     if (permissions) {
       if (explicitlyGranted !== true && !(caps.isOwner && explicitlyGranted == null))
         throw new TransactionAccessError();
@@ -324,6 +350,11 @@ export function receiveTransactions(
       const local = row ? decodeTransaction(row) : confirmedState(null);
       const next = mergeTransaction(local, remote);
       if (next !== local) {
+        if (local.pending?.posting) {
+          const accepted = remote.mutation_id === local.pending.mutation_id && !next.problem;
+          await postingStore().finishPosting(db, vault, local, accepted);
+          ledgerChanged = true;
+        }
         await put(db, vault, row?.account_id || caps.owner, remote.id, next);
         changed = true;
       }
@@ -333,6 +364,8 @@ export function receiveTransactions(
       await setAppMetaInTx(db, cursorKey(vault), String(records[records.length - 1].revision));
     return caps.isOwner;
   });
+  if (ledgerChanged) notifyLedger(vault);
+  return owner;
 }
 
 export function nextTransaction(
@@ -340,18 +373,27 @@ export function nextTransaction(
   vault: string,
   stockAvailable = true,
   cashAvailable = true,
+  linksAvailable = true,
+  skip: readonly string[] = [],
 ) {
   return store(session, vault, "sync", async (db, caps) => {
     if (!caps.canAccessTransactions) return null;
     const row = await db.getFirstAsync<StoredTransaction>(
       `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? AND account_id IN ('',?)
         AND pending IS NOT NULL AND problem IS NULL
+        AND id NOT IN (SELECT value FROM json_each(?))
+        AND (?=1 OR (json_type(COALESCE(sending,pending),'$.posting') IS NULL
+          AND json_type(COALESCE(sending,pending),'$.bill.customer_id') IS NULL
+          AND NOT EXISTS(SELECT 1 FROM json_each(COALESCE(sending,pending),'$.bill.items') item
+            WHERE json_type(item.value,'$.product_id') IS NOT NULL)))
         AND (?=1 OR json_type(COALESCE(sending,pending),'$.stock') IS NULL)
         AND (?=1 OR (json_type(COALESCE(sending,pending),'$.bill') IS NULL
           AND json_type(COALESCE(sending,pending),'$.payment_method') IS NULL))
         ORDER BY rowid LIMIT 1`,
       vault,
       caps.owner,
+      JSON.stringify(skip),
+      linksAvailable ? 1 : 0,
       stockAvailable ? 1 : 0,
       cashAvailable ? 1 : 0,
     );
@@ -365,6 +407,7 @@ export function nextTransaction(
           ? caps.canEdit
           : caps.canCreate;
       if (!allowed) {
+        if (state.pending?.posting) await postingStore().finishPosting(db, vault, state, false);
         await put(db, vault, caps.owner, row.id, { ...state, problem: "blocked" });
         return "blocked" as const;
       }
@@ -374,19 +417,26 @@ export function nextTransaction(
   });
 }
 
-export function rejectTransaction(
+export async function rejectTransaction(
   session: SessionSnapshot,
   vault: string,
   request: TransactionRecord,
   conflict: boolean,
+  code?: string,
 ) {
-  return store(session, vault, "sync", async (db, caps) => {
+  await store(session, vault, "sync", async (db, caps) => {
     const state = await find(db, vault, caps, request.id);
     if (state.sending?.mutation_id !== request.mutation_id) return;
+    if (state.pending?.posting) {
+      await postingStore().finishPosting(db, vault, state, false);
+      if (code === "credit_limit_exceeded" || code === "bill_requires_private_customer")
+        state.pending.posting.refusal = code;
+    }
     await put(db, vault, caps.owner, request.id, {
       ...state,
       sending: null,
       problem: conflict ? "conflict" : "blocked",
     });
   });
+  if (request.posting) notifyLedger(vault);
 }

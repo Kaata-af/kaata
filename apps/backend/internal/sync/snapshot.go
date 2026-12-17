@@ -150,6 +150,7 @@ type SnapshotEntry struct {
 	ReceiptMethodHLC *HLC        `json:"receipt_method_hlc,omitempty"`
 	ID               string      `json:"id"`
 	TransferID       string      `json:"transfer_id,omitempty"`
+	BillBalance      bool        `json:"bill_balance,omitempty"`
 	TransferSide     string      `json:"transfer_side,omitempty"`
 	VaultID          string      `json:"vault_id"`
 	RelationshipID   string      `json:"relationship_id"`
@@ -481,6 +482,7 @@ func projectEntries(in map[string]*EntryProjection) []SnapshotEntry {
 			ReceiptMethodHLC: e.ReceiptMethodHLC,
 			ID:               e.ID,
 			TransferID:       e.TransferID,
+			BillBalance:      e.BillBalance,
 			TransferSide:     e.TransferSide,
 			VaultID:          e.VaultID,
 			RelationshipID:   e.RelationshipID,

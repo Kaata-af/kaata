@@ -423,6 +423,17 @@ async function applyEventInTransaction(
   creditPeer?: LedgerEvent,
 ): Promise<ApplyEventResult> {
   const applier = validateEventForApply(event, opts);
+  if (
+    opts.origin === "local" &&
+    (event.event_type === "entry_amended" || event.event_type === "entry_deleted")
+  ) {
+    const linked = await db.getFirstAsync(
+      "SELECT 1 FROM entries WHERE vault_id=? AND id=? AND json_extract(field_hlcs,'$.bill_balance') IS NOT NULL",
+      event.vault_id,
+      event.target_id,
+    );
+    if (linked) throw new Error("Change this balance from the original bill");
+  }
   let applied = false;
   // Tracks WHY applied=false so the return shape can be discriminated by
   // the caller. Initialized to "duplicate" because the most common

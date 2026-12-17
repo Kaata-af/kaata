@@ -23,7 +23,7 @@ async function run() {
  CREATE TABLE vaults(id TEXT PRIMARY KEY,currency TEXT,legacy_currency TEXT);
  CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT);
  CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_b_id TEXT,archived_at INTEGER);
- CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,created_at INTEGER,deleted_at INTEGER,is_deleted INTEGER DEFAULT 0,settled_at INTEGER,disputed_at INTEGER,transfer_id TEXT,transfer_side TEXT,receipt_method TEXT);
+ CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,created_at INTEGER,deleted_at INTEGER,is_deleted INTEGER DEFAULT 0,settled_at INTEGER,disputed_at INTEGER,transfer_id TEXT,transfer_side TEXT,receipt_method TEXT,field_hlcs TEXT);
  CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT,relationship_id TEXT,role TEXT,currency TEXT,last_synced_at INTEGER,last_error TEXT,history_order TEXT,closed_at INTEGER,PRIMARY KEY(tab_id,vault_id));
  CREATE TABLE tab_entries(id TEXT PRIMARY KEY,tab_id TEXT,kind TEXT,status TEXT,local_pending INTEGER DEFAULT 0,local_action_pending INTEGER DEFAULT 0,direction TEXT,occurred_at INTEGER,amount_minor INTEGER,receipt_method TEXT,voided_by_entry_id TEXT,removal_state TEXT);
  INSERT INTO users VALUES('customer','Farid');`);
@@ -138,6 +138,10 @@ async function run() {
     return id;
   };
   const receipt = add("payment", 12.19, "cash", start);
+  const unpaidBalance = add("debt", 32, null);
+  sql
+    .prepare("UPDATE entries SET field_hlcs=? WHERE id=?")
+    .run('{"bill_balance":{"pms":1}}', unpaidBalance);
   sql.prepare("UPDATE entries SET settled_at=123 WHERE id=?").run(receipt);
   const debt = add("debt", 30, null),
     unmarked = add("payment", 0.25, null);
@@ -279,13 +283,29 @@ async function run() {
     paid_minor: 2000,
   };
   for (const edit of [
-    { ...sale, bill },
-    { ...sale, bill: { ...bill, paid_minor: 0 }, payment_method: undefined },
     { ...sale, kind: "expense" as const, amount_minor: 750 },
     { ...sale, payment_method: "bank" as const },
     { ...sale, kind: "purchase" as const, amount_minor: 900, payment_method: undefined },
   ])
     await tx.writeTransaction(session, vault, edit);
+  // Legacy unlinked bills are still readable. Never post them retroactively.
+  for (const paid_minor of [2000, 0]) {
+    const id = randomUUID();
+    sql
+      .prepare("INSERT INTO book_transactions(vault_id,id,account_id,confirmed) VALUES(?,?,'',?)")
+      .run(
+        vault,
+        id,
+        JSON.stringify({
+          ...sale,
+          bill: { ...bill, paid_minor },
+          id,
+          mutation_id: randomUUID(),
+          deleted: false,
+          revision: 1,
+        }),
+      );
+  }
   const billed = await read();
   assert.equal(billed.day.income, 2000n, "one partial bill, paid portion exactly once");
   assert.equal(billed.day.spent, 750n);
@@ -533,7 +553,10 @@ async function run() {
   assert.ok(get(await read(), unmarked), "a fresh exclusion list supersedes outdated inventory");
   assert.equal(get(await read(), stock), undefined, "local stock edits still apply");
   supported = false;
-  await tx.writeTransaction(session, vault, { ...sale, bill });
+  await tx.writeTransaction(session, vault, {
+    ...sale,
+    bill: { ...bill, paid_minor: sale.amount_minor },
+  });
   requests.length = 0;
   await sync.syncTransactions(vault);
   assert.deepEqual(requests, ["transactions?after=0"], "old servers keep new bill fields queued");

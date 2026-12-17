@@ -44,15 +44,18 @@ const changed = () => new Error("Cash book changed");
 // including pre-link and settled entries, without ever counting a carry.
 // Archiving a contact hides their name but does not undo cash already moved.
 // Restrict a recheck to one source ID when classifying a displayed row.
-async function customerFlows(
+export async function customerFlows(
   db: SQLiteTx,
   vault: string,
   owner: string,
   currency: string,
   end: number,
   id?: string,
+  start?: number,
 ) {
-  const args = id ? [vault, currency, end, id] : [vault, currency, end];
+  const args = [vault, currency, end];
+  if (start !== undefined) args.push(start);
+  if (id) args.push(id);
   // A free member may have never downloaded any inventory. The server
   // supplies only the affected tally keys. Include local offline edits too.
   const stock = await getAppMetaInTx(db, stockKey(vault));
@@ -67,16 +70,19 @@ async function customerFlows(
      CAST(ROUND(e.amount_afn * 100) AS INTEGER) AS amount_minor,
      e.created_at AS occurred_at_ms, e.receipt_method AS method, 0 AS pending
    FROM entries e
-   WHERE e.vault_id=? AND ${effectiveEntryCurrencySql("e")}=? AND e.created_at<? ${id ? "AND e.id=?" : ""}
+   WHERE e.vault_id=? AND ${effectiveEntryCurrencySql("e")}=? AND e.created_at<?
+     ${start === undefined ? "" : "AND e.created_at>=?"} ${id ? "AND e.id=?" : ""}
      AND e.type IN ('payment','debt') AND e.deleted_at IS NULL AND e.is_deleted=0
      AND e.disputed_at IS NULL AND e.transfer_id IS NULL AND e.transfer_side IS NULL
+     AND json_extract(e.field_hlcs,'$.bill_balance') IS NULL
    UNION ALL
    SELECT tl.vault_id,tl.relationship_id,'shared',te.id,
      CASE WHEN te.direction=CASE tl.role WHEN 'a' THEN 'b_to_a' ELSE 'a_to_b' END THEN 'in' ELSE 'out' END,
      te.amount_minor,te.occurred_at,te.receipt_method,
      (te.status='pending' OR te.local_pending<>0 OR te.local_action_pending<>0)
    FROM tab_links tl JOIN tab_entries te ON te.tab_id=tl.tab_id
-   WHERE tl.vault_id=? AND tl.currency=? AND te.occurred_at<? ${id ? "AND te.id=?" : ""}
+   WHERE tl.vault_id=? AND tl.currency=? AND te.occurred_at<?
+     ${start === undefined ? "" : "AND te.occurred_at>=?"} ${id ? "AND te.id=?" : ""}
      AND te.kind='entry' AND te.voided_by_entry_id IS NULL AND te.removal_state IS NOT 'approved'
      AND te.status IN ('accepted','recorded','pending') AND te.direction IN ('a_to_b','b_to_a')
   )

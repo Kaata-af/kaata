@@ -10,6 +10,7 @@ function fixture(stage?: "entry" | "database" | "relationship" | "link") {
     install = "phone",
     id = "entry";
   let transfer = false,
+    bill = false,
     exists = true,
     relationship = true,
     linked = false;
@@ -39,6 +40,7 @@ function fixture(stage?: "entry" | "database" | "relationship" | "link") {
               currency: "USD",
               type: "payment",
               transfer_id: transfer ? "paired" : null,
+              bill_balance: bill ? 1 : 0,
             }
           : null;
       },
@@ -63,6 +65,7 @@ function fixture(stage?: "entry" | "database" | "relationship" | "link") {
     "../../../lib/direction": { useIsRTL: () => true },
     "../../../lib/i18n": { t: (key: string) => key, getLocale: () => "en" },
     "../../../lib/transfer-copy": require("../transfer-copy"),
+    "../../../lib/bill-book-copy": require("../bill-book-copy"),
     "../../../lib/tabs/db": {
       getTabLinkForRelationship: async (...args: unknown[]) => {
         reads.push(["link", ...args]);
@@ -95,6 +98,9 @@ function fixture(stage?: "entry" | "database" | "relationship" | "link") {
     setTransfer: () => {
       transfer = true;
     },
+    setBill: () => {
+      bill = true;
+    },
     change: (kind: string) => {
       if (kind === "vault") vault = "other-book";
       if (kind === "account") account = "other-account";
@@ -122,21 +128,24 @@ async function main() {
   );
   good.hooks.unmount();
 
-  for (const kind of ["missing", "archived", "linked", "transfer"]) {
+  for (const kind of ["missing", "archived", "linked", "transfer", "bill"]) {
     const f = fixture();
     if (kind === "missing") f.setMissing();
     if (kind === "archived") f.setArchived();
     if (kind === "linked") f.setLinked();
     if (kind === "transfer") f.setTransfer();
+    if (kind === "bill") f.setBill();
     await f.ready();
     assert.equal(f.hooks.tree.type, "ScreenLoading");
     assert.equal(
       f.hooks.tree.props.message,
-      kind === "transfer"
-        ? require("../transfer-copy").transferCopy.en.reverseHint
-        : kind === "linked"
-          ? "tab.editLocked"
-          : "entry.notFound",
+      kind === "bill"
+        ? require("../bill-book-copy").billBookCopy.en.editBalance
+        : kind === "transfer"
+          ? require("../transfer-copy").transferCopy.en.reverseHint
+          : kind === "linked"
+            ? "tab.editLocked"
+            : "entry.notFound",
     );
     f.hooks.tree.props.onBack();
     assert.deepEqual(f.routes, ["back"]);

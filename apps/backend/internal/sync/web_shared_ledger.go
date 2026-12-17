@@ -145,7 +145,8 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 		view.SharedPrivateEntries = append(view.SharedPrivateEntries, WebLedgerEntry{ID: entry.ID, RelationshipID: entry.RelationshipID, Type: entry.Type,
 			ReceiptMethod: entry.ReceiptMethod,
 			TransferID:    entry.TransferID, TransferSide: entry.TransferSide,
-			AmountAFN: amount, Currency: currency, Note: entry.Note, CreatedAt: entry.CreatedAt, RecordedAtMS: recorded, UpdatedAt: entry.UpdatedAt,
+			BillBalance: entry.BillBalance,
+			AmountAFN:   amount, Currency: currency, Note: entry.Note, CreatedAt: entry.CreatedAt, RecordedAtMS: recorded, UpdatedAt: entry.UpdatedAt,
 			CurrentEventID: entry.CurrentEventID, IsDeleted: entry.IsDeleted || entry.DeletedAt != nil, ReadOnly: true, SettledAt: entry.SettledAt, DisputedAt: entry.DisputedAt})
 	}
 	for i := range view.People {

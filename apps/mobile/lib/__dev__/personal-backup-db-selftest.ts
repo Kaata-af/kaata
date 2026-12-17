@@ -1,6 +1,7 @@
 // Real temporary SQLite databases/files. Native I/O and auth are adapted only
 // at their boundaries; the production backup/restore implementation executes.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import {
   mkdtempSync,
   mkdirSync,
@@ -69,6 +70,8 @@ function ok(condition: unknown, message: string) {
   checks++;
   assert.ok(condition, message);
 }
+const entryColumns = `note TEXT, relationship_id TEXT, current_event_id TEXT, field_hlcs TEXT,
+  amount_afn NUMERIC, created_at INTEGER, is_deleted INTEGER DEFAULT 0, deleted_at INTEGER`;
 const schema = (
   schemaVersion: number,
 ) => `CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -78,7 +81,7 @@ CREATE TABLE users(id TEXT PRIMARY KEY,account_id TEXT,is_local_self INTEGER);
 CREATE TABLE vaults(id TEXT PRIMARY KEY,account_id TEXT,registered_with_server_at INTEGER,vault_trust_anchor_pubkey TEXT,is_default INTEGER,archived_at INTEGER);
 CREATE TABLE vault_members_mirror(vault_id TEXT REFERENCES vaults(id),account_id TEXT,role TEXT,accepted_at INTEGER,revoked_at INTEGER);
 CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id),user_a_id TEXT REFERENCES users(id),user_b_id TEXT REFERENCES users(id));
-CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id),note TEXT);
+CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id),${entryColumns});
 CREATE TABLE event_log(event_id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id),event_type TEXT,payload_json TEXT,server_acked_at INTEGER,tombstone_reason TEXT);
 CREATE TABLE shop_profile(vault_id TEXT REFERENCES vaults(id),name TEXT);
 CREATE TABLE pending_invitations(token TEXT);
@@ -265,6 +268,7 @@ CREATE INDEX idx_tally_notes_relationship ON tally_notes(vault_id,relationship_i
         "./db-tx": { DB_NAME: "kaata.db", getDb },
         "./drive-backup": require("../drive-backup"),
         "./transaction-model": require("../transaction-model"),
+        "./bill-rollback": require("../bill-rollback"),
         "./inventory-state": require("../inventory-state"),
         "./cash-book-model": require("../cash-book-model"),
         "./db-backup": {
@@ -399,7 +403,160 @@ async function exported(f: ReturnType<typeof fixture>, { localOnly = false } = {
     result.dispose();
   }
 }
+async function billPreviews() {
+  const source = fixture("bill-previews", ACCOUNT);
+  source.seed(false);
+  const relationship = randomUUID();
+  source.sql("INSERT INTO relationships VALUES(?,?,'self',NULL)", relationship, VAULT);
+  const confirmedDate = "2026-12-14",
+    draftDate = "2026-12-15";
+  function preview(
+    name: string,
+    type: "entry_created" | "entry_amended" | "entry_deleted",
+    owner = ACCOUNT,
+  ) {
+    const entry = randomUUID(),
+      id = randomUUID(),
+      mutation_id = randomUUID();
+    const hlc = { pms: 123456, l: 2, did: INSTALL };
+    const bill = {
+      customer: "Rashid",
+      customer_id: TARGET,
+      relationship_id: relationship,
+      entry_id: entry,
+      items: [{ name: "Tea", qty_milli: 1000, unit_minor: 5000 }],
+      discount_minor: 0,
+      paid_minor: 500,
+    };
+    const base = {
+      id,
+      kind: "sale",
+      amount_minor: 5000,
+      currency: "AFN",
+      date: draftDate,
+      category: "",
+      note: "",
+      deleted: false,
+      revision: type === "entry_created" ? 0 : 1,
+      bill,
+    };
+    const confirmed =
+      type === "entry_created"
+        ? null
+        : JSON.stringify({
+            ...base,
+            mutation_id: randomUUID(),
+            date: confirmedDate,
+            bill: { ...bill, paid_minor: 1000 },
+          });
+    const removed = type === "entry_deleted";
+    const pending = JSON.stringify({
+      ...base,
+      mutation_id,
+      deleted: removed,
+      posting: { type, entry, relationship, hlc, recorded: hlc.pms, deferred: false },
+    });
+    source.sql(
+      `INSERT INTO book_transactions(vault_id,id,account_id,confirmed,pending,sending)
+      VALUES(?,?,?,?,?,?)`,
+      VAULT,
+      id,
+      owner,
+      confirmed,
+      pending,
+      pending,
+    );
+    source.sql(
+      `INSERT INTO entries(id,vault_id,relationship_id,current_event_id,note,field_hlcs,amount_afn,created_at,is_deleted,deleted_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      entry,
+      VAULT,
+      relationship,
+      mutation_id,
+      name,
+      JSON.stringify({
+        bill_balance: hlc,
+        bill_pending: name === "newer" ? { ...hlc, l: 3 } : hlc,
+      }),
+      45,
+      Date.parse(draftDate + "T12:00:00Z"),
+      +removed,
+      removed ? hlc.pms : null,
+    );
+    return { id, pending };
+  }
+  const own = preview("create", "entry_created");
+  preview("change", "entry_amended");
+  preview("remove", "entry_deleted");
+  preview("newer", "entry_created");
+  preview("other-create", "entry_created", OTHER);
+  preview("other-change", "entry_amended", OTHER);
+  const bytes = await exported(source);
+  const copy = new Database(Buffer.from(bytes));
+  try {
+    assert.deepEqual(
+      copy.prepare("SELECT note,amount_afn FROM entries ORDER BY note").all(),
+      [
+        { note: "change", amount_afn: 45 },
+        { note: "create", amount_afn: 45 },
+        { note: "newer", amount_afn: 45 },
+        { note: "other-change", amount_afn: 40 },
+        { note: "remove", amount_afn: 45 },
+      ],
+      "only foreign previews roll back during export",
+    );
+    assert.equal(
+      copy
+        .prepare("SELECT count(*) FROM book_transactions WHERE pending IS NOT NULL")
+        .pluck()
+        .get(),
+      4,
+    );
+    ok(
+      source.rows("SELECT * FROM entries WHERE amount_afn=45").length === 6,
+      "rollback never touches the live book",
+    );
+  } finally {
+    copy.close();
+  }
+  const target = fixture("bill-previews-restored", ACCOUNT);
+  target.seed(false);
+  target.metadata("install_id", TARGET);
+  await target.module.stagePersonalBackupRestore(bytes);
+  ok(await target.boot(), "portable bill previews restore safely on a new device");
+  assert.deepEqual(
+    target.rows(
+      "SELECT note,amount_afn,is_deleted,deleted_at,created_at FROM entries ORDER BY note",
+    ),
+    ["change", "newer", "other-change", "remove"].map((note) => ({
+      note,
+      amount_afn: note === "newer" ? 45 : 40,
+      is_deleted: 0,
+      deleted_at: null,
+      created_at: Date.parse((note === "newer" ? draftDate : confirmedDate) + "T12:00:00Z"),
+    })),
+    "new debts disappear, edits and deletes revert, a higher clock wins",
+  );
+  assert.deepEqual(
+    target.rows(
+      "SELECT note FROM entries WHERE json_extract(field_hlcs,'$.bill_pending') IS NOT NULL",
+    ),
+    [{ note: "newer" }],
+  );
+  ok(
+    target.rows(
+      "SELECT * FROM book_transactions WHERE sending IS NOT NULL OR (pending IS NOT NULL AND problem IS NULL)",
+    ).length === 0,
+    "no restored bill is ready to auto-post",
+  );
+  assert.deepEqual(
+    target.rows("SELECT pending,problem FROM book_transactions WHERE id='" + own.id + "'"),
+    [{ pending: own.pending, problem: "blocked" }],
+    "owner can review the complete pending bill and posting",
+  );
+}
 async function main() {
+  await billPreviews();
   const source = fixture("ninja-source");
   source.seed();
   source.metadata("share_lang_pref", "ps");
@@ -1262,7 +1419,7 @@ async function main() {
     () =>
       weakened.module.stagePersonalBackupRestore(
         alterBytes(
-          `CREATE TABLE replacement(id TEXT PRIMARY KEY,vault_id TEXT,note TEXT,transfer_id TEXT,transfer_side TEXT);
+          `CREATE TABLE replacement(id TEXT PRIMARY KEY,vault_id TEXT,${entryColumns},transfer_id TEXT,transfer_side TEXT);
           ALTER TABLE replacement ${receiptColumn};
           INSERT INTO replacement SELECT * FROM entries; DROP TABLE entries; ALTER TABLE replacement RENAME TO entries;
           ${transferSchema}`,

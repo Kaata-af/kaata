@@ -1,5 +1,5 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { captureCurrentSession, type SessionSnapshot } from "./auth";
 import { readBusinessSummary, type Coverage } from "./business-summary-data";
@@ -32,6 +32,7 @@ async function refreshBooks(
   session: SessionSnapshot,
   active: string,
   books: string[],
+  cashBooks: Set<string>,
   allowed: Set<string>,
   current: () => boolean,
 ) {
@@ -47,7 +48,7 @@ async function refreshBooks(
         } else {
           if ((await pullEvents(id, session, { retryPending: true })).pendingApply) stale = true;
         }
-        if (current()) await syncTransactions(id);
+        if (current()) await syncTransactions(id, cashBooks.has(id));
       } catch (err) {
         if (err instanceof VaultNotRegisteredError) allowed.delete(id);
         stale = true;
@@ -62,7 +63,7 @@ async function refreshBooks(
   return stale || checked.some((ok) => !ok);
 }
 
-export function useBusinessSummary(currency: string, book?: string) {
+export function useBusinessSummary(currency: string, book?: string, months = false) {
   const calendar = useCalendar();
   const [scope] = useState(() => ({
     active: getActiveVaultIdSyncMaybe(),
@@ -84,6 +85,28 @@ export function useBusinessSummary(currency: string, book?: string) {
   const reload = useRef<(force?: boolean) => void>(() => {});
   const requested = useRef(currency);
   requested.current = currency;
+  const extended = useRef(months);
+  extended.current = months;
+  const cashBooks = useRef(new Set<string>());
+  const invalidateRead = useRef<() => void>(() => {});
+  // A covered screen must also forget protected rows on revocation.
+  useEffect(() => {
+    const invalidate = () => {
+      setData(null);
+      cashBooks.current.clear();
+      invalidateRead.current();
+    };
+    const stopIdentity = onAccountIdentityChanged(invalidate);
+    const stopLimited = onLimitedAccessChanged(invalidate);
+    const stopAccess = onTransactionAccessChanged((id) => {
+      if (target === "all" || id === target) invalidate();
+    });
+    return () => {
+      stopIdentity();
+      stopLimited();
+      stopAccess();
+    };
+  }, [target]);
   useLedgerRefresh(null, () => reload.current());
   useFocusEffect(
     useCallback(() => {
@@ -107,7 +130,7 @@ export function useBusinessSummary(currency: string, book?: string) {
         if (!active || !valid()) return fail();
         try {
           const session = await captureCurrentSession();
-          if (!valid()) throw new TransactionAccessError();
+          if (!valid() || account !== session.accountId) throw new TransactionAccessError();
           const timestamp = Date.now();
           const next = await readBusinessSummary(
             session,
@@ -117,12 +140,16 @@ export function useBusinessSummary(currency: string, book?: string) {
             calendar,
             coverage.current,
             target ?? active,
+            extended.current,
           );
           if (!live) return;
           if (!valid()) throw new TransactionAccessError();
           // A currency change can supersede a render while a refresh is
           // gathering authorized book IDs. Keep the sync pass running.
           if (run !== generation) return next;
+          cashBooks.current = new Set(
+            next.books.filter((b) => b.canAccessTransactions).map((b) => b.id),
+          );
           setNow(timestamp);
           setData(next);
           setFailed(false);
@@ -137,7 +164,8 @@ export function useBusinessSummary(currency: string, book?: string) {
         setRefreshing(true);
         try {
           const session = await captureCurrentSession();
-          if (!session.jwt || !session.accountId || !valid()) return;
+          if (!session.jwt || !session.accountId || account !== session.accountId || !valid())
+            return;
           const listing = await listVaults(session);
           if (!valid()) return;
           const allowed = new Set(
@@ -157,6 +185,7 @@ export function useBusinessSummary(currency: string, book?: string) {
             session,
             active,
             local.books.map((b) => b.id),
+            new Set(local.books.filter((b) => b.canAccessTransactions).map((b) => b.id)),
             allowed,
             valid,
           );
@@ -184,10 +213,10 @@ export function useBusinessSummary(currency: string, book?: string) {
         tick();
         if (account) void synchronize();
       };
-      const clear = () => {
+      invalidateRead.current = () => {
         ++generation;
-        setData(null);
-        void read();
+        // Revoking several grants in one listing needs a single new read.
+        if (!busy) void read();
       };
       reload.current = (force) => {
         if (force || !busy) void read();
@@ -196,22 +225,11 @@ export function useBusinessSummary(currency: string, book?: string) {
         if (!valid()) fail();
         else void synchronize();
       };
-      const stopIdentity = onAccountIdentityChanged(clear);
-      const stopAccess = onLimitedAccessChanged(clear);
-      const stopPermission = onTransactionAccessChanged((id) => {
-        if (target !== "all" && target !== id) return;
-        // A single listing may update every book. The refresh reads again
-        // after the listing and after sync, so avoid a full read per change.
-        if (busy) {
-          ++generation;
-          setData(null);
-        } else clear();
-      });
       const stopTransactions = subscribeTransactions((id, change) => {
-        if (busy || !valid()) return;
+        if (busy || !valid() || (target !== "all" && id !== target)) return;
         if (change === "refresh") {
           if (coverage.current.allowed?.has(id) && AppState.currentState === "active")
-            void syncTransactions(id).catch(() => {});
+            void syncTransactions(id, cashBooks.current.has(id)).catch(() => {});
         } else {
           if (change === "failed") coverage.current = { ...coverage.current, stale: true };
           void read();
@@ -224,11 +242,8 @@ export function useBusinessSummary(currency: string, book?: string) {
       return () => {
         live = false;
         generation++;
-        reload.current = refresh.current = () => {};
+        invalidateRead.current = reload.current = refresh.current = () => {};
         clearTimeout(timer);
-        stopAccess();
-        stopPermission();
-        stopIdentity();
         stopTransactions();
         app.remove();
       };
@@ -236,11 +251,14 @@ export function useBusinessSummary(currency: string, book?: string) {
   );
   useFocusEffect(
     useCallback(() => {
-      if (data && data.currency !== currency) reload.current(true);
-    }, [currency, data?.currency]),
+      if (data && (data.currency !== currency || (months && !data.months))) reload.current(true);
+    }, [currency, data?.currency, months, data?.months]),
   );
   const visible =
-    current() && data?.scope === target && !data.books.some((b) => isLimitedVault(b.id))
+    current() &&
+    data?.scope === target &&
+    (!months || data.months) &&
+    !data.books.some((b) => isLimitedVault(b.id))
       ? data
       : null;
   return {

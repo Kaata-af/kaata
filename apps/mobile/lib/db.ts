@@ -5499,7 +5499,8 @@ export async function listEntries(
       db.getAllAsync<Entry>(
         `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
                 e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.deleted_at, e.proposed_by_user_id,
-                e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.receipt_method
+                e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.receipt_method,
+                json_extract(e.field_hlcs, '$.bill_balance') IS NOT NULL AS bill_balance
          FROM entries e
          WHERE e.relationship_id = ?
            AND e.vault_id        = ?
@@ -5518,7 +5519,8 @@ export async function listEntries(
   return db.getAllAsync<Entry>(
     `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
             e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.deleted_at, e.proposed_by_user_id,
-            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.receipt_method
+            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.receipt_method,
+            json_extract(e.field_hlcs, '$.bill_balance') IS NOT NULL AS bill_balance
      FROM entries e
      INNER JOIN relationships r ON r.id = e.relationship_id
      WHERE r.user_b_id  = ?
@@ -6261,7 +6263,8 @@ export async function getEntry(id: string): Promise<Entry | null> {
   const row = await db.getFirstAsync<Entry>(
     `SELECT id, relationship_id, type, amount_afn, note, ${effectiveEntryCurrencySql("entries")} AS currency,
             created_at, ${entryRecordedAtSql("entries")} AS recorded_at_ms, updated_at, deleted_at, proposed_by_user_id,
-            accepted_at, disputed_at, disputed_reason, settled_at, transfer_id, transfer_side, receipt_method
+            accepted_at, disputed_at, disputed_reason, settled_at, transfer_id, transfer_side, receipt_method,
+            json_extract(field_hlcs, '$.bill_balance') IS NOT NULL AS bill_balance
      FROM entries
      WHERE id = ?
        AND vault_id = ?

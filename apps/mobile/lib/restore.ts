@@ -172,6 +172,7 @@ export type SnapshotRelationship = {
 };
 
 export type SnapshotEntry = {
+  bill_balance?: boolean;
   receipt_method?: import("./receipt-method").ReceiptMethod;
   receipt_method_hlc?: HLC;
   transfer_id?: string;

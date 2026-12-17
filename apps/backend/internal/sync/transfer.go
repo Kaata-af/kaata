@@ -201,9 +201,9 @@ func prepareTransfer(ctx context.Context, tx pgx.Tx, in PushInput, role string, 
 }
 
 // One indexed lookup per ordinary batch, including for legacy callers that
-// know nothing about transfers. A fresh create cannot overwrite a protected
+// know nothing about transfers or bills. A fresh create cannot overwrite a protected
 // entry by reusing its ID in the payload and naming another target.
-func transferGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []PushEvent) ([]string, error) {
+func linkedEntryGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []PushEvent) ([]string, error) {
 	reasons := make([]string, len(events))
 	byID := make(map[string][]int)
 	for i, ev := range events {
@@ -215,6 +215,9 @@ func transferGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []Pus
 		for key, value := range payload {
 			if strings.EqualFold(key, "transfer_id") || strings.EqualFold(key, "transfer_side") {
 				reasons[i] = rejectTransferRequired
+			}
+			if strings.EqualFold(key, "bill_balance") {
+				reasons[i] = "bill_required"
 			}
 			if strings.EqualFold(key, "entry_id") {
 				var id string
@@ -234,20 +237,25 @@ func transferGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []Pus
 	for id := range byID {
 		ids = append(ids, id)
 	}
-	rows, err := tx.Query(ctx, `SELECT payload->>'entry_id' FROM events
+	rows, err := tx.Query(ctx, `SELECT payload->>'entry_id', payload ? 'bill_balance' FROM events
 		WHERE vault_id=$1::uuid AND event_type='entry_created' AND redacted_at IS NULL
-		AND payload ? 'transfer_id' AND payload->>'entry_id'=ANY($2::text[])`, vaultID, ids)
+		AND (payload ? 'transfer_id' OR payload ? 'bill_balance') AND payload->>'entry_id'=ANY($2::text[])`, vaultID, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		var bill bool
+		if err := rows.Scan(&id, &bill); err != nil {
 			return nil, err
 		}
 		for _, index := range byID[id] {
-			reasons[index] = rejectTransferEdit
+			if bill {
+				reasons[index] = "bill_required"
+			} else {
+				reasons[index] = rejectTransferEdit
+			}
 		}
 	}
 	return reasons, rows.Err()

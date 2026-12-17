@@ -15,9 +15,28 @@ If you missed the first opening count, leave it blank and enter the end-of-day c
 
 ## Issue a sales bill
 
-Tap **New bill** in the wallet. Pick a customer, enter a name or leave it blank for a walk-in. Add items with quantities and unit prices, enter any discount, check the amount paid and choose the payment method. Save to preview the numbered bill, print it or share a PDF. Find it again in **Bill book**.
+Tap **New bill** in the wallet. Use **Select account** to choose a customer in this Kaata. A typed name only labels the receipt. For a walk-in or shared account, take payment in full. To leave a balance, select a private customer account.
 
-Each bill records one sale for the full discounted total in **Income & expenses**. Only the cash paid enters **Cash book**. The remaining amount stays on the bill. Saving a bill does not post a customer debt or deduct inventory. Editing the paid amount changes the original sale day's figures. Record a later repayment on its actual date in the customer's account to keep that day's cash count accurate.
+Use **Add item** for a manual line or **Add from inventory** with Gold to deduct stock. Enter quantities, prices and any discount. Choose **In full**, **Unpaid** or enter the amount received, then select the payment method if applicable. Save to preview the numbered bill, print it or share a PDF. Find it again in **Bill book**.
+
+For example, sell two items at 300 AFN each from a stock of ten. Take 100 AFN in cash.
+
+| Where to look | Result |
+| --- | --- |
+| Income & expenses | One sale for 600 AFN |
+| Cash book | 100 AFN received |
+| Customer account | One debt of 500 AFN with the bill reference |
+| Inventory | Eight units left if the item came from inventory |
+
+Open the bill from the linked account entry or stock movement if you have access. Manual lines never change stock. A bank payment stays out of the drawer. A hard credit limit can hold the bill for approval before it affects totals or becomes available to print.
+
+Correct the original sale in **Bill book**. Changes replace the original quantities and balance. Deleting the sale returns selected goods to stock and removes the linked debt. The account and currency are fixed while a posted debt exists. A settled or disputed debt cannot be rewritten. Old unlinked bills keep their original figures. Check for any debt already recorded by hand before saving an older bill with an outstanding amount.
+
+Record later repayments in the customer's account on the date received. They reduce the current customer balance. The bill still shows what was paid and owed at the time of sale. Changing the bill's paid amount would change the original sale day's figures.
+
+## Read the dashboard
+
+Choose one Kaata for free, or combine accessible Kaatas with Gold. Choose a currency and period to compare sales and costs, inspect bills and cash movements, and see which customers make up each balance. The six-month view uses the selected calendar. Current balances and available stock stay current when the activity period changes. Inventory figures require Gold. Stock values use current catalog costs and do not create an expense or a cash movement.
 
 ## Income & expenses (Dakhl o Kharch)
 
@@ -38,13 +57,13 @@ Choose a currency, date range or type to narrow the list. Search for an amount, 
 - Access is specific to that membership in that Kaata. Managers also need a grant. Leaving and rejoining resets it. Gold never overrides it. Once granted, viewers can read, clerks can add records, and editors and managers can also correct and delete. Custom roles can further restrict writes. Limited visibility blocks this section even with a grant.
 - On mobile a member needs a fresh access check after launching the app or changing accounts. A denial hides previously synced rows, dashboard totals and linked stock movements while preserving unsent work. Disconnected devices learn of changes when they reconnect. Previously exported copies cannot be recalled.
 - Mobile saves on the phone first. Signed-in phones sync with the server. A new device needs a connection to retrieve the book. Reopen Transactions or pull down to refresh. The web workspace requires a connection to save.
-- If two devices change the same transaction, the phone keeps its unsynced change for review alongside the server version. Its totals reflect the local version until the conflict is resolved. Discarding a local change keeps the synced version. A deleted server record cannot be brought back by a late edit.
+- If two devices change the same transaction, the phone keeps its unsynced change for review alongside the server version. A blocked or conflicting bill uses the accepted sale for totals and reverses any provisional account change. Discarding a local change keeps the synced version. A deleted server record cannot be brought back by a late edit.
 - Cloud Backup counts transactions awaiting upload or review. Personal backup ZIPs include owned books and a separate `Transactions.csv`. Unsent changes in a restored backup require review before upload. Finish syncing on the original phone before switching devices.
 
 ## Rollout and checks
 
-Deploy the API with migrations through `119_cashbook.sql` for bill and cash sync. The phone uses local migration `061_book_cashbook`. The client checks the server's `supports_cashbook` flag before sending itemized bills or transactions with a payment method. Transactions, counts and cash classifications sync outside the signed tally stream. Portable SQLite backups preserve these records. The separate transaction CSV remains a summary.
+Deploy the API with migrations through `119_cashbook.sql` for bill and cash sync. The phone uses local migration `061_book_cashbook`. The client checks `supports_cashbook` for bills and payment methods, and `supports_bill_links` for linked sales. A bill that changes a debt sends the sale, stock lines and a signed ledger event together to `PUT /v1/vaults/{vault_id}/transactions/{id}/bill`. The server accepts all changes together or none. Retries reuse the same mutation and event ID. The ordinary ledger carries only the balance and reference. Item details, tender, counts and cash classifications stay in the separate books. Portable SQLite backups preserve these records. The separate transaction CSV remains a summary.
 
-Run `npm run selftest:cash-book`, `npm run selftest:bill-book`, `npm run selftest:transactions` and `npm run selftest:personal-backup` from `apps/mobile`. On a phone, check an offline bill, partial cash payment, bank payment, loan and repayment. Compare the count after syncing a second phone. Test PDF sharing and printing with a sample bill.
+Run `npm run selftest:cash-book`, `npm run selftest:bill-book`, `npm run selftest:inventory`, `npm run selftest:business-summary` and `npm run selftest:personal-backup` from `apps/mobile`. On a phone, check an offline bill, partial cash payment, bank payment, loan and repayment. Compare the count after syncing a second phone. Test PDF sharing and printing with a sample bill.
 
 Before release, check a sale and an expense in different currencies, a backdated purchase, a limited clerk and a read-only viewer. Check a lost upload response, two simultaneous edits, and a deletion while a phone is offline. Compare the filtered web CSV with its totals. Restore a portable copy on a fresh install and confirm that the phone offers unsynced work for review.

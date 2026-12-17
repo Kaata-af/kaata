@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import type { Product } from "../inventory-model";
+import { inventoryView, stockSource, type Product } from "../inventory-model";
+import type { BookTransaction } from "../transaction-model";
 import {
   parsePrice,
   productSearch,
@@ -56,3 +57,101 @@ assert.equal(projectedStock(tea, previous, { ...line, qty_milli: 2500 }, "out"),
 assert.equal(projectedStock(tea, previous, line, "in"), 11500);
 assert.equal(projectedStock(tea, previous, undefined, "out"), 10000);
 assert.equal(projectedStock(tea, undefined, { ...line, qty_milli: 10000 }, "out"), -1500);
+
+const sale: BookTransaction = {
+  id: "bill",
+  mutation_id: "change",
+  revision: 1,
+  status: "saved",
+  kind: "sale",
+  currency: "AFN",
+  date: "2026-12-17",
+  amount_minor: 188,
+  note: "original",
+  category: "",
+  deleted: false,
+  stock: [line],
+  bill: {
+    customer: "Buyer",
+    items: [{ name: tea.name, ...line }],
+    discount_minor: 0,
+    paid_minor: 188,
+  },
+};
+const view = (transaction: BookTransaction) => inventoryView([tea], [transaction]);
+assert.equal(view(sale).movements.find((m) => m.kind === "sale")?.bill, true);
+const ordinary = view({ ...sale, bill: undefined });
+assert.equal(ordinary.movements.find((m) => m.kind === "sale")?.bill, undefined);
+const changed = { ...line, qty_milli: 2500 };
+const edit: BookTransaction = {
+  ...sale,
+  amount_minor: 313,
+  note: "pending",
+  stock: [changed],
+  bill: { ...sale.bill!, items: [{ name: tea.name, ...changed }] },
+};
+const deferred: BookTransaction = {
+  ...edit,
+  status: "pending",
+  posting: {
+    type: "entry_created",
+    recorded: 1234,
+    entry: "e",
+    relationship: "r",
+    hlc: { pms: 1234, l: 0, did: "phone" },
+    deferred: true,
+  },
+};
+for (const pending of [
+  { ...edit, status: "conflict" as const },
+  { ...edit, status: "blocked" as const },
+  deferred,
+]) {
+  assert.equal(
+    view(pending).products[0].on_hand_milli,
+    10000,
+    "Unapproved sales have no outgoing movement",
+  );
+  assert.ok(!view(pending).movements.some((m) => m.kind === "sale"));
+  const correction = { ...pending, server: sale };
+  const prior = view(correction);
+  assert.equal(
+    prior.products[0].on_hand_milli,
+    8500,
+    "A failed correction leaves the accepted movement in place",
+  );
+  assert.deepEqual(
+    prior.movements.filter((m) => m.kind === "sale").map((m) => m.note),
+    ["original"],
+  );
+  assert.equal(
+    projectedStock(
+      prior.products[0],
+      { direction: "out", lines: stockSource(correction)?.stock ?? [] },
+      changed,
+      "out",
+    ),
+    7500,
+  );
+  assert.equal(
+    view({ ...correction, deleted: true }).products[0].on_hand_milli,
+    8500,
+    "A deferred cancellation cannot return stock early",
+  );
+  assert.equal(
+    view({ ...correction, server: { ...sale, deleted: true } }).products[0].on_hand_milli,
+    10000,
+  );
+}
+assert.equal(
+  view({ ...edit, status: "pending", server: sale }).products[0].on_hand_milli,
+  7500,
+  "Normal offline edits apply exactly once",
+);
+assert.equal(view({ ...sale, deleted: true }).products[0].on_hand_milli, 10000);
+const privateView = inventoryView([tea], [sale], { tea: -1500 });
+assert.equal(privateView.products[0].on_hand_milli, 8500);
+assert.ok(
+  !privateView.movements.some((m) => m.bill),
+  "Stock-only access reveals no bill movements",
+);

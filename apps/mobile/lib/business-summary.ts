@@ -1,7 +1,10 @@
 import type { Calendar } from "./calendar";
+import type { CashDay } from "./cash-book-model";
+import type { StockLine } from "./inventory-model";
 import { toMinorUnits } from "./money";
 import { isMetal, type ReceiptMethod } from "./receipt-method";
 import {
+  calendarDay,
   datePresetRange,
   localDayStart,
   shiftLocalDay,
@@ -10,7 +13,7 @@ import {
 import type { BookTransaction } from "./transaction-model";
 import { isIncome, transactionDay } from "./transaction-view";
 
-export const periods = ["today", "yesterday", "last7", "month"] as const;
+export const periods = ["today", "yesterday", "last7", "month", "months"] as const;
 export type ReportPeriod = (typeof periods)[number];
 
 export { isMetal };
@@ -21,6 +24,16 @@ export function summaryRange(
   calendar: Calendar,
 ): TallyDateRange {
   if (period === "yesterday") return { start: shiftLocalDay(now, -1), end: localDayStart(now) };
+  if (period === "months") {
+    // Six calendar months, including this one. Calendar months have different
+    // boundaries in Gregorian, Solar Hijri and Lunar Hijri books.
+    let start = now;
+    for (let i = 0; i < 6; i++) {
+      const day = i ? shiftLocalDay(start, -1) : start;
+      start = shiftLocalDay(day, 1 - calendarDay(day, calendar).day);
+    }
+    return { start, end: shiftLocalDay(now, 1) };
+  }
   const { start } = datePresetRange(period, now, calendar);
   // Month-to-date. A future-dated entry isn't money received yet.
   return { start, end: shiftLocalDay(now, 1) };
@@ -44,12 +57,53 @@ export type SummaryBook = {
   canAccessTransactions: boolean;
   receipts: Receipt[];
   balances: { collect: number; pay: number; pending: boolean };
-  transactions: Pick<
+  people: { id: string; name: string; balance: number }[];
+  cashDays: CashDay[];
+  cashReview: boolean;
+  stock?: {
+    currency: string;
+    available: number;
+    low: number;
+    out: number;
+    products: Map<string, string>;
+    costs: Map<string, number>;
+    onHand: bigint | null;
+  };
+  transactions: (Pick<
     BookTransaction,
-    "kind" | "date" | "currency" | "amount_minor" | "status" | "deleted"
-  >[];
+    "id" | "kind" | "date" | "currency" | "amount_minor" | "status" | "deleted"
+  > & {
+    bill?: { customer: string; paid_minor: number };
+    stock?: StockLine[];
+    stockOnly?: boolean;
+  })[];
   missing: boolean;
 };
+
+type Ranked = { book: string; bookName: string; id: string; name: string; value: bigint };
+type BillRow = Ranked & { date: string; due: bigint };
+export type TrendPoint = { start: number; incoming: bigint; outgoing: bigint };
+
+// Match inventory's half-up rounding per line. A blank unit cost is stored
+// as zero, so unknown inventory must not silently produce a partial value.
+export function addCatalogCost(total: bigint | null, quantityMilli: number, unitMinor?: number) {
+  if (total === null || quantityMilli < 0) return null;
+  if (!quantityMilli) return total;
+  if (!unitMinor || unitMinor < 0) return null;
+  return total + (BigInt(quantityMilli) * BigInt(unitMinor) + 500n) / 1000n;
+}
+
+export function monthlyPoints(points: TrendPoint[], calendar: Calendar) {
+  const months: TrendPoint[] = [];
+  for (const entry of points) {
+    if (!months.length || calendarDay(entry.start, calendar).day === 1)
+      months.push({ start: entry.start, incoming: 0n, outgoing: 0n });
+    const month = months[months.length - 1];
+    month.incoming += entry.incoming;
+    month.outgoing += entry.outgoing;
+  }
+  return months;
+}
 
 export function collections(rows: Receipt[], currency: string, range: TallyDateRange) {
   const payments: Receipt[] = [];
@@ -78,7 +132,12 @@ export function collections(rows: Receipt[], currency: string, range: TallyDateR
   return { cash, bank, payments, total: cash + bank, unclassified, pending };
 }
 
-export function businessSummary(books: SummaryBook[], currency: string, range: TallyDateRange) {
+export function businessSummary(
+  books: SummaryBook[],
+  currency: string,
+  range: TallyDateRange,
+  includeStock = false,
+) {
   const from = transactionDay(range.start),
     until = transactionDay(range.end);
   const transactions = {
@@ -88,11 +147,35 @@ export function businessSummary(books: SummaryBook[], currency: string, range: T
     expense: BigInt(0),
   };
   // Sales and costs have a business date, never an inferred time of day.
-  const daily = new Map<string, { start: number; incoming: bigint; outgoing: bigint }>();
+  const daily = new Map<string, TrendPoint>();
+  const cashFlow = new Map<string, TrendPoint>();
+  const bills = { total: 0n, paid: 0n, due: 0n, rows: [] as BillRow[] };
+  const drawer = {
+    received: 0n,
+    lent: 0n,
+    income: 0n,
+    spent: 0n,
+    counted: 0n,
+    counts: 0,
+    books: 0,
+    review: false,
+  };
+  const stock = {
+    available: 0,
+    low: 0,
+    out: 0,
+    sales: 0n,
+    onHand: 0n as bigint | null,
+    soldCost: 0n as bigint | null,
+    products: [] as Ranked[],
+  };
+  const customers = { collect: [] as Ranked[], pay: [] as Ranked[] };
   const hasTransactionsAccess = books.some((book) => book.canAccessTransactions);
   if (hasTransactionsAccess) {
-    for (let start = range.start; start < range.end; start = shiftLocalDay(start, 1))
+    for (let start = range.start; start < range.end; start = shiftLocalDay(start, 1)) {
       daily.set(transactionDay(start), { start, incoming: BigInt(0), outgoing: BigInt(0) });
+      cashFlow.set(transactionDay(start), { start, incoming: 0n, outgoing: 0n });
+    }
   }
   let cash = BigInt(0),
     bank = BigInt(0),
@@ -116,6 +199,47 @@ export function businessSummary(books: SummaryBook[], currency: string, range: T
     const bookPay = BigInt(toMinorUnits(book.balances.pay));
     collect += bookCollect;
     pay += bookPay;
+    const scope = { book: book.id, bookName: book.name };
+    for (const person of book.people) {
+      const side = person.balance > 0 ? "collect" : "pay";
+      customers[side].push({
+        ...scope,
+        id: person.id,
+        name: person.name,
+        value: BigInt(toMinorUnits(Math.abs(person.balance))),
+      });
+    }
+    if (book.canAccessTransactions && !isMetal(currency) && book.currencies.includes(currency)) {
+      drawer.books++;
+      drawer.review ||= book.cashReview;
+      for (const day of book.cashDays) {
+        const point = cashFlow.get(day.date);
+        if (!point) continue;
+        drawer.received += day.received;
+        drawer.income += day.income;
+        drawer.lent += day.lent;
+        drawer.spent += day.spent;
+        drawer.review ||= day.problem || day.unclassified > 0;
+        if (day.counted !== null && day.date === transactionDay(range.end - 1)) {
+          drawer.counted += BigInt(day.counted);
+          drawer.counts++;
+        }
+        point.incoming += day.received + day.income;
+        point.outgoing += day.spent + day.lent;
+      }
+    }
+    const inventory =
+      book.canAccessTransactions && includeStock && book.stock?.currency === currency
+        ? book.stock
+        : undefined;
+    const salesByProduct = new Map<string, bigint>();
+    if (inventory) {
+      stock.onHand =
+        inventory.onHand === null || stock.onHand === null ? null : stock.onHand + inventory.onHand;
+      stock.available += inventory.available;
+      stock.low += inventory.low;
+      stock.out += inventory.out;
+    }
     for (const row of book.canAccessTransactions ? book.transactions : []) {
       if (row.currency !== currency || row.date < from || row.date >= until) continue;
       // Match Transactions' local draft totals and surface conflicts explicitly.
@@ -126,6 +250,38 @@ export function businessSummary(books: SummaryBook[], currency: string, range: T
       const value = BigInt(row.amount_minor);
       transactions[row.kind] += value;
       day[isIncome(row.kind) ? "incoming" : "outgoing"] += value;
+      if (row.kind !== "sale") continue;
+      if (row.bill) {
+        const paid = BigInt(row.bill.paid_minor);
+        bills.total += value;
+        bills.paid += paid;
+        bills.due += value - paid;
+        bills.rows.push({
+          ...scope,
+          id: row.id,
+          name: row.bill.customer,
+          date: row.date,
+          value,
+          due: value - paid,
+        });
+      }
+      // Count distinct sales containing the product. Product units are not
+      // comparable and negotiated prices may differ from line subtotals.
+      if (inventory && row.stock?.length) {
+        // This subtotal is a subset of sales. A mixed bill's discount cannot
+        // reliably be assigned to just its inventory items.
+        if (row.stockOnly && row.stock.every((line) => inventory.products.has(line.product_id)))
+          stock.sales += value;
+        for (const { product_id: id, qty_milli } of row.stock) {
+          if (!inventory.products.has(id)) continue;
+          stock.soldCost = addCatalogCost(stock.soldCost, qty_milli, inventory.costs.get(id));
+          salesByProduct.set(id, (salesByProduct.get(id) ?? 0n) + 1n);
+        }
+      }
+    }
+    for (const [id, value] of salesByProduct) {
+      const name = inventory?.products.get(id);
+      if (name) stock.products.push({ ...scope, id, name, value });
     }
     return {
       id: book.id,
@@ -136,6 +292,12 @@ export function businessSummary(books: SummaryBook[], currency: string, range: T
       missing: book.missing || book.balances.pending,
     };
   });
+  const highest = (a: Ranked, b: Ranked) =>
+    a.value === b.value ? a.name.localeCompare(b.name) : a.value > b.value ? -1 : 1;
+  customers.collect.sort(highest);
+  customers.pay.sort(highest);
+  stock.products.sort(highest);
+  bills.rows.sort((a, b) => b.date.localeCompare(a.date));
   // A sale has no relationship to a repayment. Never sum those two sources.
   return {
     cash,
@@ -150,6 +312,11 @@ export function businessSummary(books: SummaryBook[], currency: string, range: T
     partialTransactions: books.some((book) => !book.canAccessTransactions),
     transactions,
     businessTrend: [...daily.values()],
+    cashTrend: [...cashFlow.values()],
+    customers,
+    bills,
+    drawer,
+    stock,
     breakdown,
     missing,
     review,

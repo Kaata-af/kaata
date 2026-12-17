@@ -176,7 +176,7 @@ func readInventory(ctx context.Context, tx pgx.Tx, vault, account string, after 
 // Reject ambiguous IDs, deletions and non-amount records. Author enforcement
 // uses the signed actor when present, never an ID from the inventory client.
 func checkPrivateStockParent(ctx context.Context, tx pgx.Tx, vault, account, id, direction string, canEdit bool) error {
-	var own, deleted bool
+	var own, deleted, bill bool
 	var amount, expected string
 	var count int
 	err := tx.QueryRow(ctx, `SELECT
@@ -184,10 +184,10 @@ func checkPrivateStockParent(ctx context.Context, tx pgx.Tx, vault, account, id,
  EXISTS(SELECT 1 FROM events d WHERE d.vault_id=e.vault_id AND COALESCE(d.local_target_id,d.target_id::text)=($2::uuid)::text
         AND d.event_type='entry_deleted' AND d.redacted_at IS NULL),
  COALESCE(e.payload->>'amount_afn',''),COALESCE(inventory_private_direction(e.vault_id,$2::uuid),''),
- COUNT(*) OVER()
+ COUNT(*) OVER(), e.payload ? 'bill_balance'
  FROM events e WHERE e.vault_id=$1::uuid AND e.event_type='entry_created'
  AND e.payload->>'entry_id'=($2::uuid)::text AND e.redacted_at IS NULL LIMIT 1`, vault, id, account).
-		Scan(&own, &deleted, &amount, &expected, &count)
+		Scan(&own, &deleted, &amount, &expected, &count, &bill)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errInventoryParentMissing
 	}
@@ -198,7 +198,7 @@ func checkPrivateStockParent(ctx context.Context, tx pgx.Tx, vault, account, id,
 		return errInventoryDenied
 	}
 	minor, err := credit.Minor(amount)
-	if count != 1 || deleted || expected != direction || err != nil || minor <= 0 {
+	if count != 1 || deleted || bill || expected != direction || err != nil || minor <= 0 {
 		return errInventoryConflict
 	}
 	return nil

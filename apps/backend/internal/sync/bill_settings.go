@@ -49,9 +49,22 @@ func admitBillSetting(ctx context.Context, tx pgx.Tx, vaultID, author uuid.UUID,
 	if signer == nil || derefStr(ev.TargetID) != vaultID.String() || ev.RelationshipID != nil {
 		return &RejectedEvent{EventID: ev.EventID, Reason: "invalid_payload"}, nil
 	}
-	bound, err := signingDeviceBound(ctx, tx, vaultID, author, ev.HLC.DeviceID, signer)
+	bound, err := billSignerBound(ctx, tx, vaultID, author, anchor, signer, ev)
 	if err != nil {
 		return nil, err
+	}
+	if !bound {
+		return &RejectedEvent{EventID: ev.EventID, Reason: RejectReasonMembershipUnverified}, nil
+	}
+	return nil, nil
+}
+
+// Bill settings and itemized sales both need to survive verification on
+// other phones. A valid signature alone does not identify the author's key.
+func billSignerBound(ctx context.Context, tx pgx.Tx, vaultID, author uuid.UUID, anchor, signer []byte, ev *PushEvent) (bool, error) {
+	bound, err := signingDeviceBound(ctx, tx, vaultID, author, ev.HLC.DeviceID, signer)
+	if err != nil {
+		return false, err
 	}
 	// The first owner can sign offline before the installation is registered.
 	// Accept that original trust anchor only for its owner and never override
@@ -59,7 +72,7 @@ func admitBillSetting(ctx context.Context, tx pgx.Tx, vaultID, author uuid.UUID,
 	if !bound && bytes.Equal(signer, anchor) {
 		guard, err := requiresCurrentMembershipAuthority(ctx, tx, vaultID.String(), ev.EventID)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		if !guard {
 			err := tx.QueryRow(ctx, `SELECT EXISTS (
@@ -68,14 +81,11 @@ func admitBillSetting(ctx context.Context, tx pgx.Tx, vaultID, author uuid.UUID,
 				                  AND (device_id=$3::uuid OR device_pubkey=$4))
 			)`, vaultID, author, ev.HLC.DeviceID, signer).Scan(&bound)
 			if err != nil {
-				return nil, err
+				return false, err
 			}
 		}
 	}
-	if !bound {
-		return &RejectedEvent{EventID: ev.EventID, Reason: RejectReasonMembershipUnverified}, nil
-	}
-	return nil, nil
+	return bound, nil
 }
 
 // encoding/json replaces a lone surrogate with U+FFFD, but the original

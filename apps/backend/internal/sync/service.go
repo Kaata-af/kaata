@@ -216,6 +216,8 @@ type PushInput struct {
 	ReadmissionInviteID string
 	// Transfer is set by the dedicated route, never by the client envelope.
 	Transfer bool
+	// Only the dedicated bill route can atomically save a sale with its debt.
+	bill *billWrite
 }
 
 // PushEvents validates membership, then inserts events one-by-one inside a
@@ -226,6 +228,12 @@ type PushInput struct {
 //
 // Failure semantics: any per-event error rolls back the entire batch.
 func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, error) {
+	if in.bill != nil {
+		in.bill.saved = bookTransaction{}
+		if !validBillEnvelope(in) {
+			return nil, errInvalidBill
+		}
+	}
 	role, err := s.checkMembership(ctx, in.VaultID, in.AccountID)
 	if err != nil {
 		return nil, fmt.Errorf("membership check: %w", err)
@@ -299,10 +307,10 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 	if err != nil {
 		return nil, fmt.Errorf("recheck push membership: %w", err)
 	}
-	if archived && (role != "owner" || in.Transfer) {
+	if archived && (role != "owner" || in.Transfer || in.bill != nil) {
 		return nil, ErrVaultArchived
 	}
-	if limited && (in.Transfer || in.ReadmissionInviteID != "" || len(in.Events) == 0) {
+	if limited && (in.Transfer || in.bill != nil || in.ReadmissionInviteID != "" || len(in.Events) == 0) {
 		return nil, ErrVisibilityRestricted
 	}
 	if in.Session != nil {
@@ -386,7 +394,15 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 
 	initialSeq := curSeq
 	var guards []string
-	if in.Transfer {
+	if in.bill != nil {
+		retry, err := prepareLinkedBill(ctx, tx, in, creditState, vaultAnchor)
+		if err != nil {
+			return nil, err
+		}
+		if retry {
+			return &PushResponse{Duplicates: []string{in.Events[0].EventID}, VaultServerSeqHigh: curSeq}, nil
+		}
+	} else if in.Transfer {
 		if result, err := prepareTransfer(ctx, tx, in, role, curSeq, sharedScopes, creditState); result != nil || err != nil {
 			return result, err
 		}
@@ -396,9 +412,9 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			return nil, err
 		}
 	} else {
-		guards, err = transferGuards(ctx, tx, in.VaultID, ordered)
+		guards, err = linkedEntryGuards(ctx, tx, in.VaultID, ordered)
 		if err != nil {
-			return nil, fmt.Errorf("check protected transfers: %w", err)
+			return nil, fmt.Errorf("check protected entries: %w", err)
 		}
 	}
 
@@ -416,10 +432,10 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 				return nil, fmt.Errorf("limited write: %w", err)
 			}
 		}
-		if !in.Transfer && guards[i] != "" {
+		if !in.Transfer && in.bill == nil && guards[i] != "" {
 			match, err := creditDuplicateMatches(ctx, tx, in.VaultID, ev)
 			if err != nil {
-				return nil, fmt.Errorf("transfer duplicate check: %w", err)
+				return nil, fmt.Errorf("linked entry duplicate check: %w", err)
 			}
 			if match {
 				duplicates = append(duplicates, ev.EventID)
@@ -784,7 +800,7 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: reason})
 			continue
 		}
-		if limited || (in.Transfer && roleRank[role] < roleRank[eventRole]) {
+		if limited || ((in.Transfer || in.bill != nil) && roleRank[role] < roleRank[eventRole]) {
 			// A formerly higher role at the event's clock cannot bypass
 			// the credit checks on a new clerk's append.
 			eventRole = role
@@ -1110,6 +1126,14 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		}
 		creditState.accepted(in.VaultID, ev)
 		curSeq = nextSeq
+	}
+	if in.bill != nil && len(accepted) == 1 {
+		// A failed stock or transaction write rolls back the signed tally too.
+		b := in.bill
+		b.saved, _, err = saveTransaction(ctx, tx, in.VaultID, in.AccountID, b.id, b.previous, b.input)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if in.Transfer && len(accepted) != 2 {
 		// The deferred rollback discards both sides and any author slots.

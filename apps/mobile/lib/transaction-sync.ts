@@ -51,6 +51,12 @@ async function request(
   if (!transactionUUID.test(vault) || !session.jwt || !session.accountId)
     throw new ResponseError(401);
   const url = (await getBackendUrl()) + "/v1/vaults/" + vault + "/" + resource + suffix;
+  const billHeaders = suffix.endsWith("/bill")
+    ? await (require("./currency-sync") as typeof import("./currency-sync")).currencyRequestHeaders(
+        await getDb(),
+        vault,
+      )
+    : {};
   await applyForCurrentSession(session, async () => {});
   if (isLimitedVault(vault)) throw new ResponseError(403);
   const controller = new AbortController();
@@ -59,6 +65,7 @@ async function request(
     const response = await fetch(url, {
       method: body ? "PUT" : "GET",
       headers: {
+        ...billHeaders,
         Authorization: "Bearer " + session.jwt,
         "Cache-Control": "no-store",
         ...(body ? { "Content-Type": "application/json" } : {}),
@@ -134,7 +141,11 @@ async function pull(session: SessionSnapshot, vault: string) {
         );
       throw error;
     }
-    if (!page.has_more) return { supportsCash: page.supports_cashbook === true };
+    if (!page.has_more)
+      return {
+        supportsCash: page.supports_cashbook === true,
+        supportsLinks: page.supports_bill_links === true,
+      };
   }
 }
 
@@ -233,17 +244,32 @@ async function exchange(vault: string, includeCash: boolean) {
     if (inventoryFailure) throw inventoryFailure;
     return;
   }
+  const delayed: string[] = [];
   for (let count = 0; count < 100; count++) {
-    const next = await nextTransaction(session, vault, !inventoryFailure, access.supportsCash);
+    const next = await nextTransaction(
+      session,
+      vault,
+      !inventoryFailure,
+      access.supportsCash,
+      access.supportsLinks,
+      delayed,
+    );
     if (!next) break;
     if (next === "blocked") continue;
-    const { id, revision, ...fields } = next;
+    const { id, revision, posting, ...fields } = next;
     try {
+      const transaction = { ...fields, base_revision: revision };
+      const event = posting
+        ? await (require("./bill-posting") as typeof import("./bill-posting")).signedBillEvent(
+            session,
+            vault,
+            next,
+          )
+        : undefined;
       const saved = transactionRecord(
-        await request(session, vault, "/" + id, {
-          ...fields,
-          base_revision: revision,
-        }),
+        event
+          ? await request(session, vault, "/" + id + "/bill", { transaction, event })
+          : await request(session, vault, "/" + id, transaction),
       );
       if (saved.id !== id || saved.mutation_id !== next.mutation_id || saved.revision <= revision)
         throw new Error("Invalid transaction acknowledgment");
@@ -251,6 +277,14 @@ async function exchange(vault: string, includeCash: boolean) {
     } catch (err) {
       // Timeouts, ambiguous errors and lost responses keep the same request
       // intact. The next pull can acknowledge it even if PUT never returned.
+      if (
+        err instanceof ResponseError &&
+        ((err.status === 404 && err.code === "customer_missing") ||
+          (err.status === 503 && err.code === "bill_pending"))
+      ) {
+        delayed.push(id);
+        continue;
+      }
       if (err instanceof ResponseError && err.status === 404 && err.code === "product_missing") {
         // The server definitively refused this revision. A corrected SKU or
         // a sale with the line removed must not replay the stale payload.
@@ -259,7 +293,7 @@ async function exchange(vault: string, includeCash: boolean) {
       }
       if (!(err instanceof ResponseError) || ![400, 403, 409, 413, 422].includes(err.status))
         throw err;
-      await rejectTransaction(session, vault, next, err.status === 409);
+      await rejectTransaction(session, vault, next, err.status === 409, err.code);
       if (err.status === 409 || err.status === 403) await pull(session, vault);
     }
   }

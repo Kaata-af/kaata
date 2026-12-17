@@ -17,7 +17,7 @@ func billSale() transactionInput {
 	in.PaymentMethod = "cash"
 	// Half a unit of each rounds up separately. 2 + 28 - 1 = 29.
 	in.Bill = &transactionBill{Customer: "", DiscountMinor: 1, PaidMinor: 10,
-		Items: []billItem{{"Tea", 500, 3}, {"چای", 500, 55}}}
+		Items: []billItem{{Name: "Tea", Quantity: 500, UnitMinor: 3}, {Name: "چای", Quantity: 500, UnitMinor: 55}}}
 	return in
 }
 
@@ -50,9 +50,9 @@ func TestTransactionBillWire(t *testing.T) {
 		}
 	}
 	for _, items := range [][]billItem{
-		{}, {{"Overflow", 999999999, 999999999999}},
-		{{"Too much", 1000, 999999999999}, {"Extra", 1000, 1}},
-		slices.Repeat([]billItem{{"Rice", 1000, 1}}, 51),
+		{}, {{Name: "Overflow", Quantity: 999999999, UnitMinor: 999999999999}},
+		{{Name: "Too much", Quantity: 1000, UnitMinor: 999999999999}, {Name: "Extra", Quantity: 1000, UnitMinor: 1}},
+		slices.Repeat([]billItem{{Name: "Rice", Quantity: 1000, UnitMinor: 1}}, 51),
 	} {
 		in := billSale()
 		in.Bill.Items = items
@@ -80,6 +80,8 @@ func TestTransactionBillLegacyEditsAndStockClassification(t *testing.T) {
 		return result.(bookTransaction)
 	}
 	in := billSale()
+	save(in, errInvalidBill)
+	in.Bill.PaidMinor = in.AmountMinor
 	save(in, nil)
 	if row := save(in, nil); row.Revision != 1 || !row.Bill.equal(in.Bill) {
 		t.Fatalf("retry created another sale: %+v", row)
@@ -110,7 +112,7 @@ func TestTransactionBillLegacyEditsAndStockClassification(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := result.(transactionPage)
-	if !page.SupportsCashbook {
+	if !page.SupportsCashbook || !page.SupportsBillLinks {
 		t.Fatal("client cannot send itemized bills without cash book capability")
 	}
 	row := page.Transactions[0]

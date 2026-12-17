@@ -44,6 +44,7 @@ export type Relationship = {
 export type EntryType = "debt" | "payment";
 
 export type Entry = {
+  bill_balance?: number;
   receipt_method?: import("./receipt-method").ReceiptMethod | null;
   transfer_id?: string | null;
   transfer_side?: "from" | "to" | null;

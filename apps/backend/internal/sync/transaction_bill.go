@@ -8,23 +8,28 @@ import (
 
 type billItem struct {
 	Name      string `json:"name"`
+	ProductID string `json:"product_id,omitempty"`
 	Quantity  int64  `json:"qty_milli"`
 	UnitMinor int64  `json:"unit_minor"`
 }
 
 // A snapshot of the printed lines, independent of the optional stock links.
 type transactionBill struct {
-	Customer      string     `json:"customer"`
-	Items         []billItem `json:"items"`
-	DiscountMinor int64      `json:"discount_minor"`
-	PaidMinor     int64      `json:"paid_minor"`
+	Customer       string     `json:"customer"`
+	CustomerID     string     `json:"customer_id,omitempty"`
+	RelationshipID string     `json:"relationship_id,omitempty"`
+	EntryID        string     `json:"entry_id,omitempty"`
+	Items          []billItem `json:"items"`
+	DiscountMinor  int64      `json:"discount_minor"`
+	PaidMinor      int64      `json:"paid_minor"`
 }
 
 func (b *transactionBill) equal(other *transactionBill) bool {
 	if b == nil || other == nil {
 		return b == other
 	}
-	return b.Customer == other.Customer && b.DiscountMinor == other.DiscountMinor &&
+	return b.Customer == other.Customer && b.CustomerID == other.CustomerID &&
+		b.RelationshipID == other.RelationshipID && b.EntryID == other.EntryID && b.DiscountMinor == other.DiscountMinor &&
 		b.PaidMinor == other.PaidMinor && slices.Equal(b.Items, other.Items)
 }
 
@@ -32,23 +37,50 @@ var errInvalidBill = errors.New("invalid transaction bill")
 
 func (b *transactionBill) UnmarshalJSON(raw []byte) error {
 	var lines []json.RawMessage
+	var customer, relationship, entry *string
 	if !decodeBookObject(raw, map[string]any{
 		"customer": &b.Customer, "items": &lines, "discount_minor": &b.DiscountMinor, "paid_minor": &b.PaidMinor,
-	}) || len(lines) < 1 || len(lines) > maxStockLines || !inventoryText(b.Customer, 100, false) ||
+		"customer_id": &customer, "relationship_id": &relationship, "entry_id": &entry,
+	}, "customer_id", "relationship_id", "entry_id") ||
+		(customer == nil) != (relationship == nil) ||
+		(customer != nil && (!ledgerUUID(*customer) || !ledgerUUID(*relationship))) ||
+		(entry != nil && (customer == nil || !ledgerUUID(*entry))) ||
+		len(lines) < 1 || len(lines) > maxStockLines || !inventoryText(b.Customer, 100, false) ||
 		b.DiscountMinor < 0 || b.PaidMinor < 0 {
 		return errInvalidBill
 	}
+	b.CustomerID, b.RelationshipID, b.EntryID = derefStr(customer), derefStr(relationship), derefStr(entry)
 	b.Items = make([]billItem, len(lines))
+	seen := make(map[string]bool)
 	for i, raw := range lines {
 		line := &b.Items[i]
+		var product *string
 		if !decodeBookObject(raw, map[string]any{
 			"name": &line.Name, "qty_milli": &line.Quantity, "unit_minor": &line.UnitMinor,
-		}) || !inventoryText(line.Name, 100, true) || line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
+			"product_id": &product,
+		}, "product_id") || !inventoryText(line.Name, 100, true) || line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
 			line.UnitMinor < 1 || line.UnitMinor > maxInventoryPrice {
 			return errInvalidBill
 		}
+		if product != nil {
+			if !ledgerUUID(*product) || seen[*product] {
+				return errInvalidBill
+			}
+			seen[*product] = true
+			line.ProductID = *product
+		}
 	}
 	return nil
+}
+
+func (b *transactionBill) stock() stockLines {
+	var lines stockLines
+	for _, line := range b.Items {
+		if line.ProductID != "" {
+			lines = append(lines, stockLine{ProductID: line.ProductID, Quantity: line.Quantity, UnitMinor: line.UnitMinor})
+		}
+	}
+	return lines
 }
 
 func (b *transactionBill) matches(amount int64) bool {

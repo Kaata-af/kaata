@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
+  addBillProduct,
+  availableBillProducts,
+  billCustomers,
+  billFailure,
   billNumber,
+  billStockMatches,
   calculateBill,
   canShareBill,
   listBills,
@@ -11,11 +16,83 @@ import {
 } from "../bill-book";
 import { billBookCopy } from "../bill-book-copy";
 import { cashCopy } from "../cash-copy";
+import { inventoryCopy } from "../inventory-copy";
+import { inventoryView, type Product } from "../inventory-model";
 import { receiptMethodCopy } from "../receipt-method";
 import { transactionCopy } from "../transaction-copy";
 import { transactionDay } from "../transaction-view";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
+const person = {
+  id: randomUUID(),
+  name: "Ali & Sons",
+  phone: "+93700456789",
+  archived_at: null,
+  tab_id: null,
+  tab_closed_at: null,
+  currency: "AFN",
+  balance: 450,
+  currency_balances: [
+    { currency: "AFN", balance: 450 },
+    { currency: "USD", balance: -12.05 },
+    { currency: "EUR", balance: 300, tab_unsynced: 1 as const },
+  ],
+};
+const duplicate = {
+  ...person,
+  id: randomUUID(),
+  phone: "+93700987654",
+  currency_balances: [],
+  currency: "USD",
+  balance: 123.45,
+};
+const sharedPerson = {
+  ...person,
+  id: randomUUID(),
+  name: "Omar",
+  phone: null,
+  tab_id: randomUUID(),
+};
+const people = [person, duplicate, sharedPerson, { ...person, id: randomUUID(), archived_at: 1 }];
+const customers = billCustomers(people);
+assert.deepEqual(
+  customers.map((p) => p.id),
+  [person.id, duplicate.id, sharedPerson.id],
+);
+assert.ok(customers[2].shared);
+assert.deepEqual(customers[0].balances, [
+  { currency: "AFN", minor: 45000 },
+  { currency: "USD", minor: -1205 },
+]);
+for (const unknown of [
+  { balance: 0 },
+  { balance: 1.001 },
+  { balance: Infinity },
+  { currency: undefined },
+  { tab_pending: 1 },
+  { tab_close_pending: 1 },
+  { tab_unsynced: 1 as const },
+  { tab_pending_count: 1 },
+])
+  assert.deepEqual(billCustomers([{ ...duplicate, ...unknown }])[0].balances, []);
+const product: Product = {
+  id: randomUUID(),
+  mutation_id: randomUUID(),
+  revision: 3,
+  status: "saved",
+  kind: "product",
+  name: "Tea",
+  sku: "T1",
+  unit: "kg",
+  category: "",
+  currency: "USD",
+  price_minor: 600,
+  cost_minor: 400,
+  opening_milli: 3000,
+  low_milli: 500,
+  archived: false,
+  on_hand_milli: 3000,
+};
 const draft = startBill("AFN");
 draft.items = [
   { key: 0, name: "<Honey>", quantity: "۰٫۵", price: "۰٫۲۹" },
@@ -27,9 +104,30 @@ draft.discount = "0.03";
 assert.equal(calculateBill(draft).subtotal, 30, "Round half up per line, not after adding both");
 assert.equal(calculateBill(draft).paid, 27, "Full payment follows the discounted total");
 assert.equal(calculateBill({ ...draft, paid: "0" }).due, 27);
+const walkIn = prepareBill(draft);
+assert.ok("input" in walkIn && !walkIn.input.bill?.customer_id, "A typed name is still a walk-in");
+assert.ok("input" in prepareBill({ ...draft, customer: "" }));
+assert.ok(
+  "input" in
+    prepareBill(
+      { ...draft, customerId: sharedPerson.id, customer: sharedPerson.name },
+      undefined,
+      customers,
+    ),
+);
 draft.paid = "0.1";
-const prepared = prepareBill(draft);
+assert.deepEqual(prepareBill(draft, undefined, customers), { error: "choosePrivate" });
+assert.deepEqual(prepareBill({ ...draft, customerId: sharedPerson.id }, undefined, customers), {
+  error: "sharedHint",
+});
+assert.deepEqual(prepareBill({ ...draft, customerId: people[3].id }, undefined, customers), {
+  error: "customerUnavailable",
+});
+draft.customerId = person.id;
+const prepared = prepareBill(draft, undefined, customers);
 assert.ok("input" in prepared && prepared.input.bill);
+assert.equal(prepared.input.bill.customer_id, person.id);
+assert.equal(prepared.input.bill.entry_id, undefined, "Only storage assigns entry IDs");
 assert.equal(prepared.input.kind, "sale");
 assert.equal(prepared.input.payment_method, "cash");
 assert.equal(prepared.input.amount_minor, 27);
@@ -56,10 +154,10 @@ for (const override of [
     { quantity: "99", price: "9999999999.99" },
   ].map((patch) => ({ items: [{ ...draft.items[0], ...patch }] })),
 ])
-  assert.ok("error" in prepareBill({ ...draft, ...override }));
+  assert.ok("error" in prepareBill({ ...draft, ...override }, undefined, customers));
 const row: BillRow = {
   ...prepared.input,
-  bill: prepared.input.bill,
+  bill: { ...prepared.input.bill, entry_id: randomUUID(), relationship_id: randomUUID() },
   id: randomUUID(),
   mutation_id: randomUUID(),
   note: "private staff note",
@@ -67,12 +165,30 @@ const row: BillRow = {
   status: "pending",
   deleted: false,
 };
-assert.ok("input" in prepareBill(startBill("USD", row), row));
+assert.ok("input" in prepareBill(startBill("USD", row), row, customers));
+assert.deepEqual(prepareBill({ ...draft, customerId: duplicate.id }, row, customers), {
+  error: "lockedCustomer",
+});
+assert.deepEqual(prepareBill({ ...draft, currency: "USD" }, row, customers), {
+  error: "lockedCustomer",
+});
+const legacy: BillRow = {
+  ...row,
+  bill: { ...row.bill, customer_id: undefined, entry_id: undefined, relationship_id: undefined },
+};
+assert.deepEqual(prepareBill(startBill("USD", legacy), legacy, customers), {
+  error: "choosePrivate",
+});
+assert.ok("input" in prepareBill(draft, legacy, customers));
+const paidCorrection = prepareBill({ ...draft, paid: null }, row, customers);
+assert.ok("input" in paidCorrection && !paidCorrection.input.bill?.entry_id);
 const unpaid = { ...row, payment_method: undefined, bill: { ...row.bill, paid_minor: 0 } };
 const correcting = startBill("USD", unpaid);
-assert.ok("input" in prepareBill(correcting, unpaid));
-assert.deepEqual(prepareBill({ ...correcting, paid: "0.1" }, unpaid), { error: "invalidMethod" });
-const paidByBank = prepareBill({ ...correcting, paid: "0.1", method: "bank" }, unpaid);
+assert.ok("input" in prepareBill(correcting, unpaid, customers));
+assert.deepEqual(prepareBill({ ...correcting, paid: "0.1" }, unpaid, customers), {
+  error: "invalidMethod",
+});
+const paidByBank = prepareBill({ ...correcting, paid: "0.1", method: "bank" }, unpaid, customers);
 assert.ok("input" in paidByBank && paidByBank.input.payment_method === "bank");
 assert.equal(startBill("USD", row).currency, "AFN");
 assert.equal(startBill("USD", row).paid, "0.1");
@@ -87,12 +203,88 @@ assert.ok(canShareBill(row));
 assert.ok(!canShareBill({ ...row, status: "conflict" }));
 assert.ok(!canShareBill({ ...row, deleted: true }));
 
+const mixed = startBill("USD");
+mixed.items = addBillProduct(mixed, product, 1);
+assert.equal(mixed.items.length, 1);
+assert.equal(mixed.items[0].price, "6");
+assert.equal(
+  addBillProduct(startBill("AFN"), product, 0)[0].price,
+  "",
+  "Never reuse a price in a different currency",
+);
+assert.deepEqual(
+  availableBillProducts(
+    [
+      product,
+      { ...product, id: randomUUID(), archived: true },
+      { ...product, id: randomUUID(), status: "conflict" },
+    ],
+    mixed.items,
+  ),
+  [],
+);
+assert.deepEqual(
+  addBillProduct(mixed, product, 2),
+  mixed.items,
+  "Duplicate products cannot be selected",
+);
+mixed.items[0].quantity = "1.5";
+mixed.items[0].price = "8";
+mixed.items.push({ key: 2, name: "Wrapping", quantity: "1", price: "0.5" });
+mixed.discount = "0.5";
+const withStock = prepareBill(mixed);
+assert.ok("input" in withStock && withStock.input.bill);
+assert.deepEqual(withStock.input.stock, [
+  { product_id: product.id, qty_milli: 1500, unit_minor: 800 },
+]);
+const stockRow: BillRow = { ...row, ...withStock.input, bill: withStock.input.bill };
+assert.equal(stockRow.amount_minor, 1200);
+assert.ok(billStockMatches(stockRow));
+assert.equal(inventoryView([product], [stockRow]).products[0].on_hand_milli, 1500);
+const changed = startBill("USD", stockRow);
+changed.items[0].quantity = "2";
+const next = prepareBill(changed, stockRow);
+assert.ok("input" in next);
+assert.equal(
+  inventoryView([product], [{ ...stockRow, ...next.input }]).products[0].on_hand_milli,
+  1000,
+);
+changed.items.shift();
+changed.discount = "";
+const restored = prepareBill(changed, stockRow);
+assert.ok("input" in restored);
+assert.deepEqual(
+  restored.input.stock,
+  [],
+  "Removing the last product must explicitly clear the old movement",
+);
+assert.equal(
+  inventoryView([product], [{ ...stockRow, ...restored.input }]).products[0].on_hand_milli,
+  3000,
+);
+assert.equal(
+  inventoryView([product], [{ ...stockRow, deleted: true }]).products[0].on_hand_milli,
+  3000,
+);
+assert.deepEqual(prepareBill(draft, { ...row, stock: stockRow.stock }, customers), {
+  error: "unmatchedStock",
+});
+for (const code of [
+  "bill_customer_missing",
+  "bill_requires_private_customer",
+  "bill_balance_locked",
+  "bill_pending",
+  "credit_limit_exceeded",
+])
+  assert.ok(billFailure({ code }));
+
 const vault = randomUUID();
 let account = "owner";
 let focused = true;
+let gold = false;
 let locale: "en" | "fa" | "ps" = "en";
 const db = {
-  listAllPeopleForSearch: async () => [{ name: "Ali" }, { name: "Alia", archived_at: 1 }],
+  listAllPeopleForSearch: async () => people,
   listActiveVaults: async () => [{ id: vault, name: "Shop <Sample>" }],
 };
 const dbTx = {
@@ -120,6 +312,11 @@ const shared = {
   "react-native": native,
   "../lib/bill-book": require("../bill-book"),
   "../lib/bill-book-copy": { billBookCopy },
+  "../lib/inventory-copy": { inventoryCopy },
+  "../lib/inventory-model": require("../inventory-model"),
+  "../lib/inventory-view": require("../inventory-view"),
+  "../lib/pro": { usePro: () => ({ active: gold }) },
+  "../lib/pro-copy": { proCopy: () => ({ stockRequired: "stock requires Gold" }) },
   "../lib/colors": require("../colors"),
   "../lib/direction": {
     ltrIsolate: String,
@@ -147,7 +344,7 @@ function components(prefix: string, types: Record<string, string>) {
   );
 }
 
-async function editorTest() {
+async function editorTest(original?: BillRow) {
   const hooks = uiHooks();
   const { BillEditor } = compileUI("../../components/BillEditor", {
     ...shared,
@@ -161,6 +358,7 @@ async function editorTest() {
       SheetSurface: "SheetSurface",
     }),
     "./FormField": { FormField: "Field", LTR_INPUT: {} },
+    "./BillPicker": { BillPicker: "BillPicker", customerReference: (p: typeof person) => p.phone },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/cash-copy": { cashCopy },
@@ -169,6 +367,10 @@ async function editorTest() {
       getEnabledCurrencies: async () => ["AFN", "USD", "XAU"],
     },
     "../lib/db": db,
+    "../lib/inventory": {
+      useInventory: () => ({ vaultId: vault, ready: gold, products: gold ? [product] : [] }),
+    },
+    "../lib/ledger-events": { useLedgerRefresh: () => {} },
     "../lib/money": require("../money"),
     "../lib/search": require("../search"),
   });
@@ -177,7 +379,12 @@ async function editorTest() {
   const wait = deferred<string>();
   const book = {
     canAccessTransactions: true,
+    ready: true,
+    vaultId: vault,
+    refreshing: false,
+    syncFailed: false,
     canCreate: true,
+    canEdit: true,
     save: (...args: any[]) => {
       saved.push(args);
       return wait.promise;
@@ -186,6 +393,7 @@ async function editorTest() {
   const render = (initialCurrency = "USD", initialDate = "2024-02-29") =>
     hooks.render(() =>
       BillEditor({
+        original,
         initialCurrency,
         initialDate,
         book,
@@ -197,6 +405,50 @@ async function editorTest() {
     nodes(hooks.tree).find(
       (n) => n.type === label || n.props.label === label || n.props.accessibilityLabel === label,
     )!.props;
+  const has = (label: string) =>
+    nodes(hooks.tree).some(
+      (n) =>
+        n.props.label === label ||
+        n.props.accessibilityLabel === label ||
+        n.props.children === label,
+    );
+  const c = billBookCopy[locale];
+  if (original) {
+    render();
+    await settleUI();
+    render();
+    await settleUI();
+    render();
+    assert.ok(get("CurrencySelector").disabled);
+    if (original === row) {
+      assert.ok(!has(c.chooseAccount) && !has(c.unlink));
+      assert.ok(has(c.lockedCustomer));
+      get(c.full).onPress();
+      render();
+      assert.ok(has(c.willClear));
+    } else if (original === legacy) {
+      assert.ok(has(c.legacy));
+      assert.ok(has(c.chooseAccount));
+      assert.ok(!has("entry.saveChanges"), "No silent legacy debt posting");
+    } else {
+      assert.ok(!has(c.addStock), "Free accounts cannot add stock");
+      assert.ok(!has(c.remove + " 1"), "Existing stock stays locked");
+      assert.equal(get(c.quantity).editable, false);
+      assert.equal(get(c.price).editable, false);
+      const promise = get("entry.saveChanges").onPress();
+      assert.deepEqual(
+        saved[0][0].stock,
+        stockRow.stock,
+        "Payment edits keep existing movements on Gold lapse",
+      );
+      wait.reject({ code: "bill_pending" });
+      await promise;
+      render();
+      assert.ok(has(c.pending));
+    }
+    hooks.unmount();
+    return;
+  }
   render("XAU", "2025-02-29");
   await settleUI();
   render("XAU", "2025-02-29");
@@ -206,7 +458,6 @@ async function editorTest() {
   render();
   assert.equal(get("CurrencySelector").value, "USD");
   assert.deepEqual(get("CurrencySelector").allowedCurrencies, ["AFN", "USD"]);
-  const c = billBookCopy[locale];
   const picker = get("ReceiptMethodPicker");
   assert.equal(picker.value, "cash");
   assert.equal(picker.transaction.label, cashCopy[locale].method);
@@ -216,15 +467,10 @@ async function editorTest() {
   picker.onChange(null);
   render();
   assert.equal(get("ReceiptMethodPicker").value, "bank", "A selection cannot be toggled off");
-  get(c.customer).onChangeText("Al");
+  assert.ok(!has(c.addStock));
+  get(c.customer).onChangeText(person.name);
   render();
-  const suggestions = nodes(hooks.tree).filter(
-    (n) => n.type === "Text" && ["Ali", "Alia"].includes(n.props.children),
-  );
-  assert.deepEqual(
-    suggestions.map((n) => n.props.children),
-    ["Ali"],
-  );
+  assert.ok(!has(c.unlink), "Typing an exact match never links a name");
   get(c.item + " 1").onChangeText("Bread");
   get(c.price).onChangeText("۱۲");
   render();
@@ -233,10 +479,82 @@ async function editorTest() {
   render();
   get(c.remove + " 2").onPress();
   render();
-  get(c.paid).onChangeText("0");
+  gold = true;
+  render();
+  get(c.addStock).onPress();
+  render();
+  assert.deepEqual(get("BillPicker").products, [product]);
+  get("BillPicker").select(product);
+  render();
+  assert.ok(has(c.stockHint));
+  assert.equal(nodes(hooks.tree).filter((n) => n.props.label === c.price)[1].props.value, "6");
+  nodes(hooks.tree)
+    .filter((n) => n.props.label === c.quantity)[1]
+    .props.onChangeText("1.5");
+  render();
+  gold = false;
+  render();
+  await get(c.save).onPress();
+  render();
+  assert.equal(saved.length, 0, "An expired grant blocks a new product movement");
+  assert.ok(has("stock requires Gold"));
+  gold = true;
+  render();
+  assert.equal(get(c.paid).value, "21");
+  assert.ok(get(c.full).disabled);
+  get(c.unpaid).onPress();
+  render();
+  assert.equal(get(c.paid).value, "0");
+  assert.ok(get(c.unpaid).disabled);
+  assert.ok(has(c.choosePrivate) && !has(c.save));
+  get(c.paid).onChangeText("2.50");
+  render();
+  assert.equal(get(c.paid).value, "2.50");
+  assert.ok(!get(c.unpaid).disabled && !get(c.full).disabled);
+  assert.equal(get("ReceiptMethodPicker").value, "bank");
+  get(c.full).onPress();
+  render();
+  assert.equal(get(c.paid).value, "21");
+  assert.ok(has(c.save));
+  get(c.unpaid).onPress();
   render();
   assert.ok(!nodes(hooks.tree).some((n) => n.type === "ReceiptMethodPicker"));
-  assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.noDebt));
+  assert.ok(has(c.choosePrivate) && !has(c.save));
+  get(c.chooseAccount).onPress();
+  render();
+  await settleUI();
+  render();
+  assert.deepEqual(get("BillPicker").customers, customers);
+  assert.equal(get("BillPicker").balanceCurrency, "USD");
+  book.refreshing = true;
+  render();
+  assert.equal(get("BillPicker").balanceCurrency, undefined);
+  book.refreshing = false;
+  book.syncFailed = true;
+  render();
+  assert.equal(get("BillPicker").balanceCurrency, undefined);
+  book.syncFailed = false;
+  book.canAccessTransactions = false;
+  render();
+  assert.equal(get("BillPicker").balanceCurrency, undefined);
+  book.canAccessTransactions = true;
+  render();
+  assert.ok(get("BillPicker").due);
+  get("BillPicker").select(customers[2]);
+  render();
+  assert.ok(!has(c.save), "A shared account cannot receive a private debt");
+  get("BillPicker").select(customers[1]);
+  render();
+  assert.ok(has(c.unlink));
+  get(c.unlink).onPress();
+  render();
+  assert.ok(!has(c.save));
+  get(c.chooseAccount).onPress();
+  render();
+  await settleUI();
+  render();
+  get("BillPicker").select(customers[0]);
+  render();
   const save = get(c.save).onPress;
   const submitted = save();
   await save();
@@ -244,11 +562,71 @@ async function editorTest() {
   assert.equal(saved[0][0].date, "2024-02-29");
   assert.equal(saved[0][0].currency, "USD");
   assert.equal(saved[0][0].bill.paid_minor, 0);
-  assert.equal(saved[0][0].amount_minor, 1200);
+  assert.equal(saved[0][0].amount_minor, 2100);
+  assert.equal(saved[0][0].bill.customer_id, person.id);
+  assert.deepEqual(saved[0][0].stock, [
+    { product_id: product.id, qty_milli: 1500, unit_minor: 600 },
+  ]);
   assert.equal(closes.length, 0);
   wait.resolve(row.id);
   await submitted;
   assert.deepEqual(closes, [row.id]);
+  gold = false;
+  hooks.unmount();
+}
+
+function pickerTest() {
+  const hooks = uiHooks();
+  const { BillPicker } = compileUI("../../components/BillPicker", {
+    ...shared,
+    react: hooks.react,
+    ...components("./", {
+      SettingsScreen: "ScreenHeader",
+      ProtectedModal: "ProtectedModal",
+      SheetSurface: "SheetSurface",
+    }),
+    "./FormField": { FormField: "Field" },
+    "./SheetBackdrop": { useSheetMotionPreference: () => true },
+    "../lib/digits": require("../digits"),
+    "../lib/search": require("../search"),
+  });
+  const selected: string[] = [];
+  const pick = { select: (item: typeof person) => selected.push(item.id), close: () => {} };
+  const render = (mode = "customer", due = true, balanceCurrency?: string) =>
+    hooks.render(() =>
+      BillPicker({ ...pick, mode, customers, due, balanceCurrency, products: [product] }),
+    );
+  const get = (type: string) => nodes(hooks.tree).find((n) => n.type === type)!.props;
+  const option = (index: number) =>
+    get("FlatList").renderItem({ item: get("FlatList").data[index] }).props;
+  const amounts = (i: number) =>
+    nodes(option(i).children)
+      .map((n) => n.props?.children)
+      .filter((v) => typeof v === "string" && v.startsWith("home.tab."));
+  render();
+  assert.deepEqual(amounts(0), []);
+  render("customer", true, "USD");
+  assert.deepEqual(amounts(0), ["home.tab.pay · 12.05 USD"]);
+  assert.deepEqual(amounts(1), ["home.tab.collect · 123.45 USD"]);
+  assert.deepEqual(amounts(2), [], "No balance on a disabled shared option");
+  render("customer", true, "AFN");
+  assert.deepEqual(amounts(0), ["home.tab.collect · 450 AFN"]);
+  assert.deepEqual(amounts(1), [], "No fallback from a different currency");
+  render("customer", true, "EUR");
+  assert.deepEqual(amounts(0), [], "Unsynced rows remain unknown");
+  assert.ok(option(2).disabled);
+  option(2).onPress();
+  assert.equal(selected.length, 0);
+  render("customer", false);
+  assert.ok(!option(2).disabled);
+  get("Field").onChangeText("۰۷۰۰۹۸۷۶۵۴");
+  render();
+  assert.deepEqual(get("FlatList").data, [customers[1]]);
+  option(0).onPress();
+  get("Field").onChangeText("T1");
+  render("product");
+  option(0).onPress();
+  assert.deepEqual(selected, [duplicate.id, product.id]);
   hooks.unmount();
 }
 
@@ -325,11 +703,77 @@ function navigationTest() {
   editor.close(row.id);
   assert.deepEqual(fresh.routes, [{ pathname: "/bill-book", params: { id: row.id } }]);
   const detail = screenTest({ id: row.id });
+  const note = (text: string) => nodes(detail.hooks.tree).some((n) => n.props.children === text);
+  assert.ok(note(c.posted));
+  detail.get(c.account)!.onPress();
+  assert.deepEqual(detail.routes, [
+    { pathname: "/person/[id]", params: { id: person.id, currency: "AFN" } },
+  ]);
+  detail.book.rows = [legacy];
+  detail.render();
+  assert.ok(note(c.noDebt));
+  assert.ok(!detail.get(c.account));
+  detail.book.rows = [
+    {
+      ...row,
+      posting: {
+        type: "entry_created",
+        entry: row.bill.entry_id!,
+        relationship: row.bill.relationship_id!,
+        hlc: { pms: 1, l: 0, did: randomUUID() },
+        recorded: 1,
+        deferred: true,
+      },
+    },
+  ];
+  detail.render();
+  const posting = detail.book.rows[0].posting!;
+  assert.ok(note(c.deferred) && !note(c.posted));
+  assert.ok(!canShareBill(detail.book.rows[0]));
+  assert.ok(detail.get(c.share)?.disabled && detail.get(c.print)?.disabled);
+  assert.ok(
+    detail.get(c.edit) && detail.get(c.removeBill),
+    "Deferred drafts can be corrected or canceled",
+  );
+  detail.get(c.removeBill)!.onPress();
+  detail.render();
+  assert.ok(
+    !detail.get("ConfirmDialog")!.description.includes(c.removeDebt),
+    "An unposted balance cannot be reversed",
+  );
+  detail.get("ConfirmDialog")!.onCancel();
+  for (const [refusal, label] of [
+    ["credit_limit_exceeded", c.creditLimit],
+    ["bill_requires_private_customer", c.sharedHint],
+  ] as const) {
+    detail.book.rows = [{ ...row, status: "blocked", posting: { ...posting, refusal } }];
+    detail.render();
+    assert.ok(note(label));
+  }
+  detail.book.rows = [{ ...row, stock: stockRow.stock }];
+  detail.render();
+  assert.ok(!detail.get(c.edit) && !detail.get(c.removeBill));
+  assert.ok(note(c.unmatchedStock));
+  detail.book.rows = [stockRow];
+  detail.render();
+  assert.ok(!detail.get(c.removeBill) && detail.get(c.edit));
+  gold = true;
+  detail.render();
+  detail.get(c.removeBill)!.onPress();
+  detail.render();
+  assert.ok(detail.get("ConfirmDialog")!.description.includes(c.restoreStock));
+  gold = false;
+  detail.render();
+  assert.ok(!detail.get("ConfirmDialog")!.visible);
+  detail.book.rows = [row];
+  detail.render();
+  assert.ok(!detail.get(c.share)?.disabled && !detail.get(c.print)?.disabled);
   assert.ok(
     detail.get(c.share) && detail.get(c.print) && detail.get(c.edit) && detail.get(c.removeBill),
   );
   detail.get(c.removeBill)!.onPress();
   detail.render();
+  assert.ok(detail.get("ConfirmDialog")!.description.includes(c.removeDebt));
   assert.ok(detail.get("ConfirmDialog")!.visible);
   detail.book.rows = [{ ...row, mutation_id: randomUUID() }];
   detail.render();
@@ -349,6 +793,70 @@ function navigationTest() {
   list.hooks.unmount();
   fresh.hooks.unmount();
   detail.hooks.unmount();
+}
+
+function inventoryNavigationTest() {
+  const hooks = uiHooks(),
+    routes: any[] = [];
+  const inventory = {
+    ...inventoryView([product], [stockRow]),
+    vaultId: vault,
+    ready: true,
+    records: [product],
+    canAccessTransactions: true,
+  };
+  const screen = compileUI("../../app/inventory", {
+    ...shared,
+    react: hooks.react,
+    "react-native": { ...native, useWindowDimensions: () => ({ fontScale: 1 }) },
+    "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+    "expo-router": { useRouter: () => ({ push: (path: any) => routes.push(path) }) },
+    "../lib/pro": { usePro: () => ({ active: true, ready: true }) },
+    "../lib/inventory": { useInventory: () => inventory },
+    "../lib/inventory-copy": require("../inventory-copy"),
+    "../components/SheetBackdrop": { useSheetMotionPreference: () => true },
+    "../components/InventoryControls": {
+      inventoryStyles: {},
+      units: String,
+      ProductSearch: "ProductSearch",
+      ProductLabel: "ProductLabel",
+    },
+    ...components("../components/", {
+      ...commonComponents,
+      EmptyState: "EmptyState",
+      FormField: "FormField",
+      ProtectedModal: "ProtectedModal",
+      SheetSurface: "SheetSurface",
+      BalanceCardGlass: "BalanceCardGlass",
+    }),
+  });
+  const expand = (node: any): any => {
+    if (Array.isArray(node)) return node.map(expand);
+    if (!node?.props) return node;
+    return typeof node.type === "function"
+      ? expand(node.type(node.props))
+      : jsx(node.type, { ...node.props, children: expand(node.props.children) });
+  };
+  const render = () => hooks.render(() => expand(screen.default()));
+  const list = (index: number) =>
+    nodes(hooks.tree).filter((n) => n.type === "FlatList")[index].props;
+  render();
+  list(0).renderItem({ item: product }).props.onPress();
+  render();
+  const movement = (kind: string) =>
+    expand(list(1).renderItem({ item: inventory.movements.find((m) => m.kind === kind) }));
+  assert.equal(movement("opening").type, "View");
+  const tap = movement("sale").props.onPress;
+  inventory.canAccessTransactions = false;
+  render();
+  assert.equal(movement("sale").type, "View");
+  tap();
+  assert.equal(routes.length, 0, "Revocation prevents a stale drilldown");
+  inventory.canAccessTransactions = true;
+  render();
+  movement("sale").props.onPress();
+  assert.deepEqual(routes, [{ pathname: "/bill-book", params: { id: stockRow.id } }]);
+  hooks.unmount();
 }
 
 async function receiptTest() {
@@ -438,6 +946,7 @@ async function receiptTest() {
   assert.ok(html.includes(locale === "en" ? 'dir="ltr" lang="en"' : 'dir="rtl"'));
   assert.ok(!html.includes("private staff note"));
   assert.ok(!html.includes(row.id));
+  assert.ok(!html.includes(person.id) && !html.includes(row.bill.entry_id!));
   afterOutput = () => {
     account = "other";
   };
@@ -451,12 +960,17 @@ async function receiptTest() {
 
 async function main() {
   for (locale of ["en", "fa", "ps"] as const) {
+    pickerTest();
     await editorTest();
+    await editorTest(row);
+    await editorTest(legacy);
+    await editorTest(stockRow);
     navigationTest();
+    inventoryNavigationTest();
     await receiptTest();
   }
   console.log(
-    "Bill Book passed: exact line totals, payment and discount limits, permissions, one sale per save, date and currency defaults, scoped PDF sharing and printing in English, Dari and Pashto.",
+    "Bill Book passed: customer identity and credit, legacy receipts, stock and Gold, navigation, exact totals, permissions, scoped PDF sharing and printing in English, Dari and Pashto.",
   );
 }
 main().catch((error) => {

@@ -72,6 +72,7 @@ type bookTransaction struct {
 type transactionPage struct {
 	CanAccessTransactions bool              `json:"can_access_transactions"`
 	SupportsCashbook      bool              `json:"supports_cashbook"`
+	SupportsBillLinks     bool              `json:"supports_bill_links"`
 	Transactions          []bookTransaction `json:"transactions"`
 	Permissions           []string          `json:"permissions"`
 	HasMore               bool              `json:"has_more"`
@@ -182,6 +183,18 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 
 func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
 	switch {
+	case errors.Is(err, errBillPending):
+		httpx.ErrorCode(w, http.StatusServiceUnavailable, "bill_pending", err.Error())
+	case errors.Is(err, errBillCustomerMissing):
+		httpx.ErrorCode(w, http.StatusNotFound, "customer_missing", err.Error())
+	case errors.Is(err, errBillPrivate):
+		httpx.ErrorCode(w, http.StatusUnprocessableEntity, "bill_requires_private_customer", err.Error())
+	case errors.Is(err, errInvalidBill):
+		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_transaction", err.Error())
+	case errors.Is(err, errBillRejected):
+		httpx.ErrorCode(w, http.StatusUnprocessableEntity, "bill_entry_rejected", err.Error())
+	case errors.Is(err, credit.ErrLimit):
+		httpx.ErrorCode(w, http.StatusUnprocessableEntity, "credit_limit_exceeded", "credit limit exceeded")
 	case errors.Is(err, errCashbookConflict):
 		httpx.ErrorCode(w, http.StatusConflict, "cashbook_conflict", err.Error())
 	case errors.Is(err, errInventoryParentMissing):
@@ -204,22 +217,34 @@ func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
 	}
 }
 
-func (s *Service) bookTransactions(ctx context.Context, vault, account, device, id string, after int64, input *transactionInput) (any, error) {
-	var required string
-	if input != nil {
-		required = rolepolicy.EntryAmend
-		if input.Deleted {
-			required = rolepolicy.EntryDelete
-		} else if input.BaseRevision == 0 {
-			required = rolepolicy.EntryCreate
-		}
+func transactionPermission(input *transactionInput) string {
+	switch {
+	case input == nil:
+		return ""
+	case input.Deleted:
+		return rolepolicy.EntryDelete
+	case input.BaseRevision == 0:
+		return rolepolicy.EntryCreate
+	default:
+		return rolepolicy.EntryAmend
 	}
-	return s.withTransactionAccess(ctx, vault, account, device, required, func(tx pgx.Tx, permissions []string) (any, bool, error) {
+}
+
+func (s *Service) bookTransactions(ctx context.Context, vault, account, device, id string, after int64, input *transactionInput) (any, error) {
+	return s.withTransactionAccess(ctx, vault, account, device, transactionPermission(input), func(tx pgx.Tx, permissions []string) (any, bool, error) {
 		if input == nil {
 			page, err := readTransactions(ctx, tx, vault, after, permissions)
 			return page, false, err
 		}
-		return saveTransaction(ctx, tx, vault, account, id, *input)
+		change := *input
+		previous, changed, err := prepareTransaction(ctx, tx, vault, account, id, &change)
+		if err != nil || !changed {
+			return previous, false, err
+		}
+		if err := checkBillChange(ctx, tx, vault, previous, change, nil, nil); err != nil {
+			return nil, false, err
+		}
+		return saveTransaction(ctx, tx, vault, account, id, previous, change)
 	})
 }
 
@@ -325,7 +350,7 @@ func (v *bookTransaction) columns() []any {
 }
 
 func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string) (transactionPage, error) {
-	page := transactionPage{CanAccessTransactions: true, SupportsCashbook: true, Transactions: []bookTransaction{}, Permissions: permissions}
+	page := transactionPage{CanAccessTransactions: true, SupportsCashbook: true, SupportsBillLinks: true, Transactions: []bookTransaction{}, Permissions: permissions}
 	rows, err := tx.Query(ctx, `SELECT `+transactionColumns+` FROM book_transactions
  WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`,
 		vault, after, transactionPageSize+1)
@@ -351,7 +376,7 @@ func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64,
 // commit. With READ COMMITTED, each writer sees the previous commit before
 // choosing the next revision. A sequence alone could commit out of order
 // and leave a phone permanently past an unseen sale.
-func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, input transactionInput) (bookTransaction, bool, error) {
+func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, input *transactionInput) (bookTransaction, bool, error) {
 	var current bookTransaction
 	var base int64
 	var actor string
@@ -406,6 +431,10 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 			return bookTransaction{}, false, err
 		}
 	}
+	return current, true, nil
+}
+
+func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, current bookTransaction, input transactionInput) (bookTransaction, bool, error) {
 	if current.Revision != 0 {
 		if _, err := tx.Exec(ctx, `UPDATE book_transactions SET is_current=false
  WHERE vault_id=$1::uuid AND revision=$2`, vault, current.Revision); err != nil {
@@ -425,7 +454,7 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 		input.Stock = stockLines{}
 	}
 	saved := bookTransaction{ID: id, transactionChange: input.transactionChange}
-	err = tx.QueryRow(ctx, `INSERT INTO book_transactions (
+	err := tx.QueryRow(ctx, `INSERT INTO book_transactions (
  vault_id,revision,id,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted,stock,payment_method,bill)
  VALUES ($1::uuid,(SELECT COALESCE(MAX(revision),0)+1 FROM book_transactions WHERE vault_id=$1::uuid),
  $2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8,$9::text::date,$10,$11,$12,$13::jsonb,NULLIF($14,''),$15::jsonb)

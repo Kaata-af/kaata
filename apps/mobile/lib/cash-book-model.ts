@@ -1,6 +1,6 @@
 import { isMetal } from "./receipt-method";
 import { transactionUUID, type BookTransaction } from "./transaction-model";
-import { isIncome, needsReview, transactionDay } from "./transaction-view";
+import { isIncome, needsReview, postedSale, transactionDay } from "./transaction-view";
 
 export type CashMovement = {
   source: "private" | "shared" | "transaction";
@@ -359,7 +359,13 @@ export function deriveCashBook(
       token: cashToken(state),
     });
   }
-  for (const tx of transactions) {
+  for (const draft of transactions) {
+    if (draft.bill && draft.date <= date && draft.currency === currency) {
+      if (needsReview(draft)) transactionProblem = true;
+      if (draft.posting?.deferred) pending = true;
+    }
+    const tx = postedSale(draft);
+    if (!tx) continue;
     if (!cashCurrency(tx.currency)) continue;
     if (!tx.deleted) choices.add(tx.currency);
     if (tx.currency !== currency || tx.date > date) continue;

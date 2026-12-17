@@ -53,8 +53,21 @@ export async function applyEntryCreated(tx: SQLiteTx, event: EntryCreatedEvent):
   if (event.vault_id == null) {
     throw new Error(`entry_created event ${event.event_id} missing envelope vault_id`);
   }
+  // The book PUT can acknowledge several revisions before ledger pull gets
+  // the first one. Never replace a newer linked balance with its initial debt.
+  if (p.bill_balance && event.origin === "remote") {
+    const existing = await tx.getFirstAsync<{ field_hlcs: string }>(
+      "SELECT field_hlcs FROM entries WHERE vault_id=? AND id=?",
+      event.vault_id,
+      event.target_id,
+    );
+    const fields = parseFieldHLCs(existing?.field_hlcs);
+    // A restored snapshot may carry the latest amount clock as its marker.
+    if (fields.bill_balance && compareHLC(fields.bill_balance, event.hlc) >= 0) return;
+  }
 
   const seed: FieldHLCMap = {
+    ...(p.bill_balance ? { bill_balance: event.hlc } : {}),
     ...(p.receipt_method != null ? { receipt_method: event.hlc } : {}),
     amount_afn: event.hlc,
     note: event.hlc,
@@ -161,6 +174,16 @@ export async function applyEntryAmended(tx: SQLiteTx, event: EntryAmendedEvent):
     return;
   }
 
+  // Only a newer admitted adjustment can supersede an offline draft. Replays
+  // of its original revision must not clear an outstanding cancellation.
+  const current = parseFieldHLCs(row.field_hlcs);
+  if (event.payload.bill_balance && current.bill_pending) {
+    if (compareFieldHLC(current, "amount_afn", event.hlc) === "skip") return;
+    await releasePreview(tx, event.target_id, event.vault_id);
+    delete current.bill_pending;
+    row.is_deleted = 0;
+  }
+
   // Sticky tombstone: once an entry is deleted, a later entry_amended must be
   // fully ignored — no field write, no updated_at / current_event_id bump —
   // matching the Go projection (project.go: `if entry.IsDeleted { return nil }`)
@@ -170,7 +193,6 @@ export async function applyEntryAmended(tx: SQLiteTx, event: EntryAmendedEvent):
   // row diverges permanently from the server snapshot / other replicas.
   if (row.is_deleted === 1) return;
 
-  const current: FieldHLCMap = parseFieldHLCs(row.field_hlcs);
   // Pre-upgrade snapshot restores used a newer note's updated_at as the
   // amount floor. A currency correction below that synthetic floor needs the
   // server's precise money baseline; silently skipping it would lose the edit.
@@ -283,6 +305,7 @@ export async function applyEntryAmended(tx: SQLiteTx, event: EntryAmendedEvent):
 }
 
 export async function applyEntryDeleted(tx: SQLiteTx, event: EntryDeletedEvent): Promise<void> {
+  if (event.payload.bill_balance) await releasePreview(tx, event.target_id, event.vault_id);
   // Sticky tombstone — once is_deleted = 1, no future entry_amended can
   // bring it back. The WHERE clause omits is_deleted = 0 deliberately:
   // re-applying entry_deleted on an already-deleted row is a harmless no-op
@@ -315,6 +338,16 @@ export async function applyEntryDeleted(tx: SQLiteTx, event: EntryDeletedEvent):
       `entry_deleted ${event.event_id}: target entry ${event.target_id} not found (missing prereq)`,
     );
   }
+}
+
+async function releasePreview(tx: SQLiteTx, id: string, vault: string | null) {
+  await tx.runAsync(
+    `UPDATE entries SET is_deleted=0,deleted_at=NULL,
+      field_hlcs=json_remove(field_hlcs,'$.bill_pending')
+      WHERE id=? AND vault_id=? AND json_extract(field_hlcs,'$.bill_pending') IS NOT NULL`,
+    id,
+    vault,
+  );
 }
 
 // Settlement chapter marker ("ruled-off account", 2026-07-27). Not a mutation

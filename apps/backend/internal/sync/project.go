@@ -120,6 +120,7 @@ type LedgerEvent struct {
 // ---------- Per-entity payload structs ----------
 
 type entryCreatedPayload struct {
+	BillBalance            bool        `json:"bill_balance,omitempty"`
 	ReceiptMethod          *string     `json:"receipt_method,omitempty"`
 	EntryID                string      `json:"entry_id"`
 	TransferID             string      `json:"transfer_id,omitempty"`
@@ -232,6 +233,7 @@ type RelationshipProjection struct {
 }
 
 type EntryProjection struct {
+	BillBalance      bool    `json:"bill_balance,omitempty"`
 	ReceiptMethod    *string `json:"receipt_method,omitempty"`
 	ReceiptMethodHLC *HLC    `json:"receipt_method_hlc,omitempty"`
 	ID               string  `json:"id"`
@@ -464,6 +466,7 @@ func applyEntryCreated(p *Projection, e *LedgerEvent) error {
 		return errInvalidReceiptMethod
 	}
 	entry := &EntryProjection{
+		BillBalance:      payload.BillBalance,
 		ReceiptMethod:    payload.ReceiptMethod,
 		creatorAccountID: derefStr(e.ActorAccountID),
 		ID:               payload.EntryID,

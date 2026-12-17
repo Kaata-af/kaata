@@ -11,6 +11,7 @@ import {
   type SessionSnapshot,
 } from "./auth";
 import { DB_NAME, getDb } from "./db-tx";
+import { rollbackBillPreview } from "./bill-rollback";
 import {
   BACKUP_DATABASE_LIMIT,
   DriveBackupTooLargeError,
@@ -1099,6 +1100,19 @@ async function assertEmpty(db: DB, exporting = false): Promise<void> {
       fail("notEmpty");
   }
 }
+// Work only on the portable copy. A preview belongs to its originating
+// outbox. Undo it before removing that outbox or blocking it on a new device.
+async function rollbackBillDrafts(db: DB, keepAccount?: string) {
+  const rows = await db.getAllAsync<StoredTransaction & { vault_id: string }>(
+    `SELECT * FROM book_transactions WHERE pending IS NOT NULL
+       AND json_type(pending,'$.posting')='object'
+       AND (? IS NULL OR account_id NOT IN ('',?))`,
+    keepAccount ?? null,
+    keepAccount ?? null,
+  );
+  for (const row of rows) await rollbackBillPreview(db, row.vault_id, decodeTransaction(row));
+}
+
 async function sanitize(db: DB, target?: Meta): Promise<void> {
   const names = await tables(db);
   await db.execAsync("PRAGMA secure_delete=ON; PRAGMA journal_mode=DELETE;");
@@ -1127,10 +1141,12 @@ async function sanitize(db: DB, target?: Meta): Promise<void> {
     // A portable copy is data, not authority to edit money on another phone.
     // Keep unsent work visible for review. A fresh pull can still recognize a
     // previously committed mutation by its ID without resending anything.
-    if (names.has("book_transactions"))
+    if (names.has("book_transactions")) {
+      await rollbackBillDrafts(db);
       await db.execAsync(
         "UPDATE book_transactions SET sending=NULL, problem=COALESCE(problem,'blocked') WHERE pending IS NOT NULL;",
       );
+    }
     if (names.has("book_inventory"))
       await db.execAsync(
         "UPDATE book_inventory SET sending=NULL, problem=COALESCE(problem,'blocked') WHERE pending IS NOT NULL;",
@@ -1281,6 +1297,7 @@ export async function createPersonalBackupSnapshot(
         }
         if ((await tables(copy!)).has("book_transactions")) {
           await copy!.execAsync("PRAGMA secure_delete=ON;");
+          await rollbackBillDrafts(copy!, accountId ?? "");
           await copy!.runAsync(
             "DELETE FROM book_transactions WHERE confirmed IS NULL AND account_id NOT IN ('',?)",
             accountId ?? "",
