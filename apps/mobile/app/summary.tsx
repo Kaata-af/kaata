@@ -47,10 +47,7 @@ export default function SummaryScreen() {
   return <DashboardPage />;
 }
 
-export function DashboardPage({
-  embedded = false,
-  initialCurrency,
-}: { embedded?: boolean; initialCurrency?: string } = {}) {
+export function DashboardPage({ embedded = false }: { embedded?: boolean } = {}) {
   const router = useRouter();
   const rtl = useIsRTL();
   const row = rowDir(rtl),
@@ -61,9 +58,8 @@ export function DashboardPage({
   const copy = summaryCopy[locale];
   const trans = transactionCopy[locale];
   const params = useLocalSearchParams<{ currency?: string }>();
-  const requestedCurrency = embedded ? initialCurrency : params.currency;
   const [currency, setCurrency] = useState(() =>
-    isValidCurrencyCode(requestedCurrency) ? requestedCurrency : getCurrentCurrencyCode(),
+    !embedded && isValidCurrencyCode(params.currency) ? params.currency : getCurrentCurrencyCode(),
   );
   const gold = usePro();
   const [scope, setScope] = useState<string>();

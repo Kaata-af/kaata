@@ -181,12 +181,12 @@ async function run() {
     "./transaction-store": store,
     "./transaction-view": require("../transaction-view"),
   }) as typeof import("../business-summary-data");
-  const today = await data.readToday(session, a, now);
   const scope = { allowed: new Set([a, b, missing]), stale: false };
   const read = () => data.readBusinessSummary(session, a, "AFN", now, "gregorian", scope, "all");
+  const readSingle = () => data.readBusinessSummary(session, a, "AFN", now, "gregorian", scope);
   gold = false;
   await assert.rejects(read, store.TransactionAccessError);
-  const single = await data.readBusinessSummary(session, a, "AFN", now, "gregorian", scope);
+  const single = await readSingle();
   assert.deepEqual(
     single.books.map((book) => book.id),
     [a],
@@ -255,7 +255,10 @@ async function run() {
     ],
   );
   assert.deepEqual(report.transactions, { sale: 421n, income: 0n, purchase: 0n, expense: 110n });
-  assert.equal(report.breakdown[0].total, collections(today.rows, "AFN", today.range).total);
+  assert.equal(
+    report.breakdown[0].total,
+    collections(single.books[0].receipts, "AFN", range).total,
+  );
 
   // Exercise the actual summary controls and virtualized receipt drilldown.
   const hooks = uiHooks();
@@ -406,10 +409,10 @@ async function run() {
   assert.equal(total(), "10");
   assert.equal(control("summary-today").children.props.children, summaryCopy.fa.today);
   hooks.unmount();
-  assert.equal(collections(today.rows, "USD", today.range).total, 1000n);
-  assert.equal(collections(today.rows, "XAU", today.range).total, 0n);
-  assert.equal(collections(today.rows, "AUM", today.range).total, 0n);
-  assert.equal(collections(today.rows, "AGM", today.range).total, 0n);
+  assert.equal(collections(single.books[0].receipts, "USD", range).total, 1000n);
+  assert.equal(collections(single.books[0].receipts, "XAU", range).total, 0n);
+  assert.equal(collections(single.books[0].receipts, "AUM", range).total, 0n);
+  assert.equal(collections(single.books[0].receipts, "AGM", range).total, 0n);
   assert.equal(
     businessSummary(result.books, "AFN", summaryRange("yesterday", now, "gregorian")).total,
     10000n,
@@ -422,7 +425,7 @@ async function run() {
   }
   sql.exec("UPDATE tab_links SET last_synced_at=NULL WHERE tab_id='old'");
   assert.equal(businessSummary((await read()).books, "AFN", range).missing, true);
-  assert.deepEqual((await data.readToday(session, a, now)).missing, ["AFN"]);
+  assert.equal((await readSingle()).books[0].missing, true);
   scope.allowed.delete(b);
   assert.deepEqual(
     (await read()).books.map((b) => b.id),
@@ -430,12 +433,14 @@ async function run() {
   );
   scope.allowed.delete(a);
   await assert.rejects(read, store.TransactionAccessError);
+  await assert.rejects(readSingle, store.TransactionAccessError);
+  scope.allowed.add(a);
   active = b;
-  await assert.rejects(() => data.readToday(session, a, now), store.TransactionAccessError);
+  await assert.rejects(readSingle, store.TransactionAccessError);
   for (const copy of Object.values(summaryCopy)) {
     assert.ok(copy.count(1));
     assert.ok(copy.count(2));
-    assert.ok(copy.shortcut && copy.pending && copy.unclassified && copy.missing);
+    assert.ok(copy.title && copy.pending && copy.unclassified && copy.missing);
   }
   sql.close();
   console.log("business summary: receipts, periods, scopes, privacy and sync checks passed");

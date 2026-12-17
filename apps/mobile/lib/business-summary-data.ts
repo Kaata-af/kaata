@@ -71,19 +71,6 @@ async function unknownCurrencies(db: SQLiteTx, vault: string) {
   return rows.map((r) => r.currency);
 }
 
-// Home does not open other books, sync the network or recalculate balances.
-// Its rotating currency card can reuse this one bounded read across all pages.
-export function readToday(session: SessionSnapshot, active: string, now: number) {
-  return withBookStore(session, active, "read", async (db, caps) => {
-    const range = summaryRange("today", now, "gregorian");
-    return {
-      range,
-      rows: await receipts(db, active, caps.owner, range),
-      missing: await unknownCurrencies(db, active),
-    };
-  });
-}
-
 export type Coverage = {
   // null = offline local view. A successful empty listing is authoritative.
   allowed: ReadonlySet<string> | null;

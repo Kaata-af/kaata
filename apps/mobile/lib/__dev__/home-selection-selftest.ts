@@ -467,9 +467,7 @@ const mocks: Record<string, any> = {
       key === "selection.contactsRemoved" ? `${params?.count} contacts removed` : key,
   },
   "../lib/tokens": { icon: {}, typography: {}, TOUCH_MIN: 44 },
-  "../lib/transaction-copy": require("../transaction-copy"),
   "../lib/transactions": { useTransactionAccess: () => transactionAccess },
-  "../lib/inventory-copy": require("../inventory-copy"),
   "../lib/transfer-copy": require("../transfer-copy"),
   "../lib/pro": { usePro: () => ({ active: hasGold, ready: true }) },
   "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
@@ -520,7 +518,6 @@ for (const [file, exported] of [
   ["EmptyState", "EmptyState"],
   ["InitialAvatar", "InitialAvatar"],
   ["HomeBalanceSummary", "HomeBalanceSummary"],
-  ["HomeCollections", "HomeCollections"],
   ["HomeBalanceFilterSwipe", "HomeBalanceFilterSwipe"],
   ["HomePersonalBackupOffer", "HomePersonalBackupOffer"],
   ["HomeFriendsSection", "HomeFriendsSection"],
@@ -1429,8 +1426,29 @@ async function main() {
   showTab("add");
   assert.equal(addCustomer(), undefined, "Unresolved permissions never invent a writer action");
   showTab("home");
-  const transferButton = () => homeNodes().find((node) => node.props.testID === "home-transfer");
-  assert.equal(transferButton(), undefined);
+  const expectNoHomeShortcuts = () => {
+    assert.equal(bar()?.props.active, "home");
+    assert.equal(bar()?.props.showDashboard, true, "Dashboard stays in the tab bar");
+    const content = homeNodes();
+    const balance = content.find((node) => node.type === "HomeBalanceSummary");
+    assert.ok(balance, "Home keeps the balance cards");
+    assert.equal(balance.props.renderFooter, undefined, "No Dashboard shortcut under balances");
+    for (const node of content) {
+      assert.ok(!["HomeCollections", "DashboardPage", "AddPage"].includes(node.type));
+      assert.doesNotMatch(
+        node.props.testID ?? "",
+        /^home-(inventory|transactions|dashboard|summary|transfer)$/,
+      );
+      if (node.type === "Pressable") {
+        assert.doesNotMatch(
+          node.props.accessibilityLabel ?? "",
+          /^(Inventory|Income & expenses|Dashboard|Collected today)$/,
+          "Business shortcuts must stay out of Home content",
+        );
+      }
+    }
+  };
+  expectNoHomeShortcuts();
   writeCaps = { resolved: true, canCreate: true, canAmend: true };
   render();
   showTab("add");
@@ -1445,7 +1463,7 @@ async function main() {
   assert.equal(homeNodes().find((node) => node.type === "DashboardPage")?.props.embedded, true);
   assert.equal(homeRows().length, 0);
   showTab("home");
-  assert.equal(transferButton(), undefined, "Transfer belongs in the customer sheet");
+  expectNoHomeShortcuts();
   const transferAction = () => {
     const row = homeRows().find((node) => !node.props.person.tab_id)!;
     row.props.onLongPress(row.props.person);
@@ -1466,20 +1484,30 @@ async function main() {
   render();
   transferAction().action.onPress();
   assert.equal(navigations.pop(), "/pro");
-  homeNodes()
-    .find((node) => node.props.testID === "home-inventory")!
-    .props.onPress();
+  expectNoHomeShortcuts();
+  showTab("dashboard");
+  assert.equal(
+    homeNodes().find((node) => node.type === "DashboardPage")?.props.embedded,
+    true,
+    "The single-Kaata dashboard remains available without Gold",
+  );
+  showTab("add");
+  addPage()!.props.onInventory();
   assert.equal(navigations.pop(), "/pro");
-  const incomeButton = () => homeNodes().find((node) => node.props.testID === "home-transactions");
-  incomeButton()!.props.onPress();
+  addPage()!.props.onTransactions();
   assert.equal(navigations.pop(), "/transactions", "ordinary income and expenses are free");
   hasGold = true;
   transactionAccess = false;
   render();
-  assert.equal(incomeButton(), undefined, "Gold cannot grant access to income and expenses");
+  assert.equal(
+    addPage()!.props.onTransactions,
+    undefined,
+    "Gold cannot grant access to income and expenses",
+  );
+  addPage()!.props.onInventory();
+  assert.equal(navigations.pop(), "/inventory", "Gold inventory is reachable through Add");
   transactionAccess = true;
   render();
-  showTab("add");
   const activeCustomerAction = addCustomer();
   const retainedIncome = addPage()!.props.onTransactions;
   const retainedEntry = addPage()!.props.onEntry;

@@ -47,7 +47,6 @@ import { DashboardPage } from "./summary";
 import { NotificationBell } from "../components/NotificationInbox";
 import { CustomerRows, type CustomerRowsProps } from "../components/CustomerRows";
 import { HomeBalanceSummary } from "../components/HomeBalanceSummary";
-import { HomeCollections } from "../components/HomeCollections";
 import { HomeBalanceFilterSwipe } from "../components/HomeBalanceFilterSwipe";
 import { HomePersonalBackupOffer } from "../components/HomePersonalBackupOffer";
 import { HomeFriendsSection } from "../components/HomeFriendsSection";
@@ -144,9 +143,7 @@ import { syncActiveVaultNow } from "../lib/sync";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
-import { transactionCopy } from "../lib/transaction-copy";
 import { useTransactionAccess } from "../lib/transactions";
-import { inventoryHomeCopy } from "../lib/inventory-copy";
 import { transferCopy } from "../lib/transfer-copy";
 import { usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
@@ -208,7 +205,6 @@ export default function HomeScreen() {
   const router = useRouter();
   const focused = useIsFocused();
   const [tab, setTab] = useState<HomeTab>("home");
-  const [dashboardCurrency, setDashboardCurrency] = useState<string>();
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const searching = tab === "search";
@@ -366,7 +362,6 @@ export default function HomeScreen() {
     setFilterAnchor(null);
     setCustomerQuery("");
     setTab("home");
-    setDashboardCurrency(undefined);
     setSheetFor(null);
     setConfirmDeleteFor(null);
   }, [activeVaultId, activeAccountId, showMissingBooks]);
@@ -828,7 +823,6 @@ export default function HomeScreen() {
         } else if (tabRef.current !== "home") {
           setTab("home");
           setCustomerQuery("");
-          setDashboardCurrency(undefined);
         } else {
           const now = Date.now();
           if (now - lastBackPressRef.current < 2000) return false;
@@ -2232,12 +2226,12 @@ export default function HomeScreen() {
     }
   };
   const openTool = (path: "/inventory" | "/transactions") => {
-    if (!isHomeScopeCurrent() || !actions.current.fullBook || tabRef.current !== tab) return;
+    if (!addIsCurrent() || !actions.current.fullBook) return;
     if (path === "/transactions" && !actions.current.canAccessTransactions) return;
     const membership = actions.current.gold;
     router.push(path === "/inventory" && membership.ready && !membership.active ? "/pro" : path);
   };
-  const selectTab = (next: HomeTab, currency?: string) => {
+  const selectTab = (next: HomeTab) => {
     if (
       !ready ||
       !isHomeScopeCurrent() ||
@@ -2257,7 +2251,6 @@ export default function HomeScreen() {
     dismissKeyboard();
     if (selecting && next !== "search" && next !== "home") closeSelection();
     setCustomerQuery("");
-    setDashboardCurrency(next === "dashboard" ? currency : undefined);
     lastBackPressRef.current = 0;
     setTab(next);
   };
@@ -2316,7 +2309,7 @@ export default function HomeScreen() {
               />
             ) : tab === "dashboard" ? (
               fullBook ? (
-                <DashboardPage embedded initialCurrency={dashboardCurrency} key={summaryScopeKey} />
+                <DashboardPage embedded key={summaryScopeKey} />
               ) : null
             ) : (
               <AddPage
@@ -2648,21 +2641,6 @@ export default function HomeScreen() {
                               currencyFilter={currencyFilter}
                               onDirectionChange={changeBalanceDirection}
                               interactionEnabled={directionControlsEnabled}
-                              renderFooter={
-                                showHomeExtras && activeVaultId && !isLimitedVault(activeVaultId)
-                                  ? (code) => (
-                                      <HomeCollections
-                                        vault={activeVaultId}
-                                        currency={code}
-                                        disabled={!directionControlsEnabled}
-                                        onOpen={() => {
-                                          if (isCurrentHome() && !isLimitedVault(activeVaultId))
-                                            selectTab("dashboard", code);
-                                        }}
-                                      />
-                                    )
-                                  : undefined
-                              }
                               active={
                                 currentPeopleScope &&
                                 currentVaultScope &&
@@ -2670,69 +2648,6 @@ export default function HomeScreen() {
                                 !selecting
                               }
                             />
-                            {showHomeExtras && activeVaultId && !isLimitedVault(activeVaultId) ? (
-                              <View
-                                style={[styles.businessTools, largeText ? null : rowDir(isRTL)]}
-                              >
-                                {(
-                                  [
-                                    {
-                                      path: "/transactions",
-                                      icon: "receipt-outline",
-                                      title: transactionCopy[locale].title,
-                                      hint: transactionCopy[locale].intro,
-                                    },
-                                    {
-                                      path: "/inventory",
-                                      icon: "cube-outline",
-                                      ...inventoryHomeCopy[locale],
-                                    },
-                                  ] as const
-                                )
-                                  .filter(
-                                    ({ path }) => path !== "/transactions" || canAccessTransactions,
-                                  )
-                                  .map(({ path, icon, title, hint }) => {
-                                    const locked =
-                                      path === "/inventory" && gold.ready && !gold.active;
-                                    return (
-                                      <Pressable
-                                        key={path}
-                                        testID={`home-${path.slice(1)}`}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={title}
-                                        accessibilityHint={locked ? proCopy().title : hint}
-                                        disabled={!directionControlsEnabled}
-                                        onPress={() => {
-                                          if (isCurrentHome()) openTool(path);
-                                        }}
-                                        style={({ pressed }) => [
-                                          styles.transactionsLink,
-                                          rowDir(isRTL),
-                                          !largeText && { flex: 1 },
-                                          pressed && { backgroundColor: colors.bgMuted },
-                                        ]}
-                                      >
-                                        <Ionicons
-                                          name={locked ? "lock-closed-outline" : icon}
-                                          size={20}
-                                          color={colors.textEmphasis}
-                                        />
-                                        <View style={{ flex: 1 }}>
-                                          <Text style={[styles.transactionsTitle, textDir(isRTL)]}>
-                                            {title}
-                                          </Text>
-                                          {locked && (
-                                            <Text style={[styles.transactionsHint, textDir(isRTL)]}>
-                                              {proCopy().title}
-                                            </Text>
-                                          )}
-                                        </View>
-                                      </Pressable>
-                                    );
-                                  })}
-                              </View>
-                            ) : null}
                             {canOfferPersonalBackup && activeVaultId ? (
                               <HomePersonalBackupOffer
                                 key={JSON.stringify([activeAccountId, activeVaultId, caps.role])}
@@ -3408,23 +3323,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgDefault,
   },
   navDivider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.borderDefault },
-  businessTools: {
-    marginHorizontal: 16,
-    marginBottom: 12,
-    gap: 10,
-  },
-  transactionsLink: {
-    minHeight: 52,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 8,
-    alignItems: "center",
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.borderDefault,
-  },
-  transactionsTitle: { fontSize: 14, fontFamily: fonts.sansSemi, color: colors.textEmphasis },
-  transactionsHint: { fontFamily: fonts.sansRegular, fontSize: 12, color: colors.textSubtle },
   customerContent: { flexGrow: 1, minHeight: 0 },
   localSearchLabel: {
     ...typography.bodySm,
