@@ -11,13 +11,14 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../public/", import.meta.url));
-const filename = "kaata-fa-v4.png";
+const filename = "kaata-fa-v5.png";
 const viewport = { width: 960, height: 504 };
 const dataURL = async (file, mime) =>
   `data:${mime};base64,${(await readFile(path.join(root, file))).toString("base64")}`;
 const template = await readFile(new URL("./social-preview.html", import.meta.url), "utf8");
 const html = template
   .replace("{{FONT}}", await dataURL("fonts/vazirmatn-arabic-700-normal.woff2", "font/woff2"))
+  .replace("{{LATIN_FONT}}", await dataURL("fonts/vazirmatn-latin-700-normal.woff2", "font/woff2"))
   .replace("{{LOGO}}", await dataURL("logo.png", "image/png"));
 
 const suppliedModule = process.env.PLAYWRIGHT_MODULE_PATH;
@@ -36,16 +37,21 @@ const executablePath =
   ].find(existsSync);
 const browser = await chromium.launch({
   headless: true,
+  args: ["--disable-lcd-text"],
   ...(executablePath ? { executablePath } : {}),
 });
 try {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 1, offline: true });
   await page.setContent(html);
   const layout = await page.evaluate(async () => {
-    const fonts = await document.fonts.load("700 68px Vazirmatn", "چقدر گرفتید؟");
+    const fonts = await Promise.all([
+      document.fonts.load("700 68px Vazirmatn", "چند گرفتید؟"),
+      document.fonts.load('700 45px "Vazirmatn Latin"', "kaata."),
+    ]);
     await document.images[0].decode();
     return {
-      fontReady: fonts.length > 0 && fonts.every((font) => font.status === "loaded"),
+      fontReady: fonts.every((faces) => faces.some((font) => font.status === "loaded")),
+      wordmark: document.querySelector(".brand").textContent.trim(),
       width: document.documentElement.scrollWidth,
       height: document.documentElement.scrollHeight,
       blocks: [...document.querySelectorAll(".brand, .question, .action")].map((el) =>
@@ -53,13 +59,21 @@ try {
       ),
     };
   });
-  assert.ok(layout.fontReady, "The bundled Dari font must load");
+  assert.ok(layout.fontReady, "The bundled Dari and English fonts must load");
+  assert.equal(layout.wordmark, "kaata.");
   assert.equal(layout.width, viewport.width);
   assert.equal(layout.height, viewport.height);
-  // The same device can show a full preview or a compact centre thumbnail.
-  const side = (viewport.width - viewport.height) / 2 + 16;
+  // Compact centre thumbnails should keep the questions and download button
+  // intact, with no fragment of the top-left wordmark at the crop edge.
+  const cropLeft = (viewport.width - viewport.height) / 2;
+  const side = cropLeft + 16;
   assert.equal(layout.blocks.length, 4);
-  for (const block of layout.blocks) {
+  const [brand, ...message] = layout.blocks;
+  assert.ok(
+    brand.left >= 20 && brand.right <= cropLeft && brand.top >= 20 && brand.bottom < message[0].top,
+    `Keep the full brand in the top-left margin: ${JSON.stringify(brand)}`,
+  );
+  for (const block of message) {
     assert.ok(
       block.left >= side &&
         block.right <= viewport.width - side &&

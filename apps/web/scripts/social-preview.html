@@ -2,11 +2,16 @@
 <html lang="fa-AF" dir="rtl">
   <head>
     <meta charset="utf-8" />
-    <title>کاتا</title>
+    <title>kaata.</title>
     <style>
       @font-face {
         font-family: Vazirmatn;
         src: url("{{FONT}}") format("woff2");
+        font-weight: 700;
+      }
+      @font-face {
+        font-family: "Vazirmatn Latin";
+        src: url("{{LATIN_FONT}}") format("woff2");
         font-weight: 700;
       }
       * {
@@ -22,6 +27,7 @@
       }
       main {
         height: 100vh;
+        padding-top: 28px;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -37,13 +43,23 @@
         white-space: nowrap;
       }
       .brand {
-        gap: 14px;
-        font-size: 49px;
+        position: absolute;
+        top: 32px;
+        left: 32px;
+        gap: 12px;
+        font:
+          700 45px/1 "Vazirmatn Latin",
+          sans-serif;
+        letter-spacing: -0.04em;
       }
       .brand img {
-        width: 64px;
-        height: 64px;
-        border-radius: 15px;
+        width: 56px;
+        height: 56px;
+        border-radius: 13px;
+      }
+      .brand span {
+        /* Centre the Latin letters on the icon, allowing for the font's descenders. */
+        padding-top: 10px;
       }
       h1 {
         margin: 0;
@@ -100,6 +116,7 @@
       }
       main::before {
         left: 0;
+        top: 96px;
       }
       main::after {
         right: 0;
@@ -109,15 +126,18 @@
   </head>
   <body>
     <main>
-      <div class="brand"><img src="{{LOGO}}" alt="" />کاتا</div>
+      <div class="brand" dir="ltr" lang="en">
+        <img src="{{LOGO}}" alt="" />
+        <span>kaata.</span>
+      </div>
       <h1>
         <span class="question gave">
           <svg viewBox="0 0 24 24"><path d="M12 20V4 M4 12l8-8 8 8" /></svg>
-          چقدر دادید؟
+          چند دادید؟
         </span>
         <span class="question received">
           <svg viewBox="0 0 24 24"><path d="M12 4v16 M4 12l8 8 8-8" /></svg>
-          چقدر گرفتید؟
+          چند گرفتید؟
         </span>
       </h1>
       <div class="action">
