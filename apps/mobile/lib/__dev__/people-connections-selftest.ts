@@ -391,6 +391,7 @@ function confirmationFixture(restored = false) {
     onAuthRequired() {},
   };
   const ui = compileUI("../../components/LinkAccountDialog", {
+    "../lib/pro-copy": { proCopy: () => ({ metalRequired: "Kaata Gold" }) },
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "react-native": {

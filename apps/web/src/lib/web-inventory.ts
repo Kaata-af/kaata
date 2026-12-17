@@ -1,13 +1,19 @@
 import { getWebSession, isSameWebSession, webRequest, type WebSession } from "./web-auth";
 import {
   inventoryRecord,
+  parseTransactionStock,
   transactionUUID,
   type InventoryRecord,
   type InventoryInput,
 } from "./mobile-domain";
 
 type Context = { session: WebSession; vaultID: string; signal: AbortSignal };
-type Page = { records: InventoryRecord[]; has_more: boolean; permissions: string[] };
+type Page = {
+  records: InventoryRecord[];
+  has_more: boolean;
+  permissions: string[];
+  transaction_stock_milli?: unknown;
+};
 export type InventoryChange = InventoryInput & {
   id: string;
   base_revision: number;
@@ -60,7 +66,15 @@ export async function readInventory(ctx: Context, after: number) {
       rows.push(row);
       after = row.revision;
     }
-    if (!page.has_more) return { after, rows, permissions: page.permissions };
+    if (!page.has_more)
+      return {
+        after,
+        rows,
+        permissions: page.permissions,
+        ...(page.transaction_stock_milli !== undefined && {
+          transactionStockMilli: parseTransactionStock(page.transaction_stock_milli),
+        }),
+      };
   }
 }
 

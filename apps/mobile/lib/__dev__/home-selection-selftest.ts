@@ -196,6 +196,8 @@ const toast = {
   push: (message: string, kind: string) => toasts.push({ message, kind }),
 };
 const navigations: unknown[] = [];
+let hasGold = true;
+let transactionAccess = true;
 const router = { push: (target: unknown) => navigations.push(target), replace: noop };
 const metadata = new Map<string, string>();
 let extraCurrencyBalances: { currency: string; collect: number; pay: number; pending: boolean }[] =
@@ -455,8 +457,11 @@ const mocks: Record<string, any> = {
   },
   "../lib/tokens": { icon: {}, typography: {}, TOUCH_MIN: 44 },
   "../lib/transaction-copy": require("../transaction-copy"),
+  "../lib/transactions": { useTransactionAccess: () => transactionAccess },
   "../lib/inventory-copy": require("../inventory-copy"),
   "../lib/transfer-copy": require("../transfer-copy"),
+  "../lib/pro": { usePro: () => ({ active: hasGold, ready: true }) },
+  "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
   "../lib/people-search": {
     usePeopleSearch: () => ({
       visible: false,
@@ -1471,7 +1476,38 @@ async function main() {
   render();
   const confirmedAdd = addButton()!;
   assert.ok(confirmedAdd, "Confirmed writer permissions reveal Add");
-  assert.ok(transferButton(), "A writer can open transfers from the business tools");
+  assert.equal(transferButton(), undefined, "Transfer belongs in the customer sheet");
+  const transferAction = () => {
+    const row = homeRows().find((node) => !node.props.person.tab_id)!;
+    row.props.onLongPress(row.props.person);
+    render();
+    const menu = homeNodes().find((node) => node.type === "BottomSheet" && node.props.visible)!;
+    const action = menu.props.actions.find((item: any) => item.label.startsWith("Transfer"));
+    menu.props.onDismiss();
+    render();
+    return { action, person: row.props.person };
+  };
+  const { action, person } = transferAction();
+  action.onPress();
+  assert.deepEqual(navigations.pop(), {
+    pathname: "/transfer",
+    params: { from: person.id, currency: person.currency || selectedCurrency },
+  });
+  hasGold = false;
+  render();
+  transferAction().action.onPress();
+  assert.equal(navigations.pop(), "/pro");
+  homeNodes().find((node) => node.props.testID === "home-inventory")!.props.onPress();
+  assert.equal(navigations.pop(), "/pro");
+  const incomeButton = () => homeNodes().find((node) => node.props.testID === "home-transactions");
+  incomeButton()!.props.onPress();
+  assert.equal(navigations.pop(), "/transactions", "ordinary income and expenses are free");
+  hasGold = true;
+  transactionAccess = false;
+  render();
+  assert.equal(incomeButton(), undefined, "Gold cannot grant access to income and expenses");
+  transactionAccess = true;
+  render();
   assert.equal(confirmedAdd.props.disabled, false);
   const nativeSearchBeforeRefresh = input().props.ref.current;
   const addGeometry = (node: UINode) => {
@@ -1570,7 +1606,7 @@ async function main() {
   writeCaps = { resolved: true, canCreate: false, canAmend: false };
   render();
   assert.equal(addButton(), undefined, "A confirmed viewer role removes the writer action");
-  assert.equal(transferButton(), undefined, "Viewers cannot start a transfer");
+  assert.equal(transferAction().action, undefined, "Viewers cannot start a transfer");
   writeCaps = { ...writeCaps, resolved: false };
   render();
   assert.equal(

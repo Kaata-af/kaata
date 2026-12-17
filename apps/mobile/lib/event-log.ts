@@ -923,6 +923,9 @@ export async function appendPersonEdit(args: {
     // Do not reject a dormant, unchanged preference during an unrelated edit.
     if (args.defaultCurrency != null && args.defaultCurrency !== row.default_entry_currency) {
       const { getEnabledCurrencies } = require("./currency") as typeof import("./currency");
+      const { addsMetal } = require("./currency-settings") as typeof import("./currency-settings");
+      if (addsMetal([], args.defaultCurrency) && !(await import("./pro")).hasGold())
+        throw new Error("pro_required");
       if (!(await getEnabledCurrencies(args.vaultId)).includes(args.defaultCurrency))
         throw new Error("This currency is no longer enabled for this Kaata");
     }

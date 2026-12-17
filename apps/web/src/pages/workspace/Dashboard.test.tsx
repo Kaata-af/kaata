@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { I18nProvider } from "../../lib/i18n";
+import type { WebEntry, WebLedger, WebVault } from "../../lib/web-ledger";
+import { Dashboard } from "./Dashboard";
+import { dashboardBook, dashboardBooks, dashboardDays, dashboardTotals } from "./dashboard-model";
+
+const today = "2027-01-03";
+const date = new Date(today + "T12:00:00").getTime();
+const ledger: WebLedger = {
+  vault_id: "primary",
+  role: "viewer",
+  name: "Bakery",
+  currency: "AFN",
+  legacy_currency: "AFN",
+  default_entry_currency: "AFN",
+  enabled_currencies: ["AFN", "USD"],
+  archived_at_ms: null,
+  server_seq: 0,
+  hlc_last: { pms: 1, l: 0, did: "device" },
+  device_registered: true,
+  incomplete_people: 0,
+  people: ["one", "two", "old"].map((id) => ({
+    relationship_id: id,
+    user_id: id,
+    name: id,
+    read_only: false,
+    read_only_reason: null,
+    default_entry_currency: null,
+    phone_e164: null,
+    archived_at: id === "old" ? 1 : null,
+  })),
+  entries: [],
+};
+const book: WebVault = { ...ledger, members_count: 1, can_access_transactions: false };
+const other = { ...book, vault_id: "secondary", name: "Market" };
+const limited = {
+  ...book,
+  vault_id: "limited",
+  visibility: {
+    hide_totals: true,
+    own_entries_only: false,
+    hide_members: false,
+  },
+};
+const vaults = [book, other, limited, { ...book, vault_id: "archived", archived_at_ms: 1 }];
+
+function entry(id: string, amount: string, extra: Partial<WebEntry> = {}): WebEntry {
+  return {
+    id,
+    relationship_id: "one",
+    amount_afn: amount,
+    currency: "AFN",
+    type: "debt",
+    note: null,
+    created_at: date,
+    updated_at: date,
+    current_event_id: id,
+    is_deleted: false,
+    read_only: false,
+    settled_at: null,
+    ...extra,
+  };
+}
+
+test("all-Kaata access needs Gold and never expands ledger permissions", () => {
+  assert.deepEqual(dashboardBooks(vaults, book.vault_id, false, true), [book]);
+  assert.deepEqual(dashboardBooks(vaults, book.vault_id, true, false), [book]);
+  assert.deepEqual(dashboardBooks(vaults, book.vault_id, true, true), [book, other]);
+  assert.deepEqual(dashboardBooks(vaults, limited.vault_id, false, true), []);
+  assert.throws(() => dashboardBook(book, { ...ledger, visibility: limited.visibility }, today));
+  assert.throws(() => dashboardBook(book, { ...ledger, role: "manager" }, today));
+  assert.throws(() => dashboardBook(other, ledger, today));
+  assert.throws(() => dashboardBook(book, { ...ledger, archived_at_ms: 1 }, today));
+});
+
+test("combined balances keep exact amounts per currency, and activity excludes cancelled entries and transfers", () => {
+  const first = dashboardBook(
+    book,
+    {
+      ...ledger,
+      entries: [
+        entry("a", "13.01"),
+        entry("b", "5.02", { type: "payment" }),
+        entry("c", "99", { is_deleted: true }),
+        entry("d", "19", { disputed_at: date }),
+        entry("e", "1", { transfer_id: "transfer" }),
+        entry("f", "1", { transfer_id: "transfer", type: "payment", relationship_id: "two" }),
+        entry("g", "31", { relationship_id: "old" }),
+        entry("h", "2.01", { currency: "USD" }),
+        entry("i", "3.01", { created_at: new Date("2026-12-27T23:59:59").getTime() }),
+      ],
+    },
+    today,
+  );
+  const second = dashboardBook(
+    other,
+    { ...ledger, vault_id: other.vault_id, entries: [entry("j", "9.01", { type: "payment" })] },
+    today,
+  );
+  const both = dashboardTotals([first, second], "AFN", today);
+  // A transfer changes outstanding balances on both accounts, but is not a new receipt.
+  assert.equal(both.collect, 1200n);
+  assert.equal(both.pay, 1001n);
+  assert.deepEqual(both.days.at(-1), { date: today, gave: 1301n, received: 1403n });
+  assert.equal(dashboardDays(today)[0], "2026-12-28");
+  assert.equal(dashboardTotals([first, second], "USD", today).collect, 201n);
+});
+
+test("free dashboard shows working single-Kaata charts and only links to Gold for combined reports", () => {
+  function render(gold: boolean) {
+    return renderToStaticMarkup(
+      <MemoryRouter>
+        <I18nProvider>
+          <Dashboard
+            ledger={{ ...ledger, entries: [entry("a", "123.45")] }}
+            vaults={vaults}
+            gold={gold}
+            online
+          />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+  }
+  const free = render(false);
+  assert.match(free, /123\.45/);
+  assert.match(free, /href="\/app\/subscription".*All my Kaatas/);
+  assert.match(free, /Private tallies/);
+  assert.doesNotMatch(free, /Market|Income &amp; expenses/);
+  const active = render(true);
+  assert.match(active, /All my Kaatas/);
+  assert.doesNotMatch(active, /href="\/app\/subscription"/);
+});

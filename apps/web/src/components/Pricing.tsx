@@ -108,7 +108,16 @@ export function Pricing() {
               {t("pricing.pro.account")}
             </p>
             <ul className="my-7 space-y-3 text-sm leading-relaxed text-neutral-700">
-              {(["pricing.pro.item1", "pricing.pro.item2"] as const).map((key) => (
+              {(
+                [
+                  "pricing.pro.item3",
+                  "pricing.pro.item4",
+                  "pricing.pro.item5",
+                  "pricing.pro.item6",
+                  "pricing.pro.item1",
+                  "pricing.pro.item2",
+                ] as const
+              ).map((key) => (
                 <li key={key} className="flex items-start gap-3">
                   <Check />
                   <span>{t(key)}</span>

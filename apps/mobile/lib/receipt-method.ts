@@ -32,12 +32,16 @@ export function isReceiptMethod(value: unknown): value is ReceiptMethod {
   return value === "cash" || value === "bank" || value === "other";
 }
 
+export function isMetal(currency: string): boolean {
+  return ["XAU", "XAG", "AUM", "AGM"].includes(currency);
+}
+
 export function canClassifyReceipt(
   type: EntryType,
   currency: string,
   hasProducts: boolean,
 ): boolean {
-  return type === "payment" && !hasProducts && !["XAU", "XAG", "AUM", "AGM"].includes(currency);
+  return type === "payment" && !hasProducts && !isMetal(currency);
 }
 
 // Products coming back into stock and metals are explicitly non-cash. This

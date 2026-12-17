@@ -5,6 +5,7 @@ import { WebApiError } from "../../lib/web-auth";
 import { canManageBills, type WebBillSettingsUpdate } from "../../lib/web-bill-settings";
 import type { WebLedger } from "../../lib/web-ledger";
 import { BillSettings } from "./BillSettings";
+import { transactionsCopy } from "./transactions-copy";
 import {
   canReadWebVaultAudit,
   canRenameWebVault,
@@ -19,6 +20,9 @@ const copy = {
     yourRole: "Your role",
     members: "Members",
     noMembers: "Member details are unavailable.",
+    accessHint:
+      "Choose who can see income and expenses. Each member’s role still limits what they can change.",
+    accessFailed: "Couldn’t confirm this permission. Refresh and try again.",
     unnamed: "Kaata member",
     roles: {
       owner: "Owner",
@@ -58,6 +62,7 @@ const copy = {
       transfer_completed: "Ownership transferred",
       ownership_transferred: "Ownership transferred",
       credit_permission_changed: "Credit permission changed",
+      transaction_permission_changed: "Income and expenses access changed",
     },
   },
   fa: {
@@ -66,6 +71,8 @@ const copy = {
     yourRole: "نقش شما",
     members: "اعضا",
     noMembers: "جزئیات اعضا در دسترس نیست.",
+    accessHint: "انتخاب کنید چه کسی دخل و خرچ را ببیند. صلاحیت تغییرات به نقش هر عضو بستگی دارد.",
+    accessFailed: "تغییر دسترسی تأیید نشد. صفحه را تازه کنید و دوباره کوشش کنید.",
     unnamed: "عضو کاتا",
     roles: {
       owner: "مالک",
@@ -105,6 +112,7 @@ const copy = {
       transfer_completed: "مالکیت منتقل شد",
       ownership_transferred: "مالکیت منتقل شد",
       credit_permission_changed: "اجازهٔ نسیه تغییر کرد",
+      transaction_permission_changed: "اجازهٔ دسترسی به دخل و خرچ تغییر کرد",
     },
   },
   ps: {
@@ -113,6 +121,8 @@ const copy = {
     yourRole: "ستاسو رول",
     members: "غړي",
     noMembers: "د غړو معلومات نشته.",
+    accessHint: "وټاکئ چې څوک عاید او لګښت لیدلی شي. د هر غړي رول د هغه د بدلونونو واک ټاکي.",
+    accessFailed: "د لاسرسي بدلون تایید نه شو. پاڼه تازه کړئ او بیا هڅه وکړئ.",
     unnamed: "د کاټې غړی",
     roles: {
       owner: "مالک",
@@ -152,6 +162,7 @@ const copy = {
       transfer_completed: "مالکیت ولېږدول شو",
       ownership_transferred: "مالکیت ولېږدول شو",
       credit_permission_changed: "د پور اجازه بدله شوه",
+      transaction_permission_changed: "د عاید او لګښتونو لاسرسی بدل شو",
     },
   },
 };
@@ -161,6 +172,7 @@ export function WebVaultSettings({
   ledger,
   online,
   onSaveBills,
+  onTransactionAccess,
   onClose,
   onRename,
 }: {
@@ -168,6 +180,7 @@ export function WebVaultSettings({
   ledger: WebLedger;
   online: boolean;
   onSaveBills?: (value: WebBillSettingsUpdate) => Promise<void>;
+  onTransactionAccess?: (accountID: string, allowed: boolean) => Promise<void>;
   onClose: () => void;
   onRename: (name: string, expectedName: string) => Promise<void>;
 }) {
@@ -178,7 +191,8 @@ export function WebVaultSettings({
   const submitting = useRef(false);
   const [draft, setDraft] = useState<{ base: string; name: string } | null>(null);
   const [notice, setNotice] = useState<"saved" | "stale" | "renameError" | null>(null);
-  const [saving, setSaving] = useState<"name" | "bills" | null>(null);
+  const [saving, setSaving] = useState<"name" | "bills" | "access" | null>(null);
+  const [accessFailed, setAccessFailed] = useState(false);
   const busy = saving !== null;
   const [auditOpen, setAuditOpen] = useState(false);
   const canRename = canRenameWebVault(vault);
@@ -187,6 +201,8 @@ export function WebVaultSettings({
   const name = draft?.name.trim() ?? vault.name;
   const canSave = canRename && online && !busy && !stale && !!name && name !== vault.name;
   const members = Array.isArray(vault.members) ? vault.members : [];
+  const manageAccess =
+    vault.role === "owner" && vault.archived_at_ms == null && onTransactionAccess;
 
   useEffect(() => {
     if (dialog.current) return openWebRouteDialog(dialog.current);
@@ -327,6 +343,14 @@ export function WebVaultSettings({
             {c.yourRole} · {c.roles[vault.role]}
           </span>
         </div>
+        {manageAccess && members.some((member) => member.role !== "owner") && (
+          <p className="workspace-dialog-description mt-2">{c.accessHint}</p>
+        )}
+        {accessFailed && (
+          <p className="workspace-form-error" role="alert">
+            {c.accessFailed}
+          </p>
+        )}
         {members.length ? (
           <ul className="mt-2 divide-y divide-neutral-200">
             {members.map((member) => (
@@ -340,6 +364,31 @@ export function WebVaultSettings({
                     <div className="text-xs text-neutral-500">
                       <bdi dir="ltr">{member.email}</bdi>
                     </div>
+                  )}
+                  {manageAccess && member.role !== "owner" && (
+                    <label className="workspace-group-check">
+                      <input
+                        type="checkbox"
+                        aria-label={`${transactionsCopy[lang].title} · ${member.name || member.email || c.unnamed}`}
+                        checked={member.can_access_transactions === true}
+                        disabled={busy || !online}
+                        onChange={async (event) => {
+                          if (submitting.current) return;
+                          submitting.current = true;
+                          setSaving("access");
+                          setAccessFailed(false);
+                          try {
+                            await manageAccess(member.account_id, event.target.checked);
+                          } catch {
+                            setAccessFailed(true);
+                          } finally {
+                            submitting.current = false;
+                            setSaving(null);
+                          }
+                        }}
+                      />
+                      {transactionsCopy[lang].title}
+                    </label>
                   )}
                 </div>
                 <span className="shrink-0 text-xs text-neutral-600">{c.roles[member.role]}</span>

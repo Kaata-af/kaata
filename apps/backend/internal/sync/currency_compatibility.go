@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/credit"
@@ -104,6 +105,15 @@ func validateCurrencyPayload(event PushEvent) error {
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return err
 	}
+	// Go matches struct keys case-insensitively, but JSONB can reorder
+	// differently cased fields. Require the same denomination at admission
+	// and on every subsequent replay.
+	for key := range payload {
+		if (key != "currency" && strings.EqualFold(key, "currency")) ||
+			(key != "changes" && strings.EqualFold(key, "changes")) {
+			return errors.New("invalid currency field")
+		}
+	}
 	if raw, present := payload["receipt_method"]; present && event.EventType == EventEntryCreated {
 		method, err := receiptChange(raw)
 		var direction string
@@ -118,6 +128,11 @@ func validateCurrencyPayload(event PushEvent) error {
 		var changes map[string]json.RawMessage
 		if err := json.Unmarshal(payload["changes"], &changes); err != nil {
 			return err
+		}
+		for key := range changes {
+			if key != "currency" && strings.EqualFold(key, "currency") {
+				return errors.New("invalid currency field")
+			}
 		}
 		if raw, present := changes["receipt_method"]; present {
 			if _, err := receiptChange(raw); err != nil {

@@ -14,6 +14,7 @@ function fixture(locale: TransferDraft["locale"] = "en") {
   const hooks = uiHooks();
   const copy = transferCopy[locale];
   const state = {
+    gold: true,
     account: "owner",
     canCreate: true,
     canAddPerson: true,
@@ -36,6 +37,7 @@ function fixture(locale: TransferDraft["locale"] = "en") {
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "expo-router": {
+      Redirect: "Redirect",
       Stack: { Screen: "StackScreen" },
       useRouter: () => ({ back: () => back++, push: (route: unknown) => state.routes.push(route) }),
       useLocalSearchParams: () => ({ from: "a", currency: "USD" }),
@@ -100,6 +102,7 @@ function fixture(locale: TransferDraft["locale"] = "en") {
       },
     },
     "../lib/money": require("../money"),
+    "../lib/pro": { usePro: () => ({ account: state.account, active: state.gold, ready: true }) },
     "../lib/search": require("../search"),
     "../lib/tokens": { space: {}, radius: {}, typography: {}, TOUCH_MIN: 44 },
     "../lib/transfer-copy": { transferCopy },
@@ -125,7 +128,11 @@ function fixture(locale: TransferDraft["locale"] = "en") {
       },
     },
   }).default;
-  const render = () => hooks.render(Screen);
+  const render = () =>
+    hooks.render(() => {
+      const gate = Screen();
+      return typeof gate.type === "function" ? gate.type(gate.props) : gate;
+    });
   const flush = async () => {
     await settleUI();
     render();
@@ -275,6 +282,12 @@ async function peerDetails() {
 }
 
 async function main() {
+  const free = fixture();
+  free.state.gold = false;
+  await free.ready();
+  assert.equal(free.get("Redirect").href, "/pro");
+  assert.equal(free.id("transfer-from"), undefined);
+  free.hooks.unmount();
   await peerDetails();
   for (const locale of ["en", "fa", "ps"] as const) {
     const f = fixture(locale);

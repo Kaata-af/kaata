@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { AppState, Pressable, StyleSheet, Text } from "react-native";
+import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import { captureCurrentSession } from "../lib/auth";
 import { collections, isMetal } from "../lib/business-summary";
 import { summaryCopy } from "../lib/business-summary-copy";
@@ -104,14 +104,18 @@ export function HomeCollections({ vault, currency, disabled, onOpen }: Props) {
       testID="home-summary"
       accessibilityRole="button"
       disabled={disabled}
-      accessibilityHint={copy.title}
       onPress={onOpen}
       style={({ pressed }) => [s.row, rowDir(rtl), pressed && s.pressed]}
     >
       <Ionicons name="stats-chart-outline" size={17} color={colors.textSubtle} />
-      <Text style={[s.label, textDir(rtl)]}>
-        {metal ? copy.title : unclassified ? copy.untaggedToday : copy.shortcut}
-      </Text>
+      <View style={s.caption}>
+        <Text style={[s.label, textDir(rtl)]}>{copy.title}</Text>
+        {!metal && (
+          <Text style={[s.hint, textDir(rtl)]}>
+            {unclassified ? copy.untaggedToday : copy.shortcut}
+          </Text>
+        )}
+      </View>
       <Text style={s.amount} numberOfLines={1} adjustsFontSizeToFit>
         {ltrIsolate(metal ? currency : currency + " " + value)}
       </Text>
@@ -135,6 +139,8 @@ const s = StyleSheet.create({
     borderRadius: 10,
   },
   pressed: { backgroundColor: colors.bgMuted },
-  label: { ...typography.body, flex: 1, color: colors.textDefault },
+  caption: { flex: 1, paddingVertical: space.xs },
+  label: { ...typography.label, color: colors.textDefault },
+  hint: { ...typography.bodySm, color: colors.textSubtle },
   amount: { ...typography.numRow, flexShrink: 1, maxWidth: "55%", color: colors.collectStrong },
 });

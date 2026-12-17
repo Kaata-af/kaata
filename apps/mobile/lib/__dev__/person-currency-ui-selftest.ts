@@ -175,6 +175,8 @@ function fixture({
           return gate ? gate.promise : override;
         },
       },
+      "../../../lib/pro": { usePro: () => ({ active: false }) },
+      "../../../lib/receipt-method": require("../receipt-method"),
       "../../../lib/currency": {
         getEnabledCurrencies: async () => enabled,
         getDefaultEntryCurrency: async () => "AFN",
@@ -414,6 +416,15 @@ async function main() {
     "PASS customer note Edit UI: EN/FA/PS on iOS/Android, clear, normalized multiline, Unicode bound, untouched live notes, conflict explanation, role downgrade, preserved drafts and delayed scope isolation",
   );
   let cases = 0;
+  {
+    const f = fixture({ enabled: ["AFN", "XAU", "USD", "AGM"] });
+    await f.ready();
+    assert.deepEqual(
+      f.open().props.options.map((o: any) => o.key),
+      ["kaata-default", "AFN", "USD"],
+    );
+    f.hooks.unmount();
+  }
   for (const locale of ["en", "fa", "ps"] as const)
     for (const os of ["ios", "android"] as const) {
       const f = fixture({ locale, os });

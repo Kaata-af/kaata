@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/matee/kaata-backend/internal/gold"
 )
 
 // ProviderEmail is the Kaata email + password sign-in (docs/kaata-accounts.md).
@@ -281,6 +282,15 @@ func resolveDefaultVault(ctx context.Context, tx pgx.Tx, accountID string, pendi
 	currency := pending.Currency
 	if currency == "" {
 		currency = "AFN"
+	}
+	if existingVault == "" && gold.Metal(currency) {
+		// Sign-in must succeed even for older phones with a pending metal
+		// book. Leave creation to the authenticated registration path.
+		if err := gold.Require(ctx, tx, accountID); errors.Is(err, gold.ErrRequired) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
 	}
 	createdAt := time.Now()
 	if pending.CreatedAtMS > 0 {

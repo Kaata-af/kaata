@@ -1,6 +1,6 @@
 # Customer transfers
 
-Choose **Transfer** on Home or in a customer's menu. Pick two different private customers in the same Kaata. A user must have full ledger visibility and permission to add tallies. Active shared books and pending invitations are excluded because one customer can independently decline an entry. A closed shared period can be followed by new private entries.
+Press and hold a customer and choose **Transfer** in the menu. The selected customer is the source. Pick a different private customer in the same Kaata. New transfers require [Kaata Gold](web-pro.md), full ledger visibility and permission to add tallies. Active shared books and pending invitations are excluded because one customer can independently decline an entry. A closed shared period can be followed by new private entries.
 
 Enter one amount for the same currency. For different currencies, enter the actual amounts on both sides. The rate shown on review is the amount received divided by the amount sent. The stored amounts use the normal two-decimal tally precision and never depend on rounding that rate. No exchange-rate feed, cash payout, inventory change, sale, expense or fee is created.
 

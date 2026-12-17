@@ -1,6 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
-import { CURRENCIES, getCurrencyNameForLocale, searchCurrencies } from "../../lib/mobile-domain";
+import {
+  CURRENCIES,
+  getCurrencyNameForLocale,
+  isMetal,
+  searchCurrencies,
+} from "../../lib/mobile-domain";
+import { GoldLink, WebProAccess } from "./WebPro";
 import {
   getWebLedger,
   updateWebCurrencies,
@@ -75,7 +81,8 @@ export function CurrencyPicker({
   disabled?: boolean;
   label?: string;
 }) {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
+  const gold = useContext(WebProAccess) === "active";
   const c = copy[lang];
   const [query, setQuery] = useState("");
   const details = useRef<HTMLDetailsElement>(null);
@@ -115,7 +122,7 @@ export function CurrencyPicker({
               <button
                 type="button"
                 key={code}
-                disabled={disabled}
+                disabled={disabled || (!gold && isMetal(code))}
                 aria-pressed={code === value}
                 onClick={() => {
                   onChange(code);
@@ -125,6 +132,7 @@ export function CurrencyPicker({
               >
                 <bdi>{code}</bdi>
                 <span>{getCurrencyNameForLocale(code, lang)}</span>
+                {!gold && isMetal(code) && <small>{t("pricing.pro.name")}</small>}
                 {code === value && <span aria-hidden="true">✓</span>}
               </button>
             ))}
@@ -147,7 +155,8 @@ export function EnabledCurrencies({
   onChange: (codes: string[]) => void;
   disabled?: boolean;
 }) {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
+  const gold = useContext(WebProAccess) === "active";
   const c = copy[lang];
   const [query, setQuery] = useState("");
   const choices = searchCurrencies(query, lang).map((item) => item.code);
@@ -180,6 +189,7 @@ export function EnabledCurrencies({
               checked={value.includes(code)}
               disabled={
                 disabled ||
+                (!gold && isMetal(code) && !value.includes(code)) ||
                 code === defaultCurrency ||
                 (!value.includes(code) && value.length >= 64)
               }
@@ -191,6 +201,7 @@ export function EnabledCurrencies({
             />
             <bdi>{code}</bdi>
             <span>{getCurrencyNameForLocale(code, lang)}</span>
+            {!gold && isMetal(code) && <small>{t("pricing.pro.name")}</small>}
           </label>
         ))}
         {!choices.length && !custom.length && <p>{c.none}</p>}
@@ -214,6 +225,11 @@ export function CurrencySettings({
   const [baseline, setBaseline] = useState(ledger);
   const [stale, setStale] = useState(false);
   const [enabled, setEnabled] = useState([...ledger.enabled_currencies]);
+  const gold = useContext(WebProAccess) === "active";
+  const blocked =
+    !gold &&
+    ((defaultCurrency !== baseline.default_entry_currency && isMetal(defaultCurrency)) ||
+      enabled.some((code) => isMetal(code) && !baseline.enabled_currencies.includes(code)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -233,7 +249,7 @@ export function CurrencySettings({
       <form
         onSubmit={async (event) => {
           event.preventDefault();
-          if (busy) return;
+          if (busy || blocked) return;
           setBusy(true);
           setError("");
           try {
@@ -285,6 +301,7 @@ export function CurrencySettings({
             disabled={busy}
           />
         </fieldset>
+        {blocked && <GoldLink />}
         {error && (
           <p role="alert" className="workspace-form-error">
             {error}
@@ -318,7 +335,11 @@ export function CurrencySettings({
           <button type="button" className="workspace-button" disabled={busy} onClick={onClose}>
             {c.cancel}
           </button>
-          <button type="submit" className="workspace-button primary" disabled={busy || stale}>
+          <button
+            type="submit"
+            className="workspace-button primary"
+            disabled={busy || stale || blocked}
+          >
             {busy ? c.saving : c.save}
           </button>
         </div>

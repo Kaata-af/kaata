@@ -15,14 +15,16 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/credit"
+	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
 type inventoryPage struct {
-	Records     []inventoryRecord `json:"records"`
-	HasMore     bool              `json:"has_more"`
-	Permissions []string          `json:"permissions"`
+	TransactionStockMilli *map[string]int64 `json:"transaction_stock_milli,omitempty"`
+	Records               []inventoryRecord `json:"records"`
+	HasMore               bool              `json:"has_more"`
+	Permissions           []string          `json:"permissions"`
 }
 
 func (h *Handler) Inventory(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +65,8 @@ func (h *Handler) Inventory(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.inventory(r.Context(), vault, claims.AccountID, claims.InstallID, kind, id, after, input)
 	switch {
+	case errors.Is(err, gold.ErrRequired):
+		httpx.ErrorCode(w, http.StatusForbidden, gold.RequiredCode, err.Error())
 	case errors.Is(err, errInventoryConflict):
 		httpx.ErrorCode(w, http.StatusConflict, "inventory_conflict", err.Error())
 	case errors.Is(err, errInventorySKU):
@@ -71,7 +75,7 @@ func (h *Handler) Inventory(w http.ResponseWriter, r *http.Request) {
 		httpx.ErrorCode(w, http.StatusNotFound, "tally_missing", err.Error())
 	case errors.Is(err, errStockProductMissing):
 		httpx.ErrorCode(w, http.StatusNotFound, "product_missing", err.Error())
-	case errors.Is(err, ErrVisibilityRestricted), errors.Is(err, errReadmittedDeviceRetired), errors.Is(err, ErrVaultNotFound), errors.Is(err, ErrNotMember):
+	case errors.Is(err, ErrVisibilityRestricted), errors.Is(err, errReadmittedDeviceRetired), errors.Is(err, ErrVaultNotFound), errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultArchived):
 		writeMembershipDenied(w, err)
 	case errors.Is(err, errInventoryDenied):
 		httpx.ErrorCode(w, http.StatusForbidden, "inventory_forbidden", err.Error())
@@ -100,7 +104,10 @@ func (s *Service) inventory(ctx context.Context, vault, account, device, kind, i
 	var result any
 	var changed bool
 	if in == nil {
-		result, err = readInventory(ctx, tx, vault, after, permissions)
+		if err := gold.Require(ctx, tx, account); err != nil {
+			return nil, err
+		}
+		result, err = readInventory(ctx, tx, vault, account, after, permissions)
 	} else {
 		canEdit := slices.Contains(permissions, rolepolicy.EntryAmend)
 		canAppend := in.inventoryTally != nil && in.BaseRevision == 0 && slices.Contains(permissions, rolepolicy.EntryCreate)
@@ -121,7 +128,7 @@ func (s *Service) inventory(ctx context.Context, vault, account, device, kind, i
 	return result, nil
 }
 
-func readInventory(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string) (inventoryPage, error) {
+func readInventory(ctx context.Context, tx pgx.Tx, vault, account string, after int64, permissions []string) (inventoryPage, error) {
 	page := inventoryPage{Records: []inventoryRecord{}, Permissions: permissions}
 	rows, err := tx.Query(ctx, `SELECT id::text,kind,revision,mutation_id::text,data FROM inventory_records
  WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`, vault, after, transactionPageSize+1)
@@ -144,7 +151,25 @@ func readInventory(ctx context.Context, tx pgx.Tx, vault string, after int64, pe
 		}
 		page.Records = append(page.Records, row)
 	}
-	return page, rows.Err()
+	if err := rows.Err(); err != nil || page.HasMore {
+		return page, err
+	}
+	allowed, err := transactionAccess(ctx, tx, vault, account)
+	if err != nil || allowed {
+		return page, err
+	}
+	// Products still need correct on-hand counts without transaction access.
+	// Send only net units, never individual movements, prices, dates or notes.
+	// Return an explicit {} even when the last stock-linked sale was deleted.
+	var stock map[string]int64
+	err = tx.QueryRow(ctx, `SELECT COALESCE(jsonb_object_agg(product, net), '{}'::jsonb)
+	 FROM (SELECT line->>'product_id' AS product,
+	   SUM((line->>'qty_milli')::bigint * CASE WHEN kind='purchase' THEN 1 ELSE -1 END) AS net
+	   FROM book_transactions, jsonb_array_elements(stock) line
+	   WHERE vault_id=$1::uuid AND is_current AND NOT deleted AND stock <> '[]'::jsonb
+	   GROUP BY line->>'product_id') totals WHERE net<>0`, vault).Scan(&stock)
+	page.TransactionStockMilli = &stock
+	return page, err
 }
 
 // The ledger insert and this endpoint take the same per-book credit lock.
@@ -222,17 +247,31 @@ func checkSharedStockParent(ctx context.Context, tx pgx.Tx, vault, account, id, 
 
 func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id string, in inventoryInput, canEdit bool) (inventoryRecord, bool, error) {
 	saved := inventoryRecord{Kind: kind, ID: id, MutationID: in.MutationID, inventoryFields: in.inventoryFields}
-	var err error
+	data, err := json.Marshal(in.inventoryFields)
+	if err != nil {
+		return saved, false, err
+	}
+	if err := gold.Require(ctx, tx, account); err != nil {
+		if !errors.Is(err, gold.ErrRequired) {
+			return saved, false, err
+		}
+		// A lost acknowledgement may be retried after expiry. Only the
+		// original actor with the exact payload can recover that revision.
+		err = tx.QueryRow(ctx, `SELECT revision FROM inventory_records
+		 WHERE vault_id=$1::uuid AND kind=$2 AND id=$3::uuid AND account_id=$4::uuid
+		 AND mutation_id=$5::uuid AND base_revision=$6 AND data=$7::jsonb AND is_current`,
+			vault, kind, id, account, in.MutationID, in.BaseRevision, data).Scan(&saved.Revision)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return saved, false, gold.ErrRequired
+		}
+		return saved, false, err
+	}
 	switch kind {
 	case "private":
 		err = checkPrivateStockParent(ctx, tx, vault, account, id, in.Direction, canEdit)
 	case "shared":
 		err = checkSharedStockParent(ctx, tx, vault, account, id, in.Direction, canEdit)
 	}
-	if err != nil {
-		return saved, false, err
-	}
-	data, err := json.Marshal(in.inventoryFields)
 	if err != nil {
 		return saved, false, err
 	}

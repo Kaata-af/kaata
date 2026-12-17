@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
 import { getWebSession, WebApiError } from "../../lib/web-auth";
 import { useI18n } from "../../lib/i18n";
 import { limitedWebBook } from "../../lib/web-visibility";
@@ -18,7 +18,8 @@ import {
 import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
 import { EntryCalculator } from "./EntryCalculator";
 import { MetalWeight } from "./MetalWeight";
-import { isFineMetal, metalUnitLabel } from "../../lib/mobile-domain";
+import { isFineMetal, isMetal, metalUnitLabel } from "../../lib/mobile-domain";
+import { GoldLink, refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { canClassifyReceipt, receiptForTally, type ReceiptMethod } from "../../lib/mobile-domain";
 import { MediaPicker, useMediaDrafts } from "./TallyMedia";
@@ -80,6 +81,11 @@ export function WorkspaceModal({
   );
   const [direction, setDirection] = useState(modal.kind === "entry" ? modal.direction : "debt");
   const [enabledCurrencies, setEnabledCurrencies] = useState([code]);
+  const gold = useContext(WebProAccess) === "active";
+  const metalBlocked =
+    !gold &&
+    ((modal.kind === "entry" && (isMetal(code) || (!!entry && isMetal(entry.currency)))) ||
+      (modal.kind === "vault" && enabledCurrencies.some(isMetal)));
   const { lang } = useI18n();
   const t = inventoryCopy[lang];
   const session = useRef(getWebSession()).current;
@@ -121,7 +127,7 @@ export function WorkspaceModal({
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (submitting.current || busy || media.busy || media.needsPro) return;
+    if (submitting.current || busy || media.busy || media.needsPro || metalBlocked) return;
     submitting.current = true;
     setError("");
     setBusy(true);
@@ -276,7 +282,13 @@ export function WorkspaceModal({
                   </button>
                 </div>
                 <label>
-                  {c.amount}{isFineMetal(code) && <> · <bdi>{metalUnitLabel(code)}</bdi></>}
+                  {c.amount}
+                  {isFineMetal(code) && (
+                    <>
+                      {" "}
+                      · <bdi>{metalUnitLabel(code)}</bdi>
+                    </>
+                  )}
                   <input
                     autoFocus
                     inputMode="decimal"
@@ -310,7 +322,11 @@ export function WorkspaceModal({
                       current.includes(next) ? current : [...current, next],
                     );
                   }
-                  if (modal.kind === "entry" && code !== next && (isFineMetal(code) || isFineMetal(next))) {
+                  if (
+                    modal.kind === "entry" &&
+                    code !== next &&
+                    (isFineMetal(code) || isFineMetal(next))
+                  ) {
                     stock.manualAmount("");
                   }
                   setCode(next);
@@ -327,11 +343,23 @@ export function WorkspaceModal({
             )}
             {modal.kind === "entry" && (
               <>
-                <MetalWeight key={code} code={code} amount={amount}
-                  disabled={busy || stock.checkingLink || !!confirmedID} onApply={stock.manualAmount} />
-                {!stock.checkingLink && canClassifyReceipt(direction, code, !!stock.lines.length) && (
-                  <ReceiptMethodPicker value={method} onChange={setMethod} disabled={busy || !!confirmedID} />
+                {gold && (
+                  <MetalWeight
+                    key={code}
+                    code={code}
+                    amount={amount}
+                    disabled={busy || stock.checkingLink || !!confirmedID}
+                    onApply={stock.manualAmount}
+                  />
                 )}
+                {!stock.checkingLink &&
+                  canClassifyReceipt(direction, code, !!stock.lines.length) && (
+                    <ReceiptMethodPicker
+                      value={method}
+                      onChange={setMethod}
+                      disabled={busy || !!confirmedID}
+                    />
+                  )}
                 {stock.picker}
                 <label>
                   {c.date}
@@ -370,6 +398,7 @@ export function WorkspaceModal({
             )}
           </fieldset>
         )}
+        {metalBlocked && <GoldLink />}
         {confirmedID && !busy && (
           <p role="status" className="workspace-dialog-description">
             {stockError ? (stockError.retryable ? t.partial : t.failedLink) : media.c.savedPartial}
@@ -388,7 +417,11 @@ export function WorkspaceModal({
             type="submit"
             className={`workspace-button ${modal.kind === "delete" ? "danger" : "primary"}`}
             disabled={
-              busy || media.busy || media.needsPro || (!!stockError && !stockError.retryable && !media.drafts.length)
+              busy ||
+              media.busy ||
+              media.needsPro ||
+              metalBlocked ||
+              (!!stockError && !stockError.retryable && !media.drafts.length)
             }
           >
             {busy
@@ -419,6 +452,10 @@ export function mutationError(error: unknown, c: WorkspaceCopy): string {
           : ""
       : "";
   if (/stale|conflict/.test(code)) return c.stale;
+  if (code === "pro_required") {
+    refreshWebProDisplays();
+    return c.goldRequired;
+  }
   if (/credit/.test(code)) return c.credit;
   if (/pending/.test(code)) return c.pending;
   if (/permission|insufficient_role/.test(code)) return c.forbidden;

@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/auth"
+	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
@@ -61,9 +62,10 @@ type bookTransaction struct {
 }
 
 type transactionPage struct {
-	Transactions []bookTransaction `json:"transactions"`
-	Permissions  []string          `json:"permissions"`
-	HasMore      bool              `json:"has_more"`
+	CanAccessTransactions bool              `json:"can_access_transactions"`
+	Transactions          []bookTransaction `json:"transactions"`
+	Permissions           []string          `json:"permissions"`
+	HasMore               bool              `json:"has_more"`
 }
 
 // Inventory and money edits are complete replacements. Reject nulls, repeated
@@ -160,14 +162,15 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.bookTransactions(r.Context(), vault, claims.AccountID, claims.InstallID, id, after, input)
 	switch {
+	case errors.Is(err, gold.ErrRequired):
+		httpx.ErrorCode(w, http.StatusForbidden, gold.RequiredCode, err.Error())
 	case errors.Is(err, errStockProductMissing):
 		httpx.ErrorCode(w, http.StatusNotFound, "product_missing", err.Error())
 	case errors.Is(err, errTransactionConflict), errors.Is(err, errInventoryConflict):
 		httpx.ErrorCode(w, http.StatusConflict, "transaction_conflict", errTransactionConflict.Error())
-	case errors.Is(err, ErrVisibilityRestricted), errors.Is(err, errReadmittedDeviceRetired), errors.Is(err, ErrVaultNotFound):
+	case errors.Is(err, ErrVisibilityRestricted), errors.Is(err, errReadmittedDeviceRetired), errors.Is(err, ErrVaultNotFound), errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultArchived):
 		writeMembershipDenied(w, err)
-	case errors.Is(err, errTransactionDenied), errors.Is(err, ErrNotMember):
-		// Only regular membership sync should drive a local revocation.
+	case errors.Is(err, errTransactionDenied):
 		httpx.ErrorCode(w, http.StatusForbidden, "transaction_forbidden", errTransactionDenied.Error())
 	case err != nil:
 		log.Printf("book transactions: %v", err)
@@ -190,6 +193,11 @@ func (s *Service) bookTransactions(ctx context.Context, vault, account, device, 
 	permissions, err := bookPermissions(ctx, tx, vault, account, device, input != nil)
 	if err != nil {
 		return nil, err
+	}
+	if allowed, err := transactionAccess(ctx, tx, vault, account); err != nil {
+		return nil, err
+	} else if !allowed {
+		return nil, errTransactionDenied
 	}
 	var result any
 	var changed bool
@@ -219,17 +227,34 @@ func (s *Service) bookTransactions(ctx context.Context, vault, account, device, 
 	return result, nil
 }
 
+// This is an extra grant on top of the active, unrestricted book seat.
+// Both reads use a single snapshot. Writers hold the same lock as grants.
+func transactionAccess(ctx context.Context, tx pgx.Tx, vault, account string) (bool, error) {
+	var allowed bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vault_members
+	 WHERE vault_id=$1::uuid AND account_id=$2::uuid AND accepted_at IS NOT NULL
+	 AND revoked_at IS NULL AND (role='owner' OR can_access_transactions))`, vault, account).Scan(&allowed)
+	return allowed, err
+}
+
 func bookPermissions(ctx context.Context, tx pgx.Tx, vault, account, device string, write bool) ([]string, error) {
 	role, vis, err := activeBookSeat(ctx, tx, vault, account, device, write)
 	// A phone can open a brand-new book before registration finishes. As in
 	// regular pull, distinguish that transient case from lost membership.
-	if !write && errors.Is(err, ErrNotMember) {
-		var exists bool
-		if lookup := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM vaults WHERE vault_id=$1::uuid)", vault).Scan(&exists); lookup != nil {
+	if errors.Is(err, ErrNotMember) {
+		var archived bool
+		lookup := tx.QueryRow(ctx, `SELECT v.archived_at IS NOT NULL AND EXISTS
+		 (SELECT 1 FROM vault_members m WHERE m.vault_id=v.vault_id AND m.account_id=$2::uuid
+		  AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL)
+		 FROM vaults v WHERE v.vault_id=$1::uuid`, vault, account).Scan(&archived)
+		if errors.Is(lookup, pgx.ErrNoRows) {
+			return nil, ErrVaultNotFound
+		}
+		if lookup != nil {
 			return nil, lookup
 		}
-		if !exists {
-			return nil, ErrVaultNotFound
+		if archived {
+			return nil, ErrVaultArchived
 		}
 	}
 	if err != nil {
@@ -266,7 +291,7 @@ func (v *bookTransaction) columns() []any {
 }
 
 func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string) (transactionPage, error) {
-	page := transactionPage{Transactions: []bookTransaction{}, Permissions: permissions}
+	page := transactionPage{CanAccessTransactions: true, Transactions: []bookTransaction{}, Permissions: permissions}
 	rows, err := tx.Query(ctx, `SELECT `+transactionColumns+` FROM book_transactions
  WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`,
 		vault, after, transactionPageSize+1)
@@ -325,7 +350,17 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 	case input.Deleted && (current.transactionFields != input.transactionFields || !slices.Equal(current.Stock, input.Stock)):
 		// Deletion alone never grants the ability to alter the amount.
 		return bookTransaction{}, false, errTransactionConflict
-	default:
+	}
+	// A stock movement can change even if the same lines are sent back,
+	// for example by switching a purchase to a sale or voiding the sale.
+	changesStock := !slices.Equal(input.Stock, current.Stock) || (len(current.Stock) > 0 &&
+		(input.Deleted || input.Kind != current.Kind || input.Currency != current.Currency))
+	if changesStock || (!input.Deleted && (gold.Metal(input.Currency) || gold.Metal(current.Currency))) {
+		if err := gold.Require(ctx, tx, account); err != nil {
+			return bookTransaction{}, false, err
+		}
+	}
+	if current.Revision != 0 {
 		if _, err := tx.Exec(ctx, `UPDATE book_transactions SET is_current=false
  WHERE vault_id=$1::uuid AND revision=$2`, vault, current.Revision); err != nil {
 			return bookTransaction{}, false, err

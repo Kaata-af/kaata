@@ -7,6 +7,7 @@ import { compileUI } from "./ui-fixture";
 import { Mutex } from "../util/mutex";
 import * as model from "../transaction-model";
 import * as inventory from "../inventory-model";
+import * as grants from "../transaction-access";
 import * as inventoryState from "../inventory-state";
 import { transactionCopy } from "../transaction-copy";
 import {
@@ -103,6 +104,10 @@ async function main() {
   const vault = randomUUID();
   const session = { accountId: randomUUID(), jwt: "token", bindingVersion: 1 };
   let active: string = vault,
+    gold = true,
+    forbidden = false,
+    stockDenied = false,
+    hiddenStock: Record<string, number> = {},
     limited = false,
     role: string | null = "owner";
   const guard = async (s: typeof session, run: () => Promise<unknown>) => {
@@ -110,6 +115,10 @@ async function main() {
     return run();
   };
   const common = {
+    "./pro": { hasGold: () => gold },
+    "./inventory-model": inventory,
+    "./transaction-access": grants,
+    "./receipt-method": require("../receipt-method"),
     "./auth": {
       captureCurrentSession: async () => session,
       applyForCurrentSession: guard,
@@ -146,7 +155,6 @@ async function main() {
       ...common,
       "expo-crypto": { randomUUID },
       "./transaction-store": store,
-      "./inventory-model": inventory,
       "./inventory-state": inventoryState,
     }),
   );
@@ -164,23 +172,33 @@ async function main() {
       ...common,
       "./api": { getBackendUrl: async () => "https://fixture.invalid" },
       "./transaction-store": store,
-      "./inventory-model": inventory,
       "./inventory-store": stock,
     },
     {
       fetch: async (url: string, init: RequestInit) => {
         const stockEndpoint = "https://fixture.invalid/v1/vaults/" + vault + "/inventory";
-        if (url.startsWith(stockEndpoint + "?"))
+        if (url.startsWith(stockEndpoint + "/") && init.method === "PUT") {
+          const [kind, id] = url.slice(stockEndpoint.length + 1).split("/");
+          const { base_revision, ...fields } = JSON.parse(String(init.body));
+          return Response.json({ ...fields, kind, id, revision: base_revision + 1 });
+        }
+        if (url.startsWith(stockEndpoint + "?")) {
+          if (stockDenied) return Response.json({ error_code: "pro_required" }, { status: 403 });
           return Response.json({
             records: [],
+            ...(forbidden && { transaction_stock_milli: hiddenStock }),
             has_more: false,
             permissions: ["entry.create", "entry.amend"],
           });
+        }
         const endpoint = "https://fixture.invalid/v1/vaults/" + vault + "/transactions";
         assert.ok(url.startsWith(endpoint));
         if (init.method === "GET") {
+          if (forbidden)
+            return Response.json({ error_code: "transaction_forbidden" }, { status: 403 });
           const after = Number(new URL(url).searchParams.get("after"));
           return Response.json({
+            can_access_transactions: true,
             transactions: remote && remote.revision > after ? [remote] : [],
             has_more: false,
             permissions: ["entry.create", "entry.amend", "entry.delete"],
@@ -202,6 +220,10 @@ async function main() {
     },
   );
   try {
+    gold = false;
+    await assert.rejects(write({ ...sale, currency: "XAU" }));
+    await assert.rejects(store.readTransactions(session, vault, true));
+    gold = true;
     await write(sale);
     const [first] = await rows();
     assert.equal(first.status, "pending");
@@ -213,7 +235,9 @@ async function main() {
     await write("delete", first);
     assert.equal((await rows()).length, 0);
     await write(sale);
+    stockDenied = true;
     await assert.rejects(sync.syncTransactions(vault), /lost reply/);
+    stockDenied = false;
     await write({ ...sale, amount_minor: 60 }, (await rows())[0]);
     await sync.syncTransactions(vault);
     const [saved] = await rows();
@@ -262,6 +286,9 @@ async function main() {
     const [rice] = (await view()).products;
     const onHand = async () => (await view()).products[0].on_hand_milli;
     const line = { product_id: rice.id, qty_milli: 1500, unit_minor: rice.price_minor };
+    gold = false;
+    await assert.rejects(write({ ...sale, stock: [line] }));
+    gold = true;
     await write({ ...sale, stock: [line] });
     assert.equal(await onHand(), 8500);
     await write({ ...sale, note: "price only" }, (await rows())[0]);
@@ -360,12 +387,62 @@ async function main() {
     assert.equal(await onHand(), 11000);
     sql.exec("UPDATE tab_entries SET voided_by_entry_id='void'");
     assert.equal(await onHand(), 9500, "voids reverse received stock");
+    role = "manager";
+    await assert.rejects(rows(), "an old owner decision is not a manager grant");
+    await assert.rejects(write(sale));
     role = "viewer";
+    const older = grants.beginTransactionCheck();
+    await assert.rejects(store.receiveTransactions(session, vault, [], ["entry.create"]));
+    const seat = {
+      vault_id: vault,
+      role: "viewer",
+      name: "Shop",
+      members_count: 2,
+      created_at_ms: 1,
+      vault_epoch: 1,
+    };
+    grants.applyTransactionListings(session, grants.beginTransactionCheck(), [seat]);
+    await assert.rejects(rows(), "missing grant on an older server fails closed");
+    grants.applyTransactionListings(session, grants.beginTransactionCheck(), [
+      { ...seat, can_access_transactions: true },
+    ]);
+    assert.equal((await rows()).length, 0);
+    assert.equal(
+      grants.canAccessTransactions({ ...session, bindingVersion: 2 }, vault, false),
+      false,
+    );
+    assert.equal(
+      grants.canAccessTransactions({ ...session, accountId: randomUUID() }, vault, false),
+      false,
+    );
     await assert.rejects(write(sale));
     await assert.rejects(stock.saveInventory(session, vault, { ...product, sku: "X" }));
     role = "clerk";
     await write(sale);
     await assert.rejects(write("delete", (await rows())[0]));
+    forbidden = true;
+    hiddenStock = { [rice.id]: -500 };
+    await store.setBookDenied(session, vault, true);
+    await sync.syncTransactions(vault);
+    grants.setTransactionAccess(session, vault, older, true, false);
+    await assert.rejects(rows());
+    await assert.rejects(write(sale));
+    const redacted = await store.readTransactions(session, vault, true);
+    assert.equal(redacted.canAccessTransactions, false);
+    assert.deepEqual(redacted.rows, []);
+    const privateStock = inventory.inventoryView(
+      redacted.inventory,
+      redacted.rows,
+      redacted.transactionStockMilli,
+    );
+    assert.equal(privateStock.products[0].on_hand_milli, 9000);
+    assert.ok(privateStock.movements.every((m) => m.kind !== "sale" && m.kind !== "purchase"));
+    assert.throws(() => inventory.parseTransactionStock({ bad: 5 }));
+    assert.throws(() => inventory.parseTransactionStock({ [rice.id]: 0.5 }));
+    grants.setTransactionAccess(session, vault, grants.beginTransactionCheck(), true, false);
+    assert.equal((await rows()).length, 1, "denial preserved the member's unsynced work");
+    grants.applyTransactionListings(session, grants.beginTransactionCheck(), []);
+    await assert.rejects(rows(), "a removed seat loses access before the next transaction request");
     limited = true;
     await assert.rejects(rows());
     await assert.rejects(write(sale));

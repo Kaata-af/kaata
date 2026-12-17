@@ -86,6 +86,7 @@ function fixture({
   bookCurrency = "AFN",
   personCurrency = null,
   enabledCurrencies = ["AFN", "USD", "EUR"],
+  gold = true,
   editingEntry,
 }: {
   os?: PlatformOS;
@@ -100,6 +101,7 @@ function fixture({
   bookCurrency?: string;
   personCurrency?: string | null;
   enabledCurrencies?: string[];
+  gold?: boolean;
   editingEntry?: Entry;
 } = {}) {
   const screenId = `entry-fixture-${++fixtureSequence}`;
@@ -217,6 +219,8 @@ function fixture({
       "../../lib/metal-weight": require("../metal-weight"),
       "../../components/ReceiptMethodPicker": { ReceiptMethodPicker: "ReceiptMethodPicker" },
       "../../lib/receipt-method": require("../receipt-method"),
+      "../../lib/pro": { usePro: () => ({ active: gold, ready: true }) },
+      "../../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold", metalRequired: "Metal requires Gold" }) },
       "../../components/TallyMediaPicker": { TallyMediaPicker: "TallyMediaPicker" },
       "../../components/StockPicker": {
         StockPicker: "StockPicker",
@@ -232,6 +236,7 @@ function fixture({
       "expo-router": {
         useRouter: () => ({
           back: () => routes.push("back"),
+          push: (to: any) => routes.push(to),
           replace: (to: any) => routes.push(to),
         }),
         useLocalSearchParams: () => params,
@@ -467,7 +472,7 @@ function fixture({
   const accessory = () => nodes(hooks.tree).find((n) => n.type === "InputAccessoryView");
   const isSaveButton = (n: { type: string; props: any }) =>
     n.type === "Button" &&
-    ["entry.saveChanges", "entry.save", "tallyNotes.save"].includes(n.props.label);
+    ["entry.saveChanges", "entry.save", "tallyNotes.save", "Kaata Gold"].includes(n.props.label);
   const accessoryButton = () => nodes(accessory()).find(isSaveButton);
   const bodyButton = () =>
     nodes(nodes(hooks.tree).find((n) => n.props.testID === "entry-keyboard-viewport")).find(
@@ -920,6 +925,20 @@ async function main() {
   }
   const currencyField = (form: { hooks: ReturnType<typeof uiHooks> }) =>
     nodes(form.hooks.tree).find((node) => node.type === "CurrencySelector")!;
+  for (const code of ["XAU", "XAG", "AUM", "AGM"]) {
+    const f = fixture({ enabledCurrencies: ["AFN", code], gold: false });
+    f.transitions.type();
+    await f.ready();
+    currencyField(f).props.onChange(code);
+    f.render();
+    assert.equal(nodes(f.hooks.tree).some((node) => node.type === "MetalWeight"), false);
+    assert.equal(f.button().props.label, "Kaata Gold");
+    await f.button().props.onPress();
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.routes, ["/pro"]);
+    f.hooks.unmount();
+    cases++;
+  }
   for (const code of ["AUM", "AGM"]) {
     const f = fixture({ enabledCurrencies: ["AFN", code, "XAU"] });
     f.transitions.type();

@@ -198,6 +198,7 @@ function fixture() {
     return required(name);
   }) as typeof import("../projection");
   const helper = compileUI("../vault-initial-currencies", {
+    "./pro": { hasGold: () => false },
     "expo-crypto": crypto,
     "./db-tx": dbTx,
     "./currency-settings": require("../currency-settings"),
@@ -377,7 +378,7 @@ async function main() {
   await snapshotCurrencyRecovery();
   {
     const f = fixture();
-    for (const currencies of [[], ["USD"], ["AFN", "AFN"], ["AFN", "usd"]]) {
+    for (const currencies of [[], ["USD"], ["AFN", "AFN"], ["AFN", "usd"], ["AFN", "AUM"]]) {
       await assert.rejects(f.create("Owner", "Shop", null, "AFN", currencies));
       assert.equal(f.count("users"), 0);
       assert.equal(f.count("vaults"), 0);

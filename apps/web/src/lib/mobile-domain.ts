@@ -46,6 +46,7 @@ export {
 export {
   inventoryRecord,
   inventoryView,
+  parseTransactionStock,
   parseQuantity,
   formatQuantity,
   stockTotal,
@@ -69,6 +70,7 @@ export {
 } from "../../../mobile/lib/balance-check";
 export {
   canClassifyReceipt,
+  isMetal,
   isReceiptMethod,
   receiptForTally,
   receiptMethodCopy,

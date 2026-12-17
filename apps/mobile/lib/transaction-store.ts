@@ -13,7 +13,11 @@ import {
   type SQLiteTx,
 } from "./db-tx";
 import { restrictedVisibility } from "./limited-access";
+import { parseTransactionStock } from "./inventory-model";
+import { hasGold } from "./pro";
+import { isMetal } from "./receipt-method";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
+import { canAccessTransactions } from "./transaction-access";
 import {
   changeTransaction,
   confirmedState,
@@ -32,6 +36,8 @@ import { canPerformAction, type VaultAction } from "./vault-roles";
 
 export type Access = {
   owner: string;
+  isOwner: boolean;
+  canAccessTransactions: boolean;
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
@@ -40,6 +46,7 @@ export class TransactionAccessError extends Error {}
 
 const stateColumns = "id,account_id,confirmed,pending,sending,problem";
 const cursorKey = (vault: string) => "book_transactions_cursor:" + vault;
+const stockKey = (vault: string, account: string) => "transaction_stock:" + vault + ":" + account;
 const deniedKey = (vault: string, account: string) =>
   "book_transactions_denied:" + vault + ":" + account;
 const permissionsKey = (vault: string, account: string) =>
@@ -67,6 +74,8 @@ export async function bookAccess(
     (cached === null || cached.split(",").includes(action));
   return {
     owner,
+    isOwner: role === "owner",
+    canAccessTransactions: canAccessTransactions(session, vault, role === "owner"),
     canCreate: may("entry.create"),
     canEdit: may("entry.amend"),
     canDelete: may("entry.delete"),
@@ -156,6 +165,7 @@ async function put(
 
 /** Call under the session/projection lock after checking this book's access. */
 export async function readTransactionRows(db: SQLiteTx, vault: string, caps: Access) {
+  if (!caps.canAccessTransactions) throw new TransactionAccessError();
   const records = await db.getAllAsync<StoredTransaction>(
     `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? ORDER BY rowid DESC`,
     vault,
@@ -177,13 +187,30 @@ export function readTransactions(
   includeInventory = false,
 ) {
   return store(session, vault, "read", async (db, caps) => {
-    const rows = await readTransactionRows(db, vault, caps);
+    if (includeInventory ? !hasGold() : !caps.canAccessTransactions)
+      throw new TransactionAccessError();
+    const rows = caps.canAccessTransactions ? await readTransactionRows(db, vault, caps) : [];
+    let transactionStockMilli: Record<string, number> | undefined;
+    if (!caps.canAccessTransactions) {
+      const stock = await getAppMetaInTx(db, stockKey(vault, caps.owner));
+      // Wait for the privacy-preserving stock snapshot instead of reporting
+      // a quantity that ignores the book's purchases and sales.
+      if (!stock) throw new TransactionAccessError();
+      transactionStockMilli = parseTransactionStock(JSON.parse(stock));
+    }
     const inventory = includeInventory
       ? await (
           require("./inventory-store") as typeof import("./inventory-store")
         ).readInventoryRows(db, vault, caps.owner)
       : [];
-    return { ...caps, rows, inventory };
+    return { ...caps, rows, inventory, transactionStockMilli };
+  });
+}
+
+export function saveTransactionStock(session: SessionSnapshot, vault: string, value: unknown) {
+  const stock = parseTransactionStock(value);
+  return store(session, vault, "sync", async (db, caps) => {
+    await setAppMetaInTx(db, stockKey(vault, caps.owner), JSON.stringify(stock));
   });
 }
 
@@ -203,6 +230,7 @@ export function writeTransaction(
   original?: BookTransaction,
 ) {
   return store(session, vault, "write", async (db, caps) => {
+    if (!caps.canAccessTransactions) throw new TransactionAccessError();
     if (
       edit !== "discard" &&
       !(edit === "delete" ? caps.canDelete : original ? caps.canEdit : caps.canCreate)
@@ -211,7 +239,23 @@ export function writeTransaction(
     const id = original?.id ?? randomUUID().toLowerCase();
     const current = await find(db, vault, caps, id);
     const next = changeTransaction(current, original, edit, id, randomUUID().toLowerCase());
-    if (typeof edit !== "string" && next.pending?.stock?.length) {
+    const before = visibleTransaction(current);
+    const after = next.pending;
+    const stockChange =
+      (before?.stock?.length || after?.stock?.length) &&
+      (after?.deleted ||
+        before?.kind !== after?.kind ||
+        before?.currency !== after?.currency ||
+        JSON.stringify(before?.stock) !== JSON.stringify(after?.stock));
+    if (
+      edit !== "discard" &&
+      after &&
+      !hasGold() &&
+      (stockChange ||
+        (!after.deleted && (isMetal(after.currency) || (before && isMetal(before.currency)))))
+    )
+      throw new TransactionAccessError();
+    if (stockChange && typeof edit !== "string" && next.pending?.stock?.length) {
       const { requireProducts } =
         require("./inventory-store") as typeof import("./inventory-store");
       await requireProducts(
@@ -227,6 +271,10 @@ export function writeTransaction(
   });
 }
 
+export function transactionAccess(session: SessionSnapshot, vault: string) {
+  return store(session, vault, "read", async (_db, caps) => caps.canAccessTransactions);
+}
+
 export function transactionCursor(session: SessionSnapshot, vault: string) {
   return store(session, vault, "sync", async (db) => {
     const value = Number(await getAppMetaInTx(db, cursorKey(vault)));
@@ -234,10 +282,13 @@ export function transactionCursor(session: SessionSnapshot, vault: string) {
   });
 }
 
-export function denyTransactionAccess(session: SessionSnapshot, vault: string) {
-  return store(session, vault, "sync", (db, caps) =>
-    setAppMetaInTx(db, deniedKey(vault, caps.owner), "1"),
-  );
+// A verified full seat without cashbook permission can still use the
+// dashboard, transfers and inventory after a previous ledger restriction.
+export function setBookDenied(session: SessionSnapshot, vault: string, denied: boolean) {
+  return store(session, vault, "sync", async (db, caps) => {
+    if (denied) await setAppMetaInTx(db, deniedKey(vault, caps.owner), "1");
+    else await db.runAsync("DELETE FROM app_meta WHERE key=?", deniedKey(vault, caps.owner));
+  });
 }
 
 // Only advance after an entire pull page commits. A newly acknowledged PUT
@@ -247,13 +298,17 @@ export function receiveTransactions(
   vault: string,
   records: TransactionRecord[],
   permissions: string[] | null,
+  explicitlyGranted?: boolean,
 ) {
   return store(session, vault, "sync", async (db, caps) => {
     if (permissions) {
+      if (explicitlyGranted !== true && !(caps.isOwner && explicitlyGranted == null))
+        throw new TransactionAccessError();
       await db.runAsync("DELETE FROM app_meta WHERE key=?", deniedKey(vault, caps.owner));
+      await db.runAsync("DELETE FROM app_meta WHERE key=?", stockKey(vault, caps.owner));
       await setAppMetaInTx(db, permissionsKey(vault, caps.owner), permissions.join(","));
     }
-    if (!records.length) return;
+    if (!records.length) return caps.isOwner;
     const rows = await db.getAllAsync<StoredTransaction>(
       `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? AND id IN (${records.map(() => "?").join(",")})`,
       vault,
@@ -275,11 +330,13 @@ export function receiveTransactions(
     if (changed) await markBackupChange(db);
     if (permissions)
       await setAppMetaInTx(db, cursorKey(vault), String(records[records.length - 1].revision));
+    return caps.isOwner;
   });
 }
 
 export function nextTransaction(session: SessionSnapshot, vault: string, stockAvailable = true) {
   return store(session, vault, "sync", async (db, caps) => {
+    if (!caps.canAccessTransactions) return null;
     const row = await db.getFirstAsync<StoredTransaction>(
       `SELECT ${stateColumns} FROM book_transactions WHERE vault_id=? AND account_id IN ('',?)
         AND pending IS NOT NULL AND problem IS NULL

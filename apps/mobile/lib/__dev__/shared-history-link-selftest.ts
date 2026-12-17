@@ -154,6 +154,8 @@ const flows = compile<typeof import("../tabs/link")>("../tabs/link", (name) => {
       },
     };
   if (name === "../credit-admission") return { hardLimitApplies: async () => false };
+  if (name === "../receipt-method") return require("../receipt-method");
+  if (name === "../pro") return { hasGold: () => false };
   if (name === "../entry-date") return require("../entry-date");
   if (name === "../currency-scope") return require("../currency-scope");
   if (name === "../money" || name === "../types" || name === "../vault-roles")
@@ -280,6 +282,7 @@ async function reset() {
   ])
     fixture.exec(ddl(marker));
   await migrateSharedTabBindings(sqlite as never);
+  fixture.exec("ALTER TABLE tab_entries ADD COLUMN receipt_method TEXT");
   jwt = "fixture-jwt";
   accountId = "account";
   bindingVersion = 1;
@@ -367,6 +370,22 @@ async function test(name: string, run: () => Promise<void>) {
   }
 }
 async function main() {
+  await test("a free account cannot start a metal book or queue shared metal entries", async () => {
+    await assert.rejects(
+      flows.linkContact(PERSON, { myLabel: "Owner", currency: "XAU" }),
+      (error: any) => error.code === "pro_required",
+    );
+    await seedLink("metal", { currency: "AGM", closed_at: null });
+    await assert.rejects(
+      flows.addTabEntry(PERSON, "debt", 4, null, {
+        currency: "AGM", session: snapshot(), vaultId: VAULT,
+      }),
+      (error: any) => error.code === "pro_required",
+    );
+    assert.equal(count("tab_entries"), 0);
+    assert.equal(count("tab_outbox"), 0);
+    assert.equal(requests.length, 0);
+  });
   await test("removal API sends one authenticated conditional action without changing its identifiers", async () => {
     const api = compile<typeof import("../tabs/api")>("../tabs/api", (name) => {
       if (name === "../api") return { getBackendUrl: async () => "https://fixture.invalid" };

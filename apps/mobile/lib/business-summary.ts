@@ -1,6 +1,6 @@
 import type { Calendar } from "./calendar";
 import { toMinorUnits } from "./money";
-import { canClassifyReceipt, type ReceiptMethod } from "./receipt-method";
+import { isMetal, type ReceiptMethod } from "./receipt-method";
 import {
   datePresetRange,
   localDayStart,
@@ -13,7 +13,7 @@ import { transactionDay } from "./transaction-view";
 export const periods = ["today", "yesterday", "last7", "month"] as const;
 export type ReportPeriod = (typeof periods)[number];
 
-export const isMetal = (currency: string) => !canClassifyReceipt("payment", currency, false);
+export { isMetal };
 
 export function summaryRange(
   period: ReportPeriod,
@@ -41,6 +41,7 @@ export type SummaryBook = {
   id: string;
   name: string;
   currencies: string[];
+  canAccessTransactions: boolean;
   receipts: Receipt[];
   balances: { collect: number; pay: number; pending: boolean };
   transactions: Pick<
@@ -104,9 +105,11 @@ export function businessSummary(books: SummaryBook[], currency: string, range: T
     unclassified += receipts.unclassified;
     missing ||= book.missing || book.balances.pending;
     // Balance is always current, independent of the selected activity period.
-    collect += BigInt(toMinorUnits(book.balances.collect));
-    pay += BigInt(toMinorUnits(book.balances.pay));
-    for (const row of book.transactions) {
+    const bookCollect = BigInt(toMinorUnits(book.balances.collect));
+    const bookPay = BigInt(toMinorUnits(book.balances.pay));
+    collect += bookCollect;
+    pay += bookPay;
+    for (const row of book.canAccessTransactions ? book.transactions : []) {
       if (row.currency !== currency || row.date < from || row.date >= until) continue;
       // Match Transactions' local draft totals and surface conflicts explicitly.
       if (row.status === "conflict" || row.status === "blocked") review = true;
@@ -115,6 +118,8 @@ export function businessSummary(books: SummaryBook[], currency: string, range: T
     return {
       id: book.id,
       name: book.name,
+      collect: bookCollect,
+      pay: bookPay,
       ...receipts,
       missing: book.missing || book.balances.pending,
     };
@@ -129,9 +134,41 @@ export function businessSummary(books: SummaryBook[], currency: string, range: T
     pending,
     unclassified,
     count,
+    hasTransactionsAccess: books.some((book) => book.canAccessTransactions),
+    partialTransactions: books.some((book) => !book.canAccessTransactions),
     transactions,
     breakdown,
     missing,
     review,
   };
+}
+
+// Use the same classified payments as the total. Local clock buckets work
+// across DST transitions and month-to-date follows the chosen calendar.
+export function collectionTrend(
+  report: ReturnType<typeof businessSummary>,
+  range: TallyDateRange,
+  period: ReportPeriod,
+) {
+  const hourly = period === "today" || period === "yesterday";
+  const points: { start: number; total: bigint }[] = [];
+  if (hourly) {
+    for (let hour = 0; hour < 24; hour += 4) {
+      const time = new Date(range.start);
+      points.push({ start: time.setHours(hour, 0, 0, 0), total: BigInt(0) });
+    }
+  } else {
+    for (let day = range.start; day < range.end; day = shiftLocalDay(day, 1))
+      points.push({ start: day, total: BigInt(0) });
+  }
+  const byDay = new Map(points.map((point) => [point.start, point]));
+  for (const book of report.breakdown) {
+    for (const payment of book.payments) {
+      const point = hourly
+        ? points[Math.floor(new Date(payment.occurred_at).getHours() / 4)]
+        : byDay.get(localDayStart(payment.occurred_at));
+      if (point) point.total += BigInt(payment.amount_minor);
+    }
+  }
+  return points;
 }

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
+import { WebProAccess } from "./WebPro";
+import { useStockPicker } from "./StockPicker";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "../../lib/i18n";
@@ -7,11 +10,56 @@ import {
   fineGrams,
   fineMetalWeight,
   isFineMetal,
+  isMetal,
   metalCopy,
   metalFinenessChoices,
   metalUnitLabel,
 } from "../../lib/mobile-domain";
 import { MetalWeight } from "./MetalWeight";
+
+test("both kinds of metal and adding stock are available only during an active Gold membership", () => {
+  const metals = ["XAU", "XAG", "AUM", "AGM"];
+  function Composer() {
+    const stock = useStockPicker({
+      vaultID: "book",
+      source: { kind: "private" },
+      direction: "in",
+      currency: "USD",
+      amount: "",
+      setAmount: () => {},
+      disabled: false,
+    });
+    return (
+      <>
+        <CurrencyPicker codes={["USD", ...metals]} value="USD" onChange={() => {}} />
+        <EnabledCurrencies defaultCurrency="USD" value={["USD"]} onChange={() => {}} />
+        {stock.picker}
+      </>
+    );
+  }
+  for (const plan of ["free", "loading", "unavailable", "active"] as const) {
+    const html = renderToStaticMarkup(
+      <I18nProvider>
+        <WebProAccess.Provider value={plan}>
+          <Composer />
+        </WebProAccess.Provider>
+      </I18nProvider>,
+    );
+    assert.equal(html.includes("Add products"), plan === "active");
+    assert.equal(html.includes("Loading inventory"), false);
+    for (const code of metals) {
+      assert.ok(isMetal(code));
+      const button = html.match(new RegExp(`<button [^>]*><bdi>${code}</bdi>`))?.[0];
+      const checkbox = html.match(
+        new RegExp(`<input type="checkbox"[^>]*><bdi>${code}</bdi>`),
+      )?.[0];
+      for (const control of [button, checkbox]) {
+        assert.ok(control, code);
+        assert.equal(control.includes("disabled"), plan !== "active", code);
+      }
+    }
+  }
+});
 
 test("fine weights keep the exact ledger unit, including localized digits", () => {
   for (const weight of ["250.350", "۲۵۰٫۳۵۰", "٢٥٠٫٣٥٠"]) {

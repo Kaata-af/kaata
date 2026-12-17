@@ -40,6 +40,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/matee/kaata-backend/internal/credit"
+	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/tabstate"
 )
 
@@ -1330,6 +1331,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (CreateResult, err
 		return CreateResult{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if gold.Metal(strings.TrimSpace(in.Currency)) {
+		if in.AccountID == nil {
+			return CreateResult{}, gold.ErrRequired
+		}
+		if err := gold.Require(ctx, tx, *in.AccountID); err != nil {
+			return CreateResult{}, err
+		}
+	}
 	result, err := s.createTx(ctx, tx, in)
 	if err != nil {
 		return CreateResult{}, err
@@ -1953,6 +1962,11 @@ func (s *Service) Append(ctx context.Context, p Party, in AppendInput) (AppendRe
 	// is refused. Otherwise the phone would falsely label a saved tally unsent.
 	if locked.ClosedAt != nil {
 		return AppendResult{}, ErrTabClosed
+	}
+	if gold.Metal(locked.Currency) {
+		if err := gold.Require(ctx, tx, p.ActorAccountID); err != nil {
+			return AppendResult{}, err
+		}
 	}
 	if notificationOnlyMode(locked.RecordingMode) && p.Role == "b" {
 		var joined bool

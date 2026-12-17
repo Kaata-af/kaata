@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -19,6 +19,7 @@ import { OptionSheet } from "../components/OptionSheet";
 import { ScreenHeader } from "../components/SettingsScreen";
 import {
   businessSummary,
+  collectionTrend,
   isMetal,
   periods,
   summaryRange,
@@ -30,8 +31,9 @@ import { colors } from "../lib/colors";
 import { getCurrentCurrencyCode } from "../lib/currency";
 import { isValidCurrencyCode } from "../lib/currency-scope";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
-import { formatTime, formatTimestamp } from "../lib/format";
+import { formatDate, formatTime, formatTimestamp } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
+import { usePro } from "../lib/pro";
 import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { formatTransactionAmount as amount } from "../lib/transaction-view";
@@ -55,22 +57,37 @@ export default function SummaryScreen() {
   const [currency, setCurrency] = useState(() =>
     isValidCurrencyCode(params.currency) ? params.currency : getCurrentCurrencyCode(),
   );
-  const { data, active, now, calendar, failed, refreshing, refresh } = useBusinessSummary(currency);
-  const [scope, setScope] = useState(active);
+  const gold = usePro();
+  const [scope, setScope] = useState<string>();
+  const combined = scope === all && gold.active;
+  const { data, now, calendar, failed, refreshing, refresh } = useBusinessSummary(
+    currency,
+    scope === all && !combined ? undefined : scope,
+  );
   const [picker, setPicker] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [period, setPeriod] = useState<ReportPeriod>("today");
   const [business, setBusiness] = useState(false);
-  const canChoose = (data?.books.length ?? 0) > 1 || !!data?.incomplete;
-  const combined = scope === all && canChoose;
-  const selected = combined
-    ? null
-    : (data?.books.find((b) => b.id === scope) ?? data?.books.find((b) => b.id === active));
+  const canChoose = (data?.choices.length ?? 0) > 1 || !!data?.incomplete || combined;
+  const selected = combined ? null : data?.books[0];
   const choices = useMemo(() => [...new Set(data?.books.flatMap((b) => b.currencies))], [data]);
+  useEffect(() => {
+    // Changing books can leave a selected currency that the new book has
+    // never used. Show its first available currency instead of empty totals.
+    if (data?.currency === currency && choices.length && !choices.includes(currency))
+      setCurrency(choices[0]);
+  }, [currency, choices, data?.currency]);
   const range = useMemo(() => summaryRange(period, now, calendar), [period, now, calendar]);
   const report = useMemo(
-    () => (data ? businessSummary(selected ? [selected] : data.books, data.currency, range) : null),
-    [data, selected, range],
+    () =>
+      data && (combined || data.books.length === 1)
+        ? businessSummary(data.books, data.currency, range)
+        : null,
+    [data, combined, range],
+  );
+  const trend = useMemo(
+    () => (report ? collectionTrend(report, range, period) : []),
+    [report, range, period],
   );
   const rows = useMemo(() => {
     const result: Row[] = [];
@@ -90,7 +107,16 @@ export default function SummaryScreen() {
         <EmptyState
           title={copy.unavailable}
           isRTL={rtl}
-          action={<Button label={t("common.retry")} onPress={refresh} loading={refreshing} />}
+          action={
+            <Button
+              label={t("common.retry")}
+              onPress={() => {
+                setScope(undefined);
+                refresh();
+              }}
+              loading={refreshing}
+            />
+          }
         />
       );
     if (!data || !report) return <ActivityIndicator color={colors.textDefault} style={s.flex} />;
@@ -98,8 +124,14 @@ export default function SummaryScreen() {
     const metal = isMetal(unit);
     const missing = report.missing || (combined && data.incomplete);
     const waiting = missing && !report.count;
-    const summaryLabel = selected?.name || copy.all;
-    const pendingSwitch = currency !== unit;
+    const maxBalance = combined
+      ? report.breakdown.reduce(
+          (largest, book) => [book.collect, book.pay].reduce((a, b) => (a > b ? a : b), largest),
+          BigInt(0),
+        )
+      : BigInt(0);
+    const summaryLabel = combined ? copy.all : selected?.name;
+    const pendingSwitch = currency !== unit || (choices.length > 0 && !choices.includes(unit));
     const useCompact = large || width < 350;
     const title = (
       <View style={[s.title, row]}>
@@ -215,6 +247,14 @@ export default function SummaryScreen() {
                     />
                   </View>
                 </View>
+                {!waiting && report.count > 0 && (
+                  <CollectionsChart
+                    key={JSON.stringify([scope, unit, period, range.start])}
+                    points={trend}
+                    hourly={period === "today" || period === "yesterday"}
+                    unit={unit}
+                  />
+                )}
                 {report.unclassified > 0 && (
                   <Excluded label={copy.unclassified} value={report.unclassified} />
                 )}
@@ -250,24 +290,77 @@ export default function SummaryScreen() {
               value={missing ? "…" : amount(report.pay)}
             />
           </View>
+          {!missing && report.collect + report.pay > 0 && (
+            <View style={[s.balanceChart, row]} testID="balance-chart">
+              <View
+                style={{ flex: Number(report.collect), backgroundColor: colors.collectStrong }}
+              />
+              <View style={{ flex: Number(report.pay), backgroundColor: colors.payStrong }} />
+            </View>
+          )}
+          {combined &&
+            !missing &&
+            maxBalance > 0 &&
+            report.breakdown.map((item) => (
+              <View key={item.id} style={s.byBook}>
+                <Text style={[s.label, dir]}>{item.name}</Text>
+                {(["collect", "pay"] as const).map((side) => {
+                  const incoming = side === "collect";
+                  const color = incoming ? colors.collectStrong : colors.payStrong;
+                  const label = t(incoming ? "home.total.label.collect" : "home.total.label.pay");
+                  const value = amount(item[side]);
+                  return (
+                    <View
+                      key={side}
+                      style={[s.line, row]}
+                      accessible
+                      accessibilityLabel={label + " " + value}
+                    >
+                      <Ionicons
+                        name={incoming ? "arrow-down" : "arrow-up"}
+                        size={15}
+                        color={color}
+                      />
+                      <View style={[s.track, row]}>
+                        <View
+                          style={[
+                            s.fill,
+                            {
+                              width: `${(Number(item[side]) / Number(maxBalance)) * 100}%`,
+                              backgroundColor: color,
+                            },
+                          ]}
+                        />
+                      </View>
+                      <Text style={[s.barValue, { color }]} adjustsFontSizeToFit numberOfLines={1}>
+                        {ltrIsolate(value)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            ))}
         </View>
-        <Pressable
-          style={[s.action, row]}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: business }}
-          testID="summary-sales"
-          onPress={() => setBusiness(!business)}
-        >
-          <Text style={[s.section, s.flex, dir]}>{copy.business}</Text>
-          <Text style={[s.sub, dir]}>{copy[period]}</Text>
-          <Ionicons
-            name={business ? "chevron-up" : "chevron-down"}
-            size={18}
-            color={colors.textSubtle}
-          />
-        </Pressable>
-        {business && (
+        {report.hasTransactionsAccess && (
+          <Pressable
+            style={[s.action, row]}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: business }}
+            testID="summary-sales"
+            onPress={() => setBusiness(!business)}
+          >
+            <Text style={[s.section, s.flex, dir]}>{copy.business}</Text>
+            <Text style={[s.sub, dir]}>{copy[period]}</Text>
+            <Ionicons
+              name={business ? "chevron-up" : "chevron-down"}
+              size={18}
+              color={colors.textSubtle}
+            />
+          </Pressable>
+        )}
+        {report.hasTransactionsAccess && business && (
           <>
+            {report.partialTransactions && <Text style={[s.sub, dir]}>{copy.partial}</Text>}
             {report.review && <Text style={[s.sub, dir]}>{trans.reviewHint}</Text>}
             {(["sale", "income", "purchase", "expense"] as const).map((kind, index) => (
               <View key={kind} style={[s.detail, row]}>
@@ -347,12 +440,16 @@ export default function SummaryScreen() {
           title={copy.book}
           isRTL={rtl}
           options={[
-            { key: all, label: copy.all },
-            ...data.books.map((book) => ({ key: book.id, label: book.name })),
+            { key: all, label: copy.all, hint: gold.active ? undefined : copy.gold },
+            ...data.choices.map((book) => ({ key: book.id, label: book.name })),
           ]}
           selected={selected?.id ?? all}
           onSelect={(key) => {
             setPicker(false);
+            if (key === all && !gold.active) {
+              if (gold.ready) router.push("/pro");
+              return;
+            }
             setScope(key);
             setExpanded(null);
           }}
@@ -370,6 +467,72 @@ export default function SummaryScreen() {
       />
       {content()}
     </SafeAreaView>
+  );
+}
+
+function CollectionsChart({
+  points,
+  hourly,
+  unit,
+}: {
+  points: ReturnType<typeof collectionTrend>;
+  hourly: boolean;
+  unit: string;
+}) {
+  const rtl = useIsRTL();
+  const copy = summaryCopy[getLocale()];
+  const [index, setIndex] = useState<number>();
+  const peak = points.reduce((max, point) => (point.total > max.total ? point : max));
+  const selected = points[index ?? -1] ?? peak;
+  const label = (time: number) => (hourly ? formatTime(time) : formatDate(time));
+  const interval = (time: number) => {
+    if (!hourly) return label(time);
+    const end = new Date(time);
+    end.setHours(end.getHours() + 4);
+    return label(time) + " – " + label(end.getTime());
+  };
+  return (
+    <View style={s.chart} testID="collections-chart">
+      <Text style={[s.section, textDir(rtl)]}>{copy.trend}</Text>
+      <View style={[s.line, rowDir(rtl)]}>
+        <Text style={[s.sub, s.flex, textDir(rtl)]}>{interval(selected.start)}</Text>
+        <Text style={[s.value, s.green]}>{ltrIsolate(unit + " " + amount(selected.total))}</Text>
+      </View>
+      <View style={[s.bars, rowDir(rtl)]}>
+        {points.map((point, i) => (
+          <Pressable
+            key={point.start}
+            accessibilityRole="button"
+            accessibilityState={{ selected: point === selected }}
+            accessibilityLabel={interval(point.start) + ", " + unit + " " + amount(point.total)}
+            style={s.barSlot}
+            onPress={() => setIndex(i)}
+          >
+            <View
+              style={[
+                s.bar,
+                {
+                  height:
+                    point.total > 0
+                      ? Math.max(3, (80 * Number(point.total)) / Number(peak.total))
+                      : 2,
+                  backgroundColor:
+                    point === selected
+                      ? colors.collectStrong
+                      : point.total > 0
+                        ? colors.collectBg
+                        : colors.borderDefault,
+                },
+              ]}
+            />
+          </Pressable>
+        ))}
+      </View>
+      <View style={[s.axis, rowDir(rtl)]}>
+        <Text style={s.sub}>{label(points[0].start)}</Text>
+        <Text style={s.sub}>{label(points[points.length - 1].start)}</Text>
+      </View>
+    </View>
   );
 }
 
@@ -481,6 +644,16 @@ const s = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.borderDefault,
   },
+  balanceChart: { height: 7, borderRadius: 4, overflow: "hidden", marginTop: space.md },
+  byBook: { marginTop: space.lg, gap: space.xs },
+  track: { flex: 1, height: 7, backgroundColor: colors.bgMuted, borderRadius: 4 },
+  fill: { borderRadius: 4 },
+  barValue: { width: "40%", ...typography.numRow, textAlign: "right" },
+  chart: { marginTop: space.lg, gap: space.sm },
+  bars: { height: 80, gap: 3 },
+  barSlot: { flex: 1, justifyContent: "flex-end", alignItems: "center" },
+  bar: { width: "100%", maxWidth: 36, borderRadius: 4 },
+  axis: { justifyContent: "space-between", flexWrap: "wrap" },
   action: { minHeight: 54, alignItems: "center", gap: space.md },
   entry: {
     gap: space.sm,

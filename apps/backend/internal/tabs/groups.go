@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/credit"
+	"github.com/matee/kaata-backend/internal/gold"
 )
 
 var (
@@ -300,6 +301,14 @@ func (s *Service) CreateGroup(ctx context.Context, in GroupCreateInput) (GroupRe
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return GroupResponse{}, err
+	}
+	for _, c := range in.Currencies {
+		if gold.Metal(c.Currency) {
+			if err := gold.Require(ctx, tx, in.AccountID); err != nil {
+				return GroupResponse{}, err
+			}
+			break
+		}
 	}
 	var conflict bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tab_groups WHERE closed_at IS NULL AND ((a_vault_id=$1::uuid AND a_relationship_id=$2::uuid)OR(b_vault_id=$1::uuid AND b_relationship_id=$2::uuid)))`, in.VaultID, in.RelationshipID).Scan(&conflict); err != nil {
@@ -924,6 +933,13 @@ func (s *Service) EnsureGroupCurrency(ctx context.Context, id, account, role str
 	}
 	if exists {
 		return groupResponse(ctx, tx, g, p.Role, account)
+	}
+	if gold.Metal(c.Currency) {
+		// A member of either side can initiate a new currency. Never bill
+		// or authorize it against the account bound to side A.
+		if err := gold.Require(ctx, tx, account); err != nil {
+			return GroupResponse{}, err
+		}
 	}
 	if c.Opening != nil || g.BJoined == nil || g.AAccount == nil || g.AVault == nil || g.ARel == nil || g.BAccount == nil || g.BVault == nil || g.BRel == nil {
 		return GroupResponse{}, ErrGroupCurrencyHistory

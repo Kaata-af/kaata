@@ -1,6 +1,6 @@
 import * as Crypto from "expo-crypto";
 import { getAccountIdSync, getInstallIdSync, getLocalSelfUserIdSync, type SQLiteTx } from "./db-tx";
-import { requireEnabledCurrencies } from "./currency-settings";
+import { addsMetal, requireEnabledCurrencies } from "./currency-settings";
 import { requireCurrencyCode } from "./currency-scope";
 import type { LedgerEvent } from "./events";
 import { applyLocalEventsAtomically } from "./projection";
@@ -14,6 +14,8 @@ export function validateInitialVaultCurrencies(
   requireCurrencyCode(currency);
   const codes = requireEnabledCurrencies(enabledCurrencies ?? [currency]);
   if (!codes.includes(currency)) throw new Error("The default currency must be enabled");
+  if (addsMetal(codes, currency) && !(require("./pro") as typeof import("./pro")).hasGold())
+    throw new Error("pro_required");
   return codes;
 }
 

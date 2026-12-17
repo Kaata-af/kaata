@@ -4,7 +4,7 @@ import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import { inventoryCopy } from "./inventory-copy";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
-import type { WebLedger } from "../../lib/web-ledger";
+import type { WebLedger, WebVault } from "../../lib/web-ledger";
 import {
   mergeTransactions,
   readTransactions,
@@ -29,12 +29,16 @@ import "./Transactions.css";
 const pageSize = 50;
 export function Transactions({
   ledger,
+  vault,
+  onDenied,
   session,
   online,
   canWrite,
   refreshVersion,
 }: {
   ledger: WebLedger;
+  vault: WebVault;
+  onDenied: () => void;
   session: WebSession;
   online: boolean;
   canWrite: boolean;
@@ -56,7 +60,7 @@ export function Transactions({
   const [selected, setSelected] = useState("");
   const [limit, setLimit] = useState(pageSize);
   const today = localDateValue();
-  const access = transactionAccess(ledger, permissions ?? []);
+  const access = transactionAccess(vault, permissions ?? []);
   const writable = canWrite && online && !error;
 
   useEffect(() => {
@@ -74,7 +78,11 @@ export function Transactions({
       }
       running = true;
       try {
-        const page = await readTransactions({ session, vaultID, signal }, cursor.current);
+        const page = await readTransactions(
+          { session, vaultID, signal },
+          cursor.current,
+          vault.role === "owner",
+        );
         if (signal.aborted) return;
         if (page.rows.length) setRecords((old) => mergeTransactions(old, page.rows));
         cursor.current = page.after;
@@ -87,6 +95,7 @@ export function Transactions({
           setEditor(null);
           setRecords(new Map());
           setPermissions(null);
+          if (vault.role !== "owner") onDenied();
         }
         setError(true);
       } finally {
@@ -102,7 +111,7 @@ export function Transactions({
       requestRefresh.current = () => {};
       controller.abort();
     };
-  }, [session, online, vaultID, access.visible]);
+  }, [session, online, vaultID, access.visible, onDenied, vault.role]);
 
   useEffect(() => {
     requestRefresh.current();

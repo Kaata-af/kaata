@@ -63,7 +63,8 @@ import {
 import { getAppMeta, getLocalSelf } from "../../lib/db";
 import { rowDir, textDir, trackingSafe, useIsRTL } from "../../lib/direction";
 import { fonts } from "../../lib/fonts";
-import { t } from "../../lib/i18n";
+import { getLocale, t } from "../../lib/i18n";
+import { transactionCopy } from "../../lib/transaction-copy";
 import {
   memberIdentityName,
   refreshMemberProfiles,
@@ -86,7 +87,11 @@ import { radius } from "../../lib/tokens";
 import { useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
 import { VAULT_ROLE_RANK } from "../../lib/vault-roles";
 import { subscribePresence, isPeerOnline } from "../../lib/mesh/presence";
-import { fetchPendingInvitations } from "../../lib/vault-api";
+import {
+  fetchPendingInvitations,
+  listVaults,
+  saveTransactionPermission,
+} from "../../lib/vault-api";
 import { appendVaultMemberRemoved, appendVaultMemberRoleChanged } from "../../lib/event-log";
 import { transferVaultOwnership } from "../../lib/vault-router";
 import type { VaultRole } from "../../lib/events";
@@ -215,6 +220,16 @@ export default function VaultMembersScreen() {
   const [creditPermissionBusy, setCreditPermissionBusy] = useState(false);
   const creditPermissionPending = useRef(false);
   const creditEditRequest = useRef(0);
+  const trans = transactionCopy[getLocale()];
+  const [transactionEditor, setTransactionEditor] = useState<{
+    member: MemberRow;
+    session: SessionSnapshot;
+    vaultId: string;
+    allowed: boolean;
+  } | null>(null);
+  const transactionPending = useRef(false);
+  const [transactionBusy, setTransactionBusy] = useState(false);
+  const transactionRequest = useRef(0);
   const focusedRef = useRef(false);
   const loadRequestRef = useRef(0);
   const authorizationRequestRef = useRef(0);
@@ -684,6 +699,9 @@ export default function VaultMembersScreen() {
         ++rosterRequestRef.current;
         ++readmissionRequestRef.current;
         ++creditEditRequest.current;
+        ++transactionRequest.current;
+        setTransactionEditor(null);
+        setTransactionBusy(false);
         ++transferRequestRef.current;
         transferPending.current = false;
         setTransferTarget(null);
@@ -834,6 +852,52 @@ export default function VaultMembersScreen() {
         await loadAll().catch(() => undefined);
         await refreshReadmissions(target.vaultId);
       }
+    }
+  }
+
+  async function transactionPermission(member: MemberRow, allowed?: boolean) {
+    if (transactionPending.current || !currentMemberAction("custom") || member.role === "owner")
+      return;
+    const editor = transactionEditor;
+    if (allowed !== undefined) {
+      setTransactionEditor(null);
+      if (
+        !editor ||
+        editor.vaultId !== vaultId ||
+        editor.member !== member ||
+        editor.allowed === allowed
+      )
+        return;
+    }
+    const request = ++transactionRequest.current;
+    const current = () => currentMemberAction("custom") && request === transactionRequest.current;
+    transactionPending.current = true;
+    setTransactionBusy(true);
+    try {
+      if (allowed === undefined) {
+        const session = await captureCurrentSession();
+        if (!current() || session.accountId !== accountId) return;
+        if (!session.jwt) throw new Error("Sign in required");
+        const book = (await listVaults(session)).find((v) => v.vault_id === vaultId);
+        const seat = book?.members?.find((m) => m.account_id === member.account_id);
+        if (
+          book?.role !== "owner" ||
+          !seat ||
+          seat.role === "owner" ||
+          typeof seat.can_access_transactions !== "boolean"
+        )
+          throw new Error("Unavailable");
+        if (current())
+          setTransactionEditor({ member, session, vaultId, allowed: seat.can_access_transactions });
+      } else if (editor) {
+        await saveTransactionPermission(vaultId, member.account_id, allowed, editor.session);
+        if (current()) toast.push(trans.accessSaved, "success");
+      }
+    } catch {
+      if (current()) toast.push(trans.accessFailed, "error");
+    } finally {
+      transactionPending.current = false;
+      if (focusedRef.current) setTransactionBusy(false);
     }
   }
 
@@ -1133,6 +1197,13 @@ export default function VaultMembersScreen() {
     };
   }, [transferRequest, loadAll, router, toast]);
 
+  const canConfigureSeat =
+    canCustomizeRoles &&
+    sheetTarget &&
+    sheetTarget.role !== "owner" &&
+    sheetTarget.accepted_at != null &&
+    sheetTarget.revoked_at == null &&
+    !sheetTarget.account_id.startsWith("local:");
   const sheetActions: SheetAction[] =
     sheetTarget && canOpenMemberSheet(sheetTarget)
       ? buildSheetActions(sheetTarget, ownerCount, isOwner ? "owner" : "manager", {
@@ -1146,14 +1217,13 @@ export default function VaultMembersScreen() {
               setTransferTarget(sheetTarget);
           },
           onCreditPermission: () => void openCreditPermission(sheetTarget),
-          onCustomRole:
-            canCustomizeRoles &&
-            sheetTarget.role !== "owner" &&
-            sheetTarget.accepted_at != null &&
-            sheetTarget.revoked_at == null &&
-            !sheetTarget.account_id.startsWith("local:")
-              ? () => openCustomRoles(sheetTarget.account_id)
-              : undefined,
+          onCustomRole: canConfigureSeat
+            ? () => openCustomRoles(sheetTarget.account_id)
+            : undefined,
+          onTransactionPermission: canConfigureSeat
+            ? () => void transactionPermission(sheetTarget)
+            : undefined,
+          transactionBusy,
           canManageMembers,
           canManageCredit,
           creditPermissionBusy,
@@ -1246,6 +1316,7 @@ export default function VaultMembersScreen() {
             isLast
           />
         ) : null}
+        {transactionBusy && <EmptyHint label={trans.accessBusy} isRTL={isRTL} />}
         {creditPermissionBusy ? (
           <EmptyHint label={t("members.credit.working")} isRTL={isRTL} />
         ) : null}
@@ -1516,6 +1587,26 @@ export default function VaultMembersScreen() {
         onDismiss={() => setCreditEditor(null)}
         isRTL={isRTL}
       />
+      <OptionSheet
+        visible={
+          !!transactionEditor &&
+          canCustomizeRoles &&
+          transactionEditor.vaultId === vaultId &&
+          transactionEditor.session.accountId === accountId
+        }
+        title={[trans.access, transactionEditor?.member.display_name].filter(Boolean).join(" · ")}
+        options={[
+          { key: "hide", label: trans.hidden, hint: trans.hiddenHint },
+          { key: "allow", label: trans.allowed, hint: trans.allowedHint },
+        ]}
+        selected={transactionEditor?.allowed ? "allow" : "hide"}
+        onSelect={(value) => {
+          if (transactionEditor && (value === "allow" || value === "hide"))
+            void transactionPermission(transactionEditor.member, value === "allow");
+        }}
+        onDismiss={() => setTransactionEditor(null)}
+        isRTL={isRTL}
+      />
     </SafeAreaView>
   );
 }
@@ -1610,6 +1701,8 @@ function buildSheetActions(
     onTransfer: () => void;
     onCreditPermission: () => void;
     onCustomRole?: () => void;
+    onTransactionPermission?: () => void;
+    transactionBusy: boolean;
     canManageMembers: boolean;
     canManageCredit: boolean;
     creditPermissionBusy: boolean;
@@ -1629,6 +1722,14 @@ function buildSheetActions(
       label: customRoleText("current"),
       icon: "shield-outline",
       onPress: handlers.onCustomRole,
+    });
+  }
+  if (handlers.onTransactionPermission) {
+    actions.push({
+      label: transactionCopy[getLocale()].access,
+      icon: "receipt-outline",
+      onPress: handlers.onTransactionPermission,
+      disabled: handlers.transactionBusy,
     });
   }
 

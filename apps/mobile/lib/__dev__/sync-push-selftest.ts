@@ -20,6 +20,9 @@ fixture.exec(`
     next_push_at INTEGER, last_reject_reason TEXT, applied_at INTEGER
   );
   CREATE TABLE credit_admission_intents(event_id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,status TEXT,reason TEXT);
+  CREATE TABLE credit_mutation_baselines(event_id TEXT PRIMARY KEY,vault_id TEXT,entry_id TEXT,row_json TEXT);
+  CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,accepted_at INTEGER,disputed_at INTEGER,
+    disputed_reason TEXT,settled_at INTEGER,is_settled INTEGER);
   CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT);
   CREATE TABLE projection_conflicts(id INTEGER PRIMARY KEY,kind TEXT,detail_json TEXT,vault_id TEXT,created_at INTEGER);
 `);
@@ -1023,6 +1026,54 @@ async function run() {
     console.log(
       "PASS transfer push boundary, partial response, legacy fallback, duplicate retry and paired refusal",
     );
+
+    // A locally recorded transfer may reach the server after Gold expires.
+    // Revert both sides once and leave the original signatures for review.
+    const expired = addPair(508);
+    for (const id of expired) {
+      fixture.prepare("UPDATE event_log SET target_id=?,relationship_id=?,applied_at=1 WHERE event_id=?")
+        .run(id, randomUUID(), id);
+      fixture.prepare("INSERT INTO entries(id,vault_id) VALUES(?,?)").run(id, pairVault);
+    }
+    const cash = insertNoteRow("entry_created", { amount_afn: 9 }, 511, pairVault);
+    globalThis.fetch = async (url) => String(url).endsWith("/transfer")
+      ? Response.json({ rejected: expired.map((event_id) => ({ event_id, reason: "pro_required" })) })
+      : Response.json({ accepted: [{ event_id: cash }] });
+    assert.deepEqual(await pushEvents(pairVault), { pushed: 1, duplicates: 0, rejected: 2 });
+    assert.equal(fixture.prepare("SELECT COUNT(*) FROM entries").pluck().get(), 0);
+    assert.equal(fixture.prepare(`
+      SELECT COUNT(*) FROM event_log e JOIN credit_admission_intents i ON i.event_id=e.event_id
+      WHERE e.vault_id=? AND e.rejected_at IS NOT NULL AND e.applied_at IS NULL
+        AND i.status='refused' AND i.reason='pro_required' AND e.event_sig_b64='note-signature'
+    `).pluck().get(pairVault), 2);
+    const metalVault = randomUUID();
+    const metalEvents = Array.from({ length: 500 }, (_, i) => i === 0
+      ? insertNoteRow("vault_setting_set", { key: "default_entry_currency", value: "AUM" }, i, metalVault)
+      : insertNoteRow("entry_created", { currency: "AUM", amount_afn: 10 }, i, metalVault));
+    const afterMetals = insertNoteRow("entry_created", { amount_afn: 9 }, 501, metalVault);
+    let renewed = false;
+    globalThis.fetch = async (url, options) => {
+      if (String(url).endsWith("/capabilities")) return Response.json({ multi_currency: true });
+      const { events } = JSON.parse(String(options?.body));
+      const ids = events.map((event: any) => event.event_id);
+      if (ids[0] === afterMetals) {
+        assert.deepEqual(ids, [afterMetals]);
+        return Response.json({ accepted: [{ event_id: afterMetals }] });
+      }
+      assert.deepEqual(ids, metalEvents);
+      assert.ok(events.every((event: any) => event.event_sig_b64 === "note-signature"));
+      return Response.json(renewed ? { duplicates: ids } :
+        { rejected: ids.map((event_id: string) => ({ event_id, reason: "pro_required" })) });
+    };
+    assert.deepEqual(await pushEvents(metalVault), { pushed: 1, duplicates: 0, rejected: 500 });
+    assert.equal(fixture.prepare(`
+      SELECT COUNT(*) FROM event_log WHERE vault_id=? AND rejected_at IS NULL
+        AND last_reject_reason='pro_required' AND next_push_at IS NOT NULL
+    `).pluck().get(metalVault), 500);
+    renewed = true;
+    fixture.prepare("UPDATE event_log SET next_push_at=NULL WHERE vault_id=?").run(metalVault);
+    assert.equal((await pushEvents(metalVault)).duplicates, 500);
+    console.log("PASS offline Gold expiry, paired transfer rollback and signed metal retry");
 
     const backlogVault = randomUUID();
     const backlog = Array.from({ length: 2501 }, (_, index) =>

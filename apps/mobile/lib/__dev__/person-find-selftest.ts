@@ -662,6 +662,9 @@ const libMocks: Record<string, any> = {
   "ledger-events": ledgerEvents,
   "inventory-copy": require("../inventory-copy"),
   "transaction-copy": require("../transaction-copy"),
+  transactions: { useTransactionAccess: () => true },
+  pro: { usePro: () => ({ active: true, ready: true }) },
+  "pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
   "transfer-copy": require("../transfer-copy"),
   "app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
   "background-cycle": compile("../background-cycle", { "react-native": native }),
@@ -2969,7 +2972,10 @@ async function main() {
           assert.equal(menu.props.visible, true);
           const actions = menu.props.actions;
           if (nextRole === "viewer" || nextRole === "clerk") {
-            assert.deepEqual(actions.map((item: any) => item.label), [label]);
+            assert.deepEqual(
+              actions.map((item: any) => item.label),
+              nextRole === "clerk" ? [label, nextRtl ? "انتقال" : "Transfer"] : [label],
+            );
           }
           const action = actions.find((item: any) => item.label === label);
           assert.ok(action);

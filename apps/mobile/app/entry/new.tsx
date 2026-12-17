@@ -20,7 +20,14 @@ import { Button } from "../../components/Button";
 import { EntryCalculator } from "../../components/EntryCalculator";
 import { EntryDateField } from "../../components/EntryDateField";
 import { ReceiptMethodPicker } from "../../components/ReceiptMethodPicker";
-import { canClassifyReceipt, receiptForTally, type ReceiptMethod } from "../../lib/receipt-method";
+import {
+  canClassifyReceipt,
+  isMetal,
+  receiptForTally,
+  type ReceiptMethod,
+} from "../../lib/receipt-method";
+import { usePro } from "../../lib/pro";
+import { proCopy } from "../../lib/pro-copy";
 import { StockPicker, useStockSelection } from "../../components/StockPicker";
 import { MetalWeight } from "../../components/MetalWeight";
 import { isFineMetal } from "../../lib/metal-weight";
@@ -113,6 +120,7 @@ export default function EntryFormScreen({
   editPersonId,
 }: { editingEntry?: Entry; editPersonId?: string } = {}) {
   const router = useRouter();
+  const gold = usePro();
   const isRTL = useIsRTL();
   const safeArea = useSafeAreaInsets();
   const { height: windowHeight, fontScale } = useWindowDimensions();
@@ -146,6 +154,9 @@ export default function EntryFormScreen({
   });
   const [mediaBusy, setMediaBusy] = useState(false);
   const [currency, setCurrency] = useState<string>(editingEntry?.currency ?? DEFAULT_CURRENCY);
+  const metalLocked =
+    !gold.active &&
+    (isMetal(currency) || (!!editingEntry?.currency && isMetal(editingEntry.currency)));
   const [enabledCurrencies, setEnabledCurrencies] = useState<readonly string[]>([]);
   const enabledCurrencyRef = useRef<readonly string[]>([]);
   const enabledCurrencyRead = useRef(0);
@@ -607,6 +618,10 @@ export default function EntryFormScreen({
     const result = evaluateCalculation(expression);
     const parsedAmount = result.canApply ? parseAmountInput(result.amount) : null;
     const noteOnly = !editingEntry && !drafts.length && !hasProducts && expression.trim() === "" && note.trim() !== "";
+    if (!noteOnly && metalLocked) {
+      if (gold.ready) router.push("/pro");
+      return;
+    }
     if (parsedAmount === null && !noteOnly) {
       setAmountError(t("entry.invalidAmount"));
       return;
@@ -1089,10 +1104,19 @@ export default function EntryFormScreen({
       }}
     >
       <Button
-        label={t(noteOnly ? "tallyNotes.save" : editingEntry ? "entry.saveChanges" : "entry.save")}
+        label={
+          metalLocked && !noteOnly
+            ? gold.ready ? proCopy().title : proCopy().checking
+            : t(noteOnly ? "tallyNotes.save" : editingEntry ? "entry.saveChanges" : "entry.save")
+        }
         onPress={onSave}
         loading={busy}
-        disabled={mediaBusy || stock.invalid || audienceChanged || (!noteOnly && (!calculationResult.canApply || !currencyWritable))}
+        disabled={
+          mediaBusy ||
+          stock.invalid ||
+          audienceChanged ||
+          (!noteOnly && (!currencyWritable || (metalLocked ? !gold.ready : !calculationResult.canApply)))
+        }
         fullWidth
       />
     </View>
@@ -1366,7 +1390,10 @@ export default function EntryFormScreen({
                 ) : null}
               </View>
 
-              {isFineMetal(currency) && (
+              {metalLocked && !noteOnly && gold.ready && (
+                <Text style={[styles.calculationHint, textDir(isRTL)]}>{proCopy().metalRequired}</Text>
+              )}
+              {gold.active && isFineMetal(currency) && (
                 <MetalWeight
                   key={JSON.stringify([renderAttempt, currency])}
                   code={currency}

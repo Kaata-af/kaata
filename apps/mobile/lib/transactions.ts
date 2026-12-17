@@ -10,14 +10,78 @@ import {
   onLimitedAccessChanged,
 } from "./db-tx";
 import { useLedgerRefresh } from "./ledger-events";
+import { usePro } from "./pro";
+import { onTransactionAccessChanged } from "./transaction-access";
 import type { BookTransaction, TransactionInput } from "./transaction-model";
-import { readTransactions, TransactionAccessError, writeTransaction } from "./transaction-store";
+import {
+  readTransactions,
+  transactionAccess,
+  TransactionAccessError,
+  writeTransaction,
+} from "./transaction-store";
 import { notifyTransactions, subscribeTransactions, syncTransactions } from "./transaction-sync";
 
 export type { BookTransaction, TransactionInput } from "./transaction-model";
 type Snapshot = Awaited<ReturnType<typeof readTransactions>> & { onlineAccount: boolean };
 
+/** Home checks access without loading any sales, expenses or inventory. */
+export function useTransactionAccess(vault: string | null) {
+  const account = getAccountIdSync();
+  const [allowed, setAllowed] = useState<{ vault: string; account: string | null } | null>(null);
+  const reload = useRef<() => void>(() => {});
+  useLedgerRefresh(vault, () => reload.current());
+  useFocusEffect(
+    useCallback(() => {
+      if (!vault) return;
+      let generation = 0;
+      const read = () => {
+        const run = ++generation;
+        void captureCurrentSession()
+          .then(
+            async (session) =>
+              session.accountId === account && (await transactionAccess(session, vault)),
+          )
+          .catch(() => false)
+          .then((access) => {
+            if (run === generation) setAllowed(access ? { account, vault } : null);
+          });
+      };
+      const clear = () => {
+        setAllowed(null);
+        read();
+      };
+      reload.current = read;
+      const stopIdentity = onAccountIdentityChanged(clear);
+      const stopRole = onLimitedAccessChanged(clear);
+      const stopAccess = onTransactionAccessChanged((id) => {
+        if (id === vault) clear();
+      });
+      const stopData = subscribeTransactions((id, change) => {
+        if (id === vault && change === "refresh" && AppState.currentState === "active")
+          void syncTransactions(id).catch(() => {});
+      });
+      read();
+      return () => {
+        generation++;
+        reload.current = () => {};
+        stopIdentity();
+        stopRole();
+        stopAccess();
+        stopData();
+      };
+    }, [vault, account]),
+  );
+  return (
+    !!allowed &&
+    allowed.vault === vault &&
+    allowed.account === account &&
+    vault === getActiveVaultIdSyncMaybe()
+  );
+}
+
 export function useTransactions(includeInventory = false) {
+  const gold = usePro();
+  const enabled = !includeInventory || gold.active;
   // Never carry an open form across a change of account or active Kaata.
   const [scope] = useState(() => ({
     vault: getActiveVaultIdSyncMaybe(),
@@ -33,11 +97,12 @@ export function useTransactions(includeInventory = false) {
   const generation = useRef(0);
   const current = useCallback(
     () =>
+      enabled &&
       !!vault &&
       getActiveVaultIdSyncMaybe() === vault &&
       getAccountIdSync() === account &&
       !isLimitedVault(vault),
-    [vault, account],
+    [vault, account, enabled],
   );
 
   const load = useCallback(async () => {
@@ -86,6 +151,13 @@ export function useTransactions(includeInventory = false) {
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
+      if (!enabled) {
+        setSnapshot(null);
+        setUnavailable(true);
+        return () => {
+          focused.current = false;
+        };
+      }
       const reload = () => {
         void load();
       };
@@ -94,8 +166,15 @@ export function useTransactions(includeInventory = false) {
         void refresh();
       };
       resume();
-      const stopAccount = onAccountIdentityChanged(reload);
-      const stopAccess = onLimitedAccessChanged(reload);
+      const clear = () => {
+        setSnapshot(null);
+        reload();
+      };
+      const stopAccount = onAccountIdentityChanged(clear);
+      const stopAccess = onLimitedAccessChanged(clear);
+      const stopPermission = onTransactionAccessChanged((id) => {
+        if (id === vault) clear();
+      });
       const stopData = subscribeTransactions((id, change) => {
         if (id !== vault) return;
         if (change === "refresh") {
@@ -124,9 +203,10 @@ export function useTransactions(includeInventory = false) {
         appState.remove();
         stopAccount();
         stopAccess();
+        stopPermission();
         stopData();
       };
-    }, [vault, current, load, refresh]),
+    }, [vault, current, load, refresh, enabled]),
   );
 
   const change = useCallback(
@@ -152,6 +232,8 @@ export function useTransactions(includeInventory = false) {
     vaultId: vault,
     rows: data?.rows ?? [],
     inventory: data?.inventory ?? [],
+    canAccessTransactions: !!data?.canAccessTransactions,
+    transactionStockMilli: data?.transactionStockMilli,
     ready: !!data,
     unavailable: !current() || unavailable,
     loadingError,

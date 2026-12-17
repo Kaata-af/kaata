@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { businessSummary, collections, summaryRange } from "../business-summary";
+import { businessSummary, collections, collectionTrend, summaryRange } from "../business-summary";
 import { summaryCopy } from "../business-summary-copy";
 import { calendarDay, shiftLocalDay } from "../tally-date-filter";
 import { transactionDay } from "../transaction-view";
@@ -29,6 +29,8 @@ async function run() {
     restricted = randomUUID(),
     missing = randomUUID();
   let active = a;
+  let gold = true;
+  let member = false;
   const session = { jwt: "jwt", bindingVersion: 1, accountId: randomUUID() };
   const books = [a, b, limited, revoked, denied, restricted];
   const now = new Date(2026, 11, 16, 12, 3).getTime();
@@ -130,6 +132,10 @@ async function run() {
     return work();
   };
   const store = compileUI("../transaction-store", {
+    "./pro": { hasGold: () => gold },
+    "./inventory-model": require("../inventory-model"),
+    "./receipt-method": require("../receipt-method"),
+    "./transaction-access": require("../transaction-access"),
     "expo-crypto": { randomUUID },
     "./auth": { applyForUnchangedLocalSession: guard, applyForCurrentSession: guard },
     "./db-tx": {
@@ -148,15 +154,17 @@ async function run() {
     "./limited-access": { restrictedVisibility: (v: unknown) => !!v },
     "./tally-note-policy": {
       readCurrentTallyNoteRole: async (_: unknown, v: string) =>
-        v === revoked ? null : v === restricted ? "clerk" : "owner",
+        v === revoked ? null : v === restricted ? "clerk" : member && v === b ? "viewer" : "owner",
     },
     "./vault-custom-role-policy": {
-      readCachedCustomRole: async () => ({ visibility: { hide_totals: true } }),
+      readCachedCustomRole: async (_: unknown, v: string) =>
+        v === restricted ? { visibility: { hide_totals: true } } : null,
       customRoleAllowsAction: () => true,
     },
     "./vault-roles": require("../vault-roles"),
   });
   const data = compileUI("../business-summary-data", {
+    "./pro": { hasGold: () => gold },
     "./business-summary": require("../business-summary"),
     "./currency": { getEnabledCurrencies: async () => ["AFN"] },
     "./currency-scope": require("../currency-scope"),
@@ -175,23 +183,63 @@ async function run() {
   }) as typeof import("../business-summary-data");
   const today = await data.readToday(session, a, now);
   const scope = { allowed: new Set([a, b, missing]), stale: false };
-  const read = () => data.readBusinessSummary(session, a, "AFN", now, "gregorian", scope);
+  const read = () => data.readBusinessSummary(session, a, "AFN", now, "gregorian", scope, "all");
+  gold = false;
+  await assert.rejects(read, store.TransactionAccessError);
+  const single = await data.readBusinessSummary(session, a, "AFN", now, "gregorian", scope);
+  assert.deepEqual(
+    single.books.map((book) => book.id),
+    [a],
+  );
+  assert.deepEqual(
+    single.choices.map((book) => book.id),
+    [a, b],
+  );
+  member = true;
+  const other = await data.readBusinessSummary(session, a, "AFN", now, "gregorian", scope, b);
+  assert.deepEqual(other.books[0].transactions, []);
+  assert.equal(businessSummary(other.books, "AFN", range).hasTransactionsAccess, false);
+  assert.equal(businessSummary(other.books, "AFN", range).total, 2820n);
+  gold = true;
+  const privateReport = businessSummary((await read()).books, "AFN", range);
+  assert.equal(privateReport.transactions.sale, 321n);
+  assert.equal(privateReport.partialTransactions, true);
+  member = false;
   const result = await read();
   assert.equal(result.incomplete, true);
   assert.deepEqual(
     result.books.map((b) => b.id),
     [a, b],
   );
-  const offline = await data.readBusinessSummary(session, a, "AFN", now, "gregorian", {
-    allowed: null,
-    stale: true,
-  });
+  const offline = await data.readBusinessSummary(
+    session,
+    a,
+    "AFN",
+    now,
+    "gregorian",
+    {
+      allowed: null,
+      stale: true,
+    },
+    "all",
+  );
   assert.deepEqual(
     offline.books.map((b) => b.id),
     [a, b],
   );
   const report = businessSummary(result.books, "AFN", range);
   assert.equal(report.total, 4391n);
+  assert.deepEqual(
+    collectionTrend(report, range, "today").map((p) => p.total),
+    [1219n, 0n, 0n, 3172n, 0n, 0n],
+  );
+  const week = summaryRange("last7", now, "gregorian");
+  const points = collectionTrend(businessSummary(result.books, "AFN", week), week, "last7");
+  assert.equal(points.length, 7);
+  assert.deepEqual(
+    points.slice(-2).map((p) => p.total),
+    [10000n, 4391n],
+  );
   assert.equal(report.count, 5);
   assert.equal(report.cash, 1469n);
   assert.equal(report.bank, 2922n);
@@ -199,12 +247,20 @@ async function run() {
   assert.equal(report.unclassified, 50000n);
   assert.equal(report.collect, 500n);
   assert.equal(report.pay, 300n);
+  assert.deepEqual(
+    report.breakdown.map(({ collect, pay }) => [collect, pay]),
+    [
+      [500n, 0n],
+      [0n, 300n],
+    ],
+  );
   assert.deepEqual(report.transactions, { sale: 421n, income: 0n, purchase: 0n, expense: 110n });
   assert.equal(report.breakdown[0].total, collections(today.rows, "AFN", today.range).total);
 
   // Exercise the actual summary controls and virtualized receipt drilldown.
   const hooks = uiHooks();
   let rtl = false;
+  let upgrade = "";
   const screen = compileUI("../../app/summary", {
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
@@ -218,7 +274,11 @@ async function run() {
     },
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
     "@expo/vector-icons": { Ionicons: "Icon" },
-    "expo-router": { useRouter: () => ({}), useLocalSearchParams: () => ({ currency: "AFN" }) },
+    "expo-router": {
+      useRouter: () => ({ push: (path: string) => (upgrade = path) }),
+      useLocalSearchParams: () => ({ currency: "AFN" }),
+    },
+    "../lib/pro": { usePro: () => ({ active: gold, ready: true }) },
     "../components/BalanceCardGlass": { BalanceCardGlass: "Glass" },
     "../components/Button": { Button: "Button" },
     "../components/EmptyState": { EmptyState: "EmptyState" },
@@ -231,7 +291,11 @@ async function run() {
     "../lib/currency-scope": require("../currency-scope"),
     "../lib/colors": require("../colors"),
     "../lib/tokens": { typography: {}, space: {}, TOUCH_MIN: 44 },
-    "../lib/format": { formatTime: () => "12:03", formatTimestamp: () => "16 Dec" },
+    "../lib/format": {
+      formatDate: () => "16 Dec",
+      formatTime: () => "12:03",
+      formatTimestamp: () => "16 Dec",
+    },
     "../lib/i18n": { getLocale: () => (rtl ? "fa" : "en"), t: (key: string) => key },
     "../lib/direction": {
       rowDir: () => ({}),
@@ -242,8 +306,12 @@ async function run() {
     "../lib/transaction-copy": require("../transaction-copy"),
     "../lib/transaction-view": require("../transaction-view"),
     "../lib/use-business-summary": {
-      useBusinessSummary: (currency: string) => ({
-        data: { ...result, currency, incomplete: false },
+      useBusinessSummary: (currency: string, book?: string) => ({
+        data: {
+          ...(book === "all" ? result : book === b ? other : single),
+          currency,
+          incomplete: false,
+        },
         active: a,
         now,
         calendar: "gregorian",
@@ -257,14 +325,46 @@ async function run() {
     )!.props;
   const total = () => control("summary-total").children;
   const sheet = () => nodes(hooks.tree).find((n) => n.type === "Sheet")!.props;
-  hooks.render(screen.default);
+  const chart = () => nodes(list().ListHeaderComponent).find((n) => n.props.points)!;
+  const dashboard = () => {
+    const tree = screen.default();
+    const content = nodes(tree).find((n) => n.type === "FlatList")!.props.ListHeaderComponent;
+    const bars = nodes(content).find((n) => n.props.points)!;
+    return jsx("Dashboard", { children: [tree, bars.type(bars.props)] });
+  };
+  gold = false;
+  hooks.render(dashboard);
+  assert.equal(chart().props.points.length, 6);
+  const barControls = () =>
+    nodes(hooks.tree).filter(
+      (n) => n.type === "Pressable" && n.props.accessibilityState?.selected != null,
+    );
+  assert.equal(barControls().length, 6);
+  barControls()[3].props.onPress();
+  hooks.render();
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === "AFN 3.52"));
   assert.equal(total(), "15.71");
   control("summary-scope").onPress();
   hooks.render();
   assert.equal(sheet().visible, true);
   sheet().onSelect("all");
   hooks.render();
+  assert.equal(upgrade, "/pro");
+  assert.equal(total(), "15.71");
+  sheet().onSelect(b);
+  hooks.render();
+  assert.equal(total(), "28.20");
+  assert.ok(!nodes(list().ListFooterComponent).some((n) => n.props.testID === "summary-sales"));
+  gold = true;
+  hooks.render();
+  sheet().onSelect("all");
+  hooks.render();
   assert.equal(total(), "43.91");
+  gold = false;
+  hooks.render();
+  assert.equal(total(), "15.71", "expiry drops the combined view");
+  gold = true;
+  hooks.render();
   assert.equal(list().data.length, 2);
   list().renderItem({ item: list().data[0] }).props.onPress();
   hooks.render();

@@ -200,13 +200,22 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
       <ScrollView contentContainerStyle={s.body}>
         <View style={s.hero}>
           <BalanceCardGlass />
-          <View style={row}>
-            <Ionicons name="attach-outline" size={28} color={colors.textEmphasis} />
-          </View>
-          <Text style={[s.title, dir]}>{c.media}</Text>
-          <Text style={[s.small, dir]}>
-            {active ? c.active + " " + formatDate(state.until) : c.same}
-          </Text>
+          <Text style={[s.title, dir]}>{c.same}</Text>
+          {(
+            [
+              ["scale-outline", c.metals],
+              ["cube-outline", c.stock],
+              ["swap-horizontal-outline", c.transfer],
+              ["bar-chart-outline", c.combined],
+              ["attach-outline", c.media],
+            ] as const
+          ).map(([icon, label]) => (
+            <View key={icon} style={[row, s.feature]}>
+              <Ionicons name={icon} size={19} color={colors.textEmphasis} />
+              <Text style={[s.text, dir]}>{label}</Text>
+            </View>
+          ))}
+          {active && <Text style={[s.small, dir]}>{c.active + " " + formatDate(state.until)}</Text>}
         </View>
         <Text style={[s.small, dir]}>{c.viewing}</Text>
         {!account ? (
@@ -364,6 +373,7 @@ const s = StyleSheet.create({
     gap: 12,
   },
   title: { fontSize: 23, lineHeight: 34, fontFamily: fonts.sansSemi, color: colors.textEmphasis },
+  feature: { alignItems: "center", gap: 10 },
   text: {
     fontFamily: fonts.sansRegular,
     fontSize: 15,

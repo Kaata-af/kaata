@@ -100,6 +100,7 @@ func transferContacts(t *testing.T, f *m2Fixture, actor string) []PushEvent {
 
 func transferInput(t *testing.T, f *m2Fixture) PushInput {
 	t.Helper()
+	setGold(t, f, f.ownerAcct, true)
 	people := transferContacts(t, f, f.ownerAcct)
 	requireAccepted(t, f.pushAs(t, f.ownerAcct, people...), 2)
 	return PushInput{VaultID: f.vaultID, AccountID: f.ownerAcct, DeviceID: f.anchorDeviceID, Transfer: true,
@@ -147,8 +148,12 @@ func TestTransferHTTPAndReadModels(t *testing.T) {
 	for _, ev := range in.Events {
 		requireRejectedReason(t, f.pushAs(t, in.AccountID, ev), ev.EventID, rejectTransferRequired)
 	}
+	setGold(t, f, f.ownerAcct, false)
+	requirePairRejected(t, f, in, "pro_required", 2)
+	setGold(t, f, f.ownerAcct, true)
 	got := call(in.Events, 200)
 	requireAccepted(t, &got, 2)
+	setGold(t, f, f.ownerAcct, false)
 	if retry := call([]PushEvent{in.Events[1], in.Events[0]}, 200); len(retry.Duplicates) != 2 || retry.VaultServerSeqHigh != 4 {
 		t.Fatalf("retry %+v", retry)
 	}
@@ -314,6 +319,7 @@ func TestTransferRequiresPrivateActiveContactsAndFullVisibility(t *testing.T) {
 
 func TestTransferRejectsSameCustomerAndReusedTargets(t *testing.T) {
 	f := newM2Fixture(t)
+	setGold(t, f, f.ownerAcct, true)
 	people := transferContacts(t, f, f.ownerAcct)
 	alias := people[0]
 	otherRelationship := uuid.NewString()
@@ -336,6 +342,7 @@ func TestTransferRejectsSameCustomerAndReusedTargets(t *testing.T) {
 
 func TestTransferBeforeSignIn(t *testing.T) {
 	f := newM2Fixture(t)
+	setGold(t, f, f.ownerAcct, true)
 	contacts := transferContacts(t, f, "")
 	in := PushInput{Transfer: true, VaultID: f.vaultID, AccountID: f.ownerAcct, DeviceID: f.anchorDeviceID,
 		Events: transferEvents(t, f, "", *contacts[0].RelationshipID, *contacts[1].RelationshipID)}

@@ -6,6 +6,7 @@ import { unitPrice, priceText, filterStock } from "./inventory-list";
 import { inventoryCopy } from "./inventory-copy";
 import { workspaceCopy } from "./copy";
 import { useInventory } from "./use-inventory";
+import { GoldLink } from "./WebPro";
 import { Icon } from "./WorkspaceUI";
 import "./Inventory.css";
 
@@ -92,15 +93,23 @@ export function useStockPicker({
     inventory.permissions.includes("entry.amend") ||
     (!entryID && inventory.permissions.includes("entry.create"));
   const invalid =
+    (!inventory.gold && edited !== null) ||
     !lines ||
-    (hasLines &&
+    (inventory.gold &&
+      hasLines &&
       (!direction ||
         !inventory.view ||
         !allowed ||
         inventory.failed ||
         drafts.some((d) => !items.has(d.id))));
   const canChoose = !!direction && !!vaultID;
-  const checkingLink = !!(entryID && vaultID && !inventory.view && !inventory.failed);
+  const checkingLink = !!(
+    inventory.gold &&
+    entryID &&
+    vaultID &&
+    !inventory.view &&
+    !inventory.failed
+  );
   const before = source.kind === "transaction" ? source.previous : linked?.direction;
   const nextQty = (id: string, qty: number) =>
     (items.get(id)?.on_hand_milli ?? 0) -
@@ -129,6 +138,7 @@ export function useStockPicker({
   }
   function link(date: string, preserveDate = false): TallyStock | undefined {
     if (
+      !inventory.gold ||
       source.kind === "transaction" ||
       !direction ||
       !lines ||
@@ -154,7 +164,11 @@ export function useStockPicker({
     };
   }
   const warning = hasLines && total !== unitPrice(amount) && amount.trim();
-  const picker = canChoose ? (
+  const picker = !inventory.gold ? (
+    edited ? (
+      <GoldLink />
+    ) : null
+  ) : canChoose ? (
     <div className="stock-picker">
       {checkingLink && !selecting && <small role="status">{t.loading}</small>}
       {drafts.map((d) => {

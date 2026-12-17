@@ -39,6 +39,7 @@ let actorRole: VaultRole = "owner",
   peerRole: VaultRole = "viewer";
 let restrictedAdmin = false;
 let permission: MemberCreditPermission = "inherit";
+const transactionSaves: boolean[] = [];
 let permissionRefreshes = 0;
 const permissionSaves: { vault: string; account: string; value: MemberCreditPermission }[] = [];
 let permissionGate: Deferred | null = null;
@@ -371,6 +372,7 @@ const screen = compile("../../app/vault/members", {
   },
   "../../lib/fonts": { fonts: {} },
   "../../lib/i18n": {
+    getLocale: () => "en",
     t: (key: string, params?: Record<string, string>) =>
       key === "members.rejoin.confirmBody" ? `${key}|${params?.name}|${params?.role}` : key,
   },
@@ -448,7 +450,28 @@ const screen = compile("../../app/vault/members", {
   },
   "../../lib/vault-roles": { VAULT_ROLE_RANK },
   "../../lib/mesh/presence": { subscribePresence: () => () => {}, isPeerOnline: () => false },
-  "../../lib/vault-api": { fetchPendingInvitations: async () => {} },
+  "../../lib/transaction-copy": require("../transaction-copy"),
+  "../../lib/vault-api": {
+    fetchPendingInvitations: async () => {},
+    listVaults: async () => [
+      {
+        vault_id: activeVault,
+        role: actorRole,
+        members: [
+          {
+            account_id: "peer",
+            role: peerRole,
+            can_access_transactions: transactionSaves.at(-1) ?? false,
+          },
+        ],
+      },
+    ],
+    saveTransactionPermission: async (vault: string, id: string, value: boolean) => {
+      assert.equal(vault, activeVault);
+      assert.equal(id, "peer");
+      transactionSaves.push(value);
+    },
+  },
   "../../lib/event-log": { appendVaultMemberRemoved() {}, appendVaultMemberRoleChanged() {} },
   "../../lib/vault-router": {
     transferVaultOwnership: async (
@@ -933,6 +956,9 @@ export async function runMembersScreenSelftest() {
   await flush();
   const memberSheet = () => nodes(tree).find((node) => node.type === "BottomSheet")!;
   const permissionSheet = () => nodes(tree).find((node) => node.type === "OptionSheet")!;
+  const accessAction = () =>
+    memberSheet().props.actions.find((a: any) => a.label === "Income & expenses access");
+  assert.equal(accessAction(), undefined, "managers cannot grant access");
   assert.equal(memberSheet().props.visible, true);
   assert.equal(
     memberSheet().props.actions.some((action: any) => action.label === "members.sheet.makeManager"),
@@ -964,6 +990,25 @@ export async function runMembersScreenSelftest() {
   );
   assert.equal(permissionSheet().props.visible, false);
   assert.ok(permissionRefreshes >= 2, "permissions refresh on focus and before editing");
+
+  fixture();
+  peerRole = "manager";
+  await flush();
+  const accessSheet = () =>
+    nodes(tree).find((node) => node.type === "OptionSheet" && node.props.visible)!;
+  for (const [selected, save] of [
+    ["hide", "allow"],
+    ["allow", "hide"],
+  ]) {
+    memberRow()!.props.onPress();
+    await flush();
+    accessAction().onPress();
+    await flush();
+    assert.equal(accessSheet().props.selected, selected);
+    accessSheet().props.onSelect(save);
+    await flush();
+  }
+  assert.deepEqual(transactionSaves, [true, false]);
 
   for (const protectedRole of ["manager", "owner"] as const) {
     fixture();

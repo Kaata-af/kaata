@@ -26,7 +26,9 @@ import {
 } from "../../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { ReceiptMethodPicker } from "../../components/ReceiptMethodPicker";
-import { canClassifyReceipt, type ReceiptMethod } from "../../lib/receipt-method";
+import { canClassifyReceipt, isMetal, type ReceiptMethod } from "../../lib/receipt-method";
+import { usePro } from "../../lib/pro";
+import { proCopy } from "../../lib/pro-copy";
 import { formatAmount, formatTimestamp } from "../../lib/format";
 import { getLocale, t } from "../../lib/i18n";
 import {
@@ -79,6 +81,7 @@ export default function LimitedScreen() {
 
 function Workspace({ id }: { id: string }) {
   const router = useRouter();
+  const gold = usePro();
   const rtl = useIsRTL();
   const dir = textDir(rtl);
   const [book, setBook] = useState<LimitedBookView | null>(null);
@@ -186,7 +189,9 @@ function Workspace({ id }: { id: string }) {
       }
     } catch (error) {
       if (mounted.current) {
-        if (error instanceof LimitedWriteRejected && error.message === "credit_limit_exceeded")
+        if (error instanceof LimitedWriteRejected && error.message === "pro_required")
+          setMessage(proCopy().metalRequired);
+        else if (error instanceof LimitedWriteRejected && error.message === "credit_limit_exceeded")
           setMessage(t("credit.blocked"));
         else if (error instanceof LimitedWriteRejected)
           setMessage(
@@ -402,9 +407,19 @@ function Workspace({ id }: { id: string }) {
                     placeholder={t("entry.note.label")}
                     accessibilityLabel={t("entry.note.label")}
                   />
+                  {isMetal(chosen) && !gold.active && (
+                    <Text style={[s.hint, dir]}>
+                      {gold.ready ? proCopy().metalRequired : proCopy().checking}
+                    </Text>
+                  )}
                   <Button
                     label={t("entry.save")}
-                    disabled={busy || !parseAmountInput(amount) || !allowed.includes(chosen)}
+                    disabled={
+                      busy ||
+                      (isMetal(chosen) && !gold.active) ||
+                      !parseAmountInput(amount) ||
+                      !allowed.includes(chosen)
+                    }
                     loading={saving}
                     onPress={() =>
                       void save({

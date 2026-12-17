@@ -6,6 +6,7 @@ import { entryCurrencyMatchesSql } from "./currency-scope";
 import { getPerson, listAllPeopleForSearch, listLedgerCurrencies } from "./db";
 import { getActiveVaultIdSyncMaybe, type SQLiteTx } from "./db-tx";
 import { preparePrivateEntry } from "./event-log";
+import { hasGold } from "./pro";
 import { applyLocalEventsAtomically, AtomicEventRejectionError } from "./projection";
 import { unjoinedInvitationSql } from "./tabs/history";
 import { bookAccess, TransactionAccessError, withBookStore } from "./transaction-store";
@@ -94,6 +95,7 @@ export async function readTransferPeer(session: SessionSnapshot, vaultId: string
 export async function readTransferAccounts(session: SessionSnapshot, vaultId: string) {
   try {
     return await withBookStore(session, vaultId, "read", async (tx, access) => {
+      if (!hasGold()) throw new TransferError("access");
       const accounts = new Map<string, TransferAccount>();
       if (access.canCreate) {
         const rows = await relationships(tx, vaultId, session);
@@ -130,6 +132,7 @@ async function checkDraft(
   vaultId: string,
   draft: TransferDraft,
 ) {
+  if (!hasGold()) throw new TransferError("access");
   const enabled = await getEnabledCurrencies(vaultId);
   try {
     validateTransfer(draft, enabled);
@@ -188,7 +191,10 @@ export async function createTransfer(
     const transferId = randomUUID();
     let pending = false;
     const firstId = await applyForUnchangedLocalSession(session, async () => {
-      const guard = () => checkBook(vaultId);
+      const guard = () => {
+        checkBook(vaultId);
+        if (!hasGold()) throw new TransferError("access");
+      };
       guard();
       const events = (["from", "to"] as const).map((side) => {
         const entry = preparePrivateEntry({

@@ -14,6 +14,7 @@ import (
 
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/credit"
+	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/httpx"
 )
 
@@ -71,6 +72,8 @@ func noStore(w http.ResponseWriter) {
 // identical for every not-yours / unknown case).
 func mapServiceError(err error) (int, string, string) {
 	switch {
+	case errors.Is(err, gold.ErrRequired):
+		return http.StatusForbidden, gold.RequiredCode, err.Error()
 	case errors.Is(err, errDueReminderChanged):
 		return http.StatusConflict, "due_reminder_changed", err.Error()
 	case errors.Is(err, errInvalidDueReminder):

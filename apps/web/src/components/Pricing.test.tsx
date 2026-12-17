@@ -6,7 +6,7 @@ import { I18nProvider, TABLES } from "../lib/i18n";
 import { WEB_ROUTES } from "../lib/web-routes";
 import { Pricing } from "./Pricing";
 
-test("the public plans keep business tools free and offer only photo and voice uploads", () => {
+test("the public plans distinguish individual dashboards and income from Gold features", () => {
   const html = renderToStaticMarkup(
     <I18nProvider>
       <MemoryRouter>
@@ -15,9 +15,13 @@ test("the public plans keep business tools free and offer only photo and voice u
     </I18nProvider>,
   );
   const [free, pro] = html.split(/<h3[^>]*>Kaata Gold<\/h3>/);
-  assert.match(free, /Income, expenses and inventory/);
+  assert.match(free, /Income and expenses, plus a dashboard for each Kaata/);
   assert.match(free, /Team access and permissions/);
   assert.match(pro, /4 photos/);
+  assert.match(pro, /gold and silver/);
+  assert.match(pro, /Manage inventory/);
+  assert.match(pro, /Transfer between customer accounts/);
+  assert.match(pro, /charts across all your Kaatas/);
   assert.match(pro, /voice note of up to 2 minutes/);
   assert.match(pro, /open its attachments for free/);
   assert.ok(pro.includes(WEB_ROUTES.subscription));
@@ -27,6 +31,6 @@ test("the public plans keep business tools free and offer only photo and voice u
   for (const table of Object.values(TABLES))
     assert.deepEqual(
       Object.keys(table).filter((key) => key.startsWith("pricing.pro.item")),
-      ["pricing.pro.item1", "pricing.pro.item2"],
+      Array.from({ length: 6 }, (_, i) => "pricing.pro.item" + (i + 1)),
     );
 });

@@ -162,7 +162,7 @@ export class TabCreatePersonError extends Error {
 
 /**
  * Whether a failed request is worth retrying later (transport failure, 408,
- * 429, 5xx) or is a verdict the server will repeat forever (every other 4xx,
+ * 429, 5xx, expired login or Gold) or a definitive refusal (other 4xx,
  * including tab_not_found, tab_closed, not_author, own_entry, already_voided).
  * Sync drops the op on a verdict and backs off on the rest. Pure, so the
  * selftest can pin the table.
@@ -174,6 +174,7 @@ export function isRetryableTabError(err: unknown): boolean {
   return (
     err.status === 0 ||
     err.status === 401 ||
+    (err.status === 403 && err.code === "pro_required") ||
     err.status === 408 ||
     err.status === 429 ||
     (err.status === 426 && err.code === "recording_upgrade_required") ||

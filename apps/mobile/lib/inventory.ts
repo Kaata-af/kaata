@@ -16,9 +16,12 @@ import { useTransactions } from "./transactions";
 // replaces its acknowledged source locally until sync confirms or refuses it.
 export function useInventory() {
   const book = useTransactions(true);
-  const { vaultId, inventory, rows } = book;
+  const { vaultId, inventory, rows, transactionStockMilli } = book;
   const scope = useRef(getAccountIdSync());
-  const view = useMemo(() => inventoryView(inventory, rows), [inventory, rows]);
+  const view = useMemo(
+    () => inventoryView(inventory, rows, transactionStockMilli),
+    [inventory, rows, transactionStockMilli],
+  );
   async function write(commit: (session: SessionSnapshot, vault: string) => Promise<void>) {
     const session = await captureCurrentSession();
     if (
@@ -34,6 +37,7 @@ export function useInventory() {
   }
   return {
     ...view,
+    canAccessTransactions: book.canAccessTransactions,
     vaultId,
     records: inventory,
     ready: book.ready,

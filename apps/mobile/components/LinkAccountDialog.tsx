@@ -41,6 +41,7 @@ import { sharedAccountLinkStatus } from "../lib/tabs/link-status";
 import type { TabLink, TabRecordingMode } from "../lib/tabs/types";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
 import { getCurrentCurrencyCode, getCurrencyLabel } from "../lib/currency";
+import { proCopy } from "../lib/pro-copy";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe } from "../lib/db-tx";
 import { getDiscoveredPersonIds, sendPeopleRequest } from "../lib/people-connections";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "../lib/auth";
@@ -327,7 +328,9 @@ export function LinkAccountDialog(props: {
       }
     } catch (err) {
       if (!active()) return;
-      if (err instanceof TabAuthUnavailableError) {
+      if (err instanceof TabApiError && err.code === "pro_required") {
+        setError(proCopy().metalRequired);
+      } else if (err instanceof TabAuthUnavailableError) {
         props.onDismiss();
         // Let this native Modal disappear before presenting the sign-in route.
         authTimer.current = setTimeout(props.onAuthRequired, 220);

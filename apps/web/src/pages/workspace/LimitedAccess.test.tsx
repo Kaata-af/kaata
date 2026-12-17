@@ -124,6 +124,51 @@ test("the bill editor is scoped to live full-access Kaata settings for owners an
   }
 });
 
+test("only an active owner can grant or revoke income access, including for managers", () => {
+  function render(ledger: WebLedger) {
+    return renderToStaticMarkup(
+      <I18nProvider>
+        <WebVaultSettings
+          vault={{
+            ...ledger,
+            members_count: 3,
+            members: [
+              { account_id: "owner", role: "owner", name: "Owner" },
+              {
+                account_id: "manager",
+                role: "manager",
+                name: "Manager",
+                can_access_transactions: true,
+              },
+              {
+                account_id: "viewer",
+                role: "viewer",
+                name: "Viewer",
+                can_access_transactions: false,
+              },
+            ],
+          }}
+          ledger={ledger}
+          online
+          onClose={() => {}}
+          onTransactionAccess={async () => {}}
+          onRename={async () => {}}
+        />
+      </I18nProvider>,
+    );
+  }
+  const html = render({ ...book, role: "owner" });
+  assert.match(html, /Income &amp; expenses · Manager" checked=""/);
+  assert.match(html, /Income &amp; expenses · Viewer"\/>/);
+  assert.doesNotMatch(html, /Income &amp; expenses · Owner/);
+  for (const role of ["manager", "editor", "clerk", "viewer"] as const)
+    assert.doesNotMatch(render({ ...book, role }), /Income &amp; expenses/);
+  assert.doesNotMatch(
+    render({ ...book, role: "owner", archived_at_ms: 100 }),
+    /Income &amp; expenses/,
+  );
+});
+
 test("customer languages list existing preferences first and keep large books searchable", () => {
   const people = [
     ...Array.from({ length: 30 }, (_, i) => ({

@@ -108,12 +108,14 @@ async function test() {
     assert.equal(pro.usePro().ready, false);
     await tick();
     assert.equal(pro.usePro().active, true);
+    assert.equal(pro.hasGold(), true);
     assert.ok(!("showAds" in pro.usePro()), "membership does not control sponsor placement");
     hold = true;
     const read = pro.refreshPro();
     await tick();
     hold = false;
     account = "account-b";
+    assert.equal(pro.hasGold(), false);
     status = trial;
     identity();
     await tick();
@@ -138,6 +140,7 @@ async function test() {
     status = { ...paid, subscription_expires_at: "2022-01-01T12:00:00Z" };
     await pro.refreshPro();
     assert.equal(pro.usePro().active, false);
+    assert.equal(pro.hasGold(), false);
     account = null;
     identity();
     assert.equal(pro.usePro().active, false);
@@ -147,6 +150,7 @@ async function test() {
     await tick();
     assert.equal(pro.usePro().unavailable, true);
     assert.equal(pro.usePro().active, true, "offline membership belongs to the original account");
+    assert.equal(pro.hasGold(), true);
   } finally {
     stop?.();
   }

@@ -118,6 +118,9 @@ async function checkScreen(locale: keyof typeof titles) {
     hooks.render(() => screen.default());
     const header = nodes(hooks.tree).find((n) => n.type === "Header");
     assert.equal(header?.props.title, titles[locale]);
+    for (const feature of [c.metals, c.stock, c.transfer, c.combined, c.media, c.viewing]) {
+      assert.ok(feature && contains(feature));
+    }
     assert.ok(c.signIn.includes(titles[locale]));
     for (const label of [c.attach, c.extend, c.checked, c.noBilling]) {
       assert.ok(label.includes(titles[locale].split(" ")[1]), label);

@@ -1,7 +1,10 @@
 import type { LocaleCode } from "./i18n";
 
 const en = {
-  title: "Summary",
+  title: "Dashboard",
+  gold: "Kaata Gold",
+  trend: "Collections over time",
+  partial: "Includes only Kaatas where you can see income and expenses.",
   shortcut: "Collected today",
   untaggedToday: "Today’s receipts are unclassified",
   book: "Choose Kaata",
@@ -33,7 +36,10 @@ const en = {
 export const summaryCopy: Record<LocaleCode, typeof en> = {
   en,
   fa: {
-    title: "خلاصه",
+    title: "داشبورد",
+    gold: "کاتا گولد",
+    trend: "روند دریافتی‌ها",
+    partial: "فقط کاتاهایی که به دخل و خرچ آن‌ها دسترسی دارید حساب شده‌اند.",
     shortcut: "دریافتی امروز",
     untaggedToday: "دریافتی امروز بدون نوع پرداخت است",
     book: "انتخاب کاتا",
@@ -62,7 +68,10 @@ export const summaryCopy: Record<LocaleCode, typeof en> = {
     syncing: "در حال تازه‌سازی…",
   },
   ps: {
-    title: "لنډیز",
+    title: "ډشبورډ",
+    gold: "کاټه ګولډ",
+    trend: "د ترلاسه شویو پیسو بهیر",
+    partial: "یوازې هغه کاټاګانې پکې دي چې عاید او لګښتونه یې لیدلی شئ.",
     shortcut: "د نن ترلاسه شوې پیسې",
     untaggedToday: "د نن د تادیاتو ډول نه دی ټاکل شوی",
     book: "کاتا وټاکئ",

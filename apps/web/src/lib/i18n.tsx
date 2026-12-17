@@ -48,7 +48,7 @@ const en = {
   "pricing.eyebrow": "Simple pricing",
   "pricing.title": "Keep your everyday ledger for free.",
   "pricing.body":
-    "Track customers, share tallies and manage inventory for free. You only need Gold to add photos or voice notes to tallies.",
+    "Track customers, share tallies and check each Kaata’s dashboard for free. Gold adds inventory, transfers and a dashboard for all your Kaatas.",
   "pricing.free.badge": "Free forever",
   "pricing.free.name": "Kaata Free",
   "pricing.free.currency": "AFN",
@@ -60,7 +60,7 @@ const en = {
   "pricing.free.item4": "Offline personal ledgers and multiple currencies",
   "pricing.free.item5": "Shared tallies, approvals, notifications and reminders",
   "pricing.free.item6": "PDF / CSV statements and WhatsApp sharing",
-  "pricing.free.item7": "Income, expenses and inventory",
+  "pricing.free.item7": "Income and expenses, plus a dashboard for each Kaata",
   "pricing.free.note":
     "Sign in and connect to the internet for sharing, team access and backups. These are free too.",
   "pricing.free.cta": "Get the free app",
@@ -73,6 +73,10 @@ const en = {
   "pricing.pro.account": "Pay in Afghanis (AFN) through HesabPay.",
   "pricing.pro.item1": "Attach up to 4 photos to each tally",
   "pricing.pro.item2": "Record one voice note of up to 2 minutes per tally",
+  "pricing.pro.item3": "Keep gold and silver accounts",
+  "pricing.pro.item4": "Manage inventory and track stock levels",
+  "pricing.pro.item5": "Transfer between customer accounts",
+  "pricing.pro.item6": "See charts across all your Kaatas in one dashboard",
   "pricing.pro.payment": "Pay in advance for one month or one year. You choose when to renew.",
   "pricing.pro.cta": "View Kaata Gold",
   "pricing.pro.viewing":
@@ -86,7 +90,7 @@ const en = {
     "You can start a personal ledger on your phone without signing up or adding a card. Sign in for free to use Kaata on the web.",
   "pricing.faq.q2": "When would Gold be useful?",
   "pricing.faq.a2":
-    "Use Gold to save a photo of a receipt or record a voice note explaining a payment alongside the tally.",
+    "With Gold you can track stock, keep gold and silver accounts, transfer between customers and compare all your Kaatas. You can also add receipt photos and voice notes to tallies.",
   "pricing.faq.q3": "Will I be charged automatically?",
   "pricing.faq.a3":
     "No. Your ledger stays free. Gold ends when your prepaid period runs out unless you renew it through HesabPay.",
@@ -423,7 +427,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.eyebrow": "قیمت‌گذاری ساده",
   "pricing.title": "حساب‌های روزمره‌تان را رایگان ثبت کنید.",
   "pricing.body":
-    "مشتریان را ثبت کنید، حساب‌ها را شریک بسازید و موجودی را رایگان مدیریت کنید. فقط برای افزودن عکس یا پیام صوتی به ثبت‌ها به گولد نیاز دارید.",
+    "ثبت مشتریان، شریک ساختن حساب‌ها و دیدن داشبورد هر کاتا رایگان است. با گولد می‌توانید موجودی را مدیریت کنید، بین حساب‌ها انتقال دهید و همهٔ کاتاها را یکجا ببینید.",
   "pricing.free.badge": "به همیشه رایگان",
   "pricing.free.name": "کاتا رایگان",
   "pricing.free.currency": "افغانی",
@@ -435,7 +439,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.free.item4": "دفتر حساب شخصی بدون انترنت و چندین واحد پول",
   "pricing.free.item5": "ثبت‌های مشترک، تأییدها، اعلان‌ها و یادآوری‌ها",
   "pricing.free.item6": "صورت‌حساب PDF / CSV و اشتراک‌گذاری در واتساپ",
-  "pricing.free.item7": "دخل و خرچ و موجودی",
+  "pricing.free.item7": "دخل و خرچ و داشبورد جداگانه برای هر کاتا",
   "pricing.free.note":
     "برای اشتراک‌گذاری، دسترسی تیم و نسخۀ پشتیبان، وارد حساب شوید و به انترنت وصل شوید. این امکانات هم رایگان است.",
   "pricing.free.cta": "اپ رایگان را بگیرید",
@@ -448,6 +452,10 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.pro.account": "از طریق حساب‌پی به افغانی پرداخت کنید.",
   "pricing.pro.item1": "افزودن تا ۴ عکس به هر ثبت",
   "pricing.pro.item2": "ضبط یک پیام صوتی تا ۲ دقیقه برای هر ثبت",
+  "pricing.pro.item3": "حساب طلا و نقره",
+  "pricing.pro.item4": "مدیریت موجودی و پیگیری مقدار اجناس",
+  "pricing.pro.item5": "انتقال بین حساب‌های مشتریان",
+  "pricing.pro.item6": "داشبورد یکجا با نمودارهای همهٔ کاتاها",
   "pricing.pro.payment": "هزینۀ یک ماه یا یک سال را پیشاپیش می‌پردازید. زمان تمدید با خودتان است.",
   "pricing.pro.cta": "دیدن کاتا گولد",
   "pricing.pro.viewing":
@@ -461,7 +469,7 @@ const fa: Record<keyof typeof en, string> = {
     "در تلفون می‌توانید دفتر حساب شخصی را بدون ثبت‌نام یا کارت پرداخت شروع کنید. برای استفاده از کاتا در وب، رایگان وارد حساب شوید.",
   "pricing.faq.q2": "گولد چه وقت به کار می‌آید؟",
   "pricing.faq.a2":
-    "با گولد می‌توانید عکس رسید را با هر ثبت نگه دارید یا دربارۀ پرداخت یک پیام صوتی ضبط کنید.",
+    "با گولد می‌توانید موجودی و حساب طلا و نقره را مدیریت کنید، بین حساب‌های مشتریان انتقال دهید و همهٔ کاتاها را مقایسه کنید. عکس رسید و پیام صوتی را هم می‌توانید به ثبت‌ها بیفزایید.",
   "pricing.faq.q3": "آیا به‌طور خودکار از من پول گرفته می‌شود؟",
   "pricing.faq.a3":
     "نخیر. دفتر حساب شما رایگان می‌ماند. اشتراک گولد در پایان دوره به‌طور خودکار تمدید نمی‌شود. هر وقت خواستید، آن را از طریق حساب‌پی تمدید کنید.",
@@ -793,7 +801,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.eyebrow": "ساده بیې",
   "pricing.title": "خپل ورځني حسابونه وړیا ثبت کړئ.",
   "pricing.body":
-    "پېرودونکي ثبت کړئ، راکړې ورکړې شریکې کړئ او د توکو حساب وړیا وساتئ. یوازې د انځورونو یا غږیزو پیغامونو د زیاتولو لپاره ګولډ ته اړتیا لرئ.",
+    "پېرودونکي ثبت کړئ، راکړې ورکړې شریکې کړئ او د هرې کاټا ډشبورډ وړیا وګورئ. په ګولډ کې د توکو حساب، د حسابونو ترمنځ لېږد او د ټولو کاټاګانو ګډ ډشبورډ هم شته.",
   "pricing.free.badge": "د تل لپاره وړیا",
   "pricing.free.name": "وړیا کاټا",
   "pricing.free.currency": "افغانۍ",
@@ -805,7 +813,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.free.item4": "بې انټرنېټه شخصي حساب کتاب او بېلابېلې پیسې",
   "pricing.free.item5": "ګډې راکړې ورکړې، تاییدونه، خبرتیاوې او یادونې",
   "pricing.free.item6": "د PDF / CSV حساب پاڼې او په واټس‌اپ کې شریکول",
-  "pricing.free.item7": "د عاید، لګښتونو او توکو حساب",
+  "pricing.free.item7": "عاید او لګښتونه او د هرې کاټا جلا ډشبورډ",
   "pricing.free.note":
     "د شریکولو، د ټیم د لاسرسي او بیک‌اپ لپاره خپل حساب ته ننوځئ او انټرنېټ سره ونښلئ. دا هم وړیا دي.",
   "pricing.free.cta": "وړیا اپ ترلاسه کړئ",
@@ -818,6 +826,10 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.pro.account": "د حساب‌پي له لارې په افغانیو پیسې ورکړئ.",
   "pricing.pro.item1": "له هرې راکړې ورکړې سره تر ۴ انځورونو پورې نښلول",
   "pricing.pro.item2": "د هرې راکړې ورکړې لپاره تر ۲ دقیقو پورې یو غږیز پیغام ثبتول",
+  "pricing.pro.item3": "د سرو او سپینو زرو حساب",
+  "pricing.pro.item4": "د توکو د موجودۍ او کچې څارنه",
+  "pricing.pro.item5": "د پېرودونکو د حسابونو ترمنځ لېږد",
+  "pricing.pro.item6": "د ټولو کاټاګانو چارټونه په یوه ګډ ډشبورډ کې",
   "pricing.pro.payment":
     "د یوې میاشتې یا یوه کال پیسې مخکې ورکوئ. د ګډون د نوي کولو وخت پخپله ټاکئ.",
   "pricing.pro.cta": "کاټه ګولډ وګورئ",
@@ -832,7 +844,7 @@ const ps: Record<keyof typeof en, string> = {
     "په موبایل کې له نوم لیکنې یا د پیسو له کارت پرته شخصي حساب کتاب پیلولی شئ. په وېب کې د کاټا کارولو لپاره وړیا خپل حساب ته ننوځئ.",
   "pricing.faq.q2": "ګولډ به څه وخت ګټور وي؟",
   "pricing.faq.a2":
-    "په ګولډ کې د هرې راکړې ورکړې ترڅنګ د رسید انځور ساتلی شئ یا د تادیې په اړه غږیز پیغام ثبتولی شئ.",
+    "په ګولډ کې د توکو، سرو او سپینو زرو حساب ساتلی شئ، د پېرودونکو د حسابونو ترمنځ لېږد کولی شئ او ټولې کاټاګانې پرتله کولی شئ. د رسید انځور او غږیز پیغام هم ورزیاتولی شئ.",
   "pricing.faq.q3": "ایا په خپله به رانه پیسې واخیستل شي؟",
   "pricing.faq.a3":
     "نه. د حساب کتاب مو وړیا پاتې کېږي. د ګولډ ګډون د مودې په پای کې په اتومات ډول نه نوي کېږي. هر وخت چې وغواړئ، د حساب‌پي له لارې یې نوی کړئ.",

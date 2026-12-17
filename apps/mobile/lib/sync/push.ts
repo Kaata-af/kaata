@@ -544,17 +544,17 @@ async function pushBatch(
             "transfer_conflict",
             "invalid_transfer",
             "shared_tally_required",
+            "pro_required",
           ].includes(r.reason);
         if (refusedPair) {
-          // The second customer may have been shared or archived on a
-          // different phone. Reverse both projections in this same transaction.
+          // The customer could have been shared or Gold may have expired
+          // offline. Reverse both projections in this same transaction.
           const { revertRefusedClerkTally } = await import("../credit-admission");
           await revertRefusedClerkTally(db, r.event_id, r.reason, now);
         }
         if (refusedPair || r.reason === "shared_tally_required") {
-          // The original signed intent remains on this device. It must never
-          // be retried as a private transfer into an account shared by both
-          // parties, nor silently converted into a shared acknowledgement.
+          // The original signed intent remains on this device. A refused
+          // transfer must not silently move money after a later renewal.
           await db.runAsync(
             "UPDATE event_log SET rejected_at=?,last_reject_reason=? WHERE event_id=?",
             now,
@@ -666,7 +666,9 @@ async function pushBatch(
         // and is accepted. Same treatment for insufficient_role on our OWN
         // pre-binding edits, which is the post-restore account/owner-key drift, not
         // a real authorization failure; a permanent drop there is silent data loss.
-        if (r.reason === "unauthored_pre_binding" || r.reason === "insufficient_role") {
+        // Ordinary metal events (including settings) may predate the change
+        // to Gold. Keep the signed original for retry after renewal.
+        if (["unauthored_pre_binding", "insufficient_role", "pro_required"].includes(r.reason)) {
           // Surface insufficient_role to the scheduler (soft failure, lands in
           // the App-health report) — a vault rejected every cycle must not look
           // identical to a healthy one.
@@ -754,6 +756,16 @@ async function pushBatch(
     !!pairId &&
     rejectedList.length > 0 &&
     !["future_hlc", "seq_conflict"].includes(rejectedList[0].reason);
+  if (!pairId && rejectedList.length && rejectedList.every((row) => row.reason === "pro_required")) {
+    // These rows now have a backoff deadline. A full batch of blocked
+    // metal entries must leave room for later cash entries and transfers.
+    const deferred = new Set(rejectedList.map((row) => row.event_id));
+    continueDrain =
+      (rows.length === MAX_BATCH_SIZE || firstTransfer > 0) &&
+      rows.every(({ event_id }) =>
+        deferred.has(event_id) || acceptedSet.has(event_id) || duplicatesSet.has(event_id),
+      );
+  }
   if (fullyAcked) {
     // A fully-acked BATCH no longer implies a fully-acked OUTBOX: migration
     // 022's backoff gate excludes reject-backoff rows from the batch SELECT,

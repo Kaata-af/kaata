@@ -3,7 +3,8 @@ import { useI18n } from "../../lib/i18n";
 import { useToast } from "../../components/Toast";
 import { formatQuantity, type InventoryRecord, type Product } from "../../lib/mobile-domain";
 import type { WebLedger } from "../../lib/web-ledger";
-import { transactionAccess } from "../../lib/web-transactions";
+import { limitedWebBook } from "../../lib/web-visibility";
+import { bookToolAccess } from "../../lib/web-transactions";
 import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
@@ -34,9 +35,9 @@ export function Inventory({
   const [filter, setFilter] = useState<Filter>("active");
   const [limit, setLimit] = useState(50);
   const [editor, setEditor] = useState<ProductEditor | null>(null);
-  const allowed = transactionAccess(ledger, []).visible;
+  const allowed = ledger.archived_at_ms == null && !limitedWebBook(ledger);
   const inventory = useInventory(ledger.vault_id, allowed && online, refreshVersion);
-  const access = transactionAccess(ledger, inventory.permissions);
+  const access = bookToolAccess(ledger, inventory.permissions, inventory.gold);
   const canManage = access.amend && canWrite && !inventory.failed && online;
   const products = useMemo(
     () =>
@@ -69,7 +70,7 @@ export function Inventory({
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
-  if (!allowed) return null;
+  if (!access.visible) return null;
   return (
     <section className="inventory" aria-labelledby="inventory-heading">
       <header className="inventory-heading">

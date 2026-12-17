@@ -2,6 +2,8 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { CURRENCIES, DEFAULT_CURRENCY, getCurrencyName } from "./currency";
 import { MAX_ENABLED_CURRENCIES } from "./currency-settings";
 import { getLocale } from "./i18n";
+import { hasGold } from "./pro";
+import { isMetal } from "./receipt-method";
 
 type Selection = { currency: string; enabledCurrencies: string[] };
 type Draft = Selection & { session: symbol };
@@ -36,10 +38,8 @@ export function useInitialCurrencies(canEdit: () => boolean) {
   const preset = useCallback(
     (codes: readonly string[]) => {
       if (!canPreset()) return;
-      const enabledCurrencies = [...new Set(codes.filter((code) => supported.has(code)))].slice(
-        0,
-        MAX_ENABLED_CURRENCIES,
-      );
+      const allowed = codes.filter((code) => supported.has(code) && (!isMetal(code) || hasGold()));
+      const enabledCurrencies = [...new Set(allowed)].slice(0, MAX_ENABLED_CURRENCIES);
       const currency = enabledCurrencies[0];
       if (!currency) return;
       commit({ currency, enabledCurrencies });

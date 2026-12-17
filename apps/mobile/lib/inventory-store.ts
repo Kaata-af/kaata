@@ -27,6 +27,7 @@ import {
   type InventoryState,
 } from "./inventory-state";
 import { bookAccess, markBackupChange, withBookStore, type Access } from "./transaction-store";
+import { hasGold } from "./pro";
 
 export type TallyInventory = { stock: StockLine[]; original?: InventoryRow };
 type Kind = InventoryRecord["kind"];
@@ -107,6 +108,7 @@ export async function readTallyStock(vault: string, kind: "private" | "shared", 
 }
 
 export async function readInventoryRows(db: SQLiteTx, vault: string, owner: string) {
+  if (!hasGold()) return [];
   const records: InventoryRow[] = [];
   for (const row of await db.getAllAsync<Source>(sourceQuery + " ORDER BY i.rowid DESC", vault)) {
     if (row.removed) continue;
@@ -145,6 +147,7 @@ async function saveInTx(
   original?: InventoryRow,
   eventId?: string,
 ) {
+  if (!hasGold()) throw new Error("pro_required");
   const state = await find(db, vault, input.kind, id);
   assertInventoryOriginal(state, caps.owner, original);
   const next = inventoryRecord(
@@ -270,6 +273,7 @@ export function resolveInventory(
   discard: boolean,
 ) {
   return withBookStore(session, vault, "write", async (db, caps) => {
+    if (!hasGold()) throw new Error("pro_required");
     const state = await find(db, vault, row.kind, row.id);
     assertInventoryOriginal(state, caps.owner, row);
     if (!state.pending || !state.problem) throw new Error("Inventory changed");

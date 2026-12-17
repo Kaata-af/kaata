@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
+import { isMetal } from "../../lib/mobile-domain";
+import { GoldLink, refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
@@ -70,7 +72,13 @@ export function TransactionDialog({
   const [conflict, setConflict] = useState(false);
   const stale =
     conflict || !!(row && row.revision !== records.get(row.id)?.revision && !retry && !busy);
-  const currencies = [...new Set(row ? [row.currency, ...enabled] : enabled)];
+  const gold = useContext(WebProAccess) === "active";
+  const currencies = [...new Set(row ? [row.currency, ...enabled] : enabled)].filter(
+    (code) => gold || !isMetal(code) || code === currency,
+  );
+  const needsGold =
+    !gold &&
+    (deleting ? !!row?.stock?.length : isMetal(currency) || (!!row && isMetal(row.currency)));
   const disabled = !canWrite || stale || busy;
   const locked = disabled || !!retry;
   const stock = useStockPicker({
@@ -104,7 +112,7 @@ export function TransactionDialog({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (disabled || sending.current) return;
+    if (disabled || sending.current || needsGold) return;
     if (!deleting && !retry && stock.invalid) return setError(inventoryCopy[lang].invalid);
     const normalized = amountInput(amount);
     if (!normalized) return setError(c.amountInvalid);
@@ -142,7 +150,10 @@ export function TransactionDialog({
     } catch (cause) {
       if (controller.signal.aborted) return;
       const status = cause instanceof WebApiError ? cause.status : 0;
-      if (status === 409) {
+      if (cause instanceof WebApiError && cause.code === "pro_required") {
+        setError(c.goldRequired);
+        refreshWebProDisplays();
+      } else if (status === 409) {
         setConflict(true);
         onRefresh();
       } else if (status === 401 || status === 403) {
@@ -289,6 +300,7 @@ export function TransactionDialog({
             </label>
           </fieldset>
         )}
+        {needsGold && <GoldLink />}
         {(stale || error || !canWrite) && (
           <p role="alert" className="workspace-form-error">
             {stale ? t.stale : error || c.saveError}
@@ -302,7 +314,7 @@ export function TransactionDialog({
             <button
               type="submit"
               className={`workspace-button ${deleting ? "danger" : "primary"}`}
-              disabled={disabled}
+              disabled={disabled || needsGold}
             >
               {busy ? c.saving : retry ? c.retry : deleting ? c.delete : c.save}
             </button>

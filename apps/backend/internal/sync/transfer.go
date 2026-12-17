@@ -3,11 +3,13 @@ package sync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/credit"
+	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/tabstate"
 )
 
@@ -152,6 +154,11 @@ func prepareTransfer(ctx context.Context, tx pgx.Tx, in PushInput, role string, 
 	}
 	if !CheckEventPermissionByRole(role, EventEntryCreated) {
 		return rejectTransfer(in, high, RejectedEvent{Reason: "insufficient_role", CurrentRole: role, RequiredRole: RequiredRoleFor(EventEntryCreated)}), nil
+	}
+	if err := gold.Require(ctx, tx, in.AccountID); errors.Is(err, gold.ErrRequired) {
+		return refuse(gold.RequiredCode)
+	} else if err != nil {
+		return nil, err
 	}
 	if scopes[legs[0].RelationshipID] || scopes[legs[1].RelationshipID] {
 		return refuse(rejectTransferPrivate)

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { WEB_ROUTES } from "../../lib/web-routes";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../lib/i18n";
 import { createWebLive, type WebLiveState } from "../../lib/web-live";
@@ -29,7 +31,7 @@ import {
   renameWebVault,
   updateWebBillSettings,
   type WebLedger,
-  type WebVault,
+  type WebPerson,
 } from "../../lib/web-ledger";
 import { workspaceCopy, type WorkspaceCopy } from "./copy";
 import { CreditPanel } from "./CreditPanel";
@@ -44,13 +46,20 @@ import { BalanceOverview } from "./BalanceOverview";
 import { Transactions } from "./Transactions";
 import { TransferDialog } from "./TransferDialog";
 import { Inventory } from "./Inventory";
+import { InventoryTransactionAccess } from "./use-inventory";
+import { Dashboard } from "./Dashboard";
 import { inventoryCopy } from "./inventory-copy";
 import { PeoplePane } from "./PeoplePane";
 import { PersonPane } from "./PersonPane";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { mutationError, WorkspaceModal, type Modal } from "./WorkspaceModal";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
-import { canRenameWebVault, renameLegacyWebVault } from "../../lib/web-vault-settings";
+import {
+  canRenameWebVault,
+  renameLegacyWebVault,
+  setTransactionPermission,
+  type WebVaultSettingsBook,
+} from "../../lib/web-vault-settings";
 import { clearSharedInvitation, pendingSharedInvitation } from "../../lib/web-shared-invite";
 import {
   balanceMap,
@@ -73,10 +82,15 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     lang
   ];
   const toast = useToast();
+  const navigate = useNavigate();
   const { access: proAccess } = useWebProStatus(session);
-  const [vaults, setVaults] = useState<WebVault[]>([]);
+  const gold = proAccess === "active";
+  const [vaults, setVaults] = useState<WebVaultSettingsBook[]>([]);
+  const [grantsFresh, setGrantsFresh] = useState(false);
   const [vaultID, setVaultID] = useState("");
-  const [section, setSection] = useState<"ledger" | "transactions" | "inventory">("ledger");
+  const [section, setSection] = useState<"ledger" | "transactions" | "inventory" | "dashboard">(
+    "ledger",
+  );
   const [loadedLedger, setLedger] = useState<WebLedger | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<BalanceFilter>("all");
@@ -84,7 +98,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const [groupFilter, setGroupFilter] = useState("");
   const [archivedPeople, setArchivedPeople] = useState(false);
   const [toolsDialog, setToolsDialog] = useState<
-    "groups" | "assign-group" | "vault-settings" | "transfer" | "customer-transfer" | null
+    "groups" | "assign-group" | "vault-settings" | "customer-transfer" | null
   >(null);
   const [personID, setPersonID] = useState<string | null>(null);
   const personTrigger = useRef<HTMLButtonElement | null>(null);
@@ -118,10 +132,20 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const limited = limitedWebBook(selectedVault);
   const hideTotals = hideWebTotals(selectedVault);
   const ledger = scopeChanged || (limited && !online) ? null : loadedLedger;
-  const transactionAccessAllowed = !!ledger && !limited && transactionAccess(ledger, []).visible;
+  const fullBook =
+    !!ledger &&
+    !!selectedVault &&
+    !limited &&
+    ledger.archived_at_ms == null &&
+    selectedVault.archived_at_ms == null;
+  const transactionAccessAllowed =
+    fullBook &&
+    (selectedVault.role === "owner" || (online && grantsFresh)) &&
+    transactionAccess(selectedVault, []).visible;
   const showTransactions = transactionAccessAllowed && section === "transactions";
-  const showInventory = transactionAccessAllowed && section === "inventory";
-  const showLedger = !showTransactions && !showInventory;
+  const showInventory = fullBook && gold && section === "inventory";
+  const showDashboard = fullBook && section === "dashboard";
+  const showLedger = !showTransactions && !showInventory && !showDashboard;
 
   const selectVault = useCallback((id: string, background = false) => {
     if (id === activeVault.current) return;
@@ -160,6 +184,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
         const books = await listWebVaults();
         if (version !== booksVersion.current) return;
         setVaults(books);
+        setGrantsFresh(navigator.onLine);
         const target = preferred || activeVault.current || session.default_vault_id;
         const next =
           books.find((book) => book.vault_id === target) ??
@@ -174,6 +199,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           setErrorCode("");
         } else if (!background && !changed) setLoading(false);
       } catch {
+        if (version === booksVersion.current) setGrantsFresh(false);
         if (!background && version === booksVersion.current) {
           setError(true);
           setLoading(false);
@@ -263,7 +289,10 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     setRefreshing(false);
   }, [limited, online]);
   useEffect(() => {
-    const connection = () => setOnline(navigator.onLine);
+    const connection = () => {
+      if (!navigator.onLine) setGrantsFresh(false);
+      setOnline(navigator.onLine);
+    };
     window.addEventListener("online", connection);
     window.addEventListener("offline", connection);
     return () => {
@@ -358,6 +387,20 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const allowNewPerson = !!ledger && canCreateInWebBook(ledger, "person.add");
   const allowNewEntry = !!ledger && canCreateInWebBook(ledger, "entry.create");
   const allowTransfer = !!ledger && canWebTransfer(ledger);
+  const onTransactionDenied = useCallback(() => {
+    setGrantsFresh(false);
+    automaticRefresh.current?.request();
+  }, []);
+  function openTransfer(customer: WebPerson) {
+    if (!allowTransfer || !canWrite || !isTransferAccount(customer)) return;
+    if (!gold) return void navigate(WEB_ROUTES.subscription);
+    setPersonID(customer.relationship_id);
+    setToolsDialog("customer-transfer");
+  }
+  useEffect(() => {
+    if (!gold && toolsDialog === "customer-transfer") setToolsDialog(null);
+    if (!gold && section === "inventory") setSection("ledger");
+  }, [gold, toolsDialog, section]);
   const canWritePerson =
     canWrite &&
     allowNewEntry &&
@@ -465,23 +508,20 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const workspace = (
     <div className="workspace" dir={lang === "en" ? "ltr" : "rtl"}>
       <WorkspaceSidebar
-        transfer={
-          allowTransfer
-            ? { disabled: !canWrite, onOpen: () => setToolsDialog("transfer") }
-            : undefined
+        onLedger={() => setSection("ledger")}
+        dashboard={
+          fullBook ? { active: showDashboard, onOpen: () => setSection("dashboard") } : undefined
         }
         transactions={
           transactionAccessAllowed
             ? {
                 active: showTransactions,
-                onChange: (active) => setSection(active ? "transactions" : "ledger"),
+                onOpen: () => setSection("transactions"),
               }
             : undefined
         }
         inventory={
-          transactionAccessAllowed
-            ? { active: showInventory, onOpen: () => setSection("inventory") }
-            : undefined
+          fullBook ? { active: showInventory, onOpen: () => setSection("inventory") } : undefined
         }
         user={session.user}
         vaults={vaults}
@@ -580,8 +620,10 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               disabled={refreshing || !online}
               onClick={() => {
                 refreshWebProDisplays();
-                if (vaultID) void refresh(vaultID);
-                else void loadVaults();
+                if (vaultID) {
+                  void loadVaults(undefined, true);
+                  void refresh(vaultID);
+                } else void loadVaults();
               }}
             >
               <Icon name="refresh" />
@@ -664,9 +706,17 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               </button>
             )}
           </Empty>
+        ) : showDashboard ? (
+          <Dashboard
+            key={selectedScope}
+            ledger={ledger}
+            vaults={vaults}
+            gold={gold}
+            online={online}
+          />
         ) : showInventory ? (
           <Inventory
-            key={selectedScope}
+            key={selectedScope + transactionAccessAllowed}
             ledger={ledger}
             online={online}
             canWrite={canWrite}
@@ -676,6 +726,8 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           <Transactions
             key={selectedScope}
             ledger={ledger}
+            vault={selectedVault}
+            onDenied={onTransactionDenied}
             session={session}
             online={online}
             canWrite={canWrite}
@@ -713,6 +765,9 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                   setQuery("");
                 }}
                 onSelect={selectPerson}
+                transfer={
+                  allowTransfer ? { gold, disabled: !canWrite, onOpen: openTransfer } : undefined
+                }
               />
               {person ? (
                 <PersonPane
@@ -739,7 +794,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                   onNewEntry={(direction) => setModal({ kind: "entry", person, direction })}
                   onTransfer={
                     allowTransfer && isTransferAccount(person)
-                      ? () => setToolsDialog("customer-transfer")
+                      ? () => openTransfer(person)
                       : undefined
                   }
                   onOpenPeer={selectPerson}
@@ -819,6 +874,34 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           vault={selectedVault}
           ledger={ledger}
           online={online && !error && !pending}
+          onTransactionAccess={async (accountID, allowed) => {
+            if (
+              !canConfigure ||
+              ledger.role !== "owner" ||
+              activeVault.current !== ledger.vault_id ||
+              !isSameWebSession(getWebSession(), session)
+            )
+              throw new Error("Permission unavailable");
+            try {
+              await setTransactionPermission(ledger.vault_id, accountID, allowed);
+              setVaults((books) =>
+                books.map((book) =>
+                  book.vault_id === ledger.vault_id && book.role === "owner" && book.members
+                    ? {
+                        ...book,
+                        members: book.members.map((member) =>
+                          member.account_id === accountID
+                            ? { ...member, can_access_transactions: allowed }
+                            : member,
+                        ),
+                      }
+                    : book,
+                ),
+              );
+            } finally {
+              if (activeVault.current === ledger.vault_id) await loadVaults(undefined, true);
+            }
+          }}
           onSaveBills={
             canConfigure
               ? async (value) => {
@@ -893,12 +976,15 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           />
         )}
       {ledger &&
+        gold &&
         allowTransfer &&
-        (toolsDialog === "transfer" || toolsDialog === "customer-transfer") && (
+        person &&
+        isTransferAccount(person) &&
+        toolsDialog === "customer-transfer" && (
           <TransferDialog
             key={ledger.vault_id}
             ledger={ledger}
-            initialFrom={toolsDialog === "customer-transfer" ? person : null}
+            initialFrom={person}
             canWrite={canWrite}
             onRefresh={refreshCurrentLedger}
             onClose={(saved) => {
@@ -942,7 +1028,15 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
       )}
     </div>
   );
-  return <WebProAccess.Provider value={proAccess}>{workspace}</WebProAccess.Provider>;
+  return (
+    <WebProAccess.Provider value={proAccess}>
+      <InventoryTransactionAccess.Provider
+        value={transactionAccessAllowed ? selectedVault.role : null}
+      >
+        {workspace}
+      </InventoryTransactionAccess.Provider>
+    </WebProAccess.Provider>
+  );
 }
 
 function SignOutDialog({

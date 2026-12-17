@@ -1,5 +1,11 @@
-import { getWebSession, isSameWebSession, webRequest, type WebSession } from "./web-auth";
-import type { WebLedger } from "./web-ledger";
+import {
+  getWebSession,
+  isSameWebSession,
+  WebApiError,
+  webRequest,
+  type WebSession,
+} from "./web-auth";
+import type { WebVault } from "./web-ledger";
 import { limitedWebBook } from "./web-visibility";
 import {
   transactionInput,
@@ -14,17 +20,30 @@ export type TransactionKind = TransactionInput["kind"];
 export type Transaction = TransactionRecord;
 export type TransactionChange = Omit<Transaction, "revision"> & { base_revision: number };
 type TransactionPage = {
+  can_access_transactions?: boolean;
   transactions: Transaction[];
   has_more: boolean;
   permissions: string[];
 };
 type Context = { session: WebSession; vaultID: string; signal: AbortSignal };
 
-export function transactionAccess(
-  ledger: Pick<WebLedger, "vault_id" | "role" | "archived_at_ms" | "visibility">,
-  permissions: readonly string[],
-) {
-  const visible = ledger.archived_at_ms == null && !limitedWebBook(ledger);
+type Book = Pick<
+  WebVault,
+  "vault_id" | "role" | "archived_at_ms" | "visibility" | "can_access_transactions"
+>;
+
+export function transactionAccess(book: Book, permissions: readonly string[]) {
+  return bookToolAccess(
+    book,
+    permissions,
+    book.can_access_transactions === true ||
+      (book.role === "owner" && book.can_access_transactions == null),
+  );
+}
+
+// Inventory follows the same write permissions, independently of access to income and expenses.
+export function bookToolAccess(ledger: Book, permissions: readonly string[], granted: boolean) {
+  const visible = granted && ledger.archived_at_ms == null && !limitedWebBook(ledger);
   const editor = visible && ["editor", "manager", "owner"].includes(ledger.role);
   return {
     visible,
@@ -50,13 +69,17 @@ function route(ctx: Context) {
 
 // Only advance the read cursor after all pages succeed. A PUT may have a
 // higher revision than unread changes from other devices, so it never advances it.
-export async function readTransactions(ctx: Context, after: number) {
+export async function readTransactions(ctx: Context, after: number, owner = false) {
   const rows: Transaction[] = [];
   for (;;) {
     const page = await webRequest<TransactionPage>(`${route(ctx)}?after=${after}`, {
       signal: ctx.signal,
     });
     route(ctx);
+    // During a rolling deployment a member must never accept a response from
+    // a server that predates per-member grants, even after a newer listing.
+    if (page.can_access_transactions !== true && !(owner && page.can_access_transactions == null))
+      throw new WebApiError("Transaction permission required.", 403, "transaction_forbidden");
     if (
       !Array.isArray(page.transactions) ||
       !Array.isArray(page.permissions) ||

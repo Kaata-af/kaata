@@ -6,7 +6,7 @@ export function proCopy() {
     locale === "fa" ? fa : locale === "ps" ? ps : en;
   return {
     title: tr("Kaata Gold", "کاتا گولد", "کاټه ګولډ"),
-    hint: tr("Photos and voice notes", "عکس و پیام صوتی", "انځورونه او غږیز یادښتونه"),
+    hint: tr("Inventory, transfers and more", "موجودی، انتقال و امکانات بیشتر", "توکي، لېږد او نور"),
     manage: tr("Manage your membership", "مدیریت اشتراک", "خپل ګډون اداره کړئ"),
     attach: tr("Photos & voice notes · Gold", "عکس و پیام صوتی · گولد", "انځور او غږیز یادښت · ګولډ"),
     active: tr("Active until", "فعال تا", "تر دې نېټې فعال دی"),
@@ -15,15 +15,41 @@ export function proCopy() {
       "یک اشتراک برای تمام دستگاه‌های‌تان",
       "ستاسو د ټولو وسیلو لپاره یو ګډون",
     ),
+    metals: tr(
+      "Keep gold and silver accounts",
+      "حساب طلا و نقره را ثبت کنید",
+      "د سرو او سپینو زرو حسابونه وساتئ",
+    ),
+    stock: tr("Track products and stock", "اجناس و موجودی را پیگیری کنید", "توکي او زېرمه وڅارئ"),
+    transfer: tr(
+      "Transfer balances between customers",
+      "بیلانس را بین مشتریان انتقال دهید",
+      "د پېرودونکو ترمنځ بیلانس ولېږدوئ",
+    ),
+    combined: tr(
+      "See charts for all your Kaatas together",
+      "نمودارهای همهٔ کاتاها را یکجا ببینید",
+      "د ټولو کاټو چارټونه یوځای وګورئ",
+    ),
+    metalRequired: tr(
+      "Gold and silver accounts require Kaata Gold.",
+      "برای حساب طلا و نقره به کاتا گولد نیاز دارید.",
+      "د سرو او سپینو زرو د حساب لپاره کاټه ګولډ ته اړتیا ده.",
+    ),
+    stockRequired: tr(
+      "Changing stock requires Kaata Gold.",
+      "برای تغییر موجودی به کاتا گولد نیاز دارید.",
+      "د زېرمې د بدلون لپاره کاټه ګولډ ته اړتیا ده.",
+    ),
     media: tr(
       "Attach photos and voice notes to tallies",
       "به حساب‌ها عکس و پیام صوتی اضافه کنید",
       "حسابونو ته انځورونه او غږیز یادښتونه ورزیات کړئ",
     ),
     viewing: tr(
-      "Anyone with access to a tally can open its attachments for free.",
-      "اگر به یک ثبت دسترسی دارید، برای باز کردن پیوست‌های آن به اشتراک گولد نیاز ندارید.",
-      "که ثبت لیدلی شئ، د شته ضمیمو د پرانیستلو لپاره د ګولډ ګډون ته اړتیا نشته.",
+      "The dashboard for each Kaata, income and expenses, and opening existing attachments are free. Your access depends on the owner’s permissions.",
+      "داشبورد هر کاتا، دخل و خرچ و باز کردن پیوست‌های قبلی رایگان است. دسترسی شما به اجازهٔ مالک بستگی دارد.",
+      "د هرې کاټې ډشبورډ، عاید او لګښت او د شته ضمیمو پرانیستل وړیا دي. ستاسو لاسرسی د مالک په اجازې پورې تړلی دی.",
     ),
     signIn: tr(
       "Sign in to use Kaata Gold",

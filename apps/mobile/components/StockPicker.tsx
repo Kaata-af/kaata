@@ -14,6 +14,8 @@ import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
+import { usePro } from "../lib/pro";
+import { proCopy } from "../lib/pro-copy";
 import { inventoryCopy } from "../lib/inventory-copy";
 import {
   formatQuantity,
@@ -70,6 +72,7 @@ type Props = {
 };
 
 export function useStockSelection(props: Props) {
+  const { active: gold } = usePro();
   const inventory = useInventory();
   const [draft, setDraft] = useState<Picked | null>(null);
   const selection = draft?.key === props.scope ? draft : null;
@@ -93,9 +96,10 @@ export function useStockSelection(props: Props) {
   const invalid =
     currencyChanged ||
     (lines.length > 0 && props.direction === null) ||
-    (dirty && (inventory.unavailable || !inventory.ready));
+    (dirty && (!gold || inventory.unavailable || !inventory.ready));
   return {
     ...props,
+    gold,
     inventory,
     original,
     lines,
@@ -103,6 +107,7 @@ export function useStockSelection(props: Props) {
     currencyChanged,
     dirty,
     invalid,
+    reset: () => setDraft(null),
     apply: (stock: StockLine[]) =>
       setDraft({ key: props.scope, original, lines: stock, currency: props.currency }),
   };
@@ -161,6 +166,25 @@ export function StockPicker({
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const copy = inventoryCopy[getLocale()];
+  if (!selection.gold) {
+    if (!selection.dirty && !lines.length) return null;
+    return (
+      <View style={[s.banner, s.gap]}>
+        {!!lines.length && (
+          <StockSummary items={lines} products={[]} currency={selection.oldCurrency} />
+        )}
+        <Text style={[s.hint, dir]}>{proCopy().stockRequired}</Text>
+        {selection.dirty && (
+          <Button
+            label={t("common.cancel")}
+            variant="secondary"
+            onPress={selection.reset}
+            disabled={disabled}
+          />
+        )}
+      </View>
+    );
+  }
   if (inventory.unavailable || (!direction && !lines.length)) return null;
   if (!inventory.ready)
     return inventory.failed ? (

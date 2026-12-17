@@ -13,7 +13,7 @@ export type WebProPlan = {
   duration_months: 1 | 12;
 };
 export type WebProStatus = {
-  // These legacy API values mean the ledger is free. Only new uploads need Gold.
+  // These legacy API values mean the ledger is free. Gold requires an active subscription.
   status: "trial" | "active";
   access: "trial_open";
   subscription_expires_at: string | null;

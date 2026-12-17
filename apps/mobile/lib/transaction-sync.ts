@@ -1,6 +1,8 @@
 import { getBackendUrl } from "./api";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "./auth";
 import { getDb, isLimitedVault } from "./db-tx";
+import { hasGold } from "./pro";
+import { beginTransactionCheck, setTransactionAccess } from "./transaction-access";
 import { transactionRecord, transactionUUID, type TransactionRecord } from "./transaction-model";
 import { inventoryRecord, type InventoryRecord } from "./inventory-model";
 import {
@@ -10,10 +12,12 @@ import {
   rejectInventory,
 } from "./inventory-store";
 import {
-  denyTransactionAccess,
+  setBookDenied,
   nextTransaction,
   receiveTransactions,
   rejectTransaction,
+  saveTransactionStock,
+  TransactionAccessError,
   transactionCursor,
 } from "./transaction-store";
 
@@ -75,13 +79,22 @@ async function request(
 async function pull(session: SessionSnapshot, vault: string) {
   let after = await transactionCursor(session, vault);
   for (;;) {
+    const check = beginTransactionCheck();
     let page;
     try {
       page = await request(session, vault, "?after=" + after);
     } catch (err) {
-      if (err instanceof ResponseError && err.status === 403 && err.code !== "vault_unknown") {
-        await denyTransactionAccess(session, vault);
+      if (err instanceof ResponseError && (err.status === 401 || err.status === 403)) {
+        if (err.code === "vault_unknown") throw err;
+        await applyForCurrentSession(session, async () =>
+          setTransactionAccess(session, vault, check, false, false),
+        );
+        // A book can be fully readable without permission to read the cashbook.
+        if (err.status === 401) throw err;
+        const fullSeat = err.code === "transaction_forbidden";
+        await setBookDenied(session, vault, !fullSeat);
         notifyTransactions(vault);
+        if (fullSeat) return false;
       }
       throw err;
     }
@@ -103,8 +116,25 @@ async function pull(session: SessionSnapshot, vault: string) {
       after = row.revision;
       records.push(row);
     }
-    await receiveTransactions(session, vault, records, page.permissions);
-    if (!page.has_more) return;
+    try {
+      const owner = await receiveTransactions(
+        session,
+        vault,
+        records,
+        page.permissions,
+        page.can_access_transactions,
+      );
+      await applyForCurrentSession(session, async () =>
+        setTransactionAccess(session, vault, check, true, owner),
+      );
+    } catch (error) {
+      if (error instanceof TransactionAccessError)
+        await applyForCurrentSession(session, async () =>
+          setTransactionAccess(session, vault, check, false, false),
+        );
+      throw error;
+    }
+    if (!page.has_more) return true;
   }
 }
 
@@ -127,6 +157,9 @@ async function pullInventory(session: SessionSnapshot, vault: string) {
       records.push(row);
     }
     await receiveInventory(session, vault, records, true);
+    if (!page.has_more && page.transaction_stock_milli !== undefined) {
+      await saveTransactionStock(session, vault, page.transaction_stock_milli);
+    }
     if (!page.has_more) return;
   }
 }
@@ -158,6 +191,7 @@ async function exchangeInventory(session: SessionSnapshot, vault: string) {
       await receiveInventory(session, vault, [saved], false);
     } catch (err) {
       if (!(err instanceof ResponseError)) throw err;
+      if (err.status === 403 && err.code === "pro_required") throw err;
       // A credit decision or a shared append can finish on a different sync
       // tick. Never let one missing parent starve another product or sale.
       if (
@@ -181,20 +215,24 @@ async function exchange(vault: string) {
   if (!session.accountId || !session.jwt || isLimitedVault(vault)) return;
   // Fetch concurrent work and check current access first. No transaction data
   // is sent to older servers that don't yet support the endpoint.
-  await pull(session, vault);
+  const access = await pull(session, vault);
   // A rollout can have transaction support before the inventory endpoint.
   // Older servers must never receive a sale stripped of its stock lines.
   let inventoryFailure: unknown;
-  try {
-    await exchangeInventory(session, vault);
-  } catch (err) {
-    if (err instanceof ResponseError && err.status === 403) {
-      if (err.code !== "vault_unknown") await denyTransactionAccess(session, vault);
-      throw err;
+  if (hasGold()) {
+    try {
+      await exchangeInventory(session, vault);
+    } catch (err) {
+      // An expired subscription must never block ordinary income or expenses.
+      if (!(err instanceof ResponseError && err.status === 403 && err.code === "pro_required"))
+        inventoryFailure = err;
     }
-    inventoryFailure = err;
   }
   notifyTransactions(vault);
+  if (!access) {
+    if (inventoryFailure) throw inventoryFailure;
+    return;
+  }
   for (let count = 0; count < 100; count++) {
     const next = await nextTransaction(session, vault, !inventoryFailure);
     if (!next) break;

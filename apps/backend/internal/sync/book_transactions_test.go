@@ -124,9 +124,18 @@ func TestTransactionsDoNotChangeTalliesAndEnforceCurrentAccess(t *testing.T) {
 	do(403, clerk, path, &create, nil)
 	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at)
  VALUES($1,$2,'clerk',$4,NOW()),($1,$3,'viewer',$4,NOW())`, book, clerk, viewer, owner)
+	var denied struct {
+		Code string `json:"error_code"`
+	}
+	do(403, viewer, "", nil, &denied)
+	if denied.Code != "transaction_forbidden" {
+		t.Fatalf("unexpected denial %q", denied.Code)
+	}
+	do(403, clerk, path, &create, nil)
+	exec(`UPDATE vault_members SET can_access_transactions=true WHERE vault_id=$1 AND role<>'owner'`, book)
 	var page transactionPage
 	do(200, viewer, "", nil, &page)
-	if page.Permissions == nil || len(page.Permissions) != 0 || page.Transactions == nil || len(page.Transactions) != 0 {
+	if !page.CanAccessTransactions || page.Permissions == nil || len(page.Permissions) != 0 || page.Transactions == nil || len(page.Transactions) != 0 {
 		t.Fatalf("empty viewer page %+v", page)
 	}
 	do(403, viewer, path, &create, nil)
@@ -142,6 +151,10 @@ func TestTransactionsDoNotChangeTalliesAndEnforceCurrentAccess(t *testing.T) {
 	}
 	do(409, owner, path, &create, nil) // Same change ID from another account.
 	do(409, clerk, "/"+uuid.NewString(), &create, nil)
+	exec(`UPDATE vault_members SET can_access_transactions=false WHERE vault_id=$1 AND account_id=$2`, book, clerk)
+	do(403, clerk, "?after=0", nil, nil)
+	do(403, clerk, path, &create, nil) // Even the original actor loses access.
+	exec(`UPDATE vault_members SET can_access_transactions=true WHERE vault_id=$1 AND account_id=$2`, book, clerk)
 	edit := create
 	edit.MutationID, edit.BaseRevision, edit.Kind, edit.AmountMinor = uuid.NewString(), 1, "purchase", 1755
 	do(403, clerk, path, &edit, nil)
@@ -191,9 +204,15 @@ func TestTransactionsDoNotChangeTalliesAndEnforceCurrentAccess(t *testing.T) {
 		t.Fatalf("customer ledger mutated: %d, %v", n, err)
 	}
 	exec(`UPDATE vault_members SET revoked_at=NOW() WHERE vault_id=$1 AND account_id=$2`, book, viewer)
-	do(403, viewer, "", nil, nil)
+	do(403, viewer, "", nil, &denied)
+	if denied.Code != "not_member" {
+		t.Fatalf("revocation must be distinct from a missing grant: %q", denied.Code)
+	}
 	exec(`UPDATE vaults SET archived_at=NOW() WHERE vault_id=$1`, book)
-	do(403, owner, "", nil, nil)
+	do(403, owner, "", nil, &denied)
+	if denied.Code != "vault_archived" {
+		t.Fatalf("archiving must not revoke membership: %q", denied.Code)
+	}
 	do(403, owner, path, &create, nil)
 }
 

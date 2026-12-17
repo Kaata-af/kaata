@@ -18,6 +18,7 @@ import { pullEvents } from "./sync/pull";
 import { syncActiveVaultNow } from "./sync/scheduler";
 import { refreshSharedAccounts } from "./tabs/sync";
 import { shiftLocalDay } from "./tally-date-filter";
+import { onTransactionAccessChanged } from "./transaction-access";
 import { TransactionAccessError } from "./transaction-store";
 import { subscribeTransactions, syncTransactions } from "./transaction-sync";
 import { ApiError, listVaults } from "./vault-api";
@@ -61,13 +62,14 @@ async function refreshBooks(
   return stale || checked.some((ok) => !ok);
 }
 
-export function useBusinessSummary(currency: string) {
+export function useBusinessSummary(currency: string, book?: string) {
   const calendar = useCalendar();
   const [scope] = useState(() => ({
     active: getActiveVaultIdSyncMaybe(),
     account: getAccountIdSync(),
   }));
   const { active, account } = scope;
+  const target = book ?? active;
   const current = () =>
     !!active &&
     active === getActiveVaultIdSyncMaybe() &&
@@ -114,6 +116,7 @@ export function useBusinessSummary(currency: string) {
             timestamp,
             calendar,
             coverage.current,
+            target ?? active,
           );
           if (!live) return;
           if (!valid()) throw new TransactionAccessError();
@@ -195,6 +198,15 @@ export function useBusinessSummary(currency: string) {
       };
       const stopIdentity = onAccountIdentityChanged(clear);
       const stopAccess = onLimitedAccessChanged(clear);
+      const stopPermission = onTransactionAccessChanged((id) => {
+        if (target !== "all" && target !== id) return;
+        // A single listing may update every book. The refresh reads again
+        // after the listing and after sync, so avoid a full read per change.
+        if (busy) {
+          ++generation;
+          setData(null);
+        } else clear();
+      });
       const stopTransactions = subscribeTransactions((id, change) => {
         if (busy || !valid()) return;
         if (change === "refresh") {
@@ -215,18 +227,22 @@ export function useBusinessSummary(currency: string) {
         reload.current = refresh.current = () => {};
         clearTimeout(timer);
         stopAccess();
+        stopPermission();
         stopIdentity();
         stopTransactions();
         app.remove();
       };
-    }, [active, account, calendar]),
+    }, [active, account, calendar, target]),
   );
   useFocusEffect(
     useCallback(() => {
       if (data && data.currency !== currency) reload.current(true);
     }, [currency, data?.currency]),
   );
-  const visible = current() && data && !data.books.some((b) => isLimitedVault(b.id)) ? data : null;
+  const visible =
+    current() && data?.scope === target && !data.books.some((b) => isLimitedVault(b.id))
+      ? data
+      : null;
   return {
     data: visible,
     active,

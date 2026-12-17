@@ -45,6 +45,7 @@ import {
   requireCurrencyCode,
 } from "../currency-scope";
 import { isValidEntryDate } from "../entry-date";
+import { isMetal } from "../receipt-method";
 import { parseAmountInput, toMinorUnits } from "../money";
 import { pushEvents } from "../sync/push";
 import { ENTRY_NOTE_MAX_LENGTH, type EntryType } from "../types";
@@ -516,6 +517,8 @@ export async function linkContact(
   const relId = await getActiveRelationshipIdForPerson(personId);
   if (!relId) throw new TabInputError("no_relationship");
   const currency = requireCurrencyCode(opts.currency ?? getLedgerCurrencyCode());
+  if (isMetal(currency) && !(await import("../pro")).hasGold())
+    throw new TabApiError(403, "pro_required", "Metal accounts require Kaata Gold");
   const existing = await getTabLinkForRelationship(relId, currency);
   if (existing) throw new TabAlreadyLinkedError(existing.tab_id);
   const historyReceipt = await prepareSharedHistory(relId, vaultId, currency, session);
@@ -889,6 +892,8 @@ export async function addTabEntry(
   },
 ): Promise<{ entryId: string; duplicateHint: DuplicateHint | null; pendingAdmission?: boolean }> {
   const currency = requireCurrencyCode(expected?.currency ?? getLedgerCurrencyCode());
+  if (isMetal(currency) && !(await import("../pro")).hasGold())
+    throw new TabApiError(403, "pro_required", "Metal accounts require Kaata Gold");
   const cachedLink = await getTabLinkForPerson(personId, currency);
   if (!cachedLink) throw new TabInputError("not_linked");
   let link: TabLink = cachedLink;

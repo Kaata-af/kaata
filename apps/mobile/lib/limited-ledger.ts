@@ -9,7 +9,8 @@ import { tickLocal, type HLC } from "./hlc";
 import { restrictedVisibility } from "./limited-access";
 import { ensureDeviceKey, signWithDeviceKey } from "./mesh/device-key";
 import { addAmounts, parseAmountInput } from "./money";
-import { receiptForTally, type ReceiptMethod } from "./receipt-method";
+import { isMetal, receiptForTally, type ReceiptMethod } from "./receipt-method";
+import { hasGold } from "./pro";
 import {
   fetchMembershipWitness,
   listVaults,
@@ -316,6 +317,7 @@ function createDraft(ledger: Ledger, input: LimitedInput): Draft {
     };
   }
   const person = ledger.people.find((item) => item.relationship_id === input.relationship);
+  if (isMetal(input.currency) && !hasGold()) throw new LimitedWriteRejected("pro_required");
   const amount = parseAmountInput(input.amount);
   if (
     !ledger.permissions.includes("entry.create") ||

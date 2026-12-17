@@ -103,6 +103,8 @@ function stub(path: string, exports: object) {
   require.cache[filename] = { id: filename, filename, loaded: true, exports } as NodeJS.Module;
 }
 let canCreate = true;
+let gold = false;
+stub("../pro", { hasGold: () => gold });
 let role = "owner";
 let balance = 0;
 let failSecond = false;
@@ -205,6 +207,10 @@ const count = (table: string) =>
 
 async function run() {
   await migrate(tx);
+  await assert.rejects(readTransferAccounts(session, vault), { code: "access" });
+  await assert.rejects(createTransfer(session, vault, draft), { code: "access" });
+  assert.equal(count("event_log"), 0);
+  gold = true;
   const accounts = await readTransferAccounts(session, vault);
   assert.deepEqual(
     accounts.accounts.map((a) => a.id),
@@ -245,12 +251,14 @@ async function run() {
   assert.equal(pair[0].note.match(/#\w+/)[0], pair[1].note.match(/#\w+/)[0]);
   assert.ok(!pair[0].note.includes("Maryam"));
   const { readTransferPeer } = require("../transfers") as typeof import("../transfers");
+  gold = false;
   assert.deepEqual(await readTransferPeer(session, vault, pair[0].id), {
     name: "Maryam",
     currency: "AFN",
     amount: 90.3,
     side: "to",
   });
+  gold = true;
   assert.equal(count("event_log"), 2);
   for (const p of pair) {
     assert.equal(p.created_at, 100);

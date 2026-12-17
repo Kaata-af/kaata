@@ -40,6 +40,8 @@ import {
   getEnabledCurrencies,
 } from "../../../lib/currency";
 import { getPersonDefaultCurrency } from "../../../lib/person-currency";
+import { usePro } from "../../../lib/pro";
+import { isMetal } from "../../../lib/receipt-method";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../../lib/direction";
 import { EventSigningUnavailableError, RoleGateRejectionError } from "../../../lib/event-log";
 import { fonts } from "../../../lib/fonts";
@@ -251,7 +253,12 @@ export default function EditPersonScreen() {
   const renderAttempt: EditAttempt = { ...scope, focus: focusGeneration.current };
   const currentDraft = loadedScope.current === scopeKey;
   const editable = currentDraft && canEdit(renderAttempt) && !busy;
-  const currencySelectable = enabledCurrencies.length > 1 || defaultCurrency !== null;
+  const gold = usePro();
+  const available = enabledCurrencies.filter((code) => gold.active || !isMetal(code));
+  const currencySelectable =
+    available.length > 1 ||
+    defaultCurrency !== null ||
+    (available.length === 1 && available[0] !== kaataDefault);
   const unavailableDefault =
     defaultCurrency !== null && !enabledCurrencies.includes(defaultCurrency);
   const inheritedLabel = t("personEdit.currency.inherit", {
@@ -260,7 +267,7 @@ export default function EditPersonScreen() {
   const pickerAttempt = currencyPickerAttempt.current;
   const currencyOptions = [
     { key: INHERIT_CURRENCY, label: inheritedLabel },
-    ...enabledCurrencies.map((code) => ({
+    ...available.map((code) => ({
       key: code,
       label: getCurrencyName(code),
       hint: ltrIsolate(getCurrencyLabel(code)),
@@ -681,6 +688,7 @@ label so TalkBack still announces "Cancel", not "Back". */}
             currencyPickerAttempt.current !== pickerAttempt ||
             !canEdit(pickerAttempt) ||
             savingRef.current ||
+            (!gold.active && isMetal(code)) ||
             (code !== INHERIT_CURRENCY && !enabledCurrenciesRef.current.includes(code))
           )
             return;

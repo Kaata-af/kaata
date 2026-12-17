@@ -123,6 +123,7 @@ async function check() {
       "./hlc": hlc,
       "./limited-access": access,
       "./receipt-method": require("../receipt-method"),
+      "./pro": { hasGold: () => false },
       "./mesh/device-key": { ensureDeviceKey: async () => ({ pubkey_b64: "key" }) },
       "./money": money,
       "./vault-api": {
@@ -196,6 +197,7 @@ async function check() {
     note: "",
   };
   await assert.rejects(ledger.saveLimitedChange(view, { ...input, amount: "10000000000" }));
+  await assert.rejects(ledger.saveLimitedChange(view, { ...input, currency: "XAG" }), /pro_required/);
   await assert.rejects(ledger.saveLimitedChange(view, { ...input, relationship: "unlisted" }));
   assert.equal(posted.length, 0);
   await assert.rejects(ledger.saveLimitedChange(view, input), /timeout/);

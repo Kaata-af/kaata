@@ -16,6 +16,8 @@ import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direc
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { fromMinorUnits, parseAmountInput, toMinorUnits } from "../lib/money";
+import { proCopy } from "../lib/pro-copy";
+import { isMetal } from "../lib/receipt-method";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import type { BookTransaction, TransactionInput, useTransactions } from "../lib/transactions";
@@ -107,8 +109,13 @@ export function TransactionEditor(props: {
   const review = !!original && needsReview(original);
   const removed = !!original?.server?.deleted;
   const editable = original ? book.canEdit && !original.deleted && !removed : book.canCreate;
-  const deletable = original && book.canDelete && !removed;
   const deleteTarget = original?.server ?? original;
+  const lockedStock = !stock.gold && !!deleteTarget?.stock?.length;
+  const lockedMetal =
+    !stock.gold && (isMetal(currency) || (!!original && isMetal(original.currency)));
+  const locked =
+    lockedMetal || (lockedStock && (kind !== start.kind || currency !== start.currency));
+  const deletable = original && book.canDelete && !removed && !lockedStock;
   const title = !original ? copy.create : editable ? copy.edit : copy.details;
   const dirty =
     stock.dirty ||
@@ -158,7 +165,7 @@ export function TransactionEditor(props: {
     setError("");
     try {
       if (action === "save" && editable) {
-        if (stock.invalid) return;
+        if (locked || stock.invalid) return;
         const major = parseAmountInput(amount);
         if (major == null) {
           setError(t("entry.invalidAmount"));
@@ -337,6 +344,7 @@ export function TransactionEditor(props: {
                   }}
                   disabled={busy}
                 />
+                {lockedMetal && <Text style={[s.hint, dir]}>{proCopy().metalRequired}</Text>}
                 <View style={s.date}>
                   <Text style={[s.label, dir]}>{copy.date}</Text>
                   <Pressable
@@ -429,6 +437,7 @@ export function TransactionEditor(props: {
               {editable && (
                 <Button
                   disabled={
+                    locked ||
                     stock.invalid ||
                     !choices.includes(currency) ||
                     (!!original && !review && !dirty)

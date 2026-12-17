@@ -247,6 +247,8 @@ function settingsVisibilityWiring() {
   let rendered = false;
   const reads: unknown[][] = [];
   const sheet = compileUI("../../components/ProfileSettingsSheet", {
+    "../lib/pro": { usePro: () => ({ active: false, ready: true }) },
+    "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "./SheetBackdrop": { SheetBackdrop: "Backdrop" },

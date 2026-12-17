@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
-import { transferCopy } from "../../lib/mobile-domain";
+import { dashboardCopy } from "./dashboard-model";
 import type { WebSession } from "../../lib/web-auth";
 import type { WebVault } from "../../lib/web-ledger";
 import { WEB_ROUTES } from "../../lib/web-routes";
@@ -47,7 +47,8 @@ export function WorkspaceSidebar({
   accountTools,
   transactions,
   inventory,
-  transfer,
+  dashboard,
+  onLedger,
   plan,
 }: {
   user: WebSession["user"];
@@ -61,15 +62,17 @@ export function WorkspaceSidebar({
   onSignOut: () => void;
   tools?: ReactNode;
   accountTools: ReactNode;
-  transactions?: { active: boolean; onChange: (active: boolean) => void };
+  transactions?: { active: boolean; onOpen: () => void };
   inventory?: { active: boolean; onOpen: () => void };
-  transfer?: { disabled: boolean; onOpen: () => void };
+  dashboard?: { active: boolean; onOpen: () => void };
+  onLedger: () => void;
   plan?: "free" | "active";
 }) {
   const { lang, setLang, t } = useI18n();
   const c = workspaceCopy[lang];
   const label = labels[lang];
   const dir = lang === "en" ? "ltr" : "rtl";
+  const ledgerActive = !transactions?.active && !inventory?.active && !dashboard?.active;
 
   return (
     <aside className="workspace-sidebar" aria-label={c.web}>
@@ -109,27 +112,36 @@ export function WorkspaceSidebar({
       <nav className="workspace-nav" aria-label={c.web}>
         <a
           href="#workspace-main"
-          className={
-            transactions?.active || inventory?.active ? undefined : "workspace-nav-current"
-          }
-          aria-current={transactions?.active || inventory?.active ? undefined : "page"}
-          onClick={() => transactions?.onChange(false)}
+          className={ledgerActive ? "workspace-nav-current" : undefined}
+          aria-current={ledgerActive ? "page" : undefined}
+          onClick={onLedger}
         >
           <Icon name="book" />
           {c.ledgerNav}
         </a>
+        {dashboard && (
+          <a
+            href="#workspace-main"
+            className={dashboard.active ? "workspace-nav-current" : undefined}
+            aria-current={dashboard.active ? "page" : undefined}
+            onClick={dashboard.onOpen}
+          >
+            <Icon name="dashboard" />
+            {dashboardCopy[lang].title}
+          </a>
+        )}
         {transactions && (
           <a
             href="#workspace-main"
             className={transactions.active ? "workspace-nav-current" : undefined}
             aria-current={transactions.active ? "page" : undefined}
-            onClick={() => transactions.onChange(true)}
+            onClick={transactions.onOpen}
           >
             <Icon name="transactions" />
             {transactionsCopy[lang].title}
           </a>
         )}
-        {inventory && (
+        {inventory && plan === "active" ? (
           <a
             href="#workspace-main"
             className={inventory.active ? "workspace-nav-current" : undefined}
@@ -139,19 +151,15 @@ export function WorkspaceSidebar({
             <Icon name="inventory" />
             {inventoryCopy[lang].title}
           </a>
-        )}
-        {transfer && (
-          <button
-            type="button"
-            disabled={transfer.disabled}
-            onClick={transfer.onOpen}
-            aria-haspopup="dialog"
-            title={transferCopy[lang].hint}
-          >
-            <Icon name="transfer" />
-            {transferCopy[lang].title}
-          </button>
-        )}
+        ) : inventory && plan === "free" ? (
+          <Link to={WEB_ROUTES.subscription} aria-haspopup="dialog">
+            <Icon name="inventory" />
+            {inventoryCopy[lang].title}
+            <small className="rounded border border-neutral-200 px-1 text-neutral-500">
+              {t("pricing.pro.name")}
+            </small>
+          </Link>
+        ) : null}
         {tools && (
           <details className="workspace-sidebar-disclosure">
             <summary>

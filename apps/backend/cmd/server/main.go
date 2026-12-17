@@ -666,6 +666,7 @@ func main() {
 		pr.Post("/v1/vaults/{vault_id}/members/{account_id}/revoke", vaultsH.RevokeMember)
 		pr.Get("/v1/vaults/{vault_id}/credit-permissions", vaultsH.MemberCreditPermissions)
 		pr.Put("/v1/vaults/{vault_id}/members/{account_id}/credit-permission", vaultsH.SetMemberCreditPermission)
+		pr.Put("/v1/vaults/{vault_id}/members/{account_id}/transaction-permission", vaultsH.SetTransactionPermission)
 		pr.Get("/v1/vaults/{vault_id}/custom-roles", vaultsH.CustomRoles)
 		pr.Post("/v1/vaults/{vault_id}/custom-roles", vaultsH.SaveCustomRole)
 		pr.Put("/v1/vaults/{vault_id}/custom-roles/{role_id}", vaultsH.SaveCustomRole)

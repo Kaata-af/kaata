@@ -191,11 +191,25 @@ export function inventoryRecord(value: unknown, allowLocal = false): InventoryRe
   };
 }
 
+// For seats without access to income and expenses the server supplies just
+// the net quantity per product, with no transaction rows or prices.
+export function parseTransactionStock(value: unknown): Record<string, number> {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.entries(value).some(([id, qty]) => !uuid(id) || !Number.isSafeInteger(qty))
+  )
+    throw new Error("Invalid transaction stock");
+  return value as Record<string, number>;
+}
+
 // Derive on-hand from the latest version of each source, never increment a
 // mutable counter on delivery. Replaying the same record cannot sell it twice.
 export function inventoryView(
   rows: readonly InventoryRow[],
   transactions: readonly (TransactionRecord & { status?: InventoryRow["status"] })[],
+  transactionStockMilli?: Record<string, number>,
 ): { products: Product[]; movements: Movement[] } {
   const catalog = new Map<string, Product>();
   const movements: Movement[] = [];
@@ -210,7 +224,7 @@ export function inventoryView(
   }
   for (const r of rows)
     if (r.kind === "product") {
-      catalog.set(r.id, { ...r, on_hand_milli: 0 });
+      catalog.set(r.id, { ...r, on_hand_milli: transactionStockMilli?.[r.id] ?? 0 });
       if (r.opening_milli)
         add({
           kind: "opening",
@@ -247,7 +261,7 @@ export function inventoryView(
         });
     }
   }
-  for (const t of transactions) {
+  for (const t of transactionStockMilli ? [] : transactions) {
     if (t.deleted || (t.kind !== "sale" && t.kind !== "purchase")) continue;
     for (const line of t.stock ?? [])
       add({

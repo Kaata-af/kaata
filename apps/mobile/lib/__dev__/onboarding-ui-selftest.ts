@@ -340,6 +340,8 @@ function kaataFixture(
     },
     "../../lib/currency": currency,
     "../../lib/use-initial-currencies": compileUI("../use-initial-currencies", {
+      "./pro": { hasGold: () => false },
+      "./receipt-method": require("../receipt-method"),
       react: hooks.react,
       "./currency": currency,
       "./i18n": i18n,
@@ -698,7 +700,7 @@ async function main() {
   assert.deepEqual(groupPreset.creations[0].slice(3), ["USD", ["USD", "AFN"]]);
   groupPreset.hooks.unmount();
   {
-    const codes = CURRENCIES.slice(0, 65).map(({ code }) => code);
+    const codes = CURRENCIES.slice(0, 69).map(({ code }) => code);
     const largeGroup = kaataFixture({
       pending: "g_large",
       groupCurrencies: ["ZZZ", ...codes],
@@ -709,8 +711,8 @@ async function main() {
     assert.equal(largeGroup.meta.get("pending_tab_currency"), codes[0]);
     assert.deepEqual(
       largeGroup.currencySheet().props.selected,
-      codes.slice(0, 64),
-      "only supported invitation codes use a slot in the 64-currency limit",
+      codes.filter((code) => !["XAU", "XAG", "AUM", "AGM"].includes(code)).slice(0, 64),
+      "only supported free invitation codes use a slot in the 64-currency limit",
     );
     largeGroup.hooks.unmount();
   }

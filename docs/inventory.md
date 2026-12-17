@@ -1,6 +1,6 @@
 # Inventory
 
-Open **Inventory** next to **Transactions** on the phone or in the web workspace. Each Kaata has its own catalog. Add an item with a name, a unit and the quantity already on hand. Optionally enter an SKU, a category, sale and purchase prices, and a low-stock threshold. An SKU identifies a single product in the book, including archived products.
+Open **Inventory** on the phone or in the web workspace with [Kaata Gold](web-pro.md). Each Kaata has its own catalog. Add an item with a name, a unit and the quantity already on hand. Optionally enter an SKU, a category, sale and purchase prices, and a low-stock threshold. An SKU identifies a single product in the book, including archived products.
 
 ## When the count changes
 
@@ -25,13 +25,14 @@ On the web, to change the direction or currency of an existing private tally wit
 ## Sharing and offline work
 
 - Viewers with full ledger visibility can inspect inventory. Clerks can select products when recording permitted sales, purchases and their own new tallies. Product management and adjustments require the permission to amend entries. Restricted workspaces have no inventory access.
+- Without income and expense access, inventory uses a net quantity for each product. Individual sales and purchases, their notes and amounts stay hidden.
 - A shared tally moves goods only in the originating book. No catalog, cost price or stock level goes to the other party through sharing.
 - Mobile keeps offline changes on the phone and sends them during sync. Counts can go negative so a sale is never lost because another phone sold the last unit offline. Check low and negative counts after all devices sync. Pending credit approval holds the movement until the request is admitted. A refused request does not deduct stock.
 - Review unsynced changes in Inventory and Transactions before switching phones. The personal backup contains the owned catalog, its movement sources and an Inventory CSV. Restored unsent changes require review before upload.
 
 ## Rollout
 
-Apply backend migration `113_inventory.sql` and update the API on every instance before rolling out the clients. Mobile migrates to `058_book_inventory`. Earlier clients can still record unlinked transactions. Older clients cannot select products. The updated server preserves existing lines on compatible edits and reverses them on deletion.
+Apply backend migrations through `118_transaction_permissions.sql` and update the API on every instance before rolling out the clients. Mobile migrates to `058_book_inventory`. The server preserves existing lines on compatible edits and reverses them on deletion. Changing or deleting a stock movement requires Gold.
 
 Inventory uses the latest record per source. Transaction lines are stored in the same revision as the amount. Tally links stay private to their book and sync separately after the parent is accepted. A new tally may appear on another phone before its inventory link arrives. When retrying, keep the original tally ID and retry the link only.
 

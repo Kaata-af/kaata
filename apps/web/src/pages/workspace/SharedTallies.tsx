@@ -1,8 +1,18 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { MetalWeight } from "./MetalWeight";
-import { metalUnitLabel } from "../../lib/mobile-domain";
+import { isMetal, metalUnitLabel } from "../../lib/mobile-domain";
+import { GoldLink, refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../lib/i18n";
@@ -86,6 +96,7 @@ type ReviewAction =
 
 function failureMessage(error: unknown, c: SharedTalliesCopy) {
   const code = error instanceof WebApiError ? error.code : "";
+  if (code === "pro_required") refreshWebProDisplays();
   if (code === "credit_limit_exceeded") return c.credit;
   if (error instanceof WebApiError && [403, 404, 410].includes(error.status)) return c.permission;
   if (error instanceof WebApiError && error.status === 409) return c.changed;
@@ -126,6 +137,7 @@ export function SharedTallies({
   onPendingChange,
 }: Props) {
   const { lang } = useI18n();
+  const gold = useContext(WebProAccess) === "active";
   const c = sharedTalliesCopy[lang];
   const id = useId();
   const toast = useToast();
@@ -446,7 +458,9 @@ export function SharedTallies({
               </bdi>
             </p>
           )}
-          {access?.append && tab!.closed_at_ms == null ? (
+          {access?.append && tab!.closed_at_ms == null && !gold && isMetal(tab!.currency) ? (
+            <GoldLink />
+          ) : access?.append && tab!.closed_at_ms == null ? (
             <div className="shared-actions">
               <Button
                 type="button"
@@ -483,7 +497,13 @@ export function SharedTallies({
               tab={tab!}
               type={entryType}
               busy={busy}
-              online={online && !loading && !readError && mutationActive}
+              online={
+                online &&
+                !loading &&
+                !readError &&
+                mutationActive &&
+                (gold || !isMetal(tab!.currency))
+              }
               onCancel={() => {
                 onPendingChange?.(hasPendingWebWrite());
                 setEntryType(null);
@@ -681,7 +701,8 @@ export function SharedTallies({
                     </div>
                     <div className={`shared-entry-amount ${gave ? "positive" : "negative"}`}>
                       <strong dir="ltr">
-                        {money(minorUnits(entry.amount))} <small>{metalUnitLabel(tab!.currency)}</small>
+                        {money(minorUnits(entry.amount))}{" "}
+                        <small>{metalUnitLabel(tab!.currency)}</small>
                       </strong>
                       <span className={`shared-status status-${cancelled ? "void" : entry.status}`}>
                         {status}
@@ -694,7 +715,8 @@ export function SharedTallies({
                     </p>
                   )}
                   {media.button(entry.id)}
-                  {!cancelled &&
+                  {gold &&
+                    !cancelled &&
                     entry.kind === "entry" &&
                     entry.created_by === tab!.you &&
                     tab!.closed_at_ms == null &&
@@ -853,6 +875,7 @@ export function SharedTallies({
                   className="shared-currency-form"
                   onSubmit={(event) => {
                     event.preventDefault();
+                    if (!gold && isMetal(newCurrency)) return;
                     run((signal) =>
                       ensureWebTabCurrency(
                         tab!,
@@ -871,12 +894,12 @@ export function SharedTallies({
                       placeholder={c.addCurrency}
                       dir={lang === "en" ? "ltr" : "rtl"}
                       disabled={busy}
-                      options={CURRENCIES.filter((item) => !currencies.includes(item.code)).map(
-                        (item) => ({
-                          value: item.code,
-                          label: `${item.code} · ${getCurrencyNameForLocale(item.code, lang)}`,
-                        }),
-                      )}
+                      options={CURRENCIES.filter(
+                        (item) => !currencies.includes(item.code) && (gold || !isMetal(item.code)),
+                      ).map((item) => ({
+                        value: item.code,
+                        label: `${item.code} · ${getCurrencyNameForLocale(item.code, lang)}`,
+                      }))}
                       onValueChange={setNewCurrency}
                     />
                   </label>
@@ -885,7 +908,11 @@ export function SharedTallies({
                     type="submit"
                     variant="brand"
                     size="sm"
-                    disabled={unavailable || !/^[A-Z]{3}$/.test(newCurrency)}
+                    disabled={
+                      unavailable ||
+                      !/^[A-Z]{3}$/.test(newCurrency) ||
+                      (!gold && isMetal(newCurrency))
+                    }
                   >
                     {c.addCurrency}
                   </Button>
@@ -1040,6 +1067,7 @@ function SharedEntryForm({
   const [method, setMethod] = useState<ReceiptMethod | null>(null);
   const openedAt = useRef(Date.now());
   const [occurred, setOccurred] = useState(() => defaultDateTime(openedAt.current));
+  const gold = useContext(WebProAccess) === "active";
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
   const media = useMediaDrafts(vaultID, "shared");
@@ -1160,10 +1188,21 @@ function SharedEntryForm({
           />
         </div>
       </div>
-      <MetalWeight key={tab.currency} code={tab.currency} amount={amount}
-        disabled={busy || uncertain || confirmed} onApply={stock.manualAmount} />
+      {gold && (
+        <MetalWeight
+          key={tab.currency}
+          code={tab.currency}
+          amount={amount}
+          disabled={busy || uncertain || confirmed}
+          onApply={stock.manualAmount}
+        />
+      )}
       {canClassifyReceipt(type, tab.currency, !!stock.lines.length) && (
-        <ReceiptMethodPicker value={method} onChange={setMethod} disabled={busy || uncertain || confirmed} />
+        <ReceiptMethodPicker
+          value={method}
+          onChange={setMethod}
+          disabled={busy || uncertain || confirmed}
+        />
       )}
       {stock.picker}
       <label htmlFor={`${id}-note`}>{c.note}</label>
@@ -1195,7 +1234,11 @@ function SharedEntryForm({
           type="submit"
           variant="brand"
           disabled={
-            busy || media.busy || media.needsPro || !online || (linkError === "failedLink" && !media.drafts.length)
+            busy ||
+            media.busy ||
+            media.needsPro ||
+            !online ||
+            (linkError === "failedLink" && !media.drafts.length)
           }
         >
           {busy
@@ -1357,6 +1400,18 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
   const working = useRef(false);
   const mutationActive = sharedContactActive(ledger, person);
   const canStart = sharedAccountCanStart(person);
+  const gold = useContext(WebProAccess) === "active";
+  const needsGold =
+    !gold &&
+    (ledger.enabled_currencies.some(isMetal) ||
+      ledger.entries.some(
+        (row) =>
+          row.relationship_id === person.relationship_id &&
+          !row.is_deleted &&
+          row.disputed_at == null &&
+          isMetal(row.currency),
+      ) ||
+      person.shared?.tabs.some((tab) => isMetal(tab.currency)));
   const createdBindings =
     person.shared?.tabs.filter((tab) => tab.group_id === request.current?.request_id) ?? [];
   const createdGroupClosed =
@@ -1381,6 +1436,7 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
       !online ||
       !mutationActive ||
       (!canStart && !request.current) ||
+      (needsGold && !request.current) ||
       working.current ||
       !isSameWebSession(getWebSession(), identity.current)
     )
@@ -1431,6 +1487,7 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
         <form className="shared-entry-form" onSubmit={create}>
           <h3>{c.start}</h3>
           <p>{c.startHelp}</p>
+          {needsGold && <GoldLink />}
           <label htmlFor={id}>{c.mode}</label>
           <SelectField
             id={id}
@@ -1456,7 +1513,11 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
             <InvitationLink url={invitation} />
           ) : (
             <div className="shared-actions">
-              <Button type="submit" variant="brand" disabled={!online || busy || !mutationActive}>
+              <Button
+                type="submit"
+                variant="brand"
+                disabled={!online || busy || !mutationActive || (needsGold && !request.current)}
+              >
                 {busy ? c.creating : uncertain ? c.retry : c.create}
               </Button>
               <Button

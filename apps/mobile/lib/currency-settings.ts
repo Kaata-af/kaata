@@ -1,6 +1,21 @@
 import { isValidCurrencyCode } from "./currency-scope";
+import { isMetal } from "./receipt-method";
 
 export const MAX_ENABLED_CURRENCIES = 64;
+
+// Both settings are written together. Keep an unchanged metal default or
+// list item when someone without Gold edits a normal currency in this book.
+export function addsMetal(
+  next: readonly string[],
+  nextDefault: string,
+  previous?: { enabledValue: string | null; defaultCurrency: string },
+) {
+  if (isMetal(nextDefault) && nextDefault !== previous?.defaultCurrency) return true;
+  const enabled = parseEnabledCurrencies(previous?.enabledValue) ?? [];
+  return next.some(
+    (code) => isMetal(code) && code !== previous?.defaultCurrency && !enabled.includes(code),
+  );
+}
 
 /** The setting is a small, nonempty set. Raw JSON stays signed and synced. */
 export function parseEnabledCurrencies(value: unknown): string[] | null {

@@ -106,6 +106,7 @@ const en = {
   stale: "This entry has changed on another device. Refresh the kaata before trying again.",
   credit: "This change exceeds the allowed credit limit. Review this person’s limits.",
   forbidden: "You no longer have permission to make this change. Refresh the kaata.",
+  goldRequired: "This feature requires Kaata Gold.",
   pending: "A previous save is still being confirmed. Retry it before making another change.",
   signOutPending:
     "A save has not been confirmed. Try saving it again before you leave. Signing out now removes the retry from this tab; the change may already have reached Kaata.",
@@ -232,6 +233,7 @@ const fa: Copy = {
   stale: "این ثبت در دستگاه دیگری تغییر کرده است. کاتا را تازه‌سازی کنید.",
   credit: "این تغییر از حد مجاز نسیه بیشتر است. حدود نسیۀ این شخص را بررسی کنید.",
   forbidden: "دیگر اجازهٔ این تغییر را ندارید. کاتا را تازه‌سازی کنید.",
+  goldRequired: "برای استفاده از این قابلیت به کاتا گولد نیاز دارید.",
   pending: "ثبت قبلی هنوز تأیید نشده است. پیش از تغییر دیگر، آن را دوباره امتحان کنید.",
   signOutPending:
     "یک ثبت هنوز تأیید نشده است. پیش از خروج، دوباره تلاش کنید. خروج امکان تلاش دوباره را از این زبانه پاک می‌کند؛ ممکن است تغییر قبلاً به کاتا رسیده باشد.",
@@ -355,6 +357,7 @@ const ps: Copy = {
   stale: "دا ثبت په بله وسیله بدل شوی دی. کاتا تازه کړئ.",
   credit: "دا بدلون د پور له ټاکلي حده اوړي. د دې شخص د پور حدونه وګورئ.",
   forbidden: "نور د دې بدلون اجازه نه لرئ. کاتا تازه کړئ.",
+  goldRequired: "دا ځانګړنه کاټه ګولډ ته اړتیا لري.",
   pending: "مخکینی ثبت لا نه دی تایید شوی. تر بل بدلون مخکې یې بیا وازمویئ.",
   signOutPending:
     "یو ثبت لا نه دی تایید شوی. تر وتلو مخکې بیا هڅه وکړئ. وتل له دې ټب څخه د بیا هڅې امکان پاکوي؛ کېدای شي بدلون مخکې کاتا ته رسېدلی وي.",

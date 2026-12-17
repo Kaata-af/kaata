@@ -17,12 +17,14 @@ function render(plan?: "free" | "active", transactions?: boolean, inventory?: bo
           createDisabled={false}
           signOutDisabled={false}
           onSelectVault={() => {}}
+          onLedger={() => {}}
+          dashboard={{ active: false, onOpen: () => {} }}
           onNewVault={() => {}}
           onSignOut={() => {}}
           accountTools={null}
           plan={plan}
           transactions={
-            transactions == null ? undefined : { active: transactions, onChange: () => {} }
+            transactions == null ? undefined : { active: transactions, onOpen: () => {} }
           }
           inventory={inventory == null ? undefined : { active: inventory, onOpen: () => {} }}
         />
@@ -32,35 +34,38 @@ function render(plan?: "free" | "active", transactions?: boolean, inventory?: bo
 }
 
 test("transactions appear beside the ledger only when the book allows them", () => {
-  assert.doesNotMatch(render(), /Transactions/);
-  assert.match(render(undefined, false), /Transactions/);
+  assert.doesNotMatch(render(), /Income &amp; expenses/);
+  assert.match(render(undefined, false), /Income &amp; expenses/);
   const current = render(undefined, true).match(/<a [^>]*aria-current="page"[^>]*>.*?<\/a>/g);
   assert.equal(current?.length, 1);
-  assert.match(current[0], /Transactions/);
+  assert.match(current[0], /Income &amp; expenses/);
 });
 
 test("inventory stays hidden without access and is the only active link when selected", () => {
   assert.doesNotMatch(render(), /Inventory/);
-  const current = render(undefined, false, true).match(
-    /<a [^>]*aria-current="page"[^>]*>.*?<\/a>/g,
-  );
+  const current = render("active", false, true).match(/<a [^>]*aria-current="page"[^>]*>.*?<\/a>/g);
   assert.equal(current?.length, 1);
   assert.match(current[0], /Inventory/);
 });
 
-test("allowed transactions and inventory are available regardless of membership", () => {
+test("the free dashboard and authorized income stay available, transfer is never on Home", () => {
   for (const plan of [undefined, "free", "active"] as const) {
     const html = render(plan, false, false);
-    assert.match(html, /Transactions/);
-    assert.match(html, /Inventory/);
+    assert.match(html, /Income &amp; expenses/);
+    assert.match(html, /Dashboard/);
+    assert.doesNotMatch(html, /Transfer/);
+    const link = html.match(/<a [^>]*>.*?<\/a>/g)?.find((tag) => tag.includes("Inventory"));
+    if (plan === "active") assert.match(link ?? "", /href="#workspace-main"/);
+    else if (plan === "free") assert.match(link ?? "", /href="\/app\/subscription"/);
+    else assert.equal(link, undefined);
   }
 });
 
-test("free accounts get one upgrade button above the account menu, outside book navigation", () => {
+test("free accounts get the upgrade prompt above the account menu and a labeled inventory link", () => {
   const html = render("free", false, false);
   const [nav, footer] = html.split("</nav>");
-  assert.doesNotMatch(nav, /subscription|Kaata Gold/);
-  assert.equal(html.match(/href="\/app\/subscription"/g)?.length, 1);
+  assert.match(nav, /Inventory.*Kaata Gold/);
+  assert.equal(footer.match(/href="\/app\/subscription"/g)?.length, 1);
   assert.match(
     footer,
     /workspace-sidebar-footer.*workspace-upgrade.*Upgrade to Kaata Gold.*Get Gold.*workspace-sidebar-account/,

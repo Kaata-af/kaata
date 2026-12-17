@@ -156,6 +156,7 @@ const mocks: Record<string, any> = {
       return lang + ":" + vars.name + ":" + vars.url;
     },
   },
+  "../lib/pro-copy": { proCopy: () => ({ metalRequired: "Kaata Gold" }) },
   "../lib/tabs/db": { listOpenTabLinksForPerson: async () => recoveredLinks },
   "../lib/tabs/link": {
     getPendingContactGroupSettings: async () => (pendingSettings ? await pendingSettings : null),

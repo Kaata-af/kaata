@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -37,6 +37,7 @@ import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
+import { usePro } from "../lib/pro";
 import { inventoryCopy, inventoryHomeCopy } from "../lib/inventory-copy";
 import {
   formatQuantity,
@@ -60,6 +61,13 @@ function statusText(status: InventoryRow["status"], online: boolean) {
 }
 
 export default function InventoryScreen() {
+  const gold = usePro();
+  if (!gold.ready) return <ActivityIndicator style={s.grow} color={colors.textDefault} />;
+  if (!gold.active) return <Redirect href="/pro" />;
+  return <InventoryBook key={gold.account} />;
+}
+
+function InventoryBook() {
   const router = useRouter();
   const inventory = useInventory();
   const rtl = useIsRTL();
@@ -152,7 +160,7 @@ function Catalog({ inventory }: { inventory: Inventory }) {
           <Text style={[s.hint, dir]}>{copy.reviewHint}</Text>
         </Pressable>
       )}
-      {transactionIssue && (
+      {inventory.canAccessTransactions && transactionIssue && (
         <Button
           variant="secondary"
           label={tx.title + " · " + tx.review}

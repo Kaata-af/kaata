@@ -27,7 +27,7 @@ function mutations(f: Fixture, finish: "pending" | "refused" | "recorded" = "pen
   return compile(
     `import {getDb,getActiveVaultIdSync,getActiveVaultIdSyncMaybe,getAccountIdSync,getInstallIdSync} from './db-tx';
      import {appendEntryAmended} from './event-log';
-     import {receiptForTally} from './receipt-method';
+     import {isMetal,receiptForTally} from './receipt-method';
      import {entryRecordedAtSql,isValidEntryDate} from './entry-date';
      import {effectiveEntryCurrencySql,requireCurrencyCode} from './currency-scope';
      import {TabLinkedEntryError} from './tabs/errors';

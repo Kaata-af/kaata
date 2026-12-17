@@ -2327,6 +2327,8 @@ async function main(): Promise<void> {
     assert.equal(errors.isRetryableTabError(e(0, "timeout")), true);
     assert.equal(errors.isRetryableTabError(e(408)), true);
     assert.equal(errors.isRetryableTabError(e(401)), true);
+    assert.equal(errors.isRetryableTabError(e(403, "pro_required")), true);
+    assert.equal(errors.isRetryableTabError(e(403, "role_insufficient")), false);
     assert.equal(errors.isRetryableTabError(e(429, "rate_limited")), true);
     assert.equal(errors.isRetryableTabError(e(500)), true);
     assert.equal(errors.isRetryableTabError(e(503)), true);

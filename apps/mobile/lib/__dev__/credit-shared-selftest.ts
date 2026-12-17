@@ -107,6 +107,7 @@ const flows = compile<typeof import("../tabs/link")>("../tabs/link", (name) => {
   if (name === "../db-tx") return dbTx;
   if (name === "../use-vault-role") return { readVaultRole: async () => role };
   if (name === "../credit-admission") return require("../credit-admission");
+  if (name === "../receipt-method") return require("../receipt-method");
   if (name === "../money") return require("../money");
   if (name === "../types") return require("../types");
   if (name === "../entry-date") return require("../entry-date");
@@ -186,6 +187,7 @@ async function reset(): Promise<void> {
   ])
     fixture.exec(ddl(marker));
   await migrateSharedTabBindings(db as never);
+  fixture.exec("ALTER TABLE tab_entries ADD COLUMN receipt_method TEXT");
   fixture.exec(
     "ALTER TABLE customer_credit_limits ADD COLUMN restrict_editors INTEGER NOT NULL DEFAULT 0; ALTER TABLE kaata_credit_defaults ADD COLUMN restrict_editors INTEGER NOT NULL DEFAULT 0; ALTER TABLE customer_credit_limits ADD COLUMN currency TEXT DEFAULT 'AFN'; ALTER TABLE kaata_credit_defaults ADD COLUMN currency TEXT DEFAULT 'AFN';",
   );

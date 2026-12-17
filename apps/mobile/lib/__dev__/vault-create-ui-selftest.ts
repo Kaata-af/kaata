@@ -88,6 +88,8 @@ function fixture(
     "../../lib/colors": { colors: {} },
     "../../lib/currency": currency,
     "../../lib/use-initial-currencies": compileUI("../use-initial-currencies", {
+      "./pro": { hasGold: () => false },
+      "./receipt-method": require("../receipt-method"),
       react: hooks.react,
       "./currency": currency,
       "./i18n": { getLocale: () => locale },

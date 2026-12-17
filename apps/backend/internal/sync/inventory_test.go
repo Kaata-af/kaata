@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/matee/kaata-backend/internal/auth"
+	"github.com/matee/kaata-backend/internal/gold"
 )
 
 func sampleProduct() inventoryInput {
@@ -26,6 +27,9 @@ func TestInventoryTallyLinksAndLegacyReversals(t *testing.T) {
 	ctx := t.Context()
 	book, owner := f.vaultID, f.ownerAcct
 	clerk, peer := f.seedAccount(t, "inventory-clerk@example.test"), f.seedAccount(t, "inventory-peer@example.test")
+	for _, account := range []string{owner, clerk, peer} {
+		setGold(t, f, account, true)
+	}
 	peerBook, productID, private, shared, tab, rel := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -243,6 +247,15 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 	path := "/product/" + id
 	request(401, "", "", nil)
 	request(400, viewer, "?after=-1", nil)
+	for _, body := range [][]byte{request(403, owner, "", nil), request(403, owner, path, &product)} {
+		if !bytes.Contains(body, []byte("pro_required")) {
+			t.Fatalf("inventory should require Gold: %s", body)
+		}
+	}
+	setGold(t, f, owner, true)
+	request(403, viewer, "", nil) // Never inherit the owner's Gold.
+	setGold(t, f, viewer, true)
+	setGold(t, f, clerk, true)
 	request(403, viewer, path, &product)
 	request(403, clerk, path, &product)
 	for range 2 {
@@ -251,6 +264,10 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 		}
 	}
 	duplicate := sampleProduct()
+	setGold(t, f, owner, false)
+	request(200, owner, path, &product) // Retry after expiry.
+	request(403, owner, "/product/"+uuid.NewString(), &duplicate)
+	setGold(t, f, owner, true)
 	duplicate.SKU = "RICE-001"
 	request(409, owner, "/product/"+uuid.NewString(), &duplicate)
 	product.BaseRevision = 1
@@ -309,8 +326,24 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 	sale.Stock = stockLines{{uuid.NewString(), 1500, 15000}}
 	write(sale, errStockProductMissing)
 	sale.Stock[0].ProductID = id
+	setGold(t, f, owner, false)
+	write(sale, gold.ErrRequired)
+	setGold(t, f, owner, true)
 	write(sale, nil)
+	setGold(t, f, owner, false)
 	write(sale, nil)
+	var hidden struct {
+		Stock map[string]int64 `json:"transaction_stock_milli"`
+	}
+	raw = request(200, viewer, "?after=2", nil)
+	if json.Unmarshal(raw, &hidden) != nil || hidden.Stock[id] != -1500 || bytes.Contains(raw, []byte(sale.Note)) || bytes.Contains(raw, []byte("unit_minor")) {
+		t.Fatalf("wrong stock or private transaction leaked: %s", raw)
+	}
+	reverse := sale
+	reverse.MutationID, reverse.BaseRevision, reverse.Kind = uuid.NewString(), 1, "purchase"
+	write(reverse, gold.ErrRequired)
+	reverse.Kind, reverse.Stock = "sale", stockLines{}
+	write(reverse, gold.ErrRequired)
 	legacy := sale
 	legacy.Stock = nil
 	legacy.BaseRevision = 1
@@ -323,6 +356,7 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 		t.Fatalf("legacy edit lost stock %+v", saved)
 	}
 	write(legacy, nil)
+	setGold(t, f, owner, true)
 	product.Archived = true
 	request(200, owner, path, &product)
 	edit := legacy
@@ -338,8 +372,14 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 	remove.MutationID = uuid.NewString()
 	remove.BaseRevision = 3
 	remove.Stock = nil
+	setGold(t, f, owner, false)
+	write(remove, gold.ErrRequired)
+	setGold(t, f, owner, true)
 	write(remove, nil)
 	write(remove, nil)
+	if raw := request(200, viewer, "?after=3", nil); !bytes.Contains(raw, []byte(`"transaction_stock_milli":{}`)) {
+		t.Fatalf("deleted movement did not clear net stock: %s", raw)
+	}
 	result, err := f.svc.bookTransactions(ctx, book, owner, f.anchorDeviceID, "", 0, nil)
 	if err != nil {
 		t.Fatal(err)

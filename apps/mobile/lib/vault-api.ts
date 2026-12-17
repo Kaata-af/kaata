@@ -129,6 +129,7 @@ async function readHttpResponse(res: Response, method: string, path: string): Pr
 export type VaultListingMember = {
   account_id: string;
   role: string;
+  can_access_transactions?: boolean;
   /** Explicit account display name, provider name, then install self_name; may be "". */
   name?: string;
   /** Verified account email; only disclosed to active co-members of this vault. */
@@ -144,6 +145,7 @@ export type VaultVisibility = {
 
 export type VaultListing = {
   visibility?: VaultVisibility;
+  can_access_transactions?: boolean;
   limited_access_active?: boolean;
   vault_id: string;
   name: string;
@@ -177,17 +179,40 @@ export type VaultListing = {
 export async function listVaults(expectedSession?: SessionSnapshot): Promise<VaultListing[]> {
   const session = expectedSession ?? (await captureCurrentSession());
   const { beginLimitedCheck, updateLimitedListings } = await import("./limited-access");
+  const { beginTransactionCheck, applyTransactionListings } = await import("./transaction-access");
+  const transactionCheck = beginTransactionCheck();
   const request = beginLimitedCheck();
   const body = await httpThrowing("GET", "/v1/vaults", undefined, session);
   const vaults = (body as { vaults?: unknown } | null)?.vaults;
-  if (!Array.isArray(vaults)) return [];
+  if (!Array.isArray(vaults)) {
+    await applyForCurrentSession(session, async () => applyTransactionListings(session, transactionCheck, []));
+    return [];
+  }
   const listings = vaults.filter(
     (v): v is VaultListing =>
       v != null && typeof v === "object" && typeof (v as VaultListing).vault_id === "string",
   );
   if (!listings.length || listings.some((item) => item.visibility || item.limited_access_active != null))
     await updateLimitedListings(listings, session, request);
+  await applyForCurrentSession(session, async () => applyTransactionListings(session, transactionCheck, listings));
   return listings;
+}
+
+export async function saveTransactionPermission(
+  vault: string, account: string, allowed: boolean, session: SessionSnapshot,
+) {
+  const response = await httpThrowing(
+    "PUT",
+    `/v1/vaults/${encodeURIComponent(vault)}/members/${encodeURIComponent(account)}/transaction-permission`,
+    { can_access_transactions: allowed },
+    session,
+    () => {
+      if (getActiveVaultIdSyncMaybe() !== vault) throw new SessionChangedError();
+    },
+  ) as { account_id?: unknown; can_access_transactions?: unknown } | null;
+  if (response?.account_id !== account || response.can_access_transactions !== allowed)
+    throw new Error("Invalid transaction permission response");
+  await applyForCurrentSession(session, async () => {});
 }
 
 // ---------------------------------------------------------------------------

@@ -72,6 +72,7 @@ export {
 export type WebRole = "owner" | "manager" | "editor" | "clerk" | "viewer";
 export type WebVault = {
   vault_id: string;
+  can_access_transactions?: boolean;
   visibility?: BookVisibility;
   name: string;
   role: WebRole;
@@ -383,12 +384,13 @@ export async function listWebVaults(): Promise<WebVault[]> {
   return result.vaults;
 }
 
-export async function getWebLedger(vaultID: string): Promise<WebLedger> {
+export async function getWebLedger(vaultID: string, signal?: AbortSignal): Promise<WebLedger> {
   const session = currentSession();
   const ledger = await webRequest<WebLedger>(
     `/v1/sync/ledger?vault_id=${encodeURIComponent(vaultID)}`,
     {
       headers: WEB_SYNC_HEADERS,
+      signal,
     },
   );
   assertSession(session);

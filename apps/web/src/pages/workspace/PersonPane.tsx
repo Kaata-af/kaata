@@ -1,4 +1,5 @@
-import { useId, useMemo } from "react";
+import { useContext, useId, useMemo } from "react";
+import { WebProAccess } from "./WebPro";
 import { useI18n } from "../../lib/i18n";
 import { transferCopy, metalUnitLabel } from "../../lib/mobile-domain";
 import { isTransferAccount } from "../../lib/web-transfer";
@@ -73,7 +74,8 @@ export function PersonPane({
   onChanged: () => Promise<void>;
   onLifecycleChanged: () => Promise<void>;
 }) {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
+  const gold = useContext(WebProAccess) === "active";
   const c = workspaceCopy[lang];
   const groupsCopy = customerGroupCopy[lang];
   const headingId = useId();
@@ -182,30 +184,10 @@ export function PersonPane({
               </button>
             </div>
           )}
-        {(!isShared || onTransfer) && !limited && (
+        {!isShared && !limited && (
           <div className="person-share-actions">
-            {onTransfer && (
-              <button
-                className="workspace-button"
-                type="button"
-                aria-haspopup="dialog"
-                disabled={!canWrite}
-                onClick={onTransfer}
-              >
-                <Icon name="transfer" /> {transferCopy[lang].title}
-              </button>
-            )}
-            {!isShared && (
-              <>
-                <WhatsAppReminder
-                  ledger={ledger}
-                  person={person}
-                  balances={balances}
-                  ready={ready}
-                />
-                <WebBillShare ledger={ledger} person={person} online={ready} />
-              </>
-            )}
+            <WhatsAppReminder ledger={ledger} person={person} balances={balances} ready={ready} />
+            <WebBillShare ledger={ledger} person={person} online={ready} />
           </div>
         )}
         {!limited && !isShared && entries.length > 0 && (
@@ -220,6 +202,18 @@ export function PersonPane({
             <Icon name="chevron" />
           </summary>
           <div className="person-details-content">
+            {onTransfer && (
+              <button
+                className="workspace-button"
+                type="button"
+                aria-haspopup="dialog"
+                disabled={!canWrite}
+                onClick={onTransfer}
+              >
+                <Icon name="transfer" /> {transferCopy[lang].title}
+                {!gold && <small>{t("pricing.pro.name")}</small>}
+              </button>
+            )}
             {assignedGroups?.length || (ledger.customer_groups?.length && canEditPeople) ? (
               <div className="person-share-actions">
                 {assignedGroups?.map((group) => (

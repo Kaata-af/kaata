@@ -782,6 +782,9 @@ func TestResolveDefaultVault(t *testing.T) {
 	if id, err := run(acct, nil); err != nil || id != nil {
 		t.Fatalf("no vault, nothing pending: %v %v", id, err)
 	}
+	if id, err := run(acct, &PendingVaultRegistration{ID: uuid.NewString(), Name: "Gold shop", Currency: "AUM"}); err != nil || id != nil {
+		t.Fatalf("sign-in with a pending metal book should defer creation: %v %v", id, err)
+	}
 	pending := uuid.NewString()
 	id, err := run(acct, &PendingVaultRegistration{ID: pending, Name: "Shop",
 		CreatedAtMS: time.Now().Add(-2 * 365 * 24 * time.Hour).UnixMilli()})

@@ -40,7 +40,8 @@ import { getActiveVaultId, getDb } from "../../lib/db-tx";
 import { getAppMeta } from "../../lib/db";
 import { rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { fonts } from "../../lib/fonts";
-import { t } from "../../lib/i18n";
+import { getLocale, t } from "../../lib/i18n";
+import { transactionCopy } from "../../lib/transaction-copy";
 import { fetchLocalAuditLog, isLocalCAVault } from "../../lib/projection/audit-log-local";
 import { icon, radius } from "../../lib/tokens";
 import { useVaultRole } from "../../lib/use-vault-role";
@@ -481,6 +482,8 @@ function humanizeKind(kind: string, payload: Record<string, unknown> | null): st
       return t("auditLog.kind.inviteAccepted");
     case "role_changed":
       return t("auditLog.kind.roleChanged");
+    case "transaction_permission_changed":
+      return transactionCopy[getLocale()].accessSaved;
     case "member_revoked":
       return t("auditLog.kind.memberRevoked");
     case "member_left":

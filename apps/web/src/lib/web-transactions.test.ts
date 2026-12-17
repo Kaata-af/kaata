@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import { clearWebSession, getWebSession, WebApiError } from "./web-auth";
 import { inventoryChange, readInventory } from "./web-inventory";
+import { inventoryView } from "./mobile-domain";
 import {
   saveTallyStock,
   hasPendingWebWrite,
@@ -34,10 +35,28 @@ const initial: Transaction = {
 };
 
 test("limited or archived seats have no access, custom permissions only narrow a preset", () => {
-  const book = { vault_id: vaultID, role: "owner" as const, archived_at_ms: null };
+  const book = {
+    vault_id: vaultID,
+    role: "owner" as const,
+    archived_at_ms: null,
+    can_access_transactions: true,
+  };
   const all = ["entry.create", "entry.amend", "entry.delete"];
   const denied = { visible: false, create: false, amend: false, delete: false };
+  for (const role of ["viewer", "clerk", "editor", "manager"] as const) {
+    for (const grant of [false, undefined]) {
+      assert.deepEqual(
+        transactionAccess({ ...book, role, can_access_transactions: grant }, all),
+        denied,
+      );
+    }
+  }
+  assert.equal(
+    transactionAccess({ ...book, can_access_transactions: undefined }, all).visible,
+    true,
+  );
   assert.deepEqual(transactionAccess({ ...book, archived_at_ms: 1 }, all), denied);
+  assert.deepEqual(transactionAccess({ ...book, can_access_transactions: false }, all), denied);
   for (const restriction of ["own_entries_only", "hide_totals", "hide_members"]) {
     const visibility = {
       own_entries_only: false,
@@ -137,6 +156,52 @@ function context() {
 
 const stock = [{ product_id: crypto.randomUUID(), qty_milli: 2500, unit_minor: 29 }];
 
+test("restricted inventory offsets replace transaction movements and never reveal a saved note", async () => {
+  const product = stock[0].product_id;
+  const response = (offsets: unknown) =>
+    Response.json({
+      records: [],
+      has_more: false,
+      permissions: [],
+      transaction_stock_milli: offsets,
+    });
+  for (const offsets of [{ [product]: -2500 }, {}]) {
+    globalThis.fetch = async () => response(offsets);
+    const { transactionStockMilli } = await readInventory(context(), 0);
+    const view = inventoryView(
+      [
+        {
+          kind: "product",
+          id: product,
+          status: "saved",
+          revision: 1,
+          mutation_id: crypto.randomUUID(),
+          opening_milli: 10000,
+          name: "Tea",
+          sku: "",
+          unit: "kg",
+          category: "",
+          currency: "AFN",
+          price_minor: 29,
+          cost_minor: 19,
+          low_milli: 0,
+          archived: false,
+        },
+      ],
+      [{ ...initial, stock, note: "Private sale" }],
+      transactionStockMilli,
+    );
+    assert.equal(view.products[0].on_hand_milli, 10000 + (offsets[product] ?? 0));
+    assert.deepEqual(
+      view.movements.map((row) => row.kind),
+      ["opening"],
+    );
+    assert.doesNotMatch(JSON.stringify(view), /Private sale/);
+  }
+  globalThis.fetch = async () => response({ [product]: 0.5 });
+  await assert.rejects(readInventory(context(), 0), /Invalid transaction stock/);
+});
+
 test("transaction edits distinguish an omitted response from a failed unlink", () => {
   const original = { ...initial, stock };
   const edit = transactionChange(original, { ...original, stock: [] });
@@ -201,6 +266,15 @@ test("inventory drains pages and rejects stale cursors", async () => {
   await assert.rejects(readInventory(context(), 9), /cursor/);
 });
 
+test("old transaction servers cannot grant access by returning a page with no grant", async () => {
+  const page = { transactions: [initial], has_more: false, permissions: [] };
+  globalThis.fetch = async () => Response.json(page);
+  await assert.rejects(readTransactions(context(), 0), { code: "transaction_forbidden" });
+  assert.equal((await readTransactions(context(), 0, true)).rows[0].id, initial.id);
+  globalThis.fetch = async () => Response.json({ ...page, can_access_transactions: false });
+  await assert.rejects(readTransactions(context(), 0, true), { code: "transaction_forbidden" });
+});
+
 test("drains all pages using the last server revision, ignores late data after a deletion", async () => {
   const removed = { ...initial, deleted: true, mutation_id: crypto.randomUUID(), revision: 13 };
   const after: string[] = [];
@@ -211,6 +285,7 @@ test("drains all pages using the last server revision, ignores late data after a
     after.push(url.searchParams.get("after")!);
     return Response.json({
       transactions: after.length === 1 ? [initial] : [removed],
+      can_access_transactions: true,
       has_more: after.length === 1,
       permissions: ["entry.create"],
     });
@@ -226,7 +301,13 @@ test("drains all pages using the last server revision, ignores late data after a
 
 test("malformed amounts, missing rows, stalled cursors and account changes abort a refresh", async () => {
   for (const transactions of [[], [initial], [{ ...initial, revision: 9, amount_minor: 0 }]]) {
-    globalThis.fetch = async () => Response.json({ transactions, has_more: true, permissions: [] });
+    globalThis.fetch = async () =>
+      Response.json({
+        transactions,
+        has_more: true,
+        permissions: [],
+        can_access_transactions: true,
+      });
     await assert.rejects(readTransactions(context(), 7));
   }
   globalThis.fetch = async () => {

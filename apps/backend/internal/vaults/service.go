@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/matee/kaata-backend/internal/admininvite"
 	"github.com/matee/kaata-backend/internal/connectionnotice"
+	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/ownership"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
@@ -144,6 +145,20 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (CreateResult, err
 
 	if err := lockActiveAccounts(ctx, tx, in.AccountID); err != nil {
 		return CreateResult{}, err
+	}
+	if gold.Metal(currency) {
+		// Re-registering a book on a new device is still possible after
+		// expiry. On conflict the insert below never changes its currency.
+		var registered bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vaults
+		 WHERE vault_id=$1::uuid AND owner_account_id=$2::uuid)`, in.VaultID, in.AccountID).Scan(&registered); err != nil {
+			return CreateResult{}, err
+		}
+		if !registered {
+			if err := gold.Require(ctx, tx, in.AccountID); err != nil {
+				return CreateResult{}, err
+			}
+		}
 	}
 
 	// Phase 7: include vault_trust_anchor_pubkey ($6). pgx encodes a nil
@@ -280,18 +295,19 @@ const (
 
 // VaultListing is the shape returned by GET /v1/vaults.
 type VaultListing struct {
-	Visibility           rolepolicy.Visibility `json:"visibility"`
-	LimitedAccessActive  bool                  `json:"limited_access_active"`
-	VaultID              string                `json:"vault_id"`
-	Name                 string                `json:"name"`
-	Currency             string                `json:"currency,omitempty"`
-	LegacyCurrency       string                `json:"legacy_currency"`
-	DefaultEntryCurrency string                `json:"default_entry_currency"`
-	Role                 string                `json:"role"`
-	MembersCount         int                   `json:"members_count"`
-	CreatedAtMS          int64                 `json:"created_at_ms"`
-	ArchivedAtMS         *int64                `json:"archived_at_ms,omitempty"`
-	VaultEpoch           int64                 `json:"vault_epoch"`
+	CanAccessTransactions bool                  `json:"can_access_transactions"`
+	Visibility            rolepolicy.Visibility `json:"visibility"`
+	LimitedAccessActive   bool                  `json:"limited_access_active"`
+	VaultID               string                `json:"vault_id"`
+	Name                  string                `json:"name"`
+	Currency              string                `json:"currency,omitempty"`
+	LegacyCurrency        string                `json:"legacy_currency"`
+	DefaultEntryCurrency  string                `json:"default_entry_currency"`
+	Role                  string                `json:"role"`
+	MembersCount          int                   `json:"members_count"`
+	CreatedAtMS           int64                 `json:"created_at_ms"`
+	ArchivedAtMS          *int64                `json:"archived_at_ms,omitempty"`
+	VaultEpoch            int64                 `json:"vault_epoch"`
 	// VaultTrustAnchorPubkey — Phase 7 local-CA mesh trust anchor.
 	//
 	// base64-encoded 32-byte Ed25519 pubkey when the vault is locally
@@ -323,10 +339,13 @@ type VaultListing struct {
 
 // VaultMember is one active member row on a VaultListing.
 type VaultMember struct {
-	AccountID string `json:"account_id"`
-	Role      string `json:"role"`
-	Name      string `json:"name,omitempty"`
-	Email     string `json:"email,omitempty"`
+	// Only owners receive another member's switch state. The effective
+	// permission on VaultListing also accounts for visibility restrictions.
+	CanAccessTransactions *bool  `json:"can_access_transactions,omitempty"`
+	AccountID             string `json:"account_id"`
+	Role                  string `json:"role"`
+	Name                  string `json:"name,omitempty"`
+	Email                 string `json:"email,omitempty"`
 }
 
 func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, error) {
@@ -338,7 +357,7 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 		       v.name,
 		       COALESCE(v.currency, ''),
 		       v.legacy_currency, v.default_entry_currency,
-		       vm.role,
+		       vm.role, vm.role='owner' OR vm.can_access_transactions,
 		       (SELECT COUNT(*) FROM vault_members vm2
 		         WHERE vm2.vault_id = v.vault_id
 		           AND vm2.revoked_at IS NULL
@@ -380,7 +399,7 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 			trustAnchorRaw []byte // nil for server-anchored vaults
 		)
 		if err := rows.Scan(
-			&vl.VaultID, &vl.Name, &vl.Currency, &vl.LegacyCurrency, &vl.DefaultEntryCurrency, &vl.Role,
+			&vl.VaultID, &vl.Name, &vl.Currency, &vl.LegacyCurrency, &vl.DefaultEntryCurrency, &vl.Role, &vl.CanAccessTransactions,
 			&vl.MembersCount, &createdAt, &archivedAt, &vl.VaultEpoch,
 			&trustAnchorRaw, &vl.JoinedByInvite, &vl.AdminInviteEventID,
 			&vl.Visibility.OwnEntriesOnly, &vl.Visibility.HideTotals, &vl.Visibility.HideMembers, &vl.LimitedAccessActive,
@@ -388,6 +407,7 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 			return nil, fmt.Errorf("scan vault row: %w", err)
 		}
 		vl.CreatedAtMS = createdAt.UnixMilli()
+		vl.CanAccessTransactions = vl.CanAccessTransactions && archivedAt == nil && !vl.Visibility.Limited()
 		if vl.Visibility.HideMembers {
 			vl.MembersCount = 1
 		}
@@ -430,6 +450,7 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 		SELECT vm.vault_id::text,
 		       vm.account_id::text,
 		       vm.role,
+		       CASE WHEN caller.role='owner' THEN vm.role='owner' OR vm.can_access_transactions END,
 		       -- An explicit Kaata display name, else the name the member uses
 		       -- in Kaata on their latest phone, and only then the Google/Apple
 		       -- profile name. The provider name used to outrank the phone's,
@@ -438,6 +459,9 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 		       CASE WHEN a.email_verified THEN COALESCE(a.email, '') ELSE '' END AS email
 		  FROM vault_members vm
 		  JOIN accounts a ON a.id = vm.account_id
+		  JOIN vault_members caller ON caller.vault_id = vm.vault_id AND caller.account_id = $2::uuid
+		    AND caller.revoked_at IS NULL AND caller.accepted_at IS NOT NULL
+		  LEFT JOIN vault_custom_roles cr ON cr.id=caller.custom_role_id
 		  LEFT JOIN LATERAL (
 		        SELECT self_name FROM installs
 		         WHERE account_id = vm.account_id
@@ -449,15 +473,7 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 		   AND vm.revoked_at IS NULL
 		   AND vm.accepted_at IS NOT NULL
 		   AND a.disabled_at IS NULL
-		   AND EXISTS (
-		       SELECT 1 FROM vault_members caller
-		        LEFT JOIN vault_custom_roles cr ON cr.id=caller.custom_role_id
-		        WHERE caller.vault_id = vm.vault_id
-		          AND caller.account_id = $2::uuid
-		          AND (vm.account_id=caller.account_id OR NOT COALESCE(cr.hide_members,false))
-		          AND caller.revoked_at IS NULL
-		          AND caller.accepted_at IS NOT NULL
-		   )
+		   AND (vm.account_id=caller.account_id OR NOT COALESCE(cr.hide_members,false))
 		 ORDER BY vm.vault_id, vm.accepted_at
 	`, ids, accountID)
 	if err != nil {
@@ -469,7 +485,7 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 	for rows.Next() {
 		var vaultID string
 		var m VaultMember
-		if err := rows.Scan(&vaultID, &m.AccountID, &m.Role, &m.Name, &m.Email); err != nil {
+		if err := rows.Scan(&vaultID, &m.AccountID, &m.Role, &m.CanAccessTransactions, &m.Name, &m.Email); err != nil {
 			return fmt.Errorf("scan vault member row: %w", err)
 		}
 		// Honor both reads if an owner changes the role between queries.
@@ -559,6 +575,11 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (UpdateResult, err
 	newCurrency := oldCurrency
 	if in.Currency != nil {
 		newCurrency = *in.Currency
+	}
+	if newCurrency != oldCurrency && gold.Metal(newCurrency) {
+		if err := gold.Require(ctx, tx, in.AccountID); err != nil {
+			return UpdateResult{}, err
+		}
 	}
 
 	var newEpoch int64

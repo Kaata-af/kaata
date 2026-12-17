@@ -1,19 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { getWebSession, isSameWebSession, WebApiError } from "../../lib/web-auth";
 import { inventoryView, type InventoryRecord } from "../../lib/mobile-domain";
+import type { WebRole } from "../../lib/web-ledger";
 import { mergeTransactions, readTransactions, type Transaction } from "../../lib/web-transactions";
 import { mergeInventory, readInventory } from "../../lib/web-inventory";
+import { refreshWebProDisplays, WebProAccess } from "./WebPro";
+
+export const InventoryTransactionAccess = createContext<WebRole | null>(null);
 
 type Data = {
   inventory: ReadonlyMap<string, InventoryRecord>;
   transactions: ReadonlyMap<string, Transaction>;
+  transactionStockMilli?: Record<string, number>;
+  transactionAccess: WebRole | null;
   permissions: string[];
   vaultID: string;
 };
 
-// A complete snapshot needs both feeds. Publish neither cursor until both
-// downloads succeed. Scope the snapshot to one mounted book and session.
-export function useInventory(vaultID: string, active: boolean, refreshVersion = 0) {
+// Only fetch the transaction feed with an explicit grant. Otherwise the
+// inventory endpoint supplies net stock offsets without transaction details.
+export function useInventory(vaultID: string, enabled: boolean, refreshVersion = 0) {
+  const gold = useContext(WebProAccess) === "active";
+  const active = gold && enabled;
+  const transactionAccess = useContext(InventoryTransactionAccess);
   const session = useRef(getWebSession()).current;
   const [data, setData] = useState<Data | null>(null);
   const [failed, setFailed] = useState(false);
@@ -38,14 +47,23 @@ export function useInventory(vaultID: string, active: boolean, refreshVersion = 
       try {
         const [inventory, transactions] = await Promise.all([
           readInventory(ctx, inventoryCursor),
-          readTransactions(ctx, transactionCursor),
+          transactionAccess
+            ? readTransactions(ctx, transactionCursor, transactionAccess === "owner")
+            : null,
         ]);
         if (signal.aborted || !isSameWebSession(getWebSession(), session)) return;
+        if (!transactions && !inventory.transactionStockMilli)
+          throw new Error("Missing inventory totals");
         inventoryCursor = inventory.after;
-        transactionCursor = transactions.after;
+        const history = inventory.transactionStockMilli ? null : transactions;
+        transactionCursor = history?.after ?? 0;
         setData((previous) => ({
           inventory: mergeInventory(previous?.inventory ?? new Map(), inventory.rows),
-          transactions: mergeTransactions(previous?.transactions ?? new Map(), transactions.rows),
+          transactions: history
+            ? mergeTransactions(previous?.transactions ?? new Map(), history.rows)
+            : new Map(),
+          transactionStockMilli: inventory.transactionStockMilli,
+          transactionAccess,
           permissions: inventory.permissions,
           vaultID,
         }));
@@ -53,6 +71,7 @@ export function useInventory(vaultID: string, active: boolean, refreshVersion = 
       } catch (cause) {
         if (signal.aborted) return;
         if (cause instanceof WebApiError && [401, 403, 404, 410].includes(cause.status)) {
+          if (cause.code === "pro_required") refreshWebProDisplays();
           setData(null);
           inventoryCursor = transactionCursor = 0;
         }
@@ -70,10 +89,15 @@ export function useInventory(vaultID: string, active: boolean, refreshVersion = 
       request.current = () => {};
       controller.abort();
     };
-  }, [session, vaultID, active]);
-  useEffect(() => request.current(), [refreshVersion, active, vaultID]);
+  }, [session, vaultID, active, transactionAccess]);
+  useEffect(() => request.current(), [refreshVersion, active, vaultID, transactionAccess]);
   const current =
-    active && data?.vaultID === vaultID && isSameWebSession(getWebSession(), session) ? data : null;
+    active &&
+    data?.vaultID === vaultID &&
+    data.transactionAccess === transactionAccess &&
+    isSameWebSession(getWebSession(), session)
+      ? data
+      : null;
   const view = useMemo(
     () =>
       current
@@ -83,6 +107,7 @@ export function useInventory(vaultID: string, active: boolean, refreshVersion = 
               status: "saved" as const,
             })),
             [...current.transactions.values()],
+            current.transactionStockMilli,
           )
         : null,
     [current],
@@ -95,6 +120,7 @@ export function useInventory(vaultID: string, active: boolean, refreshVersion = 
     );
   }
   return {
+    gold,
     view,
     records: current?.inventory,
     permissions: current?.permissions ?? [],

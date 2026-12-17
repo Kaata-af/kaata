@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/credit"
+	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -325,9 +326,10 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 	// Signed membership events on anchored vaults take the chain-
 	// verification path below instead of the JWT ACL.
 	var vaultAnchor []byte
+	var legacyCurrency string
 	if err := tx.QueryRow(ctx, `
-		SELECT vault_trust_anchor_pubkey FROM vaults WHERE vault_id = $1::uuid
-	`, in.VaultID).Scan(&vaultAnchor); err != nil {
+		SELECT vault_trust_anchor_pubkey, legacy_currency FROM vaults WHERE vault_id = $1::uuid
+	`, in.VaultID).Scan(&vaultAnchor, &legacyCurrency); err != nil {
 		return nil, fmt.Errorf("read vault trust anchor: %w", err)
 	}
 
@@ -401,6 +403,8 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 	}
 
 	nowMS := time.Now().UnixMilli()
+	var checkedGold bool
+	var goldErr error
 
 	for i := range ordered {
 		if in.Transfer && len(rejected) != 0 {
@@ -737,6 +741,33 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 						CurrentRole: eventRole, RequiredRole: RequiredRoleFor(ev.EventType)})
 				}
 				continue
+			}
+		}
+		if !in.Transfer {
+			metal, err := usesMetal(ctx, tx, in.VaultID, legacyCurrency, ev, vss)
+			if err != nil {
+				return nil, err
+			}
+			if metal {
+				if !checkedGold {
+					// The push handler binds financial authors to the session.
+					goldErr = gold.Require(ctx, tx, in.AccountID)
+					checkedGold = true
+				}
+				if errors.Is(goldErr, gold.ErrRequired) {
+					match, err := creditDuplicateMatches(ctx, tx, in.VaultID, ev)
+					if err != nil {
+						return nil, err
+					}
+					if match {
+						duplicates = append(duplicates, ev.EventID)
+					} else {
+						rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: gold.RequiredCode})
+					}
+					continue
+				} else if goldErr != nil {
+					return nil, goldErr
+				}
 			}
 		}
 		privateShared, err := privateSharedGroupMutation(ctx, tx, in.VaultID, ev, sharedScopes, creditState)

@@ -1,7 +1,16 @@
 import type { LocaleCode } from "./i18n";
 
 const en = {
-  title: "Transactions",
+  title: "Income & expenses",
+  access: "Income & expenses access",
+  accessBusy: "Checking access…",
+  hidden: "Hidden",
+  hiddenHint: "Hide transactions and their totals from this member.",
+  allowed: "Allow access",
+  allowedHint:
+    "This member can see all income and expenses. Their role still controls what they can change. Limited roles cannot open this section.",
+  accessFailed: "Couldn't check or change access. Connect and try again.",
+  accessSaved: "Income & expenses access updated.",
   create: "Add transaction",
   edit: "Edit transaction",
   details: "Transaction details",
@@ -52,7 +61,16 @@ const en = {
 export const transactionCopy: Record<LocaleCode, typeof en> = {
   en,
   fa: {
-    title: "معاملات",
+    title: "دخل و خرچ",
+    access: "دسترسی به دخل و خرچ",
+    accessBusy: "در حال بررسی دسترسی…",
+    hidden: "پنهان",
+    hiddenHint: "این عضو معاملات و مجموع دخل و خرچ را نمی‌بیند.",
+    allowed: "اجازۀ دسترسی",
+    allowedHint:
+      "این عضو تمام دخل و خرچ را می‌بیند. صلاحیت تغییرات به نقش او بستگی دارد. نقش‌های با دید محدود به این بخش دسترسی ندارند.",
+    accessFailed: "بررسی یا تغییر دسترسی انجام نشد. به انترنت وصل شوید و دوباره کوشش کنید.",
+    accessSaved: "دسترسی به دخل و خرچ تغییر کرد.",
     create: "افزودن معامله",
     edit: "ویرایش معامله",
     details: "جزئیات معامله",
@@ -100,7 +118,16 @@ export const transactionCopy: Record<LocaleCode, typeof en> = {
     textLimit: "دسته‌بندی حداکثر ۶۰ و یادداشت حداکثر ۵۰۰ حرف باشد.",
   },
   ps: {
-    title: "راکړې ورکړې",
+    title: "عاید او لګښتونه",
+    access: "عاید او لګښتونو ته لاسرسی",
+    accessBusy: "لاسرسی کتل کېږي…",
+    hidden: "پټ",
+    hiddenHint: "دا غړی راکړې ورکړې او ټولیزې شمېرې نه ویني.",
+    allowed: "لاسرسی ورکړئ",
+    allowedHint:
+      "دا غړی ټول عاید او لګښتونه ویني. د بدلون واک یې د دندې له مخې ټاکل کېږي. د محدود لید غړي دې برخې ته لاسرسی نه لري.",
+    accessFailed: "لاسرسی ونه کتل شو یا بدل نه شو. له انټرنېټ سره وصل شئ او بیا هڅه وکړئ.",
+    accessSaved: "عاید او لګښتونو ته لاسرسی بدل شو.",
     create: "راکړه ورکړه زیاته کړئ",
     edit: "راکړه ورکړه سمه کړئ",
     details: "د راکړې ورکړې جزیات",

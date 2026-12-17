@@ -27,6 +27,15 @@ const UPDATE_EVENT = "kaata:web-pro-updated";
 // One workspace subscription read covers private and shared editors, including portals.
 export const WebProAccess = createContext<ReturnType<typeof webProAccess>>("loading");
 
+export function GoldLink() {
+  const { t } = useI18n();
+  return (
+    <Link className="workspace-inline-link" to={WEB_ROUTES.subscription} aria-haspopup="dialog">
+      {t("pricing.pro.name")} ↗
+    </Link>
+  );
+}
+
 export function refreshWebProDisplays() {
   window.dispatchEvent(new Event(UPDATE_EVENT));
 }
@@ -145,7 +154,8 @@ const copies = {
     manage: "د ګډون اداره",
     storePending:
       "موږ د هغې تادیې تایید ته په تمه یو چې تاسو په موبایل کې پیل کړې ده. څو دقیقې وروسته حالت بیا وګورئ.",
-    store: "تاسو د {store} له لارې ګډون کړی دی. هلته یې نوی یا لغوه کړئ. ګولډ په وېب کې هم فعال دی.",
+    store:
+      "تاسو د {store} له لارې ګډون کړی دی. هلته یې نوی یا لغوه کړئ. ګولډ په وېب کې هم فعال دی.",
     monthly: "میاشتنی",
     yearly: "کلنی",
     month: "۱ میاشت",
@@ -635,7 +645,16 @@ export function WebProPage({ session }: { session: WebSession }) {
             </button>
           </section>
           <ul className="web-pro-features">
-            {(["pricing.pro.item1", "pricing.pro.item2"] as const).map((key) => (
+            {(
+              [
+                "pricing.pro.item1",
+                "pricing.pro.item2",
+                "pricing.pro.item3",
+                "pricing.pro.item4",
+                "pricing.pro.item5",
+                "pricing.pro.item6",
+              ] as const
+            ).map((key) => (
               <li key={key}>
                 <span aria-hidden="true">✓</span>
                 {t(key)}

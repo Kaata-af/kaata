@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import { clearWebSession, createWebAuthNonce, signInWithGoogle, WebApiError } from "./web-auth";
-import { getWebVaultAudit, renameLegacyWebVault } from "./web-vault-settings";
+import {
+  getWebVaultAudit,
+  renameLegacyWebVault,
+  setTransactionPermission,
+} from "./web-vault-settings";
 
 const originalFetch = globalThis.fetch;
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -57,6 +61,32 @@ const entry = {
   occurred_at_ms: 1760000000000,
 };
 const signal = new AbortController().signal;
+
+test("grant and revoke only confirm a response for the correct member and switch state", async () => {
+  const member = crypto.randomUUID();
+  for (const allowed of [true, false]) {
+    globalThis.fetch = async (url, init) => {
+      assert.equal(
+        new URL(String(url)).pathname,
+        `/v1/vaults/${VAULT_ID}/members/${member}/transaction-permission`,
+      );
+      assert.equal(init?.method, "PUT");
+      assert.deepEqual(JSON.parse(String(init?.body)), { can_access_transactions: allowed });
+      return Response.json({ account_id: member, can_access_transactions: allowed });
+    };
+    await setTransactionPermission(VAULT_ID, member, allowed);
+    globalThis.fetch = async () =>
+      Response.json({ account_id: member, can_access_transactions: !allowed });
+    await assert.rejects(setTransactionPermission(VAULT_ID, member, allowed), {
+      code: "invalid_response",
+    });
+    globalThis.fetch = async () =>
+      Response.json({ account_id: crypto.randomUUID(), can_access_transactions: allowed });
+    await assert.rejects(setTransactionPermission(VAULT_ID, member, allowed), {
+      code: "invalid_response",
+    });
+  }
+});
 
 test("legacy rename sends only the requested name to the selected kaata", async () => {
   globalThis.fetch = async (url, init) => {

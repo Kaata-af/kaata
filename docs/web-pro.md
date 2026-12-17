@@ -1,12 +1,23 @@
 # Kaata Gold
 
-The ledger and business tools stay free on mobile and web. Only adding a photo or voice recording to a tally requires an active membership for the account doing the upload. Book and entry permissions still apply. The server checks membership before reading the upload. People with permission can still open and remove existing files before purchase and after expiry.
+One Gold membership covers the signed-in account using the feature on mobile and web. An owner's membership does not upgrade the other members. Book and entry permissions still apply.
+
+| Free | Kaata Gold |
+| --- | --- |
+| Customer tallies in regular currencies and access to existing tallies | Gold and silver accounts and new metal entries |
+| [Income & expenses](transactions.md), with owner-controlled member access | [Inventory](inventory.md) and stock changes |
+| [Dashboard for each Kaata](business-summary.md) | Combined charts and balances across eligible Kaatas |
+| Viewing existing transfers and attachments | [Customer transfers](transfers.md) and adding photos or voice notes |
+
+The server checks Gold for premium writes, inventory reads and file uploads. Each client builds the combined dashboard from the books the account can read, checking membership before combining them. Expiry leaves existing records intact. Users with permission can still open and remove existing files.
+
+Apply migration `118_transaction_permissions.sql` and deploy the API before the updated clients. All existing non-owner memberships start with income and expenses hidden. Owners should review individual grants after updating. Older devices can retain previously downloaded records and cannot enforce the new local display rules.
 
 Kaata Gold follows the signed-in account across web, iOS and Android. The approved HesabPay prices are **200 AFN for one month** and **2,000 AFN for twelve months**. These are prepaid periods with manual renewal. Ledger currencies do not change the AFN subscription price.
 
 Keep the existing `pro` identifiers, product IDs and payment links for compatibility with previous app versions and subscriptions. Kaata Gold is the display name across the app, website and checkout.
 
-The latest valid expiry across prepaid web purchases, unrevoked grants and store purchases governs attachment uploads. Membership stays private. It has no effect on discovery, ranking, Home sponsorships or the ability to check balances. The legacy API values `trial` and `trial_open` mean free ledger access and have no deadline.
+The latest valid expiry across prepaid web purchases, unrevoked grants and store purchases governs Gold access. Membership stays private. It has no effect on discovery, ranking, Home sponsorships or the ability to check balances. The legacy API values `trial` and `trial_open` mean free ledger access and have no deadline.
 
 ## Mobile rollout
 

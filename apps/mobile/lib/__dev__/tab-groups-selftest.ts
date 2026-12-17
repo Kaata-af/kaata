@@ -194,6 +194,8 @@ function fixture() {
     },
   };
   const module = compileUI("../tabs/groups", {
+    "../pro": { hasGold: () => false },
+    "../receipt-method": require("../receipt-method"),
     "expo-crypto": { randomUUID, getRandomBytesAsync: async (count: number) => randomBytes(count) },
     "../auth": auth,
     "../currency": {
@@ -522,6 +524,16 @@ async function apiChecks() {
 
 async function main() {
   await apiChecks();
+  {
+    const f = fixture();
+    f.addRecordedCurrency("AUM");
+    await assert.rejects(
+      f.module.linkContactGroup("person", { myLabel: "Owner" }),
+      (error: any) => error.code === "pro_required",
+    );
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.meta.size, 0);
+  }
   {
     const f = fixture();
     f.scope("new-account");

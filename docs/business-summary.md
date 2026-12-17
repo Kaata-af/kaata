@@ -1,6 +1,8 @@
-# Business Summary
+# Dashboards
 
-Tap **Collected today** under the Home balance card. The report opens for the current Kaata and displayed currency. Select the book name for **All my Kaatas**. Opening another book's report leaves the active ledger unchanged. Select a currency and choose today, yesterday, the last seven days or this month. Expand a book to see its payments. Pull down to refresh.
+Tap **Dashboard** on the mobile Home balance card. The dashboard opens for the current Kaata and currency. Select the book name to see another Kaata or choose **All my Kaatas** with Gold. Changing this selection leaves the active ledger unchanged. Select a currency and choose today, yesterday, the last seven days or this month. Tap a bar to see the amount collected in that four-hour period or day. Expand a book to see its payments. Pull down to refresh.
+
+On the web, open **Dashboard** from the sidebar. The seven-day chart shows private tallies given and received, excluding transfers and shared accounts. Select a day for the figures. The combined dashboard also compares balances across books.
 
 ## What the totals mean
 
@@ -13,8 +15,8 @@ Tap **Collected today** under the Home balance card. The report opens for the cu
 
 ## Access and rollout
 
-Summary is free. Combined results include only eligible active books. A user restricted to their own entries or denied access to totals cannot use the report to recover hidden amounts. Offline figures come from the available local data. The screen flags stale or incomplete coverage.
+Individual dashboards are free. Combining books requires Gold and includes only eligible active books. A user restricted to their own entries or denied access to totals cannot use the report to recover hidden amounts. Sales and costs include only books with explicit income and expense access. That section stays hidden when no selected book allows it. Offline figures come from the available local data. The screen flags stale or incomplete coverage.
 
-Apply backend migrations 115 and 116 before publishing the updated apps. Mobile migration 060 leaves existing receipts unclassified and refreshes shared history. See [Kaata Gold](web-pro.md) for checkout and file permissions.
+Apply backend migrations through 118 before publishing the updated apps. Mobile migration 060 leaves existing receipts unclassified and refreshes shared history. See [Kaata Gold](web-pro.md) for checkout and permissions.
 
 Run `npm run selftest:business-summary` and `npm run selftest:pro` from `apps/mobile`. When checking a test account, compare the payment rows with each book subtotal and switch to a second currency. Verify the combined view leaves the original Home book selected.

@@ -7,6 +7,7 @@ import { effectiveEntryCurrencySql } from "./currency-scope";
 import { listActiveVaults, listAllPeopleForSearch, listLedgerCurrencies } from "./db";
 import type { SQLiteTx } from "./db-tx";
 import { currencyBalances } from "./multi-currency-view";
+import { hasGold } from "./pro";
 import { unknownHistorySql } from "./tabs/history";
 import { shiftLocalDay, type TallyDateRange } from "./tally-date-filter";
 import {
@@ -98,13 +99,16 @@ export function readBusinessSummary(
   now: number,
   calendar: Calendar,
   coverage: Coverage,
+  scope: string = active,
 ) {
   return withBookStore(session, active, "read", async (db, activeCaps) => {
+    if (scope === "all" && !hasGold()) throw new TransactionAccessError();
     const month = summaryRange("month", now, calendar);
     const range = { start: Math.min(month.start, shiftLocalDay(now, -6)), end: month.end };
     const from = transactionDay(range.start),
       until = transactionDay(range.end);
     const books: SummaryBook[] = [];
+    const choices: { id: string; name: string }[] = [];
     const candidates = await listActiveVaults();
     const registered = new Set(
       (
@@ -117,7 +121,9 @@ export function readBusinessSummary(
       if (registered.has(id) && coverage.allowed && !coverage.allowed.has(id)) continue;
       try {
         const caps = id === active ? activeCaps : await reportBookAccess(db, id, session);
-        const records = await readTransactionRows(db, id, caps);
+        choices.push({ id, name });
+        if (scope !== "all" && scope !== id) continue;
+        const records = caps.canAccessTransactions ? await readTransactionRows(db, id, caps) : [];
         const currencies = [
           ...new Set([
             ...(await getEnabledCurrencies(id)),
@@ -134,6 +140,7 @@ export function readBusinessSummary(
         books.push({
           id,
           name,
+          canAccessTransactions: caps.canAccessTransactions,
           currencies,
           balances,
           missing: (await unknownCurrencies(db, id)).includes(currency),
@@ -153,9 +160,10 @@ export function readBusinessSummary(
         if (!(error instanceof TransactionAccessError) || id === active) throw error;
       }
     }
-    if (!books.some((b) => b.id === active)) throw new TransactionAccessError();
-    const ids = new Set(books.map((b) => b.id));
+    if (!choices.some((b) => b.id === active) || !books.length || (scope === "all" && !hasGold()))
+      throw new TransactionAccessError();
+    const ids = new Set(choices.map((b) => b.id));
     const incomplete = coverage.allowed && [...coverage.allowed].some((id) => !ids.has(id));
-    return { books, currency, incomplete: !!incomplete, stale: coverage.stale };
+    return { books, choices, scope, currency, incomplete: !!incomplete, stale: coverage.stale };
   });
 }

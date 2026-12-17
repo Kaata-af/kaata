@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -43,6 +43,7 @@ import { formatAmount, formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { parseAmountInput } from "../lib/money";
+import { usePro } from "../lib/pro";
 import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transferCopy } from "../lib/transfer-copy";
@@ -89,6 +90,13 @@ function unchanged(review: Review, book: Book) {
 }
 
 export default function TransferScreen() {
+  const gold = usePro();
+  if (!gold.ready) return <ActivityIndicator style={{ flex: 1 }} color={colors.textDefault} />;
+  if (!gold.active) return <Redirect href="/pro" />;
+  return <CustomerTransfer key={gold.account} />;
+}
+
+function CustomerTransfer() {
   const router = useRouter();
   const params = useLocalSearchParams<{ from?: string; currency?: string }>();
   const toast = useToast();

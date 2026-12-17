@@ -3,6 +3,7 @@ import type { WebRole, WebVault } from "./web-ledger";
 
 export type WebVaultMember = {
   account_id: string;
+  can_access_transactions?: boolean;
   role: WebRole;
   name?: string;
   email?: string;
@@ -33,6 +34,23 @@ function vaultPath(vaultID: string): string {
 
 export function canRenameWebVault(vault: WebVault): boolean {
   return vault.archived_at_ms == null && (vault.role === "owner" || vault.role === "manager");
+}
+
+export async function setTransactionPermission(
+  vaultID: string,
+  accountID: string,
+  allowed: boolean,
+) {
+  if (!UUID.test(accountID)) throw new WebApiError("Invalid member.", 400, "invalid_member");
+  const session = getWebSession();
+  const result = await webRequest<Pick<WebVaultMember, "account_id" | "can_access_transactions">>(
+    `${vaultPath(vaultID)}/members/${accountID}/transaction-permission`,
+    { method: "PUT", body: JSON.stringify({ can_access_transactions: allowed }) },
+  );
+  if (!isSameWebSession(getWebSession(), session))
+    throw new WebApiError("Your account changed.", 401, "session_expired");
+  if (result?.account_id !== accountID || result.can_access_transactions !== allowed)
+    throw new WebApiError("Permission change could not be confirmed.", 502, "invalid_response");
 }
 
 export function canReadWebVaultAudit(role: WebRole): boolean {

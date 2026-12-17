@@ -134,8 +134,11 @@ import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
 import { transactionCopy } from "../lib/transaction-copy";
+import { useTransactionAccess } from "../lib/transactions";
 import { inventoryHomeCopy } from "../lib/inventory-copy";
 import { transferCopy } from "../lib/transfer-copy";
+import { usePro } from "../lib/pro";
+import { proCopy } from "../lib/pro-copy";
 import { icon, TOUCH_MIN, typography } from "../lib/tokens";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
 import {
@@ -222,6 +225,7 @@ export default function HomeScreen() {
   const friendsOpening = useRef(false);
 
   const selectedCurrency = useCurrency();
+  const gold = usePro();
   const [self, setSelf] = useState<Self | null>(null);
   const [summarySnapshot, setSummarySnapshot] = useState<{
     vaultId: string | null;
@@ -333,12 +337,14 @@ export default function HomeScreen() {
   // Search is available to every role. Customer and group actions each wait
   // for the permission read for this Kaata and account.
   const caps = useActiveVaultWriteCaps(activeVaultId);
+  const canAccessTransactions = useTransactionAccess(activeVaultId);
   const currentVaultScope =
     activeVaultId != null &&
     activeVaultId === getActiveVaultIdSyncMaybe() &&
     activeAccountId === getAccountIdSync();
   const canCreate = caps.resolved && caps.canAddPerson && currentVaultScope;
-  const canTransfer = caps.resolved && caps.canCreate && currentVaultScope;
+  const canTransfer =
+    caps.resolved && caps.canCreate && currentVaultScope && !isLimitedVault(activeVaultId);
   const canEditPerson = caps.resolved && caps.canEditPerson && currentVaultScope;
   const canManageGroups = caps.resolved && caps.canManageGroups && currentVaultScope;
   // Refocusing Home refreshes permissions. Preserve the last confirmed
@@ -1267,6 +1273,7 @@ export default function HomeScreen() {
   };
   const homeInteraction = useRef({
     people: homePeopleById,
+    canTransfer,
     customerPins,
     selecting,
     selectableIds,
@@ -1279,6 +1286,7 @@ export default function HomeScreen() {
   });
   homeInteraction.current = {
     people: homePeopleById,
+    canTransfer,
     customerPins,
     selecting,
     selectableIds,
@@ -1574,7 +1582,7 @@ export default function HomeScreen() {
         !mounted.current ||
         !selectionOwnerActive.current ||
         current.selecting ||
-        (!canSelectRef.current && !current.customerPins) ||
+        (!canSelectRef.current && !current.customerPins && !current.canTransfer) ||
         selectionBusyRef.current ||
         current.confirming ||
         activeVaultId !== getActiveVaultIdSyncMaybe() ||
@@ -1633,11 +1641,45 @@ export default function HomeScreen() {
     }
   };
   const customerActions: SheetAction[] = [];
+  const privateCustomer = (person: PersonWithBalance) =>
+    !personCurrencyRows(person).some((p) => p.tab_close_pending || (p.tab_id && !p.tab_closed_at));
   if (canPin) {
     customerActions.push({
       label: t(sheetPinned ? "home.unpinCustomer" : "home.pinCustomer"),
       icon: sheetPinned ? "pin" : "pin-outline",
       onPress: toggleCustomerPin,
+    });
+  }
+  if (canTransfer && sheetFor && privateCustomer(sheetFor)) {
+    const locked = gold.ready && !gold.active;
+    customerActions.push({
+      label: transferCopy[locale].title + (locked ? ` · ${proCopy().title}` : ""),
+      icon: locked ? "lock-closed-outline" : "swap-horizontal-outline",
+      onPress: () => {
+        const current = homeInteraction.current;
+        const person = current.people.get(sheetFor.id);
+        if (
+          !isCurrentHome() ||
+          !current.canTransfer ||
+          current.selecting ||
+          current.confirming ||
+          selectionBusyRef.current ||
+          !person ||
+          !privateCustomer(person)
+        )
+          return;
+        if (locked) return router.push("/pro");
+        router.push({
+          pathname: "/transfer",
+          params: {
+            from: person.id,
+            currency:
+              selectedFilterCurrencies.length === 1
+                ? selectedFilterCurrencies[0]
+                : person.currency || selectedCurrency,
+          },
+        });
+      },
     });
   }
   if (canSelect) {
@@ -2420,38 +2462,32 @@ export default function HomeScreen() {
                               hint: locale === "en" ? "Sales & expenses" : locale === "fa" ? "فروش و مصارف" : "پلور او لګښتونه",
                             },
                             { path: "/inventory", icon: "cube-outline", ...inventoryHomeCopy[locale] },
-                            { path: "/transfer", icon: "swap-horizontal-outline", title: transferCopy[locale].title, hint: transferCopy[locale].hint },
-                          ] as const).map(({ path, icon, title, hint }) => {
-                            if (path === "/transfer" && !canTransfer) return null;
-                            const compact = canTransfer && !largeText;
+                          ] as const).filter(({ path }) => path !== "/transactions" || canAccessTransactions).map(({ path, icon, title, hint }) => {
+                            const locked = path === "/inventory" && gold.ready && !gold.active;
                             return (
                               <Pressable
                                 key={path}
                                 testID={`home-${path.slice(1)}`}
                                 accessibilityRole="button"
                                 accessibilityLabel={title}
-                                accessibilityHint={path === "/transactions" ? transactionCopy[locale].intro : hint}
+                                accessibilityHint={locked ? proCopy().title : path === "/transactions" ? transactionCopy[locale].intro : hint}
                                 disabled={!directionControlsEnabled}
                                 onPress={() => {
                                   if (isCurrentHome() && !isLimitedVault(activeVaultId))
-                                    router.push(path);
+                                    router.push(locked ? "/pro" : path);
                                 }}
                                 style={({ pressed }) => [
                                   styles.transactionsLink,
-                                  compact ? styles.compactTool : rowDir(isRTL),
+                                  rowDir(isRTL),
                                   !largeText && { flex: 1 },
                                   pressed && { backgroundColor: colors.bgMuted },
                                 ]}
                               >
-                                <Ionicons name={icon} size={20} color={colors.textEmphasis} />
-                                {compact ? (
-                                  <Text adjustsFontSizeToFit numberOfLines={1} style={styles.transactionsTitle}>{title}</Text>
-                                ) : (
-                                  <View style={{ flex: 1 }}>
-                                    <Text style={[styles.transactionsTitle, textDir(isRTL)]}>{title}</Text>
-                                    <Text style={[styles.transactionsHint, textDir(isRTL)]}>{hint}</Text>
-                                  </View>
-                                )}
+                                <Ionicons name={locked ? "lock-closed-outline" : icon} size={20} color={colors.textEmphasis} />
+                                <View style={{ flex: 1 }}>
+                                  <Text style={[styles.transactionsTitle, textDir(isRTL)]}>{title}</Text>
+                                  <Text style={[styles.transactionsHint, textDir(isRTL)]}>{locked ? proCopy().title : hint}</Text>
+                                </View>
                               </Pressable>
                             );
                           })}
@@ -2539,7 +2575,7 @@ export default function HomeScreen() {
                   sharedStatusByPerson={sharedStatusByPerson}
                   paddingBottom={24}
                   onPersonPress={openPerson}
-                  onPersonLongPress={canSelect || canPin ? openHomePersonActions : undefined}
+                  onPersonLongPress={canSelect || canPin || canTransfer ? openHomePersonActions : undefined}
                 />
               ) : (
                 // Pre-load: spinner instead of the page. Rendering the page before
@@ -3312,7 +3348,6 @@ const styles = StyleSheet.create({
     borderColor: colors.borderDefault,
   },
   transactionsTitle: { fontSize: 14, fontFamily: fonts.sansSemi, color: colors.textEmphasis },
-  compactTool: { paddingHorizontal: 4, justifyContent: "center", gap: 4 },
   transactionsHint: { fontFamily: fonts.sansRegular, fontSize: 12, color: colors.textSubtle },
   customerContent: { flexGrow: 1, minHeight: 0 },
   localSearchLabel: {

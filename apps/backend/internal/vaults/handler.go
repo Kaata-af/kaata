@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/matee/kaata-backend/internal/auth"
+	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/httpx"
 )
 
@@ -89,6 +90,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		VaultTrustAnchorPubkey: trustAnchorBytes,
 	})
 	if err != nil {
+		if errors.Is(err, gold.ErrRequired) {
+			writeServiceError(w, err)
+			return
+		}
 		if errors.Is(err, ErrVaultCollision) {
 			httpx.Error(w, http.StatusConflict, err.Error())
 			return
@@ -115,6 +120,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 // error_code is the client's branch key — keep it stable even if messages change.
 func mapServiceError(err error) (int, string, string) {
 	switch {
+	case errors.Is(err, gold.ErrRequired):
+		return http.StatusForbidden, gold.RequiredCode, err.Error()
 	case errors.Is(err, ErrInviteRecipientUnavailable):
 		return http.StatusNotFound, "recipient_unavailable", err.Error()
 	case errors.Is(err, ErrInviteAlreadyMember):

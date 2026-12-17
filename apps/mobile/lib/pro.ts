@@ -139,6 +139,13 @@ function subscribe(cb: () => void) {
     }
   };
 }
+// Recheck at the point of a write, including delayed callbacks from a
+// confirmation sheet opened under an earlier account or membership.
+export function hasGold() {
+  const id = getSessionAccountIdSync();
+  return !!id && snapshot.account === id && snapshot.until > Date.now();
+}
+
 export function usePro() {
   const state = useSyncExternalStore(subscribe, () => snapshot);
   const id = getSessionAccountIdSync();
