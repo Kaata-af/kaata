@@ -148,9 +148,9 @@ test("admin shows paid time separately and offers grant or revoke according to t
   assert.match(active, /Dec 8, 2026, 17:00 Kabul time/);
   assert.match(active, /Through Dec 7, 2026, 23:59 Kabul time/);
   assert.match(active, /Revoke manual grant/);
-  assert.doesNotMatch(active, /Grant Pro until/);
+  assert.doesNotMatch(active, /Grant Gold until/);
   const history = render({ ...status, manual_grant: null, grant_history: [revoked] });
-  assert.match(history, /Grant Pro until/);
+  assert.match(history, /Grant Gold until/);
   assert.match(history, /No active grant/);
   assert.match(history, /Complimentary access history/);
   assert.match(history, /Trial ended/);

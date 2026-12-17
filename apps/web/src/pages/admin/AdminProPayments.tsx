@@ -150,12 +150,12 @@ export function AdminProPayments({
 
   return (
     <section
-      aria-label="Kaata Pro"
+      aria-label="Kaata Gold"
       className="min-w-0 space-y-4 rounded-xl border border-brand-border bg-white p-4"
     >
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
         <div>
-          <h4 className="text-sm font-semibold text-brand-ink">Kaata Pro</h4>
+          <h4 className="text-sm font-semibold text-brand-ink">Kaata Gold</h4>
           {data && (
             <p className="mt-1 text-xs leading-5 text-brand-muted">
               <span
@@ -190,12 +190,12 @@ export function AdminProPayments({
       </div>
       {query.isPending && (
         <p role="status" className="text-xs text-brand-muted">
-          Loading Pro details…
+          Loading Gold details…
         </p>
       )}
       {query.isError && (
         <ErrorCard
-          message={`Could not load Pro details. ${query.error.message}`}
+          message={`Could not load Gold details. ${query.error.message}`}
           onRetry={() => void query.refetch()}
         />
       )}

@@ -14,14 +14,16 @@ test("the public plans keep business tools free and offer only photo and voice u
       </MemoryRouter>
     </I18nProvider>,
   );
-  const [free, pro] = html.split(/<h3[^>]*>Kaata Pro<\/h3>/);
+  const [free, pro] = html.split(/<h3[^>]*>Kaata Gold<\/h3>/);
   assert.match(free, /Income, expenses and inventory/);
   assert.match(free, /Team access and permissions/);
   assert.match(pro, /4 photos/);
   assert.match(pro, /voice note of up to 2 minutes/);
   assert.match(pro, /open its attachments for free/);
   assert.ok(pro.includes(WEB_ROUTES.subscription));
-  assert.doesNotMatch(html, /trial|ad-free|search priority|pro badge/i);
+  assert.doesNotMatch(html, /trial|ad-free|search priority|gold badge/i);
+  assert.equal(TABLES.fa["pricing.pro.name"], "کاتا گولد");
+  assert.equal(TABLES.ps["pricing.pro.name"], "کاټه ګولډ");
   for (const table of Object.values(TABLES))
     assert.deepEqual(
       Object.keys(table).filter((key) => key.startsWith("pricing.pro.item")),

@@ -98,7 +98,7 @@ type Config struct {
 	MailMaxPerDay  int
 	// KaataEnv is KAATA_ENV ("production" on the live server).
 	KaataEnv string
-	// Voluntary web-only prepaid Pro periods. Checkout stays disabled until
+	// Voluntary prepaid Kaata Gold periods. Checkout stays disabled until
 	// the shared merchant key, authenticated webhook and exact hosted URL
 	// allowlist have been configured and the dashboard validation has passed.
 	HesabPayAPIKey            string

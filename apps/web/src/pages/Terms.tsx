@@ -52,16 +52,16 @@ export function Terms() {
           </p>
         </Section>
 
-        <Section title="Optional Kaata Pro membership">
+        <Section title="Optional Kaata Gold membership">
           <p>
-            You only need Pro to add photos or voice notes to tallies. One membership covers your
+            You only need Gold to add photos or voice notes to tallies. One membership covers your
             signed-in account on mobile and web. Anyone with permission to view a tally can open its
             existing attachments for free.
           </p>
           <p>
             You pay through HesabPay in advance, either 200 AFN for one month or 2,000 AFN for one
-            year. Review the amount and period before you pay. Pro does not renew automatically.
-            When Pro ends, you keep access to your existing tallies and attachments under the usual
+            year. Review the amount and period before you pay. Gold does not renew automatically.
+            When Gold ends, you keep access to your existing tallies and attachments under the usual
             account and sharing permissions.
           </p>
         </Section>

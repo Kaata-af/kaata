@@ -25,13 +25,13 @@ This release deliberately excludes reminders, contact import, shared-account fin
 | Route                  | Page                                    |
 | ---------------------- | --------------------------------------- |
 | `/app`                 | Authenticated workspace                 |
-| `/app/subscription`    | Optional Kaata Pro plans and payment status |
+| `/app/subscription`    | Optional Kaata Gold plans and payment status |
 | `/app/sign-in`         | Apple, Google and email options          |
 | `/app/sign-in/email`   | Email sign-in, creation and recovery     |
 | `/app/sign-up`         | Redirect to the provider sign-in screen |
 | `/app/forgot-password` | Redirect to the provider sign-in screen |
 
-The provider screen loads separately from the ledger. It uses the existing shadcn Card, Button, Input and Select primitives, with black primary buttons, green/red accents and glass surfaces shared by the workspace and Pro page. Desktop has a decorative example kaata; narrow layouts prioritize sign-in. An outlined email button sits below Google and Apple and stays available when provider discovery or SDK loading fails. Its separate route contains email/username sign-in and the same signup/code/reset steps as mobile. Session guards replace the current entry when redirecting signed-out visitors to sign-in or signed-in visitors to the workspace; retired auth URLs also use replacement redirects. Unknown `/app/*` routes show a localized 404. Page titles follow the active route and language.
+The provider screen loads separately from the ledger. It uses the existing shadcn Card, Button, Input and Select primitives, with black primary buttons, green/red accents and glass surfaces shared by the workspace and Kaata Gold page. Desktop has a decorative example kaata; narrow layouts prioritize sign-in. An outlined email button sits below Google and Apple and stays available when provider discovery or SDK loading fails. Its separate route contains email/username sign-in and the same signup/code/reset steps as mobile. Session guards replace the current entry when redirecting signed-out visitors to sign-in or signed-in visitors to the workspace; retired auth URLs also use replacement redirects. Unknown `/app/*` routes show a localized 404. Page titles follow the active route and language.
 
 Email sign-in reuses the existing public email endpoints, a fresh browser install identity and the same persistent Kaata session handling as OAuth. New-password structural rules match mobile; existing-password sign-in leaves validation to the server. Signup/reset start responses remain generic so account existence is not disclosed. Codes expire after 15 minutes, with server-provided resend and throttle delays. A tab may remember only the purpose, email and timing of an unfinished verification; passwords and codes stay in memory and out of storage, URLs and analytics. Reloading a signup code step asks for its password again. Only an explicitly uncertain verification retry may reconcile an already-consumed code by proving the same email/password. Navigation cancels late authentication replies on both sign-in routes.
 
@@ -41,7 +41,7 @@ Auth history changes cancel pending sign-in, including browser Back, so a late r
 
 ## Data and security
 
-The workspace is free. Kaata Pro covers adding photos and voice notes to tallies. On the web it costs 200 AFN monthly or 2,000 AFN yearly, prepaid through HesabPay. See [Kaata Pro](web-pro.md) for mobile plans, payment verification, renewal and deployment checks.
+The workspace is free. Kaata Gold covers adding photos and voice notes to tallies. On the web it costs 200 AFN monthly or 2,000 AFN yearly, prepaid through HesabPay. See [Kaata Gold](web-pro.md) for mobile plans, payment verification, renewal and deployment checks.
 
 `GET /v1/sync/ledger?vault_id=...` reads current authorization, vault metadata, all events and tab bindings in one repeatable-read transaction. It folds the current event log, including events newer than any persisted snapshot. It does not expose a second source of ledger truth. Reads are authenticated, rate-limited and `no-store`. Exact decimal amounts are returned as strings; UI arithmetic uses integer hundredths, and totals never mix currencies.
 
@@ -67,7 +67,7 @@ Live messages contain invalidation hints, not ledger data. Visible tabs reload t
 
 ## Deployment
 
-Deploy backend and web from the same commit, backend first. The ledger parity features need no database migration; optional Web Pro adds migration `076_web_pro.sql`. Keep the existing mesh signer configured: witnessed admission of another device needs it.
+Deploy backend and web from the same commit, backend first. The ledger parity features need no database migration; optional Kaata Gold adds migration `076_web_pro.sql`. Keep the existing mesh signer configured: witnessed admission of another device needs it.
 
 - Existing backend `SESSION_JWT_SECRET` and database configuration continue to apply. Browser sign-in uses the configured Apple and Google providers.
 - Set web build argument `VITE_BACKEND_URL` to the API origin.

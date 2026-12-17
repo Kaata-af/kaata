@@ -27,7 +27,7 @@ const NO_APPLE_RETURN: WebAppleCallback = { status: "none" };
 const titles = {
   en: {
     workspace: "Your workspace",
-    subscription: "Kaata Pro",
+    subscription: "Kaata Gold",
     signin: "Sign in",
     missing: "Page not found",
     loading: "Opening Kaata…",
@@ -36,7 +36,7 @@ const titles = {
   },
   fa: {
     workspace: "کاتای وب",
-    subscription: "کاتا پرو",
+    subscription: "کاتا گولد",
     signin: "ورود",
     missing: "صفحه پیدا نشد",
     loading: "کاتا باز می‌شود…",
@@ -45,7 +45,7 @@ const titles = {
   },
   ps: {
     workspace: "د وېب کاتا",
-    subscription: "کاتا پرو",
+    subscription: "کاټه ګولډ",
     signin: "ننوتل",
     missing: "پاڼه ونه موندل شوه",
     loading: "کاتا پرانیستل کېږي…",

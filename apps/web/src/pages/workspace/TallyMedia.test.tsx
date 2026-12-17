@@ -23,14 +23,14 @@ function render(access: ContextType<typeof WebProAccess>, scope: MediaScope) {
 }
 
 for (const scope of ["private", "shared"] as const) {
-  test(`${scope} composer only offers recording and file selection to Pro accounts`, () => {
+  test(`${scope} composer only offers recording and file selection to Gold accounts`, () => {
     const active = render("active", scope);
     assert.match(active, /type="file"/);
     assert.match(active, /Record voice/);
     assert.doesNotMatch(active, /media-upgrade/);
     const free = render("free", scope);
     assert.match(free, /href="\/app\/subscription" target="_blank" rel="noopener noreferrer"/);
-    assert.match(free, /Add photos and voice notes with Kaata Pro/);
+    assert.match(free, /Add photos and voice notes with Kaata Gold/);
     assert.doesNotMatch(free, /type="file"|Record voice/);
     for (const state of ["loading", "unavailable"] as const)
       assert.doesNotMatch(render(state, scope), /media-upgrade|type="file"|Record voice/);

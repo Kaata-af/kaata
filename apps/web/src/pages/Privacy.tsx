@@ -282,15 +282,15 @@ export function Privacy() {
           </p>
         </Section>
 
-        <Section title="Kaata Pro">
+        <Section title="Kaata Gold">
           <p>
             If you installed Kaata from the App Store or Google Play, the app checks your store
             account’s country on your device to see whether it can offer HesabPay checkout. Kaata
             does not save that country or send it to our servers.
           </p>
           <p>
-            When you prepay for Pro, we send your order reference, plan and price in Afghanis to
-            HesabPay. We use its payment confirmation and transaction reference to activate Pro on
+            When you prepay for Gold, we send your order reference, plan and price in Afghanis to
+            HesabPay. We use its payment confirmation and transaction reference to activate Gold on
             the same account in the app and on the web. We do not share your ledger or attachments
             with HesabPay.
           </p>
@@ -301,7 +301,7 @@ export function Privacy() {
             matching return. It contains no payment link or sign-in credentials.
           </p>
           <p>
-            Pro lets you add photos and voice notes to tallies. We store uploaded files on our
+            Gold lets you add photos and voice notes to tallies. We store uploaded files on our
             server. Anyone with permission to view the tally can open its attachments for free,
             including the other side of a shared tally. These permissions continue when your
             membership ends. Bill links can also contain permanent copies as described above.

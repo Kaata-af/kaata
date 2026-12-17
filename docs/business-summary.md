@@ -15,6 +15,6 @@ Tap **Collected today** under the Home balance card. The report opens for the cu
 
 Summary is free. Combined results include only eligible active books. A user restricted to their own entries or denied access to totals cannot use the report to recover hidden amounts. Offline figures come from the available local data. The screen flags stale or incomplete coverage.
 
-Apply backend migrations 115 and 116 before publishing the updated apps. Mobile migration 060 leaves existing receipts unclassified and refreshes shared history. See [Kaata Pro](web-pro.md) for checkout and file permissions.
+Apply backend migrations 115 and 116 before publishing the updated apps. Mobile migration 060 leaves existing receipts unclassified and refreshes shared history. See [Kaata Gold](web-pro.md) for checkout and file permissions.
 
 Run `npm run selftest:business-summary` and `npm run selftest:pro` from `apps/mobile`. When checking a test account, compare the payment rows with each book subtotal and switch to a second currency. Verify the combined view leaves the original Home book selected.

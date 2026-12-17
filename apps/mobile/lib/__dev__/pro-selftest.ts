@@ -277,7 +277,7 @@ async function checkoutTest() {
 void test()
   .then(checkoutTest)
   .then(() =>
-    console.log("PASS account-wide Pro, fresh storefront gates, AFN checkout, resume and expiry"),
+    console.log("PASS account-wide Gold, fresh storefront gates, AFN checkout, resume and expiry"),
   )
   .catch((e) => {
     console.error(e);

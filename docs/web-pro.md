@@ -1,8 +1,10 @@
-# Kaata Pro
+# Kaata Gold
 
 The ledger and business tools stay free on mobile and web. Only adding a photo or voice recording to a tally requires an active membership for the account doing the upload. Book and entry permissions still apply. The server checks membership before reading the upload. People with permission can still open and remove existing files before purchase and after expiry.
 
-Pro follows the signed-in account across web, iOS and Android. The approved HesabPay prices are **200 AFN for one month** and **2,000 AFN for twelve months**. These are prepaid periods with manual renewal. Ledger currencies do not change the AFN subscription price.
+Kaata Gold follows the signed-in account across web, iOS and Android. The approved HesabPay prices are **200 AFN for one month** and **2,000 AFN for twelve months**. These are prepaid periods with manual renewal. Ledger currencies do not change the AFN subscription price.
+
+Keep the existing `pro` identifiers, product IDs and payment links for compatibility with previous app versions and subscriptions. Kaata Gold is the display name across the app, website and checkout.
 
 The latest valid expiry across prepaid web purchases, unrevoked grants and store purchases governs attachment uploads. Membership stays private. It has no effect on discovery, ranking, Home sponsorships or the ability to check balances. The legacy API values `trial` and `trial_open` mean free ledger access and have no deadline.
 
@@ -10,7 +12,7 @@ The latest valid expiry across prepaid web purchases, unrevoked grants and store
 
 1. Apply migrations `115_receipt_method.sql` and `116_kaata_pro_store.sql` and deploy the API before enabling the clients. Coordinate the upload restriction with the mobile update. Older clients can read existing attachments but cannot explain a new `403 pro_required` response. Blocked mobile files stay local and can be retried after purchase.
 2. Deploy the API and web handoff together before releasing new mobile binaries. The mobile and web apps use the same authenticated status, checkout and order endpoints. Keep merchant credentials exclusively on the backend. No separate store products or RevenueCat keys are needed for these plans.
-3. The standalone Android APK uses the `direct` EAS profile. Keep that flag out of store profiles. The app checks the current storefront when opening Pro, returning to the foreground and starting or resuming checkout. It uses only a local eligibility decision and never stores the country. Missing native modules, query failures and other storefronts support membership sync without a payment link.
+3. The standalone Android APK uses the `direct` EAS profile. Keep that flag out of store profiles. The app checks the current storefront when opening Kaata Gold, returning to the foreground and starting or resuming checkout. It uses only a local eligibility decision and never stores the country. Missing native modules, query failures and other storefronts support membership sync without a payment link.
 4. Google lists Afghanistan among [countries without Play billing](https://support.google.com/googleplay/android-developer/answer/12201481). The Play build checks for a successful `AF` result using [BillingConfig](https://developer.android.com/google/play/billing/integrate). The [billing FAQ](https://support.google.com/googleplay/android-developer/answer/10281818?hl=en) exempts those countries from mandatory Play billing. Confirm the hosted checkout with Play ahead of rollout because its [policy on links](https://support.google.com/googleplay/android-developer/answer/9858738?hl=en) is separate. Revisit this check if Play billing launches in Afghanistan.
 5. The iOS build opens an external browser only for a confirmed US App Store storefront (`USA`) under [App Review Guideline 3.1.1(a)](https://developer.apple.com/app-store/review/guidelines/#payments). Check eligibility and review the shared web membership model with Apple when submitting. Neither phone locale nor a selected ledger currency establishes storefront eligibility.
 
@@ -22,7 +24,7 @@ HesabPay's [domain verification](https://docs.hesab.com/quickstart/domain-verifi
 
 The page clears the fragment before mounting the app. It posts the order ID and proof to `/v1/web-pro/mobile-checkout` without account credentials. The proof grants read access only to the corresponding live pending payment. The page shows the verified plan and AFN amount and sends only the Kaata origin on the user's click to HesabPay. It stores only the order reference, language and time in the same browser tab for up to 20 minutes. A matching return clears the marker and offers a fixed `kaata://pro` link. A missing or expired marker falls back to the ordinary web return. The app checks the authenticated membership on return and briefly polls for delayed confirmation. Only a verified provider callback can add paid time.
 
-Free accounts see **Upgrade to Kaata Pro** above the account menu at the bottom of the sidebar, or **Get Pro** beside the account menu on small screens. Active members can open **Manage subscription** inside the account menu. This link also works while membership status is loading or unavailable.
+Free accounts see **Upgrade to Kaata Gold** above the account menu at the bottom of the sidebar, or **Get Gold** beside the account menu on small screens. Active members can open **Manage subscription** inside the account menu. This link also works while membership status is loading or unavailable.
 
 Both links open `/app/subscription`. Its route dialog preserves the mounted workspace and open drafts. The dialog owns scrolling while open, starts at the top, and restores the workspace's scroll position and focus when closed. Loading the subscription module does not hide the ledger. English, Dari and Pashto show the plans, free access, checkout setup or errors, and server-confirmed subscription expiry.
 
@@ -31,7 +33,7 @@ Both links open `/app/subscription`. Its route dialog preserves the mounted work
 - Authenticated `GET /v1/web-pro` returns the free ledger access policy, current subscription, fixed plans, checkout availability, exact allowed checkout hosts and any unresolved order ID.
 - `POST /v1/web-pro/checkout` accepts a server-known plan and a client request UUID. The server snapshots the price and period. An account lock prevents concurrent tabs from opening separate live checkouts. Reusing a request UUID never creates another provider session.
 - The server calls HesabPay's hosted-checkout API. The API key stays on the backend. The browser receives only the checkout link and order ID. The checkout anchor sends an origin-only referrer, preserving private page paths and the existing authentication-page referrer policy.
-- Return URLs retain the validated initiating site origin. The configured Kaata origin and its supported `www` equivalent are accepted; arbitrary return destinations are rejected. Browser return data never grants Pro.
+- Return URLs retain the validated initiating site origin. The configured Kaata origin and its supported `www` equivalent are accepted; arbitrary return destinations are rejected. Browser return data never activates Gold.
 - Authenticated `GET /v1/web-pro/orders/{id}` reads only the current account's order. The UI clears provider return parameters and checks this server record. A checkout-link expiry does not prove payment failed. An explicit new checkout after expiry requires reviewing the unresolved payment first; late verified payments remain fulfillable.
 - Verified payment notifications update the order and subscription atomically. Globally unique transaction IDs and paid-order checks prevent replay from adding time twice. Renewals extend from the later of the current expiry or the server time, using UTC calendar months with month-end clamping.
 
@@ -157,9 +159,9 @@ emails; payment recording and subscription activation happen in the webhook.
 
 Web client tests cover authenticated account scope, request identity, fixed prices, unsafe checkout URLs, malformed responses and untrusted return data. Backend tests use disposable PostgreSQL and a simulated provider to cover binding, concurrent reservations and renewals, replay, failed and delayed payments, receiver probes, account isolation, and calendar boundaries. A production setup checkout validated the supplied key and actual checkout hostname without making a payment. A receiver-validation check verifies delivery setup, not a completed payment.
 
-This release passed all 271 web tests across 27 files, nine privacy/metadata checks, the production TypeScript/Vite build, nine Web Pro tests with real disposable PostgreSQL, the full backend auth suite, HTTP middleware tests and server compilation. Browser QA with sample records verified optional trial access during billing setup/outage, preserved note drafts, the yearly checkout and origin-only link, explicit expired-payment review, a paid receipt alongside an older pending payment, and the 390px Dari layout. Test services and the temporary PostgreSQL cluster were stopped and removed after verification.
+This release passed all 271 web tests across 27 files, nine privacy/metadata checks, the production TypeScript/Vite build, nine web membership tests with real disposable PostgreSQL, the full backend auth suite, HTTP middleware tests and server compilation. Browser QA with sample records verified optional trial access during billing setup/outage, preserved note drafts, the yearly checkout and origin-only link, explicit expired-payment review, a paid receipt alongside an older pending payment, and the 390px Dari layout. Test services and the temporary PostgreSQL cluster were stopped and removed after verification.
 
-The optional shared-receiver relay update passed all 15 Web Pro tests, including
+The optional shared-receiver relay update passed all 15 web membership tests, including
 six new TLS relay tests, real disposable PostgreSQL lifecycle checks, HTTP
 middleware tests and server compilation. Coverage includes untouched legacy
 success/failure JSON, header isolation, body limits, verification before

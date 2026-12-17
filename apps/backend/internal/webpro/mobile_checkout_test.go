@@ -95,7 +95,7 @@ func TestMobileCheckoutHTTP(t *testing.T) {
 	accountID := seedAccount(t, pool)
 	_, err := pool.Exec(ctx, `INSERT INTO web_pro_orders
 		(id,account_id,request_id,plan_id,amount_minor,currency,duration_months,item_name,return_origin,status,provider_session_id,checkout_url,checkout_expires_at,created_at)
-		VALUES ($1,$2,$3,'web_pro_yearly',200000,'AFN',12,'Kaata Pro - 1 year','https://kaata.af','pending','synthetic',$4,$5,$6)`,
+		VALUES ($1,$2,$3,'web_pro_yearly',200000,'AFN',12,'Kaata Gold - 1 year','https://kaata.af','pending','synthetic',$4,$5,$6)`,
 		handoffID, accountID, uuid.NewString(), handoffURL, now.Add(time.Minute), now)
 	if err != nil {
 		t.Fatal(err)

@@ -77,7 +77,7 @@ function validAmount(value: unknown): value is number {
 
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
-    throw new Error("Invalid Pro payment response.");
+    throw new Error("Invalid Gold payment response.");
   return value as Record<string, unknown>;
 }
 
@@ -93,7 +93,7 @@ function parsePlan(input: unknown): WebProPlan {
     value.currency !== "AFN" ||
     value.duration_months !== (value.id === "web_pro_monthly" ? 1 : 12)
   )
-    throw new Error("Invalid Kaata Pro plan.");
+    throw new Error("Invalid Kaata Gold plan.");
   return {
     id: value.id,
     amount_minor: value.amount_minor,
@@ -118,7 +118,7 @@ export function parseAdminProPayment(input: unknown): AdminProPayment {
       (typeof value.reference !== "string" || !RECEIPT.test(value.reference))) ||
     (value.subscription_expires_at != null && !timestamp(value.subscription_expires_at))
   )
-    throw new Error("Invalid Pro payment response.");
+    throw new Error("Invalid Gold payment response.");
   return {
     payment_id: value.payment_id,
     plan_id: value.plan_id,
@@ -144,7 +144,7 @@ export async function getAdminProStatus(
   if (!response.ok)
     throw new Error(
       response.status === 404
-        ? "Pro details are unavailable for this account."
+        ? "Gold details are unavailable for this account."
         : `Server error (${response.status}).`,
     );
   const value = record(await response.json());
@@ -164,13 +164,13 @@ export async function getAdminProStatus(
     value.plans.length > 2 ||
     !Array.isArray(value.payments)
   )
-    throw new Error("Invalid Pro details for this account.");
+    throw new Error("Invalid Gold details for this account.");
   const plans = value.plans.map(parsePlan);
   if (new Set(plans.map((plan) => plan.id)).size !== plans.length)
-    throw new Error("Duplicate Pro plans.");
+    throw new Error("Duplicate Gold plans.");
   const grant =
     grantsAvailable && value.manual_grant !== null ? parseAdminProGrant(value.manual_grant) : null;
-  if (grant?.revoked_at) throw new Error("Invalid active Pro grant.");
+  if (grant?.revoked_at) throw new Error("Invalid active Gold grant.");
   return {
     account_id: value.account_id,
     status: value.status,

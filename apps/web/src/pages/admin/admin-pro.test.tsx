@@ -51,7 +51,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-test("account Pro details use the operator key and show confirmed expiry and payment history", async () => {
+test("account Gold details use the operator key and show confirmed expiry and payment history", async () => {
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
     assert.equal(url.pathname, `/v1/admin/users/${ACCOUNT}/pro`);
@@ -100,11 +100,11 @@ test("old servers keep offline payments available while the grant API rolls out"
   assert.equal(loaded.paid_expires_at, EXPIRY);
 });
 
-test("an account cannot load another account's Pro state or use incomplete active data", async () => {
+test("an account cannot load another account's Gold state or use incomplete active data", async () => {
   globalThis.fetch = async () => Response.json({ ...status, account_id: PAYMENT });
-  await assert.rejects(() => getAdminProStatus(KEY, ACCOUNT), /Invalid Pro details/);
+  await assert.rejects(() => getAdminProStatus(KEY, ACCOUNT), /Invalid Gold details/);
   globalThis.fetch = async () => Response.json({ ...status, subscription_expires_at: null });
-  await assert.rejects(() => getAdminProStatus(KEY, ACCOUNT), /Invalid Pro details/);
+  await assert.rejects(() => getAdminProStatus(KEY, ACCOUNT), /Invalid Gold details/);
 });
 
 test("manual payments require a supported receipt and an account UUID before making a write", async () => {

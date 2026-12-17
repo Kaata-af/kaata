@@ -193,10 +193,10 @@ func TestDiscoveryKeepsSubscriptionsPrivateAndRankingNeutral(t *testing.T) {
 	check()
 	page, err = f.svc.SearchPeopleWithFriends(t.Context(), f.b, "@pro_member", "", true)
 	if err != nil || len(page.People) != 0 {
-		t.Fatalf("Pro must never override opt-out: %+v %v", page, err)
+		t.Fatalf("Kaata Gold must never override opt-out: %+v %v", page, err)
 	}
 	if _, err := f.svc.PeopleProfile(t.Context(), f.b, pro); !errors.Is(err, ErrPersonUnavailable) {
-		t.Fatalf("private Pro account unexpectedly visible: %v", err)
+		t.Fatalf("private Kaata Gold account unexpectedly visible: %v", err)
 	}
 }
 

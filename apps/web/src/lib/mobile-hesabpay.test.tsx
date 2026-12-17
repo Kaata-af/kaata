@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BACKEND_URL } from "../env";
 import { MobileHesabPay, VerifiedCheckout } from "../pages/MobileHesabPay";
+import { TABLES } from "./i18n";
 import {
   readMobilePayment,
   rememberCheckout,
@@ -52,12 +53,13 @@ function tab() {
 
 test("handoff clears proof before order verification and shows no payment link while loading", () => {
   const { visit, state } = tab();
-  for (const lang of ["en", "fa", "ps"]) {
+  for (const lang of ["en", "fa", "ps"] as const) {
     const payment = visit(start.replace("lang=en", "lang=" + lang));
     assert.deepEqual(payment, { ...handoff, lang });
     assert.equal(state.url, "/app/hesabpay");
     assert.equal(state.marker, "");
     const html = renderToStaticMarkup(<MobileHesabPay payment={payment!} />);
+    assert.ok(html.includes(TABLES[lang]["pricing.pro.name"]));
     assert.ok(!html.includes(order) && !html.includes(proof));
     assert.doesNotMatch(html, /<script|http-equiv|<a\s|developers\.hesab/i);
   }

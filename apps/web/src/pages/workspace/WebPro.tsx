@@ -33,8 +33,8 @@ export function refreshWebProDisplays() {
 
 const copies = {
   en: {
-    name: "Kaata Pro",
-    active: "Pro active",
+    name: "Kaata Gold",
+    active: "Gold active",
     back: "Back to your kaatas",
     language: "Language",
     intro: "One membership covers your Kaata account on your phone and the web.",
@@ -42,7 +42,7 @@ const copies = {
     storePending:
       "Waiting for confirmation of the payment you started on your phone. Check the status again in a few minutes.",
     store:
-      "You subscribed through {store}. Manage renewal or cancellation there. Your Pro benefits already apply on the web.",
+      "You subscribed through {store}. Manage renewal or cancellation there. Your Gold benefits already apply on the web.",
     monthly: "Monthly",
     yearly: "Yearly",
     month: "1 month",
@@ -51,7 +51,7 @@ const copies = {
     prepaid: "HesabPay plans are prepaid and renew manually.",
     choose: "Choose your plan",
     pay: "Subscribe with HesabPay",
-    extend: "Add more Pro time",
+    extend: "Add more Gold time",
     preparing: "Preparing checkout…",
     continue: "Continue to HesabPay",
     checkoutReady: "Your checkout is ready.",
@@ -65,9 +65,9 @@ const copies = {
       "Your checkout is still being prepared. Check your subscription status before trying again.",
     refresh: "Check status",
     retry: "Try again",
-    expires: "Pro is active until {date}.",
+    expires: "Gold is active until {date}.",
     paymentPending: "Waiting for HesabPay to confirm your payment.",
-    paymentConfirmed: "Payment confirmed. Your Pro subscription is active.",
+    paymentConfirmed: "Payment confirmed. Your Gold subscription is active.",
     paymentFailed: "This payment was not completed. You can try again.",
     paymentExpired:
       "This checkout link has expired. A payment already started may still be confirmed. Check status before making another payment.",
@@ -82,19 +82,19 @@ const copies = {
       "The earlier checkout has expired, but an already-started payment may still be confirmed. Check HesabPay before starting another payment.",
     replaceAcknowledge: "I checked HesabPay and want to start a new checkout.",
     phone:
-      "Sign in with the same account on each device. Your existing attachments remain available after Pro ends.",
+      "Sign in with the same account on each device. Your existing attachments remain available after Gold ends.",
   },
   fa: {
-    name: "کاتا پرو",
-    active: "پرو فعال است",
+    name: "کاتا گولد",
+    active: "گولد فعال است",
     back: "بازگشت به کاتاهای شما",
     language: "زبان",
-    intro: "با یک اشتراک، از کاتا پرو در تلفون و وب با همان حساب استفاده کنید.",
+    intro: "با یک اشتراک، از کاتا گولد در تلفون و وب با همان حساب استفاده کنید.",
     manage: "مدیریت اشتراک",
     storePending:
       "منتظر تأیید پرداختی هستیم که در تلفون آغاز کردید. چند دقیقه بعد وضعیت را دوباره بررسی کنید.",
     store:
-      "اشتراک شما از طریق {store} خریداری شده است. برای تمدید یا لغو، به همان فروشگاه بروید. پرو در وب نیز فعال است.",
+      "اشتراک شما از طریق {store} خریداری شده است. برای تمدید یا لغو، به همان فروشگاه بروید. گولد در وب نیز فعال است.",
     monthly: "ماهانه",
     yearly: "سالانه",
     month: "۱ ماه",
@@ -103,7 +103,7 @@ const copies = {
     prepaid: "پرداخت از طریق حساب‌پی پیشاپیش است و تمدید خودکار ندارد.",
     choose: "اشتراک خود را انتخاب کنید",
     pay: "خرید اشتراک با حساب‌پی",
-    extend: "افزودن مدت اشتراک پرو",
+    extend: "افزودن مدت اشتراک گولد",
     preparing: "آماده‌سازی پرداخت…",
     continue: "ادامه در حساب‌پی",
     checkoutReady: "صفحۀ پرداخت شما آماده است.",
@@ -117,9 +117,9 @@ const copies = {
       "صفحۀ پرداخت هنوز آماده می‌شود. پیش از کوشش دوباره، وضعیت اشتراک را بررسی کنید.",
     refresh: "بررسی وضعیت",
     retry: "کوشش دوباره",
-    expires: "اشتراک پرو تا {date} فعال است.",
+    expires: "اشتراک گولد تا {date} فعال است.",
     paymentPending: "منتظر تأیید پرداخت شما از طرف حساب‌پی هستیم.",
-    paymentConfirmed: "پرداخت تأیید شد. اشتراک پرو شما فعال است.",
+    paymentConfirmed: "پرداخت تأیید شد. اشتراک گولد شما فعال است.",
     paymentFailed: "این پرداخت تکمیل نشد. می‌توانید دوباره کوشش کنید.",
     paymentExpired:
       "مهلت این پیوند پرداخت پایان یافته است. پرداختی که آغاز شده، ممکن است هنوز تأیید شود. پیش از پرداخت دوباره، وضعیت را بررسی کنید.",
@@ -134,18 +134,18 @@ const copies = {
       "مهلت صفحۀ پرداخت قبلی پایان یافته، اما پرداختی که آغاز شده ممکن است هنوز تأیید شود. پیش از پرداخت دوباره، حساب‌پی را بررسی کنید.",
     replaceAcknowledge: "حساب‌پی را بررسی کردم و می‌خواهم صفحۀ پرداخت تازه باز کنم.",
     phone:
-      "در هر دستگاه با همان حساب وارد شوید. پس از پایان پرو هم به پیوست‌های قبلی دسترسی دارید.",
+      "در هر دستگاه با همان حساب وارد شوید. پس از پایان گولد هم به پیوست‌های قبلی دسترسی دارید.",
   },
   ps: {
-    name: "کاټا پرو",
-    active: "پرو فعال دی",
+    name: "کاټه ګولډ",
+    active: "ګولډ فعال دی",
     back: "بېرته خپلو کاتاګانو ته",
     language: "ژبه",
-    intro: "په یوه ګډون سره کاټا پرو په موبایل او وېب کې په هماغه حساب وکاروئ.",
+    intro: "په یوه ګډون سره کاټه ګولډ په موبایل او وېب کې په هماغه حساب وکاروئ.",
     manage: "د ګډون اداره",
     storePending:
       "موږ د هغې تادیې تایید ته په تمه یو چې تاسو په موبایل کې پیل کړې ده. څو دقیقې وروسته حالت بیا وګورئ.",
-    store: "تاسو د {store} له لارې ګډون کړی دی. هلته یې نوی یا لغوه کړئ. پرو په وېب کې هم فعال دی.",
+    store: "تاسو د {store} له لارې ګډون کړی دی. هلته یې نوی یا لغوه کړئ. ګولډ په وېب کې هم فعال دی.",
     monthly: "میاشتنی",
     yearly: "کلنی",
     month: "۱ میاشت",
@@ -154,7 +154,7 @@ const copies = {
     prepaid: "د حساب‌پی له لارې پیسې مخکې ورکوئ او ګډون په خپله نه نوي کېږي.",
     choose: "خپل ګډون وټاکئ",
     pay: "د حساب‌پی له لارې ګډون",
-    extend: "د پرو موده زیاته کړئ",
+    extend: "د ګولډ موده زیاته کړئ",
     preparing: "د پیسو پاڼه چمتو کېږي…",
     continue: "په حساب‌پی کې دوام",
     checkoutReady: "ستاسو د پیسو پاڼه چمتو ده.",
@@ -167,9 +167,9 @@ const copies = {
     checkoutPending: "د پیسو پاڼه لا چمتو کېږي. تر بیا هڅې مخکې د ګډون حالت وګورئ.",
     refresh: "حالت وګورئ",
     retry: "بیا هڅه",
-    expires: "پرو تر {date} پورې فعال دی.",
+    expires: "ګولډ تر {date} پورې فعال دی.",
     paymentPending: "د حساب‌پی له خوا ستاسو د تادیې تایید ته په تمه یو.",
-    paymentConfirmed: "پیسې تایید شوې. ستاسو پرو ګډون فعال دی.",
+    paymentConfirmed: "پیسې تایید شوې. ستاسو ګولډ ګډون فعال دی.",
     paymentFailed: "دا تادیه بشپړه نه شوه. بیا هڅه کولی شئ.",
     paymentExpired:
       "د دې تادیې د تړوني موده پای ته رسېدلې. پیل شوې تادیه لا هم تایید کېدای شي. تر بلې تادیې مخکې حالت وګورئ.",
@@ -182,7 +182,7 @@ const copies = {
       "د پخوانۍ تادیې د پاڼې موده پای ته رسېدلې، خو پیل شوې تادیه لا هم تایید کېدای شي. تر بلې تادیې مخکې حساب‌پی وګورئ.",
     replaceAcknowledge: "حساب‌پی مې وکوت او غواړم د تادیې نوې پاڼه پرانیزم.",
     phone:
-      "په هره وسیله کې هماغه حساب ته ننوځئ. د پرو له پای وروسته هم پخوانیو ضمیمو ته لاسرسی لرئ.",
+      "په هره وسیله کې هماغه حساب ته ننوځئ. د ګولډ له پای وروسته هم پخوانیو ضمیمو ته لاسرسی لرئ.",
   },
 };
 

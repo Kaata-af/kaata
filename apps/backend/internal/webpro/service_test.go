@@ -94,7 +94,7 @@ func TestCheckoutAndVerifiedRenewalLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Model an existing checkout created before the Kaata Pro rename. Its
+	// Model an existing checkout created before the Kaata Gold rename. Its
 	// stored invoice name must survive retries and late payment confirmation.
 	order.itemName = "Kaata Web Pro - 1 month"
 	if _, err = pool.Exec(ctx, `UPDATE web_pro_orders SET item_name=$2 WHERE id=$1::uuid`, order.ID, order.itemName); err != nil {

@@ -1,4 +1,4 @@
-// Package webpro records account-wide Kaata Pro entitlements. Core web
+// Package webpro records account-wide Kaata Gold entitlements. Core web
 // workspace access remains independent of the paid benefits.
 package webpro
 
@@ -8,11 +8,11 @@ import (
 )
 
 var (
-	ErrUnavailable  = errors.New("web pro checkout unavailable")
-	ErrInvalid      = errors.New("invalid web pro request")
-	ErrConflict     = errors.New("web pro request conflicts with existing order")
-	ErrPending      = errors.New("web pro checkout is still being confirmed")
-	ErrNotFound     = errors.New("web pro order not found")
+	ErrUnavailable  = errors.New("Kaata Gold checkout unavailable")
+	ErrInvalid      = errors.New("invalid Kaata Gold request")
+	ErrConflict     = errors.New("Kaata Gold request conflicts with existing order")
+	ErrPending      = errors.New("Kaata Gold checkout is still being confirmed")
+	ErrNotFound     = errors.New("Kaata Gold order not found")
 	ErrVerification = errors.New("payment could not be verified")
 )
 
@@ -41,9 +41,9 @@ func planByID(id string) (Plan, bool) {
 
 func itemName(planID string) string {
 	if planID == "web_pro_yearly" {
-		return "Kaata Pro - 1 year"
+		return "Kaata Gold - 1 year"
 	}
-	return "Kaata Pro - 1 month"
+	return "Kaata Gold - 1 month"
 }
 
 type Status struct {

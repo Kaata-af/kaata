@@ -234,6 +234,7 @@ test("invoice previews distinguish an unpaid amount, a paid amount, and a void i
   const unpaidHTML = preview({ kind: "invoice", invoice: open });
   assert.match(unpaidHTML, /<dialog[^>]*aria-labelledby=/);
   assert.match(unpaidHTML, /Invoice preview/);
+  assert.match(unpaidHTML, /Kaata Gold invoice/);
   assert.ok(unpaidHTML.includes(`aria-label="Invoice ${INVOICE_CODE}"`));
   assert.match(unpaidHTML, /Unpaid/);
   assert.match(unpaidHTML, /Amount due\s*<strong>200 AFN/);
@@ -258,6 +259,7 @@ test("invoice previews distinguish an unpaid amount, a paid amount, and a void i
 test("receipt previews show evidence of money received without an amount due", () => {
   const html = preview({ kind: "receipt", receipt });
   assert.match(html, /Receipt preview/);
+  assert.match(html, /Kaata Gold payment receipt/);
   assert.ok(html.includes(`aria-label="Receipt ${RECEIPT_CODE}"`));
   assert.match(html, /<dt>Payment method<\/dt><dd>Cash/);
   assert.match(html, /<dt>Payment reference<\/dt><dd><bdi>CASH-1042/);

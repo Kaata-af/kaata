@@ -59,11 +59,11 @@ test("allowed transactions and inventory are available regardless of membership"
 test("free accounts get one upgrade button above the account menu, outside book navigation", () => {
   const html = render("free", false, false);
   const [nav, footer] = html.split("</nav>");
-  assert.doesNotMatch(nav, /subscription|Kaata Pro/);
+  assert.doesNotMatch(nav, /subscription|Kaata Gold/);
   assert.equal(html.match(/href="\/app\/subscription"/g)?.length, 1);
   assert.match(
     footer,
-    /workspace-sidebar-footer.*workspace-upgrade.*Upgrade to Kaata Pro.*Get Pro.*workspace-sidebar-account/,
+    /workspace-sidebar-footer.*workspace-upgrade.*Upgrade to Kaata Gold.*Get Gold.*workspace-sidebar-account/,
   );
   assert.doesNotMatch(footer, /Optional|Manage subscription/);
 });
@@ -71,7 +71,7 @@ test("free accounts get one upgrade button above the account menu, outside book 
 test("active or unknown membership keeps billing inside Account with no upgrade prompt", () => {
   for (const plan of ["active", undefined] as const) {
     const html = render(plan);
-    assert.doesNotMatch(html, /workspace-upgrade|Kaata Pro|Get Pro|Optional|Active/);
+    assert.doesNotMatch(html, /workspace-upgrade|Kaata Gold|Get Gold|Optional|Active/);
     assert.equal(html.match(/href="\/app\/subscription"/g)?.length, 1);
     assert.match(
       html,

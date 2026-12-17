@@ -117,6 +117,6 @@ func writeAdminBillingError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrConflict):
 		httpx.ErrorCode(w, http.StatusConflict, "pro_billing_conflict", "This request conflicts with the current invoice or payment. Refresh and check the records.")
 	default:
-		httpx.ErrorCode(w, http.StatusServiceUnavailable, "pro_billing_unavailable", "Kaata Pro could not confirm the request. Retry with the same details.")
+		httpx.ErrorCode(w, http.StatusServiceUnavailable, "pro_billing_unavailable", "Kaata Gold could not confirm the request. Retry with the same details.")
 	}
 }

@@ -42,7 +42,7 @@ func TestInvoiceAndReceiptLifecycle(t *testing.T) {
 	}
 	status, err := svc.Status(ctx, accountID)
 	if err != nil || status.Status != "trial" || status.SubscriptionExpiresAt != nil {
-		t.Fatalf("issuing invoice activated Pro: %+v, %v", status, err)
+		t.Fatalf("issuing invoice activated Kaata Gold: %+v, %v", status, err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE accounts SET display_name='New account name' WHERE id=$1::uuid`, accountID); err != nil {
 		t.Fatal(err)

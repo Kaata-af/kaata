@@ -64,6 +64,6 @@ func writeAdminGrantError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrConflict):
 		httpx.ErrorCode(w, http.StatusConflict, "manual_grant_conflict", "The grant has changed or there is already an active manual grant. Refresh the account and review it again.")
 	default:
-		httpx.ErrorCode(w, http.StatusServiceUnavailable, "manual_grant_unavailable", "Kaata Pro could not confirm the grant request. Retry the same request.")
+		httpx.ErrorCode(w, http.StatusServiceUnavailable, "manual_grant_unavailable", "Kaata Gold could not confirm the grant request. Retry the same request.")
 	}
 }

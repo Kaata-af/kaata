@@ -5,10 +5,10 @@ export function proCopy() {
   const tr = (en: string, fa: string, ps: string) =>
     locale === "fa" ? fa : locale === "ps" ? ps : en;
   return {
-    title: tr("Kaata Pro", "کاتا پرو", "کاتا پرو"),
+    title: tr("Kaata Gold", "کاتا گولد", "کاټه ګولډ"),
     hint: tr("Photos and voice notes", "عکس و پیام صوتی", "انځورونه او غږیز یادښتونه"),
     manage: tr("Manage your membership", "مدیریت اشتراک", "خپل ګډون اداره کړئ"),
-    attach: tr("Photos & voice notes · Pro", "عکس و پیام صوتی · پرو", "انځور او غږیز یادښت · پرو"),
+    attach: tr("Photos & voice notes · Gold", "عکس و پیام صوتی · گولد", "انځور او غږیز یادښت · ګولډ"),
     active: tr("Active until", "فعال تا", "تر دې نېټې فعال دی"),
     same: tr(
       "One membership across your devices",
@@ -22,17 +22,17 @@ export function proCopy() {
     ),
     viewing: tr(
       "Anyone with access to a tally can open its attachments for free.",
-      "اگر به یک ثبت دسترسی دارید، برای باز کردن پیوست‌های آن به اشتراک پرو نیاز ندارید.",
-      "که ثبت لیدلی شئ، د شته ضمیمو د پرانیستلو لپاره د پرو ګډون ته اړتیا نشته.",
+      "اگر به یک ثبت دسترسی دارید، برای باز کردن پیوست‌های آن به اشتراک گولد نیاز ندارید.",
+      "که ثبت لیدلی شئ، د شته ضمیمو د پرانیستلو لپاره د ګولډ ګډون ته اړتیا نشته.",
     ),
     signIn: tr(
-      "Sign in to use Kaata Pro",
-      "برای استفاده از کاتا پرو وارد شوید",
-      "د کاتا پرو لپاره ننوځئ",
+      "Sign in to use Kaata Gold",
+      "برای استفاده از کاتا گولد وارد شوید",
+      "د کاټه ګولډ لپاره ننوځئ",
     ),
     month: tr("Monthly", "ماهانه", "میاشتنی"),
     year: tr("Yearly", "سالانه", "کلنی"),
-    extend: tr("Add more Pro time", "تمدید اشتراک پرو", "د پرو موده زیاته کړئ"),
+    extend: tr("Extend Gold membership", "تمدید اشتراک گولد", "د ګولډ ګډون وغځوئ"),
     manual: tr(
       "Prepaid. No automatic renewal.",
       "پیش‌پرداخت، بدون تمدید خودکار.",
@@ -42,9 +42,9 @@ export function proCopy() {
     refresh: tr("Check membership", "بررسی اشتراک", "ګډون وګورئ"),
     checking: tr("Checking membership…", "در حال بررسی اشتراک…", "ګډون کتل کېږي…"),
     checked: tr(
-      "Your Pro membership is active.",
-      "اشتراک پروی شما فعال است.",
-      "ستاسو د پرو ګډون فعال دی.",
+      "Your Gold membership is active.",
+      "اشتراک گولد شما فعال است.",
+      "ستاسو د ګولډ ګډون فعال دی.",
     ),
     free: tr(
       "This account is on the free plan.",
@@ -52,9 +52,9 @@ export function proCopy() {
       "دا حساب وړیا پلان کاروي.",
     ),
     noBilling: tr(
-      "New subscriptions aren’t available here. Already have Pro? Sign in with the same Kaata account you use on the web.",
-      "خرید اشتراک جدید در اینجا ممکن نیست. اگر پرو دارید، با همان حساب کاتای وب وارد شوید.",
-      "دلته نوی ګډون نه شئ اخیستلی. که پرو لرئ، د وېب کاتا په هماغه حساب ننوځئ.",
+      "New subscriptions aren’t available here. Already have Gold? Sign in with the same Kaata account you use on the web.",
+      "خرید اشتراک جدید در اینجا ممکن نیست. اگر گولد دارید، با همان حساب کاتای وب وارد شوید.",
+      "دلته نوی ګډون نه شئ اخیستلی. که ګولډ لرئ، د وېب کاټه په هماغه حساب ننوځئ.",
     ),
     linkError: tr(
       "Couldn’t open this link. Please try again.",

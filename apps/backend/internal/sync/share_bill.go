@@ -14,7 +14,7 @@ import (
 	"github.com/matee/kaata-backend/internal/shared"
 )
 
-// ShareBill publishes only files already stored through the Pro upload route.
+// ShareBill publishes only files already stored through the Kaata Gold upload route.
 // Receiving a bill and using files one can already read require no subscription.
 func (h *Handler) ShareBill(bills *shared.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

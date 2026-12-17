@@ -58,6 +58,6 @@ func writeAdminProError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrConflict):
 		httpx.ErrorCode(w, http.StatusConflict, "manual_payment_conflict", "This payment reference has already been used. Check the receipt before trying again.")
 	default:
-		httpx.ErrorCode(w, http.StatusServiceUnavailable, "manual_payment_unavailable", "Kaata Pro could not confirm the request. Use the same reference when retrying a payment.")
+		httpx.ErrorCode(w, http.StatusServiceUnavailable, "manual_payment_unavailable", "Kaata Gold could not confirm the request. Use the same reference when retrying a payment.")
 	}
 }

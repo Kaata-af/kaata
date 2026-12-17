@@ -13,7 +13,7 @@ let dismissedInMemory = false;
 const copy = {
   en: {
     title: "Kaata is better on your phone",
-    body: "Track tallies offline and send reminders for free. Kaata Pro also works on your phone.",
+    body: "Track tallies offline and send reminders for free. Kaata Gold also works on your phone.",
     account: "Use the same account to see your kaatas.",
     ios: "Download on the App Store",
     android: "Get it on Google Play",
@@ -23,7 +23,7 @@ const copy = {
   },
   fa: {
     title: "کاتا در اپ تلفون بهتر است",
-    body: "بدون انترنت حساب‌ها را ثبت کنید و رایگان یادآوری بفرستید. کاتا پرو در تلفون هم فعال می‌شود.",
+    body: "بدون انترنت حساب‌ها را ثبت کنید و رایگان یادآوری بفرستید. کاتا گولد در تلفون هم فعال می‌شود.",
     account: "برای دیدن کاتاهای خود، با همان حساب وارد شوید.",
     ios: "دانلود از App Store",
     android: "دانلود از Google Play",
@@ -33,7 +33,7 @@ const copy = {
   },
   ps: {
     title: "کاتا په موبایل اپ کې غوره ده",
-    body: "حسابونه بې انټرنېټه ثبت کړئ او یادونې وړیا ولېږئ. کاټا پرو په موبایل کې هم کار کوي.",
+    body: "حسابونه بې انټرنېټه ثبت کړئ او یادونې وړیا ولېږئ. کاټه ګولډ په موبایل کې هم کار کوي.",
     account: "د خپلو کاتاګانو د لیدلو لپاره په هماغه حساب ننوځئ.",
     ios: "له App Store څخه یې ښکته کړئ",
     android: "له Google Play څخه یې ښکته کړئ",

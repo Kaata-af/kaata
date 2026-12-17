@@ -116,7 +116,7 @@ const root = createRoot(document.getElementById("root")!);
 if (mobilePayment) {
   document.documentElement.lang = mobilePayment.lang;
   document.documentElement.dir = mobilePayment.lang === "en" ? "ltr" : "rtl";
-  document.title = "Kaata Pro";
+  document.title = "Kaata Gold";
   root.render(<MobileHesabPay payment={mobilePayment} />);
 } else {
   root.render(

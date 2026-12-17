@@ -122,10 +122,10 @@ export function AdminProGrants({
     save.mutate(action);
   }
 
-  const confirmLabel = draft?.kind === "revoke" ? "Revoke manual grant" : "Grant Pro";
+  const confirmLabel = draft?.kind === "revoke" ? "Revoke manual grant" : "Grant Gold";
 
   return (
-    <section aria-label="Pro access" className="min-w-0 space-y-3 border-t border-brand-faint pt-3">
+    <section aria-label="Gold access" className="min-w-0 space-y-3 border-t border-brand-faint pt-3">
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
         <dl className="grid min-w-0 flex-1 gap-x-6 gap-y-2 text-xs leading-5 sm:grid-cols-2">
           <div className="min-w-0">
@@ -156,7 +156,7 @@ export function AdminProGrants({
             disabled={busy || unavailable}
             onClick={begin}
           >
-            {active ? "Revoke manual grant" : "Grant Pro until…"}
+            {active ? "Revoke manual grant" : "Grant Gold until…"}
           </Button>
         )}
       </div>
@@ -177,13 +177,13 @@ export function AdminProGrants({
             tabIndex={-1}
             className="text-sm font-semibold text-brand-ink outline-none"
           >
-            {draft.kind === "revoke" ? "Revoke complimentary Pro" : "Grant complimentary Pro"}
+            {draft.kind === "revoke" ? "Revoke complimentary Gold" : "Grant complimentary Gold"}
           </h5>
           <p className="break-words text-xs leading-5 text-brand-sub">
             {draft.kind === "revoke" ? "Revoke access for " : "Grant access to "}
             <bdi className="font-medium">{accountName}</bdi>.{" "}
             {draft.kind === "revoke"
-              ? "Any paid Pro time stays active through its paid expiry."
+              ? "Any paid Gold time stays active through its paid expiry."
               : "The grant is recorded in access history."}
           </p>
           <div className="grid gap-3 sm:grid-cols-2">

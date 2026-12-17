@@ -63,7 +63,7 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
     "../../components/ProfileSettingsSheet",
     {
       "../lib/pro": { usePro: () => ({ active: false }) },
-      "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Pro", hint: "Photos and voice" }) },
+      "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold", hint: "Photos and voice" }) },
       react: hooks.react,
       "react/jsx-runtime": { jsx, jsxs: jsx },
       "react-native": {

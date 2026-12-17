@@ -55,6 +55,10 @@ func TestPlansOpenTrialAndCalendarPeriods(t *testing.T) {
 	if len(plans) != 2 || plans[0].AmountMinor != 20000 || plans[1].AmountMinor != 200000 || plans[0].Currency != "AFN" {
 		t.Fatalf("wrong prices: %+v", plans)
 	}
+	if plans[0].ID != "web_pro_monthly" || itemName(plans[0].ID) != "Kaata Gold - 1 month" ||
+		plans[1].ID != "web_pro_yearly" || itemName(plans[1].ID) != "Kaata Gold - 1 year" {
+		t.Fatal("unexpected Kaata Gold plan IDs or checkout labels")
+	}
 }
 
 func TestCheckoutURLAndExactMoney(t *testing.T) {

@@ -66,7 +66,7 @@ function DocumentPaper({ data }: { data: BillingDocument }) {
           <span className="kaata-pro-document-state">{status}</span>
         </div>
       </header>
-      <h2>{invoice ? "Kaata Pro invoice" : "Kaata Pro payment receipt"}</h2>
+      <h2>{invoice ? "Kaata Gold invoice" : "Kaata Gold payment receipt"}</h2>
       <p className="kaata-pro-document-number">{number}</p>
       <dl>
         <DocumentField label={invoice ? "Bill to" : "Received from"}>
@@ -106,7 +106,7 @@ function DocumentPaper({ data }: { data: BillingDocument }) {
         </thead>
         <tbody>
           <tr>
-            <td>Kaata Pro · {billingPlan(line.plan_id)}</td>
+            <td>Kaata Gold · {billingPlan(line.plan_id)}</td>
             <td>{billingAmount(line.amount_minor)}</td>
           </tr>
         </tbody>

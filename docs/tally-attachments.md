@@ -1,6 +1,6 @@
 # Tally photos and voice notes
 
-Only adding photos and voice notes requires [Kaata Pro](web-pro.md). Anyone with access to the tally can still open existing attachments after the uploader’s subscription ends. Text notes and the ledger stay free.
+Only adding photos and voice notes requires [Kaata Gold](web-pro.md). Anyone with access to the tally can still open existing attachments after the uploader’s subscription ends. Text notes and the ledger stay free.
 
 Use the attachment controls under the note on a new amount, or open a saved tally in history. On mobile, a clerk using the restricted view saves the tally first and then opens the saved row to attach a file. Check the sharing notice before saving. Both sides of a shared tally can open its files if their roles allow them to view the tally.
 
@@ -17,7 +17,7 @@ Each tally can have four photos and one voice note. Recording stops at two minut
 
 When bill links are on, the sender can review how many photos and voice notes will be shared. Uploaded files on the bill’s tallies are included by default. Turn off attachments in that review to leave them out of just this bill. If files are waiting to upload or cannot be checked, retry or explicitly choose to continue without files.
 
-**Anyone with the link can see and keep the files.** Creating a bill makes a permanent copy of each included file. Removing the original from the Kaata later leaves issued bills unchanged. Forwarding the link also shares access. Recipients can open photos and play voice notes without an account or Pro subscription.
+**Anyone with the link can see and keep the files.** Creating a bill makes a permanent copy of each included file. Removing the original from the Kaata later leaves issued bills unchanged. Forwarding the link also shares access. Recipients can open photos and play voice notes without an account or a Gold subscription.
 
 Each file sits beside its tally, including inside settled history. Only tallies in the bill are eligible. A balance-only message, a link made without files, or a previously issued link cannot acquire attachments later.
 

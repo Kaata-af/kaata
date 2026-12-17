@@ -15,20 +15,20 @@ import { Icon } from "./WorkspaceUI";
 const labels = {
   en: {
     tools: "Book tools",
-    upgrade: "Upgrade to Kaata Pro",
-    compact: "Get Pro",
+    upgrade: "Upgrade to Kaata Gold",
+    compact: "Get Gold",
     manage: "Manage subscription",
   },
   fa: {
     tools: "ابزارهای کاتا",
-    upgrade: "ارتقا به کاتا پرو",
-    compact: "کاتا پرو",
+    upgrade: "ارتقا به کاتا گولد",
+    compact: "کاتا گولد",
     manage: "مدیریت اشتراک",
   },
   ps: {
     tools: "د کاتا وسایل",
-    upgrade: "کاټا پرو ته لوړول",
-    compact: "کاټا پرو",
+    upgrade: "کاټه ګولډ ته لوړول",
+    compact: "کاټه ګولډ",
     manage: "د ګډون اداره",
   },
 };

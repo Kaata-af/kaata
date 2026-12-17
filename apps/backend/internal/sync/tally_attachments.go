@@ -127,11 +127,11 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 		var pro bool
 		if err := h.svc.pool.QueryRow(r.Context(), `SELECT EXISTS(
 			SELECT 1 FROM active_kaata_pro WHERE account_id=$1::uuid)`, req.account).Scan(&pro); err != nil {
-			httpx.ErrorCode(w, 503, "pro_unavailable", "Could not check Kaata Pro")
+			httpx.ErrorCode(w, 503, "pro_unavailable", "Could not check Kaata Gold")
 			return
 		}
 		if !pro {
-			httpx.ErrorCode(w, 403, "pro_required", "Kaata Pro is required to upload photos and voice notes")
+			httpx.ErrorCode(w, 403, "pro_required", "Kaata Gold is required to upload photos and voice notes")
 			return
 		}
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxTallyFile))

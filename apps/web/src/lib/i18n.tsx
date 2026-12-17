@@ -48,7 +48,7 @@ const en = {
   "pricing.eyebrow": "Simple pricing",
   "pricing.title": "Keep your everyday ledger for free.",
   "pricing.body":
-    "Track customers, share tallies and manage inventory for free. You only need Pro to add photos or voice notes to tallies.",
+    "Track customers, share tallies and manage inventory for free. You only need Gold to add photos or voice notes to tallies.",
   "pricing.free.badge": "Free forever",
   "pricing.free.name": "Kaata Free",
   "pricing.free.currency": "AFN",
@@ -65,7 +65,7 @@ const en = {
     "Sign in and connect to the internet for sharing, team access and backups. These are free too.",
   "pricing.free.cta": "Get the free app",
   "pricing.pro.badge": "Optional",
-  "pricing.pro.name": "Kaata Pro",
+  "pricing.pro.name": "Kaata Gold",
   "pricing.pro.body": "One membership for the same account on your phone and the web.",
   "pricing.pro.month": "month",
   "pricing.pro.year": "year",
@@ -74,22 +74,22 @@ const en = {
   "pricing.pro.item1": "Attach up to 4 photos to each tally",
   "pricing.pro.item2": "Record one voice note of up to 2 minutes per tally",
   "pricing.pro.payment": "Pay in advance for one month or one year. You choose when to renew.",
-  "pricing.pro.cta": "View Kaata Pro",
+  "pricing.pro.cta": "View Kaata Gold",
   "pricing.pro.viewing":
     "Anyone with access to a tally can open its attachments for free. You can include photos and voice notes when sharing a bill link.",
-  "pricing.reassurance.title": "What happens when Pro ends?",
+  "pricing.reassurance.title": "What happens when Gold ends?",
   "pricing.reassurance.body":
     "Your tallies and existing attachments stay available. You can keep adding customers, sharing tallies and inviting team members for free.",
   "pricing.faq.title": "A few clear answers.",
   "pricing.faq.q1": "Do I need an account to start?",
   "pricing.faq.a1":
     "You can start a personal ledger on your phone without signing up or adding a card. Sign in for free to use Kaata on the web.",
-  "pricing.faq.q2": "When would Pro be useful?",
+  "pricing.faq.q2": "When would Gold be useful?",
   "pricing.faq.a2":
-    "Use Pro to save a photo of a receipt or record a voice note explaining a payment alongside the tally.",
+    "Use Gold to save a photo of a receipt or record a voice note explaining a payment alongside the tally.",
   "pricing.faq.q3": "Will I be charged automatically?",
   "pricing.faq.a3":
-    "No. Your ledger stays free. Pro ends when your prepaid period runs out unless you renew it through HesabPay.",
+    "No. Your ledger stays free. Gold ends when your prepaid period runs out unless you renew it through HesabPay.",
 
   // Feature sections
   "feature.offline.eyebrow": "Built for the bazaar",
@@ -423,7 +423,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.eyebrow": "قیمت‌گذاری ساده",
   "pricing.title": "حساب‌های روزمره‌تان را رایگان ثبت کنید.",
   "pricing.body":
-    "مشتریان را ثبت کنید، حساب‌ها را شریک بسازید و موجودی را رایگان مدیریت کنید. فقط برای افزودن عکس یا پیام صوتی به ثبت‌ها به پرو نیاز دارید.",
+    "مشتریان را ثبت کنید، حساب‌ها را شریک بسازید و موجودی را رایگان مدیریت کنید. فقط برای افزودن عکس یا پیام صوتی به ثبت‌ها به گولد نیاز دارید.",
   "pricing.free.badge": "به همیشه رایگان",
   "pricing.free.name": "کاتا رایگان",
   "pricing.free.currency": "افغانی",
@@ -440,7 +440,7 @@ const fa: Record<keyof typeof en, string> = {
     "برای اشتراک‌گذاری، دسترسی تیم و نسخۀ پشتیبان، وارد حساب شوید و به انترنت وصل شوید. این امکانات هم رایگان است.",
   "pricing.free.cta": "اپ رایگان را بگیرید",
   "pricing.pro.badge": "اختیاری",
-  "pricing.pro.name": "کاتا پرو",
+  "pricing.pro.name": "کاتا گولد",
   "pricing.pro.body": "یک اشتراک برای همان حساب در تلفون و وب.",
   "pricing.pro.month": "ماه",
   "pricing.pro.year": "سال",
@@ -449,22 +449,22 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.pro.item1": "افزودن تا ۴ عکس به هر ثبت",
   "pricing.pro.item2": "ضبط یک پیام صوتی تا ۲ دقیقه برای هر ثبت",
   "pricing.pro.payment": "هزینۀ یک ماه یا یک سال را پیشاپیش می‌پردازید. زمان تمدید با خودتان است.",
-  "pricing.pro.cta": "دیدن کاتا پرو",
+  "pricing.pro.cta": "دیدن کاتا گولد",
   "pricing.pro.viewing":
     "هر کسی که به یک ثبت دسترسی دارد، می‌تواند پیوست‌های آن را رایگان باز کند. هنگام فرستادن لینک بل می‌توانید عکس‌ها و پیام‌های صوتی را هم شریک سازید.",
-  "pricing.reassurance.title": "پس از پایان پرو چه می‌شود؟",
+  "pricing.reassurance.title": "پس از پایان گولد چه می‌شود؟",
   "pricing.reassurance.body":
     "ثبت‌ها و پیوست‌های قبلی شما در دسترس می‌مانند. افزودن مشتری، شریک ساختن ثبت‌ها و دعوت اعضای تیم همچنان رایگان است.",
   "pricing.faq.title": "چند جواب روشن.",
   "pricing.faq.q1": "آیا برای شروع به حساب کاربری نیاز دارم؟",
   "pricing.faq.a1":
     "در تلفون می‌توانید دفتر حساب شخصی را بدون ثبت‌نام یا کارت پرداخت شروع کنید. برای استفاده از کاتا در وب، رایگان وارد حساب شوید.",
-  "pricing.faq.q2": "پرو چه وقت به کار می‌آید؟",
+  "pricing.faq.q2": "گولد چه وقت به کار می‌آید؟",
   "pricing.faq.a2":
-    "با پرو می‌توانید عکس رسید را با هر ثبت نگه دارید یا دربارۀ پرداخت یک پیام صوتی ضبط کنید.",
+    "با گولد می‌توانید عکس رسید را با هر ثبت نگه دارید یا دربارۀ پرداخت یک پیام صوتی ضبط کنید.",
   "pricing.faq.q3": "آیا به‌طور خودکار از من پول گرفته می‌شود؟",
   "pricing.faq.a3":
-    "نخیر. دفتر حساب شما رایگان می‌ماند. اشتراک پرو در پایان دوره به‌طور خودکار تمدید نمی‌شود. هر وقت خواستید، آن را از طریق حساب‌پی تمدید کنید.",
+    "نخیر. دفتر حساب شما رایگان می‌ماند. اشتراک گولد در پایان دوره به‌طور خودکار تمدید نمی‌شود. هر وقت خواستید، آن را از طریق حساب‌پی تمدید کنید.",
 
   // Feature sections
   "feature.offline.eyebrow": "ساخته‌شده برای بازار",
@@ -793,7 +793,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.eyebrow": "ساده بیې",
   "pricing.title": "خپل ورځني حسابونه وړیا ثبت کړئ.",
   "pricing.body":
-    "پېرودونکي ثبت کړئ، راکړې ورکړې شریکې کړئ او د توکو حساب وړیا وساتئ. یوازې د انځورونو یا غږیزو پیغامونو د زیاتولو لپاره پرو ته اړتیا لرئ.",
+    "پېرودونکي ثبت کړئ، راکړې ورکړې شریکې کړئ او د توکو حساب وړیا وساتئ. یوازې د انځورونو یا غږیزو پیغامونو د زیاتولو لپاره ګولډ ته اړتیا لرئ.",
   "pricing.free.badge": "د تل لپاره وړیا",
   "pricing.free.name": "وړیا کاټا",
   "pricing.free.currency": "افغانۍ",
@@ -810,7 +810,7 @@ const ps: Record<keyof typeof en, string> = {
     "د شریکولو، د ټیم د لاسرسي او بیک‌اپ لپاره خپل حساب ته ننوځئ او انټرنېټ سره ونښلئ. دا هم وړیا دي.",
   "pricing.free.cta": "وړیا اپ ترلاسه کړئ",
   "pricing.pro.badge": "اختیاري",
-  "pricing.pro.name": "کاټا پرو",
+  "pricing.pro.name": "کاټه ګولډ",
   "pricing.pro.body": "په موبایل او وېب کې د هماغه حساب لپاره یو ګډون.",
   "pricing.pro.month": "میاشت",
   "pricing.pro.year": "کال",
@@ -820,22 +820,22 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.pro.item2": "د هرې راکړې ورکړې لپاره تر ۲ دقیقو پورې یو غږیز پیغام ثبتول",
   "pricing.pro.payment":
     "د یوې میاشتې یا یوه کال پیسې مخکې ورکوئ. د ګډون د نوي کولو وخت پخپله ټاکئ.",
-  "pricing.pro.cta": "کاټا پرو وګورئ",
+  "pricing.pro.cta": "کاټه ګولډ وګورئ",
   "pricing.pro.viewing":
     "هر څوک چې راکړه ورکړه لیدلی شي، ضمیمې یې هم وړیا پرانیستلی شي. د بل د لینک لېږلو پر مهال انځورونه او غږیز پیغامونه هم ورسره شریکولی شئ.",
-  "pricing.reassurance.title": "د پرو له پای وروسته څه کېږي؟",
+  "pricing.reassurance.title": "د ګولډ له پای وروسته څه کېږي؟",
   "pricing.reassurance.body":
     "راکړې ورکړې او پخوانۍ ضمیمې مو پاتې کېږي. پېرودونکي، د راکړې ورکړې شریکول او د ټیم د غړو رابلل لا هم وړیا دي.",
   "pricing.faq.title": "څو روښانه ځوابونه.",
   "pricing.faq.q1": "ایا د پیل لپاره حساب ته اړتیا لرم؟",
   "pricing.faq.a1":
     "په موبایل کې له نوم لیکنې یا د پیسو له کارت پرته شخصي حساب کتاب پیلولی شئ. په وېب کې د کاټا کارولو لپاره وړیا خپل حساب ته ننوځئ.",
-  "pricing.faq.q2": "پرو به څه وخت ګټور وي؟",
+  "pricing.faq.q2": "ګولډ به څه وخت ګټور وي؟",
   "pricing.faq.a2":
-    "په پرو کې د هرې راکړې ورکړې ترڅنګ د رسید انځور ساتلی شئ یا د تادیې په اړه غږیز پیغام ثبتولی شئ.",
+    "په ګولډ کې د هرې راکړې ورکړې ترڅنګ د رسید انځور ساتلی شئ یا د تادیې په اړه غږیز پیغام ثبتولی شئ.",
   "pricing.faq.q3": "ایا په خپله به رانه پیسې واخیستل شي؟",
   "pricing.faq.a3":
-    "نه. د حساب کتاب مو وړیا پاتې کېږي. د پرو ګډون د مودې په پای کې په اتومات ډول نه نوي کېږي. هر وخت چې وغواړئ، د حساب‌پي له لارې یې نوی کړئ.",
+    "نه. د حساب کتاب مو وړیا پاتې کېږي. د ګولډ ګډون د مودې په پای کې په اتومات ډول نه نوي کېږي. هر وخت چې وغواړئ، د حساب‌پي له لارې یې نوی کړئ.",
   "feature.offline.eyebrow": "د بازار لپاره جوړه شوې",
   "feature.offline.title": "یوه شخصي کاټه چې بې انټرنېټه هم کار کوي.",
   "feature.offline.body":

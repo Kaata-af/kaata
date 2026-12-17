@@ -21,7 +21,9 @@ const paid: ProStatus = {
   subscription_expires_at: new Date(Date.now() + 86400000).toISOString(),
 };
 
-async function checkScreen(locale: string) {
+const titles = { en: "Kaata Gold", fa: "کاتا گولد", ps: "کاټه ګولډ" };
+
+async function checkScreen(locale: keyof typeof titles) {
   const hooks = uiHooks();
   const runtime = (type: any, props: any) =>
     typeof type === "function" ? type(props) : jsx(type, props);
@@ -114,6 +116,12 @@ async function checkScreen(locale: string) {
   };
   try {
     hooks.render(() => screen.default());
+    const header = nodes(hooks.tree).find((n) => n.type === "Header");
+    assert.equal(header?.props.title, titles[locale]);
+    assert.ok(c.signIn.includes(titles[locale]));
+    for (const label of [c.attach, c.extend, c.checked, c.noBilling]) {
+      assert.ok(label.includes(titles[locale].split(" ")[1]), label);
+    }
     assert.ok(find(c.checking)?.loading);
     await flush();
     assert.ok(contains(c.noBilling));
@@ -183,8 +191,8 @@ async function checkScreen(locale: string) {
   }
 }
 
-void Promise.all(["en", "fa", "ps"].map(checkScreen))
-  .then(() => console.log("PASS Pro screen in English, Dari and Pashto"))
+void Promise.all((["en", "fa", "ps"] as const).map(checkScreen))
+  .then(() => console.log("PASS Kaata Gold screen in English, Dari and Pashto"))
   .catch((error) => {
     console.error(error);
     process.exitCode = 1;
