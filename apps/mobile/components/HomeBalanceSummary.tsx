@@ -30,19 +30,18 @@ import { formatMinorAmount, toMinorUnits } from "../lib/money";
 import { currencyBalances } from "../lib/multi-currency-view";
 import type { PersonWithBalance } from "../lib/types";
 import { useSheetMotionPreference } from "./SheetBackdrop";
-import { BalanceCardGlass } from "./BalanceCardGlass";
+import { BalanceCard, BalanceHeadline } from "./BalanceCard";
+import { Chip } from "./Chip";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const PAGE_GAP = 12;
-const CARD_RADIUS = 18;
 // Android prefetch catch-up must settle before its page can be painted. Keep
 // iOS's existing passive layout timing and presentation unchanged.
 const useCardLayoutEffect = Platform.OS === "android" ? useLayoutEffect : useEffect;
 
 // Use the same balance colors as the customer page for amounts and arrows.
 const board = {
-  surface: colors.bgBalanceGlass,
-  rule: "rgba(23,23,23,0.09)",
+  rule: colors.borderDefault,
   text: colors.textEmphasis,
   muted: colors.textSubtle,
   collect: colors.collectStrong,
@@ -138,9 +137,7 @@ export function HomeBalanceSummary({
   const pageWidth = Math.max(0, viewport);
   const step = pageWidth + PAGE_GAP;
   const largeText = fontScale > 1.3;
-  // Like the customer balance carousel, large text uses the tallest page's
-  // natural height. In regular text the net uses one row either way, in the
-  // existing currency header or below the pair when the symbols are inline.
+  // Large text stacks the amount, status and totals at their natural height.
   const cardHeight = largeText ? undefined : (small ? 128 : 156) * Math.max(1, fontScale);
   const selectedCurrencies = selectedCustomerCurrencyCodes(currencyFilter);
   const [position, setPosition] = useState(0);
@@ -710,80 +707,38 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
   }, [targetCollectWidth, pageWidth, reducedMotion, prefetched, animationEnabled, collectWidth]);
   const net = netBalance(row);
   const netColor = net.side ? board[net.side] : board.muted;
-  const symbol = multiple ? null : getCurrencySymbol(row.currency);
-  const netLine = (
-    <View
-      testID={`${idPrefix}-net-${row.currency}`}
-      accessible
-      accessibilityLabel={`${getCurrencyLabel(row.currency)}, ${net.spoken}`}
-      style={[
-        styles.netLine,
-        isRTL && styles.reverse,
-        multiple ? styles.netInHeader : styles.netFooter,
-        !multiple && small && styles.compactBar,
-        largeText && styles.wrap,
-      ]}
-    >
-      <View style={[styles.netHeading, isRTL && styles.reverse]}>
-        {net.side && (
-          <Ionicons
-            name={net.side === "collect" ? "arrow-down-outline" : "arrow-up-outline"}
-            size={14}
-            color={netColor}
-          />
-        )}
-        <Text
-          accessible={false}
-          style={[styles.netLabel, textDir(isRTL)]}
-          numberOfLines={largeText ? undefined : 1}
-          adjustsFontSizeToFit={!largeText}
-          maxFontSizeMultiplier={0}
-        >
-          {net.label}
-        </Text>
-      </View>
-      <View style={[styles.valueRow, styles.netValue, largeText && styles.largeValueRow]}>
-        {symbol && (
-          <Text accessible={false} style={[styles.amountSymbol, { color: netColor, fontSize: 13 }]}>
-            {symbol}
-          </Text>
-        )}
-        <Text
-          testID={`${idPrefix}-net-amount-${row.currency}`}
-          accessible={false}
-          style={[styles.amount, { color: netColor, fontSize: 15 }]}
-          numberOfLines={largeText ? undefined : 1}
-          adjustsFontSizeToFit={!largeText}
-          maxFontSizeMultiplier={0}
-        >
-          {net.amount}
-        </Text>
-      </View>
-    </View>
-  );
   return (
-    <View
+    <BalanceCard
+      tone={net.side ?? "neutral"}
       testID={`${idPrefix}-${row.currency}`}
-      style={[styles.page, { width: pageWidth, height: cardHeight }]}
+      style={{ direction: "ltr", width: pageWidth, height: cardHeight }}
       accessibilityElementsHidden={!visible}
       importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
     >
-      <BalanceCardGlass glassRadius={CARD_RADIUS - 1} />
-      {multiple ? (
-        <View style={[styles.boardHeader, small && styles.compactBar, largeText && styles.wrap]}>
-          <Text
-            testID={`${idPrefix}-currency-${row.currency}`}
-            accessible={false}
-            style={styles.currency}
-            maxFontSizeMultiplier={0}
-            numberOfLines={largeText ? undefined : 1}
-            adjustsFontSizeToFit={!largeText}
-          >
-            {getCurrencyLabel(row.currency)}
-          </Text>
-          {netLine}
-        </View>
-      ) : null}
+      <View style={[styles.header, small && styles.compactHeader]}>
+        <BalanceHeadline
+          ids={{
+            amount: `${idPrefix}-net-${row.currency}`,
+            value: `${idPrefix}-net-amount-${row.currency}`,
+            unit: `${idPrefix}-${multiple ? "currency" : "symbol"}-${row.currency}`,
+            status: `${idPrefix}-status-${row.currency}`,
+          }}
+          value={net.amount}
+          color={netColor}
+          symbol={!multiple}
+          unit={multiple ? getCurrencyLabel(row.currency) : getCurrencySymbol(row.currency)}
+          largeText={largeText}
+          compact={small}
+          isRTL={isRTL}
+          accessibilityLabel={`${getCurrencyLabel(row.currency)}, ${net.spoken}`}
+        >
+          {!row.pending ? (
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <Chip label={net.label} variant={net.side ?? "neutral"} />
+            </View>
+          ) : null}
+        </BalanceHeadline>
+      </View>
       <View style={[styles.quoteRow, largeText && styles.largeQuoteRow]}>
         {(["collect", "pay"] as const).map((side) => {
           const collect = side === "collect";
@@ -793,19 +748,14 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
           const tone = collect ? board.collect : board.pay;
           const amount = row.pending ? "…" : formatAmount(row[side]);
           const countLabel = customerCountLabel(row, side);
-          const symbolSize = small ? 12 : 14;
-          const symbolWidth = symbol
-            ? symbol.length * symbolSize * 0.8 * Math.max(1, fontScale) + 6
-            : 0;
-          const baseAmountSize = small ? 20 : 30;
-          const amountSize = !largeText && amount.length > 10 ? (small ? 16 : 18) : baseAmountSize;
+          const amountSize = small || amount.length > 10 ? 16 : 20;
           // Keep every digit even at the largest supported money values.
           // Mono glyphs use about 0.6em; leave headroom for scaled fonts.
           const minimumScale = Math.min(
             0.5,
             Math.max(
               0.01,
-              Math.max(1, amountWidth - symbolWidth) /
+              Math.max(1, amountWidth) /
                 (amount.length * amountSize * 0.65 * Math.max(1, fontScale)),
             ),
           );
@@ -829,7 +779,7 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
                 small && styles.compactCard,
                 compact && styles.collapsedCard,
                 selected && {
-                  backgroundColor: `${collect ? colors.collectBg : colors.payBg}99`,
+                  backgroundColor: collect ? colors.collectBg : colors.payBg,
                 },
                 collect ? collectStyle : payStyle,
                 largeText && styles.largeCard,
@@ -859,42 +809,23 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
               </View>
               {!compact ? (
                 <View style={[styles.values, largeText && styles.largeValues]}>
-                  <View style={[styles.valueRow, largeText && styles.largeValueRow]}>
-                    {symbol ? (
-                      <Text
-                        testID={`${idPrefix}-symbol-${side}-${row.currency}`}
-                        accessible={false}
-                        style={[
-                          styles.amountSymbol,
-                          {
-                            color: row.pending || row[side] === 0 ? board.muted : tone,
-                            fontSize: symbolSize,
-                          },
-                        ]}
-                        numberOfLines={1}
-                        maxFontSizeMultiplier={0}
-                      >
-                        {symbol}
-                      </Text>
-                    ) : null}
-                    <Text
-                      testID={`${idPrefix}-amount-${side}-${row.currency}`}
-                      accessible={false}
-                      style={[
-                        styles.amount,
-                        {
-                          color: row.pending || row[side] === 0 ? board.muted : tone,
-                          fontSize: amountSize,
-                        },
-                      ]}
-                      numberOfLines={largeText ? undefined : 1}
-                      adjustsFontSizeToFit={!largeText}
-                      minimumFontScale={largeText ? undefined : minimumScale}
-                      maxFontSizeMultiplier={0}
-                    >
-                      {amount}
-                    </Text>
-                  </View>
+                  <Text
+                    testID={`${idPrefix}-amount-${side}-${row.currency}`}
+                    accessible={false}
+                    style={[
+                      styles.amount,
+                      {
+                        color: row.pending || row[side] === 0 ? board.muted : tone,
+                        fontSize: amountSize,
+                      },
+                    ]}
+                    numberOfLines={largeText ? undefined : 1}
+                    adjustsFontSizeToFit={!largeText}
+                    minimumFontScale={largeText ? undefined : minimumScale}
+                    maxFontSizeMultiplier={0}
+                  >
+                    {amount}
+                  </Text>
                 </View>
               ) : null}
               <Text
@@ -910,8 +841,7 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
           );
         })}
       </View>
-      {!multiple && netLine}
-    </View>
+    </BalanceCard>
   );
 }, sameAndroidCard);
 
@@ -924,46 +854,20 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   compactSummary: { marginTop: 2, marginBottom: 8 },
-  page: {
-    direction: "ltr",
-    backgroundColor: board.surface,
-    borderWidth: 1,
-    borderColor: board.rule,
-    borderRadius: CARD_RADIUS,
-    overflow: "hidden",
-  },
-  boardHeader: {
-    flexDirection: "row",
-    direction: "ltr",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: board.rule,
-  },
-  compactBar: { paddingHorizontal: 8, paddingVertical: 4 },
-  wrap: { flexWrap: "wrap" },
-  reverse: { flexDirection: "row-reverse" },
-  netLine: { flexDirection: "row", alignItems: "center", gap: 10, direction: "ltr" },
-  netInHeader: { flexShrink: 1, maxWidth: "100%" },
-  netFooter: {
-    justifyContent: "space-between",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderTopWidth: 1,
-    borderTopColor: board.rule,
-  },
-  netHeading: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
-  netLabel: { fontSize: 12, fontFamily: fonts.sansSemi, color: board.muted, flexShrink: 1 },
-  netValue: { flexShrink: 1 },
+  header: { minWidth: 0, paddingHorizontal: 14, paddingVertical: 10 },
+  compactHeader: { paddingHorizontal: 10, paddingVertical: 6 },
   largeQuoteRow: { flex: 0, flexDirection: "column" },
   largeCard: { gap: 8 },
   largePayCard: { borderLeftWidth: 0, borderTopWidth: 1, borderTopColor: board.rule },
-  largeValueRow: { flexWrap: "wrap" },
   largeValues: { flex: 0 },
-  quoteRow: { flex: 1, minHeight: 0, flexDirection: "row", direction: "ltr" },
+  quoteRow: {
+    flex: 1,
+    minHeight: 0,
+    flexDirection: "row",
+    direction: "ltr",
+    borderTopWidth: 1,
+    borderTopColor: board.rule,
+  },
   card: { flexShrink: 0, minWidth: 0, paddingHorizontal: 12, paddingVertical: 10 },
   payCard: { borderLeftWidth: 1, borderLeftColor: board.rule },
   compactCard: { paddingHorizontal: 8, paddingVertical: 6 },
@@ -980,27 +884,12 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     direction: "ltr",
   },
-  valueRow: {
-    maxWidth: "100%",
-    flexDirection: "row",
-    alignItems: "baseline",
-    gap: 6,
-    direction: "ltr",
-  },
-  amountSymbol: { flexShrink: 0, fontFamily: fonts.sansMedium, writingDirection: "ltr" },
   amount: {
     flexShrink: 1,
     maxWidth: "100%",
     fontFamily: fonts.monoBold,
     fontVariant: ["tabular-nums"],
     writingDirection: "ltr",
-  },
-  currency: {
-    fontSize: 13,
-    fontFamily: fonts.sansSemi,
-    color: board.text,
-    writingDirection: "ltr",
-    flexShrink: 1,
   },
   track: { height: 2, marginTop: 8, backgroundColor: colors.borderDefault, borderRadius: 1 },
   thumb: { height: 2, backgroundColor: colors.textSubtle, borderRadius: 1 },

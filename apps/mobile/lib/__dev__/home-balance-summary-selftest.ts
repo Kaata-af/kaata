@@ -34,13 +34,26 @@ const text = (node: any): string =>
         ? ""
         : String(node);
 const children = (node: UINode) =>
-  [node.props.children].flat().filter((row): row is UINode => !!row && typeof row === "object");
+  [node.props.children].flat(Infinity).filter((row): row is UINode => !!row?.props);
 const realPages = (scroll: UINode) =>
   children(scroll).filter((page) => /^home-balance-[A-Z]{3}$/.test(page.props.testID ?? ""));
 const byId = (root: UINode, id: string) => nodes(root).find((node) => node.props.testID === id)!;
 const isBalanceCell = (node: UINode) =>
   /^home-balance-(collect|pay)-/.test(node.props.testID ?? "");
 const balanceCells = (page: UINode) => nodes(page).filter(isBalanceCell);
+const balanceChip = (page: UINode) => nodes(page).find((node) => node.type === "Chip");
+const balanceCard = compileUI("../../components/BalanceCard", {
+  "react/jsx-runtime": { jsx, jsxs: jsx },
+  "react-native": { View: "View", Text: "Text", StyleSheet: { create: (styles: any) => styles } },
+  "../lib/colors": { colors },
+  "../lib/direction": {
+    ltrIsolate: (value: string) => value,
+    rowDir: (rtl: boolean) => ({ flexDirection: rtl ? "row-reverse" : "row" }),
+  },
+  "../lib/fonts": { fonts: { sansSemi: "sans" } },
+  "../lib/tokens": { radius: { lg: 16 }, typography: { numHero: { fontFamily: "mono" } } },
+  "./BalanceCardGlass": { BalanceCardGlass: "BalanceCardGlass" },
+});
 const navigation = (root: UINode) => byId(root, "home-balance-currency-navigation");
 const summaryLabel = (root: UINode): string =>
   navigation(root)?.props.accessibilityLabel ??
@@ -165,6 +178,8 @@ function fixture(
     return { remove: () => listeners.delete(callback) };
   };
   const summaryJsx = (type: any, props: Record<string, any>, key?: string): UINode => {
+    if (type === balanceCard.BalanceCard || type === balanceCard.BalanceHeadline)
+      return type(props);
     if (typeof type === "function") {
       const currency = props.row.currency as string;
       const identity = key ?? currency;
@@ -203,7 +218,8 @@ function fixture(
       "react/jsx-runtime": { jsx: summaryJsx, jsxs: summaryJsx },
       "expo-router": { useIsFocused: () => focused },
       "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
-      "./BalanceCardGlass": { BalanceCardGlass: "BalanceCardGlass" },
+      "./BalanceCard": balanceCard,
+      "./Chip": { Chip: "Chip" },
       "react-native": {
         View: "View",
         Text: "Text",
@@ -825,14 +841,14 @@ async function main() {
         const row = balances[index];
         const [collect, pay] = balanceCells(page);
         const material = nodes(page).find((node) => node.type === "BalanceCardGlass")!;
+        const tone = index === 0 ? "neutral" : "pay";
+        assert.equal(material.props.tone, tone);
+        const badge = balanceChip(page)!;
+        assert.equal(badge.props.variant, tone);
         assert.equal(
-          material.props.glassRadius,
-          style(page).borderRadius - style(page).borderWidth,
+          badge.props.label,
+          language.t(index === 0 ? "home.total.net" : "home.total.net.pay"),
         );
-        const netLine = byId(page, `home-balance-net-${row.currency}`);
-        const caption = (root: UINode) => nodes(root).find((node) => node.type === "Text")!;
-        assert.equal(style(caption(netLine)).color, style(caption(collect)).color);
-        assert.equal(style(caption(netLine)).color, style(caption(pay)).color);
         assert.equal(collect.props.testID, `home-balance-collect-${row.currency}`);
         assert.equal(pay.props.testID, `home-balance-pay-${row.currency}`);
         assert.equal(
@@ -850,9 +866,8 @@ async function main() {
             .filter((node) => node.type === "Text")
             .map(text),
           [
-            currencyLabel(row.currency),
-            language.t(index === 0 ? "home.total.net" : "home.total.net.pay"),
             index === 0 ? "0" : "8.82",
+            currencyLabel(row.currency),
             language.t("home.total.label.collect"),
             formatMoneyAmount(row.collect),
             customerCount(row.collectCount),
@@ -942,7 +957,7 @@ async function main() {
         assert.equal(children(current.scroll()).length, 1);
         assert.equal(byId(root, `home-balance-currency-${currency}`), undefined);
         const net = byId(root, `home-balance-net-${currency}`);
-        assert.ok(text(net).includes(language.t("home.total.net.collect")));
+        assert.equal(balanceChip(page)!.props.label, language.t("home.total.net.collect"));
         assert.equal(text(byId(net, `home-balance-net-amount-${currency}`)), "6.67");
         assert.ok(
           net.props.accessibilityLabel.includes(
@@ -961,18 +976,11 @@ async function main() {
           ["12.34", "5.67"],
           "each amount keeps its exact digits",
         );
-        for (const side of ["collect", "pay"]) {
-          const symbol = byId(root, `home-balance-symbol-${side}-${currency}`);
-          assert.equal(text(symbol), currencySymbols[currency] ?? currency);
-          const valueRow = nodes(page).find((node) => children(node).includes(symbol))!;
-          assert.equal(style(valueRow).direction, "ltr");
-          assert.equal(style(valueRow).flexDirection, "row");
-          assert.equal(
-            children(valueRow)[0],
-            symbol,
-            "the symbol stays beside the number in every language",
-          );
-        }
+        const symbol = byId(root, `home-balance-symbol-${currency}`);
+        assert.equal(text(symbol), currencySymbols[currency] ?? currency);
+        assert.equal(style(net).direction, "ltr");
+        assert.equal(style(net).flexDirection, "row");
+        assert.equal(children(net)[1], symbol, "the unit follows the value in every language");
         assert.equal(style(quoteRow(page)).direction, "ltr");
         assert.equal(current.scroll().props.scrollEnabled, false);
         assert.equal(style(current.scroll()).height, undefined);
@@ -1042,6 +1050,11 @@ async function main() {
     assert.equal(text(byId(pendingNet, "home-balance-net-amount-USD")), "…");
     assert.ok(pendingNet.props.accessibilityLabel.includes(language.t("home.total.pending")));
     assert.ok(!nodes(pendingNet).some((node) => node.type === "Icon"));
+    assert.equal(balanceChip(pending), undefined);
+    assert.equal(
+      nodes(pending).find((node) => node.type === "BalanceCardGlass")!.props.tone,
+      "neutral",
+    );
     for (const side of ["collect", "pay"])
       assert.equal(
         text(byId(pending, `home-balance-count-${side}-USD`)),
@@ -1053,10 +1066,8 @@ async function main() {
       "unknown balances are neutral rather than directional claims",
     );
     const empty = current.render({ balances: [], currency: "USD" });
-    const netCaption = nodes(byId(empty, "home-balance-net-USD")).find(
-      (node) => node.type === "Text" && text(node) === "Net balance",
-    )!;
-    assert.equal(style(netCaption).color, colors.textSubtle);
+    assert.equal(balanceChip(empty)!.props.label, "Net balance");
+    assert.equal(balanceChip(empty)!.props.variant, "neutral");
     const zeroAmounts = nodes(empty).filter((node) =>
       /-amount-(collect|pay)-/.test(node.props.testID ?? ""),
     );
@@ -1138,17 +1149,17 @@ async function main() {
   assert.equal(formatMoneyAmount(largestExactTotal), largestExactText);
   for (const platform of ["ios", "android"]) {
     const current = fixture("en", 320, 1, 568, platform);
-    for (const [collect, pay, label, value, color, icon] of [
-      [0.3, 0.1, "Net to collect", "0.20", colors.collectStrong, "arrow-down-outline"],
-      [0.1, 0.3, "Net to pay", "0.20", colors.payStrong, "arrow-up-outline"],
-      [50, 50, "Net balance", "0", colors.textSubtle, undefined],
+    for (const [collect, pay, label, value, color, tone] of [
+      [0.3, 0.1, "They owe you", "0.20", colors.collectStrong, "collect"],
+      [0.1, 0.3, "You owe them", "0.20", colors.payStrong, "pay"],
+      [50, 50, "Net balance", "0", colors.textSubtle, "neutral"],
       [
         largestExactTotal,
         0.03,
-        "Net to collect",
+        "They owe you",
         "90,071,992,547,409.87",
         colors.collectStrong,
-        "arrow-down-outline",
+        "collect",
       ],
     ] as const) {
       const root = current.render({
@@ -1163,7 +1174,10 @@ async function main() {
       assert.equal(text(amount), value);
       assert.equal(style(amount).color, color);
       assert.equal(style(amount).writingDirection, "ltr");
-      assert.equal(nodes(net).find((node) => node.type === "Icon")?.props.name, icon);
+      const page = byId(root, "home-balance-AFN");
+      assert.equal(balanceChip(page)!.props.label, label);
+      assert.equal(balanceChip(page)!.props.variant, tone);
+      assert.equal(nodes(page).find((node) => node.type === "BalanceCardGlass")!.props.tone, tone);
       assert.equal(net.props.accessibilityLabel, `AFN, ${label}: ${value}`);
       assert.ok(summaryLabel(root).includes(`${label}: ${value}`));
       assert.equal(text(byId(root, "home-balance-net-amount-USD")), "38");

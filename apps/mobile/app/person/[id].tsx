@@ -37,7 +37,7 @@ import { TallyFlowSummary } from "../../components/TallyFlowSummary";
 import { CustomerBalanceCarousel } from "../../components/CustomerBalanceCarousel";
 import { BalanceCheck } from "../../components/BalanceCheck";
 import { balanceCheckCopy } from "../../lib/balance-check";
-import { BalanceCardGlass } from "../../components/BalanceCardGlass";
+import { BalanceCard, BalanceHeadline } from "../../components/BalanceCard";
 import { HomeBalanceFilterSwipe } from "../../components/HomeBalanceFilterSwipe";
 import { CreditIntentList } from "../../components/CreditIntentList";
 import { CreditStatusBadge } from "../../components/CreditStatusBadge";
@@ -3732,37 +3732,30 @@ export default function PersonDetailScreen() {
                                   })
                               : [person];
                             return (
-                              <View key={code} style={styles.balanceOverview}>
-                                <BalanceCardGlass
-                                  tone={
-                                    person.tab_unsynced === 1
-                                      ? "neutral"
-                                      : (chipVariant ?? "neutral")
-                                  }
-                                />
+                              <BalanceCard
+                                key={code}
+                                tone={balanceState.unknown ? "neutral" : (chipVariant ?? "neutral")}
+                              >
                                 <View style={styles.balanceSide}>
-                                  <View
-                                    style={[
-                                      styles.balanceHeadline,
-                                      largeText && styles.balanceHeadlineLarge,
-                                    ]}
-                                  >
-                                    <View
-                                      testID={`customer-balance-amount-${code}`}
-                                      style={[
-                                        styles.balanceAmountRow,
-                                        largeText && styles.balanceAmountRowLarge,
-                                      ]}
-                                      accessible
-                                      accessibilityLabel={
-                                        balanceSettled
-                                          ? t("person.balance.settled")
-                                          : combinedZeroBalance
-                                            ? formatAmount(0)
-                                            : `${getCurrencyLabel(code)} ${balanceState.unknown ? t("tab.notDownloaded") : formatAmount(abs)}`
-                                      }
-                                    >
-                                      {balanceSettled ? (
+                                  <BalanceHeadline
+                                    ids={{
+                                      amount: `customer-balance-amount-${code}`,
+                                      value: `customer-balance-value-${code}`,
+                                      unit: `customer-balance-${singleBalanceCurrency ? "symbol" : "currency"}-${code}`,
+                                      status: `customer-balance-status-${code}`,
+                                    }}
+                                    largeText={largeText}
+                                    isRTL={isRTL}
+                                    color={balanceState.unknown ? colors.textMuted : balanceColor}
+                                    accessibilityLabel={
+                                      balanceSettled
+                                        ? t("person.balance.settled")
+                                        : combinedZeroBalance
+                                          ? formatAmount(0)
+                                          : `${getCurrencyLabel(code)} ${balanceState.unknown ? t("tab.notDownloaded") : formatAmount(abs)}`
+                                    }
+                                    value={
+                                      balanceSettled ? (
                                         <Ionicons
                                           testID="customer-balance-settled-check"
                                           name="checkmark"
@@ -3770,57 +3763,23 @@ export default function PersonDetailScreen() {
                                           color={colors.textSubtle}
                                           accessible={false}
                                         />
+                                      ) : balanceState.unknown ? (
+                                        "…"
                                       ) : (
-                                        <Text
-                                          testID={`customer-balance-value-${code}`}
-                                          style={[
-                                            styles.balance,
-                                            styles.balanceWithCurrency,
-                                            {
-                                              color:
-                                                person.tab_unsynced === 1
-                                                  ? colors.textMuted
-                                                  : balanceColor,
-                                            },
-                                          ]}
-                                          numberOfLines={largeText ? undefined : 1}
-                                          adjustsFontSizeToFit={!largeText}
-                                          minimumFontScale={largeText ? 1 : 0.1}
-                                          maxFontSizeMultiplier={largeText ? 0 : 1.4}
-                                        >
-                                          {balanceState.unknown ? "…" : formatAmount(abs)}
-                                        </Text>
-                                      )}
-                                      {!combinedZeroBalance ? (
-                                        <Text
-                                          testID={`customer-balance-${singleBalanceCurrency ? "symbol" : "currency"}-${code}`}
-                                          style={
-                                            singleBalanceCurrency
-                                              ? styles.balanceSymbol
-                                              : styles.balanceCurrency
-                                          }
-                                          numberOfLines={1}
-                                          maxFontSizeMultiplier={largeText ? 0 : 1.4}
-                                        >
-                                          {ltrIsolate(
-                                            singleBalanceCurrency
-                                              ? getCurrencySymbol(code)
-                                              : getCurrencyLabel(code),
-                                          )}
-                                        </Text>
-                                      ) : null}
-                                    </View>
+                                        formatAmount(abs)
+                                      )
+                                    }
+                                    symbol={singleBalanceCurrency}
+                                    unit={
+                                      combinedZeroBalance
+                                        ? undefined
+                                        : singleBalanceCurrency
+                                          ? getCurrencySymbol(code)
+                                          : getCurrencyLabel(code)
+                                    }
+                                  >
                                     {hasBalanceStatus ? (
-                                      <View
-                                        testID={`customer-balance-status-${code}`}
-                                        style={[
-                                          styles.chipRow,
-                                          styles.balanceStatus,
-                                          largeText && styles.balanceStatusLarge,
-                                          rowDir(isRTL),
-                                          { justifyContent: isRTL ? "flex-start" : "flex-end" },
-                                        ]}
-                                      >
+                                      <>
                                         {balanceState.unknown ? null : chipLabel && chipVariant ? (
                                           <Chip label={chipLabel} variant={chipVariant} />
                                         ) : balanceSettled ? (
@@ -3880,9 +3839,9 @@ export default function PersonDetailScreen() {
                                             </Text>
                                           </Pressable>
                                         ) : null}
-                                      </View>
+                                      </>
                                     ) : null}
-                                  </View>
+                                  </BalanceHeadline>
                                   {/* A discovered shared account that has not been pulled yet
                         has no known balance; the pull is already queued. */}
                                   {person.tab_unsynced === 1 ? (
@@ -3979,7 +3938,7 @@ export default function PersonDetailScreen() {
                                     </View>
                                   );
                                 })}
-                              </View>
+                              </BalanceCard>
                             );
                           })
                         }
@@ -5086,47 +5045,6 @@ const styles = StyleSheet.create({
     color: colors.textSubtle,
   },
   info: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 20 },
-  balanceOverview: {
-    borderWidth: 1,
-    borderColor: colors.borderBalanceGlass,
-    borderRadius: radius.lg,
-    backgroundColor: colors.bgBalanceGlass,
-    overflow: "hidden",
-  },
-  balanceHeadline: {
-    direction: "ltr",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    minWidth: 0,
-  },
-  balanceStatus: { maxWidth: "48%", flexShrink: 0 },
-  balanceHeadlineLarge: { flexDirection: "column", alignItems: "stretch" },
-  balanceStatusLarge: { maxWidth: "100%", alignSelf: "flex-start" },
-  balanceAmountRow: {
-    flex: 1,
-    direction: "ltr",
-    flexDirection: "row",
-    alignItems: "baseline",
-    gap: 8,
-    minWidth: 0,
-  },
-  balanceWithCurrency: { width: undefined, flexShrink: 1, minWidth: 0, maxWidth: "100%" },
-  balanceAmountRowLarge: { flex: 0, flexWrap: "wrap" },
-  balanceSymbol: {
-    fontFamily: fonts.sansSemi,
-    fontSize: 22,
-    color: colors.textSubtle,
-    writingDirection: "ltr",
-    flexShrink: 0,
-  },
-  balanceCurrency: {
-    ...typography.bodySm,
-    fontFamily: fonts.sansSemi,
-    color: colors.textSubtle,
-    writingDirection: "ltr",
-    flexShrink: 0,
-  },
   balanceSide: { minWidth: 0, paddingHorizontal: 14, paddingVertical: 10 },
   balanceFlowCurrency: {
     ...typography.caption,
@@ -5134,14 +5052,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingTop: 8,
     writingDirection: "ltr",
-  },
-  // Statuses share the amount row; extra invitation labels wrap within their side.
-  chipRow: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    flexWrap: "wrap",
   },
   metadataRow: {
     alignItems: "center",
@@ -5210,15 +5120,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sansRegular,
     color: colors.textSubtle,
     marginTop: 6,
-  },
-  // Amounts use Latin digits in every language and have the full card width.
-  balance: {
-    ...typography.numHero,
-    color: colors.textEmphasis,
-    letterSpacing: -0.5,
-    width: "100%",
-    writingDirection: "ltr",
-    textAlign: "left",
   },
   searchArea: { gap: 4 },
   searchControls: { flexDirection: "row", direction: "ltr", alignItems: "center", gap: 8 },

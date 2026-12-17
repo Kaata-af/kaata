@@ -93,14 +93,17 @@ const react = {
   },
 };
 let carouselInteractions = 0;
-const jsx = (type: string, props: any, key?: string): Node => ({
-  type,
-  key,
-  props:
-    type === "CustomerBalanceCarousel" && typeof props.children === "function"
-      ? { ...props, children: props.children(() => carouselInteractions++) }
-      : props,
-});
+const jsx = (type: string | ((props: any) => Node), props: any, key?: string): Node => {
+  if (typeof type === "function") return { ...type(props), key };
+  return {
+    type,
+    key,
+    props:
+      type === "CustomerBalanceCarousel" && typeof props.children === "function"
+        ? { ...props, children: props.children(() => carouselInteractions++) }
+        : props,
+  };
+};
 const nodes = (n: any): Node[] =>
   Array.isArray(n)
     ? n.flatMap(nodes)
@@ -764,6 +767,15 @@ const mocks: Record<string, any> = {
   "../../lib/tally-review-feedback": { compareTallyReviews },
   "../../lib/customer-reminders": { reminderOwnerScope: reminderOwner },
 };
+mocks["../../components/BalanceCard"] = compileUI("../../components/BalanceCard", {
+  "react/jsx-runtime": mocks["react/jsx-runtime"],
+  "react-native": native,
+  "../lib/colors": mocks["../../lib/colors"],
+  "../lib/direction": mocks["../../lib/direction"],
+  "../lib/fonts": mocks["../../lib/fonts"],
+  "../lib/tokens": mocks["../../lib/tokens"],
+  "./BalanceCardGlass": mocks["../../components/BalanceCardGlass"],
+});
 // Execute the real automatic handoff hook inside the actual person screen.
 mocks["../../lib/use-search-focus-effect"] = {
   useSearchFocusEffect: mocks["expo-router"].useFocusEffect,

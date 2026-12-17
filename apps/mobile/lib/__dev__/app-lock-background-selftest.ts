@@ -432,13 +432,10 @@ async function main() {
 
   // Existing Home/customer card material has no animation API; lock-only
   // motion must not make every balance card own an infinite native loop.
-  for (const { os, version, api, liquid } of [
-    { os: "ios", version: 26, api: true, liquid: true },
-    { os: "ios", version: 26, api: false, liquid: true },
-    { os: "ios", version: 26, api: true, liquid: false },
-    { os: "ios", version: 17, api: false, liquid: false },
-    { os: "android", version: 31, api: false, liquid: false },
-    { os: "android", version: 24, api: false, liquid: false },
+  for (const { os, version } of [
+    { os: "ios", version: 17 },
+    { os: "android", version: 31 },
+    { os: "android", version: 24 },
   ] as const) {
     const hooks = uiHooks();
     let contextReducedTransparency = false;
@@ -458,11 +455,6 @@ async function main() {
         },
       },
       "expo-blur": { BlurTargetView: "BlurTargetView", BlurView: "BlurView" },
-      "expo-glass-effect": {
-        GlassView: "GlassView",
-        isGlassEffectAPIAvailable: () => api,
-        isLiquidGlassAvailable: () => liquid,
-      },
       "react-native-svg": {
         __esModule: true,
         default: "Svg",
@@ -474,29 +466,7 @@ async function main() {
       "../lib/colors": { colors },
       "./SheetBackdrop": { useSheetTransparencyPreference: () => contextReducedTransparency },
     }).BalanceCardGlass;
-    const home = hooks.render(() => material({ glassRadius: 17 }));
-    assert.equal(home.props.pointerEvents, "none");
-    assert.equal(home.props.importantForAccessibility, "no-hide-descendants");
-    const native = nodes(home).filter((node) => node.type === "GlassView");
-    const blur = nodes(home).some((node) => node.type === "BlurView");
-    const filtered = nodes(home).filter((node) => flattenStyle(node.props.style)?.filter);
-    assert.equal(native.length, api && liquid ? 1 : 0);
-    assert.equal(blur, os === "ios" && !(api && liquid));
-    if (native.length) {
-      assert.equal(native[0].props.glassEffectStyle, "regular");
-      assert.equal(native[0].props.colorScheme, "light");
-      assert.equal(flattenStyle(native[0].props.style).borderRadius, 17);
-      assert.ok(nodes(home).some((node) => node.type === "RadialGradient"));
-    }
-    assert.equal(filtered.length, os === "android" && version >= 31 ? 1 : 0);
-    if (filtered.length) {
-      assert.ok(flattenStyle(filtered[0].props.style).filter[0].blur > 0);
-      assert.ok(nodes(filtered[0]).every((node) => node.type === "View"));
-    } else if (os === "android") {
-      assert.ok(nodes(home).some((node) => node.type === "RadialGradient"));
-    }
     const tree = hooks.render(() => material({}));
-    assert.ok(!nodes(tree).some((node) => node.type === "GlassView"));
     if (os === "ios") {
       const blur = nodes(tree).find((node) => node.type === "BlurView")!;
       assert.ok(blur, "iOS retains its native frosted material");
@@ -620,13 +590,6 @@ async function main() {
       );
     }
     contextReducedTransparency = true;
-    const opaqueHome = hooks.render(() => material({ glassRadius: 17 }));
-    assert.ok(
-      nodes(opaqueHome).every(
-        (node) => node.type === "View" && !flattenStyle(node.props.style)?.filter,
-      ),
-      "Reduced transparency removes all glass, blur and gradient layers from Home",
-    );
     for (const tone of [undefined, "collect", "pay", "neutral"] as const) {
       const contextualOpaque = hooks.render(() => material({ tone }));
       assert.ok(
