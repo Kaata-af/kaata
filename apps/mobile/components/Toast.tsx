@@ -108,7 +108,7 @@ function publishToastHeight(height: number): void {
   }
 }
 const DURATION_MS = 2500;
-const ANIM_MS = 240;
+const EXIT_MS = 240;
 // Swipe-to-dismiss thresholds. Either condition triggers commit on release:
 //   - drag distance ≥ 80px (about a quarter of a typical phone width)
 //   - velocity ≥ 600 px/s (a clear flick, in either direction)
@@ -328,8 +328,10 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
   const travel = width + 32;
   const exitDirection = isRTL ? -1 : 1;
   const [expiredAtMount] = useState(toast.exiting);
-  const [enter] = useState(() => !reducedMotion && !toast.exiting && !presented.has(toast));
-  const [translateX] = useState(() => new Animated.Value(enter ? -exitDirection * travel : 0));
+  const [startX] = useState(() =>
+    reducedMotion || toast.exiting || presented.has(toast) ? 0 : -exitDirection * travel,
+  );
+  const [translateX] = useState(() => new Animated.Value(startX));
   const motion = useRef<Animated.CompositeAnimation | null>(null);
   const dismissing = useRef(false);
   const mounted = useRef(false);
@@ -363,10 +365,16 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
 
   useLayoutEffect(() => {
     mounted.current = true;
-    if (enter) {
-      motion.current = Animated.timing(translateX, {
+    if (startX !== 0) {
+      // Arrive already moving at the screen edge. The native spring samples
+      // elapsed time at the display's refresh rate and stops at the center.
+      motion.current = Animated.spring(translateX, {
         toValue: 0,
-        duration: ANIM_MS,
+        velocity: -startX * 5,
+        stiffness: 320,
+        damping: 30,
+        overshootClamping: true,
+        isInteraction: false,
         useNativeDriver: true,
       });
       motion.current.start();
@@ -376,7 +384,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
       dismissing.current = false;
       motion.current?.stop();
     };
-  }, [enter, translateX]);
+  }, [startX, translateX]);
 
   useLayoutEffect(() => {
     // When navigation replaces a host mid-exit the departing card has already
@@ -395,7 +403,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
       motion.current?.stop();
       translateX.setValue(0);
     }
-    if (toast.exiting) dismiss(exitDirection, ANIM_MS);
+    if (toast.exiting) dismiss(exitDirection, EXIT_MS);
   }, [toast, expiredAtMount, reducedMotion, dismiss, exitDirection, finishDismiss, translateX]);
 
   if (expiredAtMount) return null;

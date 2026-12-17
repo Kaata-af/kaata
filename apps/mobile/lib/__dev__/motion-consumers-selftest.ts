@@ -306,12 +306,23 @@ for (const rtl of [false, true]) {
   assert.deepEqual(style.transform, [{ translateX: toast.native.values[0] }]);
   assert.ok(style.transform[0].translateX.value * sign <= -width);
   const entrance = toast.native.motions.at(-1)!;
+  assert.equal(entrance.kind, "spring");
+  assert.ok(
+    entrance.options.velocity * sign > 0,
+    "Enter already moving toward center in LTR and RTL",
+  );
+  assert.equal(entrance.options.overshootClamping, true, "Stop at center without bouncing");
+  assert.equal(entrance.options.isInteraction, false);
   assert.equal(entrance.options.useNativeDriver, true);
   assert.equal(entrance.options.toValue, 0);
+  toast.render();
+  assert.equal(toast.native.motions.length, 1, "Rerenders cannot restart a slide-in");
   entrance.finish();
   assert.equal(toast.native.values[0].value, 0);
   toast.expire();
   const exit = toast.native.motions.at(-1)!;
+  assert.equal(exit.kind, "timing");
+  assert.equal(exit.options.duration, 240);
   assert.ok(exit.options.toValue * sign >= width, "Timed exits clear the opposite window edge");
   assert.equal(exit.options.useNativeDriver, true);
   assert.equal(toast.remaining(), 1, "The card remains mounted until the exit finishes");
@@ -329,6 +340,15 @@ reducedExpiry.expire();
 assert.equal(reducedExpiry.native.motions.length, 0);
 assert.equal(reducedExpiry.remaining(), 0);
 reducedExpiry.item.unmount();
+
+const interruptedEntrance = toastFixture(false);
+const entering = interruptedEntrance.native.motions.at(-1)!;
+interruptedEntrance.systemPreference(true);
+assert.equal(entering.stopped, true, "Reduced motion stops an in-progress slide-in");
+assert.equal(interruptedEntrance.native.values[0].value, 0);
+interruptedEntrance.systemPreference(false);
+assert.equal(interruptedEntrance.native.motions.length, 1, "The entrance never replays");
+interruptedEntrance.item.unmount();
 
 const movingToast = toastFixture(false);
 movingToast.native.motions.at(-1)!.finish();
