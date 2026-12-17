@@ -92,6 +92,7 @@
     "selftest:store-review": "tsx lib/__dev__/store-review-selftest.ts && tsx lib/__dev__/store-review-prompt-selftest.ts",
     "selftest:home-filter-popover": "tsx lib/__dev__/home-filter-popover-selftest.ts",
     "selftest:profile-settings-sheet": "tsx lib/__dev__/profile-settings-sheet-selftest.ts",
+    "selftest:guide": "tsx lib/__dev__/guide-selftest.ts",
     "selftest:multi-currency": "tsx lib/__dev__/currency-storage-selftest.ts && tsx lib/__dev__/currency-sync-selftest.ts && tsx lib/__dev__/multi-currency-export-selftest.ts && tsx lib/__dev__/pair-currencies-selftest.ts && tsx lib/__dev__/enabled-currencies-selftest.ts && tsx lib/__dev__/currency-all-readmodels-selftest.ts && tsx lib/__dev__/currency-credit-ui-selftest.ts",
     "selftest:enabled-currencies": "tsx lib/__dev__/enabled-currencies-selftest.ts",
     "selftest:selection-scope": "tsx lib/__dev__/selection-scope-selftest.ts",

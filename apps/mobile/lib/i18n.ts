@@ -472,14 +472,32 @@ const en = {
   "welcomeBanner.emptyReadOnly": "This Kaata has no customers yet.",
 
   // Permanent guide screen (app/guide.tsx), linked from the settings sheet.
-  "guide.title": "How kaata works",
-  "guide.p1": "A kaata is your shop's ledger book. One kaata holds all the accounts of one shop.",
-  "guide.p2":
-    "Each person you keep accounts with — customer or supplier — gets one tally inside your kaata. Add them with the button at the bottom right.",
-  "guide.p3":
-    "On a person's tally, record I gave when you hand over money or goods, and I received when they pay you back. The balance updates by itself.",
-  "guide.p4":
-    "Running more than one shop? Create another kaata and switch between them by tapping the kaata name at the top of the home screen.",
+  "guide.title": "How to use Kaata",
+  "guide.watch": "Watch on YouTube",
+  "guide.videoError": "Couldn’t open the video. Copy this link and paste it into your browser.",
+  "guide.gettingStarted": "Getting started",
+  "guide.add.title": "Add a customer",
+  "guide.add.body":
+    "Tap “Add” (+) at the bottom, then “New customer”. Enter a first name and tap “Add” to open the account. You can add a phone number later.",
+  "guide.entry.title": "Record what you gave or received",
+  "guide.entry.body":
+    "Tap a customer on Home. Choose “I gave” for money or goods you give them, or “I received” when they pay you. Enter the amount, check the currency and tap “Save”. On Home, “To collect” shows what customers owe you. “To pay” shows what you owe them.",
+  "guide.search.title": "Find and filter customers",
+  "guide.search.body":
+    "In Search, enter a name or phone number. Tap the sliders beside the field to sort or filter the list. Your choices also apply on Home. With Kaata Gold, choose “All Kaatas” to search across books.",
+  "guide.switch.title": "Switch or add a Kaata",
+  "guide.switch.body":
+    "Each Kaata is a separate ledger with its own customers and balances. Tap the Kaata name at the top of Home. Choose another Kaata or tap “Add a Kaata” to start a new one.",
+  "guide.business": "Bills, cash and reports",
+  "guide.bill.title": "Create a bill",
+  "guide.bill.body":
+    "In Cash book, tap “New bill”. Enter items, prices and the amount paid. With Gold, “Add from inventory” deducts stock when you save. For a partial payment, use “Select account” to choose a private customer account. Tap “Save bill” to post the unpaid balance. You can then print or share the bill.",
+  "guide.cash.title": "Count cash at the end of the day",
+  "guide.cash.body":
+    "In Cash book, choose the day and currency. Tap “Set opening cash” to enter the starting amount. Use “Cash in” and “Cash out” during the day. Cash payments on bills already count. Tap “Count cash” and enter what’s in the drawer to see any difference. If Cash book is missing, ask the owner for “Income & expenses” access.",
+  "guide.dashboard.title": "Read the dashboard",
+  "guide.dashboard.body":
+    "Open Dashboard and choose a currency and time period to compare sales and costs. Customer balances show what’s owed today. Reports for a single Kaata are free. With Kaata Gold, select “All Kaatas” to see combined totals.",
 
   // Onboarding restore (inserted between auth and profile when the
   // backend has existing ledger state for the signed-in account).
@@ -1459,8 +1477,7 @@ const en = {
   "menu.account.settings": "Account settings",
   "menu.account.settings.hint": "Security, language and privacy",
   "menu.help": "Help",
-  "menu.guide": "How kaata works",
-  "menu.guide.hint": "Kaatas, tallies, and how they fit",
+  "menu.guide.hint": "Watch the video or read step-by-step instructions",
   "menu.allKaatas": "All Kaatas",
   "menu.allKaatas.empty": "No Kaatas yet.",
   "menu.allKaatas.empty.withArchived": "No active Kaatas.",
@@ -3416,14 +3433,32 @@ const fa: Partial<Record<Key, string>> = {
   "welcomeBanner.emptyReadOnly": "این کاتا هنوز مشتری ندارد.",
 
   // Permanent guide screen
-  "guide.title": "کاتا چطور کار می‌کند",
-  "guide.p1": "کاتا دفتر حساب دکان شماست. یک کاتا تمام حساب‌های یک دکان را نگه می‌دارد.",
-  "guide.p2":
-    "هر کسی که با او حساب دارید — مشتری یا تأمین‌کننده — یک حساب در داخل کاتای شما دارد. با دکمهٔ پایین سمت راست اضافه‌شان کنید.",
-  "guide.p3":
-    "در حساب هر شخص، وقتی پول یا جنس می‌دهید «دادم» و وقتی پس می‌گیرید «گرفتم» را ثبت کنید. بیلانس خودش محاسبه می‌شود.",
-  "guide.p4":
-    "بیش از یک دکان دارید؟ کاتای دیگری بسازید و با زدن روی نام کاتا در بالای صفحه اصلی بین آن‌ها جابه‌جا شوید.",
+  "guide.title": "طرز استفاده از کاتا",
+  "guide.watch": "تماشا در یوتیوب",
+  "guide.videoError": "ویدیو باز نشد. این لینک را کاپی کنید و در مرورگر خود باز کنید.",
+  "guide.gettingStarted": "شروع کار",
+  "guide.add.title": "افزودن مشتری",
+  "guide.add.body":
+    "در پایین صفحه روی «افزودن» (+) و بعد روی «مشتری جدید» بزنید. نام مشتری را بنویسید و «افزودن» را بزنید تا حسابش باز شود. شماره تلفون را بعداً هم می‌توانید اضافه کنید.",
+  "guide.entry.title": "ثبت پول یا جنس",
+  "guide.entry.body":
+    "در صفحهٔ خانه حساب مشتری را باز کنید. وقتی پول یا جنس می‌دهید «دادم» و وقتی مشتری به شما پول می‌دهد «گرفتم» را بزنید. مبلغ را بنویسید، واحد پول را بررسی کنید و «ذخیره» را بزنید. در خانه، «قابل وصول» طلب شما و «قابل پرداخت» بدهی شما را نشان می‌دهد.",
+  "guide.search.title": "جستجو و فیلتر مشتریان",
+  "guide.search.body":
+    "«جستجو» را باز کنید و نام یا شماره تلفون را بنویسید. برای ترتیب یا فیلتر کردن فهرست، روی نشان تنظیمات کنار خانهٔ جستجو بزنید. این انتخاب در صفحهٔ خانه هم اعمال می‌شود. با کاتا گولد، «همهٔ کاتاها» را برای جستجو در تمام کاتاها انتخاب کنید.",
+  "guide.switch.title": "تبدیل یا افزودن کاتا",
+  "guide.switch.body":
+    "هر کاتا یک دفتر جداگانه با مشتریان و بیلانس‌های خودش است. در بالای صفحهٔ خانه روی نام کاتا بزنید. کاتای دیگری را انتخاب کنید یا برای ساختن دفتر جدید «افزودن کاتا» را بزنید.",
+  "guide.business": "بل‌ها، پول نقد و گزارش‌ها",
+  "guide.bill.title": "ساختن بل",
+  "guide.bill.body":
+    "در «دفتر نقدی» روی «بل جدید» بزنید. جنس‌ها، مقدار و قیمت را اضافه کنید و مبلغ پرداخت‌شده را بنویسید. با کاتا گولد، جنس‌هایی که از موجودی انتخاب می‌کنید هنگام ذخیره از موجودی کم می‌شوند. اگر مشتری بخشی از پول را می‌پردازد، با «انتخاب حساب» یک حساب شخصی و غیرمشترک را انتخاب کنید. با زدن «ذخیره بل»، کاتا باقی پول را در همان حساب ثبت می‌کند. می‌توانید بل را چاپ کنید یا به شکل PDF بفرستید.",
+  "guide.cash.title": "شمارش نقد در پایان روز",
+  "guide.cash.body":
+    "در «دفتر نقدی» روز و واحد پول را انتخاب کنید. با «ثبت نقد اول روز» مبلغ آغاز روز را بنویسید. در جریان روز از «ورود نقد» و «خروج نقد» استفاده کنید. پول نقد بل‌ها خودکار حساب می‌شود. «شمارش نقد» را بزنید و پول صندوق را وارد کنید تا تفاوت را ببینید. اگر دفتر نقدی را نمی‌بینید، از مالک دسترسی به «دخل و خرچ» بخواهید.",
+  "guide.dashboard.title": "دیدن گزارش‌های داشبورد",
+  "guide.dashboard.body":
+    "«داشبورد» را باز کنید و برای مقایسهٔ فروش و مصارف، واحد پول و دورهٔ زمانی را انتخاب کنید. بیلانس مشتریان حساب امروز را نشان می‌دهد. گزارش «این کاتا» رایگان است. با کاتا گولد «همهٔ کاتاها» را انتخاب کنید تا مجموع را ببینید.",
 
   // Onboarding restore
   "onboardingRestore.title": "خوش برگشتید",
@@ -4314,8 +4349,7 @@ const fa: Partial<Record<Key, string>> = {
   "menu.account.settings": "تنظیمات حساب",
   "menu.account.settings.hint": "امنیت، زبان و حریم خصوصی",
   "menu.help": "راهنما",
-  "menu.guide": "کاتا چطور کار می‌کند",
-  "menu.guide.hint": "کاتا، حساب‌ها و طرز کارشان",
+  "menu.guide.hint": "تماشای ویدیو و راهنمای گام‌به‌گام",
   "menu.allKaatas": "همه کاتاها",
   "menu.allKaatas.empty": "هنوز کاتایی نیست.",
   "menu.allKaatas.empty.withArchived": "کاتای فعال وجود ندارد.",
@@ -5905,14 +5939,32 @@ const ps: Record<Key, string> = {
   "welcomeBanner.addCustomer": "د لومړي پېرودونکي لپاره «زیاتول» او بیا «نوی پېرودونکی» ووهئ.",
   "welcomeBanner.openCustomer": "د پېرودونکي د حساب لیدلو لپاره د هغه پر نوم ووهئ.",
   "welcomeBanner.emptyReadOnly": "په دې کاټه کې لا پېرودونکي نشته.",
-  "guide.title": "کاټه څنګه کار کوي",
-  "guide.p1": "کاټه ستاسې د دوکان د حساب کتابچه ده. یوه کاټه د یوه دوکان ټول حسابونه ساتي.",
-  "guide.p2":
-    "هر کس چې حساب ورسره لرئ، که پېرودونکی وي یا توکي دررسوونکی، ستاسې په کاټه کې یو حساب لري. د ښي لوري لاندې تڼۍ په وهلو یې ورزیات کړئ.",
-  "guide.p3":
-    "د کس په حساب کې، چې پیسې یا توکي ورکوئ «ورکړل» ثبت کړئ، او چې پیسې بېرته درکوي «ترلاسه کړل» ثبت کړئ. پاتې حساب په خپله بدلېږي.",
-  "guide.p4":
-    "له یوه ډېر دوکان چلوئ؟ بله کاټه جوړه کړئ. د کور پاڼې په سر کې د کاټې پر نوم په ټک کولو د کاټو ترمنځ اوښتی شئ.",
+  "guide.title": "د کاټې د کارولو لار",
+  "guide.watch": "په YouTube کې یې وګورئ",
+  "guide.videoError": "ویډیو خلاصه نه شوه. دا لینک کاپي کړئ او په خپل براوزر کې یې پرانیزئ.",
+  "guide.gettingStarted": "پیل",
+  "guide.add.title": "پېرودونکی زیاتول",
+  "guide.add.body":
+    "د پاڼې په پای کې «زیاتول» (+) او بیا «نوی پېرودونکی» ووهئ. د پېرودونکي نوم ولیکئ او د زیاتولو تڼۍ ووهئ. حساب یې پرانیستل کېږي. د ټیلیفون شمېره وروسته هم زیاتولی شئ.",
+  "guide.entry.title": "پیسې یا توکي ثبتول",
+  "guide.entry.body":
+    "په کور پاڼه کې د پېرودونکي حساب پرانیزئ. که پیسې یا توکي ورکوئ، «ورکړل» ووهئ. که پیسې درکوي، «ترلاسه کړل» ووهئ. اندازه ولیکئ، د پیسو ډول وګورئ او «خوندي کړئ» ووهئ. په کور پاڼه کې «د اخیستلو پیسې» ستاسو طلب او «ورکونکې پیسې» ستاسو پور ښيي.",
+  "guide.search.title": "پېرودونکي لټول او چاڼول",
+  "guide.search.body":
+    "«لټون» پرانیزئ او نوم یا د ټیلیفون شمېره ولیکئ. د لړلیک د ترتیب یا چاڼ لپاره د لټون تر څنګ د تنظیم نښه ووهئ. دا ټاکنه په کور پاڼه کې هم پلي کېږي. له کاټه ګولډ سره په ټولو کاټو کې د لټون لپاره «ټولې کاټې» وټاکئ.",
+  "guide.switch.title": "کاټه بدلول یا زیاتول",
+  "guide.switch.body":
+    "هره کاټه جلا دفتر دی او خپل پېرودونکي او حسابونه لري. د کور پاڼې په سر کې د کاټې پر نوم ووهئ. بله کاټه وټاکئ یا د نوي دفتر لپاره «کاټه ورزیاته کړئ» ووهئ.",
+  "guide.business": "بېلونه، نغدې او راپورونه",
+  "guide.bill.title": "بېل جوړول",
+  "guide.bill.body":
+    "په «د نغدو کتاب» کې «نوی بېل» ووهئ. توکي، مقدار او بیې ورزیاتې کړئ او ورکړل شوې پیسې ولیکئ. په کاټه ګولډ کې له زېرمې ټاکل شوي توکي د بېل د خوندي کولو پر وخت له زېرمې کمېږي. که پېرودونکی یوازې یوه برخه ورکوي، «حساب ټاکل» ووهئ او د پېرودونکي شخصي حساب وټاکئ. چې «بېل خوندي کول» ووهئ، پاتې پیسې یې په هماغه حساب کې ثبتېږي. بېل چاپولی شئ یا یې د PDF په بڼه لېږلی شئ.",
+  "guide.cash.title": "د ورځې په پای کې نغدې شمېرل",
+  "guide.cash.body":
+    "په «د نغدو کتاب» کې ورځ او د پیسو ډول وټاکئ. «د پیل نغدې ثبت کړئ» ووهئ او د ورځې د پیل پیسې ولیکئ. د ورځې په اوږدو کې «نغدې راغلې» او «نغدې ووتلې» وکاروئ. د بېلونو نغدې په خپله حسابېږي. «نغدې وشمېرئ» ووهئ او د صندوق پیسې ولیکئ چې توپیر ووینئ. که د نغدو کتاب نه ښکاري، له خاوند څخه «عاید او لګښتونو» ته لاسرسی وغواړئ.",
+  "guide.dashboard.title": "د ډشبورډ راپورونه کتل",
+  "guide.dashboard.body":
+    "«ډشبورډ» پرانیزئ او د پلور او لګښتونو د پرتله کولو لپاره د پیسو ډول او موده وټاکئ. د پېرودونکو حسابونه د نن ورځې پاتې پیسې ښيي. د «دا کاټه» راپور وړیا دی. له کاټه ګولډ سره «ټولې کاټې» وټاکئ چې ټولیز حساب ووینئ.",
   "onboardingRestore.title": "بېرته ښه راغلاست",
   "onboardingRestore.checking": "ستاسې کاټې لټول کېږي",
   "onboardingRestore.checkingHint": "ستاسې په حساب کې خوندي شوي معلومات کتل کېږي.",
@@ -7140,8 +7192,7 @@ const ps: Record<Key, string> = {
   "menu.account.settings": "د حساب تنظیمات",
   "menu.account.settings.hint": "امنیت، ژبه او محرمیت",
   "menu.help": "مرسته",
-  "menu.guide": "کاټه څنګه کار کوي",
-  "menu.guide.hint": "کاټې، راکړې ورکړې او د دوی اړیکه",
+  "menu.guide.hint": "ویډیو وګورئ یا ګام په ګام لارښوونې ولولئ",
   "menu.allKaatas": "ټولې کاټې",
   "menu.allKaatas.empty": "تراوسه کاټې نشته.",
   "menu.allKaatas.empty.withArchived": "فعاله کاټې نشته.",
