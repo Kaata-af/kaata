@@ -824,6 +824,15 @@ async function main() {
       for (const [index, page] of pages.entries()) {
         const row = balances[index];
         const [collect, pay] = balanceCells(page);
+        const material = nodes(page).find((node) => node.type === "BalanceCardGlass")!;
+        assert.equal(
+          material.props.glassRadius,
+          style(page).borderRadius - style(page).borderWidth,
+        );
+        const netLine = byId(page, `home-balance-net-${row.currency}`);
+        const caption = (root: UINode) => nodes(root).find((node) => node.type === "Text")!;
+        assert.equal(style(caption(netLine)).color, style(caption(collect)).color);
+        assert.equal(style(caption(netLine)).color, style(caption(pay)).color);
         assert.equal(collect.props.testID, `home-balance-collect-${row.currency}`);
         assert.equal(pay.props.testID, `home-balance-pay-${row.currency}`);
         assert.equal(
@@ -1044,6 +1053,10 @@ async function main() {
       "unknown balances are neutral rather than directional claims",
     );
     const empty = current.render({ balances: [], currency: "USD" });
+    const netCaption = nodes(byId(empty, "home-balance-net-USD")).find(
+      (node) => node.type === "Text" && text(node) === "Net balance",
+    )!;
+    assert.equal(style(netCaption).color, colors.textSubtle);
     const zeroAmounts = nodes(empty).filter((node) =>
       /-amount-(collect|pay)-/.test(node.props.testID ?? ""),
     );

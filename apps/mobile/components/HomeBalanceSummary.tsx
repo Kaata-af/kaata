@@ -34,6 +34,7 @@ import { BalanceCardGlass } from "./BalanceCardGlass";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const PAGE_GAP = 12;
+const CARD_RADIUS = 18;
 // Android prefetch catch-up must settle before its page can be painted. Keep
 // iOS's existing passive layout timing and presentation unchanged.
 const useCardLayoutEffect = Platform.OS === "android" ? useLayoutEffect : useEffect;
@@ -41,7 +42,7 @@ const useCardLayoutEffect = Platform.OS === "android" ? useLayoutEffect : useEff
 // Use the same balance colors as the customer page for amounts and arrows.
 const board = {
   surface: colors.bgBalanceGlass,
-  rule: colors.borderBalanceGlass,
+  rule: "rgba(23,23,23,0.09)",
   text: colors.textEmphasis,
   muted: colors.textSubtle,
   collect: colors.collectStrong,
@@ -767,7 +768,7 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
       accessibilityElementsHidden={!visible}
       importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
     >
-      <BalanceCardGlass />
+      <BalanceCardGlass glassRadius={CARD_RADIUS - 1} />
       {multiple ? (
         <View style={[styles.boardHeader, small && styles.compactBar, largeText && styles.wrap]}>
           <Text
@@ -828,7 +829,7 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
                 small && styles.compactCard,
                 compact && styles.collapsedCard,
                 selected && {
-                  backgroundColor: collect ? colors.collectBg : colors.payBg,
+                  backgroundColor: `${collect ? colors.collectBg : colors.payBg}99`,
                 },
                 collect ? collectStyle : payStyle,
                 largeText && styles.largeCard,
@@ -928,7 +929,7 @@ const styles = StyleSheet.create({
     backgroundColor: board.surface,
     borderWidth: 1,
     borderColor: board.rule,
-    borderRadius: 12,
+    borderRadius: CARD_RADIUS,
     overflow: "hidden",
   },
   boardHeader: {
@@ -955,7 +956,7 @@ const styles = StyleSheet.create({
     borderTopColor: board.rule,
   },
   netHeading: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
-  netLabel: { fontSize: 12, fontFamily: fonts.sansSemi, color: board.text, flexShrink: 1 },
+  netLabel: { fontSize: 12, fontFamily: fonts.sansSemi, color: board.muted, flexShrink: 1 },
   netValue: { flexShrink: 1 },
   largeQuoteRow: { flex: 0, flexDirection: "column" },
   largeCard: { gap: 8 },
