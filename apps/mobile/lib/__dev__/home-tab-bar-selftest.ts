@@ -10,7 +10,23 @@ const labels = {
   fa: ["خانه", "جستجو", "افزودن", "دفتر نقدی", "داشبورد", "اعلان‌ها"],
   ps: ["کور", "لټون", "زیاتول", "د نغدو کتاب", "ډشبورډ", "خبرتیاوې"],
 };
-const icons = ["home", "search", "add-circle", "wallet", "stats-chart", "notifications"];
+const icons = {
+  search: "search",
+  add: "add-circle",
+  transactions: "wallet",
+  dashboard: "stats-chart",
+  notifications: "notifications",
+};
+
+const bookIcon = compileUI("../../components/KaataBookIcon", {
+  "react/jsx-runtime": { jsx, jsxs: jsx },
+  "react-native-svg": { __esModule: true, default: "Svg", Path: "Path" },
+  "../lib/colors": { colors },
+});
+const book = bookIcon.KaataBookIcon();
+assert.equal(book.props.accessible, false, "The Home tab supplies the accessible label");
+assert.equal(book.props.children.props.transform, "rotate(-90 960 960)");
+assert.equal(book.props.children.props.fill, colors.actionPrimary);
 
 function fixture({
   locale = "en" as keyof typeof labels,
@@ -31,6 +47,7 @@ function fixture({
     }
   }
   const { HomeTabBar, homeTabClearance } = compileUI("../../components/HomeTabBar", {
+    "./KaataBookIcon": bookIcon,
     react: { ...hooks.react, useLayoutEffect: hooks.react.useEffect },
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "@expo/vector-icons": { Ionicons: "Icon" },
@@ -193,14 +210,19 @@ for (const locale of ["en", "fa", "ps"] as const) {
       assert.equal(f.props.active, key);
       expectSelection(index);
       for (const [i, item] of f.items().entries()) {
-        const original = tabs.indexOf(keys[i]);
+        const tab = keys[i];
+        const original = tabs.indexOf(tab);
         assert.equal(item.props.accessibilityLabel, labels[locale][original]);
         assert.equal(item.props["aria-selected"], i === index);
-        assert.equal(item.props.children.type, "Icon");
-        assert.equal(
-          item.props.children.props.name,
-          icons[original] + (i === index ? "" : "-outline"),
-        );
+        if (tab === "home") {
+          assert.equal(item.props.children.type, bookIcon.KaataBookIcon);
+        } else {
+          assert.equal(item.props.children.type, "Icon");
+          assert.equal(
+            item.props.children.props.name,
+            icons[tab] + (i === index ? "" : "-outline"),
+          );
+        }
         assert.ok(flattenStyle(item.props.style({ pressed: false })).minWidth >= 44);
       }
     }

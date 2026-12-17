@@ -17,6 +17,7 @@ import { colors } from "../lib/colors";
 import { rowDir, useIsRTL } from "../lib/direction";
 import { fonts, monoLineHeight } from "../lib/fonts";
 import { getLocale } from "../lib/i18n";
+import { KaataBookIcon } from "./KaataBookIcon";
 import { useSheetMotionPreference, useSheetTransparencyPreference } from "./SheetBackdrop";
 
 const tabs = ["home", "search", "add", "transactions", "dashboard", "notifications"] as const;
@@ -50,7 +51,6 @@ export const homeTabCopy = {
 };
 
 const glyphs = {
-  home: ["home-outline", "home"],
   search: ["search-outline", "search"],
   add: ["add-circle-outline", "add-circle"],
   transactions: ["wallet-outline", "wallet"],
@@ -204,13 +204,16 @@ export function HomeTabBar({
           {visible.map((tab) => {
             const selected = tab === active;
             const hasBadge = tab === "notifications" && count > 0;
-            const icon = (
-              <Ionicons
-                name={glyphs[tab][selected ? 1 : 0]}
-                size={tab === "add" ? 30 : 26}
-                color={colors.actionPrimary}
-              />
-            );
+            const icon =
+              tab === "home" ? (
+                <KaataBookIcon />
+              ) : (
+                <Ionicons
+                  name={glyphs[tab][selected ? 1 : 0]}
+                  size={tab === "add" ? 30 : 26}
+                  color={colors.actionPrimary}
+                />
+              );
             return (
               <Pressable
                 key={tab}
