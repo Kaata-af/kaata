@@ -16,11 +16,13 @@ function fixture(
     edgeToEdge = true,
     statusBarHeight = 0,
     initialKeyboard,
+    tabBarHeight,
   }: {
     avoidAndroidKeyboard?: boolean;
     edgeToEdge?: boolean | "unknown" | "missing";
     statusBarHeight?: number;
     initialKeyboard?: Metrics;
+    tabBarHeight?: number;
   } = {},
 ) {
   const hooks = uiHooks();
@@ -155,6 +157,7 @@ function fixture(
             jsx(module.SearchKeyboardFrame, {
               testID: "frame",
               avoidAndroidKeyboard,
+              iosBottomBar: tabBarHeight ? { height: tabBarHeight, visible: !shown } : undefined,
               style: { flex: 1, paddingBottom: 3 },
               onLayout: () => {
                 layoutEvents++;
@@ -315,6 +318,27 @@ nodes(ios.find("footer"))
   .props.onPress();
 assert.equal(ios.childPresses, 1, "the motion footer retains its child's controls");
 ios.hooks.unmount();
+
+// Search sits above whichever occupies more space at the bottom. Toggling
+// the tabs before or during a gesture must not change the field position.
+const search = fixture("ios", { tabBarHeight: 94 });
+assert.equal(search.padding("frame"), 0);
+search.render(true);
+assert.equal(search.padding("frame"), 94);
+search.handler.onMove({ height: 52, progress: 0.2, duration: 250 });
+assert.equal(search.padding("frame"), 94);
+search.handler.onEnd({ height: 300, progress: 1, duration: 250 });
+assert.equal(search.padding("frame"), 300);
+search.render(false);
+assert.equal(search.padding("frame") + 94, 300);
+search.handler.onInteractive({ height: 180, progress: 0.6, duration: 250 });
+assert.equal(search.padding("frame") + 94, 180);
+search.render(true);
+assert.equal(search.padding("frame"), 180, "A canceled dismissal keeps the field in place");
+search.render(false);
+search.handler.onEnd({ height: 0, progress: 0, duration: 250 });
+assert.equal(search.padding("frame"), 0);
+search.hooks.unmount();
 
 const android = fixture("android");
 assert.equal(

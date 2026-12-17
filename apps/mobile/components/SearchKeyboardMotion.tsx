@@ -71,9 +71,21 @@ function useMotion() {
   return motion;
 }
 
-function NativeKeyboardFrame({ style, ...props }: ViewProps) {
+type FrameProps = ViewProps & {
+  avoidAndroidKeyboard?: boolean;
+  /** A sibling tab bar that yields its space to the iOS keyboard. */
+  iosBottomBar?: { height: number; visible: boolean };
+};
+
+function NativeKeyboardFrame({ style, iosBottomBar, ...props }: FrameProps) {
   const { height } = useMotion();
-  const keyboardStyle = useAnimatedStyle(() => ({ paddingBottom: height.value }));
+  const barHeight = iosBottomBar?.height ?? 0;
+  const reserved = iosBottomBar?.visible ? barHeight : 0;
+  // Will-show and will-hide can toggle the tabs before the native keyboard
+  // moves. Count the space occupied by the bar only once, even mid-gesture.
+  const keyboardStyle = useAnimatedStyle(() => ({
+    paddingBottom: Math.max(barHeight, height.value) - reserved,
+  }));
   return <Reanimated.View {...props} style={[style, keyboardStyle]} />;
 }
 
@@ -177,11 +189,13 @@ export function AndroidKeyboardFrame({
   );
 }
 
-type FrameProps = ViewProps & { avoidAndroidKeyboard?: boolean };
-
 /** iOS follows native frames. Opt-in Android screens avoid actual IME overlap. */
-export function SearchKeyboardFrame({ avoidAndroidKeyboard = false, ...props }: FrameProps) {
-  if (Platform.OS === "ios") return <NativeKeyboardFrame {...props} />;
+export function SearchKeyboardFrame({
+  avoidAndroidKeyboard = false,
+  iosBottomBar,
+  ...props
+}: FrameProps) {
+  if (Platform.OS === "ios") return <NativeKeyboardFrame {...props} iosBottomBar={iosBottomBar} />;
   return avoidAndroidKeyboard && Platform.OS === "android" ? (
     <AndroidKeyboardFrame {...props} />
   ) : (

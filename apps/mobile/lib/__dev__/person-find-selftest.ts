@@ -1142,6 +1142,11 @@ async function main() {
       // Settle that synchronous commit/effect sequence before inspecting it.
       settleHomeCommit();
     }
+    assert.equal(
+      find("HomeFilterPopover")!.props.below,
+      !homeInput(),
+      "Filters open below the Home header and above the Search footer",
+    );
     return find("CustomerListOptions")!;
   };
   const homeRows = () => {
@@ -1199,6 +1204,7 @@ async function main() {
     const children = [keyboard.props.children].flat().filter((node) => node?.props);
     const list = children.find((node) => nodes(node).some((child) => child.type === "ScrollView"));
     assert.ok(list);
+    assert.equal(flattenStyle(list.props.style).flex, 1, "Results fill the remaining space");
     const dockHost = nodes(target).find((node) => node.props.testID === "home-toast-dock");
     const dock = find("HomeTabBar");
     assert.equal(find("SearchKeyboardFooter"), undefined, "The previous search dock is gone");
@@ -1211,12 +1217,27 @@ async function main() {
       nodes(list).some((node) => node.type === "HomeBalanceSummary"),
       !searching,
     );
+    const footers = children.filter((node) => node.props.testID === "search-footer");
+    assert.equal(footers.length, searching ? 1 : 0);
     if (searching) {
-      const field = nodes(target).find((node) => node.props.testID === "search-page-field")!;
-      assert.ok(nodes(field).includes(homeInput()), "The search input stays in a fixed header");
+      const footer = footers[0];
+      assert.equal(children.at(-1), footer, "The Search footer follows the flexible results body");
+      assert.equal(keyboard.props.avoidAndroidKeyboard, true);
+      const field = nodes(footer).find((node) => node.props.testID === "search-page-field")!;
+      assert.equal(nodes(field).filter((node) => node.type === "TextInput").length, 1);
+      assert.equal(nodes(target).filter((node) => node.type === "TextInput").length, 1);
+      const header = nodes(target).find((node) => node.props.testID === "search-page")!;
+      assert.equal(
+        nodes(header).some((node) => node.type === "TextInput"),
+        false,
+      );
       assert.equal(flattenStyle(field.props.style).flexDirection, rtl ? "row-reverse" : "row");
       assert.ok(
         nodes(field).some((node) => node.props.accessibilityLabel === "customers.listOptions"),
+      );
+    } else {
+      assert.ok(
+        !nodes(keyboard).some((node) => node.props.accessibilityLabel === "customers.listOptions"),
       );
     }
     if (byLabel("common.hideKeyboard")) {
@@ -2686,7 +2707,7 @@ async function main() {
       assert.ok(nodes(dockHost()).includes(find("HomeTabBar")!));
       assert.ok(
         !nodes(dockHost()).includes(homeInput()),
-        "Search stays in its header when a toast lifts the tabs",
+        "Search stays in its keyboard-aware footer when a toast lifts the tabs",
       );
       assert.equal(
         homeInput().props.ref.current,
@@ -2747,6 +2768,11 @@ async function main() {
       assert.equal(searchInputFocused, false);
       assert.equal(find("HomeFilterPopover")!.props.visible, true);
       assert.equal(find("HomeFilterPopover")!.props.keyboardVisible, true);
+      assert.equal(
+        find("HomeFilterPopover")!.props.below,
+        false,
+        "Filters open above the Search field",
+      );
       assert.equal(find("HomeFilterPopover")!.props.anchor.y, 548);
       assert.equal(find("CustomerListOptions")!.props.compact, true);
 
@@ -2806,7 +2832,7 @@ async function main() {
       assert.equal(searchInputFocused, false, "Choosing a filter does not reopen the keyboard");
 
       // An outstanding native anchor measurement must not revive a popup after
-      // it closes, even if the anchor is still visible in the search header.
+      // it closes, even if the anchor is still visible in the Search footer.
       delayFilterMeasurements = true;
       byLabel("customers.listOptions")!.props.onLayout();
       assert.ok(pendingFilterMeasurements.length > 0);
@@ -2818,7 +2844,7 @@ async function main() {
       assert.equal(find("HomeFilterPopover")!.props.visible, false);
       assert.equal(find("HomeFilterPopover")!.props.anchor, null);
       assert.equal(find("CustomerListOptions"), undefined);
-      assert.ok(byLabel("customers.listOptions"), "The filter button remains in the Search header");
+      assert.ok(byLabel("customers.listOptions"), "The filter button remains in the Search footer");
       assert.equal(
         searchInputFocuses,
         focusesBeforeClose,
@@ -2940,7 +2966,7 @@ async function main() {
         expectBottomDock();
         assert.equal(homeInput().type, "TextInput");
         assert.equal(typeof homeInput().props.onChangeText, "function");
-        assert.equal(find("SearchSheet"), undefined, "Search uses the page header");
+        assert.equal(find("SearchSheet"), undefined, "Search uses the page footer");
         const layoutsBeforeFocus = scheduledKeyboardLayouts.length;
         assert.equal(homeInput().props.onPress, homeInput().props.onFocus);
         assert.equal(
@@ -4088,7 +4114,7 @@ async function main() {
   deviceContacts.pop();
   unmount();
   console.log(
-    "PASS: contact action-sheet entry into inline multi-select, exact selected debt/credit totals and pending shared balances, visible-result select-all, search/group retention and remote pruning, role/account/vault clearing, Done/cancel, guarded bulk removal and partial-failure retry; one mixed Home list with simultaneous independent totals, unique financial/neutral rows, direction labels, one scroll owner, filtered/scope/blur/unmount row guards; fixed Search header and bottom tab navigation, compact inline groups/sort, query-only counts, unfiltered balance card inputs, direct keyboard-open navigation, native pull-to-refresh, combined collect/pay results, no balance tabs/swipe rail, EN/FA and 320px access, zero-tally/phone searches, multi-group/sort composition, scoped live/resume reloads, in-place role downgrades, late-read and unmount guards, no viewer phone-book reads/prompts or writes, stable writable tally refresh and authorized creation",
+    "PASS: contact action-sheet entry into inline multi-select, exact selected debt/credit totals and pending shared balances, visible-result select-all, search/group retention and remote pruning, role/account/vault clearing, Done/cancel, guarded bulk removal and partial-failure retry; one mixed Home list with simultaneous independent totals, unique financial/neutral rows, direction labels, one scroll owner, filtered/scope/blur/unmount row guards; keyboard-aware Search footer and bottom tab navigation, compact inline groups/sort, query-only counts, unfiltered balance card inputs, direct keyboard-open navigation, native pull-to-refresh, combined collect/pay results, no balance tabs/swipe rail, EN/FA and 320px access, zero-tally/phone searches, multi-group/sort composition, scoped live/resume reloads, in-place role downgrades, late-read and unmount guards, no viewer phone-book reads/prompts or writes, stable writable tally refresh and authorized creation",
   );
 }
 void main().catch((error) => {

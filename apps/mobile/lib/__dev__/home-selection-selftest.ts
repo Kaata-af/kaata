@@ -674,12 +674,30 @@ const addPage = () => homeNodes().find((node) => node.type === "AddPage");
 const addCustomer = () => addPage()?.props.onNewCustomer;
 const friend = { account_id: "friend-account", name: "My Friend" };
 const friendsSection = () => homeNodes().find((node) => node.type === "HomeFriendsSection");
+const qrAction = () => {
+  const section = friendsSection()!;
+  const buttons = homeNodes().filter((node) => node.props.accessibilityLabel === "peopleQr.title");
+  if (!rawInput()) {
+    assert.equal(buttons.length, 0, "Home has no duplicate QR action above Friends");
+    assert.equal(typeof section.props.onScanQr, "function");
+    return section.props.onScanQr;
+  }
+  const header = homeNodes().find((node) => node.props.testID === "search-page")!;
+  assert.equal(buttons.length, 1, "Search has one QR action");
+  assert.equal(buttons[0].props.testID, "search-qr");
+  assert.equal(buttons[0].props.accessibilityRole, "button");
+  assert.ok(nodes(header).includes(buttons[0]), "The QR action is in the Search header");
+  assert.equal(section.props.onScanQr, undefined, "Search results do not repeat the QR action");
+  assert.equal(buttons[0].props.disabled, section.props.disabled);
+  return buttons[0].props.onPress;
+};
 const expectFriendsUnavailable = () => {
   const section = friendsSection()!;
   assert.equal(section.props.disabled, true, "Friends waits while contact selection is active");
   const count = navigations.length;
   section.props.onSelect(friend);
-  section.props.onScanQr();
+  const openQr = qrAction();
+  openQr();
   assert.equal(navigations.length, count, "disabled friend and QR callbacks cannot navigate");
 };
 const toolbar = () => homeNodes().find((node) => node.type === "SelectionToolbar")!;
@@ -723,6 +741,15 @@ const expectBottomDock = (selecting = false) => {
   assert.equal(nav.props.showDashboard, true);
   assert.equal(rawInput(), undefined, "Home has no idle search field");
   assert.ok(filterTrigger(), "List options are always reachable from Home");
+  assert.equal(
+    nodes(keyboard).includes(filterTrigger()!),
+    false,
+    "Home keeps filters above the list",
+  );
+  assert.equal(
+    homeNodes().some((n) => n.props.testID === "search-footer"),
+    false,
+  );
   assert.equal(nodes(keyboard).includes(nav), false, "The bar stays outside the scrolling list");
   assert.ok(nodes(keyboard).includes(homeScroll()));
   assert.equal(homeNodes().filter((n) => n.type === "HomeTabBar").length, 1);
@@ -1715,7 +1742,12 @@ async function main() {
     "Totals have no currency view switch",
   );
   const retainedSwipe = homeSwipe().props.onDirectionChange;
+  const dockPadding = flattenStyle(toastDock().props.style).paddingBottom;
+  toastDock().props.onLayout({ nativeEvent: { layout: { height: 94 + dockPadding } } });
   showTab("search");
+  const keyboardBar = () =>
+    homeNodes().find((node) => node.type === "SearchKeyboardFrame")!.props.iosBottomBar;
+  assert.deepEqual(keyboardBar(), { height: 94, visible: true });
   assert.equal(initialSummary(), undefined, "Search hides the balance cards");
   assert.equal(homeSwipe().props.enabled, false);
   retainedSwipe("pay");
@@ -1756,6 +1788,7 @@ async function main() {
   assert.equal(backupOffer(), undefined, "Search never mounts the backup offer");
   assert.equal(!bar(), true, "Opening the keyboard marks the summary search session open");
   assert.equal(bar(), undefined, "The tab bar yields to the keyboard");
+  assert.deepEqual(keyboardBar(), { height: 94, visible: false });
   assert.ok(homeNodes().some((node) => node.props.accessibilityLabel === "common.hideKeyboard"));
   assert.equal(
     homeNodes().some((node) => node.props.accessibilityLabel === "personAdd.new"),
@@ -1779,6 +1812,7 @@ async function main() {
     false,
     "interactive will-hide clears search state even while the input remains focused",
   );
+  assert.deepEqual(keyboardBar(), { height: 94, visible: true });
   const layoutsBeforeCancelledHide = scheduledKeyboardLayouts.length;
   emitKeyboard("keyboardDidShow");
   render();
@@ -1865,7 +1899,7 @@ async function main() {
   assert.equal(blurredPage.props.accessibilityElementsHidden, true);
   assert.equal(blurredPage.props.importantForAccessibility, "no-hide-descendants");
   assert.equal(popup.props.viewport.topInset, 0);
-  assert.equal(popup.props.below, true, "The filter popup opens below the header");
+  assert.equal(popup.props.below, false, "Search filters open above the bottom field");
   assert.equal(
     nodes(popup.props.children).find((node) => node.type === "CustomerListOptions")!.props
       .preference.sort,
@@ -3177,7 +3211,8 @@ async function main() {
   const originalCaps = writeCaps;
   showTab("search");
   const initialFriends = friendsSection()!;
-  assert.ok(initialFriends, "signed-in Home shows inline friends without another page");
+  assert.ok(initialFriends, "signed-in Search shows inline friends without another page");
+  const initialQr = qrAction();
   assert.equal(initialFriends.props.disabled, false);
   const inlineNodes = homeNodes();
   const friendIndex = inlineNodes.indexOf(initialFriends);
@@ -3201,7 +3236,7 @@ async function main() {
   const beforeStaleFriends = navigations.length;
   signedIn = false;
   initialFriends.props.onSelect(friend);
-  initialFriends.props.onScanQr();
+  initialQr();
   assert.equal(
     navigations.length,
     beforeStaleFriends,
@@ -3210,15 +3245,22 @@ async function main() {
   identityListeners.forEach((listener) => listener());
   render();
   assert.equal(friendsSection(), undefined, "signed-out Home hides Friends immediately");
+  showTab("search");
+  assert.equal(
+    homeNodes().some((node) => node.props.testID === "search-qr"),
+    false,
+    "Signed-out Search hides the QR action",
+  );
   await flush();
   signedIn = true;
   identityListeners.forEach((listener) => listener());
   await flush();
   const currentFriends = friendsSection()!;
+  const currentQr = qrAction();
   const originalAccount = account;
   account = "shortcut-other-account";
   currentFriends.props.onSelect(friend);
-  currentFriends.props.onScanQr();
+  currentQr();
   assert.equal(
     navigations.length,
     beforeStaleFriends,
@@ -3233,11 +3275,12 @@ async function main() {
     "Friends use the existing home search field",
   );
   const blurredFriends = friendsSection()!;
+  const blurredQr = qrAction();
   homeFocused = false;
   homeFocusEpoch++;
   render();
   blurredFriends.props.onSelect(friend);
-  blurredFriends.props.onScanQr();
+  blurredQr();
   assert.equal(
     navigations.length,
     beforeStaleFriends,
@@ -3247,9 +3290,10 @@ async function main() {
   homeFocusEpoch++;
   await flush();
   const filtersFriends = friendsSection()!;
+  const filtersQr = qrAction();
   options();
   filtersFriends.props.onSelect(friend);
-  filtersFriends.props.onScanQr();
+  filtersQr();
   assert.equal(
     navigations.length,
     beforeStaleFriends,
@@ -3274,12 +3318,25 @@ async function main() {
   homeFocused = true;
   homeFocusEpoch++;
   await flush();
+  const searchQr = qrAction();
+  const beforeScan = navigations.length;
+  searchQr();
+  searchQr();
+  assert.deepEqual(navigations.slice(beforeScan), ["/people/qr"], "Search opens the QR page once");
+  homeFocused = false;
+  homeFocusEpoch++;
+  render();
+  homeFocused = true;
+  homeFocusEpoch++;
+  await flush();
+  assert.equal(input().props.value, "friend search", "Returning from QR preserves the search");
   input().props.onChangeText("");
   render();
   vault = null;
   writeCaps = { resolved: true, canCreate: false, canAmend: false };
   await reload();
   await flush();
+  showTab("home");
   const noBookFriends = friendsSection()!;
   assert.ok(noBookFriends, "Friends remains available without an active Kaata");
   assert.equal(
@@ -3291,8 +3348,9 @@ async function main() {
   const beforeFriendsDismiss = keyboardDismissals;
   const beforeFriendsReview = reviewInteractionCancels;
   const beforeQr = navigations.length;
-  noBookFriends.props.onScanQr();
-  noBookFriends.props.onScanQr();
+  const homeQr = qrAction();
+  homeQr();
+  homeQr();
   assert.deepEqual(
     navigations.slice(beforeQr),
     ["/people/qr"],
@@ -3311,6 +3369,7 @@ async function main() {
   await homeBackSearch();
   const oldRow = homeRows()[0];
   const unmountedFriends = friendsSection()!;
+  const unmountedQr = qrAction();
   const lateRead = blockNextListRead();
   const lateRefresh = reload();
   await settleUI();
@@ -3323,7 +3382,7 @@ async function main() {
   oldRow.props.onPress(oldRow.props.person);
   oldRow.props.onLongPress(oldRow.props.person);
   unmountedFriends.props.onSelect(friend);
-  unmountedFriends.props.onScanQr();
+  unmountedQr();
   const layoutsAfterCleanup = scheduledKeyboardLayouts.length;
   unmountedShow(showEvent);
   unmountedHide(hideEvent);

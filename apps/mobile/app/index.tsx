@@ -200,7 +200,7 @@ async function applyFullSync(enabled: boolean): Promise<void> {
 }
 
 export default function HomeScreen() {
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale = 1 } = useWindowDimensions();
   const largeText = fontScale > 1.3;
   const router = useRouter();
   const focused = useIsFocused();
@@ -235,6 +235,7 @@ export default function HomeScreen() {
     balances: ReturnType<typeof currencyBalances>;
   } | null>(null);
   const [keyboardShown, setKeyboardShown] = useState(false);
+  const [tabBarHeight, setTabBarHeight] = useState(0);
   const [searchFocused, setSearchFocused] = useState(false);
   // Android's native resize precedes did-show; prepare its controls on focus.
   // iOS movement is driven by native keyboard progress, not these UI flags.
@@ -295,6 +296,7 @@ export default function HomeScreen() {
   const preferenceVersion = useRef(0),
     loadGeneration = useRef(0);
   const locale = getLocale();
+  const labels = homeTabCopy[locale];
   const [sheetFor, setSheetFor] = useState<PersonWithBalance | null>(null);
   const [confirmDeleteFor, setConfirmDeleteFor] = useState<PersonWithBalance | null>(null);
   const singleDeleteRef = useRef(confirmDeleteFor);
@@ -1846,11 +1848,15 @@ export default function HomeScreen() {
           autoFocus
           autoCapitalize="none"
           accessibilityLabel={t("customers.search")}
-          placeholder={t(
-            canCreate && canEditPerson && activeAccountId
-              ? "peopleSearch.placeholder"
-              : "customers.search",
-          )}
+          placeholder={
+            width / fontScale < 390
+              ? labels.search
+              : t(
+                  canCreate && canEditPerson && activeAccountId
+                    ? "peopleSearch.placeholder"
+                    : "customers.search",
+                )
+          }
           placeholderTextColor={colors.textMuted}
           value={customerQuery}
           editable={!controlsDisabled || !activeVaultId}
@@ -2031,7 +2037,7 @@ export default function HomeScreen() {
       disabled={friendsDisabled}
       directoryMatches={searching ? directoryFriends : undefined}
       onSelect={(person) => openFriendDestination(person.account_id)}
-      onScanQr={() => openFriendDestination()}
+      onScanQr={searching ? undefined : () => openFriendDestination()}
     />
   ) : null;
   const filterContent = (
@@ -2254,7 +2260,6 @@ export default function HomeScreen() {
     lastBackPressRef.current = 0;
     setTab(next);
   };
-  const labels = homeTabCopy[locale];
   const bookName =
     pickerItems.find((item) => item.id === activeVaultId)?.name ?? self?.shop_name ?? "";
   const directory = (
@@ -2358,8 +2363,9 @@ export default function HomeScreen() {
                     </Text>
                     {friendsAccountId ? (
                       <Pressable
+                        testID="search-qr"
                         accessibilityRole="button"
-                        accessibilityLabel={t("peopleQr.scanCode")}
+                        accessibilityLabel={t("peopleQr.title")}
                         onPress={() => openFriendDestination()}
                         disabled={friendsDisabled}
                         style={styles.scanButton}
@@ -2368,7 +2374,6 @@ export default function HomeScreen() {
                       </Pressable>
                     ) : null}
                   </View>
-                  {searchField}
                 </View>
               ) : (
                 <>
@@ -2472,12 +2477,21 @@ export default function HomeScreen() {
                   />
                 </>
               )}
-              {/* Keep the live list clear of the keyboard in either orientation. */}
-              <SearchKeyboardFrame style={styles.body} avoidAndroidKeyboard>
+              {/* Keep Search outside the scrolling results and above the keyboard or tabs. */}
+              <SearchKeyboardFrame
+                style={styles.body}
+                avoidAndroidKeyboard
+                iosBottomBar={
+                  searching && Platform.OS === "ios"
+                    ? { height: tabBarHeight, visible: !keyboardLayoutShown }
+                    : undefined
+                }
+              >
                 <View style={styles.body}>
                   {loaded && !activeVaultId && searching ? (
                     <ScrollView
                       keyboardShouldPersistTaps="handled"
+                      keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
                       contentContainerStyle={styles.noBookSearch}
                     >
                       {homeFriends}
@@ -2726,12 +2740,28 @@ export default function HomeScreen() {
                     </View>
                   )}
                 </View>
+                {searching ? (
+                  <View
+                    testID="search-footer"
+                    style={styles.searchFooter}
+                    onLayout={updateFilterAnchor}
+                  >
+                    {searchField}
+                  </View>
+                ) : null}
               </SearchKeyboardFrame>
             </>
           )}
           {loaded && !keyboardLayoutShown && (
             <Animated.View
               testID="home-toast-dock"
+              onLayout={
+                Platform.OS === "ios"
+                  ? ({ nativeEvent }) => {
+                      setTabBarHeight(Math.max(0, nativeEvent.layout.height - HOME_DOCK_SKIRT));
+                    }
+                  : undefined
+              }
               style={[
                 styles.homeToastDock,
                 { transform: [{ translateY: filtersExpanded ? 0 : toastOffset }] },
@@ -2750,7 +2780,7 @@ export default function HomeScreen() {
         </SafeAreaView>
       </BlurTargetView>
       <HomeFilterPopover
-        below
+        below={!searching}
         visible={filtersVisible}
         contextKey={homeScrollScope}
         anchor={filterAnchor}
@@ -3494,13 +3524,21 @@ const styles = StyleSheet.create({
     marginBottom: -HOME_DOCK_SKIRT,
   },
   profilePage: { backgroundColor: colors.bgMuted },
-  searchHeader: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12, gap: 8 },
+  searchHeader: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
   searchTitle: { alignItems: "center", gap: 12, minHeight: 44 },
   searchBook: { flex: 1, fontFamily: fonts.sansMedium, fontSize: 14, color: colors.textSubtle },
   scanButton: { minWidth: 44, height: 44, alignItems: "center", justifyContent: "center" },
   noBookSearch: { flexGrow: 1, paddingBottom: 24 },
   inlineControls: { marginHorizontal: 16, marginBottom: 12 },
   filterChipRow: { flexWrap: "wrap", alignItems: "center", gap: 8, width: "100%" },
+  searchFooter: {
+    flexShrink: 0,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    backgroundColor: colors.bgDefault,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderDefault,
+  },
   searchRow: { gap: 8, alignItems: "center" },
   searchField: {
     flex: 1,
