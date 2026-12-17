@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { useI18n } from "../../lib/i18n";
 import { WebApiError } from "../../lib/web-auth";
-import { canManageBills, type WebBillSettings } from "../../lib/web-bill-settings";
+import { canManageBills, type WebBillSettingsUpdate } from "../../lib/web-bill-settings";
 import type { WebLedger } from "../../lib/web-ledger";
 import { BillSettings } from "./BillSettings";
 import {
@@ -167,7 +167,7 @@ export function WebVaultSettings({
   vault: WebVaultSettingsBook;
   ledger: WebLedger;
   online: boolean;
-  onSaveBills?: (value: WebBillSettings) => Promise<void>;
+  onSaveBills?: (value: WebBillSettingsUpdate) => Promise<void>;
   onClose: () => void;
   onRename: (name: string, expectedName: string) => Promise<void>;
 }) {

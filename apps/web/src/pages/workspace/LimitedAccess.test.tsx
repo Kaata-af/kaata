@@ -14,6 +14,7 @@ import { PersonPane } from "./PersonPane";
 import { TransferDialog } from "./TransferDialog";
 import { EntryHistory } from "./EntryHistory";
 import { WebVaultSettings } from "./WebVaultSettings";
+import { CustomerBillLanguages } from "./CustomerBillLanguages";
 
 const person: WebPerson = {
   relationship_id: "customer",
@@ -99,24 +100,64 @@ test("the bill editor is scoped to live full-access Kaata settings for owners an
   const configured = {
     ...book,
     can_manage_bill_settings: true,
+    can_manage_customer_bill_languages: true,
+    people: [{ ...person, bill_language: "fa" as const }],
     bill_language: "ps" as const,
     bill_messages: { ps: "مننه {name}" },
   };
   for (const role of ["manager", "owner"] as const) {
     const ledger = { ...configured, role };
     assert.match(render(ledger), /مننه \{name\}/);
+    assert.match(render(ledger), /Language by customer/);
+    assert.doesNotMatch(render(ledger), /Private customer/);
+    assert.doesNotMatch(
+      render({ ...ledger, can_manage_customer_bill_languages: undefined }),
+      /Language by customer/,
+    );
+    assert.doesNotMatch(render({ ...ledger, visibility: restricted }), /Language by customer/);
     assert.doesNotMatch(render({ ...ledger, can_manage_bill_settings: false }), /مننه \{name\}/);
     assert.doesNotMatch(render({ ...ledger, archived_at_ms: 1 }), /مننه \{name\}/);
     assert.doesNotMatch(render({ ...ledger, visibility: restricted }), /مننه \{name\}/);
   }
   for (const role of ["clerk", "viewer", "editor"] as const) {
-    assert.doesNotMatch(render({ ...configured, role }), /مننه \{name\}/);
+    assert.doesNotMatch(render({ ...configured, role }), /مننه \{name\}|Language by customer/);
   }
+});
+
+test("customer languages list existing preferences first and keep large books searchable", () => {
+  const people = [
+    ...Array.from({ length: 30 }, (_, i) => ({
+      ...person,
+      user_id: `user-${i}`,
+      relationship_id: `row-${i}`,
+      name: `Buyer ${i}`,
+    })),
+    { ...person, name: "Zara", bill_language: "fa" as const },
+    { ...person, user_id: "archived", name: "Archived", archived_at: 123 },
+  ];
+  const html = renderToStaticMarkup(
+    <I18nProvider>
+      <CustomerBillLanguages
+        ledger={{ ...book, people }}
+        changes={[]}
+        label="Language by customer"
+        ask="Ask each time"
+        disabled={false}
+        onChange={() => {}}
+      />
+    </I18nProvider>,
+  );
+  assert.match(html, /Search name or phone/);
+  assert.match(html, /Zara.*دری.*Buyer 0.*Kaata default/s);
+  assert.doesNotMatch(html, /Archived|Buyer 20/);
+  assert.match(html, /1–5.*31/);
 });
 
 test("a limited clerk can record entries without balances, exports, or customer tools", () => {
   const ledger = privateWebLedger({
     ...book,
+    people: book.people.map((row) => ({ ...row, bill_language: "fa" })),
+    can_manage_customer_bill_languages: true,
     bill_language: "ps",
     bill_messages: { ps: "مننه" },
     bill_links_enabled: true,
@@ -134,6 +175,8 @@ test("a limited clerk can record entries without balances, exports, or customer 
   assert.equal(ledger.bill_language, undefined);
   assert.equal(ledger.bill_links_enabled, false);
   assert.equal(ledger.can_manage_bill_settings, false);
+  assert.equal(ledger.can_manage_customer_bill_languages, false);
+  assert.equal(ledger.people[0].bill_language, undefined);
   assert.equal(ledger.entries.length, 1);
   const noop = () => {};
   const html = renderToStaticMarkup(

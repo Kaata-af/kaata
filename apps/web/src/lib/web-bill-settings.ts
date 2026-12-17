@@ -1,6 +1,6 @@
 import type { Lang } from "./language";
 import { BILL_MESSAGE_MAX, type BillLanguage } from "./mobile-domain";
-import type { WebLedger } from "./web-ledger";
+import type { WebLedger, WebPerson } from "./web-ledger";
 import { limitedWebBook } from "./web-visibility";
 
 export const billLanguages = ["en", "fa", "ps"] as const;
@@ -9,6 +9,48 @@ export type WebBillSettings = {
   language: BillLanguage;
   messages: Record<Lang, string>;
 };
+export type CustomerBillLanguage = Exclude<BillLanguage, "auto">;
+export type CustomerLanguageChange = {
+  userID: string;
+  relationshipID: string;
+  previous: CustomerBillLanguage | "default";
+  language: CustomerBillLanguage | "default";
+};
+export type WebBillSettingsUpdate = WebBillSettings & {
+  customerChanges?: CustomerLanguageChange[];
+};
+
+// The sync endpoint accepts 500 events. Reserve five for book-wide settings.
+export const MAX_CUSTOMER_LANGUAGE_CHANGES = 495;
+
+export function isCustomerLanguage(value: unknown): value is CustomerBillLanguage {
+  return value === "ask" || billLanguages.some((language) => language === value);
+}
+
+export function billLanguageCustomer(person: WebPerson) {
+  return (
+    person.archived_at == null &&
+    typeof person.user_id === "string" &&
+    /^[A-Za-z0-9_-]{1,64}$/.test(person.user_id)
+  );
+}
+
+// Compare just the edited recipients. A change to someone else's language
+// must neither block this draft nor cause us to overwrite their preference.
+export function customerChangesCurrent(ledger: WebLedger, changes: CustomerLanguageChange[]) {
+  if (!changes.length) return true;
+  if (!canManageBills(ledger) || ledger.can_manage_customer_bill_languages !== true) return false;
+  const people = new Map(ledger.people.map((person) => [person.relationship_id, person]));
+  return changes.every(({ userID, relationshipID, previous }) => {
+    const person = people.get(relationshipID);
+    return (
+      person !== undefined &&
+      billLanguageCustomer(person) &&
+      person.user_id === userID &&
+      (person.bill_language ?? "default") === previous
+    );
+  });
+}
 
 // An empty string is reserved for an explicit reset on the wire.
 export function validBillMessage(value: string): boolean {
@@ -39,10 +81,12 @@ export function resolveBillLanguage(
   return appLang;
 }
 
-export function webBillSettings(ledger: WebLedger): WebBillSettings {
+export function webBillSettings(ledger: WebLedger, person?: WebPerson): WebBillSettings {
   return {
     linksEnabled: ledger.bill_links_enabled === true,
-    language: ledger.bill_language ?? "auto",
+    language: isCustomerLanguage(person?.bill_language)
+      ? person.bill_language
+      : (ledger.bill_language ?? "auto"),
     messages: {
       en: ledger.bill_messages?.en ?? "",
       fa: ledger.bill_messages?.fa ?? "",

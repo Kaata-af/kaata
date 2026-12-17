@@ -725,7 +725,8 @@ func pullBillLinkEvents(ctx context.Context, query snapshotEventQuerier, vaultID
 		WHERE vault_id = $1::uuid
 		  AND redacted_at IS NULL
 		  AND event_type = 'vault_setting_set'
-		  AND payload->>'key' IN ('share_bill_links', 'bill_language', 'bill_message_en', 'bill_message_fa', 'bill_message_ps')
+		  AND (payload->>'key' IN ('share_bill_links', 'bill_language', 'bill_message_en', 'bill_message_fa', 'bill_message_ps')
+		       OR (payload->>'key') COLLATE "C" ~ '`+customerBillLanguagePattern+`')
 		ORDER BY hlc_physical_ms ASC, hlc_logical ASC, hlc_device_id ASC, event_id ASC
 	`, vaultID)
 	if err != nil {

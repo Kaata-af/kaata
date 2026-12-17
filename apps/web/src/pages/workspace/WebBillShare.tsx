@@ -91,7 +91,12 @@ type BillShareProps = { ledger: WebLedger; person: WebPerson; online: boolean };
 export function WebBillShare(props: BillShareProps) {
   const { ledger, person } = props;
   if (!canPreviewWebBill(person)) return null;
-  const scope = JSON.stringify([ledger.vault_id, person.relationship_id, webBillSettings(ledger)]);
+  const scope = JSON.stringify([
+    ledger.vault_id,
+    person.relationship_id,
+    person.user_id,
+    webBillSettings(ledger, person),
+  ]);
   return <BillShareControl key={scope} {...props} />;
 }
 
@@ -190,7 +195,7 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
         review.bill,
         controller.signal,
         review.ledger.people.find((p) => p.relationship_id === person.relationship_id)?.phone_e164,
-        webBillSettings(ledger),
+        webBillSettings(review.ledger, person),
         attachments.media,
       );
       if (active.current === controller) setLink(created);
@@ -223,7 +228,9 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
         type="button"
         className="workspace-button"
         disabled={!online}
-        onClick={() => showReview(resolveBillLanguage(ledger.bill_language, lang))}
+        onClick={() =>
+          showReview(resolveBillLanguage(webBillSettings(ledger, person).language, lang))
+        }
       >
         {c.bill}
       </button>

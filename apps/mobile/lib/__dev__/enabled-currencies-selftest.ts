@@ -52,6 +52,8 @@ function fixture() {
   store.exec(`CREATE TABLE vaults(id TEXT PRIMARY KEY,name TEXT,currency TEXT,legacy_currency TEXT,default_entry_currency TEXT,archived_at INTEGER,updated_at INTEGER,vault_trust_anchor_pubkey TEXT);
     CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT,hlc_pms INTEGER,hlc_l INTEGER,hlc_did TEXT,updated_at INTEGER,PRIMARY KEY(vault_id,key));
     CREATE TABLE vault_members_mirror(vault_id TEXT,revoked_at INTEGER);
+    CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT,phone_e164 TEXT);
+    CREATE TABLE relationships(vault_id TEXT,user_b_id TEXT,archived_at INTEGER);
     CREATE TABLE entries(id TEXT,currency TEXT,amount_afn REAL);
     INSERT INTO vaults VALUES('v','Shop','AFN','AFN','AFN',NULL,1,'anchor');
     INSERT INTO entries VALUES('old-usd','USD',123.45);`);
@@ -99,6 +101,7 @@ function fixture() {
   };
   const dbTx = {
     getDb: async () => tx,
+    isLimitedVault: () => false,
     getAccountIdSync: () => account,
     getActiveVaultIdSync: () => "v",
     getActiveVaultIdSyncMaybe: () => "v",
@@ -347,6 +350,7 @@ function fixture() {
     "CurrencyPickerSheet",
     "FormField",
     "BillMessageEditor",
+    "CustomerBillLanguages",
     "OptionSheet",
     "ScreenLoading",
   ];
@@ -778,6 +782,23 @@ async function checkBillLinkSettings() {
     });
     assert.equal(f.toasts.at(-1), "vaultSettings.billMessage.saved");
     assert.equal(nodes(f.hooks.tree).some((n) => n.type === "BillMessageEditor"), false);
+    f.store.exec(`INSERT INTO users VALUES ('a','Sara',NULL),('b','Sara','+93700000000');
+      INSERT INTO relationships VALUES ('v','a',NULL),('v','b',NULL);`);
+    row("vaultSettings.billCustomers.label").onPress();
+    f.hooks.render();
+    const customers = nodes(f.hooks.tree).find((n) => n.type === "CustomerBillLanguages")!.props;
+    assert.equal(customers.vaultId, "v");
+    assert.equal(customers.defaultLabel, "settings.language.option.ps");
+    const [, sara] = await f.billLinks.getBillCustomers("v");
+    await customers.onSave(sara, "fa");
+    assert.deepEqual(f.authored.at(-1).payload, { key: "bill_language:b", value: "fa" });
+    assert.equal((await f.billLinks.getBillPreferences("v", "a")).language, "ps");
+    assert.equal((await f.billLinks.getBillPreferences("v", "b")).language, "fa");
+    assert.equal(languageRow().trailing, "settings.language.option.ps");
+    f.setRole("viewer");
+    f.hooks.render();
+    await assert.rejects(customers.onSave({ ...sara, language: "fa" }, "en"));
+    assert.equal((await f.billLinks.getBillPreferences("v", "b")).language, "fa");
     close(f);
   }
 
@@ -887,7 +908,11 @@ async function checkBillLinkSettings() {
     f.setRole("viewer");
     f.hooks.render();
     assert.equal(toggle(f).props.disabled, true);
-    for (const label of ["settings.messageLang.label", "vaultSettings.billMessage.label"]) {
+    for (const label of [
+      "settings.messageLang.label",
+      "vaultSettings.billCustomers.label",
+      "vaultSettings.billMessage.label",
+    ]) {
       assert.equal(nodes(f.hooks.tree).find((n) => n.props.label === label)!.props.disabled, true);
     }
     assert.equal(toggle(f).props.accessibilityState.disabled, true);

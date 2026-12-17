@@ -986,13 +986,16 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		// (unarchived); a numeric ms value sets it.
 		if ev.EventType == EventVaultSettingSet {
 			if isBillTextSetting(vss.Key) || vss.Key == "share_bill_links" {
-				// Log the changed field once per accepted event, never the
-				// private message or any previous template contents.
+				// Log the changed field without messages or customer identifiers.
+				field := vss.Key
+				if strings.HasPrefix(field, customerBillLanguagePrefix) {
+					field = "bill_language"
+				}
 				if _, err := tx.Exec(ctx, `
 					INSERT INTO vault_audit_log (vault_id, actor_id, kind, payload, occurred_at)
 					VALUES ($1, $2, 'vault_settings_updated', jsonb_build_object('key', $3::text),
 					        to_timestamp($4::bigint / 1000.0))
-				`, vaultUUID, eventActor, vss.Key, ev.HLC.PhysicalMS); err != nil {
+				`, vaultUUID, eventActor, field, ev.HLC.PhysicalMS); err != nil {
 					return nil, fmt.Errorf("audit bill settings: %w", err)
 				}
 			}

@@ -1921,7 +1921,7 @@ export default function PersonDetailScreen() {
         toast.push(t("tab.notDownloaded"), "info");
         return;
       }
-      const preferences = await getBillPreferences(vault);
+      const preferences = await getBillPreferences(vault, recipient.id);
       if (!current()) return;
       if (lang == null) {
         const pref = preferences.language;
@@ -1995,7 +1995,7 @@ export default function PersonDetailScreen() {
         // balance or disabled public bills. Recheck before publishing anything.
         const [linksNow, preferencesNow] = await Promise.all([
           getBillLinksEnabled(vault),
-          getBillPreferences(vault),
+          getBillPreferences(vault, recipient.id),
         ]);
         if (!current()) return null;
         const latest = pingSource.current;

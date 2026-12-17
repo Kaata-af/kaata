@@ -50,6 +50,7 @@ export function privateWebLedger(ledger: WebLedger): WebLedger {
     )
     .map((person) => ({
       ...person,
+      bill_language: undefined,
       note: undefined,
       note_hlc: undefined,
       note_event_id: undefined,
@@ -69,6 +70,7 @@ export function privateWebLedger(ledger: WebLedger): WebLedger {
     incomplete_people: 0,
     bill_links_enabled: false,
     can_manage_bill_settings: false,
+    can_manage_customer_bill_languages: false,
     bill_language: undefined,
     bill_messages: undefined,
     credit_balances_complete: false,

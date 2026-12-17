@@ -24,6 +24,7 @@ func (q billLinkSnapshotQuery) Query(_ context.Context, sql string, args ...any)
 	for _, predicate := range []string{
 		"vault_id = $1::uuid", "redacted_at IS NULL", "event_type = 'vault_setting_set'",
 		"payload->>'key' IN ('share_bill_links', 'bill_language', 'bill_message_en', 'bill_message_fa', 'bill_message_ps')",
+		"^bill_language:[A-Za-z0-9_-]{1,64}$",
 		"ORDER BY hlc_physical_ms ASC, hlc_logical ASC, hlc_device_id ASC, event_id ASC",
 	} {
 		if !strings.Contains(sql, predicate) {

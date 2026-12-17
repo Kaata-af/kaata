@@ -15,7 +15,22 @@ import (
 
 const billMessageMaxLength = 1000
 
+// One independent clock per customer, including a tombstone ("default")
+// when returning to the Kaata language. A local user ID may predate UUIDs.
+// It can also arrive before the person's offline creation event.
+const customerBillLanguagePrefix = "bill_language:"
+const customerBillLanguagePattern = "^" + customerBillLanguagePrefix + "[A-Za-z0-9_-]{1,64}$"
+
+var customerBillLanguageKey = regexp.MustCompile(customerBillLanguagePattern)
 var errInvalidBillSetting = errors.New("invalid bill setting")
+
+func customerBillLanguageOverride(value string) string {
+	switch value {
+	case "en", "fa", "ps", "ask":
+		return value
+	}
+	return ""
+}
 
 // These keys have no unsigned legacy history. Keep the existing
 // share_bill_links admission rules for older clients.
@@ -24,7 +39,7 @@ func isBillTextSetting(key string) bool {
 	case "bill_language", "bill_message_en", "bill_message_fa", "bill_message_ps":
 		return true
 	}
-	return false
+	return strings.HasPrefix(key, customerBillLanguagePrefix)
 }
 
 // A relayed update must be signed by the author whose permissions are
@@ -83,6 +98,13 @@ func decodeVaultSetting(raw json.RawMessage) (vaultSettingSetPayload, error) {
 	}
 	if err != nil || !decodeBookObject(raw, map[string]any{"key": &setting.Key, "value": &setting.Value}) {
 		return setting, errInvalidBillSetting
+	}
+	if strings.HasPrefix(setting.Key, customerBillLanguagePrefix) {
+		if !customerBillLanguageKey.MatchString(setting.Key) ||
+			(setting.Value != "default" && customerBillLanguageOverride(setting.Value) == "") {
+			return setting, errInvalidBillSetting
+		}
+		return setting, nil
 	}
 	if setting.Key == "bill_language" {
 		switch setting.Value {

@@ -219,13 +219,10 @@ export async function createWebBillLink(
   ensureCurrent();
   if (ledger.vault_id !== vaultID || ledger.bill_links_enabled !== true)
     throw new WebBillError("unavailable");
-  if (expectedSettings && !sameBillSettings(expectedSettings, webBillSettings(ledger)))
+  const recipient = ledger.people.find((person) => person.relationship_id === personID);
+  if (expectedSettings && !sameBillSettings(expectedSettings, webBillSettings(ledger, recipient)))
     throw new WebBillError("stale");
-  if (
-    expectedPhone !== undefined &&
-    ledger.people.find((person) => person.relationship_id === personID)?.phone_e164 !==
-      expectedPhone
-  ) {
+  if (expectedPhone !== undefined && recipient?.phone_e164 !== expectedPhone) {
     throw new WebBillError("stale");
   }
   const snapshot = buildWebBill(ledger, personID, locale, reviewed.generated_at);

@@ -96,6 +96,10 @@ type WebLedger struct {
 	IncompletePeople       int                    `json:"incomplete_people"`
 	CreditBalancesComplete bool                   `json:"credit_balances_complete"`
 	ObservedLifecycle      bool                   `json:"observed_lifecycle"`
+
+	// An older server can't distinguish a missing override from one it
+	// doesn't know how to read. Only offer edits when explicitly supported.
+	CanManageCustomerBillLanguages bool `json:"can_manage_customer_bill_languages,omitempty"`
 }
 
 type WebLedgerPerson struct {
@@ -106,6 +110,7 @@ type WebLedgerPerson struct {
 	LastEntryAt          *int64           `json:"last_entry_at"`
 	IsSettled            *bool            `json:"is_settled"`
 	PhoneE164            *string          `json:"phone_e164"`
+	BillLanguage         string           `json:"bill_language,omitempty"`
 	DefaultEntryCurrency *string          `json:"default_entry_currency"`
 	Note                 *string          `json:"note,omitempty"`
 	NoteHLC              *HLC             `json:"note_hlc"`
@@ -287,6 +292,7 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 				return nil, err
 			}
 		}
+		view.CanManageCustomerBillLanguages = view.CanManageBillSettings
 		if err := populateWebLedger(view, &projection, events, linked); err != nil {
 			return nil, err
 		}
@@ -346,6 +352,7 @@ func populateLimitedLedger(view *WebLedger, p *Projection, events []LedgerEvent,
 	view.CreditBalancesComplete = false
 	view.BillLinksEnabled = false
 	view.CanManageBillSettings = false
+	view.CanManageCustomerBillLanguages = false
 	if !showTotals {
 		for i := range view.People {
 			view.People[i].IsSettled = nil
@@ -447,6 +454,7 @@ func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, lin
 		}
 		person := WebLedgerPerson{RelationshipID: rel.ID, UserID: user.ID, Name: user.DisplayName, CreatedAt: user.CreatedAt,
 			PhoneE164: user.PhoneE164, DefaultEntryCurrency: rel.DefaultEntryCurrency, ArchivedAt: rel.ArchivedAt,
+			BillLanguage:   customerBillLanguageOverride(p.VaultSettings[customerBillLanguagePrefix+user.ID]),
 			Note:           rel.Note,
 			NoteHLC:        rel.NoteFieldHLC,
 			NoteEventID:    noteWinners[rel.ID],

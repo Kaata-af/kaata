@@ -516,6 +516,7 @@ function humanizeKind(kind: string, payload: Record<string, unknown> | null): st
           v === "false" ? "vaultSettings.billLinks.disabled" : "vaultSettings.billLinks.enabled",
         );
       if (k === "bill_language") return t("settings.messageLang.changed");
+      if (k.startsWith("bill_language:")) return t("vaultSettings.billCustomers.saved");
       if (k === "bill_message_en" || k === "bill_message_fa" || k === "bill_message_ps")
         return t("vaultSettings.billMessage.saved");
       if (k === "currency")
@@ -568,9 +569,13 @@ function previewPayload(p: Record<string, unknown> | null): string {
   // message or an internal setting key in the collapsed activity list.
   if (
     p.key === "bill_language" ||
+    (typeof p.key === "string" && p.key.startsWith("bill_language:")) ||
     (typeof p.key === "string" && p.key.startsWith("bill_message_"))
   ) {
-    const language = p.key === "bill_language" ? p.value : p.key.slice("bill_message_".length);
+    const language = p.key.startsWith("bill_message_")
+      ? p.key.slice("bill_message_".length)
+      : p.value;
+    if (language === "default") return t("vaultSettings.billCustomers.default");
     if (language === "en" || language === "fa" || language === "ps")
       return t(`settings.language.option.${language}`);
     if (language === "auto" || language === "ask")

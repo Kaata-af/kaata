@@ -110,6 +110,24 @@ test("bill language defaults to the app, supports fixed languages and defers ask
   }
 });
 
+test("a customer's language follows the recipient across bill preview and publication", () => {
+  const book = ledger([entry("one")]);
+  book.bill_language = "fa";
+  book.bill_messages = { ps: "مننه {name}", fa: "تشکر {name}" };
+  const pashto = { ...customer, bill_language: "ps" as const };
+  book.people = [pashto];
+  const settings = webBillSettings(book, pashto);
+  const locale = resolveBillLanguage(settings.language, "en");
+  assert.equal(locale, "ps");
+  assert.equal(settings.messages[locale], "مننه {name}");
+  const bill = buildWebBill(book, pashto.relationship_id, locale);
+  assert.equal(parseSharedLedger(JSON.parse(JSON.stringify(bill)))?.locale, "ps");
+  assert.equal(webBillSettings(book, customer).language, "fa");
+  const ask = webBillSettings(book, { ...customer, bill_language: "ask" });
+  assert.equal(resolveBillLanguage(ask.language, "en"), null);
+  assert.equal(book.bill_language, "fa");
+});
+
 test("the editor requires a nonblank template and counts Unicode characters", () => {
   for (const value of ["", " \n\t ", "\u0000", "bad\udc00", "🙂".repeat(1001)]) {
     assert.equal(validBillMessage(value), false);
@@ -232,6 +250,11 @@ test("publication requires a fresh authorized read of the exact preview and hono
   );
   assert.deepEqual(requests.splice(0), ["/v1/shared/capabilities", "/v1/sync/ledger"]);
   book.people[0] = { ...book.people[0], phone_e164: previousPhone };
+
+  book.people[0] = { ...book.people[0], bill_language: "fa" };
+  await assert.rejects(publish(), { message: "stale" });
+  assert.deepEqual(requests.splice(0), ["/v1/shared/capabilities", "/v1/sync/ledger"]);
+  delete book.people[0].bill_language;
 
   book.bill_messages = { en: "Updated while reviewing" };
   await assert.rejects(publish(), { message: "stale" });

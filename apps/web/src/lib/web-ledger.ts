@@ -17,10 +17,14 @@ import type { Lang } from "./language";
 import {
   billLanguages,
   canManageBills,
+  customerChangesCurrent,
+  isCustomerLanguage,
+  MAX_CUSTOMER_LANGUAGE_CHANGES,
   sameBillSettings,
   validBillMessage,
   webBillSettings,
-  type WebBillSettings,
+  type CustomerBillLanguage,
+  type WebBillSettingsUpdate,
 } from "./web-bill-settings";
 import {
   inventoryChange,
@@ -82,6 +86,7 @@ export type WebCustomerGroup = { id: string; name: string };
 export type WebPerson = {
   relationship_id: string;
   user_id: string;
+  bill_language?: CustomerBillLanguage;
   name: string;
   phone_e164: string | null;
   // Optional while the web and backend deployments roll out independently.
@@ -168,6 +173,7 @@ export type WebLedger = {
   customer_groups?: WebCustomerGroup[];
   bill_links_enabled?: boolean;
   can_manage_bill_settings?: boolean;
+  can_manage_customer_bill_languages?: boolean;
   bill_language?: BillLanguage;
   bill_messages?: Partial<Record<Lang, string>>;
 };
@@ -1250,12 +1256,19 @@ export async function updateWebCurrencies(
 
 export async function updateWebBillSettings(
   ledger: WebLedger,
-  input: WebBillSettings,
+  input: WebBillSettingsUpdate,
 ): Promise<void> {
-  if (!canManageBills(ledger))
+  const changes = input.customerChanges ?? [];
+  if (
+    !canManageBills(ledger) ||
+    (changes.length && ledger.can_manage_customer_bill_languages !== true)
+  )
     throw new WebLedgerError("Only owners and managers can change bills.", "permission_denied");
   if (
     typeof input.linksEnabled !== "boolean" ||
+    changes.length > MAX_CUSTOMER_LANGUAGE_CHANGES ||
+    new Set(changes.map(({ userID }) => userID)).size !== changes.length ||
+    changes.some(({ language }) => language !== "default" && !isCustomerLanguage(language)) ||
     !["auto", "ask", ...billLanguages].includes(input.language) ||
     billLanguages.some((lang) => {
       const value = input.messages[lang];
@@ -1265,10 +1278,15 @@ export async function updateWebBillSettings(
     throw new WebLedgerError("Check the bill language and message.", "invalid_bill_settings");
 
   const original = webBillSettings(ledger);
+  if (!customerChangesCurrent(ledger, changes))
+    throw new WebLedgerError("Bill settings changed. Refresh before saving.", "stale_bills");
   await write(ledger, { action: "bills", ...input }, "amend", (fresh) => {
     if (!canManageBills(fresh))
       throw new WebLedgerError("Only owners and managers can change bills.", "permission_denied");
-    if (!sameBillSettings(original, webBillSettings(fresh)))
+    if (
+      !sameBillSettings(original, webBillSettings(fresh)) ||
+      !customerChangesCurrent(fresh, changes)
+    )
       throw new WebLedgerError("Bill settings changed. Refresh before saving.", "stale_bills");
     const drafts: EventDraft[] = [];
     const set = (key: string, value: string) =>
@@ -1276,7 +1294,11 @@ export async function updateWebBillSettings(
     if (original.linksEnabled !== input.linksEnabled)
       set("share_bill_links", String(input.linksEnabled));
     if (original.language !== input.language) set("bill_language", input.language);
+    for (const { userID, previous, language } of changes) {
+      if (previous !== language) set(`bill_language:${userID}`, language);
+    }
     for (const lang of billLanguages) {
+      if (original.messages[lang] === input.messages[lang]) continue;
       const message = input.messages[lang].trim();
       const value = message === defaultBillTemplate(lang) ? "" : message;
       if (original.messages[lang] !== value) set(`bill_message_${lang}`, value);

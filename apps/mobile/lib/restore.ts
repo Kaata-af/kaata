@@ -105,7 +105,7 @@ export type Snapshot = {
   // snapshot cursor. Other private/client settings do not ride this field.
   enabled_currency_events?: LedgerEvent[];
   // Original signed bill settings. Older snapshots contain only the link switch.
-  // Resets and explicit OFF choices may predate the cursor.
+  // Customer overrides, resets and explicit OFF choices may predate the cursor.
   bill_link_events?: LedgerEvent[];
   // Signed per-contact defaults, including null resets. Read independently of
   // the snapshot cursor so a cached projection cannot lose newer preferences.
@@ -757,7 +757,16 @@ async function restoreFromSnapshotInner(
   ]);
   const billSettingEvents = (snapshot.bill_link_events ?? [])
     .map((ev) => mapPulledWireToEvent(ev as unknown as PulledWireEvent, snapshot.vault.id))
-    .filter((ev) => ev.event_type === "vault_setting_set" && billSettingKeys.has(ev.payload?.key));
+    .filter((ev) => {
+      if (ev.event_type !== "vault_setting_set") return false;
+      const key = ev.payload?.key;
+      return (
+        billSettingKeys.has(key) ||
+        (typeof key === "string" &&
+          /^bill_language:[A-Za-z0-9_-]{1,64}$/.test(key) &&
+          ["en", "fa", "ps", "ask", "default"].includes(ev.payload.value))
+      );
+    });
   const personCurrencyEvents = (snapshot.person_currency_events ?? [])
     .map((ev) => mapPulledWireToEvent(ev as unknown as PulledWireEvent, snapshot.vault.id))
     .filter((ev) => ev.event_type === "person_default_currency_set");

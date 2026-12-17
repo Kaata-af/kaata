@@ -22,6 +22,14 @@ func TestBillSettingsValidateAndProject(t *testing.T) {
 			t.Fatalf("language %q: %v", value, err)
 		}
 	}
+	for _, value := range []string{"default", "ask", "en", "fa", "ps"} {
+		for _, id := range []string{uuid.NewString(), "legacy_ID-12", strings.Repeat("a", 64)} {
+			e := settingEvent("book", "bill_language:"+id, value, HLC{})
+			if _, err := decodeVaultSetting(e.Payload); err != nil {
+				t.Fatalf("customer language %q: %v", value, err)
+			}
+		}
+	}
 	limit := strings.Repeat("🙂", 1000)
 	p := NewProjection()
 	full := settingEvent("book", "bill_message_ps", limit, HLC{})
@@ -34,6 +42,15 @@ func TestBillSettingsValidateAndProject(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"key":"bill_language","value":"fr"}`, `{"key":"bill_language","value":""}`,
+		`{"key":"bill_language","value":"default"}`,
+		`{"key":"bill_language:","value":"fa"}`,
+		`{"key":"bill_language:a:b","value":"fa"}`,
+		`{"key":"bill_language:a b","value":"fa"}`,
+		`{"key":"bill_language:` + strings.Repeat("a", 65) + `","value":"fa"}`,
+		`{"key":"bill_language:a","value":"auto"}`,
+		`{"key":"bill_language:a","value":"de"}`,
+		`{"key":"bill_language:a","value":null}`,
+		`{"key":"bill_language:a","value":"ask","value":"ps"}`,
 		`{"key":"bill_message_ps"}`, `{"key":"bill_message_ps","value":null}`,
 		`{"key":"bill_message_ps","value":false}`, `{"key":"bill_message_ps","value":"a\u0000b"}`,
 		`{"key":"bill_message_ps","value":"\ud800"}`, `{"key":"bill_message_ps","value":"\udfff"}`,
@@ -47,6 +64,41 @@ func TestBillSettingsValidateAndProject(t *testing.T) {
 	}
 	if len(p.VaultSettings) != 1 || p.VaultSettings["bill_message_ps"] != limit {
 		t.Fatal("an invalid write replaced the saved template")
+	}
+}
+
+func TestCustomerBillLanguageOverrides(t *testing.T) {
+	events := []LedgerEvent{
+		settingEvent("book", "bill_language", "fa", HLC{PMS: 8}),
+		settingEvent("book", "bill_language:one", "ps", HLC{PMS: 3}),
+		settingEvent("book", "bill_language:two", "ask", HLC{PMS: 4}),
+		settingEvent("book", "bill_language:three", "default", HLC{PMS: 6}),
+		settingEvent("book", "bill_language:three", "en", HLC{PMS: 5}),
+	}
+	p, err := ApplyEvents(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for relID, userID := range map[string]string{"a": "one", "b": "two", "c": "three", "d": "four"} {
+		p.Users[userID] = &UserProjection{ID: userID, DisplayName: userID}
+		p.Relationships[relID] = &RelationshipProjection{ID: relID, UserBID: userID}
+	}
+	view := WebLedger{VaultID: "book", DefaultEntryCurrency: "AFN"}
+	if err := populateWebLedger(&view, &p, events, map[string]bool{"a": true}); err != nil {
+		t.Fatal(err)
+	}
+	if view.BillLanguage != "fa" || len(view.People) != 4 ||
+		view.People[0].BillLanguage != "ps" || view.People[1].BillLanguage != "ask" ||
+		view.People[2].BillLanguage != "" || view.People[3].BillLanguage != "" {
+		t.Fatalf("mixed up customers or resurrected a reset preference: %+v", view)
+	}
+	limited := WebLedger{VaultID: "book", Visibility: &rolepolicy.Visibility{HideMembers: true}}
+	if err := populateLimitedLedger(&limited, &p, events, nil, "staff", "device"); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(limited)
+	if err != nil || len(limited.People) != 4 || strings.Contains(string(wire), "bill_language") {
+		t.Fatalf("restricted projection leaked bill languages: %s %v", wire, err)
 	}
 }
 
@@ -122,12 +174,19 @@ func TestBillSettingsSignedWebRecovery(t *testing.T) {
 		e.Payload = settingEvent(f.vaultID, key, value, HLC{}).Payload
 		return f.signed(t, e, f.key)
 	}
+	customer, relationship := uuid.NewString(), uuid.NewString()
 	bills := []PushEvent{
 		setting("share_bill_links", "false"), setting("bill_language", "fa"),
 		setting("bill_message_en", "Hello"), setting("bill_message_fa", "سلام\n{balances}"),
 		setting("bill_message_ps", "سلام"), setting("bill_message_en", ""),
+		setting("bill_language:legacy", "fa"), setting("bill_language:legacy", "default"),
+		setting("bill_language:"+customer, "en"),
 	}
-	batch := append(bills, setting("other", "private"))
+	// An offline customer may reach the server after their bill preference.
+	person := f.event(nil)
+	person.EventType, person.TargetID, person.RelationshipID = EventPersonAdded, &customer, &relationship
+	person.Payload = json.RawMessage(`{"user_id":"` + customer + `","name":"Customer","relationship_context":"peer"}`)
+	batch := append(bills, setting("other", "private"), f.signed(t, person, f.key))
 	handler := auth.RequireSession(testJWTSecret)(http.HandlerFunc(NewHandler(f.svc).Push))
 	push := func(events ...PushEvent) *PushResponse {
 		t.Helper()
@@ -155,17 +214,20 @@ func TestBillSettingsSignedWebRecovery(t *testing.T) {
 	wrong.TargetID = &f.deviceID
 	unsigned := setting("bill_message_fa", "")
 	unsigned.EventSigB64, unsigned.SignerDevicePubkeyB64 = nil, nil
+	unsignedCustomer := setting("bill_language:"+customer, "ps")
+	unsignedCustomer.EventSigB64, unsignedCustomer.SignerDevicePubkeyB64 = nil, nil
 	_, other, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	unbound := f.signed(t, setting("bill_language", "auto"), other)
-	if got := push(wrong, unsigned, unbound); len(got.Rejected) != 3 || len(got.Accepted) != 0 {
+	if got := push(wrong, unsigned, unbound, unsignedCustomer); len(got.Rejected) != 4 || len(got.Accepted) != 0 {
 		t.Fatalf("accepted unverifiable bill settings: %+v", got)
 	}
 	var audits int
 	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM vault_audit_log
-		WHERE vault_id=$1 AND actor_id=$2 AND kind='vault_settings_updated' AND payload - 'key' = '{}'::jsonb`,
+		WHERE vault_id=$1 AND actor_id=$2 AND kind='vault_settings_updated' AND payload - 'key' = '{}'::jsonb
+		  AND position(':' in payload->>'key') = 0`,
 		f.vaultID, f.accountID).Scan(&audits); err != nil || audits != len(bills) {
 		t.Fatalf("field-only audit count = %d, err = %v", audits, err)
 	}
@@ -174,6 +236,7 @@ func TestBillSettingsSignedWebRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !ledger.CanManageBillSettings || ledger.BillLanguage != "fa" || ledger.BillLinksEnabled || len(ledger.BillMessages) != 2 ||
+		!ledger.CanManageCustomerBillLanguages || len(ledger.People) != 1 || ledger.People[0].BillLanguage != "en" ||
 		ledger.BillMessages["fa"] != "سلام\n{balances}" || ledger.BillMessages["ps"] != "سلام" {
 		t.Fatalf("incorrect ledger after reset: %+v", ledger)
 	}
@@ -206,8 +269,8 @@ func TestBillSettingsManagerPermissions(t *testing.T) {
 		f.vaultID, manager).Scan(&device); err != nil {
 		t.Fatal(err)
 	}
-	setting := func() PushEvent {
-		ev := f.membershipEvent(EventVaultSettingSet, device, manager, f.vaultID, map[string]any{"key": "bill_language", "value": "ps"})
+	setting := func(key string) PushEvent {
+		ev := f.membershipEvent(EventVaultSettingSet, device, manager, f.vaultID, map[string]any{"key": key, "value": "ps"})
 		f.signEvent(t, &ev, private)
 		return ev
 	}
@@ -217,11 +280,11 @@ func TestBillSettingsManagerPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if view.CanManageBillSettings != want || view.BillLanguage != "ps" {
+		if view.CanManageBillSettings != want || view.CanManageCustomerBillLanguages != want || view.BillLanguage != "ps" {
 			t.Fatalf("expected can_manage_bill_settings=%t with read access, got %+v", want, view)
 		}
 	}
-	requireAccepted(t, f.pushAs(t, manager, setting()), 1)
+	requireAccepted(t, f.pushAs(t, manager, setting("bill_language"), setting("bill_language:customer")), 2)
 	checkEditAccess(true)
 	id := uuid.NewString()
 	if _, err := f.pool.Exec(ctx, `INSERT INTO vault_custom_roles(id,vault_id,name,base_role,permissions)
@@ -234,8 +297,8 @@ func TestBillSettingsManagerPermissions(t *testing.T) {
 	}
 	checkEditAccess(false)
 	for _, pusher := range []string{manager, f.ownerAcct} {
-		got := f.pushAs(t, pusher, setting())
-		if len(got.Rejected) != 1 || got.Rejected[0].Reason != "insufficient_role" {
+		got := f.pushAs(t, pusher, setting("bill_language"), setting("bill_language:customer"))
+		if len(got.Rejected) != 2 || got.Rejected[0].Reason != "insufficient_role" || got.Rejected[1].Reason != "insufficient_role" {
 			t.Fatalf("manager bypassed custom permission: %+v", got)
 		}
 	}

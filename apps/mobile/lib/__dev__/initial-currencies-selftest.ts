@@ -15,6 +15,7 @@ function fixture() {
   const sql = new Database(":memory:");
   sql.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE users(id TEXT PRIMARY KEY,phone_e164 TEXT,display_name TEXT,is_local_self INTEGER,created_at INTEGER,updated_at INTEGER);
+    CREATE TABLE relationships(vault_id TEXT,user_b_id TEXT,archived_at INTEGER);
     CREATE UNIQUE INDEX one_self ON users(is_local_self) WHERE is_local_self=1;
     CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE vaults(id TEXT PRIMARY KEY,name TEXT,currency TEXT,legacy_currency TEXT,default_entry_currency TEXT,created_at INTEGER,updated_at INTEGER,archived_at INTEGER,is_default INTEGER,account_id TEXT,registered_with_server_at INTEGER,vault_epoch INTEGER,hlc_logical INTEGER,hlc_wall_ms INTEGER,vault_trust_anchor_pubkey TEXT);
@@ -29,6 +30,7 @@ function fixture() {
     CREATE TABLE vault_credentials(vault_id TEXT,device_id TEXT,account_id TEXT,device_pubkey TEXT);
     CREATE TABLE revocation_list(vault_id TEXT,device_id TEXT,lifted_at INTEGER);`);
   let account: string | null = null;
+  let limited: string | null = null;
   let bindingVersion = 0;
   let cachedSelf: string | null = null;
   let cachedVault: string | null = null;
@@ -69,6 +71,7 @@ function fixture() {
   };
   const dbTx = {
     getDb: async () => tx,
+    isLimitedVault: (id: string) => id === limited,
     getInstallIdSync: () => "device",
     getAccountIdSync: () => account,
     getLocalSelfUserIdSync: () => cachedSelf,
@@ -306,6 +309,15 @@ function fixture() {
     billLinks,
     router,
     session,
+    limitVault: (id: string) => {
+      limited = id;
+    },
+    addCustomer: (vault: string, id: string, name = id, phone: string | null = null) => {
+      sql
+        .prepare("INSERT OR IGNORE INTO users(id,display_name,phone_e164) VALUES(?,?,?)")
+        .run(id, name, phone);
+      sql.prepare("INSERT INTO relationships VALUES(?,?,NULL)").run(vault, id);
+    },
     create: profile.createSelfProfile as typeof import("../db").createSelfProfile,
     count,
     values,
@@ -360,6 +372,7 @@ function currencyReader(dbTx: { getDb: () => Promise<unknown> }, historical: str
 async function main() {
   await billLinkSettings();
   await billMessageSettings();
+  await customerBillLanguages();
   await atomicCurrencySettings();
   await snapshotCurrencyRecovery();
   {
@@ -636,6 +649,87 @@ async function billMessageSettings() {
   }
 }
 
+async function customerBillLanguages() {
+  const f = fixture();
+  try {
+    await f.create("Owner", "Customer languages", null, "AFN");
+    const vault = (f.sql.prepare("SELECT id FROM vaults").get() as { id: string }).id;
+    const { getBillCustomers, getBillPreferences, changeBillLanguage, changeCustomerBillLanguage } =
+      f.billLinks;
+    const first = randomUUID();
+    const second = "legacy_b-2";
+    f.addCustomer(vault, first, "Sam", "+123");
+    f.addCustomer(vault, first);
+    f.addCustomer(vault, second, "Abid");
+    f.addCustomer("other", first);
+    f.addCustomer("other", "other-only");
+    f.sql.exec("INSERT INTO vaults(id) VALUES('other')");
+    f.sql.exec("INSERT INTO app_meta VALUES('share_lang_pref','ps')");
+    await f.billLinks.changeBillMessage(vault, "fa", "سلام");
+    assert.deepEqual(await getBillCustomers(vault), [
+      { id: second, name: "Abid", phone: null, language: "default" },
+      { id: first, name: "Sam", phone: "+123", language: "default" },
+    ]);
+    await changeCustomerBillLanguage(vault, first, "fa", { previous: "default" });
+    assert.equal((await getBillCustomers(vault))[0].id, first, "saved choices appear first on open");
+    assert.deepEqual(await getBillPreferences(vault, first), {
+      language: "fa",
+      messages: { fa: "سلام" },
+    });
+    assert.equal((await getBillPreferences(vault, second)).language, "ps");
+    assert.equal((await getBillPreferences("other", first)).language, "ps");
+    await changeBillLanguage(vault, "en");
+    await changeCustomerBillLanguage(vault, second, "ask");
+    assert.equal((await getBillPreferences(vault, first)).language, "fa");
+    assert.equal((await getBillPreferences(vault, second)).language, "ask");
+    assert.equal((await getBillPreferences(vault)).language, "en");
+    assert.deepEqual(
+      (await getBillCustomers(vault)).map((row) => row.language),
+      ["ask", "fa"],
+    );
+    await changeCustomerBillLanguage(vault, first, "default", { previous: "fa" });
+    assert.equal(f.values()[`bill_language:${first}`], "default");
+    assert.equal((await getBillPreferences(vault, first)).language, "en");
+    await changeBillLanguage(vault, "ask");
+    assert.equal((await getBillPreferences(vault, first)).language, "ask");
+    f.sql
+      .prepare("UPDATE vault_settings SET value='auto' WHERE key=?")
+      .run(`bill_language:${first}`);
+    assert.equal((await getBillPreferences(vault, first)).language, "ask");
+    const before = f.count("event_log");
+    for (const id of ["", "bad:key", "invalid\n", "x".repeat(65)])
+      await assert.rejects(changeCustomerBillLanguage(vault, id, "en"), /Invalid/);
+    await assert.rejects(changeCustomerBillLanguage(vault, first, "auto" as "en"), /Invalid/);
+    await assert.rejects(
+      changeCustomerBillLanguage(vault, "other-only", "fa"),
+      /bill_customer_missing/,
+    );
+    await assert.rejects(
+      changeCustomerBillLanguage(vault, second, "default", { previous: "en" }),
+      /bill_customer_language_changed/,
+    );
+    f.afterSigner(() => {
+      f.sql.prepare("UPDATE relationships SET archived_at=1 WHERE user_b_id=?").run(second);
+    });
+    await assert.rejects(changeCustomerBillLanguage(vault, second, "ps"), /bill_customer_missing/);
+    f.afterSigner(null);
+    assert.deepEqual(
+      (await getBillCustomers(vault)).map((row) => row.id),
+      [first],
+    );
+    f.limitVault(vault);
+    assert.deepEqual(await getBillCustomers(vault), []);
+    assert.deepEqual(await getBillPreferences(vault), { language: "auto", messages: {} });
+    assert.equal(await f.billLinks.getBillLinksEnabled(vault), false);
+    await assert.rejects(getBillPreferences(vault, first), /limited_vault/);
+    await assert.rejects(changeCustomerBillLanguage(vault, first, "en"), /limited_vault/);
+    assert.equal(f.count("event_log"), before, "stale or invalid edits cannot publish changes");
+  } finally {
+    f.sql.close();
+  }
+  console.log("PASS per-customer bill language, Kaata defaults, reset, stale edits and access");
+}
+
 async function billLinkSettings() {
   const f = fixture();
   try {
@@ -804,6 +898,7 @@ async function billLinkSettings() {
     try {
       await f.create("Owner", "Role check", null, "AFN");
       const vaultId = (f.sql.prepare("SELECT id FROM vaults").get() as { id: string }).id;
+      f.addCustomer(vaultId, "customer");
       await f.eventLog.appendVaultMemberAdded({
         targetVaultId: vaultId,
         accountId: "paired-account",
@@ -815,6 +910,8 @@ async function billLinkSettings() {
         await f.billLinks.changeBillLinksEnabled(vaultId, false);
         await f.billLinks.changeBillLanguage(vaultId, "fa");
         await f.billLinks.changeBillMessage(vaultId, "fa", "سلام");
+        await f.billLinks.changeCustomerBillLanguage(vaultId, "customer", "en");
+        assert.equal((await f.billLinks.getBillPreferences(vaultId, "customer")).language, "en");
         assert.deepEqual(await f.billLinks.getBillPreferences(vaultId), {
           language: "fa",
           messages: { fa: "سلام" },
@@ -835,6 +932,10 @@ async function billLinkSettings() {
         );
         await assert.rejects(
           f.billLinks.changeBillMessage(vaultId, "fa", "سلام"),
+          f.eventLog.RoleGateRejectionError,
+        );
+        await assert.rejects(
+          f.billLinks.changeCustomerBillLanguage(vaultId, "customer", "en"),
           f.eventLog.RoleGateRejectionError,
         );
         assert.deepEqual(await f.billLinks.getBillPreferences(vaultId), {
@@ -1124,6 +1225,11 @@ async function snapshotCurrencyRecovery() {
     await f.billLinks.changeBillMessage(vault.id, "fa", "سلام");
     await f.billLinks.changeBillMessage(vault.id, "ps", "سلامونه");
     await f.billLinks.changeBillMessage(vault.id, "en", "");
+    f.addCustomer(vault.id, "customer");
+    f.addCustomer(vault.id, "reset");
+    await f.billLinks.changeCustomerBillLanguage(vault.id, "customer", "ps");
+    await f.billLinks.changeCustomerBillLanguage(vault.id, "reset", "ask");
+    await f.billLinks.changeCustomerBillLanguage(vault.id, "reset", "default");
     const saved = f.sql.prepare("SELECT * FROM event_log ORDER BY author_seq").all() as any[];
     const wire = saved.map((row) => ({
       event_id: row.event_id,
@@ -1240,7 +1346,13 @@ async function snapshotCurrencyRecovery() {
       // An unrelated setting cannot use this narrowly scoped field, even if
       // it was correctly signed. The tail overlap is normal and idempotent.
       enabled_currency_events: [wire[2], wire[1]],
-      bill_link_events: [...wire.slice(3), wire[1], wire[0]],
+      bill_link_events: [
+        ...wire.slice(3),
+        wire[1],
+        wire[0],
+        { ...wire[3], payload: { key: "bill_language:malformed:key", value: "ps" } },
+        { ...wire[3], payload: { key: "bill_language:other", value: "auto" } },
+      ],
       events: [wire[2], wire[3]],
       snapshot_server_seq: 500,
       generated_at_ms: Date.now(),
@@ -1254,6 +1366,8 @@ async function snapshotCurrencyRecovery() {
       bill_message_en: "",
       bill_message_fa: "سلام",
       bill_message_ps: "سلامونه",
+      "bill_language:customer": "ps",
+      "bill_language:reset": "default",
     };
     assert.deepEqual(
       f.values(),
@@ -1271,6 +1385,8 @@ async function snapshotCurrencyRecovery() {
       "a fresh device recovers signed language, messages and resets",
     );
     assert.equal(cursor, 500, "the normal snapshot cursor still skips old history");
+    assert.equal((await f.billLinks.getBillPreferences(vault.id, "customer")).language, "ps");
+    assert.equal((await f.billLinks.getBillPreferences(vault.id, "reset")).language, "fa");
     assert.ok(
       received.every(
         (event) =>

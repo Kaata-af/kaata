@@ -15,6 +15,10 @@ Each tally can have four photos and one voice note. Recording stops at two minut
 
 ## WhatsApp bills
 
+In **Kaata settings → Bills → Language by customer**, owners and managers can choose English, Dari, Pashto or **Ask every time** for a customer. Choose **Kaata default** to follow the book’s language again. The preference follows that customer across currencies and devices within this Kaata.
+
+New bills and WhatsApp reminders use the chosen language and its saved message template. Names, notes and attached media stay as entered. Changing the setting leaves earlier bill links, the app interface and the language of invitations unchanged.
+
 When bill links are on, the sender can review how many photos and voice notes will be shared. Uploaded files on the bill’s tallies are included by default. Turn off attachments in that review to leave them out of just this bill. If files are waiting to upload or cannot be checked, retry or explicitly choose to continue without files.
 
 **Anyone with the link can see and keep the files.** Creating a bill makes a permanent copy of each included file. Removing the original from the Kaata later leaves issued bills unchanged. Forwarding the link also shares access. Recipients can open photos and play voice notes without an account or a Gold subscription.

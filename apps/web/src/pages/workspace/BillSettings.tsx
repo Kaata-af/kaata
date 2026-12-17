@@ -3,14 +3,18 @@ import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { BILL_MESSAGE_MAX, defaultBillTemplate, type BillLanguage } from "../../lib/mobile-domain";
 import {
+  customerChangesCurrent,
   resolveBillLanguage,
   sameBillSettings,
   validBillMessage,
   webBillSettings,
+  type CustomerLanguageChange,
   type WebBillSettings,
+  type WebBillSettingsUpdate,
 } from "../../lib/web-bill-settings";
 import type { WebLedger } from "../../lib/web-ledger";
 import { billLanguageOptions } from "./BillLanguageDialog";
+import { CustomerBillLanguages } from "./CustomerBillLanguages";
 import { whatsAppReminderBody } from "./whatsapp-message";
 
 const copy = {
@@ -22,6 +26,7 @@ const copy = {
     language: "Bill and reminder language",
     auto: "Use app language",
     ask: "Ask each time",
+    byCustomer: "Language by customer",
     edit: "Edit message in",
     message: "Default WhatsApp message",
     help: "Insert details below. Balances appear at the end if you leave them out.",
@@ -46,6 +51,7 @@ const copy = {
     language: "زبان بیل و یادآوری",
     auto: "زبان برنامه",
     ask: "هر بار بپرس",
+    byCustomer: "زبان هر مشتری",
     edit: "زبان پیام برای ویرایش",
     message: "پیام پیش‌فرض واتساپ",
     help: "جزئیات را از پایین بیفزایید. اگر بیلانس‌ها را نگذارید، در پایان پیام می‌آیند.",
@@ -70,6 +76,7 @@ const copy = {
     language: "د بل او یادونې ژبه",
     auto: "د اپلېکېشن ژبه",
     ask: "هر ځل وپوښته",
+    byCustomer: "د هر پېرېدونکي ژبه",
     edit: "د سمولو لپاره د پیغام ژبه",
     message: "د واټساپ اصلي پیغام",
     help: "لاندې معلومات ورزیات کړئ. که بیلانسونه پرېږدئ، د پیغام په پای کې راځي.",
@@ -99,11 +106,13 @@ export function BillSettings({
   ledger: WebLedger;
   disabled: boolean;
   saving: boolean;
-  onSave: (value: WebBillSettings) => Promise<void>;
+  onSave: (value: WebBillSettingsUpdate) => Promise<void>;
 }) {
   const { lang } = useI18n();
   const c = copy[lang];
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [customerChanges, setCustomerChanges] = useState<CustomerLanguageChange[]>([]);
+  const [showCustomers, setShowCustomers] = useState(false);
   const [notice, setNotice] = useState<"stale" | "saved" | "failed" | null>(null);
   const [editing, setEditing] = useState<Lang | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -130,7 +139,11 @@ export function BillSettings({
       balances: [{ currency: ledger.default_entry_currency, balance: 100000n }],
       template: message,
     });
-  const stale = notice === "stale" || (!!draft && !sameBillSettings(draft.base, saved));
+  const dirty = !!draft || customerChanges.length > 0;
+  const stale =
+    notice === "stale" ||
+    (!!draft && !sameBillSettings(draft.base, saved)) ||
+    !customerChangesCurrent(ledger, customerChanges);
   const blocked = disabled || stale || saving;
   const dir = lang === "en" ? "ltr" : "rtl";
 
@@ -158,11 +171,12 @@ export function BillSettings({
         className="mt-3 grid gap-3"
         onSubmit={async (event) => {
           event.preventDefault();
-          if (!draft || blocked || !Object.values(value.messages).every(validBillMessage)) return;
+          if (!dirty || blocked || !Object.values(value.messages).every(validBillMessage)) return;
           setNotice(null);
           try {
-            await onSave(value);
+            await onSave({ ...(draft ? value : saved), customerChanges });
             setDraft(null);
+            setCustomerChanges([]);
             setNotice("saved");
           } catch (error) {
             setNotice(
@@ -204,6 +218,27 @@ export function BillSettings({
             ]}
           />
         </label>
+        {ledger.can_manage_customer_bill_languages === true && (
+          <details
+            className="min-w-0 rounded-lg border border-neutral-200 p-3 text-xs"
+            onToggle={(event) => setShowCustomers(event.currentTarget.open)}
+          >
+            <summary className="cursor-pointer font-medium">{c.byCustomer}</summary>
+            {showCustomers && (
+              <CustomerBillLanguages
+                ledger={ledger}
+                disabled={blocked}
+                changes={customerChanges}
+                label={c.byCustomer}
+                ask={c.ask}
+                onChange={(next) => {
+                  setCustomerChanges(next);
+                  setNotice(null);
+                }}
+              />
+            )}
+          </details>
+        )}
         <div role="group" aria-label={c.edit} className="grid grid-cols-3 gap-2">
           <span className="col-span-3 text-xs font-medium">{c.edit}</span>
           {billLanguageOptions.map(({ value, label }) => (
@@ -289,6 +324,7 @@ export function BillSettings({
               className="workspace-inline-link justify-self-start"
               onClick={() => {
                 setDraft(null);
+                setCustomerChanges([]);
                 setNotice(null);
               }}
             >
@@ -309,8 +345,8 @@ export function BillSettings({
             )}
             <button
               type="submit"
-              className="workspace-button primary justify-self-end"
-              disabled={!draft || blocked || invalid}
+              className={`workspace-button primary justify-self-end${customerChanges.length ? " sticky bottom-0" : ""}`}
+              disabled={!dirty || blocked || invalid}
             >
               {saving ? c.saving : c.save}
             </button>

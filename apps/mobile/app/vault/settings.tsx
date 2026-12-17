@@ -34,6 +34,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ExportSheet } from "../../components/ExportSheet";
 import { BillMessageEditor } from "../../components/BillMessageEditor";
+import { CustomerBillLanguages } from "../../components/CustomerBillLanguages";
 import { OptionSheet } from "../../components/OptionSheet";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -79,9 +80,12 @@ import {
   changeBillLanguage,
   changeBillLinksEnabled,
   changeBillMessage,
+  changeCustomerBillLanguage,
   getBillLinksEnabled,
   getBillPreferences,
   type BillPreferences,
+  type BillCustomer,
+  type CustomerBillLanguage,
 } from "../../lib/bill-link-settings";
 import type { BillLanguage } from "../../lib/bill-template";
 import {
@@ -210,7 +214,7 @@ export default function VaultSettingsScreen() {
   const [savingName, setSavingName] = useState(false);
   const [savingCurrency, setSavingCurrency] = useState(false);
   const [billPreferences, setBillPreferences] = useState<BillPreferences | null>(null);
-  const [billEditor, setBillEditor] = useState<"language" | "message" | null>(null);
+  const [billEditor, setBillEditor] = useState<"language" | "customers" | "message" | null>(null);
   const [savingLanguage, setSavingLanguage] = useState(false);
   const languageSaving = useRef(false);
   const billLanguageOptions = [
@@ -221,6 +225,8 @@ export default function VaultSettingsScreen() {
     { key: "en", label: t("settings.language.option.en") },
   ] as const;
   const language = billPreferences?.language ?? "auto";
+  const languageLabel =
+    billLanguageOptions.find((option) => option.key === language)?.label ?? billLanguageOptions[0].label;
   const [billLinksEnabled, setBillLinksEnabled] = useState(true);
   const billLinksValue = useRef(true);
   const [savingBillLinks, setSavingBillLinks] = useState(false);
@@ -494,6 +500,16 @@ export default function VaultSettingsScreen() {
         setSavingLanguage(false);
       }
     }
+  }
+
+  async function saveCustomerLanguage(customer: BillCustomer, next: CustomerBillLanguage) {
+    const scope = billScope();
+    if (!scope || languageSaving.current) throw new Error("Bill settings unavailable");
+    await changeCustomerBillLanguage(vaultId, customer.id, next, {
+      ...scope,
+      previous: customer.language,
+    });
+    if (!scope.shouldContinue()) throw new Error("Bill settings changed scope");
   }
 
   async function saveBillMessage(lang: LocaleCode, value: string, previous: string) {
@@ -1177,8 +1193,17 @@ export default function VaultSettingsScreen() {
             label={t("settings.messageLang.label")}
             hint={t("settings.messageLang.hint")}
             hintLines={2}
-            trailing={billLanguageOptions.find((option) => option.key === language)?.label}
+            trailing={languageLabel}
             onPress={() => setBillEditor("language")}
+            disabled={billLinksDisabled}
+            isRTL={isRTL}
+          />
+          <NavRow
+            icon="people-outline"
+            label={t("vaultSettings.billCustomers.label")}
+            hint={t("vaultSettings.billCustomers.hint")}
+            hintLines={2}
+            onPress={() => setBillEditor("customers")}
             disabled={billLinksDisabled}
             isRTL={isRTL}
           />
@@ -1366,6 +1391,15 @@ export default function VaultSettingsScreen() {
         onDismiss={() => setBillEditor(null)}
         isRTL={isRTL}
       />
+      {billEditor === "customers" && !billLinksDisabled ? (
+        <CustomerBillLanguages
+          key={vaultId}
+          vaultId={vaultId}
+          defaultLabel={languageLabel}
+          onSave={saveCustomerLanguage}
+          onDismiss={() => setBillEditor(null)}
+        />
+      ) : null}
       {billEditor === "message" && billPreferences && !billLinksDisabled ? (
         <BillMessageEditor
           kaata={vault.name}

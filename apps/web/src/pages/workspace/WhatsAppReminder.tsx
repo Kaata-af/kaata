@@ -98,10 +98,11 @@ export function WhatsAppReminder(props: Props) {
     ledger.vault_id,
     ledger.name,
     person.relationship_id,
+    person.user_id,
     person.name,
     person.phone_e164,
     balances.map(({ currency, balance }) => [currency, balance.toString()]),
-    webBillSettings(ledger),
+    webBillSettings(ledger, person),
     canPreviewWebBill(person),
     lang,
     ready,
@@ -231,7 +232,7 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
           reviewed,
           controller.signal,
           person.phone_e164,
-          webBillSettings(editor.ledger),
+          webBillSettings(editor.ledger, person),
           attachments.media,
         );
         bill = { status: "ready", url };
@@ -303,7 +304,9 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
         aria-haspopup="dialog"
         aria-describedby={hint ? hintId : undefined}
         title={hint}
-        onClick={() => editReminder(resolveBillLanguage(ledger.bill_language, lang))}
+        onClick={() =>
+          editReminder(resolveBillLanguage(webBillSettings(ledger, person).language, lang))
+        }
       >
         <WhatsAppGlyph />
         {preparing ? c.preparing : c.button}

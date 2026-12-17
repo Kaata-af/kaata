@@ -221,6 +221,7 @@ let scopedMarkers: any[] | null = null;
 let preference = "en",
   preferenceReads = 0;
 let billMessages: Record<string, string> = {};
+let customerLanguage: string | undefined;
 let billLinksEnabled = true,
   billLinksReadGate: Promise<boolean> | null = null;
 const billLinksReads: { vault: string; account: string }[] = [];
@@ -592,9 +593,10 @@ const mocks: Record<string, any> = {
     },
   },
   "../../lib/bill-link-settings": {
-    getBillPreferences: async () => {
+    getBillPreferences: async (vault: string, customerId?: string) => {
       preferenceReads++;
-      return { language: preference, messages: { ...billMessages } };
+      const override = vault === "vault" && customerId === "person" ? customerLanguage : undefined;
+      return { language: override ?? preference, messages: { ...billMessages } };
     },
     getBillLinksEnabled: async (vault: string) => {
       billLinksReads.push({ vault, account: accountId });
@@ -881,6 +883,7 @@ function fixture(shared = false) {
   deleteEntryImpl = async () => {};
   preferenceReads = 0;
   billMessages = {};
+  customerLanguage = undefined;
   billLinksEnabled = true;
   billLinksReadGate = null;
   billLinksReads.length = 0;
@@ -2208,6 +2211,31 @@ async function sharedClosureReviewTests() {
 }
 
 async function whatsappEditorTests() {
+  for (const links of [true, false]) {
+    fixture();
+    preference = "ask";
+    customerLanguage = "ps";
+    billLinksEnabled = links;
+    billMessages = { ps: "سلام {name}", en: "Hello {name}" };
+    await flush();
+    pingButton().props.onPress();
+    await flush();
+    const share = shares[0];
+    assert.equal(share.args[3], "ps", "a saved customer language takes precedence over ask");
+    assert.equal(share.args[6].messageTemplate, billMessages.ps);
+    const edited = share.args[6].editMessage("سلام");
+    await flush();
+    const editor = find("WhatsAppMessageEditor")!.props;
+    assert.equal(editor.lang, "ps");
+    assert.equal(editor.includeBillLink, links);
+    if (links) customerLanguage = "fa";
+    editor.onConfirm("سلام");
+    assert.equal(await edited, links ? null : "سلام", "recheck the same customer before sending");
+    if (links) assert.equal(toasts.at(-1)?.[0], "share.edit.changed");
+    share.resolve(!links);
+    await flush();
+    unmount();
+  }
   for (const action of ["confirm", "cancel", "blur", "balance", "phone", "links", "language", "template"] as const) {
     fixture();
     preference = "fa";

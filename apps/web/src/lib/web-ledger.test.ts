@@ -324,6 +324,12 @@ test("browser keeps its signing identity across reopen and safely retries a lost
             ledger.bill_links_enabled = event.payload.value === "true";
           } else if (event.payload.key === "bill_language") {
             ledger.bill_language = event.payload.value;
+          } else if (event.payload.key.startsWith("bill_language:")) {
+            const userID = event.payload.key.slice("bill_language:".length);
+            const person = ledger.people.find((item) => item.user_id === userID);
+            assert.ok(person);
+            if (event.payload.value === "default") delete person.bill_language;
+            else person.bill_language = event.payload.value;
           } else if (/^bill_message_(en|fa|ps)$/.test(event.payload.key)) {
             const language = event.payload.key.slice(-2) as "en" | "fa" | "ps";
             ledger.bill_messages ??= {};
@@ -687,6 +693,52 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       messages: { ...currentBills.messages, ps: "" },
     });
     assert.deepEqual(ledger.bill_messages, { fa: "سلام از {kaata}" });
+    // A customer can override a Kaata that asks every time, including when
+    // their shared financial data is read-only. Older servers must opt in.
+    const saved = webBillSettings(ledger);
+    const customer = ledger.people[0];
+    const preference = {
+      userID: customer.user_id,
+      relationshipID: customer.relationship_id,
+      language: "ps",
+      previous: "default",
+    } as const;
+    const update = { ...saved, customerChanges: [preference] };
+    await assert.rejects(client.updateWebBillSettings(ledger, update), {
+      code: "permission_denied",
+    });
+    ledger.can_manage_customer_bill_languages = true;
+    const beforeLanguage = structuredClone(ledger);
+    const beforeCount = events.size;
+    await client.updateWebBillSettings(beforeLanguage, update);
+    assert.equal(events.size, beforeCount + 1);
+    assert.equal(webBillSettings(ledger, customer).language, "ps");
+    assert.deepEqual(webBillSettings(ledger), saved);
+    await assert.rejects(client.updateWebBillSettings(beforeLanguage, update), {
+      code: "stale_bills",
+    });
+    await assert.rejects(
+      client.updateWebBillSettings(ledger, {
+        ...saved,
+        customerChanges: [{ ...preference, userID: "another" }],
+      }),
+      { code: "stale_bills" },
+    );
+    await assert.rejects(
+      client.updateWebBillSettings(ledger, {
+        ...saved,
+        customerChanges: [{ ...preference, language: "auto" as "ps" }],
+      }),
+      { code: "invalid_bill_settings" },
+    );
+    await client.updateWebBillSettings(ledger, {
+      ...saved,
+      customerChanges: [{ ...preference, previous: "ps", language: "default" }],
+    });
+    assert.equal(events.size, beforeCount + 2);
+    assert.equal(customer.bill_language, undefined);
+    assert.equal(webBillSettings(ledger, customer).language, "ask");
+    delete ledger.can_manage_customer_bill_languages;
     delete ledger.can_manage_bill_settings;
     const originalCurrencies = structuredClone(ledger);
     await client.updateWebCurrencies(originalCurrencies, currencyChange);
