@@ -22,6 +22,7 @@ let keyboardDismissals = 0;
 let deviceFallback = true;
 let settingsOpened = 0;
 let backHandler: (() => boolean) | null = null;
+let protectScreen = false;
 const platform = { OS: "android" };
 const privacy = () =>
   !state.initialized || state.locked || (state.enabled && state.appState !== "active");
@@ -90,7 +91,11 @@ const { AppLockGate } = compileUI("../../components/AppLockGate", {
     useAppLockPrivacy: privacy,
     getAppLockPrivacy: privacy,
   },
-  "../lib/app-lock-screen-privacy": { useAppLockScreenPrivacy: () => {} },
+  "../lib/app-lock-screen-privacy": {
+    useAppLockScreenPrivacy: (enabled: boolean) => {
+      protectScreen = enabled;
+    },
+  },
   "../lib/colors": {
     colors: {
       bgDefault: "white",
@@ -148,6 +153,7 @@ assert.equal(splashHides, 0, "An unresolved switch leaves the boot splash alone"
 state = { ...state, initialized: true, locked: false };
 render();
 assert.equal(cover(), undefined);
+assert.equal(protectScreen, false, "A disabled App Lock leaves screenshots available");
 assert.equal(backHandler, null);
 assert.equal(content().props.pointerEvents, "auto");
 assert.equal(unlocks, 0, "An explicit opt-out never prompts");
@@ -180,6 +186,7 @@ platform.OS = "android";
 state = { ...state, enabled: true, locked: true, appState: "active" };
 render();
 assertLaunchCover();
+assert.equal(protectScreen, true, "A locked Android window uses capture protection");
 assert.equal(unlocks, 1, "Prompt on the protected commit before waiting for native layout");
 assert.equal(splashHides, 0, "Keep the native splash until the opaque cover has layout");
 cover()!.props.onLayout();
@@ -209,6 +216,7 @@ assert.equal(unlocks, 2, "The native prompt's inactive/active cycle cannot reope
 
 state = { ...state, appState: "background", needsUnlockAction: false };
 render();
+assert.equal(protectScreen, true, "Backgrounding keeps capture protection on");
 state = { ...state, appState: "active", foregroundVersion: 1 };
 render();
 assertLaunchCover();
@@ -218,15 +226,18 @@ assert.equal(splashHides, 1, "Resuming does not repeat cold-start work");
 state = { ...state, locked: false };
 render();
 assert.equal(cover(), undefined);
+assert.equal(protectScreen, false, "Unlocking Android re-enables screenshots");
 assert.equal(content().props.children, draft);
 staleUnlock();
 assert.equal(unlocks, 3, "A queued locked-screen action cannot authenticate an unlocked app");
 state = { ...state, appState: "inactive" };
 render();
 assertLaunchCover();
+assert.equal(protectScreen, true, "The Android privacy cover protects an inactive window");
 state = { ...state, appState: "active" };
 render();
 assert.equal(cover(), undefined);
+assert.equal(protectScreen, false, "Returning to an unlocked Android window re-enables capture");
 assert.equal(unlocks, 3, "Brief interruptions cover content without falsely relocking");
 
 state = { ...state, initialized: false, locked: true, error: "storage" };
@@ -305,6 +316,7 @@ assert.ok(cover(), "A quick Home/return never dismisses the privacy cover");
 state = { ...state, appState: "active", locked: false, needsUnlockAction: false };
 render();
 assert.equal(cover(), undefined);
+assert.equal(protectScreen, true, "iOS keeps preview-only protection enabled after unlocking");
 assert.equal(content().props.pointerEvents, "auto");
 assert.equal(content().props.children, draft);
 passcodePress();

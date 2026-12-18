@@ -98,11 +98,11 @@ elsewhere retain their existing static appearance.
 
 ## Screen privacy and native configuration
 
-While enabled, Android's native secure-window flag blocks screenshots,
-recordings and recent-app previews, including when the app is unlocked. The
-App lock setting explains this behavior. iOS uses app-switcher privacy
-protection while preserving normal screenshots of the unlocked app. These
-protections do not request photo-library permissions.
+Android allows screenshots and recordings while Kaata is unlocked and in the
+foreground. With App Lock enabled, Kaata applies the native secure-window flag
+while locked or inactive. iOS uses app-switcher privacy protection while
+preserving normal screenshots of the unlocked app. These protections do not
+request photo-library permissions.
 
 SDK 58 uses `expo-local-authentication` and `expo-screen-capture`. The Expo config
 includes the authentication plugin and localized `NSFaceIDUsageDescription`.

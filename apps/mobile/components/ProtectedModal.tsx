@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import { useEffect, useRef } from "react";
 import { Modal as NativeModal, Platform } from "react-native";
 import { getAppLockPrivacy, useAppLockPrivacy } from "../lib/app-lock-privacy";
+import { getAndroidCaptureBlocked, useAndroidCaptureBlocked } from "../lib/app-lock-screen-privacy";
 import { PageSheetFrame, type SheetMode } from "./PageSheet";
 
 type ShowEvent = Parameters<NonNullable<ComponentProps<typeof NativeModal>["onShow"]>>[0];
@@ -10,12 +11,15 @@ type Props =
   | (NativeProps & { sheet?: never })
   | (Omit<NativeProps, "onRequestClose"> & { sheet: SheetMode; onRequestClose: () => void });
 
+const blockedNow = () => getAppLockPrivacy() || getAndroidCaptureBlocked();
+
 /** Preserve sheet owners/drafts, but never expose their contents while locked.
  * iOS retains an existing presentation underneath the full-window lock cover:
  * rapidly dismissing/re-presenting UIKit controllers can lose the sheet. */
 export function ProtectedModal(props: Props) {
   const { sheet, ...nativeProps } = props;
-  const blocked = useAppLockPrivacy();
+  const captureBlocked = useAndroidCaptureBlocked();
+  const blocked = useAppLockPrivacy() || captureBlocked;
   const requestedVisible = props.visible !== false;
   const ios = Platform.OS === "ios";
   const mounted = useRef(true);
@@ -31,8 +35,9 @@ export function ProtectedModal(props: Props) {
     showed: false,
     pendingShow: null as { event: ShowEvent; nativeVersion: number } | null,
   });
-  // A newly requested sheet must still wait for authentication. Only a native
-  // presentation that was already allowed through can remain open on iOS.
+  // Android dialogs inherit the activity's secure flag when created. Wait
+  // until release before restoring them. iOS keeps existing sheets underneath
+  // the lock cover to preserve the native presentation.
   const nativeVisible =
     requestedVisible && (!blocked || (ios && presentation.current.nativeVisible));
   const nativeChanged = presentation.current.nativeVisible !== nativeVisible;
@@ -57,7 +62,7 @@ export function ProtectedModal(props: Props) {
     };
   const { version, nativeVersion } = presentation.current;
   const current = () =>
-    mounted.current && presentation.current.version === version && !getAppLockPrivacy();
+    mounted.current && presentation.current.version === version && !blockedNow();
   if (!ios && blocked && requestedVisible) privacyDismissPending.current = true;
 
   useEffect(() => {
@@ -72,7 +77,7 @@ export function ProtectedModal(props: Props) {
     if (
       !mounted.current ||
       blocked ||
-      getAppLockPrivacy() ||
+      blockedNow() ||
       !nativeVisible ||
       !requestedVisible ||
       !pending ||
@@ -117,7 +122,7 @@ export function ProtectedModal(props: Props) {
           state.showed
         )
           return;
-        if (state.blocked || getAppLockPrivacy()) {
+        if (state.blocked || blockedNow()) {
           state.pendingShow = { event, nativeVersion };
           return;
         }

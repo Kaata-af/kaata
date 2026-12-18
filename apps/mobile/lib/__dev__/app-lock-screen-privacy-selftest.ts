@@ -6,6 +6,7 @@ function fixture(platform: string) {
   const calls: string[] = [];
   let imports = 0;
   let prevent: () => Promise<void> = async () => {};
+  let allow: () => Promise<void> = async () => {};
   let iosEnable: () => Promise<void> = async () => {};
   const capture = {
     preventScreenCaptureAsync: async (key: string) => {
@@ -16,6 +17,7 @@ function fixture(platform: string) {
     allowScreenCaptureAsync: async (key: string) => {
       assert.equal(key, "kaata-app-lock");
       calls.push("allow");
+      await allow();
     },
     enableAppSwitcherProtectionAsync: async (blur: number) => {
       assert.equal(blur, 1);
@@ -45,6 +47,9 @@ function fixture(platform: string) {
     setPrevent(fn: typeof prevent) {
       prevent = fn;
     },
+    setAllow(fn: typeof allow) {
+      allow = fn;
+    },
     setIOSEnable(fn: typeof iosEnable) {
       iosEnable = fn;
     },
@@ -57,12 +62,19 @@ async function main() {
   assert.equal(android.imports, 0, "An explicit opt-out does not load native capture protection");
   const pending = deferred<void>();
   android.setPrevent(() => pending.promise);
+  const releasing = deferred<void>();
+  android.setAllow(() => releasing.promise);
   const on = android.api.setAppLockScreenPrivacy(true);
   await settleUI();
   assert.deepEqual(android.calls, ["prevent"]);
   const off = android.api.setAppLockScreenPrivacy(false);
   pending.resolve();
+  await settleUI();
+  assert.deepEqual(android.calls, ["prevent", "allow"]);
+  assert.equal(android.api.getAndroidCaptureBlocked(), true, "Dialogs wait for the native release");
+  releasing.resolve();
   await Promise.all([on, off]);
+  assert.equal(android.api.getAndroidCaptureBlocked(), false);
   assert.deepEqual(android.calls, ["prevent", "allow"], "Slow enable cannot outlive later disable");
 
   const ios = fixture("ios");
@@ -100,9 +112,9 @@ async function main() {
   lifecycle.setPrevent(async () => {
     if (failures-- > 0) throw Error("Activity unavailable");
   });
-  const render = (state: string) =>
+  const render = (state: string, protectedScreen = true) =>
     lifecycle.hooks.render(() => {
-      lifecycle.api.useAppLockScreenPrivacy(true, state);
+      lifecycle.api.useAppLockScreenPrivacy(protectedScreen, state);
       return { type: "View", props: {} };
     });
   render("background");
@@ -122,9 +134,15 @@ async function main() {
     ["prevent", "prevent"],
     "An interruption never disables protection",
   );
-  lifecycle.hooks.unmount();
+  render("active", false);
   await settleUI();
   assert.deepEqual(lifecycle.calls, ["prevent", "prevent", "allow"]);
+  render("background");
+  await settleUI();
+  assert.deepEqual(lifecycle.calls, ["prevent", "prevent", "allow", "prevent"]);
+  lifecycle.hooks.unmount();
+  await settleUI();
+  assert.deepEqual(lifecycle.calls, ["prevent", "prevent", "allow", "prevent", "allow"]);
   console.log(
     "PASS app lock capture privacy: no native work while off, serialized enable/disable, iOS preview-only protection, foreground failure recovery and unmount cleanup",
   );

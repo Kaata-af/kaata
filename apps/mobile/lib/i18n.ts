@@ -1196,8 +1196,7 @@ const en = {
   "settings.appLock.fallbackHint": "Your phone passcode is also available as a backup.",
   "settings.appLock.legacyHint":
     "Unlocks with your fingerprint. If fingerprints stop working, add one in your phone’s security settings using your phone PIN.",
-  "settings.appLock.androidPrivacyHint":
-    "While app lock is on, screenshots, recordings, and recent-app previews are hidden for privacy.",
+  "settings.appLock.androidPrivacyHint": "Screenshots are available while Kaata is unlocked.",
   "settings.appLock.capability.unknown": "Checking fingerprint and Face ID support…",
   "settings.appLock.capability.no_hardware": "This phone has no supported biometric sensor.",
   "settings.appLock.capability.not_enrolled":
@@ -4215,8 +4214,7 @@ const fa: Partial<Record<Key, string>> = {
   "settings.appLock.fallbackHint": "رمز تلفن نیز برای باز کردن قفل قابل استفاده است.",
   "settings.appLock.legacyHint":
     "قفل با اثر انگشت باز می‌شود. اگر اثر انگشت کار نکرد، با استفاده از رمز تلفن، در تنظیمات امنیتی تلفن یک اثر انگشت اضافه کنید.",
-  "settings.appLock.androidPrivacyHint":
-    "وقتی قفل برنامه روشن باشد، گرفتن عکس یا ویدیوی صفحه و پیش‌نمایش برنامه در بخش برنامه‌های اخیر برای حفظ حریم خصوصی مسدود می‌شود.",
+  "settings.appLock.androidPrivacyHint": "وقتی قفل کاته باز است، می‌توانید از صفحه عکس بگیرید.",
   "settings.appLock.capability.unknown": "در حال بررسی اثر انگشت و شناسایی چهره…",
   "settings.appLock.capability.no_hardware": "این تلفن حسگر پشتیبانی‌شدهٔ اثر انگشت یا چهره ندارد.",
   "settings.appLock.capability.not_enrolled":
@@ -6244,8 +6242,7 @@ const ps: Record<Key, string> = {
   "settings.appLock.fallbackHint": "د ټیلیفون پټ کوډ هم د قلف خلاصولو لپاره کارولی شئ.",
   "settings.appLock.legacyHint":
     "قلف د ګوتې په نښه خلاصېږي. که د ګوتې نښه کار ونه کړي، د ټیلیفون په امنیتي تنظیماتو کې د خپل پټ کوډ په وسیله د ګوتې نښه ورزیاته کړئ.",
-  "settings.appLock.androidPrivacyHint":
-    "کله چې د اپ قلف فعال وي، د محرمیت لپاره د پردې انځور، ثبتول او د وروستیو اپونو مخکتنې پټېږي.",
+  "settings.appLock.androidPrivacyHint": "کله چې د کاته قلف خلاص وي، د پردې انځور اخیستلای شئ.",
   "settings.appLock.capability.unknown": "د ګوتې نښې او د مخ پېژندنې ملاتړ کتل کېږي…",
   "settings.appLock.capability.no_hardware":
     "دا ټیلیفون د ګوتې نښې یا د مخ پېژندنې مناسب حسګر نه لري.",

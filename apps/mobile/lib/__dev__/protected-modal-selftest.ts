@@ -5,6 +5,7 @@ import ts from "typescript";
 import { compileUI, jsx, uiHooks } from "./ui-fixture";
 
 let privateUIBlocked = false;
+let captureBlocked = false;
 const hooks = uiHooks();
 const { ProtectedModal } = compileUI("../../components/ProtectedModal", {
   react: hooks.react,
@@ -14,6 +15,10 @@ const { ProtectedModal } = compileUI("../../components/ProtectedModal", {
   "../lib/app-lock-privacy": {
     useAppLockPrivacy: () => privateUIBlocked,
     getAppLockPrivacy: () => privateUIBlocked,
+  },
+  "../lib/app-lock-screen-privacy": {
+    useAndroidCaptureBlocked: () => captureBlocked,
+    getAndroidCaptureBlocked: () => captureBlocked,
   },
 });
 
@@ -69,6 +74,15 @@ assert.equal(owner.draft, "unsaved controlled note");
 // Native dismissal may complete just after authentication succeeds. It is
 // still the privacy-driven dismissal, not a user request to discard the sheet.
 privateUIBlocked = false;
+captureBlocked = true;
+const waitingForCapture = render();
+assert.equal(
+  waitingForCapture.props.visible,
+  false,
+  "A restored dialog waits for FLAG_SECURE to clear",
+);
+assert.equal(waitingForCapture.props.children, null);
+captureBlocked = false;
 const restored = render();
 blocked.props.onDismiss();
 assert.equal(dismissed, 0);
@@ -119,6 +133,10 @@ function iosFixture(initialBlocked = false, platform = "ios") {
     "../lib/app-lock-privacy": {
       useAppLockPrivacy: () => blocked,
       getAppLockPrivacy: () => blocked,
+    },
+    "../lib/app-lock-screen-privacy": {
+      useAndroidCaptureBlocked: () => false,
+      getAndroidCaptureBlocked: () => false,
     },
   });
   return {

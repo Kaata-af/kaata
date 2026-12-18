@@ -54,7 +54,10 @@ export function AppLockGate({ children }: PropsWithChildren) {
   const [setupFailed, setSetupFailed] = useState(false);
   const automaticAttempt = useRef<number | null>(null);
   const mounted = useRef(true);
-  useAppLockScreenPrivacy(state.initialized && state.enabled, state.appState);
+  // Android's secure window blocks foreground screenshots as well as previews.
+  const protectScreen =
+    state.initialized && state.enabled && (Platform.OS !== "android" || blocked);
+  useAppLockScreenPrivacy(protectScreen, state.appState);
 
   useLayoutEffect(() => {
     mounted.current = true;
