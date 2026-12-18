@@ -1,6 +1,6 @@
 import { AreaChart, BarChart, type CustomTooltipProps } from "@tremor/react";
-import type { ReactNode } from "react";
-import type { Stats } from "./api";
+import { memo, type ReactNode } from "react";
+import type { ActivityStats, Stats } from "./api";
 import { fmtExactDateTime } from "./dates";
 import {
   busiestHours,
@@ -24,7 +24,7 @@ function rangeLabel(points: number, view: ActivityView): string {
 }
 
 export function ActivityInsights(props: {
-  stats: Stats | undefined;
+  stats: ActivityStats | undefined;
   view: ActivityView;
   range: number;
   pending: boolean;
@@ -52,16 +52,16 @@ export function ActivityInsights(props: {
       }
       action={
         <div
-          className="inline-flex max-w-full flex-wrap rounded-lg border border-brand-border bg-brand-ivory p-1"
+          className="grid grid-cols-2 rounded-lg border border-brand-border bg-brand-ivory p-1 sm:inline-flex"
           role="group"
           aria-label="Activity view"
         >
           {(
             [
-              ["hour", "Hourly"],
               ["day", "Daily"],
-              ["profile", "Busy hours"],
               ["compare", "Compare days"],
+              ["hour", "Hourly"],
+              ["profile", "Busy hours"],
             ] as const
           ).map(([view, label]) => (
             <Choice key={view} selected={props.view === view} onClick={() => props.onView(view)}>
@@ -109,9 +109,15 @@ export function ActivityInsights(props: {
               ))}
             </div>
           </div>
+          {props.error && props.stats && (
+            <ErrorCard
+              message="Refresh failed. Showing the last successful chart for this range."
+              onRetry={props.onRetry}
+            />
+          )}
           {props.pending ? (
             <div className="h-56 animate-pulse rounded-lg bg-brand-faint sm:h-64" />
-          ) : props.error || !props.stats ? (
+          ) : !props.stats ? (
             <ErrorCard message="The activity chart couldn't be loaded." onRetry={props.onRetry} />
           ) : props.view === "day" ? (
             props.dailyChart
@@ -145,7 +151,13 @@ function hourRange(hour: number): string {
   return `${String(hour).padStart(2, "0")}:00–${String((hour + 1) % 24).padStart(2, "0")}:00`;
 }
 
-function HourlyChart({ stats, profile }: { stats: Stats; profile: boolean }) {
+const HourlyChart = memo(function HourlyChart({
+  stats,
+  profile,
+}: {
+  stats: ActivityStats;
+  profile: boolean;
+}) {
   const timeline = hourlyTimeline(stats);
   const byHour = hourlyProfile(timeline);
   const showRecognizedDevices = hasRecognizedDeviceCounts(stats.series);
@@ -252,7 +264,7 @@ function HourlyChart({ stats, profile }: { stats: Stats; profile: boolean }) {
       </p>
     </div>
   );
-}
+});
 
 function Peak(props: { label: string; peak: HourlyPeak | null; unit: string }) {
   return (

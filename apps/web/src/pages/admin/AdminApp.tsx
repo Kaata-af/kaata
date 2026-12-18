@@ -21,24 +21,32 @@ import {
   QueryClientProvider,
   useQueryClient,
 } from "@tanstack/react-query";
-import { formatDistanceToNowStrict, parseISO } from "date-fns";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { BrandLogo } from "../../components/BrandLogo";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
-import { Acquisition } from "./Acquisition";
-import { AdminTokenContext, AuthError, TOKEN_KEY, useStats } from "./api";
-import { Campaigns } from "./Campaigns";
-import { fmtDateTime, msUntilReportingMidnight, reportingDay } from "./dates";
+import { AdminTokenContext, AuthError, retryAdminRead, TOKEN_KEY } from "./api";
+import { msUntilReportingMidnight, reportingDay } from "./dates";
+import { Freshness } from "./Freshness";
 import { AdminIcon } from "./icons";
-import { Outreach } from "./Outreach";
 import { Overview } from "./Overview";
-import { Retention } from "./Retention";
-import { SponsorAnalytics } from "./SponsorAnalytics";
-import { Sponsorships } from "./Sponsorships";
-import { SponsorProposals } from "./SponsorProposals";
 import { useAdminLive } from "./useAdminLive";
-import { Users } from "./Users";
+
+// Keep the other sections out of the initial activity download.
+const Acquisition = lazy(() => import("./Acquisition").then((m) => ({ default: m.Acquisition })));
+const Campaigns = lazy(() => import("./Campaigns").then((m) => ({ default: m.Campaigns })));
+const Sponsorships = lazy(() =>
+  import("./Sponsorships").then((m) => ({ default: m.Sponsorships })),
+);
+const SponsorAnalytics = lazy(() =>
+  import("./SponsorAnalytics").then((m) => ({ default: m.SponsorAnalytics })),
+);
+const SponsorProposals = lazy(() =>
+  import("./SponsorProposals").then((m) => ({ default: m.SponsorProposals })),
+);
+const Retention = lazy(() => import("./Retention").then((m) => ({ default: m.Retention })));
+const Users = lazy(() => import("./Users").then((m) => ({ default: m.Users })));
+const Outreach = lazy(() => import("./Outreach").then((m) => ({ default: m.Outreach })));
 
 const SECTIONS = [
   { id: "overview", label: "Overview", component: Overview },
@@ -66,11 +74,6 @@ export function AdminApp() {
   // the key and drop back to the prompt (same UX as the old dashboard). A ref
   // keeps the handler stable while the client lives for the app's lifetime.
   const signOutRef = useRef<(msg: string | null) => void>(() => {});
-  signOutRef.current = (msg) => {
-    localStorage.removeItem(TOKEN_KEY);
-    setToken("");
-    setAuthError(msg);
-  };
   const [client] = useState(
     () =>
       new QueryClient({
@@ -88,12 +91,17 @@ export function AdminApp() {
           queries: {
             staleTime: 30_000,
             refetchInterval: 60_000,
-            // A wrong key will stay wrong — don't retry 401s.
-            retry: (count, err) => !(err instanceof AuthError) && count < 2,
+            retry: retryAdminRead,
           },
         },
       }),
   );
+  signOutRef.current = (msg) => {
+    localStorage.removeItem(TOKEN_KEY);
+    client.clear();
+    setToken("");
+    setAuthError(msg);
+  };
 
   if (!token) {
     return (
@@ -325,7 +333,16 @@ function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: ()
           tabIndex={-1}
           className="mx-auto min-w-0 w-full max-w-[1200px] px-4 py-6 outline-none sm:px-8 sm:py-10"
         >
-          <Active />
+          <Suspense
+            key={section}
+            fallback={
+              <p className="text-sm text-brand-muted" role="status">
+                Loading report…
+              </p>
+            }
+          >
+            <Active />
+          </Suspense>
           <footer className="mt-10 border-t border-neutral-200 pt-4">
             <Freshness />
           </footer>
@@ -350,46 +367,6 @@ function LiveStatus({ state }: { state: ReturnType<typeof useAdminLive> }) {
       <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-emerald-500" : "bg-neutral-300"}`} />
       {live ? "Live" : state === "connecting" ? "Connecting" : "Polling"}
     </span>
-  );
-}
-
-// "Updated 2m ago" from the stats response's server-side generated_at.
-// react-query refetches every 60s; a 30s local tick keeps the label honest
-// between refetches without re-rendering the whole app.
-function Freshness() {
-  const stats = useStats();
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const id = setInterval(() => setTick((t) => t + 1), 30_000);
-    return () => clearInterval(id);
-  }, []);
-  if (!stats.data?.generated_at) {
-    return (
-      <span className="text-xs text-neutral-500">{stats.isError ? "Offline" : "Updating…"}</span>
-    );
-  }
-  let label: string;
-  try {
-    label = `Updated ${formatDistanceToNowStrict(parseISO(stats.data.generated_at))} ago`;
-  } catch {
-    label = "Updated —";
-  }
-  return (
-    <>
-      <span
-        className={`text-xs ${stats.isError ? "text-amber-700" : "text-neutral-500"}`}
-        title="Refreshes on live updates, every 60s, and at Kabul midnight"
-      >
-        {stats.isError ? "Connection issue · " : ""}
-        {label} · {fmtDateTime(stats.data.generated_at)}
-      </span>
-      <span className="ml-2 text-xs text-neutral-400">· Kabul time (UTC+04:30)</span>
-      {stats.data.activity_timezone_since ? (
-        <p className="mt-2 text-xs leading-5 text-neutral-400">
-          Charts and cohorts before {stats.data.activity_timezone_since} use UTC day boundaries.
-        </p>
-      ) : null}
-    </>
   );
 }
 

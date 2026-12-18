@@ -1,8 +1,9 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { test } from "node:test";
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
   createAdminLive,
+  liveRefreshDelay,
   refreshAdminQueries,
   type AdminLiveSocket,
   type AdminLiveState,
@@ -82,6 +83,7 @@ function harness(
   overrides: {
     fetch?: (request: TicketRequest, count: number) => Promise<TicketResponse>;
     invalidate?: () => Promise<unknown>;
+    refreshDelay?: () => number;
     random?: () => number;
     backendUrl?: string;
   } = {},
@@ -95,6 +97,7 @@ function harness(
   let unauthorized = 0;
   const controller = createAdminLive({
     token: SECRET,
+    refreshDelay: overrides.refreshDelay,
     backendUrl: overrides.backendUrl ?? "https://api.example.test",
     onState: (state) => states.push(state),
     onUnauthorized: () => {
@@ -159,7 +162,7 @@ test("ticket uses the authorization header; WebSocket uses only an encoded ephem
   h.sockets[0].emit("ready");
   await h.clock.advance(0);
   assert.equal(h.states.at(-1), "live");
-  assert.equal(h.refreshes, 1);
+  assert.equal(h.refreshes, 0, "the first connection must not repeat the initial dashboard load");
   h.controller.stop();
 });
 
@@ -183,14 +186,51 @@ test("a notification burst refreshes once at its leading deadline, without conti
   for (let index = 0; index < 25; index++) h.sockets[0].emit("invalidate");
   await h.clock.advance(400);
   h.sockets[0].emit("invalidate");
-  await h.clock.advance(599);
-  assert.equal(h.refreshes, 1);
+  await h.clock.advance(4_599);
+  assert.equal(h.refreshes, 0);
   await h.clock.advance(1);
-  assert.equal(h.refreshes, 2);
+  assert.equal(h.refreshes, 1);
   h.sockets[0].emit("invalidate");
-  await h.clock.advance(1_000);
-  assert.equal(h.refreshes, 3);
+  await h.clock.advance(5_000);
+  assert.equal(h.refreshes, 2);
   h.controller.stop();
+});
+
+test("live refresh reuses recent heavy reports and honors a change to a faster view", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } });
+  const now = Date.now();
+  const watch = (kind: string) =>
+    new QueryObserver(client, {
+      queryKey: ["admin", kind, "test"],
+      initialData: 1,
+      initialDataUpdatedAt: now,
+      queryFn: async () => 2,
+    }).subscribe(() => {});
+  const stopUsers = watch("users");
+  assert.equal(liveRefreshDelay(client, now), 30_000);
+  assert.equal(liveRefreshDelay(client, now + 12_000), 18_000);
+  assert.equal(liveRefreshDelay(client, now + 60_000), 5_000);
+  const h = harness({ refreshDelay: () => liveRefreshDelay(client, now) });
+  await flush();
+  h.sockets[0].emit("ready");
+  h.sockets[0].emit("invalidate");
+  await h.clock.advance(29_999);
+  assert.equal(h.refreshes, 0);
+  await h.clock.advance(1);
+  assert.equal(h.refreshes, 1);
+  h.sockets[0].emit("invalidate");
+  stopUsers();
+  const stopGrowth = watch("growth");
+  assert.equal(liveRefreshDelay(client, now), 15_000);
+  const stopActivity = watch("activity");
+  assert.equal(liveRefreshDelay(client, now), 5_000);
+  h.sockets[0].emit("invalidate");
+  await h.clock.advance(5_000);
+  assert.equal(h.refreshes, 2);
+  stopActivity();
+  stopGrowth();
+  h.controller.stop();
+  client.clear();
 });
 
 test("changes arriving during an in-flight refresh are not lost or allowed to start parallel refreshes", async () => {
@@ -199,14 +239,15 @@ test("changes arriving during an in-flight refresh are not lost or allowed to st
   const h = harness({ invalidate: () => (++requests === 1 ? first.promise : Promise.resolve()) });
   await flush();
   h.sockets[0].emit("ready");
-  await h.clock.advance(0);
+  h.sockets[0].emit("invalidate");
+  await h.clock.advance(5_000);
   h.sockets[0].emit("invalidate");
   h.sockets[0].emit("invalidate");
   await h.clock.advance(5_000);
   assert.equal(h.refreshes, 1);
   first.resolve();
   await flush();
-  await h.clock.advance(999);
+  await h.clock.advance(4_999);
   assert.equal(h.refreshes, 1);
   await h.clock.advance(1);
   assert.equal(h.refreshes, 2);
@@ -222,9 +263,10 @@ test("a rejected HTTP refresh leaves subsequent notifications usable", async () 
   });
   await flush();
   h.sockets[0].emit("ready");
-  await h.clock.advance(0);
   h.sockets[0].emit("invalidate");
-  await h.clock.advance(1_000);
+  await h.clock.advance(5_000);
+  h.sockets[0].emit("invalidate");
+  await h.clock.advance(5_000);
   assert.equal(h.refreshes, 2);
   h.controller.stop();
 });
@@ -250,7 +292,7 @@ test("disconnect reconnects with a fresh ticket, ignores obsolete socket events,
   assert.equal(h.states.at(-1), "reconnecting");
   h.sockets[1].emit("ready");
   await h.clock.advance(0);
-  assert.equal(h.refreshes, 2);
+  assert.equal(h.refreshes, 1);
   assert.equal(h.states.at(-1), "live");
   h.controller.stop();
 });
@@ -310,7 +352,8 @@ test("stopping closes sockets and cancels refresh/reconnect work, including afte
   const h = harness({ invalidate: () => pending.promise });
   await flush();
   h.sockets[0].emit("ready");
-  await h.clock.advance(0);
+  h.sockets[0].emit("invalidate");
+  await h.clock.advance(5_000);
   h.sockets[0].emit("invalidate");
   h.sockets[0].disconnect?.();
   h.controller.stop();
@@ -364,7 +407,7 @@ test("malformed messages cannot invalidate queries or keep a broken connection a
   for (const message of ["bad json", "null", "[]", '{"t":"unknown"}', 123])
     h.sockets[0].message?.(message);
   await h.clock.advance(75_000);
-  assert.equal(h.refreshes, 1);
+  assert.equal(h.refreshes, 0);
   assert.equal(h.states.at(-1), "reconnecting");
   h.controller.stop();
 });
@@ -423,4 +466,84 @@ test("signout during an older HTTP read prevents the trailing refresh from start
   assert.equal(reads, 1);
   unsubscribe();
   client.clear();
+});
+
+test("a live signal only repeats reads that were already in flight", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  const comparison = deferred<string>();
+  let comparisonReads = 0;
+  let dailyReads = 0;
+  const compare = new QueryObserver(client, {
+    queryKey: ["admin", "day-comparison", "operator"],
+    queryFn: () => (++comparisonReads === 1 ? comparison.promise : Promise.resolve("updated")),
+  });
+  const daily = new QueryObserver(client, {
+    queryKey: ["admin", "activity", "operator"],
+    initialData: "cached",
+    staleTime: 30_000,
+    queryFn: async () => ++dailyReads + " refreshed",
+  });
+  const stopCompare = compare.subscribe(() => {});
+  const stopDaily = daily.subscribe(() => {});
+  const refreshing = refreshAdminQueries(client, () => true);
+  comparison.resolve("old");
+  await refreshing;
+  assert.equal(comparisonReads, 2);
+  assert.equal(dailyReads, 1);
+  stopDaily();
+  stopCompare();
+  client.clear();
+});
+
+test("a signal during a failed read never starts a second request immediately", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const pending = deferred<string>();
+  let reads = 0;
+  const observer = new QueryObserver(client, {
+    queryKey: ["admin", "activity", "operator"],
+    queryFn: () => {
+      reads++;
+      return pending.promise;
+    },
+  });
+  const stop = observer.subscribe(() => {});
+  const refresh = refreshAdminQueries(client, () => true);
+  pending.reject(new Error("Server error (500)."));
+  await refresh;
+  assert.equal(reads, 1);
+  assert.equal(observer.getCurrentResult().isError, true);
+  stop();
+  client.clear();
+});
+
+test("hidden tabs defer live reads until focus and leave unused warm reports alone", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } });
+  const dailyKey = ["admin", "activity", "operator"];
+  const compareKey = ["admin", "day-comparison", "operator"];
+  let reads = 0;
+  client.setQueryData(compareKey, "prefetched");
+  const daily = new QueryObserver(client, {
+    queryKey: dailyKey,
+    initialData: "cached",
+    queryFn: async () => ++reads,
+  });
+  client.mount();
+  const stop = daily.subscribe(() => {});
+  try {
+    focusManager.setFocused(false);
+    await refreshAdminQueries(client, () => true);
+    assert.equal(reads, 0);
+    assert.equal(client.getQueryState(dailyKey)?.isInvalidated, true);
+    assert.equal(client.getQueryState(compareKey)?.isInvalidated, false);
+    focusManager.setFocused(true);
+    await flush();
+    assert.equal(reads, 1);
+  } finally {
+    stop();
+    client.unmount();
+    focusManager.setFocused(undefined);
+    client.clear();
+  }
 });

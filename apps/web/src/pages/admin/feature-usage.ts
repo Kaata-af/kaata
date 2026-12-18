@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { BACKEND_URL } from "../../env";
-import { AuthError, useAdminToken } from "./api";
+import { fetchAdmin, useAdminToken } from "./api";
 
 export type FeatureUsageWindow = 7 | 30;
 
@@ -80,14 +79,11 @@ export async function fetchFeatureUsage(
   days: FeatureUsageWindow,
   signal?: AbortSignal,
 ): Promise<FeatureUsage | null> {
-  const response = await fetch(`${BACKEND_URL}/v1/admin/feature-usage?days=${days}`, {
-    headers: { Authorization: `Bearer ${token}` },
+  const data = await fetchAdmin<FeatureUsage>(`/v1/admin/feature-usage?days=${days}`, token, {
     signal,
+    unavailable: [404, 501],
   });
-  if (response.status === 401) throw new AuthError();
-  if (response.status === 404 || response.status === 501) return null;
-  if (!response.ok) throw new Error(`Server error (${response.status}).`);
-  return parseFeatureUsage(await response.json(), days);
+  return data === null ? null : parseFeatureUsage(data, days);
 }
 
 export function useFeatureUsage(days: FeatureUsageWindow) {

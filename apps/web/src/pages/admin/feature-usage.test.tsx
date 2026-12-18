@@ -111,7 +111,8 @@ test("transport preserves authorization errors and distinguishes unsupported rep
     globalThis.fetch = (async (input, init) => {
       assert.match(String(input), /\/v1\/admin\/feature-usage\?days=7$/);
       assert.deepEqual(init?.headers, { Authorization: "Bearer test-admin-key" });
-      assert.equal(init?.signal, controller.signal);
+      assert.equal(init?.signal?.aborted, false);
+      assert.equal(init?.cache, "no-store");
       return new Response(JSON.stringify(report), { status: 200 });
     }) as typeof fetch;
     assert.deepEqual(await fetchFeatureUsage("test-admin-key", 7, controller.signal), report);

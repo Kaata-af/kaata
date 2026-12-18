@@ -2,7 +2,7 @@ import { LineChart, type Color, type CustomTooltipProps } from "@tremor/react";
 import { useEffect, useRef, useState } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { Button } from "../../components/ui/button";
-import { useDayComparison, type DayComparisonResult } from "./api";
+import { useDayComparison, type DayComparisonResult, type DayComparisonSelection } from "./api";
 import { fmtDateTime, fmtExactDateTime } from "./dates";
 import {
   advancedComparisonModel,
@@ -38,14 +38,16 @@ function initialPreferences(): ComparisonPreferences {
   }
 }
 
+export function comparisonSelection(preferences = initialPreferences()): DayComparisonSelection {
+  return preferences.preset === "custom"
+    ? { days: preferences.customDates }
+    : { preset: preferences.preset };
+}
+
 export function DayComparison() {
   const [preferences, setPreferences] = useState(initialPreferences);
   const colorRegistry = useRef(new Map<string, string>());
-  const query = useDayComparison(
-    preferences.preset === "custom"
-      ? { days: preferences.customDates }
-      : { preset: preferences.preset },
-  );
+  const query = useDayComparison(comparisonSelection(preferences));
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
@@ -68,16 +70,14 @@ export function DayComparison() {
         <div className="h-64 animate-pulse rounded-lg bg-brand-faint" />
       </div>
     );
-  if (query.isError || !query.data || !supportsAdvancedComparison(query.data)) {
-    const updateRequired =
-      !query.isError && (!query.data || !supportsAdvancedComparison(query.data));
+  if (!query.data || !supportsAdvancedComparison(query.data)) {
     return (
       <div className="space-y-3">
         <ErrorCard
           message={
-            updateRequired
-              ? "Advanced day comparison requires the server update. Try again after it is ready."
-              : "The day comparison couldn't be loaded. Saved dates may be outside the available range."
+            query.isError
+              ? "The day comparison couldn't be loaded. Saved dates may be outside the available range."
+              : "Advanced day comparison requires the server update. Try again after it is ready."
           }
           onRetry={() => void query.refetch()}
         />
@@ -88,14 +88,22 @@ export function DayComparison() {
     );
   }
   return (
-    <DayComparisonPanel
-      key={query.data.days!.map((day) => day.date).join(",")}
-      data={query.data}
-      preferences={preferences}
-      onPreferences={setPreferences}
-      fetching={query.isFetching}
-      colorRegistry={colorRegistry.current}
-    />
+    <>
+      {query.isError && (
+        <ErrorCard
+          message="Refresh failed. Showing the last successful comparison."
+          onRetry={() => void query.refetch({ cancelRefetch: false })}
+        />
+      )}
+      <DayComparisonPanel
+        key={query.data.days!.map((day) => day.date).join(",")}
+        data={query.data}
+        preferences={preferences}
+        onPreferences={setPreferences}
+        fetching={query.isFetching}
+        colorRegistry={colorRegistry.current}
+      />
+    </>
   );
 }
 

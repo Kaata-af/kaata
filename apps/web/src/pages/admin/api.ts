@@ -150,6 +150,22 @@ export type Stats = {
   generated_at: string;
 };
 
+// A scoped read is not a complete dashboard. Keep its type and cache key
+// separate even during rollout, when an older server may send every field.
+export type ActivityStats = Pick<
+  Stats,
+  | "series"
+  | "points"
+  | "bucket"
+  | "generated_at"
+  | "activity_timezone_since"
+  | "hourly_tracking_since"
+  | "week_starts_on"
+  | "dau"
+  | "wau"
+  | "mau"
+>;
+
 // ---- /v1/admin/day-comparison ----
 
 export type DayComparisonPoint = {
@@ -323,13 +339,50 @@ export type Growth = {
 
 // ---- fetch + hooks ----
 
-async function fetchAdmin<T>(path: string, token: string): Promise<T> {
-  const res = await fetch(`${BACKEND_URL}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (res.status === 401) throw new AuthError();
-  if (!res.ok) throw new Error(`Server error (${res.status}).`);
-  return (await res.json()) as T;
+// A slow report should fail visibly before the next 60 s poll. Only a network
+// interruption gets one automatic retry. Repeating a slow 500 or timeout
+// immediately would keep the operator waiting and add another expensive read.
+export function retryAdminRead(failures: number, error: Error) {
+  return failures === 0 && error instanceof TypeError;
+}
+
+type ReadOptions = { signal?: AbortSignal; timeoutMs?: number };
+export function fetchAdmin<T>(path: string, token: string, options?: ReadOptions): Promise<T>;
+export function fetchAdmin<T>(
+  path: string,
+  token: string,
+  options: ReadOptions & { unavailable: number[] },
+): Promise<T | null>;
+export async function fetchAdmin<T>(
+  path: string,
+  token: string,
+  { signal, timeoutMs = 20_000, unavailable = [] }: ReadOptions & { unavailable?: number[] } = {},
+): Promise<T | null> {
+  // Support iPhones without AbortSignal.any and cover the response body too.
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal?.reason);
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("Report timed out", "TimeoutError")),
+    timeoutMs,
+  );
+  try {
+    const res = await fetch(`${BACKEND_URL.replace(/\/+$/, "")}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (res.status === 401) throw new AuthError();
+    if (unavailable.includes(res.status)) return null;
+    if (!res.ok) throw new Error(`Server error (${res.status}).`);
+    const data = await res.json();
+    if (!data || typeof data !== "object") throw new Error("The report was incomplete.");
+    return data as T;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
+  }
 }
 
 // The admin key flows to the query hooks via context so every section shares
@@ -368,7 +421,8 @@ export function useSponsorPlacement() {
   const token = useAdminToken();
   return useQuery({
     queryKey: sponsorPlacementKey(token),
-    queryFn: () => fetchAdmin<SponsorPlacement>(SPONSOR_PLACEMENT_PATH, token),
+    queryFn: ({ signal }) =>
+      fetchAdmin<SponsorPlacement>(SPONSOR_PLACEMENT_PATH, token, { signal }),
     enabled: !!token,
   });
 }
@@ -404,7 +458,8 @@ export const sponsorAnalyticsKey = (token: string) =>
 export function sponsorAnalyticsQuery(token: string, days: SponsorPeriod) {
   return {
     queryKey: [...sponsorAnalyticsKey(token), days] as const,
-    queryFn: () => fetchAdmin<SponsorReport>(`/v1/admin/sponsor-analytics?days=${days}`, token),
+    queryFn: ({ signal }: ReadOptions = {}) =>
+      fetchAdmin<SponsorReport>(`/v1/admin/sponsor-analytics?days=${days}`, token, { signal }),
     enabled: !!token,
   };
 }
@@ -463,7 +518,8 @@ export function useSponsorProposals() {
   const token = useAdminToken();
   return useQuery({
     queryKey: sponsorProposalsKey(token),
-    queryFn: () => fetchAdmin<{ proposals: SponsorProposal[] }>(SPONSOR_PROPOSALS_PATH, token),
+    queryFn: ({ signal }) =>
+      fetchAdmin<{ proposals: SponsorProposal[] }>(SPONSOR_PROPOSALS_PATH, token, { signal }),
     enabled: !!token,
   });
 }
@@ -473,50 +529,82 @@ export function useStats(points = 30, bucket: "day" | "hour" = "day") {
   return useQuery({
     queryKey: ["admin", "stats", token, points, bucket],
     // Only the chart range changes; DAU/WAU/MAU retain their fixed windows.
-    queryFn: () => fetchAdmin<Stats>(`/v1/admin/stats?bucket=${bucket}&points=${points}`, token),
-    // Keep the chart visible while changing its range, never across keys.
-    placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[2] === token && previousQuery.queryKey[4] === bucket
-        ? previousData
-        : undefined,
+    queryFn: ({ signal }) =>
+      fetchAdmin<Stats>(`/v1/admin/stats?bucket=${bucket}&points=${points}`, token, { signal }),
     enabled: !!token,
   });
 }
 
-export function useDayComparison(
-  selection: DayComparisonSelection = { preset: "today-yesterday" },
-  enabled = true,
-) {
+export function activityQuery(token: string, points: number, bucket: "day" | "hour") {
+  return {
+    queryKey: ["admin", "activity", token, points, bucket] as const,
+    queryFn: async ({ signal }: ReadOptions) => {
+      const report = await fetchAdmin<ActivityStats>(
+        `/v1/admin/stats?scope=activity&bucket=${bucket}&points=${points}`,
+        token,
+        { signal },
+      );
+      // Never label a different range or a partial payload as this report.
+      if (
+        report.bucket !== bucket ||
+        report.points !== points ||
+        !Array.isArray(report.series) ||
+        report.series.length !== points ||
+        report.series.some(
+          (point) =>
+            !point ||
+            typeof point.t !== "string" ||
+            !Number.isSafeInteger(point.active) ||
+            !Number.isSafeInteger(point.installs),
+        )
+      ) {
+        throw new Error("The activity report was incomplete.");
+      }
+      return report;
+    },
+  };
+}
+
+export function useActivityStats(points: number, bucket: "day" | "hour", enabled: boolean) {
   const token = useAdminToken();
+  return useQuery({
+    ...activityQuery(token, points, bucket),
+    enabled: !!token && enabled,
+  });
+}
+
+export function dayComparisonQuery(token: string, selection: DayComparisonSelection) {
   const preset = "preset" in selection ? selection.preset : "custom";
   const days = "days" in selection ? selection.days.join(",") : "";
-  return useQuery({
-    queryKey: ["admin", "day-comparison", token, preset, days],
-    queryFn: async (): Promise<DayComparisonResult | null> => {
+  return {
+    queryKey: ["admin", "day-comparison", token, preset, days] as const,
+    queryFn: ({ signal }: ReadOptions) => {
       // Presets remain relative to the server's Kabul reporting day, including
       // after midnight or when the operator's browser timezone differs.
       const params = new URLSearchParams();
       if (preset === "custom") params.set("days", days);
       else params.set("preset", preset);
       const query = `?${params.toString()}`;
-      const res = await fetch(`${BACKEND_URL}/v1/admin/day-comparison${query}`, {
-        headers: { Authorization: `Bearer ${token}` },
+      return fetchAdmin<DayComparisonResult>(`/v1/admin/day-comparison${query}`, token, {
+        signal,
+        unavailable: [404],
       });
-      if (res.status === 401) throw new AuthError();
-      if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`Server error (${res.status}).`);
-      return (await res.json()) as DayComparisonResult;
     },
-    // Different dates never borrow the previous pair's totals or curves.
-    enabled: !!token && enabled,
-  });
+  };
+}
+
+export function useDayComparison(selection: DayComparisonSelection) {
+  const token = useAdminToken();
+  // Different dates never borrow the previous pair's totals or curves.
+  return useQuery({ ...dayComparisonQuery(token, selection), enabled: !!token });
 }
 
 export function useUsers() {
   const token = useAdminToken();
   return useQuery({
     queryKey: ["admin", "users", token],
-    queryFn: () => fetchAdmin<UsersResult>("/v1/admin/users", token),
+    queryFn: ({ signal }) =>
+      fetchAdmin<UsersResult>("/v1/admin/users", token, { signal, timeoutMs: 45_000 }),
     enabled: !!token,
   });
 }
@@ -528,14 +616,12 @@ export function useGrowth() {
   const token = useAdminToken();
   return useQuery({
     queryKey: ["admin", "growth", token],
-    queryFn: async (): Promise<Growth | null> => {
-      const res = await fetch(`${BACKEND_URL}/v1/admin/growth`, {
-        headers: { Authorization: `Bearer ${token}` },
+    queryFn: async ({ signal }): Promise<Growth | null> => {
+      const g = await fetchAdmin<Partial<Growth>>("/v1/admin/growth", token, {
+        signal,
+        unavailable: [404],
       });
-      if (res.status === 401) throw new AuthError();
-      if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`Server error (${res.status}).`);
-      const g = (await res.json()) as Partial<Growth>;
+      if (g === null) return null;
       // Defensive normalization — never let an absent array crash a render.
       return {
         weekly_cohorts: Array.isArray(g.weekly_cohorts) ? g.weekly_cohorts : [],
@@ -1026,14 +1112,13 @@ export function useOutreach() {
   const token = useAdminToken();
   return useQuery({
     queryKey: ["admin", "outreach", token],
-    queryFn: async (): Promise<OutreachResult | null> => {
-      const res = await fetch(`${BACKEND_URL}/v1/admin/outreach`, {
-        headers: { Authorization: `Bearer ${token}` },
+    queryFn: async ({ signal }): Promise<OutreachResult | null> => {
+      const data = await fetchAdmin<OutreachResult>("/v1/admin/outreach", token, {
+        signal,
+        unavailable: [404],
+        timeoutMs: 45_000,
       });
-      if (res.status === 401) throw new AuthError();
-      if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`Server error (${res.status}).`);
-      return withOutreachDefaults(await res.json());
+      return data === null ? null : withOutreachDefaults(data);
     },
     enabled: !!token,
   });

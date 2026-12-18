@@ -1,8 +1,19 @@
 ﻿import { AreaChart, BarChart, Metric, ProgressBar, Text, type Color } from "@tremor/react";
 import { format, parseISO } from "date-fns";
-import { useState } from "react";
-import { useGrowth, useStats, type Growth, type Stats } from "./api";
-import { C, Card, ErrorCard, PageHeader, SkeletonCard, fmtInt, fmtPct } from "./ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { comparisonSelection } from "./DayComparison";
+import {
+  dayComparisonQuery,
+  useActivityStats,
+  useAdminToken,
+  useGrowth,
+  useStats,
+  type ActivityStats,
+  type Growth,
+  type Stats,
+} from "./api";
+import { C, Card, ErrorCard, SkeletonCard, fmtInt, fmtPct } from "./ui";
 import { WeeklyGrowthCard } from "./WeeklyGrowthCard";
 import { ActivityInsights, RecentInstalls, type ActivityView } from "./ActivityInsights";
 import { DeviceEstimateCard } from "./DeviceEstimateCard";
@@ -13,118 +24,206 @@ import { hasRecognizedDeviceCounts } from "./hourly-activity";
 
 export { WebAccounts } from "./WebUsageCard";
 
+const reports = [
+  ["activity", "Activity"],
+  ["summary", "Summary"],
+  ["growth", "Growth"],
+  ["devices", "Devices"],
+  ["web", "Web usage"],
+  ["features", "Features"],
+] as const;
+type Report = (typeof reports)[number][0];
+
+export function overviewReport(hash: string): Report {
+  const [section, params] = hash.replace(/^#\/?/, "").split("?");
+  const report = section === "overview" && new URLSearchParams(params).get("report");
+  return reports.find(([id]) => id === report)?.[0] ?? "activity";
+}
+
+function subscribeToHash(notify: () => void) {
+  window.addEventListener("hashchange", notify);
+  return () => window.removeEventListener("hashchange", notify);
+}
+
 export function Overview() {
+  const report = useSyncExternalStore(
+    subscribeToHash,
+    () => overviewReport(window.location.hash),
+    () => "activity" as const,
+  );
+  return (
+    <div className="min-w-0 max-w-full">
+      <h1 className="text-2xl font-semibold tracking-tight text-brand-ink sm:text-[28px]">
+        Overview
+      </h1>
+      <nav
+        className="mb-5 mt-4 grid grid-cols-3 gap-1 rounded-lg bg-neutral-100 p-1 sm:mb-6 sm:flex sm:gap-6 sm:rounded-none sm:border-b sm:bg-transparent sm:p-0"
+        aria-label="Overview reports"
+      >
+        {reports.map(([id, label]) => (
+          <a
+            key={id}
+            href={id === "activity" ? "#overview" : `#overview?report=${id}`}
+            aria-current={id === report ? "page" : undefined}
+            className={`flex min-h-10 items-center justify-center rounded-md text-[13px] font-medium transition-colors focus-visible:outline-neutral-600 sm:-mb-px sm:rounded-none sm:border-b-2 sm:px-1 ${id === report ? "border-neutral-900 bg-white text-neutral-900 shadow-sm sm:bg-transparent sm:shadow-none" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
+          >
+            {label}
+          </a>
+        ))}
+      </nav>
+      <OverviewReport report={report} />
+    </div>
+  );
+}
+
+// Mount only the selected report. Inactive reports retain their query cache
+// but do not poll or refresh on every live event.
+export function OverviewReport({ report }: { report: Report }) {
+  switch (report) {
+    case "activity":
+      return <ActivityReport />;
+    case "features":
+      return <FeatureUsageSection />;
+    case "growth":
+      return <GrowthReport />;
+    default:
+      return <StatsReport report={report} />;
+  }
+}
+
+const ActivityReport = memo(function ActivityReport() {
   const [days, setDays] = useState(30);
   const [hours, setHours] = useState(168);
   const [activityView, setActivityView] = useState<ActivityView>("day");
   const dailyStats = activityView === "day" || activityView === "compare";
-  const stats = useStats(dailyStats ? days : hours, dailyStats ? "day" : "hour");
-  const growth = useGrowth();
+  const stats = useActivityStats(
+    dailyStats ? days : hours,
+    dailyStats ? "day" : "hour",
+    activityView !== "compare",
+  );
+
+  // Warm the operator's saved comparison once after the initial chart loads.
+  // No hidden subscription, polling, or second request if Compare is already loading.
+  const client = useQueryClient();
+  const token = useAdminToken();
+  const warmed = useRef(false);
+  const ready = stats.isSuccess;
+  useEffect(() => {
+    if (!ready || !token || warmed.current) return;
+    warmed.current = true;
+    void client.prefetchQuery({
+      ...dayComparisonQuery(token, comparisonSelection()),
+      retry: false,
+    });
+  }, [client, token, ready]);
+
   return (
-    <div className="min-w-0 max-w-full">
-      <PageHeader
-        title="Overview"
-        description="Build toward 100,000 users by year-end, and understand the people using Kaata today."
-      />
-      <div className="mb-4 min-w-0 sm:mb-5">
-        {stats.isPending ? (
-          <SkeletonCard lines={6} />
-        ) : stats.isError ? (
-          <ErrorCard
-            message="The year-end goal couldn't be refreshed. Try again to load the current total."
-            onRetry={() => void stats.refetch()}
+    <ActivityInsights
+      stats={stats.data}
+      view={activityView}
+      range={dailyStats ? days : hours}
+      pending={stats.isPending}
+      error={stats.isError}
+      fetching={stats.isFetching}
+      onView={(view) => {
+        if (view === "profile" && hours === 24) setHours(168);
+        setActivityView(view);
+      }}
+      onRange={(points) => (dailyStats ? setDays(points) : setHours(points))}
+      onRetry={() => void stats.refetch({ cancelRefetch: false })}
+      dailyChart={
+        stats.data ? (
+          <ActivityChart
+            series={stats.data.series}
+            points={stats.data.points}
+            activity_timezone_since={stats.data.activity_timezone_since}
           />
-        ) : (
-          <UserGoalCard stats={stats.data} />
-        )}
-      </div>
-      {stats.isPending ? (
-        <div className="grid min-w-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-5">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <SkeletonCard key={i} lines={2} className={i === 0 ? "col-span-2 lg:col-span-1" : ""} />
-          ))}
-        </div>
-      ) : stats.isError ? (
+        ) : null
+      }
+    />
+  );
+});
+
+function StatsReport({ report }: { report: "summary" | "devices" | "web" }) {
+  const stats = useStats();
+  return (
+    <div className="min-w-0 space-y-4 sm:space-y-5">
+      {stats.isError && (
         <ErrorCard
-          message="Engagement data couldn't be loaded. Try again to refresh these numbers."
-          onRetry={() => void stats.refetch()}
+          message={
+            stats.data
+              ? "Refresh failed. Showing the last successful totals."
+              : report === "web"
+                ? "Web account totals couldn't be loaded."
+                : "This report couldn't be loaded."
+          }
+          onRetry={() => void stats.refetch({ cancelRefetch: false })}
         />
-      ) : (
-        <KpiStrip stats={stats.data} />
       )}
-      <div className="mt-4 min-w-0 sm:mt-5">
+      {report === "web" ? (
         <WebUsageSection stats={stats.data} />
-      </div>
-      <div className="mt-4 min-w-0 sm:mt-5">
-        <FeatureUsageSection />
-      </div>
-      {stats.data ? (
-        <div className="mt-4 min-w-0 sm:mt-5">
+      ) : stats.isPending ? (
+        <SkeletonCard lines={6} />
+      ) : !stats.data ? null : report === "devices" ? (
+        <>
           <DeviceEstimateCard
             estimate={stats.data.device_estimate}
             installations={stats.data.installs_total}
           />
-        </div>
-      ) : null}
-      <div className="mt-4 min-w-0 sm:mt-5">
-        {growth.isPending ? (
-          <SkeletonCard lines={5} />
-        ) : growth.isError ? (
-          <ErrorCard
-            message="Weekly activity couldn't be loaded."
-            onRetry={() => void growth.refetch()}
-          />
-        ) : (
-          <WeeklyGrowthCard growth={growth.data} stats={stats.isError ? undefined : stats.data} />
-        )}
-      </div>
-      <div className="mt-4 min-w-0 sm:mt-5">
-        <ActivityInsights
-          stats={stats.data}
-          view={activityView}
-          range={dailyStats ? days : hours}
-          pending={stats.isPending}
-          error={stats.isError}
-          fetching={stats.isFetching}
-          onView={(view) => {
-            if (view === "profile" && hours === 24) setHours(168);
-            setActivityView(view);
-          }}
-          onRange={(points) => (dailyStats ? setDays(points) : setHours(points))}
-          onRetry={() => void stats.refetch()}
-          dailyChart={stats.data ? <ActivityChart stats={stats.data} /> : null}
-        />
-      </div>
-      {stats.data ? (
-        <div className="mt-4 min-w-0 sm:mt-5">
           <RecentInstalls stats={stats.data} />
-        </div>
-      ) : null}
-      <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 sm:mt-5 sm:gap-5 xl:grid-cols-2">
-        {growth.isPending ? (
-          <SkeletonCard lines={6} />
-        ) : growth.isError ? (
-          <ErrorCard
-            message="Weekly activity couldn't be loaded."
-            onRetry={() => void growth.refetch()}
-          />
-        ) : (
-          <GrowthAccountingCard growth={growth.data} />
-        )}
-        {growth.isPending || stats.isPending ? (
-          <SkeletonCard lines={6} />
-        ) : growth.isError || stats.isError ? (
-          <ErrorCard
-            message="App adoption couldn't be loaded."
-            onRetry={() => {
-              void growth.refetch();
-              void stats.refetch();
-            }}
-          />
-        ) : (
-          <AdoptionCard growth={growth.data} stats={stats.data} />
-        )}
-      </div>
+        </>
+      ) : (
+        <>
+          <UserGoalCard stats={stats.data} />
+          <KpiStrip stats={stats.data} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function GrowthReport() {
+  const stats = useStats();
+  const growth = useGrowth();
+  return (
+    <div className="min-w-0 space-y-4 sm:space-y-5">
+      {growth.isError && (
+        <ErrorCard
+          message={
+            growth.data
+              ? "Refresh failed. Showing the last successful weekly activity."
+              : "Weekly activity couldn't be loaded."
+          }
+          onRetry={() => void growth.refetch({ cancelRefetch: false })}
+        />
+      )}
+      {stats.isError && (
+        <ErrorCard
+          message={
+            stats.data
+              ? "Refresh failed. Showing the last successful install totals."
+              : "Install totals couldn't be loaded."
+          }
+          onRetry={() => void stats.refetch({ cancelRefetch: false })}
+        />
+      )}
+      {growth.isPending ? (
+        <SkeletonCard lines={5} />
+      ) : (
+        growth.data !== undefined && (
+          <>
+            <WeeklyGrowthCard growth={growth.data} stats={stats.data} />
+            <div className="grid min-w-0 grid-cols-1 gap-4 sm:gap-5 xl:grid-cols-2">
+              <GrowthAccountingCard growth={growth.data} />
+              {stats.isPending ? (
+                <SkeletonCard lines={6} />
+              ) : (
+                stats.data && <AdoptionCard growth={growth.data} stats={stats.data} />
+              )}
+            </div>
+          </>
+        )
+      )}
     </div>
   );
 }
@@ -184,7 +283,9 @@ function dateLabel(iso: string): string {
   }
 }
 
-function ActivityChart({ stats: s }: { stats: Stats }) {
+const ActivityChart = memo(function ActivityChart(
+  s: Pick<ActivityStats, "series" | "points" | "activity_timezone_since">,
+) {
   const showRecognizedDevices = hasRecognizedDeviceCounts(s.series);
   const acquisition = showRecognizedDevices ? "First recognized devices" : "App setups";
   const hasData = s.series.some(
@@ -222,8 +323,8 @@ function ActivityChart({ stats: s }: { stats: Stats }) {
         />
       )}
       <p className="mt-3 text-xs leading-relaxed text-brand-sub">
-        Today is still in progress. Its active-install count matches Active today above. Weekly and
-        monthly activity count each installation once per period.
+        Today is still in progress. Each install counts once per day, even if it checks in multiple
+        times.
         {showRecognizedDevices
           ? " First recognized devices count once, at their earliest known setup with an identifier."
           : " App setups include reinstalls and resets."}
@@ -233,7 +334,7 @@ function ActivityChart({ stats: s }: { stats: Stats }) {
       </p>
     </div>
   );
-}
+});
 
 function GrowthAccountingCard({ growth }: { growth: Growth | null }) {
   // Current-week churn is undecided; compare only completed reporting weeks.
