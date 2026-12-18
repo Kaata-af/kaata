@@ -442,7 +442,12 @@ async function editorTest(original?: BillRow, amountOnly = false) {
     },
     "../lib/db": db,
     "../lib/inventory": {
-      useInventory: () => ({ vaultId: vault, ready: gold, products: gold ? [product] : [] }),
+      useInventory: () => ({
+        vaultId: vault,
+        ready: gold,
+        canUse: gold,
+        products: gold ? [product] : [],
+      }),
     },
     "../lib/ledger-events": { useLedgerRefresh: () => {} },
     "../lib/money": require("../money"),
@@ -1326,7 +1331,7 @@ async function inventoryNavigationTest() {
       adjustments.push(data);
     },
   };
-  const gold = { active: false, ready: false, account: "owner" };
+  const gold = { active: false, ready: false, account: null as string | null };
   let reads = 0;
   const runtime = {
     ...shared,
@@ -1543,6 +1548,10 @@ async function inventoryNavigationTest() {
   free.hooks.unmount();
 
   const { hooks, render, renderStandalone, find, add, list } = page();
+  gold.account = "owner";
+  render();
+  assert.equal(list(0).data[0].id, product.id, "Free owners see retained inventory");
+  assert.equal(add(), undefined);
   gold.active = true;
   inventory.unavailable = true;
   render();

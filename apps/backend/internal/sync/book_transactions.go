@@ -210,6 +210,8 @@ func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
 		writeMembershipDenied(w, err)
 	case errors.Is(err, errTransactionDenied):
 		httpx.ErrorCode(w, http.StatusForbidden, "transaction_forbidden", errTransactionDenied.Error())
+	case errors.Is(err, errInventoryDenied):
+		httpx.ErrorCode(w, http.StatusForbidden, "inventory_forbidden", errInventoryDenied.Error())
 	case err != nil:
 		log.Printf("book transactions: %v", err)
 		httpx.Error(w, http.StatusServiceUnavailable, "transaction storage unavailable")
@@ -427,6 +429,17 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 	// for example by switching a purchase to a sale or voiding the sale.
 	changesStock := !slices.Equal(input.Stock, current.Stock) || (len(current.Stock) > 0 &&
 		(input.Deleted || input.Kind != current.Kind || input.Currency != current.Currency))
+	if changesStock {
+		// The surrounding transaction or bill admission already checks the
+		// caller's specific create/amend/delete authority for the parent.
+		access, err := inventoryPermissions(ctx, tx, vault, account, true, true)
+		if err != nil {
+			return bookTransaction{}, false, err
+		}
+		if !access.use {
+			return bookTransaction{}, false, errInventoryDenied
+		}
+	}
 	if changesStock || (!input.Deleted && (gold.Metal(input.Currency) || gold.Metal(current.Currency))) {
 		if err := gold.Require(ctx, tx, account); err != nil {
 			return bookTransaction{}, false, err

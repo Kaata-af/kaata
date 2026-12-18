@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
 // StartDueReminders runs even on deployments without remote push. Each
@@ -65,12 +66,12 @@ func (s *Service) dispatchDueReminder(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	// A removed member's schedule cannot send on behalf of their old kaata.
+	// Reconfirm the scheduler still has permission to write for this kaata.
 	scheduler, err := partyByAccountRoleQuery(ctx, tx, tabID, accountID, role)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return false, err
 	}
-	if err != nil || !scheduler.allows(rankClerk) || !tallyWriterAllowed(mode, role) {
+	if err != nil || !scheduler.allowsAction(rankClerk, rolepolicy.EntryCreate) || !tallyWriterAllowed(mode, role) {
 		return true, tx.Commit(ctx)
 	}
 	balance, err := outstanding(ctx, tx, tabID, entryID)

@@ -5,7 +5,12 @@ import { MemoryRouter } from "react-router-dom";
 import { I18nProvider } from "../../lib/i18n";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
-function render(plan?: "free" | "active", transactions?: boolean, inventory?: boolean) {
+function render(
+  plan?: "free" | "active",
+  transactions?: boolean,
+  inventory?: boolean,
+  read?: boolean,
+) {
   return renderToStaticMarkup(
     <I18nProvider>
       <MemoryRouter>
@@ -26,7 +31,7 @@ function render(plan?: "free" | "active", transactions?: boolean, inventory?: bo
           transactions={
             transactions == null ? undefined : { active: transactions, onOpen: () => {} }
           }
-          inventory={inventory == null ? undefined : { active: inventory, onOpen: () => {} }}
+          inventory={inventory == null ? undefined : { active: inventory, read, onOpen: () => {} }}
         />
       </MemoryRouter>
     </I18nProvider>,
@@ -71,6 +76,12 @@ test("free accounts get the upgrade prompt above the account menu and a labeled 
     /workspace-sidebar-footer.*workspace-upgrade.*Upgrade to Kaata Gold.*Get Gold.*workspace-sidebar-account/,
   );
   assert.doesNotMatch(footer, /Optional|Manage subscription/);
+});
+
+test("a Free seat with stock visibility opens the real inventory", () => {
+  const html = render("free", false, true, true);
+  assert.match(html, /href="#workspace-main"[^>]*aria-current="page"[^>]*>.*?Inventory/);
+  assert.doesNotMatch(html.split("</nav>")[0], /Inventory.*Kaata Gold/);
 });
 
 test("active or unknown membership keeps billing inside Account with no upgrade prompt", () => {

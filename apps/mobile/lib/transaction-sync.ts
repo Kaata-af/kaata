@@ -17,6 +17,7 @@ import {
   receiveTransactions,
   rejectTransaction,
   saveTransactionStock,
+  setInventoryDenied,
   TransactionAccessError,
   transactionCursor,
 } from "./transaction-store";
@@ -169,7 +170,7 @@ async function pullInventory(session: SessionSnapshot, vault: string) {
       records.push(row);
     }
     await receiveInventory(session, vault, records, true);
-    if (!page.has_more && page.transaction_stock_milli !== undefined) {
+    if (!page.has_more) {
       await saveTransactionStock(session, vault, page.transaction_stock_milli, page.permissions);
     }
     if (!page.has_more) return;
@@ -177,7 +178,14 @@ async function pullInventory(session: SessionSnapshot, vault: string) {
 }
 
 async function exchangeInventory(session: SessionSnapshot, vault: string) {
-  await pullInventory(session, vault);
+  try {
+    await pullInventory(session, vault);
+  } catch (err) {
+    if (!(err instanceof ResponseError) || err.status !== 403) throw err;
+    await setInventoryDenied(session, vault);
+    return;
+  }
+  if (!hasGold()) return;
   const skip = new Set<string>();
   for (let count = 0; count < 100; count++) {
     const record = await nextInventory(session, vault, skip);
@@ -203,7 +211,7 @@ async function exchangeInventory(session: SessionSnapshot, vault: string) {
       await receiveInventory(session, vault, [saved], false);
     } catch (err) {
       if (!(err instanceof ResponseError)) throw err;
-      if (err.status === 403 && err.code === "pro_required") throw err;
+      if (err.status === 403 && err.code === "pro_required") return;
       // A credit decision or a shared append can finish on a different sync
       // tick. Never let one missing parent starve another product or sale.
       if (
@@ -217,27 +225,27 @@ async function exchangeInventory(session: SessionSnapshot, vault: string) {
       if (![400, 403, 404, 409, 413, 422].includes(err.status)) throw err;
       await rejectInventory(session, vault, record, err.status === 409);
       if (err.status === 409) await pullInventory(session, vault);
-      if (err.status === 403) await pull(session, vault);
+      if (err.status === 403) return;
     }
   }
 }
 
-async function exchange(vault: string, includeCash: boolean) {
+async function exchange(vault: string, includeCash: boolean, includeInventory: boolean) {
   const session = await captureCurrentSession();
   if (!session.accountId || !session.jwt || isLimitedVault(vault)) return;
+  if (includeInventory)
+    await import("./vault-api").then((api) => api.listVaults(session)).catch(() => {});
   // Fetch concurrent work and check current access first. No transaction data
   // is sent to older servers that don't yet support the endpoint.
   const access = await pull(session, vault);
   // A rollout can have transaction support before the inventory endpoint.
   // Older servers must never receive a sale stripped of its stock lines.
   let inventoryFailure: unknown;
-  if (hasGold()) {
+  if (includeInventory || hasGold()) {
     try {
       await exchangeInventory(session, vault);
     } catch (err) {
-      // An expired subscription must never block ordinary income or expenses.
-      if (!(err instanceof ResponseError && err.status === 403 && err.code === "pro_required"))
-        inventoryFailure = err;
+      inventoryFailure = err;
     }
   }
   notifyTransactions(vault);
@@ -325,8 +333,14 @@ async function exchange(vault: string, includeCash: boolean) {
 const active = new Map<string, Promise<void>>();
 const again = new Set<string>();
 const cashRequested = new Set<string>();
-export function syncTransactions(vault: string, includeCash = false): Promise<void> {
+const inventoryRequested = new Set<string>();
+export function syncTransactions(
+  vault: string,
+  includeCash = false,
+  includeInventory = false,
+): Promise<void> {
   if (includeCash) cashRequested.add(vault);
+  if (includeInventory) inventoryRequested.add(vault);
   const existing = active.get(vault);
   if (existing) {
     // Include an edit/poke arriving after this pass read the empty queue.
@@ -337,7 +351,7 @@ export function syncTransactions(vault: string, includeCash = false): Promise<vo
     try {
       do {
         again.delete(vault);
-        await exchange(vault, cashRequested.delete(vault));
+        await exchange(vault, cashRequested.delete(vault), inventoryRequested.delete(vault));
       } while (again.has(vault));
     } catch (error) {
       notifyTransactions(vault, "failed");
@@ -346,6 +360,7 @@ export function syncTransactions(vault: string, includeCash = false): Promise<vo
       active.delete(vault);
       again.delete(vault);
       cashRequested.delete(vault);
+      inventoryRequested.delete(vault);
     }
   })();
   active.set(vault, job);

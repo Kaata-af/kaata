@@ -41,6 +41,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/matee/kaata-backend/internal/credit"
 	"github.com/matee/kaata-backend/internal/gold"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
 	"github.com/matee/kaata-backend/internal/tabstate"
 )
 
@@ -284,12 +285,14 @@ func callerTabAccess(p Party, tab Tab) *TabAccess {
 	open := tab.ClosedAtMS == nil
 	writes := open && tallyWriterAllowed(tab.RecordingMode, p.Role)
 	joined := !notificationOnlyMode(tab.RecordingMode) || p.Role != "b" || tab.Parties[p.Role].JoinedAtMS != nil
-	editor := p.allows(rankEditor)
+	canAmend := p.allowsAction(rankEditor, rolepolicy.EntryAmend)
+	canDelete := p.allowsAction(rankEditor, rolepolicy.EntryDelete)
 	// Closing stops new collaboration while finite pending proposals can
 	// still be reviewed or withdrawn. Entry-specific finality checks remain
 	// authoritative for recorded rows, settlements and carried history.
-	return &TabAccess{Append: writes && joined && p.allows(rankClerk), Review: editor && tab.RecordingMode == "review",
-		Void: tallyWriterAllowed(tab.RecordingMode, p.Role) && editor, Settle: writes && editor, Manage: open && editor}
+	return &TabAccess{Append: writes && joined && p.allowsAction(rankClerk, rolepolicy.EntryCreate),
+		Review: canAmend && tab.RecordingMode == "review", Void: tallyWriterAllowed(tab.RecordingMode, p.Role) && canDelete,
+		Settle: writes && canAmend, Manage: open && canAmend}
 }
 
 // TabResponse carries entries and chapter markers with rev > after_rev.
@@ -903,6 +906,20 @@ func checkVaultBinding(ctx context.Context, q querier, vaultID, accountID *strin
 	if roleRank[role] < rankEditor {
 		return ErrRoleInsufficient
 	}
+	return checkVaultPermission(ctx, q, vaultID, accountID, rolepolicy.EntryAmend)
+}
+
+func checkVaultPermission(ctx context.Context, q querier, vaultID, accountID *string, permission string) error {
+	if vaultID == nil || accountID == nil {
+		return nil
+	}
+	allowed, err := rolepolicy.Allows(ctx, q, *vaultID, *accountID, permission)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrRoleInsufficient
+	}
 	return nil
 }
 
@@ -1400,6 +1417,11 @@ func (s *Service) createTx(ctx context.Context, tx pgx.Tx, in CreateInput) (Crea
 	if err != nil {
 		return CreateResult{}, err
 	}
+	if in.Opening != nil {
+		if err := checkVaultPermission(ctx, tx, in.VaultID, in.AccountID, rolepolicy.EntryCreate); err != nil {
+			return CreateResult{}, err
+		}
+	}
 	var tabID string
 	if err := checkContactBinding(ctx, tx, "", "a", currency, in.VaultID, in.RelationshipID, in.ExpectedPreviousTabID, in.ExpectedPreviousRev, in.Opening != nil, in.ExpectedHistoryRevisions); err != nil {
 		return CreateResult{}, err
@@ -1613,7 +1635,7 @@ func (s *Service) joinTx(ctx context.Context, tx pgx.Tx, p Party, in JoinInput, 
 	if err != nil {
 		return TabResponse{}, err
 	}
-	if !p.allows(rankEditor) {
+	if !p.allowsAction(rankEditor, rolepolicy.EntryAmend) {
 		return TabResponse{}, ErrRoleInsufficient
 	}
 	if err := checkVaultBinding(ctx, tx, in.VaultID, in.AccountID); err != nil {
@@ -1641,7 +1663,7 @@ func (s *Service) joinTx(ctx context.Context, tx pgx.Tx, p Party, in JoinInput, 
 	if err != nil {
 		return TabResponse{}, err
 	}
-	p, err = recheckParty(ctx, tx, p, rankEditor, true)
+	p, err = recheckParty(ctx, tx, p, rankEditor, rolepolicy.EntryAmend, true)
 	if err != nil {
 		return TabResponse{}, err
 	}
@@ -1724,7 +1746,7 @@ func (s *Service) joinTx(ctx context.Context, tx pgx.Tx, p Party, in JoinInput, 
 // and optionally the kaata + contact. The account is SET (not COALESCEd):
 // the caller proved possession of the party and now owns its recovery path.
 func (s *Service) Bind(ctx context.Context, p Party, in BindInput) (TabResponse, error) {
-	if !p.allows(rankEditor) {
+	if !p.allowsAction(rankEditor, rolepolicy.EntryAmend) {
 		return TabResponse{}, ErrRoleInsufficient
 	}
 	if err := checkVaultBinding(ctx, s.pool, in.VaultID, &in.AccountID); err != nil {
@@ -1754,7 +1776,7 @@ func (s *Service) Bind(ctx context.Context, p Party, in BindInput) (TabResponse,
 	if err != nil {
 		return TabResponse{}, err
 	}
-	p, err = recheckParty(ctx, tx, p, rankEditor, true)
+	p, err = recheckParty(ctx, tx, p, rankEditor, rolepolicy.EntryAmend, true)
 	if err != nil {
 		return TabResponse{}, err
 	}
@@ -1828,7 +1850,7 @@ func (s *Service) SetLabel(ctx context.Context, p Party, label string) (TabRespo
 	if err != nil {
 		return TabResponse{}, err
 	}
-	if !p.allows(rankEditor) {
+	if !p.allowsAction(rankEditor, rolepolicy.EntryAmend) {
 		return TabResponse{}, ErrRoleInsufficient
 	}
 
@@ -1838,12 +1860,19 @@ func (s *Service) SetLabel(ctx context.Context, p Party, label string) (TabRespo
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	selectedParty := p
+	if err := lockPartyCredit(ctx, tx, p); err != nil {
+		return TabResponse{}, err
+	}
 	if _, err := lockOpenTab(ctx, tx, p.TabID); err != nil {
 		return TabResponse{}, err
 	}
-	p, err = recheckParty(ctx, tx, p, rankEditor, false)
+	p, err = recheckParty(ctx, tx, p, rankEditor, rolepolicy.EntryAmend, false)
 	if err != nil {
 		return TabResponse{}, err
+	}
+	if !sameCreditVault(selectedParty, p) {
+		return TabResponse{}, ErrNotFound
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE tab_parties SET label = $3 WHERE tab_id = $1::uuid AND role = $2
@@ -1890,7 +1919,7 @@ func (s *Service) Append(ctx context.Context, p Party, in AppendInput) (AppendRe
 	if in.ReceiptMethod != nil && (!credit.ValidReceiptMethod(*in.ReceiptMethod) || partyCreditDelta(p, in.Direction, minor) >= 0) {
 		return AppendResult{}, ErrInvalidReceiptMethod
 	}
-	if !p.allows(rankClerk) {
+	if !p.allowsAction(rankClerk, rolepolicy.EntryCreate) {
 		return AppendResult{}, ErrRoleInsufficient
 	}
 
@@ -1910,7 +1939,7 @@ func (s *Service) Append(ctx context.Context, p Party, in AppendInput) (AppendRe
 	if err != nil {
 		return AppendResult{}, err
 	}
-	p, err = recheckParty(ctx, tx, p, rankClerk, false)
+	p, err = recheckParty(ctx, tx, p, rankClerk, rolepolicy.EntryCreate, false)
 	if err != nil {
 		return AppendResult{}, err
 	}
@@ -2211,7 +2240,7 @@ func duplicateHint(ctx context.Context, q querier, tabID string, e Entry) (*Dupl
 // may review a tally (ErrOwnEntry), never a voided one (ErrAlreadyVoided),
 // and the tab's rev advances with the row's.
 func (s *Service) setStatus(ctx context.Context, p Party, entryID, status string, reason *string, expectedRev ...int64) (EntryResponse, error) {
-	if !p.allows(rankEditor) {
+	if !p.allowsAction(rankEditor, rolepolicy.EntryAmend) {
 		return EntryResponse{}, ErrRoleInsufficient
 	}
 	if _, err := uuid.Parse(entryID); err != nil {
@@ -2248,7 +2277,7 @@ func (s *Service) setStatus(ctx context.Context, p Party, entryID, status string
 	if err != nil {
 		return EntryResponse{}, err
 	}
-	p, err = recheckParty(ctx, tx, p, rankEditor, false)
+	p, err = recheckParty(ctx, tx, p, rankEditor, rolepolicy.EntryAmend, false)
 	if err != nil {
 		return EntryResponse{}, err
 	}
@@ -2352,7 +2381,7 @@ func (s *Service) Dispute(ctx context.Context, p Party, entryID, reason string, 
 // even for older clients: review and cancellation take the same locks, so only
 // one can win. A second void is ErrAlreadyVoided.
 func (s *Service) Void(ctx context.Context, p Party, entryID string) (VoidResponse, error) {
-	if !p.allows(rankEditor) {
+	if !p.allowsAction(rankEditor, rolepolicy.EntryDelete) {
 		return VoidResponse{}, ErrRoleInsufficient
 	}
 	if _, err := uuid.Parse(entryID); err != nil {
@@ -2385,7 +2414,7 @@ func (s *Service) Void(ctx context.Context, p Party, entryID string) (VoidRespon
 	if err != nil {
 		return VoidResponse{}, err
 	}
-	p, err = recheckParty(ctx, tx, p, rankEditor, false)
+	p, err = recheckParty(ctx, tx, p, rankEditor, rolepolicy.EntryDelete, false)
 	if err != nil {
 		return VoidResponse{}, err
 	}
@@ -2520,7 +2549,7 @@ func (s *Service) closeTab(ctx context.Context, p Party, opts closeOptions) (Tab
 }
 
 func (s *Service) closeTx(ctx context.Context, tx pgx.Tx, p Party, suppress bool, opts closeOptions) (TabResponse, bool, error) {
-	if !p.allows(rankEditor) {
+	if !p.allowsAction(rankEditor, rolepolicy.EntryAmend) {
 		return TabResponse{}, false, ErrRoleInsufficient
 	}
 
@@ -2532,7 +2561,7 @@ func (s *Service) closeTx(ctx context.Context, tx pgx.Tx, p Party, suppress bool
 	if err != nil {
 		return TabResponse{}, false, err
 	}
-	p, err = recheckParty(ctx, tx, p, rankEditor, false)
+	p, err = recheckParty(ctx, tx, p, rankEditor, rolepolicy.EntryAmend, false)
 	if err != nil {
 		return TabResponse{}, false, err
 	}
@@ -2605,7 +2634,7 @@ func (s *Service) RegenerateLink(ctx context.Context, p Party) (string, error) {
 	if p.Role != "a" {
 		return "", ErrNotPartyA
 	}
-	if !p.allows(rankEditor) {
+	if !p.allowsAction(rankEditor, rolepolicy.EntryAmend) {
 		return "", ErrRoleInsufficient
 	}
 	token, err := newPartyToken()
@@ -2619,12 +2648,19 @@ func (s *Service) RegenerateLink(ctx context.Context, p Party) (string, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	selectedParty := p
+	if err := lockPartyCredit(ctx, tx, p); err != nil {
+		return "", err
+	}
 	if _, err := lockOpenTab(ctx, tx, p.TabID); err != nil {
 		return "", err
 	}
-	p, err = recheckParty(ctx, tx, p, rankEditor, false)
+	p, err = recheckParty(ctx, tx, p, rankEditor, rolepolicy.EntryAmend, false)
 	if err != nil {
 		return "", err
+	}
+	if !sameCreditVault(selectedParty, p) {
+		return "", ErrNotFound
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE tab_parties SET token_hash = $2 WHERE tab_id = $1::uuid AND role = 'b'

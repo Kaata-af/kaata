@@ -32,7 +32,10 @@ export function PersonPane({
   refreshing,
   canWrite,
   canAmend,
+  canDelete = canAmend,
   canEditPeople,
+  canEditPerson = canEditPeople,
+  canManageGroups = canEditPeople,
   canEditNote,
   canConfigure,
   canStartShared,
@@ -59,7 +62,10 @@ export function PersonPane({
   refreshing?: boolean;
   canWrite: boolean;
   canAmend: boolean;
+  canDelete?: boolean;
+  canEditPerson?: boolean;
   canEditPeople: boolean;
+  canManageGroups?: boolean;
   canEditNote: boolean;
   canConfigure: boolean;
   canStartShared: boolean;
@@ -138,7 +144,7 @@ export function PersonPane({
               </div>
             )}
           </div>
-          {canAmend && (
+          {canEditPerson && (
             <button
               type="button"
               className="workspace-icon-button"
@@ -169,7 +175,7 @@ export function PersonPane({
             ))}
           </div>
         )}
-        {(!limited || canCreateInWebBook(ledger, "entry.create")) &&
+        {canCreateInWebBook(ledger, "entry.create") &&
           (!isShared || person.shared?.private_writable) && (
             <div className="person-entry-actions">
               <button
@@ -219,7 +225,7 @@ export function PersonPane({
                 <Icon name="transfer" /> {transferCopy[lang].title}
               </button>
             )}
-            {assignedGroups?.length || (ledger.customer_groups?.length && canEditPeople) ? (
+            {assignedGroups?.length || (ledger.customer_groups?.length && canManageGroups) ? (
               <div className="person-share-actions">
                 {assignedGroups?.map((group) => (
                   <span className="workspace-group-label" key={group.id} dir="auto">
@@ -228,7 +234,7 @@ export function PersonPane({
                 ))}
                 {person.archived_at == null &&
                   !!ledger.customer_groups?.length &&
-                  canEditPeople && (
+                  canManageGroups && (
                     <button type="button" className="workspace-button" onClick={onAssignGroups}>
                       {groupsCopy.assign}
                     </button>
@@ -263,6 +269,7 @@ export function PersonPane({
                 ledger={ledger}
                 person={person}
                 canChange={canEditPeople}
+                canSettle={canAmend}
                 onPendingChange={onPendingChange}
                 onChanged={onLifecycleChanged}
               />
@@ -281,7 +288,7 @@ export function PersonPane({
           online={ready}
           refreshKey={sharedRefreshVersion}
           onPrivateEdit={canAmend ? onEditEntry : undefined}
-          onPrivateDelete={canAmend ? onDeleteEntry : undefined}
+          onPrivateDelete={canDelete ? onDeleteEntry : undefined}
           onInvitationCancelled={() => {
             if (details.current) details.current.open = false;
             heading.current?.focus();
@@ -294,6 +301,7 @@ export function PersonPane({
           vaultID={ledger.vault_id}
           entries={entries}
           canAmend={canAmend}
+          canDelete={canDelete}
           hideTotals={hideTotals}
           onExport={limited ? undefined : onExport}
           onEdit={onEditEntry}

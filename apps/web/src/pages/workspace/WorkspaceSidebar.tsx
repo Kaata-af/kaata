@@ -63,7 +63,7 @@ export function WorkspaceSidebar({
   tools?: ReactNode;
   accountTools: ReactNode;
   transactions?: { active: boolean; onOpen: () => void };
-  inventory?: { active: boolean; onOpen: () => void };
+  inventory?: { active: boolean; read?: boolean; onOpen: () => void };
   dashboard?: { active: boolean; onOpen: () => void };
   onLedger: () => void;
   plan?: "free" | "active";
@@ -141,7 +141,7 @@ export function WorkspaceSidebar({
             {transactionsCopy[lang].title}
           </a>
         )}
-        {inventory && plan === "active" ? (
+        {inventory && (inventory.read ?? plan === "active") ? (
           <a
             href="#workspace-main"
             className={inventory.active ? "workspace-nav-current" : undefined}

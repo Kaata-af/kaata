@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/credit"
 	"github.com/matee/kaata-backend/internal/gold"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
 var (
@@ -138,7 +139,7 @@ func groupResponse(ctx context.Context, q querier, g groupRow, role, account str
 	out.Group.Parties = map[string]GroupPartyMeta{"a": {PartyMeta: p["a"], VaultID: g.AVault, RelationshipID: g.ARel}, "b": {PartyMeta: p["b"], VaultID: g.BVault, RelationshipID: g.BRel}}
 	return out, nil
 }
-func groupAuthorized(ctx context.Context, q querier, g groupRow, account, role string, minRank int) (Party, error) {
+func groupAuthorized(ctx context.Context, q querier, g groupRow, account, role string, minRank int, permission string) (Party, error) {
 	ids, err := groupTabIDs(ctx, q, g.ID)
 	if err != nil {
 		return Party{}, err
@@ -150,7 +151,7 @@ func groupAuthorized(ctx context.Context, q querier, g groupRow, account, role s
 	if err != nil {
 		return Party{}, err
 	}
-	if !p.allows(minRank) {
+	if !p.allowsAction(minRank, permission) {
 		return Party{}, ErrRoleInsufficient
 	}
 	for _, id := range ids[1:] {
@@ -158,7 +159,7 @@ func groupAuthorized(ctx context.Context, q querier, g groupRow, account, role s
 		if err != nil {
 			return Party{}, err
 		}
-		if !leg.allows(minRank) {
+		if !leg.allowsAction(minRank, permission) {
 			return Party{}, ErrRoleInsufficient
 		}
 		if !sameCreditVault(p, leg) {
@@ -418,7 +419,7 @@ func (s *Service) GetGroup(ctx context.Context, id, account, role string) (Group
 	if err != nil {
 		return GroupResponse{}, err
 	}
-	p, err := groupAuthorized(ctx, tx, g, account, role, 1)
+	p, err := groupAuthorized(ctx, tx, g, account, role, 1, "")
 	if err != nil {
 		return GroupResponse{}, err
 	}
@@ -449,7 +450,7 @@ func (s *Service) PreviewGroup(ctx context.Context, token, account string) (Grou
 		return GroupResponse{}, err
 	}
 	if g.BClaimed || g.BAccount != nil || g.BVault != nil {
-		if _, err = groupAuthorized(ctx, tx, g, account, "b", 1); err != nil {
+		if _, err = groupAuthorized(ctx, tx, g, account, "b", 1, ""); err != nil {
 			return GroupResponse{}, err
 		}
 		return groupResponse(ctx, tx, g, "b", account)
@@ -543,7 +544,7 @@ func (s *Service) JoinGroup(ctx context.Context, id string, in GroupJoinInput) (
 		if g.BAccount == nil || *g.BAccount != in.AccountID || g.BVault == nil || *g.BVault != in.VaultID || g.BRel == nil || *g.BRel != in.RelationshipID {
 			return GroupResponse{}, ErrNotFound
 		}
-		if _, err = groupAuthorized(ctx, tx, g, in.AccountID, "b", rankEditor); err != nil {
+		if _, err = groupAuthorized(ctx, tx, g, in.AccountID, "b", rankEditor, rolepolicy.EntryAmend); err != nil {
 			return GroupResponse{}, err
 		}
 		if g.BJoined != nil {
@@ -757,7 +758,7 @@ func (s *Service) closeGroupAttempt(ctx context.Context, id, account, role strin
 	if err != nil {
 		return GroupResponse{}, err
 	}
-	p, err := groupAuthorized(ctx, tx, g, account, role, rankEditor)
+	p, err := groupAuthorized(ctx, tx, g, account, role, rankEditor, rolepolicy.EntryAmend)
 	if err != nil {
 		return GroupResponse{}, err
 	}
@@ -777,7 +778,7 @@ func (s *Service) closeGroupAttempt(ctx context.Context, id, account, role strin
 	if currentRecipient != recipient {
 		return GroupResponse{}, errGroupNoticeAudienceChanged
 	}
-	p, err = groupAuthorized(ctx, tx, g, account, p.Role, rankEditor)
+	p, err = groupAuthorized(ctx, tx, g, account, p.Role, rankEditor, rolepolicy.EntryAmend)
 	if err != nil {
 		return GroupResponse{}, err
 	}
@@ -848,11 +849,25 @@ func (s *Service) RegenerateGroup(ctx context.Context, id, account, role string)
 		return GroupResponse{}, "", err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	initial, err := loadGroup(ctx, tx, id, false)
+	if err != nil {
+		return GroupResponse{}, "", err
+	}
+	p, err := groupAuthorized(ctx, tx, initial, account, role, rankEditor, rolepolicy.EntryAmend)
+	if err != nil {
+		return GroupResponse{}, "", err
+	}
+	if err := lockPartyCredit(ctx, tx, p); err != nil {
+		return GroupResponse{}, "", err
+	}
 	g, err := loadGroup(ctx, tx, id, true)
 	if err != nil {
 		return GroupResponse{}, "", err
 	}
-	p, err := groupAuthorized(ctx, tx, g, account, role, rankEditor)
+	if !sameGroupBindings(initial, g) {
+		return GroupResponse{}, "", ErrGroupChanged
+	}
+	p, err = groupAuthorized(ctx, tx, g, account, p.Role, rankEditor, rolepolicy.EntryAmend)
 	if err != nil {
 		return GroupResponse{}, "", err
 	}
@@ -898,7 +913,7 @@ func (s *Service) EnsureGroupCurrency(ctx context.Context, id, account, role str
 	if err != nil {
 		return GroupResponse{}, err
 	}
-	p, err := groupAuthorized(ctx, tx, g, account, role, rankClerk)
+	p, err := groupAuthorized(ctx, tx, g, account, role, rankClerk, rolepolicy.EntryCreate)
 	if err != nil {
 		return GroupResponse{}, err
 	}
@@ -938,7 +953,7 @@ func (s *Service) EnsureGroupCurrency(ctx context.Context, id, account, role str
 		// Retry from a fresh snapshot rather than acquiring more locks out of order.
 		return GroupResponse{}, ErrGroupChanged
 	}
-	p, err = groupAuthorized(ctx, tx, g, account, p.Role, rankClerk)
+	p, err = groupAuthorized(ctx, tx, g, account, p.Role, rankClerk, rolepolicy.EntryCreate)
 	if err != nil {
 		return GroupResponse{}, err
 	}

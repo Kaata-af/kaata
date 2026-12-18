@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { SessionSnapshot } from "../auth";
 import type { VaultListing } from "../vault-api";
+import * as inventory from "../inventory-access";
 import { compileUI } from "./ui-fixture";
 
 async function checkListings() {
@@ -14,6 +15,7 @@ async function checkListings() {
     members_count: 1,
     created_at_ms: 1700000000000,
     vault_epoch: 1,
+    inventory_access: "manage",
   };
   const archived = { ...live, vault_id: randomUUID(), archived_at_ms: 1800000000000 };
   const online = {
@@ -21,6 +23,12 @@ async function checkListings() {
     role: "editor",
     vault_id: randomUUID(),
     visibility: { own_entries_only: true, hide_totals: true, hide_members: false },
+  };
+  const editor: VaultListing = {
+    ...live,
+    role: "editor",
+    vault_id: randomUUID(),
+    inventory_access: "view",
   };
   let body: unknown;
   let status = 200;
@@ -32,7 +40,7 @@ async function checkListings() {
     {
       "./api": { getBackendUrl: async () => "https://fixture.invalid" },
       "./db": {},
-      "./db-tx": {},
+      "./db-tx": { getActiveVaultIdSyncMaybe: () => live.vault_id },
       "./auth": {
         captureCurrentSession: async () => session,
         applyForCurrentSession: async (expected: SessionSnapshot, work: () => Promise<void>) => {
@@ -49,10 +57,17 @@ async function checkListings() {
         applyTransactionListings: (_: unknown, __: unknown, rows: VaultListing[]) =>
           applied.push(rows),
       },
+      "./inventory-access": inventory,
     },
     {
-      fetch: async (url: string) => {
-        assert.equal(url, "https://fixture.invalid/v1/vaults");
+      fetch: async (url: string, options: RequestInit) => {
+        if (options.method === "PUT") {
+          assert.equal(
+            url,
+            `https://fixture.invalid/v1/vaults/${live.vault_id}/members/editor/inventory-access`,
+          );
+          assert.deepEqual(JSON.parse(String(options.body)), { inventory_access: "use" });
+        } else assert.equal(url, "https://fixture.invalid/v1/vaults");
         requests++;
         return new Response(JSON.stringify(body), {
           status,
@@ -62,10 +77,24 @@ async function checkListings() {
     },
   ) as typeof import("../vault-api");
 
-  body = { vaults: [live, archived, online] };
-  assert.deepEqual(await api.listVaults(session), [live, archived, online]);
-  assert.deepEqual(applied, [[live, archived, online]]);
-  assert.deepEqual(limited, [[live, archived, online]]);
+  body = { vaults: [live, archived, online, editor] };
+  assert.deepEqual(await api.listVaults(session), [live, archived, online, editor]);
+  assert.deepEqual(applied, [[live, archived, online, editor]]);
+  assert.deepEqual(limited, [[live, archived, online, editor]]);
+  assert.equal(inventory.getInventoryAccess(session, editor.vault_id, false), "view");
+  assert.equal(inventory.getInventoryAccess(session, archived.vault_id, true), "hidden");
+  assert.equal(inventory.getInventoryAccess(session, online.vault_id, false), "hidden");
+  assert.equal(
+    inventory.getInventoryAccess({ ...session, bindingVersion: 2 }, editor.vault_id, false),
+    "hidden",
+  );
+  const stale = inventory.beginInventoryCheck();
+  body = { vaults: [{ ...editor, inventory_access: "hidden" }] };
+  await api.listVaults(session);
+  inventory.applyInventoryListings(session, stale, [editor]);
+  assert.equal(inventory.getInventoryAccess(session, editor.vault_id, false), "hidden");
+  body = { vaults: [live, archived, online, editor] };
+  await api.listVaults(session);
   for (const invalid of [
     null,
     {},
@@ -82,14 +111,22 @@ async function checkListings() {
     body = invalid;
     await assert.rejects(api.listVaults(session), /Invalid vault listing/);
     assert.deepEqual(applied[applied.length - 1], [], "Invalid rows cannot grant access");
-    assert.equal(limited.length, 1, "Bad responses never replace online seats");
+    assert.equal(limited.length, 2, "Bad responses never replace online seats");
+    assert.equal(inventory.getInventoryAccess(session, editor.vault_id, false), "hidden");
   }
   body = { vaults: [] };
   assert.deepEqual(await api.listVaults(), []);
-  assert.deepEqual(limited[1], [], "An actual empty listing is authoritative");
+  assert.deepEqual(limited[2], [], "An actual empty listing is authoritative");
   const legacy = { vault_id: "old-book", archived_at_ms: null };
   body = { vaults: [legacy] };
   assert.deepEqual(await api.listVaults(), [legacy], "Older replies can omit optional metadata");
+  body = { account_id: "editor", inventory_access: "use" };
+  await api.saveInventoryAccess(live.vault_id, "editor", "use", session);
+  body = { account_id: "editor", inventory_access: "view" };
+  await assert.rejects(
+    api.saveInventoryAccess(live.vault_id, "editor", "use", session),
+    /Invalid inventory access response/,
+  );
 
   status = 401;
   const expired = (error: unknown) => error instanceof api.ApiError && error.status === 401;

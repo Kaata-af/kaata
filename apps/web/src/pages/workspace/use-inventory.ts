@@ -4,9 +4,11 @@ import { inventoryView, type InventoryRecord } from "../../lib/mobile-domain";
 import type { WebRole } from "../../lib/web-ledger";
 import { mergeTransactions, readTransactions, type Transaction } from "../../lib/web-transactions";
 import { mergeInventory, readInventory } from "../../lib/web-inventory";
+import { inventorySeatAccess, type InventorySeat } from "../../lib/web-inventory-access";
 import { refreshWebProDisplays, WebProAccess } from "./WebPro";
 
 export const InventoryTransactionAccess = createContext<WebRole | null>(null);
+export const InventoryBookSeat = createContext<InventorySeat>("legacy");
 
 type Data = {
   inventory: ReadonlyMap<string, InventoryRecord>;
@@ -15,21 +17,25 @@ type Data = {
   transactionAccess: WebRole | null;
   permissions: string[];
   vaultID: string;
+  seat: InventorySeat;
 };
 
 // Only fetch the transaction feed with an explicit grant. Otherwise the
 // inventory endpoint supplies net stock offsets without transaction details.
 export function useInventory(vaultID: string, enabled: boolean, refreshVersion = 0) {
-  const gold = useContext(WebProAccess) === "active";
-  const active = gold && enabled;
+  const plan = useContext(WebProAccess);
+  const gold = plan === "active";
+  const seat = useContext(InventoryBookSeat);
+  const access = inventorySeatAccess(seat, gold);
+  const active = access.read && enabled;
   const transactionAccess = useContext(InventoryTransactionAccess);
   const session = useRef(getWebSession()).current;
   const [data, setData] = useState<Data | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<"access" | "read" | null>(null);
   const request = useRef<() => void>(() => {});
   useEffect(() => {
     setData(null);
-    setFailed(false);
+    setFailure(null);
     if (!active || !session || !vaultID) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -52,6 +58,8 @@ export function useInventory(vaultID: string, enabled: boolean, refreshVersion =
             : null,
         ]);
         if (signal.aborted || !isSameWebSession(getWebSession(), session)) return;
+        if (seat !== "legacy" && !inventory.permissions.includes("inventory.read"))
+          throw new WebApiError("Inventory access required.", 403, "inventory_forbidden");
         if (!transactions && !inventory.transactionStockMilli)
           throw new Error("Missing inventory totals");
         inventoryCursor = inventory.after;
@@ -66,8 +74,9 @@ export function useInventory(vaultID: string, enabled: boolean, refreshVersion =
           transactionAccess,
           permissions: inventory.permissions,
           vaultID,
+          seat,
         }));
-        setFailed(false);
+        setFailure(null);
       } catch (cause) {
         if (signal.aborted) return;
         if (cause instanceof WebApiError && [401, 403, 404, 410].includes(cause.status)) {
@@ -75,7 +84,9 @@ export function useInventory(vaultID: string, enabled: boolean, refreshVersion =
           setData(null);
           inventoryCursor = transactionCursor = 0;
         }
-        setFailed(true);
+        setFailure(
+          cause instanceof WebApiError && cause.code === "inventory_forbidden" ? "access" : "read",
+        );
       } finally {
         running = false;
         if (deferred && !signal.aborted) {
@@ -89,12 +100,13 @@ export function useInventory(vaultID: string, enabled: boolean, refreshVersion =
       request.current = () => {};
       controller.abort();
     };
-  }, [session, vaultID, active, transactionAccess]);
-  useEffect(() => request.current(), [refreshVersion, active, vaultID, transactionAccess]);
+  }, [session, vaultID, active, transactionAccess, seat, gold]);
+  useEffect(() => request.current(), [refreshVersion, active, vaultID, transactionAccess, seat]);
   const current =
     active &&
     data?.vaultID === vaultID &&
     data.transactionAccess === transactionAccess &&
+    data.seat === seat &&
     isSameWebSession(getWebSession(), session)
       ? data
       : null;
@@ -120,11 +132,29 @@ export function useInventory(vaultID: string, enabled: boolean, refreshVersion =
     );
   }
   return {
-    gold,
+    access,
+    manageRequiresGold: plan === "free" && inventorySeatAccess(seat, true).manage,
+    useRequiresGold: plan === "free" && inventorySeatAccess(seat, true).use,
     view,
     records: current?.inventory,
     permissions: current?.permissions ?? [],
-    failed,
+    canUse:
+      access.use &&
+      !!current &&
+      (current.permissions.includes("inventory.use") ||
+        (seat === "legacy" &&
+          !current.permissions.includes("inventory.read") &&
+          (current.permissions.includes("entry.create") ||
+            current.permissions.includes("entry.amend")))),
+    canManage:
+      access.manage &&
+      !!current &&
+      (current.permissions.includes("inventory.manage") ||
+        (seat === "legacy" &&
+          !current.permissions.includes("inventory.read") &&
+          current.permissions.includes("entry.amend"))),
+    failed: failure !== null,
+    accessDenied: failure === "access",
     session,
     apply,
     refresh: () => request.current(),

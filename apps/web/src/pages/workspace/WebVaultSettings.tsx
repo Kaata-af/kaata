@@ -4,6 +4,8 @@ import { useI18n } from "../../lib/i18n";
 import { WebApiError } from "../../lib/web-auth";
 import { canManageBills, type WebBillSettingsUpdate } from "../../lib/web-bill-settings";
 import type { WebLedger } from "../../lib/web-ledger";
+import { inventoryGrantsForRole, type InventoryGrant } from "../../lib/web-inventory-access";
+import { canActInWebBook } from "../../lib/web-visibility";
 import { BillSettings } from "./BillSettings";
 import { transactionsCopy } from "./transactions-copy";
 import {
@@ -23,6 +25,16 @@ const copy = {
     accessHint:
       "Choose who can see income and expenses. Each member’s role still limits what they can change.",
     accessFailed: "Couldn’t confirm this permission. Refresh and try again.",
+    inventory: "Inventory access",
+    inventoryHint:
+      "Choose who can view stock, use existing products, or manage inventory. Stock changes require the member’s own Kaata Gold plan.",
+    inventoryGrants: {
+      legacy: "Previous access",
+      hidden: "No access",
+      view: "View only",
+      use: "Use products",
+      manage: "Manage inventory",
+    },
     unnamed: "Kaata member",
     roles: {
       owner: "Owner",
@@ -63,6 +75,7 @@ const copy = {
       ownership_transferred: "Ownership transferred",
       credit_permission_changed: "Credit permission changed",
       transaction_permission_changed: "Income and expenses access changed",
+      inventory_access_changed: "Inventory access changed",
     },
   },
   fa: {
@@ -73,6 +86,16 @@ const copy = {
     noMembers: "جزئیات اعضا در دسترس نیست.",
     accessHint: "انتخاب کنید چه کسی دخل و خرچ را ببیند. صلاحیت تغییرات به نقش هر عضو بستگی دارد.",
     accessFailed: "تغییر دسترسی تأیید نشد. صفحه را تازه کنید و دوباره کوشش کنید.",
+    inventory: "دسترسی به موجودی",
+    inventoryHint:
+      "انتخاب کنید چه کسی موجودی را ببیند، از اجناس استفاده کند یا موجودی را مدیریت کند. تغییر موجودی به اشتراک کاتا گلد خود عضو نیاز دارد.",
+    inventoryGrants: {
+      legacy: "دسترسی قبلی",
+      hidden: "بدون دسترسی",
+      view: "فقط مشاهده",
+      use: "استفاده از اجناس",
+      manage: "مدیریت موجودی",
+    },
     unnamed: "عضو کاتا",
     roles: {
       owner: "مالک",
@@ -113,6 +136,7 @@ const copy = {
       ownership_transferred: "مالکیت منتقل شد",
       credit_permission_changed: "اجازهٔ نسیه تغییر کرد",
       transaction_permission_changed: "اجازهٔ دسترسی به دخل و خرچ تغییر کرد",
+      inventory_access_changed: "دسترسی به موجودی تغییر کرد",
     },
   },
   ps: {
@@ -123,6 +147,16 @@ const copy = {
     noMembers: "د غړو معلومات نشته.",
     accessHint: "وټاکئ چې څوک عاید او لګښت لیدلی شي. د هر غړي رول د هغه د بدلونونو واک ټاکي.",
     accessFailed: "د لاسرسي بدلون تایید نه شو. پاڼه تازه کړئ او بیا هڅه وکړئ.",
+    inventory: "زېرمو ته لاسرسی",
+    inventoryHint:
+      "وټاکئ چې څوک زېرمه لیدلی شي، توکي کارولی شي او یا یې اداره کولی شي. د زېرمې بدلون د غړي خپل کاټا ګولډ ګډون ته اړتیا لري.",
+    inventoryGrants: {
+      legacy: "مخکینی لاسرسی",
+      hidden: "لاسرسی نشته",
+      view: "یوازې کتل",
+      use: "د توکو کارول",
+      manage: "د زېرمې اداره",
+    },
     unnamed: "د کاټې غړی",
     roles: {
       owner: "مالک",
@@ -163,6 +197,7 @@ const copy = {
       ownership_transferred: "مالکیت ولېږدول شو",
       credit_permission_changed: "د پور اجازه بدله شوه",
       transaction_permission_changed: "د عاید او لګښتونو لاسرسی بدل شو",
+      inventory_access_changed: "زېرمو ته لاسرسی بدل شو",
     },
   },
 };
@@ -173,6 +208,7 @@ export function WebVaultSettings({
   online,
   onSaveBills,
   onTransactionAccess,
+  onInventoryAccess,
   onClose,
   onRename,
 }: {
@@ -181,6 +217,7 @@ export function WebVaultSettings({
   online: boolean;
   onSaveBills?: (value: WebBillSettingsUpdate) => Promise<void>;
   onTransactionAccess?: (accountID: string, allowed: boolean) => Promise<void>;
+  onInventoryAccess?: (accountID: string, access: InventoryGrant) => Promise<void>;
   onClose: () => void;
   onRename: (name: string, expectedName: string) => Promise<void>;
 }) {
@@ -195,7 +232,7 @@ export function WebVaultSettings({
   const [accessFailed, setAccessFailed] = useState(false);
   const busy = saving !== null;
   const [auditOpen, setAuditOpen] = useState(false);
-  const canRename = canRenameWebVault(vault);
+  const canRename = canRenameWebVault(vault) && canActInWebBook(ledger, "vault.settings");
   const canReadAudit = canReadWebVaultAudit(vault.role);
   const stale = notice === "stale" || (draft !== null && draft.base !== vault.name);
   const name = draft?.name.trim() ?? vault.name;
@@ -203,6 +240,8 @@ export function WebVaultSettings({
   const members = Array.isArray(vault.members) ? vault.members : [];
   const manageAccess =
     vault.role === "owner" && vault.archived_at_ms == null && onTransactionAccess;
+  const manageInventory =
+    vault.role === "owner" && vault.archived_at_ms == null && onInventoryAccess;
 
   useEffect(() => {
     if (dialog.current) return openWebRouteDialog(dialog.current);
@@ -346,6 +385,10 @@ export function WebVaultSettings({
         {manageAccess && members.some((member) => member.role !== "owner") && (
           <p className="workspace-dialog-description mt-2">{c.accessHint}</p>
         )}
+        {manageInventory &&
+          members.some(
+            (member) => member.role !== "owner" && member.inventory_access !== undefined,
+          ) && <p className="workspace-dialog-description mt-2">{c.inventoryHint}</p>}
         {accessFailed && (
           <p className="workspace-form-error" role="alert">
             {c.accessFailed}
@@ -390,6 +433,46 @@ export function WebVaultSettings({
                       {transactionsCopy[lang].title}
                     </label>
                   )}
+                  {manageInventory &&
+                    member.role !== "owner" &&
+                    member.inventory_access !== undefined && (
+                      <label className="workspace-group-check">
+                        {c.inventory}
+                        <select
+                          aria-label={`${c.inventory} · ${member.name || member.email || c.unnamed}`}
+                          value={member.inventory_access}
+                          disabled={busy || !online}
+                          onChange={async (event) => {
+                            const grant = inventoryGrantsForRole(member.role).find(
+                              (option) => option === event.currentTarget.value,
+                            );
+                            if (!grant || submitting.current) return;
+                            submitting.current = true;
+                            setSaving("access");
+                            setAccessFailed(false);
+                            try {
+                              await manageInventory(member.account_id, grant);
+                            } catch {
+                              setAccessFailed(true);
+                            } finally {
+                              submitting.current = false;
+                              setSaving(null);
+                            }
+                          }}
+                        >
+                          {member.inventory_access === "legacy" && (
+                            <option value="legacy" disabled>
+                              {c.inventoryGrants.legacy}
+                            </option>
+                          )}
+                          {inventoryGrantsForRole(member.role).map((grant) => (
+                            <option key={grant} value={grant}>
+                              {c.inventoryGrants[grant]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                 </div>
                 <span className="shrink-0 text-xs text-neutral-600">{c.roles[member.role]}</span>
               </li>

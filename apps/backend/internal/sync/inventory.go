@@ -27,6 +27,50 @@ type inventoryPage struct {
 	Permissions           []string          `json:"permissions"`
 }
 
+type inventoryRights struct {
+	grant             rolepolicy.InventoryAccess
+	read, use, manage bool
+}
+
+// The seat check and the enclosing book lock are the caller's responsibility.
+// Legacy preserves the existing editor/clerk boundaries. An explicit catalogue
+// grant does not supply the permissions needed to write a tally or a bill.
+func inventoryPermissions(ctx context.Context, tx pgx.Tx, vault, account string, canCreate, canEdit bool) (inventoryRights, error) {
+	grant, err := rolepolicy.ReadInventoryAccess(ctx, tx, vault, account)
+	access := inventoryRights{grant: grant}
+	switch grant {
+	case rolepolicy.InventoryLegacy:
+		access.read, access.use, access.manage = true, canCreate || canEdit, canEdit
+	case rolepolicy.InventoryManage:
+		access.read, access.use, access.manage = true, true, true
+	case rolepolicy.InventoryUse:
+		access.read, access.use = true, true
+	case rolepolicy.InventoryView:
+		access.read = true
+	}
+	return access, err
+}
+
+func inventoryCapabilities(ctx context.Context, tx pgx.Tx, account string, access inventoryRights, base []string) ([]string, error) {
+	permissions := append(base, "inventory.read")
+	if !access.use && !access.manage {
+		return permissions, nil
+	}
+	if err := gold.Require(ctx, tx, account); err != nil {
+		if errors.Is(err, gold.ErrRequired) {
+			return permissions, nil
+		}
+		return nil, err
+	}
+	if access.use {
+		permissions = append(permissions, "inventory.use")
+	}
+	if access.manage {
+		permissions = append(permissions, "inventory.manage")
+	}
+	return permissions, nil
+}
+
 func (h *Handler) Inventory(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	claims, ok := auth.ClaimsFromContext(r.Context())
@@ -101,23 +145,49 @@ func (s *Service) inventory(ctx context.Context, vault, account, device, kind, i
 	if err != nil {
 		return nil, err
 	}
+	canEdit := slices.Contains(permissions, rolepolicy.EntryAmend)
+	canCreate := slices.Contains(permissions, rolepolicy.EntryCreate)
+	access, err := inventoryPermissions(ctx, tx, vault, account, canCreate, canEdit)
+	if err != nil {
+		return nil, err
+	}
 	var result any
 	var changed bool
 	if in == nil {
-		if err := gold.Require(ctx, tx, account); err != nil {
-			return nil, err
-		}
-		result, err = readInventory(ctx, tx, vault, account, after, permissions)
-	} else {
-		canEdit := slices.Contains(permissions, rolepolicy.EntryAmend)
-		canAppend := in.inventoryTally != nil && in.BaseRevision == 0 && slices.Contains(permissions, rolepolicy.EntryCreate)
-		if !canEdit && !canAppend {
+		if !access.read {
 			return nil, errInventoryDenied
 		}
-		result, changed, err = saveInventory(ctx, tx, vault, account, kind, id, *in, canEdit)
-	}
-	if err != nil {
-		return nil, err
+		if access.grant == rolepolicy.InventoryLegacy {
+			if err := gold.Require(ctx, tx, account); err != nil {
+				return nil, err
+			}
+		}
+		capabilities, err := inventoryCapabilities(ctx, tx, account, access, permissions)
+		if err != nil {
+			return nil, err
+		}
+		result, err = readInventory(ctx, tx, vault, account, after, capabilities)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		canSave := access.manage
+		if in.inventoryTally != nil {
+			canSave = access.use && (canEdit || (in.BaseRevision == 0 && canCreate))
+		}
+		if !canSave {
+			return nil, errInventoryDenied
+		}
+		var saved inventoryRecord
+		saved, changed, err = saveInventory(ctx, tx, vault, account, kind, id, *in, canEdit)
+		if err != nil {
+			return nil, err
+		}
+		saved.Permissions, err = inventoryCapabilities(ctx, tx, account, access, permissions)
+		if err != nil {
+			return nil, err
+		}
+		result = saved
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err

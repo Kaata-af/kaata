@@ -147,10 +147,11 @@ type inventoryInput struct {
 }
 
 type inventoryRecord struct {
-	ID         string `json:"id"`
-	Kind       string `json:"kind"`
-	Revision   int64  `json:"revision"`
-	MutationID string `json:"mutation_id"`
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"`
+	Revision    int64    `json:"revision"`
+	MutationID  string   `json:"mutation_id"`
+	Permissions []string `json:"permissions,omitempty"`
 	inventoryFields
 }
 

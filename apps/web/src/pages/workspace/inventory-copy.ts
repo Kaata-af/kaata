@@ -2,6 +2,9 @@ import type { Lang } from "../../lib/i18n";
 const en = {
   title: "Inventory",
   hint: "Choose products on sales, purchases or tallies to update stock automatically.",
+  readOnly: "View saved products and stock history.",
+  accessDenied: "Your current role or inventory access does not allow this.",
+  goldReadOnly: "View saved stock and history. Managing inventory requires Kaata Gold.",
   product: "Product",
   photo: "Product photo",
   addPhoto: "Add photo",
@@ -77,6 +80,9 @@ export const inventoryCopy: Record<Lang, Copy> = {
   en,
   fa: {
     title: "موجودی",
+    readOnly: "اجناس ذخیره‌شده و سابقهٔ موجودی را ببینید.",
+    accessDenied: "نقش یا دسترسی فعلی شما این کار را اجازه نمی‌دهد.",
+    goldReadOnly: "اجناس و سابقهٔ موجودی را ببینید. مدیریت موجودی به کاتا گلد نیاز دارد.",
     hint: "برای به‌روزرسانی خودکار موجودی، اجناس را در فروش، خرید یا حساب انتخاب کنید.",
     product: "جنس",
     photo: "عکس جنس",
@@ -148,6 +154,9 @@ export const inventoryCopy: Record<Lang, Copy> = {
   },
   ps: {
     title: "توکي",
+    readOnly: "خوندي شوي توکي او د زېرمې تاریخچه وګورئ.",
+    accessDenied: "ستاسو اوسنی رول یا زېرمو ته لاسرسی د دې کار اجازه نه ورکوي.",
+    goldReadOnly: "خوندي شوې زېرمه او تاریخچه وګورئ. د زېرمې اداره کاټا ګولډ ته اړتیا لري.",
     hint: "د موجودۍ د اتومات بدلون لپاره په پلور، پېرود یا حساب کې توکي وټاکئ.",
     product: "توکی",
     photo: "د توکي انځور",

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/httpx"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
 var (
@@ -78,7 +79,7 @@ func (s *Service) Settle(ctx context.Context, p Party, in SettleInput) (Settleme
 	if p.ActorAccountID == "" {
 		return SettlementResponse{}, ErrAuthRequired
 	}
-	if !p.allows(rankEditor) {
+	if !p.allowsAction(rankEditor, rolepolicy.EntryAmend) {
 		return SettlementResponse{}, ErrRoleInsufficient
 	}
 	if _, err := uuid.Parse(in.ID); err != nil {
@@ -89,13 +90,20 @@ func (s *Service) Settle(ctx context.Context, p Party, in SettleInput) (Settleme
 		return SettlementResponse{}, err
 	}
 	defer tx.Rollback(ctx)
+	selectedParty := p
+	if err := lockPartyCredit(ctx, tx, p); err != nil {
+		return SettlementResponse{}, err
+	}
 	locked, err := lockTab(ctx, tx, p.TabID)
 	if err != nil {
 		return SettlementResponse{}, err
 	}
-	p, err = recheckParty(ctx, tx, p, rankEditor, false)
+	p, err = recheckParty(ctx, tx, p, rankEditor, rolepolicy.EntryAmend, false)
 	if err != nil {
 		return SettlementResponse{}, err
+	}
+	if !sameCreditVault(selectedParty, p) {
+		return SettlementResponse{}, ErrNotFound
 	}
 	if !tallyWriterAllowed(locked.RecordingMode, p.Role) {
 		return SettlementResponse{}, ErrOneWayReadOnly

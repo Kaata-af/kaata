@@ -4,6 +4,7 @@ import { clearWebSession, createWebAuthNonce, signInWithGoogle, WebApiError } fr
 import {
   getWebVaultAudit,
   renameLegacyWebVault,
+  setInventoryAccess,
   setTransactionPermission,
 } from "./web-vault-settings";
 
@@ -44,6 +45,22 @@ beforeEach(async () => {
     });
   };
   await signInWithGoogle("fixture-provider-token", createWebAuthNonce());
+});
+
+test("inventory grant writes confirm the exact member and level", async () => {
+  const member = crypto.randomUUID();
+  globalThis.fetch = async (url, init) => {
+    assert.equal(
+      new URL(String(url)).pathname,
+      `/v1/vaults/${VAULT_ID}/members/${member}/inventory-access`,
+    );
+    assert.equal(init?.method, "PUT");
+    assert.deepEqual(JSON.parse(String(init?.body)), { inventory_access: "use" });
+    return Response.json({ account_id: member, inventory_access: "use" });
+  };
+  await setInventoryAccess(VAULT_ID, member, "use");
+  globalThis.fetch = async () => Response.json({ account_id: member, inventory_access: "manage" });
+  await assert.rejects(setInventoryAccess(VAULT_ID, member, "use"), { code: "invalid_response" });
 });
 
 after(() => {

@@ -1,17 +1,17 @@
 # Kaata Gold
 
-One Gold membership covers the signed-in account using the feature on mobile and web. An owner's membership does not upgrade the other members. Book and entry permissions still apply.
+One Gold membership follows the signed-in account on mobile and web. Each Kaata owner decides what that account can see and do in their book. Membership in a book never hands out another person's Gold benefits.
 
 | Free | Kaata Gold |
 | --- | --- |
 | Customer tallies in regular currencies and access to existing tallies | Gold and silver accounts and new metal entries |
-| [Income & expenses](transactions.md), with owner-controlled member access | [Inventory](inventory.md) and stock changes |
-| [Dashboard for each Kaata](business-summary.md) | Combined charts and balances across eligible Kaatas |
+| [Income & expenses](transactions.md), with owner-controlled member access, and the [dashboard for each Kaata](business-summary.md) | Combined charts and balances across eligible Kaatas |
+| Viewing [saved inventory](inventory.md) with permission | New inventory activity, including products, stock movements and product photos |
 | [Customer transfers](transfers.md) in ordinary currencies and viewing existing attachments | Adding photos or voice notes |
 
-The server checks Gold for premium writes, inventory reads and file uploads. Each client builds the combined dashboard from the books the account can read, checking membership before combining them. Expiry leaves existing records intact. Users with permission can still open and remove existing files.
+The server checks the acting account's plan for premium writes and file uploads. A Gold editor with Manage stock access can add products to a Free owner's Kaata. The products and their history belong to the Kaata. The Free owner can open the catalog, view photos and inspect stock history after the editor leaves or Gold expires. New stock activity still requires a Gold account with the right Kaata permissions. Each client builds the combined dashboard from the books that account can read.
 
-Apply migration `118_transaction_permissions.sql` and deploy the API before the updated clients. All existing non-owner memberships start with income and expenses hidden. Owners should review individual grants after updating. Older devices can retain previously downloaded records and cannot enforce the new local display rules.
+Apply migrations through `126_inventory_permissions.sql` and deploy the API before the updated clients. New team members start with Inventory and the cash, bills and income grant hidden. Existing inventory seats keep their previous plan and role permissions until the owner assigns a specific Inventory grant. Older devices can retain previously downloaded records.
 
 Kaata Gold follows the signed-in account across web, iOS and Android. The approved HesabPay prices are **200 AFN for one month** and **2,000 AFN for twelve months**. These are prepaid periods with manual renewal. Ledger currencies do not change the AFN subscription price.
 

@@ -1,6 +1,5 @@
 import { captureCurrentSession, type SessionSnapshot } from "./auth";
 import { getActiveVaultIdSyncMaybe, getSessionAccountIdSync, isLimitedVault } from "./db-tx";
-import { hasGold } from "./pro";
 import {
   discardPreview,
   MediaError,
@@ -56,8 +55,7 @@ function authorized(vault: string, session: SessionSnapshot) {
     !!session.accountId &&
     session.accountId === getSessionAccountIdSync() &&
     vault === getActiveVaultIdSyncMaybe() &&
-    !isLimitedVault(vault) &&
-    hasGold()
+    !isLimitedVault(vault)
   );
 }
 
@@ -71,16 +69,18 @@ async function lookup(vault: string, account: string, rows: Lookup[]) {
   // A pending replacement must be visible immediately, even offline.
   for (const row of rows) {
     const item = local.get(row.id);
-    if (item) row.resolve({ session, item });
+    if (!row.current()) row.reject(new MediaError(403));
+    else if (item) row.resolve({ session, item });
   }
-  const missing = targets.filter((target) => !local.has(target.entry_id));
+  const remaining = rows.filter((row) => row.current() && !local.has(row.id));
+  const missing = [...new Set(remaining.map((row) => row.id))].map(productTarget);
   if (!missing.length) return;
   const catalog = await queryTallyMedia(session, vault, missing);
   if (!authorized(vault, session)) throw new MediaError(403);
   const saved = new Map(catalog.attachments.map((item) => [item.entry_id, item]));
-  for (const row of rows) {
-    if (!local.has(row.id)) row.resolve({ session, item: saved.get(row.id) });
-  }
+  for (const row of remaining)
+    if (row.current()) row.resolve({ session, item: saved.get(row.id) });
+    else row.reject(new MediaError(403));
 }
 
 // Limit transient JPEG buffers while scrolling through a large shop.

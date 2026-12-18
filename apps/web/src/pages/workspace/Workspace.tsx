@@ -4,13 +4,16 @@ import { useI18n } from "../../lib/i18n";
 import { createWebLive, type WebLiveState } from "../../lib/web-live";
 import { createWebRefresh } from "../../lib/web-refresh";
 import { transactionAccess } from "../../lib/web-transactions";
+import { inventorySeatAccess } from "../../lib/web-inventory-access";
 import { canWebTransfer, isTransferAccount } from "../../lib/web-transfer";
 import { transferCopy } from "../../lib/mobile-domain";
 import {
+  canActInWebBook,
   canCreateInWebBook,
   hideWebTotals,
   limitedWebBook,
   webBookScope,
+  type WebLedgerPermission,
 } from "../../lib/web-visibility";
 import {
   getWebSession,
@@ -45,7 +48,7 @@ import { BalanceOverview } from "./BalanceOverview";
 import { Transactions } from "./Transactions";
 import { TransferDialog } from "./TransferDialog";
 import { Inventory } from "./Inventory";
-import { InventoryTransactionAccess } from "./use-inventory";
+import { InventoryBookSeat, InventoryTransactionAccess } from "./use-inventory";
 import { Dashboard } from "./Dashboard";
 import { inventoryCopy } from "./inventory-copy";
 import { PeoplePane } from "./PeoplePane";
@@ -56,6 +59,7 @@ import { Empty, Icon, Notice } from "./WorkspaceUI";
 import {
   canRenameWebVault,
   renameLegacyWebVault,
+  setInventoryAccess,
   setTransactionPermission,
   type WebVaultSettingsBook,
 } from "../../lib/web-vault-settings";
@@ -73,6 +77,17 @@ import {
 } from "./model";
 import "./workspace.css";
 import "./WorkspaceShell.css";
+
+function permissionForModal(modal: Exclude<Modal, { kind: "vault" }>): WebLedgerPermission {
+  switch (modal.kind) {
+    case "person":
+      return modal.person ? "person.edit" : "person.add";
+    case "entry":
+      return modal.entry ? "entry.amend" : "entry.create";
+    case "delete":
+      return "entry.delete";
+  }
+}
 
 export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const { lang } = useI18n();
@@ -141,7 +156,12 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     (selectedVault.role === "owner" || (online && grantsFresh)) &&
     transactionAccess(selectedVault, []).visible;
   const showTransactions = transactionAccessAllowed && section === "transactions";
-  const showInventory = fullBook && gold && section === "inventory";
+  const inventorySeat =
+    fullBook && (selectedVault.role === "owner" || (online && grantsFresh))
+      ? (selectedVault.inventory_access ?? "legacy")
+      : "hidden";
+  const inventoryAccess = inventorySeatAccess(inventorySeat, gold);
+  const showInventory = inventoryAccess.read && section === "inventory";
   const showDashboard = fullBook && section === "dashboard";
   const showLedger = !showTransactions && !showInventory && !showDashboard;
 
@@ -394,29 +414,30 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     setToolsDialog("customer-transfer");
   }
   useEffect(() => {
-    if (!gold && section === "inventory") setSection("ledger");
-  }, [gold, section]);
-  const canWritePerson =
+    if (!inventoryAccess.read && section === "inventory") setSection("ledger");
+  }, [inventoryAccess.read, section]);
+  const personWritable =
     canWrite &&
-    allowNewEntry &&
     !!person &&
     person.archived_at == null &&
     (!person.read_only || !!person.shared?.private_writable);
-  const canAmendPerson = !limited && canWritePerson && ledger?.role !== "clerk";
+  const canWritePerson = personWritable && allowNewEntry;
+  const canAmendPerson = personWritable && !!ledger && canActInWebBook(ledger, "entry.amend");
+  const canDeleteEntry = personWritable && !!ledger && canActInWebBook(ledger, "entry.delete");
   const canConfigure =
     !limited && canWrite && !!ledger && ["owner", "manager"].includes(ledger.role);
-  const canEditPeople = !limited && canWrite && ledger?.role !== "clerk";
+  const canChangeSettings = canConfigure && !!ledger && canActInWebBook(ledger, "vault.settings");
+  const canManageGroups = canWrite && !!ledger && canActInWebBook(ledger, "group.manage");
+  const canEditPeople = canWrite && !!ledger && canActInWebBook(ledger, "person.edit");
   const canEditNote = canEditPeople && !!person && person.archived_at == null;
   const modalAllowed =
     modal?.kind === "vault" ||
     (!!ledger &&
+      !!modal &&
+      canActInWebBook(ledger, permissionForModal(modal)) &&
       (!limited ||
-        (modal?.kind === "person" && !modal.person && allowNewPerson) ||
-        (modal?.kind === "entry" &&
-          !modal.entry &&
-          allowNewEntry &&
-          person?.relationship_id === modal.person.relationship_id &&
-          !person.read_only)));
+        modal.kind !== "entry" ||
+        (person?.relationship_id === modal.person.relationship_id && !person.read_only)));
 
   useEffect(() => {
     if (modal && !modalAllowed) setModal(null);
@@ -520,7 +541,13 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
             : undefined
         }
         inventory={
-          fullBook ? { active: showInventory, onOpen: () => setSection("inventory") } : undefined
+          inventoryAccess.read || inventorySeat === "legacy"
+            ? {
+                read: inventoryAccess.read,
+                active: showInventory,
+                onOpen: () => setSection("inventory"),
+              }
+            : undefined
         }
         user={session.user}
         vaults={vaults}
@@ -559,7 +586,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               </button>
               <button
                 type="button"
-                disabled={!canConfigure}
+                disabled={!canChangeSettings}
                 onClick={() => setCurrencySettings(true)}
               >
                 {c.currencySettings}
@@ -715,7 +742,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           />
         ) : showInventory ? (
           <Inventory
-            key={selectedScope + transactionAccessAllowed}
+            key={selectedScope + transactionAccessAllowed + inventorySeat}
             ledger={ledger}
             online={online}
             canWrite={canWrite}
@@ -752,7 +779,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                   (row) => (row.archived_at != null) === archivedPeople,
                 )}
                 selectedId={personID}
-                canManageGroups={canEditPeople}
+                canManageGroups={canManageGroups}
                 onQueryChange={setQuery}
                 onFilterChange={setFilter}
                 onSortChange={setSort}
@@ -780,7 +807,10 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                   refreshing={loading || refreshing || retrying}
                   canWrite={canWritePerson}
                   canAmend={canAmendPerson}
+                  canDelete={canDeleteEntry}
+                  canEditPerson={canEditPeople && personWritable}
                   canEditPeople={canEditPeople}
+                  canManageGroups={canManageGroups}
                   canEditNote={canEditNote}
                   canConfigure={canConfigure}
                   canStartShared={canConfigure}
@@ -898,8 +928,40 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               if (activeVault.current === ledger.vault_id) await loadVaults(undefined, true);
             }
           }}
+          onInventoryAccess={
+            selectedVault.inventory_access === undefined
+              ? undefined
+              : async (accountID, grant) => {
+                  if (
+                    !canConfigure ||
+                    ledger.role !== "owner" ||
+                    activeVault.current !== ledger.vault_id ||
+                    !isSameWebSession(getWebSession(), session)
+                  )
+                    throw new Error("Permission unavailable");
+                  try {
+                    await setInventoryAccess(ledger.vault_id, accountID, grant);
+                    setVaults((books) =>
+                      books.map((book) =>
+                        book.vault_id === ledger.vault_id && book.role === "owner" && book.members
+                          ? {
+                              ...book,
+                              members: book.members.map((member) =>
+                                member.account_id === accountID
+                                  ? { ...member, inventory_access: grant }
+                                  : member,
+                              ),
+                            }
+                          : book,
+                      ),
+                    );
+                  } finally {
+                    if (activeVault.current === ledger.vault_id) await loadVaults(undefined, true);
+                  }
+                }
+          }
           onSaveBills={
-            canConfigure
+            canChangeSettings
               ? async (value) => {
                   const current = () =>
                     activeVault.current === ledger.vault_id &&
@@ -962,7 +1024,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
             key={`${ledger.vault_id}:${toolsDialog === "groups" ? "manage" : person?.relationship_id}`}
             ledger={ledger}
             person={toolsDialog === "assign-group" ? (person ?? undefined) : undefined}
-            canChange={canEditPeople && (toolsDialog === "groups" || person?.archived_at == null)}
+            canChange={canManageGroups && (toolsDialog === "groups" || person?.archived_at == null)}
             onClose={() => setToolsDialog(null)}
             onWriteSettled={() => setPending(hasPendingWebWrite())}
             onChanged={async () => {
@@ -1028,7 +1090,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
       <InventoryTransactionAccess.Provider
         value={transactionAccessAllowed ? selectedVault.role : null}
       >
-        {workspace}
+        <InventoryBookSeat.Provider value={inventorySeat}>{workspace}</InventoryBookSeat.Provider>
       </InventoryTransactionAccess.Provider>
     </WebProAccess.Provider>
   );

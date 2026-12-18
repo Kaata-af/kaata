@@ -125,11 +125,14 @@ async function readHttpResponse(res: Response, method: string, path: string): Pr
 // GET /v1/vaults — list the account's memberships (M5 multi-vault recovery)
 // ---------------------------------------------------------------------------
 
+export type InventoryAccess = "hidden" | "view" | "use" | "manage" | "legacy";
+
 /** One active member on a VaultListing (name channel — see `members`). */
 export type VaultListingMember = {
   account_id: string;
   role: string;
   can_access_transactions?: boolean;
+  inventory_access?: InventoryAccess;
   /** Explicit account display name, provider name, then install self_name; may be "". */
   name?: string;
   /** Verified account email; only disclosed to active co-members of this vault. */
@@ -146,6 +149,7 @@ export type VaultVisibility = {
 export type VaultListing = {
   visibility?: VaultVisibility;
   can_access_transactions?: boolean;
+  inventory_access?: InventoryAccess;
   limited_access_active?: boolean;
   vault_id: string;
   name: string;
@@ -199,22 +203,46 @@ export async function listVaults(expectedSession?: SessionSnapshot): Promise<Vau
   if (!session.jwt) throw new ApiError(401, "session_expired", "Sign in to list vaults");
   const { beginLimitedCheck, updateLimitedListings } = await import("./limited-access");
   const { beginTransactionCheck, applyTransactionListings } = await import("./transaction-access");
+  const { beginInventoryCheck, applyInventoryListings } = await import("./inventory-access");
   const transactionCheck = beginTransactionCheck();
+  const inventoryCheck = beginInventoryCheck();
   const request = beginLimitedCheck();
   const body = await httpThrowing("GET", "/v1/vaults", undefined, session);
   const vaults = (body as { vaults?: unknown } | null)?.vaults;
   if (!Array.isArray(vaults) || !vaults.every(hasRecoveryFields)) {
-    await applyForCurrentSession(session, async () =>
-      applyTransactionListings(session, transactionCheck, []),
-    );
+    await applyForCurrentSession(session, async () => {
+      applyTransactionListings(session, transactionCheck, []);
+      applyInventoryListings(session, inventoryCheck, []);
+    });
     throw new Error("Invalid vault listing");
   }
   if (!vaults.length || vaults.some((item) => item.visibility || item.limited_access_active != null))
     await updateLimitedListings(vaults, session, request);
-  await applyForCurrentSession(session, async () =>
-    applyTransactionListings(session, transactionCheck, vaults),
-  );
+  await applyForCurrentSession(session, async () => {
+    applyTransactionListings(session, transactionCheck, vaults);
+    applyInventoryListings(session, inventoryCheck, vaults);
+  });
   return vaults;
+}
+
+export async function saveInventoryAccess(
+  vault: string,
+  account: string,
+  mode: Exclude<InventoryAccess, "legacy">,
+  session: SessionSnapshot,
+) {
+  const response = (await httpThrowing(
+    "PUT",
+    `/v1/vaults/${encodeURIComponent(vault)}/members/${encodeURIComponent(account)}/inventory-access`,
+    { inventory_access: mode },
+    session,
+    () => {
+      if (getActiveVaultIdSyncMaybe() !== vault) throw new SessionChangedError();
+    },
+  )) as { account_id?: unknown; inventory_access?: unknown } | null;
+  if (response?.account_id !== account || response.inventory_access !== mode)
+    throw new Error("Invalid inventory access response");
+  await applyForCurrentSession(session, async () => {});
 }
 
 export async function saveTransactionPermission(

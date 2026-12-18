@@ -145,6 +145,7 @@ async function run() {
     "./inventory-model": require("../inventory-model"),
     "./receipt-method": require("../receipt-method"),
     "./transaction-access": require("../transaction-access"),
+    "./inventory-access": require("../inventory-access"),
     "expo-crypto": { randomUUID },
     "./auth": { applyForUnchangedLocalSession: guard, applyForCurrentSession: guard },
     "./db-tx": {
@@ -221,7 +222,7 @@ async function run() {
   gold = false;
   await assert.rejects(read, store.TransactionAccessError);
   const single = await readSingle();
-  assert.equal(inventoryReads, 0, "the free single dashboard skips inventory");
+  assert.equal(inventoryReads, 1, "the free owner's individual dashboard sees retained stock");
   assert.deepEqual(
     single.books.map((book) => book.id),
     [a],

@@ -46,7 +46,7 @@ const copies = {
     active: "Gold active",
     back: "Back to your kaatas",
     language: "Language",
-    intro: "One membership covers your Kaata account on your phone and the web.",
+    intro: "Gold follows your account across mobile and web. Each Kaata’s owner controls your team access.",
     manage: "Manage your subscription",
     storePending:
       "Waiting for confirmation of the payment you started on your phone. Check the status again in a few minutes.",
@@ -91,14 +91,14 @@ const copies = {
       "The earlier checkout has expired, but an already-started payment may still be confirmed. Check HesabPay before starting another payment.",
     replaceAcknowledge: "I checked HesabPay and want to start a new checkout.",
     phone:
-      "Sign in with the same account on each device. Your existing attachments remain available after Gold ends.",
+      "When Gold ends, you can still view saved inventory and attachments where your Kaata permissions allow it.",
   },
   fa: {
     name: "کاتا گولد",
     active: "گولد فعال است",
     back: "بازگشت به کاتاهای شما",
     language: "زبان",
-    intro: "با یک اشتراک، از کاتا گولد در تلفون و وب با همان حساب استفاده کنید.",
+    intro: "گولد به حساب شما در تلفون و وب مربوط است. مالک هر کاتا دسترسی اعضای تیم را تعیین می‌کند.",
     manage: "مدیریت اشتراک",
     storePending:
       "منتظر تأیید پرداختی هستیم که در تلفون آغاز کردید. چند دقیقه بعد وضعیت را دوباره بررسی کنید.",
@@ -143,14 +143,14 @@ const copies = {
       "مهلت صفحۀ پرداخت قبلی پایان یافته، اما پرداختی که آغاز شده ممکن است هنوز تأیید شود. پیش از پرداخت دوباره، حساب‌پی را بررسی کنید.",
     replaceAcknowledge: "حساب‌پی را بررسی کردم و می‌خواهم صفحۀ پرداخت تازه باز کنم.",
     phone:
-      "در هر دستگاه با همان حساب وارد شوید. پس از پایان گولد هم به پیوست‌های قبلی دسترسی دارید.",
+      "پس از پایان گولد، اگر صلاحیت آن را در کاتا دارید، همچنان می‌توانید موجودی و پیوست‌های ذخیره‌شده را ببینید.",
   },
   ps: {
     name: "کاټه ګولډ",
     active: "ګولډ فعال دی",
     back: "بېرته خپلو کاتاګانو ته",
     language: "ژبه",
-    intro: "په یوه ګډون سره کاټه ګولډ په موبایل او وېب کې په هماغه حساب وکاروئ.",
+    intro: "ګولډ په موبایل او وېب کې ستاسو له حساب سره تړلی دی. د هرې کاټې مالک د ټیم لاسرسی ټاکي.",
     manage: "د ګډون اداره",
     storePending:
       "موږ د هغې تادیې تایید ته په تمه یو چې تاسو په موبایل کې پیل کړې ده. څو دقیقې وروسته حالت بیا وګورئ.",
@@ -192,7 +192,7 @@ const copies = {
       "د پخوانۍ تادیې د پاڼې موده پای ته رسېدلې، خو پیل شوې تادیه لا هم تایید کېدای شي. تر بلې تادیې مخکې حساب‌پی وګورئ.",
     replaceAcknowledge: "حساب‌پی مې وکوت او غواړم د تادیې نوې پاڼه پرانیزم.",
     phone:
-      "په هره وسیله کې هماغه حساب ته ننوځئ. د ګولډ له پای وروسته هم پخوانیو ضمیمو ته لاسرسی لرئ.",
+      "د ګولډ له پای وروسته، که په کاټه کې یې اجازه لرئ، خوندي شوې زېرمه او ضمیمې لیدلی شئ.",
   },
 };
 

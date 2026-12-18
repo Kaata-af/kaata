@@ -93,12 +93,7 @@ async function catalog() {
   );
 
   f.queries.length = 0;
-  for (const restricted of [
-    { gold: false },
-    { account: "other" },
-    { vault: "other" },
-    { limited: true },
-  ]) {
+  for (const restricted of [{ account: "other" }, { vault: "other" }, { limited: true }]) {
     const before = { ...f.access };
     const unavailable = assert.rejects(get("tea"), /403/);
     Object.assign(f.access, restricted);
@@ -131,9 +126,13 @@ async function catalog() {
 
   const remote = deferred<{ attachments: MediaItem[] }>();
   f.media.queryTallyMedia = () => remote.promise;
-  const revoked = assert.rejects(get("tea"), /403/);
+  let permitted = true;
+  const revoked = assert.rejects(
+    f.lookup.productPhoto(vault, "tea", () => permitted),
+    /403/,
+  );
   await f.flush();
-  f.access.gold = false;
+  permitted = false;
   remote.resolve({ attachments: [photo("saved")] });
   await revoked;
 
@@ -165,6 +164,7 @@ function screen(mode: "editor" | "list" | "detail", id?: string) {
   const listeners = new Set<(vault: string) => void>();
   const inventory = {
     vaultId: vault,
+    ready: true,
     refreshing: false,
     canManage: true,
     isCurrent: () => f.access.gold && f.access.vault === vault && !f.access.limited,

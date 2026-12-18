@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { useToast } from "../../components/Toast";
+import { canActInWebBook } from "../../lib/web-visibility";
 import { useI18n } from "../../lib/i18n";
 import {
   archiveWebPerson,
@@ -96,12 +97,14 @@ export function PersonLifecycle({
   ledger,
   person,
   canChange,
+  canSettle,
   onChanged,
   onPendingChange,
 }: {
   ledger: WebLedger;
   person: WebPerson;
   canChange: boolean;
+  canSettle: boolean;
   onChanged: () => Promise<void> | void;
   onPendingChange?: (pending: boolean) => void;
 }) {
@@ -124,11 +127,10 @@ export function PersonLifecycle({
   }, []);
 
   const archived = person.archived_at != null;
-  const hasRole =
-    ledger.observed_lifecycle === true &&
-    ledger.archived_at_ms == null && ["owner", "manager", "editor"].includes(ledger.role);
+  const showArchive = ledger.observed_lifecycle === true && canActInWebBook(ledger, "person.edit");
   const archiveAllowed = canArchiveWebPerson(person);
-  const currencies = hasRole ? privateWebSettlementCurrencies(ledger, person) : [];
+  const currencies = privateWebSettlementCurrencies(ledger, person);
+  const canConfirm = action?.kind === "settle" ? canSettle : canChange;
 
   function open(next: Action) {
     setAction(next);
@@ -137,7 +139,7 @@ export function PersonLifecycle({
   }
 
   async function confirm() {
-    if (!action || working.current || (!canChange && !pendingRetry)) return;
+    if (!action || working.current || (!canConfirm && !pendingRetry)) return;
     const session = getWebSession();
     const target = scope.current;
     const current = () =>
@@ -198,36 +200,37 @@ export function PersonLifecycle({
   return (
     <div className="space-y-2">
       {archived && <p className="text-sm text-brand-muted">{c.archived}</p>}
-      {hasRole && (
+      {(showArchive || currencies.length > 0) && (
         <div className="flex flex-wrap gap-2">
-          {archived ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!canChange}
-              onClick={() => open({ kind: "restore" })}
-            >
-              {c.restore}
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={!canChange || !archiveAllowed}
-              onClick={() => open({ kind: "archive" })}
-            >
-              {c.archive}
-            </Button>
-          )}
+          {showArchive &&
+            (archived ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!canChange}
+                onClick={() => open({ kind: "restore" })}
+              >
+                {c.restore}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={!canChange || !archiveAllowed}
+                onClick={() => open({ kind: "archive" })}
+              >
+                {c.archive}
+              </Button>
+            ))}
           {currencies.map((currency) => (
             <Button
               key={currency}
               type="button"
               variant="outline"
               size="sm"
-              disabled={!canChange}
+              disabled={!canSettle}
               onClick={() => open({ kind: "settle", currency })}
             >
               {c.settle} · {currency}
@@ -235,7 +238,7 @@ export function PersonLifecycle({
           ))}
         </div>
       )}
-      {hasRole && !archived && !archiveAllowed && (
+      {showArchive && !archived && !archiveAllowed && (
         <p className="text-xs text-brand-muted">{c.shared}</p>
       )}
       {action && (
@@ -243,7 +246,7 @@ export function PersonLifecycle({
           action={action}
           person={person}
           busy={busy}
-          enabled={canChange || pendingRetry}
+          enabled={canConfirm || pendingRetry}
           pending={pendingRetry}
           error={error}
           onCancel={() => setAction(null)}

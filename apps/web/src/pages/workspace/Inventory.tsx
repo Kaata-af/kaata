@@ -4,7 +4,6 @@ import { useToast } from "../../components/Toast";
 import { formatQuantity, type InventoryRecord, type Product } from "../../lib/mobile-domain";
 import type { WebLedger } from "../../lib/web-ledger";
 import { limitedWebBook } from "../../lib/web-visibility";
-import { bookToolAccess } from "../../lib/web-transactions";
 import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
@@ -13,6 +12,7 @@ import { filterStock, inventoryCSV, stockState, type Filter } from "./inventory-
 import { useInventory } from "./use-inventory";
 import { InventoryDialog, type ProductEditor } from "./InventoryDialog";
 import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
+import { GoldLink } from "./WebPro";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
 import "./Inventory.css";
 
@@ -38,8 +38,7 @@ export function Inventory({
   const [editor, setEditor] = useState<ProductEditor | null>(null);
   const allowed = ledger.archived_at_ms == null && !limitedWebBook(ledger);
   const inventory = useInventory(ledger.vault_id, allowed && online, refreshVersion);
-  const access = bookToolAccess(ledger, inventory.permissions, inventory.gold);
-  const canManage = access.amend && canWrite && !inventory.failed && online;
+  const canManage = inventory.canManage && canWrite && !inventory.failed && online;
   const products = useMemo(
     () =>
       [...(inventory.view?.products ?? [])].sort(
@@ -52,7 +51,7 @@ export function Inventory({
   const product = editor?.product ? products.find((p) => p.id === editor.product!.id) : undefined;
   const photos = useProductPhotos(
     ledger.vault_id,
-    access.visible && inventory.view ? inventory.session : null,
+    allowed && inventory.access.read && inventory.view ? inventory.session : null,
     displayed.map((row) => row.id).concat(product ? [product.id] : []),
     refreshVersion,
   );
@@ -80,15 +79,21 @@ export function Inventory({
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
-  if (!access.visible) return null;
+  if (!allowed || !inventory.access.read) return null;
   return (
     <section className="inventory" aria-labelledby="inventory-heading">
       <header className="inventory-heading">
         <div>
           <h2 id="inventory-heading">{t.title}</h2>
-          <p>{t.hint}</p>
+          <p>
+            {inventory.manageRequiresGold
+              ? t.goldReadOnly
+              : inventory.canManage
+                ? t.hint
+                : t.readOnly}
+          </p>
         </div>
-        {access.amend && (
+        {inventory.canManage && (
           <button
             type="button"
             className="workspace-button primary"
@@ -102,7 +107,7 @@ export function Inventory({
       </header>
       {inventory.failed && (
         <Notice error>
-          {t.error}{" "}
+          {inventory.accessDenied ? t.accessDenied : t.error}{" "}
           <button className="workspace-button" onClick={inventory.refresh}>
             {c.retry}
           </button>
@@ -111,7 +116,9 @@ export function Inventory({
       {!inventory.view ? (
         online && !inventory.failed && <p role="status">{t.loading}</p>
       ) : !products.length ? (
-        <Empty title={t.empty} body={access.amend ? t.emptyHint : t.hint} icon="inventory" />
+        <Empty title={t.empty} body={canManage ? t.emptyHint : t.readOnly} icon="inventory">
+          {inventory.manageRequiresGold && <GoldLink />}
+        </Empty>
       ) : (
         <>
           <div className="inventory-summary" role="group" aria-label={t.title}>
@@ -216,7 +223,7 @@ export function Inventory({
                       >
                         {t.history}
                       </button>
-                      {access.amend && !p.archived && (
+                      {inventory.canManage && !p.archived && (
                         <button
                           type="button"
                           className="workspace-button"
@@ -226,7 +233,7 @@ export function Inventory({
                           {t.adjust}
                         </button>
                       )}
-                      {access.amend && (
+                      {inventory.canManage && (
                         <button
                           type="button"
                           className="workspace-icon-button"

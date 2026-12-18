@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
 import { WebProAccess } from "./WebPro";
 import { useStockPicker } from "./StockPicker";
+import { InventoryBookSeat } from "./use-inventory";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 import { I18nProvider } from "../../lib/i18n";
 import {
   canClassifyReceipt,
@@ -59,6 +61,43 @@ test("both kinds of metal and adding stock are available only during an active G
       }
     }
   }
+});
+
+test("stock composer keeps prior lines visible when a Free reader cannot change them", () => {
+  function Composer() {
+    const stock = useStockPicker({
+      vaultID: "book",
+      source: {
+        kind: "transaction",
+        previous: "out",
+        original: [{ product_id: "fixture-product", qty_milli: 2000, unit_minor: 500 }],
+      },
+      direction: "out",
+      currency: "USD",
+      amount: "10",
+      setAmount: () => {},
+      disabled: false,
+    });
+    assert.deepEqual(stock.lines, [
+      { product_id: "fixture-product", qty_milli: 2000, unit_minor: 500 },
+    ]);
+    assert.equal(stock.invalid, false);
+    assert.equal(stock.changed, false);
+    return stock.picker;
+  }
+  const html = renderToStaticMarkup(
+    <I18nProvider>
+      <MemoryRouter>
+        <WebProAccess.Provider value="free">
+          <InventoryBookSeat.Provider value="manage">
+            <Composer />
+          </InventoryBookSeat.Provider>
+        </WebProAccess.Provider>
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+  assert.match(html, /<input[^>]*disabled=""[^>]*value="2"/);
+  assert.doesNotMatch(html, /Add products/);
 });
 
 test("fine weights keep the exact ledger unit, including localized digits", () => {

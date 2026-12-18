@@ -19,6 +19,7 @@ import { isMetal } from "./receipt-method";
 import type { MediaDraft } from "./tally-media";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
 import { canAccessTransactions } from "./transaction-access";
+import { getInventoryAccess } from "./inventory-access";
 import {
   changeTransaction,
   confirmedState,
@@ -39,6 +40,11 @@ export type Access = {
   owner: string;
   isOwner: boolean;
   canAccessTransactions: boolean;
+  canReadInventory: boolean;
+  canUseInventory: boolean;
+  canManageInventory: boolean;
+  inventoryRoleCanUse: boolean;
+  inventoryRequiresGold: boolean;
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
@@ -50,6 +56,8 @@ const cursorKey = (vault: string) => "book_transactions_cursor:" + vault;
 const stockKey = (vault: string, account: string) => "transaction_stock:" + vault + ":" + account;
 const stockPermissionsKey = (vault: string, account: string) =>
   "inventory_permissions:" + vault + ":" + account;
+const stockDeniedKey = (vault: string, account: string) =>
+  "inventory_denied:" + vault + ":" + account;
 const deniedKey = (vault: string, account: string) =>
   "book_transactions_denied:" + vault + ":" + account;
 const permissionsKey = (vault: string, account: string) =>
@@ -73,20 +81,47 @@ export async function bookAccess(
   const financialLimits = await getAppMetaInTx(db, permissionsKey(vault, owner));
   // A full seat without the cashbook grant only receives current role limits
   // through inventory. Never use that response to authorize the cashbook.
-  const inventoryLimits =
-    hasGold() && !canAccessTransactions(session, vault, role === "owner")
-      ? await getAppMetaInTx(db, stockPermissionsKey(vault, owner))
-      : null;
+  const inventoryLimits = await getAppMetaInTx(db, stockPermissionsKey(vault, owner));
   const access = canAccessTransactions(session, vault, role === "owner");
   const cached = access ? financialLimits : (inventoryLimits ?? financialLimits);
   const may = (action: VaultAction) =>
     canPerformAction(role, action) &&
     customRoleAllowsAction(custom, action) &&
     (cached === null || cached.split(",").includes(action));
+  const paid = hasGold();
+  const grant = getInventoryAccess(session, vault, role === "owner");
+  const stockActions = inventoryLimits?.split(",") ?? [];
+  const hasStockCapabilities = stockActions.includes("inventory.read");
+  const canReadInventory =
+    !!session.accountId &&
+    grant !== "hidden" &&
+    (grant !== "legacy" || paid) &&
+    (await getAppMetaInTx(db, stockDeniedKey(vault, owner))) !== "1";
+  const inventoryRoleCanUse =
+    canPerformAction(role, "entry.create") &&
+    (grant === "manage" ||
+      grant === "use" ||
+      (grant === "legacy" && (may("entry.create") || may("entry.amend"))));
+  const canUseInventory =
+    canReadInventory &&
+    paid &&
+    inventoryRoleCanUse &&
+    (!hasStockCapabilities || stockActions.includes("inventory.use"));
+  const canManageInventory =
+    canReadInventory &&
+    paid &&
+    canPerformAction(role, "entry.amend") &&
+    (grant === "manage" || (grant === "legacy" && may("entry.amend"))) &&
+    (!hasStockCapabilities || stockActions.includes("inventory.manage"));
   return {
     owner,
     isOwner: role === "owner",
     canAccessTransactions: access,
+    canReadInventory,
+    canUseInventory,
+    canManageInventory,
+    inventoryRoleCanUse,
+    inventoryRequiresGold: grant === "legacy",
     canCreate: may("entry.create"),
     canEdit: may("entry.amend"),
     canDelete: may("entry.delete"),
@@ -207,7 +242,7 @@ export function readTransactions(
   includeInventory = false,
 ) {
   return store(session, vault, "read", async (db, caps) => {
-    if (includeInventory ? !hasGold() : !caps.canAccessTransactions)
+    if (includeInventory ? !caps.canReadInventory : !caps.canAccessTransactions)
       throw new TransactionAccessError();
     const rows = caps.canAccessTransactions ? await readTransactionRows(db, vault, caps) : [];
     let transactionStockMilli: Record<string, number> | undefined;
@@ -233,16 +268,29 @@ export function saveTransactionStock(
   value: unknown,
   permissions: unknown,
 ) {
-  const stock = parseTransactionStock(value);
+  const stock = value === undefined ? undefined : parseTransactionStock(value);
   if (!Array.isArray(permissions) || !permissions.every((p) => typeof p === "string"))
     throw new Error("Invalid inventory permissions");
-  const limits = ["entry.create", "entry.amend", "entry.delete"].filter((p) =>
-    permissions.includes(p),
-  );
+  const limits = [
+    "entry.create",
+    "entry.amend",
+    "entry.delete",
+    "inventory.read",
+    "inventory.use",
+    "inventory.manage",
+  ].filter((p) => permissions.includes(p));
   return store(session, vault, "sync", async (db, caps) => {
-    await setAppMetaInTx(db, stockKey(vault, caps.owner), JSON.stringify(stock));
+    if (stock !== undefined)
+      await setAppMetaInTx(db, stockKey(vault, caps.owner), JSON.stringify(stock));
     await setAppMetaInTx(db, stockPermissionsKey(vault, caps.owner), limits.join(","));
+    await db.runAsync("DELETE FROM app_meta WHERE key=?", stockDeniedKey(vault, caps.owner));
   });
+}
+
+export function setInventoryDenied(session: SessionSnapshot, vault: string) {
+  return store(session, vault, "sync", (db, caps) =>
+    setAppMetaInTx(db, stockDeniedKey(vault, caps.owner), "1"),
+  );
 }
 
 // Portable cloud backups normally detect changes through event_log. These
@@ -292,6 +340,8 @@ export async function writeTransaction(
         before?.kind !== after?.kind ||
         before?.currency !== after?.currency ||
         JSON.stringify(before?.stock) !== JSON.stringify(after?.stock));
+    if (edit !== "discard" && stockChange && !caps.canUseInventory)
+      throw new TransactionAccessError();
     if (
       edit !== "discard" &&
       after &&
@@ -395,11 +445,7 @@ export async function receiveTransactions(
       if (explicitlyGranted !== true && !(caps.isOwner && explicitlyGranted == null))
         throw new TransactionAccessError();
       await db.runAsync("DELETE FROM app_meta WHERE key=?", deniedKey(vault, caps.owner));
-      await db.runAsync(
-        "DELETE FROM app_meta WHERE key IN (?,?)",
-        stockKey(vault, caps.owner),
-        stockPermissionsKey(vault, caps.owner),
-      );
+      await db.runAsync("DELETE FROM app_meta WHERE key=?", stockKey(vault, caps.owner));
       await setAppMetaInTx(db, permissionsKey(vault, caps.owner), permissions.join(","));
     }
     if (!records.length) return caps.isOwner;

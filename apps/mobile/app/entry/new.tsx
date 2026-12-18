@@ -1668,7 +1668,10 @@ export default function EntryFormScreen({
                   )}
 
                   {!party &&
-                    (!gold.active && !hasProducts && !stock.dirty ? (
+                    (!gold.active &&
+                    !hasProducts &&
+                    !stock.dirty &&
+                    stock.inventory.roleCanUse !== false ? (
                       <GoldFeatureButton
                         icon="cube-outline"
                         label={billBookCopy[locale].addItem}

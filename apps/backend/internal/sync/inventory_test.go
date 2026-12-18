@@ -38,7 +38,8 @@ func TestInventoryTallyLinksAndLegacyReversals(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO vaults(vault_id,owner_account_id,name,currency) VALUES($1,$2,'Peer','AFN')`, peerBook, peer)
-	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at) VALUES($1,$2,'owner',$2,NOW()),($3,$4,'clerk',$5,NOW())`, peerBook, peer, book, clerk, owner)
+	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at,inventory_access)
+	 VALUES($1,$2,'owner',$2,NOW(),'hidden'),($3,$4,'clerk',$5,NOW(),'use')`, peerBook, peer, book, clerk, owner)
 	event := func(seq int64, kind string, fields map[string]any) {
 		t.Helper()
 		raw, _ := json.Marshal(fields)
@@ -199,6 +200,91 @@ func TestInventoryWire(t *testing.T) {
 	}
 }
 
+func TestInventoryWorkspaceGrantScopesOperations(t *testing.T) {
+	f := newM2Fixture(t)
+	ctx := t.Context()
+	book, owner := f.vaultID, f.ownerAcct
+	editor := f.seedAccount(t, "stock-editor@example.test")
+	clerk := f.seedAccount(t, "stock-clerk@example.test")
+	device, product := uuid.NewString(), uuid.NewString()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at)
+ VALUES($1,$2,'editor',$4,NOW()),($1,$3,'clerk',$4,NOW())`, book, editor, clerk, owner)
+	grant := func(account, value string) {
+		exec("UPDATE vault_members SET inventory_access=$3 WHERE vault_id=$1 AND account_id=$2", book, account, value)
+	}
+	read := func(account string, want error) inventoryPage {
+		t.Helper()
+		got, err := f.svc.inventory(ctx, book, account, device, "", "", 0, nil)
+		if !errors.Is(err, want) {
+			t.Fatalf("inventory read got %v, want %v", err, want)
+		}
+		if err != nil {
+			return inventoryPage{}
+		}
+		return got.(inventoryPage)
+	}
+	write := func(account string, in inventoryInput, want error) {
+		t.Helper()
+		if _, err := f.svc.inventory(ctx, book, account, device, "product", product, 0, &in); !errors.Is(err, want) {
+			t.Fatalf("inventory write got %v, want %v", err, want)
+		}
+	}
+	setGold(t, f, editor, true)
+	setGold(t, f, clerk, true)
+	read(editor, errInventoryDenied)
+	draft := sampleProduct()
+	write(editor, draft, errInventoryDenied)
+	grant(editor, "manage")
+	// Catalogue managers do not need permission to amend a customer's tally.
+	role := uuid.NewString()
+	exec(`INSERT INTO vault_custom_roles(id,vault_id,name,base_role,permissions)
+ VALUES($1,$2,'Catalogue editor','editor',ARRAY['entry.create'])`, role, book)
+	exec("UPDATE vault_members SET custom_role_id=$3 WHERE vault_id=$1 AND account_id=$2", book, editor, role)
+	write(editor, draft, nil)
+	if _, err := f.svc.bookTransactions(ctx, book, editor, device, "", 0, nil); !errors.Is(err, errTransactionDenied) {
+		t.Fatalf("catalogue management granted financial history: %v", err)
+	}
+	freeOwner := read(owner, nil)
+	if len(freeOwner.Records) != 1 || freeOwner.Records[0].ID != product ||
+		!slices.Contains(freeOwner.Permissions, "inventory.read") || slices.Contains(freeOwner.Permissions, "inventory.manage") {
+		t.Fatalf("free owner did not receive the saved catalogue with read-only capabilities: %+v", freeOwner)
+	}
+	draft.BaseRevision, draft.MutationID = freeOwner.Records[0].Revision, uuid.NewString()
+	write(owner, draft, gold.ErrRequired)
+	grant(clerk, "view")
+	read(clerk, nil)
+	write(clerk, draft, errInventoryDenied)
+	sale := validTransaction()
+	sale.Stock = stockLines{{product, 1000, 15000}}
+	id := uuid.NewString()
+	saveSale := func(want error) {
+		t.Helper()
+		if _, err := f.svc.bookTransactions(ctx, book, clerk, device, id, 0, &sale); !errors.Is(err, want) {
+			t.Fatalf("stock sale got %v, want %v", err, want)
+		}
+	}
+	saveSale(errTransactionDenied)
+	exec("UPDATE vault_members SET can_access_transactions=true WHERE vault_id=$1 AND account_id=$2", book, clerk)
+	saveSale(errInventoryDenied)
+	grant(clerk, "use")
+	saveSale(nil)
+	// A committed acknowledgement is safe to replay; a new movement cannot
+	// borrow either the editor's Gold or the old clerk capability.
+	setGold(t, f, clerk, false)
+	saveSale(nil)
+	sale.MutationID, id = uuid.NewString(), uuid.NewString()
+	saveSale(gold.ErrRequired)
+	grant(clerk, "hidden")
+	read(clerk, errInventoryDenied)
+	saveSale(errInventoryDenied)
+}
+
 func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 	f := newM2Fixture(t)
 	ctx := t.Context()
@@ -211,8 +297,8 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at)
- VALUES ($1,$2,'viewer',$4,NOW()),($1,$3,'clerk',$4,NOW())`, book, viewer, clerk, owner)
+	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at,inventory_access)
+ VALUES ($1,$2,'viewer',$4,NOW(),NULL),($1,$3,'clerk',$4,NOW(),'use')`, book, viewer, clerk, owner)
 	router := chi.NewRouter()
 	router.Use(auth.RequireSession(testJWTSecret))
 	h := NewHandler(f.svc)
@@ -247,10 +333,9 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 	path := "/product/" + id
 	request(401, "", "", nil)
 	request(400, viewer, "?after=-1", nil)
-	for _, body := range [][]byte{request(403, owner, "", nil), request(403, owner, path, &product)} {
-		if !bytes.Contains(body, []byte("pro_required")) {
-			t.Fatalf("inventory should require Gold: %s", body)
-		}
+	request(200, owner, "", nil)
+	if body := request(403, owner, path, &product); !bytes.Contains(body, []byte("pro_required")) {
+		t.Fatalf("writing inventory should require Gold: %s", body)
 	}
 	setGold(t, f, owner, true)
 	request(403, viewer, "", nil) // Never inherit the owner's Gold.
@@ -301,7 +386,8 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 		Permissions []string `json:"permissions"`
 	}
 	if json.Unmarshal(raw, &page) != nil || len(page.Records) != 1 || page.Records[0].Kind != "adjustment" ||
-		page.Records[0].Revision != 2 || page.Records[0].Delta != 500 || page.Permissions == nil || len(page.Permissions) != 0 {
+		page.Records[0].Revision != 2 || page.Records[0].Delta != 500 ||
+		!slices.Equal(page.Permissions, []string{"inventory.read"}) {
 		t.Fatalf("bad page %s", raw)
 	}
 	role := uuid.NewString()

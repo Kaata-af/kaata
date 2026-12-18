@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/httpx"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
 var (
@@ -157,11 +158,17 @@ func (s *Service) dueReminder(ctx context.Context, p Party, change *dueChange) (
 		return state, err
 	}
 	defer tx.Rollback(ctx)
+	selectedParty := p
+	if change != nil && change.Set != nil {
+		if err := lockPartyCredit(ctx, tx, p); err != nil {
+			return state, err
+		}
+	}
 	tab, err := lockOpenTab(ctx, tx, p.TabID)
 	if err != nil {
 		return state, err
 	}
-	p, err = recheckParty(ctx, tx, p, 0, false)
+	p, err = recheckParty(ctx, tx, p, 0, "", false)
 	if err != nil {
 		return state, err
 	}
@@ -171,6 +178,12 @@ func (s *Service) dueReminder(ctx context.Context, p Party, change *dueChange) (
 			return state, ErrRoleInsufficient
 		}
 		if next := change.Set; next != nil {
+			if !sameCreditVault(selectedParty, p) {
+				return state, ErrNotFound
+			}
+			if !p.allowsAction(rankClerk, rolepolicy.EntryCreate) {
+				return state, ErrRoleInsufficient
+			}
 			if !tallyWriterAllowed(tab.RecordingMode, p.Role) {
 				return state, ErrOneWayReadOnly
 			}
@@ -185,7 +198,7 @@ func (s *Service) dueReminder(ctx context.Context, p Party, change *dueChange) (
 	if err != nil {
 		return state, err
 	}
-	state.CanSet = p.allows(rankClerk) && tallyWriterAllowed(tab.RecordingMode, p.Role) &&
+	state.CanSet = p.allowsAction(rankClerk, rolepolicy.EntryCreate) && tallyWriterAllowed(tab.RecordingMode, p.Role) &&
 		balance.SuggestedEntryID != "" && !balance.RecentlySent && !balance.Paused
 	state.SuggestedEntryID = balance.SuggestedEntryID
 	state.Reminder = balance.Current
@@ -218,8 +231,8 @@ func (s *Service) dueReminder(ctx context.Context, p Party, change *dueChange) (
 			return state, err
 		}
 	}
-	// An authorized participant on the receiving side of a one-way tab
-	// can stop a reminder even though only the writer may set one.
+	// Participants with clerk rank or higher can stop an existing reminder,
+	// including a recipient who cannot schedule reminders for this tally.
 	state.CanCancel = state.Reminder != nil && p.allows(rankClerk)
 	return state, tx.Commit(ctx)
 }

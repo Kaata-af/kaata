@@ -10,9 +10,11 @@ import {
 } from "../lib/db-tx";
 import { bidiIsolate, ltrIsolate, textDir, useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
+import { onInventoryAccessChanged } from "../lib/inventory-access";
 import { inventoryCopy } from "../lib/inventory-copy";
 import { formatQuantity } from "../lib/inventory-model";
 import { useLedgerRefresh } from "../lib/ledger-events";
+import { usePro } from "../lib/pro";
 import { space, typography } from "../lib/tokens";
 
 type Lines = Awaited<ReturnType<typeof import("../lib/inventory-store").readTallyStock>>;
@@ -34,6 +36,7 @@ export function EntryStock({
 }) {
   const dir = textDir(useIsRTL());
   const copy = inventoryCopy[getLocale()];
+  const gold = usePro().active;
   const [items, setItems] = useState<Lines>([]);
   const [epoch, bump] = useState(0);
   const current = () =>
@@ -46,11 +49,15 @@ export function EntryStock({
     let unsubscribe: (() => void) | undefined;
     const invalidate = () => {
       if (!live) return;
+      live = false;
       setItems([]);
       bump((n) => n + 1);
     };
     const stopIdentity = onAccountIdentityChanged(invalidate);
     const stopAccess = onLimitedAccessChanged(invalidate);
+    const stopInventory = onInventoryAccessChanged((book) => {
+      if (book === vault) invalidate();
+    });
     void (async () => {
       if (!current()) return;
       const [{ readTallyStock }, { subscribeTransactions }] = await Promise.all([
@@ -59,7 +66,7 @@ export function EntryStock({
       ]);
       if (!live || !current()) return;
       unsubscribe = subscribeTransactions((book, change) => {
-        if (live && book === vault && change === "data") bump((n) => n + 1);
+        if (book === vault && change === "data") invalidate();
       });
       const lines = await readTallyStock(vault, kind, id);
       if (live && current()) setItems(lines);
@@ -70,9 +77,10 @@ export function EntryStock({
       live = false;
       stopIdentity();
       stopAccess();
+      stopInventory();
       unsubscribe?.();
     };
-  }, [vault, account, kind, id, epoch]);
+  }, [vault, account, kind, id, epoch, gold]);
   if (!current() || !items.length) return null;
   return (
     <View style={s.section}>

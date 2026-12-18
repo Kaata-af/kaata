@@ -1,9 +1,11 @@
 import { getWebSession, isSameWebSession, WebApiError, webRequest } from "./web-auth";
 import type { WebRole, WebVault } from "./web-ledger";
+import { inventoryGrants, type InventoryGrant, type InventorySeat } from "./web-inventory-access";
 
 export type WebVaultMember = {
   account_id: string;
   can_access_transactions?: boolean;
+  inventory_access?: InventorySeat;
   role: WebRole;
   name?: string;
   email?: string;
@@ -50,6 +52,25 @@ export async function setTransactionPermission(
   if (!isSameWebSession(getWebSession(), session))
     throw new WebApiError("Your account changed.", 401, "session_expired");
   if (result?.account_id !== accountID || result.can_access_transactions !== allowed)
+    throw new WebApiError("Permission change could not be confirmed.", 502, "invalid_response");
+}
+
+export async function setInventoryAccess(
+  vaultID: string,
+  accountID: string,
+  inventoryAccess: InventoryGrant,
+) {
+  if (!UUID.test(accountID)) throw new WebApiError("Invalid member.", 400, "invalid_member");
+  if (!inventoryGrants.includes(inventoryAccess))
+    throw new WebApiError("Invalid inventory access.", 400, "invalid_inventory_access");
+  const session = getWebSession();
+  const result = await webRequest<Pick<WebVaultMember, "account_id" | "inventory_access">>(
+    `${vaultPath(vaultID)}/members/${accountID}/inventory-access`,
+    { method: "PUT", body: JSON.stringify({ inventory_access: inventoryAccess }) },
+  );
+  if (!isSameWebSession(getWebSession(), session))
+    throw new WebApiError("Your account changed.", 401, "session_expired");
+  if (result?.account_id !== accountID || result.inventory_access !== inventoryAccess)
     throw new WebApiError("Permission change could not be confirmed.", 502, "invalid_response");
 }
 

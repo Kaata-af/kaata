@@ -36,7 +36,7 @@ Record later repayments in the customer's account on the date received. They red
 
 ## Read the dashboard
 
-Choose one Kaata for free, or combine accessible Kaatas with Gold. Choose a currency and period to compare sales and costs, inspect bills and cash movements, and see which customers make up each balance. The six-month view uses the selected calendar. Current balances and available stock stay current when the activity period changes. Inventory figures require Gold. Stock values use current catalog costs and do not create an expense or a cash movement.
+Choose one Kaata for free, or combine accessible Kaatas with Gold. Choose a currency and period to compare sales and costs, inspect bills and cash movements, and see which customers make up each balance. The six-month view uses the selected calendar. Current balances and available stock stay current when the activity period changes. Inventory figures appear on the mobile dashboard for accounts allowed to read both inventory and the financial books. Stock values use current catalog costs and do not create an expense or a cash movement.
 
 ## Income & expenses (Dakhl o Kharch)
 

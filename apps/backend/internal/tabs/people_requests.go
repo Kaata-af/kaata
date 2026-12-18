@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/httpx"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
 var ErrPeopleRequestEnded = errors.New("this invitation ended; clear it before sending another")
@@ -138,7 +139,7 @@ func (s *Service) SendPeopleRequest(ctx context.Context, account, groupID, recip
 	if err != nil {
 		return out, err
 	}
-	p, err := groupAuthorized(ctx, tx, g, account, "a", rankEditor)
+	p, err := groupAuthorized(ctx, tx, g, account, "a", rankEditor, rolepolicy.EntryAmend)
 	if err != nil || p.Role != "a" {
 		return out, ErrNotFound
 	}

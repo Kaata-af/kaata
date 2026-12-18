@@ -87,7 +87,7 @@ export function useStockSelection(props: Props) {
   const invalid =
     currencyChanged ||
     (lines.length > 0 && props.direction === null) ||
-    (dirty && (!gold || inventory.unavailable || !inventory.ready));
+    (dirty && (!gold || !inventory.canUse || inventory.unavailable || !inventory.ready));
   return {
     ...props,
     gold,
@@ -159,14 +159,20 @@ export function StockPicker({
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const copy = inventoryCopy[getLocale()];
-  if (!selection.gold) {
+  if (!selection.gold || (inventory.ready && !inventory.canUse)) {
     if (!selection.dirty && !lines.length) return null;
     return (
       <View style={[s.banner, s.gap]}>
         {!!lines.length && (
-          <StockSummary items={lines} products={[]} currency={selection.oldCurrency} />
+          <StockSummary
+            items={lines}
+            products={inventory.products}
+            currency={selection.oldCurrency}
+          />
         )}
-        <Text style={[s.hint, dir]}>{proCopy().stockRequired}</Text>
+        <Text style={[s.hint, dir]}>
+          {selection.gold ? copy.readOnly : proCopy().stockRequired}
+        </Text>
         {selection.dirty && (
           <Button
             label={t("common.cancel")}
@@ -191,7 +197,7 @@ export function StockPicker({
         />
       </View>
     ) : null;
-  if (!inventory.canCreate && !inventory.canManage && !lines.length) return null;
+  if (!inventory.canUse && !lines.length) return null;
   const current = parseAmountInput(amount);
   const amountMinor = current === null ? null : toMinorUnits(current);
   const total = suggestedAmount(lines);
@@ -218,7 +224,7 @@ export function StockPicker({
     opened.currency === currency &&
     opened.direction === direction;
   const apply = (next: StockLine[]) => {
-    if (!active || disabled) return;
+    if (!active || disabled || !inventory.canUse || !inventory.isCurrent()) return;
     const nextTotal = suggestedAmount(next);
     opened.apply(next);
     const followingTotal = total !== null && amountMinor === total;

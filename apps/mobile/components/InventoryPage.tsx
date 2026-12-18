@@ -101,18 +101,18 @@ export function InventoryPage(props: InventoryPageProps) {
         <ActivityIndicator style={s.grow} color={colors.textDefault} />
       </View>
     );
-  // Only the paid branch mounts the live data hook. Changing membership
-  // unmounts any open editor, product sheet or sample prompt with its source.
-  return gold.active ? (
-    <LiveInventory key={gold.account} {...props} />
+  // Signed-in Free owners can still open real inventory their team has saved.
+  return gold.account ? (
+    <LiveInventory key={gold.account} {...props} gold={gold.active} />
   ) : (
     <InventoryBook key={gold.account} {...props} />
   );
 }
 
-function LiveInventory(props: InventoryPageProps) {
+function LiveInventory({ gold, ...props }: InventoryPageProps & { gold: boolean }) {
   const inventory = useInventory();
-  return <InventoryBook {...props} inventory={inventory} />;
+  const preview = !gold && inventory.ready && !inventory.products.length && inventory.roleCanUse;
+  return <InventoryBook {...props} inventory={preview ? undefined : inventory} />;
 }
 
 function InventoryBook({
@@ -303,6 +303,9 @@ function Catalog({
     );
   const header = (
     <View style={local.stack}>
+      {inventory && products.length > 0 && !inventory.canManage && !inventory.canUse && (
+        <Text style={[s.hint, dir]}>{copy.readOnly}</Text>
+      )}
       {waiting && (
         <Text style={[s.hint, dir, local.center]}>
           {inventory?.onlineAccount ? tx.pending : tx.local}
@@ -673,7 +676,7 @@ function ProductDetails({
     !product.archived &&
     !stockProblem(product) &&
     hasHistory &&
-    (!inventory || inventory.canCreate);
+    (!inventory || (inventory.canAccessTransactions && inventory.canCreate));
   const canBill = canTrade && !isMetal(product.currency);
   const balances = useMemo(
     () => (hasHistory ? closingQuantities(product, history) : []),

@@ -295,19 +295,20 @@ const (
 
 // VaultListing is the shape returned by GET /v1/vaults.
 type VaultListing struct {
-	CanAccessTransactions bool                  `json:"can_access_transactions"`
-	Visibility            rolepolicy.Visibility `json:"visibility"`
-	LimitedAccessActive   bool                  `json:"limited_access_active"`
-	VaultID               string                `json:"vault_id"`
-	Name                  string                `json:"name"`
-	Currency              string                `json:"currency,omitempty"`
-	LegacyCurrency        string                `json:"legacy_currency"`
-	DefaultEntryCurrency  string                `json:"default_entry_currency"`
-	Role                  string                `json:"role"`
-	MembersCount          int                   `json:"members_count"`
-	CreatedAtMS           int64                 `json:"created_at_ms"`
-	ArchivedAtMS          *int64                `json:"archived_at_ms,omitempty"`
-	VaultEpoch            int64                 `json:"vault_epoch"`
+	CanAccessTransactions bool                       `json:"can_access_transactions"`
+	InventoryAccess       rolepolicy.InventoryAccess `json:"inventory_access"`
+	Visibility            rolepolicy.Visibility      `json:"visibility"`
+	LimitedAccessActive   bool                       `json:"limited_access_active"`
+	VaultID               string                     `json:"vault_id"`
+	Name                  string                     `json:"name"`
+	Currency              string                     `json:"currency,omitempty"`
+	LegacyCurrency        string                     `json:"legacy_currency"`
+	DefaultEntryCurrency  string                     `json:"default_entry_currency"`
+	Role                  string                     `json:"role"`
+	MembersCount          int                        `json:"members_count"`
+	CreatedAtMS           int64                      `json:"created_at_ms"`
+	ArchivedAtMS          *int64                     `json:"archived_at_ms,omitempty"`
+	VaultEpoch            int64                      `json:"vault_epoch"`
 	// VaultTrustAnchorPubkey — Phase 7 local-CA mesh trust anchor.
 	//
 	// base64-encoded 32-byte Ed25519 pubkey when the vault is locally
@@ -341,11 +342,12 @@ type VaultListing struct {
 type VaultMember struct {
 	// Only owners receive another member's switch state. The effective
 	// permission on VaultListing also accounts for visibility restrictions.
-	CanAccessTransactions *bool  `json:"can_access_transactions,omitempty"`
-	AccountID             string `json:"account_id"`
-	Role                  string `json:"role"`
-	Name                  string `json:"name,omitempty"`
-	Email                 string `json:"email,omitempty"`
+	CanAccessTransactions *bool                       `json:"can_access_transactions,omitempty"`
+	InventoryAccess       *rolepolicy.InventoryAccess `json:"inventory_access,omitempty"`
+	AccountID             string                      `json:"account_id"`
+	Role                  string                      `json:"role"`
+	Name                  string                      `json:"name,omitempty"`
+	Email                 string                      `json:"email,omitempty"`
 }
 
 func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, error) {
@@ -357,7 +359,7 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 		       v.name,
 		       COALESCE(v.currency, ''),
 		       v.legacy_currency, v.default_entry_currency,
-		       vm.role, vm.role='owner' OR vm.can_access_transactions,
+		       vm.role, vm.role='owner' OR vm.can_access_transactions, COALESCE(vm.inventory_access,'legacy'),
 		       (SELECT COUNT(*) FROM vault_members vm2
 		         WHERE vm2.vault_id = v.vault_id
 		           AND vm2.revoked_at IS NULL
@@ -399,7 +401,7 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 			trustAnchorRaw []byte // nil for server-anchored vaults
 		)
 		if err := rows.Scan(
-			&vl.VaultID, &vl.Name, &vl.Currency, &vl.LegacyCurrency, &vl.DefaultEntryCurrency, &vl.Role, &vl.CanAccessTransactions,
+			&vl.VaultID, &vl.Name, &vl.Currency, &vl.LegacyCurrency, &vl.DefaultEntryCurrency, &vl.Role, &vl.CanAccessTransactions, &vl.InventoryAccess,
 			&vl.MembersCount, &createdAt, &archivedAt, &vl.VaultEpoch,
 			&trustAnchorRaw, &vl.JoinedByInvite, &vl.AdminInviteEventID,
 			&vl.Visibility.OwnEntriesOnly, &vl.Visibility.HideTotals, &vl.Visibility.HideMembers, &vl.LimitedAccessActive,
@@ -408,6 +410,10 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 		}
 		vl.CreatedAtMS = createdAt.UnixMilli()
 		vl.CanAccessTransactions = vl.CanAccessTransactions && archivedAt == nil && !vl.Visibility.Limited()
+		vl.InventoryAccess = rolepolicy.InventoryAccessForRole(vl.Role, vl.InventoryAccess)
+		if vl.Visibility.Limited() || archivedAt != nil {
+			vl.InventoryAccess = rolepolicy.InventoryHidden
+		}
 		if vl.Visibility.HideMembers {
 			vl.MembersCount = 1
 		}
@@ -451,6 +457,7 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 		       vm.account_id::text,
 		       vm.role,
 		       CASE WHEN caller.role='owner' THEN vm.role='owner' OR vm.can_access_transactions END,
+		       CASE WHEN caller.role='owner' THEN COALESCE(vm.inventory_access,'legacy') END,
 		       -- An explicit Kaata display name, else the name the member uses
 		       -- in Kaata on their latest phone, and only then the Google/Apple
 		       -- profile name. The provider name used to outrank the phone's,
@@ -485,8 +492,11 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 	for rows.Next() {
 		var vaultID string
 		var m VaultMember
-		if err := rows.Scan(&vaultID, &m.AccountID, &m.Role, &m.CanAccessTransactions, &m.Name, &m.Email); err != nil {
+		if err := rows.Scan(&vaultID, &m.AccountID, &m.Role, &m.CanAccessTransactions, &m.InventoryAccess, &m.Name, &m.Email); err != nil {
 			return fmt.Errorf("scan vault member row: %w", err)
+		}
+		if m.InventoryAccess != nil {
+			*m.InventoryAccess = rolepolicy.InventoryAccessForRole(m.Role, *m.InventoryAccess)
 		}
 		// Honor both reads if an owner changes the role between queries.
 		if !selfOnly[vaultID] || m.AccountID == accountID {

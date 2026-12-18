@@ -90,13 +90,16 @@ export function useStockPicker({
   );
   const hasLines = drafts.length > 0;
   const allowed =
-    !inventory.view ||
-    inventory.permissions.includes("entry.amend") ||
-    (!entryID && inventory.permissions.includes("entry.create"));
+    inventory.access.use &&
+    !inventory.accessDenied &&
+    (!inventory.view ||
+      (inventory.canUse &&
+        (inventory.permissions.includes("entry.amend") ||
+          (!entryID && inventory.permissions.includes("entry.create")))));
   const invalid =
-    (!inventory.gold && edited !== null) ||
+    (!allowed && edited !== null) ||
     !lines ||
-    (inventory.gold &&
+    (allowed &&
       hasLines &&
       (!direction ||
         !inventory.view ||
@@ -115,7 +118,7 @@ export function useStockPicker({
     0,
   );
   const checkingLink = !!(
-    inventory.gold &&
+    inventory.access.read &&
     entryID &&
     vaultID &&
     !inventory.view &&
@@ -149,7 +152,7 @@ export function useStockPicker({
   }
   function link(date: string, preserveDate = false): TallyStock | undefined {
     if (
-      !inventory.gold ||
+      !allowed ||
       source.kind === "transaction" ||
       !direction ||
       !lines ||
@@ -175,7 +178,7 @@ export function useStockPicker({
     };
   }
   const warning = hasLines && total !== unitPrice(amount) && amount.trim();
-  const picker = !inventory.gold ? (
+  const picker = !inventory.access.read ? (
     edited ? (
       <GoldLink />
     ) : null
@@ -303,7 +306,7 @@ export function useStockPicker({
           {selecting ? c.close : t.select}
         </button>
       )}
-      {!allowed && <small>{c.forbidden}</small>}
+      {!allowed && (inventory.useRequiresGold ? <GoldLink /> : <small>{t.readOnly}</small>)}
       {selecting && allowed && (
         <div className="stock-options">
           {source.kind !== "transaction" && <small>{t.tallyHint}</small>}
@@ -372,7 +375,7 @@ export function useStockPicker({
       )}
       {inventory.failed && (
         <div className="inventory-error">
-          {t.error}{" "}
+          {inventory.accessDenied ? t.accessDenied : t.error}{" "}
           <button
             type="button"
             className="workspace-button"

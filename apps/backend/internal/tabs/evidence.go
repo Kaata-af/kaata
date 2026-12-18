@@ -59,7 +59,7 @@ func lockActor(ctx context.Context, tx pgx.Tx, accountID *string) error {
 // revocation or role change; never write using that stale authorization. The
 // no-actor branch supports the service's legacy internal/token-only callers;
 // the HTTP resolver always supplies the authenticated ActorAccountID.
-func recheckParty(ctx context.Context, tx pgx.Tx, p Party, minRank int, invitation bool) (Party, error) {
+func recheckParty(ctx context.Context, tx pgx.Tx, p Party, minRank int, permission string, invitation bool) (Party, error) {
 	if account := p.actorAccount(); account != nil {
 		current, err := partyByAccountRoleQuery(ctx, tx, p.TabID, *account, p.Role)
 		if errors.Is(err, ErrNotFound) && invitation {
@@ -79,7 +79,7 @@ func recheckParty(ctx context.Context, tx pgx.Tx, p Party, minRank int, invitati
 		current.ActorInstallID = p.ActorInstallID
 		p = current
 	}
-	if !p.allows(minRank) {
+	if !p.allowsAction(minRank, permission) {
 		return Party{}, ErrRoleInsufficient
 	}
 	return p, nil

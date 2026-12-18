@@ -34,8 +34,8 @@ func testProductPhoto(t *testing.T, objects bool) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at) VALUES
- ($1,$2,'editor',$5,NOW()),($1,$3,'viewer',$5,NOW()),($1,$4,'clerk',$5,NOW())`,
+	exec(`INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at,inventory_access) VALUES
+ ($1,$2,'editor',$5,NOW(),'manage'),($1,$3,'viewer',$5,NOW(),NULL),($1,$4,'clerk',$5,NOW(),'use')`,
 		book, editor, viewer, clerk, owner)
 	for _, actor := range []string{owner, editor, clerk} {
 		setGold(t, f, actor, true)
@@ -100,7 +100,8 @@ func testProductPhoto(t *testing.T, objects bool) {
 	expect(first)
 	do(403, "GET", viewer, book, path, jpg, nil)
 	do(403, "POST", viewer, book, "query", "application/json", query)
-	setGold(t, f, viewer, true)
+	// An explicit reader can see a saved image in the book without Gold.
+	exec(`UPDATE vault_members SET inventory_access='view' WHERE vault_id=$1 AND account_id=$2`, book, viewer)
 	for _, actor := range []string{viewer, clerk} {
 		got := index(actor, book, query)
 		if len(got.WritableProductIDs) != 0 || len(got.Attachments) != 1 || got.Attachments[0].CanDelete {
@@ -156,6 +157,12 @@ func testProductPhoto(t *testing.T, objects bool) {
 		setGold(t, f, editor, true)
 		expect(first)
 		store.onPut = func() {
+			exec(`UPDATE vault_members SET inventory_access='view' WHERE vault_id=$1 AND account_id=$2`, book, editor)
+		}
+		do(403, "PUT", editor, book, prefix+second, jpg, replacement)
+		exec(`UPDATE vault_members SET inventory_access='manage' WHERE vault_id=$1 AND account_id=$2`, book, editor)
+		expect(first)
+		store.onPut = func() {
 			expect(first)
 			do(404, "GET", owner, book, prefix+second, jpg, nil)
 			do(503, "PUT", owner, book, prefix+uuid.NewString(), jpg, photo)
@@ -164,6 +171,14 @@ func testProductPhoto(t *testing.T, objects bool) {
 	do(200, "PUT", editor, book, prefix+second, jpg, replacement)
 	store.onPut = nil
 	expect(second)
+	setGold(t, f, owner, false)
+	got := index(owner, book, query)
+	if len(got.Attachments) != 1 || got.Attachments[0].CanDelete || len(got.WritableProductIDs) != 0 {
+		t.Fatalf("expired owner should keep read-only photo access %+v", got)
+	}
+	do(200, "GET", owner, book, prefix+second, jpg, nil)
+	do(403, "DELETE", owner, book, prefix+second, "", nil)
+	setGold(t, f, owner, true)
 	do(404, "GET", owner, book, path, jpg, nil)
 	do(409, "PUT", owner, book, path, jpg, photo)
 	do(204, "DELETE", owner, book, path, "", nil)

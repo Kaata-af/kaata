@@ -6,6 +6,7 @@ import { I18nProvider } from "../../lib/i18n";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import {
   canCreateInWebBook,
+  canActInWebBook,
   hideWebTotals,
   limitedWebBook,
   privateWebLedger,
@@ -126,7 +127,7 @@ test("the bill editor is scoped to live full-access Kaata settings for owners an
   }
 });
 
-test("only an active owner can grant or revoke income access, including for managers", () => {
+test("only an active owner can set income and inventory access within each member’s role", () => {
   function render(ledger: WebLedger) {
     return renderToStaticMarkup(
       <I18nProvider>
@@ -141,10 +142,12 @@ test("only an active owner can grant or revoke income access, including for mana
                 role: "manager",
                 name: "Manager",
                 can_access_transactions: true,
+                inventory_access: "legacy",
               },
               {
                 account_id: "viewer",
                 role: "viewer",
+                inventory_access: "view",
                 name: "Viewer",
                 can_access_transactions: false,
               },
@@ -154,6 +157,7 @@ test("only an active owner can grant or revoke income access, including for mana
           online
           onClose={() => {}}
           onTransactionAccess={async () => {}}
+          onInventoryAccess={async () => {}}
           onRename={async () => {}}
         />
       </I18nProvider>,
@@ -163,8 +167,16 @@ test("only an active owner can grant or revoke income access, including for mana
   assert.match(html, /Income &amp; expenses · Manager" checked=""/);
   assert.match(html, /Income &amp; expenses · Viewer"\/>/);
   assert.doesNotMatch(html, /Income &amp; expenses · Owner/);
-  for (const role of ["manager", "editor", "clerk", "viewer"] as const)
+  const viewer = /aria-label="Inventory access · Viewer"[^>]*>(.*?)<\/select>/.exec(html)?.[1];
+  assert.match(viewer ?? "", /value="view" selected="">View only/);
+  assert.doesNotMatch(viewer ?? "", /value="use"|value="manage"/);
+  const manager = /aria-label="Inventory access · Manager"[^>]*>(.*?)<\/select>/.exec(html)?.[1];
+  assert.match(manager ?? "", /value="legacy" disabled="" selected=""/);
+  assert.match(manager ?? "", /value="manage"/);
+  for (const role of ["manager", "editor", "clerk", "viewer"] as const) {
     assert.doesNotMatch(render({ ...book, role }), /Income &amp; expenses/);
+    assert.doesNotMatch(render({ ...book, role }), /Inventory access ·/);
+  }
   assert.doesNotMatch(
     render({ ...book, role: "owner", archived_at_ms: 100 }),
     /Income &amp; expenses/,
@@ -307,6 +319,43 @@ test("the transfer draft offers private accounts and review before recording", (
   const metalOnly = render({ ...metalsBook, enabled_currencies: ["AUM"] });
   assert.match(metalOnly, /Kaata Gold/);
   assert.match(metalOnly, /type="submit"[^>]*disabled=""[^>]*>Review transfer/);
+});
+
+test("full visibility preserves independent server restrictions on private writes", () => {
+  const custom: WebLedger = {
+    ...book,
+    role: "editor",
+    permissions: ["entry.delete", "person.edit"],
+  };
+  assert.equal(limitedWebBook(custom), false);
+  assert.equal(canActInWebBook(custom, "entry.delete"), true);
+  assert.equal(canActInWebBook(custom, "entry.amend"), false);
+  assert.equal(canActInWebBook(custom, "person.edit"), true);
+  assert.equal(canActInWebBook(custom, "person.add"), false);
+  assert.equal(canActInWebBook(custom, "entry.create"), false);
+  assert.equal(canActInWebBook({ ...custom, permissions: undefined }, "entry.amend"), true);
+  assert.equal(canActInWebBook({ ...custom, role: "clerk" }, "entry.delete"), false);
+  assert.equal(canActInWebBook({ ...custom, permissions: [] }, "person.edit"), false);
+  const render = (canAmend: boolean, canDelete: boolean) =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <EntryHistory
+          vaultID={book.vault_id}
+          entries={[{ ...book.entries[0], read_only: false }]}
+          canAmend={canAmend}
+          canDelete={canDelete}
+          hideTotals={false}
+          onEdit={() => {}}
+          onDelete={() => {}}
+        />
+      </I18nProvider>,
+    );
+  const deleting = render(false, true);
+  assert.match(deleting, /title="Delete entry"/);
+  assert.doesNotMatch(deleting, /title="Edit entry"/);
+  const editing = render(true, false);
+  assert.match(editing, /title="Edit entry"/);
+  assert.doesNotMatch(editing, /title="Delete entry"/);
 });
 
 test("a transfer reference replaces the controls for independently editing or deleting its leg", () => {

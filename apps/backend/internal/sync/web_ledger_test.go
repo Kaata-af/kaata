@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -481,6 +482,36 @@ func TestWebLedgerReadsCurrentEventsAndMasksClosedTabs(t *testing.T) {
 	view = read()
 	if len(view.Entries) != 0 || view.IncompletePeople != 1 || !view.People[0].ReadOnly {
 		t.Fatalf("closed shared history was treated as private: %+v", view)
+	}
+}
+
+func TestWebLedgerAdvertisesCurrentCustomPermissionsForFullSeats(t *testing.T) {
+	f := newM1Fixture(t)
+	ctx := t.Context()
+	roleID := uuid.NewString()
+	if _, err := f.pool.Exec(ctx, "INSERT INTO vault_custom_roles(id,vault_id,name,base_role,permissions) VALUES($1::uuid,$2::uuid,'Returns','editor',ARRAY['entry.delete','person.edit'])", roleID, f.vaultID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE vault_members SET role='editor' WHERE vault_id=$1::uuid", f.vaultID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE vault_members SET custom_role_id=$2::uuid WHERE vault_id=$1::uuid", f.vaultID, roleID); err != nil {
+		t.Fatal(err)
+	}
+	view, err := f.svc.WebLedger(ctx, f.accountID, f.deviceID, f.vaultID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Visibility != nil || view.Permissions == nil ||
+		!slices.Equal(*view.Permissions, []string{"entry.delete", "person.edit"}) {
+		t.Fatalf("unexpected full-seat capabilities: %+v", view)
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE vault_members SET role='viewer',custom_role_id=NULL WHERE vault_id=$1::uuid", f.vaultID); err != nil {
+		t.Fatal(err)
+	}
+	view, err = f.svc.WebLedger(ctx, f.accountID, f.deviceID, f.vaultID)
+	if err != nil || view.Permissions == nil || len(*view.Permissions) != 0 {
+		t.Fatalf("viewer did not receive an empty capability list: %+v %v", view, err)
 	}
 }
 

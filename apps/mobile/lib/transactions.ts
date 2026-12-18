@@ -10,6 +10,7 @@ import {
   onLimitedAccessChanged,
 } from "./db-tx";
 import { useLedgerRefresh } from "./ledger-events";
+import { onInventoryAccessChanged } from "./inventory-access";
 import { usePro } from "./pro";
 import type { MediaDraft } from "./tally-media";
 import { onTransactionAccessChanged } from "./transaction-access";
@@ -27,7 +28,7 @@ type Snapshot = Awaited<ReturnType<typeof readTransactions>> & { onlineAccount: 
 
 // A pushed screen can cover a mounted tab while its grant is revoked.
 // Invalidate the cached grant and rows even then. Only focused screens reread.
-function useAccessInvalidation(vault: string | null, clear: () => void) {
+function useAccessInvalidation(vault: string | null, clear: () => void, inventory = false) {
   useEffect(() => {
     if (!vault) return;
     const stopIdentity = onAccountIdentityChanged(clear);
@@ -35,12 +36,18 @@ function useAccessInvalidation(vault: string | null, clear: () => void) {
     const stopAccess = onTransactionAccessChanged((id) => {
       if (id === vault) clear();
     });
+    const stopInventory = inventory
+      ? onInventoryAccessChanged((id) => {
+          if (id === vault) clear();
+        })
+      : null;
     return () => {
       stopIdentity();
       stopRole();
       stopAccess();
+      stopInventory?.();
     };
-  }, [vault, clear]);
+  }, [vault, clear, inventory]);
 }
 
 /** Home checks access without loading any sales, expenses or inventory. */
@@ -96,7 +103,8 @@ export function useTransactionAccess(vault: string | null) {
 
 export function useTransactions(includeInventory = false) {
   const gold = usePro();
-  const enabled = !includeInventory || gold.active;
+  const enabled = !includeInventory || !!gold.account;
+  const inventoryGold = includeInventory && gold.active;
   // Never carry an open form across a change of account or active Kaata.
   const [scope] = useState(() => ({
     vault: getActiveVaultIdSyncMaybe(),
@@ -136,7 +144,8 @@ export function useTransactions(includeInventory = false) {
       if (!current() || session.accountId !== account) throw new TransactionAccessError();
       const result = await readTransactions(session, vault, includeInventory);
       if (run !== generation.current || !focused.current) return;
-      if (!current()) throw new TransactionAccessError();
+      if (!current() || (includeInventory && result.inventoryRequiresGold && !inventoryGold))
+        throw new TransactionAccessError();
       setSnapshot({ ...result, onlineAccount: !!session.jwt && !!session.accountId });
       setLoadingError(false);
       setUnavailable(false);
@@ -146,7 +155,7 @@ export function useTransactions(includeInventory = false) {
       setUnavailable(error instanceof TransactionAccessError);
       setLoadingError(!(error instanceof TransactionAccessError));
     }
-  }, [vault, account, current, includeInventory]);
+  }, [vault, account, current, includeInventory, inventoryGold]);
 
   const sync = useCallback(
     async (manual = false) => {
@@ -154,7 +163,7 @@ export function useTransactions(includeInventory = false) {
       const run = ++syncRun.current;
       if (manual) setRefreshing(true);
       try {
-        await syncTransactions(vault);
+        await syncTransactions(vault, false, includeInventory);
         if (run === syncRun.current) setSyncFailed(false);
       } catch {
         if (run === syncRun.current) setSyncFailed(true);
@@ -163,7 +172,7 @@ export function useTransactions(includeInventory = false) {
         if (run === syncRun.current) setRefreshing(false);
       }
     },
-    [vault, current, load],
+    [vault, current, load, includeInventory],
   );
   const refresh = useCallback(() => sync(true), [sync]);
 
@@ -177,6 +186,7 @@ export function useTransactions(includeInventory = false) {
       setSnapshot(null);
       if (focused.current) void load();
     }, [load]),
+    includeInventory,
   );
   useFocusEffect(
     useCallback(() => {
@@ -250,7 +260,8 @@ export function useTransactions(includeInventory = false) {
     [current, vault, load],
   );
 
-  const data = current() && !unavailable ? snapshot : null;
+  const lostInventoryAccess = includeInventory && snapshot?.inventoryRequiresGold && !inventoryGold;
+  const data = current() && !unavailable && !lostInventoryAccess ? snapshot : null;
   const revision = accessRevision.current;
   return {
     // A native export can resume after a grant changes, before React has
@@ -260,9 +271,12 @@ export function useTransactions(includeInventory = false) {
     rows: data?.rows ?? [],
     inventory: data?.inventory ?? [],
     canAccessTransactions: !!data?.canAccessTransactions,
+    canUseInventory: gold.active && !!data?.canUseInventory,
+    canManageInventory: gold.active && !!data?.canManageInventory,
+    inventoryRoleCanUse: data?.inventoryRoleCanUse,
     transactionStockMilli: data?.transactionStockMilli,
     ready: !!data,
-    unavailable: !current() || unavailable,
+    unavailable: !current() || unavailable || !!lostInventoryAccess,
     loadingError,
     refreshing,
     syncFailed,

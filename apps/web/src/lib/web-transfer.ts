@@ -6,11 +6,7 @@ import { WebLedgerError } from "./web-ledger-protocol";
 import { canCreateInWebBook, limitedWebBook } from "./web-visibility";
 
 export function canWebTransfer(ledger: WebLedger): boolean {
-  return (
-    !limitedWebBook(ledger) &&
-    canCreateInWebBook(ledger, "entry.create") &&
-    (!ledger.permissions || ledger.permissions.includes("entry.create"))
-  );
+  return !limitedWebBook(ledger) && canCreateInWebBook(ledger, "entry.create");
 }
 
 export function isTransferAccount(person: WebPerson): boolean {

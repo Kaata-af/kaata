@@ -7,6 +7,7 @@ import { colors } from "../colors";
 import { standardPrimary } from "../primary-theme";
 import { VAULT_ROLE_RANK } from "../vault-roles";
 import type { VaultRole } from "../events";
+import type { InventoryAccess } from "../inventory-access";
 import type { MemberCreditPermission } from "../member-credit-permissions";
 import type { MemberReadmission } from "../member-readmission";
 
@@ -41,6 +42,7 @@ let actorRole: VaultRole = "owner",
 let restrictedAdmin = false;
 let permission: MemberCreditPermission = "inherit";
 const transactionSaves: boolean[] = [];
+const inventorySaves: InventoryAccess[] = [];
 let permissionRefreshes = 0;
 const permissionSaves: { vault: string; account: string; value: MemberCreditPermission }[] = [];
 let permissionGate: Deferred | null = null;
@@ -328,6 +330,8 @@ const screen = compile("../../app/vault/members", {
     },
   },
   "../../lib/custom-role-copy": { customRoleText: (key: string) => `customRoles.${key}` },
+  "../../lib/feature-access-copy": require("../feature-access-copy"),
+  "../../lib/inventory-access": require("../inventory-access"),
   "../../lib/auth": {
     captureCurrentSession: async () => {
       if (sessionCaptureFails) throw new Error("session capture unavailable");
@@ -450,7 +454,7 @@ const screen = compile("../../app/vault/members", {
     useVaultPermission: () =>
       actorRole === "owner" || (actorRole === "manager" && !restrictedAdmin),
   },
-  "../../lib/vault-roles": { VAULT_ROLE_RANK },
+  "../../lib/vault-roles": require("../vault-roles"),
   "../../lib/mesh/presence": { subscribePresence: () => () => {}, isPeerOnline: () => false },
   "../../lib/transaction-copy": require("../transaction-copy"),
   "../../lib/vault-api": {
@@ -464,6 +468,7 @@ const screen = compile("../../app/vault/members", {
             account_id: "peer",
             role: peerRole,
             can_access_transactions: transactionSaves.at(-1) ?? false,
+            inventory_access: inventorySaves.at(-1) ?? "legacy",
           },
         ],
       },
@@ -472,6 +477,11 @@ const screen = compile("../../app/vault/members", {
       assert.equal(vault, activeVault);
       assert.equal(id, "peer");
       transactionSaves.push(value);
+    },
+    saveInventoryAccess: async (vault: string, id: string, value: InventoryAccess) => {
+      assert.equal(vault, activeVault);
+      assert.equal(id, "peer");
+      inventorySaves.push(value);
     },
   },
   "../../lib/event-log": { appendVaultMemberRemoved() {}, appendVaultMemberRoleChanged() {} },
@@ -959,8 +969,11 @@ export async function runMembersScreenSelftest() {
   const memberSheet = () => nodes(tree).find((node) => node.type === "BottomSheet")!;
   const permissionSheet = () => nodes(tree).find((node) => node.type === "OptionSheet")!;
   const accessAction = () =>
-    memberSheet().props.actions.find((a: any) => a.label === "Income & expenses access");
+    memberSheet().props.actions.find((a: any) => a.label === "Cash, bills and income & expenses");
+  const inventoryAction = () =>
+    memberSheet().props.actions.find((a: any) => a.label === "Inventory access");
   assert.equal(accessAction(), undefined, "managers cannot grant access");
+  assert.equal(inventoryAction(), undefined, "managers cannot grant inventory access");
   assert.equal(memberSheet().props.visible, true);
   assert.equal(
     memberSheet().props.actions.some((action: any) => action.label === "members.sheet.makeManager"),
@@ -1011,6 +1024,39 @@ export async function runMembersScreenSelftest() {
     await flush();
   }
   assert.deepEqual(transactionSaves, [true, false]);
+
+  fixture();
+  peerRole = "clerk";
+  await flush();
+  memberRow()!.props.onPress();
+  await flush();
+  inventoryAction().onPress();
+  await flush();
+  assert.equal(accessSheet().props.selected, "legacy");
+  assert.match(accessSheet().props.description, /own Gold plan/);
+  assert.deepEqual(
+    accessSheet().props.options.map((option: any) => option.key),
+    ["hidden", "view", "use"],
+  );
+  accessSheet().props.onSelect("manage");
+  await flush();
+  assert.deepEqual(inventorySaves, [], "A clerk does not get stock management permissions");
+
+  fixture();
+  peerRole = "editor";
+  await flush();
+  memberRow()!.props.onPress();
+  await flush();
+  inventoryAction().onPress();
+  await flush();
+  assert.deepEqual(
+    accessSheet().props.options.map((option: any) => option.key),
+    ["hidden", "view", "use", "manage"],
+  );
+  accessSheet().props.onSelect("manage");
+  accessSheet().props.onSelect("hidden");
+  await flush();
+  assert.deepEqual(inventorySaves, ["manage"], "Same-frame taps save one inventory level");
 
   for (const protectedRole of ["manager", "owner"] as const) {
     fixture();

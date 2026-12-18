@@ -48,10 +48,12 @@ export function useInventory() {
     failed: book.loadingError || book.syncFailed,
     refreshing: book.refreshing,
     onlineAccount: book.onlineAccount,
-    canManage: book.canEdit,
-    canCreate: book.canCreate,
+    canManage: book.canManageInventory,
+    canUse: book.canUseInventory,
+    roleCanUse: book.inventoryRoleCanUse,
+    canCreate: book.canUseInventory && book.canCreate,
     book,
-    isCurrent: () => book.isCurrent() && hasGold(),
+    isCurrent: book.isCurrent,
     refresh: book.refresh,
     saveProduct: (data: ProductInput, original?: Product, photo?: MediaDraft) =>
       write(async (session, vault) => {

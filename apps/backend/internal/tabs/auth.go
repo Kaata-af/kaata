@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +44,9 @@ type Party struct {
 	// clerk, credit limits included (audit #24). Evidence and attribution
 	// still record the bound account as "account" through MemberRole.
 	BoundMemberRole string
+	// nil means the caller uses their preset. A non-nil empty list is an
+	// assigned custom role that grants none of the optional write actions.
+	customPermissions []string
 }
 
 // effectiveRole is the kaata role that governs this caller: a delegated
@@ -68,13 +72,18 @@ const (
 )
 
 // allows reports whether the caller may perform an action of the given
-// minimum rank. Token callers and the bound account are unrestricted.
+// minimum rank. A personal party without a kaata seat keeps its own authority.
 func (p Party) allows(minRank int) bool {
 	role := p.effectiveRole()
 	if role == "" {
 		return true
 	}
 	return roleRank[role] >= minRank
+}
+
+func (p Party) allowsAction(minRank int, permission string) bool {
+	return p.allows(minRank) && (permission == "" || p.customPermissions == nil ||
+		slices.Contains(p.customPermissions, permission))
 }
 
 // Other is the counterparty's role.
@@ -147,11 +156,13 @@ func partyByAccountRoleQuery(ctx context.Context, q querier, tabID, accountID, r
 	err := q.QueryRow(ctx, `
 		SELECT `+partyCols+`,
 		       COALESCE(p.account_id = $2::uuid, FALSE),
-		       COALESCE(vm.role, ''), COUNT(*) OVER ()
+		       COALESCE(vm.role, ''), cr.permissions, COUNT(*) OVER ()
 		  FROM tab_parties p
 		  LEFT JOIN vault_members vm
 		         ON vm.vault_id = p.vault_id AND vm.account_id = $2::uuid
 		        AND vm.accepted_at IS NOT NULL AND vm.revoked_at IS NULL
+		  LEFT JOIN vault_custom_roles cr
+		         ON cr.vault_id = vm.vault_id AND cr.id = vm.custom_role_id AND vm.role <> 'owner'
 		 WHERE p.tab_id = $1::uuid AND (p.account_id = $2::uuid OR vm.id IS NOT NULL)
 		   AND NOT vault_limited(p.vault_id, $2::uuid)
 		   AND (vm.id IS NOT NULL OR NOT EXISTS(SELECT 1 FROM vault_members removed WHERE removed.vault_id=p.vault_id
@@ -160,7 +171,7 @@ func partyByAccountRoleQuery(ctx context.Context, q querier, tabID, accountID, r
 		 ORDER BY COALESCE(p.account_id = $2::uuid, FALSE) DESC, p.role ASC
 		 LIMIT 1
 	`, tabID, accountID, role).Scan(&p.TabID, &p.Role, &p.Label, &p.AccountID, &p.VaultID, &p.RelationshipID, &p.JoinedAt, &p.AccountBoundOnce,
-		&direct, &memberRole, &matches)
+		&direct, &memberRole, &p.customPermissions, &matches)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Party{}, ErrNotFound

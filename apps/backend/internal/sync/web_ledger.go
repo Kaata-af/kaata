@@ -233,19 +233,30 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 		return nil, err
 	}
 	if visibility.Limited() {
-		permissions := []string{}
-		for _, permission := range []string{rolepolicy.EntryCreate, rolepolicy.PersonAdd} {
+		view.Visibility = &visibility
+	}
+	permissions := []string{}
+	if archivedAt == nil {
+		events := []string{EventEntryCreated, EventPersonAdded}
+		if !visibility.Limited() {
+			events = append(events, EventEntryAmended, EventEntryDeleted, EventPersonRenamed,
+				EventGroupCreated, EventVaultSettingSet)
+		}
+		for _, event := range events {
+			if (visibility.Limited() && view.Role != "clerk") || !CheckEventPermissionByRole(view.Role, event) {
+				continue
+			}
+			permission := customRolePermission(event)
 			allowed, err := rolepolicy.Allows(ctx, tx, vaultID, accountID, permission)
 			if err != nil {
 				return nil, err
 			}
-			if allowed && view.Role == "clerk" {
+			if allowed {
 				permissions = append(permissions, permission)
 			}
 		}
-		view.Visibility = &visibility
-		view.Permissions = &permissions
 	}
+	view.Permissions = &permissions
 	if err := tx.QueryRow(ctx, `SELECT (SELECT encode(device_pubkey,'base64') FROM vault_devices WHERE vault_id=$1::uuid
 		AND device_id=$2::uuid AND account_id=$3::uuid AND removed_at_ms IS NULL)`, vaultID, installID, accountID).Scan(&view.DevicePubkey); err != nil {
 		return nil, err

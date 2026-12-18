@@ -54,6 +54,12 @@ import {
 import { colors } from "../../lib/colors";
 import { usePrimary } from "../../lib/primary-theme";
 import { customRoleText } from "../../lib/custom-role-copy";
+import { featureAccessCopy } from "../../lib/feature-access-copy";
+import {
+  inventoryAccessChoices,
+  parseInventoryAccess,
+  type InventoryAccess,
+} from "../../lib/inventory-access";
 import {
   getActiveVaultId,
   getActiveVaultIdSyncMaybe,
@@ -86,11 +92,12 @@ import {
 import { onLedgerApplied, useLedgerRefresh } from "../../lib/ledger-events";
 import { radius } from "../../lib/tokens";
 import { useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
-import { VAULT_ROLE_RANK } from "../../lib/vault-roles";
+import { parseVaultRole, VAULT_ROLE_RANK } from "../../lib/vault-roles";
 import { subscribePresence, isPeerOnline } from "../../lib/mesh/presence";
 import {
   fetchPendingInvitations,
   listVaults,
+  saveInventoryAccess,
   saveTransactionPermission,
 } from "../../lib/vault-api";
 import { appendVaultMemberRemoved, appendVaultMemberRoleChanged } from "../../lib/event-log";
@@ -222,6 +229,7 @@ export default function VaultMembersScreen() {
   const creditPermissionPending = useRef(false);
   const creditEditRequest = useRef(0);
   const trans = transactionCopy[getLocale()];
+  const access = featureAccessCopy[getLocale()];
   const [transactionEditor, setTransactionEditor] = useState<{
     member: MemberRow;
     session: SessionSnapshot;
@@ -231,6 +239,16 @@ export default function VaultMembersScreen() {
   const transactionPending = useRef(false);
   const [transactionBusy, setTransactionBusy] = useState(false);
   const transactionRequest = useRef(0);
+  const [inventoryEditor, setInventoryEditor] = useState<{
+    member: MemberRow;
+    role: VaultRole;
+    session: SessionSnapshot;
+    vaultId: string;
+    mode: InventoryAccess;
+  } | null>(null);
+  const inventoryPending = useRef(false);
+  const [inventoryBusy, setInventoryBusy] = useState(false);
+  const inventoryRequest = useRef(0);
   const focusedRef = useRef(false);
   const loadRequestRef = useRef(0);
   const authorizationRequestRef = useRef(0);
@@ -703,6 +721,9 @@ export default function VaultMembersScreen() {
         ++transactionRequest.current;
         setTransactionEditor(null);
         setTransactionBusy(false);
+        ++inventoryRequest.current;
+        setInventoryEditor(null);
+        setInventoryBusy(false);
         ++transferRequestRef.current;
         transferPending.current = false;
         setTransferTarget(null);
@@ -857,7 +878,12 @@ export default function VaultMembersScreen() {
   }
 
   async function transactionPermission(member: MemberRow, allowed?: boolean) {
-    if (transactionPending.current || !currentMemberAction("custom") || member.role === "owner")
+    if (
+      transactionPending.current ||
+      inventoryPending.current ||
+      !currentMemberAction("custom") ||
+      member.role === "owner"
+    )
       return;
     const editor = transactionEditor;
     if (allowed !== undefined) {
@@ -892,13 +918,61 @@ export default function VaultMembersScreen() {
           setTransactionEditor({ member, session, vaultId, allowed: seat.can_access_transactions });
       } else if (editor) {
         await saveTransactionPermission(vaultId, member.account_id, allowed, editor.session);
-        if (current()) toast.push(trans.accessSaved, "success");
+        if (current()) toast.push(access.booksSaved, "success");
       }
     } catch {
       if (current()) toast.push(trans.accessFailed, "error");
     } finally {
       transactionPending.current = false;
       if (focusedRef.current) setTransactionBusy(false);
+    }
+  }
+
+  async function inventoryPermission(member: MemberRow, mode?: Exclude<InventoryAccess, "legacy">) {
+    if (
+      inventoryPending.current ||
+      transactionPending.current ||
+      !currentMemberAction("custom") ||
+      member.role === "owner"
+    )
+      return;
+    const editor = inventoryEditor;
+    if (mode !== undefined) {
+      setInventoryEditor(null);
+      if (
+        !editor ||
+        editor.vaultId !== vaultId ||
+        editor.member !== member ||
+        editor.mode === mode ||
+        !inventoryAccessChoices(editor.role).includes(mode)
+      )
+        return;
+    }
+    const request = ++inventoryRequest.current;
+    const current = () => currentMemberAction("custom") && request === inventoryRequest.current;
+    inventoryPending.current = true;
+    setInventoryBusy(true);
+    try {
+      if (mode === undefined) {
+        const session = await captureCurrentSession();
+        if (!current() || session.accountId !== accountId) return;
+        if (!session.jwt) throw new Error("Sign in required");
+        const book = (await listVaults(session)).find((v) => v.vault_id === vaultId);
+        const seat = book?.members?.find((m) => m.account_id === member.account_id);
+        const role = parseVaultRole(seat?.role);
+        const saved = parseInventoryAccess(seat?.inventory_access);
+        if (book?.role !== "owner" || !role || role === "owner" || saved === undefined)
+          throw new Error("Inventory access unavailable");
+        if (current()) setInventoryEditor({ member, role, session, vaultId, mode: saved });
+      } else if (editor) {
+        await saveInventoryAccess(vaultId, member.account_id, mode, editor.session);
+        if (current()) toast.push(access.inventorySaved, "success");
+      }
+    } catch {
+      if (current()) toast.push(trans.accessFailed, "error");
+    } finally {
+      inventoryPending.current = false;
+      if (focusedRef.current) setInventoryBusy(false);
     }
   }
 
@@ -1224,7 +1298,10 @@ export default function VaultMembersScreen() {
           onTransactionPermission: canConfigureSeat
             ? () => void transactionPermission(sheetTarget)
             : undefined,
-          transactionBusy,
+          onInventoryPermission: canConfigureSeat
+            ? () => void inventoryPermission(sheetTarget)
+            : undefined,
+          accessBusy: transactionBusy || inventoryBusy,
           canManageMembers,
           canManageCredit,
           creditPermissionBusy,
@@ -1308,16 +1385,20 @@ export default function VaultMembersScreen() {
       >
         {canManageMembers ? <EmptyHint label={t("members.rolesHelp")} isRTL={isRTL} /> : null}
         {canCustomizeRoles ? (
-          <NavRow
-            icon="shield-outline"
-            label={customRoleText("title")}
-            hint={customRoleText("manageHint")}
-            onPress={() => openCustomRoles()}
-            isRTL={isRTL}
-            isLast
-          />
+          <>
+            <SectionHeader label={access.title} isRTL={isRTL} />
+            <NavRow
+              icon="shield-outline"
+              label={customRoleText("title")}
+              hint={access.roleHint}
+              hintLines={0}
+              onPress={() => openCustomRoles()}
+              isRTL={isRTL}
+              isLast
+            />
+          </>
         ) : null}
-        {transactionBusy && <EmptyHint label={trans.accessBusy} isRTL={isRTL} />}
+        {(transactionBusy || inventoryBusy) && <EmptyHint label={trans.accessBusy} isRTL={isRTL} />}
         {creditPermissionBusy ? (
           <EmptyHint label={t("members.credit.working")} isRTL={isRTL} />
         ) : null}
@@ -1595,7 +1676,8 @@ export default function VaultMembersScreen() {
           transactionEditor.vaultId === vaultId &&
           transactionEditor.session.accountId === accountId
         }
-        title={[trans.access, transactionEditor?.member.display_name].filter(Boolean).join(" · ")}
+        title={[access.books, transactionEditor?.member.display_name].filter(Boolean).join(" · ")}
+        description={access.booksHint}
         options={[
           { key: "hide", label: trans.hidden, hint: trans.hiddenHint },
           { key: "allow", label: trans.allowed, hint: trans.allowedHint },
@@ -1606,6 +1688,37 @@ export default function VaultMembersScreen() {
             void transactionPermission(transactionEditor.member, value === "allow");
         }}
         onDismiss={() => setTransactionEditor(null)}
+        isRTL={isRTL}
+      />
+      <OptionSheet
+        visible={
+          !!inventoryEditor &&
+          canCustomizeRoles &&
+          inventoryEditor.vaultId === vaultId &&
+          inventoryEditor.session.accountId === accountId
+        }
+        title={[access.inventory, inventoryEditor?.member.display_name].filter(Boolean).join(" · ")}
+        description={
+          inventoryEditor?.mode === "legacy"
+            ? access.inventoryHint + "\n\n" + access.legacyHint
+            : access.inventoryHint
+        }
+        options={
+          inventoryEditor
+            ? inventoryAccessChoices(inventoryEditor.role).map((mode) => ({
+                key: mode,
+                label: access[mode],
+                hint: access[`${mode}Hint`],
+              }))
+            : []
+        }
+        selected={inventoryEditor?.mode ?? "hidden"}
+        onSelect={(value) => {
+          const mode = parseInventoryAccess(value);
+          if (inventoryEditor && mode && mode !== "legacy")
+            void inventoryPermission(inventoryEditor.member, mode);
+        }}
+        onDismiss={() => setInventoryEditor(null)}
         isRTL={isRTL}
       />
     </SafeAreaView>
@@ -1704,7 +1817,8 @@ function buildSheetActions(
     onCreditPermission: () => void;
     onCustomRole?: () => void;
     onTransactionPermission?: () => void;
-    transactionBusy: boolean;
+    onInventoryPermission?: () => void;
+    accessBusy: boolean;
     canManageMembers: boolean;
     canManageCredit: boolean;
     creditPermissionBusy: boolean;
@@ -1728,10 +1842,18 @@ function buildSheetActions(
   }
   if (handlers.onTransactionPermission) {
     actions.push({
-      label: transactionCopy[getLocale()].access,
+      label: featureAccessCopy[getLocale()].books,
       icon: "receipt-outline",
       onPress: handlers.onTransactionPermission,
-      disabled: handlers.transactionBusy,
+      disabled: handlers.accessBusy,
+    });
+  }
+  if (handlers.onInventoryPermission) {
+    actions.push({
+      label: featureAccessCopy[getLocale()].inventory,
+      icon: "cube-outline",
+      onPress: handlers.onInventoryPermission,
+      disabled: handlers.accessBusy,
     });
   }
 

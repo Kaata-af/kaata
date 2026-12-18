@@ -148,7 +148,7 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPut {
 		// Gate before buffering or decoding a potentially large upload. Normal
-		// seat/entry permissions still apply. Products require Gold for reads too.
+		// Seat and feature permissions are checked again inside the write.
 		if err := gold.Require(r.Context(), h.svc.pool, req.account); errors.Is(err, gold.ErrRequired) {
 			httpx.ErrorCode(w, 403, gold.RequiredCode, "Kaata Gold is required to upload photos, PDFs and voice notes")
 			return
@@ -309,17 +309,32 @@ func (r *mediaRequest) authorize(ctx context.Context, tx pgx.Tx, write bool) (ma
 		if vis.Limited() || !roleSatisfies(role, "viewer") {
 			return nil, errMediaPermission
 		}
-		if err = gold.Require(ctx, tx, r.account); err != nil {
+		access, lookupErr := inventoryPermissions(ctx, tx, r.vault, r.account, create, edit)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		if !access.read {
+			return nil, errMediaPermission
+		}
+		upload := access.manage
+		if access.grant == rolepolicy.InventoryLegacy || (access.manage && r.method != http.MethodGet) {
+			err = gold.Require(ctx, tx, r.account)
+			if errors.Is(err, gold.ErrRequired) && access.grant != rolepolicy.InventoryLegacy && r.method == http.MethodPost {
+				upload = false
+				err = nil
+			}
+		}
+		if err != nil {
 			return nil, err
 		}
-		if err = r.productTargets(ctx, tx, targets, edit); err != nil {
+		if err = r.productTargets(ctx, tx, targets, upload); err != nil {
 			return nil, err
 		}
 	}
 	return targets, nil
 }
 
-func (r *mediaRequest) productTargets(ctx context.Context, tx pgx.Tx, out map[tallyRef]mediaTarget, edit bool) error {
+func (r *mediaRequest) productTargets(ctx context.Context, tx pgx.Tx, out map[tallyRef]mediaTarget, manage bool) error {
 	rows, err := tx.Query(ctx, `SELECT p.id::text, origin.mutation_id::text
  FROM inventory_records p JOIN inventory_records origin
  ON origin.vault_id=p.vault_id AND origin.id=p.id AND origin.kind='product' AND origin.base_revision=0
@@ -333,7 +348,7 @@ func (r *mediaRequest) productTargets(ctx context.Context, tx pgx.Tx, out map[ta
 		if err = rows.Scan(&id, &key); err != nil {
 			return err
 		}
-		out[tallyRef{"product", id}] = mediaTarget{key: key, write: edit, edit: edit}
+		out[tallyRef{"product", id}] = mediaTarget{key: key, write: manage, edit: manage}
 	}
 	return rows.Err()
 }

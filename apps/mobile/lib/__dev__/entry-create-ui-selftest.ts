@@ -261,7 +261,11 @@ function fixture({
       "../../components/TallyMediaPicker": { TallyMediaPicker: "TallyMediaPicker" },
       "../../components/StockPicker": {
         StockPicker: "StockPicker",
-        useStockSelection: (scope: object) => ({ ...scope, ...stockDraft }),
+        useStockSelection: (scope: object) => ({
+          ...scope,
+          ...stockDraft,
+          inventory: { roleCanUse: true },
+        }),
       },
       "../../lib/tally-media-capture": { discardDraft: () => {} },
       "../../lib/tally-media": {

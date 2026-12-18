@@ -129,6 +129,7 @@ export function EntryHistory({
   vaultID,
   entries,
   canAmend,
+  canDelete = canAmend,
   onEdit,
   onDelete,
   onExport,
@@ -138,6 +139,7 @@ export function EntryHistory({
   vaultID: string;
   entries: readonly WebEntry[];
   canAmend: boolean;
+  canDelete?: boolean;
   onEdit: (entry: WebEntry) => void;
   onDelete: (entry: WebEntry) => void;
   onExport?: () => void;
@@ -199,8 +201,7 @@ export function EntryHistory({
       const amount = money(minorUnits(String(entry.amount_afn)));
       const amountLabel = `${amount} ${metalUnitLabel(entry.currency)}`;
       const given = entry.type === "debt";
-      const amendable =
-        canAmend && !entry.read_only && !entry.transfer_id && entry.disputed_at == null;
+      const writable = !entry.read_only && !entry.transfer_id && entry.disputed_at == null;
       return (
         <li className="entry-history-row" key={entry.id}>
           <span
@@ -225,40 +226,44 @@ export function EntryHistory({
             <strong dir="ltr">
               {amount} <small>{metalUnitLabel(entry.currency)}</small>
             </strong>
-            {amendable && (
+            {writable && (canAmend || canDelete) && (
               <div className="entry-history-controls">
-                <button
-                  type="button"
-                  aria-label={`${c.edit} · ${date} · ${amountLabel}`}
-                  title={c.edit}
-                  onClick={() => onEdit(entry)}
-                >
-                  <svg
-                    viewBox="0 0 20 20"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                    aria-hidden="true"
+                {canAmend && (
+                  <button
+                    type="button"
+                    aria-label={`${c.edit} · ${date} · ${amountLabel}`}
+                    title={c.edit}
+                    onClick={() => onEdit(entry)}
                   >
-                    <path d="m13 3 4 4M3 17l4-1L17 6a2.8 2.8 0 0 0-4-4L3 12v5Z" />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`${c.remove} · ${date} · ${amountLabel}`}
-                  title={c.remove}
-                  onClick={() => onDelete(entry)}
-                >
-                  <svg
-                    viewBox="0 0 20 20"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                    aria-hidden="true"
+                    <svg
+                      viewBox="0 0 20 20"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.4"
+                      aria-hidden="true"
+                    >
+                      <path d="m13 3 4 4M3 17l4-1L17 6a2.8 2.8 0 0 0-4-4L3 12v5Z" />
+                    </svg>
+                  </button>
+                )}
+                {canDelete && (
+                  <button
+                    type="button"
+                    aria-label={`${c.remove} · ${date} · ${amountLabel}`}
+                    title={c.remove}
+                    onClick={() => onDelete(entry)}
                   >
-                    <path d="M3 5h14M7 5V3h6v2M5 5l1 12h8l1-12M8 8v6m4-6v6" />
-                  </svg>
-                </button>
+                    <svg
+                      viewBox="0 0 20 20"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.4"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 5h14M7 5V3h6v2M5 5l1 12h8l1-12M8 8v6m4-6v6" />
+                    </svg>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -339,7 +344,10 @@ export function EntryHistory({
               onValueChange={(value) => setFilters({ ...filters, currency: value })}
               options={[
                 { value: "", label: c.allCurrencies },
-                ...currencies.map((currency) => ({ value: currency, label: metalUnitLabel(currency) })),
+                ...currencies.map((currency) => ({
+                  value: currency,
+                  label: metalUnitLabel(currency),
+                })),
               ]}
             />
             <SelectField

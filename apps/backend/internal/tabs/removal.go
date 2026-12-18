@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/credit"
 	"github.com/matee/kaata-backend/internal/httpx"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
 var (
@@ -53,7 +54,11 @@ func (s *Service) Removal(ctx context.Context, p Party, entryID string, in Remov
 	if p.ActorAccountID == "" {
 		return EntryResponse{}, ErrAuthRequired
 	}
-	if !p.allows(rankEditor) {
+	permission := rolepolicy.EntryDelete
+	if in.Action == "decline" {
+		permission = rolepolicy.EntryAmend
+	}
+	if !p.allowsAction(rankEditor, permission) {
 		return EntryResponse{}, ErrRoleInsufficient
 	}
 	id, err := uuid.Parse(in.RequestID)
@@ -101,7 +106,7 @@ func (s *Service) Removal(ctx context.Context, p Party, entryID string, in Remov
 	var requester *Party
 	if in.Action == "approve" && prior.State == "pending" {
 		rp, e := partyByAccountRoleQuery(ctx, tx, p.TabID, prior.AccountID, prior.By)
-		if e != nil || !rp.allows(rankEditor) {
+		if e != nil || !rp.allowsAction(rankEditor, rolepolicy.EntryDelete) {
 			if e != nil && !errors.Is(e, ErrNotFound) {
 				return EntryResponse{}, e
 			}
@@ -136,7 +141,7 @@ func (s *Service) Removal(ctx context.Context, p Party, entryID string, in Remov
 	if err != nil {
 		return EntryResponse{}, err
 	}
-	p, err = recheckParty(ctx, tx, p, rankEditor, false)
+	p, err = recheckParty(ctx, tx, p, rankEditor, permission, false)
 	if err != nil {
 		return EntryResponse{}, err
 	}
@@ -144,7 +149,7 @@ func (s *Service) Removal(ctx context.Context, p Party, entryID string, in Remov
 		return EntryResponse{}, ErrNotFound
 	}
 	if requester != nil {
-		current, e := recheckParty(ctx, tx, *requester, rankEditor, false)
+		current, e := recheckParty(ctx, tx, *requester, rankEditor, rolepolicy.EntryDelete, false)
 		if e != nil {
 			return EntryResponse{}, ErrRemovalIneligible
 		}

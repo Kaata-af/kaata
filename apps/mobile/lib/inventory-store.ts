@@ -79,6 +79,7 @@ const sourceQuery = inventorySources + " WHERE i.vault_id=?";
 export async function readTallyStock(vault: string, kind: "private" | "shared", id: string) {
   const session = await captureCurrentSession();
   return withBookStore(session, vault, "read", async (db, caps) => {
+    if (!caps.canReadInventory) return [];
     const row = await db.getFirstAsync<Source>(
       sourceQuery + " AND i.kind=? AND i.id=?",
       vault,
@@ -108,8 +109,8 @@ export async function readTallyStock(vault: string, kind: "private" | "shared", 
   });
 }
 
+/** Call only under the book lock after checking canReadInventory. */
 export async function readInventoryRows(db: SQLiteTx, vault: string, owner: string) {
-  if (!hasGold()) return [];
   const records: InventoryRow[] = [];
   for (const row of await db.getAllAsync<Source>(sourceQuery + " ORDER BY i.rowid DESC", vault)) {
     if (row.removed) continue;
@@ -157,7 +158,7 @@ async function saveInTx(
     true,
   );
   if (next.kind === "product") {
-    if (!caps.canEdit) throw new Error("Cannot manage stock");
+    if (!caps.canManageInventory) throw new Error("Cannot manage the catalog");
     const old = state.confirmed ?? state.pending;
     if (
       old &&
@@ -180,7 +181,7 @@ async function saveInTx(
       }
     }
   } else if (next.kind === "adjustment") {
-    if (!caps.canEdit || original) throw new Error("Cannot adjust");
+    if (!caps.canManageInventory || original) throw new Error("Cannot adjust");
     await requireProducts(db, vault, caps.owner, [
       { product_id: next.product_id, qty_milli: Math.abs(next.delta_milli), unit_minor: 0 },
     ]);
@@ -264,6 +265,7 @@ export async function saveTallyInventory(
   if (
     getActiveVaultIdSyncMaybe() !== vault ||
     isLimitedVault(vault) ||
+    !caps.canUseInventory ||
     (amend ? !caps.canEdit : !caps.canCreate) ||
     (!amend && edit.original)
   )
@@ -292,7 +294,7 @@ export function resolveInventory(
   discard: boolean,
 ) {
   return withBookStore(session, vault, "write", async (db, caps) => {
-    if (!hasGold()) throw new Error("pro_required");
+    if (!caps.canReadInventory) throw new Error("Cannot access inventory");
     const state = await find(db, vault, row.kind, row.id);
     assertInventoryOriginal(state, caps.owner, row);
     if (!state.pending || !state.problem) throw new Error("Inventory changed");
@@ -320,8 +322,7 @@ export function resolveInventory(
     } else {
       if (state.pending.revision !== (state.confirmed?.revision ?? 0))
         throw new Error("Conflict requires review");
-      const needsEdit = row.kind === "product" || row.kind === "adjustment" || !!state.confirmed;
-      if (needsEdit ? !caps.canEdit : !caps.canCreate) throw new Error("Cannot retry");
+      if (!canSendInventory(row.kind, !!state.confirmed, caps)) throw new Error("Cannot retry");
       await put(db, vault, row.kind, row.id, { ...state, problem: null, account_id: caps.owner });
     }
     await markBackupChange(db);
@@ -373,6 +374,7 @@ export async function receiveInventory(
 
 export function nextInventory(session: SessionSnapshot, vault: string, skip: Set<string>) {
   return withBookStore(session, vault, "sync", async (db, caps) => {
+    if (!caps.canUseInventory && !caps.canManageInventory) return null;
     const rows = await db.getAllAsync<Source>(
       sourceQuery +
         ` AND i.pending IS NOT NULL AND i.account_id IN ('',?)
@@ -401,6 +403,7 @@ export function nextInventory(session: SessionSnapshot, vault: string, skip: Set
       }
       if (row.held || row.waiting || state.problem || skip.has(row.kind + ":" + row.id)) continue;
       const request = (state.sending ?? state.pending)!;
+      if (!canSendInventory(row.kind, request.revision > 0, caps)) continue;
       // A deliberate unlink before the first upload cancels the movement.
       // Only drop the prior quantity after the financial edit was admitted.
       if ("stock" in request && !request.stock.length && !request.revision) {
@@ -417,6 +420,11 @@ export function nextInventory(session: SessionSnapshot, vault: string, skip: Set
     }
     return null;
   });
+}
+
+function canSendInventory(kind: Kind, amend: boolean, caps: Access) {
+  if (kind === "product" || kind === "adjustment") return caps.canManageInventory;
+  return caps.canUseInventory && (amend ? caps.canEdit : caps.canCreate || caps.canEdit);
 }
 
 export function rejectInventory(

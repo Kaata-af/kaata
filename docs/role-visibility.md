@@ -1,5 +1,26 @@
 # Staff visibility in Kaata
 
+## Roles and access to features
+
+A role sets the maximum authority a member can have. Custom roles let owners narrow ledger, customer and team actions within that role. Feature access gives a member permission to work in a specific part of the Kaata. Gold belongs to the person using it.
+
+| Role | Ledger authority | Inventory grant the owner can give |
+| --- | --- | --- |
+| Owner | Owns the Kaata and controls access | Manage stock |
+| Manager | Corrects the ledger and can invite or manage members below their rank | Hidden, View, Record stock, Manage stock |
+| Editor | Adds and corrects permitted entries and customers | Hidden, View, Record stock, Manage stock |
+| Clerk | Adds permitted entries and customers | Hidden, View, Record stock |
+| Viewer | Reads permitted records | Hidden, View |
+
+Open **Members** to set Inventory access separately from the **Cash, bills and income & expenses** grant.
+
+- **View** gives access to the saved catalog, on-hand counts and product photos. It works on Free.
+- **Record stock** adds the ability to use products in otherwise permitted tallies and bills. The person recording stock needs Gold.
+- **Manage stock** adds product, adjustment and product-photo management. It does not grant financial editing or access to Cash Book.
+- **Hidden** keeps the inventory catalog out of the member's workspace. Limited visibility roles also keep Inventory hidden.
+
+Inventory starts hidden for new staff. Existing members may show their previous role-based access until the owner picks a new grant. Downgrading a member lowers the maximum grant, and re-inviting a removed member starts with Inventory hidden. The owner can always read their Kaata's saved stock.
+
 ## Set up a private clerk
 
 1. On the owner's phone, open the Kaata and go to **Members → Custom roles → New role**.

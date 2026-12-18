@@ -1,6 +1,6 @@
 # Inventory
 
-Open **Inventory** on the phone or in the web workspace with [Kaata Gold](web-pro.md). Each Kaata has its own catalog. Add an item with a name, a unit and the quantity already on hand. Optionally enter an SKU, a category, sale and purchase prices, and a low-stock threshold. An SKU identifies a single product in the book, including archived products.
+Open **Inventory** on the phone or in the web workspace. The owner and members with Inventory access can read the saved catalog. Adding a product requires Manage stock access and the person's [Kaata Gold](web-pro.md) membership. Add an item with a name, a unit and the quantity already on hand. An SKU identifies a single product in the book, including archived products.
 
 ## When the count changes
 
@@ -24,7 +24,7 @@ On the web, to change the direction or currency of an existing private tally wit
 
 ## Sharing and offline work
 
-- Viewers with full ledger visibility can inspect inventory. Clerks can select products when recording permitted sales, purchases and their own new tallies. Product management and adjustments require the permission to amend entries. Restricted workspaces have no inventory access.
+- The owner can grant [View, Record stock or Manage stock](role-visibility.md). Inventory access is separate from the ability to add or correct customer tallies. Product use on a bill or tally also requires permission to create or edit that bill or tally.
 - Without income and expense access, inventory uses a net quantity for each product. Individual sales and purchases, their notes and amounts stay hidden.
 - A shared tally moves goods only in the originating book. No catalog, cost price or stock level goes to the other party through sharing.
 - Mobile keeps offline changes on the phone and sends them during sync. Counts can go negative so a sale is never lost because another phone sold the last unit offline. Check low and negative counts after all devices sync. Pending credit approval holds the movement until the request is admitted. A refused request does not deduct stock.
@@ -32,7 +32,7 @@ On the web, to change the direction or currency of an existing private tally wit
 
 ## Rollout
 
-Apply backend migrations through `118_transaction_permissions.sql` and update the API on every instance before rolling out the clients. Mobile migrates to `058_book_inventory`. The server preserves existing lines on compatible edits and reverses them on deletion. Changing or deleting a stock movement requires Gold.
+Apply backend migrations through `126_inventory_permissions.sql` and update the API on every instance before rolling out the clients. The server preserves existing stock lines on compatible edits. Authorized deletion or voiding of a tally reverses its contribution. Editing a stock movement directly requires the acting user's Gold and stock permissions.
 
 Inventory uses the latest record per source. Transaction lines are stored in the same revision as the amount. Tally links stay private to their book and sync separately after the parent is accepted. A new tally may appear on another phone before its inventory link arrives. When retrying, keep the original tally ID and retry the link only.
 

@@ -31,9 +31,9 @@ export function proCopy() {
     ),
     choose: tr("Choose a plan", "یک طرح انتخاب کنید", "یو پلان وټاکئ"),
     same: tr(
-      "One membership across your devices",
-      "یک اشتراک برای تمام دستگاه‌های‌تان",
-      "ستاسو د ټولو وسیلو لپاره یو ګډون",
+      "Gold follows your account across devices. Each Kaata owner controls team access.",
+      "گولد در همهٔ دستگاه‌ها به حساب شما وصل است. مالک هر کاتا دسترسی اعضا را تعیین می‌کند.",
+      "ګولډ په ټولو وسیلو کې ستاسو له حساب سره تړلی دی. د هرې کاټې مالک د غړو لاسرسی ټاکي.",
     ),
     metals: tr(
       "Keep gold and silver accounts",
@@ -62,9 +62,9 @@ export function proCopy() {
       "حسابونو او بېلونو ته انځورونه، PDF او غږیز یادښتونه ورزیات کړئ",
     ),
     viewing: tr(
-      "Customer search across all your Kaatas, each Kaata’s dashboard, income and expenses, and viewing existing attachments are free. Your access depends on the owner’s permissions.",
-      "جستجوی مشتریان در همهٔ کاتاها، داشبورد هر کاتا، دخل و خرچ و باز کردن پیوست‌های قبلی رایگان است. دسترسی شما به اجازهٔ مالک بستگی دارد.",
-      "په ټولو کاټو کې د پېرودونکو لټون، د هرې کاټې ډشبورډ، عاید او لګښت او د شته ضمیمو پرانیستل وړیا دي. ستاسو لاسرسی د مالک په اجازې پورې تړلی دی.",
+      "Customer search, each Kaata’s dashboard, income and expenses, and viewing saved stock and attachments are free with the right Kaata access.",
+      "جستجوی مشتریان، داشبورد هر کاتا، دخل و خرچ و دیدن موجودی و پیوست‌های قبلی با دسترسی لازم در همان کاتا رایگان است.",
+      "د پېرودونکو لټون، د هرې کاټې ډشبورډ، عاید، لګښت او د شته زېرمو او ضمیمو کتل د لازم لاسرسي سره وړیا دي.",
     ),
     signIn: tr(
       "Sign in to use Kaata Gold",

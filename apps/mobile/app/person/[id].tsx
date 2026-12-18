@@ -790,8 +790,13 @@ export default function PersonDetailScreen() {
   const removalConfirmationRef = useRef<RemovalConfirmation | null>(null);
   const removalRequests = useRef(new Map<string, string>());
   const removalIdentity = useRef(0);
-  const removalRole = useRef(false);
-  removalRole.current = roleResolved && canAmendShared;
+  const sharedAuthority = useRef({ amend: false, remove: false });
+  sharedAuthority.current = {
+    amend: roleResolved && canAmendShared,
+    remove: roleResolved && canDelete,
+  };
+  const canResolveRemoval = (action: RemovalAction) =>
+    action === "decline" ? sharedAuthority.current.amend : sharedAuthority.current.remove;
   useEffect(
     () =>
       onAccountIdentityChanged(() => {
@@ -1509,10 +1514,7 @@ export default function PersonDetailScreen() {
   // Eligibility spans this contact's full history. Search filters only decide
   // which eligible rows Select all toggles; already selected rows stay selected.
   const selecting =
-    selectionScope === flowScope &&
-    flowHistory?.scope === flowScope &&
-    roleResolved &&
-    (canDelete || canAmendShared);
+    selectionScope === flowScope && flowHistory?.scope === flowScope && roleResolved && canDelete;
   const selectableEntries = useMemo(
     () =>
       flowHistory?.scope === flowScope && roleResolved
@@ -1523,7 +1525,7 @@ export default function PersonDetailScreen() {
                 period.currency === (entry.currency ?? person?.currency ?? selectedCurrency),
             );
             return (
-              (canAmendShared && selectableSharedTally(entry, period)) ||
+              (canDelete && selectableSharedTally(entry, period)) ||
               (canDelete &&
                 !entry.tab &&
                 !period?.financialTab &&
@@ -1539,7 +1541,6 @@ export default function PersonDetailScreen() {
       flowScope,
       displayedEntries,
       roleResolved,
-      canAmendShared,
       canDelete,
       financialTabHistory,
       settlement.lastSettledAtMs,
@@ -1566,7 +1567,7 @@ export default function PersonDetailScreen() {
     );
     const tab = entry.tab;
     if (
-      !removalRole.current ||
+      !canResolveRemoval(action) ||
       !tab ||
       !selectableSharedTally(entry, period) ||
       tab.kind !== "entry" ||
@@ -1654,6 +1655,7 @@ export default function PersonDetailScreen() {
     flowScope,
     filterEpoch,
     canAmendShared,
+    canDelete,
     roleResolved,
     removalIdentity.current,
   ]);
@@ -2684,7 +2686,7 @@ export default function PersonDetailScreen() {
   async function onAccept(entry: Entry) {
     try {
       const target = await reviewLinkFor(entry);
-      if (!target) return;
+      if (!target || !sharedAuthority.current.amend) return;
       await acceptEntry(target, entry.id);
       if (!screenIsCurrent()) return;
       // This queues an optimistic review. The live comparison announces it
@@ -2699,7 +2701,7 @@ export default function PersonDetailScreen() {
   async function onReject(entry: Entry) {
     try {
       const target = await reviewLinkFor(entry);
-      if (!target) return;
+      if (!target || !sharedAuthority.current.amend) return;
       await disputeEntry(target, entry.id, "");
       if (!screenIsCurrent()) return;
       await load();
@@ -2711,7 +2713,7 @@ export default function PersonDetailScreen() {
   function removalIsCurrent(confirmation: RemovalConfirmation): boolean {
     return (
       screenIsCurrent() &&
-      removalRole.current &&
+      canResolveRemoval(confirmation.action) &&
       AppState.currentState === "active" &&
       confirmation.scope === flowScope &&
       confirmation.epoch === filterOwnership.current.epoch &&
@@ -2720,7 +2722,7 @@ export default function PersonDetailScreen() {
   }
 
   function askRemoval(action: RemovalAction, rows: Entry[]) {
-    if (selectionBusyRef.current || !screenIsCurrent() || !removalRole.current) return;
+    if (selectionBusyRef.current || !screenIsCurrent() || !canResolveRemoval(action)) return;
     const targets: RemovalTarget[] = [];
     for (const row of rows) {
       const entry = removalEntries.current.get(row.id);
@@ -2858,7 +2860,7 @@ export default function PersonDetailScreen() {
         )
       )
         return;
-      if (!screenIsCurrent()) return;
+      if (!screenIsCurrent() || !sharedAuthority.current.remove) return;
       await voidEntry(reviewLink, target.id);
       if (!screenIsCurrent()) return;
       toast.push(t("tab.voided"), "success");
@@ -2934,6 +2936,10 @@ export default function PersonDetailScreen() {
               icon: "checkmark-outline" as const,
               onPress: () => askRemoval("approve", [target]),
             },
+          ]
+        : []),
+      ...(removalAllowed(target, "decline")
+        ? [
             {
               label: t("tab.removal.decline"),
               icon: "close-outline" as const,
@@ -2989,7 +2995,12 @@ export default function PersonDetailScreen() {
   };
   tallyRowActions.current.actions = {
     open: (entry) => {
-      if (!entry.transfer_id && !entry.bill_balance && searchIsCurrent() && (entry.tab ? canAmendShared : canAmend || canDelete))
+      if (
+        !entry.transfer_id &&
+        !entry.bill_balance &&
+        searchIsCurrent() &&
+        (entry.tab ? canAmendShared || canDelete : canAmend || canDelete)
+      )
         setSheetFor(entry);
     },
     select: toggleSelection,
@@ -3098,6 +3109,7 @@ export default function PersonDetailScreen() {
         const canSelectEntry = selectableIds.has(entry.id);
         const canOpenSheet =
           canSelectEntry ||
+          removalAllowed(entry, "decline") ||
           (canAmend &&
             !entry.transfer_id &&
             !entry.bill_balance &&
@@ -3112,15 +3124,14 @@ export default function PersonDetailScreen() {
             if (canSelectEntry) allowed.add("select");
           }
           if (removalAllowed(entry, "request")) allowed.add("requestRemoval");
-          if (removalAllowed(entry, "approve")) {
-            allowed.add("approveRemoval");
-            allowed.add("declineRemoval");
-          }
+          if (removalAllowed(entry, "approve")) allowed.add("approveRemoval");
+          if (removalAllowed(entry, "decline")) allowed.add("declineRemoval");
           if (canAmendShared && entry.tab && canWriteEntry) {
             allowed.add("accept");
             allowed.add("reject");
-            if (!recordedInSettledChapter) allowed.add("cancel");
           }
+          if (canDelete && entry.tab && canWriteEntry && !recordedInSettledChapter)
+            allowed.add("cancel");
           tallyRowActions.current.allowed.set(entry.id, allowed);
         }
         return (
@@ -3214,7 +3225,7 @@ export default function PersonDetailScreen() {
                   : undefined
               }
               onCancel={
-                !hidden && canAmendShared && entry.tab && canWriteEntry && !recordedInSettledChapter
+                !hidden && canDelete && entry.tab && canWriteEntry && !recordedInSettledChapter
                   ? reuseTallyRows
                     ? cancelTallyRow
                     : guardedSearchAction(onVoid)

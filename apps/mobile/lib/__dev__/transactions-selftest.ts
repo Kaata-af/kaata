@@ -458,6 +458,7 @@ async function checkAccessAcrossFocus() {
       onLimitedAccessChanged: noSubscription,
     },
     "./ledger-events": { useLedgerRefresh: () => {} },
+    "./inventory-access": { onInventoryAccessChanged: noSubscription },
     "./pro": { usePro: () => ({ active: false }) },
     "./transaction-access": grants,
     "./transaction-store": {
@@ -602,6 +603,7 @@ async function main() {
     gold = true,
     forbidden = false,
     stockDenied = false,
+    stockGrant = "legacy",
     inventoryPermissions = ["entry.create", "entry.amend"],
     hiddenStock: Record<string, number> = {},
     limited = false,
@@ -614,6 +616,10 @@ async function main() {
     "./pro": { hasGold: () => gold },
     "./inventory-model": inventory,
     "./transaction-access": grants,
+    "./inventory-access": {
+      getInventoryAccess: (_session: unknown, _vault: string, owner: boolean) =>
+        owner ? "manage" : stockGrant,
+    },
     "./receipt-method": require("../receipt-method"),
     "./auth": {
       captureCurrentSession: async () => session,
@@ -728,7 +734,7 @@ async function main() {
   try {
     gold = false;
     await assert.rejects(write({ ...sale, currency: "XAU" }));
-    await assert.rejects(store.readTransactions(session, vault, true));
+    assert.deepEqual((await store.readTransactions(session, vault, true)).inventory, []);
     gold = true;
     const transactionId = await write(sale);
     const [first] = await rows();
@@ -794,8 +800,26 @@ async function main() {
     const onHand = async () => (await view()).products[0].on_hand_milli;
     const line = { product_id: rice.id, qty_milli: 1500, unit_minor: rice.price_minor };
     gold = false;
+    assert.equal(await onHand(), 10000, "Free owners retain the catalog and stock counts");
     await assert.rejects(write({ ...sale, stock: [line] }));
+    await assert.rejects(stock.saveInventory(session, vault, { ...product, sku: "Free" }));
+    role = "manager";
+    stockGrant = "view";
+    await store.saveTransactionStock(session, vault, {}, ["entry.amend", "inventory.read"]);
+    const viewOnly = await store.readTransactions(session, vault, true);
+    assert.equal(viewOnly.inventory.length, 1);
+    assert.equal(viewOnly.canUseInventory, false);
+    stockGrant = "hidden";
+    await assert.rejects(store.readTransactions(session, vault, true));
+    stockGrant = "legacy";
+    await assert.rejects(store.readTransactions(session, vault, true));
+    role = "owner";
     gold = true;
+    await store.saveTransactionStock(session, vault, {}, [
+      "inventory.read",
+      "inventory.use",
+      "inventory.manage",
+    ]);
     await write({ ...sale, stock: [line] });
     assert.equal(await onHand(), 8500);
     await write({ ...sale, note: "price only" }, (await rows())[0]);

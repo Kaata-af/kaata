@@ -8,6 +8,13 @@ export type BookVisibility = {
 
 type Book = Pick<WebVault, "vault_id" | "role" | "visibility">;
 export type WebCreatePermission = "entry.create" | "person.add";
+export type WebLedgerPermission =
+  | WebCreatePermission
+  | "entry.amend"
+  | "entry.delete"
+  | "person.edit"
+  | "group.manage"
+  | "vault.settings";
 
 export function hideWebTotals(book: Book | null | undefined): boolean {
   return !!(book?.visibility?.own_entries_only || book?.visibility?.hide_totals);
@@ -32,10 +39,32 @@ export function webBookScope(book: Book | null | undefined): string {
 }
 
 export function canCreateInWebBook(ledger: WebLedger, permission: WebCreatePermission): boolean {
+  return canActInWebBook(ledger, permission);
+}
+
+export function canActInWebBook(ledger: WebLedger, permission: WebLedgerPermission): boolean {
   if (ledger.archived_at_ms != null) return false;
-  if (limitedWebBook(ledger))
-    return ledger.role === "clerk" && ledger.permissions?.includes(permission) === true;
-  return ["owner", "manager", "editor", "clerk"].includes(ledger.role);
+  const create = permission === "entry.create" || permission === "person.add";
+  if (limitedWebBook(ledger)) {
+    return (
+      create &&
+      ledger.role === "clerk" &&
+      Array.isArray(ledger.permissions) &&
+      ledger.permissions.includes(permission)
+    );
+  }
+  const rank =
+    permission === "vault.settings"
+      ? ["owner", "manager"]
+      : create
+        ? ["owner", "manager", "editor", "clerk"]
+        : ["owner", "manager", "editor"];
+  // Older servers omit effective permissions for a full seat.
+  return (
+    rank.includes(ledger.role) &&
+    (ledger.permissions === undefined ||
+      (Array.isArray(ledger.permissions) && ledger.permissions.includes(permission)))
+  );
 }
 
 // The server filters authorship before issuing the ledger. Keep shared or

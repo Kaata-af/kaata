@@ -33,9 +33,10 @@ function useProductImage(inventory: Inventory, id?: string) {
   const latest = useRef(inventory);
   latest.current = inventory;
   const refreshing = inventory.refreshing;
+  const ready = inventory.ready;
   useFocusEffect(
     useCallback(() => {
-      if (!vault || !id) return;
+      if (!vault || !id || !ready) return;
       let active = true;
       let generation = 0;
       let preview: MediaDraft | undefined;
@@ -75,9 +76,12 @@ function useProductImage(inventory: Inventory, id?: string) {
         if (preview) discardPreview(preview.uri);
         setSnapshot(undefined);
       };
-    }, [vault, id, key, refreshing, revision]),
+    }, [vault, id, key, ready, refreshing, revision]),
   );
-  return { ...((snapshot?.key === key && snapshot) || {}), retry: () => reload((v) => v + 1) };
+  return {
+    ...((ready && snapshot?.key === key && snapshot) || {}),
+    retry: () => reload((v) => v + 1),
+  };
 }
 
 export function ProductThumbnail({

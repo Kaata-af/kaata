@@ -291,8 +291,8 @@ export function useVaultPermission(
   return canPerformAction(role, action) && (role === "owner" || !current || allowed.value);
 }
 
-// Private ledger capabilities can vary independently within a preset. Shared
-// tallies have their own server authorization and retain their preset gates.
+// Shared tallies have additional server checks, including the same custom
+// role restrictions as private tallies.
 function writeCaps(role: VaultRole, custom: Awaited<ReturnType<typeof readCachedCustomRole>>) {
   const allows = (action: VaultAction) =>
     canPerformAction(role, action) && (role === "owner" || customRoleAllowsAction(custom, action));
@@ -304,8 +304,8 @@ function writeCaps(role: VaultRole, custom: Awaited<ReturnType<typeof readCached
     canEditPerson: allows("person.rename"),
     canManageGroups: allows("group.manage"),
     canConfigureCredit: allows("credit.configure"),
-    canAmendShared: canPerformAction(role, "entry.amend"),
-    canCreateShared: canPerformAction(role, "entry.create"),
+    canAmendShared: allows("entry.amend"),
+    canCreateShared: allows("entry.create"),
     role,
   };
 }

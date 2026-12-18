@@ -67,6 +67,7 @@ async function run() {
     "expo-crypto": { randomUUID },
     "./pro": { hasGold: () => false },
     "./transaction-access": grants,
+    "./inventory-access": require("../inventory-access"),
     "./transaction-model": require("../transaction-model"),
     "./inventory-model": require("../inventory-model"),
     "./receipt-method": require("../receipt-method"),

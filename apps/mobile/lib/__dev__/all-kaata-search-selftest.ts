@@ -158,6 +158,7 @@ async function run() {
     "./inventory-model": require("../inventory-model"),
     "./receipt-method": require("../receipt-method"),
     "./transaction-access": require("../transaction-access"),
+    "./inventory-access": require("../inventory-access"),
     "expo-crypto": { randomUUID },
     "./projection": { applyEventMutex: new Mutex() },
     "./transaction-model": require("../transaction-model"),

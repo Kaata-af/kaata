@@ -106,8 +106,13 @@ export function BillEditor({
   const [upgrade, setUpgrade] = useState(false);
   const gold = usePro().active;
   const inventory = useInventory();
+  const stockNeedsRole = inventory.roleCanUse === false;
   const stockReady =
-    gold && inventory.ready && !inventory.unavailable && inventory.vaultId === vault;
+    gold &&
+    inventory.canUse &&
+    inventory.ready &&
+    !inventory.unavailable &&
+    inventory.vaultId === vault;
   const locked = hasBillDebt(original);
   const stockBaseline = original ? stockSource(original)?.stock : undefined;
   const legacy =
@@ -260,7 +265,7 @@ export function BillEditor({
     const lines = prepared.input.stock ?? [];
     if (!sameStock(original?.stock ?? [], lines)) {
       if (!stockReady) {
-        setError(gold ? stock.failed : proCopy().stockRequired);
+        setError(!gold ? proCopy().stockRequired : inventory.ready ? stock.readOnly : stock.failed);
         return;
       }
       for (const line of lines) {
@@ -478,6 +483,8 @@ export function BillEditor({
                 <Text style={[s.hint, dir]}>
                   {!gold
                     ? proCopy().stockRequired
+                    : inventory.ready && !inventory.canUse
+                      ? stock.readOnly
                     : stockBaseline?.length
                       ? c.stockCorrection
                       : c.stockHint}
@@ -599,9 +606,15 @@ export function BillEditor({
                 <View style={[s.actions, row]}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={c.addStock + " · " + proCopy().title}
-                    disabled={busy || (gold && !stockReady)}
-                    style={[s.addStock, row, gold && !stockReady && s.waiting]}
+                    accessibilityLabel={
+                      stockNeedsRole ? stock.readOnly : c.addStock + " · " + proCopy().title
+                    }
+                    disabled={busy || stockNeedsRole || (gold && !stockReady)}
+                    style={[
+                      s.addStock,
+                      row,
+                      (stockNeedsRole || (gold && !stockReady)) && s.waiting,
+                    ]}
                     onPress={() => {
                       Keyboard.dismiss();
                       if (stockReady) setPicker("product");
@@ -610,7 +623,7 @@ export function BillEditor({
                   >
                     <Ionicons name="cube-outline" size={18} color={colors.gold} />
                     <Text style={[s.title, s.goldAction, dir]}>{c.addItem}</Text>
-                    <Text style={[s.gold, dir]}>{c.gold}</Text>
+                    {!stockNeedsRole && <Text style={[s.gold, dir]}>{c.gold}</Text>}
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"

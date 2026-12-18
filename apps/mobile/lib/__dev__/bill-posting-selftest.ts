@@ -99,6 +99,7 @@ async function main() {
     "./inventory-model": require("../inventory-model"),
     "./transaction-model": tx,
     "./transaction-access": grants,
+    "./inventory-access": require("../inventory-access"),
     "./tally-note-policy": { readCurrentTallyNoteRole: async () => "owner" },
     "./pro": { hasGold: () => gold },
     "./receipt-method": require("../receipt-method"),
@@ -189,7 +190,12 @@ async function main() {
     },
     {
       fetch: async (url: string, init: RequestInit) => {
-        if (url.includes("/inventory?")) return Response.json({ records: [], has_more: false });
+        if (url.includes("/inventory?"))
+          return Response.json({
+            records: [],
+            has_more: false,
+            permissions: ["entry.create", "inventory.read", "inventory.use", "inventory.manage"],
+          });
         if (url.includes("transactions?"))
           return Response.json({
             transactions: [],
