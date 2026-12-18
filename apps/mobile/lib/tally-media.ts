@@ -8,6 +8,7 @@ import {
   type SessionSnapshot,
 } from "./auth";
 import { getDb, getInstallIdSync, isLimitedVault, type SQLiteTx } from "./db-tx";
+import { cachedProductPhoto, evictProductPhoto, keepProductPhoto } from "./product-photo-cache";
 import type { TabLink } from "./tabs/types";
 import { isTallyPdf, MAX_TALLY_MEDIA_BYTES as MAX_BYTES } from "./tally-media-format";
 import { Mutex } from "./util/mutex";
@@ -460,6 +461,7 @@ async function drain() {
     for (const item of rows) {
       try {
         if (!catalog || isLimitedVault(vault)) throw new MediaError(404);
+        let productBytes: Uint8Array | undefined;
         const existing = catalog.attachments.find(
           (file) => file.id === item.id && mediaTargetKey(file) === mediaTargetKey(item),
         );
@@ -480,6 +482,7 @@ async function drain() {
           for (let i = 0; i < local.length; i++) {
             if (stored[i] !== local[i]) throw new MediaError(502);
           }
+          if (item.scope === "product") productBytes = local;
         } else {
           if (!canAddMedia(catalog, item)) throw new MediaError(404);
           // Leave a PDF queued when talking to a pre-PDF server. Never send
@@ -499,6 +502,21 @@ async function drain() {
           );
           if (!ready.changes || isLimitedVault(vault)) throw new MediaError(403);
           await upload(session, vault, item, bytes);
+          if (item.scope === "product") productBytes = bytes;
+        }
+        if (productBytes) {
+          const bytes = productBytes;
+          // Seed offline reads before dropping the acknowledged outbox bytes.
+          await applyForCurrentSession(session, async () => {
+            if (isLimitedVault(vault)) return;
+            const file = new File(Paths.cache, "tally-preview-" + randomUUID() + ".jpg");
+            try {
+              await file.write(bytes);
+              keepProductPhoto(session.accountId!, vault, { ...item, can_delete: true }, file);
+            } finally {
+              discardPreview(file.uri);
+            }
+          }).catch(() => {});
         }
         await forget(session, vault, item);
         refresh = true;
@@ -585,6 +603,12 @@ export async function removeTallyMedia(session: SessionSnapshot, vault: string, 
       );
     } else throw new MediaError(401);
     await forget(session, vault, item);
+    if (
+      item.scope === "product" &&
+      session.accountId &&
+      cachedProductPhoto(session.accountId, vault, item.entry_id)?.item.id === item.id
+    )
+      evictProductPhoto(session.accountId, vault, item.entry_id);
     notifyTallyMedia(vault);
   });
 }

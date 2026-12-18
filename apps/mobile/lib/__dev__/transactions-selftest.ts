@@ -1105,6 +1105,7 @@ async function main() {
       "./api": {},
       "./util/mutex": { Mutex },
       "./tally-media-format": require("../tally-media-format"),
+      "./product-photo-cache": {},
       "expo-crypto": { randomUUID },
       "expo-file-system": {
         File: class {

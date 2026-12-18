@@ -66,6 +66,7 @@ async function main() {
   let productQueries = 0;
   let productImageId: string | undefined;
   const productUploads: string[] = [];
+  const productCache = new Map<string, Uint8Array | undefined>();
   let billsAllowed = true;
   let billWritable = false;
   let billUploads = 0;
@@ -96,6 +97,7 @@ async function main() {
           async write(data: Uint8Array) {
             preview = data;
           }
+          delete() {}
         },
       },
       "expo-crypto": { randomUUID },
@@ -113,6 +115,14 @@ async function main() {
       "./util/mutex": require("../util/mutex"),
       "./transaction-store": { transactionAccess: async () => billsAllowed },
       "./tally-media-format": require("../tally-media-format"),
+      "./product-photo-cache": {
+        keepProductPhoto: (_account: string, _vault: string, item: { id: string }) => {
+          productCache.clear();
+          productCache.set(item.id, preview);
+        },
+        cachedProductPhoto: () => ({ item: { id: productCache.keys().next().value } }),
+        evictProductPhoto: () => productCache.clear(),
+      },
     },
     {
       fetch: async (url: string, init: any) => {
@@ -398,12 +408,14 @@ async function main() {
     await api.retryTallyMedia(session, vault, product);
     assert.deepEqual(productUploads, [draft.id], "verify remote bytes before retrying a PUT");
     assert.equal(count(), 0);
+    assert.deepEqual(productCache.get(draft.id), bytes, "Confirmed uploads are ready for offline reads");
     await replacePhoto(db, vault, entry, randomUUID());
     assert.deepEqual((await productCatalog()).attachments, [productImage(draft.id)]);
     sql.prepare("UPDATE tally_media_outbox SET bill_mutation=NULL WHERE id=?").run(replacement.id);
     await api.flushTallyMedia();
     assert.deepEqual(productUploads, [draft.id, replacement.id]);
     assert.equal(count(), 0);
+    assert.deepEqual([...productCache.keys()], [replacement.id]);
     const { attachments } = await productCatalog();
     assert.deepEqual(attachments, [productImage(replacement.id)]);
     preview = undefined;

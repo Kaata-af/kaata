@@ -4311,6 +4311,9 @@ export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {
   // nothing, so deleting it would spend their last option to perform a
   // recovery that hasn't succeeded yet.
   if (!opts.keepLocalBackups) deleteLocalBackups();
+  const { clearProductPhotoCache } =
+    require("./product-photo-cache") as typeof import("./product-photo-cache");
+  clearProductPhotoCache();
 }
 
 // --- public API ---

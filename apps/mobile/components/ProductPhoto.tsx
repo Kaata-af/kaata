@@ -8,7 +8,7 @@ import { getSessionAccountIdSync } from "../lib/db-tx";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import { inventoryCopy } from "../lib/inventory-copy";
-import { productPhoto, productPreview } from "../lib/product-photos";
+import { productPhoto, productPhotoDenied, productPreview } from "../lib/product-photos";
 import {
   discardPreview,
   onMediaChanged,
@@ -29,18 +29,35 @@ function useProductImage(inventory: Inventory, id?: string) {
   const vault = inventory.vaultId;
   const key = getSessionAccountIdSync() + ":" + vault + ":" + id;
   const [snapshot, setSnapshot] = useState<Snapshot>();
-  const [revision, reload] = useState(0);
+  const displayed = useRef<Snapshot | undefined>(undefined);
+  const refresh = useRef<((force: boolean) => void) | undefined>(undefined);
   const latest = useRef(inventory);
   latest.current = inventory;
   const refreshing = inventory.refreshing;
+  const wasRefreshing = useRef(refreshing);
   const ready = inventory.ready;
+  useEffect(
+    () => () => {
+      const previous = displayed.current;
+      if (previous?.key !== key) return;
+      if (previous.item?.local && previous.uri) discardPreview(previous.uri);
+      displayed.current = undefined;
+    },
+    [key],
+  );
   useFocusEffect(
     useCallback(() => {
       if (!vault || !id || !ready) return;
       let active = true;
       let generation = 0;
-      let preview: MediaDraft | undefined;
-      const load = async () => {
+      const publish = (next: Snapshot) => {
+        const previous = displayed.current;
+        if (previous?.item?.local && previous.uri && previous.uri !== next.uri)
+          discardPreview(previous.uri);
+        displayed.current = next;
+        setSnapshot(next);
+      };
+      const load = async (force: boolean) => {
         const request = ++generation;
         const current = () =>
           active &&
@@ -48,39 +65,63 @@ function useProductImage(inventory: Inventory, id?: string) {
           vault === latest.current.vaultId &&
           latest.current.isCurrent();
         try {
-          const { item, session } = await productPhoto(vault, id, current);
+          const { item, session, uri } = await productPhoto(vault, id, current, {
+            force,
+            onCached: (cached) => {
+              if (current() && displayed.current?.uri !== cached.uri) publish({ key, ...cached });
+            },
+          });
           if (!current()) return;
-          if (item?.id !== preview?.id) {
-            const replacement = item
-              ? await productPreview(vault, session, item, current)
-              : undefined;
-            if (!current()) {
-              if (replacement) discardPreview(replacement.uri);
-              return;
+          let source = uri;
+          if (item && !source) {
+            const previous = displayed.current;
+            if (
+              item.local &&
+              previous?.key === key &&
+              previous.item?.local &&
+              previous.item.id === item.id
+            )
+              source = previous.uri;
+            if (!source) {
+              const preview = await productPreview(vault, session, item, current);
+              if (!current()) {
+                if (item.local) discardPreview(preview.uri);
+                return;
+              }
+              source = preview.uri;
             }
-            if (preview) discardPreview(preview.uri);
-            preview = replacement;
           }
-          setSnapshot({ key, item, uri: preview?.uri });
-        } catch {
-          if (current()) setSnapshot({ key, failed: true });
+          publish({ key, item, uri: source });
+        } catch (error) {
+          if (current()) {
+            const previous = displayed.current;
+            publish(
+              previous?.key === key && !productPhotoDenied(error)
+                ? { ...previous, failed: true }
+                : { key, failed: true },
+            );
+          }
         }
       };
-      if (!refreshing) void load();
+      refresh.current = load;
+      void load(false);
       const unsubscribe = onMediaChanged((changed) => {
-        if (changed === vault) void load();
+        if (changed === vault) void load(true);
       });
       return () => {
         active = false;
+        refresh.current = undefined;
         unsubscribe();
-        if (preview) discardPreview(preview.uri);
-        setSnapshot(undefined);
       };
-    }, [vault, id, key, ready, refreshing, revision]),
+    }, [vault, id, key, ready]),
   );
+  useEffect(() => {
+    if (wasRefreshing.current && !refreshing) refresh.current?.(true);
+    wasRefreshing.current = refreshing;
+  }, [refreshing]);
   return {
-    ...((ready && snapshot?.key === key && snapshot) || {}),
-    retry: () => reload((v) => v + 1),
+    ...((ready && snapshot?.key === key && inventory.isCurrent() && snapshot) || {}),
+    retry: () => refresh.current?.(true),
   };
 }
 

@@ -21,19 +21,71 @@ const jpeg = (id: string): MediaDraft => ({
   uri: "file:///cache/" + id + ".jpg",
 });
 const vault = "shop";
-const session = { accountId: "owner" };
+const session = { accountId: "owner", jwt: "token", bindingVersion: 1 };
 const yes = () => true;
+const root = "file:///cache";
+const savedUri = (product: string, id: string) =>
+  `${root}/kaata-product-photos/owner/${vault}/${product}/${id}.jpg`;
 
-function store() {
+function store(files = new Map<string, number>()) {
+  class Directory {
+    uri: string;
+    constructor(base: Directory | string, ...segments: string[]) {
+      this.uri = [typeof base === "string" ? base : base.uri, ...segments].join("/");
+    }
+    get exists() {
+      return [...files.keys()].some((name) => name.startsWith(this.uri + "/"));
+    }
+    create() {}
+    list() {
+      return [...files.keys()]
+        .filter((name) => name.startsWith(this.uri + "/"))
+        .map((name) => new File(name));
+    }
+    delete() {
+      for (const name of files.keys()) if (name.startsWith(this.uri + "/")) files.delete(name);
+    }
+  }
+  class File {
+    uri: string;
+    constructor(base: Directory | string, name?: string) {
+      this.uri = typeof base === "string" ? base : base.uri + "/" + name;
+    }
+    get exists() {
+      return files.has(this.uri);
+    }
+    get size() {
+      return files.get(this.uri) ?? 0;
+    }
+    get name() {
+      return this.uri.split("/").at(-1)!;
+    }
+    delete() {
+      files.delete(this.uri);
+    }
+    moveSync(destination: File) {
+      assert.ok(this.exists);
+      files.set(destination.uri, this.size);
+      this.delete();
+      this.uri = destination.uri;
+    }
+  }
+  const fs = { File, Directory, Paths: { cache: root } };
+  const cache = compileUI("../product-photo-cache", {
+    "expo-file-system": fs,
+    "./tally-media-format": require("../tally-media-format"),
+  });
   const auth = { captureCurrentSession: async () => session };
   const access = { account: session.accountId, vault, gold: true, limited: false };
   const queries: MediaTarget[][] = [],
     decoded: string[] = [];
   const timers: (() => void)[] = [];
   const media = {
-    discardPreview: (_uri: string) => {},
+    discardPreview: (uri: string) => {
+      files.delete(uri);
+    },
     MediaError: class extends Error {
-      constructor(status: number) {
+      constructor(readonly status: number) {
         super(String(status));
       }
     },
@@ -44,13 +96,17 @@ function store() {
     },
     previewTallyMedia: async (_s: unknown, _vault: string, item: MediaItem) => {
       decoded.push(item.id);
-      return jpeg(item.id);
+      const draft = jpeg(item.id);
+      files.set(draft.uri, item.byte_size);
+      return draft;
     },
   };
   const lookup = compileUI(
     "../product-photos",
     {
       "./auth": auth,
+      "expo-file-system": fs,
+      "./product-photo-cache": cache,
       "./db-tx": {
         getSessionAccountIdSync: () => access.account,
         getActiveVaultIdSyncMaybe: () => access.vault,
@@ -66,7 +122,7 @@ function store() {
     for (const run of timers.splice(0)) run();
     await settleUI();
   }
-  return { access, media, auth, queries, decoded, lookup, flush };
+  return { access, media, auth, queries, decoded, lookup, flush, files, cache };
 }
 
 async function catalog() {
@@ -151,8 +207,8 @@ async function catalog() {
   assert.deepEqual(discarded, [jpeg("stale").uri]);
 }
 
-function screen(mode: "editor" | "list" | "detail", id?: string) {
-  const f = store(),
+function screen(mode: "editor" | "list" | "detail", id?: string, files?: Map<string, number>) {
+  const f = store(files),
     hooks = uiHooks();
   const disposed: string[] = [],
     removed: string[] = [],
@@ -284,7 +340,7 @@ function screen(mode: "editor" | "list" | "detail", id?: string) {
 async function thumbnails() {
   const f = screen("list", "tea");
   await f.reload();
-  assert.equal(f.find("Image")?.source.uri, jpeg("saved-tea").uri);
+  assert.equal(f.find("Image")?.source.uri, savedUri("tea", "saved-tea"));
   f.notify("another");
   await f.reload();
   assert.equal(f.queries.length, 1);
@@ -297,11 +353,14 @@ async function thumbnails() {
   await f.reload();
   assert.equal(f.find("Image"), undefined, "A recycled row cannot show another product's image");
   assert.equal(f.find("Icon")?.name, "cube-outline");
-  assert.deepEqual(f.disposed, [jpeg("saved-tea").uri]);
+  assert.deepEqual(f.disposed, [jpeg("saved-tea").uri], "Only the temporary download is disposed");
+  assert.ok(f.files.has(savedUri("tea", "saved-tea")), "Recycling keeps the confirmed file");
   f.hooks.unmount();
+  f.files.set(jpeg("saved-rice").uri, 100);
   delayed.resolve(jpeg("saved-rice"));
   await f.flush();
-  assert.deepEqual(f.disposed, [jpeg("saved-tea").uri, jpeg("saved-rice").uri]);
+  assert.ok(f.files.has(savedUri("rice", "saved-rice")), "A completed download can warm the cache");
+  assert.equal(f.hooks.lateWrites, 0);
 
   const detail = screen("detail", "tea");
   detail.media.queuedTallyMedia = async () => [{ ...photo("pending"), local: "waiting" }];
@@ -317,6 +376,86 @@ async function thumbnails() {
   assert.equal(detail.state.add, true);
   assert.deepEqual(detail.disposed, [jpeg("pending").uri]);
   detail.hooks.unmount();
+}
+
+async function offlineCache() {
+  const first = screen("list", "tea");
+  await first.reload();
+  const saved = savedUri("tea", "saved-tea");
+  assert.equal(first.find("Image")?.source.uri, saved);
+  first.inventory.refreshing = true;
+  first.render();
+  assert.equal(
+    first.find("Image")?.source.uri,
+    saved,
+    "Pull-to-refresh keeps the same image on screen",
+  );
+  first.inventory.refreshing = false;
+  await first.reload();
+  assert.deepEqual(first.decoded, ["saved-tea"]);
+  first.hooks.unmount();
+
+  const again = screen("list", "tea", first.files);
+  const request = deferred<{ attachments: MediaItem[] }>();
+  again.media.queryTallyMedia = () => request.promise;
+  await again.reload();
+  assert.equal(
+    again.find("Image")?.source.uri,
+    saved,
+    "A cold screen renders its disk copy before HTTP",
+  );
+  request.reject(new Error("Offline"));
+  await again.reload();
+  assert.equal(again.find("Image")?.source.uri, saved);
+  assert.deepEqual(again.decoded, []);
+
+  const online = screen("list", "tea", first.files);
+  const replacement = photo("replacement");
+  online.media.queryTallyMedia = async () => ({ attachments: [replacement] });
+  await online.reload();
+  const replaced = savedUri("tea", "replacement");
+  assert.equal(online.find("Image")?.source.uri, replaced);
+  assert.equal(online.files.has(saved), false);
+  assert.deepEqual(online.decoded, ["replacement"]);
+  online.media.queryTallyMedia = async () => {
+    throw new online.media.MediaError(403);
+  };
+  online.notify(vault);
+  await online.reload();
+  assert.equal(online.find("Image"), undefined, "An explicit denial hides the photo");
+  assert.equal(online.files.has(replaced), false, "An explicit denial evicts the scoped cache");
+  online.hooks.unmount();
+  again.hooks.unmount();
+
+  const parallel = store();
+  const lookup = parallel.lookup.productPhoto(vault, "tea", yes);
+  await parallel.flush();
+  const { item } = await lookup;
+  const shared = await Promise.all([
+    parallel.lookup.productPreview(vault, session, item, yes),
+    parallel.lookup.productPreview(vault, session, item, yes),
+  ]);
+  assert.deepEqual(
+    shared.map((draft: MediaDraft) => draft.uri),
+    [saved, saved],
+  );
+  assert.deepEqual(parallel.decoded, ["saved-tea"], "Concurrent views share the download");
+  assert.equal(parallel.cache.cachedProductPhoto("different-user", vault, "tea"), undefined);
+  assert.equal(
+    parallel.cache.cachedProductPhoto(session.accountId, "different-shop", "tea"),
+    undefined,
+  );
+  const uploaded = savedUri("tea", "upload-confirmed");
+  parallel.files.set(uploaded, 100);
+  parallel.files.delete(saved);
+  parallel.media.queryTallyMedia = async () => {
+    throw new Error("Offline after upload");
+  };
+  const afterUpload = parallel.lookup.productPhoto(vault, "tea", yes);
+  await parallel.flush();
+  assert.equal((await afterUpload).uri, uploaded, "An acknowledged upload supersedes old metadata");
+  parallel.cache.clearProductPhotoCache();
+  assert.equal(parallel.files.size, 0, "Reset removes cached product photos");
 }
 
 async function editor() {
@@ -365,11 +504,11 @@ async function editor() {
   await switched.reload();
   assert.equal(switched.editor().draft, undefined);
   assert.ok(switched.disposed.includes(jpeg("pick-1").uri));
-  assert.equal(switched.find("Preview")?.uri, jpeg("saved-rice").uri);
+  assert.equal(switched.find("Preview")?.uri, savedUri("rice", "saved-rice"));
   switched.access.account = "other";
   await switched.reload();
   assert.equal(switched.find("Preview"), undefined);
-  assert.ok(switched.disposed.includes(jpeg("saved-rice").uri));
+  assert.ok(switched.files.has(savedUri("rice", "saved-rice")));
   switched.hooks.unmount();
 
   const e = screen("editor", "tea");
@@ -382,7 +521,7 @@ async function editor() {
   e.media.previewTallyMedia = preview;
   e.retry();
   await e.reload();
-  const saved = jpeg("saved-tea").uri;
+  const saved = savedUri("tea", "saved-tea");
   assert.equal(e.find("Preview")?.uri, saved);
   e.action("gallery").onPress();
   await e.reload();
@@ -405,7 +544,7 @@ async function editor() {
   await e.reload();
   assert.deepEqual(e.removed, ["saved-tea"]);
   assert.equal(e.find("Preview"), undefined);
-  assert.ok(e.disposed.includes(saved));
+  assert.equal(e.files.has(saved), false);
   e.hooks.unmount();
 
   const blocked = screen("editor", "tea");
@@ -420,6 +559,7 @@ async function editor() {
 async function main() {
   await catalog();
   await thumbnails();
+  await offlineCache();
   await editor();
   console.log(
     "PASS product photos: scoped batch lookup, private previews, offline drafts, camera, gallery, retry, removal and cleanup",
