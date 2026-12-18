@@ -1,9 +1,9 @@
-// Run both the embedded notification tab and the standalone route against
+// Run the dropdown, embedded notification tab and standalone route against
 // the same controlled hooks. No real invites, notifications or requests.
 import assert from "node:assert/strict";
 import { compileUI, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
-function fixture(embedded = true) {
+function fixture(embedded = true, compact = false) {
   const hooks = uiHooks();
   let account: string | null = "test-account";
   let focused = true;
@@ -13,6 +13,7 @@ function fixture(embedded = true) {
     opens: any[] = [],
     reads: any[] = [];
   let inboxCurrent = true;
+  let deferredNavigation: ((current: () => boolean) => void) | null = null;
   const inbox = {
     page: { unread: 1, items: [] as import("../tabs/api").InboxItem[], next_before: "" },
     loading: false,
@@ -164,7 +165,15 @@ function fixture(embedded = true) {
       sources = 0;
       const source = embedded ? component.useNotificationInbox() : undefined;
       return expand(
-        component.FullNotificationInbox({ source, bottomClearance: embedded ? 108 : 0 }),
+        compact
+          ? component.NotificationPreview({
+              source,
+              getSource: () => source,
+              navigate: (after: (current: () => boolean) => void) => {
+                deferredNavigation ??= after;
+              },
+            })
+          : component.FullNotificationInbox({ source, bottomClearance: embedded ? 108 : 0 }),
       );
     });
   render();
@@ -200,6 +209,11 @@ function fixture(embedded = true) {
     memberRejects,
     friendRequests,
     friendActions,
+    finishClosing: (current = true) => {
+      const after = deferredNavigation;
+      deferredNavigation = null;
+      after?.(() => current && focused);
+    },
     get sources() {
       return sources;
     },
@@ -490,8 +504,64 @@ async function main() {
     await checkRequests(embedded);
     await checkHistory(embedded);
   }
+  const preview = fixture(true, true);
+  preview.inbox.page.next_before = "older";
+  preview.inbox.page.items = Array.from({ length: 8 }, (_, i) => ({
+    ...notice,
+    id: String(i + 1),
+    body: "Notice " + i,
+  }));
+  preview.friendRequests.rows = Array.from({ length: 6 }, (_, i) => ({
+    ...friend,
+    id: String(i + 1),
+  }));
+  preview.render();
+  assert.equal(preview.sources, 1, "The bell and dropdown share one inbox subscription");
+  assert.ok(preview.text("inbox.title"));
+  assert.ok(preview.text("Notice 4"));
+  assert.equal(preview.text("Notice 5"), undefined);
+  assert.equal(preview.text("common.more"), undefined, "Pagination belongs to the full inbox");
+  assert.equal(
+    nodes(preview.hooks.tree).filter(
+      (node) => node.props.accessibilityLabel === "friends.requestBody",
+    ).length,
+    3,
+    "The dropdown limits each request section",
+  );
+  preview.due(0, true);
+  preview.label("reminders.title")!.props.onPress();
+  assert.deepEqual(preview.routes, [], "A destination waits for the dropdown to dismiss");
+  preview.hooks.unmount();
+  preview.finishClosing();
+  assert.deepEqual(preview.routes, [{ pathname: "/reminders", params: { view: "all" } }]);
+
+  const stale = fixture(true, true);
+  stale.requests.rows = [sharedRequest];
+  stale.render();
+  stale.action("tab.accept")!.props.onPress();
+  stale.hooks.unmount();
+  stale.requests.rows = [];
+  stale.finishClosing();
+  assert.deepEqual(stale.routes, [], "Withdrawing an invitation during dismissal cancels the tap");
+
+  const fromNotice = fixture(true, true);
+  fromNotice.inbox.page.items = [
+    { ...notice, kind: "shared_due", tab_id: "tab", entry_id: "entry" },
+  ];
+  fromNotice.render();
+  fromNotice.press(notice.body)();
+  assert.deepEqual(fromNotice.opens, []);
+  fromNotice.hooks.unmount();
+  fromNotice.finishClosing();
+  await settleUI();
+  assert.equal(
+    fromNotice.opens.length,
+    1,
+    "Shared reminders still open their tally after dismissal",
+  );
+  assert.deepEqual(fromNotice.reads, ["42"]);
   console.log(
-    "PASS notification tab and standalone inbox: shared source, full history, reminders, requests, clearance, read actions and stale navigation guards",
+    "PASS notification dropdown, full tab and standalone inbox: shared source, reminders, requests, history, dismissal and stale navigation guards",
   );
 }
 void main().catch((error) => {

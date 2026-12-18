@@ -165,10 +165,12 @@ export function homeTabClearance(bottomInset: number) {
 export function HomeNotificationButton({
   count,
   disabled,
+  expanded,
   onPress,
 }: {
   count: number;
   disabled: boolean;
+  expanded?: boolean;
   onPress: () => void;
 }) {
   const rtl = useIsRTL();
@@ -180,7 +182,7 @@ export function HomeNotificationButton({
       testID="home-notifications"
       accessibilityRole="button"
       accessibilityLabel={hasBadge ? label + (rtl ? "، " : ", ") + count : label}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, expanded }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [s.bell, (pressed || disabled) && s.pressed]}

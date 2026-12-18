@@ -52,7 +52,6 @@ import type { DeviceContact } from "../lib/contacts-sync";
 import { preparePersonDraft } from "../lib/person-draft";
 import { InventoryPage } from "../components/InventoryPage";
 import {
-  HomeNotificationButton,
   HomeTabBar,
   useHomeTabMotion,
   type DockScroll,
@@ -65,7 +64,12 @@ import { BooksPage } from "../components/BooksPage";
 import { CustomerSearchButton, FLOATING_ADD_CLEARANCE } from "../components/NewBillButton";
 import { AllKaataResults, SearchScope } from "../components/AllKaataResults";
 import type { AllKaataSearchResult } from "../lib/all-kaata-search";
-import { FullNotificationInbox, useNotificationInbox } from "../components/NotificationInbox";
+import {
+  FullNotificationInbox,
+  NotificationPreview,
+  useNotificationInbox,
+} from "../components/NotificationInbox";
+import { useNotificationDropdown } from "../components/NotificationDropdown";
 import { CustomerRows, type CustomerRowsProps } from "../components/CustomerRows";
 import { HomeBalanceSummary } from "../components/HomeBalanceSummary";
 import { HomeBalanceFilterSwipe } from "../components/HomeBalanceFilterSwipe";
@@ -368,6 +372,9 @@ export default function HomeScreen() {
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const inbox = useNotificationInbox();
+  const inboxSource = useRef(inbox);
+  inboxSource.current = inbox;
+  const [notificationDropdownVisible, setNotificationDropdownVisible] = useState(false);
   const [cachedUser, setCachedUser] = useState<SessionUser | null>(null);
   const [vaultPickerVisible, setVaultPickerVisible] = useState(false);
   // Carry a tab across a deliberate picker change only. External book changes
@@ -1479,7 +1486,8 @@ export default function HomeScreen() {
     !keyboardLayoutShown &&
     !searchFocused &&
     !customerQuery.trim();
-  const sponsorshipInteractive = tab === "home" && directionControlsEnabled;
+  const sponsorshipInteractive =
+    tab === "home" && directionControlsEnabled && !notificationDropdownVisible;
   const canOfferPersonalBackup =
     (Platform.OS === "android" || Platform.OS === "ios") &&
     loaded &&
@@ -1515,6 +1523,7 @@ export default function HomeScreen() {
       directionControlsEnabled &&
       !forceUpdate &&
       !loadError &&
+      !notificationDropdownVisible &&
       !keyboardLayoutShown &&
       !searchFocused &&
       customerQuery.trim().length === 0,
@@ -2460,6 +2469,23 @@ export default function HomeScreen() {
     setCustomerQuery("");
     setTab(next);
   };
+  const notificationDropdown = useNotificationDropdown({
+    count: inbox.count,
+    disabled: !ready || !focused || tab === "notifications" || headerActionsDisabled,
+    onOpen: () => {
+      cancelStoreReview();
+      dismissKeyboard();
+    },
+    onVisibilityChange: setNotificationDropdownVisible,
+    onSeeAll: () => selectTab("notifications"),
+    children: (navigate) => (
+      <NotificationPreview
+        source={inbox}
+        navigate={navigate}
+        getSource={() => inboxSource.current}
+      />
+    ),
+  });
   const bookName =
     pickerItems.find((item) => item.id === activeVaultId)?.name ?? self?.shop_name ?? "";
   const kaataName = ready ? bookName || self?.name || "" : "";
@@ -2558,13 +2584,7 @@ export default function HomeScreen() {
       {badge}
       <View style={{ flex: 1 }} pointerEvents="none" />
       {beforeSwitcher}
-      {tab !== "notifications" && ready && (
-        <HomeNotificationButton
-          count={inbox.count}
-          disabled={headerActionsDisabled}
-          onPress={() => selectTab("notifications")}
-        />
-      )}
+      {tab !== "notifications" && ready ? notificationDropdown.trigger : null}
       {kaataSwitcher}
     </View>
   );
@@ -3223,6 +3243,7 @@ export default function HomeScreen() {
           ) : null}
         </SafeAreaView>
       </BlurTargetView>
+      {notificationDropdown.popup}
       <HomeFilterPopover
         below={false}
         visible={filtersVisible}
@@ -3255,7 +3276,10 @@ export default function HomeScreen() {
 
       <ConfirmDialog
         visible={
-          !!missingBooks && !headerActionsDisabled && missingBooks.accountId === activeAccountId
+          !!missingBooks &&
+          !headerActionsDisabled &&
+          !notificationDropdownVisible &&
+          missingBooks.accountId === activeAccountId
         }
         title={t("home.missingBooksTitle")}
         description={t("home.missingBooksDescription", { count: missingBooks?.count ?? 0 })}

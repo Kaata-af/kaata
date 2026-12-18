@@ -16,6 +16,7 @@ import {
   deferred,
   flattenStyle,
   jsx,
+  mockNotificationDropdown,
   nodes,
   settleUI,
   uiHooks,
@@ -343,6 +344,7 @@ const mocks: Record<string, any> = {
     FullNotificationInbox: "FullInbox",
     useNotificationInbox: () => ({ count: 3 }),
   },
+  "../components/NotificationDropdown": mockNotificationDropdown(react.useState),
   "./summary": { DashboardPage: "DashboardPage" },
   "../components/AllKaataResults": {
     AllKaataResults: "AllKaataResults",
@@ -1596,6 +1598,12 @@ async function main() {
   assert.ok(bell());
   bell()!.props.onPress();
   render();
+  const notificationDropdown = homeNodes().find((node) => node.type === "NotificationDropdown");
+  assert.ok(notificationDropdown);
+  assert.equal(bar()?.props.active, "home", "The dropdown stays over the current tab");
+  assert.ok(!homeNodes().some((node) => node.type === "FullInbox"));
+  notificationDropdown.props.onSeeAll();
+  render();
   assert.ok(homeNodes().some((node) => node.type === "FullInbox"));
   assert.equal(bar(), undefined, "The inbox has no bottom tabs");
   assert.equal(bell(), undefined, "The inbox header has no duplicate notification action");
@@ -1745,9 +1753,8 @@ async function main() {
   const preview = expectInventory();
   bell(preview.props.header)!.props.onPress();
   render();
-  assert.equal(bar(), undefined);
-  assert.ok(homeNodes().some((n) => n.type === "FullInbox"));
-  modeBack().props.onPress();
+  expectInventory();
+  homeNodes().find((n) => n.type === "NotificationDropdown")!.props.onDismiss();
   render();
   expectInventory();
   assert.equal(bar()!.props.showTransactions, true);
@@ -1775,6 +1782,8 @@ async function main() {
   showTab("inventory");
   const inventory = expectInventory();
   bell(inventory.props.header)!.props.onPress();
+  render();
+  homeNodes().find((n) => n.type === "NotificationDropdown")!.props.onSeeAll();
   render();
   assert.equal(bar(), undefined);
   assert.ok(homeNodes().some((n) => n.type === "FullInbox"));

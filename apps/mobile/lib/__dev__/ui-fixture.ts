@@ -135,3 +135,48 @@ export function deferred<T>() {
 export const settleUI = async () => {
   for (let i = 0; i < 12; i++) await Promise.resolve();
 };
+
+// Home integration tests control the portal boundary. The real shell has its
+// own measurement, motion and deferred navigation coverage.
+export function mockNotificationDropdown(
+  useState: ReturnType<typeof uiHooks>["react"]["useState"],
+) {
+  return {
+    useNotificationDropdown({
+      count,
+      disabled,
+      onOpen,
+      onSeeAll,
+      onVisibilityChange,
+    }: Parameters<
+      typeof import("../../components/NotificationDropdown").useNotificationDropdown
+    >[0]) {
+      const [open, setOpen] = useState(false);
+      const close = () => {
+        setOpen(false);
+        onVisibilityChange?.(false);
+      };
+      return {
+        trigger: jsx("HomeNotificationButton", {
+          count,
+          disabled,
+          onPress: () => {
+            if (disabled) return;
+            onOpen?.();
+            setOpen(true);
+            onVisibilityChange?.(true);
+          },
+        }),
+        popup: open
+          ? jsx("NotificationDropdown", {
+              onDismiss: close,
+              onSeeAll: () => {
+                close();
+                onSeeAll();
+              },
+            })
+          : null,
+      };
+    },
+  };
+}

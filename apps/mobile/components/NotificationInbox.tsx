@@ -201,7 +201,7 @@ function NoticeRow({ item, onPress }: { item: InboxItem; onPress: () => void }) 
   );
 }
 
-// A mounted tab and its badge share the same polling, read receipts and
+// Home's dropdown, full inbox and badge share the same polling, read receipts and
 // request subscriptions. The standalone route owns a source of its own.
 export function useNotificationInbox() {
   const inbox = useInbox();
@@ -219,6 +219,27 @@ export function useNotificationInbox() {
 }
 
 type Source = ReturnType<typeof useNotificationInbox>;
+type DropdownNavigation = (after: (isCurrent: () => boolean) => void) => void;
+
+export function NotificationPreview({
+  source,
+  navigate,
+  getSource,
+}: {
+  source: Source;
+  navigate: DropdownNavigation;
+  getSource: () => Source;
+}) {
+  return (
+    <InboxContent
+      source={source}
+      bottomClearance={0}
+      embedded
+      navigate={navigate}
+      getSource={getSource}
+    />
+  );
+}
 
 export function FullNotificationInbox({
   source,
@@ -240,10 +261,14 @@ function InboxContent({
   source,
   bottomClearance,
   embedded = false,
+  navigate,
+  getSource,
 }: {
   source: Source;
   bottomClearance: number;
   embedded?: boolean;
+  navigate?: DropdownNavigation;
+  getSource?: () => Source;
 }) {
   const { inbox, requests, memberRequests, friendRequests, reminders } = source;
   const rtl = useIsRTL();
@@ -256,12 +281,19 @@ function InboxContent({
   const current = () =>
     mounted.current && latest.current.focused && account === getSessionAccountIdSync();
   const currentInbox = () => current() && inbox.isCurrent();
+  const compact = navigate != null;
+  const navigateFromInbox = (open: (canOpen: () => boolean) => void) => {
+    if (!current()) return;
+    if (navigate)
+      navigate((canOpen) => open(() => canOpen() && account === getSessionAccountIdSync()));
+    else open(current);
+  };
   const opening = useRef(false);
   const markingRef = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
-    // Switching tabs doesn't change route focus. Refresh on entry, keeping
+    // Showing the inbox on Home doesn't change route focus. Refresh on entry, keeping
     // the badge's already-loaded data visible until the newer snapshot arrives.
     if (embedded && latest.current.focused) {
       const data = latest.current.source;
@@ -278,13 +310,16 @@ function InboxContent({
   const open = (item: InboxItem) => {
     if (opening.current || !currentInbox()) return;
     opening.current = true;
-    void openInboxNotice(inbox, item, currentInbox)
-      .catch(() => {
-        if (currentInbox()) toast.push(t("inbox.openFailed"), "error");
-      })
-      .finally(() => {
-        opening.current = false;
-      });
+    navigateFromInbox((canOpen) => {
+      const canOpenInbox = () => canOpen() && inbox.isCurrent();
+      void openInboxNotice(inbox, item, canOpenInbox)
+        .catch(() => {
+          if (canOpenInbox()) toast.push(t("inbox.openFailed"), "error");
+        })
+        .finally(() => {
+          opening.current = false;
+        });
+    });
   };
   const [marking, setMarking] = useState(false);
   const [declining, setDeclining] = useState<string | null>(null);
@@ -300,21 +335,15 @@ function InboxContent({
         shared: requests.rows,
       }),
   );
-  return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={{ paddingBottom: bottomClearance + 8 }}
-      scrollIndicatorInsets={{ bottom: bottomClearance }}
-    >
-      <DueRemindersRow
-        count={reminders.due.length}
-        any={reminders.rows.length > 0}
-        onPress={() => {
-          if (current()) router.push("/reminders");
-        }}
-      />
-      {page.unread > 0 ? (
-        <View style={[styles.heading, rowDir(rtl)]}>
+  const heading =
+    compact || page.unread > 0 ? (
+      <View style={[styles.heading, rowDir(rtl), compact && styles.previewHeading]}>
+        {compact ? (
+          <Text accessibilityRole="header" style={[styles.title, textDir(rtl)]}>
+            {t("inbox.title")}
+          </Text>
+        ) : null}
+        {page.unread > 0 ? (
           <Pressable
             accessibilityRole="button"
             disabled={marking}
@@ -336,8 +365,32 @@ function InboxContent({
           >
             <Text style={styles.controlText}>{t("inbox.markAll")}</Text>
           </Pressable>
-        </View>
-      ) : null}
+        ) : null}
+      </View>
+    ) : null;
+  return (
+    <ScrollView
+      style={compact ? styles.previewScroll : styles.scroll}
+      contentContainerStyle={{ paddingBottom: bottomClearance + 8 }}
+      scrollIndicatorInsets={{ bottom: bottomClearance }}
+      showsVerticalScrollIndicator={!compact}
+    >
+      {compact ? heading : null}
+      <DueRemindersRow
+        count={reminders.due.length}
+        any={reminders.rows.length > 0}
+        onPress={() => {
+          navigateFromInbox((canOpen) => {
+            if (canOpen())
+              router.push(
+                compact && reminders.due.length === 0
+                  ? { pathname: "/reminders", params: { view: "all" } }
+                  : "/reminders",
+              );
+          });
+        }}
+      />
+      {compact ? null : heading}
       {failed ? (
         <Pressable
           accessibilityRole="button"
@@ -367,7 +420,7 @@ function InboxContent({
           {t("friends.requestsTitle")}
         </Text>
       ) : null}
-      {friendRequests.rows.map((item) => {
+      {(compact ? friendRequests.rows.slice(0, 3) : friendRequests.rows).map((item) => {
         const name = item.from.name || item.from.username || t("inviteAccept.confirm.someone");
         const body = t("friends.requestBody", { name });
         const responding = friendRequests.responding;
@@ -389,11 +442,14 @@ function InboxContent({
           disabled: responding != null,
           loading: responding?.id === item.id ? responding.action : undefined,
           onOpen: () => {
-            if (current() && friendRequests.isRequestCurrent(item.id))
-              router.push({
-                pathname: "/people/[accountId]",
-                params: { accountId: item.from.account_id },
-              });
+            if (!friendRequests.isRequestCurrent(item.id)) return;
+            navigateFromInbox((canOpen) => {
+              if (canOpen() && friendRequests.isRequestCurrent(item.id))
+                router.push({
+                  pathname: "/people/[accountId]",
+                  params: { accountId: item.from.account_id },
+                });
+            });
           },
           onAccept: () => respond("accept"),
           onReject: () => respond("decline"),
@@ -415,7 +471,7 @@ function InboxContent({
           {t("invite.people.requestsTitle")}
         </Text>
       ) : null}
-      {memberRequests.rows.map((item) => {
+      {(compact ? memberRequests.rows.slice(0, 3) : memberRequests.rows).map((item) => {
         const key = `member-${item.id}`;
         const canAct = () =>
           !decliningRef.current &&
@@ -426,18 +482,20 @@ function InboxContent({
           if (!canAct()) return;
           openingMemberRef.current = true;
           if (intent) setAcceptingMember(key);
-          void openVaultMemberRequest(
-            item,
-            () => current() && memberRequests.isRequestCurrent(item.id),
-            intent,
-          )
-            .catch(() => {
-              if (current() && memberRequests.isCurrent()) toast.push(t("inbox.failed"), "error");
-            })
-            .finally(() => {
-              openingMemberRef.current = false;
-              if (intent && mounted.current) setAcceptingMember(null);
-            });
+          navigateFromInbox((canOpen) => {
+            void openVaultMemberRequest(
+              item,
+              () => canOpen() && memberRequests.isRequestCurrent(item.id),
+              intent,
+            )
+              .catch(() => {
+                if (canOpen() && memberRequests.isCurrent()) toast.push(t("inbox.failed"), "error");
+              })
+              .finally(() => {
+                openingMemberRef.current = false;
+                if (intent && mounted.current) setAcceptingMember(null);
+              });
+          });
         };
         return renderRequestCard({
           key,
@@ -486,19 +544,24 @@ function InboxContent({
           {t("peopleSearch.requestsTitle")}
         </Text>
       ) : null}
-      {requests.rows.map((item) => {
+      {(compact ? requests.rows.slice(0, 3) : requests.rows).map((item) => {
         const key = `shared-${item.id}`;
-        const available = () =>
-          current() &&
-          requests.isCurrent() &&
-          latest.current.source.requests.rows.some(
-            (row) => row.id === item.id && row.token === item.token,
+        const isRequestCurrent = () => {
+          const liveRequests = (getSource?.() ?? latest.current.source).requests;
+          return (
+            liveRequests.isCurrent() &&
+            liveRequests.rows.some((row) => row.id === item.id && row.token === item.token)
           );
+        };
+        const available = () => current() && isRequestCurrent();
         const body = t("peopleSearch.requestBody", {
           name: item.from.name || item.from.username || "Kaata",
         });
         const open = (intent?: "accept") => {
-          if (!decliningRef.current && available()) openPeopleRequest(item, intent);
+          if (decliningRef.current || !available()) return;
+          navigateFromInbox((canOpen) => {
+            if (canOpen() && isRequestCurrent()) openPeopleRequest(item, intent);
+          });
         };
         return (
           <View key={key} style={styles.notice}>
@@ -581,7 +644,10 @@ function InboxContent({
                 <Button
                   label={t("menu.account.signIn.choose")}
                   onPress={() => {
-                    if (current() && !account) router.push("/sign-in");
+                    if (account) return;
+                    navigateFromInbox((canOpen) => {
+                      if (canOpen()) router.push("/sign-in");
+                    });
                   }}
                 />
               )}
@@ -589,9 +655,11 @@ function InboxContent({
           )}
         </View>
       ) : (
-        history.map((item) => <NoticeRow key={item.id} item={item} onPress={() => open(item)} />)
+        (compact ? history.slice(0, 5) : history).map((item) => (
+          <NoticeRow key={item.id} item={item} onPress={() => open(item)} />
+        ))
       )}
-      {page.next_before ? (
+      {!compact && page.next_before ? (
         <Pressable
           accessibilityRole="button"
           style={styles.more}
@@ -666,6 +734,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.borderSubtle,
   },
   scroll: { flex: 1 },
+  previewScroll: { flexGrow: 0, flexShrink: 1 },
   heading: {
     alignItems: "center",
     justifyContent: "flex-end",
@@ -673,6 +742,7 @@ const styles = StyleSheet.create({
     minHeight: 56,
     gap: 8,
   },
+  previewHeading: { justifyContent: "space-between", flexWrap: "wrap" },
   title: { ...typography.title, color: colors.textEmphasis, flexShrink: 1 },
   control: { minHeight: TOUCH_MIN, justifyContent: "center" },
   controlText: { ...typography.hint, color: colors.textEmphasis },

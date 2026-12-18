@@ -138,7 +138,7 @@
     "selftest:search-keyboard-motion": "tsx lib/__dev__/search-keyboard-motion-selftest.ts",
     "selftest:search-sheet": "tsx lib/__dev__/search-sheet-selftest.ts && tsx lib/__dev__/search-focus-selftest.ts",
     "selftest:tally-summary": "tsx lib/__dev__/tally-summary-selftest.ts",
-    "selftest:notification-popup": "tsx lib/__dev__/notification-popup-selftest.ts",
+    "selftest:notification-popup": "tsx lib/__dev__/notification-popup-selftest.ts && tsx lib/__dev__/notification-dropdown-shell-selftest.ts",
     "selftest:customer-groups": "tsx lib/__dev__/customer-groups-selftest.ts",
     "selftest:customer-search": "tsx lib/__dev__/customer-search-selftest.ts",
     "selftest:people-discovery": "tsx lib/__dev__/people-search-selftest.ts && tsx lib/__dev__/people-connections-selftest.ts",

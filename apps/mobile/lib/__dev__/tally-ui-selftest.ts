@@ -1151,6 +1151,7 @@ mocks["react-native-safe-area-context"] = {
   SafeAreaView: "SafeAreaView",
 };
 mocks["./Toast"] = { useToast: () => ({ push() {} }) };
+mocks["./PublicPersonAvatar"] = { PublicPersonAvatar: "PublicPersonAvatar" };
 mocks["../lib/tabs/use-inbox"] = {
   useInbox: () => ({
     page: { unread: 2, items: [], next_before: "" },

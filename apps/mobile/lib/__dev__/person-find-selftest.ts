@@ -9,7 +9,7 @@ import { colors } from "../colors";
 import { standardPrimary } from "../primary-theme";
 import { sumAmounts } from "../money";
 import { canPerformAction } from "../vault-roles";
-import { uiHooks } from "./ui-fixture";
+import { mockNotificationDropdown, uiHooks } from "./ui-fixture";
 
 type Node = { type: any; props: Record<string, any>; key?: string | number };
 type Effect = { deps?: unknown[]; cleanup?: () => void };
@@ -844,6 +844,7 @@ function screenMocks(prefix: string) {
 }
 const home = compile("../../app/index", {
   ...screenMocks("../"),
+  "../components/NotificationDropdown": mockNotificationDropdown(react.useState),
   "../lib/profile-photo": require("../profile-photo"),
   "../components/HomeTabBar": {
     HomeTabBar: "HomeTabBar",
@@ -1599,6 +1600,8 @@ async function main() {
       nodes(heading)
         .find((n) => n.type === "HomeNotificationButton")!
         .props.onPress();
+      settleHomeCommit();
+      find("NotificationDropdown")!.props.onSeeAll();
     } else {
       const tabs = find("HomeTabBar");
       assert.ok(tabs, "Bottom tabs are available");
@@ -1754,12 +1757,18 @@ async function main() {
       tree.props.onTouchStart();
       assert.equal(reviewInteractionCancels, 1, "Any Home touch cancels a pending review");
       assert.equal(find("HomeNotificationButton")!.props.count, 5);
-      goTo("notifications");
+      find("HomeNotificationButton")!.props.onPress();
+      await flush();
       assert.equal(
         reviewInteractionCancels,
         2,
         "Opening notifications cancels reviews even without a touch event",
       );
+      assert.ok(find("NotificationDropdown"));
+      assert.equal(find("HomeTabBar")!.props.active, "home");
+      assert.equal(reviewPromptOptions?.ready, false, "The dropdown blocks new review prompts");
+      find("NotificationDropdown")!.props.onSeeAll();
+      await flush();
       assert.equal(find("FullInbox")!.props.source.count, 5);
       assert.equal(find("FullInbox")!.props.bottomClearance, dockInset);
       await flush();
@@ -3273,7 +3282,17 @@ async function main() {
       const from: string | null = vaultId;
       const to: string = from === "kaata" ? "second-kaata" : "kaata";
       assert.equal(button().props.accessibilityValue.text, from === "kaata" ? "First" : "Second");
-      if (tab === "search") await changeHomeQuery("Ahmad");
+      if (tab === "search") {
+        await changeHomeQuery("Ahmad");
+        nodes(heading())
+          .find((n) => n.type === "HomeNotificationButton")!
+          .props.onPress();
+        await flush();
+        assert.equal(homeInput().props.value, "Ahmad", "The notification preview keeps the search");
+        find("NotificationDropdown")!.props.onDismiss();
+        await flush();
+        assert.equal(homeInput().props.value, "Ahmad");
+      }
       button().props.onPress();
       await flush();
       const picker = find("VaultPicker")!.props;
