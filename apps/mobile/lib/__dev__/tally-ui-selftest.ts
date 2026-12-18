@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { standardPrimary } from "../primary-theme";
+import { mockLoadingComponent } from "./ui-fixture";
 
 type Node = { type: string; props: Record<string, any> };
 const jsx = (type: string, props: Record<string, any>): Node => ({ type, props });
@@ -131,6 +132,9 @@ function compile(source: string, overrides: Record<string, any> = {}) {
   }).outputText;
   new Function("require", "exports", js)((name: string) => {
     if (name in overrides) return overrides[name];
+    const native = overrides["react-native"] ?? mocks["react-native"];
+    const loading = mockLoadingComponent(name, native.ActivityIndicator);
+    if (loading) return loading;
     assert.ok(name in mocks, "unexpected native dependency: " + name);
     return mocks[name];
   }, out);

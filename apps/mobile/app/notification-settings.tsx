@@ -1,7 +1,6 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Linking,
   Platform,
   ScrollView,
@@ -12,6 +11,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { isRunningInExpoGo } from "expo";
+import { LoadingIndicator } from "../components/LoadingIndicator";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NotificationTimePicker } from "../components/NotificationTimePicker";
@@ -261,7 +261,7 @@ export default function NotificationSettingsScreen() {
         <Text style={[styles.intro, textDir(rtl)]}>
           {t(contact ? "notificationSettings.contact.hint" : "notificationSettings.description")}
         </Text>
-        {!settings && !error ? <ActivityIndicator color={colors.textDefault} /> : null}
+        {!settings && !error ? <LoadingIndicator color={colors.textDefault} /> : null}
         {error ? (
           <Text style={[styles.error, textDir(rtl)]} accessibilityRole="alert">
             {error}

@@ -1,5 +1,5 @@
 import { onboardingJSX, onboardingMock } from "./onboarding-fixture";
-import { deferred, flattenStyle } from "./ui-fixture";
+import { deferred, flattenStyle, mockLoadingComponent } from "./ui-fixture";
 // Run with: npm run selftest:email-auth
 // Synthetic fixtures only: never opens kaata.db, SecureStore, a device or the
 // network.
@@ -58,6 +58,9 @@ function load<T>(path: string, mocks: Record<string, unknown>): T {
   }).outputText;
   const exports: Record<string, unknown> = {};
   new Function("require", "exports", compiled)((name: string) => {
+    const native = mocks["react-native"] as { ActivityIndicator?: unknown } | undefined;
+    const loading = mockLoadingComponent(name, native?.ActivityIndicator);
+    if (loading) return loading;
     assert.ok(name in mocks, `unexpected dependency of ${path}: ${name}`);
     return mocks[name];
   }, exports);

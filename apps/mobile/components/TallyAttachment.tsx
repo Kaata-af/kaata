@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { SessionSnapshot } from "../lib/auth";
 import { colors } from "../lib/colors";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -15,6 +15,7 @@ import { radius, typography } from "../lib/tokens";
 import { mediaText as copy } from "../lib/use-tally-attachments";
 import { Button } from "./Button";
 import { TallyMediaPreview } from "./TallyMediaPicker";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 export function TallyAttachment({
   item,
@@ -87,7 +88,7 @@ export function TallyAttachment({
           onPress={() => setRetry((n) => n + 1)}
         />
       ) : (
-        <ActivityIndicator />
+        <LoadingIndicator />
       )}
     </View>
   );

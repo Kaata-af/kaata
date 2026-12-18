@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, usePreventRemove, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -15,6 +14,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../../components/LoadingIndicator";
 import { Button } from "../../../components/Button";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { CurrencyPickerSheet } from "../../../components/CurrencyPickerSheet";
@@ -511,7 +511,7 @@ export default function CreditLimitScreen() {
               {t("credit.forCustomer", { name: customerName })}
             </Text>
           ) : null}
-          {context === null && !error ? <ActivityIndicator color={colors.textDefault} /> : null}
+          {context === null && !error ? <LoadingIndicator color={colors.textDefault} /> : null}
           {isDefault ? (
             <Text style={[styles.help, textDir(isRTL)]}>{t("credit.defaultHelp")}</Text>
           ) : null}

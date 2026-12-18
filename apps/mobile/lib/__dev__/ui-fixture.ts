@@ -17,6 +17,13 @@ export const flattenStyle = (style: any): any =>
 const same = (a?: unknown[], b?: unknown[]) =>
   !!a && !!b && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
 
+export function mockLoadingComponent(name: string, nativeIndicator?: unknown) {
+  const component = name.split("/").at(-1);
+  if (component === "LoadingIndicator")
+    return { LoadingIndicator: nativeIndicator ?? "LoadingIndicator" };
+  if (component === "LoadingSkeleton") return { LoadingSkeleton: "LoadingSkeleton" };
+}
+
 export function compileUI(
   file: string,
   mocks: Record<string, any>,
@@ -34,6 +41,9 @@ export function compileUI(
     (name: string) => {
       if (name.endsWith("/lib/primary-theme") && !(name in mocks))
         return { usePrimary: () => standardPrimary };
+      const loading =
+        !(name in mocks) && mockLoadingComponent(name, mocks["react-native"]?.ActivityIndicator);
+      if (loading) return loading;
       assert.ok(name in mocks, `Unexpected dependency ${name} in ${file}`);
       return mocks[name];
     },

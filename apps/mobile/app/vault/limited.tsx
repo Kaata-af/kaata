@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ActivityIndicator,
   AppState,
   FlatList,
   KeyboardAvoidingView,
@@ -14,6 +13,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { CurrencySelector } from "../../components/CurrencySelector";
 import { ScreenHeader } from "../../components/SettingsScreen";
@@ -465,7 +465,7 @@ function Workspace({ id }: { id: string }) {
       <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         {!ledger ? (
           loading ? (
-            <ActivityIndicator />
+            <LoadingIndicator />
           ) : (
             <View style={s.body}>
               {!!message && <Text style={[s.text, dir]}>{message}</Text>}

@@ -1,7 +1,6 @@
 import { useFocusEffect, useLocalSearchParams, usePreventRemove, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -11,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../../components/LoadingIndicator";
 import { Button } from "../../../components/Button";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import {
@@ -325,7 +325,7 @@ export default function CreditAlertsScreen() {
               {t("credit.forCustomer", { name: customerName })}
             </Text>
           ) : null}
-          {!context && !error ? <ActivityIndicator color={colors.textDefault} /> : null}
+          {!context && !error ? <LoadingIndicator color={colors.textDefault} /> : null}
           <Text style={[styles.help, textDir(isRTL)]}>{t("creditAlerts.help")}</Text>
           <Text style={[styles.help, textDir(isRTL)]}>{t("creditAlerts.baseline")}</Text>
           {isDefault ? (

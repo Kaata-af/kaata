@@ -4,7 +4,6 @@ import Constants from "expo-constants";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ActivityIndicator,
   AppState,
   Platform,
   Pressable,
@@ -15,6 +14,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../components/LoadingIndicator";
 import { NavRow, ScreenHeader, SectionGap, SectionHeader } from "../components/SettingsScreen";
 import {
   type AccountDevice,
@@ -279,7 +279,7 @@ export default function AccountDevicesScreen() {
             isLast
           />
         ) : !list ? (
-          <ActivityIndicator
+          <LoadingIndicator
             style={styles.loading}
             accessibilityLabel={t("common.loading")}
             color={colors.textDefault}

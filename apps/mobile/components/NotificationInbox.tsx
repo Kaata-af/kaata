@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRef, useState, useEffect } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { router, useIsFocused } from "expo-router";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -28,6 +28,7 @@ import {
 } from "../lib/notification-events";
 import { openConnectionNotification } from "../lib/open-connection-notification";
 import { getSessionAccountIdSync } from "../lib/db-tx";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 type Inbox = ReturnType<typeof useInbox>;
 
@@ -633,7 +634,7 @@ function InboxContent({
       friendRequests.rows.length === 0 ? (
         <View style={styles.empty}>
           {loading ? (
-            <ActivityIndicator color={colors.textSubtle} />
+            <LoadingIndicator color={colors.textSubtle} />
           ) : (
             <>
               <Ionicons name="notifications-outline" size={32} color={colors.textMuted} />
@@ -669,7 +670,7 @@ function InboxContent({
           }}
         >
           {loading ? (
-            <ActivityIndicator color={colors.textSubtle} />
+            <LoadingIndicator color={colors.textSubtle} />
           ) : (
             <Text style={styles.controlText}>{t("common.more")}</Text>
           )}

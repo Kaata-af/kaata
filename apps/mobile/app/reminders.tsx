@@ -1,7 +1,8 @@
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
+import { BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../components/LoadingIndicator";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CustomerReminderRow } from "../components/CustomerReminderRow";
@@ -126,7 +127,7 @@ export default function RemindersScreen() {
           />
         </View>
         {!state.loaded ? (
-          <ActivityIndicator color={colors.textDefault} />
+          <LoadingIndicator color={colors.textDefault} />
         ) : state.failed ? (
           // Say what failed: a bare "Tap to retry." explained nothing (audit #25).
           <>

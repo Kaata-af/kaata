@@ -23,7 +23,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  ActivityIndicator,
   BackHandler,
   Keyboard,
   Linking,
@@ -67,6 +66,8 @@ import {
   useNotificationInbox,
 } from "../components/NotificationInbox";
 import { useNotificationDropdown } from "../components/NotificationDropdown";
+import { LoadingIndicator } from "../components/LoadingIndicator";
+import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { CustomerRows, type CustomerRowsProps } from "../components/CustomerRows";
 import { HomeBalanceSummary } from "../components/HomeBalanceSummary";
 import { HomeBalanceFilterSwipe } from "../components/HomeBalanceFilterSwipe";
@@ -2729,7 +2730,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
               ) : !ready ||
                 tab === "notifications" ||
                 (tab === "transactions" && canAccessTransactions === null) ? (
-                <ActivityIndicator color={colors.textDefault} style={styles.body} />
+                <LoadingSkeleton variant={tab === "transactions" ? "books" : "list"} />
               ) : tab === "profile" ? (
                 <ProfileSettingsSheet
                   {...profileProps}
@@ -3202,9 +3203,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                       // load() resolves flashed "0" totals + the first-run empty state at
                       // every cold launch — a false "my ledger is gone" signal for a
                       // shopkeeper with a full book.
-                      <View style={styles.loadingFill}>
-                        <ActivityIndicator color={colors.textDefault} />
-                      </View>
+                      <LoadingSkeleton variant={searching ? "list" : "ledger"} />
                     )}
                     {focused && loaded ? <ToastHost bottom={homeClearance + TOAST_GAP} /> : null}
                   </View>
@@ -3553,7 +3552,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           overlay can block interaction without another native Modal. */}
       {signingOut ? (
         <View style={styles.authOverlay} pointerEvents="auto">
-          <ActivityIndicator size="large" color={colors.textInverted} />
+          <LoadingIndicator size="large" color={colors.textInverted} />
           <Text style={[styles.authOverlayText, textDir(isRTL)]}>
             {t("menu.account.signOut.pending")}
           </Text>

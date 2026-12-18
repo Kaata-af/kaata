@@ -17,12 +17,13 @@
 // want, `pill` is the fully-rounded list CTA. One shadow recipe (tokens `lift`)
 // is shared by every lifted variant.
 
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, type Insets } from "react-native";
+import { Pressable, StyleSheet, Text, View, type Insets } from "react-native";
 import type { ComponentProps } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { icon as iconSize, lift, radius, TOUCH_MIN, typography } from "../lib/tokens";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 /**
  * Colour intent.
@@ -118,6 +119,10 @@ export function Button(props: {
     variant === "primary"
       ? { ...primary.fill, borderColor: "transparent", ink: colors.textInverted }
       : buttonColors[variant];
+  const replacingLabel = Boolean(loading && !props.showLabelWhileLoading);
+  const leadingIcon = props.icon ? (
+    <Ionicons name={props.icon} size={iconSize.trailing} color={ink} />
+  ) : null;
 
   // Only filled buttons lift. A lifted outline button reads as a mistake, and
   // a shadow under a transparent surface shows through the border.
@@ -142,33 +147,42 @@ export function Button(props: {
         (disabled || loading) && { opacity: 0.5 },
       ]}
     >
-      {loading && !props.showLabelWhileLoading ? (
-        <ActivityIndicator color={ink} size={size === "pill" ? "small" : undefined} />
-      ) : (
-        <View
+      <View
+        style={[
+          styles.content,
+          size === "pill" && styles.pillContent,
+          props.wrapLabel && styles.wrappingContent,
+          replacingLabel && styles.hiddenContent,
+        ]}
+        accessibilityElementsHidden={replacingLabel}
+        importantForAccessibility={replacingLabel ? "no-hide-descendants" : "auto"}
+      >
+        {props.showLabelWhileLoading ? (
+          <View style={styles.iconSlot}>
+            {loading ? (
+              <LoadingIndicator size={14} color={ink} decorative />
+            ) : (
+              leadingIcon
+            )}
+          </View>
+        ) : (
+          leadingIcon
+        )}
+        <Text
           style={[
-            styles.content,
-            size === "pill" && styles.pillContent,
-            props.wrapLabel && styles.wrappingContent,
+            styles.text,
+            size === "pill" && styles.textPill,
+            styles.wrappingText,
+            { color: ink },
           ]}
         >
-          {loading ? (
-            <ActivityIndicator color={ink} size="small" />
-          ) : props.icon ? (
-            <Ionicons name={props.icon} size={iconSize.trailing} color={ink} />
-          ) : null}
-          <Text
-            style={[
-              styles.text,
-              size === "pill" && styles.textPill,
-              styles.wrappingText,
-              { color: ink },
-            ]}
-          >
-            {label}
-          </Text>
-        </View>
-      )}
+          {label}
+        </Text>
+        {props.showLabelWhileLoading && !props.icon ? <View style={styles.iconSlot} /> : null}
+      </View>
+      {replacingLabel ? (
+        <LoadingIndicator style={StyleSheet.absoluteFill} color={ink} decorative />
+      ) : null}
     </Pressable>
   );
 }
@@ -208,6 +222,8 @@ const styles = StyleSheet.create({
   },
   pillContent: { paddingVertical: 4 },
   wrappingContent: { paddingVertical: 12 },
+  hiddenContent: { opacity: 0 },
+  iconSlot: { width: iconSize.trailing, minHeight: iconSize.trailing, justifyContent: "center" },
   wrappingText: { flexShrink: 1, minWidth: 0, textAlign: "center" },
   text: { ...typography.labelBold },
   // 13px sansSemi — the size list-row CTAs used before this component existed.

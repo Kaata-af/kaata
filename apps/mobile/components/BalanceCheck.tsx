@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { balanceCheckCopy, compareBalances, parseBalanceInput } from "../lib/balance-check";
 import { readBalanceCheck, type BalanceCheckRow } from "../lib/balance-check-data";
 import { colors } from "../lib/colors";
@@ -15,6 +15,7 @@ import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { SheetSurface } from "./SheetSurface";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 function amountText(minor: bigint, currency: string) {
   const abs = minor < 0n ? -minor : minor;
@@ -166,7 +167,7 @@ export function BalanceCheck({
             contentContainerStyle={s.body}
           >
             {result === undefined ? (
-              <ActivityIndicator />
+              <LoadingIndicator />
             ) : !result?.rows.length ? (
               <Text style={[s.hint, dir]}>{c.unavailable}</Text>
             ) : (

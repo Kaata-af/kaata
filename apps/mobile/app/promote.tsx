@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -12,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../components/LoadingIndicator";
 import { Button } from "../components/Button";
 import { FormField } from "../components/FormField";
 import { ScreenHeader } from "../components/SettingsScreen";
@@ -233,7 +233,7 @@ export default function PromoteScreen() {
               <Button label={t("common.tryAgain")} onPress={() => void load()} />
             </>
           ) : (
-            <ActivityIndicator color={colors.textEmphasis} />
+            <LoadingIndicator color={colors.textEmphasis} />
           )}
         </View>
       ) : draft.receipt ? (

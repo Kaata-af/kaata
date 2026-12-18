@@ -154,7 +154,7 @@ export function SectionGap() {
 // --------------------------------------------------------------------------
 // NavRow — the workhorse list item. Icon left, label + optional hint
 // middle, optional trailing element right (chevron, string status,
-// ActivityIndicator, or any ReactNode). Hairline divider under every
+// LoadingIndicator, or any ReactNode). Hairline divider under every
 // row except `isLast`. Variants:
 //   - emphasis: label and icon bump to textEmphasis + sansSemi
 //   - bold: label upgrades to sansSemi (same color)

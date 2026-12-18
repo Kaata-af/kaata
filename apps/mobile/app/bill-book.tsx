@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   FlatList,
   Keyboard,
   Pressable,
@@ -21,6 +20,7 @@ import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
 import type { DockScroll } from "../components/HomeTabBar";
+import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { NEW_BILL_CLEARANCE, NewBillButton } from "../components/NewBillButton";
 import { OptionSheet } from "../components/OptionSheet";
 import { ScreenHeader } from "../components/SettingsScreen";
@@ -111,7 +111,7 @@ export default function BillBookScreen() {
               }
             />
           ) : (
-            <ActivityIndicator color={colors.textDefault} style={s.flex} />
+            <LoadingSkeleton variant="books" style={s.flex} />
           )}
         </>
       )}
@@ -143,8 +143,7 @@ export function BillBookSection({
         }
       />
     );
-  if (!book.ready || !book.vaultId)
-    return <ActivityIndicator style={s.flex} color={colors.textDefault} />;
+  if (!book.ready || !book.vaultId) return <LoadingSkeleton variant="books" style={s.flex} />;
   return (
     <BillBook
       book={book}

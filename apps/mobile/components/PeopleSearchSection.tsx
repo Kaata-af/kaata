@@ -1,11 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
 import { t } from "../lib/i18n";
 import { type DiscoveredPerson, usePeopleSearch } from "../lib/people-search";
 import { discoveredPersonId } from "../lib/people-connections";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
+import { LoadingIndicator } from "./LoadingIndicator";
 import { PublicPersonAvatar } from "./PublicPersonAvatar";
 
 /** Continues the existing results list; it has no separate search field or navigation. */
@@ -51,7 +52,7 @@ export function PeopleSearchSection(props: {
       <Text style={[styles.title, textDir(rtl), trackingSafe(rtl)]}>{t("peopleSearch.title")}</Text>
       {search.loading ? (
         <View style={[styles.status, rowDir(rtl)]} accessibilityLiveRegion="polite">
-          <ActivityIndicator size="small" color={colors.textSubtle} />
+          <LoadingIndicator size="small" color={colors.textSubtle} decorative />
           <Text style={[styles.hint, textDir(rtl)]}>{t("peopleSearch.loading")}</Text>
         </View>
       ) : search.error ? (

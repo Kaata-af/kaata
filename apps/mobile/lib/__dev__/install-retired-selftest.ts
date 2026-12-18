@@ -33,6 +33,7 @@ import { readFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import ts from "typescript";
 import { standardPrimary } from "../primary-theme";
+import { mockLoadingComponent } from "./ui-fixture";
 
 type Auth = typeof import("../auth");
 type Api = typeof import("../api");
@@ -68,6 +69,9 @@ function load<T>(path: string, mocks: Record<string, unknown>): T {
   }).outputText;
   const exports: Record<string, unknown> = {};
   new Function("require", "exports", compiled)((name: string) => {
+    const native = mocks["react-native"] as { ActivityIndicator?: unknown } | undefined;
+    const loading = mockLoadingComponent(name, native?.ActivityIndicator);
+    if (loading) return loading;
     assert.ok(name in mocks, `unexpected dependency of ${path}: ${name}`);
     return mocks[name];
   }, exports);

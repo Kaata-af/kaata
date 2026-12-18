@@ -42,7 +42,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -54,6 +53,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ScreenLoading } from "../../components/ScreenLoading";
@@ -899,7 +899,7 @@ export default function TabJoinScreen() {
       <SafeAreaView style={styles.container} edges={MODAL_EDGES}>
         <ScreenHeader title={title} onBack={null} isRTL={isRTL} />
         <View style={styles.fillCenter}>
-          <ActivityIndicator color={colors.textDefault} />
+          <LoadingIndicator color={colors.textDefault} />
         </View>
       </SafeAreaView>
     );
@@ -1041,7 +1041,7 @@ export default function TabJoinScreen() {
                             </Text>
                           </View>
                           {switching === v.id ? (
-                            <ActivityIndicator size="small" color={colors.textSubtle} />
+                            <LoadingIndicator size="small" color={colors.textSubtle} />
                           ) : sw ? (
                             // One LTR run: two Latin codes around an arrow
                             // reorder inside Dari prose unless isolated as
@@ -1090,7 +1090,7 @@ export default function TabJoinScreen() {
           style={({ pressed }) => [styles.permRow, rowDir(isRTL), pressed && styles.rowPressed]}
         >
           {contactsBusy ? (
-            <ActivityIndicator size="small" color={colors.textSubtle} />
+            <LoadingIndicator size="small" color={colors.textSubtle} />
           ) : (
             <Ionicons name="people-outline" size={icon.row} color={colors.textSubtle} />
           )}
@@ -1318,7 +1318,7 @@ export default function TabJoinScreen() {
             <View>
               {facts === null || plan === null ? (
                 <View style={styles.fillCenter}>
-                  <ActivityIndicator color={colors.textDefault} />
+                  <LoadingIndicator color={colors.textDefault} />
                 </View>
               ) : plan.matching.length === 0 ? (
                 renderCurrencyPlan(plan)
@@ -1507,7 +1507,7 @@ export default function TabJoinScreen() {
                       </View>
                       {contactRows === null ? (
                         <View style={styles.centered}>
-                          <ActivityIndicator color={colors.textDefault} />
+                          <LoadingIndicator color={colors.textDefault} />
                         </View>
                       ) : sections.length === 0 ? (
                         dQuery.trim() ? (

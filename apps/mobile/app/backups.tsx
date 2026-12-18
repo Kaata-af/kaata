@@ -2,7 +2,6 @@ import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-route
 import * as Network from "expo-network";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ActivityIndicator,
   AppState,
   BackHandler,
   Platform,
@@ -12,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../components/LoadingIndicator";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NavRow, ScreenHeader, SectionGap, SectionHeader } from "../components/SettingsScreen";
@@ -438,7 +438,7 @@ export default function BackupsScreen() {
             </Text>
           ) : null}
           {!view && !restoreOnly ? (
-            <ActivityIndicator color={colors.textSubtle} style={styles.inset} />
+            <LoadingIndicator color={colors.textSubtle} style={styles.inset} />
           ) : null}
           {readFailed ? (
             <View style={styles.block}>
@@ -575,7 +575,7 @@ export default function BackupsScreen() {
                 hintLines={0}
                 accessibilityHint={t("backups.saveFileHint")}
                 trailing={
-                  busy === "saveFile" ? <ActivityIndicator color={colors.textSubtle} /> : undefined
+                  busy === "saveFile" ? <LoadingIndicator color={colors.textSubtle} /> : undefined
                 }
                 onPress={() => void saveFile()}
                 disabled={locked}
@@ -600,7 +600,7 @@ export default function BackupsScreen() {
             <Text style={[styles.hint, styles.inset, textDir(rtl)]}>{t("backups.ownedScope")}</Text>
           ) : null}
           {(restoreOnly ? busy === "find" || busy === "restoreCloud" : busy === "restoreFile") ? (
-            <ActivityIndicator color={colors.textSubtle} style={styles.inset} />
+            <LoadingIndicator color={colors.textSubtle} style={styles.inset} />
           ) : null}
           {!restoreOnly && currentNotice?.destination === undefined ? statusMessage : null}
           {!restoreOnly ? (

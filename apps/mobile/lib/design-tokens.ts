@@ -92,7 +92,7 @@
  *   3. Trailing (optional):
  *      - chevron-forward (Ionicons, 18px, textMuted) for navigation
  *      - Switch for boolean toggles
- *      - ActivityIndicator for in-flight async
+ *      - LoadingIndicator for in-flight actions
  *      - Short string status (fonts.sansRegular 13px, textMuted)
  *
  * IdentityRow (hero variant — signed-in user, current vault, etc.)

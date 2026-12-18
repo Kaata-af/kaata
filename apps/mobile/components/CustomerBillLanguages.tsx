@@ -1,7 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Keyboard,
   Platform,
   Pressable,
@@ -27,6 +26,7 @@ import { FormField } from "./FormField";
 import { SheetKeyboardAvoidingView, SheetFlatList, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { NavRow, ScreenHeader } from "./SettingsScreen";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 const choices = ["default", "fa", "ps", "en", "ask"] as const;
 
@@ -156,7 +156,7 @@ export function CustomerBillLanguages(props: {
               <Button label={t("common.retry")} onPress={() => setReload((count) => count + 1)} />
             </View>
           ) : !customers ? (
-            <ActivityIndicator style={styles.info} accessibilityLabel={t("common.loading")} />
+            <LoadingIndicator style={styles.info} accessibilityLabel={t("common.loading")} />
           ) : customers.length === 0 ? (
             <Text style={[styles.info, textDir(rtl)]}>{t("home.empty.title")}</Text>
           ) : (
@@ -227,7 +227,7 @@ export function CustomerBillLanguages(props: {
                     ) : null}
                   </View>
                   {key === saving ? (
-                    <ActivityIndicator size="small" />
+                    <LoadingIndicator size="small" />
                   ) : checked ? (
                     <Ionicons name="checkmark" size={22} color={primary.color} />
                   ) : null}

@@ -21,8 +21,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, FlatList, StyleSheet, Text, View } from "react-native";
+import { FlatList, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { ScreenHeader } from "../../components/SettingsScreen";
@@ -115,7 +116,7 @@ export default function RemovedPeopleScreen() {
           backLabel={t("common.back")}
         />
         <View style={styles.fillCenter}>
-          <ActivityIndicator color={colors.textDefault} />
+          <LoadingIndicator color={colors.textDefault} />
         </View>
       </SafeAreaView>
     );

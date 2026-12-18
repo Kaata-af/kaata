@@ -33,7 +33,6 @@ function fixture(os: "ios" | "android", locale: "en" | "fa" | "ps") {
     Image: "Image",
     Text: "Text",
     Pressable: "Pressable",
-    ActivityIndicator: "Spinner",
     ScrollView: "ScrollView",
     Platform: platform,
     BackHandler: { addEventListener: () => ({ remove() {} }) },
@@ -52,6 +51,7 @@ function fixture(os: "ios" | "android", locale: "en" | "fa" | "ps") {
     "@expo/vector-icons": { Ionicons: "Icon" },
     "../lib/colors": { colors },
     "../lib/tokens": tokens,
+    "./LoadingIndicator": { LoadingIndicator: "LoadingIndicator" },
   });
   const hooks = uiHooks();
   let state = {
@@ -312,7 +312,10 @@ for (const os of ["ios", "android"] as const)
     assert.equal(action.props.disabled, true);
     assert.deepEqual(action.props.accessibilityState, { disabled: true, busy: true });
     assert.equal(action.props.accessibilityLabel, label);
-    assert.ok(nodes(action).some((node) => node.type === "Spinner"));
+    assert.equal(
+      nodes(action).find((node) => node.type === "LoadingIndicator")?.props.decorative,
+      true,
+    );
     const caption = nodes(action).find((node) => node.type === "Text")!;
     assert.equal(words(caption), label, "Busy lock actions retain their explanatory label");
     assert.equal(
@@ -321,12 +324,20 @@ for (const os of ["ios", "android"] as const)
       "Opt-in action label wraps instead of clipping",
     );
     assert.notEqual(caption.props.allowFontScaling, false);
-    action = f.Button({ label, onPress: () => pressed++, loading: true });
-    assert.ok(nodes(action).some((node) => node.type === "Spinner"));
+    action = f.Button({ label, onPress: () => pressed++, loading: true, wrapLabel: true });
+    const indicator = nodes(action).find((node) => node.type === "LoadingIndicator")!;
+    assert.equal(indicator.props.decorative, true);
+    assert.equal(flattenStyle(indicator.props.style).position, "absolute");
+    const measuredLabel = nodes(action).find((node) => node.props.accessibilityElementsHidden)!;
+    assert.equal(words(measuredLabel), label);
+    assert.equal(flattenStyle(measuredLabel.props.style).opacity, 0);
+    assert.equal(measuredLabel.props.importantForAccessibility, "no-hide-descendants");
+    const wrappedIdle = f.Button({ label, onPress: () => pressed++, wrapLabel: true });
+    const idleLabel = nodes(wrappedIdle).find((node) => node.type === "View")!;
     assert.equal(
-      nodes(action).filter((node) => node.type === "Text").length,
-      0,
-      "Existing buttons retain spinner-only loading by default",
+      flattenStyle(measuredLabel.props.style).paddingVertical,
+      flattenStyle(idleLabel.props.style).paddingVertical,
+      "Busy actions keep the idle label's wrapping and spacing",
     );
     action = f.Button({ label, onPress: () => pressed++ });
     const defaultCaption = nodes(action).find((node) => node.type === "Text")!;

@@ -1,14 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  FlatList,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { FlatList, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import type { AllKaataScope, AllKaataSearchResult } from "../lib/all-kaata-search";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
@@ -20,6 +12,8 @@ import { useAllKaataSearch } from "../lib/use-all-kaata-search";
 import { Button } from "./Button";
 import { EmptyState } from "./EmptyState";
 import { InitialAvatar } from "./InitialAvatar";
+import { LoadingIndicator } from "./LoadingIndicator";
+import { LoadingSkeleton } from "./LoadingSkeleton";
 import { useToast } from "./Toast";
 
 const labels = {
@@ -131,7 +125,7 @@ export function AllKaataResults({
       keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
       ListEmptyComponent={
         loading ? (
-          <ActivityIndicator style={s.loading} color={colors.textDefault} />
+          <LoadingSkeleton variant="list" style={s.loading} />
         ) : failed ? (
           <EmptyState
             isRTL={rtl}
@@ -178,7 +172,7 @@ export function AllKaataResults({
               {reference}
             </Text>
             {pending === item.key ? (
-              <ActivityIndicator size="small" color={colors.textDefault} />
+              <LoadingIndicator size={16} />
             ) : (
               <Ionicons
                 name={rtl ? "chevron-back" : "chevron-forward"}
@@ -213,7 +207,7 @@ const s = StyleSheet.create({
   choice: { ...typography.label, flexShrink: 1, color: colors.textDefault },
   bright: { color: colors.textInverted },
   list: { flex: 1 },
-  loading: { marginVertical: space.xxl },
+  loading: { marginHorizontal: -space.lg },
   content: { paddingHorizontal: space.lg, paddingBottom: space.xxl },
   result: {
     alignItems: "center",

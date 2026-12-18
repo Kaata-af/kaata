@@ -19,7 +19,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   FlatList,
   Pressable,
   RefreshControl,
@@ -28,6 +27,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { ScreenLoading } from "../../components/ScreenLoading";
@@ -390,7 +390,7 @@ export default function VaultAuditLogScreen() {
           ListFooterComponent={
             loadingMore ? (
               <View style={styles.footerLoading}>
-                <ActivityIndicator color={colors.textDefault} />
+                <LoadingIndicator color={colors.textDefault} />
               </View>
             ) : !hasMore && entries.length > 0 ? (
               <Text style={styles.endText}>{t("auditLog.endOfHistory")}</Text>

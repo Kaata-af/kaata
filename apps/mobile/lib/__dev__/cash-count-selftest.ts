@@ -264,7 +264,7 @@ async function checkPage(locale: keyof typeof cashCopy) {
     return nodes(tree).filter((n) => n.props.testID?.startsWith("cash-action-"));
   };
   assert.equal(view(null).length, 0);
-  assert.ok(nodes(hooks.tree).some((n) => n.type === "ActivityIndicator"));
+  assert.equal(nodes(hooks.tree).find((n) => n.type === "LoadingSkeleton")?.props.variant, "books");
   assert.equal(view({ ...book, currency: "" }).length, 0);
   assert.ok(nodes(hooks.tree).some((n) => n.props.title === c.noCurrency));
   const list = () => nodes(hooks.tree).find((n) => n.type === "FlatList")!.props;

@@ -24,7 +24,7 @@ import { tallyScrollTarget } from "../tally-viewport";
 import { compareTallyReviews } from "../tally-review-feedback";
 import { entryTypeFor } from "../tabs/direction";
 import { standardPrimary } from "../primary-theme";
-import { compileUI, deferred } from "./ui-fixture";
+import { compileUI, deferred, mockLoadingComponent } from "./ui-fixture";
 import { ExportScopeError } from "../export/options";
 
 const { summarizeSelectionEntries } = compileUI("../selection-summary", {
@@ -825,6 +825,8 @@ new Function(
   }).outputText,
 )(
   (name: string) => {
+    const loading = mockLoadingComponent(name, native.ActivityIndicator);
+    if (loading) return loading;
     assert.ok(name in mocks, name);
     return mocks[name];
   },
@@ -5329,6 +5331,13 @@ async function exportScopeFeedbackTests() {
 }
 
 async function main() {
+  fixture();
+  render();
+  assert.equal(find("LoadingSkeleton")?.props.variant, "ledger");
+  assert.ok(nodes(tree).some((node) => node.props.accessibilityLabel === "common.back"));
+  await flush();
+  assert.equal(find("LoadingSkeleton"), undefined);
+
   await exportScopeFeedbackTests();
   for (const notePlatform of ["ios", "android"])
     for (const direction of [false, true]) {

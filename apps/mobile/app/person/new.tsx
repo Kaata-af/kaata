@@ -11,7 +11,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  ActivityIndicator,
   AppState,
   Keyboard,
   KeyboardAvoidingView,
@@ -24,6 +23,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { CountryPickerSheet } from "../../components/CountryPickerSheet";
 import { EmptyState } from "../../components/EmptyState";
@@ -626,7 +626,7 @@ export default function PersonAddOrFindScreen() {
     if (people === null) {
       return (
         <View style={styles.centered}>
-          <ActivityIndicator color={colors.textDefault} />
+          <LoadingIndicator color={colors.textDefault} />
         </View>
       );
     }
@@ -671,7 +671,7 @@ export default function PersonAddOrFindScreen() {
           style={({ pressed }) => [styles.permRow, rowDir(isRTL), pressed && styles.rowPressed]}
         >
           {contactsBusy ? (
-            <ActivityIndicator size="small" color={colors.textSubtle} />
+            <LoadingIndicator size="small" color={colors.textSubtle} />
           ) : (
             <Ionicons name="people-outline" size={icon.row} color={colors.textSubtle} />
           )}
@@ -761,7 +761,7 @@ export default function PersonAddOrFindScreen() {
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         {requestedAdd && !caps.resolved ? (
-          <ActivityIndicator style={styles.centered} color={colors.textDefault} />
+          <LoadingIndicator style={styles.centered} color={colors.textDefault} />
         ) : !canCreate ? (
           <View style={[styles.form, styles.findForm]}>
             <TextInput
@@ -970,7 +970,7 @@ export default function PersonAddOrFindScreen() {
                   loadFailed ? (
                     <Button label={t("common.retry")} onPress={reload} />
                   ) : (
-                    <ActivityIndicator color={colors.textDefault} />
+                    <LoadingIndicator color={colors.textDefault} />
                   )
                 ) : null}
                 {saveError ? (

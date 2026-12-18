@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import ts from "typescript";
 import { standardPrimary } from "../primary-theme";
-import { compileUI, flattenStyle } from "./ui-fixture";
+import { compileUI, flattenStyle, mockLoadingComponent } from "./ui-fixture";
 
 let slots: any[] = [],
   cursor = 0,
@@ -159,6 +159,8 @@ new Function(
     },
   }).outputText,
 )((k: string) => {
+  const loading = mockLoadingComponent(k, mocks["react-native"].ActivityIndicator);
+  if (loading) return loading;
   assert.ok(k in mocks, k);
   if (k === "react") return { ...mocks.react, useEffect: (run: () => void) => run() };
   return mocks[k];

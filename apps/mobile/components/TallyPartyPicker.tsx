@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
+import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { captureCurrentSession } from "../lib/auth";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
@@ -28,6 +28,7 @@ import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetSurface } from "./SheetSurface";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 type Props = {
   vault: string;
@@ -131,7 +132,7 @@ export function TallyPartyPicker({
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={billBookCopy[locale].chooseAccount} isRTL={rtl} onBack={close} />
         {!result ? (
-          <ActivityIndicator style={s.content} color={colors.textDefault} />
+          <LoadingIndicator style={s.content} color={colors.textDefault} />
         ) : !list ? (
           <View style={s.header}>
             <Text style={[s.hint, dir]} accessibilityLiveRegion="polite">

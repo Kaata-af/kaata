@@ -1,11 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import type { ReactNode } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { t } from "../lib/i18n";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 // One visual language for setup and its optional sign-in/recovery branches.
 // The screen owns safe areas and keyboard handling; these are only UI pieces.
@@ -111,9 +112,10 @@ export function OnboardingAction({
       ]}
     >
       {loading ? (
-        <ActivityIndicator
+        <LoadingIndicator
           size="small"
           color={foreground}
+          decorative
           style={[styles.spinner, isRTL ? { right: 16 } : { left: 16 }]}
         />
       ) : null}

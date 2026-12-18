@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { getSessionAccountIdSync, onAccountIdentityChanged } from "../lib/db-tx";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -19,6 +19,7 @@ import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { TallyAttachment } from "./TallyAttachment";
 import { TallyMediaPicker, useMediaFilePicker } from "./TallyMediaPicker";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 // Keep picker files out of the bill payload, even when the extra controls are
 // collapsed. A successful sale already has its own copy inside the DB.
@@ -128,7 +129,7 @@ function Saved({
     };
   }, []);
   if (!target) return null;
-  if (saved.loading) return <ActivityIndicator color={colors.textSubtle} />;
+  if (saved.loading) return <LoadingIndicator color={colors.textSubtle} />;
   if (!access?.items.length) return null;
   const local = access.items.some((item) => !!item.local);
   const blocked = access.items.some((item) => item.local === "blocked");
@@ -163,7 +164,7 @@ function Saved({
         <Ionicons name="attach" color={colors.textDefault} size={20} />
         <Text style={[s.label, textDir(rtl)]}>{label}</Text>
         {working ? (
-          <ActivityIndicator />
+          <LoadingIndicator />
         ) : (
           <Ionicons
             name={expanded ? "chevron-up" : "chevron-down"}

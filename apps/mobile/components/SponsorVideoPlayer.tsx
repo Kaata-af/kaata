@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   AppState,
   Linking,
   Pressable,
@@ -21,6 +20,7 @@ import { recordSponsorEvent } from "../lib/sponsor-analytics";
 import type { SponsorSlide } from "../lib/sponsor-placement";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { ProtectedModal } from "./ProtectedModal";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 function canPlay() {
   return AppState.currentState === "active" && !getAppLockPrivacy();
@@ -209,8 +209,7 @@ export function SponsorVideoPlayer({
             />
           )}
           {(status === "loading" || status === "idle") && (
-            <ActivityIndicator
-              pointerEvents="none"
+            <LoadingIndicator
               style={StyleSheet.absoluteFill}
               color={colors.textInverted}
               accessibilityLabel={t("common.loading")}

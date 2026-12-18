@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, usePreventRemove, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -13,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../components/LoadingIndicator";
 import { Button } from "../components/Button";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { colors } from "../lib/colors";
@@ -175,7 +175,7 @@ export default function GroupMembersScreen() {
           contentContainerStyle={styles.body}
         >
           {!state.loaded || (people === null && !loadFailed) ? (
-            <ActivityIndicator color={colors.textDefault} />
+            <LoadingIndicator color={colors.textDefault} />
           ) : state.failed || loadFailed ? (
             <Text style={[styles.error, textDir(isRTL)]}>{t("home.loadFailed")}</Text>
           ) : !inScope || !group ? (

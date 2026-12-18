@@ -1,16 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  AppState,
-  FlatList,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { AppState, FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { billNumber } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { normalize } from "../lib/search";
@@ -46,6 +37,8 @@ import { CurrencySelector } from "./CurrencySelector";
 import { EmptyState } from "./EmptyState";
 import { FlowComparison } from "./FlowComparison";
 import type { DockScroll } from "./HomeTabBar";
+import { LoadingIndicator } from "./LoadingIndicator";
+import { LoadingSkeleton } from "./LoadingSkeleton";
 import { OptionSheet } from "./OptionSheet";
 import { SheetFlatList } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
@@ -99,7 +92,7 @@ function CashEditor({
         {denied || book.loadingError ? (
           <Text style={[s.note, textDir(rtl)]}>{denied ? tx.unavailable : tx.failed}</Text>
         ) : (
-          <ActivityIndicator color={colors.textDefault} />
+          <LoadingIndicator />
         )}
         <Button variant="secondary" label={t("common.cancel")} onPress={() => close()} />
       </View>
@@ -331,7 +324,7 @@ export function CashBookPage({ bottomClearance, dockScroll, book, onEditorChange
             }
           />
         ) : (
-          <ActivityIndicator color={colors.textDefault} style={s.grow} />
+          <LoadingSkeleton variant="books" style={s.grow} />
         )}
       </View>
     );

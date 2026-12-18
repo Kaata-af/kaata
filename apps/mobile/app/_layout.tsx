@@ -23,7 +23,6 @@ import * as SplashScreen from "expo-splash-screen";
 import { setStatusBarStyle, StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ActivityIndicator,
   AppState,
   Linking,
   Platform,
@@ -36,6 +35,7 @@ import {
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { initialWindowMetrics, SafeAreaProvider } from "react-native-safe-area-context";
 import { AutoSync } from "../components/AutoSync";
+import { LoadingIndicator } from "../components/LoadingIndicator";
 import { InitialRouteRedirect } from "../components/InitialRouteRedirect";
 import { TabSync } from "../components/TabSync";
 import { ReminderCoordinator } from "../components/ReminderCoordinator";
@@ -1150,7 +1150,7 @@ function BootSplash() {
       <StatusBar style="light" />
       <Text style={bootSplashStyles.wordmark}>{t("brand.wordmark")}</Text>
       <View style={bootSplashStyles.spacer} />
-      <ActivityIndicator color={colors.textInverted} />
+      <LoadingIndicator color={colors.textInverted} />
       {showCopy ? (
         <>
           <View style={bootSplashStyles.spacer} />
@@ -1539,7 +1539,7 @@ function DbCorruptPrompt({ details, onRecovered }: { details: string; onRecovere
         <View style={migrationStyles.spacer} />
 
         {probe === null ? (
-          <ActivityIndicator color={colors.textMuted} />
+          <LoadingIndicator color={colors.textMuted} />
         ) : (
           <>
             {hasBackup && (
@@ -1557,7 +1557,7 @@ function DbCorruptPrompt({ details, onRecovered }: { details: string; onRecovere
                   ]}
                 >
                   {working === "local" ? (
-                    <ActivityIndicator color={colors.textInverted} />
+                    <LoadingIndicator color={colors.textInverted} />
                   ) : (
                     <Text style={migrationStyles.buttonText}>{b("restoreLocal")}</Text>
                   )}
@@ -1579,7 +1579,7 @@ function DbCorruptPrompt({ details, onRecovered }: { details: string; onRecovere
                   ]}
                 >
                   {working === "account" ? (
-                    <ActivityIndicator
+                    <LoadingIndicator
                       color={hasBackup ? colors.textDefault : colors.textInverted}
                     />
                   ) : (

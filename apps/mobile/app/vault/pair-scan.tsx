@@ -22,8 +22,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Linking, StyleSheet, Text, View } from "react-native";
+import { Linking, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { useToast } from "../../components/Toast";
@@ -438,7 +439,7 @@ export default function VaultPairScanScreen() {
 
       {step.kind === "connecting" ? (
         <View style={styles.body}>
-          <ActivityIndicator color={colors.textEmphasis} size="large" />
+          <LoadingIndicator color={colors.textEmphasis} size="large" />
           <Text style={[styles.bodyText, { marginTop: 16, textAlign: "center" }]}>
             {t("vaultPairScan.joining", { name: step.payload.vault_name })}
           </Text>

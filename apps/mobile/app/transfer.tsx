@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   AppState,
   BackHandler,
   FlatList,
@@ -17,6 +16,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../components/LoadingIndicator";
 import { BalanceCardGlass } from "../components/BalanceCardGlass";
 import { Button } from "../components/Button";
 import { CalendarDayPicker } from "../components/CalendarDayPicker";
@@ -505,7 +505,7 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
               action={<Button label={t("common.retry")} onPress={load} />}
             />
           ) : (
-            <ActivityIndicator style={s.grow} color={colors.textDefault} />
+            <LoadingIndicator style={s.grow} color={colors.textDefault} />
           )
         ) : book.accounts.length < 2 ? (
           <EmptyState

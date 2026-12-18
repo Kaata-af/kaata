@@ -21,7 +21,6 @@ import type { TextInputInstance } from "react-native";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -32,6 +31,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../components/LoadingIndicator";
 import { Button } from "../components/Button";
 import { FormField, LTR_INPUT } from "../components/FormField";
 import { PasswordField } from "../components/PasswordField";
@@ -324,7 +324,7 @@ export default function AccountPasswordScreen() {
         ]}
       >
         {spinning ? (
-          <ActivityIndicator color={colors.textSubtle} />
+          <LoadingIndicator color={colors.textSubtle} />
         ) : (
           <Text style={styles.linkText}>{label}</Text>
         )}
@@ -380,7 +380,7 @@ export default function AccountPasswordScreen() {
         <Button label={t("common.retry")} onPress={() => void load()} variant="secondary" />
       </>
     ) : (
-      <ActivityIndicator color={colors.textSubtle} style={styles.loading} />
+      <LoadingIndicator color={colors.textSubtle} style={styles.loading} />
     );
   } else if (mode === "change") {
     content = (

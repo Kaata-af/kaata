@@ -80,6 +80,95 @@ const shared = {
   },
 };
 
+{
+  const hooks = uiHooks(),
+    native = nativeMotion();
+  let reduced = true;
+  let decorative = false;
+  const { LoadingIndicator } = compileUI("../../components/LoadingIndicator", {
+    ...shared,
+    react: hooks.react,
+    "react-native": {
+      Animated: native.Animated,
+      Easing: { linear: "linear" },
+      StyleSheet: { create: (value: any) => value },
+      View: "View",
+    },
+    "../lib/i18n": { t: (key: string) => key },
+    "../lib/reduced-motion": { useReducedMotion: () => reduced },
+  });
+  const render = () => hooks.render(() => LoadingIndicator({ decorative, color: "test-color" }));
+  const dots = () => nodes(hooks.tree).filter((node) => node.type === "AnimatedView");
+  render();
+  assert.equal(native.motions.length, 0);
+  assert.equal(dots().length, 3);
+  assert.ok(dots().every((dot) => dot.props.style.transform === undefined));
+  assert.ok(dots().every((dot) => dot.props.style.backgroundColor === "test-color"));
+  assert.equal(hooks.tree.props.accessibilityRole, "progressbar");
+  assert.equal(hooks.tree.props.accessibilityLabel, "common.loading");
+  reduced = false;
+  decorative = true;
+  render();
+  const loop = native.motions.at(-1)!;
+  assert.equal(loop.kind, "loop");
+  assert.equal(loop.started, true);
+  assert.equal(loop.children[0].options.useNativeDriver, true);
+  assert.equal(loop.children[0].options.isInteraction, false);
+  assert.equal(native.values.length, 1, "The dots share one animation clock");
+  assert.equal(hooks.tree.props.pointerEvents, "none");
+  assert.equal(hooks.tree.props.importantForAccessibility, "no-hide-descendants");
+  reduced = true;
+  render();
+  assert.equal(loop.stopped, true);
+  assert.ok(dots().every((dot) => typeof dot.props.style.opacity === "number"));
+  reduced = false;
+  render();
+  const resumed = native.motions.at(-1)!;
+  assert.notEqual(resumed, loop);
+  assert.equal(resumed.started, true);
+  hooks.unmount();
+  assert.equal(resumed.stopped, true);
+}
+
+{
+  const hooks = uiHooks();
+  const native = nativeMotion();
+  let reduced = false;
+  const { LoadingSkeleton } = compileUI("../../components/LoadingSkeleton", {
+    ...shared,
+    react: hooks.react,
+    "react-native": {
+      Animated: native.Animated,
+      Easing: { ease: "ease", inOut: (easing: string) => easing },
+      StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 },
+      View: "View",
+    },
+    "../lib/i18n": { t: (key: string) => key },
+    "../lib/reduced-motion": { useReducedMotion: () => reduced },
+    "../lib/tokens": { radius: {}, space: {} },
+  });
+  const render = () => hooks.render(() => LoadingSkeleton({ variant: "ledger" }));
+  render();
+  assert.equal(native.motions.filter((motion) => motion.kind === "loop").length, 1);
+  assert.equal(native.motions[0].options.useNativeDriver, true);
+  assert.equal(native.motions[0].options.isInteraction, false);
+  assert.equal(hooks.tree.props.accessibilityRole, "progressbar");
+  assert.equal(hooks.tree.props.accessibilityLabel, "common.loading");
+  assert.equal(hooks.tree.props.pointerEvents, "none");
+  const loop = native.motions.at(-1)!;
+  assert.equal(loop.started, true);
+  reduced = true;
+  render();
+  assert.equal(loop.stopped, true);
+  assert.equal(flattenStyle(hooks.tree.props.children.props.style).opacity, 1);
+  reduced = false;
+  render();
+  const resumed = native.motions.at(-1)!;
+  assert.notEqual(resumed, loop);
+  hooks.unmount();
+  assert.equal(resumed.stopped, true);
+}
+
 // Validation remains visible without a shake; changing the OS preference during
 // a shake settles it without replaying the error when normal motion returns.
 {

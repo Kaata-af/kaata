@@ -10,7 +10,6 @@ import {
 } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import {
-  ActivityIndicator,
   Animated,
   AppState,
   BackHandler,
@@ -25,6 +24,8 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
+import { LoadingSkeleton } from "../../components/LoadingSkeleton";
 import { TallyDateFilterSheet } from "../../components/TallyDateFilterSheet";
 import { BottomSheet } from "../../components/BottomSheet";
 import { ExportSheet } from "../../components/ExportSheet";
@@ -3001,7 +3002,7 @@ export default function PersonDetailScreen() {
 
   const changingCurrency = flowHistory != null && flowHistory.scope !== flowScope;
   if (!person || changingCurrency) {
-    // Pre-load: spinner. Post-load null (stale id, person archived remotely
+    // Pre-load: ledger placeholders. Post-load null (stale id, person archived remotely
     // via mesh): say so — and in both cases keep a working back button.
     // The old empty <View /> here was a dead end with no escape on iOS.
     return (
@@ -3021,18 +3022,16 @@ export default function PersonDetailScreen() {
             />
           </Pressable>
         </View>
-        <View style={styles.fillCenter}>
-          {loaded && !changingCurrency ? (
-            // Distinguish "this person doesn't exist" from "the read
-            // failed" — telling a shopkeeper a real person was not found
-            // on a transient storage error is a false data-loss signal.
+        {loaded && !changingCurrency ? (
+          // Use different copy for a failed read and a missing contact.
+          <View style={styles.fillCenter}>
             <Text style={styles.notFoundText}>
               {loadFailed ? t("home.loadFailed") : t("personAdd.personNotFound")}
             </Text>
-          ) : (
-            <ActivityIndicator color={colors.textDefault} />
-          )}
-        </View>
+          </View>
+        ) : (
+          <LoadingSkeleton variant="ledger" />
+        )}
       </SafeAreaView>
     );
   }
@@ -3471,7 +3470,7 @@ export default function PersonDetailScreen() {
                 style={({ pressed }) => [styles.headerShare, pressed && { opacity: 0.5 }]}
               >
                 {pinging ? (
-                  <ActivityIndicator size="small" color={primary.color} />
+                  <LoadingIndicator size="small" color={primary.color} />
                 ) : (
                   <Ionicons name="logo-whatsapp" size={icon.header} color={primary.color} />
                 )}

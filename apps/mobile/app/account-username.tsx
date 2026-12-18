@@ -7,7 +7,6 @@ import type { TextInputInstance } from "react-native";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -17,6 +16,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../components/LoadingIndicator";
 import { Button } from "../components/Button";
 import { FormField, LTR_INPUT } from "../components/FormField";
 import { ScreenHeader } from "../components/SettingsScreen";
@@ -148,7 +148,7 @@ export default function AccountUsernameScreen() {
         <Button label={t("common.retry")} onPress={() => void load()} variant="secondary" />
       </>
     ) : (
-      <ActivityIndicator color={colors.textSubtle} style={styles.loading} />
+      <LoadingIndicator color={colors.textSubtle} style={styles.loading} />
     );
   } else {
     content = (

@@ -3,7 +3,6 @@ import { Camera, CameraView, type BarcodeSettings } from "expo-camera";
 import { useIsFocused } from "expo-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   AppState,
   Keyboard,
   Pressable,
@@ -22,6 +21,7 @@ import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetSurface } from "./SheetSurface";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 const settings: BarcodeSettings = {
   barcodeTypes: ["ean13", "ean8", "upc_a", "upc_e", "code128"],
@@ -111,7 +111,7 @@ export function ProductBarcodeScanner({
         style={({ pressed }) => [s.button, (disabled || pressed) && s.dim]}
       >
         {scan?.phase === "asking" ? (
-          <ActivityIndicator color={colors.textEmphasis} />
+          <LoadingIndicator color={colors.textEmphasis} />
         ) : (
           <Ionicons name="barcode-outline" size={24} color={colors.textEmphasis} />
         )}

@@ -1,8 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../../components/LoadingIndicator";
 import { Button } from "../../../components/Button";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { ScreenHeader } from "../../../components/SettingsScreen";
@@ -138,7 +139,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
       }
     }
   }
-  if (!catalog) return <ActivityIndicator style={styles.loader} />;
+  if (!catalog) return <LoadingIndicator style={styles.loader} />;
   return (
     <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
       <View style={[styles.line, rowDir(rtl)]}>

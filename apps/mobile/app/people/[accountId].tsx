@@ -1,7 +1,8 @@
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import * as Network from "expo-network";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, AppState, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AppState, ScrollView, StyleSheet, Text, View } from "react-native";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ProfileIdentity, profileStyles } from "../../components/ProfileIdentity";
@@ -269,7 +270,7 @@ export default function PeopleProfileScreen() {
           </View>
         ) : !profile || !view?.session ? (
           <View style={[profileStyles.group, styles.message]} accessibilityLiveRegion="polite">
-            <ActivityIndicator color={colors.textSubtle} />
+            <LoadingIndicator color={colors.textSubtle} />
             <Text style={[styles.hint, textDir(rtl)]}>{t("peopleProfile.loading")}</Text>
           </View>
         ) : (

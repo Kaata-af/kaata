@@ -3,7 +3,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -14,6 +13,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../components/LoadingIndicator";
 import { BottomSheet } from "../components/BottomSheet";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -145,7 +145,7 @@ export default function GroupsScreen() {
             <Text style={[styles.error, textDir(isRTL)]}>{t("home.loadFailed")}</Text>
           ) : null}
           {!loaded ? (
-            <ActivityIndicator color={colors.textDefault} />
+            <LoadingIndicator color={colors.textDefault} />
           ) : inScope ? (
             groups.map((group) => (
               <View key={group.id} style={[styles.groupRow, rowDir(isRTL)]}>

@@ -25,10 +25,11 @@
 // load: the title and back chevron are painted before the content resolves and
 // do not move when it does.
 
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ScreenHeader } from "./SettingsScreen";
+import { LoadingSkeleton } from "./LoadingSkeleton";
 import { colors } from "../lib/colors";
 import { typography } from "../lib/tokens";
 
@@ -40,7 +41,7 @@ export function ScreenLoading(props: {
   onBack: (() => void) | null;
   isRTL: boolean;
   /**
-   * When set, render this instead of the spinner — the resolved-but-empty
+   * When set, render this instead of the loading placeholder — the resolved-but-empty
    * case (not found, load failed). Distinguishing the two matters: telling a
    * shopkeeper a real contact "was not found" on a transient storage error is
    * a false data-loss signal, which is why callers pass different copy for
@@ -57,13 +58,13 @@ export function ScreenLoading(props: {
   return (
     <SafeAreaView style={styles.root} edges={props.edges ?? ["top"]}>
       <ScreenHeader title={props.title} onBack={props.onBack} isRTL={props.isRTL} />
-      <View style={styles.fill}>
-        {props.message ? (
+      {props.message ? (
+        <View style={styles.fill}>
           <Text style={styles.message}>{props.message}</Text>
-        ) : (
-          <ActivityIndicator color={colors.textDefault} />
-        )}
-      </View>
+        </View>
+      ) : (
+        <LoadingSkeleton />
+      )}
     </SafeAreaView>
   );
 }

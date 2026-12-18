@@ -21,7 +21,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -32,6 +31,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { ExportSheet } from "../../components/ExportSheet";
 import { BillMessageEditor } from "../../components/BillMessageEditor";
 import { CustomerBillLanguages } from "../../components/CustomerBillLanguages";
@@ -1289,7 +1289,7 @@ export default function VaultSettingsScreen() {
             onPress={() => setExportSheetVisible(true)}
             isRTL={isRTL}
             disabled={busy !== null}
-            trailing={busy === "export" ? <ActivityIndicator size="small" /> : undefined}
+            trailing={busy === "export" ? <LoadingIndicator size="small" /> : undefined}
             isLast
           />
 
@@ -1349,7 +1349,7 @@ export default function VaultSettingsScreen() {
                   isRTL={isRTL}
                   disabled={busy !== null}
                   danger
-                  trailing={busy === "archive" ? <ActivityIndicator size="small" /> : undefined}
+                  trailing={busy === "archive" ? <LoadingIndicator size="small" /> : undefined}
                   isLast
                 />
               ) : (
@@ -1359,7 +1359,7 @@ export default function VaultSettingsScreen() {
                   onPress={onUnarchive}
                   isRTL={isRTL}
                   disabled={busy !== null}
-                  trailing={busy === "archive" ? <ActivityIndicator size="small" /> : undefined}
+                  trailing={busy === "archive" ? <LoadingIndicator size="small" /> : undefined}
                   isLast
                 />
               )}
@@ -1374,7 +1374,7 @@ export default function VaultSettingsScreen() {
                 isRTL={isRTL}
                 disabled={busy !== null}
                 danger
-                trailing={busy === "leave" ? <ActivityIndicator size="small" /> : undefined}
+                trailing={busy === "leave" ? <LoadingIndicator size="small" /> : undefined}
                 isLast
               />
             </>

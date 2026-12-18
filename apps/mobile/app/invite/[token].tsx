@@ -30,8 +30,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, AppState, StyleSheet, Text, View } from "react-native";
+import { AppState, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { useToast } from "../../components/Toast";
@@ -697,7 +698,7 @@ export default function InviteAcceptScreen() {
       <View style={styles.body}>
         {stage === "loading" ? (
           <View style={styles.fillCenter}>
-            <ActivityIndicator color={colors.textDefault} />
+            <LoadingIndicator color={colors.textDefault} />
           </View>
         ) : null}
 
@@ -779,7 +780,7 @@ export default function InviteAcceptScreen() {
 
         {stage === "accepting" ? (
           <View style={styles.fillCenter}>
-            <ActivityIndicator color={colors.textDefault} />
+            <LoadingIndicator color={colors.textDefault} />
             <View style={{ height: 12 }} />
             <Text style={[styles.body2, textDir(isRTL)]}>{t("inviteAccept.joining")}</Text>
           </View>

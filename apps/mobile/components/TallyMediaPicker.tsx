@@ -6,7 +6,6 @@ import { usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   AppState,
   Image,
   Keyboard,
@@ -41,6 +40,7 @@ import {
   type CaptureFailure,
 } from "../lib/tally-media-capture";
 import { radius, typography } from "../lib/tokens";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 function copy(en: string, fa: string, ps: string) {
   return getLocale() === "fa" ? fa : getLocale() === "ps" ? ps : en;
@@ -240,7 +240,7 @@ function Recorder({
         {time(state.durationMillis / 1000)} / {time(maxRecordingSeconds)}
       </Text>
       {!ready ? (
-        <ActivityIndicator color={colors.textDefault} />
+        <LoadingIndicator color={colors.textDefault} />
       ) : (
         <Action
           icon="stop"
@@ -353,7 +353,7 @@ function VoicePreview({ uri }: { uri: string }) {
       style={[s.audio, rowDir(rtl)]}
     >
       {loading ? (
-        <ActivityIndicator color={colors.textDefault} />
+        <LoadingIndicator color={colors.textDefault} />
       ) : (
         <Ionicons name={status?.playing ? "pause" : "play"} color={colors.textDefault} size={19} />
       )}
@@ -549,7 +549,7 @@ function PdfPreview({ uri }: { uri: string }) {
       style={[s.audio, rowDir(rtl)]}
     >
       {busy ? (
-        <ActivityIndicator color={colors.textDefault} />
+        <LoadingIndicator color={colors.textDefault} />
       ) : (
         <Ionicons name="document-text-outline" color={colors.textDefault} size={19} />
       )}
@@ -758,7 +758,7 @@ function MediaControls(props: PickerProps & { filePicker: FilePicker }) {
         <Recorder audio={recording} onDone={recorded} />
       ) : !pro.active ? (
         !pro.ready ? (
-          <ActivityIndicator color={colors.gold} />
+          <LoadingIndicator color={colors.gold} />
         ) : (
           <GoldFeatureButton
             icon="attach"
@@ -807,7 +807,7 @@ function MediaControls(props: PickerProps & { filePicker: FilePicker }) {
           )}
         </View>
       )}
-      {busy && !recording && <ActivityIndicator color={colors.textDefault} />}
+      {busy && !recording && <LoadingIndicator color={colors.textDefault} />}
       {error && (
         <View style={[s.row, rowDir(rtl)]}>
           <Text accessibilityRole="alert" style={[s.error, textDir(rtl)]}>

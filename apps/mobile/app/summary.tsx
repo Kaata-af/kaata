@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  ActivityIndicator,
   FlatList,
   Pressable,
   StyleSheet,
@@ -15,6 +14,7 @@ import { FlowComparison } from "../components/FlowComparison";
 import { Button } from "../components/Button";
 import { CurrencySelector } from "../components/CurrencySelector";
 import { EmptyState } from "../components/EmptyState";
+import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import type { DockScroll } from "../components/HomeTabBar";
 import { OptionSheet } from "../components/OptionSheet";
 import { ScreenHeader } from "../components/SettingsScreen";
@@ -191,7 +191,7 @@ export function DashboardPage({
           }
         />
       );
-    if (!data || !report) return <ActivityIndicator color={colors.textDefault} style={s.flex} />;
+    if (!data || !report) return <LoadingSkeleton variant="dashboard" />;
     const unit = data.currency;
     const inActive = !combined && selected?.id === active;
     const bill = billBookCopy[locale];
@@ -318,7 +318,7 @@ export function DashboardPage({
           ) : null}
         </View>
         {pendingSwitch ? (
-          <ActivityIndicator color={colors.textDefault} style={s.gap} />
+          <LoadingSkeleton variant="dashboard" />
         ) : (
           <>
             {(missing || data.stale || refreshing) && (

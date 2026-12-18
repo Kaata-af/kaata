@@ -3,7 +3,6 @@ import Constants from "expo-constants";
 import { type Href, Stack, useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   BackHandler,
   Keyboard,
   KeyboardAvoidingView,
@@ -15,6 +14,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { GoogleGIcon } from "../../components/GoogleGIcon";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmailAuthFlow } from "../../components/EmailAuthFlow";
@@ -589,7 +589,7 @@ export function AuthScreen({
           ]}
         >
           {busy === "reset" ? (
-            <ActivityIndicator color={colors.danger} />
+            <LoadingIndicator color={colors.danger} />
           ) : (
             <Text style={styles.resetButtonText}>{t("account.retired.reset")}</Text>
           )}
@@ -637,7 +637,7 @@ export function AuthScreen({
             >
               <View style={styles.cardIcon}>
                 {spinning ? (
-                  <ActivityIndicator color={isGoogle ? colors.textEmphasis : colors.textInverted} />
+                  <LoadingIndicator color={isGoogle ? colors.textEmphasis : colors.textInverted} />
                 ) : isGoogle ? (
                   <GoogleGIcon size={20} />
                 ) : (
@@ -724,7 +724,7 @@ export function AuthScreen({
           >
             <View style={styles.cardIcon}>
               {busy === "offline" ? (
-                <ActivityIndicator color={colors.textEmphasis} />
+                <LoadingIndicator color={colors.textEmphasis} />
               ) : (
                 <NinjaIcon size={30} />
               )}
@@ -814,7 +814,7 @@ export function AuthScreen({
                 onCanStepBackChange={setEmailCanGoBack}
               />
             ) : (
-              <ActivityIndicator color={primary.color} />
+              <LoadingIndicator color={primary.color} />
             )
           ) : (
             providerChoices

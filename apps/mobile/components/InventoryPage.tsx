@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  ActivityIndicator,
   FlatList,
   Keyboard,
   Platform,
@@ -32,6 +31,7 @@ import {
   units,
   type Inventory,
 } from "./InventoryControls";
+import { LoadingSkeleton } from "./LoadingSkeleton";
 import { FLOATING_ADD_CLEARANCE, FloatingAddButton } from "./NewBillButton";
 import { SheetFlatList, SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { useDraftDismissal } from "./useDraftDismissal";
@@ -98,7 +98,7 @@ export function InventoryPage(props: InventoryPageProps) {
     return (
       <View style={s.page}>
         {props.header}
-        <ActivityIndicator style={s.grow} color={colors.textDefault} />
+        <LoadingSkeleton variant="books" style={s.grow} />
       </View>
     );
   // Signed-in Free owners can still open real inventory their team has saved.
@@ -152,7 +152,7 @@ function InventoryBook({
           </View>
         </SearchKeyboardFrame>
       ) : (
-        <ActivityIndicator style={s.grow} color={colors.textDefault} />
+        <LoadingSkeleton variant="books" style={s.grow} />
       )}
     </View>
   );

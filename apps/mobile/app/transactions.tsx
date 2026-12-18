@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   AppState,
   FlatList,
   Keyboard,
@@ -21,6 +20,7 @@ import { Button } from "../components/Button";
 import { CurrencySelector } from "../components/CurrencySelector";
 import { EmptyState } from "../components/EmptyState";
 import type { DockScroll } from "../components/HomeTabBar";
+import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { FLOATING_ADD_CLEARANCE, FloatingAddButton } from "../components/NewBillButton";
 import { OptionSheet } from "../components/OptionSheet";
 import { ScreenHeader } from "../components/SettingsScreen";
@@ -105,7 +105,7 @@ export function TransactionSection({
             }
           />
         ) : (
-          <ActivityIndicator color={colors.textDefault} style={s.grow} />
+          <LoadingSkeleton variant="books" style={s.grow} />
         )}
       </View>
     );
@@ -278,7 +278,7 @@ function TransactionList({
             action={<Button label={t("common.retry")} onPress={refresh} />}
           />
         ) : (
-          <ActivityIndicator style={s.grow} />
+          <LoadingSkeleton variant="books" style={s.grow} />
         )}
       </View>
     );

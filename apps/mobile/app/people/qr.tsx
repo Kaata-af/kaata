@@ -3,7 +3,6 @@ import * as Network from "expo-network";
 import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ActivityIndicator,
   AppState,
   Linking,
   ScrollView,
@@ -13,6 +12,7 @@ import {
   View,
 } from "react-native";
 import QRCode from "react-native-qrcode-svg";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { PeopleScreen } from "../../components/PeopleScreen";
 import { ScreenHeader } from "../../components/SettingsScreen";
@@ -126,7 +126,7 @@ function MyPeopleQr({ accountId, rtl }: { accountId: string; rtl: boolean }) {
   }, [accountId, attempt, code]);
 
   if (!code) return <QrMessage rtl={rtl}>{t("peopleQr.loadFailed")}</QrMessage>;
-  if (status === "loading") return <ActivityIndicator color={colors.textEmphasis} />;
+  if (status === "loading") return <LoadingIndicator color={colors.textEmphasis} />;
   if (status === "hidden") return <QrMessage rtl={rtl}>{t("peopleQr.hidden")}</QrMessage>;
   if (status === "failed")
     return (
@@ -204,7 +204,7 @@ function PeopleQrScanner({ accountId, rtl }: { accountId: string; rtl: boolean }
         />
       </View>
     );
-  if (!permission) return <ActivityIndicator color={colors.textEmphasis} />;
+  if (!permission) return <LoadingIndicator color={colors.textEmphasis} />;
   if (!permission.granted)
     return (
       <View style={styles.panel}>

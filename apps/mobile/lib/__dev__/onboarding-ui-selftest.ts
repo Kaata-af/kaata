@@ -14,7 +14,6 @@ const phone = compileUI("../phone", {
 }) as typeof import("../phone");
 
 const native = {
-  ActivityIndicator: "Spinner",
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   Text: "Text",
@@ -55,6 +54,7 @@ function presentation(rtl: boolean) {
       "../lib/direction": direction,
       "../lib/i18n": i18n,
       "../lib/tokens": tokens,
+      "./LoadingIndicator": { LoadingIndicator: "LoadingIndicator" },
     }),
   };
 }
@@ -97,8 +97,15 @@ function controls() {
         assert.equal(action.props.disabled, loading);
         assert.equal(action.props.accessibilityState.disabled, loading);
         const label = nodes(action).find((node) => node.type === "Text")!;
+        const indicator = nodes(action).find((node) => node.type === "LoadingIndicator");
         assert.equal(label.props.children, "Continue", "Loading retains the label and its height");
         assert.equal(label.props.numberOfLines, undefined, "Long translations can wrap");
+        if (loading) {
+          assert.equal(indicator?.props.decorative, true);
+          const style = flattenStyle(indicator?.props.style);
+          assert.equal(style.position, "absolute");
+          assert.equal(style[rtl ? "right" : "left"], 16);
+        } else assert.equal(indicator, undefined);
         if (variant !== "ghost") {
           assert.notEqual(flattenStyle(label.props.style).color, actionStyle.backgroundColor);
         }

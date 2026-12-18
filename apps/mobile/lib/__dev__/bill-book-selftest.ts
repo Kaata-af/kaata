@@ -1191,7 +1191,8 @@ function embeddedBillsTest() {
   const denied = screenTest({}, dock);
   denied.book.ready = false;
   denied.render();
-  assert.ok(denied.get("Spinner") && !denied.get("FlatList"));
+  assert.equal(denied.get("LoadingSkeleton")?.variant, "books");
+  assert.ok(!denied.get("FlatList"));
   denied.book.loadingError = true;
   denied.render();
   assert.equal(denied.get("EmptyState")!.title, transactionCopy[locale].failed);
@@ -1493,7 +1494,8 @@ async function inventoryNavigationTest() {
   };
 
   free.render();
-  assert.ok(free.find("Spinner") && !free.find("FlatList") && !free.add());
+  assert.equal(free.find("LoadingSkeleton")?.variant, "books");
+  assert.ok(!free.find("FlatList") && !free.add());
   assert.equal(reads, 0);
   gold.ready = true;
   free.render();

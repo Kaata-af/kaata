@@ -1,10 +1,11 @@
 import { getLocales } from "expo-localization";
 import { Redirect, type Href } from "expo-router";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
 import { colors } from "../../lib/colors";
 import { getAppMeta, getLocalSelf } from "../../lib/db";
 import { parseOnboardingStep, pickInitialRoute } from "../../lib/onboarding-route";
+import { LoadingIndicator } from "../../components/LoadingIndicator";
 
 // `/onboarding` (no trailing path) used to be the single-step name form.
 // Now it's a directory of {language, calendar, auth, profile, kaata, ...} screens.
@@ -51,7 +52,7 @@ export default function OnboardingIndex() {
   if (target) return <Redirect href={target} />;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bgWarm, justifyContent: "center" }}>
-      <ActivityIndicator color={colors.textSubtle} />
+      <LoadingIndicator color={colors.textSubtle} />
     </View>
   );
 }

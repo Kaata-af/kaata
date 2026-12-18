@@ -1,7 +1,6 @@
 import type { TextInputInstance } from "react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Keyboard,
   Pressable,
   StyleSheet,
@@ -44,6 +43,7 @@ import { FormField, LTR_INPUT } from "./FormField";
 import { GoogleGIcon } from "./GoogleGIcon";
 import { OnboardingAction, OnboardingIntro } from "./Onboarding";
 import { PasswordField } from "./PasswordField";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 // Kaata's own sign-in: email + password (docs/kaata-accounts.md §7). Rendered by
 // AuthScreen (app/onboarding/auth.tsx) INSIDE its KeyboardAvoidingView +
@@ -497,7 +497,7 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
           disabled && !spinning && { opacity: 0.5 },
         ]}
       >
-        {spinning ? <ActivityIndicator color={colors.textSubtle} /> : null}
+        {spinning ? <LoadingIndicator color={colors.textSubtle} /> : null}
         <Text style={[styles.linkText, textDir(isRTL)]}>{label}</Text>
       </Pressable>
     );

@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRef } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
@@ -9,6 +9,7 @@ import type { DiscoveredPerson } from "../lib/people-search";
 import { normalize, scoreMatch } from "../lib/search";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
 import { useFriends } from "../lib/use-friends";
+import { LoadingIndicator } from "./LoadingIndicator";
 import { PublicPersonAvatar } from "./PublicPersonAvatar";
 
 export function HomeFriendsSection(props: {
@@ -98,7 +99,7 @@ export function HomeFriendsSection(props: {
       ) : null}
       {!people.length && !friends.loaded && friends.loading ? (
         <View style={[styles.status, rowDir(rtl)]} accessibilityLiveRegion="polite">
-          <ActivityIndicator size="small" color={colors.textSubtle} />
+          <LoadingIndicator size="small" color={colors.textSubtle} decorative />
           <Text style={[styles.hint, textDir(rtl)]}>{t("friends.loading")}</Text>
         </View>
       ) : !people.length && friends.offline && !friends.loaded ? (

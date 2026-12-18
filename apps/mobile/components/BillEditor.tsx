@@ -1,15 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Keyboard,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import {
   addBillProduct,
   availableBillProducts,
@@ -66,6 +58,8 @@ import { CalendarDayPicker } from "./CalendarDayPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
+import { LoadingIndicator } from "./LoadingIndicator";
+import { LoadingSkeleton } from "./LoadingSkeleton";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
@@ -340,7 +334,7 @@ export function BillEditor({
           error ? (
             <Text style={[s.message, dir]}>{error}</Text>
           ) : (
-            <ActivityIndicator style={s.flex} />
+            <LoadingSkeleton variant="list" style={s.flex} />
           )
         ) : !draft.currency ? (
           <Text style={[s.message, dir]}>{c.invalidCurrency}</Text>
@@ -476,7 +470,7 @@ export function BillEditor({
                     onPress={() => setRevision((n) => n + 1)}
                   />
                 ) : (
-                  <ActivityIndicator color={colors.textDefault} />
+                  <LoadingIndicator size="small" />
                 ))}
               {legacy && <Text style={[s.hint, dir]}>{c.legacy}</Text>}
               {original?.posting?.deferred && <Text style={[s.hint, dir]}>{c.deferred}</Text>}
@@ -494,9 +488,9 @@ export function BillEditor({
                     ? proCopy().stockRequired
                     : inventory.ready && !inventory.canUse
                       ? stock.readOnly
-                    : stockBaseline?.length
-                      ? c.stockCorrection
-                      : c.stockHint}
+                      : stockBaseline?.length
+                        ? c.stockCorrection
+                        : c.stockHint}
                 </Text>
               )}
               {draft.items.map((item, index) => {

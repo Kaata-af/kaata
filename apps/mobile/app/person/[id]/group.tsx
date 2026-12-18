@@ -1,8 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, usePreventRemove, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LoadingIndicator } from "../../../components/LoadingIndicator";
 import { Button } from "../../../components/Button";
 import { ScreenHeader } from "../../../components/SettingsScreen";
 import { assignCustomerGroups } from "../../../lib/customer-groups";
@@ -103,7 +104,7 @@ export default function PersonGroupScreen() {
       <ScrollView contentContainerStyle={styles.body}>
         <Text style={[styles.hint, textDir(isRTL)]}>{t("groups.personHelp")}</Text>
         {!state.loaded ? (
-          <ActivityIndicator color={colors.textDefault} />
+          <LoadingIndicator color={colors.textDefault} />
         ) : state.failed ? (
           <Text style={[styles.error, textDir(isRTL)]}>{t("home.loadFailed")}</Text>
         ) : !found ? (
@@ -153,7 +154,7 @@ export default function PersonGroupScreen() {
             </Pressable>
           ))
         )}
-        {busy ? <ActivityIndicator color={colors.textDefault} /> : null}
+        {busy ? <LoadingIndicator color={colors.textDefault} /> : null}
         {inScope && error ? <Text style={[styles.error, textDir(isRTL)]}>{error}</Text> : null}
         {canManage ? (
           <View style={styles.manage}>

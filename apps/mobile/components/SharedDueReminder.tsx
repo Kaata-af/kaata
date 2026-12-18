@@ -1,6 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { hasCurrencyChoice } from "../lib/currency";
 import { getSessionAccountIdSync } from "../lib/db-tx";
@@ -18,6 +18,7 @@ import { CurrencySelector } from "./CurrencySelector";
 import { ReminderEditor } from "./ReminderEditor";
 import { SharedDueNotificationNotice } from "./SharedDueNotificationNotice";
 import { useToast } from "./Toast";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 function tomorrowMorning() {
   const date = new Date();
@@ -195,7 +196,7 @@ export function SharedDueReminder({
         error ? (
           <Button variant="secondary" label={t("inbox.retry")} onPress={reload} />
         ) : (
-          <ActivityIndicator color={colors.textDefault} />
+          <LoadingIndicator color={colors.textDefault} />
         )
       ) : draft && !draftChanged ? (
         <ReminderEditor

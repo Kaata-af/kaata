@@ -1,7 +1,6 @@
 import type { ComponentProps } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,6 +18,7 @@ import { t } from "../lib/i18n";
 import { lift, radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import type { SelectionFinancialSummary } from "../lib/selection-summary";
 import type { CurrencySelectionSummary } from "../lib/multi-currency-view";
+import { LoadingIndicator } from "./LoadingIndicator";
 
 export type SelectionAction = {
   key: string;
@@ -143,7 +143,7 @@ export function SelectionToolbar({
           <Ionicons name="close" size={20} color={colors.textEmphasis} />
         </Pressable>
         <View style={[styles.selection, rowDir(isRTL)]}>
-          {busy ? <ActivityIndicator size="small" color={primary.color} /> : null}
+          {busy ? <LoadingIndicator size="small" color={primary.color} /> : null}
           <Text accessibilityLiveRegion="polite" style={[styles.count, textDir(isRTL)]}>
             {t("selection.count", { count })}
           </Text>
