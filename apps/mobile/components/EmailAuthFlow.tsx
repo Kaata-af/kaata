@@ -1,5 +1,4 @@
 import type { TextInputInstance } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -16,6 +15,7 @@ import {
   countdownText,
   emailProblem,
   isGmailAddress,
+  newPasswordHint,
   newPasswordProblem,
   normalizeCodeInput,
   normalizeEmailInput,
@@ -44,7 +44,6 @@ import { FormField, LTR_INPUT } from "./FormField";
 import { GoogleGIcon } from "./GoogleGIcon";
 import { OnboardingAction, OnboardingIntro } from "./Onboarding";
 import { PasswordField } from "./PasswordField";
-import { PasswordRules } from "./PasswordRules";
 
 // Kaata's own sign-in: email + password (docs/kaata-accounts.md §7). Rendered by
 // AuthScreen (app/onboarding/auth.tsx) INSIDE its KeyboardAvoidingView +
@@ -529,27 +528,29 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
 
   function newPasswordField(label: Key, onSubmit: () => void) {
     return (
-      <>
-        <PasswordField
-          ref={newPasswordRef}
-          onFocus={onFocus(newPasswordRef)}
-          onBlur={onBlur(newPasswordRef)}
-          label={t(label)}
-          value={newPassword}
-          onChangeText={(s) => {
-            setNewPassword(s);
-            clearError("newPassword");
-          }}
-          autoComplete="new-password"
-          textContentType="newPassword"
-          editable={!disabled}
-          style={styles.input}
-          returnKeyType="go"
-          onSubmitEditing={onSubmit}
-          error={errors.newPassword ?? null}
-        />
-        <PasswordRules value={newPassword} isRTL={isRTL} />
-      </>
+      <PasswordField
+        ref={newPasswordRef}
+        onFocus={onFocus(newPasswordRef)}
+        onBlur={onBlur(newPasswordRef)}
+        label={t(label)}
+        value={newPassword}
+        onChangeText={(s) => {
+          setNewPassword(s);
+          clearError("newPassword");
+        }}
+        autoComplete="new-password"
+        textContentType="newPassword"
+        editable={!disabled}
+        style={styles.input}
+        returnKeyType="go"
+        onSubmitEditing={onSubmit}
+        hint={
+          step === "code" && !newPassword
+            ? t("auth.email.code.passwordAgain")
+            : newPasswordHint(newPassword)
+        }
+        error={errors.newPassword ?? null}
+      />
     );
   }
 
@@ -656,17 +657,6 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
     );
   }
 
-  // Directly above a NEW password: the one thing a Gmail user must not do is
-  // type their Google password here.
-  function newPasswordHelper(text: Key) {
-    return (
-      <View style={[styles.helperRow, rowDir(isRTL)]}>
-        <Ionicons name="key-outline" size={16} color={colors.textEmphasis} />
-        <Text style={[styles.helper, textDir(isRTL)]}>{t(text)}</Text>
-      </View>
-    );
-  }
-
   // ---- steps ----
 
   if (step === "signin") {
@@ -731,7 +721,6 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
         {link(t("auth.email.toSignIn"), () => switchTo("signin"))}
         {emailField(submitSignUp, true)}
         {gmailShortcut(email)}
-        {newPasswordHelper("auth.email.newPassword.helper")}
         {newPasswordField("auth.email.newPassword", submitSignUp)}
         {messages()}
         {submitButton("auth.email.sendCode", submitSignUp)}
@@ -747,12 +736,7 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
             account" email, not a code: the way in is right here. */}
         {link(t("auth.email.toSignIn"), signInInstead)}
         {codeField(submitCode, askPassword)}
-        {askPassword ? (
-          <>
-            {newPasswordHelper("auth.email.code.passwordAgain")}
-            {newPasswordField("auth.email.newPassword", submitCode)}
-          </>
-        ) : null}
+        {askPassword ? newPasswordField("auth.email.newPassword", submitCode) : null}
         {messages()}
         {submitButton("auth.email.code.submit", submitCode)}
         {resendControls()}
@@ -794,22 +778,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: fonts.sansRegular,
     color: colors.textSubtle,
-    lineHeight: sansLineHeight(13, 19),
-  },
-  helperRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-    marginBottom: 10,
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: colors.bgMuted,
-  },
-  helper: {
-    flex: 1,
-    fontSize: 13,
-    fontFamily: fonts.sansMedium,
-    color: colors.textEmphasis,
     lineHeight: sansLineHeight(13, 19),
   },
   gmail: {

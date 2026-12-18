@@ -4,8 +4,7 @@ const en = {
   signInTitle: "Sign in with email",
   signInBody: "Use the email or username and password of your Kaata account.",
   signupTitle: "Create a Kaata account",
-  signupBody:
-    "Choose a new password for Kaata, separate from your email password. We’ll email you a six-digit code to confirm your address.",
+  signupBody: "We’ll email you a six-digit code to confirm your address.",
   codeTitle: "Check your email",
   codeBody: "Enter the code sent to",
   signupCodeHelp:
@@ -36,9 +35,14 @@ const en = {
   resendIn: "Send a new code in {seconds} seconds",
   tryAgainIn: "Try again in {seconds} seconds",
   wait: "Please wait…",
-  passwordHint:
-    "Use 8–128 characters, without spaces at the start or end. Avoid common passwords and repeated or sequential patterns. If using only numbers, use at least 12 digits.",
-  passwordAgain: "Enter the same new Kaata password to finish.",
+  passwordHint: "Use at least 8 characters.",
+  passwordUnique: "Use this password only for Kaata.",
+  passwordDigits: "Add a word or use at least 12 digits.",
+  passwordLong: "Use at most 128 characters.",
+  passwordSpaces: "Remove spaces at the start or end.",
+  passwordPattern: "Avoid repeating characters or sequences like 123456.",
+  passwordCommon: "That password is too common. Try several unrelated words.",
+  passwordPersonal: "Leave out your email, username and phone number.",
   codeHint:
     "Codes expire after 15 minutes. If nothing arrives after a minute, check your Spam folder.",
   required: "Complete the required fields.",
@@ -48,7 +52,7 @@ const en = {
   invalidEmail: "Enter a valid email address, like name@example.com.",
   relayEmail: "Apple’s hidden relay address can’t be used here. Enter your own email address.",
   invalidCode: "That code isn’t right or has expired. Check the latest email or send a new code.",
-  weakPassword: "Choose a stronger password that follows the rules below.",
+  weakPassword: "Try a longer password with a few unrelated words.",
   accountExists: "This email already has a Kaata account. Sign in instead.",
   emailUnavailable: "Email codes can’t be sent right now. Use Google or Apple, or try again later.",
   rateLimit: "Too many attempts. Please wait and try again.",
@@ -68,8 +72,7 @@ const fa: EmailAuthCopy = {
   signInTitle: "ورود با ایمیل",
   signInBody: "ایمیل یا نام کاربری و رمز حساب کاتای خود را بنویسید.",
   signupTitle: "ساخت حساب کاتا",
-  signupBody:
-    "برای کاتا یک رمز نو بسازید، جدا از رمز ایمیل‌تان. برای تأیید آدرس، یک کود ۶ رقمی به ایمیل شما می‌فرستیم.",
+  signupBody: "برای تأیید آدرس، یک کود ۶ رقمی به ایمیل شما می‌فرستیم.",
   codeTitle: "ایمیل خود را بررسی کنید",
   codeBody: "کود فرستاده‌شده به این آدرس را بنویسید:",
   signupCodeHelp: "اگر این آدرس از قبل حساب کاتا داشته باشد، ایمیل توضیح می‌دهد چطور وارد شوید.",
@@ -97,9 +100,14 @@ const fa: EmailAuthCopy = {
   resend: "فرستادن کود نو",
   resendIn: "فرستادن کود نو پس از {seconds} ثانیه",
   wait: "لطفاً منتظر بمانید…",
-  passwordHint:
-    "از ۸ تا ۱۲۸ نویسه استفاده کنید، بدون فاصله در آغاز یا پایان. از رمزهای رایج و الگوهای تکراری یا پشت‌سرهم خودداری کنید. اگر رمز فقط عدد است، دست‌کم ۱۲ رقم بنویسید.",
-  passwordAgain: "برای تکمیل، همان رمز نو کاتا را دوباره بنویسید.",
+  passwordHint: "دست‌کم ۸ حرف، عدد یا نشانه بنویسید.",
+  passwordUnique: "این رمز را فقط برای کاتا استفاده کنید.",
+  passwordDigits: "یک کلمه اضافه کنید یا دست‌کم ۱۲ رقم بنویسید.",
+  passwordLong: "بیشتر از ۱۲۸ نویسه ننویسید.",
+  passwordSpaces: "فاصله‌های اول و آخر رمز را بردارید.",
+  passwordPattern: "از تکرار یک حرف یا ترتیب‌های ساده مانند ۱۲۳۴۵۶ خودداری کنید.",
+  passwordCommon: "این رمز بسیار رایج است. چند کلمۀ بی‌ربط به هم را امتحان کنید.",
+  passwordPersonal: "ایمیل، نام کاربری و شمارۀ تلفون‌تان را در رمز ننویسید.",
   codeHint:
     "کود پس از ۱۵ دقیقه منقضی می‌شود. اگر پس از یک دقیقه چیزی نرسید، پوشۀ اسپم را بررسی کنید.",
   required: "خانه‌های ضروری را پُر کنید.",
@@ -109,7 +117,7 @@ const fa: EmailAuthCopy = {
   invalidEmail: "یک آدرس ایمیل درست، مانند name@example.com، بنویسید.",
   relayEmail: "آدرس پنهان اپل را نمی‌توان اینجا استفاده کرد. ایمیل خودتان را بنویسید.",
   invalidCode: "کود درست نیست یا منقضی شده است. آخرین ایمیل را بررسی کنید یا کود نو بفرستید.",
-  weakPassword: "یک رمز قوی‌تر مطابق رهنمای زیر انتخاب کنید.",
+  weakPassword: "با چند کلمۀ بی‌ربط به هم، رمز طولانی‌تری بسازید.",
   accountExists: "این ایمیل از قبل حساب کاتا دارد. وارد شوید.",
   emailUnavailable:
     "فعلاً فرستادن کود ایمیل ممکن نیست. از گوگل یا اپل استفاده کنید یا بعداً دوباره کوشش کنید.",
@@ -128,8 +136,7 @@ const ps: EmailAuthCopy = {
   signInTitle: "د برېښنالیک له لارې ننوتل",
   signInBody: "د خپل کاتا حساب برېښنالیک یا کارن نوم او پټنوم ولیکئ.",
   signupTitle: "د کاتا حساب جوړ کړئ",
-  signupBody:
-    "د کاتا لپاره نوی پټنوم جوړ کړئ، د خپل برېښنالیک له پټنومه جلا. د پتې د تایید لپاره به شپږ رقمي کوډ درولېږو.",
+  signupBody: "د پتې د تایید لپاره به شپږ رقمي کوډ درولېږو.",
   codeTitle: "خپل برېښنالیک وګورئ",
   codeBody: "دې پتې ته لېږل شوی کوډ ولیکئ:",
   signupCodeHelp: "که دا پته له مخکې د کاتا حساب ولري، برېښنالیک به درته ووایي چې څنګه ننوځئ.",
@@ -156,9 +163,14 @@ const ps: EmailAuthCopy = {
   resend: "نوی کوډ ولېږئ",
   resendIn: "له {seconds} ثانیو وروسته نوی کوډ ولېږئ",
   wait: "لږ انتظار وکړئ…",
-  passwordHint:
-    "له ۸ تر ۱۲۸ تورو او نښو وکاروئ، په پیل یا پای کې تشه مه پرېږدئ. عام پټنومونه او تکراري یا پرله‌پسې بڼې مه کاروئ. که یوازې شمېرې کاروئ، لږ تر لږه ۱۲ رقمونه ولیکئ.",
-  passwordAgain: "د بشپړولو لپاره هماغه د کاتا نوی پټنوم بیا ولیکئ.",
+  passwordHint: "لږ تر لږه ۸ توري، شمېرې یا نښې ولیکئ.",
+  passwordUnique: "دا پټنوم یوازې د کاتا لپاره وکاروئ.",
+  passwordDigits: "یوه کلمه ورزیاته کړئ یا لږ تر لږه ۱۲ شمېرې ولیکئ.",
+  passwordLong: "له ۱۲۸ تورو څخه ډېر مه لیکئ.",
+  passwordSpaces: "د پټنوم په پیل او پای کې تشې لرې کړئ.",
+  passwordPattern: "تکراري توري او د ۱۲۳۴۵۶ په څېر پرله‌پسې شمېرې مه کاروئ.",
+  passwordCommon: "دا پټنوم ډېر عام دی. څو بې‌اړیکې کلمې وکاروئ.",
+  passwordPersonal: "خپل برېښنالیک، کارن نوم او د ټیلیفون شمېره په پټنوم کې مه لیکئ.",
   codeHint:
     "کوډ له ۱۵ دقیقو وروسته پای ته رسېږي. که له یوې دقیقې وروسته څه در ونه رسېدل، سپم پوښۍ وګورئ.",
   required: "اړینې خانې ډکې کړئ.",
@@ -168,7 +180,7 @@ const ps: EmailAuthCopy = {
   invalidEmail: "سم برېښنالیک ولیکئ، لکه name@example.com.",
   relayEmail: "د اپل پټه برېښنالیک پته دلته نه شي کارېدلی. خپل برېښنالیک ولیکئ.",
   invalidCode: "کوډ سم نه دی یا یې وخت پای ته رسېدلی. وروستی برېښنالیک وګورئ یا نوی کوډ ولېږئ.",
-  weakPassword: "د لاندې لارښوونو سره سم پیاوړی پټنوم وټاکئ.",
+  weakPassword: "په څو بې‌اړیکې کلمو اوږد پټنوم جوړ کړئ.",
   accountExists: "دا برېښنالیک له مخکې د کاتا حساب لري. ننوځئ.",
   emailUnavailable:
     "اوس د برېښنالیک کوډ نه شي لېږل کېدای. ګوګل یا اپل وکاروئ، یا وروسته بیا هڅه وکړئ.",
@@ -182,3 +194,25 @@ const ps: EmailAuthCopy = {
 };
 
 export const emailAuthCopy: Record<Lang, EmailAuthCopy> = { en, fa, ps };
+
+// Give a single fix. Never display an unrecognized reason from the server.
+export function passwordMessage(c: EmailAuthCopy, reason?: string) {
+  switch (reason) {
+    case "too_short":
+      return c.passwordHint;
+    case "digits":
+      return c.passwordDigits;
+    case "too_long":
+      return c.passwordLong;
+    case "whitespace":
+      return c.passwordSpaces;
+    case "pattern":
+      return c.passwordPattern;
+    case "common":
+      return c.passwordCommon;
+    case "personal":
+      return c.passwordPersonal;
+    default:
+      return c.weakPassword;
+  }
+}

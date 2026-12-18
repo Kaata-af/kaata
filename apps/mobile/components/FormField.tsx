@@ -22,6 +22,8 @@ export type FormFieldProps = TextInputProps & {
   label?: string;
   required?: boolean;
   error?: string | null;
+  /** Brief guidance under the input. A validation error takes its place. */
+  hint?: string;
   /**
    * A control inside the input's RIGHT edge (a password's show/hide), with room
    * kept for it. Physical right on purpose: the only fields that carry one are
@@ -39,7 +41,7 @@ export type FormFieldProps = TextInputProps & {
 export const LTR_INPUT = { writingDirection: "ltr", textAlign: "left" } as const;
 
 export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function FormField(
-  { label, required, error, style, onChangeText, value, accessory, ...inputProps },
+  { label, required, error, hint, style, onChangeText, value, accessory, ...inputProps },
   ref,
 ) {
   const isRTL = useIsRTL();
@@ -93,6 +95,7 @@ export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function 
           // soon as the user types. Callers can still override via
           // inputProps.
           accessibilityLabel={label}
+          accessibilityHint={hasError ? undefined : hint}
           {...inputProps}
           accessibilityState={{ ...inputProps.accessibilityState, disabled }}
           style={[
@@ -119,6 +122,8 @@ export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function 
         <Text style={[styles.errorText, textDir(isRTL)]} accessibilityLiveRegion="polite">
           {error}
         </Text>
+      ) : hint ? (
+        <Text style={[styles.hint, textDir(isRTL)]}>{hint}</Text>
       ) : null}
     </View>
   );
@@ -166,6 +171,7 @@ const styles = StyleSheet.create({
     // as the chip pastels — fits the design system.
     backgroundColor: "rgba(220, 38, 38, 0.04)",
   },
+  hint: { fontSize: 13, fontFamily: fonts.sansRegular, color: colors.textSubtle, marginTop: 6 },
   errorText: {
     fontSize: 12,
     fontFamily: fonts.sansMedium,

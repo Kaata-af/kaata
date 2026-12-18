@@ -101,10 +101,22 @@ const shared = {
     "../lib/design-tokens": { SETTINGS_DISABLED_OPACITY: 0.5 },
   });
   let error: string | null = null;
-  const render = () => hooks.render(() => FormField({ label: "Name", error }, null));
+  const render = () =>
+    hooks.render(() => FormField({ label: "Name", hint: "Full name", error }, null));
+  const hintVisible = () => nodes(hooks.tree).some((n) => n.props.children === "Full name");
   render();
+  assert.equal(hintVisible(), true);
+  assert.equal(
+    nodes(hooks.tree).find((n) => n.type === "Input")!.props.accessibilityHint,
+    "Full name",
+  );
   error = "Required";
   render();
+  assert.equal(hintVisible(), false, "Show only the actionable error when validation fails");
+  assert.equal(
+    nodes(hooks.tree).find((n) => n.type === "Input")!.props.accessibilityHint,
+    undefined,
+  );
   assert.equal(native.motions.length, 0);
   assert.ok(
     nodes(hooks.tree).some(
@@ -116,6 +128,7 @@ const shared = {
   assert.equal(native.motions.length, 0, "Enabling motion does not shake an existing error");
   error = null;
   render();
+  assert.equal(hintVisible(), true, "Guidance returns after the user edits the field");
   error = "Again";
   render();
   const shake = native.motions.at(-1)!;

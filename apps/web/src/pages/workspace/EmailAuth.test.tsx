@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { I18nProvider } from "../../lib/i18n";
 import { clearWebEmailAuthPending, EmailAuth } from "./EmailAuth";
+import { emailAuthCopy, passwordMessage } from "./email-auth-copy";
 
 const pendingKey = "kaata_web_email_pending_v1";
 
@@ -65,4 +66,37 @@ test("a completed provider sign-in can clear the saved email reset step", () => 
     clearWebEmailAuthPending();
     assert.equal(storage.has(pendingKey), false);
   });
+});
+
+test("only new passwords get a single short hint on reset and resumed signup", () => {
+  assert.doesNotMatch(renderEmailAuth(), /web-email-password-hint/);
+  for (const step of ["reset", "signup"] as const) {
+    withPending(step, () => {
+      const markup = renderEmailAuth();
+      assert.match(markup, /aria-describedby="web-email-password-hint"/);
+      assert.match(
+        markup,
+        /<small id="web-email-password-hint">Use at least 8 characters\.<\/small>/,
+      );
+      assert.doesNotMatch(markup, /12 digits|128 characters|sequential patterns/);
+    });
+  }
+});
+
+test("password errors give a specific, localized fix without echoing unknown reasons", () => {
+  for (const copy of Object.values(emailAuthCopy)) {
+    const reasons = [
+      "too_short",
+      "too_long",
+      "digits",
+      "whitespace",
+      "pattern",
+      "common",
+      "personal",
+    ];
+    const messages = new Set(reasons.map((reason) => passwordMessage(copy, reason)));
+    assert.equal(messages.size, reasons.length);
+    assert.equal(messages.has(copy.weakPassword), false);
+    assert.equal(passwordMessage(copy, "server detail"), copy.weakPassword);
+  }
 });

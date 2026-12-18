@@ -121,32 +121,33 @@ function hasRun(password: string): boolean {
   return false;
 }
 
-/** Live state of the rules shown under a new password. */
-export type PasswordRules = { length: boolean; notOnlyDigits: boolean; noRuns: boolean };
-
-export function passwordRules(raw: string): PasswordRules {
-  const password = canonicalPassword(raw);
-  const length = Array.from(password).length;
-  return {
-    length: length >= PASSWORD_MIN && length <= PASSWORD_MAX,
-    notOnlyDigits: length > 0 && (!/^[0-9]+$/.test(password) || length >= DIGITS_ONLY_MIN),
-    noRuns: length > 0 && !hasRun(password),
-  };
+function needsMoreDigits(password: string) {
+  return password.length < DIGITS_ONLY_MIN && /^[0-9]+$/.test(password);
 }
 
-/** The structural reasons the server refuses a NEW password with (§3). */
-export type PasswordProblem = "too_short" | "too_long" | "whitespace" | "pattern";
+/** Neutral guidance while typing. Only the server can judge a common or personal password. */
+export function newPasswordHint(raw: string): string {
+  const password = canonicalPassword(raw);
+  if (needsMoreDigits(password)) return t("auth.error.password.digits");
+  return Array.from(password).length < PASSWORD_MIN
+    ? t("auth.error.password.too_short")
+    : t("auth.email.newPassword.helper");
+}
+
+/** The server uses "pattern" for both short numeric passwords and simple runs.
+ * We can suggest a more specific correction before making a request. */
+export type PasswordProblem = "too_short" | "too_long" | "whitespace" | "digits" | "pattern";
 
 /** The first structural problem of a new password, or null. The server checks
  * the rest itself: common passwords and personal details. */
 export function newPasswordProblem(raw: string): PasswordProblem | null {
   const password = canonicalPassword(raw);
   const length = Array.from(password).length;
+  if (needsMoreDigits(password)) return "digits";
   if (length < PASSWORD_MIN) return "too_short";
   if (length > PASSWORD_MAX) return "too_long";
   if (password !== password.trim()) return "whitespace";
-  const rules = passwordRules(raw);
-  return rules.notOnlyDigits && rules.noRuns ? null : "pattern";
+  return hasRun(password) ? "pattern" : null;
 }
 
 // ---- usernames (§6.10) ----

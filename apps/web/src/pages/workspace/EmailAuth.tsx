@@ -20,7 +20,7 @@ import {
   normalizeWebEmailCode as codeDigits,
   normalizeWebEmailIdentifier,
 } from "../../lib/web-email-rules";
-import { emailAuthCopy } from "./email-auth-copy";
+import { emailAuthCopy, passwordMessage } from "./email-auth-copy";
 
 type Step = "signin" | "signup" | "code" | "forgot" | "reset";
 type Pending = { purpose: "signup" | "reset"; email: string; sentAt: number; resendAt: number };
@@ -89,6 +89,7 @@ export function EmailAuth({
   const [visiblePassword, setVisiblePassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [passwordError, setPasswordError] = useState("");
   const [info, setInfo] = useState("");
   const [resendAt, setResendAt] = useState(initial?.resendAt ?? 0);
   const [retryAt, setRetryAt] = useState(0);
@@ -101,6 +102,9 @@ export function EmailAuth({
   const countdown = Math.max(0, Math.ceil((Math.max(resendAt, retryAt) - now) / 1000));
   const disabled = busy || providerPending;
   const blocked = disabled || now < retryAt;
+  const settingPassword =
+    step === "signup" || step === "reset" || (step === "code" && needsPassword);
+  const passwordProblem = settingPassword ? newWebPasswordProblem(password) : null;
 
   useEffect(() => {
     active.current = true;
@@ -124,6 +128,7 @@ export function EmailAuth({
 
   function clearMessage() {
     setError("");
+    setPasswordError("");
     setInfo("");
     afterTimeout.current = false;
   }
@@ -175,8 +180,6 @@ export function EmailAuth({
       case "invalid_code":
       case "invalid_code_format":
         return c.invalidCode;
-      case "weak_password":
-        return c.weakPassword;
       case "account_exists":
         return c.accountExists;
       case "email_unavailable":
@@ -195,14 +198,22 @@ export function EmailAuth({
     setBusy(true);
     latest.current.onBusyChange(true);
     setError("");
+    setPasswordError("");
     setInfo("");
     try {
       await task();
     } catch (reason) {
       if (!active.current) return;
       afterTimeout.current ||= reason instanceof WebApiError && reason.code === "network";
-      if (reason instanceof WebApiError && reason.code === "weak_password" && step === "code")
-        setNeedsPassword(true);
+      if (
+        (settingPassword || step === "code") &&
+        reason instanceof WebApiError &&
+        reason.code === "weak_password"
+      ) {
+        if (step === "code") setNeedsPassword(true);
+        setPasswordError(reason.reason || "unknown");
+        return;
+      }
       if (reason instanceof WebApiError && reason.status === 429) {
         setNow(Date.now());
         setRetryAt(Date.now() + (reason.retryAfterSeconds ?? 60) * 1000);
@@ -272,18 +283,8 @@ export function EmailAuth({
       setError(c.invalidEmail);
       return;
     }
-    if (
-      (step === "signup" || step === "reset" || (step === "code" && needsPassword)) &&
-      !password.trim()
-    ) {
-      setError(c.required);
-      return;
-    }
-    if (
-      (step === "signup" || step === "reset" || (step === "code" && needsPassword)) &&
-      newWebPasswordProblem(password)
-    ) {
-      setError(c.weakPassword);
+    if (passwordProblem) {
+      setPasswordError(passwordProblem);
       return;
     }
     if ((step === "code" || step === "reset") && codeDigits(code).length !== 6) {
@@ -312,11 +313,7 @@ export function EmailAuth({
 
   const codeStep = step === "code" || step === "reset";
   const recoveryStep = step === "forgot" || step === "reset";
-  const passwordStep =
-    step === "signin" ||
-    step === "signup" ||
-    step === "reset" ||
-    (step === "code" && needsPassword);
+  const passwordStep = step === "signin" || settingPassword;
   const title =
     step === "signin"
       ? c.signInTitle
@@ -443,6 +440,7 @@ export function EmailAuth({
                     clearMessage();
                   }}
                   aria-describedby={step === "signin" ? undefined : "web-email-password-hint"}
+                  aria-invalid={passwordError ? true : undefined}
                   required
                 />
                 <Button
@@ -455,11 +453,18 @@ export function EmailAuth({
                   {visiblePassword ? c.hidePassword : c.showPassword}
                 </Button>
               </div>
-              {step !== "signin" && (
-                <small id="web-email-password-hint">
-                  {step === "code" ? c.passwordAgain : c.passwordHint}
-                </small>
-              )}
+              {settingPassword &&
+                (passwordError ? (
+                  <p id="web-email-password-hint" className="web-auth-error" role="alert">
+                    {passwordMessage(c, passwordError)}
+                  </p>
+                ) : (
+                  <small id="web-email-password-hint">
+                    {passwordProblem === "digits" || passwordProblem === "too_short"
+                      ? passwordMessage(c, passwordProblem)
+                      : c.passwordUnique}
+                  </small>
+                ))}
             </div>
           )}
           {error && (

@@ -129,7 +129,7 @@ const LEDGER = `
   CREATE TABLE IF NOT EXISTS vault_members_mirror (vault_id TEXT, account_id TEXT, role TEXT,
     accepted_at INTEGER, revoked_at INTEGER, PRIMARY KEY (vault_id, account_id));
   CREATE TABLE IF NOT EXISTS event_log (event_id TEXT, vault_id TEXT, hlc_physical_ms INTEGER,
-    hlc_logical INTEGER, hlc_device_id TEXT);`;
+    hlc_logical INTEGER, hlc_device_id TEXT, event_type TEXT, payload_json TEXT);`;
 
 // --- native and network boundaries ---------------------------------------------
 
@@ -1848,7 +1848,8 @@ test("rules: codes, addresses, passwords and usernames mirror the server", async
   assert.equal(rules.newPasswordProblem("short1"), "too_short");
   assert.equal(rules.newPasswordProblem(`Ka-${"x1".repeat(63)}`), "too_long");
   assert.equal(rules.newPasswordProblem(" Kabul-tea-77"), "whitespace");
-  assert.equal(rules.newPasswordProblem("90731526481"), "pattern", "digits only, under 12");
+  assert.equal(rules.newPasswordProblem("90731526481"), "digits", "digits only, under 12");
+  assert.equal(rules.newPasswordProblem("۹۰۷۳۱۵"), "digits", "the numeric minimum also applies below 8");
   assert.equal(rules.newPasswordProblem("907315264810"), null, "12 digits are allowed");
   assert.equal(rules.newPasswordProblem("abcdef-Kabul"), "pattern", "a rising run of six");
   assert.equal(rules.newPasswordProblem("Kabul-fedcba"), "pattern", "a falling run");
@@ -1859,12 +1860,10 @@ test("rules: codes, addresses, passwords and usernames mirror the server", async
   // Canonicalized like the server: the same visible password from any keyboard.
   assert.equal(rules.canonicalPassword("\u0643\u064a\u0649\u200c\u06f1"), "\u06a9\u06cc\u06cc1");
   assert.equal(rules.newPasswordProblem("abc\u200cdefg"), "too_short", "joiners count for nothing");
-  assert.deepEqual(rules.passwordRules(""), { length: false, notOnlyDigits: false, noRuns: false });
-  assert.deepEqual(rules.passwordRules("Kabul-tea-77"), {
-    length: true,
-    notOnlyDigits: true,
-    noRuns: true,
-  });
+  assert.equal(keyRules.newPasswordHint(""), "auth.error.password.too_short");
+  assert.equal(keyRules.newPasswordHint("۹۰۷۳۱۵۲۶۴۸۱"), "auth.error.password.digits");
+  assert.equal(keyRules.newPasswordHint("907315264810"), "auth.email.newPassword.helper");
+  assert.equal(keyRules.newPasswordHint("Kabul-tea-77"), "auth.email.newPassword.helper");
   // Usernames.
   assert.equal(rules.usernameProblem(" Ahmad_77 "), null);
   assert.equal(rules.normalizeUsernameInput(" Ahmad_۷۷ "), "ahmad_77");
@@ -1998,8 +1997,12 @@ test("copy: every new string in English and its own Dari; provider-neutral where
   assert.equal(i18n.tIn("en", "onboardingMode.email.title"), "Continue with email");
   assert.equal(
     i18n.tIn("en", "auth.email.newPassword.helper"),
-    "Make a new password for Kaata, not your Gmail password",
+    "Use this password only for Kaata.",
   );
+  for (const locale of ["en", "fa", "ps"] as const) {
+    assert.doesNotMatch(i18n.tIn(locale, "auth.email.newPassword.helper"), /gmail|جیمیل/i);
+    assert.match(i18n.tIn(locale, "auth.error.password.digits"), /12/);
+  }
   assert.equal(i18n.tIn("en", "auth.email.gmail"), "Continue with Google: no password needed");
   assert.equal(
     i18n.tIn("en", "auth.email.providerHint"),
@@ -3070,6 +3073,83 @@ componentTest("PasswordField: hidden at first, a labelled show/hide toggle, LTR"
   assert.equal(field.props.accessory.props.accessibilityLabel, "auth.password.hide");
 });
 
+componentTest(
+  "account password setup: a single hint, server feedback and retry with the same code",
+  async () => {
+    const hooks = hookStore();
+    let verified = 0;
+    let closed = false;
+    const setupEmail = "customer@example.com";
+    const { default: Screen } = load<{ default: () => unknown }>("../../app/account-password", {
+      "react/jsx-runtime": jsxRuntime,
+      react: hooks.react,
+      "expo-router": {
+        useRouter: () => ({
+          back: () => {
+            closed = true;
+          },
+        }),
+      },
+      "react-native": {
+        Platform: { OS: "ios" },
+        ActivityIndicator: "Spinner",
+        KeyboardAvoidingView: "KAV",
+        ScrollView: "Scroll",
+        Pressable: "Pressable",
+        Text: "Text",
+        View: "View",
+        StyleSheet: { create: (x: unknown) => x },
+      },
+      "react-native-safe-area-context": { SafeAreaView: "SafeArea" },
+      "../components/Button": { Button: "Button" },
+      "../components/FormField": { FormField: "FormField", LTR_INPUT: LTR },
+      "../components/PasswordField": { PasswordField: "PasswordField" },
+      "../components/SettingsScreen": { ScreenHeader: "ScreenHeader" },
+      "../components/Toast": { useToast: () => ({ push: () => {} }) },
+      "../lib/account-rules": keyRules,
+      "../lib/auth": {
+        fetchAccountMe: async () => ({ hasPassword: false, setupEmail }),
+        readSetupFlowPending: async () => ({ email: setupEmail, sentAt: Date.now() }),
+        passwordSetupVerify: async (code: string) => {
+          assert.equal(code, "421836");
+          if (++verified === 1)
+            throw new auth.EmailAuthError("weak_password", 400, { reason: "personal" });
+          return { loginEmail: setupEmail };
+        },
+      },
+      "../lib/colors": { colors: {} },
+      "../lib/direction": { ltrIsolate: String, textDir: () => ({}), useIsRTL: () => true },
+      "../lib/fonts": { fonts: {}, sansLineHeight: Number },
+      "../lib/i18n": { t: keyT, getLocale: () => "fa" },
+      "../lib/tokens": { gutter: {}, TOUCH_MIN: 44, typography: {} },
+      "../lib/use-onboarding-keyboard-scroll": { useOnboardingKeyboardScroll: () => ({}) },
+    });
+    const render = () => hooks.render(Screen);
+    const password = () => field(render(), "auth.email.newPassword").props;
+    const code = () => field(render(), "auth.email.code.label").props;
+    const save = () =>
+      render()
+        .find((n) => n.type === "Button")!
+        .props.onPress();
+    render();
+    await settle();
+    assert.equal(password().hint, "auth.error.password.too_short");
+    code().onChangeText("۴۲۱۸۳۶");
+    password().onChangeText("Customer-oak-92");
+    assert.equal(password().hint, "auth.email.newPassword.helper");
+    assert.equal(password().error, null);
+    assert.ok(!texts(render()).some((s) => s.startsWith("auth.password.rule.")));
+    await save();
+    assert.equal(password().error, "auth.error.password.personal");
+    assert.equal(code().value, "421836");
+    password().onChangeText("Oak-saffron-92");
+    assert.equal(password().error, null);
+    await save();
+    assert.equal(verified, 2);
+    assert.equal(closed, true);
+  },
+);
+
 // --- EmailAuthFlow --------------------------------------------------------------
 
 type AuthCall = { fn: string; args: unknown[] };
@@ -3095,7 +3175,6 @@ const flowModule = load<{ EmailAuthFlow: (props: Record<string, unknown>) => unk
   "../../components/EmailAuthFlow",
   {
     "react/jsx-runtime": jsxRuntime,
-    "@expo/vector-icons": { Ionicons: "Icon" },
     react: flowHooks.react,
     "react-native": {
       ActivityIndicator: "Spinner",
@@ -3140,7 +3219,6 @@ const flowModule = load<{ EmailAuthFlow: (props: Record<string, unknown>) => unk
     "./FormField": { FormField: "FormField", LTR_INPUT: LTR },
     "./GoogleGIcon": { GoogleGIcon: "Google" },
     "./PasswordField": { PasswordField: "PasswordField" },
-    "./PasswordRules": { PasswordRules: "PasswordRules" },
   },
 );
 
@@ -3232,7 +3310,7 @@ async function toCodeStep(): Promise<Node[]> {
   return tree;
 }
 
-componentTest("flow, sign-up step: email and a NEW Kaata password, LTR, rules shown", async () => {
+componentTest("flow, sign-up step: email and a NEW Kaata password with one hint", async () => {
   const tree = mountFlow({ entry: "signup" });
   const email = field(tree, "auth.email.email");
   assertLTR(email.props.style, "an address is LTR in both languages");
@@ -3241,8 +3319,7 @@ componentTest("flow, sign-up step: email and a NEW Kaata password, LTR, rules sh
   const password = field(tree, "auth.email.newPassword");
   assert.equal(password.type, "PasswordField", "a show/hide toggle");
   assert.equal(password.props.autoComplete, "new-password");
-  assert.ok(texts(tree).includes("auth.email.newPassword.helper"), "not your Gmail password");
-  assert.equal(tree.find((n) => n.type === "PasswordRules")?.props.value, "");
+  assert.equal(password.props.hint, "auth.error.password.too_short");
   assert.equal(tree.find((n) => n.type === "Button")?.props.label, "auth.email.sendCode");
   assert.ok(control(tree, "auth.email.toSignIn"), "sign-up offers sign-in");
   assert.ok(
@@ -3318,14 +3395,21 @@ componentTest("flow, sign-up: the cheap checks refuse before any request", async
   assert.equal(field(tree, "auth.email.email").props.error, "auth.email.required");
   assert.equal(field(tree, "auth.email.newPassword").props.error, "auth.error.password.too_short");
   type("auth.email.email", "x@privaterelay.appleid.com");
-  type("auth.email.newPassword", "12345678");
+  tree = type("auth.email.newPassword", "۹۰۷۳۱۵۲۶");
+  assert.equal(field(tree, "auth.email.newPassword").props.hint, "auth.error.password.digits");
+  assert.equal(field(tree, "auth.email.newPassword").props.error, null);
   tree = await submit();
   assert.equal(field(tree, "auth.email.email").props.error, "auth.error.email.relay");
-  assert.equal(field(tree, "auth.email.newPassword").props.error, "auth.error.password.pattern");
+  assert.equal(field(tree, "auth.email.newPassword").props.error, "auth.error.password.digits");
   assert.equal(authCalls.length, 0, "nothing was sent");
   tree = type("auth.email.email", "a@example.com");
   assert.equal(field(tree, "auth.email.email").props.error, null, "typing clears its own error");
+  assert.equal(field(tree, "auth.email.newPassword").props.error, "auth.error.password.digits");
+  tree = type("auth.email.newPassword", "spring-abcdef");
+  assert.equal(field(tree, "auth.email.newPassword").props.error, null);
+  tree = await submit();
   assert.equal(field(tree, "auth.email.newPassword").props.error, "auth.error.password.pattern");
+  assert.equal(authCalls.length, 0);
 });
 
 componentTest("flow, sign-up → code: the request, the code step, then the account", async () => {
@@ -3392,7 +3476,9 @@ componentTest("flow, code step: each refusal lands where it belongs", async () =
   assert.equal(again.type, "PasswordField");
   assert.equal(again.props.error, "auth.error.password.common");
   // A lost reply goes to AuthScreen, and the next verify says it may have landed.
-  type("auth.email.newPassword", "Kabul-tea-78");
+  tree = type("auth.email.newPassword", "Kabul-tea-78");
+  assert.equal(field(tree, "auth.email.newPassword").props.error, null);
+  assert.equal(field(tree, "auth.email.code.label").props.value, "123456");
   authAnswers = [fail(new auth.SignInFailedError("timeout", "slow"))];
   await submit();
   assert.equal(failures.length, 1, "AuthScreen words a timeout");
@@ -3465,7 +3551,10 @@ componentTest("flow, forgot → reset: a code and a new password, then signed in
   assert.deepEqual(authCalls[0], { fn: "emailResetStart", args: ["a@example.com", "en"] });
   assert.ok(texts(tree).some((s) => s.startsWith("auth.email.reset.sent")));
   assert.equal(field(tree, "auth.email.reset.newPassword").type, "PasswordField");
-  assert.ok(tree.some((n) => n.type === "PasswordRules"));
+  assert.equal(
+    field(tree, "auth.email.reset.newPassword").props.hint,
+    "auth.error.password.too_short",
+  );
   type("auth.email.code.label", "654321");
   type("auth.email.reset.newPassword", "New-pass-99");
   authAnswers = [answer({ email: "a@example.com" })];
@@ -3570,7 +3659,7 @@ componentTest(
       "PasswordField",
       "never stored, so asked again",
     );
-    assert.ok(texts(tree).includes("auth.email.code.passwordAgain"));
+    assert.equal(field(tree, "auth.email.newPassword").props.hint, "auth.email.code.passwordAgain");
     assert.ok(
       texts(tree).some((s) => /^auth\.email\.code\.resendIn \{"time":"<0:(4|5)\d>"\}$/.test(s)),
       "the countdown carries on from sent_at",

@@ -512,10 +512,12 @@ providers: ["google","apple","email"...], name, setup_email}`. `setup_email` is 
 - **components/EmailAuthFlow.tsx**, rendered inside AuthScreen's existing
   KeyboardAvoidingView + ScrollView (it renders no ScrollView of its own and uses
   AuthScreen's focusInput/blurInput). Steps: sign-in (Email or username, Password,
-  "Forgot password?", "Create an account"), sign-up (Email, "Kaata password" with
-  the helper "Make a new password for Kaata, not your Gmail password", shown rules),
-  code (one 6-digit field, LTR, digits folded, resend countdown, "Change email", "Check
-  Spam"), forgot (Email), reset (code + new password). Onboarding opens on sign-up,
+  "Forgot password?", "Create an account"), sign-up (Email and Kaata password with
+  a single length hint that adapts to numeric input). A specific error replaces
+  the hint on refusal. Common and personal passwords are checked only on submission.
+  The verification step uses one LTR field for the six-digit code, folds local
+  digits and offers a resend countdown, "Change email" and "Check Spam".
+  Recovery asks for the email, then a code and new password. Onboarding opens on sign-up,
   /sign-in on sign-in. On the flow's FIRST step nothing is auto-focused (the keyboard
   must not hide the step), and the sign-up step shows "Already have an account? Sign
   in" directly under its title, above the fields; the sign-up code step repeats it,

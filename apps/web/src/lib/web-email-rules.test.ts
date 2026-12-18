@@ -44,7 +44,9 @@ test("new passwords reject outer Unicode whitespace while allowing internal spac
 });
 
 test("digit-only passwords require twelve digits after localized normalization", () => {
-  assert.equal(newWebPasswordProblem("۹۰۷۳۱۵۸۲"), "pattern");
+  assert.equal(newWebPasswordProblem("۹۰۷۳۱۵۸۲"), "digits");
+  assert.equal(newWebPasswordProblem("٩٠٧٣"), "digits");
+  assert.equal(newWebPasswordProblem("９０７３１５８２４６２"), "digits");
   assert.equal(newWebPasswordProblem("٩٠٧٣١٥٨٢٤٦٢٨"), null);
   assert.equal(newWebPasswordProblem("９０７３１５８２４６２８"), null);
 });

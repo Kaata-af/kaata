@@ -18,7 +18,6 @@ import type { TextInputInstance } from "react-native";
 // so whoever holds this session cannot attach a mailbox of their own. Only an
 // account without a usable address (an Apple relay) names one in the field.
 
-import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -36,7 +35,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../components/Button";
 import { FormField, LTR_INPUT } from "../components/FormField";
 import { PasswordField } from "../components/PasswordField";
-import { PasswordRules } from "../components/PasswordRules";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
 import {
@@ -46,6 +44,7 @@ import {
   countdownText,
   emailProblem,
   isAppleRelayAddress,
+  newPasswordHint,
   newPasswordProblem,
   normalizeCodeInput,
   normalizeEmailInput,
@@ -61,7 +60,7 @@ import {
   readSetupFlowPending,
 } from "../lib/auth";
 import { colors } from "../lib/colors";
-import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { ltrIsolate, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
 import { gutter, TOUCH_MIN, typography } from "../lib/tokens";
@@ -335,25 +334,23 @@ export default function AccountPasswordScreen() {
 
   function newPasswordField(onSubmit: () => void, label: Key) {
     return (
-      <>
-        <PasswordField
-          ref={newPasswordRef}
-          {...focusHandlers(newPasswordRef)}
-          label={t(label)}
-          value={newPassword}
-          onChangeText={(s) => {
-            setNewPassword(s);
-            if (errors.newPassword) setErrors({ ...errors, newPassword: undefined });
-          }}
-          autoComplete="new-password"
-          textContentType="newPassword"
-          editable={busy === null}
-          returnKeyType="go"
-          onSubmitEditing={onSubmit}
-          error={errors.newPassword ?? null}
-        />
-        <PasswordRules value={newPassword} isRTL={isRTL} />
-      </>
+      <PasswordField
+        ref={newPasswordRef}
+        {...focusHandlers(newPasswordRef)}
+        label={t(label)}
+        value={newPassword}
+        onChangeText={(s) => {
+          setNewPassword(s);
+          if (errors.newPassword) setErrors({ ...errors, newPassword: undefined });
+        }}
+        autoComplete="new-password"
+        textContentType="newPassword"
+        editable={busy === null}
+        returnKeyType="go"
+        onSubmitEditing={onSubmit}
+        hint={newPasswordHint(newPassword)}
+        error={errors.newPassword ?? null}
+      />
     );
   }
 
@@ -494,11 +491,6 @@ export default function AccountPasswordScreen() {
           style={[LTR_INPUT, styles.codeInput]}
           error={errors.code ?? null}
         />
-        {/* The one thing a Gmail user must not do here: reuse their Google password. */}
-        <View style={[styles.helperRow, rowDir(isRTL)]}>
-          <Ionicons name="key-outline" size={16} color={colors.textEmphasis} />
-          <Text style={[styles.helper, textDir(isRTL)]}>{t("auth.email.newPassword.helper")}</Text>
-        </View>
         {newPasswordField(savePassword, "auth.email.newPassword")}
         {messages()}
         <Button
@@ -569,19 +561,6 @@ const styles = StyleSheet.create({
   },
   spacer: { height: 20 },
   gap: { height: 16 },
-  helperRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-    marginBottom: 10,
-  },
-  helper: {
-    flex: 1,
-    fontSize: 13,
-    fontFamily: fonts.sansMedium,
-    color: colors.textEmphasis,
-    lineHeight: sansLineHeight(13, 19),
-  },
   // Six Latin digits: mono, spaced, a size up (LTR in both languages).
   codeInput: { fontFamily: fonts.monoMedium, fontSize: 20, letterSpacing: 4 },
   countdown: {

@@ -52,16 +52,17 @@ function hasEasyRun(password: string): boolean {
   return false;
 }
 
-export type WebPasswordProblem = "too_short" | "too_long" | "whitespace" | "pattern";
+export type WebPasswordProblem = "too_short" | "too_long" | "whitespace" | "digits" | "pattern";
 
 // Apply only when setting a NEW password, never when signing in with one.
 // Submit the original password; this canonical form is solely for feedback.
 export function newWebPasswordProblem(raw: string): WebPasswordProblem | null {
   const password = canonicalPassword(raw);
   const length = Array.from(password).length;
+  if (length < 12 && /^[0-9]+$/.test(password)) return "digits";
   if (length < 8) return "too_short";
   if (length > 128) return "too_long";
   if (password !== password.trim()) return "whitespace";
-  if ((/^[0-9]+$/.test(password) && length < 12) || hasEasyRun(password)) return "pattern";
+  if (hasEasyRun(password)) return "pattern";
   return null;
 }
