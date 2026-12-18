@@ -101,7 +101,7 @@ func (s *Service) publishBill(ctx context.Context, req *mediaRequest, bill *shar
 			return "", shared.ErrAttachmentUnavailable
 		}
 	}
-	token, err := bill.Freeze(ctx, tx, files.types)
+	token, err := bill.Freeze(ctx, tx, files.types, s.objectMediaOnly)
 	if err != nil {
 		return "", err
 	}

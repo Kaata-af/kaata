@@ -33,7 +33,7 @@ func prepareSponsorVideo(ctx context.Context, input, output string) error {
 	// art, chapters and ancillary streams. Move the MP4 index up front so
 	// playback can begin before the whole file has downloaded.
 	args := append(videoInput(input),
-		"-nostdin", "-xerror", "-map", "0:V:0", "-map", "0:a:0?",
+		"-nostdin", "-y", "-xerror", "-map", "0:V:0", "-map", "0:a:0?",
 		"-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
 		"-c", "copy", "-fflags", "+bitexact", "-movflags", "+faststart",
 		"-fs", strconv.Itoa(maxVideoBytes+1), "-f", "mp4", output)

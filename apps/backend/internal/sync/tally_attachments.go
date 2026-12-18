@@ -151,6 +151,10 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 			httpx.ErrorCode(w, 503, "pro_unavailable", "Could not check Kaata Gold")
 			return
 		}
+		if h.svc.mediaUploadUnavailable() {
+			httpx.Error(w, 503, "attachment storage unavailable")
+			return
+		}
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxTallyFile))
 		if err != nil {
 			var limit *http.MaxBytesError
@@ -201,6 +205,9 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) tallyMedia(ctx context.Context, req *mediaRequest) (any, error) {
+	if req.method == http.MethodPut && s.mediaUploadUnavailable() {
+		return nil, shared.ErrMediaUnavailable
+	}
 	write := req.method == http.MethodPut || req.method == http.MethodDelete
 	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	if write {

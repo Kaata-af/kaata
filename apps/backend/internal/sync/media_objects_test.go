@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/matee/kaata-backend/internal/mediastore"
+	"github.com/matee/kaata-backend/internal/shared"
 )
 
 type testMediaStore struct {
@@ -61,6 +62,52 @@ func (m *testMediaStore) Delete(_ context.Context, key string) error {
 	}
 	delete(m.files, key)
 	return nil
+}
+
+func TestRequireObjectMedia(t *testing.T) {
+	f := newM2Fixture(t)
+	ctx, do := t.Context(), attachmentHTTP(t, f)
+	owner, book := f.ownerAcct, f.vaultID
+	setGold(t, f, owner, true)
+	id := uuid.NewString()
+	sale := billSale()
+	sale.Bill.PaidMinor = sale.AmountMinor
+	putBill(t, f, id, sale, nil, 200, "")
+	prefix, photo := "bill/"+id+"/", attachmentJPEG(t)
+	legacy := prefix + uuid.NewString()
+	do(200, "PUT", owner, book, legacy, "image/jpeg", photo)
+
+	f.svc.RequireObjectMedia()
+	key := uuid.NewString()
+	path := prefix + key
+	// The HTTP gate runs before reading or decoding even an oversized file.
+	do(503, "PUT", owner, book, path, "image/jpeg", make([]byte, maxTallyFile+1))
+	do(503, "PUT", owner, book, path, "image/jpeg", photo)
+	req := mediaRequest{account: owner, device: f.anchorDeviceID, vault: book, method: "PUT", id: key,
+		target: tallyRef{"bill", id}, ids: attachmentQuery{Bills: []string{id}}, contentType: "image/jpeg", data: photo}
+	if _, err := f.svc.tallyMedia(ctx, &req); !errors.Is(err, shared.ErrMediaUnavailable) {
+		t.Fatal("service bypassed required object store", err)
+	}
+	do(404, "GET", owner, book, path, "image/jpeg", nil)
+	if got := do(200, "GET", owner, book, legacy, "image/jpeg", nil); !bytes.Equal(got, photo) {
+		t.Fatal("cutover prevented a historical file read")
+	}
+	do(204, "DELETE", owner, book, legacy, "", nil)
+	store := newTestMediaStore()
+	store.putErr = errors.New("unavailable")
+	f.svc.SetMediaStore(store)
+	do(503, "PUT", owner, book, path, "image/jpeg", photo)
+	do(404, "GET", owner, book, path, "image/jpeg", nil)
+	store.putErr = nil
+	do(200, "PUT", owner, book, path, "image/jpeg", photo)
+	var inline, objects int
+	if err := f.pool.QueryRow(ctx, `SELECT count(media),count(object_key) FROM tally_attachments WHERE vault_id=$1`, book).Scan(&inline, &objects); err != nil || inline != 0 || objects != 1 {
+		t.Fatal("unexpected database attachment storage", inline, objects, err)
+	}
+	f.svc.SetMediaStore(nil)
+	do(503, "GET", owner, book, path, "image/jpeg", nil)
+	do(204, "DELETE", owner, book, path, "", nil)
+	do(404, "GET", owner, book, path, "image/jpeg", nil)
 }
 
 func TestMediaObjectLifecycle(t *testing.T) {

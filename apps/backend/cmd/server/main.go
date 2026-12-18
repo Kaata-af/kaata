@@ -170,9 +170,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	mediaStore, err := mediastore.FromEnv()
+	requireObjects := mail.IsProduction(cfg.KaataEnv, cfg.PublicAPIBaseURL)
+	mediaStore, err := mediastore.FromEnvOrFile("/run/secrets/kaata-media-r2.json")
 	if err != nil {
 		log.Fatalf("media storage configuration: %v", err)
+	}
+	if requireObjects && mediaStore == nil {
+		log.Print("private object storage missing, new media uploads disabled")
 	}
 
 	pool, err := db.Open(ctx, cfg.PostgresURL)
@@ -218,6 +222,7 @@ func main() {
 
 	adminH := admin.NewHandler(admin.NewService(pool, cfg.OperatorAccountIDs, cfg.OperatorIPs))
 	sponsorH := sponsors.NewHandler(pool)
+	sponsorH.SetMediaStore(mediaStore, requireObjects)
 	adminLive := admin.NewLive(ctx, cfg.AdminAPIKey != "")
 	webProH := webpro.NewHandler(webpro.NewService(pool, webpro.Config{
 		Store:             webpro.StoreConfig{Secret: cfg.RevenueCatSecret, WebhookToken: cfg.RevenueCatWebhookToken, AllowSandbox: cfg.RevenueCatSandbox},
@@ -290,6 +295,9 @@ func main() {
 	// slow snapshot replay can't starve user-facing request connections.
 	syncSvc := syncapi.NewService(pool)
 	syncSvc.SetMediaStore(mediaStore)
+	if requireObjects {
+		syncSvc.RequireObjectMedia()
+	}
 	if mediaStore != nil {
 		log.Print("private object storage enabled for new attachments")
 		go collectMedia(ctx, syncSvc)

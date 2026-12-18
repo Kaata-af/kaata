@@ -2,6 +2,7 @@ package sponsors
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/matee/kaata-backend/internal/httpx"
+	"github.com/matee/kaata-backend/internal/shared"
 )
 
 const (
@@ -110,6 +112,10 @@ func encodeStill(art image.Image, format string) (normalizedArtwork, error) {
 
 func (h *Handler) UploadSponsorImage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if h.mediaRequired && h.media == nil {
+		httpx.Error(w, http.StatusServiceUnavailable, "banner storage unavailable")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxGIFBytes+(4<<10))
 	reader, err := r.MultipartReader()
 	if err != nil {
@@ -143,33 +149,81 @@ func (h *Handler) UploadSponsorImage(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	digest := sha256.Sum256(artwork.data)
-	id := hex.EncodeToString(digest[:])
-	response := sponsorArtwork{ImageURL: sponsorImagePath + id, AspectRatio: artwork.aspectRatio}
-	ctx := r.Context()
-	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		const insert = `
-			INSERT INTO sponsor_images (digest, content_type, artwork, aspect_ratio, poster_digest)
-			VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (digest) DO NOTHING`
-		var posterID *string
-		if artwork.posterPNG != nil {
-			hash := sha256.Sum256(artwork.posterPNG)
-			poster := hex.EncodeToString(hash[:])
-			if _, err := tx.Exec(ctx, insert, poster, "image/png", artwork.posterPNG, artwork.aspectRatio, nil); err != nil {
-				return err
-			}
-			posterID = &poster
-			response.PosterURL = sponsorImagePath + poster
-		}
-		_, err := tx.Exec(ctx, insert, id, artwork.contentType, artwork.data, artwork.aspectRatio, posterID)
-		return err
-	})
+	response, err := h.storeArtwork(r.Context(), artwork)
+	if errors.Is(err, shared.ErrMediaUnavailable) {
+		httpx.Error(w, http.StatusServiceUnavailable, "banner storage unavailable")
+		return
+	}
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "could not save the banner image")
 		return
 	}
 	httpx.JSON(w, http.StatusCreated, response)
+}
+
+func (h *Handler) storeArtwork(ctx context.Context, art normalizedArtwork) (sponsorArtwork, error) {
+	if h.mediaRequired && h.media == nil {
+		return sponsorArtwork{}, shared.ErrMediaUnavailable
+	}
+	type imageRow struct {
+		digest, mime, key string
+		inline            []byte
+		poster            *string
+	}
+	var rows []imageRow
+	prepare := func(data []byte, mime string, poster *string) (string, error) {
+		sum := sha256.Sum256(data)
+		row := imageRow{digest: hex.EncodeToString(sum[:]), mime: mime, poster: poster}
+		if h.media == nil {
+			row.inline = data
+		} else {
+			var exists bool
+			if err := h.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sponsor_images WHERE digest=$1)`, row.digest).Scan(&exists); err != nil || exists {
+				return row.digest, err
+			}
+			key, err := h.stageObject(ctx, data, mime)
+			if err != nil {
+				return "", err
+			}
+			row.key = key
+		}
+		rows = append(rows, row)
+		return row.digest, nil
+	}
+	result := sponsorArtwork{AspectRatio: art.aspectRatio}
+	var poster *string
+	if art.posterPNG != nil {
+		id, err := prepare(art.posterPNG, "image/png", nil)
+		if err != nil {
+			return result, err
+		}
+		poster = &id
+		result.PosterURL = sponsorImagePath + id
+	}
+	id, err := prepare(art.data, art.contentType, poster)
+	if err != nil {
+		return result, err
+	}
+	result.ImageURL = sponsorImagePath + id
+	if len(rows) == 0 {
+		return result, nil
+	}
+	return result, pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
+		var keys []string
+		for _, row := range rows {
+			tag, err := tx.Exec(ctx, `INSERT INTO sponsor_images
+				(digest,content_type,artwork,aspect_ratio,poster_digest,object_key)
+				VALUES ($1,$2,$3,$4,$5,NULLIF($6,'')) ON CONFLICT (digest) DO NOTHING`,
+				row.digest, row.mime, row.inline, art.aspectRatio, row.poster, row.key)
+			if err != nil {
+				return err
+			}
+			if row.key != "" && tag.RowsAffected() == 1 {
+				keys = append(keys, row.key)
+			}
+		}
+		return activateObjects(ctx, tx, keys)
+	})
 }
 
 func (h *Handler) ServeSponsorImage(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +234,10 @@ func (h *Handler) ServeSponsorImage(w http.ResponseWriter, r *http.Request) {
 	}
 	var artwork []byte
 	var contentType string
-	err := h.pool.QueryRow(r.Context(), `SELECT artwork, content_type FROM sponsor_images WHERE digest=$1`, id).Scan(&artwork, &contentType)
+	var obj shared.MediaObject
+	err := h.pool.QueryRow(r.Context(), `SELECT i.artwork,i.content_type,COALESCE(i.object_key,''),COALESCE(o.byte_size,0),o.sha256
+		FROM sponsor_images i LEFT JOIN media_objects o ON o.object_key=i.object_key
+		WHERE i.digest=$1`, id).Scan(&artwork, &contentType, &obj.Key, &obj.Size, &obj.SHA256)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -188,6 +245,17 @@ func (h *Handler) ServeSponsorImage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "could not load the banner image")
 		return
+	}
+	if obj.Key != "" {
+		if hex.EncodeToString(obj.SHA256) != id || obj.Size > maxGIFBytes || (contentType != "image/gif" && obj.Size > maxImageBytes) {
+			httpx.Error(w, http.StatusServiceUnavailable, "banner storage unavailable")
+			return
+		}
+		artwork, err = obj.Read(r.Context(), h.media)
+		if err != nil {
+			httpx.Error(w, http.StatusServiceUnavailable, "banner storage unavailable")
+			return
+		}
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")

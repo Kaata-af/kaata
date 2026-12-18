@@ -62,14 +62,18 @@ func FromEnv() (Store, error) {
 	if account == "" && bucket == "" && keyID == "" && secret == "" && file == "" {
 		return nil, nil
 	}
-	if !idPattern.MatchString(account) || !bucketPattern.MatchString(bucket) ||
-		!idPattern.MatchString(keyID) || (secret != "" && file != "") {
+	if secret != "" && file != "" {
 		return nil, errConfig
 	}
 	if file != "" {
 		secret = readSecret(file)
 	}
-	if !secretPattern.MatchString(secret) {
+	return newR2(account, bucket, keyID, secret)
+}
+
+func newR2(account, bucket, keyID, secret string) (Store, error) {
+	if !idPattern.MatchString(account) || !bucketPattern.MatchString(bucket) ||
+		!idPattern.MatchString(keyID) || !secretPattern.MatchString(secret) {
 		return nil, errConfig
 	}
 
@@ -124,7 +128,7 @@ func (s *r2Store) Put(ctx context.Context, key string, data []byte, contentType 
 		return errInvalid
 	}
 	switch contentType {
-	case "image/jpeg", "audio/mp4", "audio/webm", "application/pdf":
+	case "image/jpeg", "image/png", "image/gif", "audio/mp4", "audio/webm", "application/pdf", "video/mp4":
 	default:
 		return errInvalid
 	}

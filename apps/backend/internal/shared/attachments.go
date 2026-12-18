@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,11 +18,13 @@ import (
 	"github.com/matee/kaata-backend/internal/httpx"
 )
 
+var mediaFieldCandidate = regexp.MustCompile(`(?i)"attachments"|\\u`)
+
 // The old public endpoint must not claim that an arbitrary file was published.
 // Inspect the exact JSON shape, including escaped keys. The typed struct alone
 // cannot catch differently cased duplicate keys when we keep the original bytes.
 func hasMediaFields(raw []byte) bool {
-	if !bytes.Contains(raw, []byte("attachments")) && !bytes.Contains(raw, []byte(`\u`)) {
+	if !mediaFieldCandidate.Match(raw) {
 		return false
 	}
 	var data any
@@ -33,7 +36,7 @@ func hasMediaFields(raw []byte) bool {
 		switch value := v.(type) {
 		case map[string]any:
 			for key, item := range value {
-				if key == "attachments" || contains(item) {
+				if strings.EqualFold(key, "attachments") || contains(item) {
 					return true
 				}
 			}
@@ -152,8 +155,9 @@ func (b *AttachmentBill) MatchesEntry(id, currency, direction string, amount flo
 
 // Freeze runs in the same transaction as the sender/seat, tally and permission
 // checks. It only accepts the server-resolved MIME types for authorized IDs.
-// Keep permanent references to immutable objects. Only legacy bytes need a copy.
-func (b *AttachmentBill) Freeze(ctx context.Context, tx pgx.Tx, authorized map[string]string) (string, error) {
+// Production may reuse a historical frozen copy but never duplicate inline
+// media. Previously unpublished inline files need migration before sharing.
+func (b *AttachmentBill) Freeze(ctx context.Context, tx pgx.Tx, authorized map[string]string, objectsOnly bool) (string, error) {
 	sources, files := make([]string, 0, len(b.Attachments)), make([]string, 0, len(b.Attachments))
 	for _, ref := range b.Attachments {
 		row := b.entries[ref.EntryID]
@@ -193,10 +197,11 @@ func (b *AttachmentBill) Freeze(ctx context.Context, tx pgx.Tx, authorized map[s
 	if _, err = tx.Exec(ctx, `
 		INSERT INTO bill_media_copies (source_id,source_created_at,content_type,media,object_key)
 		SELECT a.id,a.created_at,a.content_type,a.media,a.object_key FROM tally_attachments a
-		 WHERE a.id=ANY($1::uuid[]) AND a.removed_at IS NULL AND a.pending_until IS NULL AND NOT EXISTS
+		 WHERE a.id=ANY($1::uuid[]) AND a.removed_at IS NULL AND a.pending_until IS NULL
+		   AND (NOT $2::boolean OR a.object_key IS NOT NULL) AND NOT EXISTS
 		   (SELECT 1 FROM bill_media_copies c WHERE c.source_id=a.id AND c.source_created_at=a.created_at)
 		 ORDER BY a.id
-		ON CONFLICT DO NOTHING`, sources); err != nil {
+		ON CONFLICT DO NOTHING`, sources, objectsOnly); err != nil {
 		return "", err
 	}
 	tag, err := tx.Exec(ctx, `
@@ -204,11 +209,15 @@ func (b *AttachmentBill) Freeze(ctx context.Context, tx pgx.Tx, authorized map[s
 		SELECT $1,s.file_id,a.id,a.created_at
 		  FROM unnest($2::uuid[],$3::uuid[]) AS s(source_id,file_id)
 		  JOIN tally_attachments a ON a.id=s.source_id
+		  JOIN bill_media_copies c ON c.source_id=a.id AND c.source_created_at=a.created_at
 		 WHERE a.removed_at IS NULL AND a.pending_until IS NULL`, token, sources, files)
 	if err != nil {
 		return "", err
 	}
 	if tag.RowsAffected() != int64(len(files)) {
+		if objectsOnly {
+			return "", ErrMediaUnavailable
+		}
 		return "", ErrAttachmentUnavailable
 	}
 	return token, nil

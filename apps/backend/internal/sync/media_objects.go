@@ -14,9 +14,15 @@ import (
 	"github.com/matee/kaata-backend/internal/shared"
 )
 
-// SetMediaStore is called once before serving requests. With no store, new
-// uploads use PostgreSQL and existing object references fail closed.
+// SetMediaStore is called once before serving requests.
 func (s *Service) SetMediaStore(store mediastore.Store) { s.media = store }
+
+// RequireObjectMedia disables inline uploads and new inline bill copies.
+// Set this at startup independently of whether credentials were provided.
+// Existing PostgreSQL files can still be read, removed or linked again.
+func (s *Service) RequireObjectMedia() { s.objectMediaOnly = true }
+
+func (s *Service) mediaUploadUnavailable() bool { return s.objectMediaOnly && s.media == nil }
 
 func (s *Service) uploadMedia(ctx context.Context, r *mediaRequest, reserved mediaTarget) (mediaTarget, error) {
 	err := s.media.Put(ctx, r.object.Key, r.data, r.contentType)
@@ -128,7 +134,9 @@ func (s *Service) CollectRetiredMedia(ctx context.Context, limit int) (int, erro
 
 const collectableMedia = `o.retired_at < now()-interval '35 days'
 	AND NOT EXISTS (SELECT 1 FROM tally_attachments a WHERE a.object_key=o.object_key)
-	AND NOT EXISTS (SELECT 1 FROM bill_media_copies b WHERE b.object_key=o.object_key)`
+	AND NOT EXISTS (SELECT 1 FROM bill_media_copies b WHERE b.object_key=o.object_key)
+	AND NOT EXISTS (SELECT 1 FROM sponsor_images i WHERE i.object_key=o.object_key)
+	AND NOT EXISTS (SELECT 1 FROM sponsor_video_chunks c WHERE c.object_key=o.object_key)`
 
 func (s *Service) collectMediaObject(ctx context.Context, key string) error {
 	tx, err := s.pool.Begin(ctx)

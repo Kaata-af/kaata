@@ -96,9 +96,10 @@ type pullCacheEntry struct {
 type SnapshotTrigger func(vaultID string)
 
 type Service struct {
-	pool       *pgxpool.Pool
-	media      mediastore.Store
-	membership *lru.Cache[string, membershipEntry]
+	pool            *pgxpool.Pool
+	media           mediastore.Store
+	objectMediaOnly bool
+	membership      *lru.Cache[string, membershipEntry]
 	// snapshotPending tracks per-vault event counts since last snapshot.
 	snapshotPending *lru.Cache[string, int]
 	onSnapshot      SnapshotTrigger

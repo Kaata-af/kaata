@@ -27,6 +27,6 @@ Each file sits beside its tally, including inside settled history. Only tallies 
 
 ## Rollout
 
-The API needs migrations `111_tally_attachments.sql` and `117_bill_attachments.sql`. Check that `GET /v1/shared/capabilities` advertises `bill_attachments` before releasing the updated clients. Only the authenticated vault endpoint can publish files. The public endpoint remains available for ordinary bills. Each link has independent file IDs, and repeated sends reuse a single frozen copy of each upload.
+The API needs migrations 111, 117, 122 and 123 and [private object storage](media-object-store.md) in production. Check that `GET /v1/shared/capabilities` advertises `bill_attachments` before releasing the updated clients. Only the authenticated vault endpoint can publish files. The public endpoint remains available for ordinary bills. Each link has independent file IDs, and repeated sends reuse a single immutable object for each upload.
 
 Before release, verify camera and microphone permission denial and recovery, offline save and retry after restart, shared access from both sides, role changes, and deletion from an older client. Check playback on iPhone and Android for both AAC in M4A and the WebM/Opus fallback used by some browsers.

@@ -15,11 +15,12 @@ import (
 )
 
 func TestBillAttachments(t *testing.T) {
-	t.Run("inline", func(t *testing.T) { testBillAttachments(t, nil) })
-	t.Run("objects", func(t *testing.T) { testBillAttachments(t, newTestMediaStore()) })
+	t.Run("inline", func(t *testing.T) { testBillAttachments(t, nil, false) })
+	t.Run("objects", func(t *testing.T) { testBillAttachments(t, newTestMediaStore(), false) })
+	t.Run("legacy after cutover", func(t *testing.T) { testBillAttachments(t, nil, true) })
 }
 
-func testBillAttachments(t *testing.T, media *testMediaStore) {
+func testBillAttachments(t *testing.T, media *testMediaStore, cutover bool) {
 	f := newM2Fixture(t)
 	ctx := t.Context()
 	book, actor := f.vaultID, f.ownerAcct
@@ -63,6 +64,7 @@ func testBillAttachments(t *testing.T, media *testMediaStore) {
 	exec(`INSERT INTO web_pro_subscriptions(account_id,valid_until) VALUES ($1,NOW()+INTERVAL '1 month')`, actor)
 	store := shared.NewService(f.pool)
 	if media != nil {
+		f.svc.RequireObjectMedia()
 		f.svc.SetMediaStore(media)
 		store.SetMediaStore(media)
 	}
@@ -175,6 +177,7 @@ func testBillAttachments(t *testing.T, media *testMediaStore) {
 		return response
 	}
 	call(400, "POST", "", "/v1/shared", "application/json", []byte(`{"person":"Amir","entries":[{"attach\u006dents":[{"id":"bad"}]}]}`))
+	call(400, "POST", "", "/v1/shared", "application/json", []byte(`{"person":"Amir","entries":[{"AtTaChMeNtS":[{"data":"bad"}]}]}`))
 	call(200, "POST", "", "/v1/shared", "application/json", []byte(`{"person":"Amir","entries":[]}`))
 	post(401, "")
 	post(403, f.seedAccount(t, "outsider@example.test"))
@@ -253,9 +256,29 @@ func testBillAttachments(t *testing.T, media *testMediaStore) {
 	if strings.Contains(get(token), entry) {
 		t.Fatal("v2 public bill exposed a private entry ID")
 	}
+	if cutover {
+		// The original photo has already been frozen. Linking it again
+		// requires only a reference, even while the store is unavailable.
+		f.svc.RequireObjectMedia()
+		post(200, actor)
+		count("bill_media_copies", 1)
+	}
 	bill["v"] = 3
 	section["history"] = []object{{"kind": "closed_shared", "entries": []object{prior}, "settlements": []object{{"date": 10, "after_entry_id": sharedID}}}}
 	body["attachments"] = []object{image, audio}
+	if cutover {
+		// The legacy voice note has never been published. Neither a missing
+		// nor a configured object store permits a fresh inline copy.
+		post(503, actor)
+		objects := newTestMediaStore()
+		f.svc.SetMediaStore(objects)
+		store.SetMediaStore(objects)
+		post(503, actor)
+		count("bill_media_copies", 1)
+		count("shared_ledger_media", 2)
+		count("shared_ledger_snapshots", 3)
+		return
+	}
 	second := post(200, actor)
 	token2 := second["token"].(string)
 	if second["attachment_count"] != float64(2) || second["url"] != "https://kaata.af/v3/"+token2 {
