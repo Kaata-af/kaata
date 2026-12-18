@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { WEB_ROUTES } from "../../lib/web-routes";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../lib/i18n";
 import { createWebLive, type WebLiveState } from "../../lib/web-live";
@@ -83,7 +81,6 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     lang
   ];
   const toast = useToast();
-  const navigate = useNavigate();
   const { access: proAccess } = useWebProStatus(session);
   const gold = proAccess === "active";
   const [vaults, setVaults] = useState<WebVaultSettingsBook[]>([]);
@@ -394,14 +391,11 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   }, []);
   function openTransfer(customer: WebPerson) {
     if (!allowTransfer || !canWrite || !isTransferAccount(customer)) return;
-    if (!gold) return void navigate(WEB_ROUTES.subscription);
-    setPersonID(customer.relationship_id);
     setToolsDialog("customer-transfer");
   }
   useEffect(() => {
-    if (!gold && toolsDialog === "customer-transfer") setToolsDialog(null);
     if (!gold && section === "inventory") setSection("ledger");
-  }, [gold, toolsDialog, section]);
+  }, [gold, section]);
   const canWritePerson =
     canWrite &&
     allowNewEntry &&
@@ -770,9 +764,6 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                   setQuery("");
                 }}
                 onSelect={selectPerson}
-                transfer={
-                  allowTransfer ? { gold, disabled: !canWrite, onOpen: openTransfer } : undefined
-                }
               />
               {person ? (
                 <PersonPane
@@ -981,7 +972,6 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           />
         )}
       {ledger &&
-        gold &&
         allowTransfer &&
         person &&
         isTransferAccount(person) &&

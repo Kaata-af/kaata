@@ -1714,17 +1714,11 @@ async function main() {
     return { action, person: row.props.person };
   };
   assert.equal(bar()?.props.profileGold, true);
-  const { action, person } = transferAction();
-  action.onPress();
-  assert.deepEqual(navigations.pop(), {
-    pathname: "/transfer",
-    params: { from: person.id, currency: person.currency || selectedCurrency },
-  });
+  assert.equal(transferAction().action, undefined, "Transfer stays out of the selection menu");
   hasGold = false;
   render();
   assert.equal(bar()?.props.profileGold, false);
-  transferAction().action.onPress();
-  assert.equal(navigations.pop(), "/pro");
+  assert.equal(transferAction().action, undefined);
   expectNoHomeShortcuts();
   showTab("dashboard");
   assert.equal(

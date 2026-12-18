@@ -176,10 +176,8 @@ import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
 import { useTransactionAccess } from "../lib/transactions";
-import { transferCopy } from "../lib/transfer-copy";
 import { hasGold, refreshPro, usePro } from "../lib/pro";
 import { usePrimary } from "../lib/primary-theme";
-import { proCopy } from "../lib/pro-copy";
 import { icon, TOUCH_MIN, typography } from "../lib/tokens";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
 import {
@@ -387,8 +385,6 @@ export default function HomeScreen() {
     activeVaultId === getActiveVaultIdSyncMaybe() &&
     activeAccountId === getAccountIdSync();
   const canCreate = caps.resolved && caps.canAddPerson && currentVaultScope;
-  const canTransfer =
-    caps.resolved && caps.canCreate && currentVaultScope && !isLimitedVault(activeVaultId);
   const canEditPerson = caps.resolved && caps.canEditPerson && currentVaultScope;
   const canManageGroups = caps.resolved && caps.canManageGroups && currentVaultScope;
   const fullBook = currentVaultScope && !isLimitedVault(activeVaultId);
@@ -1426,7 +1422,6 @@ export default function HomeScreen() {
     people: homePeopleById,
     shortcuts,
     ledgerIds,
-    canTransfer,
     customerPins,
     selecting,
     allKaatas,
@@ -1442,7 +1437,6 @@ export default function HomeScreen() {
     people: homePeopleById,
     shortcuts,
     ledgerIds,
-    canTransfer,
     customerPins,
     selecting,
     allKaatas,
@@ -1737,7 +1731,7 @@ export default function HomeScreen() {
         !mounted.current ||
         !selectionOwnerActive.current ||
         current.selecting ||
-        (!canSelectRef.current && !current.customerPins && !current.canTransfer) ||
+        (!canSelectRef.current && !current.customerPins) ||
         selectionBusyRef.current ||
         current.confirming ||
         activeVaultId !== getActiveVaultIdSyncMaybe() ||
@@ -1797,46 +1791,12 @@ export default function HomeScreen() {
     }
   };
   const customerActions: SheetAction[] = [];
-  const privateCustomer = (person: PersonWithBalance) =>
-    !personCurrencyRows(person).some((p) => p.tab_close_pending || (p.tab_id && !p.tab_closed_at));
   const ledgerCustomer = !!sheetFor && ledgerIds.has(sheetFor.id);
   if (canPin && ledgerCustomer) {
     customerActions.push({
       label: t(sheetPinned ? "home.unpinCustomer" : "home.pinCustomer"),
       icon: sheetPinned ? "pin" : "pin-outline",
       onPress: toggleCustomerPin,
-    });
-  }
-  if (canTransfer && sheetFor && privateCustomer(sheetFor)) {
-    const locked = gold.ready && !gold.active;
-    customerActions.push({
-      label: transferCopy[locale].title + (locked ? ` · ${proCopy().title}` : ""),
-      icon: locked ? "lock-closed-outline" : "swap-horizontal-outline",
-      onPress: () => {
-        const current = homeInteraction.current;
-        const person = current.people.get(sheetFor.id);
-        if (
-          !isCurrentHome() ||
-          !current.canTransfer ||
-          current.selecting ||
-          current.confirming ||
-          selectionBusyRef.current ||
-          !person ||
-          !privateCustomer(person)
-        )
-          return;
-        if (locked) return router.push("/pro");
-        router.push({
-          pathname: "/transfer",
-          params: {
-            from: person.id,
-            currency:
-              selectedFilterCurrencies.length === 1
-                ? selectedFilterCurrencies[0]
-                : person.currency || selectedCurrency,
-          },
-        });
-      },
     });
   }
   if (canSelect) {
@@ -3179,9 +3139,7 @@ export default function HomeScreen() {
                         inviteHints={inviteHints}
                         bottomClearance={homeClearance}
                         onPersonPress={openPerson}
-                        onPersonLongPress={
-                          canSelect || canPin || canTransfer ? openHomePersonActions : undefined
-                        }
+                        onPersonLongPress={canSelect || canPin ? openHomePersonActions : undefined}
                       />
                     ) : (
                       // Pre-load: spinner instead of the page. Rendering the page before

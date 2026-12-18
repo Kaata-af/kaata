@@ -1,5 +1,4 @@
-import { useContext, useId, useMemo, useRef } from "react";
-import { WebProAccess } from "./WebPro";
+import { useId, useMemo, useRef } from "react";
 import { useI18n } from "../../lib/i18n";
 import { transferCopy, metalUnitLabel } from "../../lib/mobile-domain";
 import { isTransferAccount } from "../../lib/web-transfer";
@@ -79,8 +78,7 @@ export function PersonPane({
   onChanged: () => Promise<void>;
   onLifecycleChanged: () => Promise<void>;
 }) {
-  const { lang, t } = useI18n();
-  const gold = useContext(WebProAccess) === "active";
+  const { lang } = useI18n();
   const c = workspaceCopy[lang];
   const groupsCopy = customerGroupCopy[lang];
   const headingId = useId();
@@ -219,7 +217,6 @@ export function PersonPane({
                 onClick={onTransfer}
               >
                 <Icon name="transfer" /> {transferCopy[lang].title}
-                {!gold && <small>{t("pricing.pro.name")}</small>}
               </button>
             )}
             {assignedGroups?.length || (ledger.customer_groups?.length && canEditPeople) ? (

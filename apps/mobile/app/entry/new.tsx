@@ -311,7 +311,7 @@ export default function EntryFormScreen({
   const hasProducts = stock.lines.length > 0;
   const cashAccess = useTransactionAccess(scope.vaultId);
   const allowCash = cashAccess === true && !isMetal(currency) && !hasProducts;
-  const cash = allowCash && !party && (cashChoice ?? type === "payment");
+  const cash = allowCash && !party && cashChoice === true;
   const allowParty = !currentCurrencyLink && !editingEntry;
   const drafts = media.key === mediaKey ? media.drafts : [];
   const hasEvidence = drafts.length > 0 || hasProducts;
@@ -797,7 +797,6 @@ export default function EntryFormScreen({
       }
       if (party) {
         if (currencyPermission) throw new TransferError("shared");
-        if (!gold.active) throw new TransferError("access");
         if (!confirmation) {
           Keyboard.dismiss();
           const next = await reviewTallyTransfer(
@@ -856,11 +855,11 @@ export default function EntryFormScreen({
                   attempt.type,
                   currency,
                   hasProducts,
-                  cashChoice === false ? "other" : "cash",
+                  cashChoice === null ? null : cashChoice ? "cash" : "other",
                 ),
               }
-            : !hasProducts && !isMetal(currency) && (allowCash || cashChoice !== null)
-              ? { cash: cashChoice ?? false }
+            : !hasProducts && !isMetal(currency) && cashChoice !== null
+              ? { cash: cashChoice }
               : {}),
           ...(attachments ? { media: attachments } : {}),
           ...(hasProducts ? { inventory: { stock: stock.lines } } : {}),
@@ -1622,8 +1621,7 @@ export default function EntryFormScreen({
                       incoming={type === "payment"}
                       allowParty={allowParty}
                       party={party}
-                      gold={gold.active}
-                      disabled={busy || mediaBusy || !currencyWritable || !gold.ready}
+                      disabled={busy || mediaBusy || !currencyWritable || metalLocked}
                       onCash={(next) => {
                         if (!prepareForPicker()) return;
                         setPartyHint(false);
@@ -1638,7 +1636,6 @@ export default function EntryFormScreen({
                       }}
                       onParty={() => {
                         if (!prepareForPicker()) return;
-                        if (!gold.active) return router.push("/pro");
                         if (hasEvidence) return setPartyHint(true);
                         setPartyHint(false);
                         setSaveError(null);
@@ -1840,15 +1837,32 @@ export default function EntryFormScreen({
           </View>
         </View>
       </KeyboardFrame>
-      {choosingParty && scope.vaultId && allowParty && gold.active && (
+      {choosingParty && scope.vaultId && allowParty && !metalLocked && (
         <TallyPartyPicker
           vault={scope.vaultId}
           personId={personId}
           currency={currency}
           selectedId={party?.id}
           onClose={() => setChoosingParty(false)}
+          onExchange={
+            enabledCurrencies.filter((code) => gold.active || !isMetal(code)).length > 1
+              ? () => {
+                  if (hasEvidence || !prepareForPicker()) return;
+                  setChoosingParty(false);
+                  router.push({
+                    pathname: "/transfer",
+                    params: {
+                      ...(type === "debt" ? { from: personId } : { to: personId }),
+                      returnTo: personId,
+                      currency,
+                    },
+                  });
+                }
+              : undefined
+          }
           onPick={(next) => {
             if (!isCurrent(renderAttempt) || savingRef.current) return;
+            setCashChoice(null);
             setParty(next);
             setChoosingParty(false);
           }}

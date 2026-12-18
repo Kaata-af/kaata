@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Redirect, Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -45,6 +45,7 @@ import { getLocale, t } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { parseAmountInput } from "../lib/money";
 import { usePro } from "../lib/pro";
+import { isMetal } from "../lib/receipt-method";
 import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transferCopy } from "../lib/transfer-copy";
@@ -92,14 +93,17 @@ function unchanged(review: Review, book: Book) {
 
 export default function TransferScreen() {
   const gold = usePro();
-  if (!gold.ready) return <ActivityIndicator style={{ flex: 1 }} color={colors.textDefault} />;
-  if (!gold.active) return <Redirect href="/pro" />;
-  return <CustomerTransfer key={gold.account} />;
+  return <CustomerTransfer key={gold.account} allowMetals={gold.active} />;
 }
 
-function CustomerTransfer() {
+function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
   const router = useRouter();
-  const params = useLocalSearchParams<{ from?: string; currency?: string }>();
+  const params = useLocalSearchParams<{
+    from?: string;
+    to?: string;
+    returnTo?: string;
+    currency?: string;
+  }>();
   const toast = useToast();
   const locale = getLocale(),
     copy = transferCopy[locale];
@@ -126,7 +130,7 @@ function CustomerTransfer() {
   const [picker, setPicker] = useState<Side | null>(null);
   const [search, setSearch] = useState("");
   const [from, setFrom] = useState<Leg>({ id: params.from ?? "", currency: "", text: "" });
-  const [to, setTo] = useState<Leg>({ id: "", currency: "", text: "" });
+  const [to, setTo] = useState<Leg>({ id: params.to ?? "", currency: "", text: "" });
   const [day, setDay] = useState(Date.now);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -148,12 +152,13 @@ function CustomerTransfer() {
       if (!vault || !current()) throw new TransferError("access");
       const session = await captureCurrentSession();
       if (!current()) throw new TransferError("access");
-      const [{ accounts, canCreate }, currencies] = await Promise.all([
+      const [{ accounts, canCreate }, enabled] = await Promise.all([
         readTransferAccounts(session, vault),
         getEnabledCurrencies(vault),
       ]);
       if (generation.current !== run) return;
       if (!current() || !canCreate) throw new TransferError("access");
+      const currencies = allowMetals ? enabled : enabled.filter((code) => !isMetal(code));
       const defaultCode =
         [params.currency, getCurrentCurrencyCode()].find((c) => c && currencies.includes(c)) ??
         currencies[0];
@@ -168,7 +173,7 @@ function CustomerTransfer() {
       setPicker(null);
       setFailure(e instanceof TransferError ? copy[e.code] : copy.failed);
     }
-  }, [vault, current, params.currency, copy]);
+  }, [vault, current, params.currency, copy, allowMetals]);
 
   useLedgerRefresh(vault, () => {
     if (focused.current && !writing.current) void load();
@@ -206,11 +211,16 @@ function CustomerTransfer() {
     } else if (calendarOpen) setCalendarOpen(false);
     else router.back();
   }, [picker, review, calendarOpen, router]);
+  const finish = useCallback(() => {
+    if (params.returnTo && (params.returnTo === params.from || params.returnTo === params.to)) {
+      router.dismissTo({ pathname: "/person/[id]", params: { id: params.returnTo } });
+    } else router.back();
+  }, [params.from, params.to, params.returnTo, router]);
   useFocusEffect(
     useCallback(() => {
       if (savedWhileAway.current) {
         savedWhileAway.current = false;
-        router.back();
+        finish();
         return;
       }
       const listener = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -218,7 +228,7 @@ function CustomerTransfer() {
         return true;
       });
       return () => listener.remove();
-    }, [back, router]),
+    }, [back, finish]),
   );
 
   const source = book?.accounts.find((a) => a.id === from.id);
@@ -311,7 +321,7 @@ function CustomerTransfer() {
       if (current()) {
         toast.push(result.pending ? copy.pending : copy.saved, result.pending ? "info" : "success");
       }
-      if (focused.current) router.back();
+      if (focused.current) finish();
       else savedWhileAway.current = true;
     } catch (e) {
       if (!focused.current || saved) return;

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
-import { transferCopy, transferRate } from "../../lib/mobile-domain";
+import { isMetal, transferCopy, transferRate } from "../../lib/mobile-domain";
 import { loadWebCreditPolicies } from "../../lib/web-credit";
 import {
   createWebTransfer,
@@ -27,6 +27,7 @@ import {
   peopleInView,
 } from "./model";
 import { mutationError } from "./WorkspaceModal";
+import { GoldLink, WebProAccess } from "./WebPro";
 import { Icon } from "./WorkspaceUI";
 import "./TransferDialog.css";
 
@@ -48,6 +49,15 @@ export function TransferDialog({
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
   const t = transferCopy[lang];
+  const gold = useContext(WebProAccess) === "active";
+  const currencies = ledger.enabled_currencies.filter((currency) => gold || !isMetal(currency));
+  const defaultCurrency = currencies.includes(ledger.default_entry_currency)
+    ? ledger.default_entry_currency
+    : (currencies[0] ?? "");
+  function currencyFor(person: WebPerson) {
+    const preferred = defaultPersonEntryCurrency(ledger, person);
+    return currencies.includes(preferred) ? preferred : defaultCurrency;
+  }
   const dialog = useRef<HTMLDialogElement>(null);
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -61,12 +71,10 @@ export function TransferDialog({
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState(() => ({
     id: initialFrom?.relationship_id ?? "",
-    currency: initialFrom
-      ? defaultPersonEntryCurrency(ledger, initialFrom)
-      : ledger.default_entry_currency,
+    currency: initialFrom ? currencyFor(initialFrom) : defaultCurrency,
     amount: "",
   }));
-  const [to, setTo] = useState({ id: "", currency: ledger.default_entry_currency, amount: "" });
+  const [to, setTo] = useState(() => ({ id: "", currency: defaultCurrency, amount: "" }));
   const accounts = useMemo(() => ledger.people.filter(isTransferAccount), [ledger.people]);
   const source = accounts.find((row) => row.relationship_id === from.id);
   const destination = accounts.find((row) => row.relationship_id === to.id);
@@ -89,6 +97,9 @@ export function TransferDialog({
   const toAmount = cross ? Number(amountInput(to.amount)) : fromAmount;
   const rate = cross && transferRate(fromAmount, toAmount);
   const disabled = busy || !canWrite || (!!review && credit === "loading");
+  const currenciesAllowed = currencies.includes(from.currency) && currencies.includes(to.currency);
+  const metalBlocked =
+    !gold && (!currencies.length || isMetal(from.currency) || isMetal(to.currency));
 
   useEffect(() => {
     const node = dialog.current!;
@@ -121,7 +132,7 @@ export function TransferDialog({
   }
 
   function choose(person: WebPerson) {
-    const currency = defaultPersonEntryCurrency(ledger, person);
+    const currency = currencyFor(person);
     const id = person.relationship_id;
     if (picking === "from") {
       setFrom({ id, currency, amount: currency === from.currency ? from.amount : "" });
@@ -135,7 +146,7 @@ export function TransferDialog({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (disabled || submitting.current || picking) return;
+    if (disabled || submitting.current || picking || !currenciesAllowed) return;
     setError("");
     if (!review) {
       const occurredAtMs = entryTimestamp(date, openedAt);
@@ -226,7 +237,7 @@ export function TransferDialog({
               if (side === "from" && currency === to.currency) setTo({ ...to, amount: "" });
             }}
             disabled={disabled}
-            options={ledger.enabled_currencies.map((code) => ({ value: code, label: code }))}
+            options={currencies.map((code) => ({ value: code, label: code }))}
           />
         </label>
       </div>
@@ -419,6 +430,7 @@ export function TransferDialog({
             {error}
           </p>
         )}
+        {metalBlocked && !picking && <GoldLink />}
         <div className="workspace-dialog-footer">
           <button
             type="button"
@@ -429,7 +441,11 @@ export function TransferDialog({
             {picking || review ? t.back : c.cancel}
           </button>
           {!picking && (review || accounts.length >= 2) && (
-            <button type="submit" className="workspace-button primary" disabled={disabled}>
+            <button
+              type="submit"
+              className="workspace-button primary"
+              disabled={disabled || !currenciesAllowed}
+            >
               {busy ? c.saving : review ? t.confirm : t.review}
             </button>
           )}

@@ -134,7 +134,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     hooks.render(() => screen.default());
     const header = nodes(hooks.tree).find((n) => n.type === "Header");
     assert.equal(header?.props.title, titles[locale]);
-    for (const feature of [c.metals, c.stock, c.transfer, c.combined, c.media, c.viewing]) {
+    for (const feature of [c.metals, c.stock, c.combined, c.media, c.viewing]) {
       assert.ok(feature && contains(feature));
     }
     assert.ok(c.signIn.includes(titles[locale]));

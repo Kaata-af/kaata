@@ -61,6 +61,7 @@ export function Pricing() {
                   "pricing.free.item1",
                   "pricing.free.item2",
                   "pricing.free.item7",
+                  "pricing.free.item8",
                   "pricing.free.item3",
                   "pricing.free.item4",
                   "pricing.free.item5",
@@ -113,7 +114,6 @@ export function Pricing() {
                   "pricing.pro.item3",
                   "pricing.pro.item4",
                   "pricing.pro.item5",
-                  "pricing.pro.item6",
                   "pricing.pro.item1",
                   "pricing.pro.item2",
                 ] as const

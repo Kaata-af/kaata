@@ -1940,9 +1940,7 @@ async function inlineSearchScopeTests() {
   const paired = tallies().find((row) => row.props.entry.id === "new-rice")!;
   assert.equal(paired.props.onLongPress, undefined, "Transfer halves have no edit/delete sheet");
   assert.equal(paired.props.onToggleSelection, undefined, "Bulk deletion excludes transfer halves");
-  transfer().onPress();
-  assert.equal(routes.at(-1).pathname, "/transfer");
-  assert.equal(routes.at(-1).params.from, "person");
+  assert.equal(transfer(), undefined, "Transfers are in the tally's Show more section");
   fixture(true);
   await flush();
   assert.equal(transfer(), undefined, "Shared customers cannot initiate private transfers");

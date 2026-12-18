@@ -425,7 +425,6 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
             [
               ["scale-outline", c.metals],
               ["cube-outline", c.stock],
-              ["swap-horizontal-outline", c.transfer],
               ["bar-chart-outline", c.combined],
               ["attach-outline", c.media],
             ] as const

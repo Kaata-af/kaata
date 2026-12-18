@@ -18,7 +18,6 @@ import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direc
 import { formatAmount } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
-import { hasGold } from "../lib/pro";
 import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transferCopy } from "../lib/transfer-copy";
 import { readTransferAccounts, TransferError, type TransferAccount } from "../lib/transfers";
@@ -37,6 +36,7 @@ type Props = {
   selectedId?: string;
   onPick: (account: TransferAccount) => void;
   onClose: () => void;
+  onExchange?: () => void;
 };
 
 type Result = { accounts: TransferAccount[]; version: number } | { error: string };
@@ -48,6 +48,7 @@ export function TallyPartyPicker({
   selectedId,
   onPick,
   onClose,
+  onExchange,
 }: Props) {
   const rtl = useIsRTL(),
     dir = textDir(rtl),
@@ -62,11 +63,9 @@ export function TallyPartyPicker({
   const version = useRef(0);
   const current = useCallback(
     () =>
-      !!account &&
       account === getSessionAccountIdSync() &&
       vault === getActiveVaultIdSyncMaybe() &&
-      !isLimitedVault(vault) &&
-      hasGold(),
+      !isLimitedVault(vault),
     [account, vault],
   );
 
@@ -155,6 +154,19 @@ export function TallyPartyPicker({
                 />
               )}
               <Text style={[s.hint, dir]}>{copy.privateOnly}</Text>
+              {onExchange && list.accounts.length > 0 && (
+                <Button
+                  label={copy.exchange}
+                  variant="secondary"
+                  icon="swap-horizontal-outline"
+                  onPress={() => {
+                    if (!focused.current || !current() || list.version !== version.current) return;
+                    version.current++;
+                    Keyboard.dismiss();
+                    onExchange();
+                  }}
+                />
+              )}
             </View>
             <SheetFlatList<TransferAccount>
               style={s.list}

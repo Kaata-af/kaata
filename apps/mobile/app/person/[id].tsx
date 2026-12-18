@@ -128,7 +128,6 @@ import { sumAmounts } from "../../lib/money";
 import { entryRecordedAt } from "../../lib/entry-date";
 import { getReducedMotion } from "../../lib/reduced-motion";
 import { getLocale, resolveShareLang, t, type LocaleCode } from "../../lib/i18n";
-import { transferCopy } from "../../lib/transfer-copy";
 import { formatSettlementDate } from "../../lib/jalali";
 import { useCalendar } from "../../lib/calendar";
 import {
@@ -1045,16 +1044,6 @@ export default function PersonDetailScreen() {
   // the feature switches itself on the moment a kaata becomes shared and off
   // again if it stops being.
   const activeVaultId = getActiveVaultIdSyncMaybe();
-  const canTransfer =
-    roleResolved &&
-    canCreatePrivate &&
-    !!activeVaultId &&
-    !isLimitedVault(activeVaultId) &&
-    !!writableEntryCurrency &&
-    !link &&
-    !openGroupLink &&
-    !legacyLinkedPeriods.length &&
-    !currencyPeriods.some((period) => period.person.tab_close_pending === 1);
   const mediaEntries = useMemo(() => [...entries, ...preLink,
     ...currencyPeriods.flatMap(period=>period.priorPeriods.flatMap(prior=>prior.entries)),
   ],[entries,preLink,currencyPeriods]);
@@ -3447,21 +3436,6 @@ export default function PersonDetailScreen() {
                               return;
                             dismissSearchKeyboard();
                             setCheckScope(flowScope);
-                          },
-                        },
-                      ]
-                    : []),
-                  ...(canTransfer
-                    ? [
-                        {
-                          label: transferCopy[locale].title,
-                          icon: "swap-horizontal-outline" as const,
-                          onPress: () => {
-                            if (!screenIsCurrent() || isLimitedVault(activeVaultId)) return;
-                            router.push({
-                              pathname: "/transfer",
-                              params: { from: person.id, currency: writableEntryCurrency },
-                            });
                           },
                         },
                       ]

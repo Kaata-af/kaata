@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 import { I18nProvider } from "../../lib/i18n";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import {
@@ -15,6 +16,7 @@ import { TransferDialog } from "./TransferDialog";
 import { EntryHistory } from "./EntryHistory";
 import { WebVaultSettings } from "./WebVaultSettings";
 import { CustomerBillLanguages } from "./CustomerBillLanguages";
+import { WebProAccess } from "./WebPro";
 
 const person: WebPerson = {
   relationship_id: "customer",
@@ -263,29 +265,48 @@ test("a limited clerk can record entries without balances, exports, or customer 
 });
 
 test("the transfer draft offers private accounts and review before recording", () => {
-  function render(people: WebPerson[]) {
+  function render(ledger: WebLedger, access: "free" | "active" = "free") {
     return renderToStaticMarkup(
-      <I18nProvider>
-        <TransferDialog
-          ledger={{ ...book, people }}
-          initialFrom={person}
-          canWrite
-          onRefresh={async () => {}}
-          onClose={() => {}}
-        />
-      </I18nProvider>,
+      <MemoryRouter>
+        <I18nProvider>
+          <WebProAccess.Provider value={access}>
+            <TransferDialog
+              ledger={ledger}
+              initialFrom={ledger.people[0]}
+              canWrite
+              onRefresh={async () => {}}
+              onClose={() => {}}
+            />
+          </WebProAccess.Provider>
+        </I18nProvider>
+      </MemoryRouter>,
     );
   }
-  const unavailable = render(book.people);
+  const unavailable = render(book);
   assert.match(unavailable, /two private customer accounts/);
   assert.doesNotMatch(unavailable, /Review transfer/);
-  const draft = render([...book.people, { ...person, relationship_id: "other", user_id: "other" }]);
+  const people = [...book.people, { ...person, relationship_id: "other", user_id: "other" }];
+  const draft = render({ ...book, people });
   assert.match(draft, /Private customer/);
   assert.match(draft, /Swap accounts/);
   assert.match(draft, /No money is sent/);
   assert.match(draft, /Review transfer/);
   assert.doesNotMatch(draft, /Record transfer/);
   assert.equal(draft.match(/inputMode="decimal"/gi)?.length, 1);
+
+  const metalsBook = {
+    ...book,
+    people,
+    default_entry_currency: "AUM",
+    enabled_currencies: ["AUM", "AFN"],
+  };
+  const free = render(metalsBook);
+  assert.match(free, /<bdi>AFN<\/bdi>/);
+  assert.doesNotMatch(free, /AUM|Kaata Gold/);
+  assert.match(render(metalsBook, "active"), /<bdi>AUM<\/bdi>/);
+  const metalOnly = render({ ...metalsBook, enabled_currencies: ["AUM"] });
+  assert.match(metalOnly, /Kaata Gold/);
+  assert.match(metalOnly, /type="submit"[^>]*disabled=""[^>]*>Review transfer/);
 });
 
 test("a transfer reference replaces the controls for independently editing or deleting its leg", () => {

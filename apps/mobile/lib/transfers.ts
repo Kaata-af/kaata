@@ -8,6 +8,7 @@ import { getActiveVaultIdSyncMaybe, type SQLiteTx } from "./db-tx";
 import { preparePrivateEntry } from "./event-log";
 import { hasGold } from "./pro";
 import { applyLocalEventsAtomically, AtomicEventRejectionError } from "./projection";
+import { isMetal } from "./receipt-method";
 import { unjoinedInvitationSql } from "./tabs/history";
 import { bookAccess, TransactionAccessError, withBookStore } from "./transaction-store";
 import {
@@ -95,7 +96,6 @@ export async function readTransferPeer(session: SessionSnapshot, vaultId: string
 export async function readTransferAccounts(session: SessionSnapshot, vaultId: string) {
   try {
     return await withBookStore(session, vaultId, "read", async (tx, access) => {
-      if (!hasGold()) throw new TransferError("access");
       const accounts = new Map<string, TransferAccount>();
       if (access.canCreate) {
         const rows = await relationships(tx, vaultId, session);
@@ -132,7 +132,7 @@ async function checkDraft(
   vaultId: string,
   draft: TransferDraft,
 ) {
-  if (!hasGold()) throw new TransferError("access");
+  checkTransferCurrencies(draft);
   const enabled = await getEnabledCurrencies(vaultId);
   try {
     validateTransfer(draft, enabled);
@@ -145,6 +145,11 @@ async function checkDraft(
   if (!from || !to || rows.length !== 2) throw new TransferError("changed");
   if (from.shared || to.shared) throw new TransferError("shared");
   return { from, to };
+}
+
+function checkTransferCurrencies({ fromCurrency, toCurrency }: TransferDraft) {
+  if ((isMetal(fromCurrency) || isMetal(toCurrency)) && !hasGold())
+    throw new TransferError("access");
 }
 
 export async function transferCreditWarning(
@@ -193,7 +198,7 @@ export async function createTransfer(
     const firstId = await applyForUnchangedLocalSession(session, async () => {
       const guard = () => {
         checkBook(vaultId);
-        if (!hasGold()) throw new TransferError("access");
+        checkTransferCurrencies(draft);
       };
       guard();
       const events = (["from", "to"] as const).map((side) => {

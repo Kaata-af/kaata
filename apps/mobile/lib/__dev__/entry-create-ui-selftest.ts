@@ -1028,7 +1028,7 @@ async function main() {
       false,
     );
     await f.button().props.onPress();
-    assert.equal(f.writes[0][4].receiptMethod, "cash");
+    assert.equal(f.writes[0][4].receiptMethod, null, "cash is opt-in on customer tallies");
     f.hooks.unmount();
     cases++;
   }
@@ -1922,8 +1922,16 @@ async function main() {
     assert.equal(add()!.props.label, "Add item");
     add()!.props.onPress();
     flow(f).props.onParty();
-    assert.deepEqual(f.routes, ["/pro", "/pro"]);
-    assert.equal(flow(f).props.cash, incoming);
+    assert.deepEqual(f.routes, ["/pro"], "Only the inventory action opens Gold");
+    f.render();
+    const picker = nodes(f.hooks.tree).find((n) => n.type === "TallyPartyPicker")!;
+    picker.props.onClose();
+    assert.equal(flow(f).props.cash, false);
+    if (incoming) {
+      flow(f).props.onCash(true);
+      f.render();
+      assert.equal(flow(f).props.cash, true);
+    }
     flow(f).props.onCash(!incoming);
     bill(f).props.onChangeText("  QA-004/5  ");
     f.note().props.onChangeText("Test note");
@@ -1948,6 +1956,23 @@ async function main() {
     assert.equal(flow(f).props.allowCash, false);
     await f.button().props.onPress();
     assert.equal(f.writes[0][4].cash, undefined);
+    f.hooks.unmount();
+    cases++;
+  }
+  {
+    const f = fixture({ privateOnly: true, gold: false });
+    await f.ready();
+    toggle(f);
+    flow(f).props.onParty();
+    f.render();
+    const picker = nodes(f.hooks.tree).find((n) => n.type === "TallyPartyPicker")!;
+    picker.props.onExchange();
+    assert.deepEqual(f.routes, [
+      {
+        pathname: "/transfer",
+        params: { from: picker.props.personId, returnTo: picker.props.personId, currency: "AFN" },
+      },
+    ]);
     f.hooks.unmount();
     cases++;
   }
@@ -1993,7 +2018,7 @@ async function main() {
     cases++;
   }
   for (const incoming of [true, false]) {
-    const f = fixture({ privateOnly: true });
+    const f = fixture({ privateOnly: true, gold: false });
     if (incoming) f.transitions.type();
     await f.ready();
     toggle(f);

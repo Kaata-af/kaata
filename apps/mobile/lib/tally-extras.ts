@@ -7,8 +7,8 @@ export const extraCopy = {
     tooLong: "Shorten the note or bill number to save both.",
     cashIn: "Count as cash in",
     cashOut: "Count as cash out",
-    transferOnly:
-      "Party transfers move a balance between customers. Remove items and attachments to select a party.",
+    transfer: "Party transfer",
+    transferOnly: "Remove items and attachments before transferring a balance between customers.",
   },
   fa: {
     bill: "شماره بل",
@@ -16,7 +16,8 @@ export const extraCopy = {
     tooLong: "یادداشت یا شماره بل را کوتاه کنید تا هر دو ذخیره شوند.",
     cashIn: "ثبت در ورودی نقدی",
     cashOut: "ثبت در خروجی نقدی",
-    transferOnly: "انتقال بین دو مشتری است. برای انتخاب مشتری، اجناس و پیوست‌ها را بردارید.",
+    transfer: "انتقال بیلانس",
+    transferOnly: "پیش از انتقال بیلانس بین مشتریان، اجناس و پیوست‌ها را بردارید.",
   },
   ps: {
     bill: "د بل شمېره",
@@ -24,7 +25,8 @@ export const extraCopy = {
     tooLong: "د دواړو د خوندي کولو لپاره یادښت یا د بل شمېره لنډه کړئ.",
     cashIn: "د نغدو راتګ کې حسابول",
     cashOut: "د نغدو وتلو کې حسابول",
-    transferOnly: "لېږد د دوو پېرېدونکو ترمنځ دی. د پېرېدونکي ټاکلو لپاره توکي او ضمیمې لرې کړئ.",
+    transfer: "د بیلانس لېږد",
+    transferOnly: "د پېرودونکو ترمنځ د بیلانس له لېږد مخکې توکي او ضمیمې لرې کړئ.",
   },
 } satisfies Record<LocaleCode, Record<string, string>>;
 

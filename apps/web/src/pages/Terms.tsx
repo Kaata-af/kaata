@@ -54,11 +54,11 @@ export function Terms() {
 
         <Section title="Optional Kaata Gold membership">
           <p>
-            Gold covers gold and silver entries, inventory, transfers between customer accounts,
-            a combined dashboard across Kaatas, and adding photos or voice notes to tallies.
-            One membership covers your signed-in account on mobile and web. Each Kaata’s own
-            dashboard and income and expense records are free. The owner decides which members
-            can access income and expenses. Existing role and sharing permissions still apply.
+            Gold covers gold and silver entries, inventory, a combined dashboard across Kaatas, and
+            adding photos or voice notes to tallies. One membership covers your signed-in account on
+            mobile and web. Transfers between customer accounts, each Kaata’s own dashboard, and
+            income and expense records are free. The owner decides which members can access income
+            and expenses. Existing role and sharing permissions still apply.
           </p>
           <p>
             You pay through HesabPay in advance, either 200 AFN for one month or 2,000 AFN for one

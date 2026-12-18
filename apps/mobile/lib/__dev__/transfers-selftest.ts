@@ -207,10 +207,13 @@ const count = (table: string) =>
 
 async function run() {
   await migrate(tx);
-  await assert.rejects(readTransferAccounts(session, vault), { code: "access" });
-  await assert.rejects(createTransfer(session, vault, draft), { code: "access" });
+  await assert.rejects(createTransfer(session, vault, { ...draft, fromCurrency: "XAU" }), {
+    code: "access",
+  });
+  await assert.rejects(createTransfer(session, vault, { ...draft, toCurrency: "XAG" }), {
+    code: "access",
+  });
   assert.equal(count("event_log"), 0);
-  gold = true;
   const accounts = await readTransferAccounts(session, vault);
   assert.deepEqual(
     accounts.accounts.map((a) => a.id),

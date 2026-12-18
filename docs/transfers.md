@@ -1,8 +1,10 @@
 # Customer transfers
 
-Press and hold a customer and choose **Transfer** in the menu. The selected customer is the source. Pick a different private customer in the same Kaata. New transfers require [Kaata Gold](web-pro.md), full ledger visibility and permission to add tallies. Active shared books and pending invitations are excluded because one customer can independently decline an entry. A closed shared period can be followed by new private entries.
+On mobile, open a customer's **I gave** or **I received** form, then choose **Show more** and **Party transfer**. On the web, open **Customer details** and choose **Transfer**. Pick a different private customer in the same Kaata.
 
-Enter one amount for the same currency. For different currencies, enter the actual amounts on both sides. The rate shown on review is the amount received divided by the amount sent. The stored amounts use the normal two-decimal tally precision and never depend on rounding that rate. No exchange-rate feed, cash payout, inventory change, sale, expense or fee is created.
+Ordinary currency transfers are free and require full ledger visibility and permission to add tallies. Gold and silver units require [Kaata Gold](web-pro.md). Active shared books and pending invitations are excluded because one customer can independently decline an entry. A closed shared period can be followed by new private entries.
+
+Enter one amount for the same currency. For different currencies, choose **Transfer in different currencies** in the mobile customer picker, then enter the actual amounts on both sides. The rate shown on review is the amount received divided by the amount sent. The stored amounts use the normal two-decimal tally precision and never depend on rounding that rate. No exchange-rate feed, cash payout, inventory change, sale, expense or fee is created.
 
 ## Reading a transfer
 

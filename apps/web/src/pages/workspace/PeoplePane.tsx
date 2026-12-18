@@ -1,9 +1,6 @@
-import { useEffect, useRef, useState } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
-import { metalUnitLabel, transferCopy } from "../../lib/mobile-domain";
-import { isTransferAccount } from "../../lib/web-transfer";
-import { openWebRouteDialog } from "../../lib/web-route-dialog";
+import { metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebCustomerGroup, WebPerson } from "../../lib/web-ledger";
 import { customerGroupCopy } from "./CustomerGroups";
 import { Icon } from "./WorkspaceUI";
@@ -43,7 +40,6 @@ type PeoplePaneProps = {
   onManageGroups: () => void;
   onToggleArchived: () => void;
   onSelect: (id: string, trigger: HTMLButtonElement) => void;
-  transfer?: { disabled: boolean; gold: boolean; onOpen: (person: WebPerson) => void };
 };
 
 export function PeoplePane({
@@ -68,23 +64,13 @@ export function PeoplePane({
   onManageGroups,
   onToggleArchived,
   onSelect,
-  transfer,
 }: PeoplePaneProps) {
-  const { lang, isRTL, t } = useI18n();
+  const { lang, isRTL } = useI18n();
   const c = workspaceCopy[lang];
   const groups = customerGroupCopy[lang];
   const dir = isRTL ? "rtl" : "ltr";
   const showArchivedToggle = archived || archivedCount > 0;
   const showManageGroups = !archived && canManageGroups && customerGroups !== undefined;
-  const [menuID, setMenuID] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
-  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
-  const menu =
-    transfer && people.find((row) => row.relationship_id === menuID && isTransferAccount(row));
-  function cancelPress() {
-    if (press.current) window.clearTimeout(press.current.timer);
-    press.current = null;
-  }
   function subtitle(person: WebPerson) {
     const badge = sharingBadge(person);
     if (badge) return <small>{c[badge]}</small>;
@@ -94,10 +80,6 @@ export function PeoplePane({
       </small>
     ) : null;
   }
-  useEffect(() => cancelPress, []);
-  useEffect(() => {
-    if (dialog.current && menuID) return openWebRouteDialog(dialog.current);
-  }, [menuID, !!menu]);
 
   return (
     <section className="people-pane" aria-labelledby="people-pane-title">
@@ -184,38 +166,7 @@ export function PeoplePane({
                 type="button"
                 className="people-pane-row"
                 aria-pressed={selectedId === person.relationship_id}
-                onPointerDown={(event) => {
-                  cancelPress();
-                  if (
-                    !transfer ||
-                    !isTransferAccount(person) ||
-                    !event.isPrimary ||
-                    event.button !== 0
-                  )
-                    return;
-                  press.current = {
-                    x: event.clientX,
-                    y: event.clientY,
-                    timer: window.setTimeout(() => setMenuID(person.relationship_id), 500),
-                  };
-                }}
-                onPointerMove={(event) => {
-                  const start = press.current;
-                  if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10)
-                    cancelPress();
-                }}
-                onPointerUp={cancelPress}
-                onPointerLeave={cancelPress}
-                onPointerCancel={cancelPress}
-                onContextMenu={(event) => {
-                  if (!transfer || !isTransferAccount(person)) return;
-                  event.preventDefault();
-                  cancelPress();
-                  setMenuID(person.relationship_id);
-                }}
-                onClick={(event) => {
-                  if (!menu) onSelect(person.relationship_id, event.currentTarget);
-                }}
+                onClick={(event) => onSelect(person.relationship_id, event.currentTarget)}
               >
                 <span className="people-pane-avatar" aria-hidden="true">
                   {Array.from(person.name.trim())[0]?.toLocaleUpperCase(lang)}
@@ -255,41 +206,6 @@ export function PeoplePane({
           <p>{hasPeople ? c.noResults : archived ? groups.emptyArchived : c.noPeople}</p>
           {(!archived || hasPeople) && <span>{hasPeople ? c.noResultsText : c.noPeopleText}</span>}
         </div>
-      )}
-      {menu && transfer && (
-        <dialog
-          ref={dialog}
-          className="workspace-dialog"
-          aria-labelledby="customer-menu-title"
-          onCancel={() => setMenuID("")}
-        >
-          <div className="workspace-dialog-heading">
-            <h2 id="customer-menu-title" dir="auto">
-              {menu.name}
-            </h2>
-            <button
-              type="button"
-              className="workspace-icon-button"
-              aria-label={c.close}
-              onClick={() => setMenuID("")}
-            >
-              <Icon name="close" />
-            </button>
-          </div>
-          <button
-            type="button"
-            className="workspace-button w-full"
-            disabled={transfer.disabled}
-            aria-haspopup="dialog"
-            onClick={() => {
-              setMenuID("");
-              transfer.onOpen(menu);
-            }}
-          >
-            <Icon name="transfer" /> {transferCopy[lang].title}
-            {!transfer.gold && <small>{t("pricing.pro.name")}</small>}
-          </button>
-        </dialog>
       )}
     </section>
   );

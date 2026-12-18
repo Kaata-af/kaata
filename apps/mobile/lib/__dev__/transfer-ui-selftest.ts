@@ -73,7 +73,7 @@ function fixture(locale: TransferDraft["locale"] = "en") {
     "../lib/calendar": { useCalendar: () => "gregory" },
     "../lib/colors": require("../colors"),
     "../lib/currency": {
-      getEnabledCurrencies: async () => ["AFN", "USD"],
+      getEnabledCurrencies: async () => ["AFN", "USD", "XAU"],
       getCurrentCurrencyCode: () => "AFN",
     },
     "../lib/customer-reference": compileUI("../customer-reference", {
@@ -107,6 +107,7 @@ function fixture(locale: TransferDraft["locale"] = "en") {
     },
     "../lib/money": require("../money"),
     "../lib/pro": { usePro: () => ({ account: state.account, active: state.gold, ready: true }) },
+    "../lib/receipt-method": require("../receipt-method"),
     "../lib/search": require("../search"),
     "../lib/tokens": { space: {}, radius: {}, typography: {}, TOUCH_MIN: 44 },
     "../lib/transfer-copy": { transferCopy },
@@ -289,8 +290,8 @@ async function main() {
   const free = fixture();
   free.state.gold = false;
   await free.ready();
-  assert.equal(free.get("Redirect").href, "/pro");
-  assert.equal(free.id("transfer-from"), undefined);
+  assert.ok(free.id("transfer-from"));
+  assert.deepEqual(free.get("Currency").allowedCurrencies, ["AFN", "USD"]);
   free.hooks.unmount();
   await peerDetails();
   for (const locale of ["en", "fa", "ps"] as const) {

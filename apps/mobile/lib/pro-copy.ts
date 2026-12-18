@@ -41,11 +41,6 @@ export function proCopy() {
       "د سرو او سپینو زرو حسابونه وساتئ",
     ),
     stock: tr("Track products and stock", "اجناس و موجودی را پیگیری کنید", "توکي او زېرمه وڅارئ"),
-    transfer: tr(
-      "Transfer balances between customers",
-      "بیلانس را بین مشتریان انتقال دهید",
-      "د پېرودونکو ترمنځ بیلانس ولېږدوئ",
-    ),
     combined: tr(
       "See charts for all your Kaatas together",
       "نمودارهای همهٔ کاتاها را یکجا ببینید",

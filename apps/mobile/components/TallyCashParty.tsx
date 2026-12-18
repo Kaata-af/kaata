@@ -15,7 +15,6 @@ type Props = {
   incoming: boolean;
   allowCash: boolean;
   allowParty: boolean;
-  gold: boolean;
   party: TransferAccount | null;
   onCash: (value: boolean) => void;
   onParty: () => void;
@@ -23,7 +22,7 @@ type Props = {
 };
 
 export function TallyCashParty(props: Props) {
-  const { party, disabled, allowCash, allowParty, cash, incoming, gold } = props;
+  const { party, disabled, allowCash, allowParty, cash, incoming } = props;
   const locale = getLocale();
   const copy = billBookCopy[locale];
   const label = extraCopy[locale];
@@ -53,7 +52,7 @@ export function TallyCashParty(props: Props) {
           <Pressable
             testID="entry-party"
             accessibilityRole="button"
-            accessibilityLabel={copy.chooseAccount + (gold ? "" : " · " + copy.gold)}
+            accessibilityLabel={label.transfer}
             accessibilityState={{ selected: !!party, disabled }}
             onPress={props.onParty}
             disabled={disabled}
@@ -65,8 +64,7 @@ export function TallyCashParty(props: Props) {
             ]}
           >
             <Ionicons name="swap-horizontal-outline" size={19} color={colors.textDefault} />
-            <Text style={[s.title, dir]}>{copy.party}</Text>
-            {!gold && <Ionicons name="sparkles" size={16} color={colors.gold} />}
+            <Text style={[s.title, dir]}>{label.transfer}</Text>
             <Ionicons
               name={rtl ? "chevron-back" : "chevron-forward"}
               size={16}
@@ -82,7 +80,7 @@ export function TallyCashParty(props: Props) {
           </Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={t("common.cancel") + " " + copy.party}
+            accessibilityLabel={t("common.cancel") + " " + label.transfer}
             style={s.clear}
             disabled={disabled}
             onPress={props.onClear}

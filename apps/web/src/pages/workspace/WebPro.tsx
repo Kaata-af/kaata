@@ -652,7 +652,6 @@ export function WebProPage({ session }: { session: WebSession }) {
                 "pricing.pro.item3",
                 "pricing.pro.item4",
                 "pricing.pro.item5",
-                "pricing.pro.item6",
               ] as const
             ).map((key) => (
               <li key={key}>

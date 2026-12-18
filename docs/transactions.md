@@ -6,7 +6,7 @@ Open the wallet tab on mobile for **Cash book**, **Bill book** and **Income & ex
 
 1. Choose a day and currency in **Cash book**. Tap **Set opening cash** and enter how much was in the drawer at the start of the day. Use zero for an empty drawer.
 2. Use **Cash in** for cash sales and other income, and **Cash out** for purchases and expenses. A sale entered as a bill already appears here for the cash paid. Enter each sale once.
-3. Record loans and repayments in the customer's account. Payments marked as cash appear automatically. If an entry has no payment method, tap it in **Cash book** to confirm cash given or received, or choose **No cash changed hands** for goods sold on credit. Until reviewed, these entries stay out of the cash total. Bank payments, account transfers, metals and pending shared entries stay out too.
+3. Record loans and repayments in the customer's account. Open **Show more** and turn on **Cash** when cash changes hands. If you leave the entry unclassified, you can still confirm it in **Cash book**. Until reviewed, these entries stay out of the cash total. Bank payments, account transfers, metals and pending shared entries stay out too.
 4. Tap **Count cash** and enter the amount you physically counted. Kaata shows how much is short or over. **Cash history** lets you check earlier days.
 
 For example, start with 5,000 AFN, sell 2,400 in cash, collect 1,600, spend 440 and lend 2,000. Expected cash is 6,560 AFN. Counting 6,510 leaves a shortage of 50. The next day starts at the actual 6,510. Without a count, Kaata carries the expected balance forward. An explicit opening replaces the carried balance.

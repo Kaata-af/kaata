@@ -2,6 +2,7 @@ type LocaleCode = "en" | "fa" | "ps";
 
 const en = {
   title: "Transfer",
+  exchange: "Transfer in different currencies",
   hint: "Between customers",
   intro: "Move a balance between two private customer accounts in this Kaata.",
   recordOnly: "Kaata only records the transfer. No money is sent.",
@@ -54,6 +55,7 @@ export const transferCopy: Record<LocaleCode, typeof en> = {
   en,
   fa: {
     title: "انتقال",
+    exchange: "انتقال با واحدهای پول متفاوت",
     hint: "بین مشتریان",
     intro: "بیلانس را بین دو حساب خصوصی مشتریان در همین کاتا انتقال دهید.",
     recordOnly: "کاتا فقط انتقال را ثبت می‌کند. پولی فرستاده نمی‌شود.",
@@ -103,6 +105,7 @@ export const transferCopy: Record<LocaleCode, typeof en> = {
   },
   ps: {
     title: "لېږد",
+    exchange: "په بېلابېلو اسعارو لېږد",
     hint: "د پېرېدونکو ترمنځ",
     intro: "په همدې کاټا کې د دوو پېرېدونکو د شخصي حسابونو ترمنځ بیلانس ولېږدوئ.",
     recordOnly: "کاټا یوازې لېږد ثبتوي. پیسې نه لېږل کېږي.",

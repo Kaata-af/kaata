@@ -18,7 +18,6 @@ function fixture(locale: TransferDraft["locale"] = "en") {
     account: "owner",
     vault: "book",
     canCreate: true,
-    gold: true,
     limited: false,
     picked: [] as TransferAccount[],
     closed: 0,
@@ -74,7 +73,6 @@ function fixture(locale: TransferDraft["locale"] = "en") {
         refresh = fn;
       },
     },
-    "../lib/pro": { hasGold: () => state.gold },
     "../lib/tokens": { space: {}, typography: {}, TOUCH_MIN: 44 },
     "../lib/transfer-copy": { transferCopy },
     "../lib/transfers": {
@@ -191,7 +189,6 @@ async function main() {
     { account: "other" },
     { vault: "new" },
     { limited: true },
-    { gold: false },
     { canCreate: false },
   ]) {
     const x = fixture();

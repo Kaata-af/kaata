@@ -7,7 +7,7 @@ One Gold membership covers the signed-in account using the feature on mobile and
 | Customer tallies in regular currencies and access to existing tallies | Gold and silver accounts and new metal entries |
 | [Income & expenses](transactions.md), with owner-controlled member access | [Inventory](inventory.md) and stock changes |
 | [Dashboard for each Kaata](business-summary.md) | Combined charts and balances across eligible Kaatas |
-| Viewing existing transfers and attachments | [Customer transfers](transfers.md) and adding photos or voice notes |
+| [Customer transfers](transfers.md) in ordinary currencies and viewing existing attachments | Adding photos or voice notes |
 
 The server checks Gold for premium writes, inventory reads and file uploads. Each client builds the combined dashboard from the books the account can read, checking membership before combining them. Expiry leaves existing records intact. Users with permission can still open and remove existing files.
 
