@@ -322,7 +322,12 @@ async function checkPage(locale: keyof typeof cashCopy) {
   assert.equal(flattenStyle(buttons().props.style).bottom, 12, "Controls follow the changing dock");
   assert.equal(list().scrollIndicatorInsets.bottom, 64);
   const renderEditor = (type: string) => {
-    assert.equal(view(book).length, 0, "No second action under an editor");
+    assert.deepEqual(
+      view(book).map((node) => node.props.testID),
+      ["cash-action-expense", "cash-action-income"],
+      "The cash actions stay mounted behind the editor",
+    );
+    assert.equal(flattenStyle(buttons().props.style).bottom, 12);
     assert.equal(locked, true);
     assert.equal(content().props.pointerEvents, "none");
     assert.ok(content().props.accessibilityElementsHidden);
@@ -342,9 +347,10 @@ async function checkPage(locale: keyof typeof cashCopy) {
   };
   let staleClose: ((saved: { date: string; currency: string }) => void) | undefined;
   for (const kind of ["income", "expense"] as const) {
+    const other = kind === "income" ? "expense" : "income";
     transactions.ready = false;
     action(kind).onPress();
-    action(kind === "income" ? "expense" : "income").onPress();
+    action(other).onPress();
     opening();
     transactions.ready = true;
     staleClose?.({ date: "2020-03-01", currency: "USD" });
@@ -353,6 +359,12 @@ async function checkPage(locale: keyof typeof cashCopy) {
     assert.deepEqual(form.cashEntry, { kind, date: book.day.date });
     assert.equal(form.currency, book.currency);
     assert.deepEqual(form.enabled, book.enabled);
+    action(other).onPress();
+    assert.equal(
+      renderEditor("TransactionEditor").cashEntry.kind,
+      kind,
+      "An action behind the open form cannot replace it",
+    );
     staleClose = form.close;
     form.close(kind === "income" ? { date: "2026-02-08", currency: "AFN" } : undefined);
     assert.equal(view(book).length, 2);

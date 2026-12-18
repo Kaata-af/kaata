@@ -705,7 +705,8 @@ function CashDayView({
           }
           renderItem={({ item }) => <MovementRow row={item} open={() => open(item)} />}
         />
-        {canAdd && !editor && (
+        {/* Keep the footer laid out behind the sheet for its exit transition. */}
+        {canAdd && (
           <View style={[s.buttons, row, { bottom: bottomClearance + space.md }]}>
             {(["expense", "income"] as const).map((kind) => {
               const income = kind === "income",
