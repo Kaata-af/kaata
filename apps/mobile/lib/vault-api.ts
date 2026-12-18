@@ -131,6 +131,7 @@ export type InventoryAccess = "hidden" | "view" | "use" | "manage" | "legacy";
 export type VaultListingMember = {
   account_id: string;
   role: string;
+  is_gold?: boolean;
   can_access_transactions?: boolean;
   inventory_access?: InventoryAccess;
   /** Explicit account display name, provider name, then install self_name; may be "". */

@@ -21,6 +21,7 @@ type DiscoverablePerson struct {
 	Name                   string `json:"name"`
 	Username               string `json:"username"`
 	PictureURL             string `json:"picture_url"`
+	IsGold                 bool   `json:"is_gold,omitempty"`
 	ExistingRelationshipID string `json:"existing_relationship_id,omitempty"`
 	IsFriend               bool   `json:"is_friend,omitempty"`
 }
@@ -165,6 +166,7 @@ func (s *Service) SearchPeopleWithFriends(ctx context.Context, accountID, raw, v
  AND NOT a.discovery_enabled AND a.disabled_at IS NULL AND a.pending_delete_at IS NULL AND `+nameMatch+`
  )
  SELECT a.id::text, `+discoveryDisplayName+`,COALESCE(a.username,''),COALESCE(a.picture_url,''),
+ EXISTS(SELECT 1 FROM active_kaata_pro WHERE account_id=a.id),
  COALESCE((SELECT CASE WHEN g.a_vault_id=NULLIF($6,'')::uuid THEN g.a_relationship_id ELSE g.b_relationship_id END::text
  FROM tab_groups g LEFT JOIN people_requests r ON r.group_id=g.id
  WHERE NOT vault_limited(NULLIF($6,'')::uuid,$1::uuid)
@@ -183,7 +185,7 @@ func (s *Service) SearchPeopleWithFriends(ctx context.Context, accountID, raw, v
 	defer rows.Close()
 	for rows.Next() {
 		var person DiscoverablePerson
-		if err := rows.Scan(&person.AccountID, &person.Name, &person.Username, &person.PictureURL, &person.ExistingRelationshipID, &person.IsFriend); err != nil {
+		if err := rows.Scan(&person.AccountID, &person.Name, &person.Username, &person.PictureURL, &person.IsGold, &person.ExistingRelationshipID, &person.IsFriend); err != nil {
 			return page, err
 		}
 		page.People = append(page.People, person)
@@ -232,7 +234,8 @@ func (s *Service) SearchPeoplePreview(ctx context.Context, raw string) (PeopleSe
  SELECT CASE WHEN $6<>'' THEN people_name_sound_keys($1,true) END AS keys
  )
  SELECT a.id::text,`+discoveryDisplayName+`,
- COALESCE(a.username,''),COALESCE(a.picture_url,'')
+ COALESCE(a.username,''),COALESCE(a.picture_url,''),
+ EXISTS(SELECT 1 FROM active_kaata_pro WHERE account_id=a.id)
  FROM accounts a WHERE a.discovery_enabled AND a.disabled_at IS NULL AND a.pending_delete_at IS NULL
  AND (`+directName+` OR ($6<>'' AND `+discoveryNameSound+` @> (SELECT keys FROM sounds)
  AND normalize(`+discoveryDisplayName+`, NFKD) ~ $6))
@@ -245,7 +248,7 @@ func (s *Service) SearchPeoplePreview(ctx context.Context, raw string) (PeopleSe
 	defer rows.Close()
 	for rows.Next() {
 		var person DiscoverablePerson
-		if err := rows.Scan(&person.AccountID, &person.Name, &person.Username, &person.PictureURL); err != nil {
+		if err := rows.Scan(&person.AccountID, &person.Name, &person.Username, &person.PictureURL, &person.IsGold); err != nil {
 			return page, err
 		}
 		page.People = append(page.People, person)

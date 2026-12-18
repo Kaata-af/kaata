@@ -90,6 +90,7 @@ function fixture(embedded = true) {
     },
     "../lib/use-friend-requests": { useFriendRequests: () => friendRequests },
     "./Button": { Button: "Button" },
+    "./PublicPersonAvatar": { PublicPersonAvatar: "PublicPersonAvatar" },
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     react: hooks.react,
     "react-native": {

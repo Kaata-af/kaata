@@ -784,6 +784,7 @@ const componentMocks: Record<string, any> = {
   Button: { Button: "Button" },
   EmptyState: { EmptyState: "EmptyState" },
   InitialAvatar: { InitialAvatar: "Avatar" },
+  PublicPersonAvatar: { PublicPersonAvatar: "PublicPersonAvatar" },
   NotificationInbox: {
     FullNotificationInbox: "FullInbox",
     useNotificationInbox: () => ({ count: 5 }),

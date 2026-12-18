@@ -1811,6 +1811,8 @@ const en = {
   "friends.requestBody": "{name} sent you a friend request.",
   "friends.requestsFailed": "Couldn't load friend requests. Tap to try again.",
   "peopleProfile.title": "Profile",
+  "peopleProfile.connection": "Connection",
+  "peopleProfile.gold": "Kaata Gold",
   "peopleQr.title": "Connect by QR",
   "peopleQr.myCode": "My code",
   "peopleQr.scanCode": "Scan code",
@@ -1850,7 +1852,7 @@ const en = {
   "peopleProfile.own": "This is your profile",
   "peopleProfile.ownAccount": "Account settings",
   "peopleProfile.view": "View profile",
-  "peopleProfile.actions": "Accounts and membership",
+  "peopleProfile.actions": "In your Kaata",
   "peopleProfile.shareTally": "Open an account",
   "peopleProfile.shareTallyHint":
     "Track what you give and receive in {kaata}. Choose how to share the account with them.",
@@ -2370,6 +2372,7 @@ const en = {
 
   // Vault invite — Phase 7 UX critique #8 (translated).
   "invite.title": "Invite member",
+  "invite.link.title": "Invite with a link",
   "invite.link.intro":
     "Create a link to share this Kaata. Send it to one person — they open it, sign in, and join.",
   "invite.link.create": "Create link",
@@ -2390,6 +2393,7 @@ const en = {
   "invite.people.searchLabel": "Find a person",
   "invite.people.action": "Invite",
   "invite.people.change": "Choose someone else",
+  "invite.people.changeShort": "Change",
   "invite.people.send": "Send invitation",
   "invite.people.confirmTitle": "Invite to this Kaata?",
   "invite.people.confirmBody":
@@ -2744,7 +2748,9 @@ const en = {
   // invite URL; both senses are deliberate, because the URL IS the other
   // party's access (D11). Status words are calm on purpose: a tally counts
   // the moment it lands (D6), so nothing here nags for an acknowledgement.
-  "tab.link.title": "Link with their kaata",
+  "tab.link.title": "Share tallies",
+  "tab.link.groupScope":
+    "One invitation shares this customer’s account across currencies. Each currency keeps its own balance.",
   "tab.link.action": "Create shared account",
   "tab.link.confirm.title": "Share this account?",
   "tab.link.confirm.body":
@@ -2790,6 +2796,9 @@ const en = {
   "tab.chip.expired": "Invite expired",
   "tab.invite.declinedHint": "You can cancel this invitation and keep the customer in your Kaata.",
   "tab.invite.private": "Keep private",
+  "tab.invite.privateHint":
+    "Keeping this customer private cancels the invitation and keeps your tallies.",
+  "tab.invite.manage": "Manage invitation",
   "tab.invite.alreadyJoined": "They’ve already joined. The shared account is still open.",
   "tab.invite.syncFirst": "Sync your new tallies before cancelling this invitation.",
   "tab.invite.failed": "Couldn’t confirm cancellation. Check your connection and try again.",
@@ -4645,6 +4654,8 @@ const fa: Partial<Record<Key, string>> = {
   "friends.requestBody": "{name} برای‌تان درخواست دوستی فرستاده است.",
   "friends.requestsFailed": "درخواست‌های دوستی بارگیری نشد. برای کوشش دوباره بزنید.",
   "peopleProfile.title": "نمایه",
+  "peopleProfile.connection": "ارتباط",
+  "peopleProfile.gold": "کاتا گولد",
   "peopleQr.title": "وصل‌شدن با کود QR",
   "peopleQr.myCode": "کود من",
   "peopleQr.scanCode": "اسکن کود",
@@ -4685,7 +4696,7 @@ const fa: Partial<Record<Key, string>> = {
   "peopleProfile.own": "این نمایهٔ شماست",
   "peopleProfile.ownAccount": "تنظیمات حساب",
   "peopleProfile.view": "دیدن نمایه",
-  "peopleProfile.actions": "حساب و عضویت",
+  "peopleProfile.actions": "در کاتای شما",
   "peopleProfile.shareTally": "باز کردن حساب",
   "peopleProfile.shareTallyHint":
     "داد و گرفت خود با این شخص را در {kaata} ثبت کنید و شیوهٔ اشتراک حساب را انتخاب کنید.",
@@ -5165,6 +5176,7 @@ const fa: Partial<Record<Key, string>> = {
 
   // Invite — Persian
   "invite.title": "دعوت عضو",
+  "invite.link.title": "دعوت با لینک",
   "invite.link.intro":
     "یک لینک برای اشتراک این کاتا بسازید. آن را به یک نفر بفرستید — او لینک را باز می‌کند، وارد می‌شود و می‌پیوندد.",
   "invite.link.create": "ساختن لینک",
@@ -5186,6 +5198,7 @@ const fa: Partial<Record<Key, string>> = {
   "invite.people.searchLabel": "پیدا کردن شخص",
   "invite.people.action": "دعوت",
   "invite.people.change": "انتخاب شخص دیگر",
+  "invite.people.changeShort": "تغییر",
   "invite.people.send": "فرستادن دعوت",
   "invite.people.confirmTitle": "به این کاتا دعوت می‌کنید؟",
   "invite.people.confirmBody":
@@ -5501,7 +5514,9 @@ const fa: Partial<Record<Key, string>> = {
 
   // Mutual tab — حساب مشترک. Afghan register throughout (کاتا, دکان, لینک
   // as shopkeepers say it); "پیوند" for link-as-verb, "لینک" for the URL.
-  "tab.link.title": "پیوند با کاتای او",
+  "tab.link.title": "اشتراک‌گذاری ثبت‌ها",
+  "tab.link.groupScope":
+    "با یک دعوت، حساب این مشتری در همهٔ ارزها مشترک می‌شود. ماندهٔ هر ارز جدا می‌ماند.",
   "tab.link.action": "ساختن حساب مشترک",
   "tab.link.confirm.title": "این حساب مشترک شود؟",
   "tab.link.confirm.body":
@@ -5545,6 +5560,9 @@ const fa: Partial<Record<Key, string>> = {
   "tab.chip.expired": "دعوت منقضی شد",
   "tab.invite.declinedHint": "می‌توانید دعوت را لغو کنید و مشتری را در کاتای خود نگه دارید.",
   "tab.invite.private": "خصوصی نگه دارید",
+  "tab.invite.privateHint":
+    "با خصوصی نگه داشتن مشتری، دعوت لغو می‌شود و ثبت‌های شما باقی می‌مانند.",
+  "tab.invite.manage": "مدیریت دعوت",
   "tab.invite.alreadyJoined": "او قبلاً پیوسته است. حساب مشترک هنوز باز است.",
   "tab.invite.syncFirst": "پیش از لغو دعوت، ثبت‌های تازه را همگام کنید.",
   "tab.invite.failed": "لغو دعوت تأیید نشد. اتصال انترنت را بررسی کنید و دوباره کوشش کنید.",
@@ -6431,6 +6449,8 @@ const ps: Record<Key, string> = {
   "friends.requestBody": "{name} درته د ملګرتیا غوښتنه لېږلې ده.",
   "friends.requestsFailed": "د ملګرتیا غوښتنې را نه وړل شوې. د بیا هڅې لپاره کېکاږئ.",
   "peopleProfile.title": "پېژندپاڼه",
+  "peopleProfile.connection": "اړیکه",
+  "peopleProfile.gold": "کاټه ګولډ",
   "peopleQr.title": "د QR له لارې وصل شئ",
   "peopleQr.myCode": "زما کوډ",
   "peopleQr.scanCode": "کوډ سکین کړئ",
@@ -6469,7 +6489,7 @@ const ps: Record<Key, string> = {
   "peopleProfile.own": "دا ستاسو پېژندپاڼه ده",
   "peopleProfile.ownAccount": "د حساب امستنې",
   "peopleProfile.view": "پېژندپاڼه وګورئ",
-  "peopleProfile.actions": "حساب او غړیتوب",
+  "peopleProfile.actions": "ستاسو په کاټه کې",
   "peopleProfile.shareTally": "حساب پرانیزئ",
   "peopleProfile.shareTallyHint":
     "له دې کس سره خپله راکړه ورکړه په {kaata} کې ثبت کړئ او د حساب شریکولو لاره غوره کړئ.",
@@ -7501,7 +7521,9 @@ const ps: Record<Key, string> = {
     "ستاسې راکړه ورکړه ({amount}) د {name} له خوا رد شوه. په پاتې حساب کې نه شمېرل کېږي.",
   "tab.notify.detail.voided": "{name} یوه راکړه ورکړه ({amount}) باطله کړه.",
   "tab.savedSignIn": "په دې ټیلیفون کې خوندي شول. {name} ته د لېږلو لپاره ننوځئ.",
-  "tab.link.title": "د هغوی له کاټې سره یې ونښلوئ",
+  "tab.link.title": "راکړې ورکړې شریکول",
+  "tab.link.groupScope":
+    "یوه بلنه د دې پېرېدونکي حساب په ټولو اسعارو کې شریکوي. د هرې کرنسۍ پاتې حساب جلا وي.",
   "tab.link.action": "ګډ حساب جوړ کړئ",
   "tab.link.confirm.title": "دا حساب شریک کړئ؟",
   "tab.link.confirm.body":
@@ -7545,6 +7567,8 @@ const ps: Record<Key, string> = {
   "tab.chip.expired": "بلنه پای ته ورسېده",
   "tab.invite.declinedHint": "تاسو کولای شئ بلنه لغوه کړئ او پېرودونکی په خپله کاټه کې وساتئ.",
   "tab.invite.private": "شخصي یې وساتئ",
+  "tab.invite.privateHint": "شخصي ساتل بلنه لغوه کوي او ستاسو راکړې ورکړې ساتي.",
+  "tab.invite.manage": "بلنه اداره کړئ",
   "tab.invite.alreadyJoined": "هغه مخکې یوځای شوی دی. ګډ حساب لا هم پرانیستی دی.",
   "tab.invite.syncFirst": "د بلنې له لغوه کولو مخکې خپلې نوې راکړې ورکړې همغږې کړئ.",
   "tab.invite.failed": "د بلنې لغوه کېدل تایید نه شول. انټرنېټ وګورئ او بیا هڅه وکړئ.",
@@ -7692,6 +7716,7 @@ const ps: Record<Key, string> = {
   "tab.notify.actionFailed":
     "ستاسو ځواب ونه لېږل شو. د دې راکړې ورکړې د بیاکتنې لپاره کاټه پرانیزئ.",
   "invite.title": "غړي ته بلنه ورکړئ",
+  "invite.link.title": "په لینک بلنه ورکړئ",
   "invite.link.intro":
     "د دې کاټې د شریکولو لپاره لینک جوړ کړئ. یوه کس ته یې ولېږئ — هغه به یې پرانیزي، ننوځي او ګډون به وکړي.",
   "invite.link.create": "لینک جوړ کړئ",
@@ -7713,6 +7738,7 @@ const ps: Record<Key, string> = {
   "invite.people.searchLabel": "یو کس ومومئ",
   "invite.people.action": "بلنه",
   "invite.people.change": "بل څوک غوره کړئ",
+  "invite.people.changeShort": "بدلول",
   "invite.people.send": "بلنه ولېږئ",
   "invite.people.confirmTitle": "دې کاټې ته بلنه ورکوئ؟",
   "invite.people.confirmBody":

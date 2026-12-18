@@ -304,6 +304,7 @@ const db = {
 };
 const screen = compile("../../app/vault/members", {
   react,
+  "@expo/vector-icons": { Ionicons: "Ionicons" },
   "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
   "react-native": native,
   "react-native-safe-area-context": { SafeAreaView: "SafeArea" },
@@ -316,6 +317,7 @@ const screen = compile("../../app/vault/members", {
   "../../components/BottomSheet": { BottomSheet: "BottomSheet" },
   "../../components/OptionSheet": { OptionSheet: "OptionSheet" },
   "../../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+  "../../components/PublicPersonAvatar": { PublicPersonAvatar: "PublicPersonAvatar" },
   "../../components/ScreenLoading": { ScreenLoading: "Loading" },
   "../../components/SettingsScreen": Object.fromEntries(
     ["EmptyHint", "NavRow", "ScreenHeader", "SectionGap", "SectionHeader"].map((name) => [
@@ -448,7 +450,7 @@ const screen = compile("../../app/vault/members", {
     },
   },
   "../../lib/ledger-events": ledger,
-  "../../lib/tokens": { radius: {} },
+  "../../lib/tokens": { icon: {}, radius: {} },
   "../../lib/use-vault-role": {
     useVaultRole: () => actorRole,
     useVaultPermission: () =>
@@ -810,7 +812,7 @@ export async function runMembersScreenSelftest() {
       (node) => node.type === "MemberIdentityRow" && node.props.sub === "members.finishingSetup",
     );
   const acceptedRoster = [
-    { account_id: "peer", role: "viewer" as const, display_name: "Accepted Peer" },
+    { account_id: "peer", role: "viewer" as const, display_name: "Accepted Peer", is_gold: true },
   ];
   fixture();
   peerInMirror = false;
@@ -830,6 +832,7 @@ export async function runMembersScreenSelftest() {
     "server acceptance remains visible before the witnessed membership reaches the host",
   );
   assert.equal(finishingRow()?.props.disabled, true);
+  assert.equal(finishingRow()?.props.gold, true);
   assert.equal(
     finishingRow()?.props.onPress,
     undefined,
@@ -867,6 +870,7 @@ export async function runMembersScreenSelftest() {
   );
   assert.ok(memberRow());
   assert.equal(memberRow()?.props.disabled, false);
+  assert.equal(memberRow()?.props.gold, true);
 
   for (const localOwnerCount of [1, 2]) {
     fixture();
@@ -1075,7 +1079,7 @@ export async function runMembersScreenSelftest() {
   await flush();
   assert.equal(memberRow()?.props.disabled, true, "restricted admins can still read the roster");
   assert.equal(
-    nodes(tree).some((node) => node.props.label === "members.row.sendInvite"),
+    nodes(tree).some((node) => node.props.label === "members.row.addMember"),
     false,
     "restricted admins do not see invite controls",
   );

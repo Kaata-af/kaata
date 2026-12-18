@@ -3305,6 +3305,8 @@ async function unjoinedInvitationLedgerTests() {
 
   const keepPrivate = () =>
     nodes(tree).find((node) => node.props.testID === "customer-keep-private");
+  const manage = () =>
+    nodes(tree).find((node) => node.props.testID === "customer-manage-invitation");
   const confirmation = () =>
     nodes(tree).find(
       (node) =>
@@ -3317,6 +3319,7 @@ async function unjoinedInvitationLedgerTests() {
     link = {
       ...untouchedInvite(),
       group_id: "invited",
+      invite_url: "https://kaata.af/t/fixture",
       invitation_declined_at: status === "declined" ? 1 : null,
       invitation_expires_at: status === "expired" ? -1 : null,
     };
@@ -3324,6 +3327,20 @@ async function unjoinedInvitationLedgerTests() {
     if (status === "waiting") entries = [];
     const originals = JSON.stringify(entries);
     await flush();
+    if (status === "declined") {
+      assert.equal(manage(), undefined, "A declined invite only needs the path back to private");
+    } else {
+      manage()!.props.onPress();
+      await flush();
+      const sheet = nodes(tree).find((node) => node.type === "BottomSheet" && node.props.visible)!;
+      assert.equal(
+        sheet.props.actions.some((action: any) => action.label === "tab.share.again"),
+        status === "waiting",
+      );
+      assert.ok(sheet.props.actions.some((action: any) => action.label === "tab.regenerate"));
+      sheet.props.onDismiss();
+      await flush();
+    }
     keepPrivate()!.props.onPress();
     await flush();
     assert.equal(confirmation()!.props.confirmLabel, "tab.invite.private");
@@ -3359,6 +3376,7 @@ async function unjoinedInvitationLedgerTests() {
   canAmend = false;
   await flush();
   assert.equal(keepPrivate(), undefined, "viewers cannot cancel an invitation");
+  assert.equal(manage(), undefined, "viewers cannot manage an invitation");
   unmount();
 
   fixture();

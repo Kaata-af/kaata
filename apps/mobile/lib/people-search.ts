@@ -22,6 +22,7 @@ export type DiscoveredPerson = {
   picture_url?: string;
   existing_relationship_id?: string;
   is_friend?: boolean;
+  is_gold?: boolean;
 };
 export type PeopleSearchPage = { people: DiscoveredPerson[]; has_more: boolean };
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -140,6 +141,7 @@ async function readPeoplePage(
             ? { existing_relationship_id: person.existing_relationship_id }
             : {}),
           ...(accountId && person.is_friend === true ? { is_friend: true } : {}),
+          ...(person.is_gold === true ? { is_gold: true } : {}),
         },
       ];
     });
@@ -160,6 +162,7 @@ export function matchDirectoryCustomers(
   const visible = new Set(customers.map((customer) => customer.id));
   const onKaataPersonIds = new Set<string>();
   const shownAccountIds = new Set<string>();
+  const goldPersonIds = new Set<string>();
   for (const person of page.people) {
     const account = person.account_id;
     const linked = page.existingPersonIds[account] ?? discoveredPersonId(vault, account);
@@ -173,9 +176,10 @@ export function matchDirectoryCustomers(
     if (id) {
       onKaataPersonIds.add(id);
       shownAccountIds.add(account);
+      if (person.is_gold === true) goldPersonIds.add(id);
     }
   }
-  return { onKaataPersonIds, shownAccountIds, directoryPhone };
+  return { onKaataPersonIds, shownAccountIds, directoryPhone, goldPersonIds };
 }
 
 /** Keep this screen's last completed search in memory across temporary interruptions.

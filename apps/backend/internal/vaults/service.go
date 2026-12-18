@@ -348,6 +348,7 @@ type VaultMember struct {
 	Role                  string                      `json:"role"`
 	Name                  string                      `json:"name,omitempty"`
 	Email                 string                      `json:"email,omitempty"`
+	IsGold                bool                        `json:"is_gold,omitempty"`
 }
 
 func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, error) {
@@ -463,7 +464,8 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 		       -- profile name. The provider name used to outrank the phone's,
 		       -- so names chosen (or changed) in Kaata never showed.
 		       COALESCE(NULLIF(a.display_name, ''), i.self_name, NULLIF(a.name, ''), '') AS name,
-		       CASE WHEN a.email_verified THEN COALESCE(a.email, '') ELSE '' END AS email
+		       CASE WHEN a.email_verified THEN COALESCE(a.email, '') ELSE '' END AS email,
+		       a.pending_delete_at IS NULL AND EXISTS(SELECT 1 FROM active_kaata_pro WHERE account_id=a.id)
 		  FROM vault_members vm
 		  JOIN accounts a ON a.id = vm.account_id
 		  JOIN vault_members caller ON caller.vault_id = vm.vault_id AND caller.account_id = $2::uuid
@@ -492,7 +494,7 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 	for rows.Next() {
 		var vaultID string
 		var m VaultMember
-		if err := rows.Scan(&vaultID, &m.AccountID, &m.Role, &m.CanAccessTransactions, &m.InventoryAccess, &m.Name, &m.Email); err != nil {
+		if err := rows.Scan(&vaultID, &m.AccountID, &m.Role, &m.CanAccessTransactions, &m.InventoryAccess, &m.Name, &m.Email, &m.IsGold); err != nil {
 			return fmt.Errorf("scan vault member row: %w", err)
 		}
 		if m.InventoryAccess != nil {

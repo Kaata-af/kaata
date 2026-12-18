@@ -108,7 +108,7 @@ func TestPeopleDiscoveryPrivacyAndMatching(t *testing.T) {
 	}
 }
 
-func TestDiscoveryKeepsSubscriptionsPrivateAndRankingNeutral(t *testing.T) {
+func TestDiscoveryShowsOnlyActiveGoldAndKeepsRankingNeutral(t *testing.T) {
 	f := newFriendFixture(t)
 	// A paid prefix match at the end of the alphabet must stay off the first
 	// page. Exact handles and exact names still outrank prefix matches.
@@ -130,9 +130,9 @@ func TestDiscoveryKeepsSubscriptionsPrivateAndRankingNeutral(t *testing.T) {
 			t.Fatalf("subscription changed the result cutoff: %+v", page)
 		}
 	}
-	checkIdentity := func(person DiscoverablePerson, friend bool) {
+	checkIdentity := func(person DiscoverablePerson, friend, gold bool) {
 		t.Helper()
-		if person.AccountID != pro || person.IsFriend != friend {
+		if person.AccountID != pro || person.IsFriend != friend || person.IsGold != gold {
 			t.Fatalf("unexpected discovery result: %+v", person)
 		}
 		raw, err := json.Marshal(person)
@@ -145,52 +145,68 @@ func TestDiscoveryKeepsSubscriptionsPrivateAndRankingNeutral(t *testing.T) {
 		}
 		for key := range fields {
 			switch key {
-			case "account_id", "name", "username", "picture_url", "is_friend":
+			case "account_id", "name", "username", "picture_url", "is_friend", "is_gold":
 			default:
 				t.Fatalf("unexpected profile field %q: %s", key, raw)
 			}
+		}
+		if value, ok := fields["is_gold"]; ok != gold || (ok && string(value) != "true") {
+			t.Fatalf("expected optional boolean Gold indicator: %s", raw)
 		}
 	}
 	page, err = f.svc.SearchPeople(t.Context(), f.a, "@pro_member")
 	if err != nil || len(page.People) != 1 {
 		t.Fatalf("signed-in search: %+v %v", page, err)
 	}
-	checkIdentity(page.People[0], false)
+	checkIdentity(page.People[0], false, true)
 	preview, err := f.svc.SearchPeoplePreview(t.Context(), "@pro_member")
 	if err != nil || len(preview.People) != 1 {
 		t.Fatalf("guest preview: %+v %v", preview, err)
 	}
-	checkIdentity(preview.People[0], false)
+	checkIdentity(preview.People[0], false, true)
+	if _, err := f.svc.SendFriendRequest(t.Context(), pro, f.c); err != nil {
+		t.Fatal(err)
+	}
+	requests, err := f.svc.FriendRequests(t.Context(), f.c)
+	if err != nil || len(requests) != 1 {
+		t.Fatalf("friend requests: %+v %v", requests, err)
+	}
+	checkIdentity(requests[0].From, false, true)
 	f.accepted(t, f.a, pro)
-	check := func() {
+	check := func(gold bool) {
 		t.Helper()
 		profile, err := f.svc.PeopleProfile(t.Context(), f.a, pro)
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkIdentity(profile.Person, false)
+		checkIdentity(profile.Person, false, gold)
 		friends, err := f.svc.Friends(t.Context(), f.a, "")
 		if err != nil || len(friends.Friends) != 1 {
 			t.Fatalf("friends: %+v %v", friends, err)
 		}
-		checkIdentity(friends.Friends[0], false)
+		checkIdentity(friends.Friends[0], false, gold)
 		page, err := f.svc.SearchPeopleWithFriends(t.Context(), f.a, "@pro_member", "", true)
 		if err != nil || len(page.People) != 1 {
 			t.Fatalf("friends search: %+v %v", page, err)
 		}
-		checkIdentity(page.People[0], true)
+		checkIdentity(page.People[0], true, gold)
 	}
-	check()
+	check(true)
 	f.exec(t, `UPDATE web_pro_subscriptions SET valid_until=NOW()-INTERVAL '1 second' WHERE account_id=$1`, pro)
-	check()
+	check(false)
 	f.exec(t, `INSERT INTO web_pro_manual_grants(id,account_id,granted_at,expires_at,reason)
 		VALUES(gen_random_uuid(),$1,NOW(),NOW()+INTERVAL '1 day','Example')`, pro)
-	check()
+	check(true)
 	f.exec(t, `UPDATE web_pro_manual_grants SET revoked_at=NOW(),revoke_reason='End',revoke_operation_id=gen_random_uuid() WHERE account_id=$1`, pro)
-	check()
+	check(false)
 	f.exec(t, `INSERT INTO kaata_store_customers(account_id,store,valid_until) VALUES($1,'app_store',NOW()+INTERVAL '1 day')`, pro)
+	check(true)
 	f.exec(t, `UPDATE accounts SET discovery_enabled=FALSE WHERE id=$1`, pro)
-	check()
+	check(true)
+	preview, err = f.svc.SearchPeoplePreview(t.Context(), "@pro_member")
+	if err != nil || len(preview.People) != 0 {
+		t.Fatalf("guest preview exposed a private member: %+v %v", preview, err)
+	}
 	page, err = f.svc.SearchPeopleWithFriends(t.Context(), f.b, "@pro_member", "", true)
 	if err != nil || len(page.People) != 0 {
 		t.Fatalf("Kaata Gold must never override opt-out: %+v %v", page, err)

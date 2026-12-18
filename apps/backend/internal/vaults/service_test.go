@@ -73,6 +73,10 @@ func TestListAttachesMemberNames(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE accounts SET disabled_at = NOW() WHERE id = $1::uuid`, disabled); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO web_pro_subscriptions(account_id,valid_until)
+	 SELECT id,NOW()+INTERVAL '1 day' FROM accounts WHERE id=ANY($1::uuid[])`, []string{editor, revoked, pending, disabled}); err != nil {
+		t.Fatal(err)
+	}
 	// Check-in-reported self identity for the nameless account.
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO installs (install_id, account_id, self_name)
@@ -95,11 +99,11 @@ func TestListAttachesMemberNames(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("members = %v, want exactly owner+editor (revoked excluded)", listings[0].Members)
 	}
-	if m := got[owner]; m.Name != "Matee Saafi" || m.Role != "owner" {
-		t.Fatalf("owner member = %+v, want name 'Matee Saafi' role 'owner'", m)
+	if m := got[owner]; m.Name != "Matee Saafi" || m.Role != "owner" || m.IsGold {
+		t.Fatalf("owner member = %+v, want free owner 'Matee Saafi'", m)
 	}
-	if m := got[editor]; m.Name != "Ahmad Wali" || m.Role != "editor" {
-		t.Fatalf("editor member = %+v, want install-fallback name 'Ahmad Wali' role 'editor'", m)
+	if m := got[editor]; m.Name != "Ahmad Wali" || m.Role != "editor" || !m.IsGold {
+		t.Fatalf("editor member = %+v, want Gold editor with install-fallback name 'Ahmad Wali'", m)
 	}
 	if _, ok := got[revoked]; ok {
 		t.Fatalf("revoked member leaked into members array")

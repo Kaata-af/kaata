@@ -82,6 +82,7 @@ function rowFixture(kind: "contact" | "tally") {
     "./BillBalanceLink": { BillBalanceLink: "BillBalanceLink" },
     "./InitialAvatar": { InitialAvatar: "InitialAvatar" },
     "./SelectionMark": { SelectionMark: "SelectionMark" },
+    "./PublicPersonAvatar": { PublicPersonAvatar: "PublicPersonAvatar" },
     "./SharedAccountBadge": { SharedAccountBadge: "SharedAccountBadge" },
     "../lib/customer-reference": compileUI("../customer-reference", {
       "./direction": { ltrIsolate: (value: string) => value },

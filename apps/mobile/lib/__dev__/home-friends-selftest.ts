@@ -394,9 +394,13 @@ function componentChecks() {
     "../lib/tokens": { radius: {}, TOUCH_MIN: 44, typography: {} },
     "../lib/use-friends": { useFriends: () => state },
     "./InitialAvatar": { InitialAvatar: "InitialAvatar" },
-    "./ProBadge": { ProBadge: "ProBadge" },
+    "./ProfileGoldRing": { ProfileGoldRing: "ProfileGoldRing" },
   };
-  const { HomeFriendsSection } = compileUI("../../components/HomeFriendsSection", mocks);
+  const { PublicPersonAvatar } = compileUI("../../components/PublicPersonAvatar", mocks);
+  const { HomeFriendsSection } = compileUI("../../components/HomeFriendsSection", {
+    ...mocks,
+    "./PublicPersonAvatar": { PublicPersonAvatar },
+  });
   const props: any = {
     query: "",
     onSelect: (person: any) => selected.push(person.account_id),
@@ -439,20 +443,20 @@ function componentChecks() {
   assert.equal(row("jane"), undefined);
   props.directoryMatches = [{ ...JOHN, is_pro: true, is_friend: true }];
   render();
-  assert.ok(!nodes(row("john")).some((n) => n.type === "ProBadge"));
-  assert.doesNotMatch(row("john").props.accessibilityLabel, /peopleSearch\.proMember/);
+  assert.doesNotMatch(row("john").props.accessibilityLabel, /peopleProfile\.gold/);
   props.excludeAccountIds = new Set(["john"]);
   render();
   assert.equal(row("john"), undefined, "a customer already in the local results appears only once");
   props.excludeAccountIds = undefined;
   props.directoryMatches = undefined;
-  state.rows = [{ ...JOHN, is_pro: true }, JANE];
+  state.rows = [{ ...JOHN, is_gold: true }, JANE];
   props.query = "j";
   render();
   assert.ok(
     all().indexOf(row("jane")) < all().indexOf(row("john")),
-    "equal search scores are ordered by name even with legacy subscription flags",
+    "Gold indicators do not influence friend search order",
   );
+  assert.match(row("john").props.accessibilityLabel, /peopleProfile\.gold/);
   props.query = "";
   render();
   assert.ok(
@@ -484,11 +488,11 @@ function componentChecks() {
     flattenStyle(row("john").props.style({ pressed: false })).flexDirection,
     "row-reverse",
   );
-  const avatar = nodes(row("john")).find((n) => typeof n.type === "function")!;
-  assert.ok(avatar);
+  const avatar = nodes(row("john")).find((n) => n.type === PublicPersonAvatar)!;
+  const portrait = avatar.type(avatar.props).props.children;
   const imageHooks = uiHooks();
   currentHooks = imageHooks;
-  let imageTree = imageHooks.render(() => avatar.type(avatar.props));
+  let imageTree = imageHooks.render(() => portrait.type(portrait.props));
   let photo = nodes(imageTree).find((n) => n.type === "Image")!;
   assert.equal(photo.props.source.uri, JOHN.picture_url);
   photo.props.onError();

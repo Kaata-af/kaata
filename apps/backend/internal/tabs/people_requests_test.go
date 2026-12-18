@@ -56,6 +56,33 @@ func TestPeopleRequestHiddenRecipientRequiresActiveFriendship(t *testing.T) {
 	}
 }
 
+func TestPeopleRequestSenderGoldIndicator(t *testing.T) {
+	f := newTabFixture(t)
+	publishRequestRecipient(t, f)
+	created, err := f.svc.CreateGroup(t.Context(), groupInput(t, f, "notify"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.SendPeopleRequest(t.Context(), f.acctA, created.Group.ID, f.acctB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO web_pro_subscriptions(account_id,valid_until)
+	 VALUES($1::uuid,NOW()+INTERVAL '1 day')`, f.acctA); err != nil {
+		t.Fatal(err)
+	}
+	list, err := f.svc.ListPeopleRequests(t.Context(), f.acctB)
+	if err != nil || len(list) != 1 || !list[0].From.IsGold {
+		t.Fatalf("expected Gold sender on the recipient's request: %+v %v", list, err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE web_pro_subscriptions SET valid_until=NOW()-INTERVAL '1 second' WHERE account_id=$1::uuid`, f.acctA); err != nil {
+		t.Fatal(err)
+	}
+	list, err = f.svc.ListPeopleRequests(t.Context(), f.acctB)
+	if err != nil || len(list) != 1 || list[0].From.IsGold {
+		t.Fatalf("expired Gold leaked onto the request: %+v %v", list, err)
+	}
+}
+
 func TestPeopleRequestUsesExplicitRecipientJoin(t *testing.T) {
 	f := newTabFixture(t)
 	publishRequestRecipient(t, f)
@@ -95,6 +122,7 @@ func TestPeopleRequestUsesExplicitRecipientJoin(t *testing.T) {
 		t.Fatalf("preview leaked financial data %s", raw)
 	}
 	outsider := seedAccount(t, f.pool, "outsider@example.test", "Outsider")
+	outsiderVault := seedVault(t, f.pool, outsider, "Outsider")
 	for _, token := range []string{request.Token, in.InviteToken} {
 		if _, err := f.svc.PreviewGroup(t.Context(), token, outsider); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("outsider preview with %s: %v", token, err)
@@ -102,6 +130,7 @@ func TestPeopleRequestUsesExplicitRecipientJoin(t *testing.T) {
 		join := joinGroupInput(f, in)
 		join.Token = token
 		join.AccountID = outsider
+		join.VaultID = outsiderVault
 		if _, err := f.svc.JoinGroup(t.Context(), created.Group.ID, join); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("outsider join %v", err)
 		}

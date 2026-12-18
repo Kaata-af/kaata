@@ -12,6 +12,7 @@ export type CustomerRowsProps = {
   sharedStatusByPerson: Record<string, ReturnType<typeof personSharedAccountStatus>>;
   inviteHints?: ReadonlyMap<string, string>;
   friendPersonIds?: ReadonlySet<string>;
+  goldPersonIds?: ReadonlySet<string>;
   onKaataPersonIds?: ReadonlySet<string>;
   namesakeIds?: ReadonlySet<string>;
   pinnedPersonIds?: ReadonlySet<string>;
@@ -117,6 +118,7 @@ export function CustomerRows({
             sharedStatus={props.sharedStatusByPerson[person.id]}
             inviteHint={props.inviteHints?.get(person.id)}
             isFriend={props.friendPersonIds?.has(person.id) || undefined}
+            gold={props.goldPersonIds?.has(person.id) || undefined}
             showReference={
               props.onKaataPersonIds !== undefined || props.namesakeIds?.has(person.id)
             }
@@ -145,6 +147,7 @@ export function CustomerRows({
     props.sharedStatusByPerson,
     props.inviteHints,
     props.friendPersonIds,
+    props.goldPersonIds,
     props.onKaataPersonIds,
     props.namesakeIds,
     props.pinnedPersonIds,

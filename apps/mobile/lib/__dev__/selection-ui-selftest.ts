@@ -73,6 +73,7 @@ const { PersonRow } = compileUI("../../components/PersonRow", {
   }),
   "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
   "./SelectionMark": { SelectionMark },
+  "./PublicPersonAvatar": { PublicPersonAvatar: "PublicPersonAvatar" },
   "../lib/currency": shared["../lib/currency"],
   "../lib/multi-currency-view": {
     personCurrencyRows: (person: any) => person.currency_balances ?? [person],

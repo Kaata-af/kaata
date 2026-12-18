@@ -141,6 +141,7 @@ test("only an active owner can set income and inventory access within each membe
                 account_id: "manager",
                 role: "manager",
                 name: "Manager",
+                is_gold: true,
                 can_access_transactions: true,
                 inventory_access: "legacy",
               },
@@ -164,6 +165,8 @@ test("only an active owner can set income and inventory access within each membe
     );
   }
   const html = render({ ...book, role: "owner" });
+  assert.equal(html.match(/aria-label="Kaata Gold"/g)?.length, 1);
+  assert.match(html, /aria-label="Kaata Gold"[^>]*>.*?<bdi[^>]*>Manager<\/bdi>/);
   assert.match(html, /Income &amp; expenses · Manager" checked=""/);
   assert.match(html, /Income &amp; expenses · Viewer"\/>/);
   assert.doesNotMatch(html, /Income &amp; expenses · Owner/);

@@ -1,20 +1,5 @@
-// Vault invite — Phase 7 redesigned to match the settings design language.
-//
-// This is the add-member affordance: an online invite link the recipient
-// opens (deep link kaata://invite/<token>) and accepts after signing in.
-// It works cross-account and not-physically-present (shopkeeper adds an
-// accountant in another city). Requires sign-in + internet (the server
-// holds the invite token until the recipient signs in to accept). When
-// offline, the form is rendered in a disabled state with a clear
-// disclosure so the user isn't left to hit an opaque API error on submit.
-//
-// (The old in-person QR pair, vault/pair.tsx, was the former primary
-// affordance; it is PARKED with the rest of the offline mesh — which is why
-// no copy on this screen points at it any more.)
-//
-// Owners and admins can find a Kaata account and send an account-bound
-// invitation, or create the existing shareable link. Selecting an account
-// stages a recipient; only confirming their role sends the invitation.
+// Matching an account stages an addressed invitation. The separate link
+// path creates a bearer invite whose role is visible before it is created.
 
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
@@ -37,6 +22,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { PeopleSearchSection } from "../../components/PeopleSearchSection";
+import { PublicPersonAvatar } from "../../components/PublicPersonAvatar";
 import { OptionSheet, SHEET_EXIT_MS } from "../../components/OptionSheet";
 import {
   EmptyHint,
@@ -154,6 +140,8 @@ export default function VaultInviteScreen() {
   // `null` = unknown until the effect resolves.
   const [hasJwt, setHasJwt] = useState<boolean | null>(null);
   const [role, setRole] = useState<VaultMemberInviteRole>("editor");
+  const [storedLinkMode, setLinkMode] = useState(false);
+  const [rolePicker, setRolePicker] = useState(false);
   const [limitedRoles, setLimitedRoles] = useState<CustomVaultRole[]>([]);
   const [custom, setCustom] = useState<CustomVaultRole | null>(null);
   const [busy, setBusy] = useState(false);
@@ -166,6 +154,7 @@ export default function VaultInviteScreen() {
   const result = viewCurrent ? storedResult : null;
   const query = viewCurrent ? storedQuery : "";
   const recipient = viewCurrent ? storedRecipient : null;
+  const linkMode = viewCurrent && storedLinkMode && !profileAccountId;
   const confirmation = viewCurrent ? storedConfirmation : null;
   const sent = viewCurrent ? storedSent : null;
   const [sendError, setSendError] = useState<string | null>(null);
@@ -205,9 +194,15 @@ export default function VaultInviteScreen() {
   const currentScope = !!vaultId && getActiveVaultIdSyncMaybe() === vaultId;
   const canSend =
     canInvite &&
-    (!custom || (canInviteAdmin && role === custom.base_role &&
-      limitedRoles.some((item) => item.id === custom.id && item.name === custom.name &&
-        visibilitySummary(item.visibility) === visibilitySummary(custom.visibility)))) &&
+    (!custom ||
+      (canInviteAdmin &&
+        role === custom.base_role &&
+        limitedRoles.some(
+          (item) =>
+            item.id === custom.id &&
+            item.name === custom.name &&
+            visibilitySummary(item.visibility) === visibilitySummary(custom.visibility),
+        ))) &&
     viewCurrent &&
     focused &&
     !!accountId &&
@@ -218,7 +213,10 @@ export default function VaultInviteScreen() {
     (!profileAccountId || (!!vaultName && !profileLoading && !profileFailed));
   const canSendRef = useRef(canSend);
   canSendRef.current = canSend;
-  const peopleSearch = usePeopleSearch(query, canSend && !busy && !recipient && !result && !sent);
+  const peopleSearch = usePeopleSearch(
+    query,
+    canSend && !busy && !linkMode && !profileAccountId && !recipient && !result && !sent,
+  );
   const viewSession = screenSession.current;
   const currentView = () =>
     mountedRef.current &&
@@ -277,6 +275,8 @@ export default function VaultInviteScreen() {
     setLoadedViewIdentity(viewIdentity);
     setQuery("");
     setRecipient(null);
+    setLinkMode(false);
+    setRolePicker(false);
     setConfirmation(null);
     setSent(null);
     setSendError(null);
@@ -328,8 +328,8 @@ export default function VaultInviteScreen() {
 
   useEffect(() => {
     if (!canInviteAdmin) {
-      setRole((current) => current === "manager" ? "editor" : current);
-      setConfirmation((current) => current?.role === "manager" ? null : current);
+      setRole((current) => (current === "manager" ? "editor" : current));
+      setConfirmation((current) => (current?.role === "manager" ? null : current));
     }
   }, [canInviteAdmin]);
 
@@ -355,10 +355,13 @@ export default function VaultInviteScreen() {
           if (book?.role === "owner" && screenSession.current) {
             const choices = await readCustomRoles(vaultId, screenSession.current).catch(() => null);
             if (choices && alive && generation === scopeGeneration.current)
-              setLimitedRoles(choices.roles.filter((item) =>
-                (item.base_role === "clerk" || item.base_role === "viewer") &&
-                !!visibilitySummary(item.visibility),
-              ));
+              setLimitedRoles(
+                choices.roles.filter(
+                  (item) =>
+                    (item.base_role === "clerk" || item.base_role === "viewer") &&
+                    !!visibilitySummary(item.visibility),
+                ),
+              );
           }
         }
       } catch {
@@ -433,7 +436,7 @@ export default function VaultInviteScreen() {
   }
 
   function selectRecipient(person: DiscoveredPerson) {
-    if (!canSendRef.current || submittingRef.current || !currentView()) return;
+    if (!canSendRef.current || linkMode || submittingRef.current || !currentView()) return;
     Keyboard.dismiss();
     setRecipient(person);
     setConfirmation(null);
@@ -444,10 +447,12 @@ export default function VaultInviteScreen() {
     if (
       submittingRef.current ||
       !currentView() ||
-      (value === "manager" && !canInviteAdminRef.current)
-    ) return;
+      (value === "manager" && (!canInviteAdminRef.current || linkMode))
+    )
+      return;
     setRole(value);
     setCustom(selected ?? null);
+    setRolePicker(false);
     setConfirmation(null);
     setSendError(null);
   }
@@ -490,7 +495,8 @@ export default function VaultInviteScreen() {
         !scopeCurrent(choice) ||
         !canSendRef.current ||
         (choice.role === "manager" && !canInviteAdminRef.current)
-      ) return;
+      )
+        return;
       const response = await createVaultMemberRequest(
         choice.vaultId,
         {
@@ -545,8 +551,16 @@ export default function VaultInviteScreen() {
 
   async function onSubmit() {
     const session = screenSession.current;
-    if (!session || !accountId || !canSendRef.current || busy || submittingRef.current || recipient ||
-        role === "manager")
+    if (
+      !session ||
+      !accountId ||
+      !linkMode ||
+      !canSendRef.current ||
+      busy ||
+      submittingRef.current ||
+      recipient ||
+      role === "manager"
+    )
       return;
     const target = { vaultId, accountId, identity, generation: scopeGeneration.current };
     submittingRef.current = true;
@@ -645,6 +659,15 @@ export default function VaultInviteScreen() {
   }
 
   function goBack() {
+    if (linkMode) {
+      if (submittingRef.current) return;
+      setLinkMode(false);
+      setResult(null);
+      setRolePicker(false);
+      setRole("editor");
+      setCustom(null);
+      return;
+    }
     if (!profileAccountId || !viewSession || !currentView()) {
       router.back();
       return;
@@ -663,11 +686,37 @@ export default function VaultInviteScreen() {
     });
   }
 
+  const baseRoles: VaultMemberInviteRole[] =
+    canInviteAdmin && !linkMode
+      ? ["manager", "editor", "clerk", "viewer"]
+      : ["editor", "clerk", "viewer"];
+  const roleOptions = [
+    ...baseRoles.map((value) => ({
+      value,
+      key: value,
+      label: roleLabel(value),
+      hint: roleHint(value),
+    })),
+    ...(canInviteAdmin
+      ? limitedRoles.map((entry) => ({
+          value: entry.base_role === "viewer" ? ("viewer" as const) : ("clerk" as const),
+          key: entry.id,
+          label: entry.name,
+          hint: [roleLabel(entry.base_role), visibilitySummary(entry.visibility)].join(" · "),
+          custom: entry,
+        }))
+      : []),
+  ];
+  const showRole = canInvite && (recipient !== null || linkMode) && !sent && !result;
+  const selectedRoleName = custom?.name ?? roleLabel(role);
+  const selectedRoleHint = custom ? customRoleText("limitedHelp") : roleDisclosure(role);
+
   return (
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
       <ScreenHeader
-        title={t("invite.title")}
+        title={t(linkMode ? "invite.link.title" : "members.row.addMember")}
         onBack={goBack}
+        backDisabled={linkMode && busy}
         isRTL={isRTL}
         backLabel={t("common.back")}
       />
@@ -700,18 +749,8 @@ export default function VaultInviteScreen() {
             />
           ) : null}
 
-          {/* Blocker banner — ONLY when something actually prevents creating a
-              link (signed out / offline / kaata not yet synced), because that
-              is what explains the disabled button.
-
-              It used to render unconditionally: the happy path showed a
-              permanent grey box whose whole message was "to add staff you're
-              with right now, use Add member" — a second, in-person QR flow
-              that was parked with the offline mesh and is commented out on
-              every screen. Every variant of this banner pointed at it, so the
-              copy has been rewritten to describe only the blocker itself. */}
           {!result && !sent && blocker ? (
-            <View style={styles.disclosure}>
+            <View style={[styles.disclosure, rowDir(isRTL)]}>
               <Ionicons
                 name={
                   blocker === "signedOut"
@@ -760,176 +799,154 @@ export default function VaultInviteScreen() {
                   ) : null}
                 </View>
               </View>
-              <View style={styles.formInset}>
-                {profileAccountId ? (
-                  <View style={{ marginBottom: 12 }}>
-                    <Button label={t("peopleProfile.backToProfile")} onPress={goBack} />
-                  </View>
-                ) : null}
+              <View style={[styles.formInset, styles.actionInset]}>
                 <Button
-                  label={t("invite.people.sendAnother")}
-                  variant="secondary"
-                  onPress={() => {
-                    setSent(null);
-                    setRole("editor");
-                    setCustom(null);
-                    changeQuery("");
-                  }}
+                  label={t(profileAccountId ? "peopleProfile.backToProfile" : "common.done")}
+                  onPress={goBack}
                 />
+                {!profileAccountId ? (
+                  <Button
+                    label={t("invite.people.sendAnother")}
+                    variant="secondary"
+                    onPress={() => {
+                      setSent(null);
+                      setRole("editor");
+                      setCustom(null);
+                      changeQuery("");
+                    }}
+                  />
+                ) : null}
               </View>
             </>
           ) : !result ? (
             <>
-              <View style={styles.formInset}>
-                <Text style={[styles.intro, textDir(isRTL)]}>{t("invite.people.intro")}</Text>
-                <View style={[styles.searchField, rowDir(isRTL)]}>
-                  <Ionicons name="search" size={icon.row} color={colors.textMuted} />
-                  <TextInput
-                    testID="member-invite-search"
-                    value={query}
-                    onChangeText={changeQuery}
-                    placeholder={t("peopleSearch.placeholder")}
-                    placeholderTextColor={colors.textMuted}
-                    accessibilityLabel={t("invite.people.searchLabel")}
-                    style={[styles.searchInput, textDir(isRTL)]}
-                    maxLength={80}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    returnKeyType="search"
-                    onSubmitEditing={() => Keyboard.dismiss()}
-                    editable={canSend && !busy}
+              {canInvite && !linkMode && !profileAccountId && !recipient ? (
+                <>
+                  <View style={styles.formInset}>
+                    <View style={[styles.searchField, rowDir(isRTL)]}>
+                      <Ionicons name="search" size={icon.row} color={colors.textMuted} />
+                      <TextInput
+                        testID="member-invite-search"
+                        value={query}
+                        onChangeText={changeQuery}
+                        placeholder={t("peopleSearch.placeholder")}
+                        placeholderTextColor={colors.textMuted}
+                        accessibilityLabel={t("invite.people.searchLabel")}
+                        style={[styles.searchInput, textDir(isRTL)]}
+                        maxLength={80}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        returnKeyType="search"
+                        onSubmitEditing={() => Keyboard.dismiss()}
+                        editable={canSend && !busy}
+                      />
+                    </View>
+                  </View>
+                  <PeopleSearchSection
+                    search={peopleSearch}
+                    onSelect={selectRecipient}
+                    disabled={!canSend || busy}
+                    actionLabel={t("invite.people.action")}
+                    localPeople={[]}
+                    visiblePeople={[]}
                   />
-                </View>
-              </View>
+                  <NavRow
+                    icon="link-outline"
+                    label={t("invite.link.title")}
+                    disabled={!canSend || busy}
+                    onPress={() => {
+                      if (!canSendRef.current || !currentView() || submittingRef.current) return;
+                      Keyboard.dismiss();
+                      setRole("editor");
+                      setCustom(null);
+                      setLinkMode(true);
+                    }}
+                    isRTL={isRTL}
+                    isLast
+                  />
+                </>
+              ) : null}
 
               {recipient ? (
-                <View style={[styles.identityRow, rowDir(isRTL)]} testID="member-invite-recipient">
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.identityName, textDir(isRTL)]} numberOfLines={2}>
-                      {recipient.name}
-                    </Text>
-                    {recipient.username ? (
-                      <Text style={[styles.identitySub, textDir(isRTL)]}>
-                        {ltrIsolate(`@${recipient.username}`)}
+                <View style={styles.formInset}>
+                  <View style={[styles.recipient, rowDir(isRTL)]} testID="member-invite-recipient">
+                    <PublicPersonAvatar person={recipient} size={44} />
+                    <View style={styles.identityDetails}>
+                      <Text
+                        style={[styles.identityName, textDir(isRTL)]}
+                        numberOfLines={2}
+                        accessibilityLabel={
+                          recipient.is_gold
+                            ? recipient.name + ", " + t("peopleProfile.gold")
+                            : undefined
+                        }
+                      >
+                        {recipient.name}
                       </Text>
+                      {recipient.username ? (
+                        <Text style={[styles.identitySub, textDir(isRTL)]}>
+                          {ltrIsolate("@" + recipient.username)}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {!profileAccountId ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t("invite.people.change")}
+                        disabled={busy}
+                        onPress={() => changeQuery(query)}
+                        style={styles.changeButton}
+                      >
+                        <Text style={[styles.changeLabel, primary.text]}>
+                          {t("invite.people.changeShort")}
+                        </Text>
+                      </Pressable>
                     ) : null}
                   </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t("invite.people.change")}
-                    disabled={busy}
-                    onPress={() => changeQuery(query)}
-                    style={styles.changeButton}
-                  >
-                    <Text style={[styles.changeLabel, primary.text]}>
-                      {t("invite.people.change")}
-                    </Text>
-                  </Pressable>
                 </View>
-              ) : (
-                <PeopleSearchSection
-                  search={peopleSearch}
-                  onSelect={selectRecipient}
-                  disabled={!canSend || busy}
-                  actionLabel={t("invite.people.action")}
-                  localPeople={[]}
-                  visiblePeople={[]}
-                />
-              )}
+              ) : null}
 
-              <SectionGap />
-              <SectionHeader label={t("invite.section.role")} isRTL={isRTL} />
-              {/* Full-width roles keep translated labels and hints readable. */}
-              <View accessibilityRole="radiogroup">
-                {canInviteAdmin ? (
-                  <RoleOption
-                    value="manager"
-                    label={t("invite.role.manager")}
-                    hint={t("invite.role.manager.hint")}
-                  selected={role === "manager" && !custom}
+              {linkMode ? (
+                <View style={styles.formInset}>
+                  <Text style={[styles.intro, textDir(isRTL)]}>{t("invite.link.intro")}</Text>
+                </View>
+              ) : null}
+
+              {showRole ? (
+                <>
+                  <SectionHeader label={t("invite.section.role")} isRTL={isRTL} />
+                  <NavRow
+                    icon="shield-outline"
+                    label={selectedRoleName}
+                    labelLines={0}
+                    hint={selectedRoleHint}
+                    hintLines={0}
+                    trailing={
+                      <Ionicons
+                        name={isRTL ? "chevron-back" : "chevron-forward"}
+                        size={icon.trailing}
+                        color={colors.textSubtle}
+                      />
+                    }
+                    disabled={!canSend || busy}
+                    onPress={() => setRolePicker(true)}
                     isRTL={isRTL}
-                    onSelect={selectRole}
-                    disabled={busy}
                   />
-                ) : null}
-                <RoleOption
-                  value="editor"
-                  label={t("invite.role.editor")}
-                  hint={t("invite.role.editor.hint")}
-                  selected={role === "editor" && !custom}
-                  isRTL={isRTL}
-                  onSelect={selectRole}
-                  disabled={busy}
-                />
-                <RoleOption
-                  value="clerk"
-                  label={t("invite.role.clerk")}
-                  hint={t("invite.role.clerk.hint")}
-                  selected={role === "clerk" && !custom}
-                  isRTL={isRTL}
-                  onSelect={selectRole}
-                  disabled={busy}
-                />
-                <RoleOption
-                  value="viewer"
-                  label={t("invite.role.viewer")}
-                  hint={t("invite.role.viewer.hint")}
-                  selected={role === "viewer" && !custom}
-                  isRTL={isRTL}
-                  onSelect={selectRole}
-                  disabled={busy}
-                  isLast={!limitedRoles.length || !canInviteAdmin}
-                />
-                {canInviteAdmin && limitedRoles.map((option, index) => (
-                  <RoleOption
-                    key={option.id}
-                    value={option.base_role === "viewer" ? "viewer" : "clerk"}
-                    label={option.name}
-                    hint={[roleLabel(option.base_role), visibilitySummary(option.visibility)].join(" · ")}
-                    selected={custom?.id === option.id && role === option.base_role}
-                    isRTL={isRTL}
-                    onSelect={(value) => selectRole(value, option)}
-                    disabled={busy}
-                    isLast={index === limitedRoles.length - 1}
-                  />
-                ))}
-              </View>
-
-              <View style={styles.formInset}>
-                {/* Disclosure: a viewer can READ the entire ledger (every
-                    customer balance + phone number). The owner should know
-                    what the link grants before sharing it. */}
-                <Text style={[styles.fieldHint, styles.roleDisclosure, textDir(isRTL)]}>
-                  {custom
-                    ? customRoleText("limitedHelp")
-                    : role === "manager"
-                    ? t("invite.link.managerDisclosure")
-                    : role === "viewer"
-                      ? t("invite.link.viewerDisclosure")
-                      : role === "clerk"
-                        ? t("invite.link.clerkDisclosure")
-                        : t("invite.link.editorDisclosure")}
-                </Text>
-
-                {sendError ? (
-                  <Text accessibilityRole="alert" style={[styles.sendError, textDir(isRTL)]}>
-                    {sendError}
-                  </Text>
-                ) : null}
-
-                <View style={{ height: 24 }} />
-                <Button
-                  label={t(recipient || role === "manager" ? "invite.people.send" : "invite.link.create")}
-                  onPress={recipient ? confirmRecipient : onSubmit}
-                  loading={busy}
-                  disabled={!canSend || busy || (role === "manager" && !recipient)}
-                />
-                {!recipient ? (
-                  <Text style={[styles.fieldHint, textDir(isRTL)]}>
-                    {t(role === "manager" ? "invite.adminChoosePerson" : "invite.link.intro")}
-                  </Text>
-                ) : null}
-              </View>
+                  <View style={[styles.formInset, styles.actionInset]}>
+                    {sendError ? (
+                      <Text accessibilityRole="alert" style={[styles.sendError, textDir(isRTL)]}>
+                        {sendError}
+                      </Text>
+                    ) : null}
+                    <Button
+                      label={t(linkMode ? "invite.link.create" : "invite.people.send")}
+                      onPress={linkMode ? onSubmit : confirmRecipient}
+                      loading={busy}
+                      disabled={!canSend || busy}
+                    />
+                  </View>
+                </>
+              ) : null}
             </>
           ) : (
             <>
@@ -1013,6 +1030,19 @@ export default function VaultInviteScreen() {
         onCancel={() => setConfirmation(null)}
       />
 
+      <OptionSheet
+        visible={showRole && canSend && rolePicker}
+        title={t("invite.section.role")}
+        options={roleOptions}
+        selected={custom?.id ?? role}
+        onSelect={(key) => {
+          const option = roleOptions.find((item) => item.key === key);
+          if (option) selectRole(option.value, "custom" in option ? option.custom : undefined);
+        }}
+        onDismiss={() => setRolePicker(false)}
+        isRTL={isRTL}
+      />
+
       {/* Per-send message-language picker (bill language is 'ask'). */}
       <OptionSheet
         visible={viewCurrent && askLangVisible}
@@ -1037,52 +1067,6 @@ export default function VaultInviteScreen() {
   );
 }
 
-function RoleOption(props: {
-  value: VaultMemberInviteRole;
-  label: string;
-  hint: string;
-  selected: boolean;
-  isRTL: boolean;
-  isLast?: boolean;
-  disabled?: boolean;
-  onSelect: (r: VaultMemberInviteRole) => void;
-}) {
-  const primary = usePrimary();
-  return (
-    <Pressable
-      onPress={() => props.onSelect(props.value)}
-      disabled={props.disabled}
-      accessibilityRole="radio"
-      accessibilityState={{ selected: props.selected, disabled: props.disabled }}
-      style={({ pressed }) => [
-        styles.roleOption,
-        rowDir(props.isRTL),
-        !props.isLast && styles.roleOptionDivider,
-        pressed && { backgroundColor: colors.bgMuted },
-      ]}
-    >
-      <Ionicons
-        name={props.selected ? "checkmark-circle" : "ellipse-outline"}
-        size={icon.row}
-        color={props.selected ? primary.color : colors.textMuted}
-        style={props.isRTL ? { marginLeft: 14 } : { marginRight: 14 }}
-      />
-      <View style={styles.roleOptionTextCol}>
-        <Text
-          style={[
-            styles.roleOptionLabel,
-            props.selected && styles.roleOptionLabelSelected,
-            textDir(props.isRTL),
-          ]}
-        >
-          {props.label}
-        </Text>
-        <Text style={[styles.roleOptionHint, textDir(props.isRTL)]}>{props.hint}</Text>
-      </View>
-    </Pressable>
-  );
-}
-
 function roleLabel(role: VaultRole): string {
   return t(
     role === "manager"
@@ -1093,6 +1077,14 @@ function roleLabel(role: VaultRole): string {
           ? "invite.role.clerk"
           : "invite.role.editor",
   );
+}
+
+function roleHint(role: VaultMemberInviteRole): string {
+  return t(`invite.role.${role}.hint`);
+}
+
+function roleDisclosure(role: VaultMemberInviteRole): string {
+  return t(`invite.link.${role}Disclosure`);
 }
 
 function formatExpires(epochMs: number): string {
@@ -1108,6 +1100,7 @@ const styles = StyleSheet.create({
 
   scrollContent: { paddingBottom: 48 },
   formInset: { paddingHorizontal: 20, paddingTop: 4 },
+  actionInset: { paddingTop: 16, gap: 10 },
   searchField: {
     flexDirection: "row",
     alignItems: "center",
@@ -1125,9 +1118,9 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sansRegular,
     color: colors.textDefault,
   },
-  changeButton: { minHeight: 44, paddingHorizontal: 12, justifyContent: "center" },
+  changeButton: { minHeight: 44, paddingHorizontal: 4, justifyContent: "center" },
   changeLabel: { fontFamily: fonts.sansMedium, fontSize: 14 },
-  sendError: { color: colors.danger, fontFamily: fonts.sansRegular, fontSize: 13, marginTop: 16 },
+  sendError: { color: colors.danger, fontFamily: fonts.sansRegular, fontSize: 13 },
 
   intro: {
     fontSize: 14,
@@ -1136,13 +1129,17 @@ const styles = StyleSheet.create({
     lineHeight: sansLineHeight(14, 20),
   },
 
-  fieldHint: {
-    fontSize: 12,
-    fontFamily: fonts.sansRegular,
-    color: colors.textSubtle,
-    marginTop: 6,
-    lineHeight: sansLineHeight(12, 18),
+  recipient: {
+    alignItems: "center",
+    gap: 10,
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderDefault,
+    borderRadius: radius.md,
   },
+  identityDetails: { flex: 1, minWidth: 0 },
 
   // IdentityRow-style invitation result -----------------------------------
   identityRow: {
@@ -1171,39 +1168,6 @@ const styles = StyleSheet.create({
     color: colors.textSubtle,
     marginTop: 1,
   },
-
-  // Full-width role rows share the settings list's spacing and dividers.
-  roleOption: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    minHeight: 56,
-  },
-  roleOptionDivider: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.borderSubtle,
-  },
-  roleOptionTextCol: { flex: 1 },
-  roleOptionLabel: {
-    fontSize: 15,
-    fontFamily: fonts.sansMedium,
-    color: colors.textDefault,
-  },
-  roleOptionLabelSelected: {
-    fontFamily: fonts.sansSemi,
-    color: colors.textEmphasis,
-  },
-  roleOptionHint: {
-    fontSize: 12,
-    fontFamily: fonts.sansRegular,
-    color: colors.textSubtle,
-    marginTop: 2,
-    lineHeight: sansLineHeight(12, 18),
-  },
-  // The role blurb sits under the list, so it needs real separation from
-  // the last row's divider (fieldHint's 6px is tuned for under an input).
-  roleDisclosure: { marginTop: 14 },
 
   urlBox: {
     padding: 14,

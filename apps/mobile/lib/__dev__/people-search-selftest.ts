@@ -182,6 +182,17 @@ async function main() {
     "+93700123456",
   );
   assert.deepEqual([...linked.onKaataPersonIds], ["b"], "the account link takes precedence");
+  const goldLink = api.matchDirectoryCustomers(
+    matchingCustomers,
+    { people: [{ ...person, is_gold: true }], existingPersonIds: { [accountB]: "b" } },
+    "book",
+    "+93700123456",
+  );
+  assert.deepEqual(
+    [...goldLink.goldPersonIds],
+    ["b"],
+    "deduplicated results attach Gold to the linked contact and never the namesake or phone match",
+  );
 
   let query = "John";
   let enabled = true;
@@ -341,7 +352,7 @@ async function main() {
   assert.equal(render().people.length, 0, "batched identity changes cannot revive old search rows");
   advance(350);
   await settleUI();
-  pending.at(-1)!.reply.resolve(response([{ ...person, is_friend: "true" }]));
+  pending.at(-1)!.reply.resolve(response([{ ...person, is_friend: "true", is_gold: "true" }]));
   await settleUI();
   await settleUI();
   result = render();
@@ -352,6 +363,7 @@ async function main() {
     "a non-boolean flag cannot mark someone as a friend",
   );
   assert.deepEqual(result.existingPersonIds, {}, "no book means no financial contact associations");
+  assert.equal(result.people[0].is_gold, undefined, "the ring requires a boolean display flag");
   account = null;
   identityListeners.forEach((notify) => notify());
   result = render();
@@ -762,8 +774,18 @@ async function main() {
   assert.equal(hooks.lateWrites, 0, "unmount leaves no delayed updates");
   let avatarHooks = uiHooks();
   const keyedJsx = (type: any, props: any, key?: string) => ({ ...jsx(type, props), key });
-  const section = compileUI("../../components/PeopleSearchSection", {
+  const { PublicPersonAvatar } = compileUI("../../components/PublicPersonAvatar", {
     react: { useState: (initial: any) => avatarHooks.react.useState(initial) },
+    "react/jsx-runtime": { jsx: keyedJsx, jsxs: keyedJsx },
+    "react-native": {
+      Image: "Image",
+      View: "View",
+      StyleSheet: { create: (value: unknown) => value },
+    },
+    "./InitialAvatar": { InitialAvatar: "Avatar" },
+    "./ProfileGoldRing": { ProfileGoldRing: "ProfileGoldRing" },
+  });
+  const section = compileUI("../../components/PeopleSearchSection", {
     "react/jsx-runtime": { jsx: keyedJsx, jsxs: keyedJsx },
     "@expo/vector-icons": { Ionicons: "Icon" },
     "react-native": {
@@ -787,8 +809,7 @@ async function main() {
       discoveredPersonId: (_vault: string, id: string) => `stable-${id}`,
     },
     "../lib/tokens": { radius: {}, TOUCH_MIN: 44, typography: {} },
-    "./InitialAvatar": { InitialAvatar: "Avatar" },
-    "./ProBadge": { ProBadge: "ProBadge" },
+    "./PublicPersonAvatar": { PublicPersonAvatar },
   }) as typeof import("../../components/PeopleSearchSection");
   const known = { id: "local-john" };
   const search = {
@@ -856,10 +877,9 @@ async function main() {
     resultNodes.find((node) => node.type === "Pressable")!.props.accessibilityLabel,
     /peopleSearch\.friend/,
   );
-  assert.ok(!resultNodes.some((node) => node.type === "ProBadge"));
   assert.doesNotMatch(
     resultNodes.find((node) => node.type === "Pressable")!.props.accessibilityLabel,
-    /peopleSearch\.proMember/,
+    /peopleProfile\.gold/,
   );
   const unmappedNodes = nodes(
     section.PeopleSearchSection({
@@ -873,7 +893,6 @@ async function main() {
     unmappedNodes.some((node) => node.type === "Pressable"),
     "matching names never collapse separate identities",
   );
-  assert.ok(!unmappedNodes.some((node) => node.type === "ProBadge"));
   assert.ok(
     !unmappedNodes.some(
       (node) => node.type === "Text" && node.props.children === "peopleSearch.friend",
@@ -898,7 +917,7 @@ async function main() {
   guestRow.props.onPress();
   assert.deepEqual(selectedPreview, [person]);
   const photoUrl = "https://photos.example.test/john.jpg";
-  const picturedPerson = { ...person, picture_url: photoUrl };
+  const picturedPerson = { ...person, picture_url: photoUrl, is_gold: true };
   const selected: DiscoveredPerson[] = [];
   const photoRow = (entry: DiscoveredPerson) => {
     const tree = section.PeopleSearchSection({
@@ -908,9 +927,9 @@ async function main() {
       onSelect: (chosen) => selected.push(chosen),
     });
     const row = nodes(tree).find((node) => node.type === "Pressable")!;
-    const avatar = nodes(row).find((node) => typeof node.type === "function")!;
-    assert.ok(avatar, "each remote account renders the actual photo-capable avatar");
-    return { row, avatar };
+    const avatar = nodes(row).find((node) => node.type === PublicPersonAvatar)!;
+    const frame = avatar.type(avatar.props);
+    return { row, avatar: frame.props.children, frame };
   };
   const renderAvatar = (avatar: ReturnType<typeof photoRow>["avatar"]) => {
     const ownHooks = uiHooks();
@@ -921,14 +940,21 @@ async function main() {
     render();
     return { hooks: ownHooks, render, all: () => nodes(ownHooks.tree) };
   };
-  const { row: picturedRow, avatar: picturedAvatar } = photoRow(picturedPerson);
+  const {
+    row: picturedRow,
+    avatar: picturedAvatar,
+    frame: picturedFrame,
+  } = photoRow(picturedPerson);
   assert.equal(
     (picturedRow as any).key,
     person.account_id,
     "avatar state stays inside an account-keyed row",
   );
-  assert.equal(picturedAvatar.props.name, person.name);
-  assert.equal(picturedAvatar.props.pictureUrl, photoUrl);
+  assert.equal(picturedAvatar.props.person.name, person.name);
+  assert.equal(picturedAvatar.props.person.picture_url, photoUrl);
+  assert.equal(picturedFrame.type, "ProfileGoldRing");
+  assert.match(picturedRow.props.accessibilityLabel, /peopleProfile\.gold/);
+  assert.notEqual(photoRow(person).frame.type, "ProfileGoldRing");
   assert.equal(
     (picturedAvatar as any).key,
     photoUrl,
@@ -1046,6 +1072,7 @@ async function main() {
         ...person,
         account_id: `cccccccc-cccc-4ccc-8ccc-${String(index).padStart(12, "0")}`,
         picture_url,
+        ...(index === 0 ? { is_gold: true } : {}),
         is_pro: "true",
       })),
     ),
@@ -1057,6 +1084,7 @@ async function main() {
     "an unusable photo never hides its account from search",
   );
   assert.equal(photosResult.people[0].picture_url, photoUrl);
+  assert.equal(photosResult.people[0].is_gold, true);
   assert.ok(
     photosResult.people.every((item) => !("is_pro" in item)),
     "subscription metadata is never exposed in directory results",

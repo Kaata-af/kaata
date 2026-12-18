@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRef, useState } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { useRef } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
@@ -9,33 +9,7 @@ import type { DiscoveredPerson } from "../lib/people-search";
 import { normalize, scoreMatch } from "../lib/search";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
 import { useFriends } from "../lib/use-friends";
-import { InitialAvatar } from "./InitialAvatar";
-
-const AVATAR_SIZE = 40;
-function FriendAvatar({ person }: { person: DiscoveredPerson }) {
-  const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const uri = person.picture_url;
-  const showPhoto = !!uri && /^https:\/\//i.test(uri) && !failed;
-  return (
-    <View style={styles.avatar}>
-      {!showPhoto || !loaded ? (
-        <InitialAvatar size={AVATAR_SIZE} label={Array.from(person.name)[0]?.toUpperCase() ?? ""} />
-      ) : null}
-      {showPhoto ? (
-        <Image
-          accessible={false}
-          source={{ uri }}
-          style={styles.photo}
-          resizeMode="cover"
-          fadeDuration={0}
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
-        />
-      ) : null}
-    </View>
-  );
-}
+import { PublicPersonAvatar } from "./PublicPersonAvatar";
 
 export function HomeFriendsSection(props: {
   matchesOnly?: boolean;
@@ -87,7 +61,13 @@ export function HomeFriendsSection(props: {
               key={person.account_id}
               testID={`home-friend-${person.account_id}`}
               accessibilityRole="button"
-              accessibilityLabel={[person.name, t("peopleProfile.view")].join(", ")}
+              accessibilityLabel={[
+                person.name,
+                person.is_gold === true ? t("peopleProfile.gold") : null,
+                t("peopleProfile.view"),
+              ]
+                .filter(Boolean)
+                .join(", ")}
               accessibilityState={{ disabled: !!props.disabled }}
               disabled={props.disabled}
               onPress={() => {
@@ -100,10 +80,7 @@ export function HomeFriendsSection(props: {
                 pressed && styles.pressed,
               ]}
             >
-              <FriendAvatar
-                key={`${person.account_id}:${person.picture_url ?? ""}`}
-                person={person}
-              />
+              <PublicPersonAvatar person={person} size={40} />
               <View style={styles.identity}>
                 <Text style={[styles.name, textDir(rtl)]}>{person.name}</Text>
                 <Text style={[styles.subtitle, textDir(rtl)]}>
@@ -168,14 +145,6 @@ const styles = StyleSheet.create({
   row: { alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 64 },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderDefault },
   pressed: { backgroundColor: colors.bgMuted },
-  avatar: {
-    width: AVATAR_SIZE,
-    height: AVATAR_SIZE,
-    borderRadius: AVATAR_SIZE / 2,
-    overflow: "hidden",
-    backgroundColor: colors.bgMuted,
-  },
-  photo: { position: "absolute", top: 0, left: 0, width: AVATAR_SIZE, height: AVATAR_SIZE },
   identity: { flex: 1, minWidth: 0 },
   name: { fontSize: 15, fontFamily: fonts.sansSemi, color: colors.textEmphasis, flexShrink: 1 },
   subtitle: { fontSize: 12, fontFamily: fonts.sansRegular, color: colors.textSubtle, marginTop: 2 },

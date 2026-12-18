@@ -3084,6 +3084,9 @@ export default function HomeScreen() {
                         }
                         namesakeIds={namesakeIds}
                         friendPersonIds={discoveryActive ? peopleSearch.friendPersonIds : undefined}
+                        goldPersonIds={
+                          discoveryActive ? peopleSearch.matches?.goldPersonIds : undefined
+                        }
                         onKaataPersonIds={
                           searching
                             ? (peopleSearch.matches?.onKaataPersonIds ?? EMPTY_PERSON_IDS)

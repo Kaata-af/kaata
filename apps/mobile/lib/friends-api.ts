@@ -52,6 +52,7 @@ function parsePerson(value: unknown, withRelationship = false): DiscoveredPerson
     p.picture_url.length <= 2048
       ? { picture_url: p.picture_url }
       : {}),
+    ...(p.is_gold === true ? { is_gold: true } : {}),
     ...(withRelationship && isID(p.existing_relationship_id)
       ? { existing_relationship_id: p.existing_relationship_id }
       : {}),

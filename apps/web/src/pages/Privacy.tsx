@@ -285,6 +285,10 @@ export function Privacy() {
 
         <Section title="Kaata Gold">
           <p>
+            A Gold ring appears while your membership is active in places where others can already
+            see your Kaata identity. Your payment details and membership expiry stay private.
+          </p>
+          <p>
             If you installed Kaata from the App Store or Google Play, the app checks your store
             account’s country on your device to see whether it can offer HesabPay checkout. Kaata
             does not save that country or send it to our servers.

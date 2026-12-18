@@ -2228,6 +2228,7 @@ async function main() {
       }),
       "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
       "./SelectionMark": { SelectionMark: "SelectionMark" },
+      "./PublicPersonAvatar": { PublicPersonAvatar: "PublicPersonAvatar" },
       "../lib/colors": { colors },
       "../lib/currency": {
         getCurrentCurrencyCode: () => "AFN",

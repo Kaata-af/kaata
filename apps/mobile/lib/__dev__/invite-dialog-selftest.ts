@@ -75,6 +75,19 @@ const mocks: Record<string, any> = {
   "@expo/vector-icons": { Ionicons: "Ionicons", MaterialCommunityIcons: "MaterialCommunityIcons" },
   "./ProtectedModal": { ProtectedModal: "Modal" },
   "./SheetBackdrop": { SheetBackdrop: "SheetBackdrop" },
+  "./SheetHandle": { SheetHandle: "SheetHandle" },
+  "./SheetSurface": { SheetSurface: "SheetSurface" },
+  "../lib/use-overlay-animation": {
+    useOverlayAnimation: (visible: boolean) => ({ rendered: visible, opacity: 1, position: 0 }),
+  },
+  "../lib/use-sheet-drag": {
+    useSheetDrag: (visible: boolean, _: number, dismiss: () => void) => ({
+      translateY: 0,
+      dismiss: () => {
+        if (visible) dismiss();
+      },
+    }),
+  },
   "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
   react: {
     useState: (initial: any) => {
@@ -108,6 +121,7 @@ const mocks: Record<string, any> = {
     },
   },
   "react-native": {
+    Animated: { View: "AnimatedView" },
     KeyboardAvoidingView: "KeyboardAvoidingView",
     Platform: { OS: "ios" },
     Modal: "Modal",
@@ -288,11 +302,11 @@ async function main() {
     false,
   );
   cancelFailure = new TabApiError(503, "unavailable", "offline");
-  await tap("tab.invite.cancel");
+  await tap("tab.invite.private");
   assert.equal(dismissals, 0);
   assert.ok(nodes(tree).some((node) => node.props.children === "tab.invite.failed"));
   cancelFailure = null;
-  const cancel = button("tab.invite.cancel");
+  const cancel = button("tab.invite.private");
   cancel.props.onPress();
   cancel.props.onPress();
   await settle();
@@ -303,7 +317,7 @@ async function main() {
   reset(null, "auto", { ...fresh, other_joined_at: 100 });
   await settle();
   assert.equal(
-    nodes(tree).some((node) => node.props.label === "tab.invite.cancel"),
+    nodes(tree).some((node) => node.props.label === "tab.invite.private"),
     false,
   );
 
@@ -698,7 +712,7 @@ async function main() {
     .find((node) => node.props.accessibilityLabel === "tab.recordingMode.notify")!
     .props.onPress();
   await settle();
-  assert.ok(nodes(tree).some((node) => node.props.children === "tab.group.confirm.notifyBody"));
+  assert.ok(nodes(tree).some((node) => node.props.children === "tab.recordingMode.notifyHint"));
   await tap("tab.link.whatsapp");
   assert.equal(createArguments[0][1].recordingMode, "notify", "Both can write remains explicit");
   assert.deepEqual(invitationMessages, ["tab.invite.notifyMessage"]);
@@ -744,7 +758,7 @@ async function main() {
     )!;
     oneWay.props.onPress();
     await settle();
-    assert.ok(nodes(tree).some((node) => node.props.children === "tab.group.confirm.oneWayBody"));
+    assert.ok(nodes(tree).some((node) => node.props.children === "tab.recordingMode.oneWayHint"));
     create = async () => ({ link: { ...fresh, recording_mode: "notify_one_way" } });
     await tap("tab.link.whatsapp");
     assert.equal(createArguments[0][1].recordingMode, "notify_one_way");

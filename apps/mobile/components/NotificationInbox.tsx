@@ -18,6 +18,8 @@ import { useVaultMemberRequests } from "../lib/use-vault-member-requests";
 import type { VaultMemberRequest } from "../lib/vault-member-requests";
 import { prepareVaultMemberInviteAcceptance } from "../lib/vault-member-invite-intent";
 import { useFriendRequests } from "../lib/use-friend-requests";
+import type { DiscoveredPerson } from "../lib/people-search";
+import { PublicPersonAvatar } from "./PublicPersonAvatar";
 import { Button } from "./Button";
 import {
   isConnectionNotice,
@@ -56,6 +58,7 @@ function renderRequestCard({
   rtl,
   body,
   subtitle,
+  person,
   hint,
   acceptLabel,
   rejectLabel,
@@ -69,6 +72,7 @@ function renderRequestCard({
   rtl: boolean;
   body: string;
   subtitle?: string;
+  person?: DiscoveredPerson;
   hint: string;
   acceptLabel: string;
   rejectLabel: string;
@@ -83,7 +87,9 @@ function renderRequestCard({
       {/* The card body and the two action buttons are separate tap targets. */}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={body}
+        accessibilityLabel={
+          person?.is_gold === true ? `${body} · ${t("peopleProfile.gold")}` : body
+        }
         accessibilityHint={hint}
         disabled={disabled}
         style={({ pressed }) => [
@@ -98,6 +104,7 @@ function renderRequestCard({
         importantForAccessibility="no-hide-descendants"
         style={[styles.requestText, styles.requestHeader, rowDir(rtl)]}
       >
+        {person ? <PublicPersonAvatar person={person} size={34} /> : null}
         <View style={styles.text}>
           <Text style={[styles.body, textDir(rtl)]}>{body}</Text>
           {subtitle ? <Text style={[styles.time, textDir(rtl)]}>{subtitle}</Text> : null}
@@ -374,6 +381,7 @@ function InboxContent({
           key: `friend-${item.id}`,
           rtl,
           body,
+          person: item.from,
           subtitle: item.from.username ? ltrIsolate(`@${item.from.username}`) : undefined,
           hint: t("peopleProfile.view"),
           acceptLabel: `${t("peopleProfile.accept")} · ${name}`,
@@ -497,7 +505,9 @@ function InboxContent({
             {/* The card's tap target sits behind the separate action buttons. */}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={body}
+              accessibilityLabel={
+                item.from.is_gold === true ? `${body} · ${t("peopleProfile.gold")}` : body
+              }
               accessibilityHint={t("peopleSearch.review")}
               disabled={declining !== null}
               style={({ pressed }) => [
@@ -510,14 +520,17 @@ function InboxContent({
               pointerEvents="none"
               accessibilityElementsHidden
               importantForAccessibility="no-hide-descendants"
-              style={styles.requestText}
+              style={[styles.requestText, styles.requestHeader, rowDir(rtl)]}
             >
-              <Text style={[styles.body, textDir(rtl)]}>{body}</Text>
-              {item.from.username ? (
-                <Text style={[styles.time, textDir(rtl)]}>
-                  {ltrIsolate(`@${item.from.username}`)}
-                </Text>
-              ) : null}
+              <PublicPersonAvatar person={item.from} size={34} />
+              <View style={styles.text}>
+                <Text style={[styles.body, textDir(rtl)]}>{body}</Text>
+                {item.from.username ? (
+                  <Text style={[styles.time, textDir(rtl)]}>
+                    {ltrIsolate(`@${item.from.username}`)}
+                  </Text>
+                ) : null}
+              </View>
             </View>
             <View pointerEvents="box-none" style={[styles.requestActions, rowDir(rtl)]}>
               <Button

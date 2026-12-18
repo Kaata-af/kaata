@@ -176,6 +176,7 @@ async function main() {
       person: {
         ...identity,
         is_pro: true,
+        is_gold: true,
         valid_until: "2034-12-01",
         phone: "+93000000000",
         email: "private@test",
@@ -190,12 +191,12 @@ async function main() {
       () => result(profile),
     );
     assert.deepEqual(await f.api.getPersonProfile(peer, f.session()), {
-      person: identity,
+      person: { ...identity, is_gold: true },
       friendship: { state: "friends", id: requestID },
       can_receive_requests: true,
     });
     assert.deepEqual(await f.api.getPersonProfile(peer, f.session(), vault), {
-      person: { ...identity, existing_relationship_id: relationship },
+      person: { ...identity, is_gold: true, existing_relationship_id: relationship },
       friendship: { state: "friends", id: requestID },
       can_receive_requests: true,
       activity: { shared_tally: "active", kaata_member_role: "clerk", kaata_invitation_role: "manager" },

@@ -184,6 +184,7 @@ async function main() {
           role: "clerk",
           name: "Accepted Peer",
           email: "private@example.test",
+          is_gold: true,
         },
       ],
     },
@@ -197,7 +198,12 @@ async function main() {
       vaultId: "v",
       viewerAccountId: "viewer-a",
       members: [
-        { account_id: "accepted-not-admitted", role: "clerk", display_name: "Accepted Peer" },
+        {
+          account_id: "accepted-not-admitted",
+          role: "clerk",
+          display_name: "Accepted Peer",
+          is_gold: true,
+        },
       ],
     },
     "display-only roster evidence omits contact details",

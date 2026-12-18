@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { VaultRole } from "../events";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
-const john = { account_id: "account-john", name: "John Smith", username: "john" };
+const john = { account_id: "account-john", name: "John Smith", username: "john", is_gold: true };
 class SessionChangedError extends Error {}
 class ApiError extends Error {
   constructor(
@@ -105,6 +105,7 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
       "../../components/Button": { Button: "Button" },
       "../../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
       "../../components/PeopleSearchSection": { PeopleSearchSection: "PeopleSearchSection" },
+      "../../components/PublicPersonAvatar": { PublicPersonAvatar: "PublicPersonAvatar" },
       "../../components/OptionSheet": { OptionSheet: "OptionSheet", SHEET_EXIT_MS: 220 },
       "../../components/SettingsScreen": Object.fromEntries(
         ["EmptyHint", "NavRow", "ScreenHeader", "SectionGap", "SectionHeader"].map((name) => [
@@ -180,10 +181,16 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
       },
       "../../lib/vault-custom-roles": {
         readCustomRoles: async () => ({
-          roles: options.limited ? [{
-            id: "limited-seat", name: "Private cashier", base_role: "clerk",
-            visibility: { own_entries_only: true, hide_totals: true, hide_members: true },
-          }] : [],
+          roles: options.limited
+            ? [
+                {
+                  id: "limited-seat",
+                  name: "Private cashier",
+                  base_role: "clerk",
+                  visibility: { own_entries_only: true, hide_totals: true, hide_members: true },
+                },
+              ]
+            : [],
         }),
       },
       "../../lib/vault-member-requests": {
@@ -203,7 +210,8 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
       },
       "../../lib/vault-api": {
         ApiError,
-        listVaults: async () => (registered ? [{ vault_id: vault, name: `Shop ${vault}`, role: actorRole }] : []),
+        listVaults: async () =>
+          registered ? [{ vault_id: vault, name: `Shop ${vault}`, role: actorRole }] : [],
         createVaultInvite: async (id: string, input: any, session: any) => {
           links.push({ vault: id, input, session });
           return {
@@ -249,6 +257,32 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
     render();
     return one("ConfirmDialog");
   };
+  const nav = (label: string) => {
+    const node = all().find((item) => item.type === "NavRow" && item.props.label === label);
+    assert.ok(node, label);
+    return node;
+  };
+  const openLink = () => {
+    nav("invite.link.title").props.onPress();
+    render();
+  };
+  const chooseRole = () => {
+    const row = all().find(
+      (item) => item.type === "NavRow" && item.props.icon === "shield-outline",
+    );
+    assert.ok(row);
+    row.props.onPress();
+    render();
+    const sheet = all().find(
+      (node) => node.type === "OptionSheet" && node.props.title === "invite.section.role",
+    );
+    assert.ok(sheet?.props.visible);
+    return sheet;
+  };
+  const pick = (key: string) => {
+    chooseRole().props.onSelect(key);
+    render();
+  };
   render();
   return {
     hooks,
@@ -259,6 +293,10 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
     settle,
     select,
     confirm,
+    nav,
+    openLink,
+    chooseRole,
+    pick,
     writes,
     links,
     copies,
@@ -318,10 +356,8 @@ async function main() {
   {
     const f = fixture({ limited: true });
     await f.settle();
-    const custom = f.all().find((row) => row.props.label === "Private cashier");
-    assert.ok(custom);
-    custom.props.onSelect("clerk");
-    f.render();
+    f.openLink();
+    f.pick("limited-seat");
     await f.button("invite.link.create").props.onPress();
     await f.settle();
     assert.deepEqual(f.links[0].input, { email: "", role: "clerk", customRoleId: "limited-seat" });
@@ -329,23 +365,32 @@ async function main() {
   {
     const f = fixture();
     await f.settle();
-    const roles = f.all().filter((node) => typeof node.props.onSelect === "function" && node.props.value);
-    assert.deepEqual(roles.map((node) => node.props.value), ["manager", "editor", "clerk", "viewer"]);
-    assert.ok(!f.all().some((node) => node.props.children === "invite.managerNote"));
-    roles[0].props.onSelect("manager");
+    assert.equal(
+      f.all().some((node) => node.type === "NavRow" && node.props.icon === "shield-outline"),
+      false,
+    );
+    f.openLink();
+    const roles = f.chooseRole();
+    assert.deepEqual(
+      roles.props.options.map((row: any) => row.key),
+      ["editor", "clerk", "viewer"],
+    );
+    roles.props.onSelect("manager");
     f.render();
-    assert.ok(f.all().some((node) => node.props.children === "invite.link.managerDisclosure"));
-    assert.equal(f.button("invite.people.send").props.disabled, true);
-    assert.ok(f.all().some((node) => node.props.children === "invite.adminChoosePerson"));
-    await f.button("invite.people.send").props.onPress();
+    assert.equal(f.nav("invite.role.editor").props.hint, "invite.link.editorDisclosure");
     await f.settle();
-    assert.equal(f.links.length, 0, "Admin invitations are bound to a chosen Kaata account");
+    assert.equal(f.links.length, 0, "Opening the link form never creates a link");
   }
   {
     const f = fixture();
     await f.settle();
     await f.select();
-    f.all().find((node) => node.props.value === "manager")!.props.onSelect("manager");
+    const roleSheet = f.chooseRole();
+    assert.deepEqual(
+      roleSheet.props.options.map((row: any) => row.key),
+      ["manager", "editor", "clerk", "viewer"],
+    );
+    roleSheet.props.onSelect("manager");
     f.render();
     const dialog = f.confirm();
     assert.match(dialog.props.description, /invite.role.manager/);
@@ -355,16 +400,23 @@ async function main() {
     f.writes[0].reply.resolve({ expires_at: Date.now() + 86400_000 });
     await sending;
     await f.settle();
-    assert.ok(f.all().some((node) => typeof node.props.children === "string" &&
-      node.props.children.includes('"role":"invite.role.manager"')));
+    assert.ok(
+      f
+        .all()
+        .some(
+          (node) =>
+            typeof node.props.children === "string" &&
+            node.props.children.includes('"role":"invite.role.manager"'),
+        ),
+    );
   }
   {
     const f = fixture();
     await f.settle();
-    const admin = f.all().find((node) => node.props.value === "manager")!;
+    await f.select();
+    const admin = f.chooseRole();
     admin.props.onSelect("manager");
     f.render();
-    await f.select();
     const gate = deferred<void>();
     f.pauseGuard(gate.promise);
     const sending = f.confirm().props.onConfirm();
@@ -372,12 +424,19 @@ async function main() {
     gate.resolve();
     await sending;
     await f.settle();
-    assert.equal(f.writes.length + f.links.length, 0, "losing ownership stops an unsent Admin invitation");
-    assert.ok(!f.all().some((node) => node.props.value === "manager"));
+    assert.equal(
+      f.writes.length + f.links.length,
+      0,
+      "losing ownership stops an unsent Admin invitation",
+    );
+    assert.ok(!f.chooseRole().props.options.some((option: any) => option.key === "manager"));
     admin.props.onSelect("manager");
     f.render();
-    assert.equal(f.all().find((node) => node.props.value === "editor")!.props.selected, true,
-      "a retained Admin selector cannot grant Admin after ownership changes");
+    assert.equal(
+      f.nav("invite.role.editor").props.hint,
+      "invite.link.editorDisclosure",
+      "a retained Admin selector cannot grant Admin after ownership changes",
+    );
   }
   {
     const f = fixture({ profileAccountId: john.account_id });
@@ -388,7 +447,14 @@ async function main() {
       f.all().some((node) => node.props.testID === "member-invite-recipient"),
       false,
     );
-    assert.equal(f.button("invite.link.create").props.disabled, true);
+    assert.ok(
+      !f
+        .all()
+        .some(
+          (node) =>
+            node.props.label === "invite.link.title" || node.props.label === "invite.link.create",
+        ),
+    );
     assert.equal(
       f.writes.length + f.links.length,
       0,
@@ -403,8 +469,13 @@ async function main() {
     assert.equal(f.profileReads[0].session.accountId, "account-owner");
     assert.equal(f.profileReads[0].vault, "vault-a");
     assert.equal(
-      f.button("invite.link.create").props.disabled,
-      true,
+      f
+        .all()
+        .some(
+          (node) =>
+            node.props.label === "invite.link.title" || node.props.label === "invite.link.create",
+        ),
+      false,
       "Profile lookup cannot fall back to a wildcard invite",
     );
     f.profileReads[0].reply.resolve({
@@ -436,7 +507,14 @@ async function main() {
     await f.settle();
     f.profileReads[0].reply.reject(new ApiError(404, "person_not_found"));
     await f.settle();
-    assert.equal(f.button("invite.link.create").props.disabled, true);
+    assert.ok(
+      !f
+        .all()
+        .some(
+          (node) =>
+            node.props.label === "invite.link.title" || node.props.label === "invite.link.create",
+        ),
+    );
     assert.equal(f.links.length + f.writes.length, 0);
     const retry = f
       .all()
@@ -478,10 +556,8 @@ async function main() {
     await f.settle();
     await f.select();
     assert.equal(f.writes.length, 0, "Selection must only stage the recipient");
-    const viewer = f.all().find((n) => n.props?.value === "viewer");
-    assert.ok(viewer);
-    viewer.props.onSelect("viewer");
-    f.render();
+    assert.equal(f.one("PublicPersonAvatar").props.person.is_gold, true);
+    f.pick("viewer");
     const dialog = f.confirm();
     assert.equal(dialog.props.visible, true);
     assert.match(dialog.props.description, /John Smith/);
@@ -566,7 +642,9 @@ async function main() {
     const f = fixture();
     await f.settle();
     await f.select();
-    f.one("TextInput").props.onChangeText("jane");
+    f.all()
+      .find((node) => node.props.accessibilityLabel === "invite.people.change")!
+      .props.onPress();
     f.render();
     assert.equal(
       f.all().some((n) => n.props.testID === "member-invite-recipient"),
@@ -636,9 +714,9 @@ async function main() {
     await f.settle();
     f.setOnline(false);
     assert.equal(f.one("TextInput").props.editable, false);
-    assert.equal(f.button("invite.link.create").props.disabled, true);
+    assert.equal(f.nav("invite.link.title").props.disabled, true);
     assert.equal(f.one("PeopleSearchSection").props.search.visible, false);
-    await f.button("invite.link.create").props.onPress();
+    f.openLink();
     assert.equal(f.links.length, 0);
   }
   {
@@ -671,6 +749,7 @@ async function main() {
   {
     const f = fixture();
     await f.settle();
+    f.openLink();
     await f.button("invite.link.create").props.onPress();
     await f.settle();
     const copy = f.all().find((n) => n.props.label === "invite.copy");
@@ -695,6 +774,7 @@ async function main() {
   {
     const f = fixture();
     await f.settle();
+    f.openLink();
     await f.button("invite.link.create").props.onPress();
     await f.settle();
     assert.equal(f.links.length, 1);

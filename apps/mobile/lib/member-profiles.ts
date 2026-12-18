@@ -12,7 +12,12 @@ const requests = new Map<string, number>();
 export type MemberRosterSnapshot = {
   vaultId: string;
   viewerAccountId: string;
-  members: { account_id: string; role: VaultRole; display_name: string | null }[];
+  members: {
+    account_id: string;
+    role: VaultRole;
+    display_name: string | null;
+    is_gold?: boolean;
+  }[];
 };
 
 /** Refresh only cosmetic identity data. Never creates or changes membership. */
@@ -115,6 +120,7 @@ export async function refreshMemberProfiles(
                 account_id: member.account_id,
                 role: member.role as VaultRole,
                 display_name: realName(member.name),
+                ...(member.is_gold === true ? { is_gold: true } : {}),
               },
             ];
           }),

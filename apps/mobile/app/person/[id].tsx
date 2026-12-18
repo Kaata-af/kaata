@@ -982,7 +982,8 @@ export default function PersonDetailScreen() {
     managementCurrency == null
       ? (openGroupLink ?? link)
       : (currencyPeriods.find((period) => period.currency === managementCurrency)?.tab ?? null);
-  const managementDeclined = sharedAccountLinkStatus(managementLink, invitationNow) === "declined";
+  const managementStatus = sharedAccountLinkStatus(managementLink, invitationNow);
+  const managementDeclined = managementStatus === "declined";
   function linkedCurrencies(target: TabLink) {
     return target.group_id
       ? currencyPeriods.filter((p) => p.tab?.group_id === target.group_id).map((p) => p.currency)
@@ -3659,46 +3660,83 @@ export default function PersonDetailScreen() {
                       />
                     ) : null}
                     {showInvitationStatus || personGroupNames.length > 0 ? (
-                      <View testID="customer-metadata" style={[styles.metadataRow, rowDir(isRTL)]}>
+                      <View testID="customer-metadata" style={styles.metadata}>
                         {showInvitationStatus ? (
-                          <Text
-                            testID={`customer-link-${inviteStatus}`}
-                            style={[styles.linkWaiting, textDir(isRTL)]}
-                            numberOfLines={1}
-                          >
-                            {t(
-                              inviteStatus === "declined"
-                                ? "tab.chip.declined"
-                                : inviteStatus === "expired"
-                                  ? "tab.chip.expired"
-                                  : "tab.chip.waiting",
-                            )}
-                          </Text>
-                        ) : null}
-                        {pendingInvite && canAmendShared && !selecting ? (
-                          <Pressable
-                            testID="customer-keep-private"
-                            accessibilityRole="button"
-                            disabled={cancellingInvite}
-                            onPress={() => askToUnlink(pendingInvite, true)}
-                            style={({ pressed }) => [
-                              styles.keepPrivate,
-                              rowDir(isRTL),
-                              (pressed || cancellingInvite) && { opacity: 0.5 },
-                            ]}
-                          >
-                            <Ionicons
-                              name="lock-closed-outline"
-                              size={15}
-                              color={colors.textEmphasis}
-                            />
-                            <Text style={[styles.privateLabel, textDir(isRTL)]}>
-                              {t("tab.invite.private")}
-                              {!pendingInvite.group_id && legacyLinkedPeriods.length > 1
-                                ? " · " + getCurrencyLabel(pendingInvite.currency)
-                                : ""}
-                            </Text>
-                          </Pressable>
+                          <View style={styles.inviteCard}>
+                            <View style={[styles.inviteStatus, rowDir(isRTL)]}>
+                              <Ionicons
+                                name={inviteStatus === "waiting" ? "time-outline" : "mail-outline"}
+                                size={18}
+                                color={colors.textSubtle}
+                                accessible={false}
+                              />
+                              <Text
+                                testID={`customer-link-${inviteStatus}`}
+                                style={[styles.linkWaiting, textDir(isRTL)]}
+                              >
+                                {t(
+                                  inviteStatus === "declined"
+                                    ? "tab.chip.declined"
+                                    : inviteStatus === "expired"
+                                      ? "tab.chip.expired"
+                                      : "tab.chip.waiting",
+                                )}
+                              </Text>
+                            </View>
+                            {pendingInvite && canAmendShared && !selecting ? (
+                              <View style={[styles.inviteActions, rowDir(isRTL)]}>
+                                {inviteStatus !== "declined" ? (
+                                  <Pressable
+                                    testID="customer-manage-invitation"
+                                    accessibilityRole="button"
+                                    disabled={cancellingInvite}
+                                    onPress={() => {
+                                      if (
+                                        !screenIsCurrent() ||
+                                        selectionBusyRef.current ||
+                                        selectionContext.current.selecting
+                                      )
+                                        return;
+                                      setManagementCurrency(pendingInvite.currency);
+                                      setLinkedSheetVisible(true);
+                                    }}
+                                    style={({ pressed }) => [
+                                      styles.inviteAction,
+                                      (pressed || cancellingInvite) && { opacity: 0.5 },
+                                    ]}
+                                  >
+                                    <Text style={[styles.inviteActionLabel, textDir(isRTL)]}>
+                                      {t("tab.invite.manage")}
+                                    </Text>
+                                  </Pressable>
+                                ) : null}
+                                <Pressable
+                                  testID="customer-keep-private"
+                                  accessibilityRole="button"
+                                  disabled={cancellingInvite}
+                                  onPress={() => askToUnlink(pendingInvite, true)}
+                                  style={({ pressed }) => [
+                                    styles.inviteAction,
+                                    rowDir(isRTL),
+                                    (pressed || cancellingInvite) && { opacity: 0.5 },
+                                  ]}
+                                >
+                                  <Ionicons
+                                    name="lock-closed-outline"
+                                    size={15}
+                                    color={colors.textEmphasis}
+                                    accessible={false}
+                                  />
+                                  <Text style={[styles.inviteActionLabel, textDir(isRTL)]}>
+                                    {t("tab.invite.private")}
+                                    {!pendingInvite.group_id && legacyLinkedPeriods.length > 1
+                                      ? " · " + getCurrencyLabel(pendingInvite.currency)
+                                      : ""}
+                                  </Text>
+                                </Pressable>
+                              </View>
+                            ) : null}
+                          </View>
                         ) : null}
                         {personGroupNames.length > 0 ? (
                           <View style={[styles.groupBadges, rowDir(isRTL)]}>
@@ -4868,7 +4906,10 @@ export default function PersonDetailScreen() {
         }
         onDismiss={() => setLinkedSheetVisible(false)}
         actions={[
-          ...(managementLink?.role === "a" && !managementDeclined && managementLink.invite_url
+          ...(managementLink?.role === "a" &&
+          !managementDeclined &&
+          managementStatus !== "expired" &&
+          managementLink.invite_url
             ? [
                 {
                   label: t("tab.share.again"),
@@ -5155,21 +5196,29 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     writingDirection: "ltr",
   },
-  metadataRow: {
-    alignItems: "center",
-    justifyContent: "space-between",
-    flexWrap: "wrap",
-    gap: 12,
-    marginBottom: 12,
+  metadata: { gap: 10, marginBottom: 12 },
+  inviteCard: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderDefault,
+    backgroundColor: colors.bgSubtle,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 4,
   },
-  linkWaiting: { ...typography.caption, color: colors.textSubtle, maxWidth: "50%" },
-  keepPrivate: {
+  inviteStatus: { alignItems: "center", gap: 8, paddingVertical: 4 },
+  linkWaiting: { ...typography.label, color: colors.textEmphasis, flexShrink: 1 },
+  inviteActions: {
+    flexWrap: "wrap",
+    columnGap: 14,
+  },
+  inviteAction: {
     minHeight: TOUCH_MIN,
+    justifyContent: "center",
     alignItems: "center",
     gap: 5,
-    paddingHorizontal: 8,
   },
-  privateLabel: { ...typography.label, color: colors.textEmphasis, flexShrink: 1 },
+  inviteActionLabel: { ...typography.bodySm, color: colors.textEmphasis, flexShrink: 1 },
   groupBadges: {
     maxWidth: "100%",
     flexShrink: 1,

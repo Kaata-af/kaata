@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect, useRouter } from "expo-router";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { applyForCurrentSession, SessionChangedError, type SessionSnapshot } from "../lib/auth";
 import { getActiveVaultIdSyncMaybe, getDb } from "../lib/db-tx";
 import { getPersonProfile, type PersonProfile } from "../lib/friends-api";
@@ -9,9 +9,7 @@ import type { DiscoveredPerson } from "../lib/people-search";
 import { useActiveVaultWriteCaps, useVaultPermission } from "../lib/use-vault-role";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { t } from "../lib/i18n";
-import { colors } from "../lib/colors";
-import { textDir, useIsRTL } from "../lib/direction";
-import { typography } from "../lib/tokens";
+import { useIsRTL } from "../lib/direction";
 import { DiscoveredPersonDialog } from "./DiscoveredPersonDialog";
 import { EmptyHint, NavRow, SectionHeader } from "./SettingsScreen";
 
@@ -223,19 +221,8 @@ export function PeopleProfileActions(props: {
 
   return (
     <View>
-      <SectionHeader label={t("peopleProfile.actions")} isRTL={rtl} />
+      <SectionHeader label={t("peopleProfile.actions")} trailing={shown?.vaultName} isRTL={rtl} />
       {!vaultId ? <EmptyHint label={t("peopleProfile.noKaata")} isRTL={rtl} /> : null}
-      {shown ? (
-        <Text
-          style={[
-            typography.caption,
-            textDir(rtl),
-            { color: colors.textSubtle, paddingHorizontal: 20 },
-          ]}
-        >
-          {t("peopleProfile.currentKaata", { kaata: shown.vaultName })}
-        </Text>
-      ) : null}
       {failed === scope ? (
         <NavRow
           icon="refresh-outline"
@@ -278,6 +265,8 @@ export function PeopleProfileActions(props: {
                     : undefined
         }
         onPress={() => void act("share")}
+        labelLines={2}
+        emphasis={canShare}
         hintLines={0}
         disabled={!canShare}
         isRTL={rtl}
@@ -319,6 +308,8 @@ export function PeopleProfileActions(props: {
             : undefined
         }
         onPress={() => void act("member")}
+        labelLines={2}
+        emphasis={canAddMember}
         hintLines={0}
         disabled={!canAddMember}
         isRTL={rtl}

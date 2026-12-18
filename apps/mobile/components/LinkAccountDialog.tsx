@@ -1,8 +1,11 @@
 import { ProtectedModal as Modal } from "./ProtectedModal";
 import { SheetBackdrop } from "./SheetBackdrop";
+import { SheetHandle } from "./SheetHandle";
+import { SheetSurface } from "./SheetSurface";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  Animated,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,20 +14,13 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import { Button } from "./Button";
 import { useToast } from "./Toast";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
-import {
-  getLocale,
-  resolveShareLang,
-  t,
-  tIn,
-  type LocaleCode,
-} from "../lib/i18n";
+import { getLocale, resolveShareLang, t, tIn, type LocaleCode } from "../lib/i18n";
 import { getBillLanguage } from "../lib/bill-link-settings";
 import { listOpenTabLinksForPerson } from "../lib/tabs/db";
 import {
@@ -51,6 +47,8 @@ import { proCopy } from "../lib/pro-copy";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe } from "../lib/db-tx";
 import { getDiscoveredPersonIds, sendPeopleRequest } from "../lib/people-connections";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "../lib/auth";
+import { useOverlayAnimation } from "../lib/use-overlay-animation";
+import { useSheetDrag } from "../lib/use-sheet-drag";
 
 const recordingModeLabel = {
   notify: "tab.recordingMode.notify",
@@ -432,66 +430,75 @@ export function LinkAccountDialog(props: {
     }
   }
 
-  if (!props.visible) return null;
+  const { rendered, opacity, position } = useOverlayAnimation(props.visible);
+  const drag = useSheetDrag(props.visible && !busy, position, dismiss);
+  if (!rendered) return null;
   return (
-    <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={dismiss}>
+    <Modal
+      visible
+      transparent
+      animationType="none"
+      statusBarTranslucent
+      onRequestClose={drag.dismiss}
+    >
       <View style={styles.overlay}>
-        <SheetBackdrop onDismiss={dismiss} />
+        <Animated.View style={[StyleSheet.absoluteFill, { opacity }]}>
+          <SheetBackdrop onDismiss={drag.dismiss} />
+        </Animated.View>
         <KeyboardAvoidingView
-          style={{ flex: 1 }}
+          style={styles.keyboard}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
           pointerEvents="box-none"
         >
-          <SafeAreaView style={styles.center} pointerEvents="box-none">
-            <View style={styles.card} accessibilityViewIsModal>
+          <Animated.View
+            style={[styles.panel, { transform: [{ translateY: drag.translateY }] }]}
+            pointerEvents={props.visible ? "auto" : "none"}
+          >
+            <SheetSurface
+              {...drag.surfacePanHandlers}
+              style={styles.card}
+              maxHeightRatio={0.9}
+              accessibilityViewIsModal
+            >
+              <SheetHandle panHandlers={drag.panHandlers} onDismiss={drag.dismiss} />
+              <View style={styles.header}>
+                <Text accessibilityRole="header" style={[styles.title, textDir(rtl)]}>
+                  {declined
+                    ? t("tab.chip.declined")
+                    : t(ready ? "tab.link.ready" : "tab.link.title")}
+                </Text>
+                <View style={[styles.recipient, rowDir(rtl)]}>
+                  <Text style={[styles.recipientName, textDir(rtl)]}>{props.person.name}</Text>
+                  {props.recipientUsername ? (
+                    <Text style={styles.description}>
+                      {ltrIsolate(`@${props.recipientUsername}`)}
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
               <ScrollView
+                {...drag.scrollProps}
                 bounces={false}
+                style={styles.scroll}
                 contentContainerStyle={styles.content}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
               >
-                <Text accessibilityRole="header" style={[styles.title, textDir(rtl)]}>
-                  {declined
-                    ? t("tab.chip.declined")
-                    : recipientAccountId
-                      ? t("peopleSearch.connectTitle", { name: props.person.name })
-                      : t(ready ? "tab.link.ready" : "tab.link.confirm.title")}
-                </Text>
-                {!declined && props.recipientUsername ? (
-                  <Text style={[styles.description, textDir(rtl)]}>
-                    {ltrIsolate(`@${props.recipientUsername}`)}
-                  </Text>
-                ) : null}
-                {!declined && recipientAccountId ? (
-                  <Text style={[styles.description, textDir(rtl)]}>
-                    {t("peopleSearch.connectHint")}
-                  </Text>
-                ) : null}
-                {!declined && props.contactChoice?.(busy || ready)}
                 <Text style={[styles.description, textDir(rtl)]}>
                   {t(
                     declined
                       ? "tab.invite.declinedHint"
-                      : ready
-                        ? groupMode
-                          ? "tab.group.readyBody"
-                          : "tab.link.readyBody"
-                        : groupMode
-                          ? recordingMode === "notify_one_way"
-                            ? "tab.group.confirm.oneWayBody"
-                            : recordingMode === "notify"
-                              ? "tab.group.confirm.notifyBody"
-                              : "tab.group.confirm.reviewBody"
-                          : recordingMode === "notify_one_way"
-                            ? "tab.link.confirm.oneWayBody"
-                            : recordingMode === "notify"
-                              ? "tab.link.confirm.notifyBody"
-                              : "tab.link.confirm.body",
+                      : groupMode
+                        ? "tab.link.groupScope"
+                        : ready
+                          ? "tab.link.readyBody"
+                          : "tab.link.confirm.body",
                     {
                       name: props.person.name,
                     },
                   )}
                 </Text>
+                {!declined && props.contactChoice?.(busy || ready)}
                 {groupMode && sharedCurrencies.length > 0 ? (
                   <Text
                     testID="shared-account-currencies"
@@ -515,68 +522,76 @@ export function LinkAccountDialog(props: {
                         })}
                   </Text>
                 ) : (
-                  <View
-                    style={styles.language}
-                    accessibilityRole="radiogroup"
-                    accessibilityLabel={t("tab.recordingMode.label")}
-                  >
-                    {(["notify_one_way", "notify", "review"] as const).map((mode) => (
-                      <Pressable
-                        key={mode}
-                        disabled={busy}
-                        accessibilityRole="radio"
-                        accessibilityLabel={t(recordingModeLabel[mode])}
-                        accessibilityState={{ checked: recordingMode === mode, disabled: busy }}
-                        onPress={() => {
-                          if (!busyRef.current) {
-                            modeVersion.current++;
-                            setRecordingMode(mode);
-                          }
-                        }}
-                        style={[styles.modeOption, recordingMode === mode && selectedStyle]}
-                      >
-                        <View style={[styles.modeHeading, rowDir(rtl)]}>
-                          <View
-                            style={styles.modeIcon}
-                            accessible={false}
-                            accessibilityElementsHidden
-                            importantForAccessibility="no-hide-descendants"
-                          >
-                            {mode === "review" ? (
-                              <MaterialCommunityIcons
-                                name="handshake-outline"
-                                size={20}
-                                color={
-                                  recordingMode === mode ? colors.textEmphasis : colors.textSubtle
-                                }
-                              />
-                            ) : (
-                              <Ionicons
-                                name={recordingModeIcon[mode]}
-                                size={20}
-                                color={
-                                  recordingMode === mode ? colors.textEmphasis : colors.textSubtle
-                                }
-                              />
-                            )}
+                  <View style={styles.section}>
+                    <Text style={[styles.sectionLabel, textDir(rtl)]}>
+                      {t("tab.recordingMode.label")}
+                    </Text>
+                    <View style={styles.modeList} accessibilityRole="radiogroup">
+                      {(["notify_one_way", "notify", "review"] as const).map((mode) => (
+                        <Pressable
+                          key={mode}
+                          disabled={busy}
+                          accessibilityRole="radio"
+                          accessibilityLabel={t(recordingModeLabel[mode])}
+                          accessibilityHint={t(recordingModeHint[mode])}
+                          accessibilityState={{ checked: recordingMode === mode, disabled: busy }}
+                          onPress={() => {
+                            if (!busyRef.current) {
+                              modeVersion.current++;
+                              setRecordingMode(mode);
+                            }
+                          }}
+                          style={({ pressed }) => [
+                            styles.modeOption,
+                            mode !== "notify_one_way" && styles.modeDivider,
+                            (pressed || recordingMode === mode) && styles.selected,
+                          ]}
+                        >
+                          <View style={[styles.modeHeading, rowDir(rtl)]}>
+                            <View
+                              style={styles.modeIcon}
+                              accessible={false}
+                              accessibilityElementsHidden
+                              importantForAccessibility="no-hide-descendants"
+                            >
+                              {mode === "review" ? (
+                                <MaterialCommunityIcons
+                                  name="handshake-outline"
+                                  size={20}
+                                  color={
+                                    recordingMode === mode ? colors.textEmphasis : colors.textSubtle
+                                  }
+                                />
+                              ) : (
+                                <Ionicons
+                                  name={recordingModeIcon[mode]}
+                                  size={20}
+                                  color={
+                                    recordingMode === mode ? colors.textEmphasis : colors.textSubtle
+                                  }
+                                />
+                              )}
+                            </View>
+                            <Text style={[styles.modeLabel, textDir(rtl)]}>
+                              {t(recordingModeLabel[mode])}
+                            </Text>
+                            <Ionicons
+                              name={recordingMode === mode ? "radio-button-on" : "radio-button-off"}
+                              size={20}
+                              color={recordingMode === mode ? primary.color : colors.textMuted}
+                              accessible={false}
+                              accessibilityElementsHidden
+                              importantForAccessibility="no-hide-descendants"
+                            />
                           </View>
-                          <Text style={[styles.modeLabel, textDir(rtl)]}>
-                            {t(recordingModeLabel[mode])}
-                          </Text>
-                          <Ionicons
-                            name={recordingMode === mode ? "radio-button-on" : "radio-button-off"}
-                            size={20}
-                            color={recordingMode === mode ? primary.color : colors.textMuted}
-                            accessible={false}
-                            accessibilityElementsHidden
-                            importantForAccessibility="no-hide-descendants"
-                          />
-                        </View>
-                        <Text style={[styles.hint, textDir(rtl)]}>
-                          {t(recordingModeHint[mode])}
-                        </Text>
-                      </Pressable>
-                    ))}
+                          {recordingMode === mode ? (
+                            <Text style={[styles.modeHint, textDir(rtl)]}>
+                              {t(recordingModeHint[mode])}
+                            </Text>
+                          ) : null}
+                        </Pressable>
+                      ))}
+                    </View>
                   </View>
                 )}
                 {askLanguage && !recipientAccountId && !declined ? (
@@ -606,68 +621,68 @@ export function LinkAccountDialog(props: {
                     {error}
                   </Text>
                 ) : null}
-                <View style={styles.actions}>
-                  {!declined ? (
-                    <Button
-                      fullWidth
-                      loading={busy}
-                      disabled={!languageReady || !pendingSettingsReady || !deliveryReady}
-                      label={t(
-                        recipientAccountId
-                          ? "peopleSearch.send"
-                          : ready
-                            ? "tab.share.whatsapp"
-                            : hasPhone
-                              ? "tab.link.whatsapp"
-                              : "tab.link.action",
-                      )}
-                      icon={
-                        recipientAccountId
-                          ? "person-add-outline"
-                          : hasPhone || ready
-                            ? "logo-whatsapp"
-                            : "link-outline"
-                      }
-                      onPress={() => void run(ready ? "whatsapp" : "create")}
-                    />
-                  ) : null}
-                  {!declined && !recipientAccountId && ready && (!hasPhone || shareFailed) ? (
-                    <Button
-                      fullWidth
-                      variant="secondary"
-                      disabled={busy}
-                      label={t("tab.share.copy")}
-                      icon="copy-outline"
-                      onPress={() => void run("copy")}
-                    />
-                  ) : null}
-                  {canCancelInvitation(target.current) && (
-                    <>
-                      <Text style={[styles.hint, textDir(rtl)]}>{t("tab.invite.cancelBody")}</Text>
-                      <Button
-                        fullWidth
-                        variant="secondary"
-                        disabled={busy}
-                        label={t("tab.invite.cancel")}
-                        icon="lock-closed-outline"
-                        onPress={() => void run("cancel")}
-                      />
-                    </>
-                  )}
-                  <Pressable
-                    onPress={dismiss}
-                    disabled={busy}
-                    accessibilityRole="button"
-                    style={styles.cancel}
-                  >
-                    <Text style={styles.optionText}>
-                      {t(target.current || declined ? "common.close" : "common.cancel")}
-                    </Text>
-                  </Pressable>
-                </View>
+                {canCancelInvitation(target.current) && !declined ? (
+                  <Text style={[styles.hint, textDir(rtl)]}>{t("tab.invite.privateHint")}</Text>
+                ) : null}
               </ScrollView>
-            </View>
-          </SafeAreaView>
+              <View style={styles.actions}>
+                {!declined ? (
+                  <Button
+                    fullWidth
+                    loading={busy}
+                    disabled={!languageReady || !pendingSettingsReady || !deliveryReady}
+                    label={t(
+                      recipientAccountId
+                        ? "peopleSearch.send"
+                        : ready
+                          ? "tab.share.whatsapp"
+                          : hasPhone
+                            ? "tab.link.whatsapp"
+                            : "tab.link.action",
+                    )}
+                    icon={
+                      recipientAccountId
+                        ? "person-add-outline"
+                        : hasPhone || ready
+                          ? "logo-whatsapp"
+                          : "link-outline"
+                    }
+                    onPress={() => void run(ready ? "whatsapp" : "create")}
+                  />
+                ) : null}
+                {!declined && !recipientAccountId && ready && (!hasPhone || shareFailed) ? (
+                  <Button
+                    fullWidth
+                    variant="secondary"
+                    disabled={busy}
+                    label={t("tab.share.copy")}
+                    icon="copy-outline"
+                    onPress={() => void run("copy")}
+                  />
+                ) : null}
+                {canCancelInvitation(target.current) && (
+                  <Button
+                    fullWidth
+                    variant="secondary"
+                    disabled={busy}
+                    label={t("tab.invite.private")}
+                    icon="lock-closed-outline"
+                    onPress={() => void run("cancel")}
+                  />
+                )}
+                <Pressable
+                  onPress={drag.dismiss}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  style={styles.cancel}
+                >
+                  <Text style={styles.optionText}>
+                    {t(target.current || declined ? "common.close" : "common.cancel")}
+                  </Text>
+                </Pressable>
+              </View>
+            </SheetSurface>
+          </Animated.View>
         </KeyboardAvoidingView>
       </View>
     </Modal>
@@ -676,22 +691,26 @@ export function LinkAccountDialog(props: {
 
 const styles = StyleSheet.create({
   overlay: { flex: 1 },
-  center: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24 },
+  keyboard: { flex: 1, justifyContent: "flex-end" },
+  panel: { width: "100%", maxWidth: 560, alignSelf: "center", minHeight: 0, flexShrink: 1 },
   card: {
-    width: "100%",
-    maxWidth: 380,
-    maxHeight: "100%",
     backgroundColor: colors.bgDefault,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.borderDefault,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
+    paddingTop: 6,
     overflow: "hidden",
   },
-  content: { padding: 22 },
+  header: { paddingHorizontal: 20, marginBottom: 12 },
   title: { ...typography.title, color: colors.textEmphasis },
-  description: { ...typography.bodySm, color: colors.textSubtle, marginTop: 8 },
+  recipient: { alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 2 },
+  recipientName: { ...typography.body, color: colors.textEmphasis, maxWidth: "100%" },
+  scroll: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
+  content: { paddingHorizontal: 20, paddingBottom: 16, gap: 10 },
+  description: { ...typography.bodySm, color: colors.textSubtle },
+  section: { gap: 6 },
+  sectionLabel: { ...typography.label, color: colors.textEmphasis },
   hint: { ...typography.hint, color: colors.textSubtle },
-  language: { marginTop: 18, gap: 8 },
+  language: { gap: 8 },
   languageOptions: { gap: 8 },
   languageOption: {
     flex: 1,
@@ -703,25 +722,31 @@ const styles = StyleSheet.create({
     borderColor: colors.borderDefault,
   },
   selected: { backgroundColor: colors.bgMuted },
-  modeOption: {
+  modeList: {
     borderWidth: 1,
     borderColor: colors.borderDefault,
-    borderRadius: radius.sm,
-    padding: 12,
-    gap: 4,
+    borderRadius: radius.md,
+    overflow: "hidden",
   },
+  modeOption: { minHeight: TOUCH_MIN, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },
+  modeDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderSubtle },
   modeHeading: { alignItems: "center", gap: 10 },
   modeIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.sm,
-    backgroundColor: colors.bgSubtle,
+    width: 28,
+    height: 28,
     alignItems: "center",
     justifyContent: "center",
   },
   modeLabel: { ...typography.body, color: colors.textEmphasis, flex: 1 },
+  modeHint: { ...typography.hint, color: colors.textSubtle, marginHorizontal: 6 },
   optionText: { ...typography.body, color: colors.textEmphasis, textAlign: "center" },
-  error: { ...typography.bodySm, color: colors.danger, marginTop: 16 },
-  actions: { marginTop: 20, gap: 8 },
+  error: { ...typography.bodySm, color: colors.danger },
+  actions: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderSubtle,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    gap: 6,
+  },
   cancel: { minHeight: TOUCH_MIN, justifyContent: "center", alignItems: "center" },
 });

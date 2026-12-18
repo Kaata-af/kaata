@@ -74,6 +74,7 @@ import { icon, radius, TOUCH_MIN } from "../../lib/tokens";
 import type { PersonWithBalance } from "../../lib/types";
 import { SharedAccountBadge } from "../../components/SharedAccountBadge";
 import { PeopleSearchSection } from "../../components/PeopleSearchSection";
+import { PublicPersonAvatar } from "../../components/PublicPersonAvatar";
 import { usePeopleSearch } from "../../lib/people-search";
 import { personSharedAccountStatus } from "../../lib/tabs/link-status";
 import { useInvitationTime } from "../../lib/tabs/use-invitation-time";
@@ -382,7 +383,7 @@ export default function PersonAddOrFindScreen() {
         ? (account && phone.trim()) || nameQuery
         : findQuery,
     showPicker && !pickerChanged && !busy && !noteVisible,
-    { country: countryCode, allowPreview: true },
+    { country: countryCode, allowPreview: true, customers: people ?? undefined },
   );
 
   // Defer the values the (potentially large) phone-book filter runs on, so each
@@ -547,6 +548,7 @@ export default function PersonAddOrFindScreen() {
         : null;
       const amounts = balances?.length ? balances : [preferred];
       const isFriend = peopleSearch.visible && peopleSearch.friendPersonIds?.has(p.id);
+      const gold = peopleSearch.matches?.goldPersonIds.has(p.id);
       const phoneLabel = addOnly
         ? customerReference(p)
         : p.phone
@@ -559,10 +561,14 @@ export default function PersonAddOrFindScreen() {
           }}
           disabled={busy}
           accessibilityRole="button"
+          accessibilityValue={gold ? { text: t("peopleProfile.gold") } : undefined}
           style={({ pressed }) => [styles.row, rowDir(isRTL), pressed && styles.rowPressed]}
         >
           <View style={[styles.rowLeft, isRTL && styles.rowLeftRTL]}>
             <View style={[rowDir(isRTL), { alignItems: "center", gap: 5 }]}>
+              {gold ? (
+                <PublicPersonAvatar person={{ name: p.name, is_gold: true }} size={20} />
+              ) : null}
               <Text style={[styles.rowName, textDir(isRTL), { flexShrink: 1 }]} numberOfLines={1}>
                 {p.name}
               </Text>

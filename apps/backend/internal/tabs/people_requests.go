@@ -246,7 +246,8 @@ func (s *Service) SendPeopleRequest(ctx context.Context, account, groupID, recip
 func (s *Service) ListPeopleRequests(ctx context.Context, account string) ([]PeopleRequest, error) {
 	out := []PeopleRequest{}
 	rows, err := s.pool.Query(ctx, `SELECT r.id::text,r.group_id::text,r.created_at,a.id::text,
- COALESCE(NULLIF(a.display_name,''),a.name,''),CASE WHEN a.discovery_enabled THEN COALESCE(a.username,'') ELSE '' END,COALESCE(a.picture_url,'')
+ COALESCE(NULLIF(a.display_name,''),a.name,''),CASE WHEN a.discovery_enabled THEN COALESCE(a.username,'') ELSE '' END,COALESCE(a.picture_url,''),
+ EXISTS(SELECT 1 FROM active_kaata_pro WHERE account_id=a.id)
  FROM people_requests r JOIN tab_groups g ON g.id=r.group_id JOIN accounts a ON a.id=r.sender_account_id
  WHERE r.recipient_account_id=$1::uuid AND `+pendingPeopleRequestSQL+`
  AND a.disabled_at IS NULL AND a.pending_delete_at IS NULL ORDER BY r.created_at DESC,r.id DESC LIMIT 50`, account)
@@ -257,7 +258,7 @@ func (s *Service) ListPeopleRequests(ctx context.Context, account string) ([]Peo
 	for rows.Next() {
 		var item PeopleRequest
 		var created time.Time
-		if err := rows.Scan(&item.ID, &item.GroupID, &created, &item.From.AccountID, &item.From.Name, &item.From.Username, &item.From.PictureURL); err != nil {
+		if err := rows.Scan(&item.ID, &item.GroupID, &created, &item.From.AccountID, &item.From.Name, &item.From.Username, &item.From.PictureURL, &item.From.IsGold); err != nil {
 			return out, err
 		}
 		item.Token, item.CreatedAtMS = "r_"+item.ID, created.UnixMilli()

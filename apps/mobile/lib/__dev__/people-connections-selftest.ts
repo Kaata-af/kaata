@@ -395,6 +395,7 @@ function confirmationFixture(restored = false) {
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "react-native": {
+      Animated: { View: "AnimatedView" },
       KeyboardAvoidingView: "KeyboardAvoidingView",
       Platform: { OS: "ios" },
       Pressable: "Pressable",
@@ -410,6 +411,19 @@ function confirmationFixture(restored = false) {
     },
     "./ProtectedModal": { ProtectedModal: "Modal" },
     "./SheetBackdrop": { SheetBackdrop: "Backdrop" },
+    "./SheetHandle": { SheetHandle: "SheetHandle" },
+    "./SheetSurface": { SheetSurface: "SheetSurface" },
+    "../lib/use-overlay-animation": {
+      useOverlayAnimation: (visible: boolean) => ({ rendered: visible, opacity: 1, position: 0 }),
+    },
+    "../lib/use-sheet-drag": {
+      useSheetDrag: (visible: boolean, _: number, dismiss: () => void) => ({
+        translateY: 0,
+        dismiss: () => {
+          if (visible) dismiss();
+        },
+      }),
+    },
     "./Button": { Button: "Button" },
     "./Toast": { useToast: () => ({ push() {} }) },
     "../lib/colors": { colors: {} },

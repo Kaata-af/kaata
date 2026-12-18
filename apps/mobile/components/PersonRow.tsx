@@ -13,6 +13,7 @@ import { t } from "../lib/i18n";
 import { icon } from "../lib/tokens";
 import type { PersonWithBalance } from "../lib/types";
 import { SelectionMark } from "./SelectionMark";
+import { PublicPersonAvatar } from "./PublicPersonAvatar";
 import { personCurrencyRows } from "../lib/multi-currency-view";
 import { personSharedAccountStatus } from "../lib/tabs/link-status";
 import { isSettledCustomer } from "../lib/settled-customers";
@@ -35,6 +36,7 @@ export const PersonRow = memo(function PersonRow(props: {
   sharedStatus?: ReturnType<typeof personSharedAccountStatus>;
   inviteHint?: string;
   isFriend?: boolean;
+  gold?: boolean;
   onKaata?: boolean;
   showReference?: boolean;
   pinned?: boolean;
@@ -122,7 +124,18 @@ export const PersonRow = memo(function PersonRow(props: {
       accessibilityState={
         props.selecting ? { checked: !!props.selected, disabled: !!props.disabled } : undefined
       }
-      accessibilityValue={props.pinned ? { text: t("home.customerPinned") } : undefined}
+      accessibilityValue={
+        props.pinned || props.gold
+          ? {
+              text: [
+                props.pinned ? t("home.customerPinned") : null,
+                props.gold ? t("peopleProfile.gold") : null,
+              ]
+                .filter(Boolean)
+                .join(", "),
+            }
+          : undefined
+      }
       // Expose the same customer menu to assistive technology as a long press.
       accessibilityActions={
         props.onLongPress ? [{ name: "longpress", label: t("home.customerActions") }] : undefined
@@ -154,6 +167,9 @@ export const PersonRow = memo(function PersonRow(props: {
         ]}
       >
         <View style={[styles.nameRow, rowDir(isRTL)]}>
+          {props.gold ? (
+            <PublicPersonAvatar person={{ name: person.name, is_gold: true }} size={20} />
+          ) : null}
           <Text
             style={[styles.name, styles.nameText, textDir(isRTL)]}
             numberOfLines={largeText ? undefined : 1}

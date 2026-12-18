@@ -6,6 +6,7 @@ export type WebVaultMember = {
   account_id: string;
   can_access_transactions?: boolean;
   inventory_access?: InventorySeat;
+  is_gold?: boolean;
   role: WebRole;
   name?: string;
   email?: string;

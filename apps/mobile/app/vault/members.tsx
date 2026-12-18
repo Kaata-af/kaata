@@ -10,17 +10,14 @@
 // through the server; individual credit permissions always save online.
 //
 // Membership actions:
-//   - Add member         → routes to vault/invite (online invite link). The
-//                          in-person QR pair (vault/pair) is PARKED with the
-//                          rest of the offline mesh — see the parked row below;
-//                          re-add it when mesh ships again.
-//   - Send invite link   → routes to vault/invite (online-only; cross-acct)
+//   - Add member         → invite a Kaata account or create an invite link
 //   - Change role        → appendVaultMemberRoleChanged event
 //   - Remove member      → appendVaultMemberRemoved event
 //   - Transfer ownership → atomic local transfer or server-authorized transfer
 //
 // Self-row is non-interactive; last-owner protection enforced at sheet build.
 
+import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
@@ -36,6 +33,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { BottomSheet, type SheetAction } from "../../components/BottomSheet";
 import { OptionSheet } from "../../components/OptionSheet";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { PublicPersonAvatar } from "../../components/PublicPersonAvatar";
 import { ScreenLoading } from "../../components/ScreenLoading";
 import {
   EmptyHint,
@@ -90,7 +88,7 @@ import {
   type MemberCreditPermission,
 } from "../../lib/member-credit-permissions";
 import { onLedgerApplied, useLedgerRefresh } from "../../lib/ledger-events";
-import { radius } from "../../lib/tokens";
+import { icon, radius } from "../../lib/tokens";
 import { useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
 import { parseVaultRole, VAULT_ROLE_RANK } from "../../lib/vault-roles";
 import { subscribePresence, isPeerOnline } from "../../lib/mesh/presence";
@@ -148,7 +146,7 @@ const TRANSFER_CONFIRM_EXIT_MS = 300;
 /** Member avatar + the presence dot pinned to its corner. Both are circles,
  *  so their radii are size/2 rather than literals that can drift from the
  *  diameter (lib/tokens rule 3). */
-const AVATAR_SIZE = 44;
+const AVATAR_SIZE = 36;
 const PRESENCE_DOT_SIZE = 12;
 
 export default function VaultMembersScreen() {
@@ -1344,6 +1342,9 @@ export default function VaultMembersScreen() {
   const ownerAlias =
     localOwners.length === 1 && listedOwners.length === 1 ? listedOwners[0].account_id : null;
   const knownIds = new Set(members.map((member) => member.account_id));
+  const goldMemberIds = new Set(
+    roster.filter((member) => member.is_gold).map((member) => member.account_id),
+  );
   const finishingMembers = roster.filter(
     (member) =>
       !knownIds.has(member.account_id) &&
@@ -1383,20 +1384,23 @@ export default function VaultMembersScreen() {
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
-        {canManageMembers ? <EmptyHint label={t("members.rolesHelp")} isRTL={isRTL} /> : null}
-        {canCustomizeRoles ? (
-          <>
-            <SectionHeader label={access.title} isRTL={isRTL} />
-            <NavRow
-              icon="shield-outline"
-              label={customRoleText("title")}
-              hint={access.roleHint}
-              hintLines={0}
-              onPress={() => openCustomRoles()}
-              isRTL={isRTL}
-              isLast
-            />
-          </>
+        {canInvite ? (
+          <NavRow
+            icon="person-add-outline"
+            label={t("members.row.addMember")}
+            trailing={
+              <Ionicons
+                name={isRTL ? "chevron-back" : "chevron-forward"}
+                size={icon.trailing}
+                color={colors.textSubtle}
+              />
+            }
+            onPress={() => {
+              if (currentMemberAction("invites")) router.push("/vault/invite");
+            }}
+            isRTL={isRTL}
+            emphasis
+          />
         ) : null}
         {(transactionBusy || inventoryBusy) && <EmptyHint label={trans.accessBusy} isRTL={isRTL} />}
         {creditPermissionBusy ? (
@@ -1433,6 +1437,13 @@ export default function VaultMembersScreen() {
                 name={displayName}
                 sub={visibleMemberEmail(m.email)}
                 role={m.role}
+                gold={
+                  goldMemberIds.has(m.account_id) ||
+                  (m.account_id.startsWith("local:") &&
+                    m.role === "owner" &&
+                    ownerAlias !== null &&
+                    goldMemberIds.has(ownerAlias))
+                }
                 isRTL={isRTL}
                 online={!isSelf && onlineAccounts.has(m.account_id)}
                 onPress={() => openMemberSheet(m)}
@@ -1453,6 +1464,7 @@ export default function VaultMembersScreen() {
             sub={t("members.finishingSetup")}
             messageSub
             role={member.role}
+            gold={member.is_gold}
             isRTL={isRTL}
             disabled
             isLast={index === finishingMembers.length - 1}
@@ -1494,49 +1506,6 @@ export default function VaultMembersScreen() {
           </>
         ) : null}
 
-        {canInvite || isOwner ? (
-          <>
-            {/* PARKED (mesh): the in-person QR pair flow (vault/pair) is parked
-                with the rest of the offline mesh. The online invite link is the
-                supported way to add a member, so it is now the single primary
-                action below. Re-add this row when mesh ships again.
-            <NavRow
-              icon="qr-code-outline"
-              label={t("members.row.addMember")}
-              hint={t("members.row.addMember.hint")}
-              onPress={() => router.push("/vault/pair")}
-              isRTL={isRTL}
-              emphasis
-            />
-            */}
-            {/* Online invite link. Requires sign-in + internet; the destination
-                screen renders a disabled state when offline so users get clear
-                feedback rather than an opaque API error. */}
-            {canInvite ? (
-              <NavRow
-                icon="person-add-outline"
-                label={t("members.row.sendInvite")}
-                hint={t("members.row.sendInvite.hint")}
-                onPress={() => {
-                  if (currentMemberAction("invites")) router.push("/vault/invite");
-                }}
-                isRTL={isRTL}
-                emphasis
-                isLast={!isOwner}
-              />
-            ) : null}
-            {isOwner ? (
-              <NavRow
-                icon="key-outline"
-                label={t("vaultSettings.row.transfer")}
-                onPress={() => router.push("/vault/transfer")}
-                isRTL={isRTL}
-                isLast
-              />
-            ) : null}
-          </>
-        ) : null}
-
         {pending.length > 0 ? (
           <>
             <SectionGap />
@@ -1558,6 +1527,34 @@ export default function VaultMembersScreen() {
                 isLast={i === pending.length - 1}
               />
             ))}
+          </>
+        ) : null}
+
+        {canCustomizeRoles || isOwner || canManageMembers ? (
+          <>
+            <SectionGap />
+            <SectionHeader label={access.title} isRTL={isRTL} />
+            {canCustomizeRoles ? (
+              <NavRow
+                icon="shield-outline"
+                label={customRoleText("title")}
+                hint={access.roleHint}
+                hintLines={0}
+                onPress={() => openCustomRoles()}
+                isRTL={isRTL}
+                isLast={!isOwner}
+              />
+            ) : null}
+            {isOwner ? (
+              <NavRow
+                icon="key-outline"
+                label={t("vaultSettings.row.transfer")}
+                onPress={() => router.push("/vault/transfer")}
+                isRTL={isRTL}
+                isLast
+              />
+            ) : null}
+            {canManageMembers ? <EmptyHint label={t("members.rolesHelp")} isRTL={isRTL} /> : null}
           </>
         ) : null}
       </ScrollView>
@@ -1731,6 +1728,7 @@ function MemberIdentityRow(props: {
   name: string;
   sub: string | null;
   role: VaultRole;
+  gold?: boolean;
   isRTL: boolean;
   online?: boolean;
   onPress?: () => void;
@@ -1740,7 +1738,6 @@ function MemberIdentityRow(props: {
   isLast?: boolean;
 }) {
   const primary = usePrimary();
-  const initial = (props.name.trim()[0] ?? "?").toUpperCase();
   const body = (
     <View
       style={[styles.identityRow, rowDir(props.isRTL), !props.isLast && styles.identityRowDivider]}
@@ -1752,14 +1749,18 @@ function MemberIdentityRow(props: {
           props.isRTL ? { marginLeft: 14 } : { marginRight: 14 },
         ]}
       >
-        <Text style={styles.identityAvatarLetter}>{initial}</Text>
+        <PublicPersonAvatar size={AVATAR_SIZE} person={{ name: props.name, is_gold: props.gold }} />
         {/* Presence dot — this member's device synced over the mesh recently. */}
         {props.online ? (
           <View style={[styles.presenceDot, props.isRTL ? { left: -1 } : { right: -1 }]} />
         ) : null}
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={[styles.identityName, textDir(props.isRTL)]} numberOfLines={1}>
+        <Text
+          style={[styles.identityName, textDir(props.isRTL)]}
+          accessibilityLabel={props.gold ? props.name + ", " + t("peopleProfile.gold") : undefined}
+          numberOfLines={1}
+        >
           {props.name}
         </Text>
         {props.sub ? (
@@ -1976,10 +1977,6 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.borderSubtle,
   },
   identityAvatar: {
-    width: AVATAR_SIZE,
-    height: AVATAR_SIZE,
-    borderRadius: AVATAR_SIZE / 2,
-    backgroundColor: colors.bgMuted,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1996,11 +1993,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#22c55e", // green — reachable over the mesh right now
     borderWidth: 2,
     borderColor: colors.bgDefault,
-  },
-  identityAvatarLetter: {
-    fontSize: 20,
-    fontFamily: fonts.sansBold,
-    color: colors.textEmphasis,
   },
   identityName: {
     fontSize: 16,

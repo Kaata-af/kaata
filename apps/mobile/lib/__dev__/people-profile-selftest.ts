@@ -174,6 +174,7 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     "../../components/SettingsScreen": {
       ScreenHeader: "ScreenHeader",
       NavRow: "NavRow",
+      SectionHeader: "SectionHeader",
       SectionGap: "SectionGap",
     },
     "../../lib/auth": {
@@ -267,7 +268,6 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
   const screenNodes = () => {
     const header = nodes(hooks.tree).find((node) => node.type === identity.ProfileIdentity);
     const rendered = header && identityHooks.render(() => identity.ProfileIdentity(header.props));
-    assert.ok(!nodes(rendered).some((node) => node.type === "ProfileGoldRing"));
     return nodes([hooks.tree, rendered, qrChild?.hooks.tree]);
   };
   const find = (type: string, label?: string) =>
@@ -442,11 +442,18 @@ async function main() {
     );
     f.render();
     await f.flush();
-    assert.equal(f.find("ProBadge"), undefined, "profiles ignore old subscription flags");
+    assert.equal(f.find("ProfileGoldRing"), undefined, "profiles ignore old subscription flags");
+    f.setGet(
+      Promise.resolve({ person: { ...person, is_gold: true }, friendship: { state: "none" } }),
+    );
+    f.tick();
+    await f.flush();
+    assert.ok(f.find("ProfileGoldRing"), "a public Gold account uses the profile avatar ring");
+    assert.ok(f.text("peopleProfile.gold"));
     f.setGet(undefined);
     f.tick();
     await f.flush();
-    assert.equal(f.find("ProBadge"), undefined);
+    assert.equal(f.find("ProfileGoldRing"), undefined, "a refreshed Free profile loses its ring");
     f.unmount();
   }
   {

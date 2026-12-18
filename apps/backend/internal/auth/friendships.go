@@ -129,13 +129,14 @@ func (s *Service) PeopleProfile(ctx context.Context, viewer, target string) (Per
 	var f friendshipRow
 	err := s.pool.QueryRow(ctx, `SELECT a.id::text,COALESCE(NULLIF(a.display_name,''),a.name,''),
  CASE WHEN a.discovery_enabled OR f.status='accepted' OR a.id=$1::uuid THEN COALESCE(a.username,'') ELSE '' END,COALESCE(a.picture_url,''),
+ EXISTS(SELECT 1 FROM active_kaata_pro WHERE account_id=a.id),
  COALESCE(f.id::text,''),COALESCE(f.requested_by::text,''),COALESCE(f.status,''),COALESCE(f.expires_at,NOW()),
  a.id<>$1::uuid AND (a.discovery_enabled OR COALESCE(f.status='accepted',FALSE))
  FROM accounts a LEFT JOIN account_friendships f ON f.account_low_id=LEAST(a.id,$1::uuid) AND f.account_high_id=GREATEST(a.id,$1::uuid)
  WHERE a.id=$2::uuid AND a.disabled_at IS NULL AND a.pending_delete_at IS NULL
  AND EXISTS(SELECT 1 FROM accounts viewer WHERE viewer.id=$1::uuid AND viewer.disabled_at IS NULL AND viewer.pending_delete_at IS NULL)
  AND (a.id=$1::uuid OR a.discovery_enabled OR f.status='accepted' OR (f.status='pending' AND f.expires_at>NOW()))`, viewer, target).
-		Scan(&out.Person.AccountID, &out.Person.Name, &out.Person.Username, &out.Person.PictureURL, &f.id, &f.requestedBy, &f.status, &f.expires, &out.CanReceiveRequests)
+		Scan(&out.Person.AccountID, &out.Person.Name, &out.Person.Username, &out.Person.PictureURL, &out.Person.IsGold, &f.id, &f.requestedBy, &f.status, &f.expires, &out.CanReceiveRequests)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, ErrPersonUnavailable
 	}
@@ -154,7 +155,8 @@ func (s *Service) Friends(ctx context.Context, viewer, after string) (FriendsPag
 	if err := s.activeFriendViewer(ctx, viewer); err != nil {
 		return out, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT a.id::text,COALESCE(NULLIF(a.display_name,''),a.name,''),COALESCE(a.username,''),COALESCE(a.picture_url,'')
+	rows, err := s.pool.Query(ctx, `SELECT a.id::text,COALESCE(NULLIF(a.display_name,''),a.name,''),COALESCE(a.username,''),COALESCE(a.picture_url,''),
+ EXISTS(SELECT 1 FROM active_kaata_pro WHERE account_id=a.id)
  FROM account_friendships f JOIN accounts a ON a.id=CASE WHEN f.account_low_id=$1::uuid THEN f.account_high_id ELSE f.account_low_id END
  WHERE (f.account_low_id=$1::uuid OR f.account_high_id=$1::uuid) AND f.status='accepted'
  AND EXISTS(SELECT 1 FROM accounts viewer WHERE viewer.id=$1::uuid AND viewer.disabled_at IS NULL AND viewer.pending_delete_at IS NULL)
@@ -166,7 +168,7 @@ func (s *Service) Friends(ctx context.Context, viewer, after string) (FriendsPag
 	defer rows.Close()
 	for rows.Next() {
 		var p DiscoverablePerson
-		if err := rows.Scan(&p.AccountID, &p.Name, &p.Username, &p.PictureURL); err != nil {
+		if err := rows.Scan(&p.AccountID, &p.Name, &p.Username, &p.PictureURL, &p.IsGold); err != nil {
 			return out, err
 		}
 		out.Friends = append(out.Friends, p)
@@ -187,7 +189,8 @@ func (s *Service) FriendRequests(ctx context.Context, viewer string) ([]FriendRe
 		return out, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT f.id::text,f.created_at,a.id::text,COALESCE(NULLIF(a.display_name,''),a.name,''),
- CASE WHEN a.discovery_enabled THEN COALESCE(a.username,'') ELSE '' END,COALESCE(a.picture_url,'')
+ CASE WHEN a.discovery_enabled THEN COALESCE(a.username,'') ELSE '' END,COALESCE(a.picture_url,''),
+ EXISTS(SELECT 1 FROM active_kaata_pro WHERE account_id=a.id)
  FROM account_friendships f JOIN accounts a ON a.id=f.requested_by
  WHERE CASE WHEN f.requested_by=f.account_low_id THEN f.account_high_id ELSE f.account_low_id END=$1::uuid
  AND EXISTS(SELECT 1 FROM accounts viewer WHERE viewer.id=$1::uuid AND viewer.disabled_at IS NULL AND viewer.pending_delete_at IS NULL)
@@ -200,7 +203,7 @@ func (s *Service) FriendRequests(ctx context.Context, viewer string) ([]FriendRe
 	for rows.Next() {
 		var r FriendRequest
 		var created time.Time
-		if err := rows.Scan(&r.ID, &created, &r.From.AccountID, &r.From.Name, &r.From.Username, &r.From.PictureURL); err != nil {
+		if err := rows.Scan(&r.ID, &created, &r.From.AccountID, &r.From.Name, &r.From.Username, &r.From.PictureURL, &r.From.IsGold); err != nil {
 			return out, err
 		}
 		r.CreatedAtMS = created.UnixMilli()

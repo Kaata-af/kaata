@@ -21,6 +21,7 @@ const copy = {
     name: "Kaata name",
     yourRole: "Your role",
     members: "Members",
+    gold: "Kaata Gold",
     noMembers: "Member details are unavailable.",
     accessHint:
       "Choose who can see income and expenses. Each member’s role still limits what they can change.",
@@ -83,6 +84,7 @@ const copy = {
     name: "نام کاتا",
     yourRole: "نقش شما",
     members: "اعضا",
+    gold: "کاتا گولد",
     noMembers: "جزئیات اعضا در دسترس نیست.",
     accessHint: "انتخاب کنید چه کسی دخل و خرچ را ببیند. صلاحیت تغییرات به نقش هر عضو بستگی دارد.",
     accessFailed: "تغییر دسترسی تأیید نشد. صفحه را تازه کنید و دوباره کوشش کنید.",
@@ -144,6 +146,7 @@ const copy = {
     name: "د کاټې نوم",
     yourRole: "ستاسو رول",
     members: "غړي",
+    gold: "کاټه ګولډ",
     noMembers: "د غړو معلومات نشته.",
     accessHint: "وټاکئ چې څوک عاید او لګښت لیدلی شي. د هر غړي رول د هغه د بدلونونو واک ټاکي.",
     accessFailed: "د لاسرسي بدلون تایید نه شو. پاڼه تازه کړئ او بیا هڅه وکړئ.",
@@ -402,7 +405,27 @@ export function WebVaultSettings({
                 className="flex items-start justify-between gap-3 py-2.5 text-sm"
               >
                 <div className="min-w-0 break-words">
-                  <bdi className="font-medium">{member.name?.trim() || c.unnamed}</bdi>
+                  <div className="flex items-center gap-2">
+                    {member.is_gold === true && (
+                      <span
+                        role="img"
+                        aria-label={c.gold}
+                        className="grid size-6 shrink-0 place-items-center rounded-full p-[2px]"
+                        style={{
+                          background:
+                            "linear-gradient(145deg, #946B0C, #E5AF38 32%, #F5D677 48%, #BB8214 75%, #946B0C)",
+                        }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="grid size-full place-items-center rounded-full bg-white text-[10px] font-medium text-neutral-800"
+                        >
+                          {Array.from(member.name?.trim() || c.unnamed)[0]?.toUpperCase()}
+                        </span>
+                      </span>
+                    )}
+                    <bdi className="font-medium">{member.name?.trim() || c.unnamed}</bdi>
+                  </div>
                   {member.email && (
                     <div className="text-xs text-neutral-500">
                       <bdi dir="ltr">{member.email}</bdi>

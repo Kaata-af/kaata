@@ -17,7 +17,7 @@ Kaata Gold follows the signed-in account across web, iOS and Android. The approv
 
 Keep the existing `pro` identifiers, product IDs and payment links for compatibility with previous app versions and subscriptions. Kaata Gold is the display name across the app, website and checkout.
 
-The latest valid expiry across prepaid web purchases, unrevoked grants and store purchases governs Gold access. Membership stays private. It has no effect on discovery, ranking, Home sponsorships or the ability to check balances. The legacy API values `trial` and `trial_open` mean free ledger access and have no deadline.
+The latest valid expiry across prepaid web purchases, unrevoked grants and store purchases governs Gold access. A Gold ring can appear wherever someone is already allowed to see the member’s Kaata account identity. Billing details and expiry dates stay private. The ring does not change who appears in searches, the order of results, Home sponsorships or access to balances. The legacy API values `trial` and `trial_open` mean free ledger access and have no deadline.
 
 ## Mobile rollout
 
