@@ -1515,11 +1515,16 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       return null;
     }
   }, [loaded, hasSelf, currentPeopleScope, currentVaultScope, activeAccountId, activeVaultId]);
+  // Only request and display sponsors after confirming the user has no Gold access.
+  const sponsorContext =
+    !forceUpdate && !loadError && gold.ready && !gold.active && !gold.unavailable
+      ? homeContext
+      : null;
   const {
     ready: sponsorshipReady,
     placement: sponsorship,
     seenBanners,
-  } = useSponsorPlacement(locale, forceUpdate || loadError ? null : homeContext);
+  } = useSponsorPlacement(locale, sponsorContext);
   const cancelStoreReview = useStoreReviewPrompt({
     context: homeContext,
     ready:

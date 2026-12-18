@@ -201,6 +201,8 @@ const toast = {
 const navigations: unknown[] = [];
 const personDrafts: unknown[] = [];
 let hasGold = true;
+let goldReady = true;
+let goldUnavailable = false;
 let goldAccountOverride: string | undefined;
 let goldRefreshes = 0;
 let transactionAccess: boolean | null = true;
@@ -550,7 +552,8 @@ const mocks: Record<string, any> = {
     usePro: () => ({
       account: signedIn ? (goldAccountOverride ?? account) : null,
       active: hasGold,
-      ready: true,
+      ready: goldReady,
+      unavailable: goldUnavailable,
     }),
     hasGold: () => hasGold,
     refreshPro: async () => goldRefreshes++,
@@ -1600,6 +1603,7 @@ async function main() {
     },
   };
   sponsorPlacement = sponsorFixture;
+  hasGold = false;
   render();
   const customerCard = homeNodes().find(
     (node) => node.props.testID === "home-active-customer-rows",
@@ -1637,6 +1641,31 @@ async function main() {
   tree.props.onTouchStart();
   assert.equal(reviewInteractionCancels, 1, "The review coordinator sees Home interactions");
   expectSponsorInteraction(true);
+
+  const expectNoSponsors = () => {
+    render();
+    assert.equal(sponsorAd(), undefined);
+    assert.equal(sponsorButton(), undefined);
+    assert.deepEqual(
+      homeRows().map((row) => row.props.person.id),
+      initialCustomers,
+      "Membership checks never block the customer list",
+    );
+  };
+  goldReady = false;
+  expectNoSponsors();
+  goldReady = true;
+  goldUnavailable = true;
+  expectNoSponsors();
+  goldUnavailable = false;
+  render();
+  expectSponsorInteraction(true);
+  hasGold = true;
+  expectNoSponsors();
+  hasGold = false;
+  render();
+  expectSponsorInteraction(true);
+
   homeNodes()
     .find((node) => node.props.accessibilityLabel === "menu.title.vaultSwitcher")!
     .props.onPress();
@@ -1659,6 +1688,7 @@ async function main() {
   showTab("home");
   expectSponsorInteraction(true);
   sponsorPlacement = null;
+  hasGold = true;
   render();
   assert.equal(findAndAdd()?.props.iconName, "search-outline");
   await enterSearch();
@@ -3165,6 +3195,7 @@ async function main() {
     assert.equal(bar()?.props.active, "home");
   };
   sponsorPlacement = sponsorFixture;
+  hasGold = false;
   render();
   expectSponsorInteraction(true);
   openSettings();
@@ -3206,6 +3237,7 @@ async function main() {
   closeSettings();
   expectSponsorInteraction(true);
   sponsorPlacement = null;
+  hasGold = true;
   render();
   assert.equal(meshListeners.size, 0, "Leaving Profile removes its peer listener immediately");
   assert.equal(meshRemovals, 2);

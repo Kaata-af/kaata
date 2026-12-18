@@ -1815,6 +1815,7 @@ async function main() {
   for (const nextPlatform of ["android", "ios"])
     for (const nextRtl of [false, true]) {
       fixture(home, "owner", nextRtl, nextPlatform);
+      goldActive = false;
       await flush();
       assert.deepEqual(reviewPromptOptions?.context, {
         installId: "install",
