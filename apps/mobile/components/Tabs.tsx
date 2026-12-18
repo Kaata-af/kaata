@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { fonts } from "../lib/fonts";
 import { radius, TOUCH_MIN } from "../lib/tokens";
 
@@ -15,6 +16,7 @@ export function Tabs<K extends string>(props: {
   value: K;
   onChange: (key: K) => void;
 }) {
+  const primary = usePrimary();
   return (
     <View style={styles.container}>
       {props.tabs.map((t) => {
@@ -30,7 +32,7 @@ export function Tabs<K extends string>(props: {
             accessibilityState={{ selected: active }}
             style={({ pressed }) => [
               styles.tab,
-              active && styles.tabActive,
+              active && primary.fill,
               pressed && !active && { backgroundColor: colors.bgSubtle },
             ]}
           >
@@ -66,9 +68,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm, // 7 → 8, see the track above
     alignItems: "center",
     justifyContent: "center",
-  },
-  tabActive: {
-    backgroundColor: colors.actionPrimary,
   },
   label: {
     fontSize: 13,

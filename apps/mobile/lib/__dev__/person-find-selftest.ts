@@ -6,6 +6,7 @@ import ts from "typescript";
 import { toAsciiDigits } from "../digits";
 import * as search from "../search";
 import { colors } from "../colors";
+import { standardPrimary } from "../primary-theme";
 import { sumAmounts } from "../money";
 import { canPerformAction } from "../vault-roles";
 import { uiHooks } from "./ui-fixture";
@@ -513,6 +514,7 @@ const libMocks: Record<string, any> = {
     },
   },
   colors: { colors },
+  "primary-theme": { usePrimary: () => standardPrimary },
   "tabs/link-status": require("../tabs/link-status"),
   "tabs/use-invitation-time": { useInvitationTime: () => Date.now() },
   currency: {
@@ -826,8 +828,10 @@ const home = compile("../../app/index", {
   ...screenMocks("../"),
   "../components/HomeTabBar": {
     HomeTabBar: "HomeTabBar",
+    useHomeTabMotion: () => ({ dockScroll: { onScroll: () => {} } }),
     HomeNotificationButton: "HomeNotificationButton",
-    homeTabClearance: (inset: number) => 60 + Math.max(14, inset),
+    homeTabClearance: (inset: number) =>
+      60 + (platform === "android" ? inset + 14 : Math.max(14, inset)),
     homeTabCopy: {
       en: {
         search: "Search",
@@ -1342,7 +1346,7 @@ async function main() {
     const host = [list.props.children].flat().filter(Boolean).at(-1);
     assert.equal(host.type, "ToastHost", "Messages sit above the tabs or the Search field");
     const findButton = find("FloatingAddButton");
-    const barHeight = 60 + Math.max(14, dockInset);
+    const barHeight = 60 + (platform === "android" ? dockInset + 14 : Math.max(14, dockInset));
     if (findButton) {
       assert.equal(findButton.props.testID, "home-find-add");
       assert.equal(findButton.props.bottomClearance, barHeight);
@@ -2988,7 +2992,7 @@ async function main() {
         assert.equal(hosts.length, 1);
         assert.equal(
           hosts[0].props.bottom,
-          tab === "dashboard" ? 106 : 106 + 64,
+          (nextPlatform === "android" ? 120 : 106) + (tab === "dashboard" ? 0 : 64),
           "Toasts clear the floating bar and action button",
         );
         assert.equal(dockHost().type, "View");
@@ -3017,7 +3021,7 @@ async function main() {
         assert.equal(find("HomeTabBar")!.props.active, "profile");
         assert.equal(flattenStyle(dockHost().props.style)?.position, "absolute");
         assert.equal(flattenStyle(dockHost().props.style)?.bottom, 0);
-        assert.equal(profile.props.bottomClearance, 94);
+        assert.equal(profile.props.bottomClearance, nextPlatform === "android" ? 108 : 94);
         if (!focused) {
           source.onDismiss();
           source.onManageCurrentKaata();
@@ -3077,7 +3081,11 @@ async function main() {
       assert.equal(homeInput().props.ref.current, nativeInput);
       assert.equal(find("HomeTabBar"), undefined);
       goTo("dashboard");
-      assert.equal(find("ToastHost")!.props.bottom, 94, "Resizing the tab bar updates clearance");
+      assert.equal(
+        find("ToastHost")!.props.bottom,
+        nextPlatform === "android" ? 108 : 94,
+        "Resizing the tab bar updates clearance",
+      );
     }
 
   for (const nextPlatform of ["android", "ios"])

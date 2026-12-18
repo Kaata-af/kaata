@@ -16,6 +16,7 @@ import * as Clipboard from "expo-clipboard";
 import { Button } from "./Button";
 import { useToast } from "./Toast";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import {
   getLocale,
@@ -82,7 +83,9 @@ export function LinkAccountDialog(props: {
   expectedSession?: SessionSnapshot;
   isCurrent?: () => boolean;
 }) {
+  const primary = usePrimary();
   const rtl = useIsRTL();
+  const selectedStyle = [styles.selected, primary.border];
   const toast = useToast();
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -508,7 +511,7 @@ export function LinkAccountDialog(props: {
                             setRecordingMode(mode);
                           }
                         }}
-                        style={[styles.modeOption, recordingMode === mode && styles.selected]}
+                        style={[styles.modeOption, recordingMode === mode && selectedStyle]}
                       >
                         <View style={[styles.modeHeading, rowDir(rtl)]}>
                           <View
@@ -541,7 +544,7 @@ export function LinkAccountDialog(props: {
                           <Ionicons
                             name={recordingMode === mode ? "radio-button-on" : "radio-button-off"}
                             size={20}
-                            color={recordingMode === mode ? colors.actionPrimary : colors.textMuted}
+                            color={recordingMode === mode ? primary.color : colors.textMuted}
                             accessible={false}
                             accessibilityElementsHidden
                             importantForAccessibility="no-hide-descendants"
@@ -566,7 +569,7 @@ export function LinkAccountDialog(props: {
                           accessibilityLabel={t(`settings.language.option.${lang}`)}
                           accessibilityState={{ checked: language === lang, disabled: busy }}
                           onPress={() => setLanguage(lang)}
-                          style={[styles.languageOption, language === lang && styles.selected]}
+                          style={[styles.languageOption, language === lang && selectedStyle]}
                         >
                           <Text style={styles.optionText}>
                             {t(`settings.language.option.${lang}`)}
@@ -664,7 +667,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderDefault,
   },
-  selected: { backgroundColor: colors.bgMuted, borderColor: colors.actionPrimary },
+  selected: { backgroundColor: colors.bgMuted },
   modeOption: {
     borderWidth: 1,
     borderColor: colors.borderDefault,

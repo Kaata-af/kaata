@@ -18,6 +18,7 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { SETTINGS_DISABLED_OPACITY } from "../lib/design-tokens";
 import { currencyNeedsPrecisionHint, getCurrencyName, getCurrencySymbol } from "../lib/currency";
 import { searchCurrencies } from "../lib/currency-catalog";
@@ -42,6 +43,7 @@ export function CurrencyPickerSheet(props: {
   onSelect: (code: string) => void;
   onDismiss: () => void;
 }) {
+  const primary = usePrimary();
   const [query, setQuery] = useState("");
   const [keyboardTop, setKeyboardTop] = useState<number | null>(null);
   const [modalHeight, setModalHeight] = useState<number | null>(null);
@@ -299,7 +301,7 @@ export function CurrencyPickerSheet(props: {
                     <Ionicons
                       name="checkmark"
                       size={icon.row}
-                      color={props.disabled ? colors.textMuted : colors.actionPrimary}
+                      color={props.disabled ? colors.textMuted : primary.color}
                       style={styles.check}
                     />
                   ) : (

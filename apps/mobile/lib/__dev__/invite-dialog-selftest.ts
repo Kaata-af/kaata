@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { standardPrimary } from "../primary-theme";
 import { TabAlreadyLinkedError, TabAuthUnavailableError, TabApiError } from "../tabs/errors";
 import type { TabLink } from "../tabs/types";
 import { compileUI } from "./ui-fixture";
@@ -124,6 +125,7 @@ const mocks: Record<string, any> = {
   "./Button": { Button: "Button" },
   "./Toast": { useToast: () => ({ push() {} }) },
   "../lib/colors": { colors: {} },
+  "../lib/primary-theme": { usePrimary: () => standardPrimary },
   "../lib/currency": {
     getCurrentCurrencyCode: () => "AFN",
     getCurrencyLabel: (code: string) => code,

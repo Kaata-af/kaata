@@ -20,6 +20,7 @@ import { BillEditor } from "../components/BillEditor";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
+import type { DockScroll } from "../components/HomeTabBar";
 import { NEW_BILL_CLEARANCE, NewBillButton } from "../components/NewBillButton";
 import { OptionSheet } from "../components/OptionSheet";
 import { ScreenHeader } from "../components/SettingsScreen";
@@ -121,10 +122,12 @@ export default function BillBookScreen() {
 export function BillBookSection({
   book,
   bottomClearance,
+  dockScroll,
   onEditorChange,
 }: {
   book: Book;
   bottomClearance: number;
+  dockScroll?: DockScroll;
   onEditorChange?: (open: boolean) => void;
 }) {
   const tx = transactionCopy[getLocale()];
@@ -149,6 +152,7 @@ export function BillBookSection({
       create={false}
       defaults={{}}
       bottomClearance={bottomClearance}
+      dockScroll={dockScroll}
       onEditorChange={onEditorChange}
     />
   );
@@ -162,6 +166,7 @@ function BillBook({
   defaults,
   back,
   bottomClearance = 0,
+  dockScroll,
   onEditorChange,
 }: {
   vault: string;
@@ -171,6 +176,7 @@ function BillBook({
   defaults: { currency?: string; date?: string };
   back?: () => void;
   bottomClearance?: number;
+  dockScroll?: DockScroll;
   onEditorChange?: (open: boolean) => void;
 }) {
   const router = useRouter();
@@ -517,6 +523,7 @@ function BillBook({
       ) : (
         <View style={s.flex}>
           <FlatList
+            {...dockScroll}
             data={bills}
             keyExtractor={(item) => item.id}
             contentContainerStyle={[s.list, { paddingBottom: space.xl + listClearance }]}

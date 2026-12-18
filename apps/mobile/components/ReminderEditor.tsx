@@ -6,6 +6,7 @@ import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -37,7 +38,9 @@ export function ReminderEditor({
   onSave: (schedule: ReminderSchedule) => void;
   onCancel: () => void;
 }) {
+  const primary = usePrimary();
   const rtl = useIsRTL();
+  const selectedStyle = [styles.selected, primary.border];
   const calendar = useCalendar();
   const [kind, setKind] = useState<"once" | "daily" | "weekly" | "monthly">(
     oneOffAction ? "once" : value.kind === "weekdays" ? "weekly" : value.kind,
@@ -173,7 +176,7 @@ export function ReminderEditor({
                   });
                 setKind(choice);
               }}
-              style={[styles.choice, kind === choice && styles.selected]}
+              style={[styles.choice, kind === choice && selectedStyle]}
             >
               <Text style={styles.label}>{t(`reminders.${choice}`)}</Text>
             </Pressable>
@@ -199,7 +202,7 @@ export function ReminderEditor({
                       : [...days, day],
                   )
                 }
-                style={[styles.choice, weekdays.includes(day) && styles.selected]}
+                style={[styles.choice, weekdays.includes(day) && selectedStyle]}
               >
                 <Text style={styles.label}>{reminderWeekday(day)}</Text>
               </Pressable>
@@ -219,7 +222,7 @@ export function ReminderEditor({
                 accessibilityState={{ checked: intervalMonths === months, disabled: busy }}
                 disabled={busy}
                 onPress={() => setIntervalMonths(months)}
-                style={[styles.choice, intervalMonths === months && styles.selected]}
+                style={[styles.choice, intervalMonths === months && selectedStyle]}
               >
                 <Text style={styles.label}>{reminderMonthCount(months)}</Text>
               </Pressable>
@@ -355,7 +358,7 @@ const styles = StyleSheet.create({
     borderColor: colors.borderDefault,
     borderRadius: radius.md,
   },
-  selected: { borderColor: colors.actionPrimary, backgroundColor: colors.bgMuted },
+  selected: { backgroundColor: colors.bgMuted },
   label: { ...typography.bodySm, color: colors.textDefault },
   caption: { ...typography.caption, color: colors.textSubtle },
   error: { ...typography.bodySm, color: colors.danger, marginTop: 16 },

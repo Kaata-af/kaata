@@ -7,6 +7,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { getAppLockPrivacy, useAppLockPrivacy } from "../lib/app-lock-privacy";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { withEntryDay } from "../lib/entry-date";
 import { fonts } from "../lib/fonts";
@@ -24,6 +25,7 @@ export function EntryDateField(props: {
   onToggle: () => void;
   onChange: (timestamp: number) => void;
 }) {
+  const primary = usePrimary();
   const calendar = useCalendar();
   const isRTL = useIsRTL();
   const reducedMotion = useSheetMotionPreference();
@@ -254,7 +256,7 @@ export function EntryDateField(props: {
                     onPress={() => chooseDay(Date.now())}
                     style={styles.action}
                   >
-                    <Text style={styles.actionText}>{t("person.date.today")}</Text>
+                    <Text style={[styles.actionText, primary.text]}>{t("person.date.today")}</Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
@@ -264,7 +266,7 @@ export function EntryDateField(props: {
                     onPress={toggle}
                     style={styles.action}
                   >
-                    <Text style={styles.actionText}>{t("common.done")}</Text>
+                    <Text style={[styles.actionText, primary.text]}>{t("common.done")}</Text>
                   </Pressable>
                 </View>
               </ScrollView>
@@ -353,7 +355,6 @@ const styles = StyleSheet.create({
     ...typography.label,
     maxWidth: "100%",
     textAlign: "center",
-    color: colors.actionPrimary,
   },
   disabled: { opacity: 0.5 },
 });

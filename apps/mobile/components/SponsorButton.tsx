@@ -3,6 +3,7 @@ import { useCallback, useRef } from "react";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text } from "react-native";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { t } from "../lib/i18n";
 import { gutter, radius, space, TOUCH_MIN, typography } from "../lib/tokens";
@@ -17,6 +18,7 @@ export function SponsorButton({
   label: string;
   interactive?: boolean;
 }) {
+  const primary = usePrimary();
   const isRTL = useIsRTL();
   const toast = useToast();
   const router = useRouter();
@@ -52,7 +54,12 @@ export function SponsorButton({
           if (focused.current) toast.push(t("sponsorBanner.openFailed"), "error");
         }
       }}
-      style={({ pressed }) => [styles.button, rowDir(isRTL), pressed && { opacity: 0.6 }]}
+      style={({ pressed }) => [
+        styles.button,
+        primary.solid,
+        rowDir(isRTL),
+        pressed && { opacity: 0.6 },
+      ]}
     >
       <Ionicons
         name="megaphone-outline"
@@ -84,9 +91,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.actionPrimary,
     borderRadius: radius.md,
-    backgroundColor: colors.actionPrimary,
   },
   label: { ...typography.bodySm, flex: 1, color: colors.textInverted },
 });

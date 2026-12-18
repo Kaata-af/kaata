@@ -32,6 +32,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import ts from "typescript";
+import { standardPrimary } from "../primary-theme";
 
 type Auth = typeof import("../auth");
 type Rules = typeof import("../account-rules");
@@ -4195,6 +4196,7 @@ const accountMocks = {
     }),
   },
   "../lib/colors": { colors: {} },
+  "../lib/primary-theme": { usePrimary: () => standardPrimary },
   "../lib/contacts-sync": {
     joinName: (first: string, last: string | null) => `${first} ${last ?? ""}`.trim(),
     splitName: (name: string) => {
@@ -5042,6 +5044,7 @@ const screen = load<{
   },
   "../../lib/crash-report": { queueCrashReport: async () => {} },
   "../../lib/colors": { colors: {} },
+  "../../lib/primary-theme": { usePrimary: () => standardPrimary },
   "../../lib/db": {
     getAppMeta: async (key: string) => screenMeta.get(key) ?? null,
     setAppMeta: async (key: string, value: string) => {

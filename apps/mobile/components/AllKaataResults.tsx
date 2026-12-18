@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import type { AllKaataScope, AllKaataSearchResult } from "../lib/all-kaata-search";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { customerReference } from "../lib/customer-reference";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
@@ -51,6 +52,7 @@ export function SearchScope({
   disabled: boolean;
   onChange: (all: boolean) => void;
 }) {
+  const primary = usePrimary();
   const rtl = useIsRTL();
   const copy = labels[getLocale()];
   return (
@@ -62,7 +64,7 @@ export function SearchScope({
           <Pressable
             key={String(across)}
             testID={across ? "search-all-kaatas" : "search-current-kaata"}
-            style={[s.scope, selected && s.selected]}
+            style={[s.scope, selected && primary.fill]}
             disabled={disabled}
             onPress={() => {
               if (!selected) onChange(across);
@@ -209,7 +211,6 @@ const s = StyleSheet.create({
     paddingHorizontal: space.sm,
   },
   choice: { ...typography.label, flexShrink: 1, color: colors.textDefault },
-  selected: { backgroundColor: colors.actionPrimary },
   bright: { color: colors.textInverted },
   list: { flex: 1 },
   loading: { marginVertical: space.xxl },

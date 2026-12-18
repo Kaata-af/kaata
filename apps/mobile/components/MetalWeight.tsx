@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
 import {
@@ -32,6 +33,7 @@ export function MetalWeight({
   onOpen: () => boolean;
   onApply: (amount: string) => void;
 }) {
+  const primary = usePrimary();
   const [open, setOpen] = useState(false);
   const [grams, setGrams] = useState("");
   const [purity, setPurity] = useState("");
@@ -104,7 +106,7 @@ export function MetalWeight({
                       accessibilityRole="button"
                       accessibilityState={{ selected: purity === value }}
                       onPress={() => setPurity(value)}
-                      style={[s.choice, purity === value && s.chosen]}
+                      style={[s.choice, purity === value && primary.fill]}
                     >
                       <Text style={[s.choiceText, purity === value && s.chosenText]}>{value}</Text>
                     </Pressable>
@@ -158,7 +160,6 @@ const s = StyleSheet.create({
     backgroundColor: colors.bgMuted,
     paddingHorizontal: space.md,
   },
-  chosen: { backgroundColor: colors.actionPrimary },
   choiceText: { ...typography.label, color: colors.textDefault },
   chosenText: { color: colors.textInverted },
   preview: {

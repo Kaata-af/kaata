@@ -20,6 +20,7 @@ import { FlowComparison } from "../components/FlowComparison";
 import { Button } from "../components/Button";
 import { CurrencySelector } from "../components/CurrencySelector";
 import { EmptyState } from "../components/EmptyState";
+import type { DockScroll } from "../components/HomeTabBar";
 import { FLOATING_ADD_CLEARANCE, FloatingAddButton } from "../components/NewBillButton";
 import { OptionSheet } from "../components/OptionSheet";
 import { ScreenHeader } from "../components/SettingsScreen";
@@ -27,6 +28,7 @@ import { TransactionDates, type TransactionPeriod } from "../components/Transact
 import { TransactionEditor } from "../components/TransactionEditor";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
 import { getAccountIdSync } from "../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -56,6 +58,7 @@ export default function TransactionsScreen() {
 type TransactionsPageProps = {
   embedded?: boolean;
   bottomClearance?: number;
+  dockScroll?: DockScroll;
   onEditorChange?: (open: boolean) => void;
 };
 
@@ -68,6 +71,7 @@ export function TransactionSection({
   book,
   embedded = false,
   bottomClearance = 0,
+  dockScroll,
   onEditorChange,
 }: TransactionsPageProps & { book: Book }) {
   const router = useRouter();
@@ -82,6 +86,7 @@ export function TransactionSection({
         book={book}
         embedded={embedded}
         bottomClearance={bottomClearance}
+        dockScroll={dockScroll}
         onEditorChange={onEditorChange}
       />
     ) : (
@@ -117,14 +122,17 @@ function TransactionList({
   book,
   embedded,
   bottomClearance,
+  dockScroll,
   onEditorChange,
 }: {
   vault: string;
   book: Book;
   embedded: boolean;
   bottomClearance: number;
+  dockScroll?: DockScroll;
   onEditorChange?: (open: boolean) => void;
 }) {
+  const primary = usePrimary();
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const copy = transactionCopy[getLocale()];
@@ -334,7 +342,7 @@ function TransactionList({
             accessibilityRole="button"
             accessibilityLabel={copy.allKinds}
             accessibilityValue={{ text: kind ? copy[kind] : copy.allKinds }}
-            style={[s.filter, rowDir(rtl), kind && s.filterOn]}
+            style={[s.filter, rowDir(rtl), kind && primary.fill]}
             onPress={() => {
               Keyboard.dismiss();
               setSelectKind(true);
@@ -368,6 +376,7 @@ function TransactionList({
   return (
     <KeyboardAvoidingView style={s.grow} enabled={Platform.OS === "android"} behavior="height">
       <FlatList
+        {...dockScroll}
         ref={list}
         data={visible}
         keyExtractor={(row) => row.id}
@@ -586,7 +595,6 @@ const s = StyleSheet.create({
     borderRadius: radius.md,
     gap: space.xs,
   },
-  filterOn: { backgroundColor: colors.actionPrimary },
   filterLabel: { ...typography.bodySm, color: colors.textInverted, flexShrink: 1 },
   row: {
     gap: space.md,

@@ -41,6 +41,7 @@ import { ScreenLoading } from "../components/ScreenLoading";
 import { NavRow, ScreenHeader, SectionGap, SectionHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { getAppMeta, setAppMeta } from "../lib/db";
 import { getAccountIdSync } from "../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -101,6 +102,7 @@ const CALENDAR_OPTIONS: ReadonlyArray<{ value: CalendarPref; labelKey: string }>
 const PRIVACY_URL = "https://kaata.af/privacy";
 
 export default function AccountScreen() {
+  const primary = usePrimary();
   const router = useRouter();
   const toast = useToast();
   const isRTL = useIsRTL();
@@ -643,7 +645,7 @@ export default function AccountScreen() {
                     disabled: discoverySaving || deleting,
                     busy: discoverySaving,
                   }}
-                  trackColor={{ false: colors.borderDefault, true: colors.actionPrimary }}
+                  trackColor={{ false: colors.borderDefault, true: primary.color }}
                   thumbColor={colors.bgDefault}
                 />
               </View>

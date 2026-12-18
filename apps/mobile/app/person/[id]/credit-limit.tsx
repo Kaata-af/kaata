@@ -22,6 +22,7 @@ import { SelectionMark } from "../../../components/SelectionMark";
 import { ScreenHeader } from "../../../components/SettingsScreen";
 import { useToast } from "../../../components/Toast";
 import { colors } from "../../../lib/colors";
+import { usePrimary } from "../../../lib/primary-theme";
 import {
   currencyNeedsPrecisionHint,
   getCurrencyLabel,
@@ -109,6 +110,7 @@ function parseCap(raw: string): number | null | undefined {
 }
 
 export default function CreditLimitScreen() {
+  const primary = usePrimary();
   const { id, vaultId: routeVaultId } = useLocalSearchParams<{ id: string; vaultId?: string }>();
   const router = useRouter();
   const toast = useToast();
@@ -650,7 +652,7 @@ export default function CreditLimitScreen() {
                       checked: notificationDraft.enabled,
                       disabled: controlsDisabled,
                     }}
-                    trackColor={{ false: colors.borderEmphasis, true: colors.actionPrimary }}
+                    trackColor={{ false: colors.borderEmphasis, true: primary.color }}
                     thumbColor={Platform.OS === "android" ? "#FFFFFF" : undefined}
                     ios_backgroundColor={colors.borderEmphasis}
                     style={controlsDisabled ? { opacity: 0.55 } : undefined}

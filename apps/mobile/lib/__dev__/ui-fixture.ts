@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { standardPrimary } from "../primary-theme";
 
 export type UINode = { type: any; props: Record<string, any> };
 export const jsx = (type: any, props: Record<string, any>): UINode => ({ type, props });
@@ -31,6 +32,8 @@ export function compileUI(
   }).outputText;
   new Function("require", "exports", ...Object.keys(globals), code)(
     (name: string) => {
+      if (name.endsWith("/lib/primary-theme") && !(name in mocks))
+        return { usePrimary: () => standardPrimary };
       assert.ok(name in mocks, `Unexpected dependency ${name} in ${file}`);
       return mocks[name];
     },

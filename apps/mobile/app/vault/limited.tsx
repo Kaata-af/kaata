@@ -18,6 +18,7 @@ import { Button } from "../../components/Button";
 import { CurrencySelector } from "../../components/CurrencySelector";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { colors } from "../../lib/colors";
+import { usePrimary } from "../../lib/primary-theme";
 import {
   getLimitedState,
   getSessionAccountIdSync,
@@ -79,6 +80,7 @@ export default function LimitedScreen() {
 }
 
 function Workspace({ id }: { id: string }) {
+  const primary = usePrimary();
   const router = useRouter();
   const gold = usePro();
   const rtl = useIsRTL();
@@ -353,7 +355,7 @@ function Workspace({ id }: { id: string }) {
                     style={[
                       s.choice,
                       value === "debt" ? s.red : s.green,
-                      value === type && s.selected,
+                      value === type && primary.border,
                       rowDir(rtl),
                     ]}
                     onPress={() => {
@@ -555,7 +557,6 @@ const s = StyleSheet.create({
     borderColor: "transparent",
     borderRadius: radius.md,
   },
-  selected: { borderColor: colors.actionPrimary },
   number: { ...typography.numRow },
   hint: { ...typography.bodySm, color: colors.textSubtle },
   text: { ...typography.body, color: colors.textDefault },

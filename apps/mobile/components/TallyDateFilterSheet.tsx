@@ -7,6 +7,7 @@ import { Button } from "./Button";
 import { SheetBackdrop } from "./SheetBackdrop";
 import type { Calendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import { faDigits, formatCalendarDate } from "../lib/jalali";
@@ -48,6 +49,7 @@ export function TallyDateFilterContent(props: DateFilterProps) {
 }
 
 export function TallyDateFilterSheet(props: DateFilterProps & { inline?: boolean }) {
+  const primary = usePrimary();
   const { rendered, opacity, position } = useOverlayAnimation(props.visible, 800);
   const [custom, setCustom] = useState(false);
   const [month, setMonth] = useState(Date.now());
@@ -190,7 +192,7 @@ export function TallyDateFilterSheet(props: DateFilterProps & { inline?: boolean
         style={({ pressed }) => [
           props.inline ? styles.choice : styles.row,
           rowDir(props.isRTL),
-          props.inline && selected && styles.choiceSelected,
+          props.inline && selected && primary.solid,
           pressed && styles.pressed,
         ]}
       >
@@ -336,7 +338,7 @@ export function TallyDateFilterSheet(props: DateFilterProps & { inline?: boolean
                       styles.day,
                       inside && styles.inRange,
                       day === todayStart && !selected && styles.today,
-                      selected && styles.selected,
+                      selected && primary.fill,
                     ]}
                     accessibilityRole="button"
                     accessibilityLabel={dateLabel(day)}
@@ -514,7 +516,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: space.sm,
   },
-  choiceSelected: { backgroundColor: colors.bgInverted, borderColor: colors.bgInverted },
   choiceLabel: { ...typography.bodySm, alignSelf: "auto", flexShrink: 1 },
   choiceSelectedLabel: { color: colors.textInverted, fontFamily: fonts.sansSemi },
   customHeading: { alignItems: "center", gap: space.md, marginBottom: space.sm },
@@ -557,7 +558,6 @@ const styles = StyleSheet.create({
   inRange: { backgroundColor: colors.bgMuted },
   // Today, so a custom range can be placed relative to it.
   today: { borderWidth: 1, borderColor: colors.textSubtle },
-  selected: { backgroundColor: colors.actionPrimary },
   dayText: { ...typography.body, color: colors.textEmphasis },
   range: { ...typography.bodySm, color: colors.textMuted, minHeight: 44, paddingVertical: 12 },
   times: { gap: 12, marginBottom: 14 },

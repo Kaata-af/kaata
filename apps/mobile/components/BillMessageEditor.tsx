@@ -3,6 +3,7 @@ import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-nat
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BILL_MESSAGE_MAX, defaultBillTemplate, renderBillTemplate } from "../lib/bill-template";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { t, tIn, type LocaleCode } from "../lib/i18n";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
@@ -26,6 +27,7 @@ export function BillMessageEditor(props: {
   onSaved: () => void;
   onDismiss: () => void;
 }) {
+  const primary = usePrimary();
   const rtl = useIsRTL();
   const [lang, setLang] = useState(props.initialLanguage);
   const [drafts, setDrafts] = useState(() => ({ ...props.messages }));
@@ -143,7 +145,7 @@ export function BillMessageEditor(props: {
                   accessibilityRole="tab"
                   accessibilityState={{ selected: code === lang }}
                   disabled={saving || invalid}
-                  style={[styles.tab, code === lang && styles.selected]}
+                  style={[styles.tab, code === lang && primary.fill]}
                   onPress={() => show(code)}
                 >
                   <Text style={[styles.label, code === lang && styles.activeLabel]}>
@@ -244,7 +246,6 @@ const styles = StyleSheet.create({
     minHeight: TOUCH_MIN,
     borderRadius: radius.sm,
   },
-  selected: { backgroundColor: colors.bgInverted },
   activeLabel: { color: colors.textInverted },
   hint: { ...typography.bodySm, color: colors.textSubtle },
   label: { ...typography.label, color: colors.textDefault },

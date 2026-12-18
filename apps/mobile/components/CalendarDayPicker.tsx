@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { Calendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
@@ -30,6 +31,7 @@ export function CalendarDayPicker(props: {
   /** The start of the chosen local day. */
   onChange: (day: number) => void;
 }) {
+  const primary = usePrimary();
   const locale = getLocale();
   const [month, setMonth] = useState(() => localDayStart(props.value));
   useEffect(() => setMonth(localDayStart(props.value)), [props.value, props.calendar]);
@@ -103,7 +105,7 @@ export function CalendarDayPicker(props: {
                 style={[
                   styles.day,
                   day === today && !selected && styles.today,
-                  selected && styles.selected,
+                  selected && primary.fill,
                   unavailable && styles.off,
                 ]}
                 accessibilityRole="button"
@@ -159,7 +161,6 @@ const styles = StyleSheet.create({
     marginVertical: 1,
   },
   today: { borderWidth: 1, borderColor: colors.textSubtle },
-  selected: { backgroundColor: colors.actionPrimary },
   off: { opacity: 0.35 },
   dayText: { ...typography.body, color: colors.textEmphasis },
 });

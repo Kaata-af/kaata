@@ -29,6 +29,7 @@ import { useEffect, useRef, useState } from "react";
 import { Animated, Easing, StyleSheet, Text, View } from "react-native";
 
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { t } from "../lib/i18n";
 import type { RecoveryProgress } from "../lib/recovery";
@@ -58,7 +59,6 @@ type Props = {
 
 type Palette = {
   track: string;
-  fill: string;
   label: string;
   percent: string;
 };
@@ -66,13 +66,11 @@ type Palette = {
 const PALETTES: Record<RestoreProgressTone, Palette> = {
   dark: {
     track: colors.bgSubtle,
-    fill: colors.actionPrimary,
     label: colors.textSubtle,
     percent: colors.textEmphasis,
   },
   light: {
     track: "rgba(255,255,255,0.18)",
-    fill: colors.textInverted,
     label: "rgba(255,255,255,0.85)",
     percent: colors.textInverted,
   },
@@ -111,8 +109,10 @@ export function RestoreProgress({
   isRTL = false,
   showPercent = true,
 }: Props) {
+  const primary = usePrimary();
   const reducedMotion = useSheetMotionPreference();
   const palette = PALETTES[tone];
+  const fillColor = tone === "dark" ? primary.color : colors.textInverted;
   const determinate = typeof fraction === "number";
   const target = determinate ? clamp01(fraction as number) : 0;
 
@@ -188,7 +188,7 @@ export function RestoreProgress({
             style={[
               styles.fill,
               {
-                backgroundColor: palette.fill,
+                backgroundColor: fillColor,
                 width: fill.interpolate({ inputRange: [0, 1], outputRange: ["0%", "100%"] }),
               },
             ]}
@@ -199,7 +199,7 @@ export function RestoreProgress({
               styles.fill,
               styles.segment,
               {
-                backgroundColor: palette.fill,
+                backgroundColor: fillColor,
                 width: segmentWidth,
                 transform: [
                   {

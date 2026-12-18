@@ -8,6 +8,7 @@ import { ScreenHeader } from "../../../components/SettingsScreen";
 import { assignCustomerGroups } from "../../../lib/customer-groups";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe } from "../../../lib/db-tx";
 import { colors } from "../../../lib/colors";
+import { usePrimary } from "../../../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../../../lib/direction";
 import { RoleGateRejectionError } from "../../../lib/event-log";
 import { fonts } from "../../../lib/fonts";
@@ -17,6 +18,7 @@ import { useActiveVaultWriteCaps } from "../../../lib/use-vault-role";
 import { icon } from "../../../lib/tokens";
 
 export default function PersonGroupScreen() {
+  const primary = usePrimary();
   const router = useRouter(),
     isRTL = useIsRTL(),
     params = useLocalSearchParams<{ id: string; vaultId?: string }>();
@@ -145,7 +147,7 @@ export default function PersonGroupScreen() {
                 <Ionicons
                   name="checkmark"
                   size={icon.row}
-                  color={!canManage || busy ? colors.textMuted : colors.actionPrimary}
+                  color={!canManage || busy ? colors.textMuted : primary.color}
                 />
               ) : null}
             </Pressable>
@@ -172,7 +174,7 @@ export default function PersonGroupScreen() {
             accessibilityLabel={t("common.done")}
             disabled={busy || !state.loaded || state.failed}
             onPress={() => void save()}
-            style={[styles.save, busy && { opacity: 0.6 }]}
+            style={[styles.save, primary.fill, busy && { opacity: 0.6 }]}
           >
             <Text style={styles.saveLabel}>{t("common.done")}</Text>
           </Pressable>
@@ -203,7 +205,6 @@ const styles = StyleSheet.create({
   manage: { marginTop: 24 },
   error: { fontFamily: fonts.sansRegular, fontSize: 13, color: colors.danger },
   save: {
-    backgroundColor: colors.actionPrimary,
     borderRadius: 12,
     minHeight: 48,
     justifyContent: "center",

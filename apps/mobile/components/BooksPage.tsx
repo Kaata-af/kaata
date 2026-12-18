@@ -14,12 +14,14 @@ import { TransactionSection } from "../app/transactions";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { cashCopy } from "../lib/cash-copy";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
 import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { useTransactions } from "../lib/transactions";
 import { CashBookPage } from "./CashBookPage";
+import type { DockScroll } from "./HomeTabBar";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 
 const books = ["cash", "bills", "transactions"] as const;
@@ -31,11 +33,14 @@ const reversed = [...books].reverse();
 export function BooksPage({
   header,
   bottomClearance,
+  dockScroll,
 }: {
   header: ReactNode;
   bottomClearance: number;
+  dockScroll?: DockScroll;
 }) {
   const book = useTransactions();
+  const primary = usePrimary();
   const reduced = useSheetMotionPreference();
   const rtl = useIsRTL();
   const locale = getLocale();
@@ -101,7 +106,7 @@ export function BooksPage({
               style={({ pressed }) => [
                 s.tab,
                 key === "transactions" && s.wide,
-                selected && s.active,
+                selected && { borderBottomColor: primary.color },
                 pressed && s.pressed,
               ]}
             >
@@ -153,7 +158,12 @@ export function BooksPage({
       >
         {pages.map((key) => {
           const hidden = key !== active;
-          const props = { book, bottomClearance, onEditorChange: hidden ? undefined : setEditing };
+          const props = {
+            book,
+            bottomClearance,
+            dockScroll: hidden ? undefined : dockScroll,
+            onEditorChange: hidden ? undefined : setEditing,
+          };
           return (
             <View
               key={key}
@@ -196,7 +206,6 @@ const s = StyleSheet.create({
     borderBottomColor: "transparent",
   },
   wide: { flex: 1.7 },
-  active: { borderBottomColor: colors.actionPrimary },
   label: { ...typography.bodySm, color: colors.textSubtle, textAlign: "center" },
   selected: { ...typography.labelBold, color: colors.textEmphasis },
   pressed: { opacity: 0.6 },

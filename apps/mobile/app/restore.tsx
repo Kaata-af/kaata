@@ -48,6 +48,7 @@ import { ScreenHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
 import { signOut } from "../lib/auth";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { t } from "../lib/i18n";
@@ -58,6 +59,7 @@ import { icon, radius, typography } from "../lib/tokens";
 type Phase = { kind: "confirm" } | { kind: "restoring" };
 
 export default function RestoreScreen() {
+  const primary = usePrimary();
   const router = useRouter();
   const isRTL = useIsRTL();
   const toast = useToast();
@@ -227,7 +229,12 @@ export default function RestoreScreen() {
             accessibilityRole="button"
             accessibilityLabel={t("restore.confirm.cta")}
             accessibilityHint={t("restore.confirm.body")}
-            style={({ pressed }) => [styles.cta, styles.ctaPrimary, pressed && { opacity: 0.85 }]}
+            style={({ pressed }) => [
+              styles.cta,
+              styles.ctaPrimary,
+              primary.solid,
+              pressed && { opacity: 0.85 },
+            ]}
           >
             <Text style={[styles.ctaLabel, styles.ctaLabelPrimary, textDir(isRTL)]}>
               {t("restore.confirm.cta")}
@@ -289,8 +296,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   ctaPrimary: {
-    backgroundColor: colors.actionPrimary,
-    borderColor: colors.actionPrimary,
     ...Platform.select({
       ios: {
         shadowColor: "#000",

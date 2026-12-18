@@ -54,6 +54,8 @@ import { InventoryPage } from "../components/InventoryPage";
 import {
   HomeNotificationButton,
   HomeTabBar,
+  useHomeTabMotion,
+  type DockScroll,
   homeTabClearance,
   homeTabCopy,
   type HomeTab,
@@ -174,6 +176,7 @@ import { getLocale, t } from "../lib/i18n";
 import { useTransactionAccess } from "../lib/transactions";
 import { transferCopy } from "../lib/transfer-copy";
 import { hasGold, refreshPro, usePro } from "../lib/pro";
+import { usePrimary } from "../lib/primary-theme";
 import { proCopy } from "../lib/pro-copy";
 import { icon, TOUCH_MIN, typography } from "../lib/tokens";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
@@ -261,6 +264,8 @@ export default function HomeScreen() {
 
   const selectedCurrency = useCurrency();
   const gold = usePro();
+  const primary = usePrimary();
+  const tabMotion = useHomeTabMotion();
   const [self, setSelf] = useState<Self | null>(null);
   const [summarySnapshot, setSummarySnapshot] = useState<{
     vaultId: string | null;
@@ -1914,10 +1919,7 @@ export default function HomeScreen() {
         setFilterAnchor(null);
         if (expanded) dismissKeyboard();
       }}
-      style={[
-        styles.filterButton,
-        (filtersExpanded || listCustomized) && styles.filterButtonActive,
-      ]}
+      style={[styles.filterButton, (filtersExpanded || listCustomized) && primary.solid]}
     >
       <Ionicons
         name="options-outline"
@@ -2610,10 +2612,15 @@ export default function HomeScreen() {
                 (tab === "transactions" && canAccessTransactions === null) ? (
                 <ActivityIndicator color={colors.textDefault} style={styles.body} />
               ) : tab === "profile" ? (
-                <ProfileSettingsSheet {...profileProps} header={pageHeading(labels.profile)} />
+                <ProfileSettingsSheet
+                  {...profileProps}
+                  header={pageHeading(labels.profile)}
+                  dockScroll={tabMotion.dockScroll}
+                />
               ) : tab === "transactions" ? (
                 showTransactions ? (
                   <BooksPage
+                    dockScroll={tabMotion.dockScroll}
                     header={pageHeading(t("books.title"))}
                     key={summaryScopeKey}
                     bottomClearance={bottomClearance}
@@ -2622,6 +2629,7 @@ export default function HomeScreen() {
               ) : tab === "dashboard" ? (
                 fullBook ? (
                   <DashboardPage
+                    dockScroll={tabMotion.dockScroll}
                     embedded
                     header={pageHeading(labels.dashboard)}
                     onSelectKaata={(id) => {
@@ -2633,6 +2641,7 @@ export default function HomeScreen() {
                 ) : null
               ) : tab === "inventory" && fullBook ? (
                 <InventoryPage
+                  dockScroll={tabMotion.dockScroll}
                   key={summaryScopeKey}
                   header={pageHeading(labels.inventory)}
                   bottomClearance={bottomClearance}
@@ -2866,6 +2875,7 @@ export default function HomeScreen() {
                           accessibilityRole="button"
                           style={({ pressed }) => [
                             styles.loadErrorRetry,
+                            primary.fill,
                             pressed && { opacity: 0.85 },
                           ]}
                         >
@@ -3054,6 +3064,7 @@ export default function HomeScreen() {
                         refreshControl={refreshControl}
                         scrollScope={homeScrollScope}
                         initialScrollY={homeScrollPosition.offset}
+                        dockScroll={searching ? undefined : tabMotion.dockScroll}
                         onScrollOffset={(offset) => {
                           homeScrollPosition.offset = offset;
                         }}
@@ -3109,6 +3120,7 @@ export default function HomeScreen() {
               style={[styles.tabDock, { left: insets.left, right: insets.right }]}
             >
               <HomeTabBar
+                motion={tabMotion}
                 active={tab}
                 scope={homeRequest}
                 picture={sessionUser?.picture_url}
@@ -3158,7 +3170,7 @@ export default function HomeScreen() {
             accessibilityState={{ expanded: true, selected: listCustomized, disabled }}
             disabled={disabled}
             onPress={onPress}
-            style={[styles.filterButton, styles.filterButtonActive, styles.filterCloseToggle]}
+            style={[styles.filterButton, primary.solid, styles.filterCloseToggle]}
           >
             <Ionicons name="options-outline" size={icon.row} color={colors.textInverted} />
           </Pressable>
@@ -3492,6 +3504,7 @@ function HomePage(
       summary: React.ReactNode;
       scrollScope: string;
       initialScrollY: number;
+      dockScroll?: DockScroll;
       onScrollOffset: (offset: number) => void;
       direction: CustomerBalanceFilter;
       directionSwipeEnabled: boolean;
@@ -3592,11 +3605,16 @@ function HomePage(
           stickyHeaderIndices={[1]}
           onLayout={() => checkVisibility.current?.()}
           onContentSizeChange={() => checkVisibility.current?.()}
+          onScrollBeginDrag={props.dockScroll?.onScrollBeginDrag}
+          onScrollEndDrag={props.dockScroll?.onScrollEndDrag}
           onScroll={(event) => {
-            if (props.active) props.onScrollOffset(Math.max(0, event.nativeEvent.contentOffset.y));
+            if (props.active) {
+              props.onScrollOffset(Math.max(0, event.nativeEvent.contentOffset.y));
+              props.dockScroll?.onScroll(event);
+            }
             checkVisibility.current?.();
           }}
-          scrollEventThrottle={64}
+          scrollEventThrottle={props.dockScroll?.scrollEventThrottle ?? 64}
           keyboardShouldPersistTaps="always"
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           contentContainerStyle={{
@@ -3847,7 +3865,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     paddingVertical: 12,
     borderRadius: 8,
-    backgroundColor: colors.actionPrimary,
   },
   loadErrorRetryText: {
     fontSize: 14,
@@ -3903,7 +3920,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: colors.bgDefault,
   },
-  filterButtonActive: { backgroundColor: colors.actionPrimary, borderColor: colors.actionPrimary },
   filterCloseToggle: { width: "100%", height: "100%" },
   resultsHeading: {
     marginTop: 4,

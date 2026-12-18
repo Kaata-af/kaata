@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import {
@@ -26,6 +27,7 @@ export function TransactionDates({
   value: TransactionPeriod;
   onChange: (period: TransactionPeriod) => void;
 }) {
+  const primary = usePrimary();
   const rtl = useIsRTL();
   const calendar = useCalendar();
   const [open, setOpen] = useState(false);
@@ -49,7 +51,7 @@ export function TransactionDates({
             key={p}
             accessibilityRole="button"
             accessibilityState={{ selected: value === p }}
-            style={[s.preset, value === p && s.active]}
+            style={[s.preset, value === p && primary.fill]}
             onPress={() => onChange(p)}
           >
             <Text style={[s.option, value === p && s.selected]}>{t(`person.date.${p}`)}</Text>
@@ -59,7 +61,7 @@ export function TransactionDates({
           accessibilityRole="button"
           accessibilityLabel={t("person.date.custom")}
           accessibilityState={{ selected: custom }}
-          style={[s.icon, custom && s.active]}
+          style={[s.icon, custom && primary.fill]}
           onPress={showPicker}
         >
           <Ionicons
@@ -135,7 +137,6 @@ const s = StyleSheet.create({
     justifyContent: "center",
     borderRadius: radius.sm,
   },
-  active: { backgroundColor: colors.actionPrimary },
   selected: { color: colors.textInverted },
   icon: {
     minWidth: TOUCH_MIN,

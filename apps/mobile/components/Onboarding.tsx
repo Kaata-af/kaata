@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import type { ReactNode } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { t } from "../lib/i18n";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
@@ -91,6 +92,7 @@ export function OnboardingAction({
   disabled?: boolean;
   variant?: "primary" | "outline" | "ghost";
 }) {
+  const primary = usePrimary();
   const isRTL = useIsRTL();
   const inactive = loading || disabled;
   const foreground = variant === "primary" ? colors.textInverted : colors.textEmphasis;
@@ -103,7 +105,7 @@ export function OnboardingAction({
       accessibilityState={{ disabled: inactive, busy: loading }}
       style={({ pressed }) => [
         styles.action,
-        variant === "primary" ? styles.primary : variant === "outline" ? styles.outline : null,
+        variant === "primary" ? primary.fill : variant === "outline" ? styles.outline : null,
         pressed && (variant === "primary" ? styles.pressedPrimary : styles.pressed),
         inactive && styles.disabled,
       ]}
@@ -174,7 +176,6 @@ const styles = StyleSheet.create({
     borderColor: "transparent",
     borderRadius: radius.md,
   },
-  primary: { backgroundColor: colors.actionPrimary },
   outline: { backgroundColor: colors.bgDefault, borderColor: colors.borderDefault },
   actionLabel: { ...typography.labelBold, textAlign: "center" },
   spinner: { position: "absolute" },

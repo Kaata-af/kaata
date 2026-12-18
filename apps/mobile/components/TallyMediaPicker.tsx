@@ -24,6 +24,7 @@ import { GoldFeatureButton } from "./GoldFeatureButton";
 import { ProtectedModal as Modal } from "./ProtectedModal";
 import { getAppLockPrivacy } from "../lib/app-lock-privacy";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import type { MediaDraft } from "../lib/tally-media";
@@ -104,7 +105,7 @@ function Action({
   label,
   onPress,
   disabled,
-  primary,
+  primary: isPrimary,
   tile,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
@@ -114,6 +115,7 @@ function Action({
   primary?: boolean;
   tile?: boolean;
 }) {
+  const primary = usePrimary();
   const rtl = useIsRTL();
   return (
     <Pressable
@@ -124,12 +126,18 @@ function Action({
       style={({ pressed }) => [
         s.action,
         tile ? s.tile : rowDir(rtl),
-        primary && s.primary,
+        isPrimary && primary.fill,
         (pressed || disabled) && s.dim,
       ]}
     >
-      <Ionicons name={icon} size={18} color={primary ? colors.textInverted : colors.textDefault} />
-      <Text style={[s.label, textDir(rtl), tile && s.center, primary && s.inverted]}>{label}</Text>
+      <Ionicons
+        name={icon}
+        size={18}
+        color={isPrimary ? colors.textInverted : colors.textDefault}
+      />
+      <Text style={[s.label, textDir(rtl), tile && s.center, isPrimary && s.inverted]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -883,7 +891,6 @@ const s = StyleSheet.create({
     backgroundColor: colors.bgMuted,
   },
   dim: { opacity: 0.5 },
-  primary: { backgroundColor: colors.actionPrimary },
   inverted: { color: colors.textInverted },
   label: { ...typography.bodySm, color: colors.textDefault, flexShrink: 1 },
   hint: { ...typography.hint, color: colors.textSubtle },

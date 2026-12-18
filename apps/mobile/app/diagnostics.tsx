@@ -40,6 +40,7 @@ import { tExtra } from "../lib/mobile-copy";
 import { t } from "../lib/i18n";
 import { useToast } from "../components/Toast";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { buildDiagnosticsReport } from "../lib/diagnostics-report";
 import { compactDiagnosticsForSms } from "../lib/diagnostics-sms";
 import { fonts, monoLineHeight, sansLineHeight } from "../lib/fonts";
@@ -87,6 +88,7 @@ function mb(kb: number | null | undefined): string {
 }
 
 export default function DiagnosticsScreen() {
+  const primary = usePrimary();
   const router = useRouter();
   const toast = useToast();
   const isRTL = useIsRTL();
@@ -328,7 +330,7 @@ export default function DiagnosticsScreen() {
             accessibilityRole="button"
             accessibilityLabel={t("diagnostics.copyReport")}
             accessibilityState={{ disabled: reportBusy, busy: copyingReport }}
-            style={[styles.copyReport, reportBusy && { opacity: 0.6 }]}
+            style={[styles.copyReport, primary.fill, reportBusy && { opacity: 0.6 }]}
             onPress={onCopyReport}
             disabled={reportBusy}
           >
@@ -497,7 +499,7 @@ export default function DiagnosticsScreen() {
         )}
         ---- end PARKED memory slope ---- */}
 
-        <Pressable style={styles.refresh} onPress={() => void load()}>
+        <Pressable style={[styles.refresh, primary.fill]} onPress={() => void load()}>
           <Text style={styles.refreshText}>{t("diagnostics.refresh")}</Text>
         </Pressable>
 
@@ -551,7 +553,6 @@ const styles = StyleSheet.create({
     minHeight: TOUCH_MIN,
     justifyContent: "center",
     borderRadius: radius.sm,
-    backgroundColor: colors.actionPrimary,
   },
   copyReportText: { color: colors.textInverted, fontSize: 14, fontFamily: fonts.sansSemi },
   shareReport: {
@@ -649,7 +650,6 @@ const styles = StyleSheet.create({
     minHeight: TOUCH_MIN,
     justifyContent: "center",
     borderRadius: radius.sm,
-    backgroundColor: colors.actionPrimary,
   },
   refreshText: { color: colors.textInverted, fontSize: 14, fontFamily: fonts.sansSemi },
   dangerBtn: {

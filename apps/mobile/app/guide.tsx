@@ -5,6 +5,7 @@ import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-na
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { t } from "../lib/i18n";
 import { radius, space, typography } from "../lib/tokens";
@@ -36,6 +37,7 @@ const sections = [
 type Topic = (typeof sections)[number]["topics"][number][0];
 
 export default function GuideScreen() {
+  const primary = usePrimary();
   const router = useRouter();
   const isRTL = useIsRTL();
   const row = rowDir(isRTL);
@@ -73,7 +75,7 @@ export default function GuideScreen() {
           onPress={watchVideo}
           style={({ pressed }) => [styles.video, row, pressed && styles.pressed]}
         >
-          <View style={styles.play}>
+          <View style={[styles.play, primary.fill]}>
             <Ionicons name="play" color={colors.textInverted} size={22} />
           </View>
           <View style={styles.videoText}>
@@ -156,7 +158,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingLeft: 2,
-    backgroundColor: colors.actionPrimary,
   },
   videoText: { flex: 1, gap: space.xs },
   videoTitle: { ...typography.title, color: colors.textEmphasis },

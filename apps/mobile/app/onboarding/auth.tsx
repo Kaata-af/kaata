@@ -48,6 +48,7 @@ import {
 import { queueCrashReport } from "../../lib/crash-report";
 import { connectionFailureText } from "../../lib/account-rules";
 import { colors } from "../../lib/colors";
+import { usePrimary } from "../../lib/primary-theme";
 import { getAppMeta, getLocalSelf, setAppMeta } from "../../lib/db";
 import { getActiveVaultIdSyncMaybe, setActiveVaultId } from "../../lib/db-tx";
 import { applyVaultCurrency } from "../../lib/currency";
@@ -173,6 +174,7 @@ export function AuthScreen({
   /** Profile selected before the signed-out viewer opened sign-in. */
   profileAccountId?: string;
 }) {
+  const primary = usePrimary();
   const router = useRouter();
   const isFocused = useIsFocused();
   const isRTL = useIsRTL();
@@ -812,7 +814,7 @@ export function AuthScreen({
                 onCanStepBackChange={setEmailCanGoBack}
               />
             ) : (
-              <ActivityIndicator color={colors.actionPrimary} />
+              <ActivityIndicator color={primary.color} />
             )
           ) : (
             providerChoices

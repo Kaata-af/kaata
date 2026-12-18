@@ -30,6 +30,7 @@ import {
   type SessionSnapshot,
 } from "../../lib/auth";
 import { colors } from "../../lib/colors";
+import { usePrimary } from "../../lib/primary-theme";
 import { customRolePresetName, customRoleText as copy, visibilitySummary } from "../../lib/custom-role-copy";
 import {
   getActiveVaultIdSyncMaybe,
@@ -97,6 +98,7 @@ function failureCopy(error: unknown): string {
 }
 
 export default function VaultCustomRolesScreen() {
+  const primary = usePrimary();
   const router = useRouter();
   const rtl = useIsRTL();
   const toast = useToast();
@@ -392,7 +394,7 @@ export default function VaultCustomRolesScreen() {
                           if (next.own_entries_only) next.hide_totals = true;
                           setDraft({ ...draft, visibility: next });
                         }}
-                        trackColor={{ false: colors.borderDefault, true: colors.actionPrimary }}
+                        trackColor={{ false: colors.borderDefault, true: primary.color }}
                       />
                     </View>
                   ))}
@@ -427,7 +429,7 @@ export default function VaultCustomRolesScreen() {
                             })
                           }
                           value={draft.permissions.includes(permission)}
-                          trackColor={{ false: colors.borderDefault, true: colors.actionPrimary }}
+                          trackColor={{ false: colors.borderDefault, true: primary.color }}
                         />
                       </View>
                     ))}

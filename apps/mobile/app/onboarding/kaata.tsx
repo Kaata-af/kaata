@@ -24,6 +24,7 @@ import {
 import { EnabledCurrenciesSheet } from "../../components/EnabledCurrenciesSheet";
 import { getSessionJWT, updateAccountPhone } from "../../lib/auth";
 import { colors } from "../../lib/colors";
+import { usePrimary } from "../../lib/primary-theme";
 import { currencyNeedsPrecisionHint, getCurrencyLabel } from "../../lib/currency";
 import { useInitialCurrencies } from "../../lib/use-initial-currencies";
 import { createSelfProfile, getAppMeta, setAppMeta } from "../../lib/db";
@@ -54,6 +55,7 @@ import { useOnboardingKeyboardScroll } from "../../lib/use-onboarding-keyboard-s
 const NAME_MAX = 50;
 
 export default function OnboardingKaataScreen() {
+  const primary = usePrimary();
   const router = useRouter();
   const isRTL = useIsRTL();
 
@@ -312,6 +314,7 @@ export default function OnboardingKaataScreen() {
                     styles.choice,
                     rowDir(isRTL),
                     checked && styles.choiceChecked,
+                    checked && primary.border,
                     pressed && styles.pressed,
                     busy && styles.disabled,
                   ]}
@@ -319,7 +322,7 @@ export default function OnboardingKaataScreen() {
                   <Ionicons
                     name={checked ? "radio-button-on" : "radio-button-off"}
                     size={20}
-                    color={checked ? colors.actionPrimary : colors.textSubtle}
+                    color={checked ? primary.color : colors.textSubtle}
                   />
                   <Text style={[styles.choiceLabel, textDir(isRTL)]}>{label}</Text>
                 </Pressable>
@@ -430,7 +433,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
   },
-  choiceChecked: { borderColor: colors.actionPrimary, backgroundColor: colors.bgMuted },
+  choiceChecked: { backgroundColor: colors.bgMuted },
   choiceLabel: { ...typography.label, color: colors.textEmphasis, flexShrink: 1 },
   personalPreview: { marginBottom: 20 },
   personalName: { ...typography.body, color: colors.textEmphasis },

@@ -21,6 +21,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View, type Insets } fro
 import type { ComponentProps } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { icon as iconSize, lift, radius, TOUCH_MIN, typography } from "../lib/tokens";
 
 /**
@@ -37,11 +38,6 @@ import { icon as iconSize, lift, radius, TOUCH_MIN, typography } from "../lib/to
  *  - danger    — filled danger. Destructive confirmation only.
  */
 const buttonColors = {
-  primary: {
-    backgroundColor: colors.actionPrimary,
-    borderColor: "transparent",
-    ink: colors.textInverted,
-  },
   secondary: {
     backgroundColor: colors.bgDefault,
     borderColor: colors.borderDefault,
@@ -68,7 +64,7 @@ const buttonColors = {
     ink: colors.textInverted,
   },
 };
-type Variant = keyof typeof buttonColors;
+type Variant = "primary" | keyof typeof buttonColors;
 
 /**
  * Geometry.
@@ -115,9 +111,13 @@ export function Button(props: {
    */
   hitSlop?: Insets;
 }) {
+  const primary = usePrimary();
   const { label, onPress, variant = "primary", size = "md", disabled, loading, fullWidth } = props;
 
-  const { backgroundColor, borderColor, ink } = buttonColors[variant];
+  const { backgroundColor, borderColor, ink } =
+    variant === "primary"
+      ? { ...primary.fill, borderColor: "transparent", ink: colors.textInverted }
+      : buttonColors[variant];
 
   // Only filled buttons lift. A lifted outline button reads as a mistake, and
   // a shadow under a transparent surface shows through the border.

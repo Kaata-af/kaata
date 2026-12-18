@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { StyleSheet, View } from "react-native";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 
 /** The containing row owns the checkbox role, label and checked state. */
 export function SelectionMark({
@@ -10,13 +11,14 @@ export function SelectionMark({
   selected: boolean;
   disabled?: boolean;
 }) {
+  const primary = usePrimary();
   return (
     <View
       pointerEvents="none"
       accessible={false}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[styles.mark, selected && styles.selected, disabled && styles.disabled]}
+      style={[styles.mark, selected && primary.solid, disabled && styles.disabled]}
     >
       {selected ? (
         <Ionicons
@@ -41,10 +43,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
-  },
-  selected: {
-    borderColor: colors.actionPrimary,
-    backgroundColor: colors.actionPrimary,
   },
   disabled: { borderColor: colors.borderDefault, backgroundColor: colors.bgSubtle },
 });

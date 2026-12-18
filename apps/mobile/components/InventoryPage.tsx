@@ -19,6 +19,7 @@ import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EmptyState } from "./EmptyState";
 import { FormField, LTR_INPUT } from "./FormField";
+import type { DockScroll } from "./HomeTabBar";
 import { SamplePack, StockArtwork } from "./InventoryArtwork";
 import { InventoryReport } from "./InventoryReport";
 import { InventoryTrade } from "./InventoryTrade";
@@ -42,6 +43,7 @@ import { billNumber } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
@@ -87,7 +89,7 @@ function statusText(status: InventoryRow["status"], online: boolean) {
   return status === "pending" && !online ? tx.local : tx[status];
 }
 
-type InventoryPageProps = { header: ReactNode; bottomClearance: number };
+type InventoryPageProps = { header: ReactNode; bottomClearance: number; dockScroll?: DockScroll };
 
 export function InventoryPage(props: InventoryPageProps) {
   const gold = usePro();
@@ -115,6 +117,7 @@ function LiveInventory(props: InventoryPageProps) {
 function InventoryBook({
   header,
   bottomClearance,
+  dockScroll,
   inventory,
 }: InventoryPageProps & { inventory?: Inventory }) {
   const rtl = useIsRTL();
@@ -143,6 +146,7 @@ function InventoryBook({
               key={inventory?.vaultId ?? "preview"}
               inventory={inventory}
               bottomClearance={bottomClearance}
+              dockScroll={dockScroll}
             />
           </View>
         </SearchKeyboardFrame>
@@ -156,11 +160,14 @@ function InventoryBook({
 function Catalog({
   inventory,
   bottomClearance,
+  dockScroll,
 }: {
   inventory?: Inventory;
   bottomClearance: number;
+  dockScroll?: DockScroll;
 }) {
   const locale = getLocale();
+  const primary = usePrimary();
   const preview = inventoryPreviewCopy[locale];
   const { products, movements } = useMemo(
     () => inventory ?? inventoryPreview(locale),
@@ -421,7 +428,7 @@ function Catalog({
                   local.summary,
                   rowDir(rtl),
                   fontScale > 1.3 ? local.wide : s.grow,
-                  filter === key && local.highlight,
+                  filter === key && primary.fill,
                   pressed && s.pressed,
                 ]}
               >
@@ -462,7 +469,7 @@ function Catalog({
                 Keyboard.dismiss();
                 setSorting(!sorting);
               }}
-              style={[local.sort, (sorting || order !== "nameAsc") && local.highlight]}
+              style={[local.sort, (sorting || order !== "nameAsc") && primary.fill]}
             >
               <Ionicons
                 name="swap-vertical"
@@ -483,7 +490,7 @@ function Catalog({
                     setSorting(false);
                     focusList();
                   }}
-                  style={[local.order, order === key && local.highlight]}
+                  style={[local.order, order === key && primary.fill]}
                 >
                   <Text style={[local.filterText, order === key && local.chosen]}>{copy[key]}</Text>
                 </Pressable>
@@ -517,6 +524,7 @@ function Catalog({
   return (
     <>
       <FlatList
+        {...dockScroll}
         ref={list}
         data={visible}
         keyExtractor={(item) => item.id}
@@ -1352,7 +1360,7 @@ const local = StyleSheet.create({
   stack: { gap: space.md },
   valuation: {
     alignItems: "center",
-    backgroundColor: "#1E1D1B",
+    backgroundColor: colors.goldBlack,
     borderRadius: 20,
     paddingHorizontal: space.lg,
     paddingVertical: space.md,
@@ -1426,7 +1434,6 @@ const local = StyleSheet.create({
     borderRadius: radius.md - 2,
   },
   filterText: { ...typography.bodySm, color: colors.textDefault, flexShrink: 1 },
-  highlight: { backgroundColor: colors.actionPrimary },
   chosen: { color: colors.textInverted },
   count: { ...typography.caption, color: colors.textSubtle },
   center: { textAlign: "center" },

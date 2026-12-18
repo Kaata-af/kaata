@@ -23,6 +23,7 @@ import {
   fetchAccountDevices,
 } from "../lib/auth";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { getSessionAccountIdSync, onAccountIdentityChanged } from "../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatRelative, formatTimestamp } from "../lib/format";
@@ -85,6 +86,7 @@ function DeviceRow({
   expanded: boolean;
   onPress: () => void;
 }) {
+  const primary = usePrimary();
   const current = !device || device.current;
   const { name, info } = current ? localDevice() : otherDevice(device, rtl);
   const glyph =
@@ -121,7 +123,7 @@ function DeviceRow({
         onPress={onPress}
         style={({ pressed }) => [styles.row, rowDir(rtl), pressed && styles.pressed]}
       >
-        <View style={[styles.badge, current && styles.currentBadge]}>
+        <View style={[styles.badge, current && primary.fill]}>
           <Ionicons
             name={glyph}
             size={icon.row}
@@ -331,7 +333,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: colors.bgSubtle,
   },
-  currentBadge: { backgroundColor: colors.actionPrimary },
   copy: { flex: 1, gap: 2 },
   name: { ...typography.labelBold, color: colors.textEmphasis },
   secondary: { ...typography.bodySm, color: colors.textSubtle },

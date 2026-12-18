@@ -10,6 +10,7 @@ import {
   useWindowDimensions,
   View,
   type PressableStateCallbackType,
+  type ScrollViewProps,
   type ViewInstance,
 } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -26,8 +27,10 @@ import { rowDir, useIsRTL } from "../lib/direction";
 import { fonts, monoLineHeight } from "../lib/fonts";
 import { getLocale } from "../lib/i18n";
 import { inventoryHomeCopy } from "../lib/inventory-copy";
+import { usePrimary } from "../lib/primary-theme";
 import { proCopy } from "../lib/pro-copy";
 import { TOUCH_MIN } from "../lib/tokens";
+import { GoldTabIcon } from "./GoldTabIcon";
 import { HomeProfileButton } from "./HomeProfileButton";
 import { KaataBookIcon } from "./KaataBookIcon";
 import { useSheetMotionPreference, useSheetTransparencyPreference } from "./SheetBackdrop";
@@ -71,6 +74,60 @@ const glyphs = {
   dashboard: ["stats-chart-outline", "stats-chart"],
 } as const;
 
+type ScrollHandler = NonNullable<ScrollViewProps["onScroll"]>;
+export type DockScroll = {
+  onScroll: ScrollHandler;
+  onScrollBeginDrag: ScrollHandler;
+  onScrollEndDrag: ScrollHandler;
+  scrollEventThrottle: number;
+};
+
+// Track travel from the most recent turning point, including slow drags.
+// Clamp the iOS rubber band at both ends. Restores, keyboard adjustments and
+// momentum after a tab press must not shrink the bar under the user's finger.
+function offset({ nativeEvent: e }: Parameters<ScrollHandler>[0]) {
+  const end = Math.max(0, e.contentSize.height - e.layoutMeasurement.height);
+  return Math.max(0, Math.min(end, e.contentOffset.y));
+}
+
+export function useHomeTabMotion() {
+  const minimized = useSharedValue(false);
+  return useMemo(() => {
+    let pivot: number | null = null;
+    let small = false;
+    const setSmall = (next: boolean) => {
+      if (small === next) return;
+      small = next;
+      minimized.value = next;
+    };
+    const expand = () => {
+      pivot = null;
+      setSmall(false);
+    };
+    const onScroll: ScrollHandler = (event) => {
+      if (pivot === null) return;
+      const y = offset(event);
+      pivot = small ? Math.max(pivot, y) : Math.min(pivot, y);
+      if (small ? y <= 2 || pivot - y >= 5 : y - pivot >= 16) {
+        setSmall(!small);
+        pivot = y;
+      }
+    };
+    const dockScroll: DockScroll = {
+      scrollEventThrottle: 32,
+      onScrollBeginDrag: (event) => {
+        pivot = offset(event);
+      },
+      onScroll,
+      onScrollEndDrag: (event) => {
+        onScroll(event);
+        pivot = null;
+      },
+    };
+    return { minimized, expand, dockScroll };
+  }, [minimized]);
+}
+
 type Props = {
   active: HomeTab;
   scope: number;
@@ -80,6 +137,7 @@ type Props = {
   picture?: string | null;
   profileName?: string | null;
   profileGold?: boolean;
+  motion: ReturnType<typeof useHomeTabMotion>;
   bottomInset?: number;
   blurTarget?: RefObject<ViewInstance | null>;
 };
@@ -90,13 +148,17 @@ const gutter = 20;
 const badgeHeight = 17;
 const badgeBorder = 1;
 const railHeight = pillHeight - 2 * inset;
+const goldSlot = 58;
 const dragSlop = 12;
 const spring = { stiffness: 440, damping: 36, mass: 0.8, overshootClamping: true };
 const useNativeGlass =
   Platform.OS === "ios" && isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
 
 export function homeTabClearance(bottomInset: number) {
-  return pillHeight + Math.max(bottomInset, 14);
+  // Android's inset is occupied by the system navigation area. Keep the
+  // floating gap above it for both gestures and three-button navigation.
+  const gap = 14;
+  return pillHeight + (Platform.OS === "android" ? bottomInset + gap : Math.max(bottomInset, gap));
 }
 
 export function HomeNotificationButton({
@@ -109,6 +171,7 @@ export function HomeNotificationButton({
   onPress: () => void;
 }) {
   const rtl = useIsRTL();
+  const primary = usePrimary();
   const label = homeTabCopy[getLocale()].notifications;
   const hasBadge = Number.isSafeInteger(count) && count > 0;
   return (
@@ -121,12 +184,12 @@ export function HomeNotificationButton({
       onPress={onPress}
       style={({ pressed }) => [s.bell, (pressed || disabled) && s.pressed]}
     >
-      <Ionicons name="notifications-outline" size={24} color={colors.actionPrimary} />
+      <Ionicons name="notifications-outline" size={24} color={primary.color} />
       {hasBadge && (
         <View
           pointerEvents="none"
           testID="home-notifications-badge"
-          style={[s.badge, rtl ? { left: 0 } : { right: 0 }]}
+          style={[s.badge, primary.fill, rtl ? { left: 0 } : { right: 0 }]}
         >
           <Text accessible={false} style={s.badgeText} numberOfLines={1} allowFontScaling={false}>
             {count > 99 ? "99+" : count}
@@ -137,8 +200,9 @@ export function HomeNotificationButton({
   );
 }
 
-function TabMaterial({ blurTarget }: Pick<Props, "blurTarget">) {
+function TabMaterial({ blurTarget, profileGold }: Pick<Props, "blurTarget" | "profileGold">) {
   const opaque = useSheetTransparencyPreference();
+  if (profileGold) return <View pointerEvents="none" style={[s.material, s.goldMaterial]} />;
   if (!opaque && useNativeGlass)
     return (
       <GlassView
@@ -167,7 +231,7 @@ function TabMaterial({ blurTarget }: Pick<Props, "blurTarget">) {
   );
 }
 
-/** The glass stays in place while the selected capsule slides behind the icons. */
+/** Keep the layout footprint stable while the floating pill changes size. */
 export function HomeTabBar({
   active,
   scope,
@@ -177,6 +241,7 @@ export function HomeTabBar({
   picture,
   profileName,
   profileGold,
+  motion,
   bottomInset = 0,
   blurTarget,
 }: Props) {
@@ -196,6 +261,13 @@ export function HomeTabBar({
   const index = activeIndex < 0 ? 0 : rtl ? visible.length - 1 - activeIndex : activeIndex;
   const [railWidth, setRailWidth] = useState(0);
   const itemWidth = railWidth / visible.length;
+  const { expand, minimized } = motion;
+  const smallScale = itemWidth ? Math.min(1, Math.max(0.9, TOUCH_MIN / itemWidth)) : 1;
+  const pillStyle = useAnimatedStyle(() => {
+    const scale = minimized.value ? smallScale : 1;
+    return { transform: [{ scale: reducedMotion ? scale : withSpring(scale, spring) }] };
+  });
+  useLayoutEffect(expand, [expand, active, scope, profileGold, showTransactions, showDashboard]);
   const lastSlot = visible.length - 1;
   const position = useSharedValue(index);
   const tracking = useSharedValue(false);
@@ -284,24 +356,44 @@ export function HomeTabBar({
       accessibilityRole="tablist"
       style={[s.dock, compact && s.compactDock, { height: homeTabClearance(bottomInset) }]}
     >
-      <View testID="home-tab-pill" style={[s.pill, compact && s.compactPill]}>
-        <TabMaterial blurTarget={blurTarget} />
+      <Animated.View
+        testID="home-tab-pill"
+        onTouchStart={expand}
+        style={[
+          s.pill,
+          compact && s.compactPill,
+          profileGold && { maxWidth: goldSlot * visible.length + 2 * inset },
+          pillStyle,
+        ]}
+      >
+        <TabMaterial blurTarget={blurTarget} profileGold={profileGold} />
         <GestureDetector gesture={slide}>
           <View
             collapsable={false}
             style={[s.rail, rowDir(rtl)]}
             onLayout={(e) => setRailWidth(e.nativeEvent.layout.width)}
           >
+            {profileGold && (
+              <View pointerEvents="none" style={s.slotBackgrounds}>
+                {visible.map((tab) => (
+                  <View key={tab} style={s.item}>
+                    <View style={s.goldSlot} />
+                  </View>
+                ))}
+              </View>
+            )}
             {railWidth > 0 && activeIndex >= 0 && (
               <Animated.View
                 pointerEvents="none"
                 testID="home-tab-selection"
                 style={[
                   s.indicator,
-                  s.selected,
+                  profileGold ? s.goldSelected : s.selected,
                   {
-                    left: highlightInset,
-                    width: itemWidth - 2 * highlightInset,
+                    left: profileGold ? Math.max(0, (itemWidth - railHeight) / 2) : highlightInset,
+                    width: profileGold
+                      ? Math.min(itemWidth, railHeight)
+                      : itemWidth - 2 * highlightInset,
                   },
                   indicator,
                 ]}
@@ -317,10 +409,13 @@ export function HomeTabBar({
                     ? labels[tab] + " · " + proCopy().title
                     : labels[tab],
                 "aria-selected": selected,
-                onPress: () => onSelect(tab),
+                onPress: () => {
+                  expand();
+                  onSelect(tab);
+                },
                 style: ({ pressed }: PressableStateCallbackType) => [
                   s.item,
-                  !railWidth && selected && s.selected,
+                  !railWidth && selected && !profileGold && s.selected,
                   pressed && s.pressed,
                 ],
               };
@@ -336,7 +431,9 @@ export function HomeTabBar({
                 );
               return (
                 <Pressable key={tab} {...button}>
-                  {tab === "home" ? (
+                  {profileGold ? (
+                    <GoldTabIcon tab={tab} selected={selected} />
+                  ) : tab === "home" ? (
                     <KaataBookIcon />
                   ) : (
                     <Ionicons
@@ -350,7 +447,7 @@ export function HomeTabBar({
             })}
           </View>
         </GestureDetector>
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -363,11 +460,21 @@ const s = StyleSheet.create({
     height: pillHeight,
     width: "100%",
     maxWidth: 460,
+    transformOrigin: "center bottom",
     borderRadius: pillHeight / 2,
     padding: inset,
     boxShadow: "0 3px 14px rgba(0,0,0,0.11), 0 0 1px rgba(0,0,0,0.16)",
   },
   material: { ...StyleSheet.absoluteFill, borderRadius: pillHeight / 2, overflow: "hidden" },
+  goldMaterial: { backgroundColor: colors.goldBlack },
+  slotBackgrounds: { ...StyleSheet.absoluteFill, flexDirection: "row" },
+  goldSlot: { width: 44, height: 44, borderRadius: 22, backgroundColor: "#292826" },
+  goldSelected: {
+    borderRadius: railHeight / 2,
+    backgroundColor: "#110F0B",
+    borderWidth: 1.5,
+    borderColor: "#E5B853",
+  },
   solid: {
     backgroundColor: colors.bgDefault,
     borderWidth: StyleSheet.hairlineWidth,
@@ -399,7 +506,6 @@ const s = StyleSheet.create({
     paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: colors.actionPrimary,
     borderWidth: badgeBorder,
     borderColor: colors.bgDefault,
   },

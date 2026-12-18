@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { standardPrimary } from "../primary-theme";
 
 type Node = { type: string; props: Record<string, any> };
 const jsx = (type: string, props: Record<string, any>): Node => ({ type, props });
@@ -199,6 +200,7 @@ const tokens = compile(readFileSync(require.resolve("../../lib/tokens"), "utf8")
   "./fonts": mocks["../lib/fonts"],
 });
 const RealButton = compile(readFileSync(require.resolve("../../components/Button"), "utf8"), {
+  "../lib/primary-theme": { usePrimary: () => standardPrimary },
   "../lib/tokens": tokens,
 }).Button;
 const pressableOf = (button: any) => RealButton(button?.props ?? {});

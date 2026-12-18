@@ -13,6 +13,7 @@ import { useSheetDrag } from "../lib/use-sheet-drag";
 import { Ionicons } from "@expo/vector-icons";
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import {
   SETTINGS_ROW_LABEL_FONT_SIZE,
   SETTINGS_ROW_MIN_HEIGHT,
@@ -48,6 +49,7 @@ export function OptionSheet(props: {
   onDismiss: () => void;
   isRTL: boolean;
 }) {
+  const primary = usePrimary();
   const { visible, title, options, selected, onSelect, onDismiss, isRTL } = props;
   const { rendered, opacity, position: translateY } = useOverlayAnimation(visible, SHEET_OFFSCREEN);
   const drag = useSheetDrag(visible, translateY, onDismiss);
@@ -113,7 +115,7 @@ export function OptionSheet(props: {
                       // icon.row (22) — the selection tick reads as a row-level
                       // mark, not a trailing chevron, so it takes the row size.
                       // Matches the identical tick in CountryPickerSheet.
-                      <Ionicons name="checkmark" size={icon.row} color={colors.actionPrimary} />
+                      <Ionicons name="checkmark" size={icon.row} color={primary.color} />
                     ) : null}
                   </Pressable>
                 );

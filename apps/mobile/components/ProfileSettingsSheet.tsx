@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, type ComponentProps, type ReactNode } from 
 import { Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import type { SessionUser } from "../lib/auth";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe } from "../lib/db-tx";
 import {
   SETTINGS_ROW_ICON_GAP,
@@ -17,6 +18,7 @@ import { fonts } from "../lib/fonts";
 import { SOLO_STORE_MODE } from "../constants/env";
 import { t } from "../lib/i18n";
 import { useMembersCount } from "../lib/use-vault-summary";
+import type { DockScroll } from "./HomeTabBar";
 import { ProfileIdentity, profileStyles } from "./ProfileIdentity";
 import { NavRow, SectionHeader } from "./SettingsScreen";
 
@@ -34,6 +36,7 @@ export type ProfileSettingsProps = {
   visible: boolean;
   focused: boolean;
   bottomClearance: number;
+  dockScroll?: DockScroll;
   localName?: string | null;
 
   // Identity
@@ -89,6 +92,7 @@ export type ProfileSettingsProps = {
 
 /** Home owns the safe area, navigation bar and live account actions. */
 export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: ReactNode }) {
+  const primary = usePrimary();
   const pro = usePro();
   const active = props.visible && props.focused;
   useEffect(() => {
@@ -175,7 +179,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
         onPress={chained(action)}
         style={({ pressed }) => [styles.shortcut, pressed && styles.shortcutPressed]}
       >
-        <Ionicons name={icon} size={24} color={colors.actionPrimary} />
+        <Ionicons name={icon} size={24} color={primary.color} />
         <Text style={styles.shortcutLabel}>{label}</Text>
       </Pressable>
     );
@@ -183,6 +187,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
 
   const content = (
     <ScrollView
+      {...props.dockScroll}
       style={profileStyles.scroll}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
@@ -297,7 +302,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
                   <NavRow
                     key={v.id}
                     icon={isActive ? "checkmark-circle" : "ellipse-outline"}
-                    iconColor={isActive ? colors.actionPrimary : colors.textMuted}
+                    iconColor={isActive ? primary.color : colors.textMuted}
                     label={v.name}
                     labelLines={0}
                     trailing={v.currency ? getCurrencySymbol(v.currency) : undefined}
@@ -367,7 +372,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
                 </Text>
               </View>
               <Switch
-                trackColor={{ true: colors.actionPrimary }}
+                trackColor={{ true: primary.color }}
                 value={props.shopModeEnabled}
                 onValueChange={(next) => {
                   if (current()) props.onToggleShopMode(next);

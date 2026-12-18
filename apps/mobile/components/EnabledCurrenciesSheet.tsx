@@ -20,6 +20,7 @@ import { SearchKeyboardFrame } from "./SearchKeyboardMotion";
 import { useOverlayAnimation } from "../lib/use-overlay-animation";
 import { useSheetDrag } from "../lib/use-sheet-drag";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { fonts } from "../lib/fonts";
 import { ltrIsolate, rowDir, textDir } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
@@ -40,6 +41,7 @@ const currencyKey = (option: CurrencyOption) => option.code;
 
 const CurrencyChoiceRow = memo(function CurrencyChoiceRow(props: {
   code: string;
+  primaryColor: string;
   label: string;
   checked: boolean;
   locked: boolean;
@@ -75,7 +77,7 @@ const CurrencyChoiceRow = memo(function CurrencyChoiceRow(props: {
             props.disabled
               ? colors.textMuted
               : props.checked
-                ? colors.actionPrimary
+                ? props.primaryColor
                 : colors.textSubtle
           }
         />
@@ -113,7 +115,7 @@ const CurrencyChoiceRow = memo(function CurrencyChoiceRow(props: {
               props.disabled || props.locked
                 ? colors.textMuted
                 : props.isDefault
-                  ? colors.actionPrimary
+                  ? props.primaryColor
                   : colors.textSubtle
             }
           />
@@ -138,6 +140,7 @@ export function EnabledCurrenciesSheet(props: {
   error?: string | null;
   isRTL: boolean;
 }) {
+  const primary = usePrimary();
   const [query, setQuery] = useState("");
   const gold = usePro();
   const hasGold = useRef(gold.active);
@@ -220,6 +223,7 @@ export function EnabledCurrenciesSheet(props: {
       return (
         <CurrencyChoiceRow
           code={item.code}
+          primaryColor={primary.color}
           label={locked && gold.ready ? item.label + " · " + proCopy().title : item.label}
           locked={locked}
           checked={checked}
@@ -235,6 +239,7 @@ export function EnabledCurrenciesSheet(props: {
     },
     [
       selectedCodes,
+      primary.color,
       gold.active,
       gold.ready,
       props.defaultCurrency,

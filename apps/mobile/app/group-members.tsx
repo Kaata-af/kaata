@@ -16,6 +16,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../components/Button";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { splitSearchQuery } from "../lib/contacts-merge";
 import { assignCustomerGroups } from "../lib/customer-groups";
 import { compareCustomerNames } from "../lib/customer-list";
@@ -37,6 +38,7 @@ import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
 // only owner/manager/editor tick. Ticks are saved on Done or on the way out,
 // like the customer's picker; a failed save lets the next Back discard.
 export default function GroupMembersScreen() {
+  const primary = usePrimary();
   const router = useRouter(),
     isRTL = useIsRTL();
   const locale = getLocale();
@@ -244,7 +246,7 @@ export default function GroupMembersScreen() {
                         <Ionicons
                           name={checked ? "checkbox" : "square-outline"}
                           size={icon.row}
-                          color={checked ? colors.actionPrimary : colors.textSubtle}
+                          color={checked ? primary.color : colors.textSubtle}
                         />
                       ) : null}
                     </Pressable>

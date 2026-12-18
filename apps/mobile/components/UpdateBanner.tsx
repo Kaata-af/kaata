@@ -2,6 +2,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { useToast } from "./Toast";
 import { useAppMeta } from "../lib/app-meta-context";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { setAppMeta } from "../lib/db";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
@@ -25,6 +26,7 @@ const CTA_HIT_SLOP = { top: 8, bottom: 8 } as const;
 export function UpdateBanner(props: {
   welcomeGuidance?: "add_customer" | "open_customer" | "empty_read_only";
 }) {
+  const primary = usePrimary();
   const { update, announcement, refresh } = useAppMeta();
   const isRTL = useIsRTL();
   const toast = useToast();
@@ -34,7 +36,7 @@ export function UpdateBanner(props: {
 
   if (update && updateUrl) {
     return (
-      <View style={[styles.banner, styles.bannerInverted, rowDir(isRTL)]}>
+      <View style={[styles.banner, primary.solid, rowDir(isRTL)]}>
         <View style={[styles.body, isRTL ? styles.bodyRTL : styles.bodyLTR]}>
           <Text style={[styles.title, textDir(isRTL), { color: colors.textInverted }]}>
             {t("updateBanner.title", { version: update.version })}
@@ -156,12 +158,6 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     borderRadius: radius.md, // 12, unchanged — now the token
     borderWidth: 1,
-  },
-  // Black like the app's other primary actions: the in-app UI is black, white
-  // and grey (#16), and this was the last Aubergine block on home (audit #12).
-  bannerInverted: {
-    backgroundColor: colors.actionPrimary,
-    borderColor: colors.actionPrimary,
   },
   bannerLight: {
     backgroundColor: colors.bgMuted,

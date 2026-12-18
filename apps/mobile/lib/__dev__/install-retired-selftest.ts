@@ -32,6 +32,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import ts from "typescript";
+import { standardPrimary } from "../primary-theme";
 
 type Auth = typeof import("../auth");
 type Api = typeof import("../api");
@@ -444,6 +445,7 @@ const screen = load<{ AuthScreen: (props: AuthScreenProps) => unknown }>(
       },
     },
     "../../lib/colors": { colors: {} },
+    "../../lib/primary-theme": { usePrimary: () => standardPrimary },
     "../../lib/db": {
       getAppMeta: async () => null,
       setAppMeta: async () => {},
@@ -610,6 +612,7 @@ const dialogModule = load<{
     View: "View",
   },
   "../lib/colors": { colors: {} },
+  "../lib/primary-theme": { usePrimary: () => standardPrimary },
   "../lib/blur": { SHEET_BLUR_METHOD: "none" },
   "../lib/direction": {
     rowDir: () => ({}),

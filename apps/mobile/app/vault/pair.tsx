@@ -19,6 +19,7 @@ import { Button } from "../../components/Button";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { useToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
+import { usePrimary } from "../../lib/primary-theme";
 import { getActiveVaultId, getInstallIdSync } from "../../lib/db-tx";
 import { getAppMeta, getDb, setAppMeta } from "../../lib/db";
 import { textDir, useIsRTL } from "../../lib/direction";
@@ -49,6 +50,7 @@ type VaultLite = {
 };
 
 export default function VaultPairScreen() {
+  const primary = usePrimary();
   const router = useRouter();
   const isRTL = useIsRTL();
   const toast = useToast();
@@ -411,13 +413,7 @@ export default function VaultPairScreen() {
                 style={[styles.roleChip, selected ? styles.roleChipSelected : null]}
               >
                 <View style={{ flex: 1 }}>
-                  <Text
-                    style={[
-                      styles.roleChipLabel,
-                      selected ? styles.roleChipLabelSelected : null,
-                      textDir(isRTL),
-                    ]}
-                  >
+                  <Text style={[styles.roleChipLabel, selected && primary.text, textDir(isRTL)]}>
                     {r === "owner"
                       ? t("vaultPair.role.owner")
                       : r === "editor"
@@ -630,7 +626,6 @@ const styles = StyleSheet.create({
     color: colors.textDefault,
     marginBottom: 4,
   },
-  roleChipLabelSelected: { color: colors.actionPrimary },
   roleChipBody: {
     fontSize: 12,
     fontFamily: fonts.sansRegular,

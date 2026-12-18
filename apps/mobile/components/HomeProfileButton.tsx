@@ -2,8 +2,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
 import { Image, Pressable, StyleSheet, type PressableProps } from "react-native";
 import { colors } from "../lib/colors";
+import { GoldTabIcon } from "./GoldTabIcon";
 import { InitialAvatar } from "./InitialAvatar";
-import { ProfileGoldRing } from "./ProfileGoldRing";
+import { goldHighlight, ProfileGoldRing } from "./ProfileGoldRing";
 
 const size = 32;
 
@@ -32,13 +33,26 @@ export function HomeProfileButton({
       style={s.photo}
     />
   ) : initial ? (
-    <InitialAvatar size={size} label={initial} backgroundColor={colors.borderDefault} />
+    <InitialAvatar
+      size={size}
+      label={initial}
+      backgroundColor={gold ? colors.goldBlack : colors.borderDefault}
+      color={gold ? goldHighlight : undefined}
+    />
+  ) : gold ? (
+    <GoldTabIcon tab="profile" selected={button["aria-selected"] === true} />
   ) : (
     <Ionicons name="person-circle-outline" size={size} color={colors.actionPrimary} />
   );
   return (
     <Pressable {...button}>
-      {gold ? <ProfileGoldRing size={size}>{avatar}</ProfileGoldRing> : avatar}
+      {gold ? (
+        <ProfileGoldRing size={size} backgroundColor={colors.goldBlack}>
+          {avatar}
+        </ProfileGoldRing>
+      ) : (
+        avatar
+      )}
     </Pressable>
   );
 }

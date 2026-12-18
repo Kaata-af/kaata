@@ -63,6 +63,7 @@ import { WhatsAppMessageEditor } from "../../components/WhatsAppMessageEditor";
 import { TOAST_LIFT, useToast, useToastOffset } from "../../components/Toast";
 import { loadRelationshipAttribution, type EntryAttribution } from "../../lib/attribution";
 import { colors } from "../../lib/colors";
+import { usePrimary } from "../../lib/primary-theme";
 import {
   getCurrentCurrencyCode,
   getCurrencyLabel,
@@ -491,6 +492,7 @@ function signedSharedAmount(amount: number): string {
 }
 
 export default function PersonDetailScreen() {
+  const primary = usePrimary();
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale > 1.3;
   const router = useRouter();
@@ -3355,9 +3357,9 @@ export default function PersonDetailScreen() {
                 style={({ pressed }) => [styles.headerShare, pressed && { opacity: 0.5 }]}
               >
                 {pinging ? (
-                  <ActivityIndicator size="small" color={colors.actionPrimary} />
+                  <ActivityIndicator size="small" color={primary.color} />
                 ) : (
-                  <Ionicons name="logo-whatsapp" size={icon.header} color={colors.actionPrimary} />
+                  <Ionicons name="logo-whatsapp" size={icon.header} color={primary.color} />
                 )}
               </Pressable>
             ) : null}
@@ -4003,6 +4005,7 @@ export default function PersonDetailScreen() {
                           hitSlop={{ top: 8, bottom: 8 }}
                           style={({ pressed }) => [
                             styles.pingNudgeSend,
+                            primary.fill,
                             pressed && { opacity: 0.7 },
                           ]}
                         >
@@ -5104,7 +5107,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: radius.sm,
-    backgroundColor: colors.actionPrimary,
   },
   pingNudgeSendText: { fontFamily: fonts.sansSemi, fontSize: 13, color: colors.textInverted },
   pingNudgeClose: { padding: 4 },

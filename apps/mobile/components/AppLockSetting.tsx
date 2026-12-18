@@ -19,6 +19,7 @@ import {
   useAppLock,
 } from "../lib/app-lock";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import {
   SETTINGS_DISABLED_OPACITY,
   SETTINGS_ROW_HINT_FONT_SIZE,
@@ -36,6 +37,7 @@ import { t } from "../lib/i18n";
 
 /** This phone's optional lock, independent of Kaata membership and role. */
 export function AppLockSetting() {
+  const primary = usePrimary();
   const rtl = useIsRTL();
   const focused = useIsFocused();
   const state = useAppLock();
@@ -219,7 +221,7 @@ export function AppLockSetting() {
           accessibilityHint={hint}
           accessibilityState={{ checked: state.enabled, disabled, busy: state.busy || pending }}
           onValueChange={change}
-          trackColor={{ false: colors.borderDefault, true: colors.actionPrimary }}
+          trackColor={{ false: colors.borderDefault, true: primary.color }}
           thumbColor={colors.bgDefault}
           style={disabled ? { opacity: SETTINGS_DISABLED_OPACITY } : undefined}
         />

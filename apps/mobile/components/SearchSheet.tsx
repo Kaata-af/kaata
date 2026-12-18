@@ -22,6 +22,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir } from "../lib/direction";
 import { t } from "../lib/i18n";
 import {
@@ -147,6 +148,7 @@ export function SearchSheet(props: SearchSheetProps) {
 
 /** Matches Add Customer's SafeAreaView, shared header and native keyboard layout. */
 export function SearchSheetContent(props: SearchSheetProps & { active?: boolean }) {
+  const primary = usePrimary();
   const input = useRef<TextInputInstance>(null);
   const latest = useRef(props);
   latest.current = props;
@@ -359,10 +361,7 @@ export function SearchSheetContent(props: SearchSheetProps & { active?: boolean 
                 expanded.current = !expanded.current;
                 setFiltersExpanded(expanded.current);
               }}
-              style={[
-                styles.filterButton,
-                (props.filtersActive || showFilters) && styles.filterActive,
-              ]}
+              style={[styles.filterButton, (props.filtersActive || showFilters) && primary.solid]}
             >
               <Ionicons
                 name="options-outline"
@@ -511,7 +510,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  filterActive: { backgroundColor: colors.actionPrimary, borderColor: colors.actionPrimary },
   clearRow: { alignItems: "flex-end", paddingHorizontal: 16 },
   summaryRow: {
     alignItems: "center",

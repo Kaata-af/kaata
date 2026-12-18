@@ -10,6 +10,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { getCurrentCurrencySymbol, getCurrencyLabel } from "../lib/currency";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatAmount } from "../lib/format";
@@ -52,6 +53,7 @@ export function SelectionToolbar({
   financialSummaries?: readonly CurrencySelectionSummary[];
   allSelected?: boolean;
 }) {
+  const primary = usePrimary();
   const isRTL = useIsRTL();
   const { height } = useWindowDimensions();
   const allSelected = allSelectedOverride ?? (total > 0 && count === total);
@@ -141,7 +143,7 @@ export function SelectionToolbar({
           <Ionicons name="close" size={20} color={colors.textEmphasis} />
         </Pressable>
         <View style={[styles.selection, rowDir(isRTL)]}>
-          {busy ? <ActivityIndicator size="small" color={colors.actionPrimary} /> : null}
+          {busy ? <ActivityIndicator size="small" color={primary.color} /> : null}
           <Text accessibilityLiveRegion="polite" style={[styles.count, textDir(isRTL)]}>
             {t("selection.count", { count })}
           </Text>

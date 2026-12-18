@@ -15,6 +15,7 @@ import { FlowComparison } from "../components/FlowComparison";
 import { Button } from "../components/Button";
 import { CurrencySelector } from "../components/CurrencySelector";
 import { EmptyState } from "../components/EmptyState";
+import type { DockScroll } from "../components/HomeTabBar";
 import { OptionSheet } from "../components/OptionSheet";
 import { ScreenHeader } from "../components/SettingsScreen";
 import {
@@ -32,6 +33,7 @@ import { billBookCopy } from "../lib/bill-book-copy";
 import { cashCopy } from "../lib/cash-copy";
 import { inventoryCopy, inventoryHomeCopy } from "../lib/inventory-copy";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { getCurrentCurrencyCode } from "../lib/currency";
 import { isValidCurrencyCode } from "../lib/currency-scope";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -57,14 +59,18 @@ export default function SummaryScreen() {
 export function DashboardPage({
   embedded = false,
   bottomClearance = 0,
+  dockScroll,
   header,
   onSelectKaata,
 }: {
   embedded?: boolean;
   bottomClearance?: number;
+  dockScroll?: DockScroll;
   header?: ReactNode;
   onSelectKaata?: (id: string) => void;
 } = {}) {
+  const primary = usePrimary();
+  const activeMetric = { borderBottomColor: primary.color };
   const router = useRouter();
   const rtl = useIsRTL();
   const row = rowDir(rtl),
@@ -267,7 +273,7 @@ export function DashboardPage({
                     onPress={() => {
                       if (!chosen) selectScope(across ? all : undefined);
                     }}
-                    style={[s.scope, row, chosen && s.selected]}
+                    style={[s.scope, row, chosen && primary.fill]}
                   >
                     <Text
                       style={[s.periodLabel, s.shrink, chosen && s.selectedLabel]}
@@ -332,7 +338,7 @@ export function DashboardPage({
                       style={[
                         s.period,
                         (key === "yesterday" || key === "month") && s.wide,
-                        key === period && s.selected,
+                        key === period && primary.fill,
                         (large || compact) && s.largePeriod,
                       ]}
                     >
@@ -360,7 +366,7 @@ export function DashboardPage({
                       accessibilityRole={report.hasTransactionsAccess ? "tab" : "text"}
                       accessibilityState={{ selected: !sales }}
                       onPress={() => setBusiness(false)}
-                      style={[s.metric, !sales && s.activeMetric]}
+                      style={[s.metric, !sales && activeMetric]}
                     >
                       <Text style={[s.section, dir, sales && s.muted]}>{copy.collections}</Text>
                       <Text
@@ -380,7 +386,7 @@ export function DashboardPage({
                       accessibilityRole={metal ? "text" : "tab"}
                       accessibilityState={{ selected: sales }}
                       onPress={() => setBusiness(true)}
-                      style={[s.metric, sales && s.activeMetric]}
+                      style={[s.metric, sales && activeMetric]}
                     >
                       <Text style={[s.section, dir, !sales && s.muted]}>{copy.business}</Text>
                       <View style={[s.line, row]}>
@@ -659,7 +665,7 @@ export function DashboardPage({
                           disabled={!customers[key].length}
                           key={key}
                           testID={"summary-top-" + key}
-                          style={[s.chip, visibleSide === key && s.selected]}
+                          style={[s.chip, visibleSide === key && primary.fill]}
                           onPress={() => {
                             setSide(key);
                             setMore(false);
@@ -929,6 +935,7 @@ export function DashboardPage({
     return (
       <>
         <FlatList
+          {...dockScroll}
           data={pendingSwitch ? [] : rows}
           keyExtractor={(item) => item.key}
           ListHeaderComponent={listHeader}
@@ -1187,7 +1194,6 @@ const s = StyleSheet.create({
   },
   wide: { flexGrow: 1.35 },
   largePeriod: { flexBasis: "33%", flexGrow: 1 },
-  selected: { backgroundColor: colors.actionPrimary },
   periodLabel: { ...typography.bodySm, textAlign: "center", color: colors.textSubtle },
   selectedLabel: { color: colors.textInverted },
   line: { alignItems: "center", gap: 6 },
@@ -1227,7 +1233,6 @@ const s = StyleSheet.create({
     borderBottomWidth: 2,
     borderBottomColor: colors.borderSubtle,
   },
-  activeMetric: { borderBottomColor: colors.actionPrimary },
   muted: { color: colors.textSubtle },
   total: { ...typography.numHero, fontSize: 21, lineHeight: 29, color: colors.textEmphasis },
   smallTotal: { fontSize: 18 },

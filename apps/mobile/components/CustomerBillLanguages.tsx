@@ -16,6 +16,7 @@ import {
   type CustomerBillLanguage,
 } from "../lib/bill-link-settings";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { toAsciiDigits } from "../lib/digits";
 import { bidiIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { t } from "../lib/i18n";
@@ -43,6 +44,7 @@ export function CustomerBillLanguages(props: {
   onSave: (customer: BillCustomer, value: CustomerBillLanguage) => Promise<void>;
   onDismiss: () => void;
 }) {
+  const primary = usePrimary();
   const rtl = useIsRTL();
   const [customers, setCustomers] = useState<BillCustomer[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -227,7 +229,7 @@ export function CustomerBillLanguages(props: {
                   {key === saving ? (
                     <ActivityIndicator size="small" />
                   ) : checked ? (
-                    <Ionicons name="checkmark" size={22} color={colors.actionPrimary} />
+                    <Ionicons name="checkmark" size={22} color={primary.color} />
                   ) : null}
                 </Pressable>
               );

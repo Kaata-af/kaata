@@ -19,6 +19,7 @@ import { OptionSheet } from "../components/OptionSheet";
 import { NavRow, ScreenHeader, SectionGap, SectionHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { getActiveVaultIdSyncMaybe, getDb, onAccountIdentityChanged } from "../lib/db-tx";
 import { canReadReminderVault } from "../lib/customer-reminders";
 import { SETTINGS_DISABLED_OPACITY } from "../lib/design-tokens";
@@ -60,6 +61,7 @@ type BoolKey =
 type Permission = Awaited<ReturnType<typeof notificationPermissionDetails>>;
 
 export default function NotificationSettingsScreen() {
+  const primary = usePrimary();
   const router = useRouter(),
     rtl = useIsRTL(),
     toast = useToast();
@@ -235,7 +237,7 @@ export default function NotificationSettingsScreen() {
           accessibilityState={{ checked: display[key], disabled, busy: saving }}
           onValueChange={(value) => update(key, value)}
           style={disabled ? styles.disabledControl : undefined}
-          trackColor={{ false: colors.borderDefault, true: colors.actionPrimary }}
+          trackColor={{ false: colors.borderDefault, true: primary.color }}
           thumbColor={colors.bgDefault}
         />
       </View>

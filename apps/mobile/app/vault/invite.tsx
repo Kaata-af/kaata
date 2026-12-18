@@ -47,6 +47,7 @@ import {
 } from "../../components/SettingsScreen";
 import { useToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
+import { usePrimary } from "../../lib/primary-theme";
 import {
   applyForCurrentSession,
   captureCurrentSession,
@@ -107,6 +108,7 @@ type SentInvitation = {
 const AVATAR_SIZE = 44;
 
 export default function VaultInviteScreen() {
+  const primary = usePrimary();
   const router = useRouter();
   const params = useLocalSearchParams<{ profileAccountId?: string }>();
   const profileAccountId =
@@ -819,7 +821,9 @@ export default function VaultInviteScreen() {
                     onPress={() => changeQuery(query)}
                     style={styles.changeButton}
                   >
-                    <Text style={styles.changeLabel}>{t("invite.people.change")}</Text>
+                    <Text style={[styles.changeLabel, primary.text]}>
+                      {t("invite.people.change")}
+                    </Text>
                   </Pressable>
                 </View>
               ) : (
@@ -1043,6 +1047,7 @@ function RoleOption(props: {
   disabled?: boolean;
   onSelect: (r: VaultMemberInviteRole) => void;
 }) {
+  const primary = usePrimary();
   return (
     <Pressable
       onPress={() => props.onSelect(props.value)}
@@ -1059,7 +1064,7 @@ function RoleOption(props: {
       <Ionicons
         name={props.selected ? "checkmark-circle" : "ellipse-outline"}
         size={icon.row}
-        color={props.selected ? colors.actionPrimary : colors.textMuted}
+        color={props.selected ? primary.color : colors.textMuted}
         style={props.isRTL ? { marginLeft: 14 } : { marginRight: 14 }}
       />
       <View style={styles.roleOptionTextCol}>
@@ -1121,7 +1126,7 @@ const styles = StyleSheet.create({
     color: colors.textDefault,
   },
   changeButton: { minHeight: 44, paddingHorizontal: 12, justifyContent: "center" },
-  changeLabel: { color: colors.actionPrimary, fontFamily: fonts.sansMedium, fontSize: 14 },
+  changeLabel: { fontFamily: fonts.sansMedium, fontSize: 14 },
   sendError: { color: colors.danger, fontFamily: fonts.sansRegular, fontSize: 13, marginTop: 16 },
 
   intro: {

@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { getAppLockPrivacy, useAppLockPrivacy } from "../lib/app-lock-privacy";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { t } from "../lib/i18n";
 import { useReducedMotion } from "../lib/reduced-motion";
@@ -34,6 +35,7 @@ export function SponsorVideoPlayer({
   slide: SponsorSlide & { video_url: string };
   onClose: () => void;
 }) {
+  const primary = usePrimary();
   const rtl = useIsRTL();
   const reducedMotion = useReducedMotion();
   const blocked = useAppLockPrivacy();
@@ -230,7 +232,12 @@ export function SponsorVideoPlayer({
             testID="sponsor-video-link"
             accessibilityRole="link"
             accessibilityLabel={action}
-            style={({ pressed }) => [styles.action, rowDir(rtl), pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.action,
+              primary.fill,
+              rowDir(rtl),
+              pressed && styles.pressed,
+            ]}
             onPress={openDestination}
           >
             <Ionicons
@@ -288,7 +295,6 @@ const styles = StyleSheet.create({
     minHeight: TOUCH_MIN,
     padding: space.md,
     borderRadius: radius.md,
-    backgroundColor: colors.actionPrimary,
     alignItems: "center",
     justifyContent: "center",
     gap: space.sm,

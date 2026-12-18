@@ -52,6 +52,7 @@ import {
   type SessionSnapshot,
 } from "../../lib/auth";
 import { colors } from "../../lib/colors";
+import { usePrimary } from "../../lib/primary-theme";
 import { customRoleText } from "../../lib/custom-role-copy";
 import {
   getActiveVaultId,
@@ -1625,6 +1626,7 @@ function MemberIdentityRow(props: {
   messageSub?: boolean;
   isLast?: boolean;
 }) {
+  const primary = usePrimary();
   const initial = (props.name.trim()[0] ?? "?").toUpperCase();
   const body = (
     <View
@@ -1664,7 +1666,7 @@ function MemberIdentityRow(props: {
           </Text>
         ) : null}
       </View>
-      <View style={[styles.rolePill, rolePillStyle(props.role)]}>
+      <View style={[styles.rolePill, props.role === "owner" && primary.fill]}>
         <Text
           style={[styles.rolePillText, rolePillTextStyle(props.role), trackingSafe(props.isRTL)]}
         >
@@ -1817,10 +1819,6 @@ function humanizeRole(role: VaultRole): string {
 
 // Subtle pill style — much lighter than the previous high-contrast
 // badges to match the flat ProfileSettingsSheet language.
-function rolePillStyle(role: VaultRole) {
-  if (role === "owner") return { backgroundColor: colors.bgInverted };
-  return { backgroundColor: colors.bgMuted };
-}
 function rolePillTextStyle(role: VaultRole) {
   if (role === "owner") return { color: colors.textInverted };
   return { color: colors.textSubtle };
@@ -1896,6 +1894,7 @@ const styles = StyleSheet.create({
 
   // Role pill -------------------------------------------------------------
   rolePill: {
+    backgroundColor: colors.bgMuted,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: radius.pill,

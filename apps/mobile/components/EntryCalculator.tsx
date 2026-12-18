@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { calculationOperand, evaluateCalculation } from "../lib/calculator";
 import {
   calculatorDraft,
@@ -56,6 +57,7 @@ export const prettyCalculation = (expression: string) =>
 // This is the amount field's keyboard, not another screen. The parent keeps it
 // mounted while Note is focused so memory/history survive switching fields.
 export function EntryCalculator(props: Props) {
+  const primary = usePrimary();
   const isRTL = useIsRTL();
   const { height, fontScale = 1 } = useWindowDimensions();
   const [memory, setMemory] = useState<string | null>(null);
@@ -170,7 +172,7 @@ export function EntryCalculator(props: Props) {
         { minHeight: keyHeight },
         /[+*/\-]/.test(value) && styles.operatorKey,
         ["AC", "M+", "M−", "delete", "%"].includes(value) && styles.utilityKey,
-        value === "=" && styles.equalsKey,
+        value === "=" && primary.solid,
         pressed && styles.pressed,
       ]}
     >
@@ -396,7 +398,6 @@ const styles = StyleSheet.create({
   smallKeyText: { fontSize: 16, lineHeight: monoLineHeight(16, 24) },
   utilityKey: { backgroundColor: colors.bgSubtle, borderColor: colors.bgSubtle },
   operatorKey: { backgroundColor: colors.bgSubtle, borderColor: colors.bgSubtle },
-  equalsKey: { backgroundColor: colors.bgInverted, borderColor: colors.bgInverted },
   equalsText: { color: colors.textInverted },
   nextKey: { backgroundColor: "#E9EFEC", borderColor: "#E0E8E3" },
   pressed: { opacity: 0.55 },

@@ -23,6 +23,7 @@ import { entryRecordedAt } from "../entry-date";
 import { tallyScrollTarget } from "../tally-viewport";
 import { compareTallyReviews } from "../tally-review-feedback";
 import { entryTypeFor } from "../tabs/direction";
+import { standardPrimary } from "../primary-theme";
 import { compileUI, deferred } from "./ui-fixture";
 import { ExportScopeError } from "../export/options";
 
@@ -448,6 +449,7 @@ const mocks: Record<string, any> = {
   },
   "../../lib/attribution": { loadRelationshipAttribution: async () => new Map() },
   "../../lib/colors": require("../colors"),
+  "../../lib/primary-theme": { usePrimary: () => standardPrimary },
   "../../lib/person-note": {
     getPersonNote: async (vault: string, customer: string) =>
       vault === "vault" && customer === "person" ? (noteReadGate ?? staffNote) : null,

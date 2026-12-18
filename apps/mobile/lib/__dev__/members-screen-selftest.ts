@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { colors } from "../colors";
+import { standardPrimary } from "../primary-theme";
 import { VAULT_ROLE_RANK } from "../vault-roles";
 import type { VaultRole } from "../events";
 import type { MemberCreditPermission } from "../member-credit-permissions";
@@ -350,6 +351,7 @@ const screen = compile("../../app/vault/members", {
     },
   },
   "../../lib/colors": { colors },
+  "../../lib/primary-theme": { usePrimary: () => standardPrimary },
   "../../lib/db-tx": {
     getActiveVaultId: async () => activeVault,
     getActiveVaultIdSyncMaybe: () => activeVault,

@@ -28,6 +28,37 @@ assert.equal(book.props.accessible, false, "The Home tab supplies the accessible
 assert.equal(book.props.children.props.transform, "rotate(-90 960 960)");
 assert.equal(book.props.children.props.fill, colors.actionPrimary);
 
+const svg = {
+  __esModule: true,
+  default: "Svg",
+  Path: "Path",
+  Circle: "Circle",
+  Defs: "Defs",
+  LinearGradient: "LinearGradient",
+  Stop: "Stop",
+};
+const ring = compileUI("../../components/ProfileGoldRing", {
+  "react/jsx-runtime": { jsx, jsxs: jsx },
+  "react-native": { View: "View", StyleSheet: { create: (value: object) => value } },
+  "react-native-svg": svg,
+  "../lib/colors": { colors },
+});
+const goldIcons = compileUI("../../components/GoldTabIcon", {
+  "react/jsx-runtime": { jsx, jsxs: jsx },
+  "react-native-svg": svg,
+  "./KaataBookIcon": bookIcon,
+  "./ProfileGoldRing": ring,
+});
+for (const tab of tabs) {
+  for (const selected of [false, true]) {
+    const [gradient, path] = goldIcons.GoldTabIcon({ tab, selected }).props.children;
+    assert.equal(gradient.type, ring.GoldGradient);
+    const definition = gradient.type(gradient.props).props.children;
+    assert.equal(definition.props.children.length, 5);
+    assert.ok([path.props.fill, path.props.stroke].includes(`url(#${definition.props.id})`));
+  }
+}
+
 function fixture({
   locale = "en" as keyof typeof labels,
   os = "ios",
@@ -39,7 +70,8 @@ function fixture({
   const rtl = locale !== "en";
   const preferences = { reducedMotion: false, opaque: false };
   const window = { width: 390 };
-  const animations = { started: 0, stopped: 0 };
+  const animations = { started: 0, stopped: 0, resizes: 0 };
+  let evaluatingStyle = false;
   const queued: (() => void)[] = [];
   const selected: Tab[] = [];
   const avatarHooks = uiHooks();
@@ -54,13 +86,14 @@ function fixture({
     "@expo/vector-icons": { Ionicons: "Icon" },
     "../lib/colors": { colors },
     "./InitialAvatar": { InitialAvatar: "Avatar" },
-    "./ProfileGoldRing": { ProfileGoldRing: "ProfileGoldRing" },
+    "./ProfileGoldRing": { ...ring, ProfileGoldRing: "ProfileGoldRing" },
+    "./GoldTabIcon": goldIcons,
   });
-  const { HomeTabBar, HomeNotificationButton, homeTabClearance, homeTabCopy } = compileUI(
-    "../../components/HomeTabBar",
-    {
+  const { HomeTabBar, HomeNotificationButton, homeTabClearance, homeTabCopy, useHomeTabMotion } =
+    compileUI("../../components/HomeTabBar", {
       "./HomeProfileButton": profile,
       "./KaataBookIcon": bookIcon,
+      "./GoldTabIcon": goldIcons,
       "react-native-gesture-handler": {
         GestureDetector: "Detector",
         usePanGesture: (config: object) => config,
@@ -74,11 +107,15 @@ function fixture({
         useSharedValue: (value: unknown) => hooks.react.useRef({ value }).current,
         useAnimatedStyle: (read: () => any) => ({
           get transform() {
-            return read().transform;
+            evaluatingStyle = true;
+            const transform = read().transform;
+            evaluatingStyle = false;
+            return transform;
           },
         }),
         withSpring: (target: number) => {
-          animations.started++;
+          if (evaluatingStyle) animations.resizes++;
+          else animations.started++;
           return target;
         },
         cancelAnimation: () => animations.stopped++,
@@ -122,9 +159,9 @@ function fixture({
         useSheetMotionPreference: () => preferences.reducedMotion,
         useSheetTransparencyPreference: () => preferences.opaque,
       },
-    },
-  );
+    });
   const props = {
+    motion: undefined as ReturnType<typeof useHomeTabMotion>,
     active: "home" as Tab,
     scope: 1,
     onSelect: (tab: Tab) => {
@@ -139,7 +176,11 @@ function fixture({
     bottomInset: 28,
     blurTarget: { current: null as object | null },
   };
-  const render = () => hooks.render(() => HomeTabBar(props));
+  const render = () =>
+    hooks.render(() => {
+      props.motion = useHomeTabMotion();
+      return HomeTabBar(props);
+    });
   const all = () => nodes(hooks.tree);
   const items = () =>
     all()
@@ -333,6 +374,76 @@ for (const locale of ["en", "fa", "ps"] as const) {
   f.unmount();
 }
 
+for (const profileGold of [false, true]) {
+  for (const width of [240, 269, 320, 390]) {
+    const f = fixture();
+    f.props.profileGold = profileGold;
+    const itemWidth = f.layout(width) / tabs.length;
+    const pill = () => f.all().find((n) => n.props.testID === "home-tab-pill")!;
+    const scale = () => flattenStyle(pill().props.style).transform[0].scale;
+    const scroll = f.props.motion.dockScroll;
+    const event = (y: number) => ({
+      nativeEvent: {
+        contentOffset: { y },
+        contentSize: { height: 1400 },
+        layoutMeasurement: { height: 600 },
+      },
+    });
+    const small = Math.max(0.9, 44 / itemWidth);
+    scroll.onScroll(event(160));
+    assert.equal(scale(), 1, "Restoring scroll position keeps the bar expanded");
+    scroll.onScrollBeginDrag(event(-50));
+    scroll.onScroll(event(0));
+    scroll.onScroll(event(9));
+    scroll.onScroll(event(15));
+    assert.equal(scale(), 1, "Ignore top bounce and small movements");
+    scroll.onScroll(event(16));
+    assert.equal(scale(), small, "Slow drags accumulate");
+    assert.ok(itemWidth * scale() >= 44 && 50 * scale() >= 44);
+    scroll.onScrollEndDrag(event(58));
+    scroll.onScrollBeginDrag(event(800));
+    scroll.onScroll(event(852));
+    scroll.onScroll(event(797));
+    assert.equal(scale(), small, "Bottom bounce does not reverse the animation");
+    scroll.onScroll(event(795));
+    assert.equal(scale(), 1);
+    scroll.onScroll(event(750));
+    scroll.onScrollEndDrag(event(774));
+    assert.equal(scale(), small);
+    pill().props.onTouchStart();
+    scroll.onScroll(event(580));
+    assert.equal(scale(), 1, "Touch reopens the bar even during momentum");
+    f.preferences.reducedMotion = true;
+    f.render();
+    assert.equal(f.props.motion.dockScroll, scroll);
+    const before = f.animations.resizes;
+    scroll.onScrollBeginDrag(event(100));
+    scroll.onScroll(event(130));
+    assert.equal(scale(), small);
+    f.items()[0].props.onPress();
+    assert.equal(scale(), 1, "Pressing the active tab also expands it");
+    scroll.onScrollEndDrag(event(250));
+    assert.equal(scale(), 1);
+    assert.equal(f.animations.resizes, before, "Respect Reduce Motion for both directions");
+    scroll.onScrollBeginDrag(event(0));
+    scroll.onScroll(event(80));
+    f.props.active = "dashboard";
+    f.render();
+    assert.equal(scale(), 1, "A new page starts at full size");
+    f.unmount();
+  }
+}
+
+{
+  const android = fixture({ os: "android" });
+  for (const inset of [0, 24, 48]) {
+    android.props.bottomInset = inset;
+    assert.equal(android.homeTabClearance(inset), 60 + inset + 14);
+    assert.equal(flattenStyle(android.render().props.style).height, 60 + inset + 14);
+  }
+  android.unmount();
+}
+
 const goldProfileLabels = {
   en: "Profile · Kaata Gold",
   fa: "پروفایل · کاتا گولد",
@@ -344,6 +455,14 @@ for (const locale of ["en", "fa", "ps"] as const) {
   f.props.profileName = "سمیرا";
   f.props.picture = "https://example.test/self.png";
   f.layout(320);
+  assert.equal(flattenStyle(f.material().props.style).backgroundColor, "#1E1D1B");
+  f.items()
+    .slice(0, -1)
+    .forEach((item, index) => {
+      assert.equal(item.props.children.type, goldIcons.GoldTabIcon);
+      assert.equal(item.props.children.props.tab, tabs[index]);
+      assert.equal(item.props.children.props.selected, index === 0);
+    });
   const avatar = (selected: boolean) => {
     f.render();
     const { props } = f.items().at(-1)!;
@@ -360,10 +479,13 @@ for (const locale of ["en", "fa", "ps"] as const) {
   const initial = avatar(false);
   assert.equal(initial.type, "Avatar");
   assert.equal(initial.props.label, "س");
+  assert.equal(initial.props.backgroundColor, colors.goldBlack);
+  assert.equal(initial.props.color, ring.goldHighlight);
   f.items().at(-1)!.props.onPress();
   assert.deepEqual(f.selected, ["profile"]);
   f.props.profileName = null;
-  assert.equal(avatar(true).props.name, "person-circle-outline");
+  assert.equal(avatar(true).type, goldIcons.GoldTabIcon);
+  assert.equal(avatar(true).props.tab, "profile");
   f.props.profileGold = false;
   f.render();
   const { props } = f.items().at(-1)!;

@@ -311,6 +311,7 @@ const mocks: Record<string, any> = {
   "../components/ProfileSettingsSheet": { ProfileSettingsSheet: "ProfileSettingsSheet" },
   "../components/HomeTabBar": {
     HomeTabBar: "HomeTabBar",
+    useHomeTabMotion: () => ({ dockScroll: { onScroll: () => {} } }),
     HomeNotificationButton: "HomeNotificationButton",
     homeTabClearance: (inset: number) => 60 + Math.max(14, inset),
     homeTabCopy: {

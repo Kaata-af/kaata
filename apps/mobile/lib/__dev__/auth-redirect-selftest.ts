@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import ts from "typescript";
+import { standardPrimary } from "../primary-theme";
 import { compileUI, flattenStyle } from "./ui-fixture";
 
 let slots: any[] = [],
@@ -117,6 +118,7 @@ const mocks: Record<string, any> = {
   // Connection wording is exercised with the real helper in email-auth-selftest.
   "../../lib/account-rules": { connectionFailureText: () => null },
   "../../lib/colors": { colors: {} },
+  "../../lib/primary-theme": { usePrimary: () => standardPrimary },
   "../../lib/db": {
     getAppMeta: async (k: string) => meta.get(k),
     setAppMeta: async (k: string, v: string) => {
@@ -220,6 +222,7 @@ function settingsSignIn() {
     },
     "expo-blur": { BlurView: "Blur" },
     "../lib/colors": mocks["../../lib/colors"],
+    "../lib/primary-theme": mocks["../../lib/primary-theme"],
     "../lib/pro": { usePro: () => ({ active: false }) },
     "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
     "../lib/blur": { SHEET_BLUR_METHOD: "none" },

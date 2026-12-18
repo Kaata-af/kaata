@@ -2,6 +2,8 @@ import { Stack, useRouter } from "expo-router";
 import { useEffect, useState, type PropsWithChildren } from "react";
 import { AppState } from "react-native";
 import { colors } from "../lib/colors";
+import { goldPrimary, PrimaryTheme, standardPrimary } from "../lib/primary-theme";
+import { usePro } from "../lib/pro";
 import {
   getSessionAccountIdSync,
   onAccountIdentityChanged,
@@ -11,6 +13,7 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
 
 /** Change navigation motion without replacing the navigator or its routes. */
 export function MotionStack({ children }: PropsWithChildren) {
+  const gold = usePro();
   const reducedMotion = useSheetMotionPreference();
   const router = useRouter();
   const [accessEpoch, setAccessEpoch] = useState(0);
@@ -42,15 +45,17 @@ export function MotionStack({ children }: PropsWithChildren) {
     };
   }, []);
   return (
-    <Stack
-      key={accessEpoch}
-      screenOptions={{
-        headerShown: false,
-        contentStyle: { backgroundColor: colors.bgDefault },
-        animation: reducedMotion ? "none" : "default",
-      }}
-    >
-      {children}
-    </Stack>
+    <PrimaryTheme.Provider value={gold.active ? goldPrimary : standardPrimary}>
+      <Stack
+        key={accessEpoch}
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: colors.bgDefault },
+          animation: reducedMotion ? "none" : "default",
+        }}
+      >
+        {children}
+      </Stack>
+    </PrimaryTheme.Provider>
   );
 }

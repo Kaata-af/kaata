@@ -4,6 +4,7 @@ import { useOverlayAnimation } from "../lib/use-overlay-animation";
 import { useEffect, useRef } from "react";
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { t } from "../lib/i18n";
@@ -42,6 +43,7 @@ export function ConfirmDialog(props: {
   onCancel: () => void;
   onTertiary?: () => void;
 }) {
+  const primary = usePrimary();
   const { rendered, opacity, position: scale } = useOverlayAnimation(props.visible, 0.96, true);
   const isRTL = useIsRTL();
   // When the dialog last opened, for DESTRUCTIVE_ARM_MS.
@@ -73,7 +75,8 @@ export function ConfirmDialog(props: {
     pressStartedAt.current = Date.now();
   };
 
-  const confirmStyle = props.destructive ? styles.confirmDestructive : styles.confirmPrimary;
+  const primaryButton = [styles.confirmPrimary, primary.fill];
+  const confirmStyle = props.destructive ? styles.confirmDestructive : primaryButton;
   const confirmTextStyle = props.destructive
     ? styles.confirmDestructiveText
     : styles.confirmPrimaryText;
@@ -124,7 +127,7 @@ export function ConfirmDialog(props: {
                 accessibilityRole="button"
                 accessibilityLabel={props.tertiaryLabel}
                 style={({ pressed }) => [
-                  props.tertiaryDestructive ? styles.confirmDestructive : styles.confirmPrimary,
+                  props.tertiaryDestructive ? styles.confirmDestructive : primaryButton,
                   pressed && { opacity: 0.85 },
                 ]}
               >
@@ -239,7 +242,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 9,
     borderRadius: radius.sm,
-    backgroundColor: colors.actionPrimary,
     alignItems: "center",
     justifyContent: "center",
   },

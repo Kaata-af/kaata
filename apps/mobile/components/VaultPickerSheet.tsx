@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { ComponentProps } from "react";
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { getCurrencyLabel } from "../lib/currency";
 import { rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
@@ -69,6 +70,7 @@ export function VaultPickerSheet(props: {
   onAddVault: () => void;
   onDismiss: () => void;
 }) {
+  const primary = usePrimary();
   const { rendered, opacity, position: translateY } = useOverlayAnimation(props.visible, OFFSCREEN);
   const drag = useSheetDrag(props.visible, translateY, props.onDismiss);
   const isRTL = useIsRTL();
@@ -162,7 +164,7 @@ export function VaultPickerSheet(props: {
                     <PickerItem
                       key={v.id}
                       icon={isActive ? "checkmark-circle" : "ellipse-outline"}
-                      iconColor={isActive ? colors.actionPrimary : colors.textMuted}
+                      iconColor={isActive ? primary.color : colors.textMuted}
                       label={v.name}
                       trailing={[...new Set(currencies)].map(getCurrencyLabel).join(" · ")}
                       bold={isActive}

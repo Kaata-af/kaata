@@ -41,6 +41,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { EmptyState } from "./EmptyState";
 import { FlowComparison } from "./FlowComparison";
+import type { DockScroll } from "./HomeTabBar";
 import { OptionSheet } from "./OptionSheet";
 import { SheetFlatList } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
@@ -52,7 +53,12 @@ import { TransactionEditor } from "./TransactionEditor";
 
 type Editor = { original: BookTransaction } | { kind: "income" | "expense" };
 type Book = ReturnType<typeof useTransactions>;
-type PageProps = { book: Book; bottomClearance: number; onEditorChange?: (open: boolean) => void };
+type PageProps = {
+  book: Book;
+  bottomClearance: number;
+  dockScroll?: DockScroll;
+  onEditorChange?: (open: boolean) => void;
+};
 const CASH_ACTION_HEIGHT = 52;
 type SavedDay = Pick<TransactionInput, "date" | "currency">;
 const money = (amount: number | bigint) => ltrIsolate(formatTransactionAmount(amount));
@@ -303,7 +309,7 @@ function useToday() {
 }
 
 // The wallet lives inside Home, below its own safe area and above the floating tab bar.
-export function CashBookPage({ bottomClearance, book, onEditorChange }: PageProps) {
+export function CashBookPage({ bottomClearance, dockScroll, book, onEditorChange }: PageProps) {
   const [currency, setCurrency] = useState(getCurrentCurrencyCode);
   const [date, setDate] = useState<string | null>(null);
   const today = useToday();
@@ -335,6 +341,7 @@ export function CashBookPage({ bottomClearance, book, onEditorChange }: PageProp
       data={cash.data}
       today={today}
       bottomClearance={bottomClearance}
+      dockScroll={dockScroll}
       choose={(day, code) => {
         setDate(day === today ? null : day);
         setCurrency(code);
@@ -361,6 +368,7 @@ function CashDayView({
   data,
   today,
   bottomClearance,
+  dockScroll,
   choose,
 }: {
   cash: ReturnType<typeof useCashBook>;
@@ -672,6 +680,7 @@ function CashDayView({
         importantForAccessibility={editor ? "no-hide-descendants" : "auto"}
       >
         <FlatList
+          {...dockScroll}
           data={rows}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"

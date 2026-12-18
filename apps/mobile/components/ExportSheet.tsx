@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Switch, Text, View } from "react-native";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import type { ExportDestination, ExportFormat, ExportOptions } from "../lib/export";
 import { tExport } from "../lib/export-copy";
@@ -25,6 +26,7 @@ export function ExportSheet(props: {
   onDismiss: () => void;
   onExport: (format: ExportFormat, destination: ExportDestination, options: ExportOptions) => void;
 }) {
+  const primary = usePrimary();
   const isRTL = useIsRTL();
   const calendar = useCalendar();
   const [format, setFormat] = useState<ExportFormat>("pdf");
@@ -75,11 +77,7 @@ export function ExportSheet(props: {
       accessibilityLabel={label}
       accessibilityState={{ checked: selected }}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.choice,
-        selected && styles.choiceSelected,
-        pressed && styles.pressed,
-      ]}
+      style={({ pressed }) => [styles.choice, selected && primary.solid, pressed && styles.pressed]}
     >
       <Text style={[styles.choiceLabel, textDir(isRTL), selected && styles.choiceSelectedLabel]}>
         {label}
@@ -102,7 +100,7 @@ export function ExportSheet(props: {
         accessibilityHint={hint}
         value={value}
         onValueChange={onChange}
-        trackColor={{ false: colors.borderEmphasis, true: colors.actionPrimary }}
+        trackColor={{ false: colors.borderEmphasis, true: primary.color }}
       />
     </View>
   );
@@ -254,7 +252,6 @@ const styles = StyleSheet.create({
     borderColor: colors.borderDefault,
     borderRadius: radius.md,
   },
-  choiceSelected: { backgroundColor: colors.actionPrimary, borderColor: colors.actionPrimary },
   choiceLabel: { color: colors.textDefault, fontFamily: fonts.sansMedium, fontSize: 13 },
   choiceSelectedLabel: { color: colors.textInverted },
   pressed: { opacity: 0.7 },

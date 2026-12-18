@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Pressable, StyleSheet, Text } from "react-native";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
+import { usePrimary } from "../lib/primary-theme";
 import { rowDir, useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
 import { icon, lift, radius, space, typography } from "../lib/tokens";
@@ -32,6 +33,7 @@ export function FloatingAddButton({
   disabled = false,
   iconName = "add",
 }: FloatingAddProps) {
+  const primary = usePrimary();
   const row = rowDir(useIsRTL());
   return (
     <Pressable
@@ -43,6 +45,7 @@ export function FloatingAddButton({
       onPress={onPress}
       style={({ pressed }) => [
         s.button,
+        primary.fill,
         row,
         { bottom: bottomClearance + space.md },
         disabled ? s.disabled : pressed && s.pressed,
@@ -64,7 +67,6 @@ const s = StyleSheet.create({
     height: HEIGHT,
     maxWidth: "90%",
     borderRadius: radius.pill,
-    backgroundColor: colors.actionPrimary,
     paddingHorizontal: space.xl,
     gap: space.sm,
     alignItems: "center",

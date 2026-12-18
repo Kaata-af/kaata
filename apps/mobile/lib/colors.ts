@@ -20,6 +20,7 @@ export const colors = {
   actionPrimary: "#000000",
   // Kaata Gold membership and feature icons.
   gold: "#946B0C",
+  goldBlack: "#1E1D1B",
   // Entry actions identify giving/receiving, independent of asset/liability
   // balances and review outcomes. Keep their arrows and labels as well as hue.
   entryActionGave: "#F6E4D5",
