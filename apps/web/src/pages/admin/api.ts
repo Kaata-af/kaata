@@ -391,7 +391,13 @@ export const AdminTokenContext = createContext("");
 export const useAdminToken = () => useContext(AdminTokenContext);
 
 export type SponsorArtwork = { image_url: string; aspect_ratio: number; poster_url?: string };
-export type SponsorSlide = SponsorArtwork & { destination_url: string; video_url?: string };
+export type SponsorSlide = SponsorArtwork & {
+  destination_url: string;
+  video_url?: string;
+  // Assigned when saved. Unsaved artwork has no stable ID for targeting.
+  tracking_id?: string;
+  selected_only?: boolean;
+};
 export type ArchivedBanner = SponsorSlide & {
   tracking_id: string;
   locale: Lang;
@@ -403,6 +409,7 @@ export type SponsorEligibility = {
   min_active_days: number;
 };
 export type SponsorPlacement = {
+  legacy_enabled?: boolean;
   button: { enabled: boolean };
   // Older servers reject unknown fields. Only offer the editor once the server sends rules.
   banner: { enabled: boolean; rotation_seconds: number; eligibility?: SponsorEligibility };
@@ -417,14 +424,63 @@ const SPONSOR_PLACEMENT_PATH = "/v1/admin/sponsor-placement";
 export const sponsorPlacementKey = (token: string) =>
   ["admin", "sponsor-placement", token] as const;
 
-export function useSponsorPlacement() {
+export function useSponsorPlacement(enabled = true) {
   const token = useAdminToken();
   return useQuery({
     queryKey: sponsorPlacementKey(token),
     queryFn: ({ signal }) =>
       fetchAdmin<SponsorPlacement>(SPONSOR_PLACEMENT_PATH, token, { signal }),
-    enabled: !!token,
+    enabled: enabled && !!token,
   });
+}
+
+export type AccountAds = {
+  mode: "default" | "off" | "selected";
+  tracking_ids: string[];
+  pro: boolean;
+  updated_at: string | null;
+};
+
+const accountAdsPath = (accountID: string) =>
+  `/v1/admin/users/${encodeURIComponent(accountID)}/ads`;
+export const accountAdsKey = (token: string, accountID: string) =>
+  ["admin", "account-ads", token, accountID] as const;
+
+function readAccountAds(data: AccountAds) {
+  if (
+    !data ||
+    !["default", "off", "selected"].includes(data.mode) ||
+    typeof data.pro !== "boolean" ||
+    !(data.updated_at === null || (typeof data.updated_at === "string" && data.updated_at)) ||
+    !Array.isArray(data.tracking_ids) ||
+    data.tracking_ids.some((id) => typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id))
+  )
+    throw new Error("The account ad settings were incomplete.");
+  return data;
+}
+
+export async function getAccountAds(token: string, accountID: string, signal?: AbortSignal) {
+  return readAccountAds(await fetchAdmin<AccountAds>(accountAdsPath(accountID), token, { signal }));
+}
+
+export async function saveAccountAds(
+  token: string,
+  accountID: string,
+  { mode, tracking_ids, updated_at }: AccountAds,
+) {
+  const res = await writeAdminResponse(
+    accountAdsPath(accountID),
+    token,
+    {
+      mode,
+      tracking_ids: mode === "selected" ? tracking_ids : [],
+      expected_updated_at: updated_at,
+    },
+    "PUT",
+  );
+  if (res.status === 409) throw new ConflictError((await responseError(res)).message);
+  if (!res.ok) throw await responseError(res);
+  return readAccountAds(await readJson<AccountAds>(res));
 }
 
 export type SponsorPeriod = 1 | 7 | 30 | 90;
@@ -1010,17 +1066,18 @@ export async function postAdmin<T>(path: string, token: string, body: unknown): 
 
 export async function saveSponsorPlacement(
   token: string,
-  { button, banner, locales, updated_at }: SponsorPlacement,
+  { button, banner, locales, updated_at, legacy_enabled }: SponsorPlacement,
 ): Promise<SponsorPlacement> {
   const content = Object.fromEntries(
     Object.entries(locales).map(([language, { button_label, slides }]) => [
       language,
       {
         button_label,
-        slides: slides.map(({ image_url, destination_url, video_url }) => ({
+        slides: slides.map(({ image_url, destination_url, video_url, selected_only }) => ({
           image_url,
           destination_url,
           video_url: video_url || undefined,
+          selected_only: selected_only || undefined,
         })),
       },
     ]),
@@ -1028,7 +1085,15 @@ export async function saveSponsorPlacement(
   const res = await writeAdminResponse(
     SPONSOR_PLACEMENT_PATH,
     token,
-    { button, banner, locales: content, expected_updated_at: updated_at, supports_video: true },
+    {
+      button,
+      banner,
+      legacy_enabled,
+      locales: content,
+      expected_updated_at: updated_at,
+      supports_video: true,
+      supports_audience: true,
+    },
     "PUT",
   );
   if (res.status === 409) throw new ConflictError((await responseError(res)).message);

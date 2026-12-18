@@ -1,16 +1,17 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { getBackendUrl } from "./api";
-import { getAppMeta, setAppMeta } from "./db";
+import {
+  applyForUnchangedLocalSession,
+  captureCurrentSession,
+  sessionMatchesInstall,
+  type SessionSnapshot,
+} from "./auth";
+import { getActiveVaultIdSyncMaybe, getInstallIdSync, getSessionAccountIdSync } from "./db-tx";
 import type { LocaleCode } from "./i18n";
 import { flushSponsorEvents } from "./sponsor-analytics";
 import { cachedSponsorArtwork, stageSponsorArtwork } from "./sponsor-artwork-cache";
-import {
-  getHomeTallyActivity,
-  type HomeTallyActivity,
-  type StoreReviewContext,
-} from "./store-review";
 
 type Slide = {
   image_url: string;
@@ -29,25 +30,12 @@ type SponsorPlacement<T = SponsorSlide> = {
   banner: { enabled: boolean; rotation_seconds: number; slides: T[] };
 };
 
-type Eligibility = { min_days: number; min_tallies: number; min_active_days: number };
-type PlacementSettings = SponsorPlacement<RemoteSlide> & {
-  banner: { eligibility: Eligibility | null };
-};
-type PlacementSnapshot = { etag: string | null; settings: PlacementSettings };
-type PlacementSwitches = { button: boolean; banner: boolean; eligibility: Eligibility | null };
-type Locales<T> = Partial<Record<LocaleCode, T>>;
-type PlacementCache = {
-  backend: string;
-  switches: PlacementSwitches;
-  locales: Locales<PlacementSnapshot>;
-};
-type PlacementView = { switches: PlacementSwitches | null; locales: Locales<SponsorPlacement> };
+type PlacementSettings = SponsorPlacement<RemoteSlide>;
+type HomeContext = { installId: string; accountId: string | null; vaultId: string | null };
 
 const IMAGE_PATH = /^\/v1\/sponsor-images\/[a-f0-9]{64}$/;
 const VIDEO_PATH = /^\/v1\/sponsor-videos\/[a-f0-9]{64}\.mp4$/;
 const ORIGINAL_ASPECT_RATIO = 320 / 50;
-const CACHE_KEY = "sponsor_placement_cache_v2";
-const LOCALES = ["en", "fa", "ps"] as const satisfies readonly LocaleCode[];
 const REFRESH_MS = 60_000;
 const TIMEOUT_MS = 5_000;
 const ARTWORK_TIMEOUT_MS = 25_000;
@@ -57,31 +45,6 @@ function isWebDestination(value: unknown): value is string {
     typeof value === "string" &&
     value.length <= 2048 &&
     /^https?:\/\/[^/?#@\\\s]+(?:[/?#]|$)/i.test(value)
-  );
-}
-
-function parseEligibility(value: unknown): Eligibility | null {
-  const rules = value as Eligibility | null;
-  const within = (n: number, max: number) => Number.isInteger(n) && n >= 1 && n <= max;
-  if (
-    !rules ||
-    !within(rules.min_days, 365) ||
-    !within(rules.min_tallies, 10_000) ||
-    !within(rules.min_active_days, 365)
-  )
-    return null;
-  return rules;
-}
-
-function canShowBanner(switches: PlacementSwitches, activity: HomeTallyActivity | null) {
-  const rules = switches.eligibility;
-  return (
-    switches.banner &&
-    !!rules &&
-    !!activity &&
-    activity.elapsedDays >= rules.min_days &&
-    activity.tallyCount >= rules.min_tallies &&
-    activity.activeDays >= rules.min_active_days
   );
 }
 
@@ -130,7 +93,6 @@ function parsePlacement(data: unknown): PlacementSettings {
     button: { enabled: placement.button.enabled, label: placement.button.label.trim() },
     banner: {
       enabled: placement.banner.enabled,
-      eligibility: parseEligibility(placement.banner.eligibility),
       slides,
       rotation_seconds: Number.isInteger(seconds) && seconds >= 3 && seconds <= 30 ? seconds : 6,
     },
@@ -166,225 +128,150 @@ function displayPlacement(backend: string, settings: PlacementSettings): Sponsor
   };
 }
 
-function readCache(backend: string, raw: string): PlacementCache | null {
-  const saved = JSON.parse(raw) as Partial<PlacementCache> | null;
+function checkScope(context: HomeContext) {
   if (
-    saved?.backend !== backend ||
-    typeof saved.switches?.button !== "boolean" ||
-    typeof saved.switches.banner !== "boolean"
+    context.accountId !== getSessionAccountIdSync() ||
+    context.installId !== getInstallIdSync() ||
+    context.vaultId !== getActiveVaultIdSyncMaybe()
   )
-    return null;
+    throw new Error("sponsor_scope_changed");
+}
 
-  const locales: Locales<PlacementSnapshot> = {};
-  for (const locale of LOCALES) {
-    const entry = saved.locales?.[locale];
-    if (!entry) continue;
-    try {
-      const settings = parsePlacement(entry.settings);
-      // Older readers could save the latest ETag but discard the IDs. Fetch
-      // the full response once on upgrade without evicting offline artwork.
-      const complete = settings.banner.slides.every((slide) => slide.tracking_id);
-      locales[locale] = {
-        settings,
-        etag: complete && typeof entry.etag === "string" ? entry.etag : null,
-      };
-    } catch {
-      // A bad entry for one locale does not discard the other saved artwork.
-    }
+function requestPlacement(
+  backend: string,
+  locale: LocaleCode,
+  context: HomeContext,
+  session: SessionSnapshot,
+  signal: AbortSignal,
+) {
+  checkScope(context);
+  if (session.accountId !== context.accountId) throw new Error("sponsor_account_changed");
+  const headers = { Accept: "application/json", "Cache-Control": "no-store" };
+  if (context.accountId) {
+    if (!sessionMatchesInstall(session, context.installId))
+      throw new Error("sponsor_session_invalid");
+    return fetch(`${backend}/v1/account/sponsor-placement?locale=${locale}`, {
+      headers: { ...headers, Authorization: "Bearer " + session.jwt },
+      cache: "no-store",
+      signal,
+    });
   }
-  const switches = { ...saved.switches, eligibility: parseEligibility(saved.switches.eligibility) };
-  return { backend, switches, locales };
+  // A missing or expired token on a bound phone must never become a guest request.
+  if (session.jwt !== null) throw new Error("sponsor_session_unresolved");
+  return fetch(`${backend}/v1/guest/sponsor-placement`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ locale, install_id: context.installId }),
+    cache: "no-store",
+    signal,
+  });
 }
 
-function same<T>(left: T, right: T) {
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
-/** Refresh independently of check-in, without sending any account or device data. */
-export function useSponsorPlacement(locale: LocaleCode, context: StoreReviewContext | null) {
-  const [ready, setReady] = useState(false);
-  const [view, setView] = useState<PlacementView>({ switches: null, locales: {} });
-  const [visit, setVisit] = useState<{
-    context: StoreReviewContext;
-    activity: HomeTallyActivity | null;
-  } | null>(null);
-  const cache = useRef<PlacementCache | null>(null);
-  // Search and selection temporarily unmount the carousel within one visit.
+/** Only media is reusable. Each Home visit needs a fresh server decision.
+ * A membership change invalidates an earlier response, just like switching books. */
+export function useSponsorPlacement(
+  locale: LocaleCode,
+  context: HomeContext | null,
+  membershipActive: boolean,
+) {
+  const scope = useMemo(
+    () => ({ locale, context, membershipActive }),
+    [locale, context, membershipActive],
+  );
+  const [view, setView] = useState<{ scope: typeof scope; placement: SponsorPlacement } | null>(
+    null,
+  );
   const seenBanners = useRef(new Set<string>());
-  const persistQueue = useRef(Promise.resolve());
-
-  useEffect(() => {
-    let current = true;
-    void (async () => {
-      try {
-        const [backend, raw] = await Promise.all([resolvedBackend(), getAppMeta(CACHE_KEY)]);
-        if (!current || !raw) return;
-        const saved = readCache(backend, raw);
-        if (!saved) return;
-        cache.current = saved;
-        const locales: Locales<SponsorPlacement> = {};
-        for (const language of LOCALES) {
-          const entry = saved.locales[language];
-          if (entry) locales[language] = displayPlacement(backend, entry.settings);
-        }
-        setView({ switches: saved.switches, locales });
-      } catch {
-        // A missing or corrupt cache must not block Home.
-      } finally {
-        if (current) setReady(true);
-      }
-    })();
-    return () => {
-      current = false;
-    };
-  }, []);
+  const media = useRef<Partial<Record<LocaleCode, string[]>>>({});
 
   useFocusEffect(
     useCallback(() => {
-      if (!context || !ready) return;
-      let generation = 0;
-      let activity: HomeTallyActivity | null = null;
+      const { context, locale } = scope;
+      if (!context) return;
       let request: AbortController | null = null;
-
-      const cancel = () => {
+      let timeout: ReturnType<typeof setTimeout>;
+      const clear = () => {
+        clearTimeout(timeout);
         request?.abort();
         request = null;
-      };
-      const publish = (backend: string, next: PlacementSnapshot, switches: PlacementSwitches) => {
-        const previous = cache.current;
-        const saved = { backend, switches, locales: { ...previous?.locales, [locale]: next } };
-        cache.current = saved;
-        const visible = displayPlacement(backend, next.settings);
-        setView((prior) => {
-          const entry = prior.locales[locale];
-          const button =
-            entry && same(entry.button, visible.button) ? entry.button : visible.button;
-          const banner =
-            entry && same(entry.banner, visible.banner) ? entry.banner : visible.banner;
-          const nextSwitches = same(prior.switches, switches) ? prior.switches : switches;
-          const locales =
-            button === entry?.button && banner === entry.banner
-              ? prior.locales
-              : { ...prior.locales, [locale]: { button, banner } };
-          return locales === prior.locales && nextSwitches === prior.switches
-            ? prior
-            : { locales, switches: nextSwitches };
-        });
-        if (!same(previous, saved)) {
-          persistQueue.current = persistQueue.current
-            .then(() => setAppMeta(CACHE_KEY, JSON.stringify(saved)))
-            .catch(() => {});
-        }
+        setView(null);
       };
       const refresh = async () => {
-        if (request || (AppState.currentState && AppState.currentState !== "active")) return;
+        if (request || AppState.currentState !== "active") return;
         flushSponsorEvents();
         const controller = new AbortController();
         request = controller;
-        const expire = () => {
-          if (request === controller) cancel();
-        };
-        let timeout = setTimeout(expire, TIMEOUT_MS);
+        timeout = setTimeout(clear, TIMEOUT_MS);
         try {
           const backend = await resolvedBackend();
+          const session = await captureCurrentSession();
           if (request !== controller) return;
-          if (cache.current && cache.current.backend !== backend) {
-            cache.current = null;
-            setView({ switches: null, locales: {} });
-          }
-          const previous = cache.current?.locales[locale];
-          const response = await fetch(
-            `${backend}/v1/sponsor-placement?locale=${locale}&eligibility=1&motion=1&video=1`,
-            {
-              headers: {
-                Accept: "application/json",
-                ...(previous?.etag ? { "If-None-Match": previous.etag } : {}),
-              },
-              cache: "no-store",
-              signal: controller.signal,
-            },
+          const response = await requestPlacement(
+            backend,
+            locale,
+            context,
+            session,
+            controller.signal,
           );
-          let next: PlacementSnapshot;
-          if (response.status === 304 && previous) next = previous;
-          else {
-            if (!response.ok) return;
-            const settings = parsePlacement(await response.json());
-            next = { etag: response.headers.get("ETag"), settings };
-          }
+          if (!response.ok) throw new Error("sponsor_placement_unavailable");
+          const settings = parsePlacement(await response.json());
           if (request !== controller) return;
 
-          const switches = {
-            button: next.settings.button.enabled,
-            banner: next.settings.banner.enabled,
-            eligibility: next.settings.banner.eligibility,
-          };
-          // Keep the rules and ETag while waiting. A later qualified visit
-          // can fetch the artwork even when the settings return a 304.
-          const paths = canShowBanner(switches, activity) ? artworkPaths(next.settings) : [];
-          const retained = Object.values(cache.current?.locales ?? {}).flatMap(({ settings }) =>
-            artworkPaths(settings, true),
-          );
-          const needsArtwork = paths.some(
-            (path) => !retained.includes(path) || !cachedSponsorArtwork(backend, path),
-          );
-          if (!needsArtwork) {
-            if (!same(previous, next) || !same(cache.current?.switches, switches)) {
-              publish(backend, next, switches);
-            }
-            return;
-          }
+          const publish = () =>
+            applyForUnchangedLocalSession(session, async () => {
+              if (request !== controller) return;
+              checkScope(context);
+              const placement = displayPlacement(backend, settings);
+              // Don't promote a cached slide ahead of the server's first choice.
+              const missing = placement.banner.slides.length !== settings.banner.slides.length;
+              if (missing) placement.banner.slides = [];
+              if (!placement.button.enabled && !placement.banner.slides.length) {
+                setView(null);
+              } else {
+                setView((previous) =>
+                  previous?.scope === scope &&
+                  JSON.stringify(previous.placement) === JSON.stringify(placement)
+                    ? previous
+                    : { scope, placement },
+                );
+              }
+              return missing;
+            });
 
-          if (
-            !same(previous?.settings.button, next.settings.button) ||
-            !same(cache.current?.switches, switches)
-          ) {
-            // Switches and button text apply without waiting for replacement art.
-            publish(
-              backend,
-              {
-                etag: null,
-                settings: {
-                  button: next.settings.button,
-                  banner: previous?.settings.banner ?? { ...next.settings.banner, slides: [] },
-                },
-              },
-              switches,
-            );
-          }
+          // Revoke previous slides immediately, even when replacements are slow.
+          // Only paths from this decision may be displayed or downloaded.
+          const missing = await publish();
+          if (request !== controller) return;
+          media.current[locale] = artworkPaths(settings, true);
+          if (!missing) return;
           clearTimeout(timeout);
-          timeout = setTimeout(expire, ARTWORK_TIMEOUT_MS);
-          await stageSponsorArtwork(backend, paths, retained, controller.signal);
-          if (request === controller) publish(backend, next, switches);
+          timeout = setTimeout(clear, ARTWORK_TIMEOUT_MS);
+          await stageSponsorArtwork(
+            backend,
+            artworkPaths(settings),
+            Object.values(media.current).flat(),
+            controller.signal,
+          );
+          if (request === controller) await publish();
         } catch {
-          // Keep the last complete artwork and retry on the next refresh.
-          if (request === controller) cancel();
+          // Never reuse a prior audience decision after an error or timeout.
+          if (request === controller) clear();
         } finally {
-          clearTimeout(timeout);
-          if (request === controller) request = null;
+          if (request === controller) {
+            clearTimeout(timeout);
+            request = null;
+          }
         }
       };
-
-      // Freeze activity for this Home visit. A timer refresh can hide a
-      // placement but can't count time spent idling here as a new visit.
-      const enterHome = async () => {
-        const current = ++generation;
-        cancel();
-        const sample = await getHomeTallyActivity(context).catch(() => null);
-        if (generation !== current) return;
-        activity = sample;
-        setVisit({ context, activity });
-        void refresh();
-      };
-      void enterHome();
-      const timer = setInterval(() => void refresh(), REFRESH_MS);
       const leaveHome = () => {
-        generation++;
-        cancel();
+        clear();
         seenBanners.current = new Set();
         flushSponsorEvents();
       };
+      void refresh();
+      const timer = setInterval(() => void refresh(), REFRESH_MS);
       const subscription = AppState.addEventListener("change", (state) => {
-        if (state === "active") void enterHome();
+        if (state === "active") void refresh();
         else leaveHome();
       });
       return () => {
@@ -392,23 +279,7 @@ export function useSponsorPlacement(locale: LocaleCode, context: StoreReviewCont
         clearInterval(timer);
         leaveHome();
       };
-    }, [context, locale, ready]),
+    }, [scope]),
   );
-  const active = view.locales[locale];
-  const switches = view.switches;
-  const showBanner =
-    !!switches && canShowBanner(switches, visit?.context === context ? visit.activity : null);
-  const placement = useMemo(() => {
-    if (!active || !switches) return null;
-    const button =
-      active.button.enabled === switches.button
-        ? active.button
-        : { ...active.button, enabled: switches.button };
-    const banner =
-      showBanner || !active.banner.enabled
-        ? active.banner
-        : { ...active.banner, enabled: false, slides: [] };
-    return button === active.button && banner === active.banner ? active : { button, banner };
-  }, [active, switches, showBanner]);
-  return { ready, placement: context ? placement : null, seenBanners };
+  return { placement: view?.scope === scope ? view.placement : null, seenBanners };
 }

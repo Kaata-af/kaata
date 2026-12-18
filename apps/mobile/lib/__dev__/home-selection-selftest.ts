@@ -201,8 +201,7 @@ const toast = {
 const navigations: unknown[] = [];
 const personDrafts: unknown[] = [];
 let hasGold = true;
-let goldReady = true;
-let goldUnavailable = false;
+let sponsorMembership: boolean;
 let goldAccountOverride: string | undefined;
 let goldRefreshes = 0;
 let transactionAccess: boolean | null = true;
@@ -387,10 +386,10 @@ const mocks: Record<string, any> = {
   },
   "../lib/app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
   "../lib/sponsor-placement": {
-    useSponsorPlacement: (_locale: string, context: unknown) => ({
-      ready: true,
-      placement: context ? sponsorPlacement : null,
-    }),
+    useSponsorPlacement: (_locale: string, context: unknown, membership: boolean) => {
+      sponsorMembership = membership;
+      return { placement: context ? sponsorPlacement : null };
+    },
   },
   "../lib/use-store-review-prompt": {
     useStoreReviewPrompt: (options: NonNullable<typeof reviewPromptOptions>) => {
@@ -552,8 +551,8 @@ const mocks: Record<string, any> = {
     usePro: () => ({
       account: signedIn ? (goldAccountOverride ?? account) : null,
       active: hasGold,
-      ready: goldReady,
-      unavailable: goldUnavailable,
+      ready: true,
+      unavailable: false,
     }),
     hasGold: () => hasGold,
     refreshPro: async () => goldRefreshes++,
@@ -1652,21 +1651,18 @@ async function main() {
     assert.deepEqual(
       homeRows().map((row) => row.props.person.id),
       initialCustomers,
-      "Membership checks never block the customer list",
+      "Waiting on an ad decision never blocks the customer list",
     );
   };
-  goldReady = false;
+  sponsorPlacement = null;
   expectNoSponsors();
-  goldReady = true;
-  goldUnavailable = true;
-  expectNoSponsors();
-  goldUnavailable = false;
-  render();
-  expectSponsorInteraction(true);
   hasGold = true;
   expectNoSponsors();
+  assert.equal(sponsorMembership, true, "A membership change invalidates the previous decision");
   hasGold = false;
+  sponsorPlacement = sponsorFixture;
   render();
+  assert.equal(sponsorMembership, false);
   expectSponsorInteraction(true);
 
   homeNodes()

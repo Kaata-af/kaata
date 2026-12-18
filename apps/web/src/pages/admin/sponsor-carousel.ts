@@ -20,6 +20,25 @@ function sameAd(a: SponsorSlide, b: SponsorSlide) {
   );
 }
 
+// Check every path to publication, including Undo and re-uploading archived
+// artwork. Changing a banner's position alone does not change its audience.
+export function makesBannerPublic(previous: SponsorPlacement, next: SponsorPlacement) {
+  return (["en", "fa", "ps"] as const).some((language) => {
+    const before = previous.locales[language].slides;
+    const after = next.locales[language].slides;
+    const archived = previous.archived?.filter((ad) => ad.locale === language && ad.selected_only);
+    return after.some((ad, index) => {
+      if (ad.selected_only || before.some((old) => !old.selected_only && sameAd(ad, old)))
+        return false;
+      return (
+        before[index]?.selected_only ||
+        before.some((old) => old.selected_only && sameAd(ad, old)) ||
+        archived?.some((old) => sameAd(ad, old))
+      );
+    });
+  });
+}
+
 // The server archives displaced creatives as part of the same revision-checked
 // write. Never send a temporary empty carousel during a swap.
 export function changeCarousel(
@@ -39,6 +58,11 @@ export function changeCarousel(
     const to = change.index + change.offset;
     if (!slides[to]) return { error: "That banner cannot move any further." };
     [slides[change.index], slides[to]] = [slides[to], slides[change.index]];
+  } else if (index !== undefined && sameAd(slides[index], change.slide)) {
+    // Audience-only edits must update every occurrence of a legacy duplicate.
+    slides = slides.map((item) =>
+      sameAd(item, change.slide) ? { ...item, selected_only: change.slide.selected_only } : item,
+    );
   } else {
     if (slides.some((item, position) => position !== index && sameAd(item, change.slide))) {
       return { error: "This banner is already in the carousel." };

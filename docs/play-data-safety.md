@@ -56,6 +56,15 @@ saving the form does not mean Google has approved it.
    SDK. The destination receives no viewer ID. Review the app interaction and
    identifier disclosures for ad measurement in both stores before release.
 
+6. **Home ad selection** (18 December 2026). Updated apps request ads using
+   the signed-in session or a guest installation ID and the app language.
+   Kaata uses existing check-in counts, activity days, installation age,
+   membership and operator choices to decide which ads to return. Ledger
+   contents and customer details are excluded. This is separate from the
+   reporting ID above. Before release, review advertising and personalization
+   purposes for identifiers and app activity in both stores. The table below
+   records previous console answers and has not been updated in the stores.
+
 So a user who never signs in **still transmits** their own name/phone/shop (check-in),
 crash+IP telemetry, and — if they use the share — a customer's ledger. **We collect
 data → Yes.** Ledger data goes to **Kaata's own backend (api.kaata.af)**.

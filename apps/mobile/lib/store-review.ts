@@ -11,18 +11,11 @@ export type StoreReviewContext = {
   vaultId: string | null;
 };
 
-export type HomeTallyActivity = {
-  elapsedDays: number;
-  tallyCount: number;
-  activeDays: number;
-};
-
 type Attempt = { at: number; version: string };
 type ReviewState = {
   schema: 1;
   installId: string;
   accountId: string | null;
-  firstHomeAt?: number;
   firstObservedAt: number;
   tallyCount: number;
   recentEntryIds: string[];
@@ -182,41 +175,6 @@ export function createStoreReviewService(deps: StoreReviewDependencies) {
   function dismissReviewOpportunity(id: string): void {
     if (opportunity?.id === id) opportunity = null;
   }
-  // Sample the same local saves on entering Home, after any queued tally writes.
-  // Only the three counts leave this service. Prompt attempts, cooldowns and
-  // native store availability have no bearing on sponsor eligibility.
-  async function getHomeTallyActivity(
-    context: StoreReviewContext,
-  ): Promise<HomeTallyActivity | null> {
-    if (!context.vaultId || !sameUser(context)) return null;
-    const visitedAt = deps.now();
-    if (!timestamp(visitedAt)) return null;
-    let activity: HomeTallyActivity | null = null;
-    await queue(async () => {
-      if (!sameUser(context)) return;
-      const key = stateKey(context.installId);
-      const raw = await deps.read(key);
-      if (!sameUser(context)) return;
-      const state = parseState(raw, context.installId, context.accountId, visitedAt);
-      // The first usable Home is after onboarding, even if the app was
-      // installed long before setup. On upgrades a previous save proves use.
-      if (!timestamp(state.firstHomeAt)) {
-        state.firstHomeAt =
-          state.firstHomeAt === undefined && state.tallyCount > 0
-            ? state.firstObservedAt
-            : visitedAt;
-        await deps.write(key, JSON.stringify(state));
-      }
-      if (!sameUser(context) || state.firstHomeAt > visitedAt || state.firstObservedAt > visitedAt)
-        return;
-      activity = {
-        elapsedDays: Math.floor((visitedAt - state.firstHomeAt) / DAY),
-        tallyCount: state.tallyCount,
-        activeDays: state.activeDays.length,
-      };
-    });
-    return activity;
-  }
   function noteReviewableTally(context: StoreReviewContext, entryId: string): void {
     if (!entryId || !sameUser(context)) return;
     const captured = { ...context };
@@ -311,7 +269,6 @@ export function createStoreReviewService(deps: StoreReviewDependencies) {
     return requesting;
   }
   return {
-    getHomeTallyActivity,
     noteReviewableTally,
     getReviewOpportunity,
     subscribeReviewOpportunities(listener: () => void) {
@@ -342,7 +299,6 @@ const service = createStoreReviewService({
   nativeReview: () => import("expo-store-review"),
 });
 export const {
-  getHomeTallyActivity,
   noteReviewableTally,
   getReviewOpportunity,
   subscribeReviewOpportunities,

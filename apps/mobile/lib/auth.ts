@@ -109,6 +109,14 @@ export function captureCurrentSession(): Promise<SessionSnapshot> {
   }));
 }
 
+// A restored database and a Keychain token can belong to different installs.
+// Only use this comparison to reject mismatches. The API verifies the token.
+export function sessionMatchesInstall(session: SessionSnapshot, installId: string): boolean {
+  if (!session.jwt || !session.accountId || !installId) return false;
+  const claims = decodeIdTokenClaims(session.jwt);
+  return claims?.account_id === session.accountId && claims.install_id === installId;
+}
+
 // A check-in refresh (rotateSessionJWT) re-signs the SAME session: same
 // account, install, provider and epoch, so it is not a session change. Before
 // this, every guarded step after a refresh threw SessionChangedError, which

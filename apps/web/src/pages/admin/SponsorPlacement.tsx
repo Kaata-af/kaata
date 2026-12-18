@@ -14,15 +14,16 @@ import {
   type SponsorPlacement as Placement,
 } from "./api";
 import { SponsorBanners } from "./SponsorBanners";
+import { makesBannerPublic } from "./sponsor-carousel";
 import { Card, ErrorCard, SkeletonCard } from "./ui";
 
 const LANGUAGES = { en: "English", fa: "Dari", ps: "Pashto" } satisfies Record<Lang, string>;
 const languageCodes = Object.keys(LANGUAGES) as Lang[];
 const fieldClass = "block min-w-0 space-y-1.5 text-sm font-medium text-brand-ink";
 const requirements = [
-  { name: "min_days", label: "Full days since onboarding", max: 365 },
-  { name: "min_tallies", label: "Tallies saved", max: 10_000 },
-  { name: "min_active_days", label: "Separate days with saves", max: 365 },
+  { name: "min_days", label: "Full days since first check-in", max: 365 },
+  { name: "min_tallies", label: "Tallies created", max: 10_000 },
+  { name: "min_active_days", label: "Active days in the last 365", max: 365 },
 ] as const;
 
 type Editor = { kind: "button" | "rotation" | "eligibility"; placement: Placement };
@@ -86,9 +87,22 @@ export function SponsorPlacement() {
     setEditor(null);
   }
 
-  function publish(next: Placement, message = "Placement settings saved.") {
+  function publish(
+    next: Placement,
+    message = "Placement settings saved.",
+    previous?: Placement,
+    onSuccess?: () => void,
+  ) {
+    if (
+      placement &&
+      makesBannerPublic(placement, next) &&
+      !window.confirm(
+        "Make this banner available to everyone who qualifies? People outside your selected accounts could see it, including signed-out users.",
+      )
+    )
+      return;
     setNotice("");
-    save.mutate({ next, message });
+    save.mutate({ next, message, previous }, { onSuccess });
   }
 
   const error =
@@ -161,6 +175,41 @@ export function SponsorPlacement() {
           {error}
         </p>
       )}
+      {typeof placement.legacy_enabled === "boolean" && (
+        <Card>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[15px] font-semibold text-brand-ink">Older app versions</h2>
+              <span className="rounded-full bg-brand-faint px-2 py-0.5 text-xs font-medium text-brand-sub">
+                {placement.legacy_enabled ? "General ads allowed" : "Ads off"}
+              </span>
+            </div>
+            <Button
+              type="button"
+              className="h-auto min-h-9 whitespace-normal"
+              variant="outline"
+              disabled={locked}
+              onClick={() =>
+                publish(
+                  { ...placement, legacy_enabled: !placement.legacy_enabled },
+                  placement.legacy_enabled
+                    ? "Ads will stop on older versions when they next refresh."
+                    : "General ads are allowed on older versions.",
+                )
+              }
+            >
+              {placement.legacy_enabled
+                ? "Stop ads on older versions"
+                : "Allow general ads on older versions"}
+            </Button>
+          </div>
+          <p className="mt-2 max-w-3xl text-xs leading-5 text-brand-sub">
+            Older apps request ads anonymously. When enabled, they follow the global banner and
+            promotion button settings. Even Gold accounts and people marked No ads may see general
+            ads. Individual banner choices don’t apply. Banners for selected accounts stay hidden.
+          </p>
+        </Card>
+      )}
       <SponsorBanners
         placement={placement}
         language={language}
@@ -172,10 +221,7 @@ export function SponsorPlacement() {
           save.reset();
           setNotice("");
         }}
-        onChange={(next, message, onSaved) => {
-          setNotice("");
-          save.mutate({ next, message, previous: placement }, { onSuccess: onSaved });
-        }}
+        onChange={(next, message, onSaved) => publish(next, message, placement, onSaved)}
         onToggle={() =>
           publish(
             { ...placement, banner: { ...banner, enabled: !banner.enabled } },
@@ -216,7 +262,7 @@ export function SponsorPlacement() {
       {eligibility ? (
         <Card
           title="When users see banner ads"
-          sub="Updated apps show banners on the next Home visit after all three minimums are met. Older versions can show a still banner immediately and open its link directly."
+          sub="On updated apps, Kaata checks all three minimums for each app installation before sending banners. A day counts when the app reports a tally, customer or share on that UTC date. Gold accounts stay ad-free on updated apps."
           action={
             editor?.kind !== "eligibility" && (
               <Button

@@ -399,6 +399,7 @@ func main() {
 	// The home screen refreshes this small payload every minute. Keep a generous
 	// IP budget for installations sharing a carrier NAT.
 	r.With(httpx.RateLimitPerIP(600, time.Minute)).Get("/v1/sponsor-placement", sponsorH.SponsorPlacement)
+	r.With(httpx.RateLimitPerIP(600, time.Minute)).Post("/v1/guest/sponsor-placement", sponsorH.GuestSponsorPlacement)
 	r.With(httpx.RateLimitPerIP(sponsorEventLimit, sponsorEventWindow)).Post("/v1/sponsor-events", sponsorH.RecordSponsorEvents)
 	sponsorImages := r.With(httpx.RateLimitPerIP(1200, time.Minute))
 	sponsorImages.Get("/v1/sponsor-images/{digest}", sponsorH.ServeSponsorImage)
@@ -563,6 +564,8 @@ func main() {
 		pr.Get("/v1/admin/users", adminH.Users)
 		pr.Get("/v1/admin/web-usage", adminH.WebUsage)
 		pr.Get("/v1/admin/users/{account_id}/pro", webProH.AdminStatus)
+		pr.Get("/v1/admin/users/{account_id}/ads", sponsorH.AdminAccountAds)
+		pr.With(httpx.RateLimitPerIP(60, time.Minute)).Put("/v1/admin/users/{account_id}/ads", sponsorH.SaveAccountAds)
 		pr.With(httpx.RateLimitPerIP(30, time.Minute)).Post("/v1/admin/users/{account_id}/pro", webProH.AdminRecordPayment)
 		pr.With(httpx.RateLimitPerIP(30, time.Minute)).Post("/v1/admin/users/{account_id}/pro/grants", webProH.AdminGrant)
 		pr.With(httpx.RateLimitPerIP(30, time.Minute)).Post("/v1/admin/users/{account_id}/pro/grants/{grant_id}/revoke", webProH.AdminRevokeGrant)
@@ -607,6 +610,7 @@ func main() {
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).
 			Post("/v1/account/web-activity", authH.WebActivity)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/account/web-profile", authH.GetWebProfile)
+		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/account/sponsor-placement", sponsorH.AccountSponsorPlacement)
 		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).Put("/v1/account/web-profile", authH.PutWebProfile)
 		// Informational billing only: no existing web/native route is gated.
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/web-pro", webProH.Status)

@@ -11,12 +11,20 @@ export function Sponsorships() {
           title="Sponsorships"
           description="Manage banners and the promotion button on the mobile Home screen."
         />
-        <Button asChild variant="outline" className="self-start">
-          <a href="#sponsor-analytics">
-            <AdminIcon name="sponsor-analytics" />
-            View banner analytics
-          </a>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline">
+            <a href="#users">
+              <AdminIcon name="users" />
+              Manage ads by user
+            </a>
+          </Button>
+          <Button asChild variant="outline">
+            <a href="#sponsor-analytics">
+              <AdminIcon name="sponsor-analytics" />
+              View banner analytics
+            </a>
+          </Button>
+        </div>
       </div>
       <div className="flex min-w-0 flex-col gap-4">
         <SponsorPlacement />

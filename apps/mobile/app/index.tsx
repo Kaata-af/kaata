@@ -456,9 +456,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     fullBook && vaults.some((book) => book.id !== activeVaultId && !isLimitedVault(book.id));
   // A sign-out keeps the ledger on the phone. Only a never-linked local
   // owner can search across books without re-establishing their session.
-  const searchNeedsSignIn = hasAccountBinding && !sessionAccountId;
+  const boundWithoutSession = hasAccountBinding && !sessionAccountId;
   const canSearchAcross =
-    multipleBooks && !searchNeedsSignIn && activeAccountId === sessionAccountId;
+    multipleBooks && !boundWithoutSession && activeAccountId === sessionAccountId;
   useEffect(() => {
     if (allKaatas && (!searching || !multipleBooks)) {
       // Never send a private cross-book query to the directory on access loss.
@@ -1519,16 +1519,22 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       return null;
     }
   }, [loaded, hasSelf, currentPeopleScope, currentVaultScope, activeAccountId, activeVaultId]);
-  // Only request and display sponsors after confirming the user has no Gold access.
+  // A bound phone with an expired session must never request guest ads.
   const sponsorContext =
-    !forceUpdate && !loadError && gold.ready && !gold.active && !gold.unavailable
+    focused &&
+    tab === "home" &&
+    !forceUpdate &&
+    !loadError &&
+    !signingOut &&
+    !boundWithoutSession &&
+    activeAccountId === sessionAccountId
       ? homeContext
       : null;
-  const {
-    ready: sponsorshipReady,
-    placement: sponsorship,
-    seenBanners,
-  } = useSponsorPlacement(locale, sponsorContext);
+  const { placement: sponsorship, seenBanners } = useSponsorPlacement(
+    locale,
+    sponsorContext,
+    gold.active,
+  );
   const cancelStoreReview = useStoreReviewPrompt({
     context: homeContext,
     ready:
@@ -2639,7 +2645,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       {kaataSwitcher}
     </View>
   );
-  const showCustomerList = loaded && sponsorshipReady && (!loadError || allPeople.length > 0);
+  const showCustomerList = loaded && (!loadError || allPeople.length > 0);
   const searchActionsInList = searching && !!activeVaultId && !allKaatas && showCustomerList;
   const showNewCustomer = searchActionsInList && canCreate && !selecting && !savedPhone;
   const newCustomerLabel = manualNameOrNumber
@@ -2833,7 +2839,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                                 filtersExpandedRef.current
                               )
                                 return;
-                              if (all && searchNeedsSignIn) dismissKeyboard();
+                              if (all && boundWithoutSession) dismissKeyboard();
                               setAllKaatas(all);
                             }}
                           />
@@ -2842,7 +2848,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                       </View>
                     ) : null}
                     {searching && allKaatas ? (
-                      multipleBooks && searchNeedsSignIn ? (
+                      multipleBooks && boundWithoutSession ? (
                         <EmptyState
                           isRTL={isRTL}
                           title={t("search.signInAgain")}
@@ -3224,7 +3230,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                     )}
                     {focused && loaded ? <ToastHost bottom={homeClearance + TOAST_GAP} /> : null}
                   </View>
-                  {searching && !(allKaatas && searchNeedsSignIn) ? (
+                  {searching && !(allKaatas && boundWithoutSession) ? (
                     <SearchKeyboardFooter
                       testID="search-footer"
                       style={styles.searchFooter}

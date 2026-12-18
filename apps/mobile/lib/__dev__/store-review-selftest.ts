@@ -152,76 +152,25 @@ function fixture() {
 async function main() {
   {
     const f = fixture();
-    const visit = () => f.service.getHomeTallyActivity(f.snapshot());
-    assert.deepEqual(
-      await visit(),
-      { elapsedDays: 0, tallyCount: 0, activeDays: 0 },
-      "Time spent installed before onboarding does not count",
-    );
     f.setNow(START + DAY);
-    for (let i = 0; i < 4; i++) f.note();
-    f.note("entry-4");
-    assert.deepEqual(
-      await visit(),
-      { elapsedDays: 1, tallyCount: 4, activeDays: 1 },
-      "The Home read follows pending saves and excludes duplicate IDs",
-    );
+    f.note();
+    await f.flush();
     assert.equal(
       f.state().firstObservedAt,
       START + DAY,
       "The review clock starts at the first tally",
     );
-    f.setNow(START + 3 * DAY - 1);
-    f.note();
-    assert.deepEqual(await visit(), { elapsedDays: 2, tallyCount: 5, activeDays: 2 });
-    f.setNow(START + 3 * DAY);
-    f.setContext({ vaultId: "another-book" });
-    assert.deepEqual(await visit(), { elapsedDays: 3, tallyCount: 5, activeDays: 2 });
-    assert.equal(f.opportunity(), null);
-    f.setContext({ accountId: null });
-    assert.deepEqual(await visit(), { elapsedDays: 0, tallyCount: 0, activeDays: 0 });
-    f.setNow(START);
-    assert.equal(await visit(), null, "Clock rollback cannot qualify a user");
-    f.setFailure("read");
-    assert.equal(await visit(), null);
-  }
-  {
-    const f = fixture();
-    await f.qualify();
-    const oldId = f.opportunity()!;
-    await f.service.requestReviewOpportunity(f.snapshot(), oldId, () => true);
-    const legacy = f.state();
-    delete legacy.dayBasis;
-    f.metadata.set("store_review:v1:install", JSON.stringify(legacy));
-    assert.deepEqual(
-      await f.service.getHomeTallyActivity(f.snapshot()),
-      { elapsedDays: 7, tallyCount: 10, activeDays: 7 },
-      "An upgrade credits earlier local activity regardless of review cooldowns",
-    );
-    assert.equal(f.state().attempts.length, 1);
-    const pending = f.pause("read");
-    const sample = f.service.getHomeTallyActivity(f.snapshot());
-    await pending.entered.promise;
-    f.setContext({ accountId: "switched" });
-    pending.gate.resolve();
-    assert.equal(await sample, null);
   }
   {
     const f = fixture();
     f.metadata.set("store_review:v1:install", "unreadable");
-    assert.deepEqual(await f.service.getHomeTallyActivity(f.snapshot()), {
-      elapsedDays: 0,
-      tallyCount: 0,
-      activeDays: 0,
-    });
+    f.note();
+    await f.flush();
     assert.equal(
       f.state().quietUntil,
       START + 90 * DAY,
       "Damaged history keeps review protections",
     );
-    f.setContext({ installId: "replacement" });
-    f.setFailure("write");
-    assert.equal(await f.service.getHomeTallyActivity(f.snapshot()), null);
   }
   {
     const f = fixture();
@@ -230,11 +179,8 @@ async function main() {
     f.note();
     f.setNow(midnight + 1000);
     f.note();
-    assert.equal(
-      (await f.service.getHomeTallyActivity(f.snapshot()))?.activeDays,
-      2,
-      "Save days follow the phone's local calendar",
-    );
+    await f.flush();
+    assert.equal(f.state().activeDays.length, 2, "Save days follow the phone's local calendar");
   }
   {
     const f = fixture();

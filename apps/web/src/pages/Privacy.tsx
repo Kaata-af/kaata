@@ -8,7 +8,7 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 // require a reachable, truthful privacy policy URL once any personal data is
 // collected — this page is that URL (kaata.af/privacy) and must stay accurate to
 // what the app actually does. When you change a data flow, change this page.
-const UPDATED = "16 December 2026";
+const UPDATED = "18 December 2026";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -316,11 +316,19 @@ export function Privacy() {
 
         <Section title="Home banner ads">
           <p>
-            The app decides on your phone when to start showing banners. To measure how many
-            installations see a banner, start a video, reach its end or open an advertiser’s link,
-            the app sends Kaata the banner ID, the type and time of each event, a random event ID to
-            avoid counting retries twice, and a random ID used only for banner reporting on this
-            installation. Reports can arrive up to seven days later when the phone has been offline.
+            In updated versions, Kaata’s server decides which Home ads to show. The app sends
+            your language and uses your sign-in session or, for local-only use, your installation
+            ID. We use the age of the installation, tally counts and days with activity from
+            check-ins. We can limit a banner to selected accounts, choose banners for your account
+            or turn ads off. Gold accounts see no ads. We do not use ledger contents, balances or
+            customer details to choose ads.
+          </p>
+          <p>
+            We measure how many installations see a banner, start a video, reach its end or open
+            an advertiser’s link. The app sends Kaata the banner ID, the type and time of each
+            event, a random event ID to avoid counting retries twice, and a random ID used only for
+            banner reporting on this installation. Reports can arrive up to seven days later when
+            the phone has been offline.
           </p>
           <p>
             We store a one-way hash of the banner reporting ID and remove events older than 90 days

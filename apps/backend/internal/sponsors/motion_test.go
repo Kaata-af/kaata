@@ -104,6 +104,7 @@ func TestMotionLifecycle(t *testing.T) {
 	const admin = "/v1/admin/sponsor-placement"
 	router := chi.NewRouter()
 	router.Get(public, h.SponsorPlacement)
+	_, readPlacement := registerSponsorViewer(t, h, router)
 	router.Get(admin, h.AdminSponsorPlacement)
 	router.Put(admin, h.SaveSponsorPlacement)
 	router.Post("/upload", h.UploadSponsorImage)
@@ -204,6 +205,10 @@ func TestMotionLifecycle(t *testing.T) {
 	request(httptest.NewRequest("GET", public+"?motion=1", nil), 200, &ineligible)
 	if ineligible.Banner.Enabled || len(ineligible.Banner.Slides) != 0 {
 		t.Fatal("motion flag bypassed eligibility")
+	}
+	motion = readPlacement("en")
+	if !motion.Banner.Enabled || len(motion.Banner.Slides) != 1 || motion.Banner.Slides[0] != ad {
+		t.Fatalf("expected the animation and its poster in the account placement: %+v", motion)
 	}
 	report, err := h.sponsorAnalytics(t.Context(), 7, time.Now())
 	if err != nil || len(report.Ads) != 1 || report.Ads[0].PosterURL != art.PosterURL || report.Ads[0].TrackingID != ad.TrackingID {

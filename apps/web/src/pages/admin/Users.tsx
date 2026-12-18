@@ -7,6 +7,7 @@ import { postExclusion, useAdminToken, useUsers, type OutreachExclusionBody } fr
 import { fmtDateTimeParts, reportingDay } from "./dates";
 import { ErrorCard, PageHeader, SkeletonCard, fmtDateTime, fmtInt, lastSeenInfo } from "./ui";
 import { AccountDetail, InstallDetail } from "./UsersDetails";
+import { AdminAccountAds } from "./AdminAccountAds";
 import { AdminProPayments } from "./AdminProPayments";
 import { DeviceEstimateCard } from "./DeviceEstimateCard";
 import { platformFacets, platformLabel, platformsLabel } from "./platforms";
@@ -1376,6 +1377,11 @@ function UserDetails({
       {row.account ? (
         <>
           <AccountDetail u={row.account} />
+          <AdminAccountAds
+            key={`ads-${row.account.account_id}`}
+            accountID={row.account.account_id}
+            accountName={displayName(row)}
+          />
           <AdminProPayments
             key={row.account.account_id}
             accountID={row.account.account_id}

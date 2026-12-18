@@ -10,7 +10,7 @@ import {
   type SponsorPlacement as Placement,
 } from "./api";
 import { SponsorPlacement } from "./SponsorPlacement";
-import { changeCarousel, MAX_BANNERS } from "./sponsor-carousel";
+import { changeCarousel, makesBannerPublic, MAX_BANNERS } from "./sponsor-carousel";
 
 const placement: Placement = {
   button: { enabled: true },
@@ -57,21 +57,49 @@ function render(data: Placement) {
 
 test("banner requirements show the saved minimums even with the banner switched off", () => {
   const text = render(configured);
-  assert.match(text, /next Home visit/);
-  assert.match(text, /Older versions can show a still banner immediately/);
-  assert.match(text, /Full days since onboarding 6/);
-  assert.match(text, /Tallies saved 21/);
-  assert.match(text, /Separate days with saves 4/);
+  assert.match(text, /all three minimums for each app installation/);
+  assert.match(text, /Gold accounts stay ad-free on updated apps/);
+  assert.match(text, /Full days since first check-in 6/);
+  assert.match(text, /Tallies created 21/);
+  assert.match(text, /Active days in the last 365 4/);
   assert.match(text, /Edit requirements/);
   assert.match(text, /Show banner/);
 });
 
 test("an older server keeps the existing editors without advertising unsupported rules", () => {
   const text = render(placement);
-  assert.doesNotMatch(text, /Edit requirements|Full days since onboarding/);
+  assert.doesNotMatch(text, /Edit requirements|Full days since first check-in/);
   assert.match(text, /Change timing/);
   assert.match(text, /Hide promotion button/);
   assert.doesNotMatch(text, /Archived banners/);
+  assert.doesNotMatch(text, /Older app versions/);
+});
+
+test("the older app switch explains anonymous requests and retains both states on save", async () => {
+  const allowed = render({ ...running, legacy_enabled: true });
+  assert.match(allowed, /Older app versions General ads allowed Stop ads on older versions/);
+  assert.match(allowed, /Even Gold accounts and people marked No ads may see general ads/);
+  assert.match(allowed, /Individual banner choices don’t apply/);
+  assert.match(allowed, /Banners for selected accounts stay hidden/);
+  const stopped = render({ ...running, legacy_enabled: false });
+  assert.match(stopped, /Older app versions Ads off Allow general ads on older versions/);
+  const original = globalThis.fetch;
+  try {
+    for (const legacy_enabled of [false, true]) {
+      const settings = { ...running, legacy_enabled };
+      globalThis.fetch = async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        assert.equal(body.legacy_enabled, legacy_enabled);
+        assert.equal(body.expected_updated_at, running.updated_at);
+        assert.deepEqual(body.banner, running.banner);
+        assert.deepEqual(body.button, running.button);
+        return Response.json(settings);
+      };
+      assert.equal((await saveSponsorPlacement("test", settings)).legacy_enabled, legacy_enabled);
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 test("every current banner and only the selected language's archive have quick actions", () => {
@@ -82,6 +110,37 @@ test("every current banner and only the selected language's archive have quick a
   assert.match(text, /Archived banners \(1\).*banner\/3 Restore Swap/);
   assert.doesNotMatch(text, /banner\/[45]/);
   assert.match(render({ ...configured, archived: [archived] }), /Restore &amp; show/);
+});
+
+test("audience restrictions survive archive, restore, duplicate edits and reordering", () => {
+  const restricted = { ...archived, selected_only: true };
+  const base = { ...running, archived: [restricted] };
+  assert.match(render(base), /Archived Selected accounts only/);
+  const restored = changeCarousel(base, "en", { type: "put", slide: restricted });
+  assert.ok(!("error" in restored));
+  assert.match(render(restored), /Banner 3 Live Selected accounts only/);
+  assert.equal(makesBannerPublic(base, restored), false);
+  const moved = changeCarousel(restored, "en", { type: "move", index: 2, offset: -1 });
+  assert.ok(!("error" in moved));
+  assert.equal(makesBannerPublic(restored, moved), false);
+  const duplicates = {
+    ...running,
+    locales: { ...running.locales, en: { button_label: "Ad", slides: [ad(1), ad(1)] } },
+  };
+  const edited = changeCarousel(duplicates, "en", {
+    type: "put",
+    index: 1,
+    slide: { ...ad(1), selected_only: true },
+  });
+  assert.ok(!("error" in edited));
+  assert.ok(edited.locales.en.slides.every((ad) => ad.selected_only));
+  assert.equal(makesBannerPublic(edited, duplicates), true, "Undo requires confirmation");
+  const reuploaded = changeCarousel(base, "en", { type: "put", slide: ad(3) });
+  assert.ok(!("error" in reuploaded));
+  assert.equal(makesBannerPublic(base, reuploaded), true, "Re-upload requires confirmation");
+  const widened = changeCarousel(restored, "en", { type: "put", slide: ad(3), index: 2 });
+  assert.ok(!("error" in widened));
+  assert.equal(makesBannerPublic(restored, widened), true, "Public edit requires confirmation");
 });
 
 test("animated banners offer opt-in previews in both the carousel and the archive", () => {
@@ -171,7 +230,11 @@ test("a full carousel offers a swap without dropping a banner or adding a duplic
 test("restore saves the video, cover and link without resubmitting the archive or tracking metadata", async () => {
   const original = globalThis.fetch;
   try {
-    const clip = { ...archived, video_url: "/v1/sponsor-videos/" + "a".repeat(64) + ".mp4" };
+    const clip = {
+      ...archived,
+      selected_only: true,
+      video_url: "/v1/sponsor-videos/" + "a".repeat(64) + ".mp4",
+    };
     const restored = changeCarousel(running, "en", { type: "put", slide: clip });
     assert.ok(!("error" in restored));
     globalThis.fetch = async (url, init) => {
@@ -180,6 +243,7 @@ test("restore saves the video, cover and link without resubmitting the archive o
       const body = JSON.parse(String(init.body));
       assert.equal(body.expected_updated_at, running.updated_at);
       assert.equal(body.supports_video, true);
+      assert.equal(body.supports_audience, true);
       assert.equal("archived" in body, false);
       assert.deepEqual(body.locales.en.slides[0], {
         image_url: ad(1).image_url,
@@ -189,6 +253,7 @@ test("restore saves the video, cover and link without resubmitting the archive o
         image_url: archived.image_url,
         destination_url: archived.destination_url,
         video_url: clip.video_url,
+        selected_only: true,
       });
       return Response.json({ ...restored, archived: [] });
     };
@@ -210,6 +275,7 @@ test("saving requirements preserves all languages and the revision used for conf
         locales: placement.locales,
         expected_updated_at: placement.updated_at,
         supports_video: true,
+        supports_audience: true,
       });
       return Response.json(configured);
     };

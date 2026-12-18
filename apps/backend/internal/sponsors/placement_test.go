@@ -14,10 +14,59 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
+	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/testutil"
 )
+
+const accountPlacementPath = "/v1/account/sponsor-placement"
+
+// Exercise the same signed-in viewer through placement edits. Their check-in
+// history meets even the highest thresholds the admin form accepts.
+func registerSponsorViewer(t *testing.T, h *Handler, router chi.Router) (string, func(string) sponsorPlacement) {
+	t.Helper()
+	const secret = "sponsor-placement-test-only"
+	account, install := uuid.NewString(), uuid.NewString()
+	if _, err := h.pool.Exec(t.Context(), `
+		WITH viewer AS (
+			INSERT INTO accounts(id, google_sub, email, created_at)
+			VALUES ($1::uuid, $1::uuid::text, $1::uuid::text || '@example.test', NOW() - INTERVAL '366 days')
+			RETURNING id
+		), device AS (
+			INSERT INTO installs(install_id, account_id, platform, has_onboarded, first_seen_at, usage_entries_created)
+			SELECT $2::uuid, id, 'ios', TRUE, NOW() - INTERVAL '366 days', 10000 FROM viewer
+			RETURNING install_id
+		)
+		INSERT INTO install_active_days(install_id, active_date, had_usage)
+		SELECT device.install_id, (NOW() AT TIME ZONE 'UTC')::date - days.n, TRUE
+		FROM device CROSS JOIN generate_series(0, 364) days(n)`, account, install); err != nil {
+		t.Fatal(err)
+	}
+	token, err := auth.SignSession(secret, account, install, "google", account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router.With(auth.RequireSession(secret)).Get(accountPlacementPath, h.AccountSponsorPlacement)
+	return account, func(locale string) sponsorPlacement {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, accountPlacementPath+"?locale="+locale, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("ETag") != "" {
+			t.Fatalf("unexpected placement response: %d %v %s", w.Code, w.Header(), w.Body)
+		}
+		var p sponsorPlacement
+		if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Banner.Slides == nil ||
+			strings.Contains(w.Body.String(), `"eligibility":`) || strings.Contains(w.Body.String(), `"archived":`) ||
+			strings.Contains(w.Body.String(), `"selected_only":`) {
+			t.Fatalf("invalid account placement: %s (%v)", w.Body, err)
+		}
+		return p
+	}
+}
 
 func TestNormalizeArtwork(t *testing.T) {
 	const injected = "<script>alert(1)</script>"

@@ -1,11 +1,8 @@
 package sponsors
 
 import (
-	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -31,6 +28,7 @@ type placementSlide struct {
 	DestinationURL string  `json:"destination_url"`
 	AspectRatio    float64 `json:"aspect_ratio"`
 	TrackingID     string  `json:"tracking_id,omitempty"`
+	SelectedOnly   bool    `json:"selected_only,omitempty"`
 }
 
 type bannerEligibility struct {
@@ -42,7 +40,7 @@ type bannerEligibility struct {
 type leaderboard struct {
 	Enabled         bool               `json:"enabled"`
 	RotationSeconds int                `json:"rotation_seconds"`
-	Eligibility     *bannerEligibility `json:"eligibility,omitempty"`
+	Eligibility     *bannerEligibility `json:"eligibility,omitempty"` // legacy feed only
 	Slides          []placementSlide   `json:"slides"`
 }
 
@@ -63,7 +61,8 @@ type archivedSlide struct {
 }
 
 type savedPlacement struct {
-	Button struct {
+	LegacyEnabled bool `json:"legacy_enabled"`
+	Button        struct {
 		Enabled bool `json:"enabled"`
 	} `json:"button"`
 	Banner struct {
@@ -79,11 +78,12 @@ type savedPlacement struct {
 // Read the current placement and its archive in one snapshot. Pausing all
 // banners keeps their carousel positions. Only removed ads lose a position.
 const readSavedPlacement = `
-	SELECT button_enabled, banner_enabled, rotation_seconds, locale_settings, updated_at,
+	SELECT legacy_enabled, button_enabled, banner_enabled, rotation_seconds, locale_settings, updated_at,
 	       banner_min_days, banner_min_tallies, banner_min_active_days,
 	       COALESCE((
 	           SELECT jsonb_agg(jsonb_build_object(
 	               'locale', a.locale, 'tracking_id', a.tracking_id,
+	               'selected_only', a.selected_only,
 	               'image_url', a.image_url, 'destination_url', a.destination_url,
 	               'poster_url', $1::text || i.poster_digest,
 	               'video_url', $2::text || a.video_digest || '.mp4',
@@ -99,7 +99,7 @@ var placementLocales = [...]string{"en", "fa", "ps"}
 
 func (p *savedPlacement) scan(row pgx.Row) error {
 	rules := &p.Banner.Eligibility
-	if err := row.Scan(&p.Button.Enabled, &p.Banner.Enabled, &p.Banner.RotationSeconds, &p.Locales, &p.UpdatedAt,
+	if err := row.Scan(&p.LegacyEnabled, &p.Button.Enabled, &p.Banner.Enabled, &p.Banner.RotationSeconds, &p.Locales, &p.UpdatedAt,
 		&rules.MinDays, &rules.MinTallies, &rules.MinActiveDays, &p.Archived); err != nil {
 		return err
 	}
@@ -118,67 +118,6 @@ func fillLegacyAspectRatios(slides []placementSlide) {
 	}
 }
 
-func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	query := r.URL.Query()
-	locale := query.Get("locale")
-	if locale != "fa" && locale != "ps" {
-		locale = "en"
-	}
-	var public sponsorPlacement
-	var content localizedPlacement
-	var rules bannerEligibility
-	err := h.pool.QueryRow(r.Context(), `
-		SELECT button_enabled, banner_enabled, rotation_seconds, locale_settings->$1::text,
-			banner_min_days, banner_min_tallies, banner_min_active_days
-		FROM sponsor_placement WHERE singleton`, locale).
-		Scan(&public.Button.Enabled, &public.Banner.Enabled, &public.Banner.RotationSeconds, &content,
-			&rules.MinDays, &rules.MinTallies, &rules.MinActiveDays)
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "could not load sponsor placement")
-		return
-	}
-	public.Button.Label = content.ButtonLabel
-	// Released clients through 2.3.6 request just the locale (or no query).
-	// They follow the global switch and use a still with a direct link.
-	// A partial or unsupported capability request must not skip the rules.
-	if query.Get("eligibility") == "1" {
-		public.Banner.Eligibility = &rules
-	} else if query.Has("eligibility") || query.Has("motion") || query.Has("video") {
-		public.Banner.Enabled = false
-	}
-	if public.Banner.Enabled {
-		fillLegacyAspectRatios(content.Slides)
-		// A still and its animation report to the same ad. Clients must opt
-		// into motion before receiving the larger animated asset.
-		for i := range content.Slides {
-			slide := &content.Slides[i]
-			if query.Get("motion") != "1" && slide.PosterURL != "" {
-				slide.ImageURL, slide.PosterURL = slide.PosterURL, ""
-			}
-			// Earlier apps keep opening the same destination directly.
-			if query.Get("video") != "1" {
-				slide.VideoURL = ""
-			}
-		}
-		public.Banner.Slides = content.Slides
-	} else {
-		public.Banner.Slides = []placementSlide{}
-	}
-	body, err := json.Marshal(public)
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "could not encode sponsor placement")
-		return
-	}
-	// Hash the public representation so a no-op save or an edit to hidden
-	// slides does not invalidate the app's saved copy. A weak tag remains
-	// valid if the proxy compresses the response.
-	w.Header().Set("ETag", fmt.Sprintf(`W/"%x"`, sha256.Sum256(body)))
-	w.Header().Set("Access-Control-Expose-Headers", "ETag")
-	w.Header().Set("Content-Type", "application/json")
-	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
-}
-
 func (h *Handler) AdminSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var placement savedPlacement
@@ -190,7 +129,8 @@ func (h *Handler) AdminSponsorPlacement(w http.ResponseWriter, r *http.Request) 
 }
 
 type placementInput struct {
-	Button struct {
+	LegacyEnabled *bool `json:"legacy_enabled"`
+	Button        struct {
 		Enabled *bool `json:"enabled"`
 	} `json:"button"`
 	Banner struct {
@@ -202,7 +142,8 @@ type placementInput struct {
 	ExpectedUpdatedAt time.Time                      `json:"expected_updated_at"`
 	// Older dashboard tabs omit all video URLs on save. Reject that change
 	// when the current placement has clips, even if another locale was edited.
-	SupportsVideo bool `json:"supports_video"`
+	SupportsVideo    bool `json:"supports_video"`
+	SupportsAudience bool `json:"supports_audience"`
 }
 
 func (in *placementInput) videoDigests() ([]string, error) {
@@ -236,7 +177,7 @@ func (in *placementInput) normalize() ([]string, error) {
 	}
 	if rules := in.Banner.Eligibility; rules != nil {
 		if rules.MinDays < 1 || rules.MinDays > 365 || rules.MinActiveDays < 1 || rules.MinActiveDays > 365 {
-			return nil, errors.New("days since onboarding and active days must each be between 1 and 365")
+			return nil, errors.New("days since first check-in and active days must each be between 1 and 365")
 		}
 		if rules.MinTallies < 1 || rules.MinTallies > 10000 {
 			return nil, errors.New("minimum saved tallies must be between 1 and 10000")
@@ -266,6 +207,13 @@ func (in *placementInput) normalize() ([]string, error) {
 			slide := &content.Slides[i]
 			slide.TrackingID = "" // The database assigns this when the placement is saved.
 			slide.DestinationURL = strings.TrimSpace(slide.DestinationURL)
+			// Duplicate slides in older carousels have one tracking ID.
+			for _, prior := range content.Slides[:i] {
+				if prior.ImageURL == slide.ImageURL && prior.DestinationURL == slide.DestinationURL &&
+					prior.VideoURL == slide.VideoURL && prior.SelectedOnly != slide.SelectedOnly {
+					return nil, errors.New("copies of the same banner must use the same audience")
+				}
+			}
 			if !validWebURL(slide.DestinationURL) {
 				return nil, errors.New("each slide needs a valid HTTP or HTTPS destination URL of at most 2048 bytes")
 			}
@@ -369,6 +317,7 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 		tag, err := tx.Exec(ctx, `
 			UPDATE sponsor_placement
 			SET button_enabled=$1, banner_enabled=$2, rotation_seconds=$3, locale_settings=$4,
+				legacy_enabled=COALESCE($11, legacy_enabled),
 				banner_min_days=COALESCE($6, banner_min_days),
 				banner_min_tallies=COALESCE($7, banner_min_tallies),
 				banner_min_active_days=COALESCE($8, banner_min_active_days),
@@ -376,13 +325,27 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 			WHERE singleton AND updated_at=$5
 			  AND ($9 OR NOT EXISTS (
 				SELECT 1 FROM sponsor_banner_ads WHERE position IS NOT NULL AND video_digest IS NOT NULL
+			  ))
+			  AND ($10 OR NOT EXISTS (
+				SELECT 1 FROM sponsor_banner_ads WHERE selected_only
 			  ))`, *input.Button.Enabled, *input.Banner.Enabled, input.Banner.RotationSeconds,
-			input.Locales, input.ExpectedUpdatedAt, minDays, minTallies, minActiveDays, input.SupportsVideo)
+			input.Locales, input.ExpectedUpdatedAt, minDays, minTallies, minActiveDays, input.SupportsVideo, input.SupportsAudience, input.LegacyEnabled)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
 			return pgx.ErrNoRows
+		}
+		// The existing trigger has just stamped the stable IDs. Remember
+		// each live creative's audience for the day it moves to the archive.
+		if _, err := tx.Exec(ctx, `
+			UPDATE sponsor_banner_ads a
+			SET selected_only = COALESCE((s.slide->>'selected_only')::boolean, false)
+			FROM sponsor_placement p, jsonb_each(p.locale_settings) l,
+			     jsonb_array_elements(l.value->'slides') s(slide)
+			WHERE a.tracking_id = s.slide->>'tracking_id'
+			  AND a.selected_only <> COALESCE((s.slide->>'selected_only')::boolean, false)`); err != nil {
+			return err
 		}
 		// Read after the trigger has updated the archive, while the placement
 		// is still locked against another editor's save.

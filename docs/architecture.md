@@ -113,33 +113,60 @@ The mobile app's local SQLite has an `app_meta` key-value table that holds:
 
 ## Home sponsor banners
 
-Admin → Sponsorships controls banner visibility, artwork, and three minimums
-shared by all languages. The defaults are three full days after onboarding,
-five successful tally saves and two separate days with saves. All three must
-be met on a subsequent Home visit. The promotion proposal button has its own
-visibility switch and does not count as a banner.
+The API makes the Home ad decision. Apply migration 128 and deploy the
+backend before using the new dashboard or mobile app. Older apps send no
+identity with `GET /v1/sponsor-placement`. During rollout they keep the
+general banners and global button settings. Their anonymous feed excludes
+restricted creatives and cannot enforce account exceptions, including Gold.
 
-Home samples the phone's local tally activity on focus and return to the
-foreground. The first usable Home visit starts the grace period. On upgrades,
-an earlier recorded save can establish prior use. The counters share the
-successful new-entry signal with store reviews, across books for the current
-account and installation. Synced history, edits, pending or refused entries,
-duplicates and saves with warnings don't advance them. Switching accounts
-resets activity and preserves the store's review request limits.
+After the app ships, turn off **Older app versions** in **Admin → Sponsorships**
+to stop anonymous delivery. This sets `legacy_enabled` to false and returns
+an empty placement on the next online refresh. An old app that stays offline
+can still show its previously saved placement.
 
-The app requests `GET /v1/sponsor-placement?locale=en&eligibility=1&motion=1&video=1` without
-sending identifiers, dates or save counts. It checks `banner.eligibility`
-before fetching artwork or displaying cached slides. Missing or invalid
-rules keep the banner hidden. Changing a threshold updates the ETag, and
-the latest settings apply to cached content in all languages.
+### Choosing an audience
 
-Released apps through 2.3.6 request the bare endpoint or send only
-`?locale=en`, `fa` or `ps`. They follow the dashboard visibility switch
-and get localized still covers and direct links. They can display ads on
-the first Home visit and cannot report clicks or apply activity thresholds.
-Explicit unsupported eligibility values or requests for motion or video
-without `eligibility=1` keep banners hidden. Each response is revalidated
-against its own content so a cached disabled placement can recover.
+**Admin → Sponsorships** sets the global switches, languages, order, rotation
+and minimum usage. To reserve a banner for specific people, enable **Selected
+accounts only** before publishing it. This limits placement delivery. Media
+URLs remain public, so keep private information out of the artwork and links.
+
+**Admin → Users → Manage ads** controls one signed-in account across devices.
+**Use defaults** follows the general carousel. **No ads** hides both the
+carousel and promotion button. **Selected banners** limits the carousel to
+the saved IDs for the current language in dashboard order. An empty match
+shows no banners. Changing the artwork, destination or clip creates a new
+ID that needs a new selection. Restoring the same creative restores its ID.
+Pauses and minimums still apply. The promotion button has its own switch.
+Active Gold always suppresses both, including store and manual grants.
+
+The admin GET and PUT at `/v1/admin/users/{account_id}/ads` use `mode`
+(`default`, `off` or `selected`) and `tracking_ids`. PUT checks
+`expected_updated_at` against the revision returned by GET, initially null.
+The placement editor sends `supports_audience: true` to preserve restrictions
+when saving. The API rejects older editors once any banner is restricted.
+
+### Mobile delivery
+
+Signed-in Home requests `GET /v1/account/sponsor-placement?locale=en`
+with the session token. The API takes both IDs from that token and checks
+the binding. A local-only guest uses `POST /v1/guest/sponsor-placement`
+with `locale` and `install_id`. Guests can only receive general banners.
+An expired session never falls back to the guest route.
+
+The default requirements are three full days since the installation first
+reached the server, five reported tally creations and usage on two UTC days
+in the last 365. Check-ins with tally, customer or share activity count.
+These counters are per installation, persist across account changes on the
+same installation and may group offline activity into one day. Selection
+uses the existing check-in summaries and never reads ledger contents.
+
+Home requests a fresh decision on entry, foreground, membership changes
+and once a minute while active. The response contains just the button and
+ordered slides for this viewer and language. Media can be cached. A previous
+decision cannot authorize offline display after the request fails. The
+ledger loads independently. The server can change ranking in `selectSlides`
+without changing the app or the separate event reporting protocol.
 
 ### Managing the carousel and archive
 
@@ -174,8 +201,7 @@ The API limits GIFs to 1024 × 512 pixels, at least 2:1, 120 frames, and
 decoding, re-encodes the animation with a minimum 50 ms frame delay, and
 saves its first frame as a PNG. Migration 106 links the two assets. The GIF
 remains the canonical `image_url` in the editor, archive and analytics.
-Eligible clients without `motion=1` receive the PNG as their image instead.
-Both versions report to the same tracking ID.
+The still and animation report to the same tracking ID.
 
 Home stages `poster_url` with other stills. It fetches the GIF on demand when
 the active slide is at least half visible, interactive and motion is enabled.
@@ -202,8 +228,7 @@ Identical files share storage. Public GET and HEAD on
 public media, even if the placement is later archived. Database backups
 include the video bytes.
 
-Only clients requesting `video=1` receive the optional `video_url`.
-Older eligible apps open the original destination directly. Home never
+The decision includes the optional `video_url` for approved slides. Home never
 preloads the full clip. Tapping a video banner pauses rotation and opens
 an in-app player with sound. Leaving the app, app lock and following the
 advertiser’s link pause playback. The website or WhatsApp action remains
@@ -215,7 +240,7 @@ Migration 105 assigns a stable `tracking_id` for each combination of language,
 image and destination, including slides already configured. Reordering or
 pausing preserves history. Migration 108 includes the video digest in this
 identity. A different link, cover or clip gets separate results.
-Cached slides without an ID still work and generate no events.
+Slides without an ID generate no events.
 
 The loaded, interactive slide counts once per foreground Home visit, even
 if search temporarily hides it. At least half its frame must be in the Home

@@ -22,6 +22,7 @@ func TestClipPlacementAndReporting(t *testing.T) {
 	router.Get(admin, h.AdminSponsorPlacement)
 	router.Put(admin, h.SaveSponsorPlacement)
 	router.Get(public, h.SponsorPlacement)
+	_, readPlacement := registerSponsorViewer(t, h, router)
 	router.Post("/v1/sponsor-events", h.RecordSponsorEvents)
 	request := func(method, path string, data any, want int, into any) {
 		t.Helper()
@@ -100,6 +101,10 @@ func TestClipPlacementAndReporting(t *testing.T) {
 	request("GET", public+"?video=1", nil, 200, &noRules)
 	if noRules.Banner.Enabled || len(noRules.Banner.Slides) > 0 {
 		t.Fatal("video support cannot bypass eligibility")
+	}
+	placement := readPlacement("en")
+	if !placement.Banner.Enabled || len(placement.Banner.Slides) != 1 || placement.Banner.Slides[0] != full {
+		t.Fatalf("expected the clip, cover and destination in the account placement: %+v", placement)
 	}
 	now := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
 	batch := sponsorEventBatch{ViewerID: uuid.New()}

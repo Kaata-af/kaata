@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import { SUPPORT_SMS_E164, SUPPORT_WHATSAPP_E164 } from "../../constants/env";
 import type { LocaleCode } from "../i18n";
-import type { HomeTallyActivity, StoreReviewContext } from "../store-review";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const language = compileUI("../i18n", {
@@ -157,8 +156,8 @@ function sponsorButtonFixture(
 }
 
 async function sponsorPlacementChecks() {
+  const api = "https://api.example.invalid/backend";
   const trackingId = "5".repeat(64);
-  let flushes = 0;
   const firstPath = `/v1/sponsor-images/${"a".repeat(64)}`;
   const nextPath = `/v1/sponsor-images/${"b".repeat(64)}`;
   const dariPath = `/v1/sponsor-images/${"c".repeat(64)}`;
@@ -166,29 +165,41 @@ async function sponsorPlacementChecks() {
   const destination = "https://example.invalid/?text=@shop";
   const cached = new Set<string>();
   const localArtwork = (path: string) => `file:///kaata/cache/${path.slice(-64)}.img`;
-  const requests: { url: string; tag?: string }[] = [];
+  const requests: {
+    url: string;
+    method: string;
+    body?: string;
+    headers: Record<string, string>;
+  }[] = [];
   const downloads: string[][] = [];
-  let saved: string | null = null;
-  let etag = 'W/"a"';
   let path = firstPath;
   let poster: string | undefined;
+  let video: string | undefined;
+  let includeSecond = false;
   let buttonEnabled = true;
   let bannerEnabled = true;
-  let video: string | undefined;
-  const defaults = { min_days: 3, min_tallies: 5, min_active_days: 2 };
-  let eligibility: unknown = defaults;
-  const qualified = { elapsedDays: 3, tallyCount: 5, activeDays: 2 };
-  let activity: HomeTallyActivity | null = qualified;
-  let waitForActivity: Promise<void> | undefined;
+  let status = 200;
   let unavailable = false;
+  let invalid = false;
+  let flushes = 0;
   let waitForArtwork: Promise<void> | undefined;
-  let waitForDari: Promise<void> | undefined;
+  let waitForResponse: Promise<void> | undefined;
+  type Hook = typeof import("../sponsor-placement").useSponsorPlacement;
+  type Context = NonNullable<Parameters<Hook>[1]>;
+  type Session = import("../auth").SessionSnapshot;
+  const settle = async () => {
+    await settleUI();
+    await settleUI();
+  };
 
   function mountPlacement() {
     const hooks = uiHooks();
-    let context: StoreReviewContext = { installId: "phone", accountId: "first", vaultId: "book" };
+    let context: Context = { installId: "phone", accountId: "first", vaultId: "book" };
+    let session: Session = { bindingVersion: 1, accountId: "first", jwt: "first-token" };
     let locale: LocaleCode = "en";
+    let membership = false;
     const intervals = new Set<() => void>();
+    const timeouts = new Set<() => void>();
     let onAppState = (_state: string) => {};
     const appState = {
       currentState: "active",
@@ -205,20 +216,24 @@ async function sponsorPlacementChecks() {
           useFocusEffect: (effect: () => () => void) => hooks.react.useEffect(effect, [effect]),
         },
         "react-native": { AppState: appState },
-        "./api": { getBackendUrl: async () => "https://api.example.invalid/backend/" },
+        "./api": { getBackendUrl: async () => api + "/" },
         "./sponsor-analytics": { flushSponsorEvents: () => flushes++ },
-        "./store-review": {
-          getHomeTallyActivity: async () => {
-            const sample = activity;
-            if (waitForActivity) await waitForActivity;
-            return sample;
+        "./auth": {
+          captureCurrentSession: async () => session,
+          sessionMatchesInstall: (snapshot: Session, installId: string) =>
+            snapshot.jwt === snapshot.accountId + "-token" && installId === "phone",
+          applyForUnchangedLocalSession: async (
+            snapshot: Session,
+            work: () => Promise<unknown>,
+          ) => {
+            if (snapshot !== session) throw new Error("session_changed");
+            return work();
           },
         },
-        "./db": {
-          getAppMeta: async () => saved,
-          setAppMeta: async (_key: string, value: string) => {
-            saved = value;
-          },
+        "./db-tx": {
+          getSessionAccountIdSync: () => session.accountId,
+          getInstallIdSync: () => context.installId,
+          getActiveVaultIdSyncMaybe: () => context.vaultId,
         },
         "./sponsor-artwork-cache": {
           cachedSponsorArtwork: (_backend: string, image: string) =>
@@ -240,13 +255,24 @@ async function sponsorPlacementChecks() {
         },
       },
       {
-        fetch: async (url: string, options: { headers: Record<string, string> }) => {
-          const tag = options.headers["If-None-Match"];
-          requests.push({ url, tag });
+        fetch: async (
+          url: string,
+          {
+            method = "GET",
+            body,
+            headers,
+            cache,
+          }: {
+            method?: string;
+            body?: string;
+            headers: Record<string, string>;
+            cache: string;
+          },
+        ) => {
+          assert.equal(cache, "no-store");
+          requests.push({ url, method, body, headers });
           if (unavailable) throw new Error("offline");
-          const language = new URL(url).searchParams.get("locale");
-          if (language === "fa") await waitForDari;
-          const publicTag = language === "en" ? etag : `W/"${language}-${bannerEnabled}"`;
+          const language = body ? JSON.parse(body).locale : new URL(url).searchParams.get("locale");
           const image = language === "fa" ? dariPath : language === "ps" ? pashtoPath : path;
           const label =
             language === "fa"
@@ -255,35 +281,35 @@ async function sponsorPlacementChecks() {
                 ? "اعلان وکړئ"
                 : " Advertise here ";
           const link = language === "en" ? destination : `https://example.invalid/${language}`;
-          if (tag === publicTag) return { status: 304, ok: false };
+          const placement = {
+            button: { enabled: buttonEnabled, label },
+            banner: {
+              enabled: bannerEnabled,
+              rotation_seconds: 8,
+              slides: [
+                {
+                  image_url: image,
+                  video_url: video,
+                  poster_url: poster,
+                  destination_url: link,
+                  tracking_id:
+                    image === firstPath ? trackingId : image === nextPath ? "bad" : undefined,
+                  ...(image !== firstPath ? { aspect_ratio: 2.5 } : {}),
+                },
+                ...(includeSecond ? [{ image_url: firstPath, destination_url: destination }] : []),
+                {
+                  image_url: "https://tracker.example.invalid/pixel",
+                  destination_url: destination,
+                },
+                { image_url: path, destination_url: "kaata://invite/not-an-ad" },
+              ],
+            },
+          };
+          await waitForResponse;
           return {
-            status: 200,
-            ok: true,
-            headers: { get: () => publicTag },
-            json: async () => ({
-              button: { enabled: buttonEnabled, label },
-              banner: {
-                enabled: bannerEnabled,
-                eligibility,
-                rotation_seconds: 8,
-                slides: [
-                  {
-                    image_url: image,
-                    video_url: video,
-                    poster_url: poster,
-                    destination_url: link,
-                    tracking_id:
-                      image === firstPath ? trackingId : image === nextPath ? "bad" : undefined,
-                    ...(image !== firstPath ? { aspect_ratio: 2.5 } : {}),
-                  },
-                  {
-                    image_url: "https://tracker.example.invalid/pixel",
-                    destination_url: destination,
-                  },
-                  { image_url: path, destination_url: "kaata://invite/not-an-ad" },
-                ],
-              },
-            }),
+            status,
+            ok: status === 200,
+            json: async () => (invalid ? {} : placement),
           };
         },
         setInterval: (fn: () => void, delay: number) => {
@@ -292,23 +318,43 @@ async function sponsorPlacementChecks() {
           return fn;
         },
         clearInterval: (fn: () => void) => intervals.delete(fn),
+        setTimeout: (fn: () => void, delay: number) => {
+          assert.ok(delay === 5000 || delay === 25_000);
+          timeouts.add(fn);
+          return fn;
+        },
+        clearTimeout: (fn: () => void) => timeouts.delete(fn),
       },
     );
-    type State = ReturnType<typeof import("../sponsor-placement").useSponsorPlacement>;
     const render = () =>
-      hooks.render(() => placementModule.useSponsorPlacement(locale, context)) as unknown as State;
+      hooks.render(() =>
+        placementModule.useSponsorPlacement(locale, context, membership),
+      ) as unknown as ReturnType<Hook>;
     const poll = async () => {
       intervals.forEach((callback) => callback());
-      await settleUI();
+      await settle();
       return render().placement;
     };
     return {
       render,
       poll,
       intervals,
+      timeouts,
       unmount: hooks.unmount,
-      switchAccount: (accountId: string | null) => {
+      switchAccount: (accountId: string | null, jwt = accountId ? accountId + "-token" : null) => {
         context = { ...context, accountId };
+        session = { bindingVersion: session.bindingVersion + 1, accountId, jwt };
+        return render().placement;
+      },
+      replaceSession: () => {
+        session = { ...session, bindingVersion: session.bindingVersion + 1 };
+      },
+      switchBook: () => {
+        context = { ...context, vaultId: "second-book" };
+        return render().placement;
+      },
+      setMembership: (active: boolean) => {
+        membership = active;
         return render().placement;
       },
       selectLocale: (next: LocaleCode) => {
@@ -323,11 +369,8 @@ async function sponsorPlacementChecks() {
   }
 
   const home = mountPlacement();
-  assert.equal(home.render().ready, false);
-  await settleUI();
-  assert.equal(home.render().ready, true);
   assert.equal(home.render().placement, null);
-  await settleUI();
+  await settle();
   const initial = home.render().placement;
   assert.deepEqual(initial, {
     button: { enabled: true, label: "Advertise here" },
@@ -346,93 +389,92 @@ async function sponsorPlacementChecks() {
   });
   assert.deepEqual(requests, [
     {
-      url: "https://api.example.invalid/backend/v1/sponsor-placement?locale=en&eligibility=1&motion=1&video=1",
-      tag: undefined,
+      url: api + "/v1/account/sponsor-placement?locale=en",
+      method: "GET",
+      body: undefined,
+      headers: {
+        Accept: "application/json",
+        "Cache-Control": "no-store",
+        Authorization: "Bearer first-token",
+      },
     },
   ]);
   const seen = home.render().seenBanners;
   seen.current.add(trackingId);
-  assert.equal(await home.poll(), initial, "A 304 leaves the original placement untouched");
+  assert.equal(await home.poll(), initial, "An unchanged decision keeps the same carousel");
   assert.ok(home.render().seenBanners.current.has(trackingId), "Polling preserves the Home visit");
   assert.equal(flushes, 2, "Retry queued events on Home entry and placement refresh");
-  assert.equal(requests.at(-1)?.tag, etag);
   assert.deepEqual(downloads, [[firstPath]]);
-  unavailable = true;
   home.appState("background");
   assert.equal(seen.current.size, 0, "Backgrounding ends the impression window");
   assert.equal(flushes, 3);
-  assert.equal(home.render().placement, initial);
+  assert.equal(home.render().placement, null);
+  assert.equal(await home.poll(), null);
+  assert.equal(requests.length, 2, "No requests while backgrounded");
+  home.appState("active");
+  assert.equal(home.render().placement, null);
+  await settle();
+  assert.deepEqual(home.render().placement, initial);
+  assert.deepEqual(downloads, [[firstPath]], "Previously downloaded media remains reusable");
+  assert.equal(home.switchBook(), null, "A different book waits for a new decision");
+  await settle();
+  assert.deepEqual(home.render().placement, initial);
+  buttonEnabled = bannerEnabled = false;
+  assert.equal(home.setMembership(true), null, "An upgrade invalidates an old ad immediately");
+  await settle();
+  assert.equal(home.render().placement, null);
+  assert.equal(requests.length, 5, "The server decides the placement, including after an upgrade");
+  assert.equal(downloads.length, 1);
   home.unmount();
   assert.equal(home.intervals.size, 0);
+  assert.equal(home.timeouts.size, 0);
 
-  const currentCache = saved;
-  const untracked = JSON.parse(saved!);
-  delete untracked.locales.en.settings.banner.slides[0].tracking_id;
-  saved = JSON.stringify(untracked);
-  unavailable = false;
-  const oldReader = mountPlacement();
-  oldReader.render();
-  await settleUI();
-  oldReader.render();
-  await settleUI();
-  assert.equal(requests.at(-1)?.tag, undefined, "Recover IDs discarded by earlier app versions");
-  assert.equal(oldReader.render().placement?.banner.slides[0]?.tracking_id, trackingId);
-  oldReader.unmount();
   unavailable = true;
-  saved = currentCache;
-  const legacyCache = JSON.parse(saved!);
-  delete legacyCache.switches.eligibility;
-  delete legacyCache.locales.en.settings.banner.eligibility;
-  saved = JSON.stringify(legacyCache);
-  const upgrade = mountPlacement();
-  upgrade.render();
-  await settleUI();
-  upgrade.render();
-  await settleUI();
-  assert.deepEqual(
-    upgrade.render().placement?.banner.slides,
-    [],
-    "An offline upgrade cannot display ads cached before eligibility checks existed",
-  );
-  upgrade.unmount();
-  saved = currentCache;
-
+  buttonEnabled = bannerEnabled = true;
   const reopened = mountPlacement();
-  reopened.render();
-  await settleUI();
-  assert.deepEqual(
-    reopened.render().placement?.banner.slides,
-    [],
-    "Cold Home waits for local activity before displaying cached artwork",
-  );
-  await settleUI();
-  const offline = reopened.render().placement;
-  assert.deepEqual(offline, initial);
-  assert.equal(await reopened.poll(), offline, "An offline refresh retains the saved banner");
-
+  assert.equal(reopened.render().placement, null);
+  await settle();
+  assert.equal(reopened.render().placement, null, "Offline startup cannot reuse a previous ad");
   unavailable = false;
+  assert.deepEqual(await reopened.poll(), initial);
+  unavailable = true;
+  assert.equal(await reopened.poll(), null, "Offline refresh removes stale ads");
+  unavailable = false;
+  for (const failure of [401, 403, 304, 500]) {
+    status = 200;
+    assert.deepEqual(await reopened.poll(), initial);
+    status = failure;
+    assert.equal(await reopened.poll(), null);
+  }
+  assert.ok(requests.every(({ url }) => url === api + "/v1/account/sponsor-placement?locale=en"));
+  status = 200;
+  assert.deepEqual(await reopened.poll(), initial);
+  invalid = true;
+  assert.equal(await reopened.poll(), null, "Invalid decisions hide prior placements");
+  invalid = false;
   cached.delete(firstPath);
-  assert.equal(
-    await reopened.poll(),
-    offline,
-    "A 304 can restore an evicted file without moving the row",
-  );
+  assert.deepEqual(await reopened.poll(), initial, "Evicted files can be downloaded again");
   assert.deepEqual(downloads, [[firstPath], [firstPath]]);
+  const stale = deferred<void>();
+  waitForResponse = stale.promise;
+  await reopened.poll();
+  reopened.timeouts.forEach((fn) => fn());
+  assert.equal(reopened.render().placement, null, "A timeout removes an old decision");
+  waitForResponse = undefined;
+  stale.resolve();
+  await settle();
+  assert.equal(reopened.render().placement, null, "A late response cannot resurrect expired ads");
 
-  etag = 'W/"b"';
+  assert.deepEqual(await reopened.poll(), initial);
   path = nextPath;
-  buttonEnabled = false;
+  includeSecond = true;
   const stage = deferred<void>();
   waitForArtwork = stage.promise;
   const staged = await reopened.poll();
-  assert.equal(
-    staged?.button.enabled,
-    false,
-    "The button switch is independent of the asset download",
-  );
-  assert.equal(staged?.banner, offline?.banner, "Slow replacement art leaves the old row intact");
+  assert.equal(staged?.button.enabled, true, "The button is independent of media downloads");
+  assert.deepEqual(staged?.banner.slides, [], "A cached slide cannot jump ahead in the rotation");
   stage.resolve();
-  await settleUI();
+  await settle();
   assert.equal(reopened.render().placement?.banner.slides[0].image_url, localArtwork(nextPath));
   assert.equal(reopened.render().placement?.banner.slides[0].aspect_ratio, 2.5);
   assert.equal(
@@ -440,14 +482,17 @@ async function sponsorPlacementChecks() {
     undefined,
     "A malformed tracking ID does not break a valid banner",
   );
-  assert.deepEqual(downloads, [[firstPath], [firstPath], [nextPath]]);
+  assert.deepEqual(downloads, [[firstPath], [firstPath], [nextPath, firstPath]]);
+  assert.equal(reopened.render().placement?.banner.slides[1].image_url, localArtwork(firstPath));
+  includeSecond = false;
 
   const dariRequest = deferred<void>();
-  waitForDari = dariRequest.promise;
-  assert.equal(reopened.selectLocale("fa"), null, "An uncached locale never shows English artwork");
-  await settleUI();
+  waitForResponse = dariRequest.promise;
+  assert.equal(reopened.selectLocale("fa"), null);
+  await settle();
+  waitForResponse = undefined;
   assert.equal(reopened.selectLocale("ps"), null);
-  await settleUI();
+  await settle();
   const pashto = reopened.render().placement;
   assert.equal(pashto?.button.label, "اعلان وکړئ");
   assert.deepEqual(pashto?.banner.slides, [
@@ -458,14 +503,10 @@ async function sponsorPlacementChecks() {
     },
   ]);
   dariRequest.resolve();
-  await settleUI();
+  await settle();
   assert.equal(reopened.render().placement, pashto, "A late Dari response cannot replace Pashto");
-  assert.equal(
-    reopened.selectLocale("fa"),
-    null,
-    "An abandoned request must not publish its artwork",
-  );
-  await settleUI();
+  assert.equal(reopened.selectLocale("fa"), null);
+  await settle();
   const dari = reopened.render().placement;
   assert.equal(dari?.button.label, "تبلیغ کنید");
   assert.deepEqual(dari?.banner.slides, [
@@ -476,146 +517,90 @@ async function sponsorPlacementChecks() {
     },
   ]);
   unavailable = true;
-  assert.equal(
-    reopened.selectLocale("ps"),
-    pashto,
-    "Cached Pashto artwork survives an offline switch",
-  );
-  assert.equal(reopened.selectLocale("en")?.banner.slides[0].image_url, localArtwork(nextPath));
+  assert.equal(reopened.selectLocale("ps"), null, "Offline language changes need a new decision");
+  assert.equal(reopened.selectLocale("en"), null);
+  await settle();
   assert.ok(cached.has(pashtoPath) && cached.has(dariPath) && cached.has(nextPath));
-  await settleUI();
 
-  // The new rules must apply to every cached locale, even without new artwork.
   unavailable = false;
-  etag = 'W/"stricter"';
-  eligibility = { ...defaults, min_tallies: 6 };
-  assert.deepEqual((await reopened.poll())?.banner.slides, []);
-  unavailable = true;
-  assert.deepEqual(reopened.selectLocale("fa")?.banner.slides, []);
-  reopened.selectLocale("en");
-  await settleUI();
-  unavailable = false;
-  for (const invalid of [
-    undefined,
-    {},
-    { ...defaults, min_days: 0 },
-    { ...defaults, min_tallies: 1.5 },
-    { ...defaults, min_active_days: "1" },
-  ]) {
-    eligibility = invalid;
-    etag = `W/"invalid-${requests.length}"`;
-    assert.deepEqual((await reopened.poll())?.banner.slides, [], "Invalid rules hide cached ads");
+  assert.ok(await reopened.poll());
+  const priorAccount = deferred<void>();
+  waitForResponse = priorAccount.promise;
+  await reopened.poll();
+  waitForResponse = undefined;
+  buttonEnabled = bannerEnabled = false;
+  assert.equal(reopened.switchAccount("second"), null, "Account changes synchronously hide ads");
+  await settle();
+  assert.equal(requests.at(-1)?.headers.Authorization, "Bearer second-token");
+  priorAccount.resolve();
+  await settle();
+  assert.equal(reopened.render().placement, null, "The old account cannot publish its late ads");
+  const sent = requests.length;
+  for (const [id, jwt] of [
+    ["second", null],
+    [null, "second-token"],
+    ["second", "wrong-token"],
+  ] as const) {
+    assert.equal(reopened.switchAccount(id, jwt), null);
+    await settle();
   }
-  eligibility = defaults;
-  etag = 'W/"restored"';
-  assert.equal((await reopened.poll())?.banner.slides.length, 1);
-  unavailable = true;
-  const stale = deferred<void>();
-  waitForActivity = stale.promise;
-  assert.deepEqual(
-    reopened.switchAccount("second")?.banner.slides,
-    [],
-    "A new account never flashes the previous user's banner",
-  );
-  waitForActivity = undefined;
-  activity = null;
-  reopened.switchAccount(null);
-  stale.resolve();
-  await settleUI();
-  assert.deepEqual(
-    reopened.render().placement?.banner.slides,
-    [],
-    "Late activity for the old account cannot enable cached ads",
-  );
+  assert.equal(requests.length, sent, "An unresolved session never sends a request or falls back");
 
-  unavailable = false;
-  etag = 'W/"off"';
-  bannerEnabled = false;
-  const hidden = await reopened.poll();
-  assert.deepEqual(hidden?.banner.slides, []);
-  assert.equal(saved && JSON.parse(saved).locales.en.etag, etag);
-  unavailable = true;
-  assert.deepEqual(
-    reopened.selectLocale("fa")?.banner.slides,
-    [],
-    "A confirmed global hide applies to offline language switches",
-  );
+  buttonEnabled = true;
+  assert.equal(reopened.switchAccount(null), null);
+  await settle();
+  assert.deepEqual(requests.at(-1), {
+    url: api + "/v1/guest/sponsor-placement",
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Cache-Control": "no-store",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ locale: "en", install_id: "phone" }),
+  });
+  assert.equal(reopened.render().placement?.button.enabled, true);
+  assert.deepEqual(reopened.render().placement?.banner.slides, []);
+  assert.equal(reopened.switchAccount("second"), null);
+  await settle();
+  const lateArtwork = deferred<void>();
+  waitForArtwork = lateArtwork.promise;
+  bannerEnabled = true;
+  buttonEnabled = false;
+  path = firstPath;
+  cached.delete(firstPath);
+  assert.equal(await reopened.poll(), null);
+  reopened.replaceSession();
+  lateArtwork.resolve();
+  await settle();
+  assert.equal(reopened.render().placement, null, "A new session rejects late artwork");
   reopened.unmount();
 
   cached.clear();
   downloads.length = 0;
-  saved = null;
-  unavailable = false;
-  buttonEnabled = bannerEnabled = true;
-  etag = 'W/"new"';
-  activity = { elapsedDays: 0, tallyCount: 0, activeDays: 0 };
   const fresh = mountPlacement();
-  fresh.render();
-  await settleUI();
-  fresh.render();
-  await settleUI();
-  assert.equal(fresh.render().placement?.button.enabled, true);
-  assert.deepEqual(fresh.render().placement?.banner.slides, []);
-  for (const sample of [
-    { ...qualified, elapsedDays: 2 },
-    { ...qualified, tallyCount: 4 },
-    { ...qualified, tallyCount: 50, activeDays: 1 },
-  ]) {
-    activity = sample;
-    fresh.appState("background");
-    fresh.appState("active");
-    await settleUI();
-    assert.deepEqual(fresh.render().placement?.banner.slides, []);
-  }
-  activity = qualified;
-  assert.deepEqual(
-    (await fresh.poll())?.banner.slides,
-    [],
-    "Polling does not qualify a user during a visit",
-  );
-  assert.deepEqual(downloads, [], "No artwork downloads while a user is getting started");
-  fresh.appState("background");
-  fresh.appState("active");
-  await settleUI();
-  assert.equal(requests.at(-1)?.tag, etag);
-  assert.deepEqual(downloads, [[nextPath]]);
-  assert.equal(
-    fresh.render().placement?.banner.slides.length,
-    1,
-    "A later visit downloads and shows the first ad even on a 304",
-  );
-  etag = 'W/"animated"';
-  path = firstPath;
   poster = pashtoPath;
-  const animated = (await fresh.poll())?.banner.slides[0];
-  assert.deepEqual(
-    downloads.at(-1),
-    [poster],
-    "Home stages just the poster, not the full animation",
-  );
+  fresh.render();
+  await settle();
+  const animated = fresh.render().placement?.banner.slides[0];
+  assert.deepEqual(downloads, [[poster]], "Home stages just the poster, not the full animation");
   assert.equal(animated?.image_url, localArtwork(poster));
-  assert.deepEqual(animated?.animation, {
-    backend: "https://api.example.invalid/backend",
-    path: firstPath,
-  });
+  assert.deepEqual(animated?.animation, { backend: api, path: firstPath });
   assert.equal(animated?.tracking_id, trackingId);
-  assert.equal((await fresh.poll())?.banner.slides[0], animated, "A 304 does not restart playback");
+  assert.equal((await fresh.poll())?.banner.slides[0], animated, "Polling preserves playback");
   const beforeVideo = downloads.length;
-  etag = 'W/"clip"';
   video = `/v1/sponsor-videos/${"f".repeat(64)}.mp4`;
   const clip = (await fresh.poll())?.banner.slides[0];
-  assert.equal(clip?.video_url, "https://api.example.invalid/backend" + video);
+  assert.equal(clip?.video_url, api + video);
   assert.deepEqual(clip?.animation, animated?.animation);
   assert.equal(downloads.length, beforeVideo, "The banner never preloads the full video");
   for (const bad of [video + "?track=1", "https://example.invalid" + video, "/anything.mp4"]) {
-    etag = `W/"bad-video-${requests.length}"`;
     video = bad;
-    assert.deepEqual((await fresh.poll())?.banner.slides, [], "Clips must be Kaata uploads");
+    assert.equal(await fresh.poll(), null, "Clips must be Kaata uploads");
   }
   video = undefined;
-  etag = 'W/"untrusted-poster"';
   poster = "https://example.invalid/untrusted";
-  assert.deepEqual((await fresh.poll())?.banner.slides, [], "Posters must be Kaata artwork");
+  assert.equal(await fresh.poll(), null, "Posters must be Kaata artwork");
   fresh.unmount();
 }
 

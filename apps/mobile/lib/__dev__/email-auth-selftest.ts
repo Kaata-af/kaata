@@ -2306,6 +2306,16 @@ test("only the newest session token counts: stale refreshes and stale 401s chang
   assert.equal(new errors.SessionExpiredError().refusedJwt, null);
 });
 
+test("a session token must match the current account and installation", async () => {
+  const jwt = jwtWith({ account_id: "first", install_id: "phone" });
+  const session = { jwt, accountId: "first", bindingVersion: 1 };
+  assert.ok(auth.sessionMatchesInstall(session, "phone"));
+  assert.ok(!auth.sessionMatchesInstall(session, "other"));
+  assert.ok(!auth.sessionMatchesInstall({ ...session, accountId: "second" }, "phone"));
+  assert.ok(!auth.sessionMatchesInstall({ ...session, jwt: null }, "phone"));
+  assert.ok(!auth.sessionMatchesInstall({ ...session, jwt: "unreadable" }, "phone"));
+});
+
 test("a check-in refresh of the same session keeps earlier snapshots current", async () => {
   // Audit #8: the onboarding restore captured a snapshot, a check-in refreshed
   // the token, and every guarded step after that silently did nothing.

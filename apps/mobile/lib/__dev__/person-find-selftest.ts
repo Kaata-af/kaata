@@ -731,7 +731,7 @@ const libMocks: Record<string, any> = {
   "sponsor-placement": {
     useSponsorPlacement: (_locale: string, context: typeof sponsorContext) => {
       sponsorContext = context;
-      return { ready: true, placement: null };
+      return { placement: null };
     },
   },
   money: { sumAmounts },
@@ -1828,7 +1828,7 @@ async function main() {
       assert.deepEqual(
         sponsorContext,
         reviewPromptOptions?.context,
-        "Banner eligibility uses the same local user and active book as successful saves",
+        "Only a never-linked local owner requests the guest placement",
       );
       assert.equal(reviewPromptOptions?.ready, true, "Only settled Home can offer an idle review");
       assert.equal(typeof tree.props.onTouchStart, "function");
@@ -4524,7 +4524,7 @@ async function main() {
   activeVaultsOverride = [];
   await flush();
   assert.equal(vaultId, null, "archiving the final kaata clears the active cache");
-  assert.equal(sponsorContext, null, "Banner eligibility stops when the last book is archived");
+  assert.equal(sponsorContext, null, "Ad requests stop when the last book is archived");
   assert.equal(byLabel("customers.search"), undefined);
   assert.equal(find("ActivityIndicator"), undefined);
 
@@ -4836,6 +4836,7 @@ async function main() {
   fixture(home, "owner");
   persistedAccountId = "acc-1";
   await flush();
+  assert.equal(sponsorContext, null, "Sign-out never opts a bound install into guest ads");
   await goTo("search");
   assert.ok(newCustomer(), "A signed-out owner can add customers");
   await goTo("home");
@@ -4848,6 +4849,11 @@ async function main() {
   fixture(home, "owner");
   persistedAccountId = cachedAccountId = "acc-1";
   await flush();
+  assert.deepEqual(
+    sponsorContext,
+    { installId: "install", accountId: "acc-1", vaultId: "kaata" },
+    "A signed-in session uses its own account",
+  );
   await goTo("search");
   assert.ok(newCustomer(), "A signed-in owner can add customers");
   cachedAccountId = null; // signOut() or a 401 clears the cache in place
@@ -4856,6 +4862,7 @@ async function main() {
   await goTo("search");
   assert.ok(newCustomer(), "Adding customers survives sign-out");
   await goTo("home");
+  assert.equal(sponsorContext, null, "An in-session sign-out also stops sponsor requests");
   routes.length = 0;
   openFirstRow();
   assert.deepEqual(

@@ -1,0 +1,84 @@
+package sponsors
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/matee/kaata-backend/internal/httpx"
+)
+
+// SponsorPlacement only serves versions which cannot identify the viewer.
+// Keep the anonymous compatibility path separate from account decisions.
+// It can never distribute banners reserved for selected accounts.
+func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	query := r.URL.Query()
+	locale := query.Get("locale")
+	if locale != "fa" && locale != "ps" {
+		locale = "en"
+	}
+	var public sponsorPlacement
+	var content localizedPlacement
+	var rules bannerEligibility
+	err := h.pool.QueryRow(r.Context(), `
+		SELECT button_enabled, banner_enabled, rotation_seconds, locale_settings->$1::text,
+			banner_min_days, banner_min_tallies, banner_min_active_days
+		FROM sponsor_placement WHERE singleton AND legacy_enabled`, locale).
+		Scan(&public.Button.Enabled, &public.Banner.Enabled, &public.Banner.RotationSeconds, &content,
+			&rules.MinDays, &rules.MinTallies, &rules.MinActiveDays)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A successful empty placement clears the old cache on refresh.
+		httpx.JSON(w, http.StatusOK, noPlacement())
+		return
+	}
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "could not load sponsor placement")
+		return
+	}
+	public.Button.Label = content.ButtonLabel
+	// Released clients through 2.3.6 request just the locale (or no query).
+	// They follow the global switch and use a still with a direct link.
+	// A partial or unsupported capability request must not skip the rules.
+	if query.Get("eligibility") == "1" {
+		public.Banner.Eligibility = &rules
+	} else if query.Has("eligibility") || query.Has("motion") || query.Has("video") {
+		public.Banner.Enabled = false
+	}
+	if public.Banner.Enabled {
+		content.Slides = selectSlides(content.Slides, "default", nil)
+		// A still and its animation report to the same ad. Clients must opt
+		// into motion before receiving the larger animated asset.
+		for i := range content.Slides {
+			slide := &content.Slides[i]
+			if query.Get("motion") != "1" && slide.PosterURL != "" {
+				slide.ImageURL, slide.PosterURL = slide.PosterURL, ""
+			}
+			// Earlier apps keep opening the same destination directly.
+			if query.Get("video") != "1" {
+				slide.VideoURL = ""
+			}
+		}
+		public.Banner.Slides = content.Slides
+	} else {
+		public.Banner.Slides = []placementSlide{}
+	}
+	body, err := json.Marshal(public)
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "could not encode sponsor placement")
+		return
+	}
+	// Hash the public representation so a no-op save or an edit to hidden
+	// slides does not invalidate the app's saved copy. A weak tag remains
+	// valid if the proxy compresses the response.
+	w.Header().Set("ETag", fmt.Sprintf(`W/"%x"`, sha256.Sum256(body)))
+	w.Header().Set("Access-Control-Expose-Headers", "ETag")
+	w.Header().Set("Content-Type", "application/json")
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+}

@@ -146,6 +146,7 @@ export function SponsorBanners({
                     >
                       {enabled ? "Live" : "Paused"}
                     </span>
+                    {ad.selected_only && <AudienceBadge />}
                   </div>
                   {slides.length > 1 && (
                     <div className="flex gap-1">
@@ -252,6 +253,7 @@ export function SponsorBanners({
                     <span className="rounded-full bg-brand-faint px-2 py-0.5 font-medium">
                       Archived
                     </span>
+                    {ad.selected_only && <AudienceBadge />}
                     {ad.stopped_at && <span>Last live {fmtDateTime(ad.stopped_at)}</span>}
                   </div>
                   <Preview ad={ad} alt={languageName + " archived banner"} />
@@ -325,6 +327,7 @@ export function SponsorBanners({
                     <span className="mt-2 block">
                       Replace banner {index + 1}
                       {ad.video_url && " · Video"}
+                      {ad.selected_only && " · Selected accounts only"}
                     </span>
                     <span className="block truncate text-xs font-normal text-brand-sub">
                       {destinationLabel(ad)}
@@ -356,6 +359,14 @@ export function SponsorBanners({
         </BannerDialog>
       )}
     </>
+  );
+}
+
+function AudienceBadge() {
+  return (
+    <span className="rounded-full bg-brand-ink px-2 py-0.5 text-xs font-medium text-white">
+      Selected accounts only
+    </span>
   );
 }
 
@@ -576,6 +587,7 @@ function BannerForm({
   const [clip, setClip] = useState(original?.video_url);
   const [useFrame, setUseFrame] = useState(!original);
   const [index, setIndex] = useState(editIndex);
+  const [selectedOnly, setSelectedOnly] = useState(!!original?.selected_only);
   const [slide, setSlide] = useState({
     destinationType: chat ? "whatsapp" : "website",
     website: chat ? "" : (original?.destination_url ?? ""),
@@ -688,6 +700,7 @@ function BannerForm({
         aspect_ratio: artwork.aspect_ratio,
         destination_url: destination.url,
         video_url: playVideo ? clip : undefined,
+        selected_only: selectedOnly,
       },
       index,
     );
@@ -702,11 +715,11 @@ function BannerForm({
             <select
               className="block h-9 w-full rounded-md border border-input bg-white px-3 text-sm font-normal"
               value={index ?? ""}
-              onChange={(event) =>
-                setIndex(
-                  event.currentTarget.value === "" ? undefined : Number(event.currentTarget.value),
-                )
-              }
+              onChange={(event) => {
+                const position = event.currentTarget.value;
+                setIndex(position === "" ? undefined : Number(position));
+                if (position && slides[Number(position)].selected_only) setSelectedOnly(true);
+              }}
             >
               <option value="" disabled={full}>
                 {full ? "Choose a banner to replace" : "Add to end"}
@@ -724,9 +737,28 @@ function BannerForm({
             {!original && (
               <Artwork key={slides[index].image_url} artwork={slides[index]} alt="Current banner" />
             )}
-            <p>Changing the artwork, video or link saves the previous banner in the archive.</p>
+            <p>
+              Changing the artwork, video or link archives the previous banner. Assignments stay
+              with the original banner.
+            </p>
           </div>
         )}
+        <label className="flex cursor-pointer gap-3 rounded-lg border border-brand-border p-3">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 shrink-0 accent-black"
+            checked={selectedOnly}
+            onChange={(event) => setSelectedOnly(event.currentTarget.checked)}
+          />
+          <span className="text-sm font-medium text-brand-ink">
+            Selected accounts only
+            <span className="mt-1 block text-xs font-normal leading-5 text-brand-sub">
+              {selectedOnly
+                ? "Only accounts assigned this banner can see it. To assign it, open an account in Users and choose Manage ads."
+                : "This banner joins the default rotation for eligible users, including signed-out users."}
+            </span>
+          </span>
+        </label>
         <div className="space-y-2">
           <span className="text-sm font-medium">When someone taps the banner</span>
           <div

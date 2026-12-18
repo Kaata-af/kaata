@@ -21,7 +21,7 @@ func TestSponsorBannerAnalytics(t *testing.T) {
 	const reportPath = "/v1/admin/sponsor-analytics"
 	router := chi.NewRouter()
 	router.Post("/v1/sponsor-events", h.RecordSponsorEvents)
-	router.Get("/v1/sponsor-placement", h.SponsorPlacement)
+	_, readPlacement := registerSponsorViewer(t, h, router)
 	router.With(httpx.AdminKeyMiddleware("secret")).Get(reportPath, h.AdminSponsorAnalytics)
 	request := func(method, path, body string, admin bool, want int) []byte {
 		t.Helper()
@@ -62,12 +62,7 @@ func TestSponsorBannerAnalytics(t *testing.T) {
 	}
 	slides := func(locale string) []placementSlide {
 		t.Helper()
-		body := request("GET", "/v1/sponsor-placement?eligibility=1&locale="+locale, "", false, 200)
-		var placement sponsorPlacement
-		if err := json.Unmarshal(body, &placement); err != nil {
-			t.Fatal(err)
-		}
-		return placement.Banner.Slides
+		return readPlacement(locale).Banner.Slides
 	}
 	first := placementSlide{ImageURL: sponsorImagePath + strings.Repeat("a", 64), DestinationURL: "https://example.org"}
 	second := first
