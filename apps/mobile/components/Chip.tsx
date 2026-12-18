@@ -3,7 +3,7 @@ import { colors } from "../lib/colors";
 import { useIsRTL } from "../lib/direction";
 import { radius, typography } from "../lib/tokens";
 
-type Variant = "collect" | "pay" | "neutral" | "outline";
+type Variant = "collect" | "pay" | "neutral" | "outline" | "gold";
 
 // Tiny uppercase badge. Used to label direction (TO COLLECT / TO PAY) without
 // shouting from a balance number. The chip is the only place pastel color
@@ -26,9 +26,11 @@ export function Chip(props: { label: string; variant?: Variant }) {
       ? { bg: colors.collectBg, fg: colors.collectText }
       : variant === "pay"
         ? { bg: colors.payBg, fg: colors.payText }
-        : variant === "outline"
-          ? { bg: "transparent", fg: colors.textMuted }
-          : { bg: colors.bgSubtle, fg: colors.textDefault };
+        : variant === "gold"
+          ? { bg: colors.goldBg, fg: colors.textInverted }
+          : variant === "outline"
+            ? { bg: "transparent", fg: colors.textMuted }
+            : { bg: colors.bgSubtle, fg: colors.textDefault };
 
   return (
     <View

@@ -201,6 +201,7 @@ const toast = {
 const navigations: unknown[] = [];
 const personDrafts: unknown[] = [];
 let hasGold = true;
+let goldAccountOverride: string | undefined;
 let goldRefreshes = 0;
 let transactionAccess: boolean | null = true;
 let directoryEnabled = false;
@@ -546,7 +547,11 @@ const mocks: Record<string, any> = {
   "../lib/transactions": { useTransactionAccess: () => transactionAccess },
   "../lib/transfer-copy": require("../transfer-copy"),
   "../lib/pro": {
-    usePro: () => ({ account: signedIn ? account : null, active: hasGold, ready: true }),
+    usePro: () => ({
+      account: signedIn ? (goldAccountOverride ?? account) : null,
+      active: hasGold,
+      ready: true,
+    }),
     hasGold: () => hasGold,
     refreshPro: async () => goldRefreshes++,
   },
@@ -1796,10 +1801,19 @@ async function main() {
     return { action, person: row.props.person };
   };
   assert.equal(bar()?.props.profileGold, true);
+  const balanceOnHome = () => homeNodes().find((node) => node.type === "HomeBalanceSummary")!;
+  assert.ok(balanceOnHome().props.gold, "The current Gold account gets the Gold balance cards");
+  goldAccountOverride = "other-gold-account";
+  render();
+  assert.ok(!balanceOnHome().props.gold, "A different account's Gold status cannot style Home");
+  goldAccountOverride = undefined;
+  render();
+  assert.ok(balanceOnHome().props.gold, "Gold styling returns with the current account's status");
   assert.equal(transferAction().action, undefined, "Transfer stays out of the selection menu");
   hasGold = false;
   render();
   assert.equal(bar()?.props.profileGold, false);
+  assert.ok(!balanceOnHome().props.gold, "Free accounts keep the standard balance cards");
   assert.equal(transferAction().action, undefined);
   expectNoHomeShortcuts();
   showTab("dashboard");

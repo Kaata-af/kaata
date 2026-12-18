@@ -9,10 +9,16 @@ import { BalanceCardGlass } from "./BalanceCardGlass";
 type Tone = "collect" | "pay" | "neutral";
 
 /** One currency per card. The footer belongs to the screen's filter controls. */
-export function BalanceCard({ tone, style, children, ...view }: ViewProps & { tone: Tone }) {
+export function BalanceCard({
+  tone,
+  gold,
+  style,
+  children,
+  ...view
+}: ViewProps & { tone: Tone; gold?: boolean }) {
   return (
-    <View {...view} style={[styles.card, style]}>
-      <BalanceCardGlass tone={tone} />
+    <View {...view} style={[styles.card, gold && styles.goldCard, style]}>
+      <BalanceCardGlass tone={tone} gold={gold} />
       {children}
     </View>
   );
@@ -24,6 +30,7 @@ export function BalanceHeadline({
   value,
   color,
   unit,
+  gold,
   symbol,
   largeText,
   isRTL,
@@ -34,6 +41,7 @@ export function BalanceHeadline({
   value: string | ReactElement;
   color: string;
   unit?: string;
+  gold?: boolean;
   symbol: boolean;
   largeText: boolean;
   isRTL: boolean;
@@ -66,7 +74,7 @@ export function BalanceHeadline({
         {unit ? (
           <Text
             testID={ids.unit}
-            style={symbol ? styles.symbol : styles.currency}
+            style={[symbol ? styles.symbol : styles.currency, gold && styles.goldUnit]}
             numberOfLines={1}
             maxFontSizeMultiplier={largeText ? 0 : 1.4}
           >
@@ -99,6 +107,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgBalanceGlass,
     overflow: "hidden",
   },
+  goldCard: { borderColor: colors.goldBorder, backgroundColor: colors.goldBlack },
+  goldUnit: { color: colors.textInverted },
   headline: {
     direction: "ltr",
     flexDirection: "row",

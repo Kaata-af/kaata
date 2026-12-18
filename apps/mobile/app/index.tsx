@@ -3022,6 +3022,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                                 people={visibleAllPeople}
                                 balances={visibleBalances}
                                 currency={selectedCurrency}
+                                gold={
+                                  gold.active && !!gold.account && gold.account === activeAccountId
+                                }
                                 searchOpen={keyboardLayoutShown}
                                 direction={balanceFilter}
                                 currencyFilter={currencyFilter}

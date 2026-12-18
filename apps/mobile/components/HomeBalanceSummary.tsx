@@ -95,6 +95,7 @@ export function HomeBalanceSummary({
   people,
   balances,
   currency = getCurrentCurrencyCode(),
+  gold = false,
   searchOpen = false,
   active = true,
   direction: balanceDirection = "all",
@@ -105,6 +106,7 @@ export function HomeBalanceSummary({
   people: readonly PersonWithBalance[];
   balances?: readonly HomeCurrencyBalance[];
   currency?: string;
+  gold?: boolean;
   searchOpen?: boolean;
   active?: boolean;
   direction?: CustomerBalanceFilter;
@@ -529,6 +531,7 @@ export function HomeBalanceSummary({
             idPrefix={kind === "real" ? "home-balance" : `home-balance-loop-${kind}`}
             row={row}
             multiple={multiple}
+            gold={gold}
             pageWidth={pageWidth}
             fontScale={fontScale}
             isRTL={isRTL}
@@ -597,6 +600,7 @@ type CurrencyBalanceCardProps = {
   idPrefix?: string;
   row: HomeCurrencyBalance;
   multiple: boolean;
+  gold: boolean;
   pageWidth: number;
   fontScale: number;
   isRTL: boolean;
@@ -639,6 +643,7 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
   idPrefix = "home-balance",
   row,
   multiple,
+  gold,
   pageWidth,
   fontScale,
   isRTL,
@@ -684,16 +689,19 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
         : withTiming(targetCollectWidth, { duration: 200 });
   }, [targetCollectWidth, pageWidth, reducedMotion, prefetched, animationEnabled, collectWidth]);
   const net = netBalance(row);
-  const netColor = row.pending
-    ? colors.textMuted
-    : net.side === "collect"
-      ? colors.collectStrong
-      : net.side === "pay"
-        ? colors.payStrong
-        : colors.textEmphasis;
+  const netColor = gold
+    ? colors.textInverted
+    : row.pending
+      ? colors.textMuted
+      : net.side === "collect"
+        ? colors.collectStrong
+        : net.side === "pay"
+          ? colors.payStrong
+          : colors.textEmphasis;
   return (
     <BalanceCard
       tone={net.side ?? "neutral"}
+      gold={gold}
       testID={`${idPrefix}-${row.currency}`}
       style={{ direction: "ltr", width: pageWidth }}
       accessibilityElementsHidden={!visible}
@@ -709,6 +717,7 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
           }}
           value={net.amount}
           color={netColor}
+          gold={gold}
           symbol={!multiple}
           unit={multiple ? getCurrencyLabel(row.currency) : getCurrencySymbol(row.currency)}
           largeText={largeText}
@@ -717,12 +726,17 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
         >
           {!row.pending ? (
             <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-              <Chip label={net.label.toUpperCase()} variant={net.side ?? "neutral"} />
+              <Chip
+                label={net.label.toUpperCase()}
+                variant={gold ? "gold" : (net.side ?? "neutral")}
+              />
             </View>
           ) : null}
         </BalanceHeadline>
       </View>
-      <View style={[styles.quoteRow, largeText && styles.largeQuoteRow]}>
+      <View
+        style={[styles.quoteRow, gold && styles.goldDivider, largeText && styles.largeQuoteRow]}
+      >
         {(["collect", "pay"] as const).map((side) => {
           const collect = side === "collect";
           const selected = direction === side;
@@ -740,6 +754,7 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
                 amount: `${idPrefix}-amount-${side}-${row.currency}`,
               }}
               incoming={collect}
+              gold={gold}
               selected={selected}
               compact={compact}
               disabled={!enabled}
@@ -784,6 +799,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.borderDefault,
   },
   largeQuoteRow: { flexDirection: "column", gap: 8 },
+  goldDivider: { borderTopColor: colors.goldBorder },
   track: { height: 2, marginTop: 8, backgroundColor: colors.borderDefault, borderRadius: 1 },
   thumb: { height: 2, backgroundColor: colors.textSubtle, borderRadius: 1 },
 });

@@ -7,22 +7,27 @@ import { useSheetTransparencyPreference } from "./SheetBackdrop";
 
 const PAY_GLOW = "#F8DCE2";
 
-/** A static frosted backing, below the card's text and touch targets. iOS
- * keeps its native material; Android paints already-soft, opaque decoration. */
+/** A static backing below the text and touch targets. Light iOS cards use
+ * native blur, and Gold and Android cards paint their glow directly. */
 export const BalanceCardGlass = memo(function BalanceCardGlass(
-  props: { reducedTransparency?: boolean; tone?: "collect" | "pay" | "neutral" } = {},
+  props: {
+    reducedTransparency?: boolean;
+    tone?: "collect" | "pay" | "neutral";
+    gold?: boolean;
+  } = {},
 ) {
   const target = useRef<ViewInstance | null>(null);
   const android = Platform.OS === "android";
+  const gold = props.gold === true;
   const pay = props.tone === "pay";
   const neutral = props.tone === "neutral";
   // Soft rose light complements cherry pay controls and amounts. Customer
   // owed balances use it in both corners, without a green ray.
-  const primary = pay ? PAY_GLOW : "#BFE5CF";
-  const secondary = PAY_GLOW;
+  const primary = gold ? colors.goldLight : pay ? PAY_GLOW : "#BFE5CF";
+  const secondary = gold ? colors.goldLight : PAY_GLOW;
   const contextReducedTransparency = useSheetTransparencyPreference();
   const reducedTransparency = props.reducedTransparency ?? contextReducedTransparency;
-  const blur = !reducedTransparency && !neutral && Platform.OS === "ios";
+  const blur = !gold && !reducedTransparency && !neutral && Platform.OS === "ios";
   return (
     <View
       style={StyleSheet.absoluteFill}
@@ -30,8 +35,10 @@ export const BalanceCardGlass = memo(function BalanceCardGlass(
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      {android || neutral ? <View style={styles.whiteBase} /> : null}
-      {android && !reducedTransparency && !neutral ? (
+      {gold || android || neutral ? (
+        <View style={gold ? styles.goldBase : styles.whiteBase} />
+      ) : null}
+      {!reducedTransparency && (gold || (android && !neutral)) ? (
         <Svg
           width="100%"
           height="100%"
@@ -39,18 +46,18 @@ export const BalanceCardGlass = memo(function BalanceCardGlass(
           preserveAspectRatio="none"
           // Customer cards are taller than the homepage board. Soften their
           // full-card tint to match iOS's fixed-size, more localized glows.
-          opacity={props.tone ? 0.85 : 1}
+          opacity={gold || !props.tone ? 1 : 0.85}
           style={StyleSheet.absoluteFill}
         >
           <Defs>
             <RadialGradient id="balance-collect" cx="0%" cy="0%" rx="80%" ry="140%">
-              <Stop offset="0" stopColor={primary} />
-              <Stop offset="0.5" stopColor={primary} stopOpacity="0.35" />
+              <Stop offset="0" stopColor={primary} stopOpacity={gold ? 0.3 : undefined} />
+              <Stop offset="0.5" stopColor={primary} stopOpacity={gold ? 0.12 : 0.35} />
               <Stop offset="1" stopColor={primary} stopOpacity="0" />
             </RadialGradient>
             <RadialGradient id="balance-pay" cx="100%" cy="100%" rx="75%" ry="140%">
-              <Stop offset="0" stopColor={secondary} />
-              <Stop offset="0.5" stopColor={secondary} stopOpacity="0.35" />
+              <Stop offset="0" stopColor={secondary} stopOpacity={gold ? 0.18 : undefined} />
+              <Stop offset="0.5" stopColor={secondary} stopOpacity={gold ? 0.08 : 0.35} />
               <Stop offset="1" stopColor={secondary} stopOpacity="0" />
             </RadialGradient>
           </Defs>
@@ -76,7 +83,7 @@ export const BalanceCardGlass = memo(function BalanceCardGlass(
           />
         </>
       ) : null}
-      <View style={[styles.highlight, android && styles.androidHighlight]} />
+      {!gold && <View style={[styles.highlight, android && styles.androidHighlight]} />}
     </View>
   );
 });
@@ -86,6 +93,7 @@ const styles = StyleSheet.create({
   // Android's decorative source does not need live blur. Painting it over
   // white avoids the native blur's gray veil, also on older Android phones.
   whiteBase: { ...StyleSheet.absoluteFill, backgroundColor: "#FFFFFF" },
+  goldBase: { ...StyleSheet.absoluteFill, backgroundColor: colors.goldBlack },
   glow: { position: "absolute", width: 240, height: 200, borderRadius: 120 },
   collectGlow: { top: -90, left: -55, backgroundColor: colors.entryActionReceived },
   payGlow: { bottom: -140, right: -75, backgroundColor: PAY_GLOW },

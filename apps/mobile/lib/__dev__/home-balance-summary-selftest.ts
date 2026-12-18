@@ -100,6 +100,7 @@ type SummaryProps = {
   people: readonly PersonWithBalance[];
   balances?: readonly Balance[];
   currency?: string;
+  gold?: boolean;
   searchOpen?: boolean;
   active?: boolean;
   direction?: CustomerBalanceFilter;
@@ -438,6 +439,37 @@ const balances = [
   { currency: "EUR", collect: 0, pay: 0, pending: false },
 ].map(withCounts);
 async function main() {
+  {
+    const current = fixture("en", 390, 1, 844, "android");
+    current.render({
+      balances: [...balances, { currency: "EUR", collect: 0, pay: 0, pending: true }],
+      direction: "collect",
+    });
+    assert.equal(style(realPages(current.scroll())[0]).backgroundColor, colors.bgBalanceGlass);
+    current.render({ gold: true });
+    for (const page of realPages(current.scroll())) {
+      assert.equal(style(page).backgroundColor, colors.goldBlack);
+      assert.equal(style(page).borderColor, colors.goldBorder);
+      assert.equal(nodes(page).find((node) => node.type === "BalanceCardGlass")?.props.gold, true);
+      assert.ok(nodes(page).filter((node) => node.type === "Text").length > 0);
+      for (const label of nodes(page).filter((node) => node.type === "Text")) {
+        assert.equal(style(label).color, colors.textInverted);
+        assert.ok(contrast(style(label).color, colors.goldBg) >= 4.5);
+      }
+      assert.equal(style(quoteRow(page)).borderTopColor, colors.goldBorder);
+      const [collect, pay] = balanceCells(page);
+      assert.equal(collect.props.accessibilityState.selected, true);
+      assert.equal(pay.props.accessibilityState.selected, false);
+      assert.equal(style(collect).backgroundColor, colors.goldBg);
+      assert.equal(
+        balanceChip(page)?.props.variant,
+        page.props.testID === "home-balance-EUR" ? undefined : "gold",
+      );
+    }
+    current.render({ gold: false });
+    assert.equal(style(realPages(current.scroll())[0]).backgroundColor, colors.bgBalanceGlass);
+    current.hooks.unmount();
+  }
   for (const locale of ["en", "fa", "ps"] as const) {
     for (const platform of ["ios", "android"]) {
       const current = fixture(locale, 320, 1, 568, platform);

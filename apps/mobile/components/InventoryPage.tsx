@@ -376,7 +376,7 @@ function Catalog({
                   <Text style={[local.valueHint, dir]}>{copy.atCost}</Text>
                 ) : (
                   <View style={[local.preview, rowDir(rtl)]} testID="inventory-preview">
-                    <Ionicons name="sparkles" size={13} color="#FFDB89" />
+                    <Ionicons name="sparkles" size={13} color={colors.goldLight} />
                     <Text style={[local.previewLabel, dir]}>{preview.preview}</Text>
                   </View>
                 )}
@@ -1387,7 +1387,7 @@ const local = StyleSheet.create({
   smallerAmount: { ...typography.heading },
   valueHint: { ...typography.bodySm, color: "#CBC7BD" },
   preview: { alignItems: "center", gap: 5 },
-  previewLabel: { ...typography.bodySm, flexShrink: 1, color: "#FFDB89" },
+  previewLabel: { ...typography.bodySm, flexShrink: 1, color: colors.goldLight },
   links: { gap: space.sm, alignItems: "stretch" },
   link: {
     alignItems: "center",
