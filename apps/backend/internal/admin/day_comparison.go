@@ -198,7 +198,7 @@ func (s *Service) queryDayComparison(ctx context.Context, now time.Time, dates [
 		            ELSE COALESCE(hourly.n, 0) END,
 		       CASE WHEN h.hour = 0 OR h.hour > d.completed_hours THEN NULL ELSE COALESCE(i.n, 0) END
 		FROM days d CROSS JOIN generate_series(0, 24) AS h(hour)
-		CROSS JOIN analytics_calendar c
+		CROSS JOIN (SELECT started_at FROM analytics_calendar WHERE singleton LIMIT 1) c
 		LEFT JOIN activity_buckets a ON a.idx = d.idx AND a.hour = h.hour
 		LEFT JOIN hourly_activity hourly ON hourly.idx = d.idx AND hourly.hour = h.hour
 		LEFT JOIN install_buckets i ON i.idx = d.idx AND i.hour = h.hour

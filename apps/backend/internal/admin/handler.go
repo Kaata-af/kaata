@@ -16,18 +16,19 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 // Stats — GET /v1/admin/stats. Mounted behind httpx.AdminKeyMiddleware.
 func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 	// ?bucket = hour|day|week|month, ?points = how many buckets back. Both
-	// validated/clamped in GetStats. Defaults: day × 30.
-	bucket := r.URL.Query().Get("bucket")
-	if bucket == "" {
-		bucket = "day"
+	// validated/clamped in activityStats. Defaults: day × 30.
+	query := r.URL.Query()
+	bucket := query.Get("bucket")
+	points, err := strconv.Atoi(query.Get("points"))
+	if err != nil {
+		points = 30
 	}
-	points := 30
-	if v := r.URL.Query().Get("points"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			points = n
-		}
+	var st any
+	if query.Get("scope") == "activity" {
+		st, err = h.svc.activityStats(r.Context(), h.svc.now(), bucket, points)
+	} else {
+		st, err = h.svc.GetStats(r.Context(), bucket, points)
 	}
-	st, err := h.svc.GetStats(r.Context(), bucket, points)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "stats query failed")
 		return

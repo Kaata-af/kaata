@@ -153,15 +153,11 @@ type UsersResult struct {
 	GeneratedAt       string         `json:"generated_at"`
 }
 
-// snapDoc is the minimal slice of vault_snapshots.snapshot we parse to recover
-// the shopkeeper's in-app name + phone (the self user).
-type snapDoc struct {
-	Users []struct {
-		PhoneE164   *string `json:"phone_e164"`
-		DisplayName string  `json:"display_name"`
-		IsLocalSelf int     `json:"is_local_self"`
-		AccountID   *string `json:"account_id"`
-	} `json:"users"`
+type snapshotUser struct {
+	PhoneE164   *string `json:"phone_e164"`
+	DisplayName string  `json:"display_name"`
+	IsLocalSelf int     `json:"is_local_self"`
+	AccountID   *string `json:"account_id"`
 }
 
 // Migration 006 populated auth_credentials.account_id without backfilling
@@ -769,10 +765,19 @@ func (s *Service) applyAccountExclusions(ctx context.Context, tx pgx.Tx, byID ma
 // enrichLedgerIdentity reads the latest snapshot per vault and, for its
 // self user, fills the owning account's ledger name + phone. Best-effort.
 func (s *Service) enrichLedgerIdentity(ctx context.Context, tx pgx.Tx, byID map[string]*UserRow) error {
+	if len(byID) == 0 {
+		return nil
+	}
+	// Select the latest version first, even if it no longer contains users.
+	// Keep entries and the rest of each ledger out of the directory query.
 	rows, err := tx.Query(ctx, `
-		SELECT DISTINCT ON (vault_id) snapshot
-		FROM vault_snapshots
-		ORDER BY vault_id, up_to_server_seq DESC
+		SELECT snapshot->'users'
+		FROM (
+			SELECT DISTINCT ON (vault_id) vault_id, snapshot
+			FROM vault_snapshots
+			ORDER BY vault_id, up_to_server_seq DESC
+		) latest
+		ORDER BY vault_id
 	`)
 	if err != nil {
 		return err
@@ -783,11 +788,11 @@ func (s *Service) enrichLedgerIdentity(ctx context.Context, tx pgx.Tx, byID map[
 		if err := rows.Scan(&raw); err != nil {
 			return err
 		}
-		var doc snapDoc
-		if json.Unmarshal(raw, &doc) != nil {
+		var users []snapshotUser
+		if json.Unmarshal(raw, &users) != nil {
 			continue
 		}
-		for _, su := range doc.Users {
+		for _, su := range users {
 			if su.IsLocalSelf != 1 || su.AccountID == nil {
 				continue
 			}

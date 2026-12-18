@@ -18,6 +18,8 @@ import (
 func AdminKeyMiddleware(key string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Reports are reused only in the signed-in dashboard's memory.
+			w.Header().Set("Cache-Control", "no-store")
 			if key == "" {
 				http.NotFound(w, r)
 				return

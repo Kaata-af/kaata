@@ -1,6 +1,9 @@
 package admin
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
@@ -11,6 +14,129 @@ import (
 	"github.com/matee/kaata-backend/internal/db"
 	"github.com/matee/kaata-backend/internal/testutil"
 )
+
+func TestActivityStatsJSON(t *testing.T) {
+	activity := ActivityStats{Bucket: "day", Points: 1, Series: []SeriesPoint{{T: "2026-09-01"}}}
+	fields := func(v any) map[string]json.RawMessage {
+		t.Helper()
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]json.RawMessage
+		if err := json.Unmarshal(data, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	chart, full := fields(activity), fields(Stats{ActivityStats: activity})
+	for _, key := range []string{"bucket", "points", "series", "activity_timezone_since", "hourly_tracking_since", "generated_at", "week_starts_on", "dau", "wau", "mau"} {
+		if chart[key] == nil || !reflect.DeepEqual(chart[key], full[key]) {
+			t.Errorf("field %q differs between activity and full stats", key)
+		}
+	}
+	for _, key := range []string{"users_total", "latest_installs", "by_source", "acquisition"} {
+		if chart[key] != nil || full[key] == nil {
+			t.Errorf("field %q belongs only to full stats", key)
+		}
+	}
+}
+
+func TestActivityStatsScopeAndWindows(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	setActivityCutover(t, pool, "2026-09-01")
+	for _, at := range []string{"2026-09-01T10:00:00Z", "2026-09-03T10:00:00Z", "2026-10-01T19:30:00Z"} {
+		id := seedActivityInstall(t, pool, nil, at)
+		seedActivityHour(t, pool, id, at)
+	}
+	svc := NewService(pool, nil, nil)
+	now := activityTime(t, "2026-10-01T19:40:00Z") // 00:10 Kabul, October 2.
+	svc.now = func() time.Time { return now }
+	handler := NewHandler(svc)
+	for _, tc := range []struct {
+		query, first string
+		points       int
+	}{
+		{"bucket=day&points=1", "2026-10-02", 1},
+		{"bucket=day&points=32", "2026-09-01", 32},
+		{"bucket=hour&points=1", "2026-10-02T00:00", 1},
+		{"bucket=invalid&points=-2", "2026-09-03", 30},
+		{"bucket=day&points=bad", "2026-09-03", 30},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			handler.Stats(rec, httptest.NewRequest(http.MethodGet, "/v1/admin/stats?scope=activity&"+tc.query, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+			}
+			var got ActivityStats
+			decoder := json.NewDecoder(rec.Body)
+			decoder.DisallowUnknownFields() // A full report must not be returned here.
+			if err := decoder.Decode(&got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Series) != tc.points || got.Series[0].T != tc.first || got.Series[0].Active != 1 {
+				t.Fatalf("unexpected series: %+v", got.Series)
+			}
+			if got.DAU != 1 || got.WAU != 1 || got.MAU != 2 {
+				t.Errorf("chart window changed engagement: DAU=%d WAU=%d MAU=%d", got.DAU, got.WAU, got.MAU)
+			}
+		})
+	}
+	long, err := svc.activityStats(t.Context(), now, "hour", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first day of a 31-day chart precedes the 30-day MAU window.
+	if long.Points != 744 || len(long.Series) != 744 || long.Series[13].T != "2026-09-01T14:00" ||
+		long.Series[13].Active != 1 || long.MAU != 2 {
+		t.Fatalf("long chart lost its earliest check-in or changed MAU: points=%d MAU=%d", len(long.Series), long.MAU)
+	}
+	if _, err := pool.Exec(t.Context(), `DELETE FROM analytics_calendar WHERE singleton`); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handler.Stats(rec, httptest.NewRequest(http.MethodGet, "/v1/admin/stats?scope=activity", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("missing calendar returned status %d, want a refresh error", rec.Code)
+	}
+}
+
+func TestActivityStatsUsesOneObservationTime(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	setActivityCutover(t, pool, "2026-09-01")
+	now := activityTime(t, "2026-10-14T19:45:00Z") // October 15, 00:15 Kabul.
+	seed := func(seen, installed, checkin string) {
+		t.Helper()
+		id := seedActivityInstall(t, pool, nil, seen)
+		if _, err := pool.Exec(t.Context(), `UPDATE installs SET installed_at=$2 WHERE install_id=$1`,
+			id, activityTime(t, installed)); err != nil {
+			t.Fatal(err)
+		}
+		seedActivityHour(t, pool, id, checkin)
+	}
+	// A fast device clock is capped at first contact. An earlier actual
+	// setup remains in its original hour and day.
+	seed("2026-10-14T19:29:59Z", "2026-10-14T21:00:00Z", "2026-10-14T19:29:59Z")
+	seed("2026-10-14T19:32:00Z", "2026-10-14T19:29:00Z", "2026-10-14T19:32:00Z")
+	// One server observation is later in the current hour and the other
+	// install has only a future check-in. Neither contributes to DAU.
+	seed("2026-10-14T19:46:00Z", "2026-10-14T19:20:00Z", "2026-10-14T19:46:00Z")
+	seed("2026-10-14T19:40:00Z", "2026-10-14T19:40:00Z", "2026-10-14T20:30:00Z")
+
+	svc := NewService(pool, nil, nil)
+	for _, bucket := range []string{"hour", "day"} {
+		got, err := svc.activityStats(t.Context(), now, bucket, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Series) != 2 || got.Series[0].Installs != 2 || got.Series[1].Installs != 1 ||
+			got.Series[0].Active != 1 || got.Series[1].Active != 1 ||
+			got.DAU != 1 || got.WAU != 2 || got.MAU != 2 {
+			t.Errorf("%s series or engagement crossed the requested observation time: %+v", bucket, got)
+		}
+	}
+}
 
 // These fixtures contain check-ins without ledger events. Anonymous installs,
 // and signed-in people who only opened the app, must appear in both the chart
@@ -202,6 +328,35 @@ func TestAdminActiveDaysPreservesLegacyCalendar(t *testing.T) {
 	}
 	if legacyRows != 2 {
 		t.Errorf("legacy rows = %d, want 2 unchanged", legacyRows)
+	}
+	// The chart's indexed range scan must keep the same cutover as the
+	// canonical view, including installs first seen near UTC midnight.
+	seedActivityInstall(t, pool, nil, "2026-08-30T19:35:00Z")
+	svc := NewService(pool, nil, nil)
+	now := activityTime(t, "2026-09-01T20:45:00Z")
+	daily, err := svc.activityStats(ctx, now, "day", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SeriesPoint{
+		{T: "2026-08-30", Installs: 1},
+		{T: "2026-08-31", Installs: 1, Active: 1},
+		{T: "2026-09-01"},
+		{T: "2026-09-02", Active: 1},
+	}
+	if !reflect.DeepEqual(daily.Series, want) || daily.DAU != 1 || daily.WAU != 1 || daily.MAU != 1 {
+		t.Fatalf("incorrect mixed-calendar activity: %+v", daily)
+	}
+	hourly, err := svc.activityStats(ctx, now, "hour", 72)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var active int64
+	for _, row := range hourly.Series {
+		active += row.Active
+	}
+	if active != 2 || hourly.DAU != 1 || hourly.WAU != 1 || hourly.MAU != 1 {
+		t.Fatalf("legacy daily activity must never create an artificial hour: total=%d", active)
 	}
 }
 

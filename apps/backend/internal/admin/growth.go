@@ -106,9 +106,7 @@ type Growth struct {
 	ExcludedInstalls int64 `json:"excluded_installs"`
 }
 
-// GetGrowth computes the growth dashboard aggregates. Read-only; a handful of
-// small queries over installs / install_active_days / vault_members / events —
-// fleet is ~100 installs, so per-install lateral scans are fine.
+// GetGrowth computes the growth dashboard and preserves closed weeks.
 func (s *Service) GetGrowth(ctx context.Context) (Growth, error) {
 	now := s.now()
 	var g Growth
@@ -233,8 +231,9 @@ func (s *Service) GetGrowth(ctx context.Context) (Growth, error) {
 	// 3. Growth accounting — per week, classify every install by its active-week
 	//    set: new (first-ever-active week is this week), retained (also active
 	//    the week before), resurrected (silent last week but active some earlier
-	//    week), churned (active last week, silent this week). LEFT JOIN LATERAL
-	//    keeps the dense week series even when there are zero installs.
+	//    week), churned (active last week, silent this week). Compare adjacent
+	//    active weeks once per device, including history before the chart.
+	//    A gap counts as churn in the week immediately after the last visit.
 	grows, err := s.pool.Query(ctx, `
 		WITH `+installMetricCTEs+`,
 		cur AS (
@@ -249,22 +248,28 @@ func (s *Service) GetGrowth(ctx context.Context) (Growth, error) {
 		  WHERE a.install_id NOT IN (SELECT install_id FROM report_excluded_installs)
 		    AND a.active_date <= ($3::timestamptz AT TIME ZONE 'Asia/Kabul')::date
 		),
-		firsts AS (
-		  SELECT install_id, MIN(w) AS first_w FROM aw GROUP BY install_id
+		neighbors AS (
+		  SELECT w, lag(w) OVER history AS prev_w, lead(w) OVER history AS next_w
+		  FROM aw
+		  WINDOW history AS (PARTITION BY install_id ORDER BY w)
+		),
+		weekly AS (
+		  SELECT w,
+		         COUNT(*) FILTER (WHERE prev_w IS NULL) AS first_time,
+		         COUNT(*) FILTER (WHERE prev_w = w - 7) AS retained,
+		         COUNT(*) FILTER (WHERE prev_w < w - 7) AS resurrected,
+		         COUNT(*) FILTER (WHERE next_w IS DISTINCT FROM w + 7) AS lost_next_week
+		  FROM neighbors
+		  GROUP BY w
 		)
 		SELECT to_char(weeks.w, 'YYYY-MM-DD'),
-		       COUNT(*) FILTER (WHERE t.this AND t.first_w = weeks.w),
-		       COUNT(*) FILTER (WHERE t.this AND t.prev),
-		       COUNT(*) FILTER (WHERE t.this AND NOT t.prev AND t.first_w < weeks.w),
-		       COUNT(*) FILTER (WHERE t.prev AND NOT t.this)
+		       COALESCE(current_week.first_time, 0),
+		       COALESCE(current_week.retained, 0),
+		       COALESCE(current_week.resurrected, 0),
+		       COALESCE(previous_week.lost_next_week, 0)
 		FROM weeks
-		LEFT JOIN LATERAL (
-		  SELECT f.first_w,
-		         EXISTS (SELECT 1 FROM aw WHERE aw.install_id = f.install_id AND aw.w = weeks.w) AS this,
-		         EXISTS (SELECT 1 FROM aw WHERE aw.install_id = f.install_id AND aw.w = weeks.w - 7) AS prev
-		  FROM firsts f
-		) t ON TRUE
-		GROUP BY weeks.w
+		LEFT JOIN weekly current_week ON current_week.w = weeks.w
+		LEFT JOIN weekly previous_week ON previous_week.w = weeks.w - 7
 		ORDER BY weeks.w ASC
 	`, s.operatorAccountIDs, growthWeeks, now)
 	if err != nil {

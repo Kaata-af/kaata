@@ -89,6 +89,7 @@ type RecentInstall struct {
 }
 
 type Stats struct {
+	ActivityStats
 	// Users follow the directory's units: one non-excluded account, including
 	// dormant accounts without installs, plus one non-excluded installation
 	// without a proven account link. These are not deduplicated people.
@@ -131,11 +132,6 @@ type Stats struct {
 	// (reportExclusionCTEs), the same set every install metric drops.
 	ExcludedInstalls int64 `json:"excluded_installs"`
 	ExcludedVisits   int64 `json:"excluded_visits"`
-	// Engagement — from admin_active_days. Accrues from the day per-day
-	// tracking deploys; 0 until then (frontend shows a "collecting since" state).
-	DAU int64 `json:"dau"`
-	WAU int64 `json:"wau"`
-	MAU int64 `json:"mau"`
 	// Day-N retention as raw eligible/retained counts — frontend divides so a
 	// 0/0 window renders "—" rather than a misleading 0%.
 	RetD1Eligible  int64 `json:"ret_d1_eligible"`
@@ -145,33 +141,11 @@ type Stats struct {
 	RetD30Eligible int64 `json:"ret_d30_eligible"`
 	RetD30Retained int64 `json:"ret_d30_retained"`
 	// Segmentation: installs by in-app language ('fa'/'en'/'ps'/'unknown').
-	Languages []LocaleCount `json:"languages"`
-	// Bucketed activity series — installs + active devices per time bucket. The
-	// bucket width is the caller's granularity choice (hour/day/week/month).
-	Series         []SeriesPoint   `json:"series"`
-	Bucket         string          `json:"bucket"`
-	Points         int             `json:"points"`
+	Languages      []LocaleCount   `json:"languages"`
 	LatestInstalls []RecentInstall `json:"latest_installs"`
 	// Attribution.
 	BySource    []SourceRow `json:"by_source"`
 	Acquisition Acquisition `json:"acquisition"`
-	// Server "as of" timestamp (RFC3339) so the dashboard can show freshness.
-	GeneratedAt string `json:"generated_at"`
-	// Earlier date-only history used UTC and cannot be exactly re-bucketed.
-	ActivityTimezoneSince string `json:"activity_timezone_since"`
-	// Hourly activity before this instant is incomplete: migration 036 only
-	// seeded the latest known check-in, not every earlier hour of that day.
-	HourlyTrackingSince string `json:"hourly_tracking_since"`
-	WeekStartsOn        int    `json:"week_starts_on"` // 6 = Saturday; rolling WAU remains seven days
-}
-
-// bucketSpec maps a granularity to the date_trunc field, generate_series step
-// interval, and a to_char label format.
-var bucketSpec = map[string]struct{ field, interval, format string }{
-	"hour":  {"hour", "1 hour", `YYYY-MM-DD"T"HH24:00`},
-	"day":   {"day", "1 day", "YYYY-MM-DD"},
-	"week":  {"week", "1 week", "YYYY-MM-DD"},
-	"month": {"month", "1 month", "YYYY-MM"},
 }
 
 // GetStats computes the dashboard aggregates. `bucket` (hour/day/week/month) +
@@ -179,22 +153,7 @@ var bucketSpec = map[string]struct{ field, interval, format string }{
 // (active_7d/30d, DAU/WAU/MAU, retention, language) use their own fixed windows.
 func (s *Service) GetStats(ctx context.Context, bucket string, points int) (Stats, error) {
 	now := s.now()
-	spec, ok := bucketSpec[bucket]
-	if !ok {
-		bucket = "day"
-		spec = bucketSpec["day"]
-	}
-	if points < 1 {
-		points = 30
-	}
-	if points > 744 { // bound the series (e.g. 744 hourly = 31 days)
-		points = 744
-	}
 	var st Stats
-	st.Bucket = bucket
-	st.Points = points
-	st.WeekStartsOn = int(time.Saturday)
-
 	// Installs funnel. `keep` = not test data (reportExclusionCTEs: operator
 	// accounts in $1 and the installs/accounts excluded as test data, including
 	// devices of such an account that was since deleted; signed-out installs
@@ -291,93 +250,11 @@ func (s *Service) GetStats(ctx context.Context, bucket string, points int) (Stat
 		return st, err
 	}
 
-	// Compute the series AND DAU/WAU/MAU in one database snapshot, using one
-	// captured time. Separate queries could disagree if a check-in or midnight
-	// lands between them. "Active" means checked in, not uploaded ledger edits.
-	// All new day/hour/week/month boundaries are explicitly Kabul-local.
-	rows, err := s.pool.Query(ctx, `
-		WITH `+installMetricCTEs+`, `+firstRecognizedDevicesCTE+`,
-		clock AS (
-		  SELECT $6::timestamptz AT TIME ZONE 'Asia/Kabul' AS local_now
-		), buckets AS (
-		  SELECT generate_series(
-		    admin_bucket_start($2, local_now) - ($4 - 1) * $3::interval,
-		    admin_bucket_start($2, local_now),
-		    $3::interval
-		  ) AS b
-		  FROM clock
-		),
-		ins AS (
-		  SELECT admin_bucket_start($2, CASE WHEN $2 = 'hour'
-		    THEN LEAST(i.installed_at, i.first_seen_at) AT TIME ZONE 'Asia/Kabul'
-		    ELSE d.installed_date::timestamp END) AS b, COUNT(*) AS n
-		  FROM report_native_installs i JOIN admin_install_dates d USING (install_id)
-		  WHERE i.install_id NOT IN (SELECT install_id FROM report_excluded_installs)
-		    AND CASE WHEN $2 = 'hour' THEN LEAST(i.installed_at, i.first_seen_at)
-		      ELSE COALESCE(i.installed_at, i.first_seen_at) END <= $6
-		    AND i.first_seen_at <= $6
-		  GROUP BY 1
-		), first_devices AS (
-		  SELECT admin_bucket_start($2, CASE WHEN $2 = 'hour'
-		    THEN i.first_seen_at AT TIME ZONE 'Asia/Kabul'
-		    ELSE d.first_seen_date::timestamp END) AS b, COUNT(*) AS n
-		  FROM report_first_native_devices i JOIN admin_install_dates d USING (install_id)
-		  WHERE i.first_seen_at <= $6 AND i.install_id NOT IN (SELECT install_id FROM report_excluded_installs)
-		  GROUP BY 1
-		),
-		days AS (
-		  SELECT ad.install_id, ad.active_date
-		  FROM report_native_active_days ad
-		  WHERE ad.install_id NOT IN (SELECT install_id FROM report_excluded_installs)
-		    AND ad.active_date <= (SELECT local_now::date FROM clock)
-		),
-		activity AS (
-		  SELECT install_id, active_date::timestamp AS at FROM days WHERE $2 <> 'hour'
-		  UNION ALL
-		  SELECT h.install_id, h.active_hour AT TIME ZONE 'Asia/Kabul'
-		  FROM report_native_active_hours h
-		  WHERE $2 = 'hour' AND h.active_hour <= $6
-		    AND h.install_id NOT IN (SELECT install_id FROM report_excluded_installs)
-		),
-		act AS (
-		  SELECT admin_bucket_start($2, at) AS b, COUNT(DISTINCT install_id) AS n
-		  FROM activity
-		  GROUP BY 1
-		), engagement AS (
-		  SELECT
-		    COUNT(DISTINCT install_id) FILTER (WHERE active_date = (SELECT local_now::date FROM clock)) AS dau,
-		    COUNT(DISTINCT install_id) FILTER (WHERE active_date >= (SELECT local_now::date FROM clock) - 6) AS wau,
-		    COUNT(DISTINCT install_id) FILTER (WHERE active_date >= (SELECT local_now::date FROM clock) - 29) AS mau
-		  FROM days
-		)
-		SELECT to_char(buckets.b, $5), COALESCE(ins.n, 0), COALESCE(act.n, 0), COALESCE(first_devices.n, 0),
-		       engagement.dau, engagement.wau, engagement.mau,
-		       to_char(calendar.kabul_since, 'YYYY-MM-DD'), calendar.started_at
-		FROM buckets
-		CROSS JOIN engagement CROSS JOIN analytics_calendar calendar
-		LEFT JOIN ins ON ins.b = buckets.b
-		LEFT JOIN act ON act.b = buckets.b
-		LEFT JOIN first_devices ON first_devices.b = buckets.b
-		ORDER BY buckets.b ASC
-	`, s.operatorAccountIDs, spec.field, spec.interval, points, spec.format, now)
+	activity, err := s.activityStats(ctx, now, bucket, points)
 	if err != nil {
 		return st, err
 	}
-	for rows.Next() {
-		var p SeriesPoint
-		var hourlyTrackingSince time.Time
-		if err := rows.Scan(&p.T, &p.Installs, &p.Active, &p.FirstRecognizedDevices,
-			&st.DAU, &st.WAU, &st.MAU, &st.ActivityTimezoneSince, &hourlyTrackingSince); err != nil {
-			rows.Close()
-			return st, err
-		}
-		st.HourlyTrackingSince = hourlyTrackingSince.UTC().Format(time.RFC3339Nano)
-		st.Series = append(st.Series, p)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return st, err
-	}
+	st.ActivityStats = activity
 
 	// Show setup history with independent device and account evidence. A new
 	// installation ID can represent an existing account, an existing device, or both.
@@ -422,7 +299,9 @@ func (s *Service) GetStats(ctx context.Context, bucket string, points int) (Stat
 
 	// Day-N retention (eligible = had the chance; retained = active on exactly
 	// day d0+N). Raw counts; frontend divides. Meaningful only for installs first
-	// seen AFTER per-day tracking deployed.
+	// seen AFTER per-day tracking deployed. Join the calendar once and fold
+	// each install's matching days into flags. A correlated EXISTS per day
+	// rescanned the full activity history for every eligible installation.
 	if err := s.pool.QueryRow(ctx, `
 		WITH `+installMetricCTEs+`,
 		clock AS (
@@ -431,15 +310,24 @@ func (s *Service) GetStats(ctx context.Context, bucket string, points int) (Stat
 		  SELECT i.install_id, d.first_seen_date AS d0
 		  FROM report_native_installs i JOIN admin_install_dates d USING (install_id)
 		  WHERE i.install_id NOT IN (SELECT install_id FROM report_excluded_installs)
+		), retained AS (
+		  SELECT b.install_id, b.d0,
+		         bool_or(a.active_date = b.d0 + 1) AS day1,
+		         bool_or(a.active_date = b.d0 + 7) AS day7,
+		         bool_or(a.active_date = b.d0 + 30) AS day30
+		  FROM base b
+		  LEFT JOIN admin_active_days a ON a.install_id = b.install_id
+		    AND a.active_date IN (b.d0 + 1, b.d0 + 7, b.d0 + 30)
+		  GROUP BY b.install_id, b.d0
 		)
 		SELECT
 		  COUNT(*) FILTER (WHERE d0 <= today - 1),
-		  COUNT(*) FILTER (WHERE d0 <= today - 1  AND EXISTS (SELECT 1 FROM report_native_active_days a WHERE a.install_id = base.install_id AND a.active_date = base.d0 + 1)),
+		  COUNT(*) FILTER (WHERE d0 <= today - 1  AND day1),
 		  COUNT(*) FILTER (WHERE d0 <= today - 7),
-		  COUNT(*) FILTER (WHERE d0 <= today - 7  AND EXISTS (SELECT 1 FROM report_native_active_days a WHERE a.install_id = base.install_id AND a.active_date = base.d0 + 7)),
+		  COUNT(*) FILTER (WHERE d0 <= today - 7  AND day7),
 		  COUNT(*) FILTER (WHERE d0 <= today - 30),
-		  COUNT(*) FILTER (WHERE d0 <= today - 30 AND EXISTS (SELECT 1 FROM report_native_active_days a WHERE a.install_id = base.install_id AND a.active_date = base.d0 + 30))
-		FROM base CROSS JOIN clock
+		  COUNT(*) FILTER (WHERE d0 <= today - 30 AND day30)
+		FROM retained CROSS JOIN clock
 	`, s.operatorAccountIDs, now).Scan(
 		&st.RetD1Eligible, &st.RetD1Retained,
 		&st.RetD7Eligible, &st.RetD7Retained,
@@ -529,9 +417,6 @@ func (s *Service) GetStats(ctx context.Context, bucket string, points int) (Stat
 	}
 
 	// Never emit JSON null for the slices — the dashboard expects arrays.
-	if st.Series == nil {
-		st.Series = []SeriesPoint{}
-	}
 	if st.BySource == nil {
 		st.BySource = []SourceRow{}
 	}
@@ -545,6 +430,5 @@ func (s *Service) GetStats(ctx context.Context, bucket string, points int) (Stat
 	if st.LatestInstalls == nil {
 		st.LatestInstalls = []RecentInstall{}
 	}
-	st.GeneratedAt = now.UTC().Format(time.RFC3339)
 	return st, nil
 }

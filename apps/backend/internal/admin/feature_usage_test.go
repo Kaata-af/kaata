@@ -172,6 +172,11 @@ func TestFeatureUsageKaataMembershipAndNoteProof(t *testing.T) {
 	seedOutreachMember(t, pool, second, b, "viewer")
 	private := seedOutreachVault(t, pool, a, "Private", "AFN")
 	seedOutreachMember(t, pool, private, op, "editor") // An operator does not make a real shared book.
+	// The outreach helpers use NOW(). These memberships predate the
+	// report's fixed November 17 observation time regardless of test date.
+	featureUsageExec(t, pool, `UPDATE vault_members
+	 SET invited_at='2026-11-01T00:00:00Z', accepted_at='2026-11-01T00:00:00Z'
+	 WHERE vault_id IN ($1, $2, $3) AND accepted_at IS NOT NULL`, vault, second, private)
 	invite := func(email, expires, account string) {
 		t.Helper()
 		var target *string

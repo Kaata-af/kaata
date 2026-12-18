@@ -13,6 +13,43 @@ import (
 	"github.com/matee/kaata-backend/internal/testutil"
 )
 
+func TestLedgerIdentityOnlyUsesLatestSnapshotUsers(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	first, second := seedActivityAccount(t, pool), seedActivityAccount(t, pool)
+	one := seedOutreachVault(t, pool, first, "First", "AFN")
+	two := seedOutreachVault(t, pool, second, "Second", "AFN")
+	seedWebReportSnapshot(t, pool, one, first, "Old name", "+93700000001", "")
+	seedWebReportSnapshot(t, pool, two, second, "Removed", "+93700000002", "")
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO vault_snapshots(vault_id, up_to_server_seq, snapshot, schema_version, byte_size)
+		VALUES ($1, 1, jsonb_build_object('users', jsonb_build_array(
+		  jsonb_build_object('is_local_self', 1, 'account_id', $3::text, 'display_name', 'Latest', 'phone_e164', ''),
+		  jsonb_build_object('is_local_self', 0, 'account_id', $3::text, 'display_name', 'Other'))), 1, 1),
+		       ($2, 1, '{"entries":[]}', 1, 1)
+	`, one, two, first); err != nil {
+		t.Fatal(err)
+	}
+	users := map[string]*UserRow{
+		first:  {LedgerPhone: "+93700000003"},
+		second: {LedgerName: "Fallback"},
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := NewService(pool, nil, nil).enrichLedgerIdentity(ctx, tx, users); err != nil {
+		t.Fatal(err)
+	}
+	if users[first].LedgerName != "Latest" || users[first].LedgerPhone != "+93700000003" {
+		t.Error("the latest self name should override the fallback and preserve a nonempty phone")
+	}
+	if users[second].LedgerName != "Fallback" || users[second].LedgerPhone != "" {
+		t.Error("a missing users array must not bring back a superseded identity")
+	}
+}
+
 // This is the transition performed by sign-in: the same installation becomes
 // account-linked. Its original timeline and activity rows must survive.
 func TestGetUsersInstallBecomesAccountLinked(t *testing.T) {
