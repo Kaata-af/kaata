@@ -46,6 +46,10 @@ let nextRefresh: Promise<string | import("../sync/scheduler").RefreshResult> =
   Promise.resolve("updated");
 let homeFocused = true;
 let homeFocusEpoch = 0;
+let searchOpen = false;
+let controllerFocused = true;
+let fixtureSearchPage = false;
+let searchRemovalPrevented = false;
 let appState = "active";
 let backClock = 10_000;
 const backHandlers = new Set<() => boolean>();
@@ -200,7 +204,20 @@ let hasGold = true;
 let goldRefreshes = 0;
 let transactionAccess: boolean | null = true;
 let directoryEnabled = false;
-const router = { push: (target: unknown) => navigations.push(target), replace: noop };
+const customerSearchPushes: string[] = [];
+const router = {
+  push: (target: unknown) => {
+    if (target === "/customer-search") {
+      customerSearchPushes.push(target);
+      searchOpen = true;
+    } else navigations.push(target);
+  },
+  canGoBack: () => searchOpen,
+  back: () => {
+    if (!searchRemovalPrevented) searchOpen = false;
+  },
+  replace: noop,
+};
 const metadata = new Map<string, string>();
 let extraCurrencyBalances: { currency: string; collect: number; pay: number; pending: boolean }[] =
   [];
@@ -282,11 +299,18 @@ const mocks: Record<string, any> = {
   },
   "expo-router": {
     Redirect: "Redirect",
+    Stack: { Screen: "StackScreen" },
     useRouter: () => router,
-    useIsFocused: () => homeFocused,
+    useIsFocused: () => controllerFocused,
+    usePreventRemove: (prevent: boolean) => {
+      if (fixtureSearchPage) searchRemovalPrevented = prevent;
+      return noop;
+    },
     useLocalSearchParams: () => ({}),
-    useFocusEffect: (work: () => any) =>
-      react.useEffect(() => (homeFocused ? work() : undefined), [work, homeFocusEpoch]),
+    useFocusEffect: (work: () => any) => {
+      const focused = controllerFocused;
+      react.useEffect(() => (focused ? work() : undefined), [work, focused, homeFocusEpoch]);
+    },
   },
   "../lib/use-search-focus-effect": {
     useSearchFocusEffect: (work: () => any) => react.useEffect(work, [work]),
@@ -579,7 +603,6 @@ for (const [file, exported] of [
   ["InitialAvatar", "InitialAvatar"],
   ["HomeBalanceSummary", "HomeBalanceSummary"],
   ["HomeBalanceFilterSwipe", "HomeBalanceFilterSwipe"],
-  ["SearchBackSwipe", "SearchBackSwipe"],
   ["HomePersonalBackupOffer", "HomePersonalBackupOffer"],
   ["HomeFriendsSection", "HomeFriendsSection"],
   ["HomeFilterPopover", "HomeFilterPopover"],
@@ -666,8 +689,29 @@ function expand(value: any): any {
 }
 let tree: UINode;
 let renderedPage: (UINode & { key?: string }) | undefined;
+// A push leaves Home mounted, but Search owns its own state and Back listener.
+let searchHooks: ReturnType<typeof uiHooks> | undefined;
+const renderController = (controller: ReturnType<typeof uiHooks>, searchPage: boolean) => {
+  const previousReact = activeReact;
+  activeReact = controller.react;
+  controllerFocused = homeFocused && searchPage === searchOpen;
+  fixtureSearchPage = searchPage;
+  try {
+    return controller.render(() => Home({ searchPage }));
+  } finally {
+    activeReact = previousReact;
+  }
+};
 const render = () => {
-  const screen = hooks.render(Home);
+  if (searchOpen && !searchHooks) {
+    renderController(hooks, false);
+    searchHooks = uiHooks();
+  } else if (!searchOpen && searchHooks) {
+    searchHooks.unmount();
+    searchHooks = undefined;
+    searchRemovalPrevented = false;
+  }
+  const screen = renderController(searchHooks ?? hooks, searchOpen);
   const pages = nodes(screen).filter(
     (node) => typeof node.type === "function" && node.type.name === "HomePage",
   );
@@ -724,12 +768,14 @@ const findAndAdd = () =>
 const bell = (page: UINode = tree) =>
   nodes(page).find((node) => node.type === "HomeNotificationButton");
 const modeBack = () => homeNodes().find((node) => node.props.testID === "home-mode-back")!;
-const searchBackSwipe = () => homeNodes().find((node) => node.type === "SearchBackSwipe")!.props;
+const searchGestureEnabled = () =>
+  homeNodes().find((node) => node.type === "StackScreen")?.props.options.gestureEnabled;
 const showTab = (name: "home" | "dashboard" | "inventory" | "transactions" | "profile") => {
   if (rawInput()) {
     assert.equal(bar(), undefined, "Search has no bottom tabs");
     modeBack().props.onPress();
     render();
+    if (bar()?.props.active === name) return;
   }
   const nav = bar();
   assert.ok(nav, "The bottom bar is available to switch to " + name);
@@ -748,18 +794,25 @@ const rawInput = () =>
   homeNodes().find(
     (node) => node.type === "TextInput" && node.props.accessibilityLabel === "customers.search",
   );
-const input = () => {
+const enterSearch = async () => {
   if (!rawInput()) {
     closeOptions();
     const action = findAndAdd();
     assert.ok(action, "The floating search action is available on Home");
+    const before = customerSearchPushes.length;
     action.props.onPress();
     render();
-    assert.ok(rawInput(), "The floating action enters inline search");
+    await flush();
+    assert.deepEqual(customerSearchPushes.slice(before), ["/customer-search"]);
+    assert.ok(rawInput(), "The floating action pushes customer search");
     assert.equal(bar(), undefined, "Search opens without bottom tabs");
     assert.equal(tabDock(), undefined, "Search reserves no space for a tab dock");
   }
-  return rawInput()!;
+};
+const input = () => {
+  const field = rawInput();
+  assert.ok(field, "The test must enter the Search route before interacting with its field");
+  return field;
 };
 const addCustomer = () =>
   homeNodes().find(
@@ -817,23 +870,25 @@ const removalDialog = () =>
   )!;
 const filterTrigger = () =>
   homeNodes().find((node) => node.props.accessibilityLabel === "customers.listOptions");
-const openSearch = () => {
+const openSearch = async () => {
+  await enterSearch();
   input().props.ref.current.focus();
   input().props.onFocus();
   emitKeyboard(native.Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow");
   render();
 };
 const options = () => {
-  if (!filterTrigger()) input();
+  assert.ok(filterTrigger(), "Filters belong to the Search route");
   if (!homeNodes().some((node) => node.type === "CustomerListOptions")) {
     filterTrigger()!.props.onPress();
     render();
   }
   return homeNodes().find((node) => node.type === "CustomerListOptions")!;
 };
-const returnToFilteredHome = () => {
+const returnToFilteredHome = async () => {
   closeOptions();
   showTab("home");
+  await flush();
   assert.equal(filterTrigger(), undefined);
 };
 const askRemove = () => {
@@ -1111,6 +1166,7 @@ async function settledHomeAccounts() {
   render();
 
   // Currency projections must not hide an unsettled balance in another currency.
+  await enterSearch();
   options().props.onChange({ ...customerList.DEFAULT_CUSTOMER_LIST, currency: "AFN" });
   render();
   assert.ok(ids().includes("mixed"), "An AFN filter cannot settle a contact who still owes USD");
@@ -1264,11 +1320,16 @@ async function settledHomeAccounts() {
   await reload();
   await flush();
   assert.deepEqual(ids(), ["a", "b", "c"]);
+  await returnToFilteredHome();
 }
 
 async function homeBackSearch() {
   const oldPlatform = native.Platform.OS;
   native.Platform.OS = "android";
+  modeBack().props.onPress();
+  render();
+  await flush();
+  assert.equal(bar()?.props.active, "home");
   const focusHome = async (focused: boolean) => {
     homeFocused = focused;
     homeFocusEpoch++;
@@ -1290,6 +1351,8 @@ async function homeBackSearch() {
       ?.props.onDismiss();
     render();
   };
+  await enterSearch();
+  assert.equal(backHandlers.size, 1, "Only the visible Search route handles Back");
   const previousPreference = { ...options().props.preference };
   options().props.onChange({
     ...previousPreference,
@@ -1306,10 +1369,10 @@ async function homeBackSearch() {
   const beforeBackToasts = toasts.length;
   const retainedBack = [...backHandlers][0];
   setQuery("Cyrus");
-  openSearch();
+  await openSearch();
   const beforeBackDismissal = keyboardDismissals;
   const searchResults = searchIds();
-  assert.equal(retainedBack(), true, "Home consumes Back to dismiss the keyboard");
+  assert.equal(retainedBack(), true, "Search consumes Back to dismiss the keyboard");
   render();
   assert.equal(input().props.value, "Cyrus");
   assert.equal(nativeSearchFocused, false);
@@ -1318,56 +1381,44 @@ async function homeBackSearch() {
   render();
   assert.equal(input().props.value, "Cyrus");
   assert.deepEqual(searchIds(), searchResults, "hiding the keyboard keeps the search results");
-  assert.equal(retainedBack(), true, "Back on idle Home clears a nonempty search");
+  assert.equal(retainedBack(), false, "Back with a hidden keyboard reaches the native stack");
+  router.back();
   render();
-  assert.equal(input().props.value, "");
-  assert.equal(toasts.length, beforeBackToasts, "clearing search does not display the exit hint");
+  assert.equal(rawInput(), undefined, "Default Back pops the Search route even with text");
+  assert.equal(bar()?.props.active, "home");
+  assert.equal(toasts.length, beforeBackToasts, "Popping Search does not show the exit hint");
   assert.equal(navigations.length, beforeBackNavigation);
-  assert.equal(
-    metadata.get(preferenceKey),
-    savedPreference,
-    "Back clears only text, retaining sort/group/direction preferences",
-  );
+  assert.equal(metadata.get(preferenceKey), savedPreference, "Popping Search retains its saved filters");
 
-  setQuery("   ");
-  assert.equal(retainedBack(), true, "even whitespace is content in the search field");
-  render();
-  assert.equal(input().props.value, "");
-  assert.equal(toasts.length, beforeBackToasts);
-  openSearch();
-  assert.equal(back(), true, "Back hides the keyboard even with an empty search");
-  emitKeyboard("keyboardDidHide");
-  render();
-  assert.equal(toasts.length, beforeBackToasts);
-  assert.equal(back(), true);
-  render();
-  assert.equal(bar()?.props.active, "home", "Back leaves empty Search before prompting to exit");
-  assert.equal(toasts.length, beforeBackToasts);
   assert.equal(back(), true);
   assert.equal(toasts.at(-1)?.message, "home.exit.hint");
   const exitHints = toasts.length;
   backClock += 100;
-  setQuery("Cyrus");
-  assert.equal(back(), true);
+  await enterSearch();
+  assert.equal(input().props.value, "", "Reopening Search starts with a fresh query");
+  assert.equal(searchGestureEnabled(), true);
+  setQuery("   ");
+  assert.equal(back(), false, "Whitespace does not consume Back either");
+  router.back();
   render();
-  assert.equal(input().props.value, "");
+  assert.equal(bar()?.props.active, "home");
   assert.equal(toasts.length, exitHints);
+  assert.equal(back(), true, "Opening Search resets the earlier double-back exit window");
   backClock += 100;
-  assert.equal(back(), true, "Back returns to Home");
-  render();
-  assert.equal(back(), true, "clearing a query resets an earlier double-back exit window");
-  backClock += 100;
-  assert.equal(back(), false, "empty Home still exits on a second Back within the window");
+  assert.equal(back(), false, "Empty Home exits on a second Back within the window");
 
+  await enterSearch();
   setQuery("Cyrus");
-  const swipeBeforeFilters = searchBackSwipe().onBack;
+  const closeBeforeFilters = modeBack().props.onPress;
   options();
-  assert.equal(searchBackSwipe().enabled, false);
-  swipeBeforeFilters();
+  assert.equal(searchGestureEnabled(), false);
+  assert.equal(searchRemovalPrevented, true);
+  closeBeforeFilters();
+  router.back();
   render();
-  assert.equal(rawInput()?.props.value, "Cyrus", "A pending swipe cannot exit behind filters");
+  assert.equal(rawInput()?.props.value, "Cyrus", "Native Back cannot exit behind filters");
   const beforeFiltersBack = toasts.length;
-  assert.equal(back(), false, "the filter popup keeps precedence over Home's query/exit handler");
+  assert.equal(back(), false, "The filter popup handles Back before the stack can pop Search");
   render();
   assert.equal(input().props.value, "Cyrus");
   assert.equal(toasts.length, beforeFiltersBack);
@@ -1376,7 +1427,7 @@ async function homeBackSearch() {
   render();
 
   // Android can consume Back inside the IME before JavaScript receives Back.
-  openSearch();
+  await openSearch();
   const beforeImeBack = toasts.length;
   assert.equal(nativeSearchFocused, true);
   emitKeyboard("keyboardDidHide");
@@ -1391,7 +1442,7 @@ async function homeBackSearch() {
   assert.equal(navigations.length, beforeBackNavigation);
   for (const method of ["hide", "submit"] as const) {
     setQuery("Cyrus");
-    openSearch();
+    await openSearch();
     if (method === "hide")
       homeNodes()
         .find((node) => node.props.accessibilityLabel === "common.hideKeyboard")!
@@ -1406,7 +1457,7 @@ async function homeBackSearch() {
       `${method} explicitly hides the keyboard without clearing search`,
     );
   }
-  openSearch();
+  await openSearch();
   input().props.onSubmitEditing();
   input().props.ref.current.focus();
   input().props.onFocus();
@@ -1418,7 +1469,7 @@ async function homeBackSearch() {
     "Cyrus",
     "a delayed explicit hide does not clear a refocused query",
   );
-  openSearch();
+  await openSearch();
   appState = "background";
   emitKeyboard("keyboardDidHide");
   render();
@@ -1435,41 +1486,45 @@ async function homeBackSearch() {
   emitKeyboard("keyboardDidHide");
   render();
   setQuery("");
-  const swipeBeforeSelection = searchBackSwipe().onBack;
+  const closeBeforeSelection = modeBack().props.onPress;
   startFromContactMenu();
   setQuery("Ahmad");
-  assert.equal(searchBackSwipe().enabled, false);
-  swipeBeforeSelection();
+  assert.equal(searchGestureEnabled(), false);
+  assert.equal(searchRemovalPrevented, true);
+  closeBeforeSelection();
+  router.back();
   render();
-  assert.equal(rawInput()?.props.value, "Ahmad", "A pending swipe respects contact selection");
+  assert.equal(rawInput()?.props.value, "Ahmad", "Search stays open while selecting contacts");
   assert.ok(toolbar());
   const confirmation = askRemove();
-  assert.equal(searchBackSwipe().enabled, false);
+  assert.equal(searchGestureEnabled(), false);
+  assert.equal(searchRemovalPrevented, true);
   const beforeConfirmationBack = toasts.length;
   back();
   render();
   assert.equal(
     input().props.value,
     "Ahmad",
-    "Home cannot clear search behind a removal confirmation",
+    "Back cannot dismiss Search behind a removal confirmation",
   );
   assert.equal(toasts.length, beforeConfirmationBack);
   confirmation.onCancel();
   render();
-  assert.equal(back(), true, "Back closes selection before clearing the search");
+  assert.equal(back(), true, "Back closes selection before popping Search");
   render();
   assert.equal(toolbar(), undefined);
   assert.equal(input().props.value, "Ahmad");
 
-  assert.equal(searchBackSwipe().enabled, true);
-  const swipeBeforeBlur = searchBackSwipe().onBack;
+  assert.equal(searchGestureEnabled(), true);
+  assert.equal(searchRemovalPrevented, false);
+  const closeBeforeBlur = modeBack().props.onPress;
   await focusHome(false);
-  assert.equal(searchBackSwipe().enabled, false);
-  swipeBeforeBlur();
+  assert.equal(backHandlers.size, 0, "A covered Search releases Android Back");
+  closeBeforeBlur();
   render();
-  assert.equal(rawInput()?.props.value, "Ahmad", "A blurred Search ignores a late swipe");
+  assert.equal(rawInput()?.props.value, "Ahmad", "A covered Search ignores a late arrow press");
   await focusHome(true);
-  assert.equal(searchBackSwipe().enabled, true);
+  assert.equal(searchGestureEnabled(), true);
   assert.equal(input().props.value, "Ahmad", "an unrelated focus return does not discard search");
   const contact = homeRows()[0];
   contact.props.onPress(contact.props.person);
@@ -1499,8 +1554,10 @@ async function homeBackSearch() {
     "John",
     "returning from a searched Kaata profile keeps the Home query",
   );
-  assert.equal(back(), true);
+  assert.equal(back(), false);
+  router.back();
   render();
+  await enterSearch();
   assert.equal(input().props.value, "");
   options().props.onChange(previousPreference);
   render();
@@ -1585,7 +1642,7 @@ async function main() {
     .props.onDismiss();
   await flush();
   expectSponsorInteraction(true);
-  openSearch();
+  await openSearch();
   assert.equal(sponsorAd(), undefined, "The keyboard still frees the banner space for search");
   assert.equal(sponsorButton(), undefined);
   input().props.ref.current.blur();
@@ -1599,7 +1656,7 @@ async function main() {
   sponsorPlacement = null;
   render();
   assert.equal(findAndAdd()?.props.iconName, "search-outline");
-  input();
+  await enterSearch();
   assert.equal(addCustomer(), undefined, "Unresolved permissions never invent a writer action");
   assert.ok(!deviceContacts()?.props.enabled);
   modeBack().props.onPress();
@@ -1659,6 +1716,7 @@ async function main() {
   assert.deepEqual(searchIds(), ["a", "c"]);
   assert.equal(homeRows()[0].props.showReference, true, "A collapsed namesake still counts");
   assert.ok(!homeRows()[1].props.showReference, "Unique names keep the normal Home subtitle");
+  await enterSearch();
   input().props.onChangeText("Ahmad");
   render();
   assert.deepEqual(searchIds(), ["a", "b"]);
@@ -1823,7 +1881,7 @@ async function main() {
   transactionAccess = true;
   render();
   const retainedIncome = bar()!.props.onSelect;
-  input();
+  await enterSearch();
   const activeCustomerAction = addCustomer();
   const retainedContact = deviceContacts()!.props.onPick;
   transactionAccess = false;
@@ -1884,12 +1942,12 @@ async function main() {
   writeCaps = { resolved: true, canCreate: false, canAmend: false };
   render();
   assert.equal(findAndAdd()?.props.iconName, "search-outline");
-  input();
+  await enterSearch();
   assert.equal(addCustomer(), undefined, "A confirmed viewer role removes the writer action");
   assert.ok(!deviceContacts()?.props.enabled);
   showTab("home");
   assert.equal(transferAction().action, undefined, "Viewers cannot start a transfer");
-  input();
+  await enterSearch();
   writeCaps = { ...writeCaps, resolved: false };
   render();
   assert.equal(
@@ -1918,7 +1976,7 @@ async function main() {
   );
   writeCaps = { ...writeCaps, resolved: true };
   render();
-  input();
+  await enterSearch();
   assert.ok(addCustomer());
   writeCaps = { ...writeCaps, resolved: false };
   account = "account-permission-refresh";
@@ -1941,7 +1999,9 @@ async function main() {
   await flush();
   writeCaps = { resolved: true, canCreate: true, canAmend: true };
   render();
-  assert.ok(searchSortRuns > 0, "Inline results are sorted on the homepage");
+  assert.ok(searchSortRuns > 0, "Customer results are sorted");
+  showTab("home");
+  await flush();
   expectPage();
   expectBottomDock();
   const sortRunsBeforeToast = searchSortRuns;
@@ -2047,7 +2107,7 @@ async function main() {
     "Totals have no currency view switch",
   );
   const retainedSwipe = homeSwipe().props.onDirectionChange;
-  input();
+  await enterSearch();
   const footerKeyboardShown = () => {
     assert.equal(bar(), undefined, "Search never shows bottom tabs");
     assert.equal(tabDock(), undefined, "Search has no tab dock");
@@ -2203,7 +2263,7 @@ async function main() {
     closedMeasures,
     "closed search does not measure filters during keyboard layout",
   );
-  openSearch();
+  await openSearch();
   assert.equal(filterTrigger()!.props.accessibilityState.expanded, false);
   filterTrigger()!.props.onLayout();
   assert.equal(filterMeasurements, closedMeasures, "A closed popup needs no anchor measurement");
@@ -2319,7 +2379,7 @@ async function main() {
     homeNodes().some((node) => node.type === "HomeFilterPopover"),
     false,
   );
-  openSearch();
+  await openSearch();
   assert.equal(filterTrigger()!.props.accessibilityState.expanded, false);
   assert.equal(
     homeNodes().some((node) => node.type === "HomeFilterPopover"),
@@ -2438,6 +2498,7 @@ async function main() {
   await reload();
   await flush();
   const fullBookBalances = initialSummary().props.balances;
+  await enterSearch();
   assert.equal(options().props.amountSortAvailable, false);
   assert.equal(
     options().props.preference.sort,
@@ -2449,7 +2510,7 @@ async function main() {
     savedAmountOrder,
     "Loading another currency does not rewrite saved preferences",
   );
-  const filterListReads = listRequests.length;
+  let filterListReads = listRequests.length;
   scrollHome(240);
   const directionOptions = options();
   directionOptions.props.onChange({ ...directionOptions.props.preference, direction: "collect" });
@@ -2474,13 +2535,16 @@ async function main() {
   assert.equal(headingChildren.at(-1)!.props.testID, "customer-filter-count");
   fixtureRTL = false;
   render();
-  returnToFilteredHome();
+  assert.equal(listRequests.length, filterListReads, "Filtering Search needs no extra storage reads");
+  await returnToFilteredHome();
   assert.deepEqual(searchIds(), ["a", "c"], "Home uses the direction selected in Search");
   assert.deepEqual(
     initialSummary().props.balances,
     fullBookBalances,
     "Cards retain full-book totals",
   );
+  await enterSearch();
+  filterListReads = listRequests.length;
   options().props.onChange({ ...options().props.preference, direction: "pay" });
   render();
   assert.deepEqual(searchIds(), ["a", "b"], "A mixed-currency customer also matches To pay");
@@ -2554,7 +2618,7 @@ async function main() {
   assert.equal(filterCount(), undefined, "Clear all removes the filtered-customer count");
   // The popup filters the existing all-currency snapshot; it does not change
   // the default currency, top cards, or whole-contact selection/removal scope.
-  returnToFilteredHome();
+  await returnToFilteredHome();
   const currencyRichPeople = people.map((person) => {
     const afn = { ...person, currency: "AFN" };
     if (person.id === "a")
@@ -2622,6 +2686,7 @@ async function main() {
   await flush();
   const fullCurrencyCards = initialSummary().props.balances;
   const fullCurrencyPeople = initialSummary().props.people;
+  await enterSearch();
   assert.deepEqual(
     [...options().props.currencies].sort(),
     ["AFN", "GBP", "JPY", "USD"],
@@ -2654,7 +2719,7 @@ async function main() {
     group: ["g"],
   });
   render();
-  returnToFilteredHome();
+  await returnToFilteredHome();
   assert.equal(homeSwipe().props.direction, "pay");
   assert.equal(homeSwipe().props.enabled, true);
   // The shared gesture resolves a repeated-side drag to "all" before calling Home.
@@ -2671,7 +2736,7 @@ async function main() {
   assert.deepEqual(JSON.parse(metadata.get("customer_home:account-a:vault-a")!).group, ["g"]);
   assert.deepEqual(searchIds(), ["c"]);
   assert.deepEqual(initialSummary().props.balances, fullCurrencyCards);
-  assert.equal(initialSummary().props.people, fullCurrencyPeople);
+  assert.deepEqual(initialSummary().props.people, fullCurrencyPeople);
   homeSwipe().props.onDirectionChange("collect");
   render();
   assert.equal(renderedPage!.props.direction, "collect");
@@ -2679,6 +2744,7 @@ async function main() {
   render();
   assert.equal(renderedPage!.props.direction, "all", "Both repeated sides restore all directions");
 
+  await enterSearch();
   options().props.onChange(customerList.DEFAULT_CUSTOMER_LIST);
   render();
   const currencyReadCount = listRequests.length;
@@ -2715,13 +2781,15 @@ async function main() {
     "USD credit status does not inherit an AFN excess",
   );
   assert.equal(options().props.amountSortAvailable, true);
-  returnToFilteredHome();
+  assert.equal(listRequests.length, currencyReadCount, "Currency filtering needs no extra people read");
+  await returnToFilteredHome();
   assert.deepEqual(initialSummary().props.balances, fullCurrencyCards);
-  assert.equal(
+  assert.deepEqual(
     initialSummary().props.people,
     fullCurrencyPeople,
     "top cards retain the unfiltered snapshot",
   );
+  await enterSearch();
   options().props.onChange({ ...options().props.preference, direction: "collect" });
   render();
   assert.deepEqual(searchIds(), ["c"], "AFN collect cannot make a USD payable match collect");
@@ -2742,7 +2810,8 @@ async function main() {
   );
   options().props.onChange({ ...options().props.preference, direction: "all" });
   render();
-  returnToFilteredHome();
+  await returnToFilteredHome();
+  const selectionReadCount = listRequests.length;
   const beforeSelectionSwipe = homeSwipe().props.onDirectionChange;
   startFromContactMenu();
   const selectedCurrencyPreference = JSON.parse(metadata.get("customer_home:account-a:vault-a")!);
@@ -2779,12 +2848,13 @@ async function main() {
   render();
   assert.equal(
     listRequests.length,
-    currencyReadCount,
-    "currency filtering and selection need no extra people read",
+    selectionReadCount,
+    "Selection needs no extra people read",
   );
   assert.equal(JSON.parse(metadata.get("customer_home:account-a:vault-a")!).currency, "USD");
   await reload();
   await flush();
+  await enterSearch();
   assert.equal(
     options().props.preference.currency,
     "USD",
@@ -2817,7 +2887,7 @@ async function main() {
     "none",
     "unselected AFN cannot contribute a credit warning",
   );
-  returnToFilteredHome();
+  await returnToFilteredHome();
   assert.deepEqual(initialSummary().props.balances, fullCurrencyCards);
   assert.ok(
     homeNodes().some(
@@ -2827,6 +2897,7 @@ async function main() {
         node.props.accessibilityLabel.includes("USD"),
     ),
   );
+  await enterSearch();
   options().props.onChange({ ...options().props.preference, direction: "collect" });
   render();
   assert.deepEqual(searchIds(), ["c"]);
@@ -2887,7 +2958,7 @@ async function main() {
     .props.onPress();
   render();
   assert.deepEqual(options().props.preference, customerList.DEFAULT_CUSTOMER_LIST);
-  returnToFilteredHome();
+  await returnToFilteredHome();
   assert.deepEqual(initialSummary().props.balances, fullCurrencyCards);
   const unknownCreditPeople = currencyRichPeople.map((person) =>
     person.id === "c"
@@ -2911,6 +2982,7 @@ async function main() {
   peopleByCurrency.set("AFN", unknownCreditPeople);
   await reload();
   await flush();
+  await enterSearch();
   options().props.onChange({ ...options().props.preference, currency: "USD" });
   render();
   const unknownCreditRow = searchRows().find((row) => row.props.person.id === "c")!;
@@ -2924,7 +2996,7 @@ async function main() {
   render();
   enabledCurrencies = ["AFN"];
   scopedCreditPolicies.clear();
-  returnToFilteredHome();
+  await returnToFilteredHome();
   peopleByCurrency.delete("AFN");
   await reload();
   await flush();
@@ -3022,6 +3094,7 @@ async function main() {
     "A pay contact opens directly beside collect contacts",
   );
   navigations.length = 0;
+  await enterSearch();
   input().props.onChangeText("   ");
   render();
   assert.equal(resultCounts().length, 0, "Whitespace has no matching-customer count");
@@ -3175,10 +3248,9 @@ async function main() {
   assert.equal(toolbar(), undefined);
   for (const row of nodes(tree).filter((node) => node.type === "PersonRow"))
     assert.ok(!row.props.selecting, "Homepage rows have no selection checkboxes");
-  const initialListReads = listRequests.length;
   const retainedTab = bar()!.props.onSelect;
   const retainedProfile = () => retainedTab("profile");
-  input();
+  await enterSearch();
   const beforeProfile = navigations.length;
   retainedProfile();
   render();
@@ -3192,6 +3264,7 @@ async function main() {
   const friendsBeforeSelection = friendsSection()!.props.onSelect;
   const qrBeforeSelection = qrAction();
   showTab("home");
+  await flush();
   expectNoHomeDiscovery();
   const beforeRetainedFriends = navigations.length;
   friendsBeforeSelection(friend);
@@ -3201,6 +3274,7 @@ async function main() {
     beforeRetainedFriends,
     "Search actions expire on returning Home",
   );
+  const homeSelectionReads = listRequests.length;
   startFromContactMenu();
   retainedProfile();
   render();
@@ -3250,7 +3324,7 @@ async function main() {
     .props.onPress(people[1]);
   render();
   expectSummary(2, pairSummary);
-  assert.equal(listRequests.length, initialListReads, "Selecting a contact never reloads the list");
+  assert.equal(listRequests.length, homeSelectionReads, "Selecting a contact never reloads the list");
   searchRows()
     .find((row) => row.props.person.id === "b")!
     .props.onPress(people[1]);
@@ -3276,7 +3350,8 @@ async function main() {
   // Search is entered from the floating action, which stays hidden during selection.
   toolbar().props.onClose();
   render();
-  input();
+  await enterSearch();
+  const searchSelectionReads = listRequests.length;
   startFromContactMenu();
   assert.equal(addCustomer(), undefined);
   assert.equal(deviceContacts(), undefined);
@@ -3341,7 +3416,7 @@ async function main() {
   expectSummary(2, pairSummary);
   assert.equal(
     listRequests.length,
-    initialListReads,
+    searchSelectionReads,
     "Toggling, select all, searching, and changing filters perform no extra database reads",
   );
   assert.equal(toolbar().type, "SelectionToolbar", "Selection actions remain on the homepage");
@@ -3378,7 +3453,7 @@ async function main() {
     .props.onPress(people[1]);
   render();
   expectSummary(2, pairSummary);
-  assert.equal(listRequests.length, initialListReads + 1);
+  assert.equal(listRequests.length, searchSelectionReads + 1);
   backgroundRead.resolve(updatedPeople);
   await backgroundRefresh;
   await flush();
@@ -3422,7 +3497,9 @@ async function main() {
     remainingFilters.props.onDismiss();
     render();
   }
+  peopleByCurrency.set("AFN", updatedPeople);
   showTab("home");
+  await flush();
   assert.equal(initialSummary().props.active, true, "Ending selection permits balance advancement");
   assert.equal(toolbar(), undefined);
   startFromContactMenu();
@@ -3458,6 +3535,7 @@ async function main() {
   const previousVault = blockNextListRead();
   const previousVaultRefresh = reload();
   await settleUI();
+  peopleByCurrency.delete("AFN");
   vault = "vault-b";
   render();
   assert.equal(toolbar(), undefined, "A vault switch immediately hides old selection data");
@@ -3530,6 +3608,7 @@ async function main() {
 
   toolbar().props.onClose();
   render();
+  await enterSearch();
   const liveRow = homeRows()[0];
   keyboardOpen = true;
   input().props.onFocus?.();
@@ -3642,7 +3721,7 @@ async function main() {
   // Friends live below contacts, before directory discovery, independently of financial roles.
   const originalVault = vault;
   const originalCaps = writeCaps;
-  input();
+  await enterSearch();
   const initialFriends = friendsSection()!;
   assert.equal(directoryEnabled, true, "Search enables directory results");
   assert.ok(initialFriends, "signed-in Search shows inline friends without another page");
@@ -3681,7 +3760,7 @@ async function main() {
   identityListeners.forEach((listener) => listener());
   render();
   assert.equal(friendsSection(), undefined, "signed-out Home hides Friends immediately");
-  input();
+  await enterSearch();
   assert.equal(
     homeNodes().some((node) => node.props.testID === "search-qr"),
     false,
@@ -3777,9 +3856,11 @@ async function main() {
   writeCaps = { resolved: true, canCreate: false, canAmend: false };
   await reload();
   await flush();
-  showTab("home");
+  modeBack().props.onPress();
+  render();
+  await flush();
   expectNoHomeDiscovery();
-  input();
+  await enterSearch();
   const noBookFriends = friendsSection()!;
   assert.ok(noBookFriends, "Search keeps Friends without an active Kaata");
   assert.equal(
@@ -3818,9 +3899,11 @@ async function main() {
   await settleUI();
   const unmountedShow = [...keyboardListeners.get("keyboardWillShow")!][0];
   const unmountedHide = [...keyboardListeners.get("keyboardDidHide")!][0];
+  const closedController = searchHooks ?? hooks;
+  searchHooks?.unmount();
   hooks.unmount();
   assert.equal(backHandlers.size, 0, "unmounted Home removes its hardware Back listener");
-  const writesAfterCleanup = hooks.lateWrites;
+  const writesAfterCleanup = closedController.lateWrites;
   const navigationsAfterCleanup = navigations.length;
   oldRow.props.onPress(oldRow.props.person);
   oldRow.props.onLongPress(oldRow.props.person);
@@ -3838,12 +3921,12 @@ async function main() {
   await lateRefresh;
   assert.equal(navigations.length, navigationsAfterCleanup, "Unmounted Home rows cannot navigate");
   assert.equal(
-    hooks.lateWrites,
+    closedController.lateWrites,
     writesAfterCleanup,
     "Late row callbacks and reads cannot update unmounted Home",
   );
   console.log(
-    "PASS home selection: keyboard-first Back, idle search clearing, searched-contact/profile return and exit timer guards, inline Friends ordering and search, account/blur/filter/selection/duplicate guards, no-book QR access, one mixed list and simultaneous totals, settled accounts disclosure/search/scoped selection, full-source currency classification, direction labels, stable customer keys, native pull-to-refresh, scoped scroll restoration, instant financial totals without per-tap reads, coherent background snapshots, stale vault/account reads, settings-only mesh leases, tab and inbox returns, sample and Gold Inventory, Cash book access, inline search, customer drafts, device contact matching, compact filters, query counts and unique direction-filter counts opposite Clear in LTR/RTL, scoped select-all, search/group preservation, confirmation, duplicate/stale guards, cleanup",
+    "PASS home selection: keyboard-first Back, native Search pop, searched-contact/profile return and exit timer guards, inline Friends ordering and search, account/blur/filter/selection/duplicate guards, no-book QR access, one mixed list and simultaneous totals, settled accounts disclosure/search/scoped selection, full-source currency classification, direction labels, stable customer keys, native pull-to-refresh, scoped scroll restoration, instant financial totals without per-tap reads, coherent background snapshots, stale vault/account reads, settings-only mesh leases, tab and inbox returns, sample and Gold Inventory, Cash book access, Search navigation, customer drafts, device contact matching, compact filters, query counts and unique direction-filter counts opposite Clear in LTR/RTL, scoped select-all, search/group preservation, confirmation, duplicate/stale guards, cleanup",
   );
 }
 void main();

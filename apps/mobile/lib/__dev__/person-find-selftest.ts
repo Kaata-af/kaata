@@ -23,6 +23,9 @@ const customerRowHooks = new Map<string | number, ReturnType<typeof uiHooks>>();
 let activePageReact: ReturnType<typeof uiHooks>["react"] | null = null;
 const tParams = new Map<string, Record<string, unknown> | undefined>();
 let screen: () => Node;
+let homeStackSlots: typeof slots | null = null;
+const searchNavigation: string[] = [];
+let hasBackHistory = true;
 let role: "owner" | "editor" | "clerk" | "viewer" = "viewer";
 let rtl = false,
   platform = "android",
@@ -125,13 +128,14 @@ const react = {
   useState(initial: any) {
     if (activePageReact) return activePageReact.useState(initial);
     const i = cursor++;
-    if (!(i in slots)) slots[i] = typeof initial === "function" ? initial() : initial;
+    const owner = slots;
+    if (!(i in owner)) owner[i] = typeof initial === "function" ? initial() : initial;
     return [
-      slots[i],
+      owner[i],
       (value: any) => {
-        const next = typeof value === "function" ? value(slots[i]) : value;
-        if (!Object.is(next, slots[i])) {
-          slots[i] = next;
+        const next = typeof value === "function" ? value(owner[i]) : value;
+        if (!Object.is(next, owner[i])) {
+          owner[i] = next;
           dirty = true;
         }
       },
@@ -164,12 +168,13 @@ const react = {
   useEffect(fn: () => void | (() => void), deps?: unknown[]) {
     if (activePageReact) return activePageReact.useEffect(fn, deps);
     const i = cursor++;
-    const before: Effect | undefined = slots[i];
+    const owner = slots;
+    const before: Effect | undefined = owner[i];
     if (before && same(before.deps, deps)) return;
-    slots[i] = { deps };
+    owner[i] = { deps };
     effects.push(() => {
       before?.cleanup?.();
-      slots[i].cleanup = fn();
+      owner[i].cleanup = fn();
     });
   },
 };
@@ -264,14 +269,24 @@ const nodePath = (root: any, target: Node): string | undefined => {
   return undefined;
 };
 const router = {
-  push: (route: any) => routes.push(route),
+  push: (route: any) => {
+    if (route === "/customer-search") {
+      searchNavigation.push(route);
+      openCustomerSearch();
+    } else routes.push(route);
+  },
   replace: (route: any) => routes.push(route),
   setParams: (params: typeof routeParams) => {
     routeParams = { ...routeParams, ...params };
     dirty = true;
   },
-  canGoBack: () => true,
-  back: () => routes.push("back"),
+  canGoBack: () => hasBackHistory,
+  back: () => {
+    if (screen === customerSearch) {
+      searchNavigation.push("back");
+      closeCustomerSearch();
+    } else routes.push("back");
+  },
 };
 const toast = { push: (...args: any[]) => toasts.push(args) };
 const people = [
@@ -475,9 +490,11 @@ const sharedMocks: Record<string, any> = {
     },
   },
   "expo-router": {
+    Stack: { Screen: "StackScreen" },
     useIsFocused: () => homeOwnerFocused,
     useRouter: () => router,
     useLocalSearchParams: () => routeParams,
+    usePreventRemove: () => () => {},
     Redirect: "Redirect",
     useFocusEffect: (fn: any) =>
       react.useEffect(
@@ -813,7 +830,6 @@ const componentMocks: Record<string, any> = {
   HomeFriendsSection: { HomeFriendsSection: "HomeFriendsSection" },
   HomePersonalBackupOffer: { HomePersonalBackupOffer: "HomePersonalBackupOffer" },
   HomeBalanceFilterSwipe: { HomeBalanceFilterSwipe: "HomeBalanceFilterSwipe" },
-  SearchBackSwipe: { SearchBackSwipe: "SearchBackSwipe" },
   HomeFilterPopover: { HomeFilterPopover: "HomeFilterPopover" },
   SettledAccountsSection: { SettledAccountsSection: "SettledAccountsSection" },
   SelectionToolbar: { SelectionToolbar: "SelectionToolbar", SelectionMark: "SelectionMark" },
@@ -841,7 +857,7 @@ function screenMocks(prefix: string) {
     ),
   };
 }
-const home = compile("../../app/index", {
+const homeModule = compile("../../app/index", {
   ...screenMocks("../"),
   "../components/NotificationDropdown": mockNotificationDropdown(react.useState),
   "../lib/profile-photo": require("../profile-photo"),
@@ -881,16 +897,62 @@ const home = compile("../../app/index", {
     selectionAsync: async () => {},
     ImpactFeedbackStyle: { Light: "light", Soft: "soft" },
   },
+});
+const home = homeModule.default;
+const nativeSearchRoute = compile("../../app/customer-search", {
+  ...sharedMocks,
+  "./index": homeModule,
 }).default;
+const customerSearch = () => {
+  const route: Node = nativeSearchRoute();
+  return route.type(route.props);
+};
 const addOrFind = compile("../../app/person/new", screenMocks("../../")).default;
-function unmount() {
+function unmountList() {
   pageHooks?.hooks.unmount();
   pageHooks = undefined;
   for (const rows of customerRowHooks.values()) rows.unmount();
   customerRowHooks.clear();
   activePageReact = null;
-  for (const slot of slots) slot?.cleanup?.();
+}
+function settleScreenCommit() {
+  for (let turn = 0; turn < 10 && (dirty || effects.length); turn++) {
+    if (dirty) {
+      dirty = false;
+      cursor = 0;
+      tree = screen();
+    }
+    effects.splice(0).forEach((effect) => effect());
+  }
+}
+function openCustomerSearch() {
+  assert.equal(screen, home, "Only Home launches a customer Search route");
+  assert.equal(homeStackSlots, null);
+  homeOwnerFocused = false;
+  dirty = true;
+  settleScreenCommit();
+  unmountList();
+  homeStackSlots = slots;
   slots = [];
+  screen = customerSearch;
+  homeOwnerFocused = true;
+  dirty = true;
+}
+function closeCustomerSearch() {
+  assert.ok(homeStackSlots, "Native Back has the mounted Home screen underneath");
+  unmountList();
+  for (const slot of slots) slot?.cleanup?.();
+  slots = homeStackSlots;
+  homeStackSlots = null;
+  screen = home;
+  dirty = true;
+}
+function unmount() {
+  unmountList();
+  for (const slot of slots) slot?.cleanup?.();
+  for (const slot of homeStackSlots ?? []) slot?.cleanup?.();
+  slots = [];
+  homeStackSlots = null;
   effects = [];
   timers.clear();
   appListeners.clear();
@@ -949,6 +1011,8 @@ function fixture(
   homeOwnerFocused = true;
   focusEventPending = false;
   routes.length = 0;
+  searchNavigation.length = 0;
+  hasBackHistory = true;
   toasts.length = 0;
   writes.length = 0;
   homePreferenceMeta.clear();
@@ -1276,27 +1340,16 @@ async function main() {
     if (typeof node.type === "function") return renderList(node.type(node.props));
     return { ...node, props: { ...node.props, children: renderList(node.props.children) } };
   };
-  homeRenderedNodes = () => (screen === home ? nodes(renderList(homePages())) : []);
+  homeRenderedNodes = () =>
+    screen === home || screen === customerSearch ? nodes(renderList(homePages())) : [];
   const homeInput = () => byLabel("customers.search")!;
-  const settleHomeCommit = () => {
-    for (let turn = 0; turn < 10 && (dirty || effects.length); turn++) {
-      if (dirty) {
-        dirty = false;
-        cursor = 0;
-        tree = screen();
-      }
-      const pending = effects;
-      effects = [];
-      pending.forEach((effect) => effect());
-    }
-  };
-  const homeOptions = () => {
-    showSearch();
+  const homeOptions = async () => {
+    await showSearch();
     if (!find("CustomerListOptions")) {
       byLabel("customers.listOptions")!.props.onPress();
       // The popover measures after its expanded commit in useLayoutEffect.
       // Settle that synchronous commit/effect sequence before inspecting it.
-      settleHomeCommit();
+      settleScreenCommit();
     }
     assert.equal(
       find("HomeFilterPopover")!.props.below,
@@ -1360,8 +1413,7 @@ async function main() {
     const children = [keyboard.props.children].flat().filter((node) => node?.props);
     const list = children.find((node) => nodes(node).some((child) => child.type === "ScrollView"));
     assert.ok(list);
-    assert.equal(list.type, "SearchBackSwipe");
-    assert.equal(list.props.active, searching);
+    assert.equal(list.type, "View");
     assert.equal(flattenStyle(list.props.style).flex, 1, "Results fill the remaining space");
     const dockHost = nodes(target).find((node) => node.props.testID === "home-tab-dock");
     const dock = find("HomeTabBar");
@@ -1393,7 +1445,7 @@ async function main() {
       assert.ok(nodes(list).some((node) => node.props.testID === "search-page"));
       assert.ok(
         !nodes(list).includes(footer),
-        "Text selection in the footer stays outside the pan",
+        "The keyboard-aware footer stays outside the scrollable results",
       );
       assert.equal(footer.props.closedPadding, dockInset + 8);
       assert.equal(footer.props.openPadding, 8);
@@ -1445,12 +1497,9 @@ async function main() {
     );
     assert.equal(nativeScroll.props.gesture.kind, "native");
     assert.equal(
-      searching
-        ? list.props.scrollGesture
-        : nodes(scrolling).find((node) => node.type === "HomeBalanceFilterSwipe")!.props
-            .nativeGesture,
+      nodes(scrolling).find((node) => node.type === "HomeBalanceFilterSwipe")!.props.nativeGesture,
       nativeScroll.props.gesture,
-      "The active horizontal gesture shares the vertical scroll recognizer",
+      "The balance filter shares the vertical scroll recognizer",
     );
     assert.equal(
       nodes(scrolling).some((node) => node.type === "HomeBalanceSummary"),
@@ -1553,7 +1602,7 @@ async function main() {
       .map((row) => row.props.person.id);
   const newCustomer = () =>
     homeRenderedNodes().find((n) => n.props.testID === "search-new-customer");
-  const goTo = (
+  const goTo = async (
     tab:
       | "inventory"
       | "home"
@@ -1565,30 +1614,31 @@ async function main() {
   ) => {
     if (find("HomeFilterPopover")?.props.visible) {
       find("HomeFilterPopover")!.props.onDismiss();
-      settleHomeCommit();
+      settleScreenCommit();
     }
     if (find("FullInbox")) {
       nodes(tree)
         .find((n) => n.props.testID === "home-mode-back")!
         .props.onPress();
-      settleHomeCommit();
+      settleScreenCommit();
     }
     if (tab !== "search" && tab !== "notifications" && homeInput()) {
       nodes(tree)
         .find((n) => n.props.testID === "home-mode-back")!
         .props.onPress();
-      settleHomeCommit();
+      await flush();
     }
     if (tab === "search") {
       if (homeInput()) return;
       if (find("HomeTabBar")!.props.active !== "home") {
         find("HomeTabBar")!.props.onSelect("home");
-        settleHomeCommit();
+        settleScreenCommit();
       }
       const action = find("FloatingAddButton");
-      assert.ok(action, "The floating action opens inline search");
+      assert.ok(action, "The floating action opens Search");
       assert.equal(action.props.testID, "home-find-add");
       action.props.onPress();
+      await flush();
     } else if (tab === "notifications") {
       const heading =
         find("DashboardPage")?.props.header ??
@@ -1599,14 +1649,14 @@ async function main() {
       nodes(heading)
         .find((n) => n.type === "HomeNotificationButton")!
         .props.onPress();
-      settleHomeCommit();
+      settleScreenCommit();
       find("NotificationDropdown")!.props.onSeeAll();
     } else {
       const tabs = find("HomeTabBar");
       assert.ok(tabs, "Bottom tabs are available");
       tabs.props.onSelect(tab);
     }
-    settleHomeCommit();
+    settleScreenCommit();
     if (tab === "notifications") {
       assert.ok(find("FullInbox"));
       assert.equal(find("HomeTabBar"), undefined);
@@ -1618,24 +1668,24 @@ async function main() {
       tab === "search",
     );
   };
-  const showSearch = () => {
-    if (!homeInput()) goTo("search");
+  const showSearch = async () => {
+    if (!homeInput()) await goTo("search");
   };
   const expectInlineSearch = async () => {
-    showSearch();
+    await showSearch();
     await flush();
     assert.equal(homeInput().type, "TextInput");
   };
   const changeHomeQuery = async (query: string) => {
-    showSearch();
+    await showSearch();
     homeInput().props.onChangeText(query);
     await flush();
   };
   const resetInlineSearch = async () => {
     selection()?.props.onClose();
-    settleHomeCommit();
+    settleScreenCommit();
     homeInput()?.props.onChangeText("");
-    homeOptions().props.onChange({ sort: "recent", group: "all" });
+    (await homeOptions()).props.onChange({ sort: "recent", group: "all" });
     await flush();
   };
   const openSelection = async () => {
@@ -1678,8 +1728,7 @@ async function main() {
     return dialog;
   };
 
-  // Exercise a completed gesture through the screen, independently of the
-  // native pan thresholds. A swipe leaves Search even with an active IME.
+  // Native pop closes the Search route, with Home still mounted beneath it.
   for (const os of ["android", "ios"])
     for (const rightToLeft of [false, true]) {
       fixture(home, "owner", rightToLeft, os);
@@ -1688,12 +1737,17 @@ async function main() {
         { id: "second-kaata", name: "Second", currency: "USD" },
       ];
       await flush();
-      const swipe = () => find("SearchBackSwipe")!.props;
-      assert.equal(swipe().enabled, false, "Home keeps its balance swipe");
       for (const across of [false, true]) {
-        goTo("search");
+        await goTo("search");
+        assert.equal(searchNavigation.at(-1), "/customer-search");
         assert.equal(homeInput().props.value, "", "Reopening Search starts with a clean query");
         assert.equal(find("SearchScope")!.props.all, false);
+        if (!across) {
+          await homeOptions();
+          assert.equal(find("StackScreen")!.props.options.gestureEnabled, false);
+          find("HomeFilterPopover")!.props.onDismiss();
+          await flush();
+        }
         if (across) find("SearchScope")!.props.onChange(true);
         await flush();
         const field = homeInput().props;
@@ -1704,38 +1758,56 @@ async function main() {
         await flush();
         assert.equal(find("SearchKeyboardFooter")!.props.keyboardShown, true);
         assert.equal(!!find("AllKaataResults"), across);
-        assert.equal(swipe().active, true);
-        assert.equal(swipe().enabled, true);
-        assert.equal(swipe().rtl, rightToLeft);
+        assert.equal(find("StackScreen")!.props.options.gestureEnabled, true);
+        const back = nodes(tree).find((node) => node.props.testID === "home-mode-back")!;
+        assert.equal(
+          nodes(back).find((node) => node.type === "Icon")?.props.name,
+          rightToLeft ? "arrow-forward" : "arrow-back",
+        );
         const dismissals = keyboardDismissals;
-        const finish = swipe().onBack;
-        finish();
+        if (across) {
+          const handled = () => [...backListeners].reverse().some((listener) => listener());
+          if (os === "android")
+            assert.equal(handled(), true, "Android Back dismisses the IME first");
+          else field.ref.current.blur();
+          if (os === "ios") keyboardEvent("keyboardWillHide");
+          keyboardEvent("keyboardDidHide");
+          await flush();
+          assert.equal(homeInput().props.value, "Ahmad");
+          if (os === "android")
+            assert.equal(handled(), false, "With a query, Android Back falls through to the stack");
+          closeCustomerSearch();
+        } else {
+          back.props.onPress();
+          assert.equal(searchNavigation.at(-1), "back", "The chevron requests a native pop");
+          assert.equal(keyboardDismissals, dismissals + 1);
+        }
         await flush();
-        assert.equal(homeInput(), undefined, "A swipe closes the whole Search view");
+        assert.equal(homeInput(), undefined);
         assert.equal(searchInputFocused, false);
-        assert.equal(keyboardDismissals, dismissals + 1);
         assert.equal(find("AllKaataResults"), undefined);
-        assert.equal(find("HomeTabBar"), undefined, "The dock waits for native keyboard hide");
-        if (os === "ios") keyboardEvent("keyboardWillHide");
-        keyboardEvent("keyboardDidHide");
-        await flush();
         assert.equal(find("HomeTabBar")!.props.active, "home");
-        assert.equal(swipe().enabled, false);
         assert.equal(find("HomeBalanceFilterSwipe")!.props.enabled, true);
-        finish();
+        const finished = searchNavigation.length;
+        back.props.onPress();
         await flush();
-        assert.equal(keyboardDismissals, dismissals + 1, "A stale swipe is ignored on Home");
+        assert.equal(
+          searchNavigation.length,
+          finished,
+          "A retained Search chevron cannot pop Home",
+        );
         assert.equal(vaultId, "kaata");
-        assert.deepEqual(routes, [], "Closing Search never pops the navigation stack");
+        assert.deepEqual(routes, []);
       }
-      goTo("search");
-      assert.equal(homeInput().props.value, "");
-      assert.equal(
-        find("SearchScope")!.props.all,
-        false,
-        "A swipe also clears the all-kaata scope",
-      );
     }
+
+  fixture(customerSearch, "owner");
+  hasBackHistory = false;
+  await flush();
+  nodes(tree)
+    .find((node) => node.props.testID === "home-mode-back")!
+    .props.onPress();
+  assert.deepEqual([...routes], ["/"], "A direct Search route can return Home without stack history");
 
   for (const nextPlatform of ["android", "ios"])
     for (const nextRtl of [false, true]) {
@@ -1776,7 +1848,7 @@ async function main() {
         false,
         "An already-open notification inbox also blocks newly arriving review opportunities",
       );
-      goTo("home");
+      await goTo("home");
       await flush();
       assert.equal(reviewPromptOptions?.ready, true, "Closing the inbox restores Home readiness");
       const beforeCard = reviewInteractionCancels;
@@ -1788,7 +1860,7 @@ async function main() {
       assert.deepEqual(routes, []);
       assert.deepEqual(writes, []);
 
-      goTo("search");
+      await goTo("search");
       homeInput().props.onFocus();
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillShow" : "keyboardDidShow");
       await flush();
@@ -1805,10 +1877,10 @@ async function main() {
       homeInput().props.onChangeText("");
       await flush();
       assert.equal(reviewPromptOptions?.ready, false, "Empty Search remains a separate tab");
-      goTo("home");
+      await goTo("home");
       assert.equal(reviewPromptOptions?.ready, true);
 
-      homeOptions();
+      await homeOptions();
       await flush();
       assert.equal(reviewPromptOptions?.ready, false, "Open filters prevent a review request");
       find("HomeFilterPopover")!.props.onDismiss();
@@ -1816,7 +1888,7 @@ async function main() {
       keyboardEvent("keyboardDidHide");
       await flush();
       assert.equal(reviewPromptOptions?.ready, false, "Closing filters stays on Search");
-      goTo("home");
+      await goTo("home");
       assert.equal(reviewPromptOptions?.ready, true);
       await openSelection();
       assert.equal(
@@ -1867,12 +1939,12 @@ async function main() {
     const cards = find("HomeBalanceSummary")!.props.balances;
     const initialReads = homeReadScopes.length;
     assert.deepEqual(
-      [...homeOptions().props.currencies].sort(),
+      [...(await homeOptions()).props.currencies].sort(),
       ["AFN", "JPY", "USD"],
       "both locales offer enabled and disabled historical denominations",
     );
-    homeOptions().props.onChange({
-      ...homeOptions().props.preference,
+    (await homeOptions()).props.onChange({
+      ...(await homeOptions()).props.preference,
       currency: "USD",
       sort: "amount_desc",
     });
@@ -1882,7 +1954,7 @@ async function main() {
       [b.id, a.id],
       "USD amount sorting is independent of opposite AFN balances",
     );
-    assert.equal(homeOptions().props.amountSortAvailable, true);
+    assert.equal((await homeOptions()).props.amountSortAvailable, true);
     assert.ok(
       homeRows().every(
         (row) =>
@@ -1895,29 +1967,32 @@ async function main() {
       initialReads,
       "local currency choices reuse the loaded snapshot",
     );
-    goTo("home");
+    await goTo("home");
     assert.deepEqual(
       find("HomeBalanceSummary")!.props.balances,
       cards,
       "cards stay whole-book when list currency changes",
     );
-    homeOptions().props.onChange({ ...homeOptions().props.preference, direction: "collect" });
+    (await homeOptions()).props.onChange({
+      ...(await homeOptions()).props.preference,
+      direction: "collect",
+    });
     await flush();
     assert.deepEqual(homeIds(), [b.id]);
     assert.equal(resultCounts().length, 0);
     assert.equal(JSON.parse(homePreferenceMeta.get("customer_home:local:kaata")!).currency, "USD");
-    const oldOptions = homeOptions().props;
+    const oldOptions = (await homeOptions()).props;
     vaultId = "other-currency-book";
     peopleByVault.set(vaultId, [amountRow("other", "Other", "AFN", 7)]);
     ledgerEvents.emitLedgerApplied(vaultId, "remote");
     await runTimers();
     assert.equal(
-      homeOptions().props.preference.currency,
+      (await homeOptions()).props.preference.currency,
       undefined,
       "another Kaata starts with its own All-currency preference",
     );
     assert.deepEqual(
-      [...homeOptions().props.currencies].sort(),
+      [...(await homeOptions()).props.currencies].sort(),
       ["AFN", "JPY"],
       "historical choices cannot leak between Kaatas",
     );
@@ -1932,11 +2007,11 @@ async function main() {
     ledgerEvents.emitLedgerApplied(vaultId, "remote");
     await runTimers();
     assert.equal(
-      homeOptions().props.preference.currency,
+      (await homeOptions()).props.preference.currency,
       "USD",
       "returning to the Kaata restores its persisted currency",
     );
-    assert.equal(homeOptions().props.preference.direction, "collect");
+    assert.equal((await homeOptions()).props.preference.direction, "collect");
     assert.deepEqual(homeIds(), [b.id]);
     await changeHomeQuery("Bravo");
     // Chips expose the translated clear action as a hint, not their visible ISO label.
@@ -1947,10 +2022,10 @@ async function main() {
     currencyChip.props.onPress();
     await flush();
     assert.equal(homeInput().props.value, "Bravo");
-    assert.equal(homeOptions().props.preference.direction, "collect");
-    assert.equal(homeOptions().props.preference.currency, undefined);
-    assert.equal(homeOptions().props.preference.sort, "recent");
-    assert.equal(homeOptions().props.amountSortAvailable, false);
+    assert.equal((await homeOptions()).props.preference.direction, "collect");
+    assert.equal((await homeOptions()).props.preference.currency, undefined);
+    assert.equal((await homeOptions()).props.preference.sort, "recent");
+    assert.equal((await homeOptions()).props.amountSortAvailable, false);
     assert.deepEqual(
       homeIds(),
       [b.id],
@@ -1959,7 +2034,10 @@ async function main() {
     assert.equal(homeRows()[0].props.person.currency_balances.length, 2);
     byLabel("search.clearAll")!.props.onPress();
     await flush();
-    homeOptions().props.onChange({ ...homeOptions().props.preference, currency: "JPY" });
+    (await homeOptions()).props.onChange({
+      ...(await homeOptions()).props.preference,
+      currency: "JPY",
+    });
     await flush();
     assert.deepEqual(
       homeIds(),
@@ -1970,10 +2048,10 @@ async function main() {
     assert.equal(find("HomeBalanceSummary"), undefined);
     byLabel("search.clearAll")!.props.onPress();
     await flush();
-    assert.equal(homeOptions().props.preference.currency, undefined);
+    assert.equal((await homeOptions()).props.preference.currency, undefined);
     assert.deepEqual(homeIds().sort(), [a.id, b.id]);
     assert.equal(homeInput().props.value, "");
-    goTo("home");
+    await goTo("home");
     assert.deepEqual(find("HomeBalanceSummary")!.props.balances, cards);
   }
 
@@ -2082,14 +2160,14 @@ async function main() {
         "turning off the card filter or using a list swipe restores all currencies",
       );
 
-      homeOptions().props.onChange({
+      (await homeOptions()).props.onChange({
         sort: "recent",
         group: "all",
         direction: "collect",
         currency: ["AFN", "USD"],
       });
       await flush();
-      goTo("home");
+      await goTo("home");
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
       keyboardEvent("keyboardDidHide");
       await flush();
@@ -2111,14 +2189,14 @@ async function main() {
       );
 
       for (const sort of ["amount_asc", "amount_desc"]) {
-        homeOptions().props.onChange({
+        (await homeOptions()).props.onChange({
           sort,
           group: "all",
           direction: "collect",
           currency: "USD",
         });
         await flush();
-        goTo("home");
+        await goTo("home");
         keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
         keyboardEvent("keyboardDidHide");
         await flush();
@@ -2140,9 +2218,14 @@ async function main() {
           "a list swipe clearing currency never compares unlike amounts",
         );
 
-        homeOptions().props.onChange({ sort, group: "all", direction: "pay", currency: "USD" });
+        (await homeOptions()).props.onChange({
+          sort,
+          group: "all",
+          direction: "pay",
+          currency: "USD",
+        });
         await flush();
-        goTo("home");
+        await goTo("home");
         keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
         keyboardEvent("keyboardDidHide");
         await flush();
@@ -2166,19 +2249,23 @@ async function main() {
       );
       assert.deepEqual(summary().balances, cards, "rapid or sorted filtering leaves totals global");
 
-      homeOptions().props.onChange({
+      (await homeOptions()).props.onChange({
         sort: "name_desc",
         group: ["card-members"],
         direction: "all",
         currency: "USD",
       });
       await flush();
-      goTo("home");
+      await goTo("home");
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
       keyboardEvent("keyboardDidHide");
       await flush();
       assert.equal(summary().interactionEnabled, true);
+      const savedBeforeBack = homePreferenceMeta.get("customer_home:local:kaata");
       firstCardChange("collect", "USD");
+      firstSwipeChange("pay");
+      assert.equal(homePreferenceMeta.get("customer_home:local:kaata"), savedBeforeBack);
+      summary().onDirectionChange("collect", "USD");
       await flush();
       assert.deepEqual(homeIds(), [collecting.id], "card direction respects the chosen currency");
       const preference = JSON.parse(homePreferenceMeta.get("customer_home:local:kaata")!);
@@ -2187,7 +2274,7 @@ async function main() {
       assert.deepEqual(preference.group, ["card-members"]);
       assert.equal(preference.direction, "collect");
       assert.deepEqual(summary().balances, cards);
-      firstSwipeChange("pay");
+      swipe().onDirectionChange("pay");
       await flush();
       assert.deepEqual(homeIds(), [paying.id, mixed.id]);
       swipe().onDirectionChange("all");
@@ -2217,10 +2304,10 @@ async function main() {
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
       keyboardEvent("keyboardDidHide");
       await flush();
-      goTo("home");
+      await goTo("home");
       await flush();
       assert.equal(homePreferenceMeta.get("customer_home:local:kaata"), saved);
-      homeOptions();
+      await homeOptions();
       await flush();
       assert.equal(find("HomeFilterPopover")!.props.visible, true);
       retainedCardChange("collect", "USD");
@@ -2231,7 +2318,7 @@ async function main() {
         saved,
         "open filters block retained direction controls",
       );
-      goTo("home");
+      await goTo("home");
       keyboardEvent(nextPlatform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
       keyboardEvent("keyboardDidHide");
       await flush();
@@ -2388,7 +2475,7 @@ async function main() {
   fixture(home, "owner");
   peopleByVault.set("kaata", recencyPeople);
   await flush();
-  assert.equal(homeOptions().props.preference.sort, "recent");
+  assert.equal((await homeOptions()).props.preference.sort, "recent");
   assert.deepEqual(
     homeIds(),
     ["matee", "zain", "aa3h"],
@@ -2444,7 +2531,7 @@ async function main() {
   const legacyHomePreference = JSON.stringify({ sort: "outstanding_name", group: "family" });
   homePreferenceMeta.set("customer_search:local:kaata", legacyHomePreference);
   await flush();
-  assert.deepEqual(homeOptions().props.preference, {
+  assert.deepEqual((await homeOptions()).props.preference, {
     sort: "recent",
     group: ["family"],
     direction: "all",
@@ -2471,12 +2558,12 @@ async function main() {
   );
   await flush();
   assert.equal(
-    homeOptions().props.preference.sort,
+    (await homeOptions()).props.preference.sort,
     "outstanding_name",
     "An explicit new Home choice wins over legacy search preferences",
   );
   assert.deepEqual(homeIds(), ["aa3h", "matee", "zain"]);
-  homeOptions().props.onChange({ sort: "name_desc", group: "all" });
+  (await homeOptions()).props.onChange({ sort: "name_desc", group: "all" });
   await flush();
   assert.deepEqual(JSON.parse(homePreferenceMeta.get("customer_home:local:kaata")!), {
     sort: "name_desc",
@@ -2493,11 +2580,14 @@ async function main() {
   assert.equal(byLabel("search.clearAll"), undefined, "A sort choice alone is not a filter");
   await changeHomeQuery("Matee");
   assert.equal(byLabel("search.clearAll"), undefined);
-  homeOptions().props.onChange({ ...homeOptions().props.preference, direction: "collect" });
+  (await homeOptions()).props.onChange({
+    ...(await homeOptions()).props.preference,
+    direction: "collect",
+  });
   await flush();
   byLabel("search.clearAll")!.props.onPress();
   await flush();
-  assert.deepEqual(homeOptions().props.preference, {
+  assert.deepEqual((await homeOptions()).props.preference, {
     sort: "recent",
     group: "all",
     direction: "all",
@@ -2637,14 +2727,14 @@ async function main() {
     homeRow("pay-a").props.onPress(payA);
     await flush();
     assert.deepEqual(balanceTotals(), { collect: 0.1, pay: 0.29, pending: false });
-    homeOptions().props.onChange({ sort: "recent", group: "family" });
+    (await homeOptions()).props.onChange({ sort: "recent", group: "family" });
     await flush();
     assert.equal(selection()!.props.count, 2, "a group filter retains both hidden selections");
     assert.deepEqual(balanceTotals(), { collect: 0.1, pay: 0.29, pending: false });
     selection()!.props.onToggleAll();
     await flush();
     assert.deepEqual(balanceTotals(), { collect: 0.3, pay: 0.4, pending: false });
-    homeOptions().props.onChange({ sort: "recent", group: "all" });
+    (await homeOptions()).props.onChange({ sort: "recent", group: "all" });
     await flush();
     assert.deepEqual(
       balanceTotals(),
@@ -2688,7 +2778,7 @@ async function main() {
     peopleByVault.set("kaata", [creditA, creditB, payA, payB, neutral, unknown]);
     ledgerEvents.emitLedgerApplied(vaultId, "remote");
     await runTimers();
-    goTo("home");
+    await goTo("home");
     assert.ok(
       summaryPeople().some((person: any) => person.tab_unsynced === 1),
       "The cards receive unknown shared state",
@@ -2740,7 +2830,7 @@ async function main() {
   await openSelection();
   selection()!.props.onToggleAll();
   await flush();
-  homeOptions().props.onChange({ sort: "recent", group: "family" });
+  (await homeOptions()).props.onChange({ sort: "recent", group: "family" });
   await flush();
   assert.equal(selection()!.props.count, 2, "group filtering retains hidden selected contacts");
   assert.deepEqual(selectedHomeIds(), ["ahmad"]);
@@ -2799,7 +2889,7 @@ async function main() {
 
   fixture(home, "owner");
   await flush();
-  goTo("search");
+  await goTo("search");
   await openSelection();
   selection()!.props.onToggleAll();
   await flush();
@@ -2833,7 +2923,7 @@ async function main() {
 
   fixture(home, "owner");
   await flush();
-  goTo("search");
+  await goTo("search");
   await openSelection();
   selection()!.props.onToggleAll();
   await flush();
@@ -2937,7 +3027,7 @@ async function main() {
   await openSelection();
   homeRow("ahmad").props.onPress(people[0]);
   await flush();
-  homeOptions();
+  await homeOptions();
   await flush();
   const lockedRemoval = await removeSelected();
   let finishLockedRemoval!: () => void;
@@ -2949,11 +3039,11 @@ async function main() {
   assert.equal(selection()!.props.busy, true);
   assert.equal(homeInput().props.editable, false);
   homeInput().props.onChangeText("queued query");
-  homeOptions().props.onChange({ sort: "name_desc", group: "all" });
+  (await homeOptions()).props.onChange({ sort: "name_desc", group: "all" });
   selection()!.props.onClose();
   await flush();
   assert.equal(homeInput().props.value, "Ahmad", "Queued input cannot change a removal in flight");
-  assert.equal(homeOptions().props.preference.sort, "recent");
+  assert.equal((await homeOptions()).props.preference.sort, "recent");
   assert.equal(selection()!.props.busy, true);
   finishLockedRemoval();
   await flush();
@@ -3019,7 +3109,7 @@ async function main() {
       await flush();
       expectBottomDock();
       for (const tab of ["inventory", "transactions", "dashboard"] as const) {
-        goTo(tab);
+        await goTo(tab);
         const hosts = nodes(tree).filter((node) => node.type === "ToastHost");
         assert.equal(hosts.length, 1);
         assert.equal(
@@ -3031,11 +3121,11 @@ async function main() {
         assert.equal(flattenStyle(dockHost().props.style)?.transform, undefined);
         assert.ok(!nodes(dockHost()).includes(hosts[0]));
       }
-      goTo("home");
+      await goTo("home");
       assert.equal(byLabel("customers.listOptions"), undefined);
       assert.equal(find("ProfileSettingsSheet"), undefined);
-      goTo("profile");
-      goTo("profile");
+      await goTo("profile");
+      await goTo("profile");
       assert.deepEqual(routes, [], "The Profile tab opens without stacking a route");
       await flush();
       const source = find("ProfileSettingsSheet")!.props;
@@ -3058,22 +3148,22 @@ async function main() {
           source.onDismiss();
           source.onManageCurrentKaata();
           source.onNavigate("/guide");
-          settleHomeCommit();
+          settleScreenCommit();
           assert.equal(find("HomeTabBar")!.props.active, "profile");
           assert.deepEqual(routes, ["/vault/settings"], "Blurred Profile ignores stale taps");
           routes.length = 0;
         }
       }
-      goTo("notifications");
+      await goTo("notifications");
       nodes(tree)
         .find((n) => n.props.testID === "home-mode-back")!
         .props.onPress();
-      settleHomeCommit();
+      settleScreenCommit();
       assert.equal(find("HomeTabBar")!.props.active, "profile", "Inbox Back restores Profile");
       assert.ok(find("ProfileSettingsSheet")?.props.focused);
-      goTo("dashboard");
+      await goTo("dashboard");
       assert.equal(find("ProfileSettingsSheet"), undefined);
-      goTo("search");
+      await goTo("search");
       const nativeInput = homeInput().props.ref.current;
       const ids = homeIds();
       const reads = homeReadScopes.length;
@@ -3112,7 +3202,7 @@ async function main() {
       expectBottomDock();
       assert.equal(homeInput().props.ref.current, nativeInput);
       assert.equal(find("HomeTabBar"), undefined);
-      goTo("dashboard");
+      await goTo("dashboard");
       assert.equal(
         find("ToastHost")!.props.bottom,
         nextPlatform === "android" ? 108 : 94,
@@ -3256,7 +3346,7 @@ async function main() {
       "transactions",
       "search",
     ] as const) {
-      goTo(tab);
+      await goTo(tab);
       await flush();
       const heading = () =>
         nodes(
@@ -3309,7 +3399,7 @@ async function main() {
       assert.equal(button().props.accessibilityValue.text, to === "kaata" ? "First" : "Second");
       if (tab === "search") assert.equal(homeInput().props.value, "");
     }
-    goTo("transactions");
+    await goTo("transactions");
     nodes(find("BooksPage")!.props.header)
       .find((n) => n.props.testID === "kaata-switcher")!
       .props.onPress();
@@ -3365,9 +3455,9 @@ async function main() {
     peopleByVault.set("second-kaata", []);
     peopleByVault.set("other-kaata", []);
     await flush();
-    goTo("profile");
+    await goTo("profile");
     const profile = find("ProfileSettingsSheet")!.props;
-    if (sourceChanged === "tab") goTo("dashboard");
+    if (sourceChanged === "tab") await goTo("dashboard");
     if (sourceChanged === "blur") {
       homeOwnerFocused = false;
       dirty = true;
@@ -3402,7 +3492,7 @@ async function main() {
   // A notice can switch the active Kaata before its guarded route opens.
   fixture(home, "owner");
   await flush();
-  goTo("notifications");
+  await goTo("notifications");
   vaultId = "second-kaata";
   dirty = true;
   await flush();
@@ -3534,7 +3624,7 @@ async function main() {
     drafts.clearPersonDraft(route.params.draft);
     assert.equal(writes.length, 0);
   }
-  goTo("home");
+  await goTo("home");
   contacts.onExisting("ahmad");
   contacts.onPick(deviceContacts[0]);
   await flush();
@@ -3549,15 +3639,15 @@ async function main() {
   dirty = true;
   await flush();
   retainedTab("transactions");
-  settleHomeCommit();
+  settleScreenCommit();
   assert.equal(find("HomeTabBar")!.props.showTransactions, false);
   assert.equal(find("HomeTabBar")!.props.active, "home");
   retainedTab("inventory");
-  settleHomeCommit();
+  settleScreenCommit();
   assert.equal(find("HomeTabBar")!.props.active, "inventory");
   assert.ok(find("InventoryPage"), "Inventory stays available without Gold or Cash book access");
   assert.equal(routes.length, 0, "A retained tab action opens the preview without a redirect");
-  goTo("search");
+  await goTo("search");
   const add = newCustomer()!.props.onPress;
   const pick = find("DeviceContactResults")!.props.onPick;
   archivedState = "archived";
@@ -3592,7 +3682,7 @@ async function main() {
     assert.equal(find("HomeTabBar")!.props.showDashboard, false);
     assert.equal(find("HomeTabBar")!.props.showTransactions, false);
     find("HomeTabBar")!.props.onSelect("inventory");
-    settleHomeCommit();
+    settleScreenCommit();
     assert.equal(
       find("InventoryPage"),
       undefined,
@@ -3604,10 +3694,10 @@ async function main() {
 
   fixture(home, "owner");
   await flush();
-  goTo("dashboard");
+  await goTo("dashboard");
   assert.equal(find("DashboardPage")!.props.embedded, true);
   assert.equal(find("FloatingAddButton"), undefined);
-  goTo("home");
+  await goTo("home");
   assert.ok(find("FloatingAddButton"));
   assert.ok(find("HomeBalanceSummary"));
   for (const [nextWidth, nextScale, nextRtl] of [
@@ -3623,7 +3713,7 @@ async function main() {
       : "Central Market Grocery and Household Supplies";
     activeVaultsOverride = [{ id: "kaata", name, currency: "AFN" }];
     await flush();
-    goTo("search");
+    await goTo("search");
     const header = nodes(tree).find((node) => node.props.testID === "kaata-page-header")!;
     const headerNodes = nodes(header);
     const children = header.props.children.filter(Boolean);
@@ -3682,9 +3772,13 @@ async function main() {
         if (canAdd) assert.equal(launcher.props.label, "home.findAdd");
         assert.equal(byLabel("personAdd.new"), undefined);
         assert.equal(byLabel("customers.listOptions"), undefined);
-        goTo("search");
+        await goTo("search");
         assert.ok(!nodes(tree).some((node) => node.props.testID === "kaata-page-title"));
-        assert.equal(routes.length, 0, "Both affordances open the same inline search");
+        assert.deepEqual(
+          searchNavigation,
+          ["/customer-search"],
+          "Both affordances open the same Search route",
+        );
         assert.equal(homeInput().props.autoFocus, true);
         const customer = newCustomer();
         assert.equal(!!customer, nextRole !== "viewer");
@@ -3698,11 +3792,11 @@ async function main() {
           assert.equal(form.params.mode, "add");
           assert.equal(drafts.getPersonDraft(form.params.draft)?.firstName, "");
           drafts.clearPersonDraft(form.params.draft);
-          goTo("home");
+          await goTo("home");
           customer.props.onPress();
           await flush();
           assert.equal(routes.length, 0, "A stale Search add action cannot navigate from Home");
-          goTo("search");
+          await goTo("search");
         }
         expectBottomDock();
         assert.equal(homeInput().type, "TextInput");
@@ -3749,7 +3843,11 @@ async function main() {
           "Every role and platform marks the search session open while typing",
         );
         assert.ok(byLabel("common.hideKeyboard"), "Every role can dismiss the keyboard");
-        assert.equal(homeOptions().props.compact, true, "Open search exposes compact filters");
+        assert.equal(
+          (await homeOptions()).props.compact,
+          true,
+          "Open search exposes compact filters",
+        );
         find("HomeFilterPopover")!.props.onDismiss();
         await flush();
         assert.equal(byLabel("personAdd.new"), undefined);
@@ -3802,7 +3900,7 @@ async function main() {
             "Dismissing before did-show clears the focus intent",
           );
         }
-        goTo("home");
+        await goTo("home");
         const customerAction = async (label: string) => {
           const row = homeRow("fatima");
           row.props.onLongPress(row.props.person);
@@ -3811,7 +3909,10 @@ async function main() {
           assert.equal(menu.props.visible, true);
           const actions = menu.props.actions;
           if (nextRole === "viewer" || nextRole === "clerk") {
-            assert.deepEqual(actions.map((item: any) => item.label), [label]);
+            assert.deepEqual(
+              actions.map((item: any) => item.label),
+              [label],
+            );
           }
           const action = actions.find((item: any) => item.label === label);
           assert.ok(action);
@@ -3831,7 +3932,7 @@ async function main() {
         assert.deepEqual(homeIds(), ["ahmad"], "A pin cannot bring back a filtered customer");
         await changeHomeQuery("");
         assert.equal(homeIds()[0], "fatima");
-        goTo("home");
+        await goTo("home");
         await customerAction("home.unpinCustomer");
         assert.equal(homeRow("fatima").props.pinned, undefined);
         assert.deepEqual(homeIds(), ["ahmad", "pay", "fatima"]);
@@ -3861,7 +3962,7 @@ async function main() {
         assert.deepEqual(homeIds(), ["fatima"]);
         assert.equal(resultCounts().length, 0, "No redundant count in unfiltered results");
         assert.equal(find("HomeBalanceSummary"), undefined);
-        goTo("home");
+        await goTo("home");
         assert.deepEqual(
           summaryPeople().map((person: any) => person.id),
           summaryIds,
@@ -3938,13 +4039,13 @@ async function main() {
     const row = homeRow("ahmad");
     const directionChange = find("HomeBalanceSummary")!.props.onDirectionChange;
     const swipeDirectionChange = find("HomeBalanceFilterSwipe")!.props.onDirectionChange;
-    goTo("search");
+    await goTo("search");
     const query = homeInput().props.onChangeText;
     const focusSearch = homeInput().props.onFocus;
     const pressSearch = homeInput().props.onPress;
     const blurSearch = homeInput().props.onBlur;
     const retainedKeyboardCallbacks = [...keyboardListeners].map((listener) => listener.fn);
-    const preference = homeOptions().props.onChange;
+    const preference = (await homeOptions()).props.onChange;
     find("HomeFilterPopover")!.props.onDismiss();
     keyboardEvent(platform === "ios" ? "keyboardWillHide" : "keyboardDidHide");
     keyboardEvent("keyboardDidHide");
@@ -4016,28 +4117,28 @@ async function main() {
     "Remembered inline filters apply to their current account and kaata",
   );
   assert.equal(
-    homeOptions().props.preference.sort,
+    (await homeOptions()).props.preference.sort,
     "amount_asc",
     "A legacy nondefault sort remains available",
   );
-  homeOptions().props.onChange({ sort: "name_desc", group: "family" });
+  (await homeOptions()).props.onChange({ sort: "name_desc", group: "family" });
   await flush();
   assert.deepEqual(JSON.parse(homePreferenceMeta.get("customer_home:first-account:kaata")!), {
     sort: "name_desc",
     group: "family",
   });
-  goTo("search");
+  await goTo("search");
   const previousQuery = homeInput().props.onChangeText;
-  const previousPreference = homeOptions().props.onChange;
+  const previousPreference = (await homeOptions()).props.onChange;
   cachedAccountId = "second-account";
   for (const listener of [...identityListeners]) listener();
   await flush();
   previousQuery("stale");
   previousPreference({ sort: "name_desc", group: "all" });
   await flush();
-  showSearch();
+  await showSearch();
   assert.equal(homeInput().props.value, "");
-  assert.equal(homeOptions().props.preference.sort, "recent");
+  assert.equal((await homeOptions()).props.preference.sort, "recent");
   assert.equal(
     homePreferenceMeta.has("customer_home:second-account:kaata"),
     false,
@@ -4058,7 +4159,7 @@ async function main() {
   await runTimers();
   assert.deepEqual(homeIds(), ["next-person"]);
   assert.equal(
-    homeOptions().props.preference.sort,
+    (await homeOptions()).props.preference.sort,
     "name_asc",
     "A different kaata loads only its own Home choice",
   );
@@ -4082,7 +4183,7 @@ async function main() {
   await flush();
   assert.deepEqual(overviewTotals(), { collect: 1500, pay: 700 });
   await changeHomeQuery("Ahmad");
-  homeOptions().props.onChange({ sort: "amount_asc", group: ["family", "shop"] });
+  (await homeOptions()).props.onChange({ sort: "amount_asc", group: ["family", "shop"] });
   await flush();
   assert.deepEqual(
     homeIds(),
@@ -4091,7 +4192,7 @@ async function main() {
   );
   assert.equal(new Set(homeIds()).size, 3, "Contacts in multiple groups appear once");
   assert.equal(find("HomeBalanceSummary"), undefined);
-  homeOptions().props.onChange({ sort: "name_desc", group: "all" });
+  (await homeOptions()).props.onChange({ sort: "name_desc", group: "all" });
   await flush();
   assert.deepEqual(homeIds(), ["high", "ahmad", "other", "low"]);
   await changeHomeQuery("Hamidi");
@@ -4141,7 +4242,7 @@ async function main() {
   assert.ok(!contactMenu.props.actions.some((a: any) => a.label === "common.remove"));
   contactMenu.props.onDismiss();
   await flush();
-  goTo("home");
+  await goTo("home");
   await openSelection();
   selection()!.props.onToggleAll();
   await flush();
@@ -4182,9 +4283,9 @@ async function main() {
     assert.equal(homeRow(fresh.id).props.inviteHint, "tab.chip.waiting");
     homeRow(fresh.id).props.onPress(invited);
     assert.deepEqual(routes.pop(), { pathname: "/person/[id]", params: { id: fresh.id } });
-    homeOptions().props.onChange({ sort: "recent", direction: "collect", group: "all" });
+    (await homeOptions()).props.onChange({ sort: "recent", direction: "collect", group: "all" });
     await flush();
-    goTo("search");
+    await goTo("search");
     const shortcut = () =>
       homeRenderedNodes().find((n) => n.props.testID === "search-existing-customer-" + fresh.id);
     assert.deepEqual(homeIds(), [], "A hidden contact never contributes to filtered totals");
@@ -4728,9 +4829,9 @@ async function main() {
   fixture(home, "owner");
   persistedAccountId = "acc-1";
   await flush();
-  goTo("search");
+  await goTo("search");
   assert.ok(newCustomer(), "A signed-out owner can add customers");
-  goTo("home");
+  await goTo("home");
   openFirstRow();
   assert.deepEqual(
     routes.at(-1),
@@ -4740,14 +4841,14 @@ async function main() {
   fixture(home, "owner");
   persistedAccountId = cachedAccountId = "acc-1";
   await flush();
-  goTo("search");
+  await goTo("search");
   assert.ok(newCustomer(), "A signed-in owner can add customers");
   cachedAccountId = null; // signOut() or a 401 clears the cache in place
   for (const listener of [...identityListeners]) listener();
   await flush();
-  goTo("search");
+  await goTo("search");
   assert.ok(newCustomer(), "Adding customers survives sign-out");
-  goTo("home");
+  await goTo("home");
   routes.length = 0;
   openFirstRow();
   assert.deepEqual(
@@ -4849,7 +4950,7 @@ async function main() {
     assert.equal(byLabel("peopleQr.title"), undefined);
   };
   expectLocalHome();
-  goTo("search");
+  await goTo("search");
   assert.ok(find("HomeFriendsSection"));
   assert.equal(byLabel("peopleQr.title")?.props.testID, "search-qr");
   const actionRow = homeRenderedNodes().find((node) => node.props.testID === "search-actions")!;
@@ -4896,7 +4997,7 @@ async function main() {
   });
   assert.equal(remoteSection.props.opensProfile, true);
   assert.equal(writes.length, 0, "selecting a directory result creates no financial contact");
-  goTo("home");
+  await goTo("home");
   expectLocalHome();
   const routeCount = routes.length;
   remoteSection.props.onSelect(remotePerson);

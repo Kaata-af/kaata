@@ -1028,6 +1028,7 @@ function RootLayoutContent() {
                   <Stack.Screen name="profile" />
                   <Stack.Screen name="promote" options={{ presentation: "modal" }} />
                   <Stack.Screen name="search" options={{ presentation: "modal" }} />
+                  <Stack.Screen name="customer-search" dangerouslySingular />
                   <Stack.Screen name="transactions" />
                   <Stack.Screen name="summary" />
                   <Stack.Screen name="pro" options={{ presentation: "modal" }} />

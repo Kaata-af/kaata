@@ -4,10 +4,12 @@ import * as Haptics from "expo-haptics";
 import { BlurTargetView } from "expo-blur";
 import {
   Redirect,
+  Stack,
   type Href,
   useFocusEffect,
   useIsFocused,
   useLocalSearchParams,
+  usePreventRemove,
   useRouter,
 } from "expo-router";
 import {
@@ -36,12 +38,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import {
-  Gesture,
-  GestureDetector,
-  useNativeGesture,
-  type NativeGesture,
-} from "react-native-gesture-handler";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { BottomSheet, type SheetAction } from "../components/BottomSheet";
 import { CustomerListOptions } from "../components/CustomerListSheet";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -87,7 +84,6 @@ import { SelectionToolbar } from "../components/SelectionToolbar";
 import { SponsorBanner } from "../components/SponsorBanner";
 import { SponsorButton } from "../components/SponsorButton";
 import { useSponsorPlacement } from "../lib/sponsor-placement";
-import { SearchBackSwipe } from "../components/SearchBackSwipe";
 import { SearchKeyboardFooter, SearchKeyboardFrame } from "../components/SearchKeyboardMotion";
 import {
   currencyBalances,
@@ -233,23 +229,21 @@ async function applyFullSync(enabled: boolean): Promise<void> {
   }
 }
 
-// Find and Notifications are local modes, outside the dock.
-type HomeView = HomeTab | "search" | "notifications";
+type HomeTabView = HomeTab | "notifications";
+type HomeView = HomeTabView | "search";
+type KaataSwitch = { id: string; account: string | null; tab: HomeView };
 
-export default function HomeScreen() {
+export default function HomeScreen({ searchPage = false }: { searchPage?: boolean } = {}) {
   const { width, fontScale = 1 } = useWindowDimensions();
   const largeText = fontScale > 1.3;
   const router = useRouter();
   const focused = useIsFocused();
-  const [tab, setTab] = useState<HomeView>("home");
-  const inboxReturn = useRef<Exclude<HomeView, "notifications">>("home");
+  const [selectedTab, setTab] = useState<HomeTabView>("home");
+  const tab = searchPage && selectedTab !== "notifications" ? "search" : selectedTab;
+  const inboxReturn = useRef<HomeTab>("home");
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const searching = tab === "search";
-  const searchScroll = useNativeGesture({
-    shouldActivateOnStart: false,
-    disallowInterruption: false,
-  });
   const browsing = tab === "home" || searching;
   const toast = useToast();
   // The foreground sync notification can open settings directly.
@@ -379,7 +373,7 @@ export default function HomeScreen() {
   const [vaultPickerVisible, setVaultPickerVisible] = useState(false);
   // Carry a tab across a deliberate picker change only. External book changes
   // (including a different login or a cross-book customer link) reset to Home.
-  const picked = useRef<{ id: string; account: string | null; tab: HomeView } | null>(null);
+  const picked = useRef<KaataSwitch | null>(null);
   const [activeVaultId, setActiveVaultIdState] = useState<string | null>(null);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
   const sessionUser =
@@ -845,6 +839,7 @@ export default function HomeScreen() {
   // A sync notification or /profile link selects the tab once the book is ready.
   useEffect(() => {
     if (
+      searchPage ||
       (params.menu !== "sync" && params.menu !== "profile") ||
       !focused ||
       !loaded ||
@@ -857,7 +852,16 @@ export default function HomeScreen() {
     setCustomerQuery("");
     setFiltersExpanded(false);
     setTab("profile");
-  }, [params.menu, focused, loaded, activeAccountId, activeVaultId, router, closeSelection]);
+  }, [
+    searchPage,
+    params.menu,
+    focused,
+    loaded,
+    activeAccountId,
+    activeVaultId,
+    router,
+    closeSelection,
+  ]);
 
   // Keep the tab mounted under its children, but pause background status reads.
   const profileFocused = tab === "profile" && focused && !signOutConfirm && !signingOut;
@@ -900,8 +904,9 @@ export default function HomeScreen() {
           dismissKeyboard();
         } else if (interaction.selecting) {
           closeSelection();
-        } else if (interaction.hasSearchText) {
-          setCustomerQuery("");
+        } else if (tabRef.current === "search") {
+          // Let the navigator pop the native Search screen when the keyboard and overlays are gone.
+          return false;
         } else if (tabRef.current !== "home") {
           setTab(tabRef.current === "notifications" ? inboxReturn.current : "home");
           setCustomerQuery("");
@@ -1440,7 +1445,6 @@ export default function HomeScreen() {
     scoped: currentPeopleScope && currentVaultScope,
     confirming: confirmRemoveIds !== null,
     searchOpen: keyboardLayoutShown,
-    hasSearchText: customerQuery.length > 0,
     filtersExpanded,
     canClearFilters: customerQuery.trim().length > 0 || listFiltered,
   });
@@ -1455,7 +1459,6 @@ export default function HomeScreen() {
     scoped: currentPeopleScope && currentVaultScope,
     confirming: confirmRemoveIds !== null,
     searchOpen: keyboardLayoutShown,
-    hasSearchText: customerQuery.length > 0,
     filtersExpanded,
     canClearFilters: customerQuery.trim().length > 0 || listFiltered,
   };
@@ -2116,6 +2119,12 @@ export default function HomeScreen() {
     disabled: headerActionsDisabled,
   });
   headerInteraction.current = { accountId: sessionAccountId, disabled: headerActionsDisabled };
+  const preventSearchBack =
+    searchPage &&
+    !forceUpdate &&
+    !(loaded && !self) &&
+    (headerActionsDisabled || notificationDropdownVisible || !!missingBooks);
+  usePreventRemove(preventSearchBack);
   const openFriendDestination = (accountId?: string) => {
     if (
       !mounted.current ||
@@ -2224,7 +2233,7 @@ export default function HomeScreen() {
       openLimited(vaultId)
     )
       return;
-    const request = { id: vaultId, account: activeAccountId, tab };
+    const request: KaataSwitch = { id: vaultId, account: activeAccountId, tab };
     picked.current = request;
     dismissKeyboard();
     setCustomerQuery("");
@@ -2480,7 +2489,7 @@ export default function HomeScreen() {
         (!actions.current.fullBook || !actions.current.canAccessTransactions))
     )
       return;
-    if (next === "notifications" || next === "profile") cancelStoreReview();
+    if (next === "notifications" || next === "profile" || next === "search") cancelStoreReview();
     if (next === tab) {
       if (searching) searchInputRef.current?.focus();
       if (tab === "home") homeScrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -2488,8 +2497,13 @@ export default function HomeScreen() {
     }
     dismissKeyboard();
     lastBackPressRef.current = 0;
-    if (next === "notifications" && tab !== "notifications") inboxReturn.current = tab;
-    if (selecting && next !== "search" && next !== "home") closeSelection();
+    if (next === "search") {
+      router.push("/customer-search");
+      return;
+    }
+    if (next === "notifications" && tab !== "notifications" && tab !== "search")
+      inboxReturn.current = tab;
+    if (selecting && next !== "home") closeSelection();
     setCustomerQuery("");
     setTab(next);
   };
@@ -2558,17 +2572,23 @@ export default function HomeScreen() {
   ) : null;
   const closePage = () => {
     if (
-      !isHomeScopeCurrent() ||
+      !selectionOwnerActive.current ||
       tabRef.current !== tab ||
       (tab !== "search" && tab !== "notifications") ||
       headerInteraction.current.disabled ||
       filtersExpandedRef.current ||
-      picked.current
+      picked.current ||
+      (tab === "notifications" && !isHomeScopeCurrent())
     )
       return;
     dismissKeyboard();
-    setCustomerQuery("");
-    setTab(tab === "notifications" ? inboxReturn.current : "home");
+    if (tab === "search") {
+      if (router.canGoBack()) router.back();
+      else router.replace("/");
+    } else {
+      setCustomerQuery("");
+      setTab(inboxReturn.current);
+    }
   };
   const pageHeading = (label?: string, { badge }: { badge?: ReactNode } = {}) => (
     <View style={[styles.header, rowDir(isRTL)]} testID="kaata-page-header">
@@ -2683,10 +2703,12 @@ export default function HomeScreen() {
   return (
     <View
       ref={overlaySurfaceRef}
+      collapsable={false}
       style={styles.container}
       onLayout={updateFilterAnchor}
       onTouchStart={cancelStoreReview}
     >
+      {searchPage && <Stack.Screen options={{ gestureEnabled: !preventSearchBack && searching }} />}
       <BlurTargetView
         ref={filterBlurTargetRef}
         collapsable={false}
@@ -2779,15 +2801,7 @@ export default function HomeScreen() {
                 )}
                 {/* Keep the same search field mounted through keyboard and filter transitions. */}
                 <SearchKeyboardFrame style={styles.body} avoidAndroidKeyboard>
-                  <SearchBackSwipe
-                    style={styles.body}
-                    scrollGesture={searchScroll}
-                    active={searching}
-                    enabled={searching && focused && !headerActionsDisabled && !missingBooks}
-                    rtl={isRTL}
-                    scope={homeScrollScope}
-                    onBack={closePage}
-                  >
+                  <View style={styles.body}>
                     {searching ? (
                       <View testID="search-page">
                         {pageHeading()}
@@ -2832,33 +2846,29 @@ export default function HomeScreen() {
                           }
                         />
                       ) : canSearchAcross && activeVaultId ? (
-                        <GestureDetector gesture={searchScroll}>
-                          <AllKaataResults
-                            accountId={activeAccountId}
-                            activeVaultId={activeVaultId}
-                            query={customerQuery}
-                            onOpen={openSearchResult}
-                          />
-                        </GestureDetector>
+                        <AllKaataResults
+                          accountId={activeAccountId}
+                          activeVaultId={activeVaultId}
+                          query={customerQuery}
+                          onOpen={openSearchResult}
+                        />
                       ) : null
                     ) : loaded && !activeVaultId && searching ? (
-                      <GestureDetector gesture={searchScroll}>
-                        <ScrollView
-                          keyboardShouldPersistTaps="handled"
-                          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-                          contentContainerStyle={styles.noBookSearch}
-                        >
-                          {searchFriends}
-                          {directory}
-                          {!peopleSearch.visible && !sessionAccountId && (
-                            <EmptyState
-                              title={t("peopleSearch.title")}
-                              subtitle={t("peopleSearch.placeholder")}
-                              isRTL={isRTL}
-                            />
-                          )}
-                        </ScrollView>
-                      </GestureDetector>
+                      <ScrollView
+                        keyboardShouldPersistTaps="handled"
+                        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+                        contentContainerStyle={styles.noBookSearch}
+                      >
+                        {searchFriends}
+                        {directory}
+                        {!peopleSearch.visible && !sessionAccountId && (
+                          <EmptyState
+                            title={t("peopleSearch.title")}
+                            subtitle={t("peopleSearch.placeholder")}
+                            isRTL={isRTL}
+                          />
+                        )}
+                      </ScrollView>
                     ) : loaded && !activeVaultId ? (
                       // No kaatas yet — a fresh account that hasn't created one, or one where
                       // the last kaata was just left/archived. A DELIBERATE "create your
@@ -2966,7 +2976,6 @@ export default function HomeScreen() {
                     ) : showCustomerList ? (
                       <HomePage
                         key={summaryScopeKey + tab}
-                        searchScroll={searching ? searchScroll : undefined}
                         active={currentPeopleScope && currentVaultScope}
                         direction={balanceFilter}
                         directionSwipeEnabled={
@@ -3198,7 +3207,7 @@ export default function HomeScreen() {
                       </View>
                     )}
                     {focused && loaded ? <ToastHost bottom={homeClearance + TOAST_GAP} /> : null}
-                  </SearchBackSwipe>
+                  </View>
                   {searching && !(allKaatas && searchNeedsSignIn) ? (
                     <SearchKeyboardFooter
                       testID="search-footer"
@@ -3225,7 +3234,7 @@ export default function HomeScreen() {
               bottomClearance={tabBarHeight}
             />
           )}
-          {dockReady && !searching && !keyboardLayoutShown && tab !== "notifications" && (
+          {dockReady && !searchPage && !keyboardLayoutShown && selectedTab !== "notifications" && (
             <View
               testID="home-tab-dock"
               pointerEvents="box-none"
@@ -3233,7 +3242,7 @@ export default function HomeScreen() {
             >
               <HomeTabBar
                 motion={tabMotion}
-                active={tab}
+                active={selectedTab}
                 scope={homeRequest}
                 picture={sessionUser?.picture_url}
                 gravatar={gravatar}
@@ -3605,7 +3614,6 @@ function CustomerFilterChip(props: { label: string; clearHint: string; onClear: 
 function HomePage(
   props: CustomerRowsProps &
     CustomerScrollProps & {
-      searchScroll?: NativeGesture;
       active: boolean;
       allPeople: PersonWithBalance[];
       settledPeople: PersonWithBalance[];
@@ -3705,11 +3713,7 @@ function HomePage(
           {props.selectionControls}
         </View>
       ) : null}
-      <GestureDetector
-        {...(props.searchScroll
-          ? { gesture: props.searchScroll }
-          : { gesture: nativeScrollGesture })}
-      >
+      <GestureDetector gesture={nativeScrollGesture}>
         <ScrollView
           key={props.scrollScope}
           ref={props.scrollRef}
@@ -3762,7 +3766,7 @@ function HomePage(
             contextKey={props.directionContextKey}
             currencyKey={props.directionCurrencyKey}
             direction={props.direction}
-            nativeGesture={props.searchScroll ? undefined : nativeScrollGesture}
+            nativeGesture={nativeScrollGesture}
             onDirectionChange={props.onDirectionChange}
             style={[
               styles.customerContent,
