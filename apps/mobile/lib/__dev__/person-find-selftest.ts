@@ -287,7 +287,8 @@ const people = [
     name: "فاطمه احمدی",
     phone: "+93700987654",
     balance: 0,
-    last_entry_at: null,
+    // A real ledger that has returned to zero is still eligible for Home.
+    last_entry_at: 50 as number | null,
     created_at: 20,
     direction: "collect",
   },
@@ -4025,23 +4026,52 @@ async function main() {
 
   fixture(home, "owner");
   await flush();
-  const fresh = { ...people[1], id: "new-person", name: "Zarif New", created_at: 200 };
+  const fresh = {
+    ...people[1],
+    id: "new-person",
+    name: "Zarif New",
+    phone: "+93700987698",
+    created_at: 200,
+    last_entry_at: null,
+  };
   peopleByVault.set("kaata", [...people, fresh]);
   focusEpoch++;
   dirty = true;
   await flush();
-  assert.equal(homeIds().filter((id: string) => id === "new-person").length, 1);
+  assert.deepEqual(homeIds(), ["ahmad", "fatima"], "An unused contact stays off Home");
   await changeHomeQuery("Zarif");
   assert.deepEqual(homeIds(), ["new-person"]);
+  homeRow(fresh.id).props.onLongPress(fresh);
+  await flush();
+  const contactMenu = find("BottomSheet")!;
+  assert.ok(contactMenu.props.actions.some((a: any) => a.label === "person.sheet.edit"));
+  assert.ok(!contactMenu.props.actions.some((a: any) => a.label === "common.remove"));
+  contactMenu.props.onDismiss();
+  await flush();
+  goTo("home");
+  await openSelection();
+  selection()!.props.onToggleAll();
+  await flush();
+  assert.deepEqual(selectedHomeIds().sort(), ["ahmad", "fatima"]);
+  selection()!.props.onClose();
+  await flush();
   peopleByVault.set("kaata", [...people, { ...fresh, balance: -250, last_entry_at: 300 }]);
   ledgerEvents.emitLedgerApplied(vaultId, "remote");
   await runTimers();
-  assert.deepEqual(homeIds(), ["new-person"]);
+  assert.deepEqual(homeIds(), ["new-person", "ahmad", "fatima"]);
   assert.equal(
     homeRow("new-person").props.person.balance,
     -250,
     "First activity updates the same row without duplication",
   );
+  peopleByVault.set("kaata", [...people, fresh]);
+  ledgerEvents.emitLedgerApplied(vaultId, "remote");
+  await runTimers();
+  assert.deepEqual(homeIds(), ["ahmad", "fatima"], "Last tally removed without an archive");
+  assert.equal(archivedPeople.length, 0);
+  assert.ok(!nodes(tree).some((n) => n.type === "ConfirmDialog" && n.props.visible));
+  await changeHomeQuery(fresh.phone);
+  assert.deepEqual(homeIds(), [fresh.id], "Original number still resolves to one contact");
 
   for (const nextRole of ["owner", "clerk"] as const) {
     fixture(addOrFind, nextRole);

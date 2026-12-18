@@ -5,6 +5,7 @@ import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from "
 import { captureCurrentSession } from "../lib/auth";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
+import { customerPickerMatches } from "../lib/customer-picker-search";
 import { customerReference } from "../lib/customer-reference";
 import {
   getActiveVaultIdSyncMaybe,
@@ -13,13 +14,11 @@ import {
   onAccountIdentityChanged,
   onLimitedAccessChanged,
 } from "../lib/db-tx";
-import { toAsciiDigits } from "../lib/digits";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatAmount } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { hasGold } from "../lib/pro";
-import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
 import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transferCopy } from "../lib/transfer-copy";
 import { readTransferAccounts, TransferError, type TransferAccount } from "../lib/transfers";
@@ -113,13 +112,10 @@ export function TallyPartyPicker({
   );
 
   const list = result && "accounts" in result && current() ? result : null;
-  const matches = useMemo(() => {
-    if (!list) return [];
-    const query = toAsciiDigits(search.trim());
-    return /^[+\d\s()-]+$/.test(query) && query.replace(/\D/g, "").length >= PHONE_SEARCH_MIN_DIGITS
-      ? searchContacts("", "", query, list.accounts)
-      : searchPeople(query, list.accounts);
-  }, [list, search]);
+  const matches = useMemo(
+    () => (list ? customerPickerMatches(search, list.accounts) : []),
+    [list, search],
+  );
 
   const close = () => {
     version.current++;

@@ -25,12 +25,14 @@ function fixture({
   override = null,
   enabled = ["AFN", "USD", "EUR"],
   note = null,
+  foreignTally = false,
 }: {
   locale?: "en" | "fa" | "ps";
   os?: "ios" | "android";
   override?: string | null;
   enabled?: string[];
   note?: string | null;
+  foreignTally?: boolean;
 } = {}) {
   const hooks = uiHooks();
   let params = { id: "customer" },
@@ -110,6 +112,7 @@ function fixture({
         queuePendingToast: () => {},
       },
       "../../../lib/colors": require("../colors"),
+      "../../../lib/settled-customers": require("../settled-customers"),
       "../../../lib/design-tokens": require("../design-tokens"),
       "../../../lib/contacts-sync": {
         splitName: (name: string) => {
@@ -131,7 +134,20 @@ function fixture({
         },
       },
       "../../../lib/db": {
-        getPerson: async (id: string) => ({ id, name: `Ahmad ${vault}`, phone: "+93700123456" }),
+        getPerson: async (
+          id: string,
+          _currency: unknown,
+          options?: { allCurrencies: boolean },
+        ) => ({
+          id,
+          name: `Ahmad ${vault}`,
+          phone: "+93700123456",
+          balance: 0,
+          currency_balances:
+            foreignTally && options?.allCurrencies
+              ? [{ currency: "USD", balance: 0, last_entry_at: 123 }]
+              : [],
+        }),
         archivePerson: async (...args: any[]) => calls.push(args),
         updatePerson: async (...args: any[]) => {
           calls.push(args);
@@ -325,6 +341,15 @@ function fixture({
 }
 
 async function main() {
+  for (const foreignTally of [false, true]) {
+    const f = fixture({ foreignTally });
+    await f.ready();
+    const label = f.language.t("common.remove.title", { name: "Ahmad vault" });
+    assert.equal(words(f.hooks.tree).includes(label), foreignTally);
+    assert.equal(f.find("ConfirmDialog").props.visible, false);
+    assert.equal(f.calls.length, 0);
+    f.hooks.unmount();
+  }
   for (const locale of ["en", "fa", "ps"] as const)
     for (const os of ["ios", "android"] as const) {
       const f = fixture({ locale, os, note: "Collect after Friday" });

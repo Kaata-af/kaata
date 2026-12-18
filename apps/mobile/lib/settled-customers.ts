@@ -26,6 +26,16 @@ export function hasCustomerCurrencyActivity(row: PersonWithBalance): boolean {
   );
 }
 
+/** Check the full account before projecting the currency filter. Contacts with
+ * no ledger activity remain available for lookup, including fully paid buyers. */
+export function hasCustomerLedgerActivity(person: PersonWithBalance): boolean {
+  return (
+    hasCustomerCurrencyActivity(person) ||
+    person.customer_is_settled === true ||
+    !!person.currency_balances?.some(hasCustomerCurrencyActivity)
+  );
+}
+
 /** Classify the complete contact before applying currency filters. A zero
  * balance alone is not a deliberately cleared account. */
 export function isSettledCustomer(person: PersonWithBalance): boolean {

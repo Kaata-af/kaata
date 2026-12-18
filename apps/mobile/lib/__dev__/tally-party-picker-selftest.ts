@@ -59,7 +59,7 @@ function fixture(locale: TransferDraft["locale"] = "en") {
       onAccountIdentityChanged: () => () => {},
       onLimitedAccessChanged: () => () => {},
     },
-    "../lib/digits": require("../digits"),
+    "../lib/customer-picker-search": require("../customer-picker-search"),
     "../lib/direction": {
       bidiIsolate: String,
       ltrIsolate,
@@ -75,7 +75,6 @@ function fixture(locale: TransferDraft["locale"] = "en") {
       },
     },
     "../lib/pro": { hasGold: () => state.gold },
-    "../lib/search": require("../search"),
     "../lib/tokens": { space: {}, typography: {}, TOUCH_MIN: 44 },
     "../lib/transfer-copy": { transferCopy },
     "../lib/transfers": {
@@ -148,6 +147,24 @@ async function main() {
     assert.equal(f.state.dismissals, 1);
     f.hooks.unmount();
   }
+
+  const mixed = fixture();
+  mixed.state.accounts.push(
+    { id: "branch", name: "Shop 123 Market", balances: {} },
+    { id: "exact", name: "Shop ۱۲۳", balances: {} },
+  );
+  await mixed.flush();
+  for (const query of ["shop 123", "SHOP ۱۲۳", "shop ١٢٣"]) {
+    mixed.search(query);
+    assert.deepEqual(
+      mixed.get("List")!.data.map((row: TransferAccount) => row.id),
+      ["exact", "branch"],
+      "rank the literal name before similar names and ignore matching phone fragments",
+    );
+  }
+  mixed.search("٠٧٠٠.١٢٣.٤٥٦");
+  assert.equal(mixed.get("List")!.data[0].id, "fourth");
+  mixed.hooks.unmount();
 
   const f = fixture();
   await f.flush();

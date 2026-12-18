@@ -806,8 +806,12 @@ function pickerTest() {
     "./InventoryControls": { ProductEditor: "ProductEditor" },
     "./BillAddCustomer": { BillAddCustomer: "BillAddCustomer", useBillCustomerAccess: () => false },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
-    "../lib/digits": require("../digits"),
-    "../lib/search": require("../search"),
+    "../lib/customer-picker-search": require("../customer-picker-search"),
+    "../lib/db-tx": {
+      ...dbTx,
+      getSessionAccountIdSync: () => account,
+      isLimitedVault: () => false,
+    },
   });
   const selected: string[] = [];
   const pick = { select: (item: typeof person) => selected.push(item.id), close: () => {} };

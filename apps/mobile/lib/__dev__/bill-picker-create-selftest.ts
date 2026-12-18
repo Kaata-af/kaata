@@ -16,6 +16,7 @@ const common = {
   },
   "../lib/bill-book-copy": require("../bill-book-copy"),
   "../lib/colors": require("../colors"),
+  "../lib/customer-picker-search": require("../customer-picker-search"),
   "../lib/customer-reference": { customerReference: (item: BillCustomer) => item.phone || item.id },
   "../lib/digits": require("../digits"),
   "../lib/direction": {
@@ -51,7 +52,7 @@ async function product() {
   const { BillPicker } = compileUI("../../components/BillPicker", {
     ...common,
     react: hooks.react,
-    "../lib/search": require("../search"),
+    "../lib/db-tx": { getSessionAccountIdSync: () => "owner" },
     "../lib/transaction-view": require("../transaction-view"),
     "./BillAddCustomer": { BillAddCustomer: "Customer", useBillCustomerAccess: () => false },
     "./InventoryControls": { ProductEditor: "Editor" },
@@ -127,10 +128,79 @@ async function product() {
   hooks.unmount();
 }
 
+function customerSearch() {
+  const hooks = uiHooks();
+  let vault = "shop",
+    account = "owner",
+    limited = false;
+  const { BillPicker } = compileUI("../../components/BillPicker", {
+    ...common,
+    react: hooks.react,
+    "../lib/db-tx": {
+      getActiveVaultIdSyncMaybe: () => vault,
+      getSessionAccountIdSync: () => account,
+      isLimitedVault: () => limited,
+    },
+    "../lib/transaction-view": require("../transaction-view"),
+    "./BillAddCustomer": { BillAddCustomer: "Customer", useBillCustomerAccess: () => true },
+    "./InventoryControls": { ProductEditor: "Editor" },
+  });
+  const customers: BillCustomer[] = [
+    { id: "phone", name: "Ali", phone: "+93701234567", shared: false, balances: [] },
+    { id: "long", name: "Shop 123 North", phone: null, shared: false, balances: [] },
+    { id: "exact", name: "Shop ١٢٣", phone: null, shared: false, balances: [] },
+  ];
+  const picked: BillCustomer[] = [];
+  const render = () =>
+    hooks.render(() =>
+      BillPicker({
+        mode: "customer",
+        vault: "shop",
+        customers: [...customers],
+        initialCustomerName: " Shop ۱۲۳ ",
+        due: true,
+        close: assert.fail,
+        select: (person: BillCustomer) => picked.push(person),
+      }),
+    );
+  const list = () => props(hooks, "List");
+  render();
+  assert.equal(props(hooks, "Field").value, "Shop ۱۲۳");
+  assert.deepEqual(list().data, [customers[2], customers[1]]);
+  assert.equal(list().ListHeaderComponent, undefined);
+  assert.equal(list().ListFooterComponent.props.testID, "bill-picker-create");
+  assert.deepEqual(picked, [], "a suggested name is never an automatic selection");
+  const pick = list().renderItem({ item: customers[2] }).props.onPress;
+  vault = "other";
+  pick();
+  vault = "shop";
+  account = "other";
+  pick();
+  account = "owner";
+  limited = true;
+  pick();
+  limited = false;
+  customers[2] = { ...customers[2], shared: true };
+  render();
+  pick();
+  assert.deepEqual(picked, [], "an old row cannot bypass current scope or shared restrictions");
+  props(hooks, "Field").onChangeText("۰۷۰۱ ۲۳۴ ۵۶۷");
+  render();
+  assert.deepEqual(list().data, [customers[0]]);
+  props(hooks, "Field").onChangeText("");
+  render();
+  assert.deepEqual(list().data, customers);
+  list().ListHeaderComponent.props.onPress();
+  render();
+  assert.equal(props(hooks, "Customer").query, "", "clearing the seed also clears the prefill");
+  hooks.unmount();
+}
+
 async function customer() {
   const hooks = uiHooks();
   let active = "shop";
   let allowed = true;
+  let due = true;
   const guard = deferred<{ state: string }>();
   const selected: BillCustomer[] = [];
   const customers: BillCustomer[] = [
@@ -147,12 +217,15 @@ async function customer() {
       getActiveVaultArchivedState: () => guard.promise,
       createPerson: async (...args: unknown[]) => {
         writes.push(args);
+        if (args[2])
+          return { ok: false, error: "phone_conflict", existing: { id: "other", name: "Sam" } };
         return { ok: true, id: "created" };
       },
     },
     "../lib/db-tx": {
       getActiveVaultIdSyncMaybe: () => active,
       getSessionAccountIdSync: () => "owner",
+      isLimitedVault: () => false,
       onAccountIdentityChanged: () => () => {},
     },
     "../lib/event-log": {},
@@ -173,7 +246,7 @@ async function customer() {
       BillAddCustomer({
         vault: "shop",
         allowed,
-        due: true,
+        due,
         query: "۰۷۰۱۲۳۴۵۶۷",
         setSaving,
         customers: [...customers],
@@ -183,8 +256,23 @@ async function customer() {
   render();
   const button = () => props(hooks, "Button");
   assert.equal(props(hooks, "Field", 1).value, "0701234567");
+  due = false;
+  render();
+  assert.equal(button().label, "peopleSearch.existingContact");
+  assert.equal(button().disabled, false);
+  const useExisting = button().onPress;
+  active = "other";
+  await useExisting();
+  assert.equal(selected.length, 0);
+  active = "shop";
+  await useExisting();
+  assert.equal(selected.pop(), customers[0], "a fully paid bill can reuse the shared customer");
+  assert.deepEqual(writes, []);
+  due = true;
   props(hooks, "Field").onChangeText("Ali");
   render();
+  await useExisting();
+  await button().onPress();
   assert.ok(button().disabled);
   const shared = props(hooks, "Pressable", 1);
   assert.ok(shared.disabled, "a shared match cannot carry the bill balance");
@@ -204,6 +292,20 @@ async function customer() {
   await button().onPress();
   assert.deepEqual(writes, []);
   allowed = true;
+  props(hooks, "Field", 1).onChangeText("0701111111");
+  render();
+  await button().onPress();
+  render();
+  assert.equal(button().disabled, true, "wait for the conflicting phone's real ledger row");
+  await button().onPress();
+  assert.equal(writes.length, 1, "a delayed directory refresh cannot create another customer");
+  customers.push({ id: "other", name: "Sam", phone: "+93701111111", shared: false, balances: [] });
+  render();
+  await button().onPress();
+  assert.equal(selected.pop(), customers[1]);
+  assert.equal(writes.length, 1, "reuse does not write or rename a contact");
+  writes.length = 0;
+  props(hooks, "Field", 1).onChangeText("");
   render();
   await Promise.all([button().onPress(), button().onPress()]);
   assert.deepEqual(writes, [["Ali", null, null, "AF"]]);
@@ -220,6 +322,7 @@ async function customer() {
   hooks.unmount();
 }
 
+customerSearch();
 void Promise.all([customer(), product()]).then(() =>
   console.log(
     "PASS bill picker creation, scope, duplicate contacts, Gold access and exact product identity",

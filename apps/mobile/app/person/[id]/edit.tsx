@@ -26,6 +26,7 @@ import { colors } from "../../../lib/colors";
 import { SETTINGS_DISABLED_OPACITY } from "../../../lib/design-tokens";
 import { splitName } from "../../../lib/contacts-sync";
 import { archivePerson, getPerson, updatePerson } from "../../../lib/db";
+import { hasCustomerLedgerActivity } from "../../../lib/settled-customers";
 import {
   CUSTOMER_NOTE_MAX_LENGTH,
   CustomerNoteChangedError,
@@ -122,7 +123,7 @@ export default function EditPersonScreen() {
   // double-tap (setState is async); see entry/new.tsx.
   const savingRef = useRef(false);
   const country = getCountry(countryCode);
-  // Remove-person confirm (archive semantics — see the danger row below).
+  const [hasLedger, setHasLedger] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const removingRef = useRef(false);
   const mounted = useRef(true);
@@ -193,7 +194,7 @@ export default function EditPersonScreen() {
             return;
           }
           const [p, rawDefault, enabled, bookDefault, customerNote] = await Promise.all([
-            alreadyLoaded ? null : getPerson(attempt.id),
+            alreadyLoaded ? null : getPerson(attempt.id, undefined, { allCurrencies: true }),
             alreadyLoaded ? null : getPersonDefaultCurrency(attempt.vaultId, attempt.id),
             getEnabledCurrencies(attempt.vaultId),
             getDefaultEntryCurrency(attempt.vaultId),
@@ -205,6 +206,7 @@ export default function EditPersonScreen() {
           setKaataDefault(bookDefault);
           if (alreadyLoaded) return;
           if (p) {
+            setHasLedger(hasCustomerLedgerActivity(p));
             const name = splitName(p.name);
             setFirstName(name.firstName);
             setLastName(name.lastName ?? "");
@@ -289,7 +291,7 @@ export default function EditPersonScreen() {
 
   async function onRemove() {
     const attempt = renderAttempt;
-    if (!canEdit(attempt) || savingRef.current || removingRef.current) return;
+    if (!hasLedger || !canEdit(attempt) || savingRef.current || removingRef.current) return;
     setConfirmRemove(false);
     removingRef.current = true;
     try {
@@ -628,29 +630,29 @@ label so TalkBack still announces "Cancel", not "Back". */}
             disabled={!editable}
           />
 
-          {/* Remove person — the ONE place removal works for every contact.
-            The home list's long-press remove only exists for people WITH
-            tallies (zero-tally contacts never appear there), which left
-            phone-book imports and typo-adds undeletable. Same archive
-            semantics as home: relationship archived (entries kept as
-            history), phone number freed for re-use. */}
-          <Pressable
-            onPress={() => {
-              if (canEdit(renderAttempt) && !savingRef.current) setConfirmRemove(true);
-            }}
-            disabled={!editable}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !editable }}
-            style={({ pressed }) => [
-              styles.removeRow,
-              pressed && editable && { opacity: 0.7 },
-              !editable && { opacity: SETTINGS_DISABLED_OPACITY },
-            ]}
-          >
-            <Text style={[styles.removeRowText, !editable && { color: colors.textMuted }]}>
-              {t("common.remove.title", { name: [firstName, lastName].filter(Boolean).join(" ") })}
-            </Text>
-          </Pressable>
+          {/* A saved contact without a ledger is already off Home. Archiving
+              it would release its phone number and create a restore record. */}
+          {hasLedger && (
+            <Pressable
+              onPress={() => {
+                if (canEdit(renderAttempt) && !savingRef.current) setConfirmRemove(true);
+              }}
+              disabled={!editable}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !editable }}
+              style={({ pressed }) => [
+                styles.removeRow,
+                pressed && editable && { opacity: 0.7 },
+                !editable && { opacity: SETTINGS_DISABLED_OPACITY },
+              ]}
+            >
+              <Text style={[styles.removeRowText, !editable && { color: colors.textMuted }]}>
+                {t("common.remove.title", {
+                  name: [firstName, lastName].filter(Boolean).join(" "),
+                })}
+              </Text>
+            </Pressable>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
 

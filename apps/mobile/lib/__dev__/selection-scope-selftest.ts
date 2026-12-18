@@ -126,6 +126,7 @@ const append = compile("../event-log", {
 });
 const db = compile("../db", {
   "./customer-note": require("../customer-note"),
+  "./receipt-method": require("../receipt-method"),
   "expo-crypto": {},
   "expo-sqlite": {},
   "./db-tx": tx,

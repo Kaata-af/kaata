@@ -41,6 +41,9 @@ assert.deepEqual(
 );
 assert.equal(ahmad.people[1], names[1], "results retain the original customer objects");
 assert.equal(names[0].name, "احتمادی", "search must never rewrite a stored name");
+const shop = { id: "shop", name: "Shop ۱۲۳" };
+assert.equal(ranked("Shop ١٢٣", [shop])[0], shop);
+assert.equal(ranked("Shop 123", [shop])[0], shop);
 
 const latin = [
   { id: "fuzzy-first", name: "Ahamad Khan" },

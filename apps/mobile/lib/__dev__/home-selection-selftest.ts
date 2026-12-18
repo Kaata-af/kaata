@@ -11,7 +11,6 @@ import * as customerList from "../customer-list";
 import * as search from "../search";
 import * as digits from "../digits";
 import * as money from "../money";
-import { isSettledCustomer } from "../settled-customers";
 import {
   compileUI,
   deferred,
@@ -476,7 +475,7 @@ const mocks: Record<string, any> = {
       return customerList.selectSearchCustomers(...args);
     },
   },
-  "../lib/settled-customers": { isSettledCustomer },
+  "../lib/settled-customers": require("../settled-customers"),
   "../lib/credit-limits": {
     creditStatusForBalance: (policy: { limit: number } | null, balance: number) =>
       policy && balance > policy.limit ? "over" : "none",

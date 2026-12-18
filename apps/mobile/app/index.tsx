@@ -193,7 +193,7 @@ import type { PersonWithBalance, Self } from "../lib/types";
 import { personSharedAccountStatus } from "../lib/tabs/link-status";
 import { useInvitationTime } from "../lib/tabs/use-invitation-time";
 import { useStoreReviewPrompt } from "../lib/use-store-review-prompt";
-import { isSettledCustomer } from "../lib/settled-customers";
+import { hasCustomerLedgerActivity, isSettledCustomer } from "../lib/settled-customers";
 
 const TOAST_GAP = 12;
 const EMPTY_PEOPLE: PersonWithBalance[] = [];
@@ -565,8 +565,8 @@ export default function HomeScreen() {
       ]);
       if (!current() || requestedVault !== vaultId) return;
       setSelf(s);
-      // Every saved active customer stays visible. Financial lists and the
-      // neutral "No tallies yet" section split this full list at render time.
+      // One directory feeds Home and contact lookup. A first or last tally
+      // changes Home membership without archiving or recreating the contact.
       setAllPeople(searchList);
       setPeopleScope({
         vaultId: requestedVault,
@@ -927,7 +927,15 @@ export default function HomeScreen() {
   };
   const actions = useRef(availableActions);
   actions.current = availableActions;
-  const visibleAllPeople = currentPeopleScope ? allPeople : EMPTY_PEOPLE;
+  const customerDirectory = currentPeopleScope ? allPeople : EMPTY_PEOPLE;
+  const ledgerPeople = useMemo(
+    () => customerDirectory.filter(hasCustomerLedgerActivity),
+    [customerDirectory],
+  );
+  const ledgerIds = useMemo(() => new Set(ledgerPeople.map((p) => p.id)), [ledgerPeople]);
+  // Selection is for ledger removal. Never include directory-only contacts
+  // in a bulk archive, even when selection starts from a search result.
+  const visibleAllPeople = searching && !selectionMode ? customerDirectory : ledgerPeople;
   const filterCurrencies = currentPeopleScope
     ? (peopleScope?.currencies ?? EMPTY_CURRENCIES)
     : EMPTY_CURRENCIES;
@@ -1029,7 +1037,7 @@ export default function HomeScreen() {
   const namesakeIds = useMemo(() => {
     const firstByName = new Map<string, string>();
     const ids = new Set<string>();
-    for (const person of visibleAllPeople) {
+    for (const person of customerDirectory) {
       const name = normalize(person.name);
       const first = firstByName.get(name);
       if (first) {
@@ -1038,7 +1046,7 @@ export default function HomeScreen() {
       } else firstByName.set(name, person.id);
     }
     return ids;
-  }, [visibleAllPeople]);
+  }, [customerDirectory]);
   const actionName = (person: PersonWithBalance) =>
     namesakeIds.has(person.id) ? `${person.name} · ${customerReference(person)}` : person.name;
   const savedPhone = useMemo(() => {
@@ -1126,13 +1134,14 @@ export default function HomeScreen() {
   }, [activeVaultId, activeAccountId, selectedCurrency]);
   useEffect(() => {
     const available = new Set(visibleAllPeople.map((person) => person.id));
+    setConfirmDeleteFor((target) => (target && ledgerIds.has(target.id) ? target : null));
     setSelectedPersonIds((ids) => {
       const next = ids.filter((id) => available.has(id));
       return next.length === ids.length ? ids : next;
     });
     selectionConfirmationVersion.current++;
     setConfirmRemoveIds(null);
-  }, [visibleAllPeople]);
+  }, [visibleAllPeople, ledgerIds]);
   useEffect(() => {
     selectionConfirmationVersion.current++;
     setConfirmRemoveIds(null);
@@ -1171,7 +1180,12 @@ export default function HomeScreen() {
       )
         return;
       if (!isCurrentHome() || homeInteraction.current.confirming) return;
-      if (person && !homeInteraction.current.people.has(person.id)) return;
+      if (
+        person &&
+        (!homeInteraction.current.people.has(person.id) ||
+          !homeInteraction.current.ledgerIds.has(person.id))
+      )
+        return;
       dismissKeyboard();
       selectionGeneration.current++;
       setSelectedPersonIds(
@@ -1383,6 +1397,7 @@ export default function HomeScreen() {
   };
   const homeInteraction = useRef({
     people: homePeopleById,
+    ledgerIds,
     canTransfer,
     customerPins,
     selecting,
@@ -1397,6 +1412,7 @@ export default function HomeScreen() {
   });
   homeInteraction.current = {
     people: homePeopleById,
+    ledgerIds,
     canTransfer,
     customerPins,
     selecting,
@@ -1722,6 +1738,7 @@ export default function HomeScreen() {
       selectionBusyRef.current ||
       savingPin.current ||
       !current.people.has(id) ||
+      !current.ledgerIds.has(id) ||
       !current.customerPins ||
       current.customerPins.has(id) !== sheetPinned
     )
@@ -1753,7 +1770,8 @@ export default function HomeScreen() {
   const customerActions: SheetAction[] = [];
   const privateCustomer = (person: PersonWithBalance) =>
     !personCurrencyRows(person).some((p) => p.tab_close_pending || (p.tab_id && !p.tab_closed_at));
-  if (canPin) {
+  const ledgerCustomer = !!sheetFor && ledgerIds.has(sheetFor.id);
+  if (canPin && ledgerCustomer) {
     customerActions.push({
       label: t(sheetPinned ? "home.unpinCustomer" : "home.pinCustomer"),
       icon: sheetPinned ? "pin" : "pin-outline",
@@ -1793,32 +1811,33 @@ export default function HomeScreen() {
     });
   }
   if (canSelect) {
-    customerActions.push(
-      {
+    if (ledgerCustomer)
+      customerActions.push({
         label: t("selection.start"),
         icon: "checkmark-circle-outline",
         onPress: () => startSelection(sheetFor ?? undefined),
+      });
+    customerActions.push({
+      label: t("person.sheet.edit"),
+      icon: "create-outline",
+      onPress: () => {
+        if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return;
+        const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
+        if (person) router.push({ pathname: "/person/[id]/edit", params: { id: person.id } });
       },
-      {
-        label: t("person.sheet.edit"),
-        icon: "create-outline",
-        onPress: () => {
-          if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return;
-          const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
-          if (person) router.push({ pathname: "/person/[id]/edit", params: { id: person.id } });
-        },
-      },
-      {
+    });
+    if (ledgerCustomer)
+      customerActions.push({
         label: t("common.remove"),
         icon: "trash-outline",
         destructive: true,
         onPress: () => {
           if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return;
           const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
-          if (person) setConfirmDeleteFor(person);
+          if (person && homeInteraction.current.ledgerIds.has(person.id))
+            setConfirmDeleteFor(person);
         },
-      },
-    );
+      });
   }
 
   const confirmationVersion = selectionConfirmationVersion.current;
@@ -3237,7 +3256,7 @@ export default function HomeScreen() {
       />
 
       <ConfirmDialog
-        visible={confirmDeleteFor !== null && canSelect}
+        visible={confirmDeleteFor !== null && canSelect && ledgerIds.has(confirmDeleteFor.id)}
         title={t("common.remove.title", {
           name: confirmDeleteFor ? actionName(confirmDeleteFor) : "",
         })}
@@ -3255,6 +3274,7 @@ export default function HomeScreen() {
             !canSelectRef.current ||
             !target ||
             singleDeleteRef.current !== target ||
+            !homeInteraction.current.ledgerIds.has(target.id) ||
             !homeInteraction.current.people.has(target.id) ||
             !activeVaultId
           )

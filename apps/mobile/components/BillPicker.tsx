@@ -1,17 +1,17 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import type { BillCustomer } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
+import { customerPickerMatches } from "../lib/customer-picker-search";
 import { customerReference } from "../lib/customer-reference";
-import { toAsciiDigits } from "../lib/digits";
+import { getActiveVaultIdSyncMaybe, getSessionAccountIdSync, isLimitedVault } from "../lib/db-tx";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import { inventoryCopy } from "../lib/inventory-copy";
 import { formatQuantity, type Product } from "../lib/inventory-model";
 import { productSearch } from "../lib/inventory-view";
-import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
 import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { formatTransactionAmount as money } from "../lib/transaction-view";
 import { BillAddCustomer, useBillCustomerAccess } from "./BillAddCustomer";
@@ -43,7 +43,12 @@ type Picker = { close: () => void; vault: string } & (
 );
 
 export function BillPicker(props: Picker) {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() =>
+    props.mode === "customer" ? (props.initialCustomerName?.trim() ?? "") : "",
+  );
+  const [session] = useState(getSessionAccountIdSync);
+  const latest = useRef(props);
+  latest.current = props;
   const [scanned, setScanned] = useState(false);
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -75,11 +80,22 @@ export function BillPicker(props: Picker) {
   const options = account ? props.customers : props.products;
   const filtered = useMemo(() => {
     if (props.mode === "product") return productSearch(props.products, search);
-    const digits = toAsciiDigits(search).replace(/\D/g, "");
-    return digits.length >= PHONE_SEARCH_MIN_DIGITS
-      ? searchContacts("", "", search, props.customers)
-      : searchPeople(search, props.customers);
-  }, [options, search]);
+    return customerPickerMatches(search, props.customers);
+  }, [options, search, account]);
+  const selectCustomer = (person: BillCustomer) => {
+    const current = latest.current;
+    if (
+      current.mode !== "customer" ||
+      current.vault !== props.vault ||
+      current.vault !== getActiveVaultIdSyncMaybe() ||
+      isLimitedVault(current.vault) ||
+      session !== getSessionAccountIdSync()
+    )
+      return;
+    const fresh = current.customers.find((row) => row.id === person.id);
+    if (!fresh || fresh.phone !== person.phone || (current.due && fresh.shared)) return;
+    current.select(fresh);
+  };
   const hint = account ? c.accountSearch : stock.search;
   const close = () => {
     if (saving) return;
@@ -104,16 +120,38 @@ export function BillPicker(props: Picker) {
           />
           <BillAddCustomer
             vault={props.vault}
-            query={search.trim() || props.initialCustomerName || ""}
+            query={search.trim()}
             customers={props.customers}
             due={props.due}
             allowed={canAddPerson}
             setSaving={setSaving}
-            select={props.select}
+            select={selectCustomer}
           />
         </SheetSurface>
       </ProtectedModal>
     );
+  const matchesFirst = account && !!search.trim() && filtered.length > 0;
+  const createAction = createdProductId ? (
+    <Text style={[s.hint, dir]}>{t("common.loading")}</Text>
+  ) : canCreate ? (
+    <Pressable
+      testID="bill-picker-create"
+      accessibilityRole="button"
+      style={({ pressed }) => [s.item, row, pressed && s.pressed]}
+      onPress={() => {
+        Keyboard.dismiss();
+        setCreatedProductId(undefined);
+        setCreating(true);
+      }}
+    >
+      <Ionicons
+        name={account ? "person-add-outline" : "add-circle-outline"}
+        size={22}
+        color={colors.textEmphasis}
+      />
+      <Text style={[s.title, dir]}>{account ? t("home.newCustomer") : stock.create}</Text>
+    </Pressable>
+  ) : undefined;
   return (
     <ProtectedModal
       sheet="dismissible"
@@ -156,29 +194,8 @@ export function BillPicker(props: Picker) {
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
-          ListHeaderComponent={
-            createdProductId ? (
-              <Text style={[s.hint, dir]}>{t("common.loading")}</Text>
-            ) : canCreate ? (
-              <Pressable
-                testID="bill-picker-create"
-                accessibilityRole="button"
-                style={({ pressed }) => [s.item, row, pressed && s.pressed]}
-                onPress={() => {
-                  Keyboard.dismiss();
-                  setCreatedProductId(undefined);
-                  setCreating(true);
-                }}
-              >
-                <Ionicons
-                  name={account ? "person-add-outline" : "add-circle-outline"}
-                  size={22}
-                  color={colors.textEmphasis}
-                />
-                <Text style={[s.title, dir]}>{account ? t("home.newCustomer") : stock.create}</Text>
-              </Pressable>
-            ) : undefined
-          }
+          ListHeaderComponent={matchesFirst ? undefined : createAction}
+          ListFooterComponent={matchesFirst ? createAction : undefined}
           ListEmptyComponent={
             <Text style={[s.hint, dir]}>
               {account
@@ -206,7 +223,7 @@ export function BillPicker(props: Picker) {
                   Keyboard.dismiss();
                   setCreatedProductId(undefined);
                   if ("shared" in item && props.mode === "customer" && !disabled)
-                    props.select(item);
+                    selectCustomer(item);
                   if ("kind" in item && props.mode === "product") props.select(item);
                 }}
                 style={({ pressed }) => [s.item, row, pressed && s.pressed]}

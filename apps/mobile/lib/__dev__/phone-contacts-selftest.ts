@@ -7,8 +7,13 @@ import { PhoneMatchIndex, samePhoneNumber } from "../phone-match";
 let cards: any[] = [];
 let writes: any[] = [];
 let added: any[] = [];
+let limited = false;
 const native = {
-  getPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
+  getPermissionsAsync: async () => ({
+    granted: true,
+    canAskAgain: true,
+    accessPrivileges: limited ? "limited" : "all",
+  }),
   getContactsAsync: async () => ({ data: cards }),
   getContactByIdAsync: async (id: string) => cards.find((card) => card.id === id),
   updateContactAsync: async (patch: any) => {
@@ -16,6 +21,7 @@ const native = {
   },
   addContactAsync: async (contact: any) => {
     added.push(contact);
+    cards.push({ id: "added", ...contact });
     return "added";
   },
   Fields: {},
@@ -195,6 +201,54 @@ async function main() {
     "number keys survive provider reordering even when the primary has a duplicate",
   );
   same([writes.length, added.length], [0, 0], "reading and searching never writes to contacts");
+  for (const row of rows) {
+    if (row.phone?.startsWith("+"))
+      await contacts.upsertPersonInPhoneBook(row.firstName, row.lastName, row.phone);
+  }
+  same([writes.length, added.length], [0, 0], "picker numbers can be reused without native writes");
+
+  reset({
+    name: "Local only",
+    phoneNumbers: [{ number: " ", digits: "۰۷۰۰۱۲۳۴۵۶", countryCode: "af" }],
+  });
+  await contacts.upsertPersonInPhoneBook("Ledger", "Name", "+93700123456");
+  same([writes.length, added.length], [0, 0], "a match without a native id still prevents a copy");
+  reset({
+    id: "native",
+    name: "Local only",
+    phoneNumbers: [{ number: "+93700987654" }, { digits: "0700123456", countryCode: "af" }],
+  });
+  await contacts.upsertPersonInPhoneBook("Ledger", "Name", "+93700123456");
+  same([writes.length, added.length], [0, 0], "digits-only secondary numbers prevent a copy");
+
+  reset();
+  limited = true;
+  await contacts.upsertPersonInPhoneBook("Hidden", null, "+93700123456");
+  limited = false;
+  same(added.length, 0, "an incomplete iOS selection cannot prove that a number is missing");
+
+  const readCards = native.getContactsAsync;
+  const warn = console.warn;
+  try {
+    native.getContactsAsync = async () => ({ data: [], hasNextPage: true });
+    await contacts.upsertPersonInPhoneBook("Unknown", null, "+93700123456");
+    same(added.length, 0, "one partial page is insufficient to rule out a duplicate");
+    native.getContactsAsync = async () => {
+      throw new Error("Contact provider unavailable");
+    };
+    console.warn = () => {};
+    await contacts.upsertPersonInPhoneBook("Unknown", null, "+93700123456");
+  } finally {
+    native.getContactsAsync = readCards;
+    console.warn = warn;
+  }
+  same(added.length, 0, "a failed lookup does not trigger an unsafe insert");
+  await Promise.all([
+    contacts.upsertPersonInPhoneBook("First", null, "+93700123456"),
+    contacts.upsertPersonInPhoneBook("Second", null, "+93700123456"),
+  ]);
+  same([added.length, writes.length], [1, 0], "parallel saves across Kaatas create only one card");
+  same(added[0].name, "First", "reusing a number keeps its first saved name");
 
   reset({
     id: "short",
@@ -297,14 +351,45 @@ async function main() {
     previousPhoneE164: "+93700123456",
     expectedExistingName: "Old Name",
   });
-  same(added.length, 0, "country-only edit updates the original native card");
+  same(added.length, 0, "changing to another number on the same card does not add a contact");
+  same(writes.length, 1, "renaming still works when the target number is on the card");
+  same(
+    writes[0].phoneNumbers,
+    undefined,
+    "the edit cannot duplicate a number already on this card",
+  );
+  same(writes[0].name, "New Name", "name may change when prior name still matches");
+
+  own.phoneNumbers[1].number = "+44700123457";
+  reset(own);
+  await contacts.upsertPersonInPhoneBook("New", "Name", "+44700123456", {
+    previousPhoneE164: "+93700123456",
+    expectedExistingName: "Old Name",
+  });
   same(writes.length, 1, "country-only edit is not skipped when suffix agrees");
   same(
     writes[0].phoneNumbers,
     [{ ...own.phoneNumbers[0], number: "+44700123456" }, own.phoneNumbers[1], own.phoneNumbers[2]],
     "only old full number changes; ids, labels, primary flags and other numbers survive",
   );
-  same(writes[0].name, "New Name", "name may change when prior name still matches");
+
+  const changeNumber = () =>
+    contacts.upsertPersonInPhoneBook("New", "Name", "+44700123456", {
+      previousPhoneE164: "+93700123456",
+      expectedExistingName: "Old Name",
+    });
+  reset(own, card("other", "+44700123456"));
+  await changeNumber();
+  same([writes.length, added.length], [0, 0], "an edit cannot copy another card's number");
+  reset(card("other", "+44700123456"));
+  await changeNumber();
+  same([writes.length, added.length], [0, 0], "a missing original cannot duplicate the new number");
+  reset(own, card("shared", "0700123456", "Old Name", "AF"));
+  await changeNumber();
+  same([writes.length, added.length], [0, 0], "two matching original cards are ambiguous");
+  reset({ ...own, phoneNumbers: [...own.phoneNumbers, { number: "0093 700 123456" }] });
+  await changeNumber();
+  same([writes.length, added.length], [0, 0], "duplicate lines cannot both receive the new number");
 
   reset(card("renamed", "+93700123456", "User's Chosen Name"));
   await contacts.upsertPersonInPhoneBook("New", "Name", "+93700987654", {

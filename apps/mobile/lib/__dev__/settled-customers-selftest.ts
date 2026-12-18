@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { isSettledCustomer } from "../settled-customers";
+import { hasCustomerLedgerActivity, isSettledCustomer } from "../settled-customers";
 import { mergeCurrencyPeople } from "../multi-currency-view";
 import { filterCustomerCurrencyRows } from "../customer-list";
 import type { PersonWithBalance } from "../types";
@@ -36,6 +36,12 @@ const unused = {
   is_settled: 0,
   last_entry_at: null,
 } as PersonWithBalance;
+assert.equal(hasCustomerLedgerActivity(unused), false);
+assert.equal(hasCustomerLedgerActivity({ ...unused, currency_balances: [unused, usd] }), true);
+assert.equal(hasCustomerLedgerActivity({ ...unused, tab_pending_count: 1 }), true);
+assert.equal(hasCustomerLedgerActivity({ ...unused, tab_unsynced: 1 }), true);
+assert.equal(hasCustomerLedgerActivity({ ...unused, last_entry_at: 1 }), true);
+assert.equal(hasCustomerLedgerActivity({ ...unused, balance: -1 }), true);
 for (const link of [
   {},
   { tab_id: "unused-afn", tab_closed_at: null, tab_other_joined: 1 as const },

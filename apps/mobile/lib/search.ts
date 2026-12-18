@@ -165,13 +165,16 @@ export function searchCustomerMatches<
   query: { first: string; last: string; phoneDigits: string },
   people: T[],
 ): { people: T[]; relevanceById: Map<string, number> } {
-  const q = normalize(`${query.first} ${query.last}`);
+  // Names can contain a shop or branch number. Compare localized digits
+  // consistently in Home, bill books and account pickers.
+  const q = toAsciiDigits(normalize(`${query.first} ${query.last}`));
+  const hasDigits = /\d/.test(q);
   const candidates = query.phoneDigits ? searchContacts("", "", query.phoneDigits, people) : people;
   const relevanceById = new Map<string, number>();
   if (!q) return { people: candidates, relevanceById };
 
   const matches = candidates.filter((person) => {
-    const name = normalize(person.name);
+    const name = normalize(hasDigits ? toAsciiDigits(person.name) : person.name);
     const relevance = name === q ? 3 : name.includes(q) ? 2 : isSubsequence(q, name) ? 1 : 0;
     if (!relevance) return false;
     relevanceById.set(person.id, relevance);

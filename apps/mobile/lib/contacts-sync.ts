@@ -121,12 +121,17 @@ export type DeviceContactsResult = {
   limited: boolean;
 };
 
+// Use the same value for the picker, duplicate checks and in-place edits.
+// Some providers populate only digits, or return a blank first slot.
+function contactPhone(entry: Contacts.PhoneNumber) {
+  return [entry?.number, entry?.digits]
+    .find((value) => typeof value === "string" && /[0-9۰-۹٠-٩]/.test(value))
+    ?.trim();
+}
+
 function contactNumbers(numbers: Contacts.PhoneNumber[]) {
   return numbers.flatMap((entry) => {
-    // Some providers populate only digits, or return a blank first slot.
-    const raw = [entry?.number, entry?.digits]
-      .find((value) => typeof value === "string" && /[0-9۰-۹٠-٩]/.test(value))
-      ?.trim();
+    const raw = contactPhone(entry);
     if (!raw) return [];
     const countryCode = cleanToken(entry.countryCode) || undefined;
     // Region hints belong to the individual number, not the card. Leave an
@@ -239,46 +244,15 @@ export async function readDeviceContacts({
   }
 }
 
-/** The phone-book contact holding this complete number, or null. National-format
- *  contacts are interpreted using the sought international number's own plan.
- *
- *  Returns the whole contact (not just a boolean) because the caller needs the
- *  id to UPDATE it, and the existing name to decide whether updating is safe —
- *  see upsertPersonInPhoneBook. On any read failure returns null: the caller
- *  then falls back to adding, which risks a rare duplicate rather than losing
- *  the write entirely. */
-async function findContactByPhone(
-  phoneE164: string,
-): Promise<{ id: string; firstName: string; lastName: string; name: string } | null> {
-  try {
-    if (!phoneE164.trim()) return null;
-    const { data } = await Contacts.getContactsAsync({
-      fields: [
-        Contacts.Fields.PhoneNumbers,
-        Contacts.Fields.Name,
-        Contacts.Fields.FirstName,
-        Contacts.Fields.LastName,
-      ],
-    });
-    for (const c of data) {
-      for (const pn of c.phoneNumbers ?? []) {
-        if (samePhoneNumber(pn.number, phoneE164, pn.countryCode) && c.id) {
-          const firstName = (c.firstName ?? "").trim();
-          const lastName = (c.lastName ?? "").trim();
-          return {
-            id: c.id,
-            firstName,
-            lastName,
-            name: (c.name ?? joinName(firstName, lastName)).trim(),
-          };
-        }
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
+function matchesNumber(entry: Contacts.PhoneNumber, phone: string) {
+  return samePhoneNumber(contactPhone(entry), phone, cleanToken(entry?.countryCode));
 }
+
+type PhoneBookEdit = { previousPhoneE164?: string | null; expectedExistingName?: string | null };
+
+// Different Kaatas share the device phone book. Serialize the read + write
+// so concurrent saves cannot both conclude that the same number is missing.
+let pendingWrite = Promise.resolve();
 
 /**
  * Best-effort UPSERT of a kaata person into the device phone book, with the
@@ -310,29 +284,65 @@ async function findContactByPhone(
  * may have home/work numbers kaata knows nothing about, and handing
  * updateContactAsync a fresh single-entry array would delete them.
  */
-export async function upsertPersonInPhoneBook(
+export function upsertPersonInPhoneBook(
   firstName: string,
   lastName: string | null,
   phoneE164: string | null,
-  opts?: { previousPhoneE164?: string | null; expectedExistingName?: string | null },
+  opts?: PhoneBookEdit,
+): Promise<void> {
+  pendingWrite = pendingWrite.then(() =>
+    writePhoneBookContact(firstName, lastName, phoneE164, opts),
+  );
+  return pendingWrite;
+}
+
+async function writePhoneBookContact(
+  firstName: string,
+  lastName: string | null,
+  phoneE164: string | null,
+  opts?: PhoneBookEdit,
 ): Promise<void> {
   try {
     const first = (firstName ?? "").trim();
     const last = (lastName ?? "").trim();
     if (!phoneE164 || (!first && !last)) return;
 
-    const current = await Contacts.getPermissionsAsync();
-    let granted = current.granted;
-    if (!granted && current.canAskAgain) {
-      granted = (await Contacts.requestPermissionsAsync()).granted;
+    let permission = await Contacts.getPermissionsAsync();
+    if (!permission.granted && permission.canAskAgain) {
+      permission = await Contacts.requestPermissionsAsync();
     }
-    if (!granted) return;
+    if (!permission.granted || permission.accessPrivileges === "none") return;
 
-    // Look up by the OLD number when the number itself is what changed — the
-    // new one is not in the book yet. Falls back to the new number, which is
-    // the create path and the no-change path.
+    // Only a successful, unrestricted read can establish that a number is
+    // absent. A limited iOS selection can still support a matched rename.
     const lookupPhone = opts?.previousPhoneE164?.trim() || phoneE164;
-    const existing = await findContactByPhone(lookupPhone);
+    const changingNumber = !samePhoneNumber(phoneE164, lookupPhone);
+    const limited = permission.accessPrivileges === "limited";
+    if (limited && changingNumber) return;
+    const { data, hasNextPage, hasPreviousPage } = await Contacts.getContactsAsync({
+      fields: [
+        Contacts.Fields.PhoneNumbers,
+        Contacts.Fields.Name,
+        Contacts.Fields.FirstName,
+        Contacts.Fields.LastName,
+      ],
+    });
+    if (hasNextPage || hasPreviousPage) return;
+    let existing: Contacts.ExistingContact | undefined;
+    for (const card of data) {
+      if (card.phoneNumbers?.some((entry) => matchesNumber(entry, lookupPhone))) {
+        // Reusing a phone contact needs no write, even if the provider omitted
+        // its id. An edit requires a unique original card.
+        if (!opts?.previousPhoneE164 || !card.id || existing) return;
+        existing = card;
+      } else if (
+        changingNumber &&
+        card.phoneNumbers?.some((entry) => matchesNumber(entry, phoneE164))
+      ) {
+        // The destination already belongs to another contact.
+        return;
+      }
+    }
 
     if (existing) {
       const nextName = joinName(first, last);
@@ -341,7 +351,9 @@ export async function upsertPersonInPhoneBook(
       // expectation (the create path) means "don't rename", so an accidental
       // re-add can never rewrite an existing card's name.
       const expected = opts?.expectedExistingName?.trim() ?? null;
-      const bookName = existing.name.trim();
+      const bookName = (
+        existing.name ?? joinName(existing.firstName ?? "", existing.lastName ?? null)
+      ).trim();
       const mayRename =
         expected != null && (bookName === expected || bookName === "" || bookName === nextName);
 
@@ -360,19 +372,18 @@ export async function upsertPersonInPhoneBook(
       // Repair the number in place, preserving every OTHER number on the card
       // (home, work, a second mobile). Replacing the array wholesale would
       // delete contact data kaata never knew about.
-      if (!samePhoneNumber(phoneE164, lookupPhone)) {
+      if (changingNumber) {
         const full = await Contacts.getContactByIdAsync(existing.id, [
           Contacts.Fields.PhoneNumbers,
         ]);
         const numbers = full?.phoneNumbers ?? [];
-        if (numbers.length > 0) {
-          let replaced = false;
-          patch.phoneNumbers = numbers.map((pn) => {
-            if (!samePhoneNumber(pn.number, lookupPhone, pn.countryCode)) return pn;
-            replaced = true;
-            return { ...pn, number: phoneE164 };
-          });
-          dirty ||= replaced;
+        const original = numbers.filter((pn) => matchesNumber(pn, lookupPhone));
+        if (full?.id !== existing.id || original.length !== 1) return;
+        if (!numbers.some((pn) => matchesNumber(pn, phoneE164))) {
+          patch.phoneNumbers = numbers.map((pn) =>
+            pn === original[0] ? { ...pn, number: phoneE164 } : pn,
+          );
+          dirty = true;
         }
       }
 
@@ -380,6 +391,7 @@ export async function upsertPersonInPhoneBook(
       return;
     }
 
+    if (limited) return;
     await Contacts.addContactAsync({
       // contactType is REQUIRED on iOS and was the reason every write silently
       // failed there. The native module does:

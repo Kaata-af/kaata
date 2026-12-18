@@ -10,6 +10,7 @@ import { createPerson, getActiveVaultArchivedState } from "../lib/db";
 import {
   getActiveVaultIdSyncMaybe,
   getSessionAccountIdSync,
+  isLimitedVault,
   onAccountIdentityChanged,
 } from "../lib/db-tx";
 import { toAsciiDigits } from "../lib/digits";
@@ -75,13 +76,14 @@ export function BillAddCustomer(props: Props) {
   const [picking, setPicking] = useState(false);
   const [saving, setBusy] = useState(false);
   const [createdId, setCreatedId] = useState<string>();
+  const [conflict, setConflict] = useState<{ phone: string; name: string }>();
   const busy = saving || !!createdId;
   const [error, setError] = useState("");
   const origin = useRef({ vault: props.vault, account: getSessionAccountIdSync() });
   const live = useRef(true);
   const writing = useRef(false);
-  const allowed = useRef(props.allowed);
-  allowed.current = props.allowed;
+  const latest = useRef(props);
+  latest.current = props;
   useEffect(() => {
     live.current = true;
     const unsubscribe = onAccountIdentityChanged(() => {
@@ -96,15 +98,28 @@ export function BillAddCustomer(props: Props) {
   }, [props.setSaving]);
   const current = () =>
     live.current &&
-    allowed.current &&
+    latest.current.allowed &&
+    latest.current.vault === props.vault &&
     origin.current.vault === props.vault &&
     props.vault === getActiveVaultIdSyncMaybe() &&
+    !isLimitedVault(props.vault) &&
     origin.current.account === getSessionAccountIdSync();
   const index = useMemo(() => indexPersonMatches(props.customers), [props.customers]);
   const normalized = normalizePhone(phone.trim(), country);
-  const matches = index(name, normalized);
+  const matches = index(conflict?.phone === normalized ? "" : name, normalized);
   const duplicate = matches?.kind === "phone";
+  const existing = duplicate && matches.people.length === 1 ? matches.people[0] : undefined;
+  // A concurrent save may beat the editor's live directory refresh. Wait for
+  // the scoped record with its actual shared status before offering reuse.
+  const awaitingMatch = !duplicate && conflict?.phone === normalized;
+  const message = awaitingMatch ? t("personAdd.phone.conflict", { name: conflict.name }) : error;
   const countryInfo = getCountry(country);
+  const reuse = (customer: BillCustomer) => {
+    if (!current() || busy || writing.current || latest.current !== props) return;
+    if (props.due && customer.shared) return;
+    Keyboard.dismiss();
+    props.select(customer);
+  };
   // Wait for the editor's live directory to include the committed ID, so
   // immediately saving a partially paid bill cannot race the ledger read.
   useEffect(() => {
@@ -116,7 +131,9 @@ export function BillAddCustomer(props: Props) {
     else props.select(person);
   }, [createdId, props]);
   const submit = async () => {
-    if (writing.current || busy || !current() || !name.trim() || duplicate) return;
+    if (writing.current || busy || !current() || latest.current !== props || awaitingMatch) return;
+    if (existing) return reuse(existing);
+    if (!name.trim() || duplicate) return;
     if (phone.trim() && !normalized) return setError(t("personAdd.phone.invalid"));
     Keyboard.dismiss();
     writing.current = true;
@@ -132,11 +149,11 @@ export function BillAddCustomer(props: Props) {
         );
       const { firstName, lastName } = splitName(name);
       const result = await createPerson(firstName, lastName, phone.trim() || null, country);
-      if (!live.current) return;
+      if (!current()) return;
       if (result.ok) {
         setCreatedId(result.id);
-      } else if (result.error === "phone_conflict") {
-        setError(t("personAdd.phone.conflict", { name: result.existing.name }));
+      } else if (result.error === "phone_conflict" && normalized) {
+        setConflict({ phone: normalized, name: result.existing.name });
       } else {
         setError(
           t(
@@ -206,6 +223,7 @@ export function BillAddCustomer(props: Props) {
               value={phone}
               onChangeText={(value) => {
                 setPhone(value);
+                setConflict(undefined);
                 setError("");
               }}
             />
@@ -220,13 +238,9 @@ export function BillAddCustomer(props: Props) {
                 <Pressable
                   key={customer.id}
                   accessibilityRole="button"
-                  disabled={locked || busy}
+                  disabled={locked || busy || !props.allowed}
                   style={[s.match, rowDir(rtl)]}
-                  onPress={() => {
-                    if (!current() || busy || writing.current || locked) return;
-                    Keyboard.dismiss();
-                    props.select(customer);
-                  }}
+                  onPress={() => reuse(customer)}
                 >
                   <View style={s.grow}>
                     <Text style={[s.label, dir]}>{bidiIsolate(customer.name)}</Text>
@@ -246,16 +260,21 @@ export function BillAddCustomer(props: Props) {
             })}
           </View>
         )}
-        {(!props.allowed || !!error) && (
+        {(!props.allowed || !!message) && (
           <Text accessibilityLiveRegion="polite" style={[s.error, dir]}>
-            {props.allowed ? error : t("entry.roleDenied")}
+            {props.allowed ? message : t("entry.roleDenied")}
           </Text>
         )}
         <Button
           fullWidth
-          label={matches?.kind === "name" ? c.another : c.add}
+          label={duplicate ? t("peopleSearch.existingContact") : matches ? c.another : c.add}
           loading={busy}
-          disabled={busy || !props.allowed || !name.trim() || duplicate}
+          disabled={
+            busy ||
+            !props.allowed ||
+            awaitingMatch ||
+            (duplicate ? !existing || (props.due && existing.shared) : !name.trim())
+          }
           onPress={submit}
         />
       </SheetScrollView>
@@ -264,6 +283,7 @@ export function BillAddCustomer(props: Props) {
         selectedCode={country}
         onSelect={(next) => {
           setCountry(next);
+          setConflict(undefined);
           setPicking(false);
           setError("");
         }}
