@@ -91,7 +91,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  color: #4b5e52;
+  color: #525252;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -116,7 +116,7 @@
   flex: 1;
   height: 1px;
   margin-inline: 6px;
-  background: #dfe6e1;
+  background: #e5e5e5;
 }
 
 .balance-overview > .balance-overview-net > bdi {
@@ -136,20 +136,20 @@
   width: fit-content;
   padding: 5px 1px;
   border-radius: 3px;
-  color: #4b5e52;
+  color: #525252;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .balance-overview-currencies > summary:hover {
-  color: #213c2b;
+  color: #171717;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
 .balance-overview-currencies > summary:focus-visible {
-  outline: 2px solid #3e6149;
+  outline: 2px solid #525252;
   outline-offset: 2px;
 }
 
@@ -160,18 +160,18 @@
 }
 
 .balance-overview-scroll:focus-visible {
-  outline: 2px solid #3e6149;
+  outline: 2px solid #525252;
   outline-offset: 2px;
 }
 
 .balance-overview-scroll table {
   width: 100%;
-  border: 1px solid #dfe6e1;
+  border: 1px solid #e5e5e5;
   border-radius: 10px;
   border-collapse: separate;
   border-spacing: 0;
   background: #fff;
-  color: #28352d;
+  color: #262626;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -192,7 +192,7 @@
 }
 
 .balance-overview-currencies tbody tr > * {
-  border-block-start: 1px solid #e9eeeb;
+  border-block-start: 1px solid #ebebeb;
 }
 
 .balance-overview-currencies tbody td:nth-child(2),

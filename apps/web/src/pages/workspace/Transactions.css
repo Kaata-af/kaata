@@ -66,11 +66,11 @@
 }
 
 .transaction-totals [data-side="net"] {
-  --balance-ink: #19221d;
-  --balance-chip: #f7f8f7;
-  --balance-line: #e1e6e2;
-  --balance-glow: #ebefed;
-  --balance-base: #fafbfa;
+  --balance-ink: #171717;
+  --balance-chip: #f5f5f5;
+  --balance-line: #e5e5e5;
+  --balance-glow: #ebebeb;
+  --balance-base: #fafafa;
 }
 
 .transaction-list {

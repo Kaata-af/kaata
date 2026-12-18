@@ -1,17 +1,15 @@
 .web-profile-card {
   margin-bottom: 20px;
   padding: 22px;
-  border-color: #dbe5de;
+  border-color: #dedede;
   border-radius: 16px;
-  background: linear-gradient(120deg, #f1f7f2eb, #ffffffdf 65%, #faf1f3c9);
+  background: #fafafa;
   backdrop-filter: blur(18px);
 }
 .web-profile-setup {
   min-height: 100dvh;
-  color: #20372d;
-  background: radial-gradient(ellipse at 7% 20%, #d4e6da9c, transparent 50%),
-    radial-gradient(ellipse at 90% 70%, #f0d8dd82, transparent 48%),
-    linear-gradient(145deg, #f9fbf8, #f1f5f0 60%, #f9f3f3);
+  color: #262626;
+  background: #fafafa;
 }
 .web-profile-setup-header {
   display: flex;
@@ -48,7 +46,7 @@
 }
 .web-profile-setup-eyebrow {
   margin-bottom: 12px;
-  color: #657568;
+  color: #646464;
   font-size: 12px;
   font-weight: 600;
 }
@@ -62,20 +60,20 @@
   margin-top: 14px;
   font-size: 14px;
   line-height: 1.9;
-  color: #52675a;
+  color: #646464;
 }
 .web-profile-setup-card {
   margin-bottom: 20px;
   padding: 28px;
   border-color: #ffffffed;
   box-shadow:
-    0 20px 70px -36px #20372d4d,
+    0 20px 70px -36px #2626264d,
     inset 0 1px 0 #fff;
 }
 .web-profile-setup-note {
   font-size: 12px;
   line-height: 1.9;
-  color: #657568;
+  color: #646464;
   text-align: center;
 }
 .web-profile-setup-card .web-profile-fields {
@@ -95,14 +93,14 @@
   font-size: 17px;
   font-weight: 600;
   line-height: 1.5;
-  color: #20362b;
+  color: #262626;
 }
 .web-profile-intro,
 .web-profile-load {
   margin-top: 8px;
   font-size: 13px;
   line-height: 1.8;
-  color: #52675a;
+  color: #646464;
 }
 .web-profile-load button {
   margin-top: 12px;
@@ -120,7 +118,7 @@
   display: block;
   margin-bottom: 8px;
   font-size: 12px;
-  color: #20362b;
+  color: #262626;
 }
 .web-profile-fields input {
   min-height: 42px;
@@ -131,7 +129,7 @@
   margin-top: 8px;
   font-size: 11px;
   line-height: 1.8;
-  color: #657568;
+  color: #646464;
 }
 .web-profile-error {
   margin-top: 16px;
@@ -152,7 +150,7 @@
 .web-profile-discovery {
   margin-top: 22px;
   padding-top: 14px;
-  border-top: 1px solid #dbe5de;
+  border-top: 1px solid #dedede;
 }
 .web-profile-discovery-row {
   display: flex;
@@ -162,7 +160,7 @@
   min-height: 44px;
 }
 .web-profile-discovery-row h3 {
-  color: #20362b;
+  color: #262626;
   font-size: 13px;
   font-weight: 600;
 }
@@ -176,7 +174,7 @@
   border-radius: 8px;
 }
 .web-profile-discovery-switch:focus-visible {
-  outline: 2px solid #20372d;
+  outline: 2px solid #262626;
   outline-offset: 2px;
 }
 .web-profile-discovery-switch:disabled {
@@ -187,7 +185,7 @@
   width: 44px;
   padding: 3px;
   border-radius: 20px;
-  background: #819087;
+  background: #737373;
   transition: background 120ms;
 }
 .web-profile-discovery-track > span {
@@ -198,7 +196,7 @@
   background: #fff;
 }
 .web-profile-discovery-switch[aria-checked="true"] .web-profile-discovery-track {
-  background: #20372d;
+  background: #262626;
 }
 .web-profile-discovery-switch[aria-checked="true"] .web-profile-discovery-track > span {
   margin-inline-start: auto;

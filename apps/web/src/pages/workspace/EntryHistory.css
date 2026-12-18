@@ -1,7 +1,7 @@
 .entry-history {
-  --history-border: #e4e8e5;
-  --history-ink: #202622;
-  --history-muted: #5e6862;
+  --history-border: #e5e5e5;
+  --history-ink: #262626;
+  --history-muted: #646464;
   --history-inset: 16px;
   min-width: 0;
   container: entry-history / inline-size;
@@ -38,7 +38,7 @@
   margin-bottom: 14px;
   border: 1px solid var(--history-border);
   border-radius: 9px;
-  background: #f8faf8;
+  background: #fafafa;
 }
 .entry-history-summary > summary,
 .entry-history-settled > summary {
@@ -49,7 +49,7 @@
   cursor: pointer;
 }
 .entry-history :is(.entry-history-summary, .entry-history-settled) > summary:focus-visible {
-  outline: 2px solid #315742;
+  outline: 2px solid #404040;
   outline-offset: -3px;
   border-radius: 8px;
 }
@@ -113,7 +113,7 @@
   min-width: 0;
   min-height: 42px;
   height: auto;
-  border: 1px solid #d8dfda;
+  border: 1px solid #dedede;
   border-radius: 9px;
   padding: 10px;
   box-shadow: none;
@@ -189,7 +189,7 @@
 }
 .entry-history-direction.is-received {
   background: var(--workspace-received-surface, #e4eee6);
-  color: var(--workspace-received-ink, #3e6149);
+  color: var(--workspace-received-ink, #0a5a46);
 }
 .entry-history-description,
 .entry-history-end {
@@ -211,7 +211,7 @@
 .entry-history-description p,
 .entry-transfer summary {
   margin-top: 5px;
-  color: #434d47;
+  color: #404040;
   font-size: 13px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -232,8 +232,8 @@
 .entry-history-tags span {
   padding: 2px 7px;
   border-radius: 5px;
-  background: #eef1ef;
-  color: #4a554d;
+  background: #f0f0f0;
+  color: #525252;
   font-size: 11px;
 }
 .entry-history-tags .is-disputed {
@@ -274,7 +274,7 @@
   color: var(--history-muted);
 }
 .entry-history .entry-history-controls button:hover {
-  background: #eef2ef;
+  background: #f0f0f0;
   color: var(--history-ink);
 }
 .entry-history-controls svg {

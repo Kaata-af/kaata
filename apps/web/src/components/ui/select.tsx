@@ -31,7 +31,7 @@ const SelectTrigger = React.forwardRef<
     ref={ref}
     data-slot="select-trigger"
     className={cn(
-      "inline-flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-white/70 px-3 py-2 text-start text-sm shadow-sm backdrop-blur-xl transition-colors data-[placeholder]:text-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3e6149]/50 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>[data-slot=select-value]]:min-w-0 [&>[data-slot=select-value]]:truncate",
+      "inline-flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-white px-3 py-2 text-start text-sm shadow-sm transition-colors data-[placeholder]:text-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800/50 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>[data-slot=select-value]]:min-w-0 [&>[data-slot=select-value]]:truncate",
       className,
     )}
     {...props}
@@ -88,7 +88,7 @@ const SelectContent = React.forwardRef<
       sideOffset={5}
       collisionPadding={8}
       className={cn(
-        "relative z-[200] max-h-[min(20rem,var(--radix-select-content-available-height))] min-w-[8rem] max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl border border-[#dbe5de] bg-white/95 text-[#20362b] shadow-[0_12px_36px_-8px_rgba(32,54,43,0.2)] backdrop-blur-xl",
+        "relative z-[200] max-h-[min(20rem,var(--radix-select-content-available-height))] min-w-[8rem] max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-900 shadow-[0_12px_36px_-8px_rgba(0,0,0,0.2)]",
         className,
       )}
       {...props}
@@ -128,12 +128,12 @@ const SelectItem = React.forwardRef<
     ref={ref}
     data-slot="select-item"
     className={cn(
-      "relative flex w-full cursor-default select-none items-center rounded-lg py-2 ps-8 pe-3 text-start text-sm !outline-none focus:bg-[#edf4ef] focus:text-[#294b35] data-[state=checked]:font-medium data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+      "relative flex w-full cursor-default select-none items-center rounded-lg py-2 ps-8 pe-3 text-start text-sm !outline-none focus:bg-neutral-100 focus:text-neutral-900 data-[state=checked]:font-medium data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
       className,
     )}
     {...props}
   >
-    <span className="absolute start-2 flex h-4 w-4 items-center justify-center text-[#3e6149]">
+    <span className="absolute start-2 flex h-4 w-4 items-center justify-center text-neutral-800">
       <SelectPrimitive.ItemIndicator>
         <svg
           aria-hidden="true"

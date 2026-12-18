@@ -542,7 +542,7 @@ function HomeScreen(props: { rows: Row[]; toast?: { title: string; sub: string }
   );
 }
 
-function useSampleRows(): Row[] {
+export function useSampleRows(): Row[] {
   const { t } = useI18n();
   return [
     {

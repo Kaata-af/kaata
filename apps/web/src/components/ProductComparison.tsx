@@ -17,7 +17,7 @@ function StatusIcon({ status }: { status: ComparisonStatus }) {
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
-      className={`h-[18px] w-[18px] shrink-0 sm:h-5 sm:w-5 ${status === "yes" ? "text-[#0C745A]" : status === "no" ? "text-[#A3203A]" : "text-neutral-400"}`}
+      className={`h-[18px] w-[18px] shrink-0 sm:h-5 sm:w-5 ${status === "yes" ? "text-neutral-900" : status === "no" ? "text-neutral-500" : "text-neutral-400"}`}
     >
       <path
         d={
@@ -91,7 +91,7 @@ export function ProductComparison() {
                   <th
                     key={brand.id}
                     scope="col"
-                    className={`border-b border-neutral-200 px-0.5 py-4 align-middle text-[11px] font-semibold leading-tight text-neutral-900 sm:px-2 sm:text-xs md:text-[13px] lg:text-[15px] ${brand.id === "kaata" ? "bg-[#F6F9F7]" : "bg-neutral-50/60"}`}
+                    className={`border-b border-neutral-200 px-0.5 py-4 align-middle text-[11px] font-semibold leading-tight text-neutral-900 sm:px-2 sm:text-xs md:text-[13px] lg:text-[15px] ${brand.id === "kaata" ? "bg-neutral-100" : "bg-neutral-50/60"}`}
                   >
                     <a
                       href={brand.url}
@@ -127,7 +127,7 @@ export function ProductComparison() {
                   {COMPARISON_BRANDS.map((brand) => (
                     <td
                       key={brand.id}
-                      className={`border-b border-neutral-100 px-1 py-3 align-middle sm:px-2 sm:py-5 ${brand.id === "kaata" ? "bg-[#F6F9F7]" : "bg-white"}`}
+                      className={`border-b border-neutral-100 px-1 py-3 align-middle sm:px-2 sm:py-5 ${brand.id === "kaata" ? "bg-neutral-100" : "bg-white"}`}
                     >
                       <FeatureCell status={row.cells[brand.id].status} />
                     </td>

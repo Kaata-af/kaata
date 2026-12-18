@@ -1,13 +1,13 @@
 .workspace,
 .workspace-dialog {
-  /* Mirrored from src/theme.ts and the mobile app's surface/action roles. */
-  --workspace-balance-surface: #f6f9f7;
-  --workspace-balance-border: #dbe4df;
+  /* Neutral controls with direction colors reserved for ledger entries. */
+  --workspace-balance-surface: #f5f5f5;
+  --workspace-balance-border: #dedede;
   --workspace-gave-surface: #f8eaec;
   --workspace-gave-ink: #a3203a;
   --workspace-gave-border: #f1dade;
   --workspace-received-surface: #e4eee6;
-  --workspace-received-ink: #3e6149;
+  --workspace-received-ink: #0a5a46;
   --workspace-received-border: #cddfd1;
 }
 .workspace button,
@@ -38,11 +38,11 @@
   flex-shrink: 0;
   width: 36px;
   height: 36px;
-  border: 1px solid #dce6df;
+  border: 1px solid #dedede;
   border-radius: 50%;
-  background: linear-gradient(145deg, #f1f6f2, #e5eee7);
+  background: #fafafa;
   font-weight: 600;
-  color: #3e6149;
+  color: #525252;
   font-size: 14px;
 }
 .workspace-avatar.large {
@@ -56,12 +56,12 @@
   align-items: center;
   gap: 7px;
   min-height: 38px;
-  border: 1px solid #dce4de;
+  border: 1px solid #dedede;
   border-radius: 9px;
   background: #ffffffeb;
   padding: 9px 13px;
-  color: #405449;
-  box-shadow: 0 1px 2px #233a2c08;
+  color: #525252;
+  box-shadow: 0 1px 2px #26262608;
   font-size: 12px !important;
   font-weight: 500 !important;
   line-height: 1.4;
@@ -71,8 +71,8 @@
     box-shadow 0.18s;
 }
 .workspace-button:hover:not(:disabled) {
-  background: #f3f7f4;
-  border-color: #bacfc0;
+  background: #f5f5f5;
+  border-color: #bebebe;
 }
 .workspace-button svg {
   width: 15px;
@@ -109,18 +109,18 @@
   background: var(--workspace-received-border);
 }
 .workspace-button.workspace-whatsapp {
-  color: #176b4f;
-  background: #edf6ef;
-  border-color: #cfe4d4;
+  color: #404040;
+  background: #f0f0f0;
+  border-color: #d4d4d4;
 }
 .workspace-button.workspace-whatsapp:hover:not(:disabled) {
-  background: #e2f0e6;
-  border-color: #b5d5be;
+  background: #e5e5e5;
+  border-color: #bebebe;
 }
 .workspace-button.workspace-whatsapp:disabled {
-  color: #74877a;
-  background: #f3f6f3;
-  border-color: #dce4de;
+  color: #737373;
+  background: #f5f5f5;
+  border-color: #dedede;
   cursor: not-allowed;
 }
 .workspace-button.danger {
@@ -146,8 +146,8 @@
   flex-shrink: 0;
 }
 .workspace-icon-button:hover:not(:disabled) {
-  background: #eaf1ec;
-  color: #31563d;
+  background: #ebebeb;
+  color: #404040;
 }
 .workspace-icon-button svg {
   width: 16px;
@@ -180,10 +180,10 @@
 .workspace-group-label {
   max-width: 100%;
   padding: 4px 8px;
-  border: 1px solid #dce8df;
+  border: 1px solid #dedede;
   border-radius: 12px;
-  background: #edf5ef;
-  color: #34503c;
+  background: #f0f0f0;
+  color: #404040;
   font-size: 11px;
   overflow-wrap: anywhere;
 }
@@ -221,10 +221,10 @@
   min-height: 420px;
   margin: 0;
   padding: 64px 28px;
-  border: 1px solid #dfe7e1;
+  border: 1px solid #e5e5e5;
   border-radius: 18px;
   background: #ffffffc9;
-  box-shadow: 0 12px 40px #2d493508;
+  box-shadow: 0 12px 40px #40404008;
 }
 .workspace-main > .workspace-empty p {
   max-width: 360px;
@@ -235,11 +235,11 @@
   justify-content: center;
   width: 56px;
   height: 56px;
-  border: 1px solid #dce7df;
+  border: 1px solid #dedede;
   border-radius: 17px;
-  color: #5a7b63;
-  background: linear-gradient(145deg, #ffffff, #eaf2ec);
-  box-shadow: 0 5px 18px #3e614908;
+  color: #646464;
+  background: #fafafa;
+  box-shadow: 0 5px 18px #52525208;
   margin-bottom: 21px;
 }
 .workspace-empty-icon svg {
@@ -279,7 +279,7 @@
   width: 18px;
   height: 18px;
   border: 2px solid #e5e5e5;
-  border-top-color: #3e6149;
+  border-top-color: #525252;
   border-radius: 50%;
   animation: workspace-spin 1s linear infinite;
 }
@@ -290,21 +290,19 @@
 }
 .workspace-dialog {
   border: 1px solid #ffffff;
-  border-radius: 20px;
+  border-radius: 14px;
   width: min(460px, calc(100vw - 32px));
   padding: 26px;
-  color: #20362b;
-  background: #ffffffed;
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
+  color: #262626;
+  background: #fff;
   max-height: calc(100dvh - 40px);
   overflow-y: auto;
   box-shadow:
-    0 24px 80px #18352326,
-    0 2px 8px #1835230d;
+    0 24px 80px #26262626,
+    0 2px 8px #2626260d;
 }
 .workspace-dialog::backdrop {
-  background: #16332252;
+  background: #26262652;
   backdrop-filter: blur(7px);
   -webkit-backdrop-filter: blur(7px);
 }
@@ -334,7 +332,7 @@
 .workspace-dialog label > input,
 .workspace-dialog label > [data-slot="select-trigger"],
 .workspace-dialog label > textarea {
-  border: 1px solid #d7e1da;
+  border: 1px solid #dedede;
   padding: 10px 12px;
   border-radius: 9px;
   width: 100%;
@@ -416,9 +414,9 @@
 .workspace-person-note {
   margin: 0 24px 18px;
   padding: 16px;
-  border: 1px solid #e1e8e3;
+  border: 1px solid #e5e5e5;
   border-radius: 12px;
-  background: #f7faf8;
+  background: #fafafa;
 }
 .workspace-note-heading {
   display: flex;
@@ -479,12 +477,12 @@
   font-size: 12px;
   text-decoration: underline;
   text-underline-offset: 3px;
-  color: #3e6149;
+  color: #525252;
 }
 
 .workspace :is(button, select, input, textarea):focus-visible,
 .workspace-dialog :is(button, select, input, textarea):focus-visible {
-  outline: 3px solid #3e614938;
+  outline: 3px solid #52525238;
   outline-offset: 3px;
 }
 .workspace-note-history {

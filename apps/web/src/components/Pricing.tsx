@@ -36,7 +36,7 @@ export function Pricing() {
         </div>
 
         <div className="mt-10 grid gap-5 lg:grid-cols-2">
-          <div className="flex min-w-0 flex-col rounded-2xl border border-surface-balance-border bg-surface-balance p-6 sm:p-8">
+          <div className="flex min-w-0 flex-col rounded-2xl border border-neutral-200 bg-neutral-50 p-6 sm:p-8">
             <span className="w-fit rounded-full bg-white/70 px-3 py-1 text-xs font-semibold text-brand-primary">
               {t("pricing.free.badge")}
             </span>
@@ -138,7 +138,7 @@ export function Pricing() {
           </div>
         </div>
 
-        <div className="mt-6 rounded-2xl border border-surface-balance-border px-6 py-5 sm:px-8">
+        <div className="mt-6 rounded-2xl border border-neutral-200 px-6 py-5 sm:px-8">
           <p className="text-base font-semibold text-brand-primary">
             {t("pricing.reassurance.title")}
           </p>

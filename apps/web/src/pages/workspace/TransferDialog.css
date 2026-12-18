@@ -41,7 +41,7 @@
 }
 .transfer-account small,
 .transfer-customers small {
-  color: #596c61;
+  color: #646464;
   text-align: match-parent;
 }
 .transfer-account [data-slot="select-trigger"] {

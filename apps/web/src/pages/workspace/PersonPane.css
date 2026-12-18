@@ -73,13 +73,13 @@
   padding: 11px 14px;
   border: 1px solid var(--workspace-line);
   border-radius: 11px;
-  background: #f7f9f7;
+  background: #fafafa;
 }
 
 .person-balance.collect {
   color: #0a5a46;
-  background: #edf6f0;
-  border-color: #d9e8de;
+  background: #f0f0f0;
+  border-color: #dedede;
 }
 
 .person-balance.pay {
@@ -164,7 +164,7 @@
 }
 
 .person-details > summary:hover {
-  background: #f5f8f5;
+  background: #f5f5f5;
 }
 
 .person-details > summary svg {

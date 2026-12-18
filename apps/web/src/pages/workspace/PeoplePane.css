@@ -1,18 +1,18 @@
 .people-pane {
   min-width: 0;
   align-self: start;
-  border: 1px solid #dfe6e1;
-  border-radius: 18px;
+  border: 1px solid #e5e5e5;
+  border-radius: var(--workspace-pane-radius);
   background: #fff;
-  color: #202823;
-  box-shadow: 0 9px 30px -23px #263b2e40;
+  color: #262626;
+  box-shadow: 0 9px 30px -23px #26262640;
 }
 
 .people-pane-controls {
   display: grid;
   gap: 10px;
   padding: 16px;
-  border-bottom: 1px solid #e9eeeb;
+  border-bottom: 1px solid #ebebeb;
 }
 
 .people-pane-heading {
@@ -33,8 +33,8 @@
   min-width: 25px;
   padding: 3px 7px;
   border-radius: 999px;
-  background: #f0f3f1;
-  color: #526359;
+  background: #f0f0f0;
+  color: #525252;
   text-align: center;
   font-size: 11px;
   font-weight: 650;
@@ -47,15 +47,15 @@
   align-items: center;
   gap: 9px;
   padding-inline: 11px;
-  border: 1px solid #dbe4dd;
+  border: 1px solid #dedede;
   border-radius: 9px;
-  background: #fafcfb;
-  color: #5e7064;
+  background: #fafafa;
+  color: #646464;
 }
 
 .people-pane-search:focus-within {
-  border-color: #5a7867;
-  outline: 2px solid #cfe2d6;
+  border-color: #646464;
+  outline: 2px solid #d4d4d4;
   outline-offset: 1px;
 }
 
@@ -70,13 +70,13 @@
   min-width: 0;
   min-height: 40px;
   background: transparent;
-  color: #202823;
+  color: #262626;
   outline: none;
   font-size: 13px;
 }
 
 .people-pane-search > input::placeholder {
-  color: #5e7064;
+  color: #646464;
 }
 
 .people-pane-filters {
@@ -85,7 +85,7 @@
   gap: 3px;
   padding: 3px;
   border-radius: 9px;
-  background: #f1f4f2;
+  background: #f0f0f0;
 }
 
 .people-pane .people-pane-filters > button {
@@ -94,7 +94,7 @@
   border: 1px solid transparent;
   border-radius: 6px;
   padding: 4px 2px;
-  color: #526359;
+  color: #525252;
   font-size: 11px;
   font-weight: 550;
   line-height: 1.45;
@@ -102,16 +102,16 @@
 }
 
 .people-pane-filters > button:hover {
-  background: #e7ede9;
-  color: #22382a;
+  background: #ebebeb;
+  color: #262626;
 }
 
 .people-pane .people-pane-filters > button[aria-pressed="true"] {
-  border-color: #dce5de;
+  border-color: #dedede;
   background: #fff;
-  color: #213429;
+  color: #262626;
   font-weight: 650;
-  box-shadow: 0 1px 2px #23372a0b;
+  box-shadow: 0 1px 2px #2626260b;
 }
 
 .people-pane-selects {
@@ -124,18 +124,18 @@
   width: 100%;
   min-height: 36px;
   height: auto;
-  border-color: #dce5de;
+  border-color: #dedede;
   border-radius: 8px;
   padding: 6px 9px;
   background: #fff;
-  color: #45564b;
+  color: #525252;
   font-size: 12px;
   box-shadow: none;
   backdrop-filter: none;
 }
 
 .people-pane-selects [data-slot="select-trigger"]:hover {
-  background: #f7faf8;
+  background: #fafafa;
 }
 
 .people-pane-tools {
@@ -147,17 +147,17 @@
 
 .people-pane .people-pane-tools > button {
   min-height: 27px;
-  color: #526359;
+  color: #525252;
   font-size: 11px;
   font-weight: 550;
   text-align: start;
   text-decoration: underline;
-  text-decoration-color: #94a399;
+  text-decoration-color: #a3a3a3;
   text-underline-offset: 3px;
 }
 
 .people-pane-tools > button:hover {
-  color: #1d3c2b;
+  color: #262626;
   text-decoration-color: currentColor;
 }
 
@@ -167,7 +167,7 @@
   margin: 0;
   padding: 5px 7px 7px;
   list-style: none;
-  scrollbar-color: #cdd9d0 transparent;
+  scrollbar-color: #d4d4d4 transparent;
 }
 
 .people-pane-list > li + li {
@@ -188,18 +188,18 @@
 }
 
 .people-pane-row:hover {
-  background: #f6f9f7;
+  background: #f5f5f5;
 }
 
 .people-pane-row[aria-pressed="true"] {
-  border-color: #cbdfd1;
-  background: #edf6ef;
+  border-color: #d4d4d4;
+  background: #f0f0f0;
 }
 
 .people-pane-row:focus-visible,
 .people-pane-tools > button:focus-visible,
 .people-pane-filters > button:focus-visible {
-  outline: 2px solid #3e6149;
+  outline: 2px solid #525252;
   outline-offset: -2px;
 }
 
@@ -208,10 +208,10 @@
   width: 33px;
   height: 33px;
   place-items: center;
-  border: 1px solid #e4ebe6;
+  border: 1px solid #e5e5e5;
   border-radius: 50%;
-  background: #f0f4f1;
-  color: #425a4a;
+  background: #f0f0f0;
+  color: #525252;
   font-size: 13px;
   font-weight: 650;
 }
@@ -231,7 +231,7 @@
 
 .people-pane-identity > small,
 .people-pane-balance > span {
-  color: #5e7064;
+  color: #646464;
   font-size: 10px;
   font-weight: 500;
 }
@@ -284,7 +284,7 @@
 }
 
 .people-pane-empty > span {
-  color: #5e7064;
+  color: #646464;
   font-size: 12px;
   line-height: 1.65;
 }

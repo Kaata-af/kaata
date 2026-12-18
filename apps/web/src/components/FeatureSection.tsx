@@ -9,13 +9,7 @@ export function FeatureSection(props: {
   mockup: ReactNode;
   reverse?: boolean;
   wide?: boolean;
-  tone?: "sage" | "rose" | "glass";
 }) {
-  const tone = {
-    sage: "bg-entry-received-bg/40 border-entry-received-coin",
-    rose: "bg-entry-gave-bg/40 border-entry-gave-coin",
-    glass: "bg-surface-balance border-surface-balance-border",
-  }[props.tone ?? "glass"];
   return (
     <section className="px-6 py-20 md:py-28 max-w-6xl mx-auto">
       <div
@@ -25,7 +19,7 @@ export function FeatureSection(props: {
           <p className="text-[11px] font-semibold tracking-wider uppercase text-neutral-500 mb-4">
             {props.eyebrow}
           </p>
-          <h2 className="text-3xl md:text-5xl font-bold tracking-tight leading-tight text-neutral-900">
+          <h2 className="text-3xl md:text-4xl font-semibold ltr:tracking-tight leading-tight text-neutral-900">
             {props.title}
           </h2>
           <p
@@ -63,7 +57,7 @@ export function FeatureSection(props: {
           ) : null}
         </div>
         <Card
-          className={`min-w-0 flex justify-center rounded-[2rem] py-10 sm:px-6 md:py-12 shadow-none ${tone} ${!props.wide && props.reverse ? "md:order-1" : ""}`}
+          className={`min-w-0 flex justify-center rounded-2xl py-10 sm:px-6 md:py-12 shadow-none border-neutral-200 bg-neutral-50 ${!props.wide && props.reverse ? "md:order-1" : ""}`}
         >
           {props.mockup}
         </Card>

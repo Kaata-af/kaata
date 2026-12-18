@@ -28,21 +28,21 @@ export function SiteHeader() {
     >
       {/* Flex on mobile (logo + actions hug the edges), grid on desktop so
           the nav stays perfectly centered between the two. */}
-      <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex md:grid md:grid-cols-[1fr_auto_1fr] items-center justify-between">
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex lg:grid lg:grid-cols-[1fr_auto_1fr] items-center justify-between">
         {/* Logo */}
         <Link to="/" className="flex items-center gap-1.5 sm:gap-2 md:justify-self-start">
           <BrandLogo />
           {/* Persian wordmark (کاتا.) drops tracking-tight — negative
               letter-spacing breaks Arabic-script joining. */}
           <span
-            className={`text-sm sm:text-base font-bold text-brand-primary ${lang !== "en" ? "" : "tracking-tight"}`}
+            className={`text-base sm:text-xl font-semibold text-brand-primary ${lang !== "en" ? "" : "tracking-tight"}`}
           >
             {t("brand.wordmark")}
           </span>
         </Link>
 
         {/* Center nav (desktop only) */}
-        <nav className="hidden md:flex md:justify-self-center items-center gap-7 text-[13px]">
+        <nav className="hidden lg:flex lg:justify-self-center items-center gap-7 text-[13px]">
           <Link
             to="/#product"
             className="text-neutral-600 hover:text-neutral-900 font-medium transition-colors"
@@ -86,7 +86,7 @@ export function SiteHeader() {
             ]}
           />
 
-          <Button asChild variant="brand" size="sm" className="px-2 text-xs sm:px-3 sm:text-[13px]">
+          <Button asChild variant="brand" size="sm" className="h-9 rounded-full px-3 text-xs sm:px-4 sm:text-[13px]">
             {store ? (
               <a
                 href={campaignStoreHref(store)}

@@ -26,7 +26,7 @@
 .inventory-archive small,
 .stock-picker small {
   font-size: 13px;
-  color: var(--workspace-muted, #5b6960);
+  color: var(--workspace-muted, #646464);
 }
 .inventory-summary {
   display: grid;
@@ -34,32 +34,22 @@
   gap: 10px;
 }
 .inventory-summary button {
-  --tint: #ebeeec;
   display: flex;
   flex-wrap: wrap;
   gap: 5px 12px;
   justify-content: space-between;
   align-items: center;
   text-align: start;
-  background: radial-gradient(ellipse at 10% 120%, var(--tint), transparent 78%), #fff;
+  background: #fff;
   border: 1px solid var(--workspace-line);
   border-radius: 15px;
   padding: 14px 16px;
   font-size: 13px;
   min-height: 72px;
 }
-.inventory-summary button[data-filter="active"] {
-  --tint: #d0f4e3;
-}
-.inventory-summary button[data-filter="low"] {
-  --tint: #ffefcc;
-}
-.inventory-summary button[data-filter="out"] {
-  --tint: #ffe1e1;
-}
 .inventory-summary button[aria-pressed="true"] {
-  border-color: #23392d;
-  box-shadow: inset 0 0 0 1px #23392d;
+  border-color: #262626;
+  box-shadow: inset 0 0 0 1px #262626;
 }
 .inventory-summary strong {
   font-size: 21px;
@@ -69,7 +59,7 @@
 .inventory-search,
 .shared-entry-form .stock-picker input {
   background: white;
-  border: 1px solid var(--workspace-line, #d7e1da);
+  border: 1px solid var(--workspace-line, #dedede);
   border-radius: 9px;
   min-height: 38px;
   padding: 8px 10px;
@@ -109,12 +99,12 @@
 .inventory-balance span {
   border-radius: 9px;
   padding: 2px 7px;
-  background: #e7f6ed;
-  color: #105a3d;
+  background: #f0f0f0;
+  color: #404040;
   font-size: 11px;
 }
 .inventory-balance[data-state="archived"] span {
-  background: #eff1f0;
+  background: #f0f0f0;
   color: var(--workspace-muted);
 }
 .inventory-balance[data-state="low"] span {
@@ -143,7 +133,7 @@
 .inventory-current,
 .inventory-result {
   padding: 12px;
-  background: #ecf7f1;
+  background: #f0f0f0;
   border-radius: 10px;
   font-size: 13px;
   overflow-wrap: anywhere;
@@ -168,7 +158,7 @@
   color: #962437;
 }
 .inventory-history li > strong[data-in="true"] {
-  color: #105a3d;
+  color: #404040;
 }
 .inventory-history time {
   display: block;
@@ -194,7 +184,7 @@
 .inventory-dialog .inventory-check input {
   width: 16px;
   height: 16px;
-  accent-color: #15251a;
+  accent-color: #171717;
 }
 .inventory-archive small {
   display: block;
@@ -213,10 +203,10 @@
 }
 .stock-line,
 .stock-options {
-  border: 1px solid var(--workspace-line, #d7e1da);
+  border: 1px solid var(--workspace-line, #dedede);
   border-radius: 12px;
   padding: 10px;
-  background: #f8faf9;
+  background: #fafafa;
 }
 .stock-line-heading {
   font-size: 13px;
@@ -237,7 +227,7 @@
   font-size: 13px;
 }
 .stock-options button:hover:not(:disabled) {
-  background: #e3f1e8;
+  background: #ebebeb;
 }
 .stock-picker input[aria-invalid="true"] {
   border-color: #c44758;

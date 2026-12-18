@@ -1,10 +1,10 @@
 .workspace {
-  --workspace-page: #f7f8f7;
+  --workspace-page: #fff;
   --workspace-card: #fff;
-  --workspace-line: #e1e6e2;
-  --workspace-ink: #19221d;
-  --workspace-muted: #54625a;
-  --workspace-pane-radius: 16px;
+  --workspace-line: #e5e5e5;
+  --workspace-ink: #171717;
+  --workspace-muted: #525252;
+  --workspace-pane-radius: 12px;
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
@@ -15,7 +15,7 @@
 }
 
 .workspace :is(a, summary):focus-visible {
-  outline: 2px solid #366a55;
+  outline: 2px solid #525252;
   outline-offset: 2px;
 }
 
@@ -30,7 +30,7 @@
   gap: 22px;
   padding: 23px 14px 14px;
   border-inline-end: 1px solid var(--workspace-line);
-  background: #fff;
+  background: #fafafa;
 }
 
 .workspace-brand {
@@ -39,7 +39,7 @@
   gap: 9px;
   padding-inline: 6px;
   width: fit-content;
-  font-size: 26px;
+  font-size: 22px;
   font-weight: 750;
   letter-spacing: -0.045em;
   line-height: 1;
@@ -65,9 +65,9 @@
 .workspace-book-select {
   width: 100%;
   min-width: 0;
-  height: 42px;
+  height: 38px;
   border: 1px solid var(--workspace-line);
-  background: #f8faf8;
+  background: #fff;
   color: var(--workspace-ink);
   box-shadow: none;
   font-size: 13px !important;
@@ -104,7 +104,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  min-height: 42px;
+  min-height: 38px;
   padding: 8px 9px;
   border-radius: 9px;
   font-weight: 550;
@@ -113,9 +113,10 @@
 }
 
 .workspace-nav > .workspace-nav-current {
-  background: #e8f1eb;
-  color: #254a37;
-  font-weight: 650;
+  background: #fff;
+  color: var(--workspace-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px #0000000a, 0 0 0 1px var(--workspace-line);
 }
 
 .workspace-sidebar-disclosure {
@@ -172,7 +173,7 @@
     .workspace-sidebar-options > a,
     .workspace-sidebar-options > button
   ):hover:not(:disabled) {
-  background: #f0f4f1;
+  background: #f0f0f0;
 }
 
 .workspace-sidebar-footer {
@@ -259,7 +260,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 20px;
-  margin-block-end: 20px;
+  margin-block-end: 22px;
+  padding-block-end: 18px;
+  border-block-end: 1px solid var(--workspace-line);
 }
 
 .workspace-header > div:first-child {
@@ -267,8 +270,8 @@
 }
 
 .workspace-header h1 {
-  font-size: clamp(26px, 3vw, 36px);
-  font-weight: 680;
+  font-size: clamp(24px, 2.2vw, 30px);
+  font-weight: 600;
   line-height: 1.22;
   letter-spacing: -0.035em;
   overflow-wrap: anywhere;
@@ -282,7 +285,7 @@
 }
 
 .workspace-header-actions .workspace-button {
-  min-height: 42px;
+  min-height: 38px;
   padding-inline: 13px;
   font-size: 13px !important;
 }
@@ -399,7 +402,7 @@
     border: 1px solid var(--workspace-line);
     border-radius: 10px;
     background: white;
-    box-shadow: 0 8px 24px #16261c20;
+    box-shadow: 0 8px 24px #17171720;
   }
 
   .workspace-upgrade {

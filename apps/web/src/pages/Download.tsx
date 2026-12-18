@@ -17,7 +17,7 @@ export function Download() {
       <section data-download-hero className="px-4 pb-12 pt-12 sm:px-6 md:pb-16 md:pt-20">
         <div className="mx-auto max-w-4xl">
           <div className="mx-auto max-w-2xl text-center">
-            <span className="inline-flex rounded-full border border-surface-balance-border bg-surface-balance px-4 py-2 text-xs font-medium text-brand-primary">
+            <span className="inline-flex rounded-full border border-neutral-200 bg-neutral-50 px-4 py-2 text-xs font-medium text-brand-primary">
               {t("pricing.free.badge")}
             </span>
             <h1 className="mt-6 text-4xl font-bold leading-tight tracking-tight text-brand-primary md:text-6xl">
@@ -33,7 +33,7 @@ export function Download() {
               <div
                 key={platform}
                 data-download-platform={platform}
-                className={`flex min-w-0 flex-col rounded-2xl border p-6 sm:p-8 ${index === 0 ? "border-surface-balance-border bg-surface-balance" : "border-neutral-200 bg-white"}`}
+                className={`flex min-w-0 flex-col rounded-2xl border p-6 sm:p-8 ${index === 0 ? "border-neutral-200 bg-neutral-50" : "border-neutral-200 bg-white"}`}
               >
                 <h2 className="text-lg font-semibold text-neutral-900 sm:text-xl">
                   {t(`download.${platform}.title`)}
