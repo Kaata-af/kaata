@@ -2187,6 +2187,30 @@ export default function HomeScreen() {
 
   const accountReady = loaded && activeAccountId === getAccountIdSync();
   const ready = accountReady && activeVaultId === getActiveVaultIdSyncMaybe();
+  const dockAccess = useRef<{
+    vault: string | null;
+    account: string | null;
+    transactions: boolean;
+  } | null>(null);
+  const accessSettled = !fullBook || canAccessTransactions !== null;
+  const previousDock = dockAccess.current;
+  const sameDockScope =
+    previousDock?.vault === activeVaultId && previousDock.account === activeAccountId;
+  // Give the dock its final slots on first paint. During a same-book recheck,
+  // keep the previous layout without granting access to Books.
+  const dockReady = ready && (accessSettled || sameDockScope);
+  const transactionsPending =
+    !accessSettled && sameDockScope && previousDock.transactions;
+  useLayoutEffect(() => {
+    if (!ready) dockAccess.current = null;
+    else if (accessSettled) {
+      dockAccess.current = {
+        vault: activeVaultId,
+        account: activeAccountId,
+        transactions: showTransactions,
+      };
+    }
+  }, [ready, accessSettled, activeVaultId, activeAccountId, showTransactions]);
   const showFind = tab === "home" && ready && !keyboardLayoutShown && !headerActionsDisabled;
   const homeClearance = bottomClearance + (showFind ? FLOATING_ADD_CLEARANCE : 0);
   const switchKaata = async (vaultId: string) => {
@@ -3201,7 +3225,7 @@ export default function HomeScreen() {
               bottomClearance={tabBarHeight}
             />
           )}
-          {loaded && !searching && !keyboardLayoutShown && tab !== "notifications" && (
+          {dockReady && !searching && !keyboardLayoutShown && tab !== "notifications" && (
             <View
               testID="home-tab-dock"
               pointerEvents="box-none"
@@ -3217,6 +3241,7 @@ export default function HomeScreen() {
                 profileGold={!!sessionUser && gold.active && gold.account === activeAccountId}
                 showDashboard={fullBook}
                 showTransactions={showTransactions}
+                transactionsPending={transactionsPending}
                 onSelect={selectTab}
                 bottomInset={insets.bottom}
                 blurTarget={tabBlurTargetRef}

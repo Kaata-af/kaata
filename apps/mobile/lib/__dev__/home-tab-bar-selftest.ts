@@ -176,6 +176,7 @@ function fixture({
     },
     showDashboard: true,
     showTransactions: true,
+    transactionsPending: false,
     picture: null as string | null,
     gravatar: null as string | null,
     profileName: null as string | null,
@@ -472,6 +473,19 @@ const goldProfileLabels = {
   fa: "پروفایل · کاتا گولد",
   ps: "پروفایل · کاټه ګولډ",
 };
+{
+  const f = fixture();
+  f.props.active = "dashboard";
+  for (const width of [240, 390, 620]) {
+    f.props.profileGold = false;
+    const rail = f.layout(width);
+    const position = f.position();
+    f.props.profileGold = true;
+    assert.equal(f.layout(width), rail, "Loading Gold keeps the dock's existing width");
+    assert.equal(f.position(), position, "Loading Gold keeps the selected tab centered");
+  }
+  f.unmount();
+}
 for (const locale of ["en", "fa", "ps"] as const) {
   const f = fixture({ locale });
   f.props.profileGold = true;
@@ -635,6 +649,46 @@ for (const locale of ["en", "fa", "ps"] as const) {
     assert.ok(Math.abs(f.position() - slot * cell) < 0.01);
     f.unmount();
   }
+}
+for (const locale of ["en", "fa"] as const) {
+  const f = fixture({ locale });
+  const rail = f.layout(390);
+  const cell = rail / tabs.length;
+  const initialPosition = f.position();
+  const toTransactions = { x: cell * (locale === "en" ? 1.5 : 3.5), y: 25, canceled: false };
+  const book = () => f.items()[1];
+  const oldPress = book().props.onPress;
+  const slide = () => {
+    const pan = f.pan();
+    pan.onBegin();
+    pan.onActivate(toTransactions);
+    pan.onDeactivate(toTransactions);
+    pan.onFinalize();
+  };
+  slide();
+  Object.assign(f.props, { showTransactions: false, transactionsPending: true });
+  assert.equal(f.layout(390), rail);
+  assert.equal(f.items().length, tabs.length, "A pending access check reserves the Cash Book slot");
+  assert.equal(book().props.testID, "home-tab-transactions");
+  assert.equal(book().props.disabled, true);
+  assert.equal(book().props.accessibilityState.disabled, true);
+  oldPress();
+  book().props.onPress();
+  f.flush();
+  slide();
+  f.flush();
+  assert.equal(f.position(), initialPosition);
+  assert.deepEqual(f.selected, [], "Taps and slides cannot select Cash Book during a recheck");
+  Object.assign(f.props, { showTransactions: true, transactionsPending: false });
+  f.render();
+  assert.equal(book().props.disabled, false);
+  slide();
+  f.flush();
+  assert.deepEqual(f.selected, ["transactions"]);
+  Object.assign(f.props, { active: "home", showTransactions: false });
+  f.layout(390);
+  assert.ok(!f.items().some((n) => n.props.testID === "home-tab-transactions"));
+  f.unmount();
 }
 {
   const f = fixture({ os: "android" });

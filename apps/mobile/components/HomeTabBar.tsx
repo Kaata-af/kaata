@@ -134,6 +134,8 @@ type Props = {
   onSelect: (tab: HomeTab) => void;
   showDashboard: boolean;
   showTransactions: boolean;
+  /** Keep the previously granted tab in place while its access is rechecked. */
+  transactionsPending?: boolean;
   picture?: string | null;
   gravatar?: string | null;
   profileName?: string | null;
@@ -149,7 +151,6 @@ const gutter = 20;
 const badgeHeight = 17;
 const badgeBorder = 1;
 const railHeight = pillHeight - 2 * inset;
-const goldSlot = 58;
 const dragSlop = 12;
 const spring = { stiffness: 440, damping: 36, mass: 0.8, overshootClamping: true };
 const useNativeGlass =
@@ -241,6 +242,7 @@ export function HomeTabBar({
   onSelect,
   showDashboard,
   showTransactions,
+  transactionsPending = false,
   picture,
   gravatar,
   profileName,
@@ -253,10 +255,11 @@ export function HomeTabBar({
   const { width } = useWindowDimensions();
   const labels = homeTabCopy[getLocale()];
   const reducedMotion = useSheetMotionPreference();
+  const transactionsVisible = showTransactions || transactionsPending;
   const visible = tabs.filter(
     (tab) =>
       (showDashboard || (tab !== "dashboard" && tab !== "inventory")) &&
-      (showTransactions || tab !== "transactions"),
+      (transactionsVisible || tab !== "transactions"),
   );
   // On narrow screens, inset the highlight to preserve the 44pt tap targets.
   const compact = width < TOUCH_MIN * visible.length + 2 * (gutter + inset);
@@ -271,13 +274,28 @@ export function HomeTabBar({
     const scale = minimized.value ? smallScale : 1;
     return { transform: [{ scale: reducedMotion ? scale : withSpring(scale, spring) }] };
   });
-  useLayoutEffect(expand, [expand, active, scope, profileGold, showTransactions, showDashboard]);
+  useLayoutEffect(expand, [expand, active, scope, transactionsVisible, showDashboard]);
   const lastSlot = visible.length - 1;
+  const transactionIndex = visible.indexOf("transactions");
+  const pendingSlot =
+    showTransactions || transactionIndex < 0
+      ? -1
+      : rtl
+        ? lastSlot - transactionIndex
+        : transactionIndex;
   const position = useSharedValue(index);
   const tracking = useSharedValue(false);
   const layout = useMemo(
-    () => ({ scope, rtl, showDashboard, showTransactions, railWidth, reducedMotion }),
-    [scope, rtl, showDashboard, showTransactions, railWidth, reducedMotion],
+    () => ({
+      scope,
+      rtl,
+      showDashboard,
+      transactionsVisible,
+      pendingSlot,
+      railWidth,
+      reducedMotion,
+    }),
+    [scope, rtl, showDashboard, transactionsVisible, pendingSlot, railWidth, reducedMotion],
   );
   const selection = useMemo(() => ({ layout, active }), [layout, active]);
   const live = useRef<typeof selection | null>(null);
@@ -299,7 +317,7 @@ export function HomeTabBar({
   );
 
   const commit = (slot: number) => {
-    if (live.current !== selection) return;
+    if (live.current !== selection || slot === pendingSlot) return;
     const tab = visible[rtl ? lastSlot - slot : slot];
     if (tab && tab !== active) onSelect(tab);
     // The screen may decline a switch. Settle on its actual controlled tab.
@@ -341,7 +359,7 @@ export function HomeTabBar({
       if (!tracking.value) return;
       tracking.value = false;
       const slot = canceled ? -1 : slotAt(x, y);
-      const destination = slot < 0 ? index : slot;
+      const destination = slot < 0 || slot === pendingSlot ? index : slot;
       position.value = reducedMotion ? destination : withSpring(destination, spring);
       if (destination !== index) scheduleOnRN(commit, destination);
     },
@@ -363,12 +381,7 @@ export function HomeTabBar({
       <Animated.View
         testID="home-tab-pill"
         onTouchStart={expand}
-        style={[
-          s.pill,
-          compact && s.compactPill,
-          profileGold && { maxWidth: goldSlot * visible.length + 2 * inset },
-          pillStyle,
-        ]}
+        style={[s.pill, compact && s.compactPill, pillStyle]}
       >
         <TabMaterial blurTarget={blurTarget} profileGold={profileGold} />
         <GestureDetector gesture={slide}>
@@ -405,6 +418,7 @@ export function HomeTabBar({
             )}
             {visible.map((tab) => {
               const selected = tab === active;
+              const disabled = tab === "transactions" && !showTransactions;
               const button = {
                 testID: "home-tab-" + tab,
                 accessibilityRole: "tab" as const,
@@ -413,7 +427,10 @@ export function HomeTabBar({
                     ? labels[tab] + " · " + proCopy().title
                     : labels[tab],
                 "aria-selected": selected,
+                accessibilityState: { disabled },
+                disabled,
                 onPress: () => {
+                  if (disabled || live.current !== selection) return;
                   expand();
                   onSelect(tab);
                 },
@@ -464,6 +481,7 @@ const s = StyleSheet.create({
   pill: {
     height: pillHeight,
     width: "100%",
+    // Gold status can finish loading after the dock mounts. Keep both styles the same width.
     maxWidth: 460,
     transformOrigin: "center bottom",
     borderRadius: pillHeight / 2,

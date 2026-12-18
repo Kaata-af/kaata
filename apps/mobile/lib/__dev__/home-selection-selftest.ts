@@ -198,7 +198,7 @@ const navigations: unknown[] = [];
 const personDrafts: unknown[] = [];
 let hasGold = true;
 let goldRefreshes = 0;
-let transactionAccess = true;
+let transactionAccess: boolean | null = true;
 let directoryEnabled = false;
 const router = { push: (target: unknown) => navigations.push(target), replace: noop };
 const metadata = new Map<string, string>();
@@ -1514,8 +1514,14 @@ async function homeBackSearch() {
 }
 
 async function main() {
+  transactionAccess = null;
   render();
   await flush();
+  assert.ok(findAndAdd(), "Home has loaded while Cash Book access is pending");
+  assert.equal(bar(), undefined, "The first dock waits for its tab layout");
+  transactionAccess = true;
+  render();
+  assert.equal(bar()?.props.showTransactions, true, "The first dock already includes Cash Book");
   const initialCustomers = homeRows().map((row) => row.props.person.id);
   const sponsorFixture = {
     button: { enabled: true, label: "" },
@@ -1770,6 +1776,16 @@ async function main() {
     "The wallet and its Kaata picker remain free",
   );
   hasGold = true;
+  transactionAccess = null;
+  render();
+  assert.equal(bar()?.props.transactionsPending, true, "A same-Kaata recheck preserves the slot");
+  assert.equal(bar()?.props.showTransactions, false);
+  assert.equal(bar()?.props.active, "transactions");
+  assert.ok(!homeNodes().some((n) => n.type === "BooksPage"), "A recheck hides protected data");
+  transactionAccess = true;
+  render();
+  assert.equal(bar()?.props.transactionsPending, false);
+  assert.ok(homeNodes().some((n) => n.type === "BooksPage"));
   transactionAccess = false;
   render();
   assert.equal(
@@ -3486,11 +3502,15 @@ async function main() {
   const previousAccountRefresh = reload();
   await settleUI();
   account = "account-b";
+  transactionAccess = null;
   render();
   assert.equal(toolbar() != null, false, "An account switch immediately hides old selection data");
-  assert.equal(bar()?.props.gravatar, null, "An account switch hides the previous Gravatar immediately");
+  assert.equal(bar(), undefined, "An account switch immediately hides the previous dock");
   identityListeners.forEach((listener) => listener());
   await flush();
+  assert.equal(bar(), undefined, "A new account cannot reserve the previous account's Cash Book slot");
+  transactionAccess = true;
+  render();
   expectPage();
   assert.notEqual(renderedPage!.key, secondVaultPageKey, "A new account remounts the scoped page");
   assert.equal(
