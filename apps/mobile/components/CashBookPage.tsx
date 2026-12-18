@@ -35,6 +35,7 @@ import { CashCount, CashLine, Difference } from "./CashCount";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { EmptyState } from "./EmptyState";
+import { ENTRY_ACTION_HEIGHT, EntryActionPair } from "./EntryActionPair";
 import { FlowComparison } from "./FlowComparison";
 import type { DockScroll } from "./HomeTabBar";
 import { LoadingIndicator } from "./LoadingIndicator";
@@ -56,7 +57,6 @@ type PageProps = {
   dockScroll?: DockScroll;
   onEditorChange?: (open: boolean) => void;
 };
-const CASH_ACTION_HEIGHT = 52;
 type SavedDay = Pick<TransactionInput, "date" | "currency">;
 const money = (amount: number | bigint) => ltrIsolate(formatTransactionAmount(amount));
 const dayLabel = (day: string) => formatDate(transactionTime(day));
@@ -399,6 +399,7 @@ function CashDayView({
   const [query, setQuery] = useState("");
   const [reviewOpen, setReviewOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [actionHeight, setActionHeight] = useState(ENTRY_ACTION_HEIGHT);
   const busy = !!(editor || count || history || mark || discard);
   useEffect(() => {
     if (!data.canSave) setCount(null);
@@ -438,7 +439,7 @@ function CashDayView({
     activeEditor.current = next;
     setEditor(next);
   };
-  const listClearance = bottomClearance + (canAdd ? CASH_ACTION_HEIGHT + space.md : 0);
+  const listClearance = bottomClearance + (canAdd ? actionHeight + space.md : 0);
   const selectDay = (date: string) => {
     setHistory(false);
     choose(date, currency);
@@ -700,29 +701,23 @@ function CashDayView({
         />
         {/* Keep the footer laid out behind the sheet for its exit transition. */}
         {canAdd && (
-          <View style={[s.buttons, row, { bottom: bottomClearance + space.md }]}>
-            {(["expense", "income"] as const).map((kind) => {
-              const income = kind === "income",
-                ink = income ? colors.collectText : colors.payText;
-              return (
-                <Pressable
-                  key={kind}
-                  accessibilityRole="button"
-                  onPress={() => openEditor({ kind })}
-                  testID={"cash-action-" + kind}
-                  style={({ pressed }) => [
-                    s.cashAction,
-                    row,
-                    { backgroundColor: income ? colors.collectBg : colors.payBg },
-                    pressed && s.pressed,
-                  ]}
-                >
-                  <Ionicons name={income ? "arrow-down" : "arrow-up"} color={ink} size={19} />
-                  <Text style={[s.action, { color: ink }]}>{income ? c.cashIn : c.cashOut}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <EntryActionPair
+            rtl={rtl}
+            style={[s.buttons, { bottom: bottomClearance + space.md }]}
+            onLayout={({ nativeEvent }) =>
+              setActionHeight(Math.max(ENTRY_ACTION_HEIGHT, Math.ceil(nativeEvent.layout.height)))
+            }
+            incoming={{
+              label: c.cashIn,
+              testID: "cash-action-income",
+              onPress: () => openEditor({ kind: "income" }),
+            }}
+            outgoing={{
+              label: c.cashOut,
+              testID: "cash-action-expense",
+              onPress: () => openEditor({ kind: "expense" }),
+            }}
+          />
         )}
       </View>
       {history && (
@@ -836,7 +831,7 @@ const s = StyleSheet.create({
   amount: { ...typography.numRow, color: colors.textDefault, maxWidth: "50%" },
   label: { ...typography.labelBold, color: colors.textDefault },
   note: { ...typography.bodySm, color: colors.textSubtle },
-  buttons: { position: "absolute", left: space.lg, right: space.lg, gap: space.md },
+  buttons: { position: "absolute", left: space.lg, right: space.lg },
   breakdown: { minHeight: TOUCH_MIN, alignItems: "center", gap: space.xs },
   search: {
     backgroundColor: colors.bgMuted,
@@ -848,15 +843,6 @@ const s = StyleSheet.create({
   },
   searchText: { ...typography.body, color: colors.textDefault, minHeight: TOUCH_MIN },
   review: { minHeight: TOUCH_MIN, alignItems: "center", gap: space.xs },
-  cashAction: {
-    flex: 1,
-    minHeight: CASH_ACTION_HEIGHT,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.pill,
-    gap: space.xs,
-    paddingHorizontal: space.sm,
-  },
   action: {
     ...typography.body,
     fontWeight: "500",

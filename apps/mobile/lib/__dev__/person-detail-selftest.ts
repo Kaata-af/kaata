@@ -790,6 +790,15 @@ mocks["../../components/BalanceCard"] = compileUI("../../components/BalanceCard"
   "../lib/tokens": mocks["../../lib/tokens"],
   "./BalanceCardGlass": mocks["../../components/BalanceCardGlass"],
 });
+mocks["../../components/EntryActionPair"] = compileUI("../../components/EntryActionPair", {
+  "react/jsx-runtime": mocks["react/jsx-runtime"],
+  "react-native": native,
+  "@expo/vector-icons": mocks["@expo/vector-icons"],
+  "../lib/colors": mocks["../../lib/colors"],
+  "../lib/direction": mocks["../../lib/direction"],
+  "../lib/fonts": mocks["../../lib/fonts"],
+  "../lib/tokens": mocks["../../lib/tokens"],
+});
 // Execute the real automatic handoff hook inside the actual person screen.
 mocks["../../lib/use-search-focus-effect"] = {
   useSearchFocusEffect: mocks["expo-router"].useFocusEffect,

@@ -1109,17 +1109,18 @@ for (const isRTL of [false, true]) {
 }
 
 // Execute the shipped style declarations, not a second copied fixture.
+compile(readFileSync(require.resolve("../../components/EntryActionPair"), "utf8"));
+assert.equal(capturedStyles.button.flex, undefined, "no vertical flex collapse");
+assert.ok(capturedStyles.button.minHeight >= 52);
+assert.equal(capturedStyles.wrap.flex, 1, "equal-width buttons");
+assert.ok(capturedStyles.label.lineHeight >= 20, "visible Dari line box");
 const person = readFileSync(require.resolve("../../app/person/[id]"), "utf8");
 compile(
-  'const { StyleSheet, Platform } = require("react-native"); const { colors } = require("../lib/colors"); const { fonts, sansLineHeight } = require("../lib/fonts"); const { radius } = require("../lib/tokens"); const typography = {}; const TOUCH_MIN = 44; const ACTION_COIN_SIZE = 26; ' +
+  'const { StyleSheet, Platform } = require("react-native"); const { colors } = require("../lib/colors"); const { fonts } = require("../lib/fonts"); const { radius } = require("../lib/tokens"); const typography = {}; const TOUCH_MIN = 44; ' +
     person.slice(person.indexOf("const styles = StyleSheet.create(")),
 );
 assert.equal(capturedStyles.actions.position, "absolute");
 assert.equal(capturedStyles.actions.bottom, 0);
-assert.equal(capturedStyles.actionBtn.flex, undefined, "no vertical flex collapse");
-assert.ok(capturedStyles.actionBtn.minHeight >= 52);
-assert.equal(capturedStyles.actionBtnWrap.flex, 1, "equal-width buttons");
-assert.ok(capturedStyles.actionText.lineHeight >= 20, "visible Dari line box");
 // Toasts lift the dock outside its compact keyboard layout. Android prepares
 // that layout on search focus, before the native keyboard-shown event arrives.
 assert.match(person, /translateY: compactDock \? 0 : toastOffset/);

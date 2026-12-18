@@ -42,6 +42,7 @@ import { BalanceCard, BalanceHeadline } from "../../components/BalanceCard";
 import { HomeBalanceFilterSwipe } from "../../components/HomeBalanceFilterSwipe";
 import { CreditIntentList } from "../../components/CreditIntentList";
 import { CreditStatusBadge } from "../../components/CreditStatusBadge";
+import { EntryActionPair } from "../../components/EntryActionPair";
 import { EntryRow } from "../../components/EntryRow";
 import { useTallyAttachments } from "../../lib/use-tally-attachments";
 import { CustomerNoteCard } from "../../components/CustomerNoteCard";
@@ -116,15 +117,8 @@ import {
   type PersonNoteDetails,
 } from "../../lib/person-note";
 import { balanceContribution, countsTowardBalance } from "../../lib/export/shared-record";
-import {
-  bidiIsolate,
-  ltrIsolate,
-  rowDir,
-  textDir,
-  trackingSafe,
-  useIsRTL,
-} from "../../lib/direction";
-import { fonts, sansLineHeight } from "../../lib/fonts";
+import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
+import { fonts } from "../../lib/fonts";
 import { formatAmount, formatDate } from "../../lib/format";
 import { sumAmounts } from "../../lib/money";
 import { entryRecordedAt } from "../../lib/entry-date";
@@ -4641,70 +4635,25 @@ export default function PersonDetailScreen() {
                   results above the keyboard get their room (0-1 rows before,
                   audit #31); they return with the keyboard's close. */}
                   {!selecting && canCreate && writableEntryCurrency && !compactDock ? (
-                    <View style={styles.actionRow}>
-                      <View style={styles.actionBtnWrap}>
-                        <Pressable
-                          accessibilityRole="button"
-                          onPress={() =>
-                            router.push({
-                              pathname: "/entry/new",
-                              params: { personId: person.id, type: "payment" },
-                            })
-                          }
-                          style={({ pressed }) => [
-                            styles.actionBtn,
-                            styles.actionReceived,
-                            pressed && styles.actionBtnPressed,
-                          ]}
-                        >
-                          {/* 16 is composed INTO the fixed 26px coin (see
-                      actionIconCoin), so the icon scale does not apply here —
-                      icon.trailing/row would fill or overflow the well. */}
-                          <View style={[styles.actionIconCoin, styles.actionReceivedCoin]}>
-                            <Ionicons
-                              name="arrow-down-outline"
-                              size={16}
-                              color={colors.entryActionReceivedText}
-                            />
-                          </View>
-                          <Text
-                            style={[
-                              styles.actionText,
-                              styles.actionReceivedText,
-                              trackingSafe(isRTL),
-                            ]}
-                          >
-                            {t("person.action.iReceived")}
-                          </Text>
-                        </Pressable>
-                      </View>
-                      <View style={styles.actionBtnWrap}>
-                        <Pressable
-                          accessibilityRole="button"
-                          onPress={() =>
-                            router.push({
-                              pathname: "/entry/new",
-                              params: { personId: person.id, type: "debt" },
-                            })
-                          }
-                          style={({ pressed }) => [
-                            styles.actionBtn,
-                            styles.actionGave,
-                            pressed && styles.actionBtnPressed,
-                          ]}
-                        >
-                          {/* 16, composed into the coin — same reason as "I received". */}
-                          <View style={[styles.actionIconCoin, styles.actionGaveCoin]}>
-                            <Ionicons name="arrow-up-outline" size={16} color={colors.payStrong} />
-                          </View>
-                          <Text
-                            style={[styles.actionText, styles.actionGaveText, trackingSafe(isRTL)]}
-                          >
-                            {t("person.action.iGave")}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    </View>
+                    <EntryActionPair
+                      rtl={isRTL}
+                      incoming={{
+                        label: t("person.action.iReceived"),
+                        onPress: () =>
+                          router.push({
+                            pathname: "/entry/new",
+                            params: { personId: person.id, type: "payment" },
+                          }),
+                      }}
+                      outgoing={{
+                        label: t("person.action.iGave"),
+                        onPress: () =>
+                          router.push({
+                            pathname: "/entry/new",
+                            params: { personId: person.id, type: "debt" },
+                          }),
+                      }}
+                    />
                   ) : null}
                   {!selecting && showNoteAction && !compactDock ? (
                     <Button
@@ -5177,11 +5126,6 @@ export default function PersonDetailScreen() {
   );
 }
 
-// Fixed-size "coin" behind the give/receive arrow. Named so the radius can be
-// size/2 (a true circle) instead of a literal that silently stops being one
-// when the diameter changes.
-const ACTION_COIN_SIZE = 26;
-
 const styles = StyleSheet.create({
   tallyFilterChips: { paddingHorizontal: 16, paddingBottom: 12, gap: 8 },
   tallyFilterHeading: { alignItems: "center", gap: 12 },
@@ -5434,14 +5378,6 @@ const styles = StyleSheet.create({
   clearSearchRTL: { marginLeft: -12 },
   searchSummary: { ...typography.bodySm, color: colors.textSubtle },
   actions: {
-    // INVARIANT: "I received" stays physical LEFT, "I gave" stays physical
-    // RIGHT. Right-hand-is-giving cultural rule. Yoga WOULD auto-reverse
-    // `flexDirection: 'row'` children if the Activity were RTL — that's
-    // exactly the bug v0.2.4 shipped, with "I gave" landing on the left
-    // for Persian users. We avoid it by ensuring the Activity is LTR via
-    // _layout.tsx's I18nManager neutralization + one-shot migration
-    // prompt. Internal direction (lib/direction.ts) does NOT touch this
-    // row.
     flexDirection: "column",
     paddingHorizontal: 16,
     paddingTop: 12,
@@ -5454,56 +5390,6 @@ const styles = StyleSheet.create({
     bottom: 0,
   },
   actionsContent: { gap: 10 },
-  actionRow: { flexDirection: "row", gap: 10 },
-  // flex:1 keeps both action wrappers equal in width.
-  actionBtnWrap: { flex: 1, minWidth: 0 },
-  actionBtn: {
-    // No vertical flex:1 inside the auto-height wrapper: it collapses in Yoga.
-    minHeight: 54,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 13,
-    borderRadius: radius.md,
-    // Muted action colors distinguish verbs without treating giving as loss.
-    // Arrows, labels and physical position still identify each action.
-    ...Platform.select({
-      ios: {
-        shadowColor: "#000",
-        shadowOpacity: 0.1,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 3 },
-      },
-      android: { elevation: 2 },
-    }),
-  },
-  actionReceived: { backgroundColor: colors.entryActionReceived },
-  actionGave: { backgroundColor: colors.payBg },
-  actionReceivedText: { color: colors.entryActionReceivedText },
-  actionGaveText: { color: colors.payStrong },
-  actionReceivedCoin: { backgroundColor: colors.entryActionReceivedCoin },
-  actionGaveCoin: { backgroundColor: colors.payCoin },
-  // Subtle scale + dim on press — a tactile, considered feel for a button
-  // tapped all day, instead of a flat opacity blink.
-  actionBtnPressed: { opacity: 0.9, transform: [{ scale: 0.985 }] },
-  // A deeper tint gives the arrow its own small circular background.
-  actionIconCoin: {
-    width: ACTION_COIN_SIZE,
-    height: ACTION_COIN_SIZE,
-    borderRadius: ACTION_COIN_SIZE / 2,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  actionText: {
-    flexShrink: 1,
-    textAlign: "center",
-    lineHeight: sansLineHeight(15, 20),
-    fontSize: 15,
-    fontFamily: fonts.sansSemi,
-    letterSpacing: 0.2,
-  },
   // One bordered card around all tallies (same as the home people list). No
   // per-row corner emulation, so no blank-row-on-reorder bug.
   entriesCard: {

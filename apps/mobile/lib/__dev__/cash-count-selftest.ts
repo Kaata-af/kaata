@@ -4,6 +4,7 @@ import { billBookCopy } from "../bill-book-copy";
 import { type CashDay, deriveCashBook } from "../cash-book-model";
 import { cashChange, parseCount, previewCount, sameCountBasis } from "../cash-count";
 import { cashCopy } from "../cash-copy";
+import { colors } from "../colors";
 import { transactionCopy } from "../transaction-copy";
 import type { BookTransaction } from "../transaction-model";
 import { transactionTime } from "../transaction-view";
@@ -87,7 +88,7 @@ function fixture(locale: keyof typeof cashCopy) {
       FlatList: "FlatList",
       Keyboard: { dismiss() {} },
       KeyboardAvoidingView: "Avoid",
-      Platform: { OS: "android" },
+      Platform: { OS: "android", select: (styles: { android?: object }) => styles.android },
       Pressable: "Pressable",
       ScrollView: "Scroll",
       Text: "Text",
@@ -101,7 +102,7 @@ function fixture(locale: keyof typeof cashCopy) {
     "../lib/transaction-view": require("../transaction-view"),
     "../lib/transaction-copy": { transactionCopy },
     "../lib/money": require("../money"),
-    "../lib/colors": require("../colors"),
+    "../lib/colors": { colors },
     "../lib/currency": {
       amountLabelWithCurrency: (label: string, currency: string) => `${label} (${currency})`,
       hasCurrencyChoice: (currency: string, codes: string[]) =>
@@ -112,10 +113,15 @@ function fixture(locale: keyof typeof cashCopy) {
       useIsRTL: () => locale !== "en",
       textDir: () => ({}),
       rowDir: (rtl: boolean) => ({ flexDirection: rtl ? "row-reverse" : "row" }),
+      trackingSafe: (rtl: boolean) => (rtl ? { letterSpacing: 0 } : null),
       ltrIsolate: String,
     },
     "../lib/format": { formatDate: String, formatTime: String },
     "../lib/i18n": { getLocale: () => locale, t: String },
+    "../lib/fonts": {
+      fonts: { sansSemi: "Semi" },
+      sansLineHeight: (_: number, height: number) => height,
+    },
     "../lib/tokens": compileUI("../tokens", {
       "./fonts": { fonts: {}, monoLineHeight: Number, sansLineHeight: Number },
     }),
@@ -207,10 +213,14 @@ async function checkPage(locale: keyof typeof cashCopy) {
     unavailable: false,
     loadingError: false,
   };
+  const entryActions = compileUI("../../components/EntryActionPair", runtime);
+  const cashJsx = (type: any, props: any) =>
+    type === entryActions.EntryActionPair ? type(props) : jsx(type, props);
   const { CashBookPage } = compileUI(
     "../../components/CashBookPage",
     {
       ...runtime,
+      "react/jsx-runtime": { jsx: cashJsx, jsxs: cashJsx, Fragment: "Fragment" },
       "expo-router": { useRouter: () => ({ push: (path: unknown) => routes.push(path) }) },
       "../lib/bill-book": { billNumber },
       "../lib/search": require("../search"),
@@ -233,6 +243,7 @@ async function checkPage(locale: keyof typeof cashCopy) {
       "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
       "./CurrencySelector": { CurrencySelector: "Currency" },
       "./EmptyState": { EmptyState: "EmptyState" },
+      "./EntryActionPair": entryActions,
       "./FlowComparison": { FlowComparison: "Flow" },
       "./OptionSheet": { OptionSheet: "OptionSheet" },
       "./Toast": { useToast: () => ({}) },
@@ -282,7 +293,10 @@ async function checkPage(locale: keyof typeof cashCopy) {
   const action = (kind: "income" | "expense") =>
     nodes(content()).find((n) => n.props.testID === "cash-action-" + kind)!.props;
   const actions = view(book);
-  assert.equal(actions.length, 2);
+  assert.deepEqual(
+    actions.map((node) => node.props.testID),
+    ["cash-action-income", "cash-action-expense"],
+  );
   assert.deepEqual(header().find((n) => n.type === "Currency")!.props.allowedCurrencies, [
     "AFN",
     "USD",
@@ -299,32 +313,46 @@ async function checkPage(locale: keyof typeof cashCopy) {
   const buttons = () => content().props.children.find((n: UINode) => n?.type === "View");
   const pair = flattenStyle(buttons().props.style);
   assert.equal(pair.position, "absolute");
-  assert.equal(pair.flexDirection, locale === "en" ? "row" : "row-reverse");
+  assert.equal(pair.flexDirection, "row", "Cash in stays physical left in every locale");
   assert.equal(pair.bottom, dock + 12);
   for (const kind of ["income", "expense"] as const) {
     const button = action(kind);
     assert.equal(button.accessibilityRole, "button");
-    assert.ok(
-      nodes(button.children).some(
-        (n) => n.props.children === (kind === "income" ? c.cashIn : c.cashOut),
-      ),
+    const income = kind === "income";
+    const elements = nodes(button.children);
+    const label = elements.find((node) => node.type === "Text")!.props;
+    assert.equal(label.children, income ? c.cashIn : c.cashOut);
+    assert.equal(flattenStyle(label.style).letterSpacing, locale === "en" ? 0.2 : 0);
+    assert.equal(
+      elements.find((node) => node.type === "Icon")!.props.name,
+      income ? "arrow-down-outline" : "arrow-up-outline",
     );
     const style = flattenStyle(button.style({ pressed: false }));
-    assert.ok(style.minHeight >= 44);
+    assert.equal(style.backgroundColor, income ? colors.entryActionReceived : colors.payBg);
     assert.equal(list().scrollIndicatorInsets.bottom, pair.bottom + style.minHeight);
     assert.equal(
       flattenStyle(list().contentContainerStyle).paddingBottom,
       pair.bottom + style.minHeight + 20,
     );
   }
+  buttons().props.onLayout({ nativeEvent: { layout: { height: 82 } } });
+  view(book);
+  assert.equal(
+    list().scrollIndicatorInsets.bottom,
+    pair.bottom + 82,
+    "Larger actions clear the list",
+  );
+  buttons().props.onLayout({
+    nativeEvent: { layout: { height: entryActions.ENTRY_ACTION_HEIGHT } },
+  });
   dock = 0;
   view(book);
   assert.equal(flattenStyle(buttons().props.style).bottom, 12, "Controls follow the changing dock");
-  assert.equal(list().scrollIndicatorInsets.bottom, 64);
+  assert.equal(list().scrollIndicatorInsets.bottom, 12 + entryActions.ENTRY_ACTION_HEIGHT);
   const renderEditor = (type: string) => {
     assert.deepEqual(
       view(book).map((node) => node.props.testID),
-      ["cash-action-expense", "cash-action-income"],
+      ["cash-action-income", "cash-action-expense"],
       "The cash actions stay mounted behind the editor",
     );
     assert.equal(flattenStyle(buttons().props.style).bottom, 12);
