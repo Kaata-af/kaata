@@ -232,6 +232,44 @@ func validGroupScope(vault, relationship string) bool {
 	return a == nil && b == nil
 }
 
+// AbandonGroupCreation resolves a lost create response. A false result leaves
+// the existing group for the normal, participation-checked cancel endpoint.
+func (s *Service) AbandonGroupCreation(ctx context.Context, id, account, vault, relationship string) (bool, error) {
+	if _, err := uuid.Parse(id); err != nil || !validGroupScope(vault, relationship) {
+		return false, ErrNotFound
+	}
+	if account == "" {
+		return false, ErrAuthRequired
+	}
+	tx, err := s.beginMutation(ctx, &account)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err = lockGroupContact(ctx, tx, vault, relationship); err != nil {
+		return false, err
+	}
+	if err = checkVaultBinding(ctx, tx, &vault, &account); err != nil {
+		return false, err
+	}
+	var created bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tab_groups
+	 WHERE id=$1::uuid AND a_account_id=$2::uuid AND a_vault_id=$3::uuid AND a_relationship_id=$4::uuid)`,
+		id, account, vault, relationship).Scan(&created); err != nil {
+		return false, err
+	}
+	if !created {
+		if _, err = tx.Exec(ctx, `INSERT INTO abandoned_shared_invites(account_id,vault_id,relationship_id,request_id)
+		 VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid) ON CONFLICT DO NOTHING`, account, vault, relationship, id); err != nil {
+			return false, err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return !created, nil
+}
+
 func sameGroupBindings(a, b groupRow) bool {
 	equal := func(x, y *string) bool {
 		return (x == nil && y == nil) || (x != nil && y != nil && *x == *y)
@@ -302,6 +340,15 @@ func (s *Service) CreateGroup(ctx context.Context, in GroupCreateInput) (GroupRe
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return GroupResponse{}, err
+	}
+	var abandoned bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM abandoned_shared_invites
+	 WHERE account_id=$1::uuid AND vault_id=$2::uuid AND relationship_id=$3::uuid AND request_id=$4::uuid)`,
+		in.AccountID, in.VaultID, in.RelationshipID, in.RequestID).Scan(&abandoned); err != nil {
+		return GroupResponse{}, err
+	}
+	if abandoned {
+		return GroupResponse{}, ErrTabClosed
 	}
 	for _, c := range in.Currencies {
 		if gold.Metal(c.Currency) {

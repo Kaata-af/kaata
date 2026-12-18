@@ -4,8 +4,13 @@ import { View } from "react-native";
 import { applyForCurrentSession, SessionChangedError, type SessionSnapshot } from "../lib/auth";
 import { getActiveVaultIdSyncMaybe, getDb } from "../lib/db-tx";
 import { getPersonProfile, type PersonProfile } from "../lib/friends-api";
-import { getDiscoveredPersonIds, discoveredPersonId } from "../lib/people-connections";
+import {
+  addPrivateDiscoveredContact,
+  getDiscoveredPersonIds,
+  discoveredPersonId,
+} from "../lib/people-connections";
 import type { DiscoveredPerson } from "../lib/people-search";
+import { TabApiError } from "../lib/tabs/errors";
 import { useActiveVaultWriteCaps, useVaultPermission } from "../lib/use-vault-role";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { t } from "../lib/i18n";
@@ -19,6 +24,7 @@ type Snapshot = {
   activity: PersonProfile["activity"];
   vaultName: string;
   localPersonId?: string;
+  knownRelationship: boolean;
   canReceiveRequests: boolean;
 };
 
@@ -38,6 +44,9 @@ export function PeopleProfileActions(props: {
   const [revision, setRevision] = useState(0);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [customerError, setCustomerError] = useState<
+    "peopleProfile.addPrivateFailed" | "peopleSearch.archived" | null
+  >(null);
   const [dialog, setDialog] = useState<string | null>(null);
   const [acting, setActing] = useState(false);
   const busy = useRef(false);
@@ -68,8 +77,9 @@ export function PeopleProfileActions(props: {
     props.session.accountId,
     "vault.invite_member",
   );
-  const permissions = useRef({ share: false, invite: false });
+  const permissions = useRef({ add: false, share: false, invite: false });
   permissions.current = {
+    add: caps.resolved && caps.canAddPerson,
     share: caps.resolved && caps.canCreate && caps.canAmend,
     invite: caps.resolved && canInvite,
   };
@@ -101,6 +111,7 @@ export function PeopleProfileActions(props: {
     const valid = () => alive && run === generation.current && current();
     setSnapshot(null);
     setFailed(null);
+    setCustomerError(null);
     setDialog(null);
     setActing(false);
     busy.current = false;
@@ -144,6 +155,7 @@ export function PeopleProfileActions(props: {
             activity: profile.activity,
             vaultName: book.name,
             localPersonId: contact?.user_b_id,
+            knownRelationship: !!relationshipId,
             canReceiveRequests: profile.can_receive_requests === true,
           });
       });
@@ -162,54 +174,70 @@ export function PeopleProfileActions(props: {
   const active = shown?.activity?.shared_tally === "active";
   const pending = shown?.activity?.shared_tally === "pending";
   const declined = shown?.activity?.shared_tally === "declined";
-  const opensLedger = active || declined || pending;
+  const shared = active || declined || pending;
+  const opensLedger = !!shown?.localPersonId;
+  const waitingForCustomer = !opensLedger && (shared || shown?.knownRelationship);
   const memberRole = shown?.activity?.kaata_invitation_role;
   const activeMemberRole = shown?.activity?.kaata_member_role;
   const ready = !!shown && !!vaultId && current() && !acting && dialog !== scope;
+  const canOpenCustomer =
+    ready && (opensLedger || (!waitingForCustomer && permissions.current.add));
   const canShare =
     ready &&
-    (opensLedger ? !!shown.localPersonId : permissions.current.share && shown.canReceiveRequests);
+    !shared &&
+    !waitingForCustomer &&
+    permissions.current.share &&
+    shown.canReceiveRequests;
   const canAddMember =
     ready && !activeMemberRole && permissions.current.invite && shown.canReceiveRequests;
 
-  async function act(kind: "share" | "member") {
-    if (
-      busy.current ||
-      !current() ||
-      !shown ||
-      !vaultId ||
-      (kind === "share" ? !canShare : !canAddMember)
-    )
-      return;
+  function openCustomer(id: string) {
+    if (props.onOpenLedger) props.onOpenLedger(id);
+    else router.push({ pathname: "/person/[id]", params: { id } });
+  }
+
+  async function act(kind: "customer" | "share" | "member") {
+    const allowed =
+      kind === "customer" ? canOpenCustomer : kind === "share" ? canShare : canAddMember;
+    if (busy.current || !current() || !shown || !vaultId || !allowed) return;
     const run = generation.current;
     let opened = false;
     busy.current = true;
     setActing(true);
+    setCustomerError(null);
     try {
       await applyForCurrentSession(props.session, async () => {});
-      if (
-        !current() ||
-        generation.current !== run ||
-        (kind === "share"
-          ? !opensLedger && !permissions.current.share
-          : !permissions.current.invite)
-      )
-        return;
+      const activeAttempt = () => current() && generation.current === run;
+      if (!activeAttempt()) return;
       if (kind === "member") {
+        if (!permissions.current.invite) return;
         router.dismissTo({
           pathname: "/vault/invite",
           params: { profileAccountId: props.person.account_id },
         });
-      } else if (opensLedger && shown.localPersonId) {
-        if (props.onOpenLedger) props.onOpenLedger(shown.localPersonId);
-        else router.push({ pathname: "/person/[id]", params: { id: shown.localPersonId } });
-      } else {
+      } else if (kind === "share") {
+        if (!permissions.current.share) return;
         setDialog(scope);
+      } else {
+        const canSave = () => activeAttempt() && permissions.current.add;
+        if (!shown.localPersonId && !canSave()) return;
+        const id =
+          shown.localPersonId ??
+          (await addPrivateDiscoveredContact(shown.person, props.session, vaultId, canSave));
+        if (!activeAttempt()) return;
+        if (!shown.localPersonId) setSnapshot({ ...shown, localPersonId: id });
+        openCustomer(id);
       }
       opened = true;
     } catch (error) {
       if (current() && generation.current === run) {
-        setFailed(scope);
+        if (kind === "customer") {
+          setCustomerError(
+            error instanceof TabApiError && error.code === "contact_archived"
+              ? "peopleSearch.archived"
+              : "peopleProfile.addPrivateFailed",
+          );
+        } else setFailed(scope);
         if (error instanceof SessionChangedError) props.onChanged?.();
       }
     } finally {
@@ -234,43 +262,66 @@ export function PeopleProfileActions(props: {
       <NavRow
         icon="book-outline"
         label={t(
-          pending && !shown?.localPersonId
+          pending && waitingForCustomer
             ? "peopleProfile.tallyPending"
             : opensLedger
               ? "peopleProfile.openTally"
-              : "peopleProfile.shareTally",
+              : "peopleProfile.addPrivateCustomer",
         )}
         hint={
-          pending
-            ? t(
-                shown?.localPersonId && permissions.current.share
-                  ? "peopleProfile.managePendingHint"
-                  : "peopleProfile.tallyPendingHint",
-              )
-            : opensLedger && !shown?.localPersonId
-              ? t("peopleProfile.tallySyncHint")
-              : declined
-                ? t("peopleProfile.tallyDeclinedHint")
-                : shown && !active && !shown.canReceiveRequests
-                  ? t("peopleProfile.friendRequired")
+          customerError
+            ? t(customerError)
+            : pending
+              ? t(
+                  opensLedger && permissions.current.share
+                    ? "peopleProfile.managePendingHint"
+                    : "peopleProfile.tallyPendingHint",
+                )
+              : waitingForCustomer
+                ? t("peopleProfile.tallySyncHint")
+                : declined
+                  ? t("peopleProfile.tallyDeclinedHint")
                   : shown
                     ? t(
-                        active
+                        opensLedger
                           ? "peopleProfile.openTallyHint"
-                          : permissions.current.share
-                            ? "peopleProfile.shareTallyHint"
+                          : permissions.current.add
+                            ? "peopleProfile.addPrivateHint"
                             : "peopleProfile.actionUnavailable",
                         { kaata: shown.vaultName },
                       )
                     : undefined
         }
-        onPress={() => void act("share")}
+        onPress={() => void act("customer")}
         labelLines={2}
-        emphasis={canShare}
+        emphasis={canOpenCustomer}
         hintLines={0}
-        disabled={!canShare}
+        disabled={!canOpenCustomer}
         isRTL={rtl}
       />
+      {!shared && !waitingForCustomer ? (
+        <NavRow
+          icon="link-outline"
+          label={t("peopleProfile.shareTally")}
+          hint={
+            shown
+              ? !shown.canReceiveRequests
+                ? t("peopleProfile.friendRequired")
+                : t(
+                    permissions.current.share
+                      ? "peopleProfile.shareTallyHint"
+                      : "peopleProfile.actionUnavailable",
+                    { kaata: shown.vaultName },
+                  )
+              : undefined
+          }
+          onPress={() => void act("share")}
+          labelLines={2}
+          hintLines={0}
+          disabled={!canShare}
+          isRTL={rtl}
+        />
+      ) : null}
       <NavRow
         icon="person-add-outline"
         label={t(
@@ -331,9 +382,7 @@ export function PeopleProfileActions(props: {
             if (current()) setFailed(scope);
           }}
           onAdded={(id) => {
-            if (!current()) return;
-            if (props.onOpenLedger) props.onOpenLedger(id);
-            else router.push({ pathname: "/person/[id]", params: { id } });
+            if (current()) openCustomer(id);
           }}
           onDelivered={(id) => {
             if (!current()) return;

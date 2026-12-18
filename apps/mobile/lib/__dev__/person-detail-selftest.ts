@@ -173,6 +173,8 @@ let deleteEntryImpl: (id: string) => Promise<void> = async () => {};
 const backListeners = new Set<() => boolean>();
 let ledgerRefresh = async () => {};
 let person: any, entries: any[], preLink: any[], failed: any[], link: any;
+let unfinishedInvite: string | null = null;
+const abandonedInvitations: { id: string; requestId: string }[] = [];
 let staffNote: string | null = null;
 let timelineNotes: TallyNote[] = [];
 let openedNoteComposer = 0;
@@ -695,6 +697,14 @@ const mocks: Record<string, any> = {
     markTabNoticesSeen: (value: any, context: any) => seen.push({ rev: value.rev, ...context }),
   },
   "../../lib/tabs/link": {
+    getPendingContactGroupSettings: async () =>
+      unfinishedInvite ? { requestId: unfinishedInvite } : null,
+    cancelPendingContactInvitation: async (id: string, _session: unknown, requestId: string) => {
+      abandonedInvitations.push({ id, requestId });
+      if (unfinishedInvite !== requestId) return false;
+      unfinishedInvite = null;
+      return true;
+    },
     changeTallyRemoval: async (
       target: any,
       entryId: string,
@@ -935,6 +945,8 @@ function fixture(shared = false) {
   markers = [];
   scopedMarkers = null;
   link = null;
+  unfinishedInvite = null;
+  abandonedInvitations.length = 0;
   entries = [
     tally("new-rice", "rice bought", 2, 400, undefined, "payment"),
     tally("new-tea", "tea", 5, 300),
@@ -2702,7 +2714,7 @@ async function singleCurrencyBalanceTests() {
   assert.ok(declinedManagement);
   assert.deepEqual(
     declinedManagement.props.actions.map((action: { label: string }) => action.label),
-    ["tab.invite.cancel"],
+    ["tab.invite.private"],
     "the old invitation can be cleared but cannot be resent or regenerated",
   );
   assert.equal(words(byId("customer-balance-value-AFN")), beforeJoinMoney);
@@ -3314,6 +3326,30 @@ async function unjoinedInvitationLedgerTests() {
         node.props.visible &&
         node.props.title === "tab.invite.cancel",
     );
+  fixture();
+  unfinishedInvite = "lost-create-reply";
+  await flush();
+  assert.ok(nodes(tree).some((node) => node.props.testID === "customer-link-unfinished"));
+  const privateTallies = JSON.stringify(entries);
+  keepPrivate()!.props.onPress();
+  await flush();
+  unfinishedInvite = "different-invitation";
+  await ledgerRefresh();
+  await flush();
+  confirmation()!.props.onConfirm();
+  await flush();
+  assert.deepEqual(abandonedInvitations, [{ id: "person", requestId: "lost-create-reply" }]);
+  assert.equal(unfinishedInvite, "different-invitation");
+  keepPrivate()!.props.onPress();
+  await flush();
+  confirmation()!.props.onConfirm();
+  await flush();
+  assert.equal(unfinishedInvite, null);
+  assert.equal(keepPrivate(), undefined);
+  assert.equal(JSON.stringify(entries), privateTallies);
+  assert.deepEqual(routes, [], "the same private customer stays open");
+  unmount();
+
   for (const status of ["waiting", "declined", "expired"]) {
     fixture();
     link = {

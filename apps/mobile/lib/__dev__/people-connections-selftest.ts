@@ -25,6 +25,7 @@ function connectionsFixture() {
     token: string | null = "jwt.first";
   let archived = false,
     roleDenied = false,
+    sharingDenied = false,
     archivedRelationship = false,
     supported = true;
   let beforeRead: (() => Promise<void> | void) | undefined;
@@ -34,6 +35,7 @@ function connectionsFixture() {
   const records = new Map<string, any>();
   const metadata = new Map<string, string>();
   const appends: any[] = [];
+  const actions: string[] = [];
   const requests: { url: string; init: RequestInit }[] = [];
   const responses: (() => Promise<Response> | Response)[] = [];
   const searchEvents = compileUI(
@@ -98,12 +100,10 @@ function connectionsFixture() {
       "./tabs/link": {
         assertVaultAction: async (scope: string, action: string) => {
           assert.equal(scope, book);
-          assert.equal(
-            action,
-            "entry.amend",
-            "discovery uses sharing permissions, not clerk create permission",
-          );
-          if (roleDenied) throw new errors.TabPermissionError();
+          assert.ok(action === "entry.amend" || action === "person.add");
+          actions.push(action);
+          if (roleDenied || (sharingDenied && action === "entry.amend"))
+            throw new errors.TabPermissionError();
         },
       },
       "./tabs/errors": errors,
@@ -125,6 +125,7 @@ function connectionsFixture() {
     records,
     metadata,
     appends,
+    actions,
     requests,
     responses,
     searchChanges,
@@ -146,6 +147,9 @@ function connectionsFixture() {
     },
     denyRole() {
       roleDenied = true;
+    },
+    denySharing() {
+      sharingDenied = true;
     },
     oldServer() {
       supported = false;
@@ -193,6 +197,7 @@ test("confirmed creation retries reuse the same contact without name-based mergi
   assert.equal(await f.api.prepareDiscoveredContact(person, f.session(), book), id);
   assert.equal(f.appends.length, 1, "lost reply/reopened dialog creates no duplicate person");
   assert.deepEqual(await f.api.getDiscoveredPersonIds(book), { [person.account_id]: id });
+  assert.deepEqual(f.actions, ["entry.amend", "entry.amend"]);
   assert.deepEqual(
     f.searchChanges,
     [
@@ -207,6 +212,46 @@ test("confirmed creation retries reuse the same contact without name-based mergi
     {},
     "local association is account-scoped",
   );
+});
+
+test("a private directory add works with create-only access and reuses the same contact without sharing", async () => {
+  const f = connectionsFixture();
+  f.denySharing();
+  f.oldServer();
+  f.records.set("unrelated-john", { name: person.name, id: "unrelated-john", archived_at: null });
+  const id = await f.api.addPrivateDiscoveredContact(person, f.session(), book, () => true);
+  assert.equal(id, f.api.discoveredPersonId(book, person.account_id));
+  assert.equal(await f.api.addPrivateDiscoveredContact(person, f.session(), book, () => true), id);
+  assert.equal(f.appends.length, 1);
+  assert.equal(f.appends[0].phoneE164, null);
+  assert.deepEqual(await f.api.getDiscoveredPersonIds(book), { [person.account_id]: id });
+  assert.deepEqual(f.actions, ["person.add", "person.add"]);
+  assert.deepEqual(f.requests, [], "private addition never checks sharing capabilities or sends an invitation");
+});
+
+test("a private add cannot replace an archived match or continue after its screen is dismissed", async () => {
+  const f = connectionsFixture();
+  const id = f.api.discoveredPersonId(book, person.account_id);
+  f.records.set(id, { id, name: person.name, archived_at: 100 });
+  await assert.rejects(
+    f.api.addPrivateDiscoveredContact(person, f.session(), book, () => true),
+    (error: unknown) => error instanceof errors.TabApiError && error.code === "contact_archived",
+  );
+  assert.equal(f.appends.length, 0);
+  assert.equal(f.metadata.size, 0);
+  const dismissed = connectionsFixture();
+  let current = true;
+  dismissed.onAppend(() => {
+    current = false;
+  });
+  await assert.rejects(
+    dismissed.api.addPrivateDiscoveredContact(person, dismissed.session(), book, () => current),
+    /scope changed before atomic write/,
+  );
+  assert.equal(dismissed.appends.length, 0);
+  assert.equal(dismissed.metadata.size, 0);
+  assert.deepEqual(dismissed.requests, []);
+  assert.deepEqual(dismissed.searchChanges, []);
 });
 
 test("choosing an existing contact preserves its name, phone and records", async () => {

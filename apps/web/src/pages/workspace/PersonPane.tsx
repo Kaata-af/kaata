@@ -121,6 +121,10 @@ export function PersonPane({
   const assignedGroups = ledger.customer_groups?.filter((group) =>
     person.group_ids?.includes(group.id),
   );
+  const focusPrivateCustomer = () => {
+    if (details.current) details.current.open = false;
+    heading.current?.focus();
+  };
 
   return (
     <section className="workspace-detail" aria-labelledby={headingId}>
@@ -263,6 +267,7 @@ export function PersonPane({
               person={person}
               online={canStartShared}
               onChanged={onChanged}
+              onInvitationCancelled={focusPrivateCustomer}
             />
             <div className="person-share-actions">
               <PersonLifecycle
@@ -289,10 +294,7 @@ export function PersonPane({
           refreshKey={sharedRefreshVersion}
           onPrivateEdit={canAmend ? onEditEntry : undefined}
           onPrivateDelete={canDelete ? onDeleteEntry : undefined}
-          onInvitationCancelled={() => {
-            if (details.current) details.current.open = false;
-            heading.current?.focus();
-          }}
+          onInvitationCancelled={focusPrivateCustomer}
           onChanged={onChanged}
         />
       ) : (

@@ -174,8 +174,10 @@ import { markTabNoticesSeen } from "../../lib/tabs/inbox-reads";
 import {
   acceptEntry,
   cancelContactInvitation,
+  cancelPendingContactInvitation,
   changeTallyRemoval,
   disputeEntry,
+  getPendingContactGroupSettings,
   regenerateInviteLink,
   TabAuthUnavailableError,
   TabClosedError,
@@ -996,17 +998,29 @@ export default function PersonDetailScreen() {
   const pendingInvite = [openGroupLink, link, ...legacyLinkedPeriods.map((p) => p.tab)].find(
     canCancelInvitation,
   );
-  const inviteStatus = pendingInvite
-    ? sharedAccountLinkStatus(pendingInvite, invitationNow)
-    : sharedAccountStatus;
+  const [unfinishedSetup, setUnfinishedSetup] = useState<{
+    scope: string;
+    requestId: string;
+  } | null>(null);
+  const unfinishedInvite =
+    !pendingInvite && unfinishedSetup?.scope === flowScope ? unfinishedSetup : null;
+  const inviteStatus = unfinishedInvite
+    ? "unfinished"
+    : pendingInvite
+      ? sharedAccountLinkStatus(pendingInvite, invitationNow)
+      : sharedAccountStatus;
   const showInvitationStatus =
-    inviteStatus === "waiting" || inviteStatus === "declined" || inviteStatus === "expired";
+    inviteStatus === "waiting" ||
+    inviteStatus === "declined" ||
+    inviteStatus === "expired" ||
+    inviteStatus === "unfinished";
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   // A join or a replacement invitation can arrive while confirmation is open.
   // Bind both the action and the exact target to what the user tapped.
   const [unlinkRequest, setUnlinkRequest] = useState<{
     open: boolean;
-    target: TabLink;
+    target: TabLink | null;
+    pendingId?: string;
     invitation: boolean;
     currencies: string;
     scope: string;
@@ -2268,6 +2282,12 @@ export default function PersonDetailScreen() {
         };
       });
       if (!current()) return null;
+      const pendingSetup =
+        account && p && !periods.some(({ tab }) => tab && tab.closed_at == null)
+          ? await getPendingContactGroupSettings(id).catch(() => null)
+          : null;
+      if (!current()) return null;
+      setUnfinishedSetup(pendingSetup ? { scope, requestId: pendingSetup.requestId } : null);
       setFlowHistory({
         scope,
         summaries: new Map(
@@ -2611,13 +2631,22 @@ export default function PersonDetailScreen() {
     }
   }
 
-  function askToUnlink(target: TabLink | null, invitation: boolean) {
-    if (!target || !screenIsCurrent() || !canAmendShared || unlinking.current) return;
+  function askToUnlink(target: TabLink | null, invitation: boolean, pendingId?: string) {
+    if (
+      (!target && (!invitation || !pendingId || unfinishedInvite?.requestId !== pendingId)) ||
+      !screenIsCurrent() ||
+      !canAmendShared ||
+      selectionBusyRef.current ||
+      selectionContext.current.selecting ||
+      unlinking.current
+    )
+      return;
     setUnlinkRequest({
       open: true,
       target,
+      pendingId,
       invitation,
-      currencies: linkedCurrencies(target).map(getCurrencyLabel).join(" · "),
+      currencies: target ? linkedCurrencies(target).map(getCurrencyLabel).join(" · ") : "",
       scope: flowScope,
     });
   }
@@ -2631,23 +2660,28 @@ export default function PersonDetailScreen() {
       !canAmendShared
     )
       return;
-    const { target, invitation } = unlinkRequest;
+    const { target, invitation, pendingId } = unlinkRequest;
+    if (!target && !pendingId) return;
     // Keep the confirmation over the entry buttons until the private ledger
     // has reloaded. A tally sent during cancellation could reach a closed tab.
     if (!invitation) dismissUnlink();
     unlinking.current = true;
     setCancellingInvite(invitation);
     try {
-      if (invitation) await cancelContactInvitation(target);
+      let changed = true;
+      if (!target) changed = await cancelPendingContactInvitation(id, undefined, pendingId);
+      else if (invitation) await cancelContactInvitation(target);
       else await unlinkContact(target);
       if (!screenIsCurrent()) return;
       setManagementCurrency(null);
-      toast.push(t(invitation ? "tab.invite.cancelled" : "tab.unlinked"), "success");
       await load();
+      if (changed && screenIsCurrent()) {
+        toast.push(t(invitation ? "tab.invite.cancelled" : "tab.unlinked"), "success");
+      }
     } catch (err) {
       if (!screenIsCurrent()) return;
       if (invitation) {
-        requestTabSync(target.tab_id);
+        if (target) requestTabSync(target.tab_id);
         toast.push(
           t(
             err instanceof TabPermissionError
@@ -2656,11 +2690,14 @@ export default function PersonDetailScreen() {
           ),
           "error",
         );
+        if (!target) await load();
       } else toast.push(tabErrorMessage(err), "error");
     } finally {
       unlinking.current = false;
-      if (invitation) dismissUnlink();
-      setCancellingInvite(false);
+      if (loadMounted.current) {
+        if (invitation) dismissUnlink();
+        setCancellingInvite(false);
+      }
     }
   }
 
@@ -3675,17 +3712,19 @@ export default function PersonDetailScreen() {
                                 style={[styles.linkWaiting, textDir(isRTL)]}
                               >
                                 {t(
-                                  inviteStatus === "declined"
-                                    ? "tab.chip.declined"
-                                    : inviteStatus === "expired"
-                                      ? "tab.chip.expired"
-                                      : "tab.chip.waiting",
+                                  inviteStatus === "unfinished"
+                                    ? "tab.invite.unfinished"
+                                    : inviteStatus === "declined"
+                                      ? "tab.chip.declined"
+                                      : inviteStatus === "expired"
+                                        ? "tab.chip.expired"
+                                        : "tab.chip.waiting",
                                 )}
                               </Text>
                             </View>
-                            {pendingInvite && canAmendShared && !selecting ? (
+                            {(pendingInvite || unfinishedInvite) && canAmendShared && !selecting ? (
                               <View style={[styles.inviteActions, rowDir(isRTL)]}>
-                                {inviteStatus !== "declined" ? (
+                                {pendingInvite && inviteStatus !== "declined" ? (
                                   <Pressable
                                     testID="customer-manage-invitation"
                                     accessibilityRole="button"
@@ -3714,7 +3753,13 @@ export default function PersonDetailScreen() {
                                   testID="customer-keep-private"
                                   accessibilityRole="button"
                                   disabled={cancellingInvite}
-                                  onPress={() => askToUnlink(pendingInvite, true)}
+                                  onPress={() =>
+                                    askToUnlink(
+                                      pendingInvite ?? null,
+                                      true,
+                                      unfinishedInvite?.requestId,
+                                    )
+                                  }
                                   style={({ pressed }) => [
                                     styles.inviteAction,
                                     rowDir(isRTL),
@@ -3729,7 +3774,9 @@ export default function PersonDetailScreen() {
                                   />
                                   <Text style={[styles.inviteActionLabel, textDir(isRTL)]}>
                                     {t("tab.invite.private")}
-                                    {!pendingInvite.group_id && legacyLinkedPeriods.length > 1
+                                    {pendingInvite &&
+                                    !pendingInvite.group_id &&
+                                    legacyLinkedPeriods.length > 1
                                       ? " · " + getCurrencyLabel(pendingInvite.currency)
                                       : ""}
                                   </Text>
@@ -4871,10 +4918,12 @@ export default function PersonDetailScreen() {
         }}
         onCancelled={() => {
           setManagementCurrency(null);
-          void load();
         }}
         isCurrent={screenIsCurrent}
-        onDismiss={() => setInviteVisible(false)}
+        onDismiss={() => {
+          setInviteVisible(false);
+          void load();
+        }}
         onAuthRequired={() => {
           void (async () => {
             await setAppMeta("pending_tab_person", person.id);
@@ -4928,7 +4977,7 @@ export default function PersonDetailScreen() {
               ]
             : []),
           {
-            label: t(canCancelInvitation(managementLink) ? "tab.invite.cancel" : "tab.unlink"),
+            label: t(canCancelInvitation(managementLink) ? "tab.invite.private" : "tab.unlink"),
             icon: canCancelInvitation(managementLink) ? "lock-closed-outline" : "unlink-outline",
             destructive: !canCancelInvitation(managementLink),
             onPress: () => askToUnlink(managementLink, canCancelInvitation(managementLink)),
@@ -4948,13 +4997,18 @@ export default function PersonDetailScreen() {
         title={t(unlinkRequest?.invitation ? "tab.invite.cancel" : "tab.unlink.title", {
           name: person.name,
         })}
-        description={`${unlinkRequest?.currencies ?? ""} · ${t(
-          unlinkRequest?.invitation
-            ? "tab.invite.cancelBody"
-            : unlinkRequest?.target.group_id
-              ? "tab.group.unlinkBody"
-              : "tab.unlink.body",
-        )}`}
+        description={[
+          unlinkRequest?.currencies,
+          t(
+            unlinkRequest?.invitation
+              ? "tab.invite.cancelBody"
+              : unlinkRequest?.target?.group_id
+                ? "tab.group.unlinkBody"
+                : "tab.unlink.body",
+          ),
+        ]
+          .filter(Boolean)
+          .join(" · ")}
         confirmLabel={t(
           cancellingInvite
             ? "common.loading"

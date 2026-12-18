@@ -488,6 +488,7 @@ func main() {
 		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).Post("/v1/tab-groups/{group_id}/join", tabsH.JoinGroup)
 		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).Post("/v1/tab-groups/{group_id}/close", tabsH.CloseGroup)
 		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).Post("/v1/tab-groups/{group_id}/cancel-invitation", tabsH.CancelGroupInvitation)
+		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).Post("/v1/tab-groups/{group_id}/abandon-creation", tabsH.AbandonGroupCreation)
 		pr.With(httpx.RateLimitPerIP(httpx.TabCreateLimit, httpx.TabCreateWindow)).Post("/v1/tab-groups/{group_id}/regenerate-link", tabsH.RegenerateGroup)
 		pr.With(httpx.RateLimitPerIP(httpx.TabCreateLimit, httpx.TabCreateWindow)).Post("/v1/tab-groups/{group_id}/currencies", tabsH.EnsureGroupCurrency)
 		// Signed-in reads are budgeted per account (shops behind one carrier

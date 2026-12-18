@@ -419,6 +419,21 @@ export const cancelTabGroupInvitation = (groupId: string, auth: TabAuth) =>
   requestGroup("POST", `/v1/tab-groups/${encodeURIComponent(groupId)}/cancel-invitation`, {}, auth);
 export const cancelTabInvitation = (tabId: string, auth: TabAuth) =>
   request<TabResponse>("POST", `/v1/tabs/${encodeURIComponent(tabId)}/cancel-invitation`, auth, {});
+export async function abandonTabGroupCreation(
+  groupId: string,
+  scope: { vault_id: string; relationship_id: string },
+  auth: TabAuth,
+): Promise<boolean> {
+  const result = await request<{ abandoned: boolean }>(
+    "POST",
+    `/v1/tab-groups/${encodeURIComponent(groupId)}/abandon-creation`,
+    auth,
+    scope,
+  );
+  if (typeof result?.abandoned !== "boolean")
+    throw new TabApiError(503, "shared_account_invalid", "Incomplete invitation cancellation");
+  return result.abandoned;
+}
 export const regenerateTabGroupLink = (groupId: string, auth?: TabAuth) =>
   requestGroup("POST", `/v1/tab-groups/${encodeURIComponent(groupId)}/regenerate-link`, {}, auth);
 

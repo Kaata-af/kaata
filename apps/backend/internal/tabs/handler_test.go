@@ -48,6 +48,7 @@ func newHTTPFixture(t *testing.T) *httpFixture {
 		pr.Post("/v1/tab-groups/{group_id}/join", h.JoinGroup)
 		pr.Post("/v1/tab-groups/{group_id}/close", h.CloseGroup)
 		pr.Post("/v1/tab-groups/{group_id}/cancel-invitation", h.CancelGroupInvitation)
+		pr.Post("/v1/tab-groups/{group_id}/abandon-creation", h.AbandonGroupCreation)
 		pr.Post("/v1/tab-groups/{group_id}/regenerate-link", h.RegenerateGroup)
 		pr.Post("/v1/tab-groups/{group_id}/currencies", h.EnsureGroupCurrency)
 		pr.Get("/v1/tabs/mine", h.Mine)

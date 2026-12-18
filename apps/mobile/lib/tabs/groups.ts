@@ -20,6 +20,7 @@ import {
   fetchTabGroupByToken,
   joinTabGroup,
   ensureTabGroupCurrency,
+  abandonTabGroupCreation,
   cancelTabGroupInvitation,
   cancelTabInvitation,
   closeTabGroup,
@@ -78,6 +79,7 @@ const creating = new Map<
   string,
   { mode: string; label: string; promise: Promise<LinkedTabGroup> }
 >();
+const abandoning = new Set<string>();
 
 function groupError(code: string, message: string, status = 409): never {
   throw new TabApiError(status, code, message);
@@ -319,6 +321,8 @@ export async function linkContactGroup(
   );
   if (!relationshipId) throw new TabInputError("no_relationship");
   const key = `tab_group_create:${session.accountId}:${vaultId}:${relationshipId}`;
+  if (abandoning.has(key))
+    groupError("shared_account_pending", "This invitation is being cancelled");
   const active = creating.get(key);
   if (active) {
     if (active.mode !== mode)
@@ -470,7 +474,11 @@ export async function fetchSharedInvitation(token: string): Promise<SharedInvita
  * invitation merely because the profile's display label changed meanwhile. */
 export async function getPendingContactGroupSettings(
   personId: string,
-): Promise<{ myLabel: string; recordingMode: import("./types").TabRecordingMode } | null> {
+): Promise<{
+  myLabel: string;
+  recordingMode: import("./types").TabRecordingMode;
+  requestId: string;
+} | null> {
   const session = await captureCurrentSession();
   const vaultId = getActiveVaultIdSyncMaybe();
   if (!vaultId) return null;
@@ -481,17 +489,91 @@ export async function getPendingContactGroupSettings(
   );
   checkScope(session, vaultId);
   if (!raw) return null;
+  const pending = parsePendingGroupCreate(raw);
+  return pending?.vault_id === vaultId &&
+    pending.relationship_id === relationshipId &&
+    isTabRecordingMode(pending.recording_mode) &&
+    typeof pending.label === "string" &&
+    isGroupRequestId(pending.request_id)
+    ? { myLabel: pending.label, recordingMode: pending.recording_mode, requestId: pending.request_id }
+    : null;
+}
+
+/** Keep the private contact usable even when creation ended without a reply. */
+export async function cancelPendingContactInvitation(
+  personId: string,
+  expectedSession?: SessionSnapshot,
+  expectedRequestId?: string,
+): Promise<boolean> {
+  const session = expectedSession ?? (await captureCurrentSession());
+  const vault = getActiveVaultIdSyncMaybe();
+  if (!session.jwt || !vault) throw new TabAuthUnavailableError();
+  const jwt = session.jwt;
+  const relationship = await atScope(session, vault, () => relationshipInVault(personId, vault));
+  if (!relationship) throw new TabInputError("no_relationship");
+  const key = `tab_group_create:${session.accountId}:${vault}:${relationship}`;
+  if (creating.has(key) || abandoning.has(key))
+    groupError("shared_account_pending", "Wait for the current invitation action");
+  abandoning.add(key);
   try {
-    const pending = JSON.parse(raw) as CreateTabGroupRequest;
-    return pending.vault_id === vaultId &&
-      pending.relationship_id === relationshipId &&
-      isTabRecordingMode(pending.recording_mode) &&
-      typeof pending.label === "string"
-      ? { myLabel: pending.label, recordingMode: pending.recording_mode }
-      : null;
+    const raw = await atScope(session, vault, () => getAppMeta(key));
+    if (!raw) return false;
+    const pending = parsePendingGroupCreate(raw);
+    if (
+      !pending ||
+      !isGroupRequestId(pending.request_id) ||
+      pending.vault_id !== vault ||
+      pending.relationship_id !== relationship ||
+      !isTabRecordingMode(pending.recording_mode)
+    )
+      groupError("shared_account_changed", "The saved invitation needs recovery");
+    if (expectedRequestId && pending.request_id !== expectedRequestId)
+      groupError("invitation_changed", "The saved invitation changed");
+    await assertVaultAction(vault, "entry.amend");
+    await atScope(session, vault, async () => {});
+    const abandoned = await abandonTabGroupCreation(
+      pending.request_id,
+      { vault_id: vault, relationship_id: relationship },
+      { jwt, role: "a" },
+    );
+    if (!abandoned) {
+      await atScope(session, vault, async () => {});
+      const recovered = await recoverPendingGroup(
+        pending.request_id,
+        "a",
+        pending.recording_mode,
+        session,
+        vault,
+        relationship,
+      );
+      if (!recovered) groupError("shared_account_changed", "Could not recover this invitation");
+      try {
+        await cancelContactInvitation(recovered.link, session);
+      } catch (error) {
+        // An authoritative joined link already made the setup definitive.
+        // Ordinary shared-account management remains available.
+        if (error instanceof TabApiError && error.code === "invitation_already_joined")
+          await clearPendingExact(session, vault, key, raw);
+        throw error;
+      }
+    }
+    await clearPendingExact(session, vault, key, raw);
+    return true;
+  } finally {
+    abandoning.delete(key);
+  }
+}
+
+function parsePendingGroupCreate(raw: string): CreateTabGroupRequest | null {
+  try {
+    return JSON.parse(raw) as CreateTabGroupRequest;
   } catch {
     return null;
   }
+}
+
+function isGroupRequestId(value: unknown): value is string {
+  return typeof value === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
 }
 
 export async function joinTabGroupAsContact(

@@ -160,6 +160,32 @@ func (h *Handler) CloseGroup(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) CancelGroupInvitation(w http.ResponseWriter, r *http.Request) {
 	h.closeGroup(w, r, true)
 }
+
+func (h *Handler) AbandonGroupCreation(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	claims, ok := groupClaims(w, r)
+	if !ok {
+		return
+	}
+	id, ok := groupIDFromURL(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		VaultID        string `json:"vault_id"`
+		RelationshipID string `json:"relationship_id"`
+	}
+	if !decodeGroupBody(w, r, &req) {
+		return
+	}
+	abandoned, err := h.svc.AbandonGroupCreation(r.Context(), id, claims.AccountID, req.VaultID, req.RelationshipID)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]bool{"abandoned": abandoned})
+}
+
 func (h *Handler) closeGroup(w http.ResponseWriter, r *http.Request, invitationOnly bool) {
 	noStore(w)
 	claims, ok := groupClaims(w, r)

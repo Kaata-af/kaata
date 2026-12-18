@@ -45,6 +45,8 @@ export type WebTab = {
   pending_balance?: Record<WebTabRole, string>;
   pending_for_you: number;
   unjoined_invitation: boolean;
+  invitation_declined_at_ms?: number | null;
+  invitation_expires_at_ms?: number | null;
   access?: WebTabAccess;
 };
 export type WebTabEntry = {
@@ -228,6 +230,8 @@ export function parseWebTab(raw: unknown): WebTab {
     !revision(tab.rev) ||
     !revision(tab.created_at_ms) ||
     !(tab.closed_at_ms === null || revision(tab.closed_at_ms)) ||
+    !(tab.invitation_declined_at_ms == null || revision(tab.invitation_declined_at_ms)) ||
+    !(tab.invitation_expires_at_ms == null || revision(tab.invitation_expires_at_ms)) ||
     !(tab.group_id == null || (typeof tab.group_id === "string" && UUID.test(tab.group_id))) ||
     !revision(tab.pending_for_you) ||
     typeof tab.unjoined_invitation !== "boolean"
@@ -339,7 +343,7 @@ async function request<T>(
     signal?: AbortSignal;
     body?: unknown;
     method?: "PUT" | "DELETE";
-    tab?: WebTab;
+    tab?: Pick<WebTab, "you" | "recording_mode" | "group_id">;
     group?: boolean;
     mutation?: boolean;
     recordingMode?: WebTabRecordingMode;
@@ -940,15 +944,22 @@ export async function joinWebSharedInvitation(
     }),
   );
 }
+export function webInvitationState(tab: WebTab, now = Date.now()) {
+  if (
+    tab.you !== "a" ||
+    tab.closed_at_ms != null ||
+    !tab.unjoined_invitation ||
+    tab.parties.b.bound ||
+    tab.parties.b.joined_at_ms != null
+  )
+    return null;
+  if (tab.invitation_declined_at_ms != null) return "declined";
+  if (tab.invitation_expires_at_ms != null && tab.invitation_expires_at_ms <= now) return "expired";
+  return "waiting";
+}
+
 export function canCancelWebInvitation(tab: WebTab) {
-  return (
-    tab.you === "a" &&
-    tab.closed_at_ms == null &&
-    tab.unjoined_invitation &&
-    !tab.parties.b.bound &&
-    tab.parties.b.joined_at_ms == null &&
-    tab.access?.manage === true
-  );
+  return webInvitationState(tab) !== null && tab.access?.manage === true;
 }
 
 // Closing a shared account is a different operation. A join can race this
@@ -982,6 +993,53 @@ export async function cancelWebInvitation(tab: WebTab, signal?: AbortSignal): Pr
     assertTabMatch(closed, tab);
     if (closed.closed_at_ms == null || !closed.unjoined_invitation) fail();
   }
+}
+
+/** Resolve an uncertain create before promising the customer is private. */
+export async function cancelWebInvitationDraft(
+  ledger: WebLedger,
+  person: WebPerson,
+  draft: WebTabGroupDraft,
+  signal?: AbortSignal,
+): Promise<void> {
+  const session = capture();
+  const result = object(
+    await request(`/v1/tab-groups/${id(draft.request_id)}/abandon-creation`, {
+      session,
+      signal,
+      group: true,
+      mutation: true,
+      recordingMode: draft.recording_mode,
+      body: { vault_id: id(ledger.vault_id), relationship_id: id(person.relationship_id) },
+    }),
+  );
+  if (typeof result.abandoned !== "boolean") fail();
+  if (result.abandoned) return;
+
+  // Observe the exact committed group without replaying creation. Another
+  // device may already have cancelled it or rotated its invitation link.
+  const existing = parseGroup(
+    await request(`/v1/tab-groups/${id(draft.request_id)}`, {
+      session,
+      signal,
+      tab: { you: "a", recording_mode: draft.recording_mode, group_id: draft.request_id },
+    }),
+  );
+  const binding = existing.group.parties?.a;
+  if (
+    existing.group.id !== draft.request_id ||
+    existing.group.you !== "a" ||
+    existing.group.recording_mode !== draft.recording_mode ||
+    binding?.vault_id !== ledger.vault_id ||
+    binding.relationship_id !== person.relationship_id
+  )
+    fail();
+  if (existing.tabs.some(({ tab }) => !tab.unjoined_invitation))
+    throw new WebApiError("They have already joined.", 409, "invitation_already_joined");
+  const target = existing.tabs.find(({ tab }) => canCancelWebInvitation(tab))?.tab;
+  if (target) await cancelWebInvitation(target, signal);
+  else if (existing.tabs.some(({ tab }) => tab.closed_at_ms == null))
+    throw new WebApiError("This action is unavailable.", 403, "role_insufficient");
 }
 export async function closeWebSharedAccount(
   tab: WebTab,

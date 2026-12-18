@@ -39,6 +39,7 @@ import {
   appendWebTabEntry,
   canCancelWebInvitation,
   cancelWebInvitation,
+  cancelWebInvitationDraft,
   closeWebSharedAccount,
   createWebTabGroup,
   disputeWebTabEntry,
@@ -48,6 +49,7 @@ import {
   regenerateWebSharedLink,
   settleWebTab,
   voidWebTabEntry,
+  webInvitationState,
   type WebTab,
   type WebTabAppend,
   type WebTabEntry,
@@ -259,9 +261,11 @@ export function SharedTallies({
   const tab = selected?.tab;
   const access = tab?.access;
   const pendingInvitation =
-    tab && canCancelWebInvitation(tab)
+    tab && webInvitationState(tab)
       ? tab
-      : periods.find((period) => canCancelWebInvitation(period.tab))?.tab;
+      : periods.find((period) => webInvitationState(period.tab))?.tab;
+  const invitationState = pendingInvitation && webInvitationState(pendingInvitation);
+  const canKeepPrivate = !!pendingInvitation && canCancelWebInvitation(pendingInvitation);
   const joined =
     !!tab &&
     tab.closed_at_ms == null &&
@@ -280,6 +284,14 @@ export function SharedTallies({
     [lang],
   );
   const date = (stamp: number) => formatter.format(new Date(stamp));
+
+  async function refreshAfterCancellation() {
+    const before = version.current;
+    // The ledger response switches an unused invitation back to the private
+    // pane. Let it do so before fetching every old shared period again.
+    await input.current.onChanged().catch(() => {});
+    if (current() && version.current === before) await reload();
+  }
 
   async function mutate(work: (signal: AbortSignal) => Promise<unknown>, cancelling = false) {
     if (
@@ -307,8 +319,12 @@ export function SharedTallies({
       toast.push(cancelling ? c.inviteCancelled : c.saved, "success");
       setAction(null);
       setReason("");
-      await reload();
-      if (current()) await input.current.onChanged().catch(() => {});
+      if (cancelling) {
+        await refreshAfterCancellation();
+      } else {
+        await reload();
+        if (current()) await input.current.onChanged().catch(() => {});
+      }
       return true;
     } catch (cause) {
       if (!controller.signal.aborted && current()) {
@@ -318,8 +334,7 @@ export function SharedTallies({
           // A simultaneous join or a lost response must not leave an old
           // invite link or a button that might close a participating account.
           setInvitation("");
-          await reload();
-          if (current()) await input.current.onChanged().catch(() => {});
+          await refreshAfterCancellation();
         } else setError(message);
       }
       throw cause;
@@ -388,25 +403,33 @@ export function SharedTallies({
           {c.refresh}
         </Button>
       </div>
-      {pendingInvitation && (
+      {pendingInvitation && invitationState && (
         <div className="shared-invite-pending">
           <div>
-            <strong>{c.notJoined}</strong>
-            <p>{c.cancelHelp}</p>
+            <strong>
+              {invitationState === "declined"
+                ? c.invitationDeclined
+                : invitationState === "expired"
+                  ? c.invitationExpired
+                  : c.notJoined}
+            </strong>
+            {canKeepPrivate && <p>{c.cancelHelp}</p>}
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={unavailable || !!entryType || !!action || !!editingStock}
-            onClick={() => {
-              void mutate((signal) => cancelWebInvitation(pendingInvitation, signal), true).catch(
-                () => {},
-              );
-            }}
-          >
-            {c.cancelInvite}
-          </Button>
+          {canKeepPrivate && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={unavailable || !!entryType || !!action || !!editingStock}
+              onClick={() => {
+                void mutate((signal) => cancelWebInvitation(pendingInvitation, signal), true).catch(
+                  () => {},
+                );
+              }}
+            >
+              {c.cancelInvite}
+            </Button>
+          )}
         </div>
       )}
       <BalanceCheck
@@ -869,7 +892,7 @@ export function SharedTallies({
             onEdit={onPrivateEdit}
             onDelete={onPrivateDelete}
           />
-          {access?.manage && (
+          {access?.manage && tab!.closed_at_ms == null && (
             <details
               className="shared-management"
               open={manageOpen}
@@ -877,20 +900,22 @@ export function SharedTallies({
             >
               <summary>{c.manage}</summary>
               <div className="shared-actions">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={unavailable || !!action || !!entryType}
-                  onClick={() => {
-                    run(async (signal) => {
-                      const result = await regenerateWebSharedLink(tab!, signal);
-                      if (current()) setInvitation(result.invite_url);
-                    });
-                  }}
-                >
-                  {c.regenerate}
-                </Button>
+                {tab!.you === "a" && webInvitationState(tab!) !== "declined" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={unavailable || !!action || !!entryType}
+                    onClick={() => {
+                      run(async (signal) => {
+                        const result = await regenerateWebSharedLink(tab!, signal);
+                        if (current()) setInvitation(result.invite_url);
+                      });
+                    }}
+                  >
+                    {c.regenerate}
+                  </Button>
+                )}
                 {tab!.group_id && (
                   <Button
                     type="button"
@@ -965,7 +990,9 @@ export function SharedTallies({
                   </Button>
                 </form>
               )}
-              {invitation && <InvitationLink url={invitation} />}
+              {invitation && webInvitationState(tab!) !== "declined" && (
+                <InvitationLink url={invitation} />
+              )}
             </details>
           )}
         </>
@@ -1429,7 +1456,13 @@ function InvitationLink({ url }: { url: string }) {
   );
 }
 
-export function SharedAccountStart({ ledger, person, online, onChanged }: Props) {
+export function SharedAccountStart({
+  ledger,
+  person,
+  online,
+  onChanged,
+  onInvitationCancelled,
+}: Props) {
   const { lang } = useI18n();
   const c = sharedTalliesCopy[lang];
   const toast = useToast();
@@ -1439,7 +1472,8 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
-  const [invitation, setInvitation] = useState("");
+  const [invitation, setInvitation] = useState<{ url: string; tab?: WebTab } | null>(null);
+  const [cancellationUncertain, setCancellationUncertain] = useState(false);
   const request = useRef<WebTabGroupDraft | null>(null);
   const controller = useRef<AbortController | null>(null);
   const identity = useRef(getWebSession());
@@ -1468,8 +1502,9 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
   useEffect(() => {
     if (!createdGroupEnded) return;
     request.current = null;
-    setInvitation("");
+    setInvitation(null);
     setUncertain(false);
+    setCancellationUncertain(false);
     setOpen(false);
   }, [createdGroupEnded]);
   useEffect(() => {
@@ -1504,7 +1539,11 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
         !isSameWebSession(getWebSession(), identity.current)
       )
         return;
-      if (result.invite_url) setInvitation(result.invite_url);
+      if (result.invite_url)
+        setInvitation({
+          url: result.invite_url,
+          tab: result.tabs.find((item) => canCancelWebInvitation(item.tab))?.tab,
+        });
       setUncertain(false);
       toast.push(c.saved, "success");
       await onChanged().catch(() => {});
@@ -1520,11 +1559,86 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
       if (mounted.current) setBusy(false);
     }
   }
-  if (!canStart && !invitation && !request.current) return null;
+  async function keepPrivate(tab?: WebTab) {
+    const draft = request.current;
+    if (
+      !online ||
+      !mutationActive ||
+      working.current ||
+      (tab ? invitation?.tab !== tab : !draft || !uncertain) ||
+      createdGroupEnded ||
+      !isSameWebSession(getWebSession(), identity.current)
+    )
+      return;
+    working.current = true;
+    setBusy(true);
+    setError("");
+    const abort = new AbortController();
+    controller.current = abort;
+    const current = () =>
+      mounted.current &&
+      !abort.signal.aborted &&
+      isSameWebSession(getWebSession(), identity.current);
+    function clear() {
+      request.current = null;
+      setInvitation(null);
+      setOpen(false);
+      setUncertain(false);
+      setCancellationUncertain(false);
+    }
+    try {
+      if (tab) await cancelWebInvitation(tab, abort.signal);
+      else if (draft) await cancelWebInvitationDraft(ledger, person, draft, abort.signal);
+      if (!current()) return;
+      clear();
+      onInvitationCancelled?.();
+      toast.push(c.inviteCancelled, "success");
+      await onChanged().catch(() => {});
+    } catch (cause) {
+      if (!current()) return;
+      if (cause instanceof WebApiError && cause.code === "invitation_already_joined") {
+        clear();
+        toast.push(c.alreadyJoined, "error");
+        await onChanged().catch(() => {});
+      } else {
+        setCancellationUncertain(uncertainResult(cause));
+        setError(
+          !tab && cause instanceof WebApiError && cause.status === 404
+            ? c.invitationUnconfirmed
+            : failureMessage(cause, c),
+        );
+        await onChanged().catch(() => {});
+      }
+    } finally {
+      working.current = false;
+      if (current()) setBusy(false);
+    }
+  }
+  if (createdGroupEnded || (!canStart && !invitation && !request.current)) return null;
   if (invitation)
     return (
       <div className="shared-account-start">
-        <InvitationLink url={invitation} />
+        {!cancellationUncertain && <InvitationLink url={invitation.url} />}
+        {invitation.tab && (
+          <div className="shared-actions">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!online || !mutationActive || busy}
+              onClick={() => {
+                if (invitation.tab) void keepPrivate(invitation.tab);
+              }}
+            >
+              {c.cancelInvite}
+            </Button>
+          </div>
+        )}
+        {error && (
+          <p className="shared-error" role="alert">
+            {error}
+          </p>
+        )}
       </div>
     );
   return (
@@ -1558,7 +1672,7 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
           <p>
             {mode === "review" ? c.reviewHelp : mode === "notify" ? c.notifyHelp : c.oneWayHelp}
           </p>
-          {uncertain && <p role="status">{c.uncertain}</p>}
+          {uncertain && <p role="status">{c.invitationUnconfirmed}</p>}
           {error && (
             <p className="shared-error" role="alert">
               {error}
@@ -1572,14 +1686,20 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
             >
               {busy ? c.creating : uncertain ? c.retry : c.create}
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={busy || uncertain}
-              onClick={() => setOpen(false)}
-            >
-              {c.cancel}
-            </Button>
+            {uncertain ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!online || !mutationActive || busy}
+                onClick={() => void keepPrivate()}
+              >
+                {c.cancelInvite}
+              </Button>
+            ) : (
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
+                {c.cancel}
+              </Button>
+            )}
           </div>
         </form>
       )}

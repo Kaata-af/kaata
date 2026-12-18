@@ -50,7 +50,9 @@ function fixture() {
     retryRefusal: errors.TabApiError | null = null;
   let pauseCreate: ReturnType<typeof deferred<void>> | null = null;
   const cancellations: string[] = [];
+  const abandonmentRequests: { id: string; vault_id: string; relationship_id: string }[] = [];
   let cancelHook: (() => void) | undefined;
+  let abandonHook: (() => void) | undefined;
   const started = deferred<void>();
   const response = (
     id: string,
@@ -189,7 +191,16 @@ function fixture() {
       result.tabs.forEach((item) => {
         item.tab.closed_at_ms = 50;
       });
+      sourceResponse = result;
       return result;
+    },
+    abandonTabGroupCreation: async (
+      id: string,
+      scope: { vault_id: string; relationship_id: string },
+    ) => {
+      abandonmentRequests.push({ id, ...scope });
+      abandonHook?.();
+      return sourceResponse?.group.id !== id;
     },
     cancelTabInvitation: async (id: string) => {
       cancellations.push(id);
@@ -368,6 +379,10 @@ function fixture() {
     meta,
     cache,
     cancellations,
+    abandonmentRequests,
+    onAbandon: (hook?: () => void) => {
+      abandonHook = hook;
+    },
     onCancel: (hook: () => void) => {
       cancelHook = hook;
     },
@@ -559,6 +574,15 @@ async function apiChecks() {
       "/v1/tab-groups/group/cancel-invitation",
       "/v1/tabs/old/cancel-invitation",
     ]);
+    reply = { abandoned: true };
+    const scope = { vault_id: "vault", relationship_id: "contact" };
+    assert.equal(await api.abandonTabGroupCreation("group", scope, { jwt: "session" }), true);
+    assert.equal(endpoints.at(-1), "/v1/tab-groups/group/abandon-creation");
+    reply = {};
+    await assert.rejects(
+      api.abandonTabGroupCreation("group", scope, { jwt: "session" }),
+      (error: any) => error.code === "shared_account_invalid",
+    );
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -620,6 +644,55 @@ async function main() {
     assert.equal(f.closed, 0);
     assert.equal(f.cache.get(target.tab_id)?.closed_at, null);
     assert.equal(f.batches.length, 0);
+  }
+  for (const committed of [true, false]) {
+    const f = fixture();
+    if (committed) f.loseCreate();
+    else f.refuseRetry("network", 0);
+    await assert.rejects(
+      f.module.linkContactGroup("person", { myLabel: "Owner" }),
+      (error: any) => error.code === "network",
+    );
+    const target = f.sent[0].request_id;
+    const before = [...f.balances];
+    await assert.rejects(
+      f.module.cancelPendingContactInvitation("person", undefined, randomUUID()),
+      (error: any) => error.code === "invitation_changed",
+    );
+    assert.equal(f.abandonmentRequests.length, 0);
+    f.onAbandon(() => {
+      throw new errors.TabApiError(0, "network", "offline");
+    });
+    await assert.rejects(f.module.cancelPendingContactInvitation("person"));
+    assert.ok(await f.module.getPendingContactGroupSettings("person"));
+    assert.equal(f.cache.size, 0);
+    assert.equal(f.cancellations.length, 0);
+    f.onAbandon();
+    assert.equal(await f.module.cancelPendingContactInvitation("person", undefined, target), true);
+    assert.deepEqual(f.abandonmentRequests.at(-1), {
+      id: target,
+      vault_id: "vault",
+      relationship_id: "rel",
+    });
+    assert.equal(await f.module.getPendingContactGroupSettings("person"), null);
+    assert.deepEqual(f.cancellations, committed ? [target] : []);
+    assert.equal(f.sent.length, 1, "Keeping private never sends another invitation");
+    assert.equal(f.createPeople, 0);
+    assert.deepEqual([...f.balances], before);
+    assert.ok([...f.cache.values()].every((link) => link.closed_at === 50));
+    assert.equal(await f.module.cancelPendingContactInvitation("person"), false);
+  }
+  {
+    const f = fixture(), pause = f.pauseCreate();
+    const pending = f.module.linkContactGroup("person", { myLabel: "Owner" });
+    await f.started.promise;
+    await assert.rejects(
+      f.module.cancelPendingContactInvitation("person"),
+      (error: any) => error.code === "shared_account_pending",
+    );
+    assert.equal(f.abandonmentRequests.length, 0);
+    pause.resolve();
+    await pending;
   }
   {
     const f = fixture();
@@ -764,6 +837,7 @@ async function main() {
     assert.deepEqual(await f.module.getPendingContactGroupSettings("person"), {
       myLabel: "Owner",
       recordingMode: "notify",
+      requestId: f.sent[0].request_id,
     });
     f.missingLookup();
     const recovered = await f.module.linkContactGroup("person", {
@@ -786,6 +860,7 @@ async function main() {
     assert.deepEqual(await f.module.getPendingContactGroupSettings("person"), {
       myLabel: "Owner",
       recordingMode: "review",
+      requestId: f.sent[0].request_id,
     });
     await assert.rejects(
       f.module.linkContactGroup("person", { myLabel: "New profile name", recordingMode: "notify" }),

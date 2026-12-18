@@ -5,6 +5,7 @@ import type { WebLedger, WebPerson } from "./web-ledger";
 import {
   appendWebTabEntry,
   cancelWebInvitation,
+  cancelWebInvitationDraft,
   canCancelWebInvitation,
   changeWebDueReminder,
   createWebTabGroup,
@@ -16,6 +17,7 @@ import {
   joinWebSharedInvitation,
   parseWebTabResponse,
   prepareWebSharedCurrencies,
+  webInvitationState,
   webSharedAmount,
   webSharedMinor,
   type WebTab,
@@ -373,6 +375,65 @@ test("a lost group-create response reuses its exact source boundary on retry", a
   assert.equal(bodies[0], bodies[1]);
 });
 
+test("keeping an uncertain invitation private abandons its exact draft or cancels the matching committed group", async () => {
+  for (const outcome of ["abandoned", "committed", "closed", "joined"] as const) {
+    const calls: string[] = [];
+    const pending = unjoined(GROUP);
+    globalThis.fetch = (async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("capabilities"))
+        return Response.json({ multi_currency: true, multi_currency_tabs: true });
+      calls.push(path);
+      if (path.endsWith("/abandon-creation")) {
+        assert.deepEqual(JSON.parse(String(init?.body)), {
+          vault_id: VAULT,
+          relationship_id: PERSON,
+        });
+        return Response.json({ abandoned: outcome === "abandoned" });
+      }
+      if (path === "/v1/tab-groups") throw new Error("lost response");
+      if (path === `/v1/tab-groups/${GROUP}`) assert.equal(init?.method, "GET");
+      const closed = outcome === "closed" || path.endsWith("/cancel-invitation");
+      const tab =
+        outcome === "joined"
+          ? { ...pending, unjoined_invitation: false }
+          : closed
+            ? { ...pending, closed_at_ms: 10, closed_by: "a" }
+            : pending;
+      return Response.json({
+        group: {
+          id: GROUP,
+          recording_mode: "review",
+          rev: 1,
+          you: "a",
+          currencies: ["AFN"],
+          closed_at_ms: closed ? 10 : null,
+          parties: { a: { vault_id: VAULT, relationship_id: PERSON } },
+        },
+        tabs: [{ tab, entries: [], full: true }],
+      });
+    }) as typeof fetch;
+    const draft = {
+      request_id: GROUP,
+      invite_token: "a".repeat(43),
+      label: "My shop",
+      recording_mode: "review" as const,
+    };
+    await assert.rejects(createWebTabGroup(ledger, person, draft));
+    if (outcome === "joined") {
+      await assert.rejects(cancelWebInvitationDraft(ledger, person, draft), {
+        code: "invitation_already_joined",
+      });
+    } else await cancelWebInvitationDraft(ledger, person, draft);
+    assert.deepEqual(calls, [
+      "/v1/tab-groups",
+      `/v1/tab-groups/${GROUP}/abandon-creation`,
+      ...(outcome !== "abandoned" ? [`/v1/tab-groups/${GROUP}`] : []),
+      ...(outcome === "committed" ? [`/v1/tab-groups/${GROUP}/cancel-invitation`] : []),
+    ]);
+  }
+});
+
 test("append accepts 500 Unicode note characters and dispute keeps its 300-character limit", async () => {
   let writes = 0;
   globalThis.fetch = (async (url, init) => {
@@ -413,7 +474,10 @@ function unjoined(group_id?: string) {
 
 test("unused invitation cancellation targets its tab or entire group and keeps the original account", async () => {
   for (const group_id of [undefined, GROUP]) {
-    const pending = unjoined(group_id);
+    const pending = {
+      ...unjoined(group_id),
+      ...(group_id ? { invitation_declined_at_ms: 8 } : { invitation_expires_at_ms: 8 }),
+    };
     const closed = { ...pending, closed_at_ms: 10, closed_by: "a" };
     const period = { tab: closed, entries: [entry], full: true };
     const calls: string[] = [];
@@ -447,6 +511,28 @@ test("unused invitation cancellation targets its tab or entire group and keeps t
     const target = group_id ? `tab-groups/${GROUP}` : `tabs/${TAB}`;
     assert.ok(calls[0].endsWith(`/v1/${target}/cancel-invitation`));
   }
+});
+
+test("unaccepted invitations retain their actual decline or expiry state", () => {
+  const pending = unjoined();
+  const expiring = { ...pending, invitation_expires_at_ms: 20 };
+  const declined = { ...expiring, invitation_declined_at_ms: 10 };
+  assert.equal(webInvitationState(pending, 30), "waiting");
+  assert.equal(webInvitationState(expiring, 19), "waiting");
+  assert.equal(webInvitationState(expiring, 20), "expired");
+  assert.equal(webInvitationState(declined, 30), "declined");
+  assert.equal(webInvitationState({ ...declined, closed_at_ms: 10 }, 30), null);
+  assert.equal(webInvitationState({ ...declined, unjoined_invitation: false }, 30), null);
+  assert.deepEqual(parseWebTabResponse({ tab: expiring, entries: [], full: true }).tab, expiring);
+  assert.throws(
+    () =>
+      parseWebTabResponse({
+        tab: { ...pending, invitation_expires_at_ms: "20" },
+        entries: [],
+        full: true,
+      }),
+    { code: "invalid_shared_response" },
+  );
 });
 
 test("joined, closed and unauthorized invitations cannot be cancelled or fall back to close", async () => {

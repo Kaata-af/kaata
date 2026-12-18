@@ -46,12 +46,17 @@ const fresh = {
   closed_at: null,
 } as TabLink;
 let recoveredLinks: TabLink[] = [fresh];
-type PendingSettings = { myLabel: string; recordingMode: "notify" | "review" | "notify_one_way" };
+type PendingSettings = {
+  requestId: string;
+  myLabel: string;
+  recordingMode: "notify" | "review" | "notify_one_way";
+};
 let pendingSettings: Promise<PendingSettings | null> | null = null;
 let deliveryFailure: Error | null = null;
 let discoveredIdentities: Record<string, string> = {};
 const directDeliveries: Array<{ group: string; recipient: string }> = [];
 const cancellations: string[] = [];
+const abandoned: { personId: string; requestId: string }[] = [];
 let cancelFailure: Error | null = null;
 const equal = (a: any[], b: any[]) =>
   a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
@@ -177,6 +182,15 @@ const mocks: Record<string, any> = {
   "../lib/pro-copy": { proCopy: () => ({ metalRequired: "Kaata Gold" }) },
   "../lib/tabs/db": { listOpenTabLinksForPerson: async () => recoveredLinks },
   "../lib/tabs/link": {
+    cancelPendingContactInvitation: async (
+      personId: string,
+      _session: unknown,
+      requestId: string,
+    ) => {
+      abandoned.push({ personId, requestId });
+      pendingSettings = null;
+      return true;
+    },
     cancelContactInvitation: async (link: TabLink) => {
       cancellations.push(link.tab_id);
       if (cancelFailure) throw cancelFailure;
@@ -267,6 +281,7 @@ function reset(
   discoveredIdentities = {};
   directDeliveries.length = 0;
   cancellations.length = 0;
+  abandoned.length = 0;
   cancelFailure = null;
   props = {
     visible: true,
@@ -442,7 +457,12 @@ async function main() {
     ["notify", "tab.recordingMode.notify"],
     ["review", "tab.recordingMode.review"],
   ] as const) {
-    reset(null, "auto", null, Promise.resolve({ myLabel: "Original label", recordingMode }));
+    reset(
+      null,
+      "auto",
+      null,
+      Promise.resolve({ requestId: "pending-draft", myLabel: "Original label", recordingMode }),
+    );
     await settle();
     assert.equal(
       nodes(tree).find((node) => node.props.accessibilityLabel === label)!.props.accessibilityState
@@ -467,7 +487,11 @@ async function main() {
   nodes(tree)
     .find((node) => node.props.accessibilityLabel === "tab.recordingMode.oneWay")!
     .props.onPress();
-  resolvePending({ myLabel: "Original label", recordingMode: "review" });
+  resolvePending({
+    requestId: "pending-draft",
+    myLabel: "Original label",
+    recordingMode: "review",
+  });
   await settle();
   assert.equal(
     nodes(tree).find((node) => node.props.accessibilityLabel === "tab.recordingMode.oneWay")!.props
@@ -490,6 +514,24 @@ async function main() {
   await tap("tab.link.action");
   assert.equal(createCalls, 1);
   assert.equal(createArguments[0][1].recordingMode, "review");
+
+  reset(null);
+  create = async () => {
+    pendingSettings = Promise.resolve({
+      requestId: "lost-invitation",
+      myLabel: "Shop",
+      recordingMode: "notify_one_way",
+    });
+    throw new TabApiError(0, "network", "Connection lost after sending the create request");
+  };
+  await settle();
+  await tap("tab.link.action");
+  assert.ok(nodes(tree).some((node) => node.props.children === "tab.invite.unfinished"));
+  await tap("tab.invite.private");
+  assert.deepEqual(abandoned, [{ personId: "person", requestId: "lost-invitation" }]);
+  assert.equal(createCalls, 1, "Keeping a customer private must not retry creating a link");
+  assert.equal(dismissals, 1);
+  assert.equal(shares.length + directDeliveries.length + copied.length, 0);
 
   reset("+93700000000");
   await settle();

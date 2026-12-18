@@ -4884,6 +4884,12 @@ type RawPersonRow = PersonWithBalance & {
   selection_credit_minor?: number;
 };
 
+// The opening copied into an unaccepted invitation is never another tally.
+// After cancellation it can stay in sync history for auditing, including when
+// the customer has no private entries to trigger retainedPrivateHistorySql.
+const hiddenSharedOpeningSql = (entry: "tn" | "te") =>
+  `(${retainedPrivateHistorySql()} OR (${entry}.voided_by_entry_id IS NOT NULL AND ${releasedPrivateHistorySql()}))`;
+
 /** The tab-aware SELECT columns shared by selectAllPeopleRaw and getPerson. */
 const TAB_PERSON_COLUMNS = `
             tl.tab_id AS tab_id,
@@ -4915,11 +4921,11 @@ const TAB_PERSON_COLUMNS = `
                 AND history.last_synced_at IS NULL)) THEN 1 ELSE 0 END AS tab_unsynced,
             (SELECT MAX(tn.occurred_at) FROM tab_entries tn
               WHERE tn.tab_id = tl.tab_id AND tn.kind <> 'void'
-                AND NOT (tn.kind='opening' AND ${retainedPrivateHistorySql()})) AS tab_last_at,
+                AND NOT (tn.kind='opening' AND ${hiddenSharedOpeningSql("tn")})) AS tab_last_at,
             (SELECT tn.direction FROM tab_entries tn
               WHERE tn.tab_id = tl.tab_id AND tn.kind <> 'void'
                 AND tn.voided_by_entry_id IS NULL
-                AND NOT (tn.kind='opening' AND ${retainedPrivateHistorySql()})
+                AND NOT (tn.kind='opening' AND ${hiddenSharedOpeningSql("tn")})
               ORDER BY tn.occurred_at DESC, tn.created_at DESC, tn.id DESC
               LIMIT 1) AS tab_last_direction,
             tl.role AS tab_role`;
@@ -5648,7 +5654,7 @@ async function listEffectiveSharedEntries(current: TabLink): Promise<Entry[]> {
     links.map(async (link) => ({ link, entries: await listTabEntriesAsEntries(link) })),
   );
   const openings = await db.getAllAsync<{ id: string; hidden: number; private_minor: number }>(
-    `SELECT te.id, ${retainedPrivateHistorySql()} AS hidden,
+    `SELECT te.id, ${hiddenSharedOpeningSql("te")} AS hidden,
        ${unjoinedOpeningPrivateAdjustmentSql()} AS private_minor
      FROM tab_entries te JOIN tab_links tl ON tl.tab_id=te.tab_id
      WHERE tl.vault_id=? AND tl.relationship_id=? AND tl.currency=?

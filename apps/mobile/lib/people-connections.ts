@@ -162,22 +162,49 @@ export async function declinePeopleRequest(id: string): Promise<void> {
   await peopleRequest("DELETE", `/v1/people/requests/${encodeURIComponent(id)}`);
 }
 
-/** Called only by the existing invitation dialog's explicit confirmation. */
-export async function prepareDiscoveredContact(
+/** Preparing the customer does not send the shared-tally request. */
+export function prepareDiscoveredContact(
   person: DiscoveredPerson,
   session: SessionSnapshot,
   vaultId: string,
   existingPersonId?: string | null,
 ): Promise<string> {
+  return saveDiscoveredContact(person, session, vaultId, { purpose: "share", existingPersonId });
+}
+
+/** Add a private customer without creating or sending an invitation. */
+export function addPrivateDiscoveredContact(
+  person: DiscoveredPerson,
+  session: SessionSnapshot,
+  vaultId: string,
+  isCurrent: () => boolean,
+): Promise<string> {
+  return saveDiscoveredContact(person, session, vaultId, { purpose: "private", isCurrent });
+}
+
+async function saveDiscoveredContact(
+  person: DiscoveredPerson,
+  session: SessionSnapshot,
+  vaultId: string,
+  intent:
+    | { purpose: "share"; existingPersonId?: string | null }
+    | { purpose: "private"; isCurrent: () => boolean },
+): Promise<string> {
+  const inScope = () =>
+    !!session.accountId &&
+    getActiveVaultIdSyncMaybe() === vaultId &&
+    getAccountIdSync() === session.accountId &&
+    (intent.purpose === "share" || intent.isCurrent());
   const current = () => {
-    if (getActiveVaultIdSyncMaybe() !== vaultId || getAccountIdSync() !== session.accountId)
-      throw new TabAuthUnavailableError();
+    if (!inScope()) throw new TabAuthUnavailableError();
   };
   current();
-  await ensurePeopleDiscovery(session);
-  current();
+  if (intent.purpose === "share") {
+    await ensurePeopleDiscovery(session);
+    current();
+  }
   if (person.account_id === session.accountId) throw new TabAuthUnavailableError();
-  await assertVaultAction(vaultId, "entry.amend");
+  await assertVaultAction(vaultId, intent.purpose === "share" ? "entry.amend" : "person.add");
   current();
   const guard = await getActiveVaultArchivedState();
   current();
@@ -186,6 +213,7 @@ export async function prepareDiscoveredContact(
     current();
     const identities = await getDiscoveredPersonIds(vaultId);
     current();
+    const existingPersonId = intent.purpose === "share" ? intent.existingPersonId : null;
     const id =
       existingPersonId ||
       identities[person.account_id] ||
@@ -232,8 +260,7 @@ export async function prepareDiscoveredContact(
       name: person.name.trim() || person.username || "Kaata",
       phoneE164: null,
       vaultId,
-      shouldContinue: () =>
-        getActiveVaultIdSyncMaybe() === vaultId && getAccountIdSync() === session.accountId,
+      shouldContinue: inScope,
     });
     current();
     return remember();

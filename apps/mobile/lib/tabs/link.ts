@@ -1338,6 +1338,11 @@ export async function cancelContactInvitation(
   const session = expectedSession ?? (await captureCurrentSession());
   return (await import("./groups")).cancelContactInvitation(link, session);
 }
+export async function cancelPendingContactInvitation(
+  ...args: Parameters<typeof import("./groups").cancelPendingContactInvitation>
+) {
+  return (await import("./groups")).cancelPendingContactInvitation(...args);
+}
 export async function unlinkTabGroup(
   ...args: Parameters<typeof import("./groups").unlinkTabGroup>
 ) {

@@ -8,6 +8,7 @@ import ts from "typescript";
 import { Mutex } from "../util/mutex";
 import { balanceContribution, recordTotals } from "../export/shared-record";
 import { currencyBalances } from "../multi-currency-view";
+import { hasCustomerLedgerActivity } from "../settled-customers";
 import type { Entry } from "../types";
 
 (globalThis as { __DEV__?: boolean }).__DEV__ = false;
@@ -196,7 +197,10 @@ async function reset(
       ('settled-received','vault','relationship','payment',40,'AFN','Received in cash',200,200,NULL,NULL,NULL,NULL,NULL,NULL,200),
       ('private-loan','vault','relationship','debt',120,'AFN','First line\nSecond line',400,450,NULL,'{"recorded_at_ms":{"pms":350,"l":0,"did":"fixture"}}',NULL,NULL,NULL,NULL,NULL),
       ('usd-private','vault','relationship','debt',70,'USD','Other currency',50,50,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
-    INSERT INTO settlements VALUES('private-chapter','vault','relationship','AFN',200);`);
+    INSERT INTO settlements VALUES('private-chapter','vault','relationship','AFN',200);
+    ALTER TABLE entries ADD COLUMN transfer_id TEXT;
+    ALTER TABLE entries ADD COLUMN transfer_side TEXT;
+    ALTER TABLE entries ADD COLUMN receipt_method TEXT;`);
   for (const marker of [
     "CREATE TABLE IF NOT EXISTS tab_links",
     "CREATE TABLE IF NOT EXISTS tab_failed_ops",
@@ -212,6 +216,7 @@ async function reset(
     store.exec(ddl);
   }
   await migrateSharedTabBindings(sqlite as never);
+  store.exec("ALTER TABLE tab_entries ADD COLUMN receipt_method TEXT");
   store
     .prepare(
       `INSERT INTO tab_links(tab_id,vault_id,relationship_id,role,currency,other_joined_at,rev,closed_at,linked_at,last_synced_at,history_order,unjoined_invitation)
@@ -363,6 +368,17 @@ async function main() {
   await test("already-cancelled unjoined opening recovers from intact original entries without writing", async () => {
     await reset({ opening: "voided", closed: true });
     await expectPrivateBook();
+  });
+  await test("a cancelled invitation without any tallies stays out of Home and remains findable", async () => {
+    await reset({ opening: "voided", closed: true });
+    store.exec("DELETE FROM entries; DELETE FROM settlements; UPDATE tab_entries SET amount_minor=0");
+    const [customer] = await db.listAllPeopleForSearch("vault", "AFN", { allCurrencies: true });
+    assert.equal(customer.id, "person");
+    assert.equal(customer.last_entry_at, null, "a cancelled opening is not the latest tally");
+    assert.equal(hasCustomerLedgerActivity(customer), false);
+    assert.deepEqual(await db.listAllPeople("vault", "AFN"), []);
+    assert.deepEqual(await db.listEntries("person", "AFN"), []);
+    assert.equal(store.prepare("SELECT COUNT(*) FROM tab_entries").pluck().get(), 2);
   });
   await test("one invited currency never removes or duplicates the person's other currencies", async () => {
     const people = await db.listAllPeopleForSearch("vault", "AFN", { allCurrencies: true });
@@ -544,7 +560,8 @@ async function main() {
   });
   await test("an unjoined replacement retains earlier accepted history plus private tallies since that period", async () => {
     await reset({ joined: true, opening: "accepted", closed: true });
-    store.exec(`INSERT INTO entries VALUES('between-periods','vault','relationship','payment',20,'AFN','Backdated private receipt',300,700,NULL,'{"recorded_at_ms":{"pms":700,"l":0,"did":"fixture"}}',NULL,NULL,NULL,NULL,NULL);
+    store.exec(`INSERT INTO entries(id,vault_id,relationship_id,type,amount_afn,currency,note,created_at,updated_at,field_hlcs)
+      VALUES('between-periods','vault','relationship','payment',20,'AFN','Backdated private receipt',300,700,'{"recorded_at_ms":{"pms":700,"l":0,"did":"fixture"}}');
       INSERT INTO tab_links(tab_id,vault_id,relationship_id,role,currency,rev,closed_at,linked_at,last_synced_at,history_order,unjoined_invitation)
       VALUES('second-invite','vault','relationship','a','AFN',1,NULL,800,800,'2',1);
       INSERT INTO tab_entries(id,tab_id,seq,rev,created_by,direction,amount_minor,kind,occurred_at,created_at,status)
@@ -816,7 +833,8 @@ async function main() {
   });
   await test("shipped edit guard preserves earlier real ownership while releasing private tallies after its cutoff", async () => {
     await reset({ joined: true, opening: "accepted", closed: true });
-    store.exec(`INSERT INTO entries VALUES('between-periods','vault','relationship','payment',20,'AFN','Backdated private receipt',300,700,NULL,'{"recorded_at_ms":{"pms":700,"l":0,"did":"fixture"}}',NULL,NULL,NULL,NULL,NULL);
+    store.exec(`INSERT INTO entries(id,vault_id,relationship_id,type,amount_afn,currency,note,created_at,updated_at,field_hlcs)
+      VALUES('between-periods','vault','relationship','payment',20,'AFN','Backdated private receipt',300,700,'{"recorded_at_ms":{"pms":700,"l":0,"did":"fixture"}}');
       INSERT INTO tab_links(tab_id,vault_id,relationship_id,role,currency,rev,closed_at,linked_at,last_synced_at,history_order,unjoined_invitation)
       VALUES('second-invite','vault','relationship','a','AFN',1,900,800,800,'2',1);
       INSERT INTO tab_entries(id,tab_id,seq,rev,created_by,direction,amount_minor,kind,occurred_at,created_at,status,voided_by_entry_id)

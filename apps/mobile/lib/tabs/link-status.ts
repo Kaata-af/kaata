@@ -18,6 +18,9 @@ export function invitationFailureKey(code?: string) {
   switch (code) {
     case "invitation_already_joined":
       return "tab.invite.alreadyJoined";
+    case "invitation_changed":
+    case "shared_account_changed":
+      return "tab.invite.changed";
     case "shared_account_source_unsynced":
       return "tab.invite.syncFirst";
     case "forbidden":

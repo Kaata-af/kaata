@@ -80,7 +80,17 @@ bypass that restriction. Financial operations continue to target the exact leg.
 
 ## Compatibility and rollout
 
-Deploy the compatible backend/migration before using the updated mobile flow.
+Apply backend migrations through `127_abandoned_shared_invites.sql` and update
+the API before releasing the clients with unfinished-invitation recovery.
+**Keep private** cancels an unaccepted invitation for the same customer across
+its currencies. If the creation reply was lost, the server either reserves that
+exact request so a retry cannot create it, or the client cancels the existing
+unaccepted invitation. An accepted join requires the shared-account controls.
+
+Private customer details and tallies remain available after cancellation. A
+cancelled invitation’s copied opening does not make an empty customer appear on
+Home. The same customer is still available in **Find or add**.
+
 New clients probe `multi_currency_tabs` and send `X-Kaata-Tab-Group: 1` on tab
 and book-sync requests. Existing ungrouped books and invitations remain usable
 by their existing clients. A book with grouped history requires an aware client

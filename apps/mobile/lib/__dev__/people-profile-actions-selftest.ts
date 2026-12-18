@@ -10,6 +10,7 @@ function fixture(
     local?: string;
     holdProfile?: boolean;
     canReceiveRequests?: boolean;
+    canAdd?: boolean;
   } = {},
 ) {
   const hooks = uiHooks();
@@ -22,6 +23,7 @@ function fixture(
   const reads: Array<{ vault: string; session: any; reply: ReturnType<typeof deferred<any>> }> = [];
   const navigations: unknown[] = [],
     opened: string[] = [];
+  const privateSaves: string[] = [];
   let changed = 0;
   const props = {
     person,
@@ -81,9 +83,28 @@ function fixture(
     "../lib/people-connections": {
       getDiscoveredPersonIds: async () => ({}),
       discoveredPersonId: () => "deterministic-local-id",
+      addPrivateDiscoveredContact: async (
+        customer: typeof person,
+        session: typeof props.session,
+        book: string,
+        valid: () => boolean,
+      ) => {
+        assert.equal(customer, person);
+        assert.equal(session, props.session);
+        assert.equal(book, vault);
+        assert.ok(valid());
+        privateSaves.push(customer.account_id);
+        return "private-contact";
+      },
     },
+    "../lib/tabs/errors": require("../tabs/errors"),
     "../lib/use-vault-role": {
-      useActiveVaultWriteCaps: () => ({ resolved: true, canAmend: amend, canCreate: amend }),
+      useActiveVaultWriteCaps: () => ({
+        resolved: true,
+        canAmend: amend,
+        canCreate: amend,
+        canAddPerson: options.canAdd ?? true,
+      }),
       useVaultPermission: () => invite,
     },
     "../lib/ledger-events": {
@@ -124,6 +145,7 @@ function fixture(
     reads,
     navigations,
     opened,
+    privateSaves,
     render,
     all,
     row,
@@ -152,6 +174,28 @@ function fixture(
 }
 
 async function main() {
+  {
+    const f = fixture({ canReceiveRequests: false });
+    await f.settle();
+    f.permissions(false);
+    const add = f.row("peopleProfile.addPrivateCustomer");
+    assert.equal(add.props.disabled, false);
+    add.props.onPress();
+    add.props.onPress();
+    await f.settle();
+    assert.deepEqual(f.privateSaves, ["target"], "a private customer needs no sharing permission");
+    assert.deepEqual(f.opened, ["private-contact"]);
+    assert.ok(!f.all().some((n) => n.type === "TallyDialog"));
+  }
+  {
+    const f = fixture({ local: "saved-private-contact", canReceiveRequests: false, canAdd: false });
+    await f.settle();
+    f.row("peopleProfile.openTally").props.onPress();
+    await f.settle();
+    assert.deepEqual(f.opened, ["saved-private-contact"]);
+    assert.deepEqual(f.privateSaves, []);
+    assert.ok(!f.all().some((n) => n.type === "TallyDialog"));
+  }
   {
     const f = fixture({ canReceiveRequests: false });
     await f.settle();

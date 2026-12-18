@@ -25,6 +25,7 @@ import { getBillLanguage } from "../lib/bill-link-settings";
 import { listOpenTabLinksForPerson } from "../lib/tabs/db";
 import {
   cancelContactInvitation,
+  cancelPendingContactInvitation,
   getPendingContactGroupSettings,
   linkContactGroup,
   shareTabLinkOnWhatsApp,
@@ -95,6 +96,7 @@ export function LinkAccountDialog(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shareFailed, setShareFailed] = useState(false);
+  const [joinedWhileOpen, setJoinedWhileOpen] = useState(false);
   const [language, setLanguage] = useState<LocaleCode>(getLocale);
   const [askLanguage, setAskLanguage] = useState(false);
   const [languageReady, setLanguageReady] = useState(false);
@@ -112,6 +114,7 @@ export function LinkAccountDialog(props: {
   const preparedPerson = useRef<string | null>(null);
   const modeVersion = useRef(0);
   const pendingMode = useRef<TabRecordingMode | null>(null);
+  const pendingRequest = useRef<string | null>(null);
   const busyRef = useRef(false);
   const generation = useRef(0);
   const authTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -148,6 +151,7 @@ export function LinkAccountDialog(props: {
     setReady(!!props.link && (!!props.link.invite_url || !!props.recipientAccountId));
     setError(null);
     setShareFailed(false);
+    setJoinedWhileOpen(false);
     setSavedRecipient(undefined);
     setDeliveryReady(!!props.recipientAccountId);
     if (!props.recipientAccountId && vaultId) {
@@ -172,12 +176,14 @@ export function LinkAccountDialog(props: {
     setRecordingMode(props.link ? (props.link.recording_mode ?? "review") : defaultRecordingMode);
     const modeRead = ++modeVersion.current;
     pendingMode.current = null;
+    pendingRequest.current = null;
     setPendingSettingsReady(!!props.link);
     if (!props.link) {
       void getPendingContactGroupSettings(props.person.id)
         .then((pending) => {
           if (generation.current !== run || currentContext.current !== context) return;
           pendingMode.current = pending?.recordingMode ?? null;
+          pendingRequest.current = pending?.requestId ?? null;
           if (pending && modeVersion.current === modeRead) setRecordingMode(pending.recordingMode);
           setPendingSettingsReady(true);
         })
@@ -208,10 +214,11 @@ export function LinkAccountDialog(props: {
   const dismiss = () => {
     if (!busyRef.current) props.onDismiss();
   };
-  async function run(action: "create" | "whatsapp" | "copy" | "cancel") {
+  async function run(action: "create" | "whatsapp" | "copy" | "cancel", pendingId?: string) {
     const cancelling = action === "cancel";
     if (
       busyRef.current ||
+      joinedWhileOpen ||
       (!cancelling && (!languageReady || !pendingSettingsReady || !deliveryReady || declined)) ||
       !props.visible ||
       !(props.isCurrent?.() ?? true) ||
@@ -220,7 +227,12 @@ export function LinkAccountDialog(props: {
       getAccountIdSync() !== accountId
     )
       return;
-    if (!target.current && pendingMode.current && pendingMode.current !== recordingMode) {
+    if (
+      !cancelling &&
+      !target.current &&
+      pendingMode.current &&
+      pendingMode.current !== recordingMode
+    ) {
       setError(t("tab.group.pendingMode", { mode: t(recordingModeLabel[pendingMode.current]) }));
       return;
     }
@@ -240,12 +252,21 @@ export function LinkAccountDialog(props: {
       if (!active()) return;
       if (cancelling) {
         const link = target.current;
-        if (!canCancelInvitation(link)) return;
-        await cancelContactInvitation(link, sendingSession);
+        let cancelled = false;
+        if (canCancelInvitation(link)) {
+          await cancelContactInvitation(link, sendingSession);
+          cancelled = true;
+        } else if (!link && pendingId && pendingRequest.current === pendingId) {
+          cancelled = await cancelPendingContactInvitation(
+            preparedPerson.current || props.person.id,
+            sendingSession,
+            pendingId,
+          );
+        } else return;
         if (!active()) return;
         props.onDismiss();
         props.onCancelled?.();
-        toast.push(t("tab.invite.cancelled"), "success");
+        if (cancelled) toast.push(t("tab.invite.cancelled"), "success");
         return;
       }
       if (props.preparePerson && !preparedPerson.current) {
@@ -343,7 +364,19 @@ export function LinkAccountDialog(props: {
       }
     } catch (err) {
       if (!active()) return;
+      if (!cancelling && !target.current && (preparedPerson.current || !props.preparePerson)) {
+        // A request can be saved locally even if its network response was lost.
+        const pending = await getPendingContactGroupSettings(
+          preparedPerson.current || props.person.id,
+        ).catch(() => null);
+        if (!active()) return;
+        pendingMode.current = pending?.recordingMode ?? null;
+        pendingRequest.current = pending?.requestId ?? null;
+      }
       if (cancelling) {
+        if (err instanceof TabApiError && err.code === "invitation_already_joined") {
+          setJoinedWhileOpen(true);
+        }
         setError(
           t(
             err instanceof TabPermissionError
@@ -432,6 +465,10 @@ export function LinkAccountDialog(props: {
 
   const { rendered, opacity, position } = useOverlayAnimation(props.visible);
   const drag = useSheetDrag(props.visible && !busy, position, dismiss);
+  const unfinishedId = target.current ? null : pendingRequest.current;
+  const unfinishedSetup = !!unfinishedId;
+  const canKeepPrivate =
+    !joinedWhileOpen && (canCancelInvitation(target.current) || unfinishedSetup);
   if (!rendered) return null;
   return (
     <Modal
@@ -465,7 +502,13 @@ export function LinkAccountDialog(props: {
                 <Text accessibilityRole="header" style={[styles.title, textDir(rtl)]}>
                   {declined
                     ? t("tab.chip.declined")
-                    : t(ready ? "tab.link.ready" : "tab.link.title")}
+                    : t(
+                        unfinishedSetup
+                          ? "tab.invite.unfinished"
+                          : ready
+                            ? "tab.link.ready"
+                            : "tab.link.title",
+                      )}
                 </Text>
                 <View style={[styles.recipient, rowDir(rtl)]}>
                   <Text style={[styles.recipientName, textDir(rtl)]}>{props.person.name}</Text>
@@ -498,7 +541,7 @@ export function LinkAccountDialog(props: {
                     },
                   )}
                 </Text>
-                {!declined && props.contactChoice?.(busy || ready)}
+                {!declined && props.contactChoice?.(busy || ready || unfinishedSetup)}
                 {groupMode && sharedCurrencies.length > 0 ? (
                   <Text
                     testID="shared-account-currencies"
@@ -621,12 +664,12 @@ export function LinkAccountDialog(props: {
                     {error}
                   </Text>
                 ) : null}
-                {canCancelInvitation(target.current) && !declined ? (
+                {canKeepPrivate && !declined ? (
                   <Text style={[styles.hint, textDir(rtl)]}>{t("tab.invite.privateHint")}</Text>
                 ) : null}
               </ScrollView>
               <View style={styles.actions}>
-                {!declined ? (
+                {!declined && !joinedWhileOpen ? (
                   <Button
                     fullWidth
                     loading={busy}
@@ -650,7 +693,11 @@ export function LinkAccountDialog(props: {
                     onPress={() => void run(ready ? "whatsapp" : "create")}
                   />
                 ) : null}
-                {!declined && !recipientAccountId && ready && (!hasPhone || shareFailed) ? (
+                {!declined &&
+                !joinedWhileOpen &&
+                !recipientAccountId &&
+                ready &&
+                (!hasPhone || shareFailed) ? (
                   <Button
                     fullWidth
                     variant="secondary"
@@ -660,14 +707,14 @@ export function LinkAccountDialog(props: {
                     onPress={() => void run("copy")}
                   />
                 ) : null}
-                {canCancelInvitation(target.current) && (
+                {canKeepPrivate && (
                   <Button
                     fullWidth
                     variant="secondary"
                     disabled={busy}
                     label={t("tab.invite.private")}
                     icon="lock-closed-outline"
-                    onPress={() => void run("cancel")}
+                    onPress={() => void run("cancel", unfinishedId ?? undefined)}
                   />
                 )}
                 <Pressable

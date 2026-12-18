@@ -134,6 +134,86 @@ func TestCancelGroupInvitationBeforeFirstTally(t *testing.T) {
 	}
 }
 
+func TestAbandonGroupCreationPreventsLateCreate(t *testing.T) {
+	f := newHTTPFixture(t)
+	ctx := t.Context()
+	in := groupInput(t, f.tabFixture, "notify")
+	before := readPrivateCreditBalance(t, f.tabFixture, in.RelationshipID)
+	path := "/v1/tab-groups/" + in.RequestID + "/abandon-creation"
+	body := map[string]string{"vault_id": in.VaultID, "relationship_id": in.RelationshipID}
+	if unauthorised := groupHTTP(t, f, "POST", path, f.acctB, body, true); unauthorised.status != 403 {
+		t.Fatalf("another account could abandon request: %d %s", unauthorised.status, unauthorised.body)
+	}
+	for range 2 {
+		if got := groupHTTP(t, f, "POST", path, f.acctA, body, true); got.status != 200 || got.json(t)["abandoned"] != true {
+			t.Fatalf("abandon creation: %d %s", got.status, got.body)
+		}
+	}
+	if _, err := f.svc.CreateGroup(ctx, in); !errors.Is(err, ErrTabClosed) {
+		t.Fatalf("a delayed creation was not rejected: %v", err)
+	}
+	// A backend instance from before this change still takes the contact lock
+	// and uses the same insert. The migration must protect that writer too.
+	if _, err := f.pool.Exec(ctx, `INSERT INTO tab_groups
+	 (id,recording_mode,invite_token_hash,request_hash,a_account_id,a_vault_id,a_relationship_id)
+	 VALUES($1::uuid,'notify',$2,$3,$4::uuid,$5::uuid,$6::uuid)`,
+		in.RequestID, hashPartyToken(in.InviteToken), groupReceiptCreate(in), in.AccountID, in.VaultID, in.RelationshipID); err == nil {
+		t.Fatal("a legacy writer bypassed the durable cancellation")
+	}
+	if balance := readPrivateCreditBalance(t, f.tabFixture, in.RelationshipID); balance != before {
+		t.Fatalf("abandoning an uncommitted invitation changed the private balance: %d", balance)
+	}
+}
+
+func TestAbandonGroupCreationRacesCreate(t *testing.T) {
+	f := newHTTPFixture(t)
+	ctx := t.Context()
+	f.svc.SetCreditBalanceReader(syncapi.CreditBalance)
+	f.svc.SetGroupSourceCurrenciesReader(syncapi.GroupSourceCurrencies)
+	f.svc.SetGroupSourceLatestRecordedAtReader(syncapi.GroupSourceLatestRecordedAt)
+	for range 5 {
+		token, err := newPartyToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := GroupCreateInput{RequestID: uuid.NewString(), InviteToken: token, RecordingMode: "notify",
+			Label: "A", VaultID: f.vaultA, RelationshipID: uuid.NewString(), AccountID: f.acctA,
+			Currencies: []GroupCurrencyInput{{Currency: "AFN"}}}
+		start := make(chan struct{})
+		created := make(chan error, 1)
+		type abandonment struct {
+			abandoned bool
+			err       error
+		}
+		cancelled := make(chan abandonment, 1)
+		go func() {
+			<-start
+			_, err := f.svc.CreateGroup(ctx, in)
+			created <- err
+		}()
+		go func() {
+			<-start
+			ok, err := f.svc.AbandonGroupCreation(ctx, in.RequestID, in.AccountID, in.VaultID, in.RelationshipID)
+			cancelled <- abandonment{ok, err}
+		}()
+		close(start)
+		createErr, result := <-created, <-cancelled
+		if result.err != nil || (result.abandoned && !errors.Is(createErr, ErrTabClosed)) || (!result.abandoned && createErr != nil) {
+			t.Fatalf("inconsistent race: create %v, abandon %+v", createErr, result)
+		}
+		if !result.abandoned {
+			path := "/v1/tab-groups/" + in.RequestID + "/abandon-creation"
+			body := map[string]string{"vault_id": in.VaultID, "relationship_id": in.RelationshipID}
+			if again := groupHTTP(t, f, "POST", path, f.acctA, body, true); again.status != 200 || again.json(t)["abandoned"] != false {
+				t.Fatalf("committed group was mistaken for an unstarted request: %d %s", again.status, again.body)
+			}
+			if _, err := f.svc.CancelGroupInvitation(ctx, in.RequestID, in.AccountID, "a"); err != nil {
+				t.Fatalf("cancel the exact committed invitation: %v", err)
+			}
+		}
+	}
+}
+
 func TestCancelGroupInvitationReleasesAllPrivateCurrencies(t *testing.T) {
 	f := newHTTPFixture(t)
 	ctx := t.Context()
@@ -225,6 +305,44 @@ func TestCancelGroupInvitationRejectsParticipationAtomically(t *testing.T) {
 			after, err := f.svc.GetGroup(ctx, id, f.acctA, "a")
 			if err != nil || !reflect.DeepEqual(before, after) {
 				t.Fatalf("failed cancellation changed shared history: %+v %v", after, err)
+			}
+		})
+	}
+}
+
+func TestCancelGroupInvitationAfterDeclineOrExpiry(t *testing.T) {
+	for _, state := range []string{"declined", "expired"} {
+		t.Run(state, func(t *testing.T) {
+			f := newTabFixture(t)
+			ctx := t.Context()
+			in := groupInput(t, f, "notify")
+			group, err := f.svc.CreateGroup(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			publishRequestRecipient(t, f)
+			request, err := f.svc.SendPeopleRequest(ctx, f.acctA, group.Group.ID, f.acctB)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state == "declined" {
+				err = f.svc.DeclinePeopleRequest(ctx, f.acctB, request.ID)
+			} else {
+				_, err = f.pool.Exec(ctx, `UPDATE people_requests SET expires_at=NOW()-INTERVAL '1 minute' WHERE id=$1::uuid`, request.ID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := readPrivateCreditBalance(t, f, in.RelationshipID)
+			closed, err := f.svc.CancelGroupInvitation(ctx, group.Group.ID, f.acctA, "a")
+			if err != nil || closed.Group.ClosedAtMS == nil {
+				t.Fatalf("could not return to private after %s: %+v %v", state, closed, err)
+			}
+			if after := readPrivateCreditBalance(t, f, in.RelationshipID); after != before {
+				t.Fatalf("original private balance changed from %d to %d", before, after)
+			}
+			if _, err = f.svc.JoinGroup(ctx, group.Group.ID, joinGroupInput(f, in)); !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrTabClosed) {
+				t.Fatalf("original link was not blocked: %v", err)
 			}
 		})
 	}
