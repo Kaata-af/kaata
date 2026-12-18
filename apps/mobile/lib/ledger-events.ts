@@ -66,7 +66,11 @@ const REFRESH_COALESCE_MS = 150;
  * `reload` in the dep array, a new callback identity tore down the effect, and
  * the cleanup would discard a coalesced reload that had not fired yet.
  */
-export function useLedgerRefresh(activeVaultId: string | null, reload: () => void): void {
+export function useLedgerRefresh(
+  activeVaultId: string | null,
+  reload: () => void,
+  enabled = true,
+): void {
   const appState = useRef(AppState.currentState);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const missedWhileAway = useRef(false);
@@ -75,6 +79,8 @@ export function useLedgerRefresh(activeVaultId: string | null, reload: () => voi
     reloadRef.current = reload;
   });
   useEffect(() => {
+    if (!enabled) return;
+    appState.current = AppState.currentState;
     const schedule = () => {
       if (timer.current != null) clearTimeout(timer.current);
       timer.current = setTimeout(() => {
@@ -119,5 +125,5 @@ export function useLedgerRefresh(activeVaultId: string | null, reload: () => voi
         timer.current = null;
       }
     };
-  }, [activeVaultId]);
+  }, [activeVaultId, enabled]);
 }

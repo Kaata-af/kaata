@@ -104,12 +104,28 @@ function person(id: string) {
   store.prepare("INSERT INTO users VALUES(?,?,NULL,1)").run(id, id);
   store.prepare("INSERT INTO relationships VALUES(?, 'v','self',?,1,NULL)").run("r-" + id, id);
 }
-function entry(id: string, who: string, code: string, type: string, amount: number, at: number) {
+function entry(
+  id: string,
+  who: string,
+  code: string | null,
+  type: string,
+  amount: number,
+  at: number,
+) {
   store
     .prepare(
       "INSERT INTO entries(id,vault_id,relationship_id,type,amount_afn,currency,created_at,updated_at) VALUES(?,'v',?,?,?,?,?,?)",
     )
     .run(id, "r-" + who, type, amount, code, at, at);
+}
+async function assertDashboardBalances(currency: string) {
+  const expected = (await db.listAllPeopleForSearch("v", currency))
+    .map(({ id, name, balance, tab_unsynced }) => ({ id, name, balance, tab_unsynced }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const actual = (await db.listCustomerBalances("v", currency)).sort((a, b) =>
+    a.id.localeCompare(b.id),
+  );
+  assert.deepEqual(actual, expected, `Dashboard shares the ${currency} customer balances`);
 }
 async function main() {
   await migrateSharedTabBindings(tx);
@@ -117,8 +133,10 @@ async function main() {
   entry("usd-only-40", "usd-only", "USD", "debt", 40, 400);
   entry("mixed-afn", "mixed", "AFN", "debt", 100, 200);
   entry("mixed-usd", "mixed", "USD", "payment", 100, 300);
-  entry("decimal-a", "decimal", "AFN", "debt", 0.1, 100);
+  entry("decimal-a", "decimal", null, "debt", 0.1, 100);
   entry("decimal-b", "decimal", "AFN", "debt", 0.2, 101);
+  entry("deleted", "decimal", "AFN", "debt", 1000, 102);
+  store.prepare("UPDATE entries SET deleted_at=103 WHERE id='deleted'").run();
   entry("zero-debt", "zero", "EUR", "debt", 10, 600);
   entry("zero-payment", "zero", "EUR", "payment", 10, 700);
   entry("prelink", "shared", "USD", "debt", 30, 10);
@@ -132,6 +150,7 @@ async function main() {
     ('retained-usd','old-usd',1,1,'a','a_to_b',3000,'entry',100,100,'accepted',0),
     ('pending-opening','new-usd',1,1,'a','a_to_b',9000,'opening',500,500,'pending',0);`);
   scope.setLedgerCurrencyCode("AFN");
+  for (const currency of ["AFN", "USD", "EUR"]) await assertDashboardBalances(currency);
   const people = await db.listAllPeopleForSearch("v", "AFN", { allCurrencies: true });
   const byId = new Map(people.map((row) => [row.id, row]));
   assert.equal(people.length, 6, "contacts deduplicate across currency reads");
@@ -178,6 +197,7 @@ async function main() {
   store.prepare("UPDATE tab_links SET last_synced_at=500 WHERE tab_id='new-usd'").run();
   assert.ok((await db.listEntriesForExport("v", "USD")).length > 0);
   store.prepare("UPDATE tab_links SET last_synced_at=NULL WHERE tab_id='old-usd'").run();
+  await assertDashboardBalances("USD");
   await assert.rejects(db.listEntriesForExport("v", "USD"), /still syncing/);
   await assert.rejects(
     db.listArchivedSharedPeriodsForExport("shared", "USD", { requireComplete: true }),

@@ -2,7 +2,11 @@ import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { captureCurrentSession, type SessionSnapshot } from "./auth";
-import { readBusinessSummary, type Coverage } from "./business-summary-data";
+import {
+  readBusinessSummary,
+  readBusinessSummaryAccess,
+  type Coverage,
+} from "./business-summary-data";
 import { useCalendar } from "./calendar";
 import {
   getAccountIdSync,
@@ -11,6 +15,7 @@ import {
   onAccountIdentityChanged,
   onLimitedAccessChanged,
 } from "./db-tx";
+import { onInventoryAccessChanged } from "./inventory-access";
 import { useLedgerRefresh } from "./ledger-events";
 import { restrictedVisibility } from "./limited-access";
 import { VaultNotRegisteredError } from "./sync/errors";
@@ -25,6 +30,11 @@ import { ApiError, listVaults } from "./vault-api";
 import { parseVaultRole } from "./vault-roles";
 
 type Snapshot = Awaited<ReturnType<typeof readBusinessSummary>>;
+type Request = { currency: string; months: boolean };
+
+function covers(snapshot: Request, request: Request) {
+  return snapshot.currency === request.currency && (!request.months || snapshot.months);
+}
 
 // Use the scheduler for the active book and the same pull-only path used by
 // live hints for secondary books. Do not activate a book to refresh its data.
@@ -63,7 +73,12 @@ async function refreshBooks(
   return stale || checked.some((ok) => !ok);
 }
 
-export function useBusinessSummary(currency: string, book?: string, months = false) {
+export function useBusinessSummary(
+  currency: string,
+  book?: string,
+  months = false,
+  { enabled = true, watchChoices = true }: { enabled?: boolean; watchChoices?: boolean } = {},
+) {
   const calendar = useCalendar();
   const [scope] = useState(() => ({
     active: getActiveVaultIdSyncMaybe(),
@@ -80,39 +95,54 @@ export function useBusinessSummary(currency: string, book?: string, months = fal
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(Date.now);
+  const snapshot = useRef<Snapshot | null>(null);
+  const publish = useCallback((next: Snapshot | null) => {
+    snapshot.current = next;
+    setData(next);
+  }, []);
   const coverage = useRef<Coverage>({ allowed: null, stale: !!account });
   const refresh = useRef<() => void>(() => {});
-  const reload = useRef<(force?: boolean) => void>(() => {});
-  const requested = useRef(currency);
-  requested.current = currency;
-  const extended = useRef(months);
-  extended.current = months;
-  const cashBooks = useRef(new Set<string>());
+  const reload = useRef<() => void>(() => {});
+  const changeRequest = useRef<() => void>(() => {});
+  const requested = useRef<Request>({ currency, months });
+  requested.current = { currency, months };
   const invalidateRead = useRef<() => void>(() => {});
   // A covered screen must also forget protected rows on revocation.
   useEffect(() => {
     const invalidate = () => {
-      setData(null);
-      cashBooks.current.clear();
+      publish(null);
       invalidateRead.current();
     };
     const stopIdentity = onAccountIdentityChanged(invalidate);
     const stopLimited = onLimitedAccessChanged(invalidate);
-    const stopAccess = onTransactionAccessChanged((id) => {
-      if (target === "all" || id === target) invalidate();
-    });
+    const onAccessChanged = (id: string) => {
+      if (target === "all" || id === target || id === active) invalidate();
+    };
+    const stopAccess = onTransactionAccessChanged(onAccessChanged);
+    const stopInventory = onInventoryAccessChanged(onAccessChanged);
     return () => {
       stopIdentity();
       stopLimited();
       stopAccess();
+      stopInventory();
     };
-  }, [target]);
-  useLedgerRefresh(null, () => reload.current());
+  }, [active, publish, target]);
+  // The standalone picker displays other Kaata names even in a single-book report.
+  useLedgerRefresh(
+    watchChoices || target === "all" ? null : target,
+    () => reload.current(),
+    enabled,
+  );
   useFocusEffect(
     useCallback(() => {
-      let live = true,
-        busy = false,
-        generation = 0;
+      if (!enabled) return;
+      setRefreshing(false);
+      let live = true;
+      let busy = false;
+      let generation = 0;
+      let reading = false;
+      let queued = false;
+      let lastRequest: Request | undefined;
       let timer: ReturnType<typeof setTimeout>;
       const valid = () =>
         live &&
@@ -122,50 +152,67 @@ export function useBusinessSummary(currency: string, book?: string, months = fal
         !isLimitedVault(active);
       const fail = () => {
         if (!live) return;
-        setData(null);
+        publish(null);
         setFailed(true);
       };
-      const read = async () => {
-        const run = ++generation;
-        if (!active || !valid()) return fail();
-        try {
-          const session = await captureCurrentSession();
-          if (!valid() || account !== session.accountId) throw new TransactionAccessError();
-          const timestamp = Date.now();
-          const next = await readBusinessSummary(
-            session,
-            active,
-            requested.current,
-            timestamp,
-            calendar,
-            coverage.current,
-            target ?? active,
-            extended.current,
-          );
-          if (!live) return;
-          if (!valid()) throw new TransactionAccessError();
-          // A currency change can supersede a render while a refresh is
-          // gathering authorized book IDs. Keep the sync pass running.
-          if (run !== generation) return next;
-          cashBooks.current = new Set(
-            next.books.filter((b) => b.canAccessTransactions).map((b) => b.id),
-          );
-          setNow(timestamp);
-          setData(next);
-          setFailed(false);
-          return next;
-        } catch {
-          if (run === generation) fail();
-        }
+      const read = () => {
+        queued = true;
+        if (reading) return;
+        reading = true;
+        void (async () => {
+          while (live && queued) {
+            queued = false;
+            if (!active || !valid()) {
+              fail();
+              break;
+            }
+            const run = generation;
+            const request = requested.current;
+            lastRequest = request;
+            const isLatest = () => run === generation && covers(request, requested.current);
+            try {
+              const session = await captureCurrentSession();
+              if (!valid() || account !== session.accountId) throw new TransactionAccessError();
+              if (!isLatest()) continue;
+              const timestamp = Date.now();
+              const next = await readBusinessSummary(
+                session,
+                active,
+                request.currency,
+                timestamp,
+                calendar,
+                coverage.current,
+                target ?? active,
+                request.months,
+              );
+              if (!valid()) throw new TransactionAccessError();
+              if (!isLatest()) continue;
+              setNow(timestamp);
+              publish(next);
+              setFailed(false);
+            } catch {
+              if (isLatest()) fail();
+            }
+          }
+          reading = false;
+        })();
       };
-      const synchronize = async () => {
-        if (busy || !valid() || !active) return;
+      const synchronize = async (manual = false) => {
+        if (!active || !target || !valid()) return fail();
+        if (!account) {
+          read();
+          return;
+        }
+        if (manual) setRefreshing(true);
+        if (busy) return;
         busy = true;
-        setRefreshing(true);
+        let needsRead = manual;
         try {
           const session = await captureCurrentSession();
           if (!session.jwt || !session.accountId || account !== session.accountId || !valid())
             return;
+          needsRead = true;
+          const before = generation;
           const listing = await listVaults(session);
           if (!valid()) return;
           const allowed = new Set(
@@ -178,28 +225,45 @@ export function useBusinessSummary(currency: string, book?: string, months = fal
               )
               .map((v) => v.vault_id),
           );
-          coverage.current = { allowed, stale: true };
-          const local = await read();
-          if (!local || !valid()) return;
+          // The sync workers may drop unregistered books. Publish that result
+          // only if this Dashboard still owns the refresh when it finishes.
+          coverage.current = { allowed: new Set(allowed), stale: true };
+          const local = await readBusinessSummaryAccess(session, active, allowed, target);
+          if (!valid()) return;
+          const permitted = new Set(local.choices.map((b) => b.id));
+          if (snapshot.current?.choices.some((b) => !permitted.has(b.id))) {
+            publish(null);
+            generation++;
+          }
+          // Replace redacted data promptly when a listing changes access.
+          if (generation !== before) read();
           const stale = await refreshBooks(
             session,
             active,
             local.books.map((b) => b.id),
-            new Set(local.books.filter((b) => b.canAccessTransactions).map((b) => b.id)),
+            new Set(local.books.filter((b) => b.caps.canAccessTransactions).map((b) => b.id)),
             allowed,
             valid,
           );
           if (valid()) coverage.current = { allowed, stale };
         } catch (error) {
           if (!live) return;
-          if (error instanceof ApiError && (error.status === 401 || error.status === 403))
+          if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
             coverage.current = { allowed: new Set(), stale: true };
-          else coverage.current = { ...coverage.current, stale: true };
+            publish(null);
+            generation++;
+          } else {
+            coverage.current = { ...coverage.current, stale: true };
+            if (error instanceof TransactionAccessError) {
+              publish(null);
+              generation++;
+            }
+          }
         } finally {
           busy = false;
           if (live) {
             setRefreshing(false);
-            void read();
+            if (needsRead) read();
           }
         }
       };
@@ -207,7 +271,7 @@ export function useBusinessSummary(currency: string, book?: string, months = fal
         clearTimeout(timer);
         const time = Date.now();
         timer = setTimeout(tick, shiftLocalDay(time, 1) - time + 100);
-        void read();
+        read();
       };
       const resume = () => {
         tick();
@@ -216,23 +280,28 @@ export function useBusinessSummary(currency: string, book?: string, months = fal
       invalidateRead.current = () => {
         ++generation;
         // Revoking several grants in one listing needs a single new read.
-        if (!busy) void read();
+        if (!busy) read();
       };
-      reload.current = (force) => {
-        if (force || !busy) void read();
+      reload.current = () => {
+        if (!busy) read();
       };
-      refresh.current = () => {
-        if (!valid()) fail();
-        else void synchronize();
+      changeRequest.current = () => {
+        if (!lastRequest || !covers(lastRequest, requested.current)) read();
       };
+      refresh.current = () => void synchronize(true);
       const stopTransactions = subscribeTransactions((id, change) => {
-        if (busy || !valid() || (target !== "all" && id !== target)) return;
+        if (busy || !valid() || AppState.currentState !== "active") return;
+        if (target !== "all" && id !== target) return;
         if (change === "refresh") {
-          if (coverage.current.allowed?.has(id) && AppState.currentState === "active")
-            void syncTransactions(id, cashBooks.current.has(id)).catch(() => {});
+          if (coverage.current.allowed?.has(id)) {
+            const cash = snapshot.current?.books.some(
+              (b) => b.id === id && b.canAccessTransactions,
+            );
+            void syncTransactions(id, cash).catch(() => {});
+          }
         } else {
           if (change === "failed") coverage.current = { ...coverage.current, stale: true };
-          void read();
+          read();
         }
       });
       const app = AppState.addEventListener("change", (state) => {
@@ -242,17 +311,21 @@ export function useBusinessSummary(currency: string, book?: string, months = fal
       return () => {
         live = false;
         generation++;
-        invalidateRead.current = reload.current = refresh.current = () => {};
+        invalidateRead.current =
+          reload.current =
+          refresh.current =
+          changeRequest.current =
+            () => {};
         clearTimeout(timer);
         stopTransactions();
         app.remove();
       };
-    }, [active, account, calendar, target]),
+    }, [active, account, calendar, enabled, publish, target]),
   );
   useFocusEffect(
     useCallback(() => {
-      if (data && (data.currency !== currency || (months && !data.months))) reload.current(true);
-    }, [currency, data?.currency, months, data?.months]),
+      if (enabled) changeRequest.current();
+    }, [currency, enabled, months]),
   );
   const visible =
     current() &&

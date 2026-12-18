@@ -2197,6 +2197,11 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
 
   const accountReady = loaded && activeAccountId === getAccountIdSync();
   const ready = accountReady && activeVaultId === getActiveVaultIdSyncMaybe();
+  const dashboardActive = ready && fullBook && tab === "dashboard";
+  const [openedDashboard, setOpenedDashboard] = useState<string | null>(null);
+  useEffect(() => {
+    if (dashboardActive) setOpenedDashboard(summaryScopeKey);
+  }, [dashboardActive, summaryScopeKey]);
   const dockAccess = useRef<{
     vault: string | null;
     account: string | null;
@@ -2721,6 +2726,19 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           {/* The inner blur target excludes the glass itself. The outer one
               still covers the whole page and dock while filters are open. */}
           <BlurTargetView ref={tabBlurTargetRef} collapsable={false} style={styles.body}>
+            {fullBook && (dashboardActive || openedDashboard === summaryScopeKey) && (
+              <DashboardPage
+                dockScroll={tabMotion.dockScroll}
+                embedded
+                enabled={dashboardActive}
+                header={dashboardActive ? pageHeading(labels.dashboard) : undefined}
+                onSelectKaata={(id) => {
+                  if (hasGold()) void switchKaata(id);
+                }}
+                key={summaryScopeKey}
+                bottomClearance={bottomClearance}
+              />
+            )}
             {!browsing ? (
               tab === "notifications" && accountReady ? (
                 <>
@@ -2742,19 +2760,6 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                   <BooksPage
                     dockScroll={tabMotion.dockScroll}
                     header={pageHeading(t("books.title"))}
-                    key={summaryScopeKey}
-                    bottomClearance={bottomClearance}
-                  />
-                ) : null
-              ) : tab === "dashboard" ? (
-                fullBook ? (
-                  <DashboardPage
-                    dockScroll={tabMotion.dockScroll}
-                    embedded
-                    header={pageHeading(labels.dashboard)}
-                    onSelectKaata={(id) => {
-                      if (hasGold()) void switchKaata(id);
-                    }}
                     key={summaryScopeKey}
                     bottomClearance={bottomClearance}
                   />

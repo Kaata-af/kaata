@@ -4890,6 +4890,11 @@ type RawPersonRow = PersonWithBalance & {
 const hiddenSharedOpeningSql = (entry: "tn" | "te") =>
   `(${retainedPrivateHistorySql()} OR (${entry}.voided_by_entry_id IS NOT NULL AND ${releasedPrivateHistorySql()}))`;
 
+const TAB_UNSYNCED_SQL = `CASE WHEN tl.tab_id IS NOT NULL AND ((${unknownHistorySql()}) OR EXISTS (
+              SELECT 1 FROM tab_links history WHERE history.vault_id=tl.vault_id
+                AND history.relationship_id=tl.relationship_id AND history.currency=tl.currency
+                AND history.last_synced_at IS NULL)) THEN 1 ELSE 0 END AS tab_unsynced`;
+
 /** The tab-aware SELECT columns shared by selectAllPeopleRaw and getPerson. */
 const TAB_PERSON_COLUMNS = `
             tl.tab_id AS tab_id,
@@ -4915,10 +4920,7 @@ const TAB_PERSON_COLUMNS = `
             CASE WHEN tl.other_joined_at IS NOT NULL THEN 1 ELSE 0 END AS tab_other_joined,
             tl.invitation_declined_at AS tab_invitation_declined_at,
              tl.invitation_expires_at AS tab_invitation_expires_at,
-            CASE WHEN tl.tab_id IS NOT NULL AND ((${unknownHistorySql()}) OR EXISTS (
-              SELECT 1 FROM tab_links history WHERE history.vault_id=tl.vault_id
-                AND history.relationship_id=tl.relationship_id AND history.currency=tl.currency
-                AND history.last_synced_at IS NULL)) THEN 1 ELSE 0 END AS tab_unsynced,
+            ${TAB_UNSYNCED_SQL},
             (SELECT MAX(tn.occurred_at) FROM tab_entries tn
               WHERE tn.tab_id = tl.tab_id AND tn.kind <> 'void'
                 AND NOT (tn.kind='opening' AND ${hiddenSharedOpeningSql("tn")})) AS tab_last_at,
@@ -5208,6 +5210,26 @@ export async function listAllPeopleForSearch(
     return a.name.localeCompare(b.name);
   });
   return rows;
+}
+
+/** The dashboard ranks balances using the same shared-history rules as Home. */
+export async function listCustomerBalances(vaultId: string, currency: string) {
+  if (isLimitedVault(vaultId)) return [];
+  const db = await getDb();
+  // Keep the vault check, but disqualify it as an index key. Otherwise SQLite
+  // can walk the entire vault's date index once per customer without ANALYZE.
+  return db.getAllAsync<Pick<PersonWithBalance, "id" | "name" | "balance" | "tab_unsynced">>(
+    `SELECT u.id, u.display_name AS name, ${PERSON_BALANCE_SQL}, ${TAB_UNSYNCED_SQL}
+       FROM relationships r
+       INNER JOIN users u ON u.id = r.user_b_id
+       ${tabLinkJoin(currency)}
+       LEFT JOIN entries e ON e.relationship_id = r.id AND +e.vault_id = r.vault_id
+        AND e.deleted_at IS NULL
+        AND ${entryCurrencyMatchesSql("e", currency)}
+      WHERE r.vault_id = ? AND r.archived_at IS NULL
+      GROUP BY u.id`,
+    vaultId,
+  );
 }
 
 export async function getPerson(

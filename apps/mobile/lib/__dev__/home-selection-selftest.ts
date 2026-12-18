@@ -1686,9 +1686,8 @@ async function main() {
     assert.ok(balance, "Home keeps the balance cards");
     assert.equal(balance.props.renderFooter, undefined, "No Dashboard shortcut under balances");
     for (const node of content) {
-      assert.ok(
-        !["HomeCollections", "DashboardPage", "InventoryPage", "BooksPage"].includes(node.type),
-      );
+      assert.ok(!["HomeCollections", "InventoryPage", "BooksPage"].includes(node.type));
+      if (node.type === "DashboardPage") assert.equal(node.props.enabled, false);
       assert.doesNotMatch(
         node.props.testID ?? "",
         /^home-(inventory|transactions|dashboard|summary|transfer)$/,
@@ -1785,6 +1784,7 @@ async function main() {
   assert.equal(homeRows().length, 0);
   showTab("home");
   expectNoHomeShortcuts();
+  assert.equal(homeNodes().find((node) => node.type === "DashboardPage")?.props.enabled, false);
   const transferAction = () => {
     const row = homeRows().find((node) => !node.props.person.tab_id)!;
     row.props.onLongPress(row.props.person);

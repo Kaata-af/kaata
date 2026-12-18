@@ -75,7 +75,7 @@
     "selftest:transactions": "tsx lib/__dev__/transactions-selftest.ts",
     "selftest:cash-book": "tsx lib/__dev__/cash-book-selftest.ts && tsx lib/__dev__/cash-count-selftest.ts && tsx lib/__dev__/cash-book-focus-selftest.ts",
     "selftest:bill-book": "tsx lib/__dev__/bill-book-selftest.ts && tsx lib/__dev__/bill-picker-create-selftest.ts && tsx lib/__dev__/bill-posting-selftest.ts",
-    "selftest:business-summary": "tsx lib/__dev__/business-summary-selftest.ts",
+    "selftest:business-summary": "tsx lib/__dev__/business-summary-selftest.ts && tsx lib/__dev__/business-summary-focus-selftest.ts",
     "selftest:pro": "tsx lib/__dev__/pro-selftest.ts && tsx lib/__dev__/pro-screen-selftest.ts",
     "selftest:balance-check": "tsx lib/__dev__/balance-check-selftest.ts",
     "selftest:transfers": "tsx lib/__dev__/transfers-selftest.ts && tsx lib/__dev__/transfer-ui-selftest.ts && tsx lib/__dev__/sync-push-selftest.ts",

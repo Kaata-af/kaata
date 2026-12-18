@@ -6,15 +6,16 @@ import { cashCurrency, deriveCashBook, type StoredCash } from "./cash-book-model
 import { customerFlows } from "./cash-book-store";
 import { getEnabledCurrencies } from "./currency";
 import { effectiveEntryCurrencySql } from "./currency-scope";
-import { listActiveVaults, listAllPeopleForSearch, listLedgerCurrencies } from "./db";
+import { listActiveVaults, listCustomerBalances, listLedgerCurrencies } from "./db";
 import type { SQLiteTx } from "./db-tx";
 import { inventoryView } from "./inventory-model";
 import { readInventoryRows } from "./inventory-store";
-import { currencyBalances } from "./multi-currency-view";
+import { sumAmounts } from "./money";
 import { hasGold } from "./pro";
 import { unknownHistorySql } from "./tabs/history";
 import { shiftLocalDay, type TallyDateRange } from "./tally-date-filter";
 import {
+  type Access,
   readTransactionRows,
   reportBookAccess,
   TransactionAccessError,
@@ -81,6 +82,52 @@ export type Coverage = {
   stale: boolean;
 };
 
+async function accessibleBooks(
+  db: SQLiteTx,
+  session: SessionSnapshot,
+  active: string,
+  activeCaps: Access,
+  allowed: Coverage["allowed"],
+  scope: string,
+) {
+  if (scope === "all" && !hasGold()) throw new TransactionAccessError();
+  const choices: { id: string; name: string }[] = [];
+  const books: { id: string; name: string; caps: Access }[] = [];
+  const candidates = await listActiveVaults();
+  const registered = allowed
+    ? new Set(
+        (
+          await db.getAllAsync<{ id: string }>(
+            "SELECT id FROM vaults WHERE archived_at IS NULL AND registered_with_server_at IS NOT NULL",
+          )
+        ).map((row) => row.id),
+      )
+    : null;
+  for (const { id, name } of candidates) {
+    if (registered?.has(id) && !allowed?.has(id)) continue;
+    try {
+      const caps = id === active ? activeCaps : await reportBookAccess(db, id, session);
+      choices.push({ id, name });
+      if (scope === "all" || scope === id) books.push({ id, name, caps });
+    } catch (error) {
+      if (!(error instanceof TransactionAccessError) || id === active) throw error;
+    }
+  }
+  if (!choices.some((b) => b.id === active) || !books.length) throw new TransactionAccessError();
+  return { choices, books };
+}
+
+export function readBusinessSummaryAccess(
+  session: SessionSnapshot,
+  active: string,
+  allowed: ReadonlySet<string>,
+  scope: string,
+) {
+  return withBookStore(session, active, "read", (db, caps) =>
+    accessibleBooks(db, session, active, caps, allowed, scope),
+  );
+}
+
 // The active book is the access anchor even for the combined read. No changes
 // to the global book selector, permissions or transaction write checks.
 export function readBusinessSummary(
@@ -94,27 +141,14 @@ export function readBusinessSummary(
   months = false,
 ) {
   return withBookStore(session, active, "read", async (db, activeCaps) => {
-    if (scope === "all" && !hasGold()) throw new TransactionAccessError();
+    const access = await accessibleBooks(db, session, active, activeCaps, coverage.allowed, scope);
     const month = summaryRange(months ? "months" : "month", now, calendar);
     const range = { start: Math.min(month.start, shiftLocalDay(now, -6)), end: month.end };
     const from = transactionDay(range.start),
       until = transactionDay(range.end);
     const books: SummaryBook[] = [];
-    const choices: { id: string; name: string }[] = [];
-    const candidates = await listActiveVaults();
-    const registered = new Set(
-      (
-        await db.getAllAsync<{ id: string }>(
-          "SELECT id FROM vaults WHERE archived_at IS NULL AND registered_with_server_at IS NOT NULL",
-        )
-      ).map((row) => row.id),
-    );
-    for (const { id, name } of candidates) {
-      if (registered.has(id) && coverage.allowed && !coverage.allowed.has(id)) continue;
+    for (const { id, name, caps } of access.books) {
       try {
-        const caps = id === active ? activeCaps : await reportBookAccess(db, id, session);
-        choices.push({ id, name });
-        if (scope !== "all" && scope !== id) continue;
         const drafts = caps.canAccessTransactions ? await readTransactionRows(db, id, caps) : [];
         // Failed bill postings cannot move cash, change product quantities
         // or create sales. Keep the review badge over the confirmed value.
@@ -149,11 +183,16 @@ export function readBusinessSummary(
               .map((r) => r.id.slice(0, 3)),
           ]),
         ];
-        const people = await listAllPeopleForSearch(id, currency);
-        const balances = currencyBalances(people, currency)[0] ?? {
-          collect: 0,
-          pay: 0,
-          pending: false,
+        const people = await listCustomerBalances(id, currency);
+        const known = people.filter((person) => person.tab_unsynced !== 1);
+        const balances = {
+          collect: sumAmounts(
+            known.filter(({ balance }) => balance > 0).map(({ balance }) => balance),
+          ),
+          pay: sumAmounts(
+            known.filter(({ balance }) => balance < 0).map(({ balance }) => -balance),
+          ),
+          pending: known.length !== people.length,
         };
         const selected = records.filter(
           (r) => r.date >= from && r.date < until && r.currency === currency,
@@ -239,13 +278,8 @@ export function readBusinessSummary(
           canAccessTransactions: caps.canAccessTransactions,
           currencies,
           balances,
-          people: people
-            .filter(
-              (person) =>
-                person.tab_unsynced !== 1 &&
-                person.balance !== 0 &&
-                (!person.currency || person.currency === currency),
-            )
+          people: known
+            .filter((person) => person.balance !== 0)
             .map(({ id, name, balance }) => ({ id, name, balance })),
           missing,
           cashDays,
@@ -274,8 +308,8 @@ export function readBusinessSummary(
         if (!(error instanceof TransactionAccessError) || id === active) throw error;
       }
     }
-    if (!choices.some((b) => b.id === active) || !books.length || (scope === "all" && !hasGold()))
-      throw new TransactionAccessError();
+    if (!books.length || (scope === "all" && !hasGold())) throw new TransactionAccessError();
+    const { choices } = access;
     const ids = new Set(choices.map((b) => b.id));
     const incomplete = coverage.allowed && [...coverage.allowed].some((id) => !ids.has(id));
     return {

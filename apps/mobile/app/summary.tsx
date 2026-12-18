@@ -58,12 +58,14 @@ export default function SummaryScreen() {
 
 export function DashboardPage({
   embedded = false,
+  enabled = true,
   bottomClearance = 0,
   dockScroll,
   header,
   onSelectKaata,
 }: {
   embedded?: boolean;
+  enabled?: boolean;
   bottomClearance?: number;
   dockScroll?: DockScroll;
   header?: ReactNode;
@@ -95,6 +97,7 @@ export function DashboardPage({
     currency,
     scope === all && !combined ? undefined : scope,
     monthly,
+    { enabled, watchChoices: !embedded },
   );
   const [picker, setPicker] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -173,6 +176,7 @@ export function DashboardPage({
     }
     return result;
   }, [report, data, combined, expanded, sales]);
+  if (!enabled) return null;
   const content = () => {
     if (failed)
       return (

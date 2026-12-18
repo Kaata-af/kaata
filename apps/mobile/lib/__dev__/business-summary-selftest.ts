@@ -206,11 +206,11 @@ async function run() {
     "./db": {
       listActiveVaults: async () => books.map((id) => ({ id, name: id })),
       listLedgerCurrencies: async (id: string) => (id === b ? ["AFN"] : ["AFN", "USD"]),
-      listAllPeopleForSearch: async (id: string, currency: string) => [
-        { id: "p", name: "Farid", currency, balance: id === a ? 5 : -3 },
+      listCustomerBalances: async (id: string) => [
+        { id: "p", name: "Farid", balance: id === a ? 5 : -3 },
       ],
     },
-    "./multi-currency-view": require("../multi-currency-view"),
+    "./money": require("../money"),
     "./tabs/history": require("../tabs/history"),
     "./tally-date-filter": require("../tally-date-filter"),
     "./transaction-store": store,
@@ -221,6 +221,16 @@ async function run() {
   const readSingle = () => data.readBusinessSummary(session, a, "AFN", now, "gregorian", scope);
   gold = false;
   await assert.rejects(read, store.TransactionAccessError);
+  const plan = await data.readBusinessSummaryAccess(session, a, scope.allowed, a);
+  assert.deepEqual(
+    plan.choices.map((book) => book.id),
+    [a, b],
+  );
+  assert.deepEqual(
+    plan.books.map((book) => book.id),
+    [a],
+  );
+  assert.equal(inventoryReads, 0, "Refresh planning does not build inventory projections");
   const single = await readSingle();
   assert.equal(inventoryReads, 1, "the free owner's individual dashboard sees retained stock");
   assert.deepEqual(
@@ -396,6 +406,13 @@ async function run() {
       },
     });
   const screen = createScreen(hooks.react);
+  const hidden = uiHooks();
+  const hiddenScreen = createScreen(hidden.react);
+  assert.equal(
+    hidden.render(() => hiddenScreen.DashboardPage({ embedded: true, enabled: false })),
+    null,
+  );
+  hidden.unmount();
   const list = () => nodes(hooks.tree).find((n) => n.type === "FlatList")!.props;
   const control = (id: string) =>
     nodes([list().ListHeaderComponent, list().ListFooterComponent]).find(
