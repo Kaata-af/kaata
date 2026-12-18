@@ -336,7 +336,7 @@ const mocks: Record<string, any> = {
   "../components/InventoryPage": { InventoryPage: "InventoryPage" },
   "../components/BooksPage": { BooksPage: "BooksPage" },
   "../components/NewBillButton": {
-    FloatingAddButton: "FloatingAddButton",
+    CustomerSearchButton: "CustomerSearchButton",
     FLOATING_ADD_CLEARANCE: 64,
   },
   "../components/NotificationInbox": {
@@ -717,7 +717,7 @@ const expectStationaryTabs = () => {
 };
 const findAndAdd = () =>
   homeNodes().find(
-    (node) => node.type === "FloatingAddButton" && node.props.testID === "home-find-add",
+    (node) => node.type === "CustomerSearchButton" && node.props.testID === "home-find-add",
   );
 const bell = (page: UINode = tree) =>
   nodes(page).find((node) => node.type === "HomeNotificationButton");
@@ -1586,7 +1586,7 @@ async function main() {
   expectSponsorInteraction(true);
   sponsorPlacement = null;
   render();
-  assert.equal(findAndAdd()?.props.iconName, "search-outline");
+  assert.equal(findAndAdd()?.props.canAdd, false);
   input();
   assert.equal(addCustomer(), undefined, "Unresolved permissions never invent a writer action");
   assert.ok(!deviceContacts()?.props.enabled);
@@ -1630,7 +1630,7 @@ async function main() {
   expectNoHomeShortcuts();
   writeCaps = { resolved: true, canCreate: true, canAmend: true };
   render();
-  assert.equal(findAndAdd()!.props.iconName, "add");
+  assert.equal(findAndAdd()!.props.canAdd, true);
   peopleByCurrency.set("AFN", [
     { ...people[0], phone: "+93701234567" },
     { ...people[1], name: "AHMAD", is_settled: 1, balance: 0 },
@@ -1854,7 +1854,7 @@ async function main() {
   );
   writeCaps = { resolved: true, canCreate: false, canAmend: false };
   render();
-  assert.equal(findAndAdd()?.props.iconName, "search-outline");
+  assert.equal(findAndAdd()?.props.canAdd, false);
   input();
   assert.equal(addCustomer(), undefined, "A confirmed viewer role removes the writer action");
   assert.ok(!deviceContacts()?.props.enabled);

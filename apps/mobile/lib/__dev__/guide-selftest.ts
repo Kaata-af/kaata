@@ -75,18 +75,25 @@ async function exerciseGuide(locale: LocaleCode) {
   };
   const header = nodes(hooks.tree).find((n) => n.type === "Header")!;
   const findAdd = label("home.findAdd");
+  const findAddAccessibility = label("home.findAdd.accessibility");
   const newCustomer = label("home.newCustomer");
   const onKaata = label("peopleSearch.onKaata");
+  assert.notEqual(findAdd, findAddAccessibility);
   if (locale === "en") {
-    assert.equal(findAdd, "Find or add");
+    assert.equal(findAdd, "Search or add");
+    assert.equal(findAddAccessibility, "Search or add customers");
     assert.equal(newCustomer, "New customer");
     assert.equal(onKaata, "On Kaata");
   }
+  const quotedButton = locale === "en" ? `“${findAdd}”` : `«${findAdd}»`;
   for (const key of ["welcomeBanner.addCustomer", "guide.add.body"] as const) {
     const body = label(key);
-    assert.ok(body.includes(findAdd) && body.indexOf(newCustomer) > body.indexOf(findAdd), key);
+    assert.ok(
+      body.includes(quotedButton) && body.indexOf(newCustomer) > body.indexOf(quotedButton),
+      key,
+    );
   }
-  assert.ok(label("guide.search.body").includes(findAdd));
+  assert.ok(label("guide.search.body").includes(quotedButton));
   assert.ok(label("guide.navigation.body").includes(inventoryHomeCopy[locale].title));
   const inventoryHelp = label("guide.inventory.body");
   assert.ok(inventoryHelp.includes(inventoryPreviewCopy[locale].preview));

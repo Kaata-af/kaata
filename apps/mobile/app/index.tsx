@@ -62,7 +62,7 @@ import {
 } from "../components/HomeTabBar";
 import { DashboardPage } from "./summary";
 import { BooksPage } from "../components/BooksPage";
-import { FloatingAddButton, FLOATING_ADD_CLEARANCE } from "../components/NewBillButton";
+import { CustomerSearchButton, FLOATING_ADD_CLEARANCE } from "../components/NewBillButton";
 import { AllKaataResults, SearchScope } from "../components/AllKaataResults";
 import type { AllKaataSearchResult } from "../lib/all-kaata-search";
 import { FullNotificationInbox, useNotificationInbox } from "../components/NotificationInbox";
@@ -2709,7 +2709,7 @@ export default function HomeScreen() {
                   >
                     {searching ? (
                       <View testID="search-page">
-                        {pageHeading(labels.search, {
+                        {pageHeading(canCreate && !allKaatas ? t("home.findAdd") : labels.search, {
                           beforeSwitcher: sessionAccountId ? (
                             <Pressable
                               testID="search-qr"
@@ -3177,10 +3177,11 @@ export default function HomeScreen() {
             )}
           </BlurTargetView>
           {showFind && (
-            <FloatingAddButton
+            <CustomerSearchButton
               testID="home-find-add"
               label={canCreate ? t("home.findAdd") : labels.search}
-              iconName={canCreate ? "add" : "search-outline"}
+              accessibilityLabel={canCreate ? t("home.findAdd.accessibility") : labels.search}
+              canAdd={canCreate}
               onPress={() => selectTab("search")}
               bottomClearance={tabBarHeight}
             />

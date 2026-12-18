@@ -464,7 +464,7 @@ const en = {
   "onboardingSuccess.ledgerLabel": "Your kaata",
   "onboardingSuccess.cta": "Open my kaata",
   "welcomeBanner.title": "Welcome to Kaata",
-  "welcomeBanner.addCustomer": "To get started, tap “Find or add”, then “New customer”.",
+  "welcomeBanner.addCustomer": "To get started, tap “Search or add”, then “New customer”.",
   "welcomeBanner.openCustomer": "Tap a customer to see their account.",
   "welcomeBanner.emptyReadOnly": "This Kaata has no customers yet.",
 
@@ -478,13 +478,13 @@ const en = {
     "Use the bottom bar to switch between Home, Cash book, Inventory and Dashboard. Some tabs depend on your access. Tap Profile at the bottom right for settings. Tap the bell at the top of Home for notifications.",
   "guide.add.title": "Add a customer",
   "guide.add.body":
-    "On Home, tap “Find or add” at the bottom right. Choose a phone contact or tap “New customer” to enter a name. Tap the add button to open the account. You can add a phone number later.",
+    "On Home, tap “Search or add” at the bottom right. Choose a phone contact or tap “New customer” to enter a name. Tap the add button to open the account. You can add a phone number later.",
   "guide.entry.title": "Record what you gave or received",
   "guide.entry.body":
     "Tap a customer on Home. Choose “I gave” for money or goods you give them, or “I received” when they pay you. Enter the amount, check the currency and tap “Save”. On Home, “To collect” shows what customers owe you. “To pay” shows what you owe them.",
   "guide.search.title": "Find and filter customers",
   "guide.search.body":
-    "On Home, tap “Find or add”. If you have read-only access, tap “Search”. Enter a name or phone number. Tap the sliders beside the search field to sort or filter the list. Your choices also apply on Home. “All Kaatas” lets you search your books for free. Each Kaata keeps its own customer balances.",
+    "On Home, tap “Search or add”. If you have read-only access, tap “Search”. Enter a name or phone number. Tap the sliders beside the search field to sort or filter the list. Your choices also apply on Home. “All Kaatas” lets you search your books for free. Each Kaata keeps its own customer balances.",
   "guide.switch.title": "Switch or add a Kaata",
   "guide.switch.body":
     "Each Kaata is a separate ledger with its own customers and balances. Tap the Kaata name at the top of Home. Choose another Kaata or tap “Add a Kaata” to start a new one.",
@@ -574,7 +574,8 @@ const en = {
   // settings.shopMode.* block was a pre-redesign draft and has been removed.)
 
   // Home
-  "home.findAdd": "Find or add",
+  "home.findAdd": "Search or add",
+  "home.findAdd.accessibility": "Search or add customers",
   "home.newCustomer": "New customer",
   "home.tab.collect": "To collect",
   "home.tab.pay": "To pay",
@@ -3545,6 +3546,7 @@ const fa: Partial<Record<Key, string>> = {
 
   // Home
   "home.findAdd": "جستجو یا افزودن",
+  "home.findAdd.accessibility": "جستجو یا افزودن مشتری‌ها",
   "home.newCustomer": "مشتری جدید",
   "home.tab.collect": "وصول",
   "home.tab.pay": "پرداخت",
@@ -5984,7 +5986,7 @@ const ps: Record<Key, string> = {
   "onboardingSuccess.cta": "زما کاټه پرانیزئ",
   "welcomeBanner.title": "کاټې ته ښه راغلاست",
   "welcomeBanner.addCustomer":
-    "د لومړي پېرودونکي لپاره «ولټوئ یا زیات کړئ» او بیا «نوی پېرودونکی» ووهئ.",
+    "د لومړي پېرودونکي لپاره «لټون یا زیاتول» او بیا «نوی پېرودونکی» ووهئ.",
   "welcomeBanner.openCustomer": "د پېرودونکي د حساب لیدلو لپاره د هغه پر نوم ووهئ.",
   "welcomeBanner.emptyReadOnly": "په دې کاټه کې لا پېرودونکي نشته.",
   "guide.title": "د کاټې د کارولو لار",
@@ -5996,13 +5998,13 @@ const ps: Record<Key, string> = {
     "د پاڼې له لاندې پټې څخه «کور»، «د نغدو کتاب»، «توکي» او «ډشبورډ» ته تللی شئ. ځینې برخې ستاسو د لاسرسي له مخې ښکاري. د امستنو لپاره په لاندې پټه کې «پروفایل» او د خبرتیاوو لپاره د کور پاڼې په سر کې د زنګ نښه ووهئ.",
   "guide.add.title": "پېرودونکی زیاتول",
   "guide.add.body":
-    "د کور پاڼې په لاندې ښي اړخ کې «ولټوئ یا زیات کړئ» ووهئ. د ټیلیفون له اړیکو یو کس وټاکئ یا «نوی پېرودونکی» ووهئ، نوم یې ولیکئ او د زیاتولو تڼۍ ووهئ چې حساب یې پرانیستل شي. د ټیلیفون شمېره وروسته هم زیاتولی شئ.",
+    "د کور پاڼې په لاندې ښي اړخ کې «لټون یا زیاتول» ووهئ. د ټیلیفون له اړیکو یو کس وټاکئ یا «نوی پېرودونکی» ووهئ، نوم یې ولیکئ او د زیاتولو تڼۍ ووهئ چې حساب یې پرانیستل شي. د ټیلیفون شمېره وروسته هم زیاتولی شئ.",
   "guide.entry.title": "پیسې یا توکي ثبتول",
   "guide.entry.body":
     "په کور پاڼه کې د پېرودونکي حساب پرانیزئ. که پیسې یا توکي ورکوئ، «ورکړل» ووهئ. که پیسې درکوي، «ترلاسه کړل» ووهئ. اندازه ولیکئ، د پیسو ډول وګورئ او «خوندي کړئ» ووهئ. په کور پاڼه کې «د اخیستلو پیسې» ستاسو طلب او «ورکونکې پیسې» ستاسو پور ښيي.",
   "guide.search.title": "پېرودونکي لټول او چاڼول",
   "guide.search.body":
-    "په کور پاڼه کې «ولټوئ یا زیات کړئ» ووهئ. که یوازې د لیدلو اجازه لرئ، «لټون» ووهئ. نوم یا د ټیلیفون شمېره ولیکئ. د لړلیک د ترتیب یا چاڼ لپاره د لټون تر څنګ د تنظیم نښه ووهئ. دا ټاکنه په کور پاڼه کې هم پلي کېږي. په هغو کاټو کې چې لاسرسی ورته لرئ د وړیا لټون لپاره «ټولې کاټې» وټاکئ. د هر پېرودونکي حساب په هره کاټه کې جلا دی.",
+    "په کور پاڼه کې «لټون یا زیاتول» ووهئ. که یوازې د لیدلو اجازه لرئ، «لټون» ووهئ. نوم یا د ټیلیفون شمېره ولیکئ. د لړلیک د ترتیب یا چاڼ لپاره د لټون تر څنګ د تنظیم نښه ووهئ. دا ټاکنه په کور پاڼه کې هم پلي کېږي. په هغو کاټو کې چې لاسرسی ورته لرئ د وړیا لټون لپاره «ټولې کاټې» وټاکئ. د هر پېرودونکي حساب په هره کاټه کې جلا دی.",
   "guide.switch.title": "کاټه بدلول یا زیاتول",
   "guide.switch.body":
     "هره کاټه جلا دفتر دی او خپل پېرودونکي او حسابونه لري. د کور پاڼې په سر کې د کاټې پر نوم ووهئ. بله کاټه وټاکئ یا د نوي دفتر لپاره «کاټه ورزیاته کړئ» ووهئ.",
@@ -6584,7 +6586,8 @@ const ps: Record<Key, string> = {
   "selection.summary.collect": "د اخیستلو پاتې پیسې",
   "selection.summary.pay": "د ورکولو پاتې پیسې",
   "selection.summary.unavailable": "د ځینو غوره شویو حسابونو معلومات په دې ټیلیفون کې نشته.",
-  "home.findAdd": "ولټوئ یا زیات کړئ",
+  "home.findAdd": "لټون یا زیاتول",
+  "home.findAdd.accessibility": "پېرودونکي ولټوئ یا زیات یې کړئ",
   "home.newCustomer": "نوی پېرودونکی",
   "home.tab.collect": "د اخیستلو پیسې",
   "home.tab.pay": "د ورکولو پیسې",

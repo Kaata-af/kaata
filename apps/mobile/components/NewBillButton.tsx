@@ -1,9 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Pressable, StyleSheet, Text } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
-import { rowDir, useIsRTL } from "../lib/direction";
+import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
 import { icon, lift, radius, space, typography } from "../lib/tokens";
 
@@ -44,6 +44,7 @@ export function FloatingAddButton({
       accessibilityState={{ disabled }}
       onPress={onPress}
       style={({ pressed }) => [
+        s.floating,
         s.button,
         primary.fill,
         row,
@@ -59,18 +60,94 @@ export function FloatingAddButton({
   );
 }
 
+export function CustomerSearchButton({
+  label,
+  accessibilityLabel,
+  canAdd,
+  onPress,
+  bottomClearance = 0,
+  testID,
+}: Pick<FloatingAddProps, "label" | "onPress" | "bottomClearance" | "testID"> & {
+  accessibilityLabel: string;
+  canAdd: boolean;
+}) {
+  const primary = usePrimary();
+  const rtl = useIsRTL();
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      onPress={onPress}
+      style={({ pressed }) => [
+        s.floating,
+        s.searchButton,
+        rowDir(rtl),
+        { bottom: bottomClearance + space.md },
+        pressed && s.pressed,
+      ]}
+    >
+      <Ionicons
+        name="search-outline"
+        size={icon.row}
+        color={colors.textSubtle}
+        accessible={false}
+      />
+      <Text
+        style={[s.searchLabel, textDir(rtl)]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        maxFontSizeMultiplier={1.7}
+      >
+        {label}
+      </Text>
+      {canAdd ? (
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[s.customerTile, primary.fill]}
+        >
+          <View style={s.customerMark} />
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
 const s = StyleSheet.create({
-  button: {
+  floating: {
     ...lift,
     position: "absolute",
     right: space.lg,
     height: HEIGHT,
     maxWidth: "90%",
-    borderRadius: radius.pill,
-    paddingHorizontal: space.xl,
     gap: space.sm,
     alignItems: "center",
     justifyContent: "center",
+  },
+  button: { borderRadius: radius.pill, paddingHorizontal: space.xl },
+  searchButton: {
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderDefault,
+    backgroundColor: colors.bgDefault,
+    paddingHorizontal: space.sm,
+  },
+  searchLabel: { ...typography.labelBold, flexShrink: 1, color: colors.textEmphasis },
+  customerTile: {
+    width: 42,
+    height: 42,
+    borderRadius: radius.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  // The same outlined mark as the old Home button.
+  customerMark: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    borderWidth: 2,
+    borderColor: colors.textInverted,
   },
   label: { ...typography.labelBold, flexShrink: 1, color: colors.textInverted },
   disabled: { opacity: 0.5 },
