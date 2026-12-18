@@ -165,6 +165,8 @@ export type SessionUser = {
   email?: string;
   name?: string;
   picture_url?: string;
+  /** Local time of the last successful account photo lookup. */
+  picture_checked_at?: number;
   // Account-level phone (E.164) the shopkeeper saved on a prior device, echoed
   // back by /v1/auth/google so a reinstall can prefill it. Absent when none.
   phone?: string;
@@ -557,8 +559,7 @@ async function probeAppleWebSignIn(baseUrl: string, timeoutMs: number): Promise<
   return appleWebConfigured;
 }
 
-// One interactive Google sign-in attempt → its ID token (or null if the result
-// carried none). The library wraps the payload under `data` on newer versions
+// One interactive Google sign-in attempt. The library wraps the payload under `data` on newer versions
 // and inline on older ones, so we read defensively.
 //
 // Backing out is NOT an error in google-signin 16: signIn() RESOLVES with
@@ -567,7 +568,7 @@ async function probeAppleWebSignIn(baseUrl: string, timeoutMs: number): Promise<
 // back-out, onto "Sign-in didn't work. (no_id_token)" plus a crash report.
 // That is what Google's reviewer saw on build 49 after leaving Android's
 // add-account screen. A cancel is the user's answer; stop here, silently.
-async function signInForIdToken(lib: GoogleSigninModule): Promise<string | null> {
+async function signInForIdToken(lib: GoogleSigninModule) {
   let result: Awaited<ReturnType<typeof lib.GoogleSignin.signIn>>;
   try {
     result = await lib.GoogleSignin.signIn();
@@ -598,7 +599,12 @@ async function signInForIdToken(lib: GoogleSigninModule): Promise<string | null>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const data: any = (result as any).data ?? result;
   const tok: unknown = data?.idToken;
-  return typeof tok === "string" && tok.length > 0 ? tok : null;
+  if (typeof tok !== "string" || !tok) return null;
+  return {
+    idToken: tok,
+    subject: stringOrNull(data?.user?.id),
+    photo: stringOrNull(data?.user?.photo),
+  };
 }
 
 // SignIn opens Google's native sign-in sheet, gets an ID token, posts it
@@ -654,23 +660,23 @@ export async function signInWithGoogle(
   } catch {
     // nothing cached — fine
   }
-  let idToken = await signInForIdToken(lib);
-  if (!idToken) {
+  let google = await signInForIdToken(lib);
+  if (!google) {
     try {
       await lib.GoogleSignin.signOut();
     } catch {
       // ignore
     }
-    idToken = await signInForIdToken(lib);
+    google = await signInForIdToken(lib);
   }
-  if (!idToken) {
+  if (!google) {
     throw new SignInFailedError(
       "no_id_token",
       "Google didn't return a sign-in credential. Try again.",
     );
   }
 
-  const token = idToken;
+  const token = google.idToken;
   // When the token arrived, on the phone's clock: only elapsed time is read
   // from it (see requireLiveToken).
   const receivedAt = Date.now();
@@ -702,7 +708,20 @@ export async function signInWithGoogle(
     // The same ID token is sent again: it must still have a minute left.
     beforeSwitch: () => requireLiveToken(token, receivedAt),
   });
-  return applyAuthResponse(await authResponseFrom(exchange));
+  const body = await authResponseFrom(exchange);
+  // iOS can supply a profile image separately from the token's picture claim.
+  // Use it locally only for the Google identity confirmed by the server.
+  if (
+    !body.user?.picture_url &&
+    google.subject &&
+    google.subject === body.user?.sub &&
+    google.photo &&
+    google.photo.length <= 2048 &&
+    /^https:\/\/\S+$/i.test(google.photo)
+  ) {
+    body.user.picture_url = google.photo;
+  }
+  return applyAuthResponse(body);
 }
 
 // Slow-network budget for the ONE call that decides whether sign-in works.
@@ -3235,6 +3254,27 @@ export async function getSessionUser(expectedAccountId?: string | null): Promise
     )
       return null;
     return readCachedSessionUser();
+  });
+}
+
+/** Merge only photo metadata. A name edit or a different sign-in can win the
+ * race with a profile request, so never write the pre-request user back. */
+export function cacheSessionPicture(session: SessionSnapshot, picture?: string) {
+  return applyForCurrentSession(session, async () => {
+    if (
+      !session.accountId ||
+      !session.jwt ||
+      decodeIdTokenClaims(session.jwt)?.account_id !== session.accountId
+    )
+      throw new SessionChangedError();
+    const user = await readCachedSessionUser();
+    if (!user) return null;
+    const update = {
+      picture_url: picture ?? user.picture_url,
+      picture_checked_at: Date.now(),
+    };
+    await SecureStore.setItemAsync(USER_KEY, JSON.stringify({ ...user, ...update }));
+    return update;
   });
 }
 

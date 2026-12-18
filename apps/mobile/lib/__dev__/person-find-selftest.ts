@@ -864,6 +864,9 @@ const homeModule = compile("../../app/index", {
   ...screenMocks("../"),
   "../components/NotificationDropdown": mockNotificationDropdown(react.useState),
   "../lib/profile-photo": require("../profile-photo"),
+  "../lib/use-session-profile": {
+    useSessionProfile: (id: string | null, cached: unknown) => (id ? cached : null),
+  },
   "../components/HomeTabBar": {
     HomeTabBar: "HomeTabBar",
     useHomeTabMotion: () => ({ dockScroll: { onScroll: () => {} } }),

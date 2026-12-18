@@ -179,6 +179,7 @@ import { getLocale, t } from "../lib/i18n";
 import { useTransactionAccess } from "../lib/transactions";
 import { hasGold, refreshPro, usePro } from "../lib/pro";
 import { gravatarUrl } from "../lib/profile-photo";
+import { useSessionProfile } from "../lib/use-session-profile";
 import { usePrimary } from "../lib/primary-theme";
 import { icon, TOUCH_MIN, typography } from "../lib/tokens";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
@@ -377,8 +378,11 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const picked = useRef<KaataSwitch | null>(null);
   const [activeVaultId, setActiveVaultIdState] = useState<string | null>(null);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
-  const sessionUser =
-    sessionAccountId && activeAccountId === sessionAccountId ? cachedUser : null;
+  const sessionUser = useSessionProfile(
+    activeAccountId === sessionAccountId ? sessionAccountId : null,
+    cachedUser,
+    focused && !searchPage,
+  );
   const gravatar = useMemo(() => gravatarUrl(sessionUser?.email), [sessionUser?.email]);
   const [hasAccountBinding, setHasAccountBinding] = useState(false);
   const previousAccount = useRef(activeAccountId);

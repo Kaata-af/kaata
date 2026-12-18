@@ -446,6 +446,44 @@ test("native builds: Android and configured iOS retain Google configuration and 
   }
 });
 
+test("Google photos use the native fallback only for the confirmed identity", async () => {
+  const native = "https://lh3.googleusercontent.com/a/native=s120";
+  const server = "https://lh3.googleusercontent.com/a/server=s96";
+  const sub = "google-sub";
+  for (const os of ["ios", "android"]) {
+    const nativeAuth = load<Auth>("../auth", {
+      ...authMocks,
+      "react-native": { Platform: { OS: os } },
+      "../constants/env": {
+        GOOGLE_IOS_CLIENT_ID: "ios-client",
+        GOOGLE_WEB_CLIENT_ID: "web-client",
+      },
+    });
+    for (const [id, photo, backend, expected] of [
+      [sub, native, undefined, native],
+      [sub, native, server, server],
+      ["other-sub", native, undefined, undefined],
+      [undefined, native, undefined, undefined],
+      [sub, "http://example.invalid/photo", undefined, undefined],
+      [sub, "file:///private/photo", undefined, undefined],
+      [sub, "https://example.invalid/bad photo", undefined, undefined],
+      [sub, native + "a".repeat(2048), undefined, undefined],
+      [sub, { uri: native }, undefined, undefined],
+    ] as const) {
+      freshPhone();
+      const data = { idToken: "google.id.token", user: { id, photo } };
+      googleResult = os === "ios" ? { type: "success", data } : data;
+      const response = session("acct-g", "g@example.com", { sub, picture_url: backend });
+      script = [reply(200, { ...response, session_jwt: jwtWith({ account_id: "acct-g" }) })];
+      const user = await nativeAuth.signInWithGoogle();
+      assert.equal(user.picture_url, expected, os);
+      assert.deepEqual(await nativeAuth.getSessionUser("acct-g"), user, os);
+      assert.equal(calls[0].body?.id_token, data.idToken);
+      assert.ok(!JSON.stringify(calls[0].body).includes(native), "Native photos stay local");
+    }
+  }
+});
+
 test("Google chooser failures preserve the native code and cancellations stay silent", async () => {
   freshPhone();
   const google = authMocks["@react-native-google-signin/google-signin"];
@@ -2297,6 +2335,68 @@ test("a check-in refresh of the same session keeps earlier snapshots current", a
     auth.applyForCurrentSession(opaque, async () => "ran"),
     auth.SessionChangedError,
   );
+});
+
+test("session photo refresh preserves concurrent profile edits and survives JWT renewal", async () => {
+  boundPhone("account-a");
+  accountCache = "account-a";
+  const claims = { account_id: accountCache, provider: "email", ep: 1 };
+  signedIn(jwtWith({ ...claims, iat: 1 }));
+  const user = { name: "Original", email: "a@example.com", has_password: true };
+  secure.set(USER_KEY, JSON.stringify(user));
+  const before = await auth.captureCurrentSession();
+  const picture = "https://lh3.googleusercontent.com/a/refreshed";
+  const pending = deferred<string>();
+  const refresh = pending.promise.then((url) => auth.cacheSessionPicture(before, url));
+  script = [reply(200, { name: "New Name" })];
+  assert.equal(await auth.saveAccountDisplayName("New Name"), null);
+  await auth.rotateSessionJWT(jwtWith({ ...claims, iat: 2 }));
+  pending.resolve(picture);
+  const update = await refresh;
+  assert.equal(update?.picture_url, picture);
+  assert.ok(update && update.picture_checked_at > 0);
+  const edited = { ...user, name: "New Name", picture_url: picture };
+  assert.deepEqual(await auth.getSessionUser(accountCache), {
+    ...edited,
+    picture_checked_at: update.picture_checked_at,
+  });
+
+  const empty = await auth.cacheSessionPicture(before);
+  assert.equal(empty?.picture_url, picture, "An empty lookup keeps the last available photo");
+  assert.deepEqual(await auth.getSessionUser(accountCache), {
+    ...edited,
+    picture_checked_at: empty?.picture_checked_at,
+  });
+  secure.delete(USER_KEY);
+  assert.equal(await auth.cacheSessionPicture(before, picture), null);
+  assert.equal(secure.has(USER_KEY), false, "A photo cannot recreate a missing profile");
+});
+
+test("session photo writes reject a switched account, stale epoch or mismatched JWT", async () => {
+  boundPhone("account-a");
+  accountCache = "account-a";
+  signedIn(jwtWith({ account_id: "account-a", ep: 1 }));
+  const before = await auth.captureCurrentSession();
+  const picture = "https://lh3.googleusercontent.com/a/stale";
+  const nextUser = JSON.stringify({
+    name: "Current",
+    picture_url: "https://example.invalid/current",
+  });
+  secure.set(USER_KEY, nextUser);
+  signedIn(jwtWith({ account_id: "account-a", ep: 2 }));
+  await assert.rejects(auth.cacheSessionPicture(before, picture), auth.SessionChangedError);
+  const refreshed = await auth.captureCurrentSession();
+  accountCache = "account-b";
+  await assert.rejects(auth.cacheSessionPicture(refreshed, picture), auth.SessionChangedError);
+  const mismatched = await auth.captureCurrentSession();
+  await assert.rejects(auth.cacheSessionPicture(mismatched, picture), auth.SessionChangedError);
+  signedIn(jwtWith({ account_id: "account-b", ep: 1 }));
+  await assert.rejects(auth.cacheSessionPicture(before, picture), auth.SessionChangedError);
+  assert.equal(secure.get(USER_KEY), nextUser);
+  const closing = await auth.captureCurrentSession();
+  await auth.clearLocalSession();
+  await assert.rejects(auth.cacheSessionPicture(closing, picture), auth.SessionChangedError);
+  assert.equal(secure.has(USER_KEY), false);
 });
 
 test("session kind: Google or Apple named a subject, an email session did not", async () => {

@@ -20,13 +20,13 @@ export function HomeProfileButton({
   profileName?: string | null;
   gold?: boolean;
 }) {
-  const { photo, onError } = useProfilePhoto(gravatar, picture);
+  const { photo, source, onError } = useProfilePhoto(gravatar, picture);
   const initial = Array.from(profileName?.trim() || "")[0]?.toUpperCase();
 
   const avatar = photo ? (
     <Image
       key={photo}
-      source={{ uri: photo }}
+      source={source}
       accessible={false}
       accessibilityIgnoresInvertColors
       onError={onError}

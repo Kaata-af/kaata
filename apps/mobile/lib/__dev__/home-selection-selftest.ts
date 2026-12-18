@@ -560,6 +560,9 @@ const mocks: Record<string, any> = {
   },
   "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
   "../lib/profile-photo": require("../profile-photo"),
+  "../lib/use-session-profile": {
+    useSessionProfile: (id: string | null, cached: unknown) => (id ? cached : null),
+  },
   "../lib/people-search": {
     usePeopleSearch: (_query: string, enabled: boolean) => {
       directoryEnabled = enabled;
@@ -3172,6 +3175,7 @@ async function main() {
       "The signed-in address is trimmed and lowercased before hashing",
     );
     assert.equal(screen.props.gravatar, bar()?.props.gravatar);
+    assert.equal(screen.props.signedInUser.picture_url, bar()?.props.picture);
     assert.equal(findAndAdd(), undefined);
     assert.equal(homeRows().length, 0);
     assert.equal(sponsorAd(), undefined);

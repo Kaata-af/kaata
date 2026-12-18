@@ -1,6 +1,6 @@
 // Exercises the real friendship client and transport without a ledger or server.
 import assert from "node:assert/strict";
-import type { SessionSnapshot } from "../auth";
+import type { SessionSnapshot, SessionUser } from "../auth";
 import type { PeopleSearchChange } from "../people-search-events";
 import * as tabErrors from "../tabs/errors";
 import * as uuid from "../uuid-v5";
@@ -150,6 +150,94 @@ function inboxFixture() {
 }
 
 async function main() {
+  {
+    // An existing sign-in may have no picture even though the account in
+    // people search does. Refresh through the actual authenticated client.
+    const f = fixture();
+    const ui = uiHooks();
+    const picture = "https://lh3.googleusercontent.com/a/test=s96-c";
+    const stored: string[] = [];
+    let retryCount = 0;
+    let resume!: () => void;
+    let network!: (event: { isConnected: boolean }) => void;
+    let subscriptions = 0;
+    const subscribe = () => {
+      subscriptions++;
+      return { remove: () => subscriptions-- };
+    };
+    const { useSessionProfile } = compileUI("../use-session-profile", {
+      react: ui.react,
+      "react-native": { AppState: { currentState: "active" } },
+      "expo-network": {
+        addNetworkStateListener: (callback: typeof network) => {
+          network = callback;
+          return subscribe();
+        },
+      },
+      "./background-cycle": {
+        subscribeBackgroundCycle: (callback: () => void) => {
+          resume = callback;
+          return subscribe();
+        },
+      },
+      "./friends-api": f.api,
+      "./profile-photo": { retryFailedProfilePhotos: () => retryCount++ },
+      "./auth": {
+        ...f.auth,
+        cacheSessionPicture: (session: SessionSnapshot, url: string) =>
+          f.auth.applyForCurrentSession(session, async () => {
+            stored.push(url);
+            return { picture_url: url, picture_checked_at: Date.now() };
+          }),
+      },
+    });
+    const render = (cached: SessionUser, active = true): SessionUser | null =>
+      ui.render(() => ({
+        type: "Home",
+        props: { user: useSessionProfile(f.session().accountId, cached, active) },
+      })).props.user;
+    const person = { account_id: owner, name: "Public", picture_url: picture };
+    const profile = { person, friendship: { state: "none" } };
+    const remote = deferred<Response>();
+    f.replies.push(() => result({}, 503), () => remote.promise);
+    const cached = { name: "Private", email: "self@example.invalid" };
+    assert.equal(render(cached), cached, "Local profile is available before the lookup finishes");
+    await settleHTTP();
+    assert.equal(render({ ...cached })?.picture_url, undefined);
+    assert.equal(f.calls[0].path, "/v1/people/profiles/" + owner);
+    network({ isConnected: false });
+    assert.equal(retryCount, 0);
+    network({ isConnected: true });
+    await settleHTTP();
+    assert.equal(retryCount, 1);
+    render(cached, false);
+    render(cached);
+    resume();
+    await settleHTTP();
+    assert.equal(f.calls.length, 2, "Reopening Home joins the in-flight lookup");
+    remote.resolve(result(profile));
+    await settleHTTP();
+    const updated = render({ ...cached, name: "Edited" })!;
+    assert.deepEqual(stored, [picture]);
+    assert.equal(updated.name, "Edited");
+    assert.equal(updated.picture_url, picture);
+    assert.equal(render(cached)?.picture_url, picture, "Late ledger reads preserve the photo");
+    resume();
+    await settleHTTP();
+    assert.equal(f.calls.length, 2, "Fresh photos do not need a request on each resume");
+    f.switchAccount(peer);
+    const late = deferred<Response>();
+    f.replies.push(() => late.promise);
+    assert.equal(render({ name: "Other" })?.picture_url, undefined);
+    await settleHTTP();
+    f.switchAccount(null);
+    assert.equal(render(cached), null);
+    late.resolve(result({ ...profile, person: { ...person, account_id: peer } }));
+    await settleHTTP();
+    assert.deepEqual(stored, [picture], "Signing out discards the old profile response");
+    assert.equal(subscriptions, 0);
+    ui.unmount();
+  }
   {
     const events = compileUI(
       "../people-search-events",

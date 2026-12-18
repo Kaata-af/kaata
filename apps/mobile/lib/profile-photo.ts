@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export function gravatarUrl(email?: string) {
   const address = email?.trim().toLowerCase();
@@ -15,11 +15,35 @@ export function gravatarUrl(email?: string) {
   return `https://gravatar.com/avatar/${hash}?s=320&d=404&r=g`;
 }
 
+// Only mounted portraits with an actual load failure need another attempt.
+const retryListeners = new Set<() => void>();
+export function retryFailedProfilePhotos() {
+  for (const retry of retryListeners) retry();
+}
+
 export function useProfilePhoto(gravatar?: string | null, picture?: string | null) {
   const [failed, setFailed] = useState<string[]>([]);
-  const photo = [gravatar, picture].find(
+  const [retryUrl, setRetryUrl] = useState<string | null>(null);
+  const photo = [picture, gravatar].find(
     (url): url is string => !!url && /^https:\/\/\S+$/i.test(url) && !failed.includes(url),
   );
+  const failedPicture = picture && failed.includes(picture) ? picture : null;
+  const failedGravatar = !!gravatar && failed.includes(gravatar);
+  useEffect(() => {
+    if (!failedPicture && !failedGravatar) return;
+    const retry = () => {
+      setRetryUrl(failedPicture);
+      setFailed([]);
+    };
+    // A cached error or a transient CDN failure can occur while online.
+    // Try once more, then wait for a foreground or connectivity event.
+    const timer = failedPicture && retryUrl !== failedPicture ? setTimeout(retry, 5000) : undefined;
+    retryListeners.add(retry);
+    return () => {
+      clearTimeout(timer);
+      retryListeners.delete(retry);
+    };
+  }, [failedPicture, failedGravatar, retryUrl]);
   const onError = () => {
     if (!photo) return;
     setFailed((previous) => {
@@ -29,5 +53,12 @@ export function useProfilePhoto(gravatar?: string | null, picture?: string | nul
       return [...recent, ...active, photo];
     });
   };
-  return { photo, onError };
+  // Reuse Google's cached image offline. Bypass failed cache entries on retry.
+  const cache =
+    photo === retryUrl
+      ? "reload"
+      : photo && /^https:\/\/[\w.-]+\.googleusercontent\.com\//i.test(photo)
+        ? "force-cache"
+        : "default";
+  return { photo, source: { uri: photo, cache } as const, onError };
 }

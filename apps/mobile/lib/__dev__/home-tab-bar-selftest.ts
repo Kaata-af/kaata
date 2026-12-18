@@ -77,11 +77,22 @@ function fixture({
   const queued: (() => void)[] = [];
   const selected: Tab[] = [];
   const avatarHooks = uiHooks();
-  const profilePhoto = compileUI("../profile-photo", {
-    react: avatarHooks.react,
-    "@noble/hashes/sha256": require("@noble/hashes/sha256"),
-    "@noble/hashes/utils": require("@noble/hashes/utils"),
-  });
+  const retries = new Set<() => void>();
+  const profilePhoto = compileUI(
+    "../profile-photo",
+    {
+      react: avatarHooks.react,
+      "@noble/hashes/sha256": require("@noble/hashes/sha256"),
+      "@noble/hashes/utils": require("@noble/hashes/utils"),
+    },
+    {
+      setTimeout: (retry: () => void) => {
+        retries.add(retry);
+        return retry;
+      },
+      clearTimeout: (retry: () => void) => retries.delete(retry),
+    },
+  );
   const profile = compileUI("../../components/HomeProfileButton", {
     react: avatarHooks.react,
     "react/jsx-runtime": { jsx },
@@ -225,6 +236,8 @@ function fixture({
   };
   return {
     props,
+    retryPhotos: profilePhoto.retryFailedProfilePhotos,
+    retries,
     HomeNotificationButton,
     homeTabCopy,
     render,
@@ -380,20 +393,28 @@ for (const locale of ["en", "fa", "ps"] as const) {
   photo.props.onError();
   assert.equal(render(" سمیرا", url).props.label, "س");
   assert.equal(render(null, url).props.name, "person-circle-outline");
-  const updated = "https://example.test/updated.png";
+  const updated = "https://lh3.googleusercontent.com/a/example=s96-c";
   assert.equal(render("زیبا", updated).props.source.uri, updated);
   const gravatar = "https://gravatar.com/avatar/" + "a".repeat(64);
   const preferred = render("زیبا", updated, gravatar);
-  assert.equal(preferred.props.source.uri, gravatar, "The dock prefers the account's Gravatar");
+  assert.equal(preferred.props.source.uri, updated, "The dock prefers the account photo");
+  assert.equal(preferred.props.source.cache, "force-cache");
   preferred.props.onError();
-  const provider = render("زیبا", updated, gravatar);
-  assert.equal(
-    provider.props.source.uri,
-    updated,
-    "The provider photo fills in for a missing Gravatar",
-  );
-  provider.props.onError();
+  const backup = render("زیبا", updated, gravatar);
+  assert.equal(backup.props.source.uri, gravatar, "Gravatar fills in for a failed account photo");
+  backup.props.onError();
   assert.equal(render("زیبا", updated, gravatar).props.label, "ز");
+  assert.equal(f.retries.size, 1);
+  [...f.retries][0]();
+  const onlineRetry = render("زیبا", updated, gravatar);
+  assert.equal(onlineRetry.props.source.cache, "reload");
+  onlineRetry.props.onError();
+  assert.equal(render("زیبا", updated, gravatar).props.source.uri, gravatar);
+  assert.equal(f.retries.size, 0, "A broken provider cannot cause a retry loop");
+  f.retryPhotos();
+  const retried = render("زیبا", updated, gravatar);
+  assert.equal(retried.props.source.uri, updated);
+  assert.equal(retried.props.source.cache, "reload", "Reconnect bypasses a cached failure");
   f.items().at(-1)!.props.onPress();
   assert.deepEqual(f.selected, ["profile"]);
   assert.equal(render(null, null).props.name, "person-circle-outline");
@@ -544,11 +565,11 @@ for (const locale of ["en", "fa", "ps"] as const) {
   };
   const preferred = avatar(false);
   assert.equal(preferred.type, "Image");
-  assert.equal(preferred.props.source.uri, f.props.gravatar);
+  assert.equal(preferred.props.source.uri, f.props.picture);
   preferred.props.onError();
-  const provider = avatar(false);
-  assert.equal(provider.props.source.uri, f.props.picture);
-  provider.props.onError();
+  const backup = avatar(false);
+  assert.equal(backup.props.source.uri, f.props.gravatar);
+  backup.props.onError();
   const initial = avatar(false);
   assert.equal(initial.type, "Avatar");
   assert.equal(initial.props.label, "س");

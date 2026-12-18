@@ -409,19 +409,15 @@ for (const signedIn of [true, false]) {
   const rendered = renderIdentity(photo);
   const image = nodes(rendered).find((node) => node.type === "Image")!;
   assert.equal(hero.props.gravatar, form.props.gravatar);
-  assert.equal(image.props.source.uri, form.props.gravatar ?? photo);
+  assert.equal(image.props.source.uri, photo);
   assert.ok(flattenStyle(image.props.style).width >= 96);
   const title = nodes(rendered).find((node) => node.props.accessibilityRole === "header")!;
   assert.equal(flattenStyle(title.props.style).textAlign, "center");
   image.props.onError();
   if (signedIn) {
-    const provider = nodes(renderIdentity(photo)).find((node) => node.type === "Image")!;
-    assert.equal(
-      provider.props.source.uri,
-      photo,
-      "The profile keeps its provider photo as fallback",
-    );
-    provider.props.onError();
+    const backup = nodes(renderIdentity(photo)).find((node) => node.type === "Image")!;
+    assert.equal(backup.props.source.uri, form.props.gravatar, "Gravatar remains a fallback");
+    backup.props.onError();
   }
   const fallback = nodes(renderIdentity(photo)).find((node) => node.type === "Avatar")!;
   assert.equal(fallback.props.label, signedIn ? "M" : "L");
@@ -450,11 +446,11 @@ for (const rtl of [false, true]) {
   assert.equal(form.row("Kaata Gold").props.iconColor, require("../colors").colors.gold);
   assert.equal(form.row("Kaata Gold").props.hint, "Gold active");
   const preferred = nodes(frame).find((node) => node.type === "Image")!;
-  assert.equal(preferred.props.source.uri, form.props.gravatar);
+  assert.equal(preferred.props.source.uri, "https://example.invalid/gold-" + rtl);
   preferred.props.onError();
-  const provider = ring()!.props.children;
-  assert.equal(provider.props.source.uri, "https://example.invalid/gold-" + rtl);
-  provider.props.onError();
+  const backup = ring()!.props.children;
+  assert.equal(backup.props.source.uri, form.props.gravatar);
+  backup.props.onError();
   assert.equal(ring()!.props.children.type, "Avatar");
   form.changeLiveScope();
   assert.equal(ring(), undefined, "Gold belongs to the account shown");
