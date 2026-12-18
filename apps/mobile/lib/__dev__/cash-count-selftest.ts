@@ -149,6 +149,7 @@ async function checkPage(locale: keyof typeof cashCopy) {
     ...legacy,
     id: "expense",
     kind: "expense",
+    category: "Paper",
     note: "Delivery",
     payment_method: "cash",
   };
@@ -434,6 +435,8 @@ async function checkPage(locale: keyof typeof cashCopy) {
     return entry.type(entry.props);
   };
   assert.deepEqual(ids(), [expense.id, bill.id]);
+  assert.ok(nodes(row(expense.id)).some((n) => n.props.children === "Paper"));
+  assert.deepEqual(search("paper"), [expense.id]);
   assert.deepEqual(search("DELIVERY"), [expense.id]);
   assert.deepEqual(search("1,250"), [bill.id]);
   assert.deepEqual(search(billNumber(bill.id)), [bill.id]);

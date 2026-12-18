@@ -311,11 +311,14 @@ async function checkTransactionEditors() {
     "./SheetBackdrop": { useSheetMotionPreference: () => false },
     "./SheetSurface": { SheetSurface: "Sheet" },
   });
-  async function save(options: {
-    original?: model.BookTransaction;
-    cashEntry?: { kind: "income" | "expense"; date: string };
-    currency?: string;
-  }) {
+  async function save(
+    options: {
+      original?: model.BookTransaction;
+      cashEntry?: { kind: "income" | "expense"; date: string };
+      currency?: string;
+    },
+    item = "",
+  ) {
     hooks = uiHooks();
     const saved: model.TransactionInput[] = [];
     const book = {
@@ -350,13 +353,33 @@ async function checkTransactionEditors() {
       !options.cashEntry,
     );
     assert.ok(!nodes(hooks.tree).some((n) => n.props.children === receipt.category));
+    assert.equal(fields.length, 3);
+    assert.equal(fields[2].props.label, "entry.note.label");
+    assert.equal(fields[2].props.multiline, true);
+    const datePicker = nodes(hooks.tree).find(
+      (n) => n.props.accessibilityState?.expanded === false,
+    );
     if (options.cashEntry) {
-      assert.equal(fields.length, 2);
-      assert.equal(fields[1].props.label, transactionCopy.en.cashDetails);
+      assert.equal(datePicker, undefined, "Cash uses the date already selected in the cash book");
+      assert.equal(fields[1].props.label, transactionCopy.en.cashItem);
+      assert.equal(fields[1].props.value, "");
+      assert.equal(one("Currency").value, "AFN");
       one("Currency").onChange("USD");
+      fields[1].props.onChangeText(item);
+    } else {
+      assert.ok(datePicker);
+      assert.equal(fields[1].props.label, transactionCopy.en.category);
+      if (options.original) {
+        assert.equal(fields[1].props.value, options.original.category);
+        assert.equal(fields[2].props.value, options.original.note);
+        datePicker.props.onPress();
+        render();
+        one("Calendar").onChange(transactionTime("2024-03-01"));
+      }
     }
     fields[0].props.onChangeText("12.30");
-    fields.at(-1)!.props.onChangeText("  Delivery  ");
+    const amountOnly = options.cashEntry && !item;
+    if (!amountOnly) fields[2].props.onChangeText("  Delivery  ");
     render();
     assert.equal(one("Modal").sheet, "guarded");
     one("Button").onPress();
@@ -366,18 +389,29 @@ async function checkTransactionEditors() {
     hooks.unmount();
     assert.equal(saved.length, 1);
     assert.equal(saved[0].amount_minor, 1230);
-    assert.equal(saved[0].note, "Delivery");
+    assert.equal(saved[0].note, amountOnly ? "" : "Delivery");
     return saved[0];
   }
   assert.equal((await save({})).payment_method, "cash");
   assert.equal((await save({ currency: "XAU" })).payment_method, undefined);
   for (const kind of ["income", "expense"] as const) {
-    const cash = await save({ cashEntry: { kind, date: sale.date } });
+    const cash = await save({ cashEntry: { kind, date: sale.date } }, "  Paper  ");
     assert.equal(cash.kind, kind);
     assert.equal(cash.date, sale.date);
     assert.equal(cash.currency, "USD");
     assert.equal(cash.payment_method, "cash");
+    assert.equal(cash.category, "Paper");
+    assert.equal(cash.stock, undefined);
+    assert.equal(cash.bill, undefined);
+    const edit = await save({ original: { ...example, ...cash } });
+    assert.equal(edit.date, "2024-03-01");
+    assert.equal(edit.category, cash.category);
+    assert.equal(edit.note, cash.note);
+    assert.equal(edit.currency, cash.currency);
+    assert.equal(edit.kind, kind);
   }
+  const amountOnly = await save({ cashEntry: { kind: "income", date: sale.date } });
+  assert.equal(amountOnly.category, "", "An item and note are optional");
   for (const payment_method of ["bank", "other", "cash", undefined] as const) {
     const edit = await save({ original: { ...example, payment_method } });
     assert.equal(edit.payment_method, payment_method, "Editing never reclassifies old entries");

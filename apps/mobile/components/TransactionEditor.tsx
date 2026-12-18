@@ -176,7 +176,7 @@ export function TransactionEditor(props: {
           return;
         }
         if (Array.from(category.trim()).length > 60 || Array.from(note.trim()).length > 500) {
-          setError(copy.textLimit);
+          setError(props.cashEntry ? copy.cashTextLimit : copy.textLimit);
           return;
         }
         if (!choices.includes(currency)) {
@@ -317,6 +317,9 @@ export function TransactionEditor(props: {
                   </View>
                 )}
 
+                {props.cashEntry && day !== transactionDay(Date.now()) && (
+                  <Text style={[s.hint, dir]}>{formatDate(transactionTime(day))}</Text>
+                )}
                 <View style={[s.fields, rowDir(rtl)]}>
                   <View style={s.grow}>
                     <FormField
@@ -362,50 +365,50 @@ export function TransactionEditor(props: {
                   />
                 )}
                 {lockedMetal && <Text style={[s.hint, dir]}>{proCopy().metalRequired}</Text>}
-                <View style={s.date}>
-                  <Text style={[s.label, dir]}>{copy.date}</Text>
-                  <Pressable
-                    style={[s.dateField, rowDir(rtl)]}
-                    accessibilityRole="button"
-                    disabled={busy}
-                    accessibilityState={{ expanded: calendarOpen }}
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      setCalendarOpen(!calendarOpen);
-                    }}
-                  >
-                    <Ionicons name="calendar-outline" size={20} color={colors.textSubtle} />
-                    <Text style={[s.title, s.grow, dir]}>{formatDate(transactionTime(day))}</Text>
-                    <Ionicons
-                      name={calendarOpen ? "chevron-up" : "chevron-down"}
-                      size={16}
-                      color={colors.textSubtle}
-                    />
-                  </Pressable>
-                  {calendarOpen && (
-                    <CalendarDayPicker
-                      value={transactionTime(day)}
-                      calendar={calendar}
-                      isRTL={rtl}
-                      disabled={busy}
-                      minimum={new Date(1900, 0, 1).getTime()}
-                      onChange={(value) => {
-                        setDay(transactionDay(value));
-                        setCalendarOpen(false);
-                      }}
-                    />
-                  )}
-                </View>
                 {!props.cashEntry && (
-                  <FormField
-                    label={copy.category}
-                    value={category}
-                    editable={!busy}
-                    maxLength={120}
-                    onChangeText={setCategory}
-                    placeholder={copy.categoryHint}
-                  />
+                  <View style={s.date}>
+                    <Text style={[s.label, dir]}>{copy.date}</Text>
+                    <Pressable
+                      style={[s.dateField, rowDir(rtl)]}
+                      accessibilityRole="button"
+                      disabled={busy}
+                      accessibilityState={{ expanded: calendarOpen }}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        setCalendarOpen(!calendarOpen);
+                      }}
+                    >
+                      <Ionicons name="calendar-outline" size={20} color={colors.textSubtle} />
+                      <Text style={[s.title, s.grow, dir]}>{formatDate(transactionTime(day))}</Text>
+                      <Ionicons
+                        name={calendarOpen ? "chevron-up" : "chevron-down"}
+                        size={16}
+                        color={colors.textSubtle}
+                      />
+                    </Pressable>
+                    {calendarOpen && (
+                      <CalendarDayPicker
+                        value={transactionTime(day)}
+                        calendar={calendar}
+                        isRTL={rtl}
+                        disabled={busy}
+                        minimum={new Date(1900, 0, 1).getTime()}
+                        onChange={(value) => {
+                          setDay(transactionDay(value));
+                          setCalendarOpen(false);
+                        }}
+                      />
+                    )}
+                  </View>
                 )}
+                <FormField
+                  label={props.cashEntry ? copy.cashItem : copy.category}
+                  value={category}
+                  editable={!busy}
+                  maxLength={120}
+                  onChangeText={setCategory}
+                  placeholder={props.cashEntry ? undefined : copy.categoryHint}
+                />
                 {suggestions.length > 0 && (
                   <View style={[s.suggestions, rowDir(rtl)]}>
                     {suggestions.map((item) => (
@@ -424,7 +427,7 @@ export function TransactionEditor(props: {
                   </View>
                 )}
                 <FormField
-                  label={props.cashEntry ? copy.cashDetails : t("entry.note.label")}
+                  label={t("entry.note.label")}
                   value={note}
                   editable={!busy}
                   maxLength={1000}
