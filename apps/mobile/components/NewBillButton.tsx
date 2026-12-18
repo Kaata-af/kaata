@@ -34,7 +34,7 @@ export function FloatingAddButton({
   iconName = "add",
 }: FloatingAddProps) {
   const primary = usePrimary();
-  const row = rowDir(useIsRTL());
+  const rtl = useIsRTL();
   return (
     <Pressable
       testID={testID}
@@ -47,13 +47,18 @@ export function FloatingAddButton({
         s.floating,
         s.button,
         primary.fill,
-        row,
+        rowDir(rtl),
         { bottom: bottomClearance + space.md },
         disabled ? s.disabled : pressed && s.pressed,
       ]}
     >
       <Ionicons name={iconName} size={icon.row} color={colors.textInverted} />
-      <Text style={s.label} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.7}>
+      <Text
+        style={rtl ? s.label : [s.label, s.ltrLabel]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        maxFontSizeMultiplier={1.7}
+      >
         {label}
       </Text>
     </Pressable>
@@ -150,6 +155,8 @@ const s = StyleSheet.create({
     borderColor: colors.textInverted,
   },
   label: { ...typography.labelBold, flexShrink: 1, color: colors.textInverted },
+  // The English glyphs sit high inside Vazirmatn's centered line box.
+  ltrLabel: { transform: [{ translateY: 1.5 }] },
   disabled: { opacity: 0.5 },
   pressed: { opacity: 0.85 },
 });

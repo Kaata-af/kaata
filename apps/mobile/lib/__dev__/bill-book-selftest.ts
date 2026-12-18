@@ -1570,6 +1570,13 @@ async function inventoryNavigationTest() {
   const button = add()!;
   assert.equal(button.accessibilityLabel, inventoryCopy[locale].create);
   const style = flattenStyle(button.style({ pressed: false }));
+  const caption = nodes(button.children).find((node) => node.type === "Text")!;
+  assert.equal(style.flexDirection, locale === "en" ? "row" : "row-reverse");
+  assert.deepEqual(
+    flattenStyle(caption.props.style).transform,
+    locale === "en" ? [{ translateY: 1.5 }] : undefined,
+    "Only the English label gets a vertical adjustment",
+  );
   assert.equal(style.right, 16);
   assert.equal(style.bottom, dock + 12);
   assert.equal(list(0).scrollIndicatorInsets.bottom, style.height + style.bottom);
