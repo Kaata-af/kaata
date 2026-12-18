@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly Kaata database backup at 02:30 Kabul time
+
+[Timer]
+OnCalendar=*-*-* 22:00:00 UTC
+Persistent=true
+Unit=kaata-pgdump.service
+
+[Install]
+WantedBy=timers.target

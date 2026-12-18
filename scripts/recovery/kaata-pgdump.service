@@ -1,0 +1,11 @@
+[Unit]
+Description=Encrypted Kaata PostgreSQL backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+Nice=10
+ExecStart=/usr/local/sbin/kaata-pgdump
+TimeoutStartSec=45min

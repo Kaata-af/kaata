@@ -24,6 +24,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/matee/kaata-backend/internal/mediastore"
 )
 
 // ErrNotFound is returned by Get when the token is unknown.
@@ -36,8 +37,12 @@ var ErrNotFound = errors.New("shared ledger not found")
 const tokenBytes = 12
 
 type Service struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	media mediastore.Store
 }
+
+// SetMediaStore is called once at startup, before serving bill links.
+func (s *Service) SetMediaStore(store mediastore.Store) { s.media = store }
 
 func NewService(pool *pgxpool.Pool) *Service {
 	return &Service{pool: pool}

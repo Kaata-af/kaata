@@ -152,7 +152,7 @@ func (b *AttachmentBill) MatchesEntry(id, currency, direction string, amount flo
 
 // Freeze runs in the same transaction as the sender/seat, tally and permission
 // checks. It only accepts the server-resolved MIME types for authorized IDs.
-// The binary data is copied inside PostgreSQL, never buffered on the phone.
+// Keep permanent references to immutable objects. Only legacy bytes need a copy.
 func (b *AttachmentBill) Freeze(ctx context.Context, tx pgx.Tx, authorized map[string]string) (string, error) {
 	sources, files := make([]string, 0, len(b.Attachments)), make([]string, 0, len(b.Attachments))
 	for _, ref := range b.Attachments {
@@ -191,9 +191,9 @@ func (b *AttachmentBill) Freeze(ctx context.Context, tx pgx.Tx, authorized map[s
 	// The caller has locked the source files. Acquire copy keys in stable
 	// order for simultaneous shares by the two sides of a shared tally.
 	if _, err = tx.Exec(ctx, `
-		INSERT INTO bill_media_copies (source_id,source_created_at,content_type,media)
-		SELECT a.id,a.created_at,a.content_type,a.media FROM tally_attachments a
-		 WHERE a.id=ANY($1::uuid[]) AND a.removed_at IS NULL AND NOT EXISTS
+		INSERT INTO bill_media_copies (source_id,source_created_at,content_type,media,object_key)
+		SELECT a.id,a.created_at,a.content_type,a.media,a.object_key FROM tally_attachments a
+		 WHERE a.id=ANY($1::uuid[]) AND a.removed_at IS NULL AND a.pending_until IS NULL AND NOT EXISTS
 		   (SELECT 1 FROM bill_media_copies c WHERE c.source_id=a.id AND c.source_created_at=a.created_at)
 		 ORDER BY a.id
 		ON CONFLICT DO NOTHING`, sources); err != nil {
@@ -204,7 +204,7 @@ func (b *AttachmentBill) Freeze(ctx context.Context, tx pgx.Tx, authorized map[s
 		SELECT $1,s.file_id,a.id,a.created_at
 		  FROM unnest($2::uuid[],$3::uuid[]) AS s(source_id,file_id)
 		  JOIN tally_attachments a ON a.id=s.source_id
-		 WHERE a.removed_at IS NULL`, token, sources, files)
+		 WHERE a.removed_at IS NULL AND a.pending_until IS NULL`, token, sources, files)
 	if err != nil {
 		return "", err
 	}
@@ -228,10 +228,13 @@ func (s *Service) ServeAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	var data []byte
 	var mime string
+	var obj MediaObject
 	err = s.pool.QueryRow(r.Context(), `
-		SELECT c.content_type,c.media FROM shared_ledger_media m
+		SELECT c.content_type,c.media,COALESCE(c.object_key,''),COALESCE(o.byte_size,0),o.sha256
+		FROM shared_ledger_media m
 		JOIN bill_media_copies c USING (source_id,source_created_at)
-		WHERE m.token=$1 AND m.file_id=$2`, token, id).Scan(&mime, &data)
+		LEFT JOIN media_objects o ON o.object_key=c.object_key
+		WHERE m.token=$1 AND m.file_id=$2`, token, id).Scan(&mime, &data, &obj.Key, &obj.Size, &obj.SHA256)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -240,6 +243,13 @@ func (s *Service) ServeAttachment(w http.ResponseWriter, r *http.Request) {
 		log.Printf("bill attachment read: %v", err)
 		httpx.Error(w, 500, "bill attachment unavailable")
 		return
+	}
+	if obj.Key != "" {
+		data, err = obj.Read(r.Context(), s.media)
+		if err != nil {
+			httpx.Error(w, 503, "bill attachment unavailable")
+			return
+		}
 	}
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; media-src 'self'; sandbox")

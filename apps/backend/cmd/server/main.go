@@ -24,6 +24,7 @@ import (
 	"github.com/matee/kaata-backend/internal/db"
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/mail"
+	"github.com/matee/kaata-backend/internal/mediastore"
 	"github.com/matee/kaata-backend/internal/mesh"
 	"github.com/matee/kaata-backend/internal/shared"
 	"github.com/matee/kaata-backend/internal/sponsors"
@@ -169,6 +170,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	mediaStore, err := mediastore.FromEnv()
+	if err != nil {
+		log.Fatalf("media storage configuration: %v", err)
+	}
+
 	pool, err := db.Open(ctx, cfg.PostgresURL)
 	if err != nil {
 		log.Fatalf("db open: %v", err)
@@ -267,6 +273,7 @@ func main() {
 	// shell. PAPER RULE (2026-08-07): bills are permanent and unrevocable —
 	// no TTL, no prune, no revoke (see the shared package comment).
 	sharedSvc := shared.NewService(pool)
+	sharedSvc.SetMediaStore(mediaStore)
 	sharedH := shared.NewHandler(sharedSvc, cfg.WebBaseURL, cfg.ShareLinkBaseURL, cfg.PublicAPIBaseURL)
 
 	// Mutual tabs (Kaata 2.0, docs/mutual-tab-design.md): one running account
@@ -282,6 +289,11 @@ func main() {
 	// the snapshot cron uses its own dedicated 4-conn Postgres pool so a
 	// slow snapshot replay can't starve user-facing request connections.
 	syncSvc := syncapi.NewService(pool)
+	syncSvc.SetMediaStore(mediaStore)
+	if mediaStore != nil {
+		log.Print("private object storage enabled for new attachments")
+		go collectMedia(ctx, syncSvc)
+	}
 	syncSvc.StartCreditPush(ctx, cfg.TabPushEnabled, cfg.ExpoAccessToken)
 	syncH := syncapi.NewHandler(syncSvc)
 	tabsSvc.SetCreditBalanceReader(syncapi.CreditBalance)
@@ -907,6 +919,28 @@ func startHousekeepingCron(ctx context.Context, pool *pgxpool.Pool, vaultsSvc *v
 			purgeInvites()
 		case <-retentionTick.C:
 			retentionPass()
+		}
+	}
+}
+
+// The service checks the recovery window and permanent bill references.
+// Bound each pass and wait for the next tick on storage outages.
+func collectMedia(ctx context.Context, svc *syncapi.Service) {
+	tick := time.NewTicker(time.Hour)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			pass, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			n, err := svc.CollectRetiredMedia(pass, 100)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				log.Print("media cleanup failed, will retry next hour")
+			} else if n > 0 {
+				log.Printf("media cleanup removed %d retired objects", n)
+			}
 		}
 	}
 }

@@ -15,6 +15,11 @@ import (
 )
 
 func TestBillAttachments(t *testing.T) {
+	t.Run("inline", func(t *testing.T) { testBillAttachments(t, nil) })
+	t.Run("objects", func(t *testing.T) { testBillAttachments(t, newTestMediaStore()) })
+}
+
+func testBillAttachments(t *testing.T, media *testMediaStore) {
 	f := newM2Fixture(t)
 	ctx := t.Context()
 	book, actor := f.vaultID, f.ownerAcct
@@ -57,6 +62,10 @@ func TestBillAttachments(t *testing.T) {
 	      VALUES($1,$2,1,1,'a','b_to_a',300,3,'accepted',$3,$3)`, sharedID, tab, actor)
 	exec(`INSERT INTO web_pro_subscriptions(account_id,valid_until) VALUES ($1,NOW()+INTERVAL '1 month')`, actor)
 	store := shared.NewService(f.pool)
+	if media != nil {
+		f.svc.SetMediaStore(media)
+		store.SetMediaStore(media)
+	}
 	bills := shared.NewHandler(store, "https://kaata.af", "", "")
 	router := chi.NewRouter()
 	router.Post("/v1/shared", bills.Create)
@@ -212,6 +221,30 @@ func TestBillAttachments(t *testing.T) {
 		}
 		return raw
 	}
+	if media != nil {
+		store.SetMediaStore(nil)
+		post(503, actor)
+		store.SetMediaStore(media)
+		// A missing object or a permission change during the storage
+		// preflight must never leave a partial, permanent bill.
+		var key string
+		if err := f.pool.QueryRow(ctx, "SELECT object_key FROM tally_attachments WHERE id=$1", photoID).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		delete(media.files, key)
+		post(503, actor)
+		media.files[key] = bytes.Clone(photo)
+		media.onHead = func() {
+			if _, err := f.pool.Exec(ctx, `UPDATE vault_members SET revoked_at=now() WHERE account_id=$1`, actor); err != nil {
+				t.Error(err)
+			}
+		}
+		post(403, actor)
+		media.onHead = nil
+		exec(`UPDATE vault_members SET revoked_at=NULL WHERE account_id=$1`, actor)
+		count("shared_ledger_snapshots", 1)
+		count("bill_media_copies", 0)
+	}
 	first := post(200, actor)
 	token := first["token"].(string)
 	if first["attachment_count"] != float64(1) || first["url"] != "https://kaata.af/v2/"+token {
@@ -262,6 +295,22 @@ func TestBillAttachments(t *testing.T) {
 		call(404, "GET", "", path, "", nil)
 	}
 	pubPhoto, pubVoice := fileURL(token2, two[0].ID), fileURL(token2, two[1].ID)
+	if media != nil {
+		count("bill_media_copies c JOIN tally_attachments a ON a.id=c.source_id AND a.object_key=c.object_key WHERE c.media IS NULL", 2)
+		if media.gets != 0 || media.puts != 5 {
+			t.Fatal("share or unauthorized reads duplicated or fetched private files")
+		}
+		store.SetMediaStore(nil)
+		call(503, "GET", "", pubPhoto, "", nil)
+		store.SetMediaStore(media)
+		var key string
+		if err := f.pool.QueryRow(ctx, "SELECT object_key FROM bill_media_copies WHERE source_id=$1", voiceID).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		media.files[key][0] ^= 1 // Corruption outside the requested range.
+		call(503, "GET", "", pubVoice, "bytes=1-9", nil)
+		media.files[key][0] ^= 1
+	}
 	got := call(200, "GET", "", pubPhoto, "", nil)
 	if got.Header().Get("Content-Type") != "image/jpeg" || got.Header().Get("Cache-Control") != "private, no-store" || got.Header().Get("X-Content-Type-Options") != "nosniff" || !bytes.Equal(got.Body.Bytes(), photo) {
 		t.Fatal("incorrect public photo")
@@ -287,6 +336,16 @@ func TestBillAttachments(t *testing.T) {
 	exec(`UPDATE tally_attachments SET removed_at=NOW(),media=NULL WHERE id=$1`, voiceID)
 	count("shared_ledger_snapshots", 3)
 	count("shared_ledger_media", 3)
+	if media != nil {
+		exec(`DELETE FROM tally_attachments WHERE vault_id=$1`, book)
+		count("media_objects WHERE retired_at IS NOT NULL", 3)
+		// Even if a stale retirement flag includes a permanent reference,
+		// the final check in the collector must protect both published files.
+		exec(`UPDATE media_objects SET retired_at=now()-interval '36 days'`)
+		if n, err := f.svc.CollectRetiredMedia(ctx, 10); err != nil || n != 3 || len(media.files) != 2 {
+			t.Fatal("receipt retention after book purge", n, err, len(media.files))
+		}
+	}
 	if !bytes.Equal(call(200, "GET", "", pubPhoto, "", nil).Body.Bytes(), photo) || !bytes.Equal(call(200, "GET", "", pubVoice, "", nil).Body.Bytes(), voice) {
 		t.Fatal("a private removal edited a permanent bill")
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/credit"
 	"github.com/matee/kaata-backend/internal/gold"
+	"github.com/matee/kaata-backend/internal/mediastore"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -96,6 +97,7 @@ type SnapshotTrigger func(vaultID string)
 
 type Service struct {
 	pool       *pgxpool.Pool
+	media      mediastore.Store
 	membership *lru.Cache[string, membershipEntry]
 	// snapshotPending tracks per-vault event counts since last snapshot.
 	snapshotPending *lru.Cache[string, int]

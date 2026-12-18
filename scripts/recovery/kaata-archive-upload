@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Publish completed encrypted PostgreSQL dumps to R2. Never replace a key."""
+
+import hashlib
+import json
+import logging
+import os
+import re
+import stat
+import sys
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+
+CONFIG = Path("/etc/kaata-recovery/r2.json")
+DIRECTORY = Path("/var/backups/kaata-pg")
+NAME = re.compile(r"kaata-([0-9]{8}T[0-9]{6}Z)\.dump\.gpg")
+CHUNK = 1024 * 1024
+
+
+def regular(path):
+    # The job runs as root. Do not follow links or block opening a pipe.
+    flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    if path.is_symlink():
+        raise ValueError("unsafe path")
+    stream = open(path, "rb", opener=lambda name, mode: os.open(name, mode | flags))
+    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        stream.close()
+        raise ValueError("regular file required")
+    return stream
+
+
+def read_config(path):
+    with regular(path) as stream:
+        info = os.fstat(stream.fileno())
+        if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 8192:
+            raise ValueError("unsafe configuration")
+        config = json.load(stream)
+    if not re.fullmatch(r"[a-f0-9]{32}", config["account_id"]):
+        raise ValueError("invalid account")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", config["bucket"]):
+        raise ValueError("invalid bucket")
+    for key in ("access_key_id", "secret_access_key"):
+        if not re.fullmatch(r"[!-~]+", config[key]):
+            raise ValueError("invalid credentials")
+    return config
+
+
+def create_client(config):
+    import boto3
+    from botocore.config import Config
+
+    options = {}
+    # Avoid the newer SDK's optional aws-chunked checksum transport on R2.
+    if "request_checksum_calculation" in Config.OPTION_DEFAULTS:
+        options["request_checksum_calculation"] = "when_required"
+    client = boto3.client(
+        "s3", region_name="auto",
+        endpoint_url="https://%s.r2.cloudflarestorage.com" % config["account_id"],
+        aws_access_key_id=config["access_key_id"],
+        aws_secret_access_key=config["secret_access_key"],
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path"},
+                      connect_timeout=10, read_timeout=120,
+                      retries={"max_attempts": 3, "mode": "standard"}, **options),
+    )
+    # Older distro botocore models lack the IfNoneMatch argument. Set the same
+    # HTTP precondition before every signature, including SDK retries.
+    def create_only(request, **kwargs):
+        request.headers["If-None-Match"] = "*"
+
+    client.meta.events.register("before-sign.s3.PutObject", create_only)
+    return client
+
+
+def status(error):
+    return getattr(error, "response", {}).get("ResponseMetadata", {}).get("HTTPStatusCode")
+
+
+def read_remote(operation, bucket, key):
+    try:
+        return operation(Bucket=bucket, Key=key)
+    except Exception as error:
+        if status(error) == 404:
+            return None
+        raise
+
+
+def create(client, bucket, key, body, size, metadata):
+    try:
+        client.put_object(Bucket=bucket, Key=key, Body=body,
+                          ContentLength=size, Metadata=metadata)
+    except Exception as error:
+        # A racing job or a lost success response can leave a locked key.
+        # The caller must verify the exact existing object before proceeding.
+        if status(error) not in (409, 412):
+            raise
+
+
+def remote_marker(client, bucket, key):
+    result = read_remote(client.get_object, bucket, key)
+    if result is None:
+        return None
+    with closing(result["Body"]) as body:
+        if result["ContentLength"] > 512:
+            raise ValueError("oversized marker")
+        value = body.read()
+        if len(value) != result["ContentLength"]:
+            raise ValueError("truncated marker")
+        return value
+
+
+def verify(stream, size, digest):
+    sha = hashlib.sha256()
+    length = 0
+    for block in iter(lambda: stream.read(CHUNK), b""):
+        length += len(block)
+        sha.update(block)
+    if length != size or sha.hexdigest() != digest:
+        raise ValueError("invalid archive")
+
+
+def publish(client, bucket, path, stamp):
+    with regular(path.with_name(path.name + ".sha256")) as stream:
+        marker = stream.read(513)
+    digest = marker[:64]
+    if not re.fullmatch(rb"[0-9a-f]{64}", digest) or marker[64:] not in (
+        b"  " + os.fsencode(path) + b"\n", b"  " + path.name.encode() + b"\n"
+    ):
+        raise ValueError("invalid checksum marker")
+    digest = digest.decode("ascii")
+    key = ("monthly/" if stamp.day == 1 else "daily/") + path.name
+    done = key + ".sha256"
+    with regular(path) as source:
+        size = os.fstat(source.fileno()).st_size
+        if not 0 < size <= 5 * 1024**3:
+            raise ValueError("single PUT size limit")
+        prior = remote_marker(client, bucket, done)
+        if prior is not None and prior != marker:
+            raise ValueError("marker conflict")
+        info = read_remote(client.head_object, bucket, key)
+        if info is None:
+            if prior is not None:
+                raise ValueError("orphaned marker")
+            # Check locally before a retention lock makes a bad upload immutable.
+            verify(source, size, digest)
+            source.seek(0)
+            create(client, bucket, key, source, size, {"sha256": digest})
+        else:
+            stored = info.get("Metadata", {}).get("sha256")
+            if info["ContentLength"] != size or stored not in (None, digest):
+                raise ValueError("archive conflict")
+            if prior is not None and stored == digest:
+                return "present"
+
+    # A previous run may have stopped after PUT. An ETag is not a SHA-256.
+    result = client.get_object(Bucket=bucket, Key=key)
+    with closing(result["Body"]) as body:
+        if result["ContentLength"] != size:
+            raise ValueError("remote size mismatch")
+        verify(body, size, digest)
+    if prior is None:
+        create(client, bucket, done, marker, len(marker), {})
+        if remote_marker(client, bucket, done) != marker:
+            raise ValueError("remote marker mismatch")
+    return "verified"
+
+
+def upload_recent(client, bucket, directory, now):
+    found = failed = False
+    for marker in sorted(directory.glob("*.dump.gpg.sha256"), reverse=True):
+        match = NAME.fullmatch(marker.stem)
+        if not match:
+            continue
+        try:
+            stamp = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+            if not now - timedelta(days=7) <= stamp <= now:
+                continue
+            found = True
+            print(match[0], publish(client, bucket, marker.with_suffix(""), stamp))
+        except Exception:
+            failed = True
+            print(match[0], "archive verification or upload failed", file=sys.stderr)
+    if not found:
+        print("No recent completed archives", file=sys.stderr)
+    return 0 if found and not failed else 1
+
+
+def main():
+    logging.disable(logging.CRITICAL)
+    try:
+        if os.geteuid() != 0:
+            raise PermissionError()
+        config = read_config(CONFIG)
+        return upload_recent(create_client(config), config["bucket"], DIRECTORY,
+                             datetime.now(timezone.utc))
+    except Exception:
+        print("Archive setup or directory check failed", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

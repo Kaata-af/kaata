@@ -1,0 +1,52 @@
+#!/bin/bash
+# Restore in an isolated, private, temporary PG18 cluster. No TCP listener or app.
+set -euo pipefail
+umask 077
+home="$HOME/.local/share/kaata-recovery"
+export GNUPGHOME="$home/keys"
+export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin
+cd "$home/backups"
+exec 8>"$home/restore.lock"
+flock -n 8 || exit 1
+marker=${1:-$(printf '%s\n' kaata-*.dump.gpg.sha256 | LC_ALL=C sort | tail -1)}
+[[ "$marker" =~ ^kaata-[0-9]{8}T[0-9]{6}Z\.dump\.gpg\.sha256$ ]]
+file=${marker%.sha256}
+hash=$(cut -c 1-64 "$marker")
+[[ "$hash" =~ ^[a-f0-9]{64}$ ]]
+printf '%s  %s\n' "$hash" "$file" | sha256sum --check --status
+[[ $(findmnt -n -o FSTYPE /dev/shm) == tmpfs ]]
+avail=$(df -B1 --output=avail /dev/shm | tail -1)
+((avail > 8 * $(stat -c %s "$file") + 536870912)) || { echo 'Not enough private scratch space'; exit 1; }
+scratch=$(mktemp -d /dev/shm/kaata-restore.XXXXXXXX)
+cluster="$scratch/cluster"
+cleanup() {
+  if [[ -s "$cluster/postmaster.pid" ]]; then
+    pg_ctl -s -D "$cluster" -m fast -w stop || return 1
+  fi
+  [[ "$scratch" =~ ^/dev/shm/kaata-restore\.[[:alnum:]]{8}$ ]] && rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS PGDATABASE
+export PGHOST="$scratch" PGPORT=55473 PGUSER=kaata
+initdb -D "$cluster" -U kaata --no-locale --encoding UTF8 --auth-local=trust --auth-host=reject --no-sync >/dev/null
+pg_ctl -s -D "$cluster" -l "$scratch/server.log" -o "-c listen_addresses='' -k $scratch -p $PGPORT -F -c shared_buffers=64MB -c max_wal_size=256MB -c jit=off -c log_min_error_statement=panic" -w start
+createdb kaata
+if ! gpg --batch --quiet --decrypt "$file" | pg_restore -d kaata -O -x --exit-on-error 2>"$scratch/restore.log"; then
+  echo "Restore failed for $file, no data published" >&2
+  exit 1
+fi
+psql -X -qAt -v ON_ERROR_STOP=1 -d kaata <<'SQL'
+SELECT 'Events', count(*) FROM events UNION ALL
+SELECT 'Vaults', count(*) FROM vaults UNION ALL
+SELECT 'Members', count(*) FROM vault_members UNION ALL
+SELECT 'Accounts', count(*) FROM accounts UNION ALL
+SELECT 'Snapshots', count(*) FROM vault_snapshots;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM events) OR NOT EXISTS (SELECT FROM vaults) OR NOT EXISTS (SELECT FROM accounts) THEN
+    RAISE EXCEPTION 'Missing core data';
+  END IF;
+END $$;
+SQL
+pg_amcheck --install-missing --database=kaata --jobs=2 >"$scratch/check.log" 2>&1 || { echo 'Integrity check failed' >&2; exit 1; }
+echo "Verified restore of $file"
+printf '%s %s\n' "$(date -u +%FT%TZ)" "$file" > "$home/last-restore"

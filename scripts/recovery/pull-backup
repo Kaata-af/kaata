@@ -1,0 +1,53 @@
+#!/bin/bash
+# Pull only the most recent completed encrypted dump from a pinned host.
+set -euo pipefail
+umask 077
+home="$HOME/.local/share/kaata-recovery"
+export GNUPGHOME="$home/keys"
+server=$(<"$home/server")
+[[ "$server" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]+$ ]]
+ssh-keygen -F "$server" >/dev/null
+kaatassh() {
+  ssh -nT -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+    -o ConnectTimeout=12 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 root@"$server" "$@"
+}
+
+cd "$home/backups"
+exec 9>"$home/pull.lock"
+flock -n 9 || exit 1
+remote=/var/backups/kaata-pg
+latest=$(kaatassh "cd $remote && ls -1 kaata-*.dump.gpg.sha256 | LC_ALL=C sort | tail -1")
+[[ "$latest" =~ ^kaata-[0-9]{8}T[0-9]{6}Z\.dump\.gpg\.sha256$ ]]
+file=${latest%.sha256}
+stamp=$(date -u -d "${file:6:8} ${file:15:2}:${file:17:2}:${file:19:2}" +%s)
+age=$(( $(date +%s) - stamp ))
+((age >= -300 && age <= 36 * 3600)) || { echo 'Latest backup older than 36h or invalid clock' >&2; exit 1; }
+if [[ -f "$file" && -f "$latest" ]]; then
+  sha256sum --check --strict "$latest"
+else
+  check=$(kaatassh "cat $remote/$latest")
+  hash=${check%% *}
+  [[ "$hash" =~ ^[a-f0-9]{64}$ ]]
+  bytes=$(kaatassh "stat -c %s $remote/$file")
+  [[ "$bytes" =~ ^[0-9]+$ ]]
+  free=$(df -B1 --output=avail /mnt/c | tail -1)
+  ((bytes > 0 && bytes <= 1073741824 && free > bytes + 3221225472)) || { echo 'Check disk space before downloading' >&2; exit 1; }
+  mkdir -p -m 700 "$home/tmp"
+  tmp=$(mktemp "$home/tmp/kaata-dump.XXXXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  kaatassh "head -c $bytes $remote/$file" > "$tmp"
+  printf '%s  %s\n' "$hash" "$tmp" | sha256sum --check --status
+  gpg --batch --quiet --decrypt "$tmp" > /dev/null
+  mv "$tmp" "$file"
+  printf '%s  %s\n' "$hash" "$file" > "$latest"
+  sha256sum -c "$latest"
+  mapfile -t files < <(find . -maxdepth 1 -type f -regextype posix-extended -regex './kaata-[0-9]{8}T[0-9]{6}Z\.dump\.gpg\.sha256' -printf '%f\n' | LC_ALL=C sort -r)
+  for old in "${files[@]:3}"; do
+    if [[ "$old" < "$latest" ]]; then rm -f -- "${old%.sha256}" "$old"; fi
+  done
+fi
+printf '%s %s\n' "$(date -u +%FT%TZ)" "$file" > "$home/last-pull"
+# After a missed month, retry a drill at the next successful login or pull.
+if [[ ! -s "$home/last-restore" || $(find "$home/last-restore" -mtime +29 -print) ]]; then
+  "$home/verify-restore" "$latest"
+fi

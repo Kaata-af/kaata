@@ -1,0 +1,16 @@
+#!/bin/bash
+# Seal only Kaata's signing identity and device ID. Keep provider secrets out.
+set -euo pipefail
+umask 077
+export GNUPGHOME=/var/lib/kaata-recovery/gpg
+docker service inspect kaata-backend-kiy1m1 --format '{{json .Spec.TaskTemplate.ContainerSpec.Env}}' |
+  python3 -c '
+import json, sys
+fields = {"MESH_SIGNING_PRIVKEY_PRIMARY", "MESH_SIGNING_PUBKEY_PRIMARY", "BACKEND_DEVICE_ID"}
+config = dict(s.split("=", 1) for s in json.load(sys.stdin) if s.split("=", 1)[0] in fields)
+if set(config) != fields or not all(config.values()):
+    sys.exit("Kaata identity incomplete")
+json.dump(config, sys.stdout)
+' |
+  gpg --batch --no-tty --trust-model always --compress-algo none --encrypt \
+    --recipient-file /etc/kaata-recovery/recipient.asc --output -

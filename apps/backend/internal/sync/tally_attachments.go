@@ -3,6 +3,7 @@ package sync
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,11 +12,13 @@ import (
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
+	"github.com/matee/kaata-backend/internal/shared"
 )
 
 const (
@@ -75,6 +78,7 @@ type mediaRequest struct {
 	includePDF             bool
 	contentType            string
 	data                   []byte
+	object                 shared.MediaObject
 	changed                bool
 }
 
@@ -174,6 +178,10 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 		httpx.ErrorCode(w, 409, "attachment_conflict", errMediaConflict.Error())
 	case errors.Is(err, errMediaLimit):
 		httpx.ErrorCode(w, 409, "attachment_limit", errMediaLimit.Error())
+	case errors.Is(err, gold.ErrRequired):
+		httpx.ErrorCode(w, 403, gold.RequiredCode, "Kaata Gold is required to upload photos, PDFs and voice notes")
+	case errors.Is(err, shared.ErrMediaUnavailable):
+		httpx.Error(w, 503, "attachment storage unavailable")
 	case err != nil:
 		log.Printf("tally attachments: %v", err)
 		httpx.Error(w, 500, "attachment storage unavailable")
@@ -217,13 +225,26 @@ func (s *Service) tallyMedia(ctx context.Context, req *mediaRequest) (any, error
 	case write && !target.write:
 		return nil, errMediaPermission
 	default:
-		result, err = req.item(ctx, tx, target)
+		result, err = req.item(ctx, tx, target, s.media != nil)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
+	}
+	// No book, membership or account lock is held across network I/O.
+	if req.object.Key != "" {
+		switch req.method {
+		case http.MethodGet:
+			req.data, err = req.object.Read(ctx, s.media)
+		case http.MethodPut:
+			target, err = s.uploadMedia(ctx, req, target)
+			req.changed = err == nil
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	if req.changed {
 		s.NotifyLive(req.vault)
@@ -413,7 +434,7 @@ func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRe
 	rows, err := tx.Query(ctx, `SELECT entry_id::text,
  CASE WHEN private_event_id IS NOT NULL THEN 'private' WHEN shared_entry_id IS NOT NULL THEN 'shared' ELSE 'bill' END,
  id::text,content_type,byte_size,COALESCE(uploader_id=$3::uuid,false)
- FROM tally_attachments WHERE removed_at IS NULL AND (private_event_id=ANY($1::uuid[]) OR shared_entry_id=ANY($2::uuid[])
+ FROM tally_attachments WHERE removed_at IS NULL AND pending_until IS NULL AND (private_event_id=ANY($1::uuid[]) OR shared_entry_id=ANY($2::uuid[])
  OR (vault_id=$4::uuid AND bill_mutation_id=ANY($5::uuid[])))
  ORDER BY created_at,id`, private, shared, r.account, r.vault, bills)
 	if err != nil {
@@ -437,25 +458,28 @@ func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRe
 	return result, rows.Err()
 }
 
-func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget) (any, error) {
-	var private, shared, bill *string
+func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget, useStore bool) (any, error) {
+	var private, mutual, bill *string
 	switch r.target.scope {
 	case "private":
 		private = &target.key
 	case "shared":
-		shared = &target.key
+		mutual = &target.key
 	case "bill":
 		bill = &target.key
 	default:
 		return nil, errMediaMissing
 	}
 	// Test both the immutable parent and attachment ID even on a byte read.
-	args := []any{r.vault, private, shared, bill, r.id}
+	args := []any{r.vault, private, mutual, bill, r.id}
 	const parent = `(private_event_id=$2::uuid OR shared_entry_id=$3::uuid OR (vault_id=$1::uuid AND bill_mutation_id=$4::uuid))`
 	const item = ` WHERE id=$5::uuid AND ` + parent
 	switch r.method {
 	case http.MethodGet:
-		err := tx.QueryRow(ctx, `SELECT media,content_type FROM tally_attachments`+item+` AND removed_at IS NULL`, args...).Scan(&r.data, &r.contentType)
+		err := tx.QueryRow(ctx, `SELECT media,content_type,COALESCE(a.object_key,''),a.byte_size,o.sha256
+ FROM tally_attachments a LEFT JOIN media_objects o ON o.object_key=a.object_key AND o.byte_size=a.byte_size`+
+			item+` AND removed_at IS NULL AND pending_until IS NULL`, args...).
+			Scan(&r.data, &r.contentType, &r.object.Key, &r.object.Size, &r.object.SHA256)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, errMediaMissing
 		}
@@ -478,13 +502,24 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget) 
 		return nil, err
 	case http.MethodPut:
 		info := infoForAttachment(r.target, r.id, r.contentType, len(r.data), true)
-		var original []byte
+		// Expired reservations are the only non-tombstone rows that can be
+		// retried with a different object key. DELETE also clears pending_until.
+		if _, err := tx.Exec(ctx, `DELETE FROM tally_attachments`+item+` AND pending_until <= now()`, args...); err != nil {
+			return nil, err
+		}
+		var original, digest []byte
 		var contentType string
-		var mine bool
-		err := tx.QueryRow(ctx, `SELECT media,content_type,COALESCE(uploader_id=$6::uuid,false) FROM tally_attachments`+item, append(args, r.account)...).Scan(&original, &contentType, &mine)
+		var mine, pending bool
+		err := tx.QueryRow(ctx, `SELECT media,content_type,COALESCE(uploader_id=$6::uuid,false),pending_until IS NOT NULL,o.sha256
+ FROM tally_attachments a LEFT JOIN media_objects o ON o.object_key=a.object_key AND o.byte_size=a.byte_size`+item,
+			append(args, r.account)...).Scan(&original, &contentType, &mine, &pending, &digest)
 		if err == nil {
-			if !mine || contentType != r.contentType || !bytes.Equal(original, r.data) {
+			sum := sha256.Sum256(r.data)
+			if !mine || contentType != r.contentType || !(bytes.Equal(original, r.data) || bytes.Equal(digest, sum[:])) {
 				return nil, errMediaConflict
+			}
+			if pending || (digest != nil && !useStore) {
+				return nil, shared.ErrMediaUnavailable
 			}
 			return info, nil
 		}
@@ -505,22 +540,34 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget) 
 		if err = tx.QueryRow(ctx, `SELECT
    (SELECT COALESCE(SUM(byte_size),0) FROM tally_attachments WHERE vault_id=$1::uuid AND removed_at IS NULL),
    (SELECT COUNT(*) FROM tally_attachments WHERE `+parent+`
-     AND content_type=ANY($5::text[]) AND removed_at IS NULL)`, r.vault, private, shared, bill, types).Scan(&used, &count); err != nil {
+     AND content_type=ANY($5::text[]) AND removed_at IS NULL)`, r.vault, private, mutual, bill, types).Scan(&used, &count); err != nil {
 			return nil, err
 		}
 		if used+int64(len(r.data)) > maxBookMedia || count >= limit {
 			return nil, errMediaLimit
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO tally_attachments(id,vault_id,entry_id,uploader_id,private_event_id,shared_entry_id,bill_mutation_id,content_type,byte_size,media)
-   VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8,$9,$10) ON CONFLICT(id) DO NOTHING`,
-			r.id, r.vault, r.target.id, r.account, private, shared, bill, r.contentType, len(r.data), r.data)
+		inline := r.data
+		var key *string
+		if useStore {
+			sum := sha256.Sum256(r.data)
+			r.object = shared.MediaObject{Key: "v1/" + uuid.NewString(), Size: int64(len(r.data)), SHA256: sum[:]}
+			key, inline = &r.object.Key, nil
+			if _, err = tx.Exec(ctx, `INSERT INTO media_objects(object_key,byte_size,sha256) VALUES($1,$2,$3)`,
+				r.object.Key, r.object.Size, r.object.SHA256); err != nil {
+				return nil, err
+			}
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO tally_attachments(id,vault_id,entry_id,uploader_id,private_event_id,shared_entry_id,bill_mutation_id,content_type,byte_size,media,object_key,pending_until)
+   VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8,$9,$10,$11,
+   CASE WHEN $11::text IS NOT NULL THEN now()+interval '15 minutes' END) ON CONFLICT(id) DO NOTHING`,
+			r.id, r.vault, r.target.id, r.account, private, mutual, bill, r.contentType, len(r.data), inline, key)
 		if err != nil {
 			return nil, err
 		}
 		if tag.RowsAffected() != 1 {
 			return nil, errMediaConflict
 		}
-		r.changed = true
+		r.changed = !useStore
 		return info, nil
 	}
 	return nil, errMediaPermission

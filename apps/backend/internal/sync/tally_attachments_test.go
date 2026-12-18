@@ -139,7 +139,15 @@ func attachmentHTTP(t *testing.T, f *m2Fixture) func(int, string, string, string
 }
 
 func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
+	t.Run("inline", func(t *testing.T) { testTallyMediaScopePermissionsAndCleanup(t, false) })
+	t.Run("objects", func(t *testing.T) { testTallyMediaScopePermissionsAndCleanup(t, true) })
+}
+
+func testTallyMediaScopePermissionsAndCleanup(t *testing.T, objects bool) {
 	f := newM2Fixture(t)
+	if objects {
+		f.svc.SetMediaStore(newTestMediaStore())
+	}
 	owner, book := f.ownerAcct, f.vaultID
 	clerk, peer := f.seedAccount(t, "staff@example.test"), f.seedAccount(t, "peer@example.test")
 	peerBook, tab, shared := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -300,13 +308,21 @@ func TestTallyMediaScopePermissionsAndCleanup(t *testing.T) {
 	exec(`UPDATE tab_entries SET voided_by_entry_id=$2 WHERE id=$1`, shared, void)
 	do(404, "GET", peer, peerBook, receipt, "image/jpeg", nil)
 	var count int
-	if err := f.pool.QueryRow(t.Context(), `SELECT COUNT(*) FROM tally_attachments WHERE vault_id=$1 AND media IS NOT NULL`, book).Scan(&count); err != nil || count != 0 {
+	if err := f.pool.QueryRow(t.Context(), `SELECT COUNT(*) FROM tally_attachments WHERE vault_id=$1 AND (media IS NOT NULL OR object_key IS NOT NULL)`, book).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("deleted or voided parents retained bytes: %d %v", count, err)
 	}
 }
 
 func TestBillBookAttachments(t *testing.T) {
+	t.Run("inline", func(t *testing.T) { testBillBookAttachments(t, false) })
+	t.Run("objects", func(t *testing.T) { testBillBookAttachments(t, true) })
+}
+
+func testBillBookAttachments(t *testing.T, objects bool) {
 	f := newM2Fixture(t)
+	if objects {
+		f.svc.SetMediaStore(newTestMediaStore())
+	}
 	ctx, do := t.Context(), attachmentHTTP(t, f)
 	owner, book := f.ownerAcct, f.vaultID
 	clerk, viewer := f.seedAccount(t, "sales@example.test"), f.seedAccount(t, "read@example.test")
@@ -413,7 +429,7 @@ func TestBillBookAttachments(t *testing.T) {
 	putBill(t, f, id, sale, nil, 200, "")
 	do(404, "GET", owner, book, path, "image/jpeg", nil)
 	var count int
-	if err := f.pool.QueryRow(ctx, `SELECT COUNT(*) FROM tally_attachments WHERE vault_id=$1 AND media IS NOT NULL`, book).Scan(&count); err != nil || count != 0 {
+	if err := f.pool.QueryRow(ctx, `SELECT COUNT(*) FROM tally_attachments WHERE vault_id=$1 AND (media IS NOT NULL OR object_key IS NOT NULL)`, book).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("deleted bill retained bytes: %d %v", count, err)
 	}
 	if got := index(clerk, otherBook); len(got.Attachments) != 1 {
