@@ -2,7 +2,12 @@ import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { colors } from "../lib/colors";
-import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
+import {
+  amountLabelWithCurrency,
+  getCurrentCurrencyCode,
+  getEnabledCurrencies,
+  hasCurrencyChoice,
+} from "../lib/currency";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import type { useInventory } from "../lib/inventory";
@@ -153,6 +158,8 @@ export function ProductEditor({
     );
   }, [field, form.category, form.unit, copy.piece, inventory.products]);
   const [currencies, setCurrencies] = useState<string[]>([]);
+  const currencyChoices = [...new Set([initial.currency, ...currencies])];
+  const canChooseCurrency = hasCurrencyChoice(form.currency, currencyChoices);
   const [error, setError] = useState("");
   const [submitting, setBusy] = useState(false);
   const saving = useRef(false);
@@ -354,18 +361,20 @@ export function ProductEditor({
             <Text style={[s.hint, dir]}>{copy.openingHint}</Text>
             <View style={[s.line, s.priceRow, rowDir(rtl)]}>
               <Text style={[s.title, s.grow, dir]}>{copy.prices}</Text>
-              <View style={s.currency}>
-                <CurrencySelector
-                  value={form.currency}
-                  disabled={busy}
-                  allowedCurrencies={[...new Set([initial.currency, ...currencies])]}
-                  onOpen={Keyboard.dismiss}
-                  onChange={(value) => {
-                    if (value !== form.currency)
-                      setForm((prev) => ({ ...prev, currency: value, price: "", cost: "" }));
-                  }}
-                />
-              </View>
+              {canChooseCurrency ? (
+                <View style={s.currency}>
+                  <CurrencySelector
+                    value={form.currency}
+                    disabled={busy}
+                    allowedCurrencies={currencyChoices}
+                    onOpen={Keyboard.dismiss}
+                    onChange={(value) => {
+                      if (value !== form.currency)
+                        setForm((prev) => ({ ...prev, currency: value, price: "", cost: "" }));
+                    }}
+                  />
+                </View>
+              ) : null}
             </View>
             {initial.currency !== form.currency && (
               <Text style={[s.hint, dir, s.gap]}>{copy.currencyHint}</Text>
@@ -373,7 +382,11 @@ export function ProductEditor({
             <View style={[s.pair, rowDir(rtl)]}>
               <View style={s.grow}>
                 <FormField
-                  label={copy.salePrice}
+                  label={
+                    canChooseCurrency
+                      ? copy.salePrice
+                      : amountLabelWithCurrency(copy.salePrice, form.currency)
+                  }
                   {...bind("price")}
                   style={LTR_INPUT}
                   keyboardType="decimal-pad"
@@ -382,7 +395,11 @@ export function ProductEditor({
               </View>
               <View style={s.grow}>
                 <FormField
-                  label={copy.costPrice}
+                  label={
+                    canChooseCurrency
+                      ? copy.costPrice
+                      : amountLabelWithCurrency(copy.costPrice, form.currency)
+                  }
                   {...bind("cost")}
                   style={LTR_INPUT}
                   keyboardType="decimal-pad"

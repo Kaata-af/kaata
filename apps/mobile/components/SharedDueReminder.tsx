@@ -2,6 +2,7 @@ import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
+import { hasCurrencyChoice } from "../lib/currency";
 import { getSessionAccountIdSync } from "../lib/db-tx";
 import { textDir, useIsRTL } from "../lib/direction";
 import { formatTimestamp } from "../lib/format";
@@ -134,17 +135,20 @@ export function SharedDueReminder({
 
   const reminder = state?.reminder;
   const entryId = reminder?.entry_id ?? state?.suggested_entry_id;
+  const currencyOptions = links.map((item) => item.currency);
   return (
     <View style={styles.body}>
-      <CurrencySelector
-        value={link.currency}
-        allowedCurrencies={links.map((item) => item.currency)}
-        disabled={busy}
-        onChange={(code) => {
-          const next = links.find((item) => item.currency === code);
-          if (next && !working.current) onChoose(next.tab_id);
-        }}
-      />
+      {hasCurrencyChoice(link.currency, currencyOptions) ? (
+        <CurrencySelector
+          value={link.currency}
+          allowedCurrencies={currencyOptions}
+          disabled={busy}
+          onChange={(code) => {
+            const next = links.find((item) => item.currency === code);
+            if (next && !working.current) onChoose(next.tab_id);
+          }}
+        />
+      ) : null}
       <Text style={[styles.hint, textDir(rtl)]}>{t("sharedDue.hint")}</Text>
       {error ? (
         <Text style={[styles.error, textDir(rtl)]} accessibilityLiveRegion="polite">

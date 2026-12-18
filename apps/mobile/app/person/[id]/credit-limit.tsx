@@ -24,6 +24,7 @@ import { useToast } from "../../../components/Toast";
 import { colors } from "../../../lib/colors";
 import { usePrimary } from "../../../lib/primary-theme";
 import {
+  amountLabelWithCurrency,
   currencyNeedsPrecisionHint,
   getCurrencyLabel,
   getCurrencyName,
@@ -148,6 +149,7 @@ export default function CreditLimitScreen() {
   const controlsDisabled = !editable || busy;
   const selected = settings.find((row) => row.currency === currencyCode);
   const draft = currencyCode ? drafts[currencyCode] : undefined;
+  const showCurrency = settings.length > 1;
   const dirtyCount = Object.values(drafts).filter((value) => value.dirty).length;
   const notificationDirty =
     notificationTouched.current &&
@@ -548,9 +550,9 @@ export default function CreditLimitScreen() {
           ) : null}
           {selected && draft ? (
             <>
-              <View style={styles.currencySection}>
-                <Text style={[styles.label, textDir(isRTL)]}>{t("credit.currency")}</Text>
-                {settings.length > 1 ? (
+              {showCurrency ? (
+                <View style={styles.currencySection}>
+                  <Text style={[styles.label, textDir(isRTL)]}>{t("credit.currency")}</Text>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={t("credit.currency")}
@@ -574,24 +576,20 @@ export default function CreditLimitScreen() {
                     </View>
                     <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
                   </Pressable>
-                ) : (
-                  <Text style={[styles.currencyCode, textDir(isRTL)]}>
-                    {getCurrencyLabel(selected.currency)}
-                  </Text>
-                )}
-                <Text style={[styles.help, textDir(isRTL)]}>{t("credit.currencyHelp")}</Text>
-                {dirtyCount > 0 && settings.length > 1 ? (
-                  <Text style={[styles.help, textDir(isRTL)]}>
-                    {t("credit.unsavedCurrencies", { count: dirtyCount })}
-                  </Text>
-                ) : null}
-              </View>
+                  <Text style={[styles.help, textDir(isRTL)]}>{t("credit.currencyHelp")}</Text>
+                  {dirtyCount > 0 ? (
+                    <Text style={[styles.help, textDir(isRTL)]}>
+                      {t("credit.unsavedCurrencies", { count: dirtyCount })}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
               {!isDefault && !selected.policy && selected.defaultPolicy ? (
                 <Text style={[styles.help, textDir(isRTL)]}>{t("credit.usesDefault")}</Text>
               ) : null}
               <Text style={[styles.help, textDir(isRTL)]}>{t("credit.balanceHelp")}</Text>
               <Text style={[styles.label, textDir(isRTL)]}>
-                {t("credit.maxCollect")} ({getCurrencyLabel(selected.currency)})
+                {amountLabelWithCurrency(t("credit.maxCollect"), selected.currency)}
               </Text>
               <TextInput
                 style={[styles.input, textDir(isRTL), controlsDisabled && styles.inputDisabled]}
@@ -601,11 +599,14 @@ export default function CreditLimitScreen() {
                 keyboardType="decimal-pad"
                 editable={!controlsDisabled}
                 accessibilityState={{ disabled: controlsDisabled }}
-                accessibilityLabel={`${t("credit.maxCollect")} (${selected.currency})`}
+                accessibilityLabel={amountLabelWithCurrency(
+                  t("credit.maxCollect"),
+                  selected.currency,
+                )}
               />
               {usage(draft.collect, "collect")}
               <Text style={[styles.label, textDir(isRTL)]}>
-                {t("credit.maxPay")} ({getCurrencyLabel(selected.currency)})
+                {amountLabelWithCurrency(t("credit.maxPay"), selected.currency)}
               </Text>
               <TextInput
                 style={[styles.input, textDir(isRTL), controlsDisabled && styles.inputDisabled]}
@@ -615,7 +616,7 @@ export default function CreditLimitScreen() {
                 keyboardType="decimal-pad"
                 editable={!controlsDisabled}
                 accessibilityState={{ disabled: controlsDisabled }}
-                accessibilityLabel={`${t("credit.maxPay")} (${selected.currency})`}
+                accessibilityLabel={amountLabelWithCurrency(t("credit.maxPay"), selected.currency)}
               />
               {usage(draft.pay, "pay")}
               {currencyNeedsPrecisionHint(selected.currency) ? (
@@ -733,7 +734,9 @@ export default function CreditLimitScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
       <CurrencyPickerSheet
-        visible={pickerOpen && !!context && getActiveVaultIdSyncMaybe() === context.vaultId}
+        visible={
+          showCurrency && pickerOpen && !!context && getActiveVaultIdSyncMaybe() === context.vaultId
+        }
         selectedCode={currencyCode ?? ""}
         title={t("credit.currency")}
         allowedCurrencies={settings.map((row) => row.currency)}

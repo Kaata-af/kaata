@@ -4,7 +4,7 @@ import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from "react-na
 import { CurrencyPickerSheet } from "./CurrencyPickerSheet";
 import { Button } from "./Button";
 import { colors } from "../lib/colors";
-import { getCurrencyLabel } from "../lib/currency";
+import { amountLabelWithCurrency, getCurrencyLabel, hasCurrencyChoice } from "../lib/currency";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { formatAmount } from "../lib/format";
@@ -176,40 +176,47 @@ export function CreditAlertRuleEditor(props: {
                     code !== condition.currency &&
                     !group.conditions.some((c) => c.currency === code),
                 );
+                const showCurrency = hasCurrencyChoice(condition.currency, props.currencies);
+                const amountLabel = amountLabelWithCurrency(
+                  t("creditAlerts.atLeast"),
+                  condition.currency,
+                );
                 return (
                   <View key={condition.key}>
                     {conditionIndex > 0 ? (
                       <Text style={[styles.and, textDir(isRTL)]}>{t("creditAlerts.and")}</Text>
                     ) : null}
                     <View style={[styles.condition, rowDir(isRTL)]}>
-                      <Pressable
-                        testID={`credit-alert-currency-${condition.key}`}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${t("creditAlerts.currency")}: ${condition.currency}`}
-                        accessibilityState={{ disabled: props.disabled || !canPick }}
-                        disabled={props.disabled || !canPick}
-                        style={[styles.currency, props.disabled && styles.disabled]}
-                        onPress={() => {
-                          if (!props.disabled && canPick) {
-                            Keyboard.dismiss();
-                            setPicker({ group: group.key, condition: condition.key });
-                          }
-                        }}
-                      >
-                        <Text style={styles.currencyText}>
-                          {getCurrencyLabel(condition.currency)}
-                        </Text>
-                        {canPick ? (
-                          <Ionicons name="chevron-down" size={13} color={colors.textMuted} />
-                        ) : null}
-                      </Pressable>
+                      {showCurrency ? (
+                        <Pressable
+                          testID={`credit-alert-currency-${condition.key}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${t("creditAlerts.currency")}: ${condition.currency}`}
+                          accessibilityState={{ disabled: props.disabled || !canPick }}
+                          disabled={props.disabled || !canPick}
+                          style={[styles.currency, props.disabled && styles.disabled]}
+                          onPress={() => {
+                            if (!props.disabled && canPick) {
+                              Keyboard.dismiss();
+                              setPicker({ group: group.key, condition: condition.key });
+                            }
+                          }}
+                        >
+                          <Text style={styles.currencyText}>
+                            {getCurrencyLabel(condition.currency)}
+                          </Text>
+                          {canPick ? (
+                            <Ionicons name="chevron-down" size={13} color={colors.textMuted} />
+                          ) : null}
+                        </Pressable>
+                      ) : null}
                       <View style={styles.amountField}>
                         <Text style={[styles.help, textDir(isRTL)]}>
-                          {t("creditAlerts.atLeast")}
+                          {showCurrency ? t("creditAlerts.atLeast") : amountLabel}
                         </Text>
                         <TextInput
                           testID={`credit-alert-amount-${condition.key}`}
-                          accessibilityLabel={`${condition.currency} · ${t("creditAlerts.atLeast")}`}
+                          accessibilityLabel={amountLabel}
                           accessibilityState={{ disabled: props.disabled }}
                           editable={!props.disabled}
                           keyboardType="decimal-pad"
@@ -315,7 +322,9 @@ export function CreditAlertRuleEditor(props: {
         }}
       />
       <CurrencyPickerSheet
-        visible={!!picker && !!selectedCondition}
+        visible={
+          !!picker && !!selectedCondition && hasCurrencyChoice(selectedCondition.currency, available)
+        }
         selectedCode={selectedCondition?.currency ?? ""}
         allowedCurrencies={available}
         disabled={props.disabled}

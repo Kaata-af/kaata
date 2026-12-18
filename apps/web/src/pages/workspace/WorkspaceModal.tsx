@@ -25,7 +25,7 @@ import { canClassifyReceipt, receiptForTally, type ReceiptMethod } from "../../l
 import { MediaPicker, useMediaDrafts } from "./TallyMedia";
 import { useStockPicker } from "./StockPicker";
 import { inventoryCopy } from "./inventory-copy";
-import { Icon } from "./WorkspaceUI";
+import { AmountLabel, Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
 import {
   amountInput,
@@ -203,6 +203,7 @@ export function WorkspaceModal({
   }
 
   const currencies = [...new Set([code, ...(ledger?.enabled_currencies ?? [])])];
+  const chooseCurrency = currencies.some((next) => next !== code && (gold || !isMetal(next)));
   return (
     <dialog
       ref={dialog}
@@ -282,13 +283,14 @@ export function WorkspaceModal({
                   </button>
                 </div>
                 <label>
-                  {c.amount}
-                  {isFineMetal(code) && (
-                    <>
-                      {" "}
-                      · <bdi>{metalUnitLabel(code)}</bdi>
-                    </>
-                  )}
+                  <AmountLabel currency={!chooseCurrency ? metalUnitLabel(code) : undefined}>
+                    {c.amount}
+                    {chooseCurrency && isFineMetal(code) && (
+                      <>
+                        {" "}· <bdi dir="ltr">{metalUnitLabel(code)}</bdi>
+                      </>
+                    )}
+                  </AmountLabel>
                   <input
                     autoFocus
                     inputMode="decimal"
@@ -309,7 +311,7 @@ export function WorkspaceModal({
                 />
               </>
             )}
-            {(modal.kind === "vault" || modal.kind === "entry") && (
+            {(modal.kind === "vault" || (modal.kind === "entry" && chooseCurrency)) && (
               <CurrencyPicker
                 label={c.currency}
                 value={code}

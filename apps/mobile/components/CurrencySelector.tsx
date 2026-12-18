@@ -1,7 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { CURRENCIES, getCurrencyLabel, getCurrencyName, getCurrencySymbol } from "../lib/currency";
+import {
+  CURRENCIES,
+  getCurrencyLabel,
+  getCurrencyName,
+  getCurrencySymbol,
+  hasCurrencyChoice,
+} from "../lib/currency";
 import { colors } from "../lib/colors";
 import { ltrIsolate, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
@@ -21,11 +27,13 @@ type CurrencySelectorProps = {
 };
 
 function canChooseCurrency(props: CurrencySelectorProps): boolean {
-  if (!props.onChange) return false;
-  const codes = new Set(props.allowedCurrencies ?? CURRENCIES.map((currency) => currency.code));
-  // Keep an explicit way to repair a draft whose currency was disabled while
-  // it was open. Changing its denomination must remain the user's choice.
-  return codes.size > 1 || (codes.size === 1 && !codes.has(props.value));
+  return (
+    !!props.onChange &&
+    hasCurrencyChoice(
+      props.value,
+      props.allowedCurrencies ?? CURRENCIES.map((currency) => currency.code),
+    )
+  );
 }
 
 /** A sole currency is a label; multiple available currencies are selectable. */

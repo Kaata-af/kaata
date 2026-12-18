@@ -29,7 +29,12 @@ import { TransactionEditor } from "../components/TransactionEditor";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
-import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
+import {
+  amountLabelWithCurrency,
+  getCurrentCurrencyCode,
+  getEnabledCurrencies,
+  hasCurrencyChoice,
+} from "../lib/currency";
 import { getAccountIdSync } from "../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
@@ -448,11 +453,15 @@ function Summary(props: {
     dir = textDir(rtl);
   const copy = transactionCopy[getLocale()];
   const { income, expenses, net } = props.totals;
+  const showCurrency = hasCurrencyChoice(props.currency, props.choices);
+  const label = props.filtered ? copy.netFiltered : copy.net;
   return (
     <View style={s.summary}>
       <View style={[s.top, rowDir(rtl)]}>
         <View style={s.grow}>
-          <Text style={[s.hint, dir]}>{props.filtered ? copy.netFiltered : copy.net}</Text>
+          <Text style={[s.hint, dir]}>
+            {showCurrency ? label : amountLabelWithCurrency(label, props.currency)}
+          </Text>
           <Text
             numberOfLines={1}
             adjustsFontSizeToFit
@@ -468,12 +477,14 @@ function Summary(props: {
             {ltrIsolate(formatTransactionAmount(net))}
           </Text>
         </View>
-        <CurrencySelector
-          compact
-          value={props.currency}
-          allowedCurrencies={props.choices}
-          onChange={props.onChange}
-        />
+        {showCurrency && (
+          <CurrencySelector
+            compact
+            value={props.currency}
+            allowedCurrencies={props.choices}
+            onChange={props.onChange}
+          />
+        )}
       </View>
       <FlowComparison
         incoming={income}

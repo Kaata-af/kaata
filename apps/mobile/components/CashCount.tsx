@@ -4,6 +4,7 @@ import type { CashDay } from "../lib/cash-book";
 import { cashCopy } from "../lib/cash-copy";
 import { parseCount, previewCount, sameCountBasis } from "../lib/cash-count";
 import { colors } from "../lib/colors";
+import { amountLabelWithCurrency } from "../lib/currency";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
@@ -134,11 +135,9 @@ export function CashCount({
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
           <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
-            <Text style={[s.emphasis, dir]}>
-              {formatDate(transactionTime(initial.date))} {ltrIsolate(currency)}
-            </Text>
+            <Text style={[s.emphasis, dir]}>{formatDate(transactionTime(initial.date))}</Text>
             <FormField
-              label={c.opening}
+              label={amountLabelWithCurrency(c.opening, currency)}
               keyboardType="decimal-pad"
               maxLength={22}
               autoFocus={firstField === "opening"}
@@ -161,7 +160,7 @@ export function CashCount({
               )}
             </View>
             <FormField
-              label={c.counted}
+              label={amountLabelWithCurrency(c.counted, currency)}
               keyboardType="decimal-pad"
               maxLength={22}
               autoFocus={firstField === "counted"}

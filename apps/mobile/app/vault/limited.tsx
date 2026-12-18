@@ -18,6 +18,7 @@ import { Button } from "../../components/Button";
 import { CurrencySelector } from "../../components/CurrencySelector";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { colors } from "../../lib/colors";
+import { amountLabelWithCurrency, hasCurrencyChoice } from "../../lib/currency";
 import { usePrimary } from "../../lib/primary-theme";
 import {
   getLimitedState,
@@ -220,6 +221,10 @@ function Workspace({ id }: { id: string }) {
     (person?.default_entry_currency && allowed.includes(person.default_entry_currency)
       ? person.default_entry_currency
       : (ledger?.default_entry_currency ?? ""));
+  const showCurrency = hasCurrencyChoice(chosen, allowed);
+  const amountLabel = showCurrency || !chosen
+    ? t("creditAlerts.amount")
+    : amountLabelWithCurrency(t("creditAlerts.amount"), chosen);
   const direction = (value: LimitedEntry["type"]) =>
     value === "debt" ? t("person.action.iGave") : t("person.action.iReceived");
 
@@ -376,6 +381,7 @@ function Workspace({ id }: { id: string }) {
               </View>
               {type && (
                 <>
+                  {!showCurrency ? <Text style={[s.label, dir]}>{amountLabel}</Text> : null}
                   <View style={[s.line, rowDir(rtl)]}>
                     <TextInput
                       style={[field, s.flex]}
@@ -383,16 +389,18 @@ function Workspace({ id }: { id: string }) {
                       onChangeText={setAmount}
                       keyboardType="decimal-pad"
                       editable={!busy}
-                      placeholder={t("creditAlerts.amount")}
-                      accessibilityLabel={t("creditAlerts.amount")}
+                      placeholder={showCurrency ? amountLabel : "0"}
+                      accessibilityLabel={amountLabel}
                     />
-                    <CurrencySelector
-                      value={chosen}
-                      onChange={setCurrency}
-                      allowedCurrencies={allowed}
-                      disabled={busy}
-                      compact
-                    />
+                    {showCurrency ? (
+                      <CurrencySelector
+                        value={chosen}
+                        onChange={setCurrency}
+                        allowedCurrencies={allowed}
+                        disabled={busy}
+                        compact
+                      />
+                    ) : null}
                   </View>
                   <TextInput
                     style={field}

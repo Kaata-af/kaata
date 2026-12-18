@@ -219,18 +219,20 @@ export function Transactions({
       ) : (
         <>
           <div className="transaction-filters">
-            <label>
-              {c.currency}
-              <SelectField
-                value={currency}
-                dir="ltr"
-                onValueChange={(value) => {
-                  setSelected(value);
-                  setLimit(pageSize);
-                }}
-                options={currencies.map((value) => ({ value, label: value }))}
-              />
-            </label>
+            {currencies.length > 1 && (
+              <label>
+                {c.currency}
+                <SelectField
+                  value={currency}
+                  dir="ltr"
+                  onValueChange={(value) => {
+                    setSelected(value);
+                    setLimit(pageSize);
+                  }}
+                  options={currencies.map((value) => ({ value, label: value }))}
+                />
+              </label>
+            )}
             <label>
               {t.period}
               <SelectField

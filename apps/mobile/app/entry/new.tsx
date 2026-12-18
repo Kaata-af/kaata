@@ -65,6 +65,7 @@ import {
   DEFAULT_CURRENCY,
   currencyNeedsPrecisionHint,
   getCurrencyLabel,
+  hasCurrencyChoice,
   setCurrentCurrency,
 } from "../../lib/currency";
 import {
@@ -78,7 +79,7 @@ import {
   EntryEditCurrencyDisabledError,
 } from "../../lib/db";
 import { getPersonEntryCurrency, getPersonEnabledCurrencies } from "../../lib/person-currency";
-import { rowDir, textDir, trackingSafe, useIsRTL } from "../../lib/direction";
+import { ltrIsolate, rowDir, textDir, trackingSafe, useIsRTL } from "../../lib/direction";
 import { EventSigningUnavailableError, RoleGateRejectionError } from "../../lib/event-log";
 import { EntryCurrencyBaselineRequiredError } from "../../lib/projection/errors";
 import { fonts, sansLineHeight } from "../../lib/fonts";
@@ -186,6 +187,15 @@ export default function EntryFormScreen({
     !gold.active &&
     (isMetal(currency) || (!!editingEntry?.currency && isMetal(editingEntry.currency)));
   const [enabledCurrencies, setEnabledCurrencies] = useState<readonly string[]>([]);
+  const currencyOptions =
+    editingEntry?.currency && !enabledCurrencies.includes(editingEntry.currency)
+      ? [...enabledCurrencies, editingEntry.currency]
+      : enabledCurrencies;
+  const showCurrency = hasCurrencyChoice(currency, currencyOptions);
+  const currencyLabel = getCurrencyLabel(currency);
+  const amountLabel = t("entry.amount.labelTemplate", {
+    code: isRTL ? ltrIsolate(currencyLabel) : currencyLabel,
+  });
   const enabledCurrencyRef = useRef<readonly string[]>([]);
   const enabledCurrencyRead = useRef(0);
   const [currencyLinks, setCurrencyLinks] = useState<Record<string, TabLink | null>>({});
@@ -1368,7 +1378,7 @@ export default function EntryFormScreen({
               >
                 <View style={[styles.amountHeader, rowDir(isRTL)]}>
                   <Text style={[styles.label, { flex: 1, marginBottom: 0 }, textDir(isRTL)]}>
-                    {t("entry.amount.labelTemplate", { code: getCurrencyLabel(currency) })}{" "}
+                    {amountLabel}{" "}
                     {editingEntry ? <Text style={styles.required}>*</Text> : null}
                   </Text>
                 </View>
@@ -1417,9 +1427,7 @@ export default function EntryFormScreen({
                       inputMode="none"
                       // Validate the amount instead of truncating pasted extra digits
                       // with maxLength, which could silently change a financial value.
-                      accessibilityLabel={t("entry.amount.labelTemplate", {
-                        code: getCurrencyLabel(currency),
-                      })}
+                      accessibilityLabel={amountLabel}
                       returnKeyType="next"
                       onSubmitEditing={focusNote}
                       submitBehavior="submit"
@@ -1439,49 +1447,51 @@ export default function EntryFormScreen({
                       <Ionicons name="backspace-outline" size={22} color={colors.textMuted} />
                     </Pressable>
                   </View>
-                  <View style={styles.calculatedRow}>
-                    <CurrencySelector
-                      key={JSON.stringify(renderAttempt)}
-                      compact
-                      symbolOnly
-                      value={currency}
-                      allowedCurrencies={
-                        editingEntry?.currency && !enabledCurrencies.includes(editingEntry.currency)
-                          ? [...enabledCurrencies, editingEntry.currency]
-                          : enabledCurrencies
-                      }
-                      disabled={busy || !isCurrent(renderAttempt) || enabledCurrencies.length === 0}
-                      onOpen={prepareForPicker}
-                      onChange={(code) => {
-                        if (
-                          savingRef.current ||
-                          !isCurrent(renderAttempt) ||
-                          (!enabledCurrencyRef.current.includes(code) &&
-                            code !== editingEntry?.currency)
-                        )
-                          return;
-                        setSaveError(null);
-                        if (code !== currency && (isFineMetal(code) || isFineMetal(currency))) {
-                          changeCalculation(calculatorDraft(""));
+                  {showCurrency || (hasCalculationPreview && !noteOnly) ? (
+                    <View style={styles.calculatedRow}>
+                      {showCurrency ? (
+                        <CurrencySelector
+                          key={JSON.stringify(renderAttempt)}
+                          compact
+                          symbolOnly
+                          value={currency}
+                          allowedCurrencies={currencyOptions}
+                          disabled={
+                            busy || !isCurrent(renderAttempt) || enabledCurrencies.length === 0
+                          }
+                          onOpen={prepareForPicker}
+                          onChange={(code) => {
+                            if (
+                              savingRef.current ||
+                              !isCurrent(renderAttempt) ||
+                              (!enabledCurrencyRef.current.includes(code) &&
+                                code !== editingEntry?.currency)
+                            )
+                              return;
+                            setSaveError(null);
+                            if (code !== currency && (isFineMetal(code) || isFineMetal(currency))) {
+                              changeCalculation(calculatorDraft(""));
+                            }
+                            setCurrency(code);
+                          }}
+                        />
+                      ) : null}
+                      <Text
+                        testID="entry-calculation-result"
+                        accessible={hasCalculationPreview && !noteOnly}
+                        accessibilityLabel={
+                          hasCalculationPreview && !noteOnly ? t("calculator.result") : undefined
                         }
-                        setCurrency(code);
-                      }}
-                    />
-                    <Text
-                      testID="entry-calculation-result"
-                      accessible={hasCalculationPreview && !noteOnly}
-                      accessibilityLabel={
-                        hasCalculationPreview && !noteOnly ? t("calculator.result") : undefined
-                      }
-                      style={styles.calculatedValue}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                    >
-                      {hasCalculationPreview && !noteOnly
-                        ? `= ${calculationResult.display ?? "0"}`
-                        : ""}
-                    </Text>
-                  </View>
+                        style={styles.calculatedValue}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                      >
+                        {hasCalculationPreview && !noteOnly
+                          ? `= ${calculationResult.display ?? "0"}`
+                          : ""}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
                 {editingEntry && currency !== editingEntry.currency ? (
                   <Text style={[styles.calculationHint, textDir(isRTL)]}>

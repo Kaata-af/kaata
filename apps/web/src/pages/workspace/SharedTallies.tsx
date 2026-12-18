@@ -25,7 +25,7 @@ import { inventoryCopy } from "./inventory-copy";
 import { useStockPicker } from "./StockPicker";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { workspaceCopy } from "./copy";
-import { Icon } from "./WorkspaceUI";
+import { AmountLabel, Icon } from "./WorkspaceUI";
 import { EntryNote, type TransferPeers } from "./EntryNote";
 import {
   CURRENCIES,
@@ -443,22 +443,24 @@ export function SharedTallies({
       ) : (
         <>
           <div className="shared-selectors">
-            <div>
-              <label htmlFor={`${id}-currency`}>{c.currency}</label>
-              <SelectField
-                id={`${id}-currency`}
-                dir={lang === "en" ? "ltr" : "rtl"}
-                value={selectedCurrency}
-                options={currencies.map((value) => ({ value, label: metalUnitLabel(value) }))}
-                disabled={busy || !!entryType || !!action}
-                onValueChange={(value) => {
-                  setCurrency(value);
-                  setSavedEntryID("");
-                  setPeriodID("");
-                  setError("");
-                }}
-              />
-            </div>
+            {currencies.length > 1 && (
+              <div>
+                <label htmlFor={`${id}-currency`}>{c.currency}</label>
+                <SelectField
+                  id={`${id}-currency`}
+                  dir={lang === "en" ? "ltr" : "rtl"}
+                  value={selectedCurrency}
+                  options={currencies.map((value) => ({ value, label: metalUnitLabel(value) }))}
+                  disabled={busy || !!entryType || !!action}
+                  onValueChange={(value) => {
+                    setCurrency(value);
+                    setSavedEntryID("");
+                    setPeriodID("");
+                    setError("");
+                  }}
+                />
+              </div>
+            )}
             <div>
               <label htmlFor={`${id}-period`}>{c.period}</label>
               <SelectField
@@ -1204,12 +1206,12 @@ function SharedEntryForm({
       onSubmit={submit}
       aria-label={`${c.add} · ${type === "debt" ? c.gave : c.received}`}
     >
-      <h4>
-        {type === "debt" ? c.gave : c.received} · {metalUnitLabel(tab.currency)}
-      </h4>
+      <h4>{type === "debt" ? c.gave : c.received}</h4>
       <div className="shared-form-fields">
         <div>
-          <label htmlFor={`${id}-amount`}>{c.amount}</label>
+          <label htmlFor={`${id}-amount`}>
+            <AmountLabel currency={metalUnitLabel(tab.currency)}>{c.amount}</AmountLabel>
+          </label>
           <Input
             id={`${id}-amount`}
             inputMode="decimal"

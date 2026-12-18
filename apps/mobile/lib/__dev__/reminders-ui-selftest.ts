@@ -974,6 +974,9 @@ async function sharedEditorTests() {
     "./Button": { Button: "Button" },
     "./ConfirmDialog": { ConfirmDialog: "Confirm" },
     "./CurrencySelector": { CurrencySelector: "CurrencySelector" },
+    "../lib/currency": {
+      hasCurrencyChoice: (value: string, options: string[]) => options.some((code) => code !== value),
+    },
     "./ReminderEditor": { ReminderEditor: "Editor" },
     "./Toast": { useToast: () => ({ push() {} }) },
   });

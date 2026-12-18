@@ -17,6 +17,7 @@ import { CURRENCIES, getCurrencyNameForLocale, searchCurrencies } from "../../li
 import { useI18n, type Lang } from "../../lib/i18n";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import { money } from "./model";
+import { AmountLabel } from "./WorkspaceUI";
 import "./CreditPanel.css";
 
 const en = {
@@ -556,6 +557,8 @@ function CreditDialog({
 }) {
   const relationship = person?.relationship_id ?? WEB_DEFAULT_CREDIT_ID;
   const [currency, setCurrency] = useState(currencies[0] ?? ledger.default_entry_currency);
+  const chooseCurrency =
+    currencies.length > 1 || (currencies.length === 1 && currency !== currencies[0]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() => ({
     [currency]: draftFor(policies, relationship, currency),
   }));
@@ -711,7 +714,7 @@ function CreditDialog({
         <form onSubmit={submit}>
           {!person && <p className="web-credit-hint">{c.defaultsHint}</p>}
           <fieldset disabled={busy || !allowed}>
-            {currencies.length > 1 && (
+            {chooseCurrency && (
               <div className="web-credit-picker">
                 <label htmlFor="web-credit-search">{c.currency}</label>
                 <input
@@ -735,23 +738,19 @@ function CreditDialog({
                 {!matches.length && <small>{c.noCurrencies}</small>}
               </div>
             )}
-            <p className="web-credit-selected">
-              <bdi>{currency}</bdi> · {getCurrencyNameForLocale(currency, lang)}
-            </p>
             {(["collect", "pay"] as const).map((direction) => (
               <label className="web-credit-field" key={direction}>
-                <span>{direction === "collect" ? c.collectCap : c.payCap}</span>
-                <span className="web-credit-amount">
-                  <input
-                    dir="ltr"
-                    inputMode="decimal"
-                    maxLength={32}
-                    value={draft[direction]}
-                    placeholder={c.unlimited}
-                    onChange={(event) => update({ [direction]: event.target.value })}
-                  />
-                  <bdi>{currency}</bdi>
-                </span>
+                <AmountLabel currency={currency}>
+                  {direction === "collect" ? c.collectCap : c.payCap}
+                </AmountLabel>
+                <input
+                  dir="ltr"
+                  inputMode="decimal"
+                  maxLength={32}
+                  value={draft[direction]}
+                  placeholder={c.unlimited}
+                  onChange={(event) => update({ [direction]: event.target.value })}
+                />
               </label>
             ))}
             <p className="web-credit-hint">{c.amountHint}</p>

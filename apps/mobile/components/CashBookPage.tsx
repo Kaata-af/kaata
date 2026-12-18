@@ -19,7 +19,11 @@ import { type CashBook, type CashDay, type CashMovement, useCashBook } from "../
 import { cashCopy } from "../lib/cash-copy";
 import { cashChange, previewCount } from "../lib/cash-count";
 import { colors } from "../lib/colors";
-import { getCurrentCurrencyCode } from "../lib/currency";
+import {
+  amountLabelWithCurrency,
+  getCurrentCurrencyCode,
+  hasCurrencyChoice,
+} from "../lib/currency";
 import { getSessionAccountIdSync } from "../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate, formatTime } from "../lib/format";
@@ -140,10 +144,9 @@ function CashHistory({
     >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader
-          title={c.history}
+          title={amountLabelWithCurrency(c.history, data.currency)}
           onBack={close}
           isRTL={rtl}
-          trailing={<Text style={s.label}>{data.currency}</Text>}
         />
         <SheetFlatList
           data={data.history}
@@ -397,6 +400,9 @@ function CashDayView({
   const [discard, setDiscard] = useState<CashMovement | "day" | null>(null);
   const working = useRef(false);
   const { day, currency } = data;
+  const showCurrency = hasCurrencyChoice(currency, data.currencies);
+  const moneyLabel = (label: string) =>
+    showCurrency ? label : amountLabelWithCurrency(label, currency);
   const [query, setQuery] = useState("");
   const [reviewOpen, setReviewOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -507,12 +513,14 @@ function CashDayView({
             />
           </Pressable>
         </View>
-        <CurrencySelector
-          compact
-          value={currency}
-          allowedCurrencies={data.currencies}
-          onChange={(code) => choose(day.date, code)}
-        />
+        {showCurrency && (
+          <CurrencySelector
+            compact
+            value={currency}
+            allowedCurrencies={data.currencies}
+            onChange={(code) => choose(day.date, code)}
+          />
+        )}
       </View>
       <View style={s.totals}>
         <Pressable
@@ -522,7 +530,9 @@ function CashDayView({
           onPress={() => setCount("opening")}
         >
           <View style={s.grow}>
-            <Text style={[s.label, dir]}>{noStart && data.canSave ? c.setOpening : c.opening}</Text>
+            <Text style={[s.label, dir]}>
+              {moneyLabel(noStart && data.canSave ? c.setOpening : c.opening)}
+            </Text>
             {!noStart && day.carriedFrom && (
               <Text style={[s.note, dir]}>
                 {c.carry} {dayLabel(day.carriedFrom)}
@@ -567,7 +577,7 @@ function CashDayView({
           )}
         <View style={[s.between, row, s.balance]}>
           <View style={s.grow}>
-            <Text style={[s.note, dir]}>{noStart ? c.net : c.expected}</Text>
+            <Text style={[s.note, dir]}>{moneyLabel(noStart ? c.net : c.expected)}</Text>
             <Text style={[s.total, dir]} adjustsFontSizeToFit numberOfLines={1}>
               {money(summary.expected ?? summary.net)}
             </Text>

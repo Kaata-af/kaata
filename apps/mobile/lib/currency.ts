@@ -1,6 +1,7 @@
 import { getAppMeta, setAppMeta } from "./db";
 import { getDb } from "./db-tx";
 import { getLocale } from "./i18n";
+import { ltrIsolate } from "./bidi";
 import { useEffect, useState } from "react";
 import { getActiveVaultIdSyncMaybe } from "./db-tx";
 import {
@@ -41,6 +42,16 @@ export function getCurrentCurrencySymbol(): string {
  * Compact amount controls use getCurrencySymbol instead of adding a symbol here. */
 export function getCurrencyLabel(code: string): string {
   return code === "AUM" || code === "AGM" ? getCurrencySymbol(code) : code;
+}
+
+export function amountLabelWithCurrency(label: string, currency: string): string {
+  const code = getCurrencyLabel(currency);
+  return `${label} (${getLocale() === "en" ? code : ltrIsolate(code)})`;
+}
+
+/** A differing option also lets the user repair an unavailable draft currency. */
+export function hasCurrencyChoice(value: string, allowedCurrencies: readonly string[]): boolean {
+  return allowedCurrencies.some((code) => code !== value);
 }
 
 export async function getDefaultEntryCurrency(

@@ -28,7 +28,7 @@ import { useToast } from "../components/Toast";
 import { captureCurrentSession } from "../lib/auth";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
-import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
+import { getCurrentCurrencyCode, getEnabledCurrencies, hasCurrencyChoice } from "../lib/currency";
 import { customerReference } from "../lib/customer-reference";
 import {
   getAccountIdSync,
@@ -386,14 +386,16 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
             color={colors.textSubtle}
           />
         </Pressable>
-        <CurrencySelector
-          value={leg.currency}
-          label={`${copy[side]} · ${copy.currency}`}
-          onChange={(code) => changeCurrency(side, code)}
-          disabled={busy}
-          allowedCurrencies={book?.currencies}
-          onOpen={Keyboard.dismiss}
-        />
+        {book && hasCurrencyChoice(leg.currency, book.currencies) ? (
+          <CurrencySelector
+            value={leg.currency}
+            label={`${copy[side]} · ${copy.currency}`}
+            onChange={(code) => changeCurrency(side, code)}
+            disabled={busy}
+            allowedCurrencies={book.currencies}
+            onOpen={Keyboard.dismiss}
+          />
+        ) : null}
       </View>
     );
   }

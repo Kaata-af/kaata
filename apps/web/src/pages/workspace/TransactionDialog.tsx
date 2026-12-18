@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
-import { isMetal } from "../../lib/mobile-domain";
+import { isMetal, metalUnitLabel } from "../../lib/mobile-domain";
 import { GoldLink, refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
@@ -18,7 +18,7 @@ import { workspaceCopy } from "./copy";
 import { amountInput, localDateValue, minorUnits, money } from "./model";
 import { transactionsCopy } from "./transactions-copy";
 import { incoming } from "./transactions-model";
-import { Icon } from "./WorkspaceUI";
+import { AmountLabel, Icon } from "./WorkspaceUI";
 import { useStockPicker } from "./StockPicker";
 import { inventoryCopy } from "./inventory-copy";
 
@@ -76,6 +76,8 @@ export function TransactionDialog({
   const currencies = [...new Set(row ? [row.currency, ...enabled] : enabled)].filter(
     (code) => gold || !isMetal(code) || code === currency,
   );
+  const chooseCurrency =
+    currencies.length > 1 || (currencies.length === 1 && currencies[0] !== currency);
   const needsGold =
     !gold &&
     (deleting ? !!row?.stock?.length : isMetal(currency) || (!!row && isMetal(row.currency)));
@@ -233,7 +235,9 @@ export function TransactionDialog({
             </div>
             <div className="transaction-amount">
               <label>
-                {c.amount}
+                <AmountLabel currency={chooseCurrency ? undefined : metalUnitLabel(currency)}>
+                  {c.amount}
+                </AmountLabel>
                 <input
                   autoFocus
                   required
@@ -246,16 +250,18 @@ export function TransactionDialog({
                   onChange={(event) => stock.manualAmount(event.target.value)}
                 />
               </label>
-              <label>
-                {c.currency}
-                <SelectField
-                  dir="ltr"
-                  disabled={locked || stock.locked}
-                  value={currency}
-                  onValueChange={setCurrency}
-                  options={currencies.map((code) => ({ value: code, label: code }))}
-                />
-              </label>
+              {chooseCurrency && (
+                <label>
+                  {c.currency}
+                  <SelectField
+                    dir="ltr"
+                    disabled={locked || stock.locked}
+                    value={currency}
+                    onValueChange={setCurrency}
+                    options={currencies.map((code) => ({ value: code, label: code }))}
+                  />
+                </label>
+              )}
             </div>
             {stock.picker}
             <label>

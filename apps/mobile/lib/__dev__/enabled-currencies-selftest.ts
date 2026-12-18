@@ -190,6 +190,7 @@ function fixture() {
     },
     "./db-tx": dbTx,
     "./i18n": { getLocale: () => "en" },
+    "./bidi": require("../bidi"),
     react: {},
     "./currency-scope": scope,
     "./currency-settings": settings,

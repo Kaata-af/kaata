@@ -337,19 +337,21 @@ export function EntryHistory({
                 onChange={(event) => setFilters({ ...filters, query: event.target.value })}
               />
             </label>
-            <SelectField
-              dir={lang === "en" ? "ltr" : "rtl"}
-              aria-label={c.currency}
-              value={filters.currency}
-              onValueChange={(value) => setFilters({ ...filters, currency: value })}
-              options={[
-                { value: "", label: c.allCurrencies },
-                ...currencies.map((currency) => ({
-                  value: currency,
-                  label: metalUnitLabel(currency),
-                })),
-              ]}
-            />
+            {currencies.length > 1 && (
+              <SelectField
+                dir={lang === "en" ? "ltr" : "rtl"}
+                aria-label={c.currency}
+                value={filters.currency}
+                onValueChange={(value) => setFilters({ ...filters, currency: value })}
+                options={[
+                  { value: "", label: c.allCurrencies },
+                  ...currencies.map((currency) => ({
+                    value: currency,
+                    label: metalUnitLabel(currency),
+                  })),
+                ]}
+              />
+            )}
             <SelectField
               dir={lang === "en" ? "ltr" : "rtl"}
               aria-label={c.dates}

@@ -259,7 +259,7 @@ export default function EditPersonScreen() {
   const available = enabledCurrencies.filter((code) => gold.active || !isMetal(code));
   const currencySelectable =
     available.length > 1 ||
-    defaultCurrency !== null ||
+    (defaultCurrency !== null && defaultCurrency !== kaataDefault) ||
     (available.length === 1 && available[0] !== kaataDefault);
   const unavailableDefault =
     defaultCurrency !== null && !enabledCurrencies.includes(defaultCurrency);
@@ -567,38 +567,40 @@ label so TalkBack still announces "Cancel", not "Back". */}
             />
             <Text style={[styles.noteHint, textDir(isRTL)]}>{t("customerNote.visibility")}</Text>
           </View>
-          <NavRow
-            icon="cash-outline"
-            label={t("personEdit.currency.label")}
-            hint={
-              unavailableDefault
-                ? t("personEdit.currency.unavailable", {
-                    currency: getCurrencyLabel(defaultCurrency!),
-                  })
-                : undefined
-            }
-            trailing={
-              defaultCurrency === null
-                ? t("personEdit.currency.inherited")
-                : getCurrencyLabel(defaultCurrency)
-            }
-            accessibilityLabel={`${t("personEdit.currency.label")}, ${defaultCurrency === null ? inheritedLabel : getCurrencyLabel(defaultCurrency)}`}
-            accessibilityHint={
-              unavailableDefault
-                ? t("personEdit.currency.unavailable", {
-                    currency: getCurrencyLabel(defaultCurrency!),
-                  })
-                : t("personEdit.currency.hint")
-            }
-            isRTL={isRTL}
-            disabled={!editable || !currencySelectable}
-            onPress={() => {
-              if (!canEdit(renderAttempt) || savingRef.current || !currencySelectable) return;
-              Keyboard.dismiss();
-              currencyPickerAttempt.current = { ...renderAttempt };
-              setCurrencyPickerVisible(true);
-            }}
-          />
+          {currencySelectable ? (
+            <NavRow
+              icon="cash-outline"
+              label={t("personEdit.currency.label")}
+              hint={
+                unavailableDefault
+                  ? t("personEdit.currency.unavailable", {
+                      currency: getCurrencyLabel(defaultCurrency!),
+                    })
+                  : undefined
+              }
+              trailing={
+                defaultCurrency === null
+                  ? t("personEdit.currency.inherited")
+                  : getCurrencyLabel(defaultCurrency)
+              }
+              accessibilityLabel={`${t("personEdit.currency.label")}, ${defaultCurrency === null ? inheritedLabel : getCurrencyLabel(defaultCurrency)}`}
+              accessibilityHint={
+                unavailableDefault
+                  ? t("personEdit.currency.unavailable", {
+                      currency: getCurrencyLabel(defaultCurrency!),
+                    })
+                  : t("personEdit.currency.hint")
+              }
+              isRTL={isRTL}
+              disabled={!editable}
+              onPress={() => {
+                if (!canEdit(renderAttempt) || savingRef.current || !currencySelectable) return;
+                Keyboard.dismiss();
+                currencyPickerAttempt.current = { ...renderAttempt };
+                setCurrencyPickerVisible(true);
+              }}
+            />
+          ) : null}
           {caps.resolved && caps.canManageGroups && vaultId ? (
             <NavRow
               icon="pricetags-outline"
@@ -679,7 +681,7 @@ label so TalkBack still announces "Cancel", not "Back". */}
         }}
       />
       <OptionSheet
-        visible={currencyPickerVisible && editable}
+        visible={currencyPickerVisible && editable && currencySelectable}
         title={t("personEdit.currency.label")}
         options={currencyOptions}
         selected={defaultCurrency ?? INHERIT_CURRENCY}

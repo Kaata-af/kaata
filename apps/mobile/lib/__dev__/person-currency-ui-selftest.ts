@@ -521,15 +521,15 @@ async function main() {
     f.hooks.unmount();
     cases++;
   }
-  for (const override of [null, "USD"] as const) {
+  for (const override of [null, "AFN", "USD"] as const) {
     const f = fixture({ override, enabled: ["AFN"] });
     await f.ready();
     assert.equal(
-      f.field().props.disabled,
-      override === null,
-      "single-currency inheritance needs no picker, but a stored override stays clearable",
+      !!f.field(),
+      override === "USD",
+      "a single currency hides the field, but a dormant denomination remains clearable",
     );
-    if (override) {
+    if (override === "USD") {
       assert.equal(f.field().props.trailing, "USD");
       assert.equal(
         f.field().props.hint,

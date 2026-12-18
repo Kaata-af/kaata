@@ -205,7 +205,7 @@ async function run() {
     "./currency-scope": require("../currency-scope"),
     "./db": {
       listActiveVaults: async () => books.map((id) => ({ id, name: id })),
-      listLedgerCurrencies: async () => ["AFN", "USD"],
+      listLedgerCurrencies: async (id: string) => (id === b ? ["AFN"] : ["AFN", "USD"]),
       listAllPeopleForSearch: async (id: string, currency: string) => [
         { id: "p", name: "Farid", currency, balance: id === a ? 5 : -3 },
       ],
@@ -352,7 +352,10 @@ async function run() {
       "../lib/cash-copy": require("../cash-copy"),
       "../lib/bill-book-copy": require("../bill-book-copy"),
       "../lib/inventory-copy": require("../inventory-copy"),
-      "../lib/currency": { getCurrentCurrencyCode: () => "AFN" },
+      "../lib/currency": {
+        getCurrentCurrencyCode: () => "AFN",
+        amountLabelWithCurrency: (label: string, code: string) => `${label} (${code})`,
+      },
       "../lib/currency-scope": require("../currency-scope"),
       "../lib/colors": require("../colors"),
       "../lib/tokens": { typography: {}, space: { sm: 8, lg: 16, xxxl: 32 }, TOUCH_MIN: 44 },
@@ -442,6 +445,15 @@ async function run() {
   routeHooks.render();
   const deniedHeader = nodes(routeHooks.tree).find((n) => n.type === "FlatList")!.props
     .ListHeaderComponent;
+  assert.equal(
+    nodes(deniedHeader).some((n) => n.type === "Currency"),
+    false,
+    "A dashboard with one currency has no picker",
+  );
+  assert.ok(
+    nodes(deniedHeader).some((n) => n.props.children === `${other.books[0].name} (AFN)`),
+    "The dashboard title identifies its sole currency",
+  );
   assert.equal(
     nodes(deniedHeader).find((n) => n.props.testID === "summary-total")!.props.children,
     "28.20",

@@ -26,6 +26,9 @@
   font-size: 12px;
   font-weight: 500;
 }
+.transfer-account > :only-child {
+  grid-column: 1 / -1;
+}
 .transfer-account .workspace-button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

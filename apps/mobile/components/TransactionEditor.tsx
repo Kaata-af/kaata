@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
+import { hasCurrencyChoice } from "../lib/currency";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
@@ -323,7 +324,7 @@ export function TransactionEditor(props: {
                 <View style={[s.fields, rowDir(rtl)]}>
                   <View style={s.grow}>
                     <FormField
-                      label={t("entry.amount.labelTemplate", { code: currency })}
+                      label={t("entry.amount.labelTemplate", { code: ltrIsolate(currency) })}
                       keyboardType="decimal-pad"
                       value={amount}
                       editable={!busy}
@@ -336,15 +337,17 @@ export function TransactionEditor(props: {
                       style={[s.amount, LTR_INPUT]}
                     />
                   </View>
-                  <View style={s.currency}>
-                    <CurrencySelector
-                      value={currency}
-                      onChange={setCurrency}
-                      allowedCurrencies={choices}
-                      disabled={busy}
-                      onOpen={Keyboard.dismiss}
-                    />
-                  </View>
+                  {hasCurrencyChoice(currency, choices) && (
+                    <View style={s.currency}>
+                      <CurrencySelector
+                        value={currency}
+                        onChange={setCurrency}
+                        allowedCurrencies={choices}
+                        disabled={busy}
+                        onOpen={Keyboard.dismiss}
+                      />
+                    </View>
+                  )}
                 </View>
 
                 {!choices.includes(currency) ? (

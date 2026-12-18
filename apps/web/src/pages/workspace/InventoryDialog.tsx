@@ -21,7 +21,7 @@ import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { priceText, unitPrice } from "./inventory-list";
 import { localDateValue } from "./model";
-import { Icon } from "./WorkspaceUI";
+import { AmountLabel, Icon } from "./WorkspaceUI";
 import { ProductPhoto } from "./ProductPhoto";
 import { tallyMediaCopy } from "./tally-media-copy";
 import { refreshWebProDisplays } from "./WebPro";
@@ -96,6 +96,7 @@ export function InventoryDialog({
   const delta = (qty ?? 0) * (direction === "receive" ? 1 : -1);
   const after = (current?.on_hand_milli ?? 0) + delta;
   const currencies = [...new Set([...enabled, currency])];
+  const chooseCurrency = currencies.length > 1;
   const disabled = busy || !canWrite || stale || photoConflict;
   const locked = disabled || !!retry;
   const title = history ? t.history : adjust ? t.adjust : product ? t.edit : t.add;
@@ -444,7 +445,7 @@ export function InventoryDialog({
                       onChange={(e) => setCategory(e.target.value)}
                     />
                   </label>
-                  <label>
+                  <label className={chooseCurrency ? undefined : "col-span-full"}>
                     {t.unit}
                     <input
                       required
@@ -456,24 +457,28 @@ export function InventoryDialog({
                       onChange={(e) => setUnit(e.target.value)}
                     />
                   </label>
+                  {chooseCurrency && (
+                    <label>
+                      {c.currency}
+                      <SelectField
+                        value={currency}
+                        disabled={locked}
+                        dir="ltr"
+                        onValueChange={(next) => {
+                          if (next !== currency) {
+                            setCurrency(next);
+                            setPrice("");
+                            setCost("");
+                          }
+                        }}
+                        options={currencies.map((value) => ({ value, label: value }))}
+                      />
+                    </label>
+                  )}
                   <label>
-                    {c.currency}
-                    <SelectField
-                      value={currency}
-                      disabled={locked}
-                      dir="ltr"
-                      onValueChange={(next) => {
-                        if (next !== currency) {
-                          setCurrency(next);
-                          setPrice("");
-                          setCost("");
-                        }
-                      }}
-                      options={currencies.map((value) => ({ value, label: value }))}
-                    />
-                  </label>
-                  <label>
-                    {t.price}
+                    <AmountLabel currency={chooseCurrency ? undefined : currency}>
+                      {t.price}
+                    </AmountLabel>
                     <input
                       required
                       inputMode="decimal"
@@ -484,7 +489,9 @@ export function InventoryDialog({
                     />
                   </label>
                   <label>
-                    {t.cost}
+                    <AmountLabel currency={chooseCurrency ? undefined : currency}>
+                      {t.cost}
+                    </AmountLabel>
                     <input
                       required
                       inputMode="decimal"

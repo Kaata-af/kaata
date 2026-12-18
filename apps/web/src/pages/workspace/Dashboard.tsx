@@ -137,7 +137,7 @@ export function Dashboard({ ledger, vaults, online, gold }: Props) {
               {labels.all} · {t("pricing.pro.name")}
             </Link>
           )}
-          {!!currencies.length && (
+          {currencies.length > 1 && (
             <SelectField
               aria-label={c.currency}
               value={currency}

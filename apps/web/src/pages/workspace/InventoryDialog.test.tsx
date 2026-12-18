@@ -40,7 +40,7 @@ const photoRow: MediaRow = {
   ],
 };
 
-function render(editor: ProductEditor, row?: MediaRow, canWrite = true) {
+function render(editor: ProductEditor, row?: MediaRow, canWrite = true, enabled = ["AFN"]) {
   return renderToStaticMarkup(
     <I18nProvider>
       <InventoryDialog
@@ -55,7 +55,7 @@ function render(editor: ProductEditor, row?: MediaRow, canWrite = true) {
           user: { has_password: false },
         }}
         canWrite={canWrite}
-        enabled={["AFN"]}
+        enabled={enabled}
         photoRow={row}
         photosFailed={false}
         retryPhotos={() => {}}
@@ -67,6 +67,17 @@ function render(editor: ProductEditor, row?: MediaRow, canWrite = true) {
     </I18nProvider>,
   );
 }
+
+test("product price labels identify the sole currency and preserve a saved off-list currency", () => {
+  const create: ProductEditor = { action: "create", product: null };
+  const single = render(create);
+  assert.equal(single.match(/<bdi dir="ltr">\(AFN\)<\/bdi>/g)?.length, 2);
+  assert.doesNotMatch(single, /data-slot="select-trigger"/);
+  assert.match(render(create, undefined, true, ["AFN", "USD"]), /data-slot="select-trigger"/);
+  const historical = render({ action: "edit", product: { ...product, currency: "USD" } });
+  assert.match(historical, /data-slot="select-trigger"/);
+  assert.match(historical, /data-slot="select-value"[^>]*>USD/);
+});
 
 test("product photo editing is limited to writable product forms, separate from stock adjustments", () => {
   const create = render({ action: "create", product: null });

@@ -11,7 +11,7 @@ class TransferError extends Error {
   }
 }
 
-function fixture(locale: TransferDraft["locale"] = "en") {
+function fixture(locale: TransferDraft["locale"] = "en", currencies = ["AFN", "USD", "XAU"]) {
   const hooks = uiHooks();
   const copy = transferCopy[locale];
   const state = {
@@ -73,7 +73,8 @@ function fixture(locale: TransferDraft["locale"] = "en") {
     "../lib/calendar": { useCalendar: () => "gregory" },
     "../lib/colors": require("../colors"),
     "../lib/currency": {
-      getEnabledCurrencies: async () => ["AFN", "USD", "XAU"],
+      hasCurrencyChoice: (value: string, options: string[]) => options.some((code) => code !== value),
+      getEnabledCurrencies: async () => currencies,
       getCurrentCurrencyCode: () => "AFN",
     },
     "../lib/customer-reference": compileUI("../customer-reference", {
@@ -287,6 +288,16 @@ async function peerDetails() {
 }
 
 async function main() {
+  const single = fixture("en", ["AFN"]);
+  await single.ready();
+  assert.ok(!nodes(single.hooks.tree).some((node) => node.type === "Currency"));
+  assert.equal(single.id("transfer-from-amount")!.label, "Amount (AFN)");
+  single.select();
+  single.enter("5");
+  await single.review();
+  assert.ok(single.text().includes("AFN"));
+  single.hooks.unmount();
+
   const free = fixture();
   free.state.gold = false;
   await free.ready();

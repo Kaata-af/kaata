@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
-import { isMetal, transferCopy, transferRate } from "../../lib/mobile-domain";
+import { isMetal, metalUnitLabel, transferCopy, transferRate } from "../../lib/mobile-domain";
 import { loadWebCreditPolicies } from "../../lib/web-credit";
 import {
   createWebTransfer,
@@ -28,7 +28,7 @@ import {
 } from "./model";
 import { mutationError } from "./WorkspaceModal";
 import { GoldLink, WebProAccess } from "./WebPro";
-import { Icon } from "./WorkspaceUI";
+import { AmountLabel, Icon } from "./WorkspaceUI";
 import "./TransferDialog.css";
 
 type Side = "from" | "to";
@@ -208,6 +208,8 @@ export function TransferDialog({
     const [value, setValue, person] =
       side === "from" ? [from, setFrom, source] : [to, setTo, destination];
     const label = side === "from" ? t.chooseFrom : t.chooseTo;
+    const chooseCurrency =
+      currencies.length > 1 || (currencies.length === 1 && value.currency !== currencies[0]);
     return (
       <div className="transfer-account">
         <div>
@@ -226,20 +228,22 @@ export function TransferDialog({
             <Icon name="chevron" />
           </button>
         </div>
-        <label>
-          {t.currency}
-          <SelectField
-            aria-label={t[side] + " · " + t.currency}
-            value={value.currency}
-            onValueChange={(currency) => {
-              if (currency === value.currency) return;
-              setValue({ ...value, currency, amount: "" });
-              if (side === "from" && currency === to.currency) setTo({ ...to, amount: "" });
-            }}
-            disabled={disabled}
-            options={currencies.map((code) => ({ value: code, label: code }))}
-          />
-        </label>
+        {chooseCurrency && (
+          <label>
+            {t.currency}
+            <SelectField
+              aria-label={t[side] + " · " + t.currency}
+              value={value.currency}
+              onValueChange={(currency) => {
+                if (currency === value.currency) return;
+                setValue({ ...value, currency, amount: "" });
+                if (side === "from" && currency === to.currency) setTo({ ...to, amount: "" });
+              }}
+              disabled={disabled}
+              options={currencies.map((code) => ({ value: code, label: code }))}
+            />
+          </label>
+        )}
       </div>
     );
   }
@@ -248,10 +252,9 @@ export function TransferDialog({
     const [value, setValue] = side === "from" ? [from, setFrom] : [to, setTo];
     return (
       <label>
-        <span>
-          {!cross ? t.amount : side === "from" ? t.sourceAmount : t.destinationAmount} ·{" "}
-          <bdi>{value.currency}</bdi>
-        </span>
+        <AmountLabel currency={value.currency ? metalUnitLabel(value.currency) : undefined}>
+          {!cross ? t.amount : side === "from" ? t.sourceAmount : t.destinationAmount}
+        </AmountLabel>
         <input
           dir="ltr"
           inputMode="decimal"

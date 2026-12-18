@@ -121,6 +121,7 @@ function fixture(
   i18n.setLocale(locale);
   const currency = compileUI("../currency", {
     react: {},
+    "./bidi": require("../bidi"),
     "./currency-scope": require("../currency-scope"),
     "./currency-settings": require("../currency-settings"),
     "./currency-catalog": require("../currency-catalog"),
@@ -182,6 +183,7 @@ function fixture(
     },
     "../../../lib/colors": { colors: require("../colors").colors },
     "../../../lib/currency": {
+      amountLabelWithCurrency: currency.amountLabelWithCurrency,
       getCurrencyLabel: (code: string) => code,
       getCurrencyName: (code: string) => code,
       currencyNeedsPrecisionHint: currency.currencyNeedsPrecisionHint,
@@ -470,6 +472,8 @@ async function run() {
     for (const currencyCode of ["AFN", "KWD"] as const) {
       const f = fixture({ locale, currencyCode });
       await f.render();
+      assert.equal(f.currencyButton(), undefined, "The sole currency uses limit labels only");
+      assert.ok(f.inputs()[0].props.accessibilityLabel.includes(currencyCode));
       const precisionNotes = () =>
         nodes(f.hooks.tree).filter(
           (node) => node.type === "Text" && words(node) === i18n.t("currency.precisionHint"),

@@ -34,7 +34,7 @@ import { cashCopy } from "../lib/cash-copy";
 import { inventoryCopy, inventoryHomeCopy } from "../lib/inventory-copy";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
-import { getCurrentCurrencyCode } from "../lib/currency";
+import { amountLabelWithCurrency, getCurrentCurrencyCode } from "../lib/currency";
 import { isValidCurrencyCode } from "../lib/currency-scope";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate, formatTime, formatTimestamp } from "../lib/format";
@@ -222,6 +222,7 @@ export function DashboardPage({
         )
       : BigInt(0);
     const summaryLabel = combined ? copy.all : selected?.name;
+    const showCurrencySelector = choices.length > 1;
     const pendingSwitch = currency !== unit || (choices.length > 0 && !choices.includes(unit));
     const { sale, income, purchase, expense } = report.transactions;
     const moneyIn = sale + income,
@@ -248,7 +249,9 @@ export function DashboardPage({
       <View style={[s.title, row]}>
         <Ionicons name="storefront-outline" size={18} color={colors.textDefault} />
         <Text style={[s.heading, dir]} numberOfLines={2}>
-          {summaryLabel}
+          {summaryLabel && choices.length === 1 && choices[0] === unit
+            ? amountLabelWithCurrency(summaryLabel, unit)
+            : summaryLabel}
         </Text>
         {canChoose && <Ionicons name="chevron-down" size={17} color={colors.textDefault} />}
       </View>
@@ -302,15 +305,17 @@ export function DashboardPage({
           ) : (
             <View style={s.flex}>{title}</View>
           )}
-          <CurrencySelector
-            value={unit}
-            compact
-            allowedCurrencies={choices}
-            onChange={(code) => {
-              setCurrency(code);
-              setExpanded(null);
-            }}
-          />
+          {showCurrencySelector ? (
+            <CurrencySelector
+              value={unit}
+              compact
+              allowedCurrencies={choices}
+              onChange={(code) => {
+                setCurrency(code);
+                setExpanded(null);
+              }}
+            />
+          ) : null}
         </View>
         {pendingSwitch ? (
           <ActivityIndicator color={colors.textDefault} style={s.gap} />

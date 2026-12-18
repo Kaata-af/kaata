@@ -102,6 +102,12 @@ function fixture(locale: keyof typeof cashCopy) {
     "../lib/transaction-copy": { transactionCopy },
     "../lib/money": require("../money"),
     "../lib/colors": require("../colors"),
+    "../lib/currency": {
+      amountLabelWithCurrency: (label: string, currency: string) => `${label} (${currency})`,
+      hasCurrencyChoice: (currency: string, codes: string[]) =>
+        codes.some((code) => code !== currency),
+      getCurrentCurrencyCode: () => "USD",
+    },
     "../lib/direction": {
       useIsRTL: () => locale !== "en",
       textDir: () => ({}),
@@ -220,7 +226,6 @@ async function checkPage(locale: keyof typeof cashCopy) {
           };
         },
       },
-      "../lib/currency": { getCurrentCurrencyCode: () => "USD" },
       "../lib/db-tx": {},
       "../lib/tally-date-filter": require("../tally-date-filter"),
       "./CalendarDayPicker": { CalendarDayPicker: "Calendar" },
@@ -271,10 +276,17 @@ async function checkPage(locale: keyof typeof cashCopy) {
     assert.equal(flattenStyle(list().contentContainerStyle).paddingBottom, dock + 20);
   }
   const header = () => nodes(list().ListHeaderComponent);
+  view({ ...book, currencies: ["USD"], enabled: ["USD"] });
+  assert.ok(!header().some((n) => n.type === "Currency"));
+  assert.ok(header().some((n) => n.props.children === `${c.net} (USD)`));
   const action = (kind: "income" | "expense") =>
     nodes(content()).find((n) => n.props.testID === "cash-action-" + kind)!.props;
   const actions = view(book);
   assert.equal(actions.length, 2);
+  assert.deepEqual(header().find((n) => n.type === "Currency")!.props.allowedCurrencies, [
+    "AFN",
+    "USD",
+  ]);
   assert.equal(
     flattenStyle(list().contentContainerStyle).paddingTop,
     runtime["../lib/tokens"].space.md,
@@ -517,7 +529,7 @@ async function checkModal(locale: keyof typeof cashCopy) {
   const button = (label: string) =>
     nodes(hooks.tree).find((n) => n.type === "Button" && n.props.label === label)!.props;
   const field = (label: string) =>
-    nodes(hooks.tree).find((n) => n.type === "Input" && n.props.label === label)!.props;
+    nodes(hooks.tree).find((n) => n.type === "Input" && n.props.label === `${label} (AFN)`)!.props;
   assert.equal(view().props.sheet, "dismissible");
   assert.equal(button("entry.save").disabled, true);
   field(c.counted).onChangeText("۶۵۶۰");

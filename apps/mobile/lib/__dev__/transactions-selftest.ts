@@ -47,6 +47,8 @@ const receipt: model.BookTransaction = {
     paid_minor: 0,
   },
 };
+const hasCurrencyChoice = (currency: string, codes: string[]) =>
+  codes.some((code) => code !== currency);
 
 async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "ps") {
   const hooks = uiHooks();
@@ -118,8 +120,10 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/colors": require("../colors"),
     "../lib/currency": {
+      amountLabelWithCurrency: (label: string, currency: string) => `${label} (${currency})`,
       getCurrentCurrencyCode: () => "AFN",
       getEnabledCurrencies: async () => ["AFN"],
+      hasCurrencyChoice,
     },
     "../lib/db-tx": { getAccountIdSync: () => "account" },
     "../lib/direction": {
@@ -194,9 +198,15 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     assert.deepEqual(list().data, [trade, example], "Stock trades stay, itemized bills do not");
     const totals = controls().find((n) => n.type === "Flow")!.props;
     assert.deepEqual([totals.incoming, totals.outgoing], [BigInt(29), BigInt(29)]);
-    assert.deepEqual(controls().find((n) => n.type === "Currency")!.props.allowedCurrencies, [
-      "AFN",
-    ]);
+    assert.ok(!controls().some((n) => n.type === "Currency"));
+    assert.ok(controls().some((n) => n.props.children === `${copy.net} (AFN)`));
+    book.rows = [example, trade, { ...example, id: "historical", currency: "USD" }];
+    render();
+    assert.deepEqual(
+      controls().find((n) => n.type === "Currency")!.props.allowedCurrencies,
+      ["AFN", "USD"],
+      "The history filter still exposes older recorded currencies",
+    );
     assert.ok(!controls().some((n) => n.props.children === copy.review));
     const tradeRow = nodes(expand(list().renderItem({ item: trade })));
     assert.ok(tradeRow.some((n) => n.props.children === copy.purchase));
@@ -274,6 +284,7 @@ async function checkTransactionEditors() {
     "@expo/vector-icons": { Ionicons: "Icon" },
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/colors": require("../colors"),
+    "../lib/currency": { hasCurrencyChoice },
     "../lib/direction": {
       useIsRTL: () => false,
       rowDir: () => ({}),
@@ -282,7 +293,11 @@ async function checkTransactionEditors() {
       bidiIsolate: String,
     },
     "../lib/format": { formatDate: transactionDay },
-    "../lib/i18n": { getLocale: () => "en", t: String },
+    "../lib/i18n": {
+      getLocale: () => "en",
+      t: (key: string, params?: { code: string }) =>
+        key === "entry.amount.labelTemplate" ? `Amount (${params?.code})` : key,
+    },
     "../lib/money": require("../money"),
     "../lib/pro-copy": { proCopy: () => ({ metalRequired: "Gold" }) },
     "../lib/receipt-method": { isMetal: require("../receipt-method").isMetal },
@@ -316,6 +331,7 @@ async function checkTransactionEditors() {
       original?: model.BookTransaction;
       cashEntry?: { kind: "income" | "expense"; date: string };
       currency?: string;
+      enabled?: string[];
     },
     item = "",
   ) {
@@ -345,6 +361,14 @@ async function checkTransactionEditors() {
     render();
     const fields = nodes(hooks.tree).filter((node) => node.type === "Field");
     assert.equal(fields[0].props.keyboardType, "decimal-pad");
+    const postedCurrency = options.original?.currency ?? options.currency ?? "AFN";
+    const enabled = options.enabled ?? ["AFN", "USD", "XAU"];
+    const selector = nodes(hooks.tree).find((node) => node.type === "Currency")?.props;
+    assert.equal(fields[0].props.label, `Amount (${postedCurrency})`);
+    assert.equal(
+      !!selector,
+      enabled.some((code) => code !== postedCurrency),
+    );
     assert.equal(one("Modal").sheet, "dismissible");
     const radios = nodes(hooks.tree).filter((node) => node.props.accessibilityRole === "radio");
     assert.equal(radios.length, options.cashEntry ? 0 : 4);
@@ -363,8 +387,10 @@ async function checkTransactionEditors() {
       assert.equal(datePicker, undefined, "Cash uses the date already selected in the cash book");
       assert.equal(fields[1].props.label, transactionCopy.en.cashItem);
       assert.equal(fields[1].props.value, "");
-      assert.equal(one("Currency").value, "AFN");
-      one("Currency").onChange("USD");
+      if (selector) {
+        assert.equal(selector.value, "AFN");
+        selector.onChange("USD");
+      }
       fields[1].props.onChangeText(item);
     } else {
       assert.ok(datePicker);
@@ -393,6 +419,13 @@ async function checkTransactionEditors() {
     return saved[0];
   }
   assert.equal((await save({})).payment_method, "cash");
+  const cashEntry = { kind: "income" as const, date: sale.date };
+  assert.equal((await save({ cashEntry, enabled: ["AFN"] })).currency, "AFN");
+  assert.equal((await save({ cashEntry, enabled: ["USD"] })).currency, "USD");
+  assert.equal(
+    (await save({ original: { ...example, currency: "USD" }, enabled: ["AFN"] })).currency,
+    "USD",
+  );
   assert.equal((await save({ currency: "XAU" })).payment_method, undefined);
   for (const kind of ["income", "expense"] as const) {
     const cash = await save({ cashEntry: { kind, date: sale.date } }, "  Paper  ");

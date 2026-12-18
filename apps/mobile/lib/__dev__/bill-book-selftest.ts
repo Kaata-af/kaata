@@ -412,11 +412,13 @@ function components(prefix: string, types: Record<string, string>) {
   );
 }
 
-async function editorTest(original?: BillRow, amountOnly = false) {
+async function editorTest(original?: BillRow, amountOnly = false, singleCurrency = false) {
   const hooks = uiHooks();
   const pushed: string[] = [];
   let focused = true;
   const media = { busy: false, drafts: [] as unknown[] };
+  const fixed = (label: string, currency: string) =>
+    `${label} (${locale === "en" ? currency : ltrIsolate(currency)})`;
   const { BillEditor } = compileUI("../../components/BillEditor", {
     ...shared,
     react: hooks.react,
@@ -437,8 +439,11 @@ async function editorTest(original?: BillRow, amountOnly = false) {
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/currency": {
+      amountLabelWithCurrency: fixed,
       getCurrentCurrencyCode: () => "AFN",
-      getEnabledCurrencies: async () => ["AFN", "USD", "XAU"],
+      getEnabledCurrencies: async () => (singleCurrency ? ["AFN"] : ["AFN", "USD", "XAU"]),
+      hasCurrencyChoice: (currency: string, codes: string[]) =>
+        codes.some((code) => code !== currency),
     },
     "../lib/db": db,
     "../lib/inventory": {
@@ -499,13 +504,14 @@ async function editorTest(original?: BillRow, amountOnly = false) {
     );
   const c = billBookCopy[locale];
   const stockAction = c.addStock + " · Kaata Gold";
+  const hasCurrencySelector = () => nodes(hooks.tree).some((n) => n.type === "CurrencySelector");
   if (original) {
     render();
     await settleUI();
     render();
     await settleUI();
     render();
-    assert.ok(get("CurrencySelector").disabled);
+    assert.equal(hasCurrencySelector(), false, "A saved bill keeps its original currency");
     if (original === row) {
       assert.ok(!has(c.chooseAccount) && !has(c.unlink) && has(c.cash));
       assert.ok(has(c.lockedCustomer));
@@ -531,7 +537,7 @@ async function editorTest(original?: BillRow, amountOnly = false) {
       assert.ok(has(stockAction), "The locked inventory option stays discoverable");
       assert.ok(!has(c.remove + " 1"), "Existing stock stays locked");
       assert.equal(get(c.quantity).editable, false);
-      assert.equal(get(c.price).editable, false);
+      assert.equal(get(fixed(c.price, original.currency)).editable, false);
       const promise = get("entry.saveChanges").onPress();
       assert.deepEqual(
         saved[0][0].stock,
@@ -546,13 +552,28 @@ async function editorTest(original?: BillRow, amountOnly = false) {
     hooks.unmount();
     return;
   }
+  if (singleCurrency) {
+    render();
+    await settleUI();
+    render();
+    assert.equal(hasCurrencySelector(), false);
+    get(fixed(c.amount, "AFN")).onChangeText("10");
+    render();
+    assert.equal(get(fixed(c.advance, "AFN")).value, "10");
+    const submit = get(c.save).onPress();
+    wait.resolve(row.id);
+    await submit;
+    assert.equal(saved[0][0].currency, "AFN");
+    assert.equal(saved[0][0].amount_minor, 1000);
+    hooks.unmount();
+    return;
+  }
   gold = true;
   render("AFN", undefined, product);
   await settleUI();
   render("AFN", undefined, product);
-  assert.equal(get("CurrencySelector").value, product.currency);
-  assert.ok(get("CurrencySelector").disabled);
-  assert.equal(get(c.price).value, "6");
+  assert.equal(hasCurrencySelector(), false, "An inventory item fixes the bill currency");
+  assert.equal(get(fixed(c.price, product.currency)).value, "6");
   assert.equal(get(c.quantity).value, "1");
   assert.ok(has(c.stockHint) && !has(c.item + " 1"));
   assert.equal(saved.length, 0, "Opening a prefilled bill does not sell the product");
@@ -675,7 +696,10 @@ async function editorTest(original?: BillRow, amountOnly = false) {
   get("BillPicker").select(product);
   render();
   assert.ok(has(c.stockHint));
-  assert.equal(nodes(hooks.tree).filter((n) => n.props.label === c.price)[1].props.value, "6");
+  assert.equal(
+    nodes(hooks.tree).filter((n) => n.props.label === fixed(c.price, "USD"))[1].props.value,
+    "6",
+  );
   nodes(hooks.tree)
     .filter((n) => n.props.label === c.quantity)[1]
     .props.onChangeText("1.5");
@@ -697,21 +721,22 @@ async function editorTest(original?: BillRow, amountOnly = false) {
   get("BillPicker").close();
   render();
   assert.ok(has(c.save), "A customer is optional for a paid bill");
-  assert.equal(get(c.advance).value, "21");
+  const advance = fixed(c.advance, "USD");
+  assert.equal(get(advance).value, "21");
   assert.ok(get(c.full).disabled);
   get(c.unpaid).onPress();
   render();
-  assert.ok(!has(c.advance) && get(c.unpaid).accessibilityState.checked);
+  assert.ok(!has(advance) && get(c.unpaid).accessibilityState.checked);
   assert.ok(has(c.choosePrivate) && !has(c.save));
   get(c.online).onPress();
   render();
-  get(c.advance).onChangeText("2.50");
+  get(advance).onChangeText("2.50");
   render();
-  assert.equal(get(c.advance).value, "2.50");
+  assert.equal(get(advance).value, "2.50");
   assert.ok(!get(c.full).disabled);
   get(c.full).onPress();
   render();
-  assert.equal(get(c.advance).value, "21");
+  assert.equal(get(advance).value, "21");
   assert.ok(has(c.save));
   get(c.unpaid).onPress();
   render();
@@ -749,11 +774,11 @@ async function editorTest(original?: BillRow, amountOnly = false) {
   );
   get(c.cash).onPress();
   render();
-  get(c.advance).onChangeText("3");
+  get(advance).onChangeText("3");
   render();
   get(c.online).onPress();
   render();
-  assert.equal(get(c.advance).value, "3");
+  assert.equal(get(advance).value, "3");
   assert.ok(
     has(c.unlink) && has(c.save) && has(c.willPost),
     "Payment changes preserve the selected customer",
@@ -1852,6 +1877,7 @@ async function main() {
     pickerTest();
     await editorTest();
     await editorTest(undefined, true);
+    await editorTest(undefined, false, true);
     await editorTest(row);
     await editorTest(legacy);
     await editorTest(stockRow);

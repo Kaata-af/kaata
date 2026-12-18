@@ -1,5 +1,19 @@
 import type { ReactNode } from "react";
 
+export function AmountLabel({ children, currency }: { children: ReactNode; currency?: string }) {
+  return (
+    <span>
+      {children}
+      {currency && (
+        <>
+          {" "}
+          <bdi dir="ltr">({currency})</bdi>
+        </>
+      )}
+    </span>
+  );
+}
+
 export function Notice({ children, error = false }: { children: ReactNode; error?: boolean }) {
   return (
     <div className={`workspace-notice ${error ? "error" : ""}`} role={error ? "alert" : "status"}>

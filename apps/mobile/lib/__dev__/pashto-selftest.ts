@@ -69,6 +69,7 @@ const currency = compileUI("../currency", {
   "./db": {},
   "./db-tx": {},
   "./i18n": i18n,
+  "./bidi": require("../bidi"),
 });
 locale = "ps";
 assert.equal(currency.getCurrencyName("AFN"), "افغانۍ");

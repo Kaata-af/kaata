@@ -151,6 +151,10 @@
   align-items: end;
 }
 
+.transaction-amount > :only-child {
+  grid-column: 1 / -1;
+}
+
 .transactions-dialog {
   overflow-wrap: anywhere;
 }

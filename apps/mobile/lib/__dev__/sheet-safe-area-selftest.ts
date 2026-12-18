@@ -299,7 +299,11 @@ function productEditor() {
     "react-native": { ...native, KeyboardAvoidingView: "Keyboard", Keyboard: { dismiss() {} } },
     "@expo/vector-icons": { Ionicons: "Icon" },
     "../lib/colors": { colors: { bgDefault: "white" } },
-    "../lib/currency": { getCurrentCurrencyCode: () => "AFN" },
+    "../lib/currency": {
+      getCurrentCurrencyCode: () => "AFN",
+      hasCurrencyChoice: () => false,
+      amountLabelWithCurrency: (label: string, code: string) => `${label} (${code})`,
+    },
     "../lib/direction": { useIsRTL: () => true, textDir: () => ({}), rowDir: () => ({}) },
     "../lib/i18n": { getLocale: () => "fa", t: (key: string) => key },
     "../lib/inventory-copy": require("../inventory-copy"),

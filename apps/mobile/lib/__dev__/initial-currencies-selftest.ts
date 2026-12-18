@@ -363,6 +363,7 @@ function currencyReader(dbTx: { getDb: () => Promise<unknown> }, historical: str
     },
     "./db-tx": dbTx,
     "./i18n": { getLocale: () => "en" },
+    "./bidi": require("../bidi"),
     react: {},
     "./currency-scope": require("../currency-scope"),
     "./currency-settings": require("../currency-settings"),

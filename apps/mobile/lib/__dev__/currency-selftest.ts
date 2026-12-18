@@ -29,6 +29,7 @@ const currency = compileUI("../currency", {
   "./currency-scope": currencyScope,
   "./currency-settings": currencySettings,
   "./i18n": { getLocale: () => locale },
+  "./bidi": require("../bidi"),
   "./db": {
     getAppMeta: async (key: string) => {
       if (unreadable) throw new Error("Synthetic unavailable preference");
@@ -68,6 +69,14 @@ const currency = compileUI("../currency", {
 }) as typeof import("../currency");
 
 async function main() {
+  assert.equal(currency.amountLabelWithCurrency("Amount", "AFN"), "Amount (AFN)");
+  locale = "fa";
+  assert.equal(currency.amountLabelWithCurrency("مبلغ", "AFN"), "مبلغ (\u2066AFN\u2069)");
+  locale = "en";
+  assert.equal(currency.hasCurrencyChoice("AFN", ["AFN", "AFN"]), false);
+  assert.equal(currency.hasCurrencyChoice("AFN", ["AFN", "USD"]), true);
+  assert.equal(currency.hasCurrencyChoice("USD", ["AFN"]), true, "a stale code can be repaired");
+  assert.equal(currency.hasCurrencyChoice("AFN", []), false);
   assert.equal(CURRENCIES.length, 160, "155 ISO currencies, toman, two ounce and two fine-metal units");
   assert.equal(new Set(CURRENCIES.map((c) => c.code)).size, CURRENCIES.length);
   assert.deepEqual(

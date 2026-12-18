@@ -49,7 +49,11 @@ function editorFixture(
     "./CurrencyPickerSheet": { CurrencyPickerSheet: "CurrencyPickerSheet" },
     "./Button": { Button: "Button" },
     "../lib/colors": require("../colors"),
-    "../lib/currency": { getCurrencyLabel: (code: string) => code },
+    "../lib/currency": {
+      amountLabelWithCurrency: (label: string, code: string) => `${label} (${code})`,
+      getCurrencyLabel: (code: string) => code,
+      hasCurrencyChoice: (value: string, options: string[]) => options.some((code) => code !== value),
+    },
     "../lib/direction": {
       useIsRTL: () => !!options.rtl,
       rowDir: (rtl: boolean) => ({ flexDirection: rtl ? "row-reverse" : "row" }),
@@ -198,6 +202,16 @@ function editorChecks() {
   assert.equal(
     flattenStyle(rtl.node(`credit-alert-amount-${usd.key}`).props.style).writingDirection,
     "rtl",
+  );
+  const single = editorFixture({ drafts: [first], currencies: ["USD"] });
+  assert.ok(
+    !nodes(single.hooks.tree).some(
+      (node) => node.props.testID === `credit-alert-currency-${usd.key}`,
+    ),
+  );
+  assert.equal(
+    single.node(`credit-alert-amount-${usd.key}`).props.accessibilityLabel,
+    "creditAlerts.atLeast (USD)",
   );
   const used = editorFixture({
     currencies: ["USD", "AFN"],

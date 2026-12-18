@@ -172,24 +172,10 @@
   color: #737373;
   font-size: 11px;
 }
-.web-credit-selected {
-  font-size: 12px;
-  font-weight: 500;
-  margin: 0 0 16px;
-}
 .web-credit-field {
   display: grid;
   gap: 8px;
   margin-top: 16px;
-}
-.web-credit-amount {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.web-credit-amount > bdi {
-  font-size: 12px;
-  color: #737373;
 }
 .web-credit-actions {
   display: flex;

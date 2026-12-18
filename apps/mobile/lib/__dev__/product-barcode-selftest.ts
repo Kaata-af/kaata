@@ -152,7 +152,13 @@ async function run(locale: keyof typeof inventoryCopy) {
   const { ProductSearch, ProductEditor } = compileUI("../../components/InventoryControls", {
     ...base,
     react: editor.react,
-    "../lib/currency": { getCurrentCurrencyCode: () => "AFN" },
+    "../lib/currency": {
+      getCurrentCurrencyCode: () => "AFN",
+      getEnabledCurrencies: async (vault: string) => (vault === "multi" ? ["AFN", "USD"] : ["AFN"]),
+      hasCurrencyChoice: (code: string, choices: string[]) =>
+        choices.some((choice) => choice !== code),
+      amountLabelWithCurrency: (label: string, code: string) => `${label} (${code})`,
+    },
     "../lib/inventory-copy": require("../inventory-copy"),
     "../lib/inventory-model": require("../inventory-model"),
     "../lib/inventory-view": require("../inventory-view"),
@@ -177,6 +183,7 @@ async function run(locale: keyof typeof inventoryCopy) {
   assert.deepEqual(scans, [upc, "001"]);
   const saves: any[] = [];
   const inventory = {
+    vaultId: "single",
     canManage: true,
     products: [{ id: "item", sku: upc, unit: "kg", category: "Groceries" }],
     saveProduct: async (input: any) => saves.push(input),
@@ -189,6 +196,12 @@ async function run(locale: keyof typeof inventoryCopy) {
     nodes(editor.tree).find((n) => n.type === "Field" && n.props.label === label)!.props;
   const save = () => nodes(editor.tree).find((n) => n.type === "Button")!.props;
   const copy = inventoryCopy[locale];
+  await settleUI();
+  editor.render();
+  const currency = () => nodes(editor.tree).find((n) => n.type === "Currency");
+  assert.equal(currency(), undefined);
+  assert.ok(field(`${copy.salePrice} (AFN)`));
+  assert.ok(field(`${copy.costPrice} (AFN)`));
   const sku = () => field(copy.sku);
   field(copy.name).onChangeText("Tea");
   field(copy.unit).onFocus();
@@ -228,7 +241,14 @@ async function run(locale: keyof typeof inventoryCopy) {
   assert.equal(closed, 0);
   await settleUI();
   assert.equal(saves[0].sku, "000123");
+  assert.equal(saves[0].currency, "AFN");
   assert.equal(closed, 1);
+  inventory.vaultId = "multi";
+  editor.render();
+  await settleUI();
+  editor.render();
+  assert.deepEqual(currency()!.props.allowedCurrencies, ["AFN", "USD"]);
+  assert.ok(field(copy.salePrice));
   editor.unmount();
 }
 

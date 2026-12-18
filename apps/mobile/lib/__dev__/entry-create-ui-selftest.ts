@@ -65,6 +65,7 @@ const words = (node: any): string =>
 
 const currencyMetadata = compileUI("../currency", {
   react: {},
+  "./bidi": require("../bidi"),
   "./currency-scope": require("../currency-scope"),
   "./currency-settings": require("../currency-settings"),
   "./currency-catalog": require("../currency-catalog"),
@@ -171,6 +172,7 @@ function fixture({
     return gate ? gate.promise : overLimit;
   };
   const currencyEdges = {
+    hasCurrencyChoice: currencyMetadata.hasCurrencyChoice,
     DEFAULT_CURRENCY: "AFN",
     getCurrentCurrencyCode: () => selectedCurrency,
     getDefaultEntryCurrency: async (vaultId: string) => {
@@ -405,7 +407,11 @@ function fixture({
       "../../lib/event-log": { EventSigningUnavailableError, RoleGateRejectionError },
       "../../lib/projection/errors": { EntryCurrencyBaselineRequiredError },
       "../../lib/fonts": fontEdges[os],
-      "../../lib/i18n": { t: (key: string) => key, getLocale: () => "en" },
+      "../../lib/i18n": {
+        t: (key: string, params?: { code?: string }) =>
+          key === "entry.amount.labelTemplate" ? `Amount (${params?.code})` : key,
+        getLocale: () => "en",
+      },
       "../../lib/money": { normalizeAmountInput, parseAmountInput },
       "../../lib/calculator": require("../calculator"),
       "../../lib/calculator-input": require("../calculator-input"),
@@ -977,6 +983,27 @@ async function main() {
   }
   const currencyField = (form: { hooks: ReturnType<typeof uiHooks> }) =>
     nodes(form.hooks.tree).find((node) => node.type === "CurrencySelector")!;
+  for (const rtl of [false, true]) {
+    const f = fixture({ rtl, enabledCurrencies: ["AFN"] });
+    await f.ready();
+    assert.equal(currencyField(f), undefined, "One currency uses the amount label only");
+    assert.equal(
+      f.input().props.accessibilityLabel,
+      `Amount (${rtl ? ltrIsolate("AFN") : "AFN"})`,
+    );
+    const result = () =>
+      nodes(f.hooks.tree).find((node) => node.props.testID === "entry-calculation-result");
+    f.input().props.onChangeText("12+");
+    f.render();
+    assert.equal(result(), undefined, "An unavailable result leaves no empty currency row");
+    f.input().props.onChangeText("12+3");
+    f.render();
+    assert.equal(words(result()), "= 15", "A single-currency calculation still previews its total");
+    await f.button().props.onPress();
+    assert.equal(f.writes[0][4].currency, "AFN", "Hidden currency is still saved");
+    f.hooks.unmount();
+    cases++;
+  }
   for (const code of ["XAU", "XAG", "AUM", "AGM"]) {
     const f = fixture({ enabledCurrencies: ["AFN", code], gold: false });
     f.transitions.type();
@@ -1587,6 +1614,7 @@ async function main() {
       },
       "@expo/vector-icons": { Ionicons: "Icon" },
       "../lib/currency": {
+        hasCurrencyChoice: currencyMetadata.hasCurrencyChoice,
         CURRENCIES: Object.keys(symbols).map((code) => ({ code, symbol: symbols[code] })),
         getCurrencySymbol: (code: string) => symbols[code] ?? code,
         getCurrencyName: (code: string) => names[code] ?? code,
@@ -1869,12 +1897,12 @@ async function main() {
     assert.deepEqual(currencyField(f).props.allowedCurrencies, ["AFN", "USD"]);
     f.emitLedger();
     await f.flush();
-    assert.deepEqual(currencyField(f).props.allowedCurrencies, ["AFN"]);
+    assert.equal(currencyField(f), undefined, "The selector goes away when only AFN remains");
     retained.props.onChange("USD");
     f.render();
     assert.equal(
-      currencyField(f).props.value,
-      "AFN",
+      f.input().props.accessibilityLabel,
+      "Amount (AFN)",
       "Synced enabled settings invalidate retained choices",
     );
     f.transitions.vault();
@@ -1894,12 +1922,12 @@ async function main() {
     f.setEnabledCurrencies(["AFN"]);
     f.transitions.vault();
     await f.flush();
-    assert.deepEqual(currencyField(f).props.allowedCurrencies, ["AFN"]);
+    assert.equal(currencyField(f), undefined);
     old.resolve(["USD"]);
     await f.flush();
     assert.deepEqual(
-      currencyField(f).props.allowedCurrencies,
-      ["AFN"],
+      f.input().props.accessibilityLabel,
+      "Amount (AFN)",
       "A late prior-book enabled list cannot replace the new one",
     );
     f.hooks.unmount();

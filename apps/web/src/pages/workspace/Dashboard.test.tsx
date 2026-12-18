@@ -171,12 +171,12 @@ test("cancelling an unused invitation restores private daily activity exactly on
 });
 
 test("free dashboard shows working single-Kaata charts and only links to Gold for combined reports", () => {
-  function render(gold: boolean) {
+  function render(gold: boolean, enabled = ledger.enabled_currencies) {
     return renderToStaticMarkup(
       <MemoryRouter>
         <I18nProvider>
           <Dashboard
-            ledger={{ ...ledger, entries: [entry("a", "123.45")] }}
+            ledger={{ ...ledger, enabled_currencies: enabled, entries: [entry("a", "123.45")] }}
             vaults={vaults}
             gold={gold}
             online
@@ -190,6 +190,10 @@ test("free dashboard shows working single-Kaata charts and only links to Gold fo
   assert.match(free, /href="\/app\/subscription".*All my Kaatas/);
   assert.match(free, /Private tallies/);
   assert.doesNotMatch(free, /Market|Income &amp; expenses/);
+  assert.match(free, /aria-label="Currency"/);
+  const single = render(false, ["AFN"]);
+  assert.match(single, /123\.45 AFN/);
+  assert.doesNotMatch(single, /aria-label="Currency"/);
   const active = render(true);
   assert.match(active, /All my Kaatas/);
   assert.doesNotMatch(active, /href="\/app\/subscription"/);

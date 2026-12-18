@@ -30,7 +30,12 @@ import {
 import { billBookCopy } from "../lib/bill-book-copy";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
-import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
+import {
+  amountLabelWithCurrency,
+  getCurrentCurrencyCode,
+  getEnabledCurrencies,
+  hasCurrencyChoice,
+} from "../lib/currency";
 import { customerReference } from "../lib/customer-reference";
 import { listAllPeopleForSearch } from "../lib/db";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -306,6 +311,10 @@ export function BillEditor({
       ? `${bidiIsolate(draft.customer)} · ${reference}`
       : draft?.customer;
   const hasStock = draft?.items.some((line) => !!line.productId);
+  const showCurrency =
+    !!draft && !!choices && !original && !hasStock && hasCurrencyChoice(draft.currency, choices);
+  const moneyLabel = (label: string) =>
+    draft && !showCurrency ? amountLabelWithCurrency(label, draft.currency) : label;
   const owing = (values?.due ?? 0) > 0;
   const needsAccount =
     (!!draft?.customerId && !selected) || (owing && (!selected || selected.shared));
@@ -588,7 +597,7 @@ export function BillEditor({
                       </View>
                       <View style={s.price}>
                         <FormField
-                          label={c.price}
+                          label={moneyLabel(c.price)}
                           style={LTR_INPUT}
                           keyboardType="decimal-pad"
                           editable={!busy && !frozen}
@@ -651,7 +660,7 @@ export function BillEditor({
                 {quick ? (
                   <View style={[s.flex, s.tight]}>
                     <FormField
-                      label={c.amount}
+                      label={moneyLabel(c.amount)}
                       placeholder="0"
                       keyboardType="decimal-pad"
                       style={[LTR_INPUT, s.invoice]}
@@ -663,22 +672,24 @@ export function BillEditor({
                   </View>
                 ) : (
                   <View style={s.flex}>
-                    <Text style={[s.hint, dir]}>{c.subtotal}</Text>
+                    <Text style={[s.hint, dir]}>{moneyLabel(c.subtotal)}</Text>
                     <Text style={[s.amount, dir]}>
                       {Number.isFinite(values.subtotal) ? money(values.subtotal) : "—"}
                     </Text>
                   </View>
                 )}
-                <View style={quick && s.currency}>
-                  <CurrencySelector
-                    compact
-                    value={draft.currency}
-                    allowedCurrencies={original ? [original.currency] : choices}
-                    disabled={busy || !!original || !!hasStock}
-                    onOpen={Keyboard.dismiss}
-                    onChange={(currency) => update({ currency })}
-                  />
-                </View>
+                {showCurrency && (
+                  <View style={quick && s.currency}>
+                    <CurrencySelector
+                      compact
+                      value={draft.currency}
+                      allowedCurrencies={choices}
+                      disabled={busy}
+                      onOpen={Keyboard.dismiss}
+                      onChange={(currency) => update({ currency })}
+                    />
+                  </View>
+                )}
               </View>
               <Pressable
                 style={[s.row, row, s.disclosure]}
@@ -815,7 +826,7 @@ export function BillEditor({
                     <View style={[s.row, row]}>
                       <View style={[s.flex, s.tight]}>
                         <FormField
-                          label={c.advance}
+                          label={moneyLabel(c.advance)}
                           style={LTR_INPUT}
                           keyboardType="decimal-pad"
                           selectTextOnFocus

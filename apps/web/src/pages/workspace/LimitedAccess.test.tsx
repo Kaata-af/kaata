@@ -15,6 +15,8 @@ import {
 import { PersonPane } from "./PersonPane";
 import { TransferDialog } from "./TransferDialog";
 import { EntryHistory } from "./EntryHistory";
+import { WorkspaceModal } from "./WorkspaceModal";
+import { workspaceCopy } from "./copy";
 import { WebVaultSettings } from "./WebVaultSettings";
 import { CustomerBillLanguages } from "./CustomerBillLanguages";
 import { WebProAccess } from "./WebPro";
@@ -307,6 +309,8 @@ test("the transfer draft offers private accounts and review before recording", (
   assert.match(draft, /No money is sent/);
   assert.match(draft, /Review transfer/);
   assert.doesNotMatch(draft, /Record transfer/);
+  assert.match(draft, /Amount <bdi dir="ltr">\(AFN\)<\/bdi>/);
+  assert.doesNotMatch(draft, /aria-label="[^"]+ · Currency"/);
   assert.equal(draft.match(/inputMode="decimal"/gi)?.length, 1);
 
   const metalsBook = {
@@ -316,12 +320,41 @@ test("the transfer draft offers private accounts and review before recording", (
     enabled_currencies: ["AUM", "AFN"],
   };
   const free = render(metalsBook);
-  assert.match(free, /<bdi>AFN<\/bdi>/);
+  assert.match(free, /Amount <bdi dir="ltr">\(AFN\)<\/bdi>/);
   assert.doesNotMatch(free, /AUM|Kaata Gold/);
-  assert.match(render(metalsBook, "active"), /<bdi>AUM<\/bdi>/);
+  const active = render(metalsBook, "active");
+  assert.match(active, /Amount for destination <bdi dir="ltr">\(Au mg\)<\/bdi>/);
+  assert.equal(active.match(/aria-label="[^"]+ · Currency"/g)?.length, 2);
   const metalOnly = render({ ...metalsBook, enabled_currencies: ["AUM"] });
   assert.match(metalOnly, /Kaata Gold/);
   assert.match(metalOnly, /type="submit"[^>]*disabled=""[^>]*>Review transfer/);
+});
+
+test("a one-currency tally shows its unit in Amount and preserves historical choices on edit", () => {
+  const render = (ledger: WebLedger, currency?: string) =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <WorkspaceModal
+          ledger={ledger}
+          modal={{
+            kind: "entry",
+            person,
+            direction: "debt",
+            entry: currency ? { ...book.entries[0], currency } : undefined,
+          }}
+          c={workspaceCopy.en}
+          onClose={() => {}}
+          onSaved={async () => {}}
+        />
+      </I18nProvider>,
+    );
+  const single = render(book);
+  assert.match(single, /Amount <bdi dir="ltr">\(AFN\)<\/bdi>/);
+  assert.doesNotMatch(single, /workspace-currency-picker/);
+  assert.match(render({ ...book, enabled_currencies: ["AFN", "USD"] }), /workspace-currency-picker/);
+  const historical = render(book, "USD");
+  assert.match(historical, /workspace-currency-picker/);
+  assert.match(historical, /<summary[^>]*><bdi>USD<\/bdi>/);
 });
 
 test("full visibility preserves independent server restrictions on private writes", () => {
@@ -356,6 +389,7 @@ test("full visibility preserves independent server restrictions on private write
   const deleting = render(false, true);
   assert.match(deleting, /title="Delete entry"/);
   assert.doesNotMatch(deleting, /title="Edit entry"/);
+  assert.doesNotMatch(deleting, /aria-label="Currency"/);
   const editing = render(true, false);
   assert.match(editing, /title="Edit entry"/);
   assert.doesNotMatch(editing, /title="Delete entry"/);
