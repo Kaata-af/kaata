@@ -21,6 +21,7 @@ import { EmptyState } from "./EmptyState";
 import { FormField, LTR_INPUT } from "./FormField";
 import type { DockScroll } from "./HomeTabBar";
 import { SamplePack, StockArtwork } from "./InventoryArtwork";
+import { ProductThumbnail } from "./ProductPhoto";
 import { InventoryReport } from "./InventoryReport";
 import { InventoryTrade } from "./InventoryTrade";
 import {
@@ -571,7 +572,7 @@ function Catalog({
             style={({ pressed }) => [s.row, rowDir(rtl), pressed && s.pressed]}
           >
             {!inventory && <SamplePack sku={item.sku} />}
-            <ProductLabel product={item} online={inventory?.onlineAccount ?? false} />
+            <ProductLabel product={item} inventory={inventory} />
             <Ionicons
               name={rtl ? "chevron-back" : "chevron-forward"}
               size={18}
@@ -728,7 +729,16 @@ function ProductDetails({
       <View style={[local.card, local.hero]}>
         <BalanceCardGlass tone={product.on_hand_milli <= 0 ? "pay" : "collect"} />
         <View style={[s.line, rowDir(rtl)]}>
-          {!inventory && <SamplePack sku={product.sku} />}
+          {inventory ? (
+            <ProductThumbnail
+              inventory={inventory}
+              id={product.id}
+              detail
+              onAdd={manage && !busy ? () => setEditor(product) : undefined}
+            />
+          ) : (
+            <SamplePack sku={product.sku} />
+          )}
           <View style={s.grow}>
             <Text style={[s.title, dir]}>
               {inventory ? copy[level] : inventoryPreviewCopy[getLocale()].preview}
@@ -1091,7 +1101,7 @@ function Adjust({
         >
           <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             <View style={[local.stack, s.gap]}>
-              <ProductLabel product={product} online={inventory.onlineAccount} />
+              <ProductLabel product={product} inventory={inventory} />
               <Text style={[s.hint, dir]}>{copy.changeHint}</Text>
               <View style={[s.line, rowDir(rtl)]}>
                 {[true, false].map((input) => (

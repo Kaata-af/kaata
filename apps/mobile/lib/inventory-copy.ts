@@ -7,6 +7,22 @@ export const inventoryHomeCopy = {
 };
 
 const labels = {
+  photo: ["Product photo", "عکس جنس", "د توکي انځور"],
+  camera: ["Camera", "کمره", "کمره"],
+  gallery: ["Photos", "عکس‌ها", "انځورونه"],
+  removePhoto: ["Remove photo", "حذف عکس", "انځور لرې کړئ"],
+  cancelPhoto: ["Discard new photo", "لغو عکس جدید", "نوی انځور لغوه کړئ"],
+  photoConfirm: [
+    "Remove this photo from the product on all devices?",
+    "عکس این جنس از همه دستگاه‌ها حذف شود؟",
+    "د دې توکي انځور له ټولو وسیلو لرې شي؟",
+  ],
+  photoPending: [
+    "Photo waiting to upload",
+    "عکس در انتظار آپلود است",
+    "انځور د پورته کېدو په تمه دی",
+  ],
+  photoFailed: ["Couldn’t sync the photo.", "عکس همگام نشد.", "انځور همغږی نه شو."],
   buy: ["Buy", "خرید", "پېرود"],
   sell: ["Sell", "فروش", "پلور"],
   atCost: ["At purchase cost", "به قیمت خرید", "د پېر په بیه"],

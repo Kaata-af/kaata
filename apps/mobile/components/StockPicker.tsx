@@ -539,7 +539,7 @@ function ChooseProducts({
                 onPress={() => add(item)}
                 style={({ pressed }) => [s.row, rowDir(rtl), pressed && s.pressed]}
               >
-                <ProductLabel product={item} online={inventory.onlineAccount} />
+                <ProductLabel product={item} inventory={inventory} />
                 <Ionicons name="add-circle-outline" size={22} color={colors.textEmphasis} />
               </Pressable>
             )}

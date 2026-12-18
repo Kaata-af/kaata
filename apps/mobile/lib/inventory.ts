@@ -12,6 +12,7 @@ import {
 import { saveInventory, resolveInventory } from "./inventory-store";
 import { notifyTransactions, syncTransactions } from "./transaction-sync";
 import { useTransactions } from "./transactions";
+import type { MediaDraft } from "./tally-media";
 
 // Read both sets of sources from the same book snapshot. A pending edit
 // replaces its acknowledged source locally until sync confirms or refuses it.
@@ -52,14 +53,29 @@ export function useInventory() {
     book,
     isCurrent: () => book.isCurrent() && hasGold(),
     refresh: book.refresh,
-    saveProduct: (data: ProductInput, original?: Product) =>
-      write((session, vault) =>
-        saveInventory(session, vault, { ...data, kind: "product" }, original),
-      ),
+    saveProduct: (data: ProductInput, original?: Product, photo?: MediaDraft) =>
+      write(async (session, vault) => {
+        const media = photo ? await import("./tally-media") : undefined;
+        const prepared =
+          photo && media ? await media.prepareProductPhoto(photo, session, vault) : undefined;
+        if (!book.isCurrent() || !hasGold()) throw new Error("Inventory unavailable");
+        const id = await saveInventory(
+          session,
+          vault,
+          { ...data, kind: "product" },
+          original,
+          prepared,
+        );
+        media?.notifyTallyMedia(vault);
+        return id;
+      }),
     adjust: (data: AdjustmentInput) =>
       write((session, vault) => saveInventory(session, vault, { ...data, kind: "adjustment" })),
     discard: (row: InventoryRow) =>
-      write((session, vault) => resolveInventory(session, vault, row, true)),
+      write(async (session, vault) => {
+        await resolveInventory(session, vault, row, true);
+        if (row.kind === "product") (await import("./tally-media")).notifyTallyMedia(vault);
+      }),
     retry: (row: InventoryRow) =>
       write((session, vault) => resolveInventory(session, vault, row, false)),
   };

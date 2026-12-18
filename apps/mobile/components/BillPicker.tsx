@@ -17,6 +17,7 @@ import { formatTransactionAmount as money } from "../lib/transaction-view";
 import { BillAddCustomer, useBillCustomerAccess } from "./BillAddCustomer";
 import { FormField } from "./FormField";
 import { ProductEditor, type Inventory } from "./InventoryControls";
+import { ProductThumbnail } from "./ProductPhoto";
 import { ProductBarcodeScanner } from "./ProductBarcodeScanner";
 import { SheetFlatList } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
@@ -228,6 +229,9 @@ export function BillPicker(props: Picker) {
                 }}
                 style={({ pressed }) => [s.item, row, pressed && s.pressed]}
               >
+                {"kind" in item && props.mode === "product" && (
+                  <ProductThumbnail inventory={props.inventory} id={item.id} />
+                )}
                 <View style={s.content}>
                   <Text style={[s.title, dir]}>{bidiIsolate(item.name)}</Text>
                   {"shared" in item ? (

@@ -76,6 +76,11 @@ func (s *Service) activateMedia(ctx context.Context, r *mediaRequest, reserved m
 	if err := gold.Require(ctx, tx, r.account); err != nil {
 		return mediaTarget{}, err
 	}
+	if r.target.scope == "product" {
+		if err := r.retireProductPhoto(ctx, tx, current); err != nil {
+			return mediaTarget{}, err
+		}
+	}
 	// Reservations already count against both limits. The immutable key and
 	// expiry prevent a concurrent deletion or retry from being undone here.
 	tag, err := tx.Exec(ctx, `UPDATE tally_attachments SET pending_until=NULL

@@ -233,7 +233,7 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
             {!unavailable && (
               <>
                 <View style={[s.surface, s.gap, row]}>
-                  <ProductLabel product={product} online={inventory.onlineAccount} />
+                  <ProductLabel product={product} inventory={inventory} />
                 </View>
                 <View style={[s.pair, row]}>
                   <View style={s.grow}>

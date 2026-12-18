@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
-import { WebApiError, type WebSession } from "../../lib/web-auth";
-import { inventoryChange, saveInventory, type InventoryChange } from "../../lib/web-inventory";
+import { getWebSession, isSameWebSession, WebApiError, type WebSession } from "../../lib/web-auth";
+import { inventoryChange } from "../../lib/web-inventory";
+import { preparePhoto, type MediaRow } from "../../lib/web-tally-media";
+import {
+  saveInventoryWithPhoto,
+  type InventorySubmission,
+  type ProductPhotoChange,
+} from "../../lib/web-product-photo";
 import {
   formatQuantity,
   parseQuantity,
@@ -16,6 +22,9 @@ import { transactionsCopy } from "./transactions-copy";
 import { priceText, unitPrice } from "./inventory-list";
 import { localDateValue } from "./model";
 import { Icon } from "./WorkspaceUI";
+import { ProductPhoto } from "./ProductPhoto";
+import { tallyMediaCopy } from "./tally-media-copy";
+import { refreshWebProDisplays } from "./WebPro";
 
 export type ProductEditor =
   | { action: "create"; product: null }
@@ -25,6 +34,9 @@ export function InventoryDialog({
   current,
   vaultID,
   session,
+  photoRow,
+  photosFailed,
+  retryPhotos,
   canWrite,
   enabled,
   movements,
@@ -36,10 +48,13 @@ export function InventoryDialog({
   current?: Product;
   vaultID: string;
   session: WebSession;
+  photoRow?: MediaRow;
+  photosFailed: boolean;
+  retryPhotos: () => void;
   canWrite: boolean;
   enabled: string[];
   movements: Movement[];
-  onSaved: (record: InventoryRecord) => void;
+  onSaved: (record: InventoryRecord, photoPending?: boolean) => void;
   onClose: () => void;
   onRefresh: () => void;
 }) {
@@ -67,7 +82,13 @@ export function InventoryDialog({
   const [date, setDate] = useState(localDateValue());
   const [direction, setDirection] = useState<"receive" | "remove">("receive");
   const [error, setError] = useState("");
-  const [retry, setRetry] = useState<InventoryChange | null>(null);
+  const [retry, setRetry] = useState<InventorySubmission | null>(null);
+  const [photo, setPhoto] = useState<ProductPhotoChange | null>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const existing = photoRow?.items[0];
+  const canChangePhoto = canWrite && (!product || !!photoRow?.writable);
+  const [photoConflict, setPhotoConflict] = useState(false);
+  const pendingPhoto = !!retry?.confirmed;
   const [busy, setBusy] = useState(false);
   const [limit, setLimit] = useState(50);
   const stale = !!product && current?.revision !== product.revision && !retry;
@@ -75,7 +96,7 @@ export function InventoryDialog({
   const delta = (qty ?? 0) * (direction === "receive" ? 1 : -1);
   const after = (current?.on_hand_milli ?? 0) + delta;
   const currencies = [...new Set([...enabled, currency])];
-  const disabled = busy || !canWrite || stale;
+  const disabled = busy || !canWrite || stale || photoConflict;
   const locked = disabled || !!retry;
   const title = history ? t.history : adjust ? t.adjust : product ? t.edit : t.add;
 
@@ -87,6 +108,22 @@ export function InventoryDialog({
       element.close();
     };
   }, []);
+  async function choosePhoto(file: File) {
+    if (locked || !canChangePhoto || sending.current) return;
+    const controller = new AbortController();
+    sending.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const draft = await preparePhoto(file);
+      if (!controller.signal.aborted) setPhoto({ previousId: existing?.id ?? null, draft });
+    } catch {
+      if (!controller.signal.aborted) setError(tallyMediaCopy[lang].fileError);
+    } finally {
+      sending.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
   function build() {
     if (adjust && product)
       return inventoryChange(
@@ -121,9 +158,9 @@ export function InventoryDialog({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (disabled || sending.current || history) return;
-    let change: InventoryChange;
+    let submission: InventorySubmission;
     try {
-      change = retry ?? build();
+      submission = retry ?? { change: build(), photo };
     } catch {
       setError(t.invalid);
       return;
@@ -133,8 +170,21 @@ export function InventoryDialog({
     setBusy(true);
     setError("");
     try {
-      const saved = await saveInventory({ session, vaultID, signal: controller.signal }, change);
-      if (!controller.signal.aborted) onSaved(saved);
+      const result = await saveInventoryWithPhoto(
+        { session, vaultID, signal: controller.signal },
+        submission,
+      );
+      if (controller.signal.aborted || !isSameWebSession(getWebSession(), session)) return;
+      if ("photoError" in result) {
+        setRetry({ ...submission, confirmed: result.record });
+        const failure = result.photoError;
+        if (failure instanceof WebApiError && failure.code === "pro_required")
+          refreshWebProDisplays();
+        const changed = failure instanceof WebApiError && failure.code === "product_photo_changed";
+        setPhotoConflict(changed);
+        setError(changed ? t.photoChanged : t.photoPartial);
+        onSaved(result.record, true);
+      } else onSaved(result.record);
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof WebApiError && [400, 401, 403, 404, 409, 422].includes(cause.status)) {
@@ -149,7 +199,7 @@ export function InventoryDialog({
                 : c.saveError,
         );
       } else {
-        setRetry(change);
+        setRetry(submission);
         setError(tc.uncertain);
       }
       onRefresh();
@@ -183,6 +233,9 @@ export function InventoryDialog({
         </div>
         {current && (
           <div className="inventory-current">
+            {(history || adjust) && existing && (
+              <ProductPhoto vaultID={vaultID} session={session} item={existing} />
+            )}
             <strong>
               <bdi>{current.name}</bdi>
             </strong>
@@ -190,6 +243,19 @@ export function InventoryDialog({
               {t.balance} <bdi dir="ltr">{formatQuantity(current.on_hand_milli)}</bdi>{" "}
               <bdi>{current.unit}</bdi>
             </span>
+          </div>
+        )}
+        {product && photosFailed && (
+          <div className="inventory-photo-error" role="alert">
+            {t.photoUnavailable}
+            <button
+              className="workspace-button"
+              type="button"
+              disabled={busy}
+              onClick={retryPhotos}
+            >
+              {c.retry}
+            </button>
           </div>
         )}
         {history ? (
@@ -289,6 +355,65 @@ export function InventoryDialog({
               </>
             ) : (
               <>
+                <div className="inventory-photo-field">
+                  <ProductPhoto
+                    vaultID={vaultID}
+                    session={session}
+                    item={photo ? undefined : existing}
+                    draft={photo?.draft ?? undefined}
+                  />
+                  <div>
+                    <strong>{t.photo}</strong>
+                    {canChangePhoto && (
+                      <div className="inventory-photo-actions">
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif"
+                          hidden
+                          ref={photoInput}
+                          aria-label={t.photo}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = "";
+                            if (file) void choosePhoto(file);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="workspace-button"
+                          onClick={() => photoInput.current?.click()}
+                        >
+                          {(photo ? photo.draft : existing) ? t.replacePhoto : t.addPhoto}
+                        </button>
+                        {photo ? (
+                          <button
+                            type="button"
+                            className="workspace-button"
+                            onClick={() => {
+                              setError("");
+                              setPhoto(null);
+                            }}
+                          >
+                            {t.undoPhoto}
+                          </button>
+                        ) : (
+                          existing?.can_delete && (
+                            <button
+                              type="button"
+                              className="workspace-button"
+                              onClick={() => {
+                                setError("");
+                                setPhoto({ previousId: existing.id, draft: null });
+                              }}
+                            >
+                              {tallyMediaCopy[lang].remove}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
                 <label>
                   {t.product}
                   <input
@@ -419,9 +544,9 @@ export function InventoryDialog({
         )}
         <div className="workspace-dialog-footer">
           <button type="button" className="workspace-button" onClick={onClose} disabled={busy}>
-            {history || stale ? c.close : c.cancel}
+            {history || stale || pendingPhoto ? c.close : c.cancel}
           </button>
-          {!history && (
+          {!history && !photoConflict && (
             <button type="submit" className="workspace-button primary" disabled={disabled}>
               {busy ? c.saving : retry ? c.retry : c.save}
             </button>

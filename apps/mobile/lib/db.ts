@@ -167,6 +167,7 @@ const MIGRATION_060 = "060_receipt_method";
 const MIGRATION_061 = "061_book_cashbook";
 const MIGRATION_062 = "062_tally_pdf";
 const MIGRATION_063 = "063_bill_attachments";
+const MIGRATION_064 = "064_product_photos";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -628,6 +629,8 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!applied.has(MIGRATION_061)) await runMigration061(db);
   if (!applied.has(MIGRATION_063))
     await runMigration063(db, applied.has(MIGRATION_056), !applied.has(MIGRATION_062));
+  if (!applied.has(MIGRATION_064))
+    await runMigration064(db, applied.has(MIGRATION_063));
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -3977,7 +3980,7 @@ async function runMigration055(db: SQLite.SQLiteDatabase): Promise<void> {
 const mediaOutboxSchema = `CREATE TABLE IF NOT EXISTS tally_media_outbox (
       id TEXT PRIMARY KEY, vault_id TEXT NOT NULL, account_id TEXT NOT NULL,
       install_id TEXT NOT NULL, entry_id TEXT NOT NULL,
-      scope TEXT NOT NULL CHECK(scope IN ('private','shared','bill')),
+      scope TEXT NOT NULL CHECK(scope IN ('private','shared','bill','product')),
       kind TEXT NOT NULL CHECK(kind IN ('image','voice','pdf')),
       content_type TEXT NOT NULL, data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 4194304),
       attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0,
@@ -4159,6 +4162,26 @@ async function runMigration063(
     await db.runAsync(
       "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
       MIGRATION_063,
+      Date.now(),
+    );
+  });
+}
+
+async function runMigration064(db: SQLite.SQLiteDatabase, existingQueue: boolean): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    // Earlier upgrades already installed the latest schema above. A phone
+    // on 063 must retain every byte, retry flag and pending parent mutation.
+    if (existingQueue) {
+      await db.execAsync(`ALTER TABLE tally_media_outbox RENAME TO media_before_products;
+        DROP INDEX IF EXISTS tally_media_next;
+        DROP INDEX IF EXISTS tally_media_parent;
+        ${mediaOutboxSchema}
+        INSERT INTO tally_media_outbox SELECT * FROM media_before_products;
+        DROP TABLE media_before_products;`);
+    }
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_064,
       Date.now(),
     );
   });

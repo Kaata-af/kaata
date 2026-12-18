@@ -803,6 +803,7 @@ function pickerTest() {
     }),
     "./FormField": { FormField: "Field" },
     "./ProductBarcodeScanner": { ProductBarcodeScanner: "Scanner" },
+    "./ProductPhoto": { ProductThumbnail: "ProductThumbnail" },
     "./InventoryControls": { ProductEditor: "ProductEditor" },
     "./BillAddCustomer": { BillAddCustomer: "BillAddCustomer", useBillCustomerAccess: () => false },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
@@ -1366,6 +1367,7 @@ async function inventoryNavigationTest() {
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "./InventoryTrade": { InventoryTrade: "InventoryTrade" },
     "./InventoryArtwork": { StockArtwork: "StockArtwork", SamplePack: "SamplePack" },
+    "./ProductPhoto": { ProductThumbnail: "ProductThumbnail" },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "./SearchKeyboardMotion": { SearchKeyboardFrame: "SearchKeyboardFrame" },
     "./InventoryControls": {

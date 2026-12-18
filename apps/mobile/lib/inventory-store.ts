@@ -28,6 +28,7 @@ import {
 } from "./inventory-state";
 import { bookAccess, markBackupChange, withBookStore, type Access } from "./transaction-store";
 import { hasGold } from "./pro";
+import type { prepareProductPhoto } from "./tally-media";
 
 export type TallyInventory = { stock: StockLine[]; original?: InventoryRow };
 type Kind = InventoryRecord["kind"];
@@ -146,6 +147,7 @@ async function saveInTx(
   id: string,
   original?: InventoryRow,
   eventId?: string,
+  photo?: Awaited<ReturnType<typeof prepareProductPhoto>>,
 ) {
   if (!hasGold()) throw new Error("pro_required");
   const state = await find(db, vault, input.kind, id);
@@ -213,6 +215,20 @@ async function saveInTx(
     problem: null,
     event_id: eventId ?? state.event_id,
   });
+  if (next.kind === "product") {
+    if (photo) await photo(db, vault, id, next.mutation_id);
+    else if (state.pending) {
+      // An offline metadata edit can supersede the original create before
+      // either revision reaches the server. Keep the photo with the edit.
+      await db.runAsync(
+        "UPDATE tally_media_outbox SET bill_mutation=? WHERE vault_id=? AND scope='product' AND entry_id=? AND bill_mutation=?",
+        next.mutation_id,
+        vault,
+        id,
+        state.pending.mutation_id,
+      );
+    }
+  }
   await markBackupChange(db);
 }
 
@@ -221,10 +237,11 @@ export function saveInventory(
   vault: string,
   data: Extract<InventoryInput, { kind: "product" | "adjustment" }>,
   original?: InventoryRow,
+  photo?: Awaited<ReturnType<typeof prepareProductPhoto>>,
 ) {
   return withBookStore(session, vault, "write", async (db, caps) => {
     const id = original?.id ?? uuid();
-    await saveInTx(db, vault, caps, data, id, original);
+    await saveInTx(db, vault, caps, data, id, original, undefined, photo);
     return id;
   });
 }
@@ -292,6 +309,13 @@ export function resolveInventory(
         );
         if (referenced) throw new Error("Product still used");
       }
+      if (row.kind === "product")
+        await db.runAsync(
+          "DELETE FROM tally_media_outbox WHERE vault_id=? AND scope='product' AND entry_id=? AND bill_mutation=?",
+          vault,
+          row.id,
+          state.pending.mutation_id,
+        );
       await put(db, vault, row.kind, row.id, inventoryBase(state.confirmed));
     } else {
       if (state.pending.revision !== (state.confirmed?.revision ?? 0))
@@ -313,23 +337,38 @@ export function inventoryCursor(session: SessionSnapshot, vault: string) {
   );
 }
 
-export function receiveInventory(
+export async function receiveInventory(
   session: SessionSnapshot,
   vault: string,
   records: InventoryRecord[],
   fromPull: boolean,
 ) {
   if (!records.length) return;
-  return withBookStore(session, vault, "sync", async (db) => {
+  let releasePhotos = false;
+  await withBookStore(session, vault, "sync", async (db) => {
     for (const r of records) {
       const local = await find(db, vault, r.kind, r.id);
       const merged = mergeInventory(local, r);
       if (merged !== local) await put(db, vault, r.kind, r.id, merged);
+      if (r.kind === "product" && local.pending && !merged.pending && merged.confirmed === r) {
+        const released = await db.runAsync(
+          "UPDATE tally_media_outbox SET bill_mutation=NULL WHERE vault_id=? AND scope='product' AND entry_id=? AND bill_mutation=?",
+          vault,
+          r.id,
+          r.mutation_id,
+        );
+        if (released.changes) releasePhotos = true;
+      }
     }
     if (fromPull)
       await setAppMetaInTx(db, key(vault), String(records[records.length - 1].revision));
     await markBackupChange(db);
   });
+  if (releasePhotos) {
+    const media = require("./tally-media") as typeof import("./tally-media");
+    media.notifyTallyMedia(vault);
+    void media.flushTallyMedia().catch(() => {});
+  }
 }
 
 export function nextInventory(session: SessionSnapshot, vault: string, skip: Set<string>) {

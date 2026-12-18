@@ -7,7 +7,7 @@ import {
 } from "./web-auth";
 import { isTallyPdf, MAX_TALLY_MEDIA_BYTES } from "./mobile-domain";
 
-export type MediaScope = "private" | "shared" | "bill";
+export type MediaScope = "private" | "shared" | "bill" | "product";
 export type MediaItem = {
   id: string;
   entry_id: string;
@@ -31,11 +31,13 @@ type MediaResult = {
   writable_private_ids: string[];
   writable_shared_ids: string[];
   writable_bill_ids?: string[];
+  writable_product_ids?: string[];
   supports_pdf?: boolean;
 };
 export const MAX_MEDIA_BYTES = MAX_TALLY_MEDIA_BYTES;
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-function validType(kind: MediaItem["kind"], mime: string) {
+function validType(scope: MediaScope, kind: MediaItem["kind"], mime: string) {
+  if (scope === "product") return kind === "image" && mime === "image/jpeg";
   if (kind === "pdf") return mime === "application/pdf";
   return kind === "image"
     ? mime === "image/jpeg"
@@ -70,13 +72,13 @@ export function mediaIndex(scope: MediaScope, ids: readonly string[], result: Me
     rows.set(id, {
       items: [],
       writable: allowed.has(id),
-      supportsPdf: result.supports_pdf === true,
+      supportsPdf: scope !== "product" && result.supports_pdf === true,
     });
   for (const item of result.attachments) {
     if (
       item.scope !== scope ||
       !uuid.test(item.id) ||
-      !validType(item.kind, item.content_type) ||
+      !validType(scope, item.kind, item.content_type) ||
       !Number.isInteger(item.byte_size) ||
       item.byte_size < 1 ||
       item.byte_size > MAX_MEDIA_BYTES ||
@@ -94,10 +96,11 @@ export async function fetchTallyMedia(
   requireComplete = false,
 ) {
   const rows = new Map<string, MediaRow>();
+  // Product photos and media attached to sales never enter a public statement.
+  if (requireComplete && (ctx.scope === "bill" || ctx.scope === "product"))
+    throw new Error("Private attachments");
   for (const batch of mediaBatches(ids, requireComplete)) {
-    // PDFs and files attached to a sale never belong in a public statement.
-    if (requireComplete && ctx.scope === "bill") throw new Error("Private bill attachments");
-    const path = requireComplete ? "/query" : "/query?include_pdf=true";
+    const path = requireComplete || ctx.scope === "product" ? "/query" : "/query?include_pdf=true";
     const result = await webRequest<MediaResult>(base(ctx) + path, {
       method: "POST",
       signal: ctx.signal,
@@ -106,6 +109,7 @@ export async function fetchTallyMedia(
         private_ids: ctx.scope === "private" ? batch : [],
         shared_ids: ctx.scope === "shared" ? batch : [],
         ...(ctx.scope === "bill" ? { bill_ids: batch } : {}),
+        ...(ctx.scope === "product" ? { product_ids: batch } : {}),
       }),
     });
     current(ctx);
@@ -125,7 +129,8 @@ export async function fetchTallyMedia(
 }
 
 export async function readTallyMedia(ctx: MediaContext, item: MediaItem) {
-  if (ctx.scope !== item.scope) throw new Error("Attachment scope changed");
+  if (ctx.scope !== item.scope || !validType(ctx.scope, item.kind, item.content_type))
+    throw new Error("Attachment scope changed");
   const blob = await webMediaBlob(route(ctx, item.entry_id, item.id), ctx.signal);
   if (
     blob.size !== item.byte_size ||
@@ -139,7 +144,7 @@ export async function readTallyMedia(ctx: MediaContext, item: MediaItem) {
 
 export async function uploadTallyMedia(ctx: MediaContext, entryID: string, draft: MediaDraft) {
   if (
-    !validType(draft.kind, draft.file.type) ||
+    !validType(ctx.scope, draft.kind, draft.file.type) ||
     draft.file.size < 1 ||
     draft.file.size > MAX_MEDIA_BYTES ||
     (draft.kind === "pdf" && !isTallyPdf(new Uint8Array(await draft.file.arrayBuffer())))
@@ -184,7 +189,12 @@ export async function preparePdf(file: File): Promise<MediaDraft> {
 }
 
 export async function deleteTallyMedia(ctx: MediaContext, item: MediaItem) {
-  if (!item.can_delete || ctx.scope !== item.scope) throw new Error("Cannot delete attachment");
+  if (
+    !item.can_delete ||
+    ctx.scope !== item.scope ||
+    !validType(ctx.scope, item.kind, item.content_type)
+  )
+    throw new Error("Cannot delete attachment");
   await webRequest<void>(route(ctx, item.entry_id, item.id), {
     method: "DELETE",
     signal: ctx.signal,

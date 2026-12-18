@@ -96,6 +96,62 @@
 .inventory-identity bdi + bdi {
   margin-inline-start: 7px;
 }
+.inventory-list li > .inventory-item:not(.inventory-actions),
+.inventory-photo-field,
+.inventory-photo-actions,
+.inventory-photo-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.inventory-photo-actions,
+.inventory-photo-error {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 6px;
+}
+.inventory-photo-field,
+.inventory-photo-error {
+  font-size: 13px;
+}
+.inventory-photo-actions input[hidden] {
+  display: none;
+}
+.inventory-identity {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.inventory-photo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 88px;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--workspace-line);
+  background: #fafafa;
+  color: var(--workspace-muted);
+}
+.inventory-photo[data-thumbnail="true"] {
+  width: 40px;
+  border-radius: 9px;
+}
+.inventory-photo img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+.inventory-photo[data-thumbnail="true"] img {
+  object-fit: cover;
+}
+.inventory-photo svg {
+  width: 46%;
+  height: 46%;
+}
 .inventory-balance span {
   border-radius: 9px;
   padding: 2px 7px;
@@ -218,6 +274,20 @@
 .stock-options ul {
   max-height: min(220px, 36dvh);
   overflow-y: auto;
+}
+.stock-options li {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+.stock-options .inventory-photo {
+  position: absolute;
+  inset-inline-start: 6px;
+  pointer-events: none;
+}
+.stock-options .inventory-photo + button {
+  min-height: 52px;
+  padding-inline-start: 56px;
 }
 .stock-options button {
   width: 100%;

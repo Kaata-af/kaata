@@ -645,6 +645,8 @@ async function main() {
     },
     "./vault-roles": require("../vault-roles"),
   });
+  const photoNotifications: string[] = [];
+  let photoFlushes = 0;
   const stock = Object.assign(
     inventoryStore,
     compileUI("../inventory-store", {
@@ -652,6 +654,12 @@ async function main() {
       "expo-crypto": { randomUUID },
       "./transaction-store": store,
       "./inventory-state": inventoryState,
+      "./tally-media": {
+        notifyTallyMedia: (id: string) => photoNotifications.push(id),
+        flushTallyMedia: async () => {
+          photoFlushes++;
+        },
+      },
     }),
   );
   const write = (
@@ -1007,9 +1015,95 @@ async function main() {
     assert.equal((await rows())[0].id, receiptID);
     assert.equal((await rows())[0].status, "saved");
     assert.equal((await view()).products.find((p) => p.id === last.id)?.on_hand_milli, 8500);
+
+    // Use the real photo writer inside the inventory transaction. Only the file
+    // source and post-commit upload worker are simulated.
+    const media = compileUI("../tally-media", {
+      ...common,
+      "./db-tx": { ...common["./db-tx"], getInstallIdSync: () => "install" },
+      "./api": {},
+      "./util/mutex": { Mutex },
+      "./tally-media-format": require("../tally-media-format"),
+      "expo-crypto": { randomUUID },
+      "expo-file-system": {
+        File: class {
+          exists = true;
+          size = 4;
+          bytes = async () => new Uint8Array([255, 216, 255, 217]);
+        },
+      },
+    });
+    const preparePhoto = (id: string) =>
+      media.prepareProductPhoto(
+        { id, kind: "image", content_type: "image/jpeg", uri: "file:///test.jpg" },
+        session,
+        vault,
+      );
+    const gate = (id: string) =>
+      sql
+        .prepare("SELECT bill_mutation FROM tally_media_outbox WHERE scope='product' AND id=?")
+        .get(id)?.bill_mutation;
+    const imageId = randomUUID();
+    const photo = await preparePhoto(imageId);
+    gold = false;
+    await assert.rejects(
+      stock.saveInventory(session, vault, product, undefined, photo),
+      /pro_required/,
+    );
+    gold = true;
+    await assert.rejects(
+      stock.saveInventory(session, vault, product, undefined, async (...args: unknown[]) => {
+        await photo(...args);
+        throw new Error("abort product write");
+      }),
+      /abort product write/,
+    );
+    assert.equal(gate(imageId), undefined);
+    assert.ok(!(await view()).products.some((p) => p.sku === product.sku));
+
+    const productId = await stock.saveInventory(session, vault, product, undefined, photo);
+    const create = await stock.nextInventory(session, vault, new Set());
+    assert.equal(create.id, productId);
+    assert.equal(gate(imageId), create.mutation_id);
+    const pending = (await view()).products.find((p) => p.id === productId);
+    await stock.saveInventory(session, vault, { ...product, name: "Brown rice" }, pending);
+    const edited = (await view()).products.find((p) => p.id === productId)!;
+    assert.notEqual(edited.mutation_id, create.mutation_id);
+    assert.equal(
+      gate(imageId),
+      edited.mutation_id,
+      "a pending photo follows the latest product edit",
+    );
+    await stock.receiveInventory(session, vault, [{ ...create, revision: 1 }], false);
+    assert.equal(gate(imageId), edited.mutation_id, "an earlier acknowledgement cannot release it");
+    assert.equal(photoFlushes, 0);
+    await sync.syncTransactions(vault);
+    assert.equal(gate(imageId), null, "upload only after the edited product has synced");
+    assert.deepEqual(photoNotifications, [vault]);
+    assert.equal(photoFlushes, 1);
+
+    const refusedImage = randomUUID();
+    const refusedId = await stock.saveInventory(
+      session,
+      vault,
+      { ...product, sku: "W" },
+      undefined,
+      await preparePhoto(refusedImage),
+    );
+    const refused = await stock.nextInventory(session, vault, new Set());
+    assert.equal(refused.id, refusedId);
+    await stock.rejectInventory(session, vault, refused, false);
+    assert.equal(gate(refusedImage), refused.mutation_id);
+    const blocked = (await view()).products.find((p) => p.id === refusedId)!;
+    assert.equal(blocked.status, "blocked");
+    await stock.resolveInventory(session, vault, blocked, true);
+    assert.equal(gate(refusedImage), undefined, "discarding a rejected product clears its photo");
+    assert.equal(gate(imageId), null, "the other product's queued photo is untouched");
+    assert.equal(photoFlushes, 1);
     active = randomUUID();
     await assert.rejects(rows());
     await assert.rejects(write(sale));
+    console.log("PASS transactions, inventory, access and product photo sync");
   } finally {
     sql.close();
   }

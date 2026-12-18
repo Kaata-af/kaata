@@ -48,6 +48,7 @@ const receiptMigration = "060_receipt_method";
 const cashMigration = "061_book_cashbook";
 const pdfMigration = "062_tally_pdf";
 const billMediaMigration = "063_bill_attachments";
+const productPhotoMigration = "064_product_photos";
 const dbSource = readFileSync(require.resolve("../db"), "utf8");
 const cashSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_cashbook [^`]+/)?.[0];
 assert.ok(cashSchema?.includes("book_cashbook_pending"));
@@ -65,7 +66,8 @@ const transactionSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_transa
 assert.ok(transactionSchema?.includes("book_transactions_pending"));
 const mediaSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS tally_media_outbox [^`]+/)?.[0];
 assert.ok(mediaSchema?.includes("tally_media_parent"));
-const preBillMediaSchema = mediaSchema!
+const billMediaSchema = mediaSchema!.replace(",'product'", "");
+const preBillMediaSchema = billMediaSchema
   .replace(",'bill'", "")
   .replace(/,\s+bill_mutation TEXT/, "");
 const migrationNames = [...dbSource.matchAll(/const MIGRATION_\d+ = "([^"]+)"/g)].map(
@@ -113,13 +115,15 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 63) {
+function fixture(name: string, account: string | null = null, schemaVersion = 64) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
   const raw = new Database(dbPath);
   raw.exec(schema(schemaVersion));
   raw.exec(settingsSchema!);
+  if (schemaVersion < 64)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(productPhotoMigration);
   if (schemaVersion < 63)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(billMediaMigration);
   if (schemaVersion < 62)
@@ -150,7 +154,9 @@ function fixture(name: string, account: string | null = null, schemaVersion = 63
         ? preBillMediaSchema.replace(",'pdf'", "")
         : schemaVersion < 63
           ? preBillMediaSchema
-          : mediaSchema!,
+          : schemaVersion < 64
+            ? billMediaSchema
+            : mediaSchema!,
     );
   if (schemaVersion < 55)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(sharedTabBindingsMigration);
@@ -576,8 +582,14 @@ async function upgradeMediaQueue() {
   // Portable backups deliberately omit attachments. A device upgrade, on
   // the other hand, must preserve the complete outbox, including retries.
   const raw = new Database(":memory:");
-  const { runMigration063 } = compile(
+  const { runMigration064 } = compile(
     `const mediaOutboxSchema = ${JSON.stringify(mediaSchema)};
+     const MIGRATION_064 = ${JSON.stringify(productPhotoMigration)};
+     export ${declaration("../db", "runMigration064")}`,
+    assert.fail,
+  );
+  const { runMigration063 } = compile(
+    `const mediaOutboxSchema = ${JSON.stringify(billMediaSchema)};
      const MIGRATION_062 = ${JSON.stringify(pdfMigration)};
      const MIGRATION_063 = ${JSON.stringify(billMediaMigration)};
      export ${declaration("../db", "runMigration063")}`,
@@ -640,6 +652,12 @@ async function upgradeMediaQueue() {
     raw.exec(`INSERT INTO tally_media_outbox VALUES
       ('bill-photo','b','user','phone','sale','bill','image','image/jpeg',X'0102',0,0,0,0,'mutation')`);
     ok(rows().length === 2, "upgrading schema 062 keeps PDFs and accepts private bill media");
+    const beforeProducts = rows();
+    await runMigration064(db, true);
+    assert.deepEqual(rows(), beforeProducts, "product migration preserves pending bill uploads");
+    raw.exec(`INSERT INTO tally_media_outbox VALUES
+      ('product-photo','b','user','phone','item','product','image','image/jpeg',X'0102',0,0,0,0,'mutation')`);
+    ok(rows().length === 3, "product photos can wait alongside private bill media");
   } finally {
     raw.close();
   }
@@ -958,6 +976,11 @@ async function main() {
   const afterBillMedia = fixture("after-bill-media");
   await afterBillMedia.module.stagePersonalBackupRestore(await exported(beforeBillMedia));
   ok(await afterBillMedia.boot(), "schema62 restores with its original media queue constraints");
+  const beforeProducts = fixture("before-product-photos", null, 63);
+  beforeProducts.seed();
+  const afterProducts = fixture("after-product-photos");
+  await afterProducts.module.stagePersonalBackupRestore(await exported(beforeProducts));
+  ok(await afterProducts.boot(), "schema63 restores without the product scope");
   const beforeCash = fixture("before-cash", null, 60);
   beforeCash.seed();
   const afterCash = fixture("after-cash");

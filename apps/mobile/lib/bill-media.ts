@@ -76,7 +76,7 @@ export async function reviewBillMedia(
     const catalog = await queryTallyMedia(session, vaultId, batch, "bill");
     check();
     for (const { id, scope, entry_id, kind } of catalog.attachments) {
-      if (scope === "bill" || kind === "pdf") continue;
+      if (scope === "bill" || scope === "product" || kind === "pdf") continue;
       if (uploaded.has(id)) throw new Error("Duplicate bill attachment");
       uploaded.add(id);
       attachments.push({ id, scope, entry_id });

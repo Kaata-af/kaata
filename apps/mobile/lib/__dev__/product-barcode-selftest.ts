@@ -166,6 +166,7 @@ async function run(locale: keyof typeof inventoryCopy) {
       SheetKeyboardAvoidingView: "KeyboardAvoidingView",
     },
     "./ProductBarcodeScanner": { ProductBarcodeScanner },
+    "./ProductPhoto": { useProductPhotoEditor: () => ({ busy: false }) },
   });
   const search = (scan?: typeof onScan) =>
     nodes(ProductSearch({ value: "", set: onScan, scan })).find(

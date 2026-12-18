@@ -12,6 +12,7 @@ import { localDateValue, money } from "./model";
 import { filterStock, inventoryCSV, stockState, type Filter } from "./inventory-list";
 import { useInventory } from "./use-inventory";
 import { InventoryDialog, type ProductEditor } from "./InventoryDialog";
+import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
 import "./Inventory.css";
 
@@ -47,17 +48,26 @@ export function Inventory({
     [inventory.view, lang],
   );
   const visible = useMemo(() => filterStock(products, query, filter), [products, query, filter]);
+  const displayed = visible.slice(0, limit);
   const product = editor?.product ? products.find((p) => p.id === editor.product!.id) : undefined;
+  const photos = useProductPhotos(
+    ledger.vault_id,
+    access.visible && inventory.view ? inventory.session : null,
+    displayed.map((row) => row.id).concat(product ? [product.id] : []),
+    refreshVersion,
+  );
   const open = (action: "history" | "adjust" | "edit", product: Product) =>
     setEditor({ action, product });
-  function saved(record: InventoryRecord) {
+  function saved(record: InventoryRecord, photoPending = false) {
     inventory.apply(record);
-    inventory.refresh();
-    setEditor(null);
     if (record.kind === "product") {
+      photos.refresh();
+      if (photoPending) return;
       setFilter(record.archived ? "archived" : "active");
       setQuery("");
     }
+    inventory.refresh();
+    setEditor(null);
     toast.push(c.saved, "success");
   }
   function download() {
@@ -158,15 +168,25 @@ export function Inventory({
             </Empty>
           ) : (
             <ul className="inventory-list">
-              {visible.slice(0, limit).map((p) => {
+              {displayed.map((p) => {
                 const state = stockState(p);
                 return (
                   <li key={p.id}>
-                    <div className="inventory-identity">
-                      <strong dir="auto">{p.name}</strong>
-                      <span>
-                        {p.sku && <bdi>{p.sku}</bdi>} {p.category && <bdi>{p.category}</bdi>}
-                      </span>
+                    <div className="inventory-item">
+                      {inventory.session && (
+                        <ProductPhoto
+                          thumbnail
+                          vaultID={ledger.vault_id}
+                          session={inventory.session}
+                          item={photos.rows?.get(p.id)?.items[0]}
+                        />
+                      )}
+                      <div className="inventory-identity">
+                        <strong dir="auto">{p.name}</strong>
+                        <span>
+                          {p.sku && <bdi>{p.sku}</bdi>} {p.category && <bdi>{p.category}</bdi>}
+                        </span>
+                      </div>
                     </div>
                     <div className="inventory-balance" data-state={state}>
                       <strong>
@@ -236,11 +256,14 @@ export function Inventory({
       )}
       {editor && inventory.session && inventory.view && (
         <InventoryDialog
-          key={editor.action + editor.product?.id}
+          key={ledger.vault_id + editor.action + editor.product?.id}
           editor={editor}
           current={product}
           vaultID={ledger.vault_id}
           session={inventory.session}
+          photoRow={product ? photos.rows?.get(product.id) : undefined}
+          photosFailed={photos.failed}
+          retryPhotos={photos.refresh}
           canWrite={canManage}
           enabled={[...new Set([ledger.default_entry_currency, ...ledger.enabled_currencies])]}
           movements={inventory.view.movements.filter((m) => m.product_id === editor.product?.id)}

@@ -23,6 +23,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
 import { ProductBarcodeScanner } from "./ProductBarcodeScanner";
+import { ProductThumbnail, useProductPhotoEditor } from "./ProductPhoto";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
@@ -73,7 +74,7 @@ export function ProductSearch({
   );
 }
 
-export function ProductLabel({ product, online }: { product: Product; online: boolean }) {
+export function ProductLabel({ product, inventory }: { product: Product; inventory?: Inventory }) {
   const rtl = useIsRTL();
   const dir = textDir(rtl);
   const copy = inventoryCopy[getLocale()];
@@ -88,6 +89,7 @@ export function ProductLabel({ product, online }: { product: Product; online: bo
         : colors.payText;
   return (
     <View style={[s.grow, s.line, rowDir(rtl)]}>
+      {inventory && <ProductThumbnail inventory={inventory} id={product.id} />}
       <View style={s.grow}>
         <Text style={[s.title, dir]}>{product.name}</Text>
         {!!meta && (
@@ -97,7 +99,7 @@ export function ProductLabel({ product, online }: { product: Product; online: bo
         )}
         {stockProblem(product) ? (
           <Text style={[s.hint, dir, s.warn]}>{tx.review}</Text>
-        ) : product.status === "pending" && online ? (
+        ) : product.status === "pending" && inventory?.onlineAccount ? (
           <Text style={[s.hint, dir]}>{tx.pending}</Text>
         ) : null}
       </View>
@@ -152,9 +154,11 @@ export function ProductEditor({
   }, [field, form.category, form.unit, copy.piece, inventory.products]);
   const [currencies, setCurrencies] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [submitting, setBusy] = useState(false);
   const saving = useRef(false);
   const [confirm, setConfirm] = useState<"leave" | "save" | null>(null);
+  const photo = useProductPhotoEditor(inventory, original?.id, submitting || !!confirm);
+  const busy = submitting || photo.busy;
   const duplicate = useMemo(
     () =>
       !!form.sku.trim() &&
@@ -163,11 +167,13 @@ export function ProductEditor({
       ),
     [inventory.products, form.sku, original?.id],
   );
-  const dirty = Object.keys(initial).some(
-    (key) => form[key as keyof typeof form] !== initial[key as keyof typeof initial],
-  );
+  const dirty =
+    !!photo.draft ||
+    Object.keys(initial).some(
+      (key) => form[key as keyof typeof form] !== initial[key as keyof typeof initial],
+    );
   const dismiss = () => {
-    if (saving.current) return;
+    if (saving.current || photo.busy) return;
     if (!dirty) close();
     else {
       Keyboard.dismiss();
@@ -195,7 +201,7 @@ export function ProductEditor({
     },
   });
   const submit = async () => {
-    if (!inventory.canManage || saving.current || duplicate) return;
+    if (!inventory.canManage || saving.current || photo.busy || duplicate) return;
     const name = form.name.trim(),
       unit = form.unit.trim(),
       sku = form.sku.trim(),
@@ -230,7 +236,7 @@ export function ProductEditor({
     saving.current = true;
     setBusy(true);
     try {
-      const id = await inventory.saveProduct(input, original);
+      const id = await inventory.saveProduct(input, original, photo.draft);
       close(input, id);
     } catch {
       setError(copy.saveFailed);
@@ -258,6 +264,7 @@ export function ProductEditor({
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
           <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
+            {photo.controls}
             <FormField label={copy.name} required {...bind("name")} maxLength={200} />
             <FormField
               label={copy.sku}
@@ -394,8 +401,9 @@ export function ProductEditor({
               fullWidth
               size="hero"
               label={original ? t("entry.saveChanges") : copy.create}
-              loading={busy}
+              loading={submitting}
               disabled={
+                busy ||
                 duplicate ||
                 !inventory.canManage ||
                 (!!original && !stockProblem(original) && !dirty)

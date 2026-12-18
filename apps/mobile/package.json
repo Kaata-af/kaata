@@ -70,6 +70,7 @@
     "selftest:auth-redirect": "tsx lib/__dev__/auth-redirect-selftest.ts",
     "selftest:tally-ui": "tsx lib/__dev__/tally-ui-selftest.ts",
     "selftest:tally-capture": "tsx lib/__dev__/tally-media-capture-selftest.ts",
+    "selftest:product-photos": "tsx lib/__dev__/product-photos-selftest.ts",
     "selftest:tally-media": "tsx lib/__dev__/tally-media-selftest.ts && tsx lib/__dev__/bill-media-selftest.ts",
     "selftest:transactions": "tsx lib/__dev__/transactions-selftest.ts",
     "selftest:cash-book": "tsx lib/__dev__/cash-book-selftest.ts && tsx lib/__dev__/cash-count-selftest.ts && tsx lib/__dev__/cash-book-focus-selftest.ts",

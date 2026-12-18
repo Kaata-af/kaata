@@ -34,6 +34,10 @@ const common = {
   "./Button": { Button: "Button" },
   "./FormField": { FormField: "Field" },
   "./ProductBarcodeScanner": { ProductBarcodeScanner: "Scanner" },
+  "./ProductPhoto": {
+    ProductThumbnail: "ProductThumbnail",
+    useProductPhotoEditor: () => ({ busy: false }),
+  },
   "./PageSheet": {
     SheetScrollView: "Scroll",
     SheetFlatList: "List",
@@ -59,12 +63,17 @@ async function product() {
   });
   const current = { value: false };
   const products = [{ id: "old", name: "Soap", sku: "001" }];
+  const photo = { id: "photo", uri: "file:///soap.jpg", kind: "image", content_type: "image/jpeg" };
+  const savedPhotos: unknown[] = [];
   const inventory = {
     canManage: true,
     vaultId: "shop",
     products,
     isCurrent: () => current.value,
-    saveProduct: async () => "new",
+    saveProduct: async (_input: unknown, _original: unknown, draft: unknown) => {
+      savedPhotos.push(draft);
+      return "new";
+    },
   };
   const selected: string[] = [];
   const render = () =>
@@ -102,9 +111,11 @@ async function product() {
   assert.equal(editor.initialSku, "000234");
   assert.equal(editor.currency, "USD");
   const form = uiHooks();
+  const image = { busy: true, draft: photo };
   const { ProductEditor } = compileUI("../../components/InventoryControls", {
     ...common,
     react: form.react,
+    "./ProductPhoto": { useProductPhotoEditor: () => image },
     "../lib/currency": { getEnabledCurrencies: async () => ["USD"] },
     "../lib/money": require("../money"),
     "../lib/product-barcode": require("../product-barcode"),
@@ -116,8 +127,15 @@ async function product() {
   assert.equal(props(form, "Field", 1).value, "000234");
   props(form, "Field").onChangeText("Soap");
   form.render();
+  assert.equal(props(form, "Button").disabled, true);
   props(form, "Button").onPress();
   await settleUI();
+  assert.deepEqual(savedPhotos, [], "cannot submit while the camera is still open");
+  image.busy = false;
+  form.render();
+  props(form, "Button").onPress();
+  await settleUI();
+  assert.deepEqual(savedPhotos, [photo], "the product created during billing keeps its photo");
   render();
   assert.deepEqual(selected, [], "never infer the ID by name from stale inventory");
   products.push({ id: "new", name: "Soap", sku: "000234" });

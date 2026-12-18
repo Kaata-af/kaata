@@ -50,6 +50,7 @@ type attachmentIndex struct {
 	WritablePrivateIDs []string         `json:"writable_private_ids"`
 	WritableSharedIDs  []string         `json:"writable_shared_ids"`
 	WritableBillIDs    []string         `json:"writable_bill_ids"`
+	WritableProductIDs []string         `json:"writable_product_ids"`
 	SupportsPDF        bool             `json:"supports_pdf,omitempty"`
 }
 
@@ -57,6 +58,7 @@ type attachmentQuery struct {
 	Private    []string `json:"private_ids"`
 	Shared     []string `json:"shared_ids"`
 	Bills      []string `json:"bill_ids,omitempty"`
+	Products   []string `json:"product_ids,omitempty"`
 	BillReview bool     `json:"bill_review,omitempty"`
 }
 
@@ -64,7 +66,7 @@ type tallyRef struct{ scope, id string }
 type mediaTarget struct {
 	// A private key names a specific creation event, not a mutable entry UUID.
 	// A shared key names the mutual tab entry as seen from either party.
-	// A bill key names the creation mutation within the requesting vault.
+	// Bill and product keys name creation mutations within the requesting vault.
 	key         string
 	peerVault   string
 	write, edit bool
@@ -109,13 +111,13 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 		// Older clients reject the entire list on an unknown file kind.
 		// Opt in via the URL so new clients can still query older servers.
 		req.includePDF = !req.ids.BillReview && r.URL.Query().Get("include_pdf") == "true"
-		count := len(req.ids.Private) + len(req.ids.Shared) + len(req.ids.Bills)
-		if (req.ids.BillReview && len(req.ids.Bills) > 0) || count > maxBillReviewBatch ||
+		count := len(req.ids.Private) + len(req.ids.Shared) + len(req.ids.Bills) + len(req.ids.Products)
+		if (req.ids.BillReview && (len(req.ids.Bills) > 0 || len(req.ids.Products) > 0)) || count > maxBillReviewBatch ||
 			(!req.ids.BillReview && (len(raw) > 16<<10 || count > maxAttachmentBatch)) {
 			httpx.Error(w, 400, "invalid attachment query")
 			return
 		}
-		for _, list := range [][]string{req.ids.Private, req.ids.Shared, req.ids.Bills} {
+		for _, list := range [][]string{req.ids.Private, req.ids.Shared, req.ids.Bills, req.ids.Products} {
 			for _, id := range list {
 				if !ledgerUUID(id) {
 					httpx.Error(w, 400, "invalid entry ID")
@@ -137,6 +139,8 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 			req.ids.Shared = []string{req.target.id}
 		case "bill":
 			req.ids.Bills = []string{req.target.id}
+		case "product":
+			req.ids.Products = []string{req.target.id}
 		default:
 			httpx.Error(w, 400, "invalid attachment path")
 			return
@@ -144,7 +148,7 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPut {
 		// Gate before buffering or decoding a potentially large upload. Normal
-		// seat/entry permissions still apply. Reading and removing stay free.
+		// seat/entry permissions still apply. Products require Gold for reads too.
 		if err := gold.Require(r.Context(), h.svc.pool, req.account); errors.Is(err, gold.ErrRequired) {
 			httpx.ErrorCode(w, 403, gold.RequiredCode, "Kaata Gold is required to upload photos, PDFs and voice notes")
 			return
@@ -167,6 +171,10 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.contentType = validateTallyMedia(r.Header.Get("Content-Type"), data)
+		if req.target.scope == "product" && req.contentType != "image/jpeg" {
+			httpx.ErrorCode(w, 415, "invalid_attachment", "expected a JPEG product photo")
+			return
+		}
 		if req.contentType == "" {
 			httpx.ErrorCode(w, 415, "invalid_attachment", "expected a JPEG photo, PDF or AAC/Opus recording")
 			return
@@ -184,7 +192,7 @@ func (h *Handler) TallyAttachments(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errMediaLimit):
 		httpx.ErrorCode(w, 409, "attachment_limit", errMediaLimit.Error())
 	case errors.Is(err, gold.ErrRequired):
-		httpx.ErrorCode(w, 403, gold.RequiredCode, "Kaata Gold is required to upload photos, PDFs and voice notes")
+		httpx.ErrorCode(w, 403, gold.RequiredCode, err.Error())
 	case errors.Is(err, shared.ErrMediaUnavailable):
 		httpx.Error(w, 503, "attachment storage unavailable")
 	case err != nil:
@@ -296,7 +304,38 @@ func (r *mediaRequest) authorize(ctx context.Context, tx pgx.Tx, write bool) (ma
 			return nil, err
 		}
 	}
+	if len(r.ids.Products) > 0 {
+		// Use the inventory seat rules, independent of transaction visibility.
+		if vis.Limited() || !roleSatisfies(role, "viewer") {
+			return nil, errMediaPermission
+		}
+		if err = gold.Require(ctx, tx, r.account); err != nil {
+			return nil, err
+		}
+		if err = r.productTargets(ctx, tx, targets, edit); err != nil {
+			return nil, err
+		}
+	}
 	return targets, nil
+}
+
+func (r *mediaRequest) productTargets(ctx context.Context, tx pgx.Tx, out map[tallyRef]mediaTarget, edit bool) error {
+	rows, err := tx.Query(ctx, `SELECT p.id::text, origin.mutation_id::text
+ FROM inventory_records p JOIN inventory_records origin
+ ON origin.vault_id=p.vault_id AND origin.id=p.id AND origin.kind='product' AND origin.base_revision=0
+ WHERE p.vault_id=$1::uuid AND p.kind='product' AND p.is_current AND p.id=ANY($2::uuid[])`, r.vault, r.ids.Products)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, key string
+		if err = rows.Scan(&id, &key); err != nil {
+			return err
+		}
+		out[tallyRef{"product", id}] = mediaTarget{key: key, write: edit, edit: edit}
+	}
+	return rows.Err()
 }
 
 // A bill remains private to readers of this book's transactions, even when
@@ -419,9 +458,9 @@ func infoForAttachment(ref tallyRef, id, contentType string, size int, canDelete
 func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRef]mediaTarget) (attachmentIndex, error) {
 	result := attachmentIndex{
 		Attachments: []attachmentInfo{}, WritablePrivateIDs: []string{},
-		WritableSharedIDs: []string{}, WritableBillIDs: []string{}, SupportsPDF: r.includePDF,
+		WritableSharedIDs: []string{}, WritableBillIDs: []string{}, WritableProductIDs: []string{}, SupportsPDF: r.includePDF,
 	}
-	var private, shared, bills []string
+	var private, shared, bills, products []string
 	for ref, target := range targets {
 		switch ref.scope {
 		case "private":
@@ -439,14 +478,20 @@ func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRe
 			if target.write {
 				result.WritableBillIDs = append(result.WritableBillIDs, ref.id)
 			}
+		case "product":
+			products = append(products, target.key)
+			if target.write {
+				result.WritableProductIDs = append(result.WritableProductIDs, ref.id)
+			}
 		}
 	}
 	rows, err := tx.Query(ctx, `SELECT entry_id::text,
- CASE WHEN private_event_id IS NOT NULL THEN 'private' WHEN shared_entry_id IS NOT NULL THEN 'shared' ELSE 'bill' END,
+ CASE WHEN private_event_id IS NOT NULL THEN 'private' WHEN shared_entry_id IS NOT NULL THEN 'shared'
+      WHEN bill_mutation_id IS NOT NULL THEN 'bill' ELSE 'product' END,
  id::text,content_type,byte_size,COALESCE(uploader_id=$3::uuid,false)
  FROM tally_attachments WHERE removed_at IS NULL AND pending_until IS NULL AND (private_event_id=ANY($1::uuid[]) OR shared_entry_id=ANY($2::uuid[])
- OR (vault_id=$4::uuid AND bill_mutation_id=ANY($5::uuid[])))
- ORDER BY created_at,id`, private, shared, r.account, r.vault, bills)
+ OR (vault_id=$4::uuid AND (bill_mutation_id=ANY($5::uuid[]) OR product_mutation_id=ANY($6::uuid[]))))
+ ORDER BY created_at,id`, private, shared, r.account, r.vault, bills, products)
 	if err != nil {
 		return result, err
 	}
@@ -468,8 +513,17 @@ func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRe
 	return result, rows.Err()
 }
 
+// Caller holds the same book lock as inventory writers and activates the
+// replacement in this transaction. Retain the old ID as a retry tombstone.
+func (r *mediaRequest) retireProductPhoto(ctx context.Context, tx pgx.Tx, target mediaTarget) error {
+	_, err := tx.Exec(ctx, `UPDATE tally_attachments SET media=NULL,removed_at=now()
+ WHERE vault_id=$1::uuid AND product_mutation_id=$2::uuid AND removed_at IS NULL AND pending_until IS NULL`,
+		r.vault, target.key)
+	return err
+}
+
 func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget, useStore bool) (any, error) {
-	var private, mutual, bill *string
+	var private, mutual, bill, product *string
 	switch r.target.scope {
 	case "private":
 		private = &target.key
@@ -477,13 +531,16 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget, 
 		mutual = &target.key
 	case "bill":
 		bill = &target.key
+	case "product":
+		product = &target.key
 	default:
 		return nil, errMediaMissing
 	}
 	// Test both the immutable parent and attachment ID even on a byte read.
-	args := []any{r.vault, private, mutual, bill, r.id}
-	const parent = `(private_event_id=$2::uuid OR shared_entry_id=$3::uuid OR (vault_id=$1::uuid AND bill_mutation_id=$4::uuid))`
-	const item = ` WHERE id=$5::uuid AND ` + parent
+	args := []any{r.vault, private, mutual, bill, product, r.id}
+	const parent = `(private_event_id=$2::uuid OR shared_entry_id=$3::uuid OR
+ (vault_id=$1::uuid AND (bill_mutation_id=$4::uuid OR product_mutation_id=$5::uuid)))`
+	const item = ` WHERE id=$6::uuid AND ` + parent
 	switch r.method {
 	case http.MethodGet:
 		err := tx.QueryRow(ctx, `SELECT media,content_type,COALESCE(a.object_key,''),a.byte_size,o.sha256
@@ -496,7 +553,7 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget, 
 		return nil, err
 	case http.MethodDelete:
 		var mine bool
-		err := tx.QueryRow(ctx, `SELECT COALESCE(uploader_id=$6::uuid,false) FROM tally_attachments`+item+
+		err := tx.QueryRow(ctx, `SELECT COALESCE(uploader_id=$7::uuid,false) FROM tally_attachments`+item+
 			` AND removed_at IS NULL FOR UPDATE`, append(args, r.account)...).Scan(&mine)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -514,13 +571,14 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget, 
 		info := infoForAttachment(r.target, r.id, r.contentType, len(r.data), true)
 		// Expired reservations are the only non-tombstone rows that can be
 		// retried with a different object key. DELETE also clears pending_until.
-		if _, err := tx.Exec(ctx, `DELETE FROM tally_attachments`+item+` AND pending_until <= now()`, args...); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM tally_attachments WHERE `+parent+
+			` AND (id=$6::uuid OR product_mutation_id IS NOT NULL) AND pending_until <= now()`, args...); err != nil {
 			return nil, err
 		}
 		var original []byte
 		var contentType string
 		var mine, pending bool
-		err := tx.QueryRow(ctx, `SELECT media,content_type,COALESCE(uploader_id=$6::uuid,false),pending_until IS NOT NULL,
+		err := tx.QueryRow(ctx, `SELECT media,content_type,COALESCE(uploader_id=$7::uuid,false),pending_until IS NOT NULL,
  COALESCE(a.object_key,''),a.byte_size,o.sha256
  FROM tally_attachments a LEFT JOIN media_objects o ON o.object_key=a.object_key AND o.byte_size=a.byte_size`+item,
 			append(args, r.account)...).Scan(&original, &contentType, &mine, &pending, &r.object.Key, &r.object.Size, &r.object.SHA256)
@@ -552,8 +610,13 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget, 
 		if err = tx.QueryRow(ctx, `SELECT
    (SELECT COALESCE(SUM(byte_size),0) FROM tally_attachments WHERE vault_id=$1::uuid AND removed_at IS NULL),
    (SELECT COUNT(*) FROM tally_attachments WHERE `+parent+`
-     AND content_type=ANY($5::text[]) AND removed_at IS NULL)`, r.vault, private, mutual, bill, types).Scan(&used, &count); err != nil {
+     AND content_type=ANY($6::text[]) AND removed_at IS NULL
+     AND (product_mutation_id IS NULL OR pending_until IS NOT NULL))`, r.vault, private, mutual, bill, product, types).Scan(&used, &count); err != nil {
 			return nil, err
+		}
+		if product != nil && count > 0 {
+			// Serialize replacement uploads without holding a lock during PUT.
+			return nil, shared.ErrMediaUnavailable
 		}
 		if used+int64(len(r.data)) > maxBookMedia || count >= limit {
 			return nil, errMediaLimit
@@ -568,11 +631,15 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget, 
 				r.object.Key, r.object.Size, r.object.SHA256); err != nil {
 				return nil, err
 			}
+		} else if product != nil {
+			if err = r.retireProductPhoto(ctx, tx, target); err != nil {
+				return nil, err
+			}
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO tally_attachments(id,vault_id,entry_id,uploader_id,private_event_id,shared_entry_id,bill_mutation_id,content_type,byte_size,media,object_key,pending_until)
-   VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8,$9,$10,$11,
-   CASE WHEN $11::text IS NOT NULL THEN now()+interval '15 minutes' END) ON CONFLICT(id) DO NOTHING`,
-			r.id, r.vault, r.target.id, r.account, private, mutual, bill, r.contentType, len(r.data), inline, key)
+		tag, err := tx.Exec(ctx, `INSERT INTO tally_attachments(id,vault_id,entry_id,uploader_id,private_event_id,shared_entry_id,bill_mutation_id,product_mutation_id,content_type,byte_size,media,object_key,pending_until)
+   VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::uuid,$9,$10,$11,$12,
+   CASE WHEN $12::text IS NOT NULL THEN now()+interval '15 minutes' END) ON CONFLICT(id) DO NOTHING`,
+			r.id, r.vault, r.target.id, r.account, private, mutual, bill, product, r.contentType, len(r.data), inline, key)
 		if err != nil {
 			return nil, err
 		}

@@ -6,6 +6,7 @@ import { unitPrice, priceText, filterStock } from "./inventory-list";
 import { inventoryCopy } from "./inventory-copy";
 import { workspaceCopy } from "./copy";
 import { useInventory } from "./use-inventory";
+import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
 import { GoldLink } from "./WebPro";
 import { Icon } from "./WorkspaceUI";
 import "./Inventory.css";
@@ -82,9 +83,9 @@ export function useStockPicker({
   );
   const choices = useMemo(
     () =>
-      filterStock(inventory.view?.products ?? [], query, "active").sort((a, b) =>
-        a.name.localeCompare(b.name, lang),
-      ),
+      filterStock(inventory.view?.products ?? [], query, "active")
+        .sort((a, b) => a.name.localeCompare(b.name, lang))
+        .slice(0, 100),
     [inventory.view, lang, query],
   );
   const hasLines = drafts.length > 0;
@@ -103,6 +104,16 @@ export function useStockPicker({
         inventory.failed ||
         drafts.some((d) => !items.has(d.id))));
   const canChoose = !!direction && !!vaultID;
+  const photoSession =
+    selecting && canChoose && allowed && !disabled && inventory.view && !inventory.failed
+      ? inventory.session
+      : null;
+  const photos = useProductPhotos(
+    vaultID,
+    photoSession,
+    photoSession ? choices.map((p) => p.id) : [],
+    0,
+  );
   const checkingLink = !!(
     inventory.gold &&
     entryID &&
@@ -309,10 +320,18 @@ export function useStockPicker({
                 onChange={(e) => setQuery(e.target.value)}
               />
               <ul>
-                {choices.slice(0, 100).map((p) => {
+                {choices.map((p) => {
                   const price = direction === "out" ? p.price_minor : p.cost_minor;
                   return (
                     <li key={p.id}>
+                      {photoSession && (
+                        <ProductPhoto
+                          thumbnail
+                          vaultID={vaultID}
+                          session={photoSession}
+                          item={photos.rows?.get(p.id)?.items[0]}
+                        />
+                      )}
                       <button
                         type="button"
                         disabled={disabled || drafts.some((d) => d.id === p.id)}

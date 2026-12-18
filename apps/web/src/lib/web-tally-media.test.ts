@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import { clearWebSession, getWebSession } from "./web-auth";
+import { inventoryChange } from "./web-inventory";
+import { saveInventoryWithPhoto } from "./web-product-photo";
 import {
   deleteTallyMedia,
   fetchTallyMedia,
@@ -101,6 +103,143 @@ test("metadata batches only request the presented tallies and reject unrelated r
     return Response.json(result);
   }) as typeof fetch;
   assert.deepEqual(await fetchTallyMedia(ctx, [entryID]), index);
+});
+
+const productPhoto = {
+  ...item,
+  scope: "product",
+  kind: "image",
+  content_type: "image/jpeg",
+} as const;
+
+test("private product images have scoped metadata, batches of 100 and no bill or PDF access", async () => {
+  const ctx = { ...context(), scope: "product" as const };
+  const ids = [entryID, ...Array.from({ length: 102 }, () => crypto.randomUUID())];
+  const batches: number[] = [];
+  const path = `/v1/vaults/${vaultID}/tally-attachments/`;
+  const voice = { ...item, scope: "product" as const };
+  globalThis.fetch = (async (url, init) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("Authorization"), "Bearer " + ctx.session!.session_jwt);
+    assert.equal(init?.cache, "no-store");
+    if (init?.method === "POST") {
+      assert.ok(String(url).endsWith(path + "query"));
+      const body = JSON.parse(String(init.body));
+      assert.deepEqual(body, { product_ids: body.product_ids, shared_ids: [], private_ids: [] });
+      batches.push(body.product_ids.length);
+      return Response.json({
+        attachments: [
+          productPhoto,
+          item,
+          voice,
+          { ...productPhoto, entry_id: crypto.randomUUID() },
+        ],
+        writable_product_ids: [entryID],
+        writable_private_ids: ids,
+        supports_pdf: true,
+      });
+    }
+    assert.ok(String(url).endsWith(path + `product/${entryID}/${productPhoto.id}`));
+    return new Response(new Blob(["JPEG"], { type: "image/jpeg" }));
+  }) as typeof fetch;
+  const rows = await fetchTallyMedia(ctx, ids);
+  assert.deepEqual(batches, [100, 3]);
+  assert.equal(rows.size, ids.length);
+  assert.deepEqual(rows.get(entryID), {
+    items: [productPhoto],
+    writable: true,
+    supportsPdf: false,
+  });
+  assert.deepEqual(rows.get(ids[1]), { items: [], writable: false, supportsPdf: false });
+  assert.equal((await readTallyMedia(ctx, productPhoto)).type, "image/jpeg");
+  await assert.rejects(fetchTallyMedia(ctx, ids, true));
+  await assert.rejects(readTallyMedia(ctx, voice));
+  await assert.rejects(deleteTallyMedia(ctx, voice));
+  await assert.rejects(uploadTallyMedia(ctx, entryID, draft));
+  await assert.rejects(uploadTallyMedia(ctx, entryID, await preparePdf(pdfFile())));
+  assert.deepEqual(batches, [100, 3]);
+});
+
+test("an interrupted product photo upload retries the same file without creating another product", async () => {
+  const ctx = { ...context(), session: getWebSession()! };
+  const change = inventoryChange(
+    {
+      kind: "product",
+      name: "Test catalogue item",
+      unit: "kg",
+      sku: "",
+      category: "",
+      currency: "AFN",
+      price_minor: 1200,
+      cost_minor: 1000,
+      opening_milli: 4000,
+      low_milli: 0,
+      archived: false,
+    },
+    entryID,
+    0,
+  );
+  const upload = {
+    id: productPhoto.id,
+    kind: "image" as const,
+    file: new Blob(["JPEG"], { type: "image/jpeg" }),
+  };
+  const submission = { change, photo: { previousId: null, draft: upload } };
+  let existing: MediaItem | undefined;
+  let writable = true;
+  let productWrites = 0;
+  const photoWrites: string[] = [];
+  globalThis.fetch = (async (url, init) => {
+    const path = String(url);
+    if (path.endsWith("/inventory/product/" + entryID)) {
+      productWrites++;
+      assert.equal(init?.method, "PUT");
+      return Response.json({ ...change, revision: 1 });
+    }
+    if (init?.method === "POST") {
+      return Response.json({
+        attachments: existing ? [existing] : [],
+        writable_product_ids: writable ? [entryID] : [],
+      });
+    }
+    const id = path.split("/").at(-1)!;
+    assert.ok(path.endsWith(`/tally-attachments/product/${entryID}/${id}`));
+    photoWrites.push(init!.method + ":" + id);
+    if (init?.method === "DELETE") {
+      assert.equal(id, existing?.id);
+      existing = undefined;
+      return new Response(null, { status: 204 });
+    }
+    assert.equal(new Headers(init?.headers).get("Content-Type"), "image/jpeg");
+    assert.equal(await (init!.body as Blob).text(), "JPEG");
+    if (photoWrites.length === 1) return new Response("", { status: 503 });
+    existing = { ...productPhoto, id };
+    return Response.json(existing);
+  }) as typeof fetch;
+  const first = await saveInventoryWithPhoto(ctx, submission);
+  assert.ok(first.photoError);
+  const confirmed = first.record;
+  const retry = { ...submission, confirmed };
+  assert.equal((await saveInventoryWithPhoto(ctx, retry)).photoError, undefined);
+  assert.equal((await saveInventoryWithPhoto(ctx, retry)).photoError, undefined);
+  const replacement = { ...upload, id: crypto.randomUUID() };
+  const replace = { ...retry, photo: { previousId: upload.id, draft: replacement } };
+  writable = false;
+  assert.ok((await saveInventoryWithPhoto(ctx, replace)).photoError);
+  writable = true;
+  assert.equal((await saveInventoryWithPhoto(ctx, replace)).photoError, undefined);
+  const remove = { ...retry, photo: { previousId: replacement.id, draft: null } };
+  const staleRemoval = { ...retry, photo: { previousId: upload.id, draft: null } };
+  assert.ok((await saveInventoryWithPhoto(ctx, staleRemoval)).photoError);
+  assert.equal((await saveInventoryWithPhoto(ctx, remove)).photoError, undefined);
+  assert.equal((await saveInventoryWithPhoto(ctx, remove)).photoError, undefined);
+  assert.equal(productWrites, 1);
+  assert.deepEqual(photoWrites, [
+    "PUT:" + upload.id,
+    "PUT:" + upload.id,
+    "PUT:" + replacement.id,
+    "DELETE:" + replacement.id,
+  ]);
 });
 
 test("complete bill review reads up to 1000 entries per batch and preserves the legacy small query", async () => {

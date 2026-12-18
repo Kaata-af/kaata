@@ -314,6 +314,7 @@ function productEditor() {
     "./CurrencySelector": { CurrencySelector: "Currency" },
     "./FormField": { FormField: "Field" },
     "./ProductBarcodeScanner": { ProductBarcodeScanner: "Scanner" },
+    "./ProductPhoto": { useProductPhotoEditor: () => ({ busy: false }) },
     "./PageSheet": { SheetScrollView: "ScrollView", SheetKeyboardAvoidingView: "Keyboard" },
     "./ProtectedModal": { ProtectedModal: "Modal" },
     "./SettingsScreen": { ScreenHeader: "Header" },

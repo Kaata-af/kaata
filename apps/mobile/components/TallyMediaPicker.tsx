@@ -46,7 +46,7 @@ function copy(en: string, fa: string, ps: string) {
   return getLocale() === "fa" ? fa : getLocale() === "ps" ? ps : en;
 }
 
-function failure(reason: CaptureFailure | "play") {
+export function mediaFailure(reason: CaptureFailure | "play") {
   switch (reason) {
     case "update":
       return copy(
@@ -363,7 +363,7 @@ function VoicePreview({ uri }: { uri: string }) {
         </Text>
       ) : (
         <Text style={[s.label, textDir(rtl), failed && s.error]}>
-          {failed ? failure("play") : label}
+          {failed ? mediaFailure("play") : label}
         </Text>
       )}
     </Pressable>
@@ -447,7 +447,7 @@ function ReceiptImage({ uri, label }: { uri: string; label: string }) {
   );
 }
 
-function PhotoPreview({ uri }: { uri: string }) {
+export function PhotoPreview({ uri }: { uri: string }) {
   const rtl = useIsRTL();
   const [open, setOpen] = useState(false);
   const label = copy("View photo", "دیدن عکس", "عکس وګورئ");
@@ -609,6 +609,7 @@ type FileSource = "camera" | "library" | "pdf";
 export function useMediaFilePicker(
   props: Pick<PickerProps, "drafts" | "onChange" | "onBusyChange">,
   key?: string,
+  imageSize?: number,
 ) {
   const latest = useRef({ props, key });
   latest.current = { props, key };
@@ -639,7 +640,7 @@ export function useMediaFilePicker(
       const result =
         kind === "pdf"
           ? await pickPdf(current)
-          : await photos(kind === "camera", remaining, current);
+          : await photos(kind === "camera", remaining, current, imageSize);
       if (typeof result === "string") {
         if (current()) setError(result);
       } else if (!current()) {
@@ -810,7 +811,7 @@ function MediaControls(props: PickerProps & { filePicker: FilePicker }) {
       {error && (
         <View style={[s.row, rowDir(rtl)]}>
           <Text accessibilityRole="alert" style={[s.error, textDir(rtl)]}>
-            {failure(error)}
+            {mediaFailure(error)}
           </Text>
           {(error === "camera" || error === "microphone") && (
             <Action

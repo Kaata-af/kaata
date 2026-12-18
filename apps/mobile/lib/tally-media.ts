@@ -18,7 +18,7 @@ export type MediaDraft = {
   uri: string;
   content_type: "image/jpeg" | "audio/mp4" | "audio/webm" | "application/pdf";
 };
-export type MediaTarget = { entry_id: string; scope: "private" | "shared" | "bill" };
+export type MediaTarget = { entry_id: string; scope: "private" | "shared" | "bill" | "product" };
 export type MediaItem = Omit<MediaDraft, "uri"> &
   MediaTarget & {
     byte_size: number;
@@ -31,6 +31,7 @@ export type MediaCatalog = {
   writable_private_ids: string[];
   writable_shared_ids: string[];
   writable_bill_ids?: string[];
+  writable_product_ids?: string[];
 };
 export type PreparedMedia = (
   tx: SQLiteTx,
@@ -105,6 +106,28 @@ export async function prepareBillMedia(
   return async (tx: SQLiteTx, vaultId: string, id: string, mutation: string) => {
     if (!uuid.test(mutation)) throw new MediaError(400);
     await save(tx, vaultId, id, "bill", mutation);
+  };
+}
+
+// A new photo supersedes a queued draft only when its product write commits.
+// bill_mutation is the existing outbox gate for an unacknowledged parent.
+export async function prepareProductPhoto(
+  draft: MediaDraft,
+  session: SessionSnapshot,
+  vault: string,
+) {
+  if (draft.kind !== "image" || draft.content_type !== "image/jpeg") throw new MediaError(415);
+  if (!session.accountId) throw new MediaError(403);
+  const save = await prepareMedia([draft], session, vault);
+  return async (tx: SQLiteTx, vaultId: string, id: string, mutation: string) => {
+    if (!uuid.test(mutation)) throw new MediaError(400);
+    await tx.runAsync(
+      `DELETE FROM tally_media_outbox WHERE vault_id=? AND scope='product' AND entry_id=? AND ${owned}`,
+      vaultId,
+      id,
+      ...principal(session),
+    );
+    await save(tx, vaultId, id, "product", mutation);
   };
 }
 
@@ -201,15 +224,19 @@ export async function queryTallyMedia(
 ): Promise<MediaCatalog> {
   const private_ids: string[] = [],
     shared_ids: string[] = [],
+    product_ids: string[] = [],
     bill_ids: string[] = [];
   for (const row of targets) {
     if (!uuid.test(row.entry_id)) continue;
-    if (row.scope === "bill") {
+    if (row.scope === "product") {
+      if (purpose === "bill") throw new MediaError(400);
+      product_ids.push(row.entry_id);
+    } else if (row.scope === "bill") {
       if (purpose === "bill") throw new MediaError(400);
       bill_ids.push(row.entry_id);
     } else (row.scope === "shared" ? shared_ids : private_ids).push(row.entry_id);
   }
-  const count = private_ids.length + shared_ids.length + bill_ids.length;
+  const count = private_ids.length + shared_ids.length + bill_ids.length + product_ids.length;
   if (count > (purpose === "bill" ? BILL_MEDIA_BATCH : 100)) throw new MediaError(400);
   if (!count) return { attachments: [], writable_private_ids: [], writable_shared_ids: [] };
   const catalog = await request<MediaCatalog>(
@@ -224,6 +251,7 @@ export async function queryTallyMedia(
         private_ids,
         shared_ids,
         ...(bill_ids.length && { bill_ids }),
+        ...(product_ids.length && { product_ids }),
         ...(count > 100 && { bill_review: true }),
       }),
     },
@@ -233,7 +261,8 @@ export async function queryTallyMedia(
     !Array.isArray(catalog.attachments) ||
     !Array.isArray(catalog.writable_private_ids) ||
     !Array.isArray(catalog.writable_shared_ids) ||
-    (bill_ids.length > 0 && !Array.isArray(catalog.writable_bill_ids))
+    (bill_ids.length > 0 && !Array.isArray(catalog.writable_bill_ids)) ||
+    (product_ids.length > 0 && !Array.isArray(catalog.writable_product_ids))
   )
     throw new MediaError(502);
   const keys = new Set(targets.map(mediaTargetKey));
@@ -241,6 +270,7 @@ export async function queryTallyMedia(
     (item) =>
       uuid.test(item.id) &&
       keys.has(mediaTargetKey(item)) &&
+      (item.scope !== "product" || item.kind === "image") &&
       validKind(item) &&
       Number.isInteger(item.byte_size) &&
       item.byte_size > 0 &&
@@ -257,6 +287,7 @@ export async function queryTallyMedia(
 }
 
 export function canAddMedia(catalog: MediaCatalog, target: MediaTarget) {
+  if (target.scope === "product") return !!catalog.writable_product_ids?.includes(target.entry_id);
   if (target.scope === "bill") return !!catalog.writable_bill_ids?.includes(target.entry_id);
   return (
     target.scope === "private" ? catalog.writable_private_ids : catalog.writable_shared_ids
@@ -410,7 +441,8 @@ async function drain() {
   // so it can still accept ordinary tally photos and recordings.
   const byBook = new Map<string, Pending[]>();
   for (const item of pending) {
-    const key = item.vault_id + (item.scope === "bill" ? ":bill" : "");
+    const key =
+      item.vault_id + (item.scope === "bill" || item.scope === "product" ? ":" + item.scope : "");
     const list = byBook.get(key) ?? [];
     list.push(item);
     byBook.set(key, list);

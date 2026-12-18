@@ -78,11 +78,11 @@ export async function microphone(): Promise<Audio | CaptureFailure> {
   return (await audio.requestRecordingPermissionsAsync()).granted ? audio : "microphone";
 }
 
-async function jpeg(source: string): Promise<MediaDraft> {
+async function jpeg(source: string, sizeLimit: number): Promise<MediaDraft> {
   const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
   // Downsample at decode time, then re-encode the pixels into a new JPEG.
   // Never send a picker URI, a source filename or the original EXIF data.
-  const context = ImageManipulator.manipulate(source, { maxWidth: 2048, maxHeight: 2048 });
+  const context = ImageManipulator.manipulate(source, { maxWidth: sizeLimit, maxHeight: sizeLimit });
   try {
     const image = await context.renderAsync();
     try {
@@ -106,6 +106,7 @@ export async function photos(
   camera: boolean,
   remaining: number,
   current: () => boolean,
+  sizeLimit = 2048,
 ): Promise<MediaDraft[] | CaptureFailure> {
   if (!captureAvailable()) return "update";
   const picker = await import("expo-image-picker");
@@ -127,7 +128,7 @@ export async function photos(
     if (result.assets.length > remaining) throw new Error("too many photos");
     for (const asset of result.assets) {
       if (!current()) break;
-      drafts.push(await jpeg(asset.uri));
+      drafts.push(await jpeg(asset.uri, sizeLimit));
     }
     return drafts;
   } catch (error) {

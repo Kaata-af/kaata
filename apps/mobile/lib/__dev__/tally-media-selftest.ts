@@ -52,6 +52,20 @@ async function main() {
   );
   const pdfItem = { ...pdf, ...target, byte_size: pdfBytes.length, can_delete: true };
   const bill = { ...target, scope: "bill" };
+  const product = { ...target, scope: "product" };
+  const productImage = (id: string) => ({
+    ...product,
+    id,
+    kind: "image",
+    content_type: "image/jpeg",
+    byte_size: bytes.length,
+    can_delete: true,
+  });
+  let productServer = false;
+  let productWritable = false;
+  let productQueries = 0;
+  let productImageId: string | undefined;
+  const productUploads: string[] = [];
   let billsAllowed = true;
   let billWritable = false;
   let billUploads = 0;
@@ -106,6 +120,27 @@ async function main() {
         const root = "https://fixture.invalid/v1/vaults/" + vault + "/tally-attachments/";
         assert.ok(url.startsWith(root));
         if (init.method === "POST") {
+          if (JSON.parse(init.body).product_ids) {
+            productQueries++;
+            assert.equal(url, root + "query?include_pdf=true");
+            assert.deepEqual(JSON.parse(init.body), {
+              private_ids: [],
+              shared_ids: [],
+              product_ids: [entry],
+            });
+            return Response.json({
+              attachments: [
+                ...(productImageId ? [productImage(productImageId)] : []),
+                // Never mistake a receipt or a different scope's image for a product photo.
+                { ...pdfItem, ...product },
+                { ...productImage(photo.id), ...target },
+              ],
+              writable_private_ids: [entry],
+              writable_shared_ids: [],
+              writable_bill_ids: [entry],
+              ...(productServer && { writable_product_ids: productWritable ? [entry] : [] }),
+            });
+          }
           if (JSON.parse(init.body).bill_ids) {
             billQueries++;
             assert.equal(url, root + "query?include_pdf=true");
@@ -157,6 +192,24 @@ async function main() {
             writable_shared_ids: [],
           });
         }
+        const productPath = root + "product/" + entry + "/";
+        if (url.startsWith(productPath)) {
+          const id = url.slice(productPath.length);
+          if (init.method === "PUT") {
+            productUploads.push(id);
+            assert.ok(productWritable);
+            assert.equal(init.headers["Content-Type"], "image/jpeg");
+            assert.deepEqual(new Uint8Array(init.body), bytes);
+            productImageId = id;
+            if (productUploads.length === 1) throw new Error("lost product upload reply");
+            return Response.json(productImage(id));
+          }
+          assert.equal(id, productImageId);
+          if (!init.method) return new Response(bytes);
+          assert.equal(init.method, "DELETE");
+          productImageId = undefined;
+          return new Response(null, { status: 204 });
+        }
         if (url === root + "bill/" + entry + "/" + pdf.id) {
           if (!init.method) return new Response(pdfBytes);
           assert.equal(init.method, "PUT");
@@ -175,7 +228,9 @@ async function main() {
         }
         assert.equal(url, root + "private/" + entry + "/" + photo.id);
         if (!init.method)
-          return storedPhoto ? new Response(storedPhoto.slice()) : new Response(null, { status: 503 });
+          return storedPhoto
+            ? new Response(storedPhoto.slice())
+            : new Response(null, { status: 503 });
         assert.equal(init.method, "PUT");
         assert.equal(init.headers["Content-Type"], "image/jpeg");
         assert.deepEqual(
@@ -299,8 +354,68 @@ async function main() {
     assert.equal(fetched.attachments[0].scope, "bill");
     const opened = await api.previewTallyMedia(session, vault, fetched.attachments[0]);
     assert.equal(opened.kind, "pdf");
+
+    const draft = { ...photo, id: randomUUID() };
+    const replacement = { ...photo, id: randomUUID() };
+    await assert.rejects(api.prepareProductPhoto(pdf, session, vault), { status: 415 });
+    await assert.rejects(api.prepareProductPhoto(draft, { ...session, accountId: null }, vault));
+    const queuePhoto = await api.prepareProductPhoto(draft, session, vault);
+    const replacePhoto = await api.prepareProductPhoto(replacement, session, vault);
+    await assert.rejects(queuePhoto(db, vault, entry, "invalid"));
+    await assert.rejects(queuePhoto(db, randomUUID(), entry, mutation));
+    await queuePhoto(db, vault, entry, mutation);
+    sql.exec("BEGIN");
+    await replacePhoto(db, vault, entry, randomUUID());
+    assert.equal(count(), 1, "the new product image supersedes the queued draft");
+    sql.exec("ROLLBACK");
+    billsAllowed = false;
+    const [pendingImage] = await api.queuedTallyMedia(session, vault, [product]);
+    assert.equal(pendingImage.id, draft.id, "a failed product edit retains its original photo");
+    assert.equal(pendingImage.local, "waiting");
+    assert.deepEqual(await api.queuedTallyMedia(session, vault, [target]), []);
+    assert.match((await api.previewTallyMedia(session, vault, pendingImage)).uri, /\.jpg$/);
+    assert.deepEqual(preview, bytes);
+    await assert.rejects(api.queryTallyMedia(session, vault, [product], "bill"), { status: 400 });
+    await assert.rejects(api.queryTallyMedia(session, vault, Array(101).fill(product)), {
+      status: 400,
+    });
+    await api.flushTallyMedia();
+    assert.equal(productQueries, 0, "do not send product ids before inventory sync");
+    sql.prepare("UPDATE tally_media_outbox SET bill_mutation=NULL WHERE id=?").run(draft.id);
+    const productCatalog = () => api.queryTallyMedia(session, vault, [product]);
+    await assert.rejects(productCatalog(), { status: 502 });
+    productServer = true;
+    await api.retryTallyMedia(session, vault, product);
+    assert.equal(
+      productUploads.length,
+      0,
+      "tally and bill grants cannot authorize product uploads",
+    );
+    productWritable = true;
+    await api.retryTallyMedia(session, vault, product);
+    assert.equal(productImageId, draft.id);
+    assert.equal(count(), 1, "an uncertain upload keeps its local copy");
+    await api.retryTallyMedia(session, vault, product);
+    assert.deepEqual(productUploads, [draft.id], "verify remote bytes before retrying a PUT");
+    assert.equal(count(), 0);
+    await replacePhoto(db, vault, entry, randomUUID());
+    assert.deepEqual((await productCatalog()).attachments, [productImage(draft.id)]);
+    sql.prepare("UPDATE tally_media_outbox SET bill_mutation=NULL WHERE id=?").run(replacement.id);
+    await api.flushTallyMedia();
+    assert.deepEqual(productUploads, [draft.id, replacement.id]);
+    assert.equal(count(), 0);
+    const { attachments } = await productCatalog();
+    assert.deepEqual(attachments, [productImage(replacement.id)]);
+    preview = undefined;
+    await api.previewTallyMedia(session, vault, attachments[0]);
+    assert.deepEqual(preview, bytes);
+    await assert.rejects(
+      api.removeTallyMedia(session, vault, { ...attachments[0], can_delete: false }),
+    );
+    await api.removeTallyMedia(session, vault, attachments[0]);
+    assert.deepEqual((await productCatalog()).attachments, []);
     console.log(
-      "PASS attachment scope, PDF privacy and previews, upload bytes, deferred and duplicate saves, shared refusal and cancellation",
+      "PASS attachment scope, PDF privacy and previews, upload bytes, deferred and duplicate saves, shared refusal, cancellation and product photo lifecycle",
     );
   } finally {
     sql.close();

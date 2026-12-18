@@ -57,6 +57,7 @@ const SHARED_TAB_BINDINGS_SCHEMA = "055_shared_tab_bindings";
 const TALLY_MEDIA_SCHEMA = "056_tally_media_outbox";
 const TALLY_PDF_SCHEMA = "062_tally_pdf";
 const BILL_ATTACHMENTS_SCHEMA = "063_bill_attachments";
+const PRODUCT_PHOTOS_SCHEMA = "064_product_photos";
 const TRANSACTION_SCHEMA = "057_book_transactions";
 const INVENTORY_SCHEMA = "058_book_inventory";
 const TRANSFER_SCHEMA = "059_customer_transfers";
@@ -381,6 +382,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasCash = migrations.some((row) => row.name === CASH_SCHEMA);
   const hasPdf = migrations.some((row) => row.name === TALLY_PDF_SCHEMA);
   const hasBillAttachments = migrations.some((row) => row.name === BILL_ATTACHMENTS_SCHEMA);
+  const hasProductPhotos = migrations.some((row) => row.name === PRODUCT_PHOTOS_SCHEMA);
   const expectedMigrations =
     51 +
     [
@@ -396,6 +398,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasCash,
       hasPdf,
       hasBillAttachments,
+      hasProductPhotos,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -411,6 +414,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasCash && !hasReceipts) ||
     (hasPdf && !hasCash) ||
     (hasBillAttachments && !hasPdf) ||
+    (hasProductPhotos && !hasBillAttachments) ||
     names.has("book_cashbook") !== hasCash ||
     names.has("book_inventory") !== hasInventory ||
     names.has("book_transactions") !== hasTransactions ||
@@ -496,7 +500,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasReceipts || name !== RECEIPT_SCHEMA)
           .filter((name) => hasCash || name !== CASH_SCHEMA)
           .filter((name) => hasPdf || name !== TALLY_PDF_SCHEMA)
-          .filter((name) => hasBillAttachments || name !== BILL_ATTACHMENTS_SCHEMA),
+          .filter((name) => hasBillAttachments || name !== BILL_ATTACHMENTS_SCHEMA)
+          .filter((name) => hasProductPhotos || name !== PRODUCT_PHOTOS_SCHEMA),
       )
     )
       fail("unsupported");
@@ -514,6 +519,12 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       const prior = known.find((r) => r.name === item.name && r.type === item.type);
       if (!prior) fail("unsupported");
       let expectedSQL = normalizedSQL(prior.sql);
+      if (item.name === "tally_media_outbox" && !hasProductPhotos) {
+        expectedSQL = expectedSQL.replace(
+          normalizedSQL("CHECK(scope IN ('private','shared','bill','product'))"),
+          normalizedSQL("CHECK(scope IN ('private','shared','bill'))"),
+        );
+      }
       if (item.name === "tally_media_outbox" && !hasBillAttachments) {
         expectedSQL = expectedSQL.replace(
           normalizedSQL("CHECK(scope IN ('private','shared','bill'))"),
