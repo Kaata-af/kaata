@@ -59,6 +59,7 @@ async function main() {
   let pdfServer = false;
   let pdfUploads = 0;
   let preview: Uint8Array | undefined;
+  let storedPhoto: Uint8Array | undefined;
   let writable = false,
     limited = false,
     confirmed = false,
@@ -172,8 +173,10 @@ async function main() {
           pdfUploads++;
           return Response.json(pdfItem);
         }
-        assert.equal(init.method, "PUT");
         assert.equal(url, root + "private/" + entry + "/" + photo.id);
+        if (!init.method)
+          return storedPhoto ? new Response(storedPhoto.slice()) : new Response(null, { status: 503 });
+        assert.equal(init.method, "PUT");
         assert.equal(init.headers["Content-Type"], "image/jpeg");
         assert.deepEqual(
           new Uint8Array(init.body),
@@ -211,6 +214,13 @@ async function main() {
     await api.retryTallyMedia(session, vault, target);
     assert.equal(count(), 1);
     assert.equal(uploads, 1);
+    await api.retryTallyMedia(session, vault, target);
+    assert.equal(count(), 1, "a catalog row cannot confirm a missing object");
+    storedPhoto = bytes.slice();
+    storedPhoto[storedPhoto.length - 1] ^= 1;
+    await api.retryTallyMedia(session, vault, target);
+    assert.equal(count(), 1, "keep the only copy if the remote bytes differ");
+    storedPhoto = bytes;
     await api.retryTallyMedia(session, vault, target);
     assert.equal(uploads, 1, "a lost reply cannot duplicate the upload");
     assert.equal(count(), 0);

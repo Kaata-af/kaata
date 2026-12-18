@@ -345,7 +345,12 @@ async function upload(
     },
     (r) => r.json(),
   );
-  if (saved.id !== item.id || mediaTargetKey(saved) !== mediaTargetKey(item))
+  if (
+    saved.id !== item.id ||
+    mediaTargetKey(saved) !== mediaTargetKey(item) ||
+    saved.content_type !== item.content_type ||
+    saved.byte_size !== bytes.length
+  )
     throw new MediaError(502);
 }
 
@@ -423,11 +428,27 @@ async function drain() {
     for (const item of rows) {
       try {
         if (!catalog || isLimitedVault(vault)) throw new MediaError(404);
-        if (
-          !catalog.attachments.some(
-            (file) => file.id === item.id && mediaTargetKey(file) === mediaTargetKey(item),
-          )
-        ) {
+        const existing = catalog.attachments.find(
+          (file) => file.id === item.id && mediaTargetKey(file) === mediaTargetKey(item),
+        );
+        if (existing) {
+          // A PUT reply may have been lost. Metadata alone cannot prove that
+          // the object is readable or that it's safe to drop our local copy.
+          if (existing.content_type !== item.content_type || existing.byte_size !== item.byte_size)
+            throw new MediaError(409);
+          const stored = await request(
+            session,
+            vault,
+            path(item, item.id),
+            {},
+            async (r) => new Uint8Array(await r.arrayBuffer()),
+          );
+          const local = await localBytes(session, vault, item);
+          if (stored.length !== local.length) throw new MediaError(502);
+          for (let i = 0; i < local.length; i++) {
+            if (stored[i] !== local[i]) throw new MediaError(502);
+          }
+        } else {
           if (!canAddMedia(catalog, item)) throw new MediaError(404);
           // Leave a PDF queued when talking to a pre-PDF server. Never send
           // document bytes to a server that hasn't advertised support.
