@@ -79,6 +79,7 @@ type mediaRequest struct {
 	contentType            string
 	data                   []byte
 	object                 shared.MediaObject
+	verifyRetry            bool
 	changed                bool
 }
 
@@ -242,10 +243,12 @@ func (s *Service) tallyMedia(ctx context.Context, req *mediaRequest) (any, error
 	}
 	// No book, membership or account lock is held across network I/O.
 	if req.object.Key != "" {
-		switch req.method {
-		case http.MethodGet:
+		switch {
+		case req.method == http.MethodGet || req.verifyRetry:
+			// A retry can release the client's last local copy. Verify the
+			// stored bytes even when the incoming hash matches PostgreSQL.
 			req.data, err = req.object.Read(ctx, s.media)
-		case http.MethodPut:
+		case req.method == http.MethodPut:
 			target, err = s.uploadMedia(ctx, req, target)
 			req.changed = err == nil
 		}
@@ -514,20 +517,22 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget, 
 		if _, err := tx.Exec(ctx, `DELETE FROM tally_attachments`+item+` AND pending_until <= now()`, args...); err != nil {
 			return nil, err
 		}
-		var original, digest []byte
+		var original []byte
 		var contentType string
 		var mine, pending bool
-		err := tx.QueryRow(ctx, `SELECT media,content_type,COALESCE(uploader_id=$6::uuid,false),pending_until IS NOT NULL,o.sha256
+		err := tx.QueryRow(ctx, `SELECT media,content_type,COALESCE(uploader_id=$6::uuid,false),pending_until IS NOT NULL,
+ COALESCE(a.object_key,''),a.byte_size,o.sha256
  FROM tally_attachments a LEFT JOIN media_objects o ON o.object_key=a.object_key AND o.byte_size=a.byte_size`+item,
-			append(args, r.account)...).Scan(&original, &contentType, &mine, &pending, &digest)
+			append(args, r.account)...).Scan(&original, &contentType, &mine, &pending, &r.object.Key, &r.object.Size, &r.object.SHA256)
 		if err == nil {
 			sum := sha256.Sum256(r.data)
-			if !mine || contentType != r.contentType || !(bytes.Equal(original, r.data) || bytes.Equal(digest, sum[:])) {
+			if !mine || contentType != r.contentType || !(bytes.Equal(original, r.data) || bytes.Equal(r.object.SHA256, sum[:])) {
 				return nil, errMediaConflict
 			}
-			if pending || (digest != nil && !useStore) {
+			if pending {
 				return nil, shared.ErrMediaUnavailable
 			}
+			r.verifyRetry = r.object.Key != ""
 			return info, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {

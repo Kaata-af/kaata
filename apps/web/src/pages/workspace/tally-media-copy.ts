@@ -1,6 +1,9 @@
 const en = {
   attachments: "Attachments",
-  upgrade: "Add photos and voice notes with Kaata Gold",
+  upgrade: "Add photos, PDFs and voice notes with Kaata Gold",
+  downloadPdf: "Download PDF",
+  pdfError: "Choose a valid PDF up to 4 MB.",
+  confirmRemove: "Remove this attachment?",
   proRequired: "This upload needs an active Gold membership. Your files are still in this draft.",
   newTab: "Opens in a new tab",
   checking: "Checking access to attachments…",
@@ -25,14 +28,17 @@ const en = {
   removeError: "Couldn’t remove this attachment. Try again.",
   uploadError: "Some files didn’t upload. Retry or close to keep only the files already saved.",
   savedPartial: "Tally saved. Retry the remaining attachments or close to skip them.",
-  limit: "Up to 4 photos and one 2-minute voice note.",
+  limit: "Up to 4 photos, one PDF and one 2-minute voice note.",
   blocked: "These attachments couldn’t be saved. Check your permissions and file limits.",
 };
 
 type MediaCopy = { [K in keyof typeof en]: string };
 const fa: MediaCopy = {
   attachments: "پیوست‌ها",
-  upgrade: "با کاتا گولد عکس و پیام صوتی اضافه کنید",
+  upgrade: "با کاتا گولد عکس، PDF و پیام صوتی اضافه کنید",
+  downloadPdf: "دانلود PDF",
+  pdfError: "یک فایل PDF معتبر تا ۴ مگابایت انتخاب کنید.",
+  confirmRemove: "این پیوست حذف شود؟",
   proRequired: "برای بارگذاری به اشتراک فعال گولد نیاز دارید. فایل‌ها هنوز در این پیش‌نویس است.",
   newTab: "در زبانۀ جدید باز می‌شود",
   checking: "دسترسی به پیوست‌ها بررسی می‌شود…",
@@ -59,13 +65,16 @@ const fa: MediaCopy = {
     "بعضی فایل‌ها بارگذاری نشدند. دوباره تلاش کنید یا برای نگه داشتن فایل‌های ذخیره‌شده این پنجره را ببندید.",
   savedPartial:
     "ثبت ذخیره شد. برای پیوست‌های باقی‌مانده دوباره تلاش کنید یا از آن‌ها بگذرید و پنجره را ببندید.",
-  limit: "تا ۴ عکس و یک پیام صوتی ۲ دقیقه‌ای.",
+  limit: "تا ۴ عکس، یک PDF و یک پیام صوتی ۲ دقیقه‌ای.",
   blocked: "پیوست‌ها ذخیره نشدند. دسترسی و محدودیت فایل‌ها را بررسی کنید.",
 };
 
 const ps: MediaCopy = {
   attachments: "ضمیمې",
-  upgrade: "په کاټه ګولډ کې انځورونه او غږیز پیغامونه زیات کړئ",
+  upgrade: "په کاټه ګولډ کې انځورونه، PDF او غږیز پیغامونه زیات کړئ",
+  downloadPdf: "PDF ښکته کړئ",
+  pdfError: "تر ۴ مېګابایټو پورې سم PDF فایل وټاکئ.",
+  confirmRemove: "دا ضمیمه لرې کړئ؟",
   proRequired:
     "د پورته کولو لپاره د ګولډ فعال ګډون ته اړتیا ده. فایلونه مو لا هم په دې مسوده کې دي.",
   newTab: "په نوې پاڼه کې پرانیستل کېږي",
@@ -91,7 +100,7 @@ const ps: MediaCopy = {
   uploadError:
     "ځینې فایلونه پورته نشول. بیا هڅه وکړئ یا د ساتل شویو فایلونو د پاتې کېدو لپاره دا کړکۍ وتړئ.",
   savedPartial: "ثبت وساتل شو. د پاتې ضمیمو لپاره بیا هڅه وکړئ یا یې پرېږدئ او کړکۍ وتړئ.",
-  limit: "تر ۴ انځورونو او یو ۲ دقیقې غږیز پیغام پورې.",
+  limit: "تر ۴ انځورونو، یو PDF او یو ۲ دقیقې غږیز پیغام پورې.",
   blocked: "ضمیمې ونه ساتل شوې. خپلې اجازې او د فایلونو محدودیتونه وګورئ.",
 };
 

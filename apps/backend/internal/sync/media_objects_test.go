@@ -149,10 +149,11 @@ func TestMediaObjectLifecycle(t *testing.T) {
 	if store.puts != 1 || !bytes.Equal(hash, sum[:]) || !strings.HasPrefix(key, "v1/") || strings.Contains(key, file) {
 		t.Fatal("retry duplicated bytes or invalid metadata")
 	}
+	reads := store.gets
 	outsider := f.seedAccount(t, "outsider@example.test")
 	do(403, "GET", outsider, book, path, "application/pdf", nil)
 	do(404, "GET", owner, book, "private/"+id+"/"+file, "application/pdf", nil)
-	if store.gets != 0 {
+	if store.gets != reads {
 		t.Fatal("unauthorized object read")
 	}
 	if !bytes.Equal(do(200, "GET", owner, book, path, "application/pdf", nil), pdf) {
@@ -160,11 +161,18 @@ func TestMediaObjectLifecycle(t *testing.T) {
 	}
 	for _, broken := range [][]byte{nil, pdf[:len(pdf)-1], other, append(bytes.Clone(pdf), 1)} {
 		store.files[key] = broken
+		// A successful retry tells the client it can discard its local file.
+		// The database hash alone cannot prove the bucket still has it.
+		do(503, "PUT", owner, book, path, "application/pdf", pdf)
 		if raw := do(503, "GET", owner, book, path, "application/pdf", nil); bytes.Contains(raw, []byte(key)) || bytes.Contains(raw, []byte("%PDF")) {
 			t.Fatal("bad bytes or object key returned to client")
 		}
 	}
 	store.files[key] = pdf
+	do(200, "PUT", owner, book, path, "application/pdf", pdf)
+	if store.puts != 1 {
+		t.Fatal("retry rewrote an immutable object")
+	}
 	f.svc.SetMediaStore(nil)
 	do(503, "GET", owner, book, path, "application/pdf", nil)
 	do(200, "GET", owner, book, legacy, "image/jpeg", nil)

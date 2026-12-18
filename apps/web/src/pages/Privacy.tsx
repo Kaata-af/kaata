@@ -207,8 +207,9 @@ export function Privacy() {
           <p>
             When you create a bill link, Kaata saves a dated copy of the customer’s name, balance,
             entries and entry notes, along with your shop name. You can leave photos and voice notes
-            out before creating the link. Anyone with the link can see the bill and open any included
-            attachments without signing in. Share the link only with the intended person.
+            out before creating the link. Kaata excludes PDF attachments and files attached directly
+            to sales from these links. Anyone with the link can see the bill and open any included
+            files without signing in. Share the link only with the intended person.
           </p>
           <p>
             <strong>The bill and any included files are permanent.</strong> Removing an attachment
@@ -301,10 +302,11 @@ export function Privacy() {
             matching return. It contains no payment link or sign-in credentials.
           </p>
           <p>
-            Gold lets you add photos and voice notes to tallies. We store uploaded files on our
-            server. Anyone with permission to view the tally can open its attachments for free,
-            including the other side of a shared tally. These permissions continue when your
-            membership ends. Bill links can also contain permanent copies as described above.
+            Kaata Gold lets you attach photos, voice notes and PDFs to tallies and sales bills.
+            Kaata keeps uploaded files in private cloud storage. Anyone with permission to view the
+            tally or sale can open its attachments for free, including the other person on a shared
+            tally. That access continues when your membership ends. Bill links can also contain
+            permanent copies of photos and voice notes as described above.
           </p>
         </Section>
 

@@ -36,7 +36,9 @@ export {
 } from "../../../mobile/lib/calculator-input";
 export { isValidGroupName, normalizeGroupName } from "../../../mobile/lib/group-name";
 export { canonicalGroupIds } from "../../../mobile/lib/group-memberships";
+export { isTallyPdf, MAX_TALLY_MEDIA_BYTES } from "../../../mobile/lib/tally-media-format";
 export {
+  billNumber,
   transactionInput,
   transactionRecord,
   transactionUUID,

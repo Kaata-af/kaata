@@ -7,6 +7,7 @@ import {
   MAX_MEDIA_BYTES,
   deleteTallyMedia,
   fetchTallyMedia,
+  preparePdf,
   preparePhoto,
   readTallyMedia,
   uploadTallyMedia,
@@ -99,9 +100,17 @@ function MediaView({ file, full }: { file: Blob; full?: boolean }) {
     setFailed(false);
     return () => URL.revokeObjectURL(src);
   }, [file]);
-  if (failed) return <small role="alert">{c.openError}</small>;
   if (!url) return null;
-  return file.type === "image/jpeg" ? (
+  const type = file.type.split(";")[0];
+  // Match the API's attachment disposition. Do not embed user PDFs in Kaata.
+  if (type === "application/pdf")
+    return (
+      <a className="workspace-button" href={url} download="kaata.pdf">
+        {c.downloadPdf} · <bdi>{Math.ceil(file.size / 1024)} KB</bdi>
+      </a>
+    );
+  if (failed) return <small role="alert">{c.openError}</small>;
+  return type === "image/jpeg" ? (
     <img
       src={url}
       alt={c.photo}
@@ -122,23 +131,27 @@ function MediaView({ file, full }: { file: Blob; full?: boolean }) {
 export function MediaPicker({
   media,
   existing = [],
+  supportsPdf = true,
   disabled,
   retryOnly,
 }: {
   media: ReturnType<typeof useMediaDrafts>;
   existing?: readonly MediaItem[];
+  supportsPdf?: boolean;
   disabled?: boolean;
   retryOnly?: boolean;
 }) {
   const { c, drafts, setDrafts, busy, setBusy, error, setError, remove, access } = media;
   const canUpload = access === "active";
   const photo = useRef<HTMLInputElement>(null);
+  const pdf = useRef<HTMLInputElement>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const [elapsed, setElapsed] = useState<number | null>(null);
   const current = useRef(0);
   const files = [...drafts, ...existing];
   const imageSlots = 4 - files.filter((row) => row.kind === "image").length;
   const canRecord = !files.some((row) => row.kind === "voice");
+  const canAddPdf = supportsPdf && !files.some((row) => row.kind === "pdf");
   const recording = elapsed !== null;
   function stop() {
     const active = recorder.current;
@@ -168,20 +181,22 @@ export function MediaPicker({
       setElapsed(null);
     }
   }, [canUpload, setBusy]);
-  async function photos(values: File[]) {
+  async function pickFiles(values: File[], kind: "image" | "pdf") {
     if (!canUpload || !values.length || busy || disabled || retryOnly) return;
+    if (kind === "pdf" && !canAddPdf) return;
+    const slots = kind === "pdf" ? 1 : imageSlots;
     const attempt = ++current.current;
     setBusy(true);
     setError("");
     try {
-      for (const file of values.slice(0, imageSlots)) {
-        const draft = await preparePhoto(file);
+      for (const file of values.slice(0, slots)) {
+        const draft = await (kind === "pdf" ? preparePdf(file) : preparePhoto(file));
         if (attempt !== current.current) return;
         setDrafts((prev) => [...prev, draft]);
       }
-      if (values.length > imageSlots) setError(c.limit);
+      if (values.length > slots) setError(c.limit);
     } catch {
-      if (attempt === current.current) setError(c.fileError);
+      if (attempt === current.current) setError(kind === "pdf" ? c.pdfError : c.fileError);
     } finally {
       if (attempt === current.current) setBusy(false);
     }
@@ -279,7 +294,7 @@ export function MediaPicker({
             onChange={(event) => {
               const values = Array.from(event.target.files ?? []);
               event.target.value = "";
-              void photos(values);
+              void pickFiles(values, "image");
             }}
           />
           {imageSlots > 0 && !recording && (
@@ -296,6 +311,33 @@ export function MediaPicker({
               </svg>
               {c.photo} {files.some((f) => f.kind === "image") && <bdi>{4 - imageSlots}/4</bdi>}
             </button>
+          )}
+          {canAddPdf && !recording && (
+            <>
+              <input
+                ref={pdf}
+                type="file"
+                hidden
+                accept="application/pdf,.pdf"
+                disabled={disabled || busy}
+                onChange={(event) => {
+                  const values = Array.from(event.target.files ?? []);
+                  event.target.value = "";
+                  void pickFiles(values, "pdf");
+                }}
+              />
+              <button
+                type="button"
+                className="media-secondary"
+                disabled={disabled || busy}
+                onClick={() => pdf.current?.click()}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5" />
+                </svg>
+                PDF
+              </button>
+            </>
           )}
           {recording ? (
             <button type="button" className="media-secondary is-recording" onClick={stop}>
@@ -327,7 +369,7 @@ export function MediaPicker({
         <>
           <div className="media-drafts">
             {drafts.map((item, index) => (
-              <div key={item.id} className={item.kind === "voice" ? "media-voice" : "media-image"}>
+              <div key={item.id} className={item.kind === "image" ? "media-image" : "media-voice"}>
                 <MediaView file={item.file} />
                 {!retryOnly && (
                   <button
@@ -440,7 +482,12 @@ function MediaDialog({
     }
   }
   async function remove(item: MediaItem) {
-    if (!ctx || busy || !window.confirm(c.confirm)) return;
+    if (
+      !ctx ||
+      busy ||
+      !window.confirm(item.kind === "pdf" || scope === "bill" ? c.confirmRemove : c.confirm)
+    )
+      return;
     setRemoveError(false);
     setSaving(true);
     try {
@@ -491,7 +538,12 @@ function MediaDialog({
       )}
       {row.writable && (
         <>
-          <MediaPicker media={media} existing={items} disabled={saving} />
+          <MediaPicker
+            media={media}
+            existing={items}
+            supportsPdf={row.supportsPdf}
+            disabled={saving}
+          />
           {media.drafts.length > 0 && (
             <div className="workspace-dialog-footer">
               <button

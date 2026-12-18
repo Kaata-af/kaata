@@ -7,6 +7,7 @@ import {
   MAX_MEDIA_BYTES,
   mediaBatches,
   mediaIndex,
+  preparePdf,
   readTallyMedia,
   uploadTallyMedia,
   voiceFormat,
@@ -89,10 +90,12 @@ test("metadata batches only request the presented tallies and reject unrelated r
   };
   const index = mediaIndex("shared", [entryID], result);
   assert.equal(index.size, 1);
-  assert.deepEqual(index.get(entryID), { items: [item], writable: false });
+  assert.deepEqual(index.get(entryID), { items: [item], writable: false, supportsPdf: false });
   const ctx = context();
   globalThis.fetch = (async (url, init) => {
-    assert.ok(String(url).endsWith(`/v1/vaults/${vaultID}/tally-attachments/query`));
+    assert.ok(
+      String(url).endsWith(`/v1/vaults/${vaultID}/tally-attachments/query?include_pdf=true`),
+    );
     assert.equal(init?.method, "POST");
     assert.deepEqual(JSON.parse(String(init?.body)), { shared_ids: [entryID], private_ids: [] });
     return Response.json(result);
@@ -104,7 +107,7 @@ test("complete bill review reads up to 1000 entries per batch and preserves the 
   const ids = Array.from({ length: 5000 }, () => crypto.randomUUID());
   const batches: string[][] = [];
   globalThis.fetch = (async (url, init) => {
-    assert.ok(String(url).endsWith(`/v1/vaults/${vaultID}/tally-attachments/query`));
+    assert.ok(String(url).endsWith(billReview ? "/query" : "/query?include_pdf=true"));
     const body = JSON.parse(String(init?.body));
     assert.deepEqual(body.shared_ids, []);
     assert.equal(body.bill_review, body.private_ids.length > 100 ? true : undefined);
@@ -112,6 +115,7 @@ test("complete bill review reads up to 1000 entries per batch and preserves the 
     return Response.json({ attachments: [], writable_private_ids: [], writable_shared_ids: [] });
   }) as typeof fetch;
   const ctx = { ...context(), scope: "private" as const };
+  let billReview = true;
   const reviewed = await fetchTallyMedia(ctx, ids, true);
   assert.deepEqual([...reviewed.keys()], ids);
   assert.deepEqual(
@@ -123,11 +127,100 @@ test("complete bill review reads up to 1000 entries per batch and preserves the 
     batches.splice(0).map((b) => b.length),
     [1000, 100],
   );
+  billReview = false;
   await fetchTallyMedia(ctx, ids.slice(0, 101));
   assert.deepEqual(
     batches.map((b) => b.length),
     [100, 1],
   );
+});
+
+const pdfContents =
+  "%PDF-1.7\nxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>\nstartxref\n9\n%%EOF\n";
+const pdfFile = () => new File([pdfContents], "private-receipt.pdf", { type: "application/pdf" });
+for (const scope of ["private", "shared", "bill"] as const) {
+  test(`${scope} PDF upload, lookup, download and removal use the correct target`, async () => {
+    const ctx = { ...context(), scope };
+    const pdf = await preparePdf(pdfFile());
+    assert.equal(pdf.kind, "pdf");
+    assert.equal(pdf.file.type, "application/pdf");
+    assert.equal((pdf.file as File).name, undefined);
+    const saved = {
+      ...item,
+      scope,
+      id: pdf.id,
+      kind: "pdf" as const,
+      content_type: "application/pdf" as const,
+      byte_size: pdf.file.size,
+    };
+    const methods: string[] = [];
+    globalThis.fetch = (async (url, init) => {
+      const path = `/v1/vaults/${vaultID}/tally-attachments/`;
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get("Authorization"), "Bearer " + ctx.session!.session_jwt);
+      assert.equal(init?.cache, "no-store");
+      methods.push(init?.method ?? "GET");
+      if (init?.method === "POST") {
+        assert.ok(String(url).endsWith(path + "query?include_pdf=true"));
+        assert.deepEqual(JSON.parse(String(init.body)), {
+          private_ids: [],
+          shared_ids: [],
+          [scope + "_ids"]: [entryID],
+        });
+        return Response.json({
+          supports_pdf: true,
+          writable_private_ids: [],
+          writable_shared_ids: [],
+          writable_bill_ids: [],
+          ["writable_" + scope + "_ids"]: [entryID],
+          attachments: [saved, { ...item, scope: scope === "bill" ? "private" : "bill" }],
+        });
+      }
+      assert.ok(String(url).endsWith(path + scope + "/" + entryID + "/" + pdf.id));
+      if (init?.method === "PUT") {
+        assert.equal(headers.get("Content-Type"), "application/pdf");
+        assert.equal(init.body, pdf.file);
+        return Response.json(saved);
+      }
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      assert.match(headers.get("Accept")!, /application\/pdf/);
+      return new Response(pdf.file);
+    }) as typeof fetch;
+    assert.deepEqual(await uploadTallyMedia(ctx, entryID, pdf), saved);
+    const rows = await fetchTallyMedia(ctx, [entryID]);
+    assert.deepEqual(rows.get(entryID), { writable: true, supportsPdf: true, items: [saved] });
+    assert.equal(await (await readTallyMedia(ctx, saved)).text(), pdfContents);
+    await deleteTallyMedia(ctx, saved);
+    assert.deepEqual(methods, ["PUT", "POST", "GET", "DELETE"]);
+  });
+}
+
+test("reject oversized, truncated or mislabeled PDFs and keep them out of public links", async () => {
+  await assert.rejects(preparePdf(new File([pdfContents], "x.jpg", { type: "image/jpeg" })));
+  await assert.rejects(preparePdf(new File([pdfContents.slice(0, -6)], "short.pdf")));
+  await assert.rejects(preparePdf(new File([new Uint8Array(MAX_MEDIA_BYTES + 1)], "big.pdf")));
+  const pdf = await preparePdf(pdfFile());
+  const saved = {
+    ...item,
+    kind: pdf.kind,
+    content_type: "application/pdf" as const,
+    byte_size: pdf.file.size,
+  };
+  const invalid = new Blob([pdfContents.replace("xref", "xxxx")], { type: "application/pdf" });
+  const ctx = context();
+  let calls = 0;
+  globalThis.fetch = (async (_, init) => {
+    calls++;
+    if (init?.method === "POST")
+      return Response.json({ attachments: [saved], writable_shared_ids: [] });
+    return new Response(invalid);
+  }) as typeof fetch;
+  await assert.rejects(uploadTallyMedia(ctx, entryID, { ...pdf, file: invalid }));
+  await assert.rejects(fetchTallyMedia({ ...ctx, scope: "bill" }, [entryID], true));
+  assert.equal(calls, 0);
+  await assert.rejects(readTallyMedia(ctx, saved), /Invalid attachment/);
+  await assert.rejects(fetchTallyMedia(ctx, [entryID], true), /Incomplete attachment/);
+  assert.equal(calls, 2);
 });
 
 test("authenticated binary transfer, stable retry IDs and deletion rights", async () => {

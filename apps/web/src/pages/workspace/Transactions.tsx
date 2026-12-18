@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
+import { billNumber } from "../../lib/mobile-domain";
 import { inventoryCopy } from "./inventory-copy";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger, WebVault } from "../../lib/web-ledger";
@@ -14,6 +15,7 @@ import {
 } from "../../lib/web-transactions";
 import { workspaceCopy } from "./copy";
 import { localDateValue, money } from "./model";
+import { useMediaHistory } from "./TallyMedia";
 import { TransactionDialog, type TransactionEditor } from "./TransactionDialog";
 import { transactionsCopy } from "./transactions-copy";
 import {
@@ -139,6 +141,15 @@ export function Transactions({
   const view = useMemo(
     () => transactionsInView(records.values(), currency, filters, today, lang),
     [records, currency, filters, today, lang],
+  );
+  // Itemized sales have their own permissions and files, independent of any
+  // linked debt. Never look up a bill using the customer's tally ID.
+  const visibleRows = view?.rows.slice(0, limit) ?? [];
+  const media = useMediaHistory(
+    vaultID,
+    "bill",
+    access.visible && online ? visibleRows.filter((row) => row.bill).map((row) => row.id) : [],
+    refreshVersion,
   );
 
   function updateFilters(changes: Partial<TransactionFilters>) {
@@ -337,10 +348,11 @@ export function Transactions({
                       </button>
                     </div>
                     <ol>
-                      {view.rows.slice(0, limit).map((row) => (
+                      {visibleRows.map((row) => (
                         <li key={row.id} data-incoming={incoming(row.kind)}>
                           <div className="transaction-entry">
                             <strong>{t[row.kind]}</strong>{" "}
+                            {row.bill && <bdi>#{billNumber(row.id, row.bill)}</bdi>}
                             {row.category && (
                               <bdi className="workspace-group-label">{row.category}</bdi>
                             )}
@@ -352,6 +364,7 @@ export function Transactions({
                             <time dateTime={row.date} dir="ltr">
                               {row.date}
                             </time>
+                            {row.bill && media.button(row.id)}
                             {row.note && <p dir="auto">{row.note}</p>}
                           </div>
                           <bdi dir="ltr" className="transaction-value">
@@ -401,6 +414,7 @@ export function Transactions({
           )}
         </>
       )}
+      {media.dialog}
       {editor && (
         <TransactionDialog
           editor={editor}

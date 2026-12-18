@@ -5,14 +5,15 @@ import {
   webRequest,
   type WebSession,
 } from "./web-auth";
+import { isTallyPdf, MAX_TALLY_MEDIA_BYTES } from "./mobile-domain";
 
-export type MediaScope = "private" | "shared";
+export type MediaScope = "private" | "shared" | "bill";
 export type MediaItem = {
   id: string;
   entry_id: string;
   scope: MediaScope;
-  kind: "image" | "voice";
-  content_type: "image/jpeg" | "audio/mp4" | "audio/webm";
+  kind: "image" | "voice" | "pdf";
+  content_type: "image/jpeg" | "audio/mp4" | "audio/webm" | "application/pdf";
   byte_size: number;
   can_delete: boolean;
 };
@@ -24,15 +25,18 @@ export type MediaContext = {
   signal: AbortSignal;
 };
 export type MediaDraft = Pick<MediaItem, "id" | "kind"> & { file: Blob };
-export type MediaRow = { items: MediaItem[]; writable: boolean };
+export type MediaRow = { items: MediaItem[]; writable: boolean; supportsPdf: boolean };
 type MediaResult = {
   attachments: MediaItem[];
   writable_private_ids: string[];
   writable_shared_ids: string[];
+  writable_bill_ids?: string[];
+  supports_pdf?: boolean;
 };
-export const MAX_MEDIA_BYTES = 4 * 1024 * 1024;
+export const MAX_MEDIA_BYTES = MAX_TALLY_MEDIA_BYTES;
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 function validType(kind: MediaItem["kind"], mime: string) {
+  if (kind === "pdf") return mime === "application/pdf";
   return kind === "image"
     ? mime === "image/jpeg"
     : kind === "voice" && (mime === "audio/mp4" || mime === "audio/webm");
@@ -60,11 +64,14 @@ export function mediaBatches(ids: readonly string[], billReview = false) {
 }
 
 export function mediaIndex(scope: MediaScope, ids: readonly string[], result: MediaResult) {
-  const allowed = new Set(
-    scope === "shared" ? result.writable_shared_ids : result.writable_private_ids,
-  );
+  const allowed = new Set(result[`writable_${scope}_ids`]);
   const rows = new Map<string, MediaRow>();
-  for (const id of ids) rows.set(id, { items: [], writable: allowed.has(id) });
+  for (const id of ids)
+    rows.set(id, {
+      items: [],
+      writable: allowed.has(id),
+      supportsPdf: result.supports_pdf === true,
+    });
   for (const item of result.attachments) {
     if (
       item.scope !== scope ||
@@ -88,13 +95,17 @@ export async function fetchTallyMedia(
 ) {
   const rows = new Map<string, MediaRow>();
   for (const batch of mediaBatches(ids, requireComplete)) {
-    const result = await webRequest<MediaResult>(base(ctx) + "/query", {
+    // PDFs and files attached to a sale never belong in a public statement.
+    if (requireComplete && ctx.scope === "bill") throw new Error("Private bill attachments");
+    const path = requireComplete ? "/query" : "/query?include_pdf=true";
+    const result = await webRequest<MediaResult>(base(ctx) + path, {
       method: "POST",
       signal: ctx.signal,
       body: JSON.stringify({
         ...(batch.length > 100 ? { bill_review: true } : {}),
         private_ids: ctx.scope === "private" ? batch : [],
         shared_ids: ctx.scope === "shared" ? batch : [],
+        ...(ctx.scope === "bill" ? { bill_ids: batch } : {}),
       }),
     });
     current(ctx);
@@ -103,8 +114,9 @@ export async function fetchTallyMedia(
     // one skipped file would make the reviewed bill look complete incorrectly.
     if (
       requireComplete &&
-      [...selected.values()].reduce((total, row) => total + row.items.length, 0) !==
-        result.attachments.length
+      (result.attachments.some((item) => item.kind === "pdf") ||
+        [...selected.values()].reduce((total, row) => total + row.items.length, 0) !==
+          result.attachments.length)
     )
       throw new Error("Incomplete attachment index");
     for (const [id, row] of selected) rows.set(id, row);
@@ -115,9 +127,13 @@ export async function fetchTallyMedia(
 export async function readTallyMedia(ctx: MediaContext, item: MediaItem) {
   if (ctx.scope !== item.scope) throw new Error("Attachment scope changed");
   const blob = await webMediaBlob(route(ctx, item.entry_id, item.id), ctx.signal);
-  current(ctx);
-  if (blob.size !== item.byte_size || blob.type.split(";")[0] !== item.content_type)
+  if (
+    blob.size !== item.byte_size ||
+    blob.type.split(";")[0] !== item.content_type ||
+    (item.kind === "pdf" && !isTallyPdf(new Uint8Array(await blob.arrayBuffer())))
+  )
     throw new Error("Invalid attachment");
+  current(ctx);
   return blob;
 }
 
@@ -125,7 +141,8 @@ export async function uploadTallyMedia(ctx: MediaContext, entryID: string, draft
   if (
     !validType(draft.kind, draft.file.type) ||
     draft.file.size < 1 ||
-    draft.file.size > MAX_MEDIA_BYTES
+    draft.file.size > MAX_MEDIA_BYTES ||
+    (draft.kind === "pdf" && !isTallyPdf(new Uint8Array(await draft.file.arrayBuffer())))
   )
     throw new Error("Invalid media type or size");
   // A retry uses the same UUID and bytes. Uploads never publish a bill or
@@ -142,10 +159,28 @@ export async function uploadTallyMedia(ctx: MediaContext, entryID: string, draft
     saved.scope !== ctx.scope ||
     saved.entry_id !== entryID ||
     saved.kind !== draft.kind ||
+    saved.content_type !== draft.file.type ||
+    typeof saved.can_delete !== "boolean" ||
     saved.byte_size !== draft.file.size
   )
     throw new Error("Attachment confirmation missing");
   return saved;
+}
+
+export async function preparePdf(file: File): Promise<MediaDraft> {
+  if (
+    (file.type && file.type !== "application/pdf") ||
+    file.size < 1 ||
+    file.size > MAX_MEDIA_BYTES
+  )
+    throw new Error("Invalid PDF");
+  const bytes = await file.arrayBuffer();
+  if (!isTallyPdf(new Uint8Array(bytes))) throw new Error("Invalid PDF");
+  return {
+    id: crypto.randomUUID(),
+    kind: "pdf",
+    file: new Blob([bytes], { type: "application/pdf" }),
+  };
 }
 
 export async function deleteTallyMedia(ctx: MediaContext, item: MediaItem) {
