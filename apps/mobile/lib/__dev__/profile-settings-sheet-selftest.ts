@@ -45,6 +45,11 @@ const goldRing = compileUI("../../components/ProfileGoldRing", {
   "../lib/colors": require("../colors"),
 });
 const identityHooks = uiHooks();
+const profilePhoto = compileUI("../profile-photo", {
+  react: identityHooks.react,
+  "@noble/hashes/sha256": require("@noble/hashes/sha256"),
+  "@noble/hashes/utils": require("@noble/hashes/utils"),
+});
 const identity = compileUI("../../components/ProfileIdentity", {
   react: identityHooks.react,
   "react/jsx-runtime": { jsx, jsxs: jsx },
@@ -56,6 +61,7 @@ const identity = compileUI("../../components/ProfileIdentity", {
   },
   "../lib/colors": require("../colors"),
   "../lib/fonts": { fonts: settingsFonts },
+  "../lib/profile-photo": profilePhoto,
   "./InitialAvatar": { InitialAvatar: "Avatar" },
   "./ProfileGoldRing": goldRing,
 });
@@ -78,6 +84,7 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
     signedInUser: signedIn
       ? { id: "account-a", name: "Matee", email: "matee@example.invalid" }
       : null,
+    gravatar: signedIn ? "https://gravatar.com/avatar/" + "b".repeat(64) : null,
     activeAccountId: account,
     activeVaultId: vault as string | null,
     vaults: Array.from({ length: manageable ? 20 : 0 }, (_, i) => ({
@@ -401,11 +408,21 @@ for (const signedIn of [true, false]) {
   const photo = "https://example.invalid/" + signedIn;
   const rendered = renderIdentity(photo);
   const image = nodes(rendered).find((node) => node.type === "Image")!;
-  assert.equal(image.props.source.uri, photo);
+  assert.equal(hero.props.gravatar, form.props.gravatar);
+  assert.equal(image.props.source.uri, form.props.gravatar ?? photo);
   assert.ok(flattenStyle(image.props.style).width >= 96);
   const title = nodes(rendered).find((node) => node.props.accessibilityRole === "header")!;
   assert.equal(flattenStyle(title.props.style).textAlign, "center");
   image.props.onError();
+  if (signedIn) {
+    const provider = nodes(renderIdentity(photo)).find((node) => node.type === "Image")!;
+    assert.equal(
+      provider.props.source.uri,
+      photo,
+      "The profile keeps its provider photo as fallback",
+    );
+    provider.props.onError();
+  }
   const fallback = nodes(renderIdentity(photo)).find((node) => node.type === "Avatar")!;
   assert.equal(fallback.props.label, signedIn ? "M" : "L");
   assert.ok(!nodes(renderIdentity("http://example.invalid")).some((node) => node.type === "Image"));
@@ -413,6 +430,7 @@ for (const signedIn of [true, false]) {
 }
 for (const rtl of [false, true]) {
   const form = fixture({ rtl });
+  form.props.gravatar = "https://gravatar.com/avatar/" + (rtl ? "c" : "d").repeat(64);
   const ring = () => {
     const hero = nodes(form.render()).find((node) => node.type === identity.ProfileIdentity)!;
     const portrait = identityHooks.render(() =>
@@ -431,9 +449,12 @@ for (const rtl of [false, true]) {
   assert.equal(form.row("Kaata Gold").props.icon, "diamond");
   assert.equal(form.row("Kaata Gold").props.iconColor, require("../colors").colors.gold);
   assert.equal(form.row("Kaata Gold").props.hint, "Gold active");
-  nodes(frame)
-    .find((node) => node.type === "Image")!
-    .props.onError();
+  const preferred = nodes(frame).find((node) => node.type === "Image")!;
+  assert.equal(preferred.props.source.uri, form.props.gravatar);
+  preferred.props.onError();
+  const provider = ring()!.props.children;
+  assert.equal(provider.props.source.uri, "https://example.invalid/gold-" + rtl);
+  provider.props.onError();
   assert.equal(ring()!.props.children.type, "Avatar");
   form.changeLiveScope();
   assert.equal(ring(), undefined, "Gold belongs to the account shown");

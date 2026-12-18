@@ -406,9 +406,14 @@ const mocks: Record<string, any> = {
     },
   },
   "../lib/auth": {
-    getSessionUser: async () =>
-      signedIn
-        ? { id: account, name: "Self", picture_url: "https://example.invalid/self.jpg" }
+    getSessionUser: async (expected: string | null) =>
+      signedIn && expected === account
+        ? {
+            id: account,
+            name: "Self",
+            email: account === "account-a" ? " MyEmailAddress@example.com " : "next@example.invalid",
+            picture_url: "https://example.invalid/self.jpg",
+          }
         : null,
     signOut: asyncNoop,
   },
@@ -520,6 +525,7 @@ const mocks: Record<string, any> = {
     refreshPro: async () => goldRefreshes++,
   },
   "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
+  "../lib/profile-photo": require("../profile-photo"),
   "../lib/people-search": {
     usePeopleSearch: (_query: string, enabled: boolean) => {
       directoryEnabled = enabled;
@@ -3014,6 +3020,12 @@ async function main() {
     assert.equal(screen.props.focused, focused);
     assert.equal(screen.props.bottomClearance, 94);
     assert.equal(bar()?.props.active, "profile");
+    assert.match(
+      screen.props.gravatar,
+      /^https:\/\/gravatar\.com\/avatar\/84059b07d4be67b806386c0aad8070a23f18836bbaae342275dc0a83414c32ee\?/,
+      "The signed-in address is trimmed and lowercased before hashing",
+    );
+    assert.equal(screen.props.gravatar, bar()?.props.gravatar);
     assert.equal(findAndAdd(), undefined);
     assert.equal(homeRows().length, 0);
     assert.equal(sponsorAd(), undefined);
@@ -3463,6 +3475,7 @@ async function main() {
   account = "account-b";
   render();
   assert.equal(toolbar() != null, false, "An account switch immediately hides old selection data");
+  assert.equal(bar()?.props.gravatar, null, "An account switch hides the previous Gravatar immediately");
   identityListeners.forEach((listener) => listener());
   await flush();
   expectPage();

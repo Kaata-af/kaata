@@ -135,6 +135,7 @@ type Props = {
   showDashboard: boolean;
   showTransactions: boolean;
   picture?: string | null;
+  gravatar?: string | null;
   profileName?: string | null;
   profileGold?: boolean;
   motion: ReturnType<typeof useHomeTabMotion>;
@@ -239,6 +240,7 @@ export function HomeTabBar({
   showDashboard,
   showTransactions,
   picture,
+  gravatar,
   profileName,
   profileGold,
   motion,
@@ -425,6 +427,7 @@ export function HomeTabBar({
                     key={tab}
                     {...button}
                     picture={picture}
+                    gravatar={gravatar}
                     profileName={profileName}
                     gold={profileGold}
                   />

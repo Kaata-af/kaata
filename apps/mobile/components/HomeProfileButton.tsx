@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
 import { Image, Pressable, StyleSheet, type PressableProps } from "react-native";
 import { colors } from "../lib/colors";
+import { useProfilePhoto } from "../lib/profile-photo";
 import { GoldTabIcon } from "./GoldTabIcon";
 import { InitialAvatar } from "./InitialAvatar";
 import { goldHighlight, ProfileGoldRing } from "./ProfileGoldRing";
@@ -10,17 +10,17 @@ const size = 32;
 
 export function HomeProfileButton({
   picture,
+  gravatar,
   profileName,
   gold,
   ...button
 }: Omit<PressableProps, "children"> & {
   picture?: string | null;
+  gravatar?: string | null;
   profileName?: string | null;
   gold?: boolean;
 }) {
-  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
-  const photo =
-    picture && /^https:\/\/\S+$/i.test(picture) && picture !== failedPhoto ? picture : null;
+  const { photo, onError } = useProfilePhoto(gravatar, picture);
   const initial = Array.from(profileName?.trim() || "")[0]?.toUpperCase();
 
   const avatar = photo ? (
@@ -29,7 +29,7 @@ export function HomeProfileButton({
       source={{ uri: photo }}
       accessible={false}
       accessibilityIgnoresInvertColors
-      onError={() => setFailedPhoto(photo)}
+      onError={onError}
       style={s.photo}
     />
   ) : initial ? (

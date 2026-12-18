@@ -829,6 +829,7 @@ function screenMocks(prefix: string) {
 }
 const home = compile("../../app/index", {
   ...screenMocks("../"),
+  "../lib/profile-photo": require("../profile-photo"),
   "../components/HomeTabBar": {
     HomeTabBar: "HomeTabBar",
     useHomeTabMotion: () => ({ dockScroll: { onScroll: () => {} } }),
@@ -3722,10 +3723,7 @@ async function main() {
           assert.equal(menu.props.visible, true);
           const actions = menu.props.actions;
           if (nextRole === "viewer" || nextRole === "clerk") {
-            assert.deepEqual(
-              actions.map((item: any) => item.label),
-              nextRole === "clerk" ? [label, nextRtl ? "انتقال" : "Transfer"] : [label],
-            );
+            assert.deepEqual(actions.map((item: any) => item.label), [label]);
           }
           const action = actions.find((item: any) => item.label === label);
           assert.ok(action);

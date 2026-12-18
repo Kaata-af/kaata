@@ -177,6 +177,7 @@ import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
 import { useTransactionAccess } from "../lib/transactions";
 import { hasGold, refreshPro, usePro } from "../lib/pro";
+import { gravatarUrl } from "../lib/profile-photo";
 import { usePrimary } from "../lib/primary-theme";
 import { icon, TOUCH_MIN, typography } from "../lib/tokens";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
@@ -367,13 +368,16 @@ export default function HomeScreen() {
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const inbox = useNotificationInbox();
-  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
+  const [cachedUser, setCachedUser] = useState<SessionUser | null>(null);
   const [vaultPickerVisible, setVaultPickerVisible] = useState(false);
   // Carry a tab across a deliberate picker change only. External book changes
   // (including a different login or a cross-book customer link) reset to Home.
   const picked = useRef<{ id: string; account: string | null; tab: HomeView } | null>(null);
   const [activeVaultId, setActiveVaultIdState] = useState<string | null>(null);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
+  const sessionUser =
+    sessionAccountId && activeAccountId === sessionAccountId ? cachedUser : null;
+  const gravatar = useMemo(() => gravatarUrl(sessionUser?.email), [sessionUser?.email]);
   const [hasAccountBinding, setHasAccountBinding] = useState(false);
   const previousAccount = useRef(activeAccountId);
   // Search is available to every role. Customer and group actions each wait
@@ -528,7 +532,7 @@ export default function HomeScreen() {
           getLocalSelf(),
           peopleRead,
           peopleRead.then((people) => currencyBalances(people, requestedCurrency)),
-          getSessionUser(),
+          getSessionUser(requestedAccount).catch(() => null),
           getActiveVaultId(),
           getAppMeta("shop_mode_enabled"),
           requestedVault ? getEnabledCurrencies(requestedVault) : Promise.resolve([]),
@@ -624,7 +628,7 @@ export default function HomeScreen() {
       if (requestedPinVersion === pinVersion.current) {
         setCustomerPins(pinsRaw === undefined ? null : parseCustomerPins(pinsRaw));
       }
-      setSessionUser(user);
+      setCachedUser(user);
       setActiveVaultIdState(vaultId);
       // The scope checks below compare against the in-memory account cache, so
       // record that same value. app_meta.account_id outlives sign-out (it is
@@ -2229,6 +2233,7 @@ export default function HomeScreen() {
     focused: profileFocused,
     bottomClearance,
     signedInUser: sessionUser,
+    gravatar,
     localName: self?.name,
     activeAccountId,
     activeVaultId,
@@ -3188,6 +3193,7 @@ export default function HomeScreen() {
                 active={tab}
                 scope={homeRequest}
                 picture={sessionUser?.picture_url}
+                gravatar={gravatar}
                 profileName={sessionUser?.name || sessionUser?.email || self?.name}
                 profileGold={!!sessionUser && gold.active && gold.account === activeAccountId}
                 showDashboard={fullBook}

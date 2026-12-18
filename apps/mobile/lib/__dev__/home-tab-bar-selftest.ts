@@ -75,6 +75,11 @@ function fixture({
   const queued: (() => void)[] = [];
   const selected: Tab[] = [];
   const avatarHooks = uiHooks();
+  const profilePhoto = compileUI("../profile-photo", {
+    react: avatarHooks.react,
+    "@noble/hashes/sha256": require("@noble/hashes/sha256"),
+    "@noble/hashes/utils": require("@noble/hashes/utils"),
+  });
   const profile = compileUI("../../components/HomeProfileButton", {
     react: avatarHooks.react,
     "react/jsx-runtime": { jsx },
@@ -85,6 +90,7 @@ function fixture({
     },
     "@expo/vector-icons": { Ionicons: "Icon" },
     "../lib/colors": { colors },
+    "../lib/profile-photo": profilePhoto,
     "./InitialAvatar": { InitialAvatar: "Avatar" },
     "./ProfileGoldRing": { ...ring, ProfileGoldRing: "ProfileGoldRing" },
     "./GoldTabIcon": goldIcons,
@@ -171,6 +177,7 @@ function fixture({
     showDashboard: true,
     showTransactions: true,
     picture: null as string | null,
+    gravatar: null as string | null,
     profileName: null as string | null,
     profileGold: false,
     bottomInset: 28,
@@ -340,8 +347,12 @@ for (const locale of ["en", "fa", "ps"] as const) {
 
 {
   const f = fixture();
-  const render = (profileName: string | null = null, picture: string | null = null) => {
-    Object.assign(f.props, { profileName, picture });
+  const render = (
+    profileName: string | null = null,
+    picture: string | null = null,
+    gravatar: string | null = null,
+  ) => {
+    Object.assign(f.props, { profileName, picture, gravatar });
     f.render();
     const { props } = f.items().at(-1)!;
     assert.equal(props.testID, "home-tab-profile");
@@ -368,6 +379,18 @@ for (const locale of ["en", "fa", "ps"] as const) {
   assert.equal(render(null, url).props.name, "person-circle-outline");
   const updated = "https://example.test/updated.png";
   assert.equal(render("زیبا", updated).props.source.uri, updated);
+  const gravatar = "https://gravatar.com/avatar/" + "a".repeat(64);
+  const preferred = render("زیبا", updated, gravatar);
+  assert.equal(preferred.props.source.uri, gravatar, "The dock prefers the account's Gravatar");
+  preferred.props.onError();
+  const provider = render("زیبا", updated, gravatar);
+  assert.equal(
+    provider.props.source.uri,
+    updated,
+    "The provider photo fills in for a missing Gravatar",
+  );
+  provider.props.onError();
+  assert.equal(render("زیبا", updated, gravatar).props.label, "ز");
   f.items().at(-1)!.props.onPress();
   assert.deepEqual(f.selected, ["profile"]);
   assert.equal(render(null, null).props.name, "person-circle-outline");
@@ -454,6 +477,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
   f.props.profileGold = true;
   f.props.profileName = "سمیرا";
   f.props.picture = "https://example.test/self.png";
+  f.props.gravatar = "https://gravatar.com/avatar/" + "a".repeat(64);
   f.layout(320);
   assert.equal(flattenStyle(f.material().props.style).backgroundColor, "#1E1D1B");
   f.items()
@@ -472,10 +496,13 @@ for (const locale of ["en", "fa", "ps"] as const) {
     assert.equal(props.children.props.size, 32);
     return props.children.props.children;
   };
-  const photo = avatar(false);
-  assert.equal(photo.type, "Image");
-  assert.equal(photo.props.source.uri, f.props.picture);
-  photo.props.onError();
+  const preferred = avatar(false);
+  assert.equal(preferred.type, "Image");
+  assert.equal(preferred.props.source.uri, f.props.gravatar);
+  preferred.props.onError();
+  const provider = avatar(false);
+  assert.equal(provider.props.source.uri, f.props.picture);
+  provider.props.onError();
   const initial = avatar(false);
   assert.equal(initial.type, "Avatar");
   assert.equal(initial.props.label, "س");

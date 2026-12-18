@@ -1,7 +1,7 @@
-import { useState } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { fonts } from "../lib/fonts";
+import { useProfilePhoto } from "../lib/profile-photo";
 import { InitialAvatar } from "./InitialAvatar";
 import { ProfileGoldRing } from "./ProfileGoldRing";
 
@@ -12,29 +12,31 @@ export function ProfileIdentity({
   name,
   subtitle,
   picture,
+  gravatar,
   gold = false,
 }: {
   name: string;
   subtitle?: string;
   picture?: string;
+  gravatar?: string | null;
   gold?: boolean;
 }) {
-  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
-  const avatar =
-    picture && /^https:\/\//i.test(picture) && failedPhoto !== picture ? (
-      <Image
-        source={{ uri: picture }}
-        style={styles.avatar}
-        onError={() => setFailedPhoto(picture)}
-        accessibilityIgnoresInvertColors
-      />
-    ) : (
-      <InitialAvatar
-        size={AVATAR_SIZE}
-        label={Array.from(name.trim())[0]?.toUpperCase() ?? "?"}
-        backgroundColor={colors.bgSubtle}
-      />
-    );
+  const { photo, onError } = useProfilePhoto(gravatar, picture);
+  const avatar = photo ? (
+    <Image
+      key={photo}
+      source={{ uri: photo }}
+      style={styles.avatar}
+      onError={onError}
+      accessibilityIgnoresInvertColors
+    />
+  ) : (
+    <InitialAvatar
+      size={AVATAR_SIZE}
+      label={Array.from(name.trim())[0]?.toUpperCase() ?? "?"}
+      backgroundColor={colors.bgSubtle}
+    />
+  );
   return (
     <View style={styles.identity}>
       <View

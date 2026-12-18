@@ -3212,7 +3212,7 @@ function sameSessionClaims(a: string, b: string): boolean {
 
 // Returns the cached display profile from the last successful sign-in.
 // Used by Settings to show "Signed in as ahmad@gmail.com".
-export async function getSessionUser(): Promise<SessionUser | null> {
+async function readCachedSessionUser(): Promise<SessionUser | null> {
   const raw = await SecureStore.getItemAsync(USER_KEY);
   if (!raw) return null;
   try {
@@ -3220,6 +3220,22 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   } catch {
     return null;
   }
+}
+
+export async function getSessionUser(expectedAccountId?: string | null): Promise<SessionUser | null> {
+  if (expectedAccountId === undefined) return readCachedSessionUser();
+  if (!expectedAccountId) return null;
+  // Keep the profile read together with its token while sign-in replaces both.
+  return mutateLocalSession(async () => {
+    const jwt = await getSessionJWT();
+    if (
+      !jwt ||
+      getAccountIdSync() !== expectedAccountId ||
+      decodeIdTokenClaims(jwt)?.account_id !== expectedAccountId
+    )
+      return null;
+    return readCachedSessionUser();
+  });
 }
 
 // True iff a session JWT is stored. Doesn't verify the JWT itself — the

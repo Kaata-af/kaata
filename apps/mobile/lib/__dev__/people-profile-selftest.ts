@@ -109,6 +109,11 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     "react-native": native,
     "../lib/fonts": { fonts: {} },
     "../lib/colors": require("../colors"),
+    "../lib/profile-photo": compileUI("../profile-photo", {
+      react: identityHooks.react,
+      "@noble/hashes/sha256": require("@noble/hashes/sha256"),
+      "@noble/hashes/utils": require("@noble/hashes/utils"),
+    }),
     "./InitialAvatar": { InitialAvatar: "Avatar" },
     "./ProfileGoldRing": { ProfileGoldRing: "ProfileGoldRing" },
   });

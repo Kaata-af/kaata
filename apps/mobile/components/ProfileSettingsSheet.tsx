@@ -41,6 +41,7 @@ export type ProfileSettingsProps = {
 
   // Identity
   signedInUser: SessionUser | null;
+  gravatar?: string | null;
   activeAccountId: string | null;
 
   // Vault context
@@ -202,6 +203,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
         name={name}
         gold={gold}
         picture={user?.picture_url}
+        gravatar={user ? props.gravatar : null}
         subtitle={user ? (contact !== name ? contact : undefined) : t("menu.account.localOnlyHint")}
       />
       <View style={[styles.shortcuts, rowDir(isRTL)]}>
