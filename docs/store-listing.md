@@ -1,6 +1,16 @@
 # Play Store listing copy
 
-## Current 2.3.0 screenshots — October 30, 2026
+## 3.0.0 store search metadata
+
+The [3.0.0 metadata](store-assets/store-search-metadata-3.0.0.json) contains the Google Play title `Kaata (کاتا)`, an updated English description and a new `fa-AF` listing with its localized title, short description and full description. Keep the other default listing fields and use the refreshed screenshots for the localized listing too. Play uses the same listings across testing and production tracks. Apply these updates with the approved production release. [Google Play listing setup](https://support.google.com/googleplay/android-developer/answer/9859152) · [Google Play supported listing languages](https://support.google.com/googleplay/android-developer/answer/9844778)
+
+For the App Store, use the staged description and keyword list on the editable iOS 3.0.0 product page. The keywords add `کاتا` and retain the existing ledger search terms. `Kaata` already appears in the app name. Use the same copy and refreshed screenshots for `en-US` and `en-GB`. The Afghanistan storefront supports English (U.K.), and App Store Connect has no Persian or Dari listing locale. [App Store search](https://developer.apple.com/app-store/search/) · [App Store localizations](https://developer.apple.com/help/app-store-connect/reference/app-information/app-store-localizations/)
+
+Once each public listing is live, check the exact search `کاتا` in the Google Play and App Store apps using the relevant target storefront. Internal testing and TestFlight verify installability. Public search results depend on the store indexing the new metadata.
+
+Use the six standard screenshots per device format from the [3.0.0 art package](store-assets/README.md). The store descriptions and website explain that the core ledger is free forever. The alternate lead image is for internal review only.
+
+## Published 2.3.0 screenshots — October 30, 2026
 
 The refreshed six-panel campaign covers Home, the customer ledger and staff
 notes, tally calculations, inline search, optional app lock and reminders.

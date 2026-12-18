@@ -84,7 +84,7 @@ write("store-upload-manifest.json", {
   version: expo.version,
   androidCode: expo.android.versionCode,
   iosBuild: expo.ios.buildNumber,
-  sourceReference: "239cbe9111e8eca9a6891c50f094519661989812",
+  sourceReference: "c78b938587cfd24086c1fd686e89c8074e5ef08f",
   contentLanguage: "fa-AF",
   storeLocale: "en-US",
   provenance:

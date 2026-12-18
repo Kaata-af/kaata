@@ -1,7 +1,7 @@
 /*
  * Local artwork export only: this does not build or publish the app.
  * Run: node docs/store-assets/render-store-assets.js
- * Optional: --platform <name> --slug <name>
+ * Optional: --platform <name> --slug <name> --free-forever
  * Uses installed Playwright (including NODE_PATH) and Chrome. No downloads.
  */
 const fs = require("node:fs/promises");
@@ -52,6 +52,10 @@ function options(args) {
   const result = {};
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
+    if (argument === "--free-forever") {
+      result.freeForever = true;
+      continue;
+    }
     if (!["--platform", "--slug"].includes(argument) || !args[index + 1]) {
       throw new Error(`Unknown or incomplete argument: ${argument}`);
     }
@@ -112,6 +116,7 @@ async function inspect(page) {
   return page.evaluate(() => {
     const latin = [];
     const overflow = [];
+    const buttonAlignment = [];
     const seen = new Set();
     const visible = (element, rect) => {
       if (!rect.width || !rect.height) return false;
@@ -188,13 +193,26 @@ async function inspect(page) {
         checkLanguage(element.value || element.placeholder || "");
       }
     }
+    // Side-aligned black controls use the physical right edge in every language.
+    for (const [selector, containerSelector] of [
+      [".v-home-find", ".store-screen"],
+      [".v-equals", ".v-key-row"],
+    ]) {
+      for (const element of document.querySelectorAll(selector)) {
+        const button = element.getBoundingClientRect();
+        const row = element.closest(containerSelector)?.getBoundingClientRect();
+        if (row && visible(element, button) && row.right - button.right >= button.left - row.left) {
+          buttonAlignment.push(selector);
+        }
+      }
+    }
     const images = [...document.images]
       .filter((image) => !image.complete || !image.naturalWidth)
       .map((image) => image.currentSrc || image.src);
     const fonts = [...document.fonts]
       .filter((font) => font.status === "error")
       .map((font) => `${font.family} ${font.weight}`);
-    return { latin: [...new Set(latin)], overflow, images, fonts };
+    return { latin: [...new Set(latin)], overflow, images, fonts, buttonAlignment };
   });
 }
 
@@ -325,7 +343,10 @@ async function render(filters = {}) {
   const { generate } = require("./generate-store-assets.js");
   // The release refresh covers screenshots only. Preserve the existing store
   // feature graphic and icon; their upload guards treat them independently.
-  const manifest = await generate({ only: require("./store-design.js").formats.map((f) => f.id) });
+  const manifest = await generate({
+    only: require("./store-design.js").formats.map((f) => f.id),
+    freeForever: filters.freeForever,
+  });
   validateManifest(manifest);
   const items = manifest.filter(
     (item) =>
@@ -385,13 +406,20 @@ async function render(filters = {}) {
         await page.close();
       }
     }
-    await fs.writeFile(path.join(GENERATED, "validation.json"), JSON.stringify(report, null, 2));
+    const validation = filters.freeForever ? "free-forever-validation.json" : "validation.json";
+    await fs.writeFile(path.join(GENERATED, validation), JSON.stringify(report, null, 2));
     const failed = report.filter((item) => !item.valid);
     if (failed.length) {
-      throw new Error(`${failed.length} export(s) failed. Inspect .generated/validation.json.`);
+      throw new Error(`${failed.length} export(s) failed. Inspect .generated/${validation}.`);
     }
-    await makeReviews(browser, items);
-    console.log(`Review gallery: ${path.join(GENERATED, "index.html")}`);
+    if (filters.freeForever) {
+      const gallery = path.join(GENERATED, "free-forever.html");
+      await fs.writeFile(gallery, galleryHtml(items));
+      console.log(`Review gallery: ${gallery}`);
+    } else {
+      await makeReviews(browser, items);
+      console.log(`Review gallery: ${path.join(GENERATED, "index.html")}`);
+    }
     return report;
   } finally {
     await browser.close();
@@ -402,7 +430,9 @@ module.exports = { render };
 
 if (require.main === module) {
   if (process.argv.includes("--help")) {
-    console.log("node docs/store-assets/render-store-assets.js [--platform name] [--slug name]");
+    console.log(
+      "node docs/store-assets/render-store-assets.js [--platform name] [--slug name] [--free-forever]",
+    );
   } else {
     Promise.resolve()
       .then(() => render(options(process.argv.slice(2))))

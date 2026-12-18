@@ -10,11 +10,11 @@ function createScenes({ app, ion, statusBar }) {
     `<div class="v23 ${cls}">${opts.bar ?? statusBar()}${body}</div>`;
   const header = (title, actions = true) =>
     `<div class="v-nav"><span>${actions ? I("ellipsis-horizontal", 23) + I("logo-whatsapp", 24) : ""}</span><strong dir="rtl">${title}</strong>${I("chevron-forward", 25)}</div>`;
-  const homeNav = () =>
-    `<div class="v-home-nav"><span class="v-avatar">م</span>${I("notifications-outline", 23)}${I("people-outline", 23)}<div class="v-kaata" dir="rtl">کاتای من ${I("chevron-down", 16, app.textSubtle)}</div></div>`;
+  const homeNav = (search = false) =>
+    `<div class="v-home-nav"><div class="v-kaata" dir="rtl">دکان من ${I("chevron-down", 16, app.textSubtle)}</div>${I("notifications-outline", 23)}<strong>${search ? I("arrow-forward-outline", 24) : "کاتا."}</strong></div>`;
   const indicator = () => '<div class="v-indicator"><i></i></div>';
-  function homeBalance(selected = false) {
-    return `<div class="v-home-balance"><div class="v-balance-cap"><b>AFN</b><span dir="rtl">مجموع حساب‌ها</span></div><div class="v-quotes"><div class="v-quote${selected ? " v-selected" : ""}"><div>${I("arrow-down-outline", 12, app.collectStrong)}<span>قابل وصول</span></div><b class="v-number v-green">25,850</b></div><div class="v-quote v-pay${selected ? " v-compact" : ""}"><div>${I("arrow-up-outline", selected ? 18 : 12, app.payStrong)}<span>قابل پرداخت</span></div>${selected ? "" : '<b class="v-number v-red">3,000</b>'}</div></div></div>${indicator()}`;
+  function homeBalance() {
+    return `<div class="v-home-balance"><div class="v-balance-cap">${money("22,850", "AFN", "v-green")}<span class="v-chip" dir="rtl">از شما قرضدارند</span></div><div class="v-quotes"><div class="v-quote"><div>${I("arrow-down-outline", 12, app.collectStrong)}<span dir="rtl">قابل وصول (4)</span></div><b class="v-number">25,850</b></div><div class="v-quote v-pay"><div>${I("arrow-up-outline", 12, app.payStrong)}<span dir="rtl">قابل پرداخت (1)</span></div><b class="v-number">3,000</b></div></div></div>${indicator()}`;
   }
   const people = [
     ["احمد ولی", "2 ساعت پیش", "12,500", "green"],
@@ -25,11 +25,24 @@ function createScenes({ app, ion, statusBar }) {
   ];
   const row = ([name, when, value, tone], includeOther = true) =>
     `<div class="v-person-row"><div class="v-row-balances">${money(value, "AFN", `v-${tone}`)}${includeOther && name === "احمد ولی" ? money("100", "USD", "v-green") : ""}</div><div dir="rtl"><strong>${name}</strong><small>${when}</small></div></div>`;
-  const homeDock = (query = "", filtered = false) =>
-    `<div class="v-home-dock"><div class="v-search">${I("search-outline", 20, app.textSubtle)}<span dir="rtl" class="${query ? "" : "v-muted"}">${query || "نام، @نام‌کاربری یا تلفون"}</span>${query ? I("close", 17, app.textSubtle) : ""}</div>${filtered ? `<div class="v-filter-toggle">${I("options-outline", 22)}</div>` : `<div class="v-add">${I("add", 28, "#fff")}</div>`}</div>`;
+  const homeTabs = () =>
+    `<div class="v-tab-dock" dir="rtl">${[
+      ["home", "خانه"],
+      ["wallet-outline", "دفتر نقدی"],
+      ["cube-outline", "موجودی"],
+      ["stats-chart-outline", "داشبورد"],
+      ["person-circle-outline", "پروفایل"],
+    ]
+      .map(
+        ([icon, label], index) =>
+          `<div${index ? "" : ' class="v-current-tab"'}>${I(icon, 19)}<span>${label}</span></div>`,
+      )
+      .join("")}</div>`;
+  const homeFind = () =>
+    `<div class="v-home-find" dir="rtl">${I("add", 18, "#fff")} جستجو یا افزودن</div>`;
   function screenHome(opts = {}) {
     return wrap(
-      `${homeNav()}<section class="v-home-top">${homeBalance()}</section><div class="v-home-list"><div class="v-list">${people.map((person) => row(person)).join("")}</div><div class="v-settled" dir="rtl">${I("checkmark-outline", 17, app.textSubtle)}<span>حساب‌های تصفیه‌شده</span><small>2</small>${I("chevron-down", 16, app.textSubtle)}</div></div>${homeDock()}`,
+      `${homeNav()}<section class="v-home-top">${homeBalance()}</section><div class="v-home-list"><div class="v-list">${people.map((person) => row(person)).join("")}</div><div class="v-settled" dir="rtl">${I("checkmark-outline", 17, app.textSubtle)}<span>حساب‌های تصفیه‌شده</span><small>2</small>${I("chevron-down", 16, app.textSubtle)}</div></div>${homeFind()}${homeTabs()}`,
       opts,
       "v-home",
     );
@@ -50,12 +63,9 @@ function createScenes({ app, ion, statusBar }) {
     );
   }
   function screenSearch(opts = {}) {
-    const matches = [
-      ["احمد ولی", "2 ساعت پیش", "12,500", "green"],
-      ["نصیر احمدزی", "1 هفته پیش", "1,400", "green"],
-    ];
+    const matches = [people[0], people[4]];
     return wrap(
-      `${homeNav()}<section class="v-home-top">${homeBalance(true)}</section><div class="v-home-list"><div class="v-filter-summary"><span dir="rtl">پاک کردن همه فیلترها</span><small dir="rtl">2 مشتری مطابق</small></div><div class="v-filter-chips" dir="rtl"><span>فقط قابل وصول ${I("close", 13, app.textSubtle)}</span><span>AFN ${I("close", 13, app.textSubtle)}</span></div><div class="v-list">${matches.map((person) => row(person, false)).join("")}</div></div>${homeDock("احمد", true)}`,
+      `${homeNav(true)}<div class="v-search-entry"><div class="v-search" dir="rtl">${I("search-outline", 20, app.textSubtle)}<span>احمد</span>${I("close", 16, app.textSubtle)}</div><div class="v-filter-toggle">${I("options-outline", 22)}</div></div><div class="v-home-list"><div class="v-filter-summary"><small dir="rtl">2 مشتری مطابق</small></div><div class="v-list">${matches.map((person) => row(person)).join("")}</div></div>`,
       opts,
       "v-home",
     );
@@ -109,4 +119,21 @@ const SCENE_CSS = `
 .v-lock-panel{position:absolute;left:50%;top:50%;transform:translate(-50%,-46%);width:calc(100% - ${d(40)});max-width:${d(420)};}.v-lock-brand{text-align:center;font-size:${d(16)};font-weight:600;margin-bottom:${d(20)};direction:ltr;}.v-lock-card{padding:${d(24)} ${d(24)} ${d(28)};text-align:center;border:1px solid #DBE4DF;border-radius:${d(16)};background:radial-gradient(ellipse at 0 0,#C9EEDB 0,transparent 55%),radial-gradient(ellipse at 100% 48%,#D7E7FF 0,transparent 60%),radial-gradient(ellipse at 100% 100%,#FFD6B8 0,transparent 45%),#F9FBFA;}.v-lock-status{display:inline-flex;align-items:center;justify-content:center;gap:${d(7)};padding:${d(5)} ${d(12)};border-radius:${d(30)};background:#E4EEE6;color:#3E6149;font-size:${d(12)};font-weight:500;}.v-lock-status i{width:${d(5)};height:${d(5)};background:#3E6149;border-radius:50%;}.v-lock-icon{margin:${d(28)} auto ${d(20)};width:${d(88)};height:${d(88)};border-radius:${d(30)};background:#FFFFFFB3;border:1px solid #fff;display:flex;align-items:center;justify-content:center;}.v-lock-card h2{font-size:${d(26)};line-height:1.6;font-weight:600;}.v-lock-card p{font-size:${d(15)};line-height:1.65;margin-top:${d(10)};color:#616161;}.v-lock-card .v-save{margin-top:${d(28)};min-height:${d(52)};box-shadow:0 ${d(10)} ${d(20)} #00000014;}.v-lock-card>small{display:block;font-size:${d(12)};line-height:1.7;margin-top:${d(20)};color:#3E6149;}.v-lock-passcode{margin-top:${d(12)};min-height:${d(44)};padding:${d(8)};border:1px solid #E2E2E2;background:#fff;border-radius:${d(10)};font-size:${d(14)};display:flex;align-items:center;justify-content:center;gap:${d(8)};}
 .v-reminder-body{padding:${d(20)};max-width:${d(620)};margin:auto;}.v-reminder-hint{font-size:${d(13)};color:#616161;text-align:right;line-height:1.7;}.v-reminder-body h3{font-size:${d(20)};font-weight:600;margin-top:${d(20)};margin-bottom:${d(20)};text-align:right;}.v-choices{display:flex;flex-wrap:wrap;gap:${d(10)};}.v-choice{padding:${d(9)} ${d(11)};min-height:${d(44)};display:flex;align-items:center;justify-content:center;border:1px solid #E2E2E2;border-radius:${d(12)};font-size:${d(13)};}.v-choice-on{border-color:#000;background:#F7F7F7;}.v-reminder-caption{font-size:${d(12)};color:#616161;margin-top:${d(24)};margin-bottom:${d(5)};text-align:right;}.v-weekdays{margin-top:${d(10)};}.v-reminder-time{border-bottom:1px solid #EFEFEF;padding:${d(20)} 0;text-align:right;}.v-reminder-time>*{display:block;}.v-reminder-time strong{font-size:${d(14)};font-weight:500;margin-top:${d(5)};}.v-reminder-body>.v-save{margin-top:${d(24)};}.v-secondary{min-height:${d(44)};margin-top:${d(12)};display:flex;align-items:center;justify-content:center;border:1px solid #E2E2E2;border-radius:${d(10)};font-size:${d(15)};}
 `;
-module.exports = { createScenes, SCENE_CSS };
+const HOME_CSS = `
+.v-home-nav .v-kaata{margin-left:0;font-size:${d(15)};}
+.v-home-nav>strong{margin-left:auto;font-size:${d(23)};}
+.v-home-balance{border-radius:${d(16)};}
+.v-balance-cap{padding:${d(12)} ${d(14)};}
+.v-balance-cap .v-money b{font-size:${d(34)};}
+.v-balance-cap .v-money small{font-size:${d(12)};}
+.v-balance-cap .v-chip{font-size:${d(10)};}
+.v-quotes{border-top:1px solid #E2E2E2;}
+.v-quote>div{justify-content:flex-start;}
+.v-quote .v-number{font-size:${d(16)};margin-top:${d(3)};}
+.v-home-find{position:absolute;z-index:2;bottom:calc(var(--k)*(74px + var(--ib)));right:${d(16)};display:flex;align-items:center;gap:${d(7)};border-radius:${d(24)};padding:${d(11)} ${d(14)};background:#000;color:#fff;font-size:${d(14)};font-weight:600;box-shadow:0 ${d(4)} ${d(14)} #0002;}
+.v-tab-dock{position:absolute;z-index:2;bottom:calc(var(--k)*(12px + var(--ib)));left:${d(16)};right:${d(16)};display:flex;justify-content:space-around;align-items:stretch;gap:${d(1)};padding:${d(4)};border:1px solid #E2E2E2;border-radius:${d(28)};background:#fafafaf5;box-shadow:0 ${d(5)} ${d(16)} #0001;}
+.v-tab-dock>div{display:flex;flex:1;min-width:0;flex-direction:column;align-items:center;justify-content:center;gap:${d(2)};padding:${d(5)} ${d(2)};border-radius:${d(22)};font-size:${d(9)};color:#292929;white-space:nowrap;}
+.v-tab-dock .v-current-tab{background:#e8e8e7;}
+.v-search-entry{display:flex;align-items:center;gap:${d(9)};padding:${d(4)} ${d(16)} ${d(8)};}
+`;
+module.exports = { createScenes, SCENE_CSS: SCENE_CSS + HOME_CSS };

@@ -1,10 +1,10 @@
-# Kaata 2.3.2 store screenshots
+# Kaata 3.0.0 store screenshots
 
-These are **source-faithful promotional HTML compositions with fictional demonstration data**. No customer records, phone numbers, live invitations, accounts or backend calls are used. The app source reference is Android 93 / iOS 59 candidate `239cbe9111e8eca9a6891c50f094519661989812`.
+These promotional compositions use fictional data. The artwork was designed against Android 106 and iOS 69 from `c78b938587cfd24086c1fd686e89c8074e5ef08f`. The production upload manifest targets Android 107 and iOS 70 from `2e8d4abc60f63a3141e9f88717abd6f0a0cf7e3e`.
 
-The six panels show the current Home balance carousel and Friends shortcut, a customer ledger with the paper tally note, a valid calculator expression, inline Home search with filters, optional app lock, and the personal reminder editor. Ahmad Wali has AFN 12,500 and USD 100. The AFN Home totals are 25,850 to collect and 3,000 to pay. The line below the balance represents two carousel positions.
+The six panels show the Kaata home screen, the customer ledger, the tally calculator, customer search, optional app lock, and personal reminders. The Home example shows AFN 22,850 net across 25,850 to collect and 3,000 to pay. The bar below the balance represents two currencies.
 
-The campaign uses the white/blue layout, yellow/blue/red footer and original black icon. Thin satin device rims, physical side buttons and platform-specific camera details frame the phone screens. The app text, icons and fonts follow the product's Vazirmatn, JetBrains Mono and Ionicons styles. Green collection and cherry pay controls, the `#F8DCE2` decorative glow, physical received-left/gave-right positions, centered customer navigation, RTL note-edit placement and platform-specific passcode control follow the current components. The lock background shows one static animation frame.
+The campaign uses a neutral backdrop, the black Kaata mark, satin device rims, and platform-specific camera and side-button details. The app UI uses Kaata's Dari copy, Vazirmatn, JetBrains Mono and Ionicons. Green and cherry retain their collect and pay meanings. Side-aligned black controls sit on the physical right in the Dari layouts.
 
 The medium iPhone uses a Dynamic Island. The large Face ID iPhone uses a notch.
 
@@ -25,6 +25,8 @@ node docs/store-assets/render-store-assets.js
 node docs/store-assets/build-upload-manifest.js
 ```
 
+The optional lead-image variant uses «دفتر حساب، همیشه رایگان» for the free ledger. Run `node docs/store-assets/render-store-assets.js --free-forever` to create six review images in `.generated/free-forever/` and a `free-forever.html` gallery. Use the standard upload manifests when submitting assets, since Google advises against price and promotional content in screenshots and Apple advises keeping prices out of screenshots. [Google Play screenshot guidance](https://support.google.com/googleplay/android-developer/answer/9866151#screenshots) · [App Review Guidelines 2.3.7](https://developer.apple.com/app-store/review/guidelines/#accurate-metadata)
+
 The installed bundled Playwright and Chrome render local files only. The exporter checks fonts, images, unexpected Latin text and visible text overflow/clipping, then guarantees opaque 8-bit RGB PNG output. The manifest builder verifies all 36 exports, exact dimensions, absence of transparency chunks, image hashes and renderer proof. Review galleries, contact sheets and detailed diagnostics are under ignored `.generated/`.
 
 | Destination         | Size        | Folder / Apple display type         |
@@ -36,4 +38,4 @@ The installed bundled Playwright and Chrome render local files only. The exporte
 | iPhone legacy large | 1284 x 2778 | `iphone-6.5` / `APP_IPHONE_65`      |
 | iPad                | 2048 x 2732 | `ipad-13` / `APP_IPAD_PRO_3GEN_129` |
 
-`play-screenshots-manifest.json` and `apple-screenshots-manifest.json` contain the ordered upload sets, while `store-upload-manifest.json` retains the complete hash/dimension/provenance record. The primary listing locale remains `en-US`, matching the existing store; the artwork itself is Dari for the main audience. Other localized listing metadata is not changed by this export. Existing feature graphic and store icon are deliberately preserved. Old onboarding artwork is archived only under ignored `.generated/legacy-pre-2.3/` and removed from active upload folders. Only the six ordered assets from the manifests belong in this release.
+`play-screenshots-manifest.json` and `apple-screenshots-manifest.json` contain the ordered upload sets. `store-upload-manifest.json` records their hashes, dimensions and provenance. The artwork is Dari, with `en-US` as the existing primary listing locale. The [3.0.0 search metadata](store-search-metadata-3.0.0.json) describes the storefront updates to apply after production approval.

@@ -38,11 +38,13 @@ export function Hero() {
         </div>
       </div>
 
-      <div className="mt-12 flex justify-center md:hidden">
-        <PhoneMockupHome />
-      </div>
-      <div className="mt-16 hidden rounded-[22px] border border-neutral-200 bg-neutral-50 p-2 md:block">
-        <LedgerPreview />
+      <div className="mt-12 md:mt-16 md:rounded-[28px] md:border md:border-neutral-200 md:bg-neutral-50 md:p-2 lg:grid lg:grid-cols-[minmax(0,1fr)_284px] lg:items-center lg:gap-8 lg:px-8 lg:py-10">
+        <div className="hidden min-w-0 md:block">
+          <LedgerPreview />
+        </div>
+        <div className="flex min-w-0 justify-center md:hidden lg:flex">
+          <PhoneMockupHome />
+        </div>
       </div>
     </section>
   );

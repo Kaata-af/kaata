@@ -1,0 +1,24 @@
+{
+  "version": "3.0.0",
+  "googlePlay": {
+    "packageName": "af.kaata.app",
+    "listings": {
+      "en-US": {
+        "title": "Kaata (کاتا)",
+        "fullDescription": "Kaata (کاتا) is a digital khata for shopkeepers. Record what customers owe and what you owe, and see each person's running balance without flipping through a paper notebook.\n\n• Add customers, record sales on credit and enter payments even when you're offline.\n• Keep a separate ledger for each shop and track balances in multiple currencies.\n• Find a customer by name, share a statement or send a balance reminder through WhatsApp.\n• Record cash in and cash out, then check your dashboard to see where you stand.\n• Sign in to back up your ledger, sync between devices and restore it on a new phone.\n• Use Kaata in Dari, Pashto or English.\n\nThe core ledger is free forever. Optional Kaata Gold adds inventory and lets you attach photos, voice notes and PDFs to supported records.\n\nKaata is for record keeping. It does not transfer money or issue loans.\n\nMade in Kabul."
+      },
+      "fa-AF": {
+        "title": "کاتا",
+        "shortDescription": "دفتر حساب ساده برای ثبت طلب و بدهی مشتریان. آفلاین هم کار می‌کند.",
+        "fullDescription": "کاتا دفتر حساب دیجیتلی برای دکانداران و هر کسی است که می‌خواهد حساب طلب و بدهی را روشن نگه دارد.\n\n• برای هر مشتری حساب جداگانه بسازید و خرید نسیه یا پرداخت او را ثبت کنید.\n• ببینید از چه کسی باید بگیرید و به چه کسی باید بپردازید.\n• موازنه را پیدا کنید و در صورت نیاز از طریق واتساپ یادآوری بفرستید.\n• حساب‌های ارزهای مختلف را جداگانه نگه دارید.\n• دفتر حساب در حالت آفلاین هم کار می‌کند. اگر وارد حساب شوید، می‌توانید دفتر را میان دستگاه‌ها همگام کنید و روی تلفن نو بازیابی کنید.\n\nکاتا به دری، پشتو و انگلیسی در دسترس است. دفتر حساب اصلی همیشه رایگان است و کاتا گلد اختیاری است.\n\nکاتا برای ثبت حساب است. پول انتقال نمی‌دهد و قرض نمی‌دهد.\n\nساخت کابل."
+      }
+    }
+  },
+  "appStore": {
+    "bundleId": "af.kaata.app",
+    "appStoreId": "6789651127",
+    "locales": ["en-US", "en-GB"],
+    "keywords": "کاتا,khata,qarz,shopkeeper,دکاندار,حساب,قرض",
+    "description": "Kaata is a digital shop ledger. Record what customers owe and what you owe, and see each balance without flipping through a paper notebook.\n\n• Create a ledger for each shop and keep balances separate by currency.\n• Record tallies, add customer notes, and find a customer by name.\n• Share statements and send balance reminders through WhatsApp.\n• Keep using your ledger offline. Sign in to sync between devices and restore your Kaata on a new phone.\n• Use Kaata in Dari, Pashto, or English.\n\nThe core ledger is free forever. Optional Kaata Gold adds premium tools such as inventory and adding photos, voice notes, and PDFs to supported records.\n\nBuilt for record keeping. Made in Kabul."
+  }
+}

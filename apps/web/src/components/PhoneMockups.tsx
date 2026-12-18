@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useI18n } from "../lib/i18n";
+import "./PhoneFrame.css";
 
 // Localized app previews with fictional demo data. Follow the current mobile
 // balance cards, mixed-currency rows and entry actions. These are responsive
@@ -54,11 +55,31 @@ export function PhoneFrame({ children, label }: { children: ReactNode; label?: s
       dir="ltr"
       role="img"
       aria-label={label ?? t("mock.preview.label")}
-      className="relative w-[284px] max-w-full aspect-[284/580] bg-white rounded-[2.25rem] border-[7px] border-[#111111] shadow-[0_20px_50px_-15px_rgba(0,0,0,0.18)] overflow-hidden flex flex-col"
+      className="phone-device"
     >
-      {/* Pill notch — purely decorative */}
-      <div className="h-5 bg-[#111111] mx-auto w-28 rounded-b-2xl shrink-0" />
-      {children}
+      <div className="phone-device__controls" aria-hidden="true">
+        <span className="phone-device__key phone-device__key--action" />
+        <span className="phone-device__key phone-device__key--volume-up" />
+        <span className="phone-device__key phone-device__key--volume-down" />
+        <span className="phone-device__key phone-device__key--power" />
+      </div>
+      <div className="phone-device__screen">
+        <div className="phone-device__status" aria-hidden="true">
+          <span>9:41</span>
+          <span className="phone-device__camera" />
+          <span className="phone-device__indicators">
+            <span className="phone-device__signal">
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
+            <span>5G</span>
+            <span className="phone-device__battery" />
+          </span>
+        </div>
+        {children}
+      </div>
     </div>
   );
 }
@@ -258,12 +279,14 @@ function ChatWallpaper() {
 
 // ---- Home screen pieces ----------------------------------------------------
 
-function AppHeader({ badge }: { badge?: ReactNode }) {
+function HomeHeader() {
   const { t, isRTL } = useI18n();
-  // The profile chip shows the signed-in user's first letter (InitialAvatar).
-  const initial = Array.from(t("mock.self.name"))[0] ?? "";
   return (
-    <div className={`flex items-center px-3 pt-3 pb-2.5 ${isRTL ? "flex-row-reverse" : ""}`}>
+    <div className={`flex items-center gap-2 px-3 pb-2.5 pt-3 ${isRTL ? "flex-row-reverse" : ""}`}>
+      <span dir={textDir(isRTL)} className="min-w-0 flex-1 text-[17px] font-bold leading-snug">
+        {t("home.title")}
+      </span>
+      <BellIcon className="h-[16px] w-[16px] shrink-0" style={{ color: APP.emphasis }} />
       <div
         className={`flex min-w-0 items-center gap-2 rounded-[9px] border px-2 py-1.5 ${isRTL ? "flex-row-reverse" : ""}`}
         style={{ borderColor: APP.border }}
@@ -277,15 +300,6 @@ function AppHeader({ badge }: { badge?: ReactNode }) {
         </span>
         <ChevronDownIcon className="h-[11px] w-[11px] shrink-0" style={{ color: APP.subtle }} />
       </div>
-      {badge}
-      <div className="flex-1" />
-      <BellIcon className="h-[15px] w-[15px] shrink-0" style={{ color: APP.emphasis }} />
-      <span
-        className={`flex h-[25px] w-[25px] shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${isRTL ? "mr-2.5" : "ml-2.5"}`}
-        style={{ background: "#E8EAF7", color: "#39409B" }}
-      >
-        {initial}
-      </span>
     </div>
   );
 }
@@ -307,24 +321,50 @@ function DirectionArrow({ up, className }: { up?: boolean; className?: string })
   );
 }
 
-function BalanceCard() {
+function BalanceCard({ rows }: { rows: Row[] }) {
   const { t, isRTL } = useI18n();
+  const afn = rows.flatMap((row) => row.balances.filter((balance) => balance.currency === "AFN"));
+  const collect = afn.filter((balance) => balance.amount > 0);
+  const pay = afn.filter((balance) => balance.amount < 0);
+  const collectTotal = collect.reduce((amount, balance) => amount + balance.amount, 0);
+  const payTotal = pay.reduce((amount, balance) => amount - balance.amount, 0);
+  const net = collectTotal - payTotal;
+  const netColor = net < 0 ? APP.pay : APP.collect;
   return (
     <div className="mx-3 mt-1 overflow-hidden rounded-[11px] border" style={BALANCE_SURFACE}>
       <div
-        className="flex items-center justify-between border-b px-2.5 py-1.5 text-[9px]"
+        className="flex items-center justify-between gap-2 border-b px-2.5 py-2.5"
         style={{ borderColor: APP.balanceBorder, color: APP.subtle }}
       >
-        <span className="font-semibold" dir="ltr">
-          AFN
+        <p
+          dir="ltr"
+          className="flex shrink-0 items-baseline gap-1 font-mono text-[24px] font-semibold leading-none tracking-tight"
+          style={{ color: netColor }}
+        >
+          {Math.abs(net).toLocaleString("en-US")}
+          <span className="font-sans text-[13px]" style={{ color: APP.subtle }}>
+            {CURRENCY}
+          </span>
+        </p>
+        <span
+          dir={textDir(isRTL)}
+          className="min-w-0 rounded-[5px] px-1.5 py-0.5 text-center text-[8px] font-semibold uppercase leading-tight"
+          style={{ backgroundColor: net < 0 ? APP.payBg : APP.collectBg, color: netColor }}
+        >
+          {t(net < 0 ? "mock.balance.netPay" : "mock.balance.netCollect")}
         </span>
-        <span dir={textDir(isRTL)}>{t("mock.balance.title")}</span>
       </div>
       <div className="grid grid-cols-2">
         {(
           [
-            { key: "collect", amount: "5,800", color: APP.collect, up: false },
-            { key: "pay", amount: "420", color: APP.pay, up: true },
+            {
+              key: "collect",
+              amount: collectTotal,
+              count: collect.length,
+              color: APP.collect,
+              up: false,
+            },
+            { key: "pay", amount: payTotal, count: pay.length, color: APP.pay, up: true },
           ] as const
         ).map((side) => (
           <div
@@ -332,21 +372,20 @@ function BalanceCard() {
             className={`min-w-0 px-2.5 pb-3 pt-2 ${side.up ? "border-l" : ""}`}
             style={{ borderColor: APP.balanceBorder }}
           >
-            <div
-              className={`flex items-center justify-between gap-1 text-[9px] ${isRTL ? "flex-row-reverse" : ""}`}
-              style={{ color: APP.subtle }}
-            >
-              <span dir={textDir(isRTL)}>
-                {t(side.up ? "mock.balance.pay" : "home.total.label.collect")}
+            <div className="flex items-center gap-1 text-[9px]" style={{ color: APP.subtle }}>
+              <span style={{ color: side.color }}>
+                <DirectionArrow up={side.up} className="h-3 w-3 shrink-0" />
               </span>
-              <DirectionArrow up={side.up} className="h-3 w-3 shrink-0" />
+              <span dir={textDir(isRTL)}>
+                {t(side.up ? "mock.balance.pay" : "home.total.label.collect")} ({side.count})
+              </span>
             </div>
             <p
-              className="mt-3 font-mono text-[25px] font-semibold leading-none tracking-tight"
-              style={{ color: side.color }}
+              className="mt-1.5 font-mono text-[17px] font-semibold leading-none tracking-tight"
+              style={{ color: APP.emphasis }}
               dir="ltr"
             >
-              {side.amount}
+              {side.amount.toLocaleString("en-US")}
             </p>
           </div>
         ))}
@@ -437,32 +476,56 @@ function AppToast({ title, sub }: { title: string; sub?: string }) {
   );
 }
 
-// The default home dock keeps search and the black add action in a fixed row.
-function Dock() {
+const homeTabs = [
+  ["home", "M2.5 10.5 12 2.5l9.5 8M5 9v12h5v-6h4v6h5V9"],
+  [
+    "transactions",
+    "M4 7.5 17 3v4.5M4 7.5h15a2 2 0 0 1 2 2v10a1 1 0 0 1-1 1H4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Zm17 4.5h-4a2 2 0 0 0 0 4h4",
+  ],
+  ["inventory", "M12 2 3 7v10l9 5 9-5V7l-9-5ZM3 7l9 5 9-5m-9 5v10m-5.5-7v2l2 1"],
+  ["dashboard", "M3 20h4V11H3v9Zm7 0h4V4h-4v16Zm7 0h4V8h-4v12Z"],
+  [
+    "profile",
+    "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-6a6 6 0 0 0-4.8 2.4m4.8-2.4a6 6 0 0 1 4.8 2.4M12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+  ],
+] as const;
+
+function HomeDock() {
   const { t, isRTL } = useI18n();
   return (
-    <div
-      className="flex items-center gap-2 border-t px-3 pb-3.5 pt-2.5"
-      style={{ borderColor: "#EFEFEF" }}
-    >
+    <div className="mx-3 mb-2.5 flex flex-col gap-1.5">
       <div
-        className={`flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[9px] border bg-white px-2 ${isRTL ? "flex-row-reverse" : ""}`}
-        style={{ borderColor: APP.border }}
+        className={`ml-auto flex h-8 w-fit items-center gap-1.5 rounded-full bg-black px-2.5 text-[9px] font-semibold text-white shadow-sm ${isRTL ? "flex-row-reverse" : ""}`}
       >
-        <SearchIcon className="h-[15px] w-[15px] shrink-0" style={{ color: APP.subtle }} />
-        <span
-          dir={textDir(isRTL)}
-          className={`min-w-0 flex-1 truncate text-[10px] ${isRTL ? "text-right" : ""}`}
-          style={{ color: APP.faint }}
-        >
-          {t("customers.search")}
-        </span>
+        <AddIcon className="h-[13px] w-[13px] shrink-0" />
+        <span dir={textDir(isRTL)}>{t("home.findAdd")}</span>
       </div>
       <div
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-        style={{ background: APP.action, color: APP.surface }}
+        className={`flex rounded-full border bg-neutral-50 p-0.5 shadow-sm ${isRTL ? "flex-row-reverse" : ""}`}
       >
-        <AddIcon className="h-[19px] w-[19px]" />
+        {homeTabs.map(([tab, path], index) => (
+          <div
+            key={tab}
+            className={`flex h-8 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full ${index === 0 ? "bg-neutral-200" : ""}`}
+          >
+            <svg aria-hidden="true" className="size-3.5 shrink-0" viewBox="0 0 24 24">
+              <path
+                d={path}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span
+              dir={textDir(isRTL)}
+              className="px-0.5 text-center text-[7px] font-medium leading-tight"
+            >
+              {t(`mock.home.tab.${tab}`)}
+            </span>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -523,20 +586,16 @@ function EntryDock() {
 function HomeScreen(props: { rows: Row[]; toast?: { title: string; sub: string } }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col" style={APP_FONT}>
-      <AppHeader />
-      <BalanceCard />
+      <HomeHeader />
+      <BalanceCard rows={props.rows} />
       <div className="mx-3 mt-1.5 h-px bg-neutral-200">
         <div className="h-px w-1/2 bg-neutral-500" />
       </div>
       <PeopleCard rows={props.rows} />
       <div className="mt-auto shrink-0 pt-3">
-        <Dock />
-        {props.toast ? (
-          <>
-            <AppToast title={props.toast.title} sub={props.toast.sub} />
-            <div className="mx-auto mb-2.5 h-1 w-20 rounded-full bg-neutral-900" />
-          </>
-        ) : null}
+        {props.toast ? <AppToast title={props.toast.title} sub={props.toast.sub} /> : null}
+        <HomeDock />
+        <div className="mx-auto mb-2.5 h-1 w-20 rounded-full bg-neutral-900" />
       </div>
     </div>
   );
@@ -922,9 +981,7 @@ export function PhoneMockupShared() {
                 </div>
               </div>
               {row.pending ? (
-                <div
-                  className={`flex justify-end gap-1.5 px-2.5 pb-2 ${isRTL ? "flex-row-reverse" : ""}`}
-                >
+                <div className="flex justify-end gap-1.5 px-2.5 pb-2">
                   {[false, true].map((accept) => (
                     <div
                       key={String(accept)}

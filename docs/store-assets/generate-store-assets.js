@@ -16,39 +16,44 @@ function documentPage(title, css, body) {
 const strip = '<div class="color-strip"><i></i><i></i><i></i></div>';
 const wordmark = `<div class="brand-lockup" dir="rtl"><img src="${logo}" alt=""><span>کاتا.</span></div>`;
 
-function page(panel, format) {
+function page(panel, format, { freeForever = false } = {}) {
   const scale = format.width / 1080;
   const artHeight = format.height / scale;
   const compact = artHeight < 1700;
   const iphone = format.platform === "ios" && format.kind === "phone";
   const legacyIphone = format.id === "iphone-legacy";
   const tablet = format.kind === "tablet";
-  const top = compact ? 370 : iphone ? 600 : 490;
-  const deviceHeight = artHeight - top - 82;
-  const bezel = tablet ? 13 : 9;
-  const corner = tablet ? 30 : iphone ? 48 : 39;
+  const top = compact ? 350 : iphone ? 562 : 466;
+  const deviceHeight = artHeight - top - 70;
+  const bezel = tablet ? 15 : 11;
+  const corner = tablet ? 35 : iphone ? 54 : 45;
   const k = (deviceHeight - bezel * 2) / format.dpHeight;
   const screenWidth = format.dpWidth * k;
   const deviceWidth = screenWidth + bezel * 2;
   const screen = S[panel.scene]({ platform: format.platform });
+  const description = freeForever ? "دفتر حساب، همیشه رایگان" : panel.description;
   const css = `
 html,body{width:${format.width}px;height:${format.height}px;overflow:hidden;background:${P.white};}
-.store-art{position:relative;width:1080px;height:${artHeight}px;overflow:hidden;background:${P.white};font-family:"Vaz",sans-serif;color:${P.ink};transform:scale(${scale});transform-origin:top left;-webkit-font-smoothing:antialiased;}
-.campaign-top{position:absolute;top:${compact ? 44 : 58}px;left:72px;right:72px;display:flex;align-items:center;justify-content:space-between;direction:rtl;}
-.brand-lockup{display:flex;align-items:center;gap:14px;font-size:42px;font-weight:800;white-space:nowrap;}
-.brand-lockup img{width:54px;height:54px;border-radius:14px;}
-.campaign-label{font-size:24px;font-weight:500;color:${P.muted};}
-.campaign-copy{position:absolute;top:${compact ? 135 : iphone ? 205 : 155}px;left:60px;right:60px;text-align:center;direction:rtl;}
+.store-art{position:relative;width:1080px;height:${artHeight}px;overflow:hidden;background:radial-gradient(1100px 950px at 50% 66%,#e4e5e4 0%,#f3f3f2 56%,#fbfbfa 100%);font-family:"Vaz",sans-serif;color:${P.ink};transform:scale(${scale});transform-origin:top left;-webkit-font-smoothing:antialiased;}
+.campaign-top{position:absolute;top:${compact ? 37 : 48}px;left:72px;right:72px;display:flex;align-items:center;justify-content:center;direction:rtl;}
+.brand-lockup{display:flex;align-items:center;gap:11px;font-size:34px;font-weight:800;white-space:nowrap;}
+.brand-lockup img{width:46px;height:46px;border-radius:12px;}
+.campaign-copy{position:absolute;top:${compact ? 113 : iphone ? 184 : 129}px;left:54px;right:54px;text-align:center;direction:rtl;}
 .campaign-copy h1{font-size:${compact ? 58 : 72}px;line-height:1.5;font-weight:700;letter-spacing:0;}
-.campaign-copy em{color:${P.blue};font-style:normal;}
+.campaign-copy em{color:#464744;font-style:normal;}
 .campaign-copy p{font-size:${compact ? 24 : 27}px;line-height:1.75;margin-top:${compact ? 12 : 20}px;color:${P.muted};}
-.store-device{position:absolute;top:${top}px;left:50%;transform:translateX(-50%);width:${deviceWidth}px;height:${deviceHeight}px;padding:${bezel}px;border-radius:${corner}px;background:linear-gradient(112deg,#8e9297,#c5c8cb 13%,#777d84 36%,#a2a6ac 83%,#676c73);box-shadow:0 1px 2px #17212e35,0 20px 32px -15px #17212e28,0 43px 68px -38px #17212e37,inset 0 0 0 1px #686d74;}
-.store-device.android{background:linear-gradient(112deg,#474d55,#9399a1 14%,#4d535a 33%,#7e858d 83%,#353a41);}
-.store-device::before{content:"";position:absolute;inset:3px;border-radius:${corner - 3}px;background:#111317;box-shadow:0 0 0 1px #23262b65,inset 0 1px 1px #fff2;}
-.device-key{position:absolute;display:block;width:3px;border-radius:2px;background:linear-gradient(90deg,#5c626a,#a4aab1 56%,#565b63);box-shadow:0 0 0 1px #3d424759;}
-.device-key.primary{right:-2px;top:22%;height:6.5%;}
-.device-key.volume{left:-2px;top:16%;height:4%;box-shadow:0 0 0 1px #3d424759,0 ${Math.round(deviceHeight * 0.052)}px #848a91;}
-.store-device.android .device-key.volume{left:auto;right:-2px;top:30%;height:9%;box-shadow:0 0 0 1px #3d424759;}
+.campaign-copy p.free-forever{font-weight:700;color:${P.ink};}
+.store-device{position:absolute;top:${top}px;left:50%;transform:translateX(-50%);width:${deviceWidth}px;height:${deviceHeight}px;padding:${bezel}px;border-radius:${corner}px;background:linear-gradient(105deg,#4a4946 0%,#adaba4 12%,#777872 27%,#aaa9a2 42%,#64645f 65%,#343432 93%);box-shadow:0 2px 3px #14151442,0 16px 29px -13px #14151446,0 35px 74px -29px #14151454,inset 0 0 0 1px #191a19ad,inset 1px 2px 2px #fff8;}
+.store-device.android{background:linear-gradient(108deg,#35393b 0%,#989c9e 11%,#64696b 27%,#878b8e 47%,#46494b 74%,#25282a 95%);}
+.store-device::before{content:"";position:absolute;inset:4px;border-radius:${corner - 4}px;background:#101112;box-shadow:0 0 0 1px #272827,inset 0 1px 1px #fff2;}
+.store-device::after{content:"";position:absolute;z-index:3;inset:1px;pointer-events:none;border-radius:${corner - 1}px;box-shadow:inset 0 1px 1px #ffffff65,inset 0 -1px 2px #090a0a80;}
+.device-key{position:absolute;display:block;width:4px;border-radius:2px;background:linear-gradient(90deg,#454744,#9b9c96 47%,#595b56 78%,#3b3c39);box-shadow:0 0 0 1px #3d424759,0 2px 2px #14151427;}
+.device-key.primary{right:-3px;top:23%;height:7%;}
+.device-key.volume,.device-key.volume-low{left:-3px;top:17%;height:4%;}
+.device-key.volume-low{top:22%;}
+.store-device.android .device-key.primary{top:31%;height:5%;}
+.store-device.android .device-key.volume{left:auto;right:-3px;top:19%;height:10%;}
+.store-device.android .device-key.volume-low{display:none;}
 .store-screen{position:relative;z-index:1;width:100%;height:100%;overflow:hidden;border-radius:${corner - bezel}px;background:#fff;font-family:"Vaz",sans-serif;color:${S.app.textEmphasis};--k:${k};--ib:${format.platform === "ios" ? 24 : 18}px;--sbar:calc(var(--k)*48px);}
 .store-screen .sbar{height:var(--sbar);padding:calc(var(--k)*12px) calc(var(--k)*26px) 0;direction:ltr;}
 .store-screen .sb-time{font-size:calc(var(--k)*13px);}
@@ -63,13 +68,11 @@ html,body{width:${format.width}px;height:${format.height}px;overflow:hidden;back
 .home-indicator{position:absolute;bottom:${k * 7}px;left:50%;transform:translateX(-50%);width:${k * 110}px;height:${k * 4}px;border-radius:20px;background:#171717;z-index:25;}
 .store-screen .keypad{display:none;}
 .store-screen .ob,.store-screen .ob-foot,.store-screen .ob-brand{max-width:calc(var(--k)*480px);margin-left:auto;margin-right:auto;}
-.color-strip{display:flex;position:absolute;bottom:0;left:0;right:0;height:14px;direction:ltr;}
-.color-strip i{flex:1;background:${P.yellow};}.color-strip i:nth-child(2){background:${P.blue};}.color-strip i:nth-child(3){background:${P.red};}
 `;
   return documentPage(
     panel.label,
     css,
-    `<main class="store-art"><header class="campaign-top">${wordmark}<span class="campaign-label">${panel.label}</span></header><section class="campaign-copy"><h1>${panel.head}</h1><p>${panel.description}</p></section><div class="store-device ${format.platform} ${format.kind}${legacyIphone ? " face-id-notch" : ""}">${tablet ? "" : '<i class="device-key primary" aria-hidden="true"></i><i class="device-key volume" aria-hidden="true"></i><i class="device-sensor" aria-hidden="true"></i>'}<div class="store-screen">${screen}<div class="home-indicator"></div></div></div>${strip}</main>`,
+    `<main class="store-art"><header class="campaign-top">${wordmark}</header><section class="campaign-copy"><h1>${panel.head}</h1><p${freeForever ? ' class="free-forever"' : ""}>${description}</p></section><div class="store-device ${format.platform} ${format.kind}${legacyIphone ? " face-id-notch" : ""}">${tablet ? "" : '<i class="device-key primary" aria-hidden="true"></i><i class="device-key volume" aria-hidden="true"></i><i class="device-key volume-low" aria-hidden="true"></i><i class="device-sensor" aria-hidden="true"></i>'}<div class="store-screen">${screen}<div class="home-indicator"></div></div></div></main>`,
   );
 }
 
@@ -98,15 +101,18 @@ html,body{width:1024px;height:500px;overflow:hidden;background:#fff;}
 function generate(options = {}) {
   fs.mkdirSync(GENERATED, { recursive: true });
   const selected = options.only ? formats.filter((f) => options.only.includes(f.id)) : formats;
+  const selectedPanels = options.freeForever ? panels.slice(0, 1) : panels;
   const manifest = [];
   for (const format of selected) {
-    for (const [i, panel] of panels.entries()) {
+    for (const [i, panel] of selectedPanels.entries()) {
       const name = `${String(i + 1).padStart(2, "0")}-${panel.slug}`;
-      const html = path.join(GENERATED, format.id, `${name}.html`);
-      const png = path.join(ROOT, format.folder, `${name}.png`);
+      const source = path.join(GENERATED, options.freeForever ? "free-forever" : "", format.id);
+      const html = path.join(source, `${name}.html`);
+      const output = options.freeForever ? source : path.join(ROOT, format.folder);
+      const png = path.join(output, `${name}.png`);
       fs.mkdirSync(path.dirname(html), { recursive: true });
       fs.mkdirSync(path.dirname(png), { recursive: true });
-      fs.writeFileSync(html, page(panel, format), "utf8");
+      fs.writeFileSync(html, page(panel, format, options), "utf8");
       manifest.push({
         html,
         png,
@@ -118,7 +124,7 @@ function generate(options = {}) {
       });
     }
   }
-  if (!options.only) {
+  if (!options.only && !options.freeForever) {
     const html = path.join(GENERATED, "feature-graphic.html");
     fs.writeFileSync(html, featurePage(), "utf8");
     manifest.push({
@@ -131,7 +137,8 @@ function generate(options = {}) {
       slug: "feature-graphic",
     });
   }
-  fs.writeFileSync(path.join(GENERATED, "manifest.json"), JSON.stringify(manifest, null, 2));
+  const name = options.freeForever ? "free-forever-manifest.json" : "manifest.json";
+  fs.writeFileSync(path.join(GENERATED, name), JSON.stringify(manifest, null, 2));
   return manifest;
 }
 

@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "version": "2.3.2",
-  "androidCode": 93,
-  "iosBuild": "59",
-  "sourceReference": "239cbe9111e8eca9a6891c50f094519661989812",
+  "version": "3.0.0",
+  "androidCode": 107,
+  "iosBuild": "70",
+  "sourceReference": "c78b938587cfd24086c1fd686e89c8074e5ef08f",
   "contentLanguage": "fa-AF",
   "storeLocale": "en-US",
   "provenance": "Source-faithful promotional compositions using fictional data; not native device captures.",
@@ -11,7 +11,7 @@
   "allPassed": true,
   "pngBitDepth": 8,
   "pngColorType": 2,
-  "validationSha256": "551a26f8c1c5d1f7af6bb41597a4f161d062a2288b7014fd47a3b55d2a0f506f",
+  "validationSha256": "aa7b12b1ec815ef1dcb311983b00b5effc6fb072883be04025cc2a587943bd12",
   "formats": [
     {
       "id": "play-phone",
@@ -24,42 +24,42 @@
         {
           "fileName": "01-home.png",
           "path": "docs/store-assets/screenshots/01-home.png",
-          "sha256": "5971ed4ab3511513d20b10da203f733036b97760ec9260aeb55a6cf71ccfcfdf",
+          "sha256": "51074c4f0e71a4054f8500f437059a47a242564b4b4b998f23358e2fc5a229a8",
           "width": 1080,
           "height": 1920
         },
         {
           "fileName": "02-person-detail.png",
           "path": "docs/store-assets/screenshots/02-person-detail.png",
-          "sha256": "f677635c58388438218d32cfa7bd331596012621b70ae779d42a25f4b8f926f8",
+          "sha256": "6d3ef5f3d5fb79570fb4e5347bc9a070d15246367566082a4154d6e3715a49ad",
           "width": 1080,
           "height": 1920
         },
         {
           "fileName": "03-add-entry.png",
           "path": "docs/store-assets/screenshots/03-add-entry.png",
-          "sha256": "6d500ea100326d9c46b53195f9634a3cea6bb02807de76d6661474dec9ffb2be",
+          "sha256": "1067f1762682869d53cf90e1e722880dfd4e67f6f008b37d9b1ac258eb97f13f",
           "width": 1080,
           "height": 1920
         },
         {
           "fileName": "04-search.png",
           "path": "docs/store-assets/screenshots/04-search.png",
-          "sha256": "257240cc4378a8e6fe76da3ae05e21b8ac036c250ae92c8e92fb1a8e9e2826ac",
+          "sha256": "6e6c88a0312a3e331be285c195ddc1230c8c3047da9f50ec62016883e290c4be",
           "width": 1080,
           "height": 1920
         },
         {
           "fileName": "05-app-lock.png",
           "path": "docs/store-assets/screenshots/05-app-lock.png",
-          "sha256": "765268048f4a1a439e5b2381eded0eff13153ffe50b371b3b611e2e715c3e813",
+          "sha256": "34bbc0ea409676fec886d2cd674e13c4fc915358795743ced8cc815f4bf99e90",
           "width": 1080,
           "height": 1920
         },
         {
           "fileName": "06-reminder.png",
           "path": "docs/store-assets/screenshots/06-reminder.png",
-          "sha256": "2e0706ad87a23fc7c1425f61fcc20c8281f0b72ada83deff5b539e7fdd40ce00",
+          "sha256": "a7e2087b7d1a3f258365beb7d521cccb3bcd75567eb12e9c270bdbeb9420723e",
           "width": 1080,
           "height": 1920
         }
@@ -76,42 +76,42 @@
         {
           "fileName": "01-home.png",
           "path": "docs/store-assets/iphone-6.1/01-home.png",
-          "sha256": "679a62ffe793c32ab0dda77edefaa808f2a8425d127b531063534397e67e5f3d",
+          "sha256": "5381e613d6be45b3781817cd5c1b8f7c1b3388dc3bb2a8e09b8ad27c4398714f",
           "width": 1206,
           "height": 2622
         },
         {
           "fileName": "02-person-detail.png",
           "path": "docs/store-assets/iphone-6.1/02-person-detail.png",
-          "sha256": "50c7e44992cf8f51505dcce4a7e4b71a7b9b69495f54ff985b47446cd4c4f3bc",
+          "sha256": "22f814c693d2bcd208ceb4b3f3b19fc3f437c0d1fd897cbba3f8fbbee25ebf53",
           "width": 1206,
           "height": 2622
         },
         {
           "fileName": "03-add-entry.png",
           "path": "docs/store-assets/iphone-6.1/03-add-entry.png",
-          "sha256": "ba8a8c7249e0e89985cf2c0c33c1bba568e25d05dcc315ab226d63c6afc9a465",
+          "sha256": "86705f7da2f923d66bc3e3fceb976c7aab00a78b5dea72ddce92247f98b7ea76",
           "width": 1206,
           "height": 2622
         },
         {
           "fileName": "04-search.png",
           "path": "docs/store-assets/iphone-6.1/04-search.png",
-          "sha256": "d25c5b427e028c89445e14e840bd6b20d0a398ee5fec5be8c112297c3059d643",
+          "sha256": "950c295d44b5f756c277505b6c67845a8b65831e1609645f0cdc1feb2632a47d",
           "width": 1206,
           "height": 2622
         },
         {
           "fileName": "05-app-lock.png",
           "path": "docs/store-assets/iphone-6.1/05-app-lock.png",
-          "sha256": "1a3a8f43d0ac2492d18977a55652f96ecfba3ce5a17f2ed0badb02404404b66a",
+          "sha256": "00f3d1970db84ccf190a4c01b2c270925d4209d9d80ef94fe66a2e5d49dab594",
           "width": 1206,
           "height": 2622
         },
         {
           "fileName": "06-reminder.png",
           "path": "docs/store-assets/iphone-6.1/06-reminder.png",
-          "sha256": "5dfa7ec16ffcdaa1d7de30eb1944cb2715a0f256ace8c750c24cef23e5ce7165",
+          "sha256": "3b37b2fae62b7e6d9e2e10771990794d1501fc80ec3b15e8656ff259fae21003",
           "width": 1206,
           "height": 2622
         }
@@ -128,42 +128,42 @@
         {
           "fileName": "01-home.png",
           "path": "docs/store-assets/iphone-6.5/01-home.png",
-          "sha256": "88edc81569c565b40882d046fd4c714e70031abb81f1b998fab710c2fa4b1265",
+          "sha256": "ed3d240e7517b804cac51b466bf54950bda6e7107c30e20be9aee7c47c55bec3",
           "width": 1284,
           "height": 2778
         },
         {
           "fileName": "02-person-detail.png",
           "path": "docs/store-assets/iphone-6.5/02-person-detail.png",
-          "sha256": "cdf91c39891d6e58933e9eaa4a79eb0f8097968e1e8274618d1b9f59c257b7b2",
+          "sha256": "5c22a8638f1f8d1b7325bdfdfdeec857734580c8fbd37de72ffb03d5cab741e1",
           "width": 1284,
           "height": 2778
         },
         {
           "fileName": "03-add-entry.png",
           "path": "docs/store-assets/iphone-6.5/03-add-entry.png",
-          "sha256": "c26dc496cd7044e01ebf6c28fd6618f0d02129187d8cfdac70780d6b05003a00",
+          "sha256": "3491bc5456d36c842fae1247d77e072bb6e20c599dde37a3755552a45e926388",
           "width": 1284,
           "height": 2778
         },
         {
           "fileName": "04-search.png",
           "path": "docs/store-assets/iphone-6.5/04-search.png",
-          "sha256": "d25f4f56546cd405747c50f4891a80724edd4c08c4e5caf3d527a95420488e62",
+          "sha256": "cf6fe03bbe14514eb99d0a5ed558d66046d84f3515f965305c9b6044563b792a",
           "width": 1284,
           "height": 2778
         },
         {
           "fileName": "05-app-lock.png",
           "path": "docs/store-assets/iphone-6.5/05-app-lock.png",
-          "sha256": "76a3826f7ff2c3f15ea761a0cac132f9af19eb106d260a971cfe0cf2019de0a4",
+          "sha256": "ef922b55d885e017e596045079497c4cf18731593e01f666bec7676e69e45689",
           "width": 1284,
           "height": 2778
         },
         {
           "fileName": "06-reminder.png",
           "path": "docs/store-assets/iphone-6.5/06-reminder.png",
-          "sha256": "9d82f97dc0c3f9642e6de4339f520d5f55446049d711072cfc51df771f6060fe",
+          "sha256": "0514b2d0d41a9479fd231587f6227d3018f3d5443aec4b31ea2957ed5efcc242",
           "width": 1284,
           "height": 2778
         }
@@ -180,42 +180,42 @@
         {
           "fileName": "01-home.png",
           "path": "docs/store-assets/tablet-screenshots/7-inch/01-home.png",
-          "sha256": "957fd20280d325cff08b1fd53f088253ce2dad8748259bb041ff9c4dcaa924c1",
+          "sha256": "3130977dc13a14a2eb0e85b68564a953920073b256aac8d921ae6194fead23b7",
           "width": 1260,
           "height": 2240
         },
         {
           "fileName": "02-person-detail.png",
           "path": "docs/store-assets/tablet-screenshots/7-inch/02-person-detail.png",
-          "sha256": "64cb7cb777845012aac1afe983656ffdd274d80db3722e7753beab33fc2b29cd",
+          "sha256": "34744fb038b600fbcfbad6a737859a6d9b8c2853d37da33836161e9a80db31a7",
           "width": 1260,
           "height": 2240
         },
         {
           "fileName": "03-add-entry.png",
           "path": "docs/store-assets/tablet-screenshots/7-inch/03-add-entry.png",
-          "sha256": "96eaee3401a3ae93d3b5fac11ef8a4f32d85ae2fcb01545d7640654266621e06",
+          "sha256": "c568bbb3500c026ba46bd0962412c5b0162b816f9bb1f8075a8783a01ffed9d2",
           "width": 1260,
           "height": 2240
         },
         {
           "fileName": "04-search.png",
           "path": "docs/store-assets/tablet-screenshots/7-inch/04-search.png",
-          "sha256": "6af5540d89b97f898d070b192061751dfd79940dd4a561669c9f2dcaec1da8fd",
+          "sha256": "d7faafe5fc51210306f0bfd38f06f065ad47eaf3a32492ccde61b8356d78372f",
           "width": 1260,
           "height": 2240
         },
         {
           "fileName": "05-app-lock.png",
           "path": "docs/store-assets/tablet-screenshots/7-inch/05-app-lock.png",
-          "sha256": "ec1067e668c254af3c72030c2ee993c0e63aac6924484d00e297ce2aedb616dc",
+          "sha256": "19a1f1dce48dabdac19a5f5edab87f38b0b469f7fcb61ab6e662d9df9e966dc9",
           "width": 1260,
           "height": 2240
         },
         {
           "fileName": "06-reminder.png",
           "path": "docs/store-assets/tablet-screenshots/7-inch/06-reminder.png",
-          "sha256": "83f604f12131808bafa8bbcc31848a095629818d8cd8886565409fd4ad566a63",
+          "sha256": "f21cba1622709346462231520a2304ae460766836c2f943d6b15552d2f67cbc4",
           "width": 1260,
           "height": 2240
         }
@@ -232,42 +232,42 @@
         {
           "fileName": "01-home.png",
           "path": "docs/store-assets/tablet-screenshots/10-inch/01-home.png",
-          "sha256": "6b57f7f1cdab8427987c698648905cf29aee6457b64d04b2cf825d38cf5ee95d",
+          "sha256": "bdac806b579c7de40e1de31944169f936c0380288cb7b2bbab494c55cd3ad29b",
           "width": 1620,
           "height": 2880
         },
         {
           "fileName": "02-person-detail.png",
           "path": "docs/store-assets/tablet-screenshots/10-inch/02-person-detail.png",
-          "sha256": "f95490526a1b10dce775bdceebcc4c3df8043cf1b003ede79b69e77e8b1be1d0",
+          "sha256": "3bd35eeb755b6599f570d3b5e7ea3c94944b60abbacdc93c9419c84eb467e724",
           "width": 1620,
           "height": 2880
         },
         {
           "fileName": "03-add-entry.png",
           "path": "docs/store-assets/tablet-screenshots/10-inch/03-add-entry.png",
-          "sha256": "76a33267ad6cf4358d4b9b1665465fdb280e33694c40ff696ed52082902a1b24",
+          "sha256": "d07bc0f92b77e9ec578ca470aae91db633d2929235ccf9f0a3f5ae1d33b3638a",
           "width": 1620,
           "height": 2880
         },
         {
           "fileName": "04-search.png",
           "path": "docs/store-assets/tablet-screenshots/10-inch/04-search.png",
-          "sha256": "a48e1d858a9cd903b692744f915560f08d257917a025b7ce31c5a456dccb1b30",
+          "sha256": "7e43230c6e8ccf802c4140826ce8f4e18d3a26971d9a5afbc860fca331a8d0c3",
           "width": 1620,
           "height": 2880
         },
         {
           "fileName": "05-app-lock.png",
           "path": "docs/store-assets/tablet-screenshots/10-inch/05-app-lock.png",
-          "sha256": "b0c2db6c5720eafc5555b8ac9c2861c98dc45101f299603a0d812282d19eead7",
+          "sha256": "b45f4a7591aea93d1259268239f9d505da4daabdfc2217f893676f141eb3e4b7",
           "width": 1620,
           "height": 2880
         },
         {
           "fileName": "06-reminder.png",
           "path": "docs/store-assets/tablet-screenshots/10-inch/06-reminder.png",
-          "sha256": "52f1334f81d98f003ecc6ed6568424d39b2f8dd6e5ca8b975ad99e76dc64f2a2",
+          "sha256": "ae0d649c4006944bb80403159b8fb566d114bc9b915a150aa078aa8fc8781830",
           "width": 1620,
           "height": 2880
         }
@@ -284,42 +284,42 @@
         {
           "fileName": "01-home.png",
           "path": "docs/store-assets/ipad-13/01-home.png",
-          "sha256": "afe102e5ab120451b8f5d37e127ca671d60dcaa16e81fe108c2c6d06b21bdce6",
+          "sha256": "602c4b31c509d95963d6756ae6a1d7bc4811c4c45d94fe6310024cb48121d38e",
           "width": 2048,
           "height": 2732
         },
         {
           "fileName": "02-person-detail.png",
           "path": "docs/store-assets/ipad-13/02-person-detail.png",
-          "sha256": "cd7fcbf08f53a3948d3c9e6b5f31662925f230af4f479bb525fe088943138a94",
+          "sha256": "684f13e78cb4c186df9b777a657f541fb0c16e598e793bb6dea494928e15803b",
           "width": 2048,
           "height": 2732
         },
         {
           "fileName": "03-add-entry.png",
           "path": "docs/store-assets/ipad-13/03-add-entry.png",
-          "sha256": "4b3588a3a586f0cd501bf6462eb907156dfeec1369efb87a4a923728adc2a9b9",
+          "sha256": "dde663cfcd555af58c4227683f05b836f731b3aaed023c005c8644c5a681c096",
           "width": 2048,
           "height": 2732
         },
         {
           "fileName": "04-search.png",
           "path": "docs/store-assets/ipad-13/04-search.png",
-          "sha256": "3fc258335e3430417d1ba1eeb4bb3b4876f87a43bdccb54f14859d2eab296287",
+          "sha256": "7147aa28988df017c93a3e19cb5b93bc86aef675bf1ff399f68729186abe5e10",
           "width": 2048,
           "height": 2732
         },
         {
           "fileName": "05-app-lock.png",
           "path": "docs/store-assets/ipad-13/05-app-lock.png",
-          "sha256": "a879592d309ee093036fd1e184d929dd6ed359376cd54f850a1a43ec6bd96f4a",
+          "sha256": "dd6402dbb50dc9e1b92cf86ff94fbbb6e7d755a155f1c5fd55f14e80b0e4b788",
           "width": 2048,
           "height": 2732
         },
         {
           "fileName": "06-reminder.png",
           "path": "docs/store-assets/ipad-13/06-reminder.png",
-          "sha256": "26f15dcde349ab26bf5ec1ba297d1f500c9ccb1a0f82a7121c470317511aa3d9",
+          "sha256": "964cfa9f7528680da1763561e2d720f098d8ef46447e7286a9ff060f14b0e1b5",
           "width": 2048,
           "height": 2732
         }

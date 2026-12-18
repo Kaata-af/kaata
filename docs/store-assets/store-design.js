@@ -1,6 +1,4 @@
-// Store and share-preview campaign. The reference is the founder's white/blue Persian
-// Facebook artwork, with a yellow, blue, red footer and the original black K.
-// Product UI and existing flyer/post templates keep their separate palettes.
+// Colors retained by the existing Play feature graphic and shared art helpers.
 const palette = {
   white: "#FFFFFF",
   ink: "#171717",
@@ -37,7 +35,7 @@ const panels = [
     slug: "search",
     label: "جستجوی سریع",
     head: "حساب دلخواه را،<br><em>زودتر پیدا کنید.</em>",
-    description: "جستجو و فیلتر ارز، در همان صفحهٔ اصلی.",
+    description: "نام مشتری را جستجو کنید و نتایج را فیلتر کنید.",
     scene: "screenSearch",
   },
   {
