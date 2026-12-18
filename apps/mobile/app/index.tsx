@@ -2546,16 +2546,7 @@ export default function HomeScreen() {
     setCustomerQuery("");
     setTab(tab === "notifications" ? inboxReturn.current : "home");
   };
-  const pageHeading = (
-    label: string,
-    {
-      badge,
-      beforeSwitcher,
-    }: {
-      badge?: ReactNode;
-      beforeSwitcher?: ReactNode;
-    } = {},
-  ) => (
+  const pageHeading = (label?: string, { badge }: { badge?: ReactNode } = {}) => (
     <View style={[styles.header, rowDir(isRTL)]} testID="kaata-page-header">
       {(searching || tab === "notifications") && (
         <Pressable
@@ -2573,21 +2564,67 @@ export default function HomeScreen() {
           />
         </Pressable>
       )}
-      <Text
-        accessibilityRole="header"
-        testID="kaata-page-title"
-        numberOfLines={2}
-        style={[styles.tabTitle, textDir(isRTL)]}
-      >
-        {label}
-      </Text>
+      {label ? (
+        <Text
+          accessibilityRole="header"
+          testID="kaata-page-title"
+          numberOfLines={2}
+          style={[styles.tabTitle, textDir(isRTL)]}
+        >
+          {label}
+        </Text>
+      ) : null}
       {badge}
       <View style={{ flex: 1 }} pointerEvents="none" />
-      {beforeSwitcher}
       {tab !== "notifications" && ready ? notificationDropdown.trigger : null}
       {kaataSwitcher}
     </View>
   );
+  const showCustomerList = loaded && sponsorshipReady && (!loadError || allPeople.length > 0);
+  const searchActionsInList = searching && !!activeVaultId && !allKaatas && showCustomerList;
+  const showNewCustomer = searchActionsInList && canCreate && !selecting && !savedPhone;
+  const newCustomerLabel = manualNameOrNumber
+    ? t("personAdd.add", { name: manualNameOrNumber })
+    : t("home.newCustomer");
+  const searchActions =
+    searching && (showNewCustomer || sessionAccountId) ? (
+      <View testID="search-actions" style={[styles.searchActions, rowDir(isRTL)]}>
+        {showNewCustomer ? (
+          <Pressable
+            testID="search-new-customer"
+            accessibilityRole="button"
+            accessibilityLabel={newCustomerLabel}
+            disabled={controlsDisabled || headerActionsDisabled}
+            onPress={() => void addCustomer()}
+            style={({ pressed }) => [
+              styles.newCustomerAction,
+              rowDir(isRTL),
+              pressed && { opacity: 0.6 },
+            ]}
+          >
+            <Ionicons name="add-circle-outline" size={24} color={colors.textEmphasis} />
+            <Text
+              style={[styles.newCustomerLabel, textDir(isRTL)]}
+              numberOfLines={manualNameOrNumber ? 2 : undefined}
+            >
+              {newCustomerLabel}
+            </Text>
+          </Pressable>
+        ) : null}
+        {sessionAccountId ? (
+          <Pressable
+            testID="search-qr"
+            accessibilityRole="button"
+            accessibilityLabel={t("peopleQr.title")}
+            onPress={() => openFriendDestination()}
+            disabled={headerActionsDisabled}
+            style={({ pressed }) => [styles.scanButton, pressed && { opacity: 0.6 }]}
+          >
+            <Ionicons name="qr-code-outline" size={22} color={colors.textDefault} />
+          </Pressable>
+        ) : null}
+      </View>
+    ) : null;
   const directory =
     searching && !allKaatas ? (
       <PeopleSearchSection
@@ -2729,24 +2766,7 @@ export default function HomeScreen() {
                   >
                     {searching ? (
                       <View testID="search-page">
-                        {pageHeading(canCreate && !allKaatas ? t("home.findAdd") : labels.search, {
-                          beforeSwitcher: sessionAccountId ? (
-                            <Pressable
-                              testID="search-qr"
-                              accessibilityRole="button"
-                              accessibilityLabel={t("peopleQr.title")}
-                              onPress={() => openFriendDestination()}
-                              disabled={headerActionsDisabled}
-                              style={styles.scanButton}
-                            >
-                              <Ionicons
-                                name="qr-code-outline"
-                                size={22}
-                                color={colors.textDefault}
-                              />
-                            </Pressable>
-                          ) : null,
-                        })}
+                        {pageHeading()}
                         {multipleBooks && (
                           <SearchScope
                             all={allKaatas}
@@ -2765,6 +2785,7 @@ export default function HomeScreen() {
                             }}
                           />
                         )}
+                        {!searchActionsInList ? searchActions : null}
                       </View>
                     ) : null}
                     {searching && allKaatas ? (
@@ -2918,7 +2939,7 @@ export default function HomeScreen() {
                           <Text style={styles.loadErrorRetryText}>{t("common.tryAgain")}</Text>
                         </Pressable>
                       </View>
-                    ) : loaded && sponsorshipReady ? (
+                    ) : showCustomerList ? (
                       <HomePage
                         key={summaryScopeKey + tab}
                         searchScroll={searching ? searchScroll : undefined}
@@ -3050,33 +3071,7 @@ export default function HomeScreen() {
                                   />
                                 </Pressable>
                               ))}
-                            {searching && canCreate && !selecting && !savedPhone && (
-                              <Pressable
-                                testID="search-new-customer"
-                                accessibilityRole="button"
-                                disabled={controlsDisabled || headerActionsDisabled}
-                                onPress={() => void addCustomer()}
-                                style={({ pressed }) => [
-                                  styles.newCustomer,
-                                  rowDir(isRTL),
-                                  pressed && { opacity: 0.6 },
-                                ]}
-                              >
-                                <Ionicons
-                                  name="add-circle-outline"
-                                  size={24}
-                                  color={colors.textEmphasis}
-                                />
-                                <Text
-                                  style={[styles.newCustomerLabel, textDir(isRTL)]}
-                                  numberOfLines={1}
-                                >
-                                  {manualNameOrNumber
-                                    ? t("personAdd.add", { name: manualNameOrNumber })
-                                    : t("home.newCustomer")}
-                                </Text>
-                              </Pressable>
-                            )}
+                            {searchActionsInList ? searchActions : null}
                             {inlineControls}
                           </>
                         }
@@ -3972,6 +3967,21 @@ const styles = StyleSheet.create({
   },
   tabDock: { position: "absolute", bottom: 0 },
   scanButton: { minWidth: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  searchActions: {
+    marginHorizontal: 16,
+    marginBottom: 6,
+    gap: 8,
+    alignItems: "center",
+    justifyContent: "flex-end",
+  },
+  newCustomerAction: {
+    flex: 1,
+    minWidth: 0,
+    gap: 10,
+    minHeight: 48,
+    paddingVertical: 8,
+    alignItems: "center",
+  },
   newCustomer: {
     marginHorizontal: 16,
     gap: 10,

@@ -787,11 +787,15 @@ const qrAction = () => {
   assert.ok(rawInput(), "QR belongs to Search");
   const section = friendsSection()!;
   const buttons = homeNodes().filter((node) => node.props.accessibilityLabel === "peopleQr.title");
-  const header = homeNodes().find((node) => node.props.testID === "search-page")!;
+  const header = homeNodes().find((node) => node.props.testID === "kaata-page-header")!;
+  const actions = homeNodes().find((node) => node.props.testID === "search-actions")!;
   assert.equal(buttons.length, 1, "Search has one QR action");
   assert.equal(buttons[0].props.testID, "search-qr");
   assert.equal(buttons[0].props.accessibilityRole, "button");
-  assert.ok(nodes(header).includes(buttons[0]), "The QR action is in the Search header");
+  assert.ok(!nodes(header).includes(buttons[0]), "The QR action leaves space for the Search title");
+  assert.equal(actions.props.children.filter(Boolean).at(-1), buttons[0]);
+  assert.equal(flattenStyle(actions.props.style).flexDirection, fixtureRTL ? "row-reverse" : "row");
+  if (addCustomer()) assert.equal(actions.props.children[0].props.testID, "search-new-customer");
   assert.equal(section.props.onScanQr, undefined, "Search results do not repeat the QR action");
   assert.equal(buttons[0].props.disabled, section.props.disabled);
   return buttons[0].props.onPress;
@@ -2362,7 +2366,7 @@ async function main() {
       renderedPage!.props.controls.props.children
         .filter(Boolean)
         .map((node: UINode) => node.props.testID),
-      ["search-new-customer"],
+      ["search-actions"],
       "Sort-only lists show New customer with no empty filter gap",
     );
     assert.equal(filterCount(), undefined, "Sorting alone adds no customer count");
@@ -3773,7 +3777,7 @@ async function main() {
   assert.deepEqual(
     navigations.slice(beforeQr),
     ["/people/qr"],
-    "The Search header QR stays accessible and repeated taps cannot stack pages",
+    "The trailing Search QR stays accessible and repeated taps cannot stack pages",
   );
   assert.equal(keyboardOpen, false);
   assert.ok(keyboardDismissals > beforeFriendsDismiss, "opening QR dismisses the keyboard");

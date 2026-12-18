@@ -3274,9 +3274,12 @@ async function main() {
       );
       const children = heading().props.children.filter(Boolean);
       const title = children.find((n: Node) => n.props.testID === "kaata-page-title");
-      assert.ok(title?.props.children, "Each tab has a visible heading");
-      if (tab === "home") assert.equal(title.props.children, "home.title");
-      if (tab === "profile") assert.equal(title.props.children, nextRtl ? "پروفایل" : "Profile");
+      if (tab === "search") assert.equal(title, undefined, "Search leaves the header to controls");
+      else {
+        assert.ok(title?.props.children, "Each main tab has a visible heading");
+        if (tab === "home") assert.equal(title.props.children, "home.title");
+        if (tab === "profile") assert.equal(title.props.children, nextRtl ? "پروفایل" : "Profile");
+      }
       if (tab !== "notifications") assert.equal(children.at(-2).type, "HomeNotificationButton");
       assert.equal(children.at(-1), button(), "The picker occupies the trailing edge");
       const from: string | null = vaultId;
@@ -3608,6 +3611,42 @@ async function main() {
   goTo("home");
   assert.ok(find("CustomerSearchButton"));
   assert.ok(find("HomeBalanceSummary"));
+  for (const [nextWidth, nextScale, nextRtl] of [
+    [393, 1, false],
+    [320, 1.8, true],
+  ] as const) {
+    fixture(home, "owner", nextRtl, "android");
+    screenWidth = nextWidth;
+    screenFontScale = nextScale;
+    cachedAccountId = persistedAccountId = "account-a";
+    const name = nextRtl
+      ? "فروشگاه مواد خوراکه و لوازم خانه در کابل"
+      : "Central Market Grocery and Household Supplies";
+    activeVaultsOverride = [{ id: "kaata", name, currency: "AFN" }];
+    await flush();
+    goTo("search");
+    const header = nodes(tree).find((node) => node.props.testID === "kaata-page-header")!;
+    const headerNodes = nodes(header);
+    const children = header.props.children.filter(Boolean);
+    assert.ok(!headerNodes.some((node) => node.props.testID === "kaata-page-title"));
+    assert.notEqual(flattenStyle(header.props.style).flexWrap, "wrap");
+    assert.equal(children[0].props.testID, "home-mode-back");
+    assert.equal(children.at(-2).type, "HomeNotificationButton");
+    assert.equal(children.at(-1).props.testID, "kaata-switcher");
+    assert.equal(children.at(-1).props.accessibilityValue.text, name);
+    assert.ok(!headerNodes.some((node) => node.props.testID === "search-qr"));
+    const row = homeRenderedNodes().find((node) => node.props.testID === "search-actions")!;
+    assert.equal(flattenStyle(row.props.style).flexDirection, nextRtl ? "row-reverse" : "row");
+    assert.deepEqual(
+      row.props.children.map((node: Node) => node.props.testID),
+      ["search-new-customer", "search-qr"],
+    );
+    assert.equal(
+      nodes(newCustomer()).find((node) => node.type === "Text")?.props.numberOfLines,
+      undefined,
+      "The standard New customer label also wraps at large font sizes",
+    );
+  }
   for (const nextRole of ["viewer", "owner", "editor", "clerk"] as const)
     for (const nextPlatform of ["android", "ios"])
       for (const nextRtl of [false, true]) {
@@ -3653,10 +3692,7 @@ async function main() {
         assert.equal(byLabel("personAdd.new"), undefined);
         assert.equal(byLabel("customers.listOptions"), undefined);
         goTo("search");
-        assert.equal(
-          nodes(tree).find((node) => node.props.testID === "kaata-page-title")?.props.children,
-          launcher.props.label,
-        );
+        assert.ok(!nodes(tree).some((node) => node.props.testID === "kaata-page-title"));
         assert.equal(routes.length, 0, "Both affordances open the same inline search");
         assert.equal(homeInput().props.autoFocus, true);
         const customer = newCustomer();
@@ -4825,6 +4861,11 @@ async function main() {
   goTo("search");
   assert.ok(find("HomeFriendsSection"));
   assert.equal(byLabel("peopleQr.title")?.props.testID, "search-qr");
+  const actionRow = homeRenderedNodes().find((node) => node.props.testID === "search-actions")!;
+  assert.deepEqual(
+    actionRow.props.children.map((node: Node) => node.props.testID),
+    ["search-new-customer", "search-qr"],
+  );
   homeInput().props.onChangeText("Ahmad");
   await flush();
   let remoteSection = find("PeopleSearchSection")!;
