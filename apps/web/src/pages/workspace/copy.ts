@@ -44,6 +44,7 @@ const en = {
   sharedNotice:
     "Some shared balances could not be loaded. Refresh your kaata to see complete totals.",
   shared: "Shared account",
+  invited: "Invitation pending",
   sharedDetail: "Shared balances and tally history.",
   viewer: "You have view-only access to this kaata.",
   ownEntries: "You can see only the entries you recorded for private customers.",
@@ -172,6 +173,7 @@ const fa: Copy = {
   sessionEnded: "نشست شما پایان یافت. دوباره وارد شوید.",
   sharedNotice: "بعضی بیلانس‌های مشترک باز نشد. برای دیدن مجموع کامل، کاتای خود را تازه کنید.",
   shared: "حساب مشترک",
+  invited: "در انتظار پذیرش دعوت",
   sharedDetail: "بیلانس‌ها و تاریخچۀ حساب مشترک.",
   viewer: "شما تنها اجازهٔ دیدن این کاتا را دارید.",
   ownEntries: "فقط ثبت‌های خودتان برای مشتریان خصوصی را می‌بینید.",
@@ -297,6 +299,7 @@ const ps: Copy = {
   sessionEnded: "ستاسو ناسته پای ته ورسېده. بیا ننوزئ.",
   sharedNotice: "ځینې ګډ بیلانسونه پرانیستل نه شول. د بشپړې ټولګې لپاره خپله کاتا تازه کړئ.",
   shared: "ګډ حساب",
+  invited: "بلنه د منلو په تمه ده",
   sharedDetail: "ګډ بیلانسونه او د حساب تاریخچه.",
   viewer: "تاسو یوازې د دې کاتا د لیدلو اجازه لرئ.",
   ownEntries: "تاسو یوازې د شخصي پېرودونکو لپاره خپلې ثبت شوې معاملې لیدلی شئ.",

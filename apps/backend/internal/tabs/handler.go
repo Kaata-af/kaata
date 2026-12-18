@@ -138,6 +138,8 @@ func mapServiceError(err error) (int, string, string) {
 		return http.StatusBadRequest, "invalid_recording_mode", err.Error()
 	case errors.Is(err, ErrTabClosed):
 		return http.StatusConflict, "tab_closed", err.Error()
+	case errors.Is(err, ErrInvitationAlreadyJoined):
+		return http.StatusConflict, "invitation_already_joined", err.Error()
 	case errors.Is(err, ErrNotAuthor):
 		return http.StatusForbidden, "not_author", err.Error()
 	case errors.Is(err, ErrOwnEntry):
@@ -787,6 +789,16 @@ func (h *Handler) Void(w http.ResponseWriter, r *http.Request) {
 
 // Close — POST /v1/tabs/{tab_id}/close {withdraw_unjoined_opening?:bool}.
 func (h *Handler) Close(w http.ResponseWriter, r *http.Request) {
+	h.closeTab(w, r, false)
+}
+
+// CancelInvitation has a distinct route so older servers cannot silently
+// ignore the precondition and close a joined account.
+func (h *Handler) CancelInvitation(w http.ResponseWriter, r *http.Request) {
+	h.closeTab(w, r, true)
+}
+
+func (h *Handler) closeTab(w http.ResponseWriter, r *http.Request, invitationOnly bool) {
 	noStore(w)
 	p, ok := h.partyOr404(w, r)
 	if !ok {
@@ -801,7 +813,13 @@ func (h *Handler) Close(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeBody(w, r, &req) {
 		return
 	}
-	res, err := h.svc.Close(r.Context(), p, req.WithdrawUnjoinedOpening)
+	var res TabResponse
+	var err error
+	if invitationOnly {
+		res, err = h.svc.CancelInvitation(r.Context(), p)
+	} else {
+		res, err = h.svc.Close(r.Context(), p, req.WithdrawUnjoinedOpening)
+	}
 	if err != nil {
 		writeServiceError(w, err)
 		return

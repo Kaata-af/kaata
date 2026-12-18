@@ -10,6 +10,7 @@ export type CustomerRowsProps = {
   people: PersonWithBalance[];
   creditByPerson: Record<string, CreditStatus>;
   sharedStatusByPerson: Record<string, ReturnType<typeof personSharedAccountStatus>>;
+  inviteHints?: ReadonlyMap<string, string>;
   friendPersonIds?: ReadonlySet<string>;
   onKaataPersonIds?: ReadonlySet<string>;
   namesakeIds?: ReadonlySet<string>;
@@ -114,6 +115,7 @@ export function CustomerRows({
             person={person}
             creditStatus={props.creditByPerson[person.id] ?? "none"}
             sharedStatus={props.sharedStatusByPerson[person.id]}
+            inviteHint={props.inviteHints?.get(person.id)}
             isFriend={props.friendPersonIds?.has(person.id) || undefined}
             showReference={
               props.onKaataPersonIds !== undefined || props.namesakeIds?.has(person.id)
@@ -141,6 +143,7 @@ export function CustomerRows({
     rows,
     props.creditByPerson,
     props.sharedStatusByPerson,
+    props.inviteHints,
     props.friendPersonIds,
     props.onKaataPersonIds,
     props.namesakeIds,

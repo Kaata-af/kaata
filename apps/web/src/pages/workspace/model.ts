@@ -1,4 +1,9 @@
-import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
+import {
+  onlyUnusedInvitations,
+  type WebEntry,
+  type WebLedger,
+  type WebPerson,
+} from "../../lib/web-ledger";
 import { minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
 export { balanceMap, minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
 
@@ -6,6 +11,17 @@ export type BalanceFilter = "all" | "collect" | "pay" | "settled";
 export type PeopleSort = "recent" | "name_asc" | "name_desc" | "oldest";
 export type CurrencyBalance = { currency: string; balance: bigint };
 export type CurrencyTotal = { currency: string; collect: bigint; pay: bigint };
+
+export function sharingBadge(person: WebPerson) {
+  if (person.read_only_reason !== "shared_tab") return null;
+  const tabs = person.shared?.tabs;
+  if (!tabs?.length) return "shared";
+  const open = tabs.filter((tab) => tab.closed_at_ms == null);
+  if (open.length && open.every((tab) => tab.role === "a" && tab.unjoined_invitation))
+    return "invited";
+  if (!open.length && tabs.every((tab) => tab.role === "a" && tab.unjoined_invitation)) return null;
+  return "shared";
+}
 
 export function asciiDigits(value: string): string {
   return value.replace(/[۰-۹٠-٩]/g, (digit) =>
@@ -277,7 +293,7 @@ export function statementCSV(
   entries: WebEntry[],
   locale: "en" | "fa" | "ps" = "en",
 ): string {
-  if (person.read_only_reason === "shared_tab")
+  if (person.read_only_reason === "shared_tab" && !onlyUnusedInvitations(person))
     throw new Error("Shared statements are available in the mobile app");
   const copy = statementCopy[locale];
   const rows: unknown[][] = [copy.columns];

@@ -164,13 +164,12 @@ export function PeopleProfileActions(props: {
   const active = shown?.activity?.shared_tally === "active";
   const pending = shown?.activity?.shared_tally === "pending";
   const declined = shown?.activity?.shared_tally === "declined";
-  const opensLedger = active || declined;
+  const opensLedger = active || declined || pending;
   const memberRole = shown?.activity?.kaata_invitation_role;
   const activeMemberRole = shown?.activity?.kaata_member_role;
   const ready = !!shown && !!vaultId && current() && !acting && dialog !== scope;
   const canShare =
     ready &&
-    !pending &&
     (opensLedger ? !!shown.localPersonId : permissions.current.share && shown.canReceiveRequests);
   const canAddMember =
     ready && !activeMemberRole && permissions.current.invite && shown.canReceiveRequests;
@@ -248,7 +247,7 @@ export function PeopleProfileActions(props: {
       <NavRow
         icon="book-outline"
         label={t(
-          pending
+          pending && !shown?.localPersonId
             ? "peopleProfile.tallyPending"
             : opensLedger
               ? "peopleProfile.openTally"
@@ -256,7 +255,11 @@ export function PeopleProfileActions(props: {
         )}
         hint={
           pending
-            ? t("peopleProfile.tallyPendingHint")
+            ? t(
+                shown?.localPersonId && permissions.current.share
+                  ? "peopleProfile.managePendingHint"
+                  : "peopleProfile.tallyPendingHint",
+              )
             : opensLedger && !shown?.localPersonId
               ? t("peopleProfile.tallySyncHint")
               : declined
@@ -341,9 +344,13 @@ export function PeopleProfileActions(props: {
             if (props.onOpenLedger) props.onOpenLedger(id);
             else router.push({ pathname: "/person/[id]", params: { id } });
           }}
-          onDelivered={() => {
+          onDelivered={(id) => {
             if (!current()) return;
-            setSnapshot({ ...shown, activity: { ...shown.activity, shared_tally: "pending" } });
+            setSnapshot({
+              ...shown,
+              localPersonId: id,
+              activity: { ...shown.activity, shared_tally: "pending" },
+            });
             props.onChanged?.();
           }}
         />

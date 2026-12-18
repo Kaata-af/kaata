@@ -109,6 +109,67 @@ test("combined balances keep exact amounts per currency, and activity excludes c
   assert.equal(dashboardTotals([first, second], "USD", today).collect, 201n);
 });
 
+test("cancelling an unused invitation restores private daily activity exactly once", () => {
+  const released = {
+    ...ledger.people[0],
+    read_only: true,
+    read_only_reason: "shared_tab" as const,
+    shared: {
+      tabs: [
+        {
+          id: "unused",
+          role: "a" as const,
+          currency: "AFN",
+          history_order: "1",
+          linked_at_ms: date - 10,
+          closed_at_ms: date - 5,
+          recording_mode: "review" as const,
+          rev: 2,
+          unjoined_invitation: true,
+        },
+      ],
+      balances: [
+        { currency: "AFN", recorded: "17.04", confirmed: "0", pending: "0", private: "17.04" },
+      ],
+      pending_for_you: 0,
+      private_writable: false, // A full-access viewer can still see these figures.
+      unused_invitations_only: true,
+    },
+  };
+  const realHistory = {
+    ...released,
+    ...ledger.people[1],
+    read_only: true,
+    read_only_reason: "shared_tab" as const,
+    shared: { ...released.shared, unused_invitations_only: false, balances: [] },
+  };
+  const before = entry("before", "20.10", { created_at: date - 20 });
+  const restored = {
+    ...ledger,
+    people: [released, realHistory, { ...released, relationship_id: "archived", archived_at: 1 }],
+    entries: [before], // Even a stale duplicate must not be counted twice.
+    shared_private_entries: [
+      before,
+      entry("after", "3.06", { type: "payment" }),
+      entry("disputed", "99", { disputed_at: date }),
+      entry("deleted", "99", { is_deleted: true }),
+      entry("transfer", "99", { transfer_id: "paired" }),
+      entry("archived", "99", { relationship_id: "archived" }),
+      entry("shared", "99", { relationship_id: "two" }),
+    ],
+  };
+  const values = dashboardBook(book, restored, today).currencies.get("AFN")!;
+  assert.deepEqual(values.days.at(-1), { date: today, gave: 2010n, received: 306n });
+  assert.equal(values.collect, 1704n);
+  assert.throws(() => dashboardBook(limited, restored, today));
+  released.shared.tabs[0].unjoined_invitation = false;
+  assert.deepEqual(dashboardBook(book, restored, today).currencies.get("AFN")!.days.at(-1), {
+    date: today,
+    gave: 0n,
+    received: 0n,
+  });
+});
+
 test("free dashboard shows working single-Kaata charts and only links to Gold for combined reports", () => {
   function render(gold: boolean) {
     return renderToStaticMarkup(

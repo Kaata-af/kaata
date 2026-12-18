@@ -482,11 +482,16 @@ func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, lin
 		}
 		view.People = append(view.People, person)
 	}
+	privatePeople := map[string]*WebLedgerPerson{}
+	for i := range view.People {
+		person := &view.People[i]
+		if !linked[person.RelationshipID] {
+			privatePeople[person.RelationshipID] = person
+		}
+	}
 	for _, entry := range p.Entries {
 		rel := p.Relationships[entry.RelationshipID]
-		// A shared tab's opening, pending and closed history changes its balance.
-		// Showing just local entries would report a plausible but false total.
-		if rel == nil || linked[entry.RelationshipID] {
+		if rel == nil {
 			continue
 		}
 		currency := entry.Currency
@@ -518,9 +523,16 @@ func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, lin
 				}
 			}
 		}
-		view.Entries = append(view.Entries, row)
+		// Keep the same private settlement boundaries on both paths. A
+		// shared customer's private rows alone cannot determine the balance.
+		if linked[entry.RelationshipID] {
+			row.ReadOnly = true
+			view.SharedPrivateEntries = append(view.SharedPrivateEntries, row)
+		} else {
+			view.Entries = append(view.Entries, row)
+		}
 	}
-	if err := setWebPersonActivity(view); err != nil {
+	if err := setWebPersonActivity(privatePeople, view.Entries); err != nil {
 		return err
 	}
 	sort.Slice(view.People, func(i, j int) bool { return view.People[i].RelationshipID < view.People[j].RelationshipID })
@@ -538,15 +550,15 @@ func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, lin
 // or note edit does not become recent activity; date amendments and deletions
 // change the current maximum. Explicitly settled customers sort after open
 // ones, and a merely-zero balance is not an explicit settlement.
-func setWebPersonActivity(view *WebLedger) error {
+func setWebPersonActivity(people map[string]*WebLedgerPerson, entries []WebLedgerEntry) error {
 	type currencyActivity struct {
 		latest         int64
 		recordedLatest int64
 		balance        *big.Int
 	}
 	activity := map[string]map[string]*currencyActivity{}
-	for _, entry := range view.Entries {
-		if entry.IsDeleted {
+	for _, entry := range entries {
+		if entry.IsDeleted || people[entry.RelationshipID] == nil {
 			continue
 		}
 		currencies := activity[entry.RelationshipID]
@@ -582,13 +594,8 @@ func setWebPersonActivity(view *WebLedger) error {
 			current.balance.Sub(current.balance, minor)
 		}
 	}
-	for i := range view.People {
-		person := &view.People[i]
-		// The first web release deliberately does not project shared statements.
-		// Local-only dates or zeroes must not masquerade as complete shared data.
-		if person.ReadOnlyReason != nil && *person.ReadOnlyReason == "shared_tab" {
-			continue
-		}
+	for _, person := range people {
+		person.LastEntryAt = nil
 		currencies := activity[person.RelationshipID]
 		settled := len(currencies) > 0
 		for currency, current := range currencies {

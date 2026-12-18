@@ -9,7 +9,7 @@ import {
   type WebSession,
 } from "./web-auth";
 import { sameBillSettings, webBillSettings, type WebBillSettings } from "./web-bill-settings";
-import { getWebLedger, type WebLedger, type WebPerson } from "./web-ledger";
+import { getWebLedger, onlyUnusedInvitations, type WebLedger, type WebPerson } from "./web-ledger";
 import { webAmountMinor } from "./web-ledger-protocol";
 import { fetchTallyMedia, type MediaItem } from "./web-tally-media";
 
@@ -20,8 +20,10 @@ export class WebBillError extends Error {
 }
 
 export function canPreviewWebBill(person: WebPerson): boolean {
-  // Web's private projection omits previously linked accounts and their evidence.
-  return person.read_only_reason !== "shared_tab" && person.shared == null;
+  return (
+    (person.read_only_reason !== "shared_tab" && person.shared == null) ||
+    onlyUnusedInvitations(person)
+  );
 }
 
 function majorUnits(minor: bigint): number {
@@ -39,7 +41,9 @@ function majorUnits(minor: bigint): number {
 function billRows(ledger: WebLedger, personID: string) {
   const person = ledger.people.find((row) => row.relationship_id === personID);
   if (!person || !canPreviewWebBill(person)) throw new WebBillError("unavailable");
-  const entries = ledger.entries
+  const entries = (
+    onlyUnusedInvitations(person) ? (ledger.shared_private_entries ?? []) : ledger.entries
+  )
     .filter(
       (entry) =>
         entry.relationship_id === personID && !entry.is_deleted && entry.disputed_at == null,

@@ -49,6 +49,8 @@ function fixture() {
   let lookupMissing = false,
     retryRefusal: errors.TabApiError | null = null;
   let pauseCreate: ReturnType<typeof deferred<void>> | null = null;
+  const cancellations: string[] = [];
+  let cancelHook: (() => void) | undefined;
   const started = deferred<void>();
   const response = (
     id: string,
@@ -179,6 +181,23 @@ function fixture() {
       ]);
       return structuredClone(sourceResponse);
     },
+    cancelTabGroupInvitation: async (group: string) => {
+      cancellations.push(group);
+      cancelHook?.();
+      const result = structuredClone(sourceResponse!);
+      result.group.closed_at_ms = 50;
+      result.tabs.forEach((item) => {
+        item.tab.closed_at_ms = 50;
+      });
+      return result;
+    },
+    cancelTabInvitation: async (id: string) => {
+      cancellations.push(id);
+      const result = structuredClone(sourceResponse!.tabs[0]);
+      result.tab.group_id = null;
+      result.tab.closed_at_ms = 50;
+      return result;
+    },
     closeTabGroup: async () => {
       closed++;
       const result = structuredClone(sourceResponse!);
@@ -252,6 +271,11 @@ function fixture() {
       getDb: async () => ({
         getAllAsync: async () => recordedCurrencies.map((currency) => ({ currency })),
         getFirstAsync: async (sql: string, ...args: unknown[]) => {
+          if (sql.includes("FROM tab_outbox")) {
+            assert.equal(args[0], vault);
+            assert.ok(sql.includes("o.op='append'"));
+            return pendingSource ? { one: 1 } : null;
+          }
           assert.match(sql, /source.server_acked_at IS NULL/);
           assert.deepEqual(args, [vault, "rel", vault, "rel"]);
           return pendingSource ? { one: 1 } : null;
@@ -289,6 +313,9 @@ function fixture() {
     "./api": api,
     "./db": {
       getTabLink: async (id: string) => cache.get(id) ?? null,
+      upsertTabFromWire: async (link: TabLink, reply: TabGroupResponse["tabs"][number]) => {
+        cache.set(link.tab_id, { ...link, closed_at: reply.tab.closed_at_ms });
+      },
       listOpenTabLinksForPerson: async () =>
         [...cache.values()].filter((link) => link.closed_at == null),
       getTabGroupLinkForPerson: async () =>
@@ -340,6 +367,10 @@ function fixture() {
     module,
     meta,
     cache,
+    cancellations,
+    onCancel: (hook: () => void) => {
+      cancelHook = hook;
+    },
     sent,
     joinedBodies,
     batches,
@@ -450,6 +481,7 @@ async function apiChecks() {
     writes = 0,
     scalarReads = 0;
   let reply: unknown = full;
+  const endpoints: string[] = [];
   try {
     globalThis.fetch = async (url, options) => {
       const headers = options?.headers as Record<string, string>;
@@ -461,8 +493,10 @@ async function apiChecks() {
           notification_only_tallies: true,
           one_way_tallies: true,
         });
-      if (options?.method === "POST") writes++;
-      else scalarReads++;
+      if (options?.method === "POST") {
+        writes++;
+        endpoints.push(new URL(String(url)).pathname);
+      } else scalarReads++;
       return Response.json(reply);
     };
     supported = false;
@@ -517,6 +551,14 @@ async function apiChecks() {
       api.fetchTab(auth, "leg", 0),
       (error: any) => error.code === "shared_account_unsupported",
     );
+    reply = full;
+    await api.cancelTabGroupInvitation("group", { jwt: "session", role: "a" });
+    reply = { ...full.tabs[0], tab: { ...full.tabs[0].tab, group_id: null } };
+    await api.cancelTabInvitation("old", { jwt: "session", role: "a" });
+    assert.deepEqual(endpoints.slice(-2), [
+      "/v1/tab-groups/group/cancel-invitation",
+      "/v1/tabs/old/cancel-invitation",
+    ]);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -524,6 +566,61 @@ async function apiChecks() {
 
 async function main() {
   await apiChecks();
+  for (const mode of ["review", "notify", "notify_one_way"] as const) {
+    const f = fixture();
+    await f.bind(f.seed(mode, ["AFN", "USD"]));
+    const target = f.cache.get("group-AFN")!;
+    const before = [...f.balances];
+    f.role(false);
+    await assert.rejects(f.module.cancelContactInvitation(target), errors.TabPermissionError);
+    f.role(true);
+    f.pendingSource();
+    await assert.rejects(
+      f.module.cancelContactInvitation(target),
+      (err: any) => err.code === "shared_account_source_unsynced",
+    );
+    f.pendingSource(false);
+    await assert.rejects(
+      f.module.cancelContactInvitation({ ...target, relationship_id: "other" }),
+      errors.TabPermissionError,
+    );
+    assert.equal(f.cancellations.length, 0);
+    await f.module.cancelContactInvitation(target);
+    assert.deepEqual(f.cancellations, ["group"]);
+    assert.equal(f.closed, 0, "Cancellation never uses unconditional unlink");
+    assert.ok(
+      [...f.cache.values()].every((row) => row.closed_at === 50 && row.relationship_id === "rel"),
+    );
+    assert.deepEqual([...f.balances], before);
+    assert.equal(f.createPeople, 0);
+  }
+  {
+    const f = fixture();
+    await f.bind(f.seed());
+    const target = f.cache.get("group-AFN")!;
+    target.group_id = null;
+    await f.module.cancelContactInvitation(target);
+    assert.deepEqual(f.cancellations, [target.tab_id]);
+    assert.equal(f.cache.get(target.tab_id)?.closed_at, 50);
+  }
+  for (const failure of ["race", "scope", "offline"]) {
+    const f = fixture();
+    await f.bind(f.seed());
+    const target = f.cache.get("group-AFN")!;
+    f.onCancel(() => {
+      if (failure === "scope") f.scope("different");
+      else
+        throw new errors.TabApiError(
+          failure === "race" ? 409 : 503,
+          failure === "race" ? "invitation_already_joined" : "offline",
+          "synthetic",
+        );
+    });
+    await assert.rejects(f.module.cancelContactInvitation(target));
+    assert.equal(f.closed, 0);
+    assert.equal(f.cache.get(target.tab_id)?.closed_at, null);
+    assert.equal(f.batches.length, 0);
+  }
   {
     const f = fixture();
     f.addRecordedCurrency("AUM");

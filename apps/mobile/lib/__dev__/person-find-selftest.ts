@@ -84,6 +84,8 @@ type FixturePerson = (typeof people)[number] & {
   tab_unsynced?: 0 | 1;
   tab_closed_at?: number | null;
   tab_other_joined?: 0 | 1;
+  tab_invitation_expires_at?: number | null;
+  tab_invitation_declined_at?: number | null;
   currency?: string;
   currency_balances?: FixturePerson[];
   selection_totals?: import("../types").PersonWithBalance["selection_totals"];
@@ -1122,7 +1124,7 @@ async function main() {
             ],
           },
           true,
-          false,
+          true,
         ],
       ];
       for (const [person, joined, waiting] of statuses) {
@@ -1142,7 +1144,8 @@ async function main() {
           "only an open joined account gets a blue badge in contact search",
         );
         const waitingTexts = nodes(row).filter(
-          (node) => node.type === "Text" && node.props.children === "tab.chip.waiting",
+          (node) =>
+            node.type === "Text" && String(node.props.children).startsWith("tab.chip.waiting"),
         );
         assert.equal(
           waitingTexts.length,
@@ -1151,6 +1154,7 @@ async function main() {
         );
         if (waiting)
           assert.equal(flattenStyle(waitingTexts[0].props.style).color, colors.textSubtle);
+        if (waiting && joined) assert.ok(text(row).includes("tab.chip.waiting · AFN"));
         assert.equal(
           text(row).split(person.phone).length - 1,
           1,
@@ -1210,7 +1214,10 @@ async function main() {
       "join presentation still reads the actual foreign-currency account",
     );
     assert.equal(
-      nodes(row).some((node) => node.type === "Text" && node.props.children === "tab.chip.waiting"),
+      nodes(row).some(
+        (node) =>
+          node.type === "Text" && String(node.props.children).startsWith("tab.chip.waiting"),
+      ),
       otherJoined === 0,
     );
   }
@@ -4072,6 +4079,60 @@ async function main() {
   assert.ok(!nodes(tree).some((n) => n.type === "ConfirmDialog" && n.props.visible));
   await changeHomeQuery(fresh.phone);
   assert.deepEqual(homeIds(), [fresh.id], "Original number still resolves to one contact");
+
+  for (const isRTL of [false, true]) {
+    fixture(home, "owner", isRTL);
+    const invited = {
+      ...fresh,
+      tab_id: "invite",
+      tab_closed_at: null,
+      tab_other_joined: 0 as const,
+    };
+    peopleByVault.set("kaata", [invited]);
+    await flush();
+    assert.deepEqual(homeIds(), [], "An invitation alone is not a tally");
+    await changeHomeQuery(fresh.name);
+    assert.deepEqual(homeIds(), [fresh.id]);
+    assert.equal(homeRow(fresh.id).props.inviteHint, "tab.chip.waiting");
+    homeRow(fresh.id).props.onPress(invited);
+    assert.deepEqual(routes.pop(), { pathname: "/person/[id]", params: { id: fresh.id } });
+    homeOptions().props.onChange({ sort: "recent", direction: "collect", group: "all" });
+    await flush();
+    goTo("search");
+    const shortcut = () =>
+      homeRenderedNodes().find((n) => n.props.testID === "search-existing-customer-" + fresh.id);
+    assert.deepEqual(homeIds(), [], "A hidden contact never contributes to filtered totals");
+    assert.ok(text(shortcut()!).includes("tab.chip.waiting"));
+    assert.equal(resultCounts()[0]?.props.children, "customers.search.result");
+    assert.ok(newCustomer(), "A name can still belong to another customer");
+    const old = shortcut()!.props.onPress;
+    await changeHomeQuery(fresh.phone);
+    old();
+    assert.equal(routes.length, 0, "A superseded shortcut cannot navigate");
+    assert.equal(newCustomer(), undefined);
+    assert.equal(find("DeviceContactResults")!.props.shownPersonIds.has(fresh.id), true);
+    shortcut()!.props.onPress();
+    assert.deepEqual(routes.pop(), { pathname: "/person/[id]", params: { id: fresh.id } });
+
+    const expired = { ...invited, tab_invitation_expires_at: 1 };
+    peopleByVault.set("kaata", [expired]);
+    ledgerEvents.emitLedgerApplied(vaultId, "remote");
+    await runTimers();
+    assert.ok(text(shortcut()!).includes("tab.chip.expired"));
+    const closed = { ...expired, tab_closed_at: 2 };
+    peopleByVault.set("kaata", [closed]);
+    ledgerEvents.emitLedgerApplied(vaultId, "remote");
+    await runTimers();
+    assert.ok(!text(shortcut()!).includes("tab.chip"));
+    assert.equal(archivedPeople.length, 0);
+    assert.equal(writes.length, 0);
+    assert.equal(newCustomer(), undefined);
+
+    fixture(addOrFind, "owner", isRTL);
+    peopleByVault.set("kaata", [expired]);
+    await flush();
+    assert.ok(text(personRows()[0]).includes("tab.chip.expired"));
+  }
 
   for (const nextRole of ["owner", "clerk"] as const) {
     fixture(addOrFind, nextRole);

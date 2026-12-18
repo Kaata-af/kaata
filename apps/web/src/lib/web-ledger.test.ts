@@ -237,7 +237,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
           if (event.event_type === "entry_settled") {
             assert.equal(event.target_id, person.relationship_id);
             (person.settled_through ??= {})[event.payload.currency] = event.payload.settled_at_ms;
-            for (const row of ledger.entries) {
+            for (const row of [...ledger.entries, ...(ledger.shared_private_entries ?? [])]) {
               if (
                 row.relationship_id === person.relationship_id &&
                 row.currency === event.payload.currency &&
@@ -906,6 +906,56 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       code: "settlement_not_zero",
     });
     await client.createWebEntry(ledger, lifecycle, { ...lifecycleEntry, type: "payment" });
+    assert.deepEqual(client.privateWebSettlementCurrencies(ledger, lifecycle), ["AFN"]);
+
+    // An invitation moves this person's private history into the separate
+    // ledger list. The same history stays there when the invitation is cancelled.
+    const unusedID = await client.createWebPerson(ledger, { name: "Unused invitation" });
+    const unused = ledger.people.find((item) => item.relationship_id === unusedID)!;
+    await client.createWebEntry(ledger, unused, { ...lifecycleEntry, type: "debt" });
+    const beforeInvite = ledger.entries.find((row) => row.relationship_id === unusedID)!;
+    assert.equal(beforeInvite.amount_afn, "7.13");
+    ledger.entries = ledger.entries.filter((row) => row.relationship_id !== unusedID);
+    ledger.shared_private_entries.push(beforeInvite);
+    unused.read_only = true;
+    unused.read_only_reason = "shared_tab";
+    unused.shared = {
+      tabs: [{ ...sharedPeriod, id: crypto.randomUUID(), unjoined_invitation: true }],
+      balances: [
+        { currency: "AFN", recorded: "7.13", confirmed: "0", pending: "0", private: "7.13" },
+      ],
+      pending_for_you: 0,
+      private_writable: true,
+      unused_invitations_only: true,
+    };
+    await assert.rejects(client.settleWebPerson(ledger, unused, "AFN"), {
+      code: "settlement_not_zero",
+    });
+    await client.createWebEntry(ledger, unused, { ...lifecycleEntry, type: "payment" });
+    unused.shared.balances[0].recorded = unused.shared.balances[0].private = "0";
+    const afterInvite = ledger.shared_private_entries.at(-1)!;
+    assert.equal(afterInvite.relationship_id, unusedID);
+    assert.deepEqual(client.privateWebSettlementCurrencies(ledger, unused), ["AFN"]);
+    const staleRelease = structuredClone(ledger);
+    const stalePerson = staleRelease.people.find((item) => item.relationship_id === unusedID)!;
+    unused.shared.unused_invitations_only = false;
+    assert.deepEqual(client.privateWebSettlementCurrencies(ledger, unused), []);
+    await assert.rejects(client.settleWebPerson(staleRelease, stalePerson, "AFN"), {
+      code: "shared_tally_required",
+    });
+    unused.shared.unused_invitations_only = true;
+    unused.shared.private_writable = false;
+    assert.deepEqual(client.privateWebSettlementCurrencies(ledger, unused), []);
+    await assert.rejects(client.settleWebPerson(staleRelease, stalePerson, "AFN"), {
+      code: "person_read_only",
+    });
+    unused.shared.private_writable = true;
+    await client.settleWebPerson(ledger, unused, "AFN");
+    const through = Math.max(beforeInvite.recorded_at_ms!, afterInvite.recorded_at_ms!);
+    assert.equal(unused.settled_through?.AFN, through);
+    assert.equal(beforeInvite.settled_at, through);
+    assert.equal(afterInvite.settled_at, through);
+    assert.deepEqual(client.privateWebSettlementCurrencies(ledger, unused), []);
     assert.deepEqual(client.privateWebSettlementCurrencies(ledger, lifecycle), ["AFN"]);
     const latestRecord = Math.max(
       ...ledger.entries

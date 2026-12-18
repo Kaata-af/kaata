@@ -710,6 +710,7 @@ const mocks: Record<string, any> = {
         "acceptEntry",
         "disputeEntry",
         "regenerateInviteLink",
+        "cancelContactInvitation",
         "unlinkContact",
         "voidEntry",
         "settleSharedTab",
@@ -2653,6 +2654,7 @@ async function singleCurrencyBalanceTests() {
   unmount();
 
   fixture(true);
+  link.role = "a";
   link.other_joined_at = null;
   person.tab_other_joined = 1; // A stale wrapper cannot certify the live invitation.
   await flush();
@@ -3302,6 +3304,82 @@ async function unjoinedInvitationLedgerTests() {
     words(nodes(tree).find((node) => node.props.testID === "customer-balance-value-AFN"));
   const settleControl = () =>
     nodes(tree).find((node) => node.props.accessibilityLabel === "person.settle.row");
+
+  const keepPrivate = () =>
+    nodes(tree).find((node) => node.props.testID === "customer-keep-private");
+  const confirmation = () =>
+    nodes(tree).find(
+      (node) =>
+        node.type === "ConfirmDialog" &&
+        node.props.visible &&
+        node.props.title === "tab.invite.cancel",
+    );
+  for (const status of ["waiting", "declined", "expired"]) {
+    fixture();
+    link = {
+      ...untouchedInvite(),
+      group_id: "invited",
+      invitation_declined_at: status === "declined" ? 1 : null,
+      invitation_expires_at: status === "expired" ? -1 : null,
+    };
+    currencyPeriods.set("AFN", { tab: link, financialTab: null });
+    if (status === "waiting") entries = [];
+    const originals = JSON.stringify(entries);
+    await flush();
+    keepPrivate()!.props.onPress();
+    await flush();
+    assert.equal(confirmation()!.props.confirmLabel, "tab.invite.private");
+    confirmation()!.props.onCancel();
+    await flush();
+    assert.equal(sharedActions.length, 0, "Backing out of confirmation keeps the invitation");
+    keepPrivate()!.props.onPress();
+    await flush();
+    const confirm = confirmation()!.props.onConfirm;
+    confirm();
+    confirm();
+    await flush();
+    assert.deepEqual(
+      sharedActions.map((action) => action.name),
+      ["cancelContactInvitation"],
+    );
+    assert.equal(sharedActions[0].link.group_id, "invited");
+    link.closed_at = 1000;
+    await ledgerRefresh();
+    await flush();
+    assert.equal(keepPrivate(), undefined);
+    assert.equal(
+      words(tree).includes("tab.closedNote"),
+      false,
+      "No shared banner for unused invites",
+    );
+    assert.equal(JSON.stringify(entries), originals);
+    assert.equal(routes.length, 0, "the same customer stays open after cancellation");
+    unmount();
+  }
+  fixture();
+  link = untouchedInvite();
+  canAmend = false;
+  await flush();
+  assert.equal(keepPrivate(), undefined, "viewers cannot cancel an invitation");
+  unmount();
+
+  fixture();
+  link = untouchedInvite();
+  await flush();
+  keepPrivate()!.props.onPress();
+  await flush();
+  link = { ...link, other_joined_at: 300, unjoined_invitation: 0 };
+  await ledgerRefresh();
+  await flush();
+  assert.equal(keepPrivate(), undefined);
+  confirmation()!.props.onConfirm();
+  await flush();
+  assert.deepEqual(
+    sharedActions.map((action) => action.name),
+    ["cancelContactInvitation"],
+    "a join during confirmation cannot turn cancellation into a regular unlink",
+  );
+  unmount();
 
   for (const closedAt of [null, 1000]) {
     fixture();

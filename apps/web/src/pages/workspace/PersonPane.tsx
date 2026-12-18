@@ -1,9 +1,14 @@
-import { useContext, useId, useMemo } from "react";
+import { useContext, useId, useMemo, useRef } from "react";
 import { WebProAccess } from "./WebPro";
 import { useI18n } from "../../lib/i18n";
 import { transferCopy, metalUnitLabel } from "../../lib/mobile-domain";
 import { isTransferAccount } from "../../lib/web-transfer";
-import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
+import {
+  onlyUnusedInvitations,
+  type WebEntry,
+  type WebLedger,
+  type WebPerson,
+} from "../../lib/web-ledger";
 import { CreditPanel } from "./CreditPanel";
 import { BalanceCheck } from "./BalanceCheck";
 import { customerGroupCopy } from "./CustomerGroups";
@@ -15,7 +20,7 @@ import { WebBillShare } from "./WebBillShare";
 import { WhatsAppReminder } from "./WhatsAppReminder";
 import { workspaceCopy } from "./copy";
 import { canCreateInWebBook, hideWebTotals, limitedWebBook } from "../../lib/web-visibility";
-import { money, type CurrencyBalance } from "./model";
+import { money, sharingBadge, type CurrencyBalance } from "./model";
 import { Icon } from "./WorkspaceUI";
 import "./PersonPane.css";
 
@@ -79,7 +84,10 @@ export function PersonPane({
   const c = workspaceCopy[lang];
   const groupsCopy = customerGroupCopy[lang];
   const headingId = useId();
-  const isShared = person.read_only_reason === "shared_tab";
+  const heading = useRef<HTMLHeadingElement>(null);
+  const details = useRef<HTMLDetailsElement>(null);
+  const badge = sharingBadge(person);
+  const isShared = person.read_only_reason === "shared_tab" && !onlyUnusedInvitations(person);
   const limited = limitedWebBook(ledger);
   const hideTotals = hideWebTotals(ledger);
   const peers = useMemo(() => {
@@ -122,13 +130,13 @@ export function PersonPane({
             {person.name.slice(0, 1)}
           </div>
           <div className="person-overview-identity">
-            <h2 id={headingId} data-workspace-person-heading tabIndex={-1} dir="auto">
+            <h2 ref={heading} id={headingId} data-workspace-person-heading tabIndex={-1} dir="auto">
               {person.name}
             </h2>
-            {(person.phone_e164 || isShared) && (
+            {(person.phone_e164 || badge) && (
               <div className="person-overview-meta">
                 {person.phone_e164 && <bdi>{person.phone_e164}</bdi>}
-                {isShared && <span className="workspace-group-label">{c.shared}</span>}
+                {badge && <span className="workspace-group-label">{c[badge]}</span>}
               </div>
             )}
           </div>
@@ -195,7 +203,7 @@ export function PersonPane({
         )}
       </div>
       {!limited && (
-        <details className="person-details">
+        <details ref={details} className="person-details">
           <summary>
             <Icon name="settings" />
             {c.customerDetails}
@@ -277,6 +285,10 @@ export function PersonPane({
           refreshKey={sharedRefreshVersion}
           onPrivateEdit={canAmend ? onEditEntry : undefined}
           onPrivateDelete={canAmend ? onDeleteEntry : undefined}
+          onInvitationCancelled={() => {
+            if (details.current) details.current.open = false;
+            heading.current?.focus();
+          }}
           onChanged={onChanged}
         />
       ) : (

@@ -101,6 +101,56 @@ test("private bills preserve independent currencies, both dates, and customer-fa
   assert.deepEqual(parseSharedLedger(JSON.parse(body)), bill);
 });
 
+test("cancelled invitations keep the same customer's private entries without exposing shared history", () => {
+  const binding = {
+    id: "unused",
+    currency: "AFN",
+    role: "a",
+    history_order: "1",
+    linked_at_ms: 11,
+    closed_at_ms: 20,
+    recording_mode: "review",
+    rev: 2,
+    unjoined_invitation: true,
+  } as const;
+  const unused = {
+    unused_invitations_only: true,
+    tabs: [binding],
+    balances: [],
+    pending_for_you: 0,
+    private_writable: true,
+  };
+  const book: WebLedger = {
+    ...ledger([entry("unrelated", { relationship_id: "other" })]),
+    shared_private_entries: [
+      entry("before"),
+      entry("after", {
+        type: "payment",
+        amount_afn: "2.34",
+        created_at: 21,
+        recorded_at_ms: 21,
+        settled_at: null,
+      }),
+      entry("other", { relationship_id: "other" }),
+    ],
+    people: [{ ...customer, read_only: true, read_only_reason: "shared_tab", shared: unused }],
+  };
+  const preview = () => buildWebBill(book, customer.relationship_id, "en", 50);
+  const bill = preview();
+  assert.equal(bill.currencies[0].balance, 10);
+  assert.equal(bill.currencies[0].entries.length, 2);
+  for (const change of [
+    { unused_invitations_only: undefined },
+    { unused_invitations_only: false },
+    { tabs: [{ ...binding, closed_at_ms: null }] },
+    { tabs: [{ ...binding, unjoined_invitation: false }] },
+    { tabs: [{ ...binding, role: "b" as const }] },
+  ]) {
+    book.people[0].shared = { ...unused, ...change };
+    assert.throws(preview);
+  }
+});
+
 test("bill language defaults to the app, supports fixed languages and defers ask to the sender", () => {
   assert.equal(resolveBillLanguage(undefined, "fa"), "fa");
   assert.equal(resolveBillLanguage("auto", "ps"), "ps");

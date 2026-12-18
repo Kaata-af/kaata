@@ -1,4 +1,4 @@
-import type { WebLedger, WebVault } from "../../lib/web-ledger";
+import { onlyUnusedInvitations, type WebLedger, type WebVault } from "../../lib/web-ledger";
 import { limitedWebBook, webBookScope } from "../../lib/web-visibility";
 import { balanceMap, ledgerCurrencies, localDateValue, minorUnits, totals } from "./model";
 
@@ -78,26 +78,33 @@ export function dashboardBook(book: WebVault, ledger: WebLedger, today: string) 
       ];
     }),
   );
-  const customers = new Set(
-    ledger.people
-      .filter(
-        (person) =>
-          person.archived_at == null && !person.shared && person.read_only_reason !== "shared_tab",
+  // The ledger keeps private history in a separate list after any invitation,
+  // even one cancelled before the other person joined. Use one source per customer.
+  const ordinary = new Set<string>();
+  const released = new Set<string>();
+  for (const person of ledger.people) {
+    if (person.archived_at != null) continue;
+    if (onlyUnusedInvitations(person)) released.add(person.relationship_id);
+    else if (!person.shared && person.read_only_reason !== "shared_tab")
+      ordinary.add(person.relationship_id);
+  }
+  for (const [customers, entries] of [
+    [ordinary, ledger.entries],
+    [released, ledger.shared_private_entries ?? []],
+  ] as const) {
+    for (const entry of entries) {
+      if (
+        !customers.has(entry.relationship_id) ||
+        entry.is_deleted ||
+        entry.disputed_at != null ||
+        entry.transfer_id
       )
-      .map((person) => person.relationship_id),
-  );
-  for (const entry of ledger.entries) {
-    if (
-      !customers.has(entry.relationship_id) ||
-      entry.is_deleted ||
-      entry.disputed_at != null ||
-      entry.transfer_id
-    )
-      continue;
-    const index = dates.indexOf(localDateValue(entry.created_at));
-    if (index < 0) continue;
-    const day = currencies.get(entry.currency)!.days[index];
-    day[entry.type === "debt" ? "gave" : "received"] += minorUnits(String(entry.amount_afn));
+        continue;
+      const index = dates.indexOf(localDateValue(entry.created_at));
+      if (index < 0) continue;
+      const day = currencies.get(entry.currency)!.days[index];
+      day[entry.type === "debt" ? "gave" : "received"] += minorUnits(String(entry.amount_afn));
+    }
   }
   return {
     id: book.vault_id,

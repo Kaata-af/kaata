@@ -4,9 +4,33 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestObservedPrivateSettlementRejectsConcurrentTallyAndKeepsBackdatedNewChapter(t *testing.T) {
+	testPrivateSettlement(t, false)
+}
+
+func TestObservedPrivateSettlementAfterCancelledInvitations(t *testing.T) {
+	testPrivateSettlement(t, true)
+}
+
+func seedSettlementInvitation(t *testing.T, f *m1Fixture, relationship, currency string) string {
+	t.Helper()
+	id := uuid.NewString()
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO tabs(id,currency,closed_at,closed_by) VALUES ($1,$2,NOW(),'a')`, id, currency); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO tab_parties(tab_id,role,token_hash,account_id,vault_id,relationship_id,joined_at,linked_at_ms,history_order)
+		VALUES ($1,'a',$2,$3,$4,$5,NOW(),0,nextval('tab_party_history_order_seq')),($1,'b',$6,NULL,NULL,NULL,NULL,NULL,NULL)`,
+		id, uuid.NewString(), f.accountID, f.vaultID, relationship, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func testPrivateSettlement(t *testing.T, cancelled bool) {
 	f := newM1Fixture(t)
 	relationship := seedCreditContact(t, f)
 	base := time.Now().Add(-time.Minute).UnixMilli()
@@ -42,6 +66,20 @@ func TestObservedPrivateSettlementRejectsConcurrentTallyAndKeepsBackdatedNewChap
 		}
 	}
 	f.push(t, entry("debt", base+1, base-10), entry("payment", base+2, base-20))
+	if cancelled {
+		tab := seedSettlementInvitation(t, f, relationship, "AFN")
+		// The empty currency must not keep a fully settled private book open.
+		seedSettlementInvitation(t, f, relationship, "USD")
+		opening, withdrawal := uuid.NewString(), uuid.NewString()
+		if _, err := f.pool.Exec(t.Context(), `INSERT INTO tab_entries(id,tab_id,seq,rev,created_by,direction,amount_minor,occurred_at_ms,status,kind,voids_entry_id)
+			VALUES ($1,$2,1,1,'a','a_to_b',1234,$3,'pending','opening',NULL),
+			       ($4,$2,2,2,'a','b_to_a',1234,$3,'accepted','void',$1)`, opening, tab, base, withdrawal); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(t.Context(), `UPDATE tab_entries SET voided_by_entry_id=$2 WHERE id=$1`, opening, withdrawal); err != nil {
+			t.Fatal(err)
+		}
+	}
 	observed := read()
 	stale := settle(observed.ServerSeq, base+2)
 	concurrent := entry("debt", base+3, base-30)
@@ -55,6 +93,11 @@ func TestObservedPrivateSettlementRejectsConcurrentTallyAndKeepsBackdatedNewChap
 	if got := f.push(t, valid); len(got.Accepted) != 1 || len(got.Rejected) != 0 {
 		t.Fatalf("settlement refused: %+v", got)
 	}
+	person := read().People[0]
+	if person.IsSettled == nil || !*person.IsSettled || person.LastEntryAt == nil || *person.LastEntryAt != base-10 {
+		t.Fatalf("private settlement or business date missing: %+v", person)
+	}
+	assertRejected(f.push(t, settle(read().ServerSeq, base+4)), rejectSettlementEmpty)
 	newEntry := entry("debt", base+5, base-50)
 	f.push(t, newEntry)
 	if got := f.push(t, valid); len(got.Duplicates) != 1 || len(got.Rejected) != 0 {
@@ -64,7 +107,17 @@ func TestObservedPrivateSettlementRejectsConcurrentTallyAndKeepsBackdatedNewChap
 	if len(ledger.People) != 1 || ledger.People[0].SettledThrough["AFN"] != base+4 {
 		t.Fatalf("lost settlement chapter: %+v", ledger.People)
 	}
-	for _, row := range ledger.Entries {
+	entries := ledger.Entries
+	if cancelled {
+		if len(entries) != 0 || ledger.People[0].Shared == nil || !ledger.People[0].Shared.UnusedInvitationsOnly {
+			t.Fatal("cancelled invitation was lost or duplicated")
+		}
+		entries = ledger.SharedPrivateEntries
+	}
+	if len(entries) != 5 || ledger.People[0].IsSettled == nil || *ledger.People[0].IsSettled {
+		t.Fatal("new private chapter missing")
+	}
+	for _, row := range entries {
 		if row.ID == *newEntry.TargetID {
 			if row.ReadOnly || row.SettledAt != nil {
 				t.Fatalf("backdated new entry became settled: %+v", row)
@@ -72,6 +125,52 @@ func TestObservedPrivateSettlementRejectsConcurrentTallyAndKeepsBackdatedNewChap
 		} else if !row.ReadOnly || row.SettledAt == nil {
 			t.Fatalf("settled row mutable: %+v", row)
 		}
+	}
+}
+
+func TestObservedSettlementRejectsAnyRealSharedHistory(t *testing.T) {
+	f := newM1Fixture(t)
+	for _, evidence := range []string{"active", "joined", "ordinary", "pending opening", "settlement"} {
+		t.Run(evidence, func(t *testing.T) {
+			rel := seedCreditContact(t, f)
+			f.push(t, creditEntry(f, rel, "debt", "10"), creditEntry(f, rel, "payment", "10"))
+			view, err := f.svc.WebLedger(t.Context(), f.accountID, f.deviceID, f.vaultID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seedSettlementInvitation(t, f, rel, "AFN")
+			// A real shared period in a different currency still blocks a
+			// private-only statement for this customer.
+			tab := seedSettlementInvitation(t, f, rel, "USD")
+			switch evidence {
+			case "active":
+				_, err = f.pool.Exec(t.Context(), `UPDATE tabs SET closed_at=NULL,closed_by=NULL WHERE id=$1`, tab)
+			case "joined":
+				_, err = f.pool.Exec(t.Context(), `UPDATE tab_parties SET joined_at=NOW() WHERE tab_id=$1 AND role='b'`, tab)
+			case "ordinary", "pending opening":
+				kind := map[string]string{"ordinary": "entry", "pending opening": "opening"}[evidence]
+				_, err = f.pool.Exec(t.Context(), `INSERT INTO tab_entries(id,tab_id,seq,rev,created_by,direction,amount_minor,occurred_at_ms,status,kind)
+					VALUES($1,$2,1,1,'a','a_to_b',100,100,'pending',$3)`, uuid.NewString(), tab, kind)
+			case "settlement":
+				_, err = f.pool.Exec(t.Context(), `INSERT INTO tab_settlements(id,tab_id,rev,through_seq,settled_at_ms,created_by,actor_account_id,actor_member_role,semantics_version)
+					VALUES($1,$2,1,1,100,'a',$3,'account','1')`, uuid.NewString(), tab, f.accountID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var latest int64
+			for _, row := range view.Entries {
+				if row.RelationshipID == rel {
+					latest = max(latest, row.RecordedAtMS)
+				}
+			}
+			ev := f.event(nil)
+			ev.EventType, ev.RelationshipID, ev.TargetID = EventEntrySettled, &rel, &rel
+			ev.Payload, _ = json.Marshal(map[string]any{"expected_server_seq": view.ServerSeq, "settled_at_ms": latest, "currency": "AFN"})
+			if got := f.push(t, ev); len(got.Rejected) != 1 || got.Rejected[0].Reason != RejectReasonSharedTallyRequired {
+				t.Fatalf("real history bypassed settlement gate: %+v", got)
+			}
+		})
 	}
 }
 

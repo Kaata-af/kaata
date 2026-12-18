@@ -487,6 +487,7 @@ func main() {
 		pr.With(httpx.RateLimitPerAccountOrIP(httpx.TabReadLimit, httpx.TabReadWindow), httpx.RateLimitPerIP(httpx.TabReadIPCeiling, httpx.TabReadWindow)).Get("/v1/tab-groups/{group_id}", tabsH.GetGroup)
 		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).Post("/v1/tab-groups/{group_id}/join", tabsH.JoinGroup)
 		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).Post("/v1/tab-groups/{group_id}/close", tabsH.CloseGroup)
+		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).Post("/v1/tab-groups/{group_id}/cancel-invitation", tabsH.CancelGroupInvitation)
 		pr.With(httpx.RateLimitPerIP(httpx.TabCreateLimit, httpx.TabCreateWindow)).Post("/v1/tab-groups/{group_id}/regenerate-link", tabsH.RegenerateGroup)
 		pr.With(httpx.RateLimitPerIP(httpx.TabCreateLimit, httpx.TabCreateWindow)).Post("/v1/tab-groups/{group_id}/currencies", tabsH.EnsureGroupCurrency)
 		// Signed-in reads are budgeted per account (shops behind one carrier
@@ -534,6 +535,8 @@ func main() {
 			Post("/v1/tabs/{tab_id}/entries/{id}/removal", tabsH.Removal)
 		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).
 			Post("/v1/tabs/{tab_id}/close", tabsH.Close)
+		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).
+			Post("/v1/tabs/{tab_id}/cancel-invitation", tabsH.CancelInvitation)
 		// Rotating B's link mints a new kaata.af/t/<token>; same budget as
 		// creating one.
 		pr.With(httpx.RateLimitPerIP(httpx.TabCreateLimit, httpx.TabCreateWindow)).

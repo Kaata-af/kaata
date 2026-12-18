@@ -13,6 +13,7 @@ import {
   money,
   personBalances,
   peopleInView,
+  sharingBadge,
   statementCSV,
   totals,
 } from "./model";
@@ -52,6 +53,38 @@ function entry(
     ...extra,
   };
 }
+
+test("unused invitations appear pending before cancellation and never mask private statements", () => {
+  const tab = {
+    id: "unused",
+    currency: "AFN",
+    role: "a",
+    history_order: "1",
+    linked_at_ms: 5,
+    closed_at_ms: null,
+    recording_mode: "review",
+    rev: 2,
+    unjoined_invitation: true,
+  } as const;
+  const linked = person("Customer", {
+    read_only: true,
+    read_only_reason: "shared_tab",
+    shared: { tabs: [tab], balances: [], pending_for_you: 0 },
+  });
+  const entries = [entry("one", "Customer", "29")];
+  assert.equal(sharingBadge(linked), "invited");
+  assert.throws(() => statementCSV(linked, entries));
+  linked.shared!.tabs = [{ ...tab, unjoined_invitation: false }];
+  assert.equal(sharingBadge(linked), "shared");
+  linked.shared!.tabs = [{ ...tab, closed_at_ms: 7 }];
+  assert.equal(sharingBadge(linked), null);
+  assert.throws(() => statementCSV(linked, entries), "unjoined can still have shared entries");
+  linked.shared!.unused_invitations_only = true;
+  assert.match(statementCSV(linked, entries), /29/);
+  linked.shared!.tabs.push({ ...tab, id: "second", unjoined_invitation: false });
+  assert.equal(sharingBadge(linked), "shared");
+  assert.throws(() => statementCSV(linked, entries), "a later invite can become active");
+});
 
 test("group filters preserve multi-group membership and removed people stay in their own list", () => {
   const rows = [

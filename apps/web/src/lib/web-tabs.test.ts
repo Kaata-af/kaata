@@ -4,6 +4,8 @@ import { clearWebSession } from "./web-auth";
 import type { WebLedger, WebPerson } from "./web-ledger";
 import {
   appendWebTabEntry,
+  cancelWebInvitation,
+  canCancelWebInvitation,
   changeWebDueReminder,
   createWebTabGroup,
   closeWebSharedAccount,
@@ -399,6 +401,81 @@ test("append accepts 500 Unicode note characters and dispute keeps its 300-chara
   await disputeWebTabEntry(tab(), ENTRY, ` ${"r".repeat(300)} `, 1);
   assert.throws(() => disputeWebTabEntry(tab(), ENTRY, "r".repeat(301), 1));
   assert.equal(writes, 2);
+});
+
+function unjoined(group_id?: string) {
+  return tab({
+    group_id,
+    unjoined_invitation: true,
+    parties: { a: tab().parties.a, b: { label: "", bound: false, joined_at_ms: null } },
+  });
+}
+
+test("unused invitation cancellation targets its tab or entire group and keeps the original account", async () => {
+  for (const group_id of [undefined, GROUP]) {
+    const pending = unjoined(group_id);
+    const closed = { ...pending, closed_at_ms: 10, closed_by: "a" };
+    const period = { tab: closed, entries: [entry], full: true };
+    const calls: string[] = [];
+    globalThis.fetch = (async (url, init) => {
+      if (String(url).endsWith("capabilities"))
+        return Response.json({ multi_currency: true, multi_currency_tabs: true });
+      calls.push(String(url));
+      assert.equal(init?.method, "POST");
+      assert.deepEqual(JSON.parse(String(init.body)), {});
+      assert.equal(new Headers(init.headers).get("X-Kaata-Party"), "a");
+      return Response.json(
+        group_id
+          ? {
+              group: {
+                id: group_id,
+                recording_mode: "review",
+                rev: 5,
+                you: "a",
+                closed_at_ms: 10,
+                currencies: ["AFN", "USD"],
+              },
+              tabs: [period, { ...period, tab: { ...closed, id: ENTRY, currency: "USD" } }],
+            }
+          : period,
+      );
+    }) as typeof fetch;
+    assert.equal(canCancelWebInvitation(pending), true);
+    await assert.rejects(closeWebSharedAccount(pending));
+    await cancelWebInvitation(pending);
+    assert.equal(calls.length, 1);
+    const target = group_id ? `tab-groups/${GROUP}` : `tabs/${TAB}`;
+    assert.ok(calls[0].endsWith(`/v1/${target}/cancel-invitation`));
+  }
+});
+
+test("joined, closed and unauthorized invitations cannot be cancelled or fall back to close", async () => {
+  const pending = unjoined();
+  const writes: string[] = [];
+  globalThis.fetch = (async (url) => {
+    if (String(url).endsWith("capabilities")) return Response.json({ multi_currency: true });
+    writes.push(String(url));
+    return Response.json({ error_code: "invitation_already_joined" }, { status: 409 });
+  }) as typeof fetch;
+  for (const blocked of [
+    tab(),
+    tab({ unjoined_invitation: true }),
+    { ...pending, you: "b" as const },
+    { ...pending, closed_at_ms: 10 },
+    { ...pending, access: { ...pending.access!, manage: false } },
+  ]) {
+    assert.equal(canCancelWebInvitation(blocked), false);
+    await assert.rejects(cancelWebInvitation(blocked));
+  }
+  assert.equal(writes.length, 0);
+  await assert.rejects(cancelWebInvitation(pending), { code: "invitation_already_joined" });
+  assert.equal(writes.length, 1);
+  assert.ok(writes[0].endsWith("/cancel-invitation"));
+  globalThis.fetch = (async (url) =>
+    String(url).endsWith("capabilities")
+      ? Response.json({ multi_currency: true })
+      : Response.json({ tab: pending, entries: [], full: true })) as typeof fetch;
+  await assert.rejects(cancelWebInvitation(pending), { code: "invalid_shared_response" });
 });
 
 test("preparing history withdraws an unused closed opening while ordinary closed management stays disabled", async () => {

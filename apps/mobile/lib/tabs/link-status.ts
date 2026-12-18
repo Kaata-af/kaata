@@ -3,6 +3,30 @@ import type { TabLink } from "./types";
 
 export type SharedAccountStatus = "none" | "waiting" | "joined" | "declined" | "expired";
 
+/** The server checks actual participation, including on older links with no flag. */
+export function canCancelInvitation(link: TabLink | null | undefined): link is TabLink {
+  return (
+    !!link &&
+    link.role === "a" &&
+    link.closed_at == null &&
+    link.other_joined_at == null &&
+    link.unjoined_invitation !== 0
+  );
+}
+
+export function invitationFailureKey(code?: string) {
+  switch (code) {
+    case "invitation_already_joined":
+      return "tab.invite.alreadyJoined";
+    case "shared_account_source_unsynced":
+      return "tab.invite.syncFirst";
+    case "forbidden":
+      return "entry.roleDenied";
+    default:
+      return "tab.invite.failed";
+  }
+}
+
 type PersonLinkState = Partial<
   Pick<
     PersonWithBalance,

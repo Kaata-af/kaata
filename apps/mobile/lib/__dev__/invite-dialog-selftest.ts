@@ -51,6 +51,8 @@ let pendingSettings: Promise<PendingSettings | null> | null = null;
 let deliveryFailure: Error | null = null;
 let discoveredIdentities: Record<string, string> = {};
 const directDeliveries: Array<{ group: string; recipient: string }> = [];
+const cancellations: string[] = [];
+let cancelFailure: Error | null = null;
 const equal = (a: any[], b: any[]) =>
   a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
 function render() {
@@ -161,6 +163,10 @@ const mocks: Record<string, any> = {
   "../lib/pro-copy": { proCopy: () => ({ metalRequired: "Kaata Gold" }) },
   "../lib/tabs/db": { listOpenTabLinksForPerson: async () => recoveredLinks },
   "../lib/tabs/link": {
+    cancelContactInvitation: async (link: TabLink) => {
+      cancellations.push(link.tab_id);
+      if (cancelFailure) throw cancelFailure;
+    },
     getPendingContactGroupSettings: async () => (pendingSettings ? await pendingSettings : null),
     linkContactGroup: async (...args: any[]) => {
       createCalls++;
@@ -246,6 +252,8 @@ function reset(
   deliveryFailure = null;
   discoveredIdentities = {};
   directDeliveries.length = 0;
+  cancellations.length = 0;
+  cancelFailure = null;
   props = {
     visible: true,
     person: { id: "person", name: "Ahmad", phone },
@@ -270,6 +278,35 @@ function assertOneModal() {
 }
 
 async function main() {
+  reset(null);
+  await settle();
+  assert.ok(nodes(tree).some((node) => node.props.children === "common.cancel"));
+  await tap("tab.link.action");
+  assert.ok(nodes(tree).some((node) => node.props.children === "common.close"));
+  assert.equal(
+    nodes(tree).some((node) => node.props.children === "common.cancel"),
+    false,
+  );
+  cancelFailure = new TabApiError(503, "unavailable", "offline");
+  await tap("tab.invite.cancel");
+  assert.equal(dismissals, 0);
+  assert.ok(nodes(tree).some((node) => node.props.children === "tab.invite.failed"));
+  cancelFailure = null;
+  const cancel = button("tab.invite.cancel");
+  cancel.props.onPress();
+  cancel.props.onPress();
+  await settle();
+  assert.equal(dismissals, 1);
+  assert.deepEqual(cancellations, [fresh.tab_id, fresh.tab_id]);
+  assert.equal(createCalls, 1, "Retry never creates a second share");
+  assert.equal(shares.length + directDeliveries.length + copied.length, 0);
+  reset(null, "auto", { ...fresh, other_joined_at: 100 });
+  await settle();
+  assert.equal(
+    nodes(tree).some((node) => node.props.label === "tab.invite.cancel"),
+    false,
+  );
+
   reset(null, "auto", { ...fresh, other_joined_at: null, invitation_declined_at: 1000 });
   props.recipientAccountId = "remote-person";
   render();

@@ -11,6 +11,7 @@ import { workspaceCopy } from "./copy";
 import {
   money,
   personBalances,
+  sharingBadge,
   type BalanceFilter,
   type PeopleSort,
   type PersonBalanceMap,
@@ -83,6 +84,15 @@ export function PeoplePane({
   function cancelPress() {
     if (press.current) window.clearTimeout(press.current.timer);
     press.current = null;
+  }
+  function subtitle(person: WebPerson) {
+    const badge = sharingBadge(person);
+    if (badge) return <small>{c[badge]}</small>;
+    return person.phone_e164 ? (
+      <small>
+        <bdi>{person.phone_e164}</bdi>
+      </small>
+    ) : null;
   }
   useEffect(() => cancelPress, []);
   useEffect(() => {
@@ -214,13 +224,7 @@ export function PeoplePane({
                   <strong>
                     <bdi>{person.name}</bdi>
                   </strong>
-                  {person.read_only_reason === "shared_tab" ? (
-                    <small>{c.shared}</small>
-                  ) : person.phone_e164 ? (
-                    <small>
-                      <bdi>{person.phone_e164}</bdi>
-                    </small>
-                  ) : null}
+                  {subtitle(person)}
                 </span>
                 {hideTotals ||
                 (person.read_only_reason === "shared_tab" && !person.shared) ? null : (

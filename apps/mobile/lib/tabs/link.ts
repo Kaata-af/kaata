@@ -1331,6 +1331,13 @@ export async function fetchContactTabGroup(
 ) {
   return (await import("./groups")).fetchContactTabGroup(...args);
 }
+export async function cancelContactInvitation(
+  link: TabLink,
+  expectedSession?: SessionSnapshot,
+): Promise<void> {
+  const session = expectedSession ?? (await captureCurrentSession());
+  return (await import("./groups")).cancelContactInvitation(link, session);
+}
 export async function unlinkTabGroup(
   ...args: Parameters<typeof import("./groups").unlinkTabGroup>
 ) {

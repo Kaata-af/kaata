@@ -155,6 +155,12 @@ func (h *Handler) JoinGroup(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, out)
 }
 func (h *Handler) CloseGroup(w http.ResponseWriter, r *http.Request) {
+	h.closeGroup(w, r, false)
+}
+func (h *Handler) CancelGroupInvitation(w http.ResponseWriter, r *http.Request) {
+	h.closeGroup(w, r, true)
+}
+func (h *Handler) closeGroup(w http.ResponseWriter, r *http.Request, invitationOnly bool) {
 	noStore(w)
 	claims, ok := groupClaims(w, r)
 	if !ok {
@@ -178,7 +184,12 @@ func (h *Handler) CloseGroup(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !decodeGroupBody(w, r, &req) {
 		return
 	}
-	out, err := h.svc.CloseGroup(r.Context(), id, claims.AccountID, before.Group.You, req.Withdraw)
+	var out GroupResponse
+	if invitationOnly {
+		out, err = h.svc.CancelGroupInvitation(r.Context(), id, claims.AccountID, before.Group.You)
+	} else {
+		out, err = h.svc.CloseGroup(r.Context(), id, claims.AccountID, before.Group.You, req.Withdraw)
+	}
 	if err != nil {
 		writeServiceError(w, err)
 		return

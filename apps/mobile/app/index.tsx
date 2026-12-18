@@ -148,6 +148,8 @@ import { readCustomerGroups, type CustomerGroup } from "../lib/customer-groups";
 import {
   availableCustomerGroupFilter,
   availableCustomerCurrencyFilter,
+  customerInvitationDeadlines,
+  customerInvitationHint,
   customerPinsKey,
   DEFAULT_CUSTOMER_LIST,
   homeCustomerSections,
@@ -974,21 +976,18 @@ export default function HomeScreen() {
       : preference;
   }, [savedListPreference, currencyFilter, amountSortAvailable]);
   const invitationDeadlines = useMemo(
-    () =>
-      visibleAllPeople.flatMap((person) =>
-        (person.currency_balances?.length ? person.currency_balances : [person])
-          .filter(
-            (row) =>
-              row.tab_id &&
-              row.tab_closed_at == null &&
-              row.tab_other_joined !== 1 &&
-              row.tab_invitation_declined_at == null,
-          )
-          .map((row) => row.tab_invitation_expires_at),
-      ),
+    () => customerInvitationDeadlines(visibleAllPeople),
     [visibleAllPeople],
   );
   const invitationNow = useInvitationTime(invitationDeadlines);
+  const inviteHints = useMemo(() => {
+    const hints = new Map<string, string>();
+    for (const person of visibleAllPeople) {
+      const hint = customerInvitationHint(person, invitationNow, t, getCurrencyLabel);
+      if (hint) hints.set(person.id, hint);
+    }
+    return hints;
+  }, [visibleAllPeople, invitationNow, locale]);
   const sharedStatusByPerson = useMemo(
     () =>
       Object.fromEntries(
@@ -1049,11 +1048,39 @@ export default function HomeScreen() {
   }, [customerDirectory]);
   const actionName = (person: PersonWithBalance) =>
     namesakeIds.has(person.id) ? `${person.name} · ${customerReference(person)}` : person.name;
-  const savedPhone = useMemo(() => {
-    if (!splitSearchQuery(localQuery).phoneDigits) return false;
-    const phone = normalizePhone(localQuery, getCurrentDefaultCountryCode());
-    return !!phone && visibleAllPeople.some((person) => person.phone === phone);
-  }, [visibleAllPeople, localQuery]);
+  // A saved balance/group filter can hide an empty account even on an exact
+  // phone match. Keep an identity-only shortcut outside the filtered ledger.
+  // Names can match more than one customer and never prevent a separate add.
+  const { savedPhone, shortcuts, shownCustomers } = useMemo(() => {
+    const query = normalize(localQuery);
+    if (!query || selectionMode)
+      return { savedPhone: false, shortcuts: EMPTY_PEOPLE, shownCustomers: homePeople };
+    const phone = splitSearchQuery(localQuery).phoneDigits
+      ? normalizePhone(localQuery, getCurrentDefaultCountryCode())
+      : null;
+    const exactPhone = phone ? visibleAllPeople.filter((p) => p.phone === phone) : [];
+    const savedPhone = exactPhone.length > 0;
+    const exact = savedPhone
+      ? exactPhone
+      : searchMatches.people.filter(
+          (p) => (!ledgerIds.has(p.id) || inviteHints.has(p.id)) && normalize(p.name) === query,
+        );
+    const shown = new Set(homePeople.map((p) => p.id));
+    const shortcuts = exact.filter((p) => !shown.has(p.id));
+    return {
+      savedPhone,
+      shortcuts,
+      shownCustomers: shortcuts.length ? [...homePeople, ...shortcuts] : homePeople,
+    };
+  }, [
+    localQuery,
+    selectionMode,
+    visibleAllPeople,
+    searchMatches,
+    homePeople,
+    ledgerIds,
+    inviteHints,
+  ]);
   const canSelect = canEditPerson && currentPeopleScope;
   const canPin = currentVaultScope && currentPeopleScope && customerPins !== null;
   const pinnedPersonIds = canPin ? customerPins : EMPTY_PERSON_IDS;
@@ -1063,7 +1090,7 @@ export default function HomeScreen() {
     searching && !allKaatas && currentPeopleScope && !selecting,
     {
       allowPreview: true,
-      customers: homePeople,
+      customers: shownCustomers,
     },
   );
   const canSelectRef = useRef(canSelect);
@@ -1397,6 +1424,7 @@ export default function HomeScreen() {
   };
   const homeInteraction = useRef({
     people: homePeopleById,
+    shortcuts,
     ledgerIds,
     canTransfer,
     customerPins,
@@ -1412,6 +1440,7 @@ export default function HomeScreen() {
   });
   homeInteraction.current = {
     people: homePeopleById,
+    shortcuts,
     ledgerIds,
     canTransfer,
     customerPins,
@@ -2047,9 +2076,12 @@ export default function HomeScreen() {
         </Pressable>
         {customerQuery.trim().length > 0 ? (
           <Text style={[styles.resultCount, textDir(isRTL)]} accessibilityLiveRegion="polite">
-            {t(homePeople.length === 1 ? "customers.search.result" : "customers.search.results", {
-              count: homePeople.length,
-            })}
+            {t(
+              shownCustomers.length === 1 ? "customers.search.result" : "customers.search.results",
+              {
+                count: shownCustomers.length,
+              },
+            )}
           </Text>
         ) : balanceFilter === "collect" || balanceFilter === "pay" ? (
           <Text
@@ -2585,7 +2617,7 @@ export default function HomeScreen() {
             : undefined
         }
         localPeople={visibleAllPeople}
-        visiblePeople={homePeople}
+        visiblePeople={shownCustomers}
         actionLabel={t("peopleProfile.view")}
         opensProfile
         onSelect={(person) => {
@@ -2984,6 +3016,55 @@ export default function HomeScreen() {
                         }
                         controls={
                           <>
+                            {shortcuts.length > 0 &&
+                              shortcuts.map((person) => (
+                                <Pressable
+                                  key={person.id}
+                                  testID={`search-existing-customer-${person.id}`}
+                                  accessibilityRole="button"
+                                  disabled={controlsDisabled || headerActionsDisabled}
+                                  onPress={() => {
+                                    if (
+                                      !isCurrentHome() ||
+                                      tabRef.current !== "search" ||
+                                      homeInteraction.current.shortcuts !== shortcuts ||
+                                      headerInteraction.current.disabled ||
+                                      filtersExpandedRef.current
+                                    )
+                                      return;
+                                    dismissKeyboard();
+                                    router.push({
+                                      pathname: "/person/[id]",
+                                      params: { id: person.id },
+                                    });
+                                  }}
+                                  style={({ pressed }) => [
+                                    styles.newCustomer,
+                                    rowDir(isRTL),
+                                    pressed && { opacity: 0.6 },
+                                  ]}
+                                >
+                                  <View style={{ flex: 1 }}>
+                                    <Text style={[styles.newCustomerLabel, textDir(isRTL)]}>
+                                      {person.name}
+                                    </Text>
+                                    <Text style={[styles.existingCustomerHint, textDir(isRTL)]}>
+                                      {[
+                                        t("peopleSearch.existing"),
+                                        inviteHints.get(person.id),
+                                        customerReference(person),
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" · ")}
+                                    </Text>
+                                  </View>
+                                  <Ionicons
+                                    name={isRTL ? "chevron-back" : "chevron-forward"}
+                                    size={18}
+                                    color={colors.textSubtle}
+                                  />
+                                </Pressable>
+                              ))}
                             {searching && canCreate && !selecting && !savedPhone && (
                               <Pressable
                                 testID="search-new-customer"
@@ -3032,6 +3113,7 @@ export default function HomeScreen() {
                             : undefined
                         }
                         discoveryActive={
+                          shortcuts.length > 0 ||
                           discoveryActive ||
                           (searching && !listFiltered && (canCreate || !customerQuery.trim()))
                         }
@@ -3056,7 +3138,11 @@ export default function HomeScreen() {
                                   }
                                   people={visibleAllPeople}
                                   query={customerQuery}
-                                  shownPersonIds={selectableIds}
+                                  shownPersonIds={
+                                    shortcuts.length
+                                      ? new Set([...selectableIds, ...shortcuts.map((p) => p.id)])
+                                      : selectableIds
+                                  }
                                   directoryPhone={peopleSearch.matches?.directoryPhone}
                                   onPick={(contact) => void addCustomer(contact)}
                                   onExisting={(id) => {
@@ -3090,6 +3176,7 @@ export default function HomeScreen() {
                         creditByPerson={creditByPerson}
                         pinnedPersonIds={pinnedPersonIds}
                         sharedStatusByPerson={sharedStatusByPerson}
+                        inviteHints={inviteHints}
                         bottomClearance={homeClearance}
                         onPersonPress={openPerson}
                         onPersonLongPress={
@@ -3901,6 +3988,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   newCustomerLabel: { ...typography.labelBold, flexShrink: 1, color: colors.textEmphasis },
+  existingCustomerHint: { ...typography.bodySm, color: colors.textSubtle },
   noBookSearch: { flexGrow: 1, paddingBottom: 24 },
   inlineControls: { marginHorizontal: 16, marginBottom: 12 },
   filterChipRow: { flexWrap: "wrap", alignItems: "center", gap: 8, width: "100%" },

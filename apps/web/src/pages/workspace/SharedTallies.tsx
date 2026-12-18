@@ -37,6 +37,8 @@ import {
 import {
   acceptWebTabEntry,
   appendWebTabEntry,
+  canCancelWebInvitation,
+  cancelWebInvitation,
   closeWebSharedAccount,
   createWebTabGroup,
   disputeWebTabEntry,
@@ -82,6 +84,7 @@ type Props = {
   person: WebPerson;
   online: boolean;
   onChanged: () => Promise<void>;
+  onInvitationCancelled?: () => void;
   refreshKey?: number;
   onPrivateEdit?: (entry: WebEntry) => void;
   peers?: TransferPeers;
@@ -98,6 +101,7 @@ function failureMessage(error: unknown, c: SharedTalliesCopy) {
   const code = error instanceof WebApiError ? error.code : "";
   if (code === "pro_required") refreshWebProDisplays();
   if (code === "credit_limit_exceeded") return c.credit;
+  if (code === "invitation_already_joined") return c.alreadyJoined;
   if (error instanceof WebApiError && [403, 404, 410].includes(error.status)) return c.permission;
   if (error instanceof WebApiError && error.status === 409) return c.changed;
   return c.saveError;
@@ -130,6 +134,7 @@ export function SharedTallies({
   person,
   online,
   onChanged,
+  onInvitationCancelled,
   refreshKey,
   onPrivateEdit,
   peers,
@@ -253,6 +258,10 @@ export function SharedTallies({
     choices.at(-1);
   const tab = selected?.tab;
   const access = tab?.access;
+  const pendingInvitation =
+    tab && canCancelWebInvitation(tab)
+      ? tab
+      : periods.find((period) => canCancelWebInvitation(period.tab))?.tab;
   const joined =
     !!tab &&
     tab.closed_at_ms == null &&
@@ -272,7 +281,7 @@ export function SharedTallies({
   );
   const date = (stamp: number) => formatter.format(new Date(stamp));
 
-  async function mutate(work: (signal: AbortSignal) => Promise<unknown>) {
+  async function mutate(work: (signal: AbortSignal) => Promise<unknown>, cancelling = false) {
     if (
       !online ||
       loading ||
@@ -290,14 +299,29 @@ export function SharedTallies({
     try {
       await work(controller.signal);
       if (controller.signal.aborted || !current()) return false;
-      toast.push(c.saved, "success");
+      if (cancelling) {
+        setInvitation("");
+        setManageOpen(false);
+        onInvitationCancelled?.();
+      }
+      toast.push(cancelling ? c.inviteCancelled : c.saved, "success");
       setAction(null);
       setReason("");
       await reload();
       if (current()) await input.current.onChanged().catch(() => {});
       return true;
     } catch (cause) {
-      if (!controller.signal.aborted && current()) setError(failureMessage(cause, c));
+      if (!controller.signal.aborted && current()) {
+        const message = failureMessage(cause, c);
+        if (cancelling) {
+          toast.push(message, "error");
+          // A simultaneous join or a lost response must not leave an old
+          // invite link or a button that might close a participating account.
+          setInvitation("");
+          await reload();
+          if (current()) await input.current.onChanged().catch(() => {});
+        } else setError(message);
+      }
       throw cause;
     } finally {
       writing.current = false;
@@ -364,6 +388,27 @@ export function SharedTallies({
           {c.refresh}
         </Button>
       </div>
+      {pendingInvitation && (
+        <div className="shared-invite-pending">
+          <div>
+            <strong>{c.notJoined}</strong>
+            <p>{c.cancelHelp}</p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={unavailable || !!entryType || !!action || !!editingStock}
+            onClick={() => {
+              void mutate((signal) => cancelWebInvitation(pendingInvitation, signal), true).catch(
+                () => {},
+              );
+            }}
+          >
+            {c.cancelInvite}
+          </Button>
+        </div>
+      )}
       <BalanceCheck
         ledger={ledger}
         person={person}
@@ -855,7 +900,7 @@ export function SharedTallies({
                     {c.addCurrency}
                   </Button>
                 )}
-                {tab!.closed_at_ms == null && (
+                {tab!.closed_at_ms == null && !tab!.unjoined_invitation && (
                   <Button
                     type="button"
                     size="sm"
@@ -1412,17 +1457,19 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
           isMetal(row.currency),
       ) ||
       person.shared?.tabs.some((tab) => isMetal(tab.currency)));
-  const createdBindings =
-    person.shared?.tabs.filter((tab) => tab.group_id === request.current?.request_id) ?? [];
-  const createdGroupClosed =
-    createdBindings.length > 0 && createdBindings.every((tab) => tab.closed_at_ms != null);
+  const createdBindings = request.current
+    ? (person.shared?.tabs.filter((tab) => tab.group_id === request.current?.request_id) ?? [])
+    : [];
+  const createdGroupEnded =
+    createdBindings.length > 0 &&
+    createdBindings.every((tab) => tab.closed_at_ms != null || !tab.unjoined_invitation);
   useEffect(() => {
-    if (!createdGroupClosed) return;
+    if (!createdGroupEnded) return;
     request.current = null;
     setInvitation("");
     setUncertain(false);
     setOpen(false);
-  }, [createdGroupClosed]);
+  }, [createdGroupEnded]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -1472,6 +1519,12 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
     }
   }
   if (!canStart && !invitation && !request.current) return null;
+  if (invitation)
+    return (
+      <div className="shared-account-start">
+        <InvitationLink url={invitation} />
+      </div>
+    );
   return (
     <div className="shared-account-start">
       {!open ? (
@@ -1493,7 +1546,7 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
             id={id}
             dir={lang === "en" ? "ltr" : "rtl"}
             value={mode}
-            disabled={busy || uncertain || !!invitation || !mutationActive}
+            disabled={busy || uncertain || !mutationActive}
             options={(["notify_one_way", "notify", "review"] as const).map((value) => ({
               value,
               label: c[value],
@@ -1509,27 +1562,23 @@ export function SharedAccountStart({ ledger, person, online, onChanged }: Props)
               {error}
             </p>
           )}
-          {invitation ? (
-            <InvitationLink url={invitation} />
-          ) : (
-            <div className="shared-actions">
-              <Button
-                type="submit"
-                variant="brand"
-                disabled={!online || busy || !mutationActive || (needsGold && !request.current)}
-              >
-                {busy ? c.creating : uncertain ? c.retry : c.create}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={busy || uncertain}
-                onClick={() => setOpen(false)}
-              >
-                {c.cancel}
-              </Button>
-            </div>
-          )}
+          <div className="shared-actions">
+            <Button
+              type="submit"
+              variant="brand"
+              disabled={!online || busy || !mutationActive || (needsGold && !request.current)}
+            >
+              {busy ? c.creating : uncertain ? c.retry : c.create}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy || uncertain}
+              onClick={() => setOpen(false)}
+            >
+              {c.cancel}
+            </Button>
+          </div>
         </form>
       )}
     </div>

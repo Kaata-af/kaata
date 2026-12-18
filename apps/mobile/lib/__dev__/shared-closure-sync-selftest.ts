@@ -345,6 +345,7 @@ async function test(name: string, run: () => Promise<void>) {
 async function main() {
   fixture.exec("CREATE TABLE vaults(id TEXT PRIMARY KEY); INSERT INTO vaults VALUES('vault');");
   await migrateSharedTabBindings(sqlite as never);
+  fixture.exec("ALTER TABLE tab_entries ADD COLUMN receipt_method TEXT");
   await test("successful refresh retires only a server-confirmed legacy unused opening and caches its full audit response", async () => {
     seedLegacyUnused();
     fixture
@@ -357,7 +358,7 @@ async function main() {
       .get("legacy")!
       .push(wireEntry("ordinary", { seq: 2, kind: "entry", direction: "b_to_a", amount: "5" }));
     const result = await sync.syncTab("legacy");
-    assert.equal(result.ok, true);
+    assert.equal(result.ok, true, result.error ?? "Failed to sync the unused invitation");
     assert.equal(result.flushed, 0, "maintenance must not invent an outbox acknowledgement");
     assert.deepEqual(closeRequests, [{ id: "legacy", body: { withdraw_unjoined_opening: true } }]);
     assert.equal(getLink("legacy")?.rev, 6, "a complete response may advance the cache cursor");

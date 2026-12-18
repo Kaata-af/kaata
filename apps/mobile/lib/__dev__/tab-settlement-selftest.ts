@@ -128,6 +128,7 @@ function harness(options: Options = {}) {
     "../entry-date": require("../entry-date"),
     "../currency-scope": require("../currency-scope"),
     "../money": {},
+    "../receipt-method": require("../receipt-method"),
     "../sync/push": {},
     "../types": {},
     "../vault-router": {},

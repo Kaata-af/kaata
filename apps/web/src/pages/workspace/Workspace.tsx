@@ -25,6 +25,7 @@ import {
   getWebLedger,
   getWebWriteSupport,
   hasPendingWebWrite,
+  onlyUnusedInvitations,
   WebStockError,
   retryPendingWebWrite,
   listWebVaults,
@@ -428,10 +429,14 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   }, [modal, modalAllowed]);
   const visibleEntries = useMemo(
     () =>
-      (ledger?.entries ?? [])
+      (
+        (person && onlyUnusedInvitations(person)
+          ? ledger?.shared_private_entries
+          : ledger?.entries) ?? []
+      )
         .filter((entry) => !entry.is_deleted && entry.relationship_id === personID)
         .sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id)),
-    [ledger, personID],
+    [ledger, personID, person],
   );
   const loadMessage = errorCode === "ledger_amount_unsupported" ? c.unsupportedAmount : c.loadError;
 
@@ -496,7 +501,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   function exportPerson() {
     if (!person || !ledger || limited) return;
     const url = URL.createObjectURL(
-      new Blob([statementCSV(person, ledger.entries, lang)], { type: "text/csv;charset=utf-8" }),
+      new Blob([statementCSV(person, visibleEntries, lang)], { type: "text/csv;charset=utf-8" }),
     );
     const anchor = document.createElement("a");
     anchor.href = url;

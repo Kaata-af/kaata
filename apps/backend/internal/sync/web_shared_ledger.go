@@ -24,22 +24,45 @@ type WebSharedTab struct {
 }
 
 type WebSharedPerson struct {
-	Tabs            []WebSharedTab             `json:"tabs"`
-	Balances        []tabstate.CurrencySummary `json:"balances"`
-	PendingForYou   int                        `json:"pending_for_you"`
-	PrivateWritable bool                       `json:"private_writable"`
+	Tabs                  []WebSharedTab             `json:"tabs"`
+	Balances              []tabstate.CurrencySummary `json:"balances"`
+	PendingForYou         int                        `json:"pending_for_you"`
+	PrivateWritable       bool                       `json:"private_writable"`
+	UnusedInvitationsOnly bool                       `json:"unused_invitations_only"`
 }
 
-func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, projection *Projection) error {
+// An abandoned invitation can be presented as an ordinary private customer.
+// Keep the binding for future invitations, even if all it contains is an
+// opening copied from the private book and the audit row withdrawing it.
+func unusedInvitationsOnly(history []tabstate.SummaryPeriod) bool {
+	for _, period := range history {
+		if period.Role != "a" || period.ClosedAt == nil || !period.Unjoined || period.SettledThrough != nil {
+			return false
+		}
+		for _, entry := range period.Entries {
+			if entry.CreatedBy != "a" || entry.RemovalPending {
+				return false
+			}
+			if entry.Kind != "void" && !(entry.Kind == "opening" && entry.Status == "pending" && entry.Voided) {
+				return false
+			}
+		}
+	}
+	return len(history) > 0
+}
+
+// Read the same participation and entry evidence for a whole web ledger or
+// for a single settlement under the vault's write lock.
+func webSharedPeriods(ctx context.Context, tx pgx.Tx, vaultID string, relationshipID *string) (map[string][]tabstate.SummaryPeriod, map[string][]WebSharedTab, error) {
 	rows, err := tx.Query(ctx, `SELECT p.relationship_id::text,t.id::text,t.group_id::text,p.role,t.currency,
 		p.history_order,p.history_order::text,p.linked_at_ms,t.closed_at,t.recording_mode,t.rev,
 		`+tabstate.UnjoinedInvitationSQL+`,
 		(SELECT MAX(s.through_seq) FROM tab_settlements s WHERE s.tab_id=t.id)
 		FROM tab_parties p JOIN tabs t ON t.id=p.tab_id
-		WHERE p.vault_id=$1::uuid AND p.relationship_id IS NOT NULL
-		ORDER BY p.relationship_id,t.currency,p.history_order NULLS FIRST,t.id`, view.VaultID)
+		WHERE p.vault_id=$1::uuid AND p.relationship_id IS NOT NULL AND ($2::uuid IS NULL OR p.relationship_id=$2::uuid)
+		ORDER BY p.relationship_id,t.currency,p.history_order NULLS FIRST,t.id`, vaultID, relationshipID)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	periods := map[string][]tabstate.SummaryPeriod{}
 	bindings := map[string][]WebSharedTab{}
@@ -53,7 +76,7 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 		if err := rows.Scan(&relationship, &binding.ID, &binding.GroupID, &binding.Role, &binding.Currency, &period.Order,
 			&binding.HistoryOrder, &binding.LinkedAtMS, &closed, &binding.RecordingMode, &binding.Rev, &binding.UnjoinedInvitation, &period.SettledThrough); err != nil {
 			rows.Close()
-			return err
+			return nil, nil, err
 		}
 		if closed != nil {
 			at := closed.UnixMilli()
@@ -68,17 +91,18 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if len(periods) == 0 {
-		return nil
+		return periods, bindings, nil
 	}
 	rows, err = tx.Query(ctx, `SELECT e.tab_id::text,e.amount_minor::text,e.direction,e.kind,e.status,e.created_by,e.seq,e.occurred_at_ms,
 		e.voided_by_entry_id IS NOT NULL,e.removal_state IS NOT DISTINCT FROM 'pending'
-		FROM tab_entries e WHERE e.tab_id IN (SELECT p.tab_id FROM tab_parties p WHERE p.vault_id=$1::uuid AND p.relationship_id IS NOT NULL)
-		ORDER BY e.tab_id,e.seq`, view.VaultID)
+		FROM tab_entries e WHERE e.tab_id IN (SELECT p.tab_id FROM tab_parties p
+			WHERE p.vault_id=$1::uuid AND p.relationship_id IS NOT NULL AND ($2::uuid IS NULL OR p.relationship_id=$2::uuid))
+		ORDER BY e.tab_id,e.seq`, vaultID, relationshipID)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	for rows.Next() {
 		var id, minor, direction string
@@ -86,15 +110,19 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 		if err := rows.Scan(&id, &minor, &direction, &entry.Kind, &entry.Status, &entry.CreatedBy, &entry.Seq, &entry.OccurredAt,
 			&entry.Voided, &entry.RemovalPending); err != nil {
 			rows.Close()
-			return err
+			return nil, nil, err
 		}
-		relationship := tabRelationship[id]
+		relationship, found := tabRelationship[id]
+		if !found {
+			rows.Close()
+			return nil, nil, tabstate.ErrHistoryUnavailable
+		}
 		index := tabIndex[id]
 		period := &periods[relationship][index]
 		entry.Minor = new(big.Int)
 		if _, ok := entry.Minor.SetString(minor, 10); !ok {
 			rows.Close()
-			return errLedgerAmountUnsupported
+			return nil, nil, errLedgerAmountUnsupported
 		}
 		if (period.Role == "a" && direction == "b_to_a") || (period.Role == "b" && direction == "a_to_b") {
 			entry.Minor.Neg(entry.Minor)
@@ -102,23 +130,20 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 		period.Entries = append(period.Entries, entry)
 	}
 	rows.Close()
-	if err := rows.Err(); err != nil {
+	return periods, bindings, rows.Err()
+}
+
+func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, projection *Projection) error {
+	periods, bindings, err := webSharedPeriods(ctx, tx, view.VaultID, nil)
+	if err != nil || len(periods) == 0 {
 		return err
 	}
 	private := map[string][]tabstate.SummaryPrivate{}
-	people := map[string]*WebLedgerPerson{}
-	for i := range view.People {
-		people[view.People[i].RelationshipID] = &view.People[i]
-	}
-	for _, entry := range projection.Entries {
-		if _, linked := periods[entry.RelationshipID]; !linked {
+	for _, entry := range view.SharedPrivateEntries {
+		if entry.IsDeleted {
 			continue
 		}
-		amount, err := canonicalWebMoney(entry.AmountAFN)
-		if err != nil {
-			return err
-		}
-		minor, ok := new(big.Rat).SetString(amount)
+		minor, ok := new(big.Rat).SetString(entry.AmountAFN)
 		if !ok {
 			return errLedgerAmountUnsupported
 		}
@@ -127,28 +152,14 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 		if entry.Type == "payment" {
 			value.Neg(value)
 		}
-		currency := entry.Currency
-		if currency == "" {
-			currency = view.LegacyCurrency
-		}
-		recorded := entry.RecordedAtMS
-		if recorded == 0 {
-			recorded = entry.CreatedAt
-		}
-		if !entry.IsDeleted && entry.DeletedAt == nil {
-			settled := entry.SettledAt != nil || entry.IsSettled
-			if person := people[entry.RelationshipID]; person != nil {
-				settled = settled || person.SettledThrough[currency] >= recorded
-			}
-			private[entry.RelationshipID] = append(private[entry.RelationshipID], tabstate.SummaryPrivate{Currency: currency, Minor: value, RecordedAt: recorded, OccurredAt: entry.CreatedAt, Settled: settled, Disputed: entry.DisputedAt != nil})
-		}
-		view.SharedPrivateEntries = append(view.SharedPrivateEntries, WebLedgerEntry{ID: entry.ID, RelationshipID: entry.RelationshipID, Type: entry.Type,
-			ReceiptMethod: entry.ReceiptMethod,
-			TransferID:    entry.TransferID, TransferSide: entry.TransferSide,
-			BillBalance: entry.BillBalance,
-			AmountAFN:   amount, Currency: currency, Note: entry.Note, CreatedAt: entry.CreatedAt, RecordedAtMS: recorded, UpdatedAt: entry.UpdatedAt,
-			CurrentEventID: entry.CurrentEventID, IsDeleted: entry.IsDeleted || entry.DeletedAt != nil, ReadOnly: true, SettledAt: entry.SettledAt, DisputedAt: entry.DisputedAt})
+		source := projection.Entries[entry.ID]
+		settled := entry.SettledAt != nil || (source != nil && source.IsSettled)
+		private[entry.RelationshipID] = append(private[entry.RelationshipID], tabstate.SummaryPrivate{
+			Currency: entry.Currency, Minor: value, RecordedAt: entry.RecordedAtMS,
+			OccurredAt: entry.CreatedAt, Settled: settled, Disputed: entry.DisputedAt != nil,
+		})
 	}
+	unused := map[string]*WebLedgerPerson{}
 	for i := range view.People {
 		person := &view.People[i]
 		history, linked := periods[person.RelationshipID]
@@ -161,6 +172,10 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 			continue
 		} // Keep the explicit incomplete/shared placeholder.
 		person.Shared = &WebSharedPerson{Tabs: bindings[person.RelationshipID], Balances: summary.Balances, PendingForYou: summary.PendingForYou}
+		person.Shared.UnusedInvitationsOnly = unusedInvitationsOnly(history)
+		if person.Shared.UnusedInvitationsOnly {
+			unused[person.RelationshipID] = person
+		}
 		person.Shared.PrivateWritable = view.ArchivedAtMS == nil && person.ArchivedAt == nil && roleRank[view.Role] >= 2
 		for _, binding := range person.Shared.Tabs {
 			if binding.ClosedAtMS == nil {
@@ -179,7 +194,7 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 		if person.Shared.PrivateWritable && roleRank[view.Role] >= 3 {
 			for i := range view.SharedPrivateEntries {
 				entry := &view.SharedPrivateEntries[i]
-				if entry.RelationshipID != person.RelationshipID || entry.TransferID != "" || entry.IsDeleted || entry.SettledAt != nil || entry.DisputedAt != nil {
+				if entry.RelationshipID != person.RelationshipID || entry.BillBalance || entry.TransferID != "" || entry.IsDeleted || entry.SettledAt != nil || entry.DisputedAt != nil {
 					continue
 				}
 				if source := projection.Entries[entry.ID]; source != nil && source.IsSettled {
@@ -212,5 +227,7 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 		}
 		return view.SharedPrivateEntries[i].ID < view.SharedPrivateEntries[j].ID
 	})
-	return nil
+	// A cancelled invitation's currencies and copied opening timestamps do
+	// not open a new private chapter or change the customer's activity date.
+	return setWebPersonActivity(unused, view.SharedPrivateEntries)
 }

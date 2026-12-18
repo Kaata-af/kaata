@@ -280,6 +280,9 @@ export function DiscoveredPersonDialog(props: {
         ) : null
       }
       onLinked={() => {}}
+      onCancelled={() => {
+        if (props.isCurrent?.() ?? true) props.onAdded(prepared.current || id);
+      }}
       onDelivered={() => {
         if (!(props.isCurrent?.() ?? true)) return;
         props.onDismiss();

@@ -1,5 +1,6 @@
 import type { LocaleCode } from "./i18n";
 import { isSettledCustomer } from "./settled-customers";
+import { personSharedAccountStatus } from "./tabs/link-status";
 import type { Direction, PersonWithBalance } from "./types";
 
 // "Last tally · newest first" was dropped: it only differed from "Recent
@@ -35,6 +36,42 @@ export const DEFAULT_CUSTOMER_SEARCH: CustomerListPreference = {
   group: "all",
   direction: "all",
 };
+
+function invitedCurrencies(person: PersonWithBalance) {
+  const rows = person.currency_balances?.length ? person.currency_balances : [person];
+  return rows.filter(
+    (row) => row.tab_id && row.tab_closed_at == null && row.tab_other_joined !== 1,
+  );
+}
+
+export function customerInvitationDeadlines(people: readonly PersonWithBalance[]) {
+  return people.flatMap((person) =>
+    invitedCurrencies(person)
+      .filter((row) => row.tab_invitation_declined_at == null)
+      .map((row) => row.tab_invitation_expires_at),
+  );
+}
+
+/** A joined currency earns the shared badge but must not hide an outstanding
+ * invitation in another currency. Always read the full contact before filtering. */
+export function customerInvitationHint(
+  person: PersonWithBalance,
+  now: number,
+  translate: (key: "tab.chip.waiting" | "tab.chip.expired" | "tab.chip.declined") => string,
+  currencyLabel: (code: string) => string,
+): string | undefined {
+  const invites = invitedCurrencies(person);
+  if (!invites.length) return;
+  const status = personSharedAccountStatus({ currency_balances: invites }, now);
+  if (status === "none" || status === "joined") return;
+  const hint = translate(`tab.chip.${status}`);
+  const matching = invites.filter((row) => personSharedAccountStatus(row, now) === status);
+  if (matching.length === (person.currency_balances?.length || 1)) return hint;
+  return [
+    hint,
+    ...matching.flatMap((row) => (row.currency ? [currencyLabel(row.currency)] : [])),
+  ].join(" · ");
+}
 
 // Pins are personal Home preferences, independent of currency and filter resets.
 export function customerPinsKey(accountId: string | null, vaultId: string): string {

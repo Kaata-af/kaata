@@ -679,8 +679,17 @@ func (s *Service) JoinGroup(ctx context.Context, id string, in GroupJoinInput) (
 }
 
 func (s *Service) CloseGroup(ctx context.Context, id, account, role string, withdraw bool) (GroupResponse, error) {
+	return s.closeGroup(ctx, id, account, role, closeOptions{withdrawOpening: withdraw})
+}
+
+// CancelGroupInvitation cancels all currencies in a single transaction.
+func (s *Service) CancelGroupInvitation(ctx context.Context, id, account, role string) (GroupResponse, error) {
+	return s.closeGroup(ctx, id, account, role, closeOptions{invitationOnly: true})
+}
+
+func (s *Service) closeGroup(ctx context.Context, id, account, role string, opts closeOptions) (GroupResponse, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		out, err := s.closeGroupAttempt(ctx, id, account, role, withdraw)
+		out, err := s.closeGroupAttempt(ctx, id, account, role, opts)
 		if !errors.Is(err, errGroupNoticeAudienceChanged) {
 			return out, err
 		}
@@ -697,7 +706,7 @@ func groupNoticeRecipient(ctx context.Context, q querier, id string) (string, er
 	return recipient, err
 }
 
-func (s *Service) closeGroupAttempt(ctx context.Context, id, account, role string, withdraw bool) (GroupResponse, error) {
+func (s *Service) closeGroupAttempt(ctx context.Context, id, account, role string, opts closeOptions) (GroupResponse, error) {
 	if _, err := uuid.Parse(id); err != nil {
 		return GroupResponse{}, ErrNotFound
 	}
@@ -772,6 +781,15 @@ func (s *Service) closeGroupAttempt(ctx context.Context, id, account, role strin
 	if err != nil {
 		return GroupResponse{}, err
 	}
+	if opts.invitationOnly {
+		opts.groupID = g.ID
+		if p.Role != "a" {
+			return GroupResponse{}, ErrNotPartyA
+		}
+		if g.BJoined != nil || g.BClaimed || g.BAccount != nil {
+			return GroupResponse{}, ErrInvitationAlreadyJoined
+		}
+	}
 	ids, err := groupTabIDs(ctx, tx, id)
 	if err != nil {
 		return GroupResponse{}, err
@@ -797,7 +815,7 @@ func (s *Service) closeGroupAttempt(ctx context.Context, id, account, role strin
 		if err != nil {
 			return GroupResponse{}, err
 		}
-		if _, _, err = s.closeTxWithNotice(ctx, tx, leg, i > 0, withdraw); err != nil {
+		if _, _, err = s.closeTx(ctx, tx, leg, i > 0, opts); err != nil {
 			return GroupResponse{}, err
 		}
 	}

@@ -116,6 +116,7 @@ export type WebPerson = {
     }[];
     pending_for_you: number;
     private_writable?: boolean;
+    unused_invitations_only?: boolean;
   } | null;
 };
 export type WebSharedBinding = {
@@ -1007,6 +1008,20 @@ export function canArchiveWebPerson(person: WebPerson): boolean {
   return !person.shared?.tabs.some((tab) => tab.closed_at_ms == null);
 }
 
+// The server retains old invitation IDs for the next share. Only the server
+// can distinguish unused links from, for example, two offsetting tallies.
+export function onlyUnusedInvitations(person: WebPerson): boolean {
+  const shared = person.shared;
+  return (
+    person.read_only_reason === "shared_tab" &&
+    shared?.unused_invitations_only === true &&
+    shared.tabs.length > 0 &&
+    shared.tabs.every(
+      (tab) => tab.role === "a" && tab.closed_at_ms != null && tab.unjoined_invitation,
+    )
+  );
+}
+
 function assertObservedLifecycle(ledger: WebLedger) {
   if (ledger.observed_lifecycle !== true)
     throw new WebLedgerError(
@@ -1061,8 +1076,16 @@ export function restoreWebPerson(ledger: WebLedger, person: WebPerson): Promise<
   return setWebPersonArchived(ledger, person, false);
 }
 
+function privateSettlementEntries(ledger: WebLedger, person: WebPerson) {
+  if (person.shared?.private_writable && onlyUnusedInvitations(person))
+    return ledger.shared_private_entries ?? [];
+  if (person.read_only_reason === "shared_tab" || person.shared || person.read_only) return null;
+  return ledger.entries;
+}
+
 function privateSettlementBoundary(ledger: WebLedger, person: WebPerson, currency: string): number {
-  if (person.read_only_reason === "shared_tab" || person.shared)
+  const entries = privateSettlementEntries(ledger, person);
+  if (!entries)
     throw new WebLedgerError(
       "Settle this account from its shared history.",
       "shared_tally_required",
@@ -1070,7 +1093,7 @@ function privateSettlementBoundary(ledger: WebLedger, person: WebPerson, currenc
   let balance = 0n;
   let newest = 0;
   const previous = person.settled_through?.[currency] ?? 0;
-  for (const row of ledger.entries) {
+  for (const row of entries) {
     if (
       row.relationship_id !== person.relationship_id ||
       row.currency !== currency ||
@@ -1097,10 +1120,11 @@ function privateSettlementBoundary(ledger: WebLedger, person: WebPerson, currenc
 }
 
 export function privateWebSettlementCurrencies(ledger: WebLedger, person: WebPerson): string[] {
-  if (ledger.observed_lifecycle !== true || person.archived_at != null || person.read_only)
-    return [];
+  if (ledger.observed_lifecycle !== true || person.archived_at != null) return [];
+  const entries = privateSettlementEntries(ledger, person);
+  if (!entries) return [];
   const currencies = new Set(
-    ledger.entries
+    entries
       .filter((row) => row.relationship_id === person.relationship_id && !row.is_deleted)
       .map((row) => row.currency),
   );

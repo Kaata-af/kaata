@@ -90,12 +90,14 @@ func admitObservedLedgerMutation(ctx context.Context, tx pgx.Tx, vaultID string,
 	if person.ArchivedAt != nil || relationshipID != derefStr(event.TargetID) || !credit.ValidCurrency(payload.Currency) {
 		return changed, nil
 	}
-	var linked bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tab_parties
-		WHERE vault_id=$1::uuid AND relationship_id=$2::uuid)`, vaultID, relationshipID).Scan(&linked); err != nil {
+	if activeGroup {
+		return RejectReasonSharedTallyRequired, nil
+	}
+	periods, _, err := webSharedPeriods(ctx, tx, vaultID, &relationshipID)
+	if err != nil {
 		return "", err
 	}
-	if linked {
+	if len(periods) != 0 && !unusedInvitationsOnly(periods[relationshipID]) {
 		return RejectReasonSharedTallyRequired, nil
 	}
 	legacyCurrency, err := credit.ResolveCurrency(ctx, tx, vaultID)

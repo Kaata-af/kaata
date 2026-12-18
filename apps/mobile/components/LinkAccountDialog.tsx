@@ -28,6 +28,7 @@ import {
 import { getBillLanguage } from "../lib/bill-link-settings";
 import { listOpenTabLinksForPerson } from "../lib/tabs/db";
 import {
+  cancelContactInvitation,
   getPendingContactGroupSettings,
   linkContactGroup,
   shareTabLinkOnWhatsApp,
@@ -38,7 +39,11 @@ import {
   TabAuthUnavailableError,
   TabPermissionError,
 } from "../lib/tabs/errors";
-import { sharedAccountLinkStatus } from "../lib/tabs/link-status";
+import {
+  canCancelInvitation,
+  invitationFailureKey,
+  sharedAccountLinkStatus,
+} from "../lib/tabs/link-status";
 import type { TabLink, TabRecordingMode } from "../lib/tabs/types";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
 import { getCurrentCurrencyCode, getCurrencyLabel } from "../lib/currency";
@@ -72,6 +77,7 @@ export function LinkAccountDialog(props: {
   currency?: string;
   currencies?: readonly string[];
   onLinked: (link: TabLink) => void;
+  onCancelled?: () => void;
   onDismiss: () => void;
   onAuthRequired: () => void;
   /** Discovery uses this same confirmation and recording-mode choice. */
@@ -204,13 +210,11 @@ export function LinkAccountDialog(props: {
   const dismiss = () => {
     if (!busyRef.current) props.onDismiss();
   };
-  async function run(action: "create" | "whatsapp" | "copy") {
+  async function run(action: "create" | "whatsapp" | "copy" | "cancel") {
+    const cancelling = action === "cancel";
     if (
       busyRef.current ||
-      !languageReady ||
-      !pendingSettingsReady ||
-      !deliveryReady ||
-      declined ||
+      (!cancelling && (!languageReady || !pendingSettingsReady || !deliveryReady || declined)) ||
       !props.visible ||
       !(props.isCurrent?.() ?? true) ||
       currentContext.current !== context ||
@@ -236,6 +240,16 @@ export function LinkAccountDialog(props: {
       const sendingSession = props.expectedSession ?? (await captureCurrentSession());
       if (props.expectedSession) await applyForCurrentSession(sendingSession, async () => {});
       if (!active()) return;
+      if (cancelling) {
+        const link = target.current;
+        if (!canCancelInvitation(link)) return;
+        await cancelContactInvitation(link, sendingSession);
+        if (!active()) return;
+        props.onDismiss();
+        props.onCancelled?.();
+        toast.push(t("tab.invite.cancelled"), "success");
+        return;
+      }
       if (props.preparePerson && !preparedPerson.current) {
         const prepared = await props.preparePerson();
         if (!active()) return;
@@ -331,7 +345,15 @@ export function LinkAccountDialog(props: {
       }
     } catch (err) {
       if (!active()) return;
-      if (err instanceof TabApiError && err.code === "pro_required") {
+      if (cancelling) {
+        setError(
+          t(
+            err instanceof TabPermissionError
+              ? "entry.roleDenied"
+              : invitationFailureKey(err instanceof TabApiError ? err.code : undefined),
+          ),
+        );
+      } else if (err instanceof TabApiError && err.code === "pro_required") {
         setError(proCopy().metalRequired);
       } else if (err instanceof TabAuthUnavailableError) {
         props.onDismiss();
@@ -619,6 +641,19 @@ export function LinkAccountDialog(props: {
                       onPress={() => void run("copy")}
                     />
                   ) : null}
+                  {canCancelInvitation(target.current) && (
+                    <>
+                      <Text style={[styles.hint, textDir(rtl)]}>{t("tab.invite.cancelBody")}</Text>
+                      <Button
+                        fullWidth
+                        variant="secondary"
+                        disabled={busy}
+                        label={t("tab.invite.cancel")}
+                        icon="lock-closed-outline"
+                        onPress={() => void run("cancel")}
+                      />
+                    </>
+                  )}
                   <Pressable
                     onPress={dismiss}
                     disabled={busy}
@@ -626,7 +661,7 @@ export function LinkAccountDialog(props: {
                     style={styles.cancel}
                   >
                     <Text style={styles.optionText}>
-                      {t(declined ? "common.close" : "common.cancel")}
+                      {t(target.current || declined ? "common.close" : "common.cancel")}
                     </Text>
                   </Pressable>
                 </View>

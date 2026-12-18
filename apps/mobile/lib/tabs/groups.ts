@@ -20,6 +20,8 @@ import {
   fetchTabGroupByToken,
   joinTabGroup,
   ensureTabGroupCurrency,
+  cancelTabGroupInvitation,
+  cancelTabInvitation,
   closeTabGroup,
   regenerateTabGroupLink,
   ensureTabGroupSupport,
@@ -28,6 +30,7 @@ import {
   getTabGroupLinkForPerson,
   getTabLink,
   listOpenTabLinksForPerson,
+  upsertTabFromWire,
   upsertTabGroupFromWire,
 } from "./db";
 import { directionFor } from "./direction";
@@ -748,6 +751,82 @@ export async function ensureContactGroupCurrency(
   const link = result.links.find((item) => item.currency === currency);
   if (!link) groupError("shared_account_invalid", "The new shared currency was not returned", 503);
   return link;
+}
+
+/** Cancel the exact invitation the person saw. A regular unlink, even when
+ * queued offline, could close a newly joined account on the other phone. */
+export async function cancelContactInvitation(
+  link: TabLink,
+  expectedSession?: SessionSnapshot,
+): Promise<void> {
+  const session = expectedSession ?? (await captureCurrentSession());
+  const vault = link.vault_id;
+  if (!session.jwt) throw new TabAuthUnavailableError();
+  checkScope(session, vault);
+  if (link.role !== "a") throw new TabPermissionError();
+  await assertVaultAction(vault, "entry.amend");
+  const current = await atScope(session, vault, async () => {
+    const fresh = await getTabLink(link.tab_id, vault);
+    if (
+      !fresh ||
+      fresh.vault_id !== vault ||
+      fresh.role !== "a" ||
+      fresh.relationship_id !== link.relationship_id ||
+      fresh.currency !== link.currency ||
+      (fresh.group_id ?? null) !== (link.group_id ?? null)
+    )
+      throw new TabPermissionError();
+    if (fresh.other_joined_at != null || fresh.unjoined_invitation === 0)
+      groupError("invitation_already_joined", "This invitation has been accepted");
+    // A new tally still on this phone would be refused after cancellation.
+    const waiting = await (
+      await getDb()
+    ).getFirstAsync(
+      `SELECT 1 FROM tab_outbox o JOIN tab_links l ON l.vault_id=o.vault_id AND l.tab_id=o.tab_id
+        WHERE l.vault_id=? AND (l.tab_id=? OR l.group_id=?) AND o.op='append' LIMIT 1`,
+      vault,
+      link.tab_id,
+      link.group_id ?? null,
+    );
+    if (waiting) groupError("shared_account_source_unsynced", "Sync your new tallies first");
+    return fresh;
+  });
+  checkScope(session, vault);
+  const auth = {
+    jwt: session.jwt,
+    role: current.role,
+    recordingMode: current.recording_mode,
+    recordingKnown: current.recording_mode_known !== 0,
+  };
+  const valid = (tab: TabGroupResponse["tabs"][number]["tab"]) =>
+    tab.you === "a" &&
+    tab.closed_at_ms != null &&
+    tab.unjoined_invitation === true &&
+    !tab.parties.b.bound &&
+    tab.parties.b.joined_at_ms == null;
+  if (current.group_id) {
+    const response = await cancelTabGroupInvitation(current.group_id, auth);
+    if (
+      response.group.id !== current.group_id ||
+      response.group.you !== "a" ||
+      response.group.closed_at_ms == null ||
+      !response.tabs.some(({ tab }) => tab.id === current.tab_id) ||
+      !response.tabs.every(({ tab }) => valid(tab) && tab.group_id === current.group_id)
+    )
+      groupError("shared_account_invalid", "Incomplete invitation cancellation", 503);
+    await cacheGroup(response, session, vault, current.relationship_id);
+  } else {
+    const response = await cancelTabInvitation(current.tab_id, auth);
+    if (
+      response.full !== true ||
+      response.tab.id !== current.tab_id ||
+      response.tab.currency !== current.currency ||
+      response.tab.group_id ||
+      !valid(response.tab)
+    )
+      groupError("shared_account_invalid", "Incomplete invitation cancellation", 503);
+    await atScope(session, vault, () => upsertTabFromWire(current, response, { origin: "local" }));
+  }
 }
 
 export async function unlinkTabGroup(link: TabLink): Promise<void> {

@@ -11,7 +11,32 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/matee/kaata-backend/internal/auth"
+	"github.com/matee/kaata-backend/internal/tabstate"
 )
+
+func TestUnusedInvitationsOnlyRequiresEveryPeriodToBeEmpty(t *testing.T) {
+	at := int64(100)
+	empty := tabstate.SummaryPeriod{Role: "a", ClosedAt: &at, Unjoined: true}
+	released := empty
+	released.Entries = []tabstate.SummaryEntry{
+		{CreatedBy: "a", Kind: "opening", Status: "pending", Voided: true},
+		{CreatedBy: "a", Kind: "void", Status: "accepted"},
+	}
+	if !unusedInvitationsOnly([]tabstate.SummaryPeriod{empty, released}) {
+		t.Fatal("cancelled invitations should display the private customer")
+	}
+	for _, other := range []tabstate.SummaryPeriod{
+		{Role: "a", Unjoined: true},
+		{Role: "a", ClosedAt: &at},
+		{Role: "b", ClosedAt: &at, Unjoined: true},
+		{Role: "a", ClosedAt: &at, Unjoined: true, Entries: []tabstate.SummaryEntry{{CreatedBy: "a", Kind: "opening", Status: "pending"}}},
+		{Role: "a", ClosedAt: &at, Unjoined: true, Entries: []tabstate.SummaryEntry{{CreatedBy: "a", Kind: "entry", Status: "recorded", Voided: true}}},
+	} {
+		if unusedInvitationsOnly([]tabstate.SummaryPeriod{other, released}) {
+			t.Fatalf("incorrectly hid historical activity or open invitation: %+v", other)
+		}
+	}
+}
 
 func TestWebLedgerCanonicalMoney(t *testing.T) {
 	for raw, want := range map[string]string{

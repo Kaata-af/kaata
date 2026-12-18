@@ -7,7 +7,7 @@ import {
   createWebBillLink,
   WebBillError,
 } from "../../lib/web-bill";
-import type { WebLedger, WebPerson } from "../../lib/web-ledger";
+import { onlyUnusedInvitations, type WebLedger, type WebPerson } from "../../lib/web-ledger";
 import { resolveBillLanguage, webBillSettings } from "../../lib/web-bill-settings";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { BillLanguageDialog } from "./BillLanguageDialog";
@@ -77,7 +77,11 @@ type Props = {
 export function WhatsAppReminder(props: Props) {
   const { lang } = useI18n();
   const { ledger, person, balances, ready } = props;
-  if (person.read_only_reason === "shared_tab" || !balances.length) return null;
+  if (
+    (person.read_only_reason === "shared_tab" && !onlyUnusedInvitations(person)) ||
+    !balances.length
+  )
+    return null;
   const hasHistory = (entries: WebLedger["entries"]) =>
     entries.some(
       (entry) =>

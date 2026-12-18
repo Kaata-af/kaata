@@ -205,7 +205,31 @@ async function main() {
     f.render();
     assert.deepEqual(f.opened, [], "Successful send stays on the profile");
     assert.equal(f.changed(), 1);
-    assert.equal(f.row("peopleProfile.tallyPending").props.disabled, true);
+    const pending = f.row("peopleProfile.openTally");
+    assert.equal(pending.props.disabled, false);
+    assert.equal(pending.props.hint, "peopleProfile.managePendingHint");
+    pending.props.onPress();
+    await f.settle();
+    assert.deepEqual(f.opened, ["new-contact"], "Open the newly invited customer immediately");
+    assert.equal(
+      f.all().some((n) => n.type === "TallyDialog"),
+      false,
+    );
+  }
+  {
+    const f = fixture({
+      activity: { shared_tally: "pending" },
+      local: "saved-contact",
+      canReceiveRequests: false,
+    });
+    await f.settle();
+    f.row("peopleProfile.openTally").props.onPress();
+    await f.settle();
+    assert.deepEqual(f.opened, ["saved-contact"], "Manage a pending invitation without resending");
+    assert.equal(
+      f.all().some((n) => n.type === "TallyDialog"),
+      false,
+    );
   }
   {
     const f = fixture({ activity: { shared_tally: "active" }, local: "saved-contact" });

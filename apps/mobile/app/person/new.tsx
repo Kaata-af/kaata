@@ -33,6 +33,7 @@ import { colors } from "../../lib/colors";
 import { mergeContactSections, splitSearchQuery, type MergedRow } from "../../lib/contacts-merge";
 import { joinName, type DeviceContact } from "../../lib/contacts-sync";
 import { getCurrencyLabel, getCurrentCurrencySymbol } from "../../lib/currency";
+import { customerInvitationDeadlines, customerInvitationHint } from "../../lib/customer-list";
 import { CUSTOMER_NOTE_MAX_LENGTH, normalizeCustomerNote } from "../../lib/customer-note";
 import { customerReference } from "../../lib/customer-reference";
 import { createPerson, getActiveVaultArchivedState, listAllPeopleForSearch } from "../../lib/db";
@@ -75,6 +76,7 @@ import { SharedAccountBadge } from "../../components/SharedAccountBadge";
 import { PeopleSearchSection } from "../../components/PeopleSearchSection";
 import { usePeopleSearch } from "../../lib/people-search";
 import { personSharedAccountStatus } from "../../lib/tabs/link-status";
+import { useInvitationTime } from "../../lib/tabs/use-invitation-time";
 import { useDeviceContacts } from "../../lib/use-device-contacts";
 import { useActiveVaultWriteCaps } from "../../lib/use-vault-role";
 
@@ -201,6 +203,8 @@ export default function PersonAddOrFindScreen() {
     loadedPeople?.vaultId === activeVaultId && loadedPeople.identity === identity
       ? loadedPeople.rows
       : null;
+  const deadlines = useMemo(() => customerInvitationDeadlines(people ?? []), [people]);
+  const invitationNow = useInvitationTime(deadlines);
   const [loadFailed, setLoadFailed] = useState(false);
   const mounted = useRef(false);
   const loadGeneration = useRef(0);
@@ -535,7 +539,8 @@ export default function PersonAddOrFindScreen() {
   function renderItem({ item }: { item: Row }) {
     if (item.kind === "app") {
       const p = item.person;
-      const sharedStatus = personSharedAccountStatus(p);
+      const sharedStatus = personSharedAccountStatus(p, invitationNow);
+      const inviteHint = customerInvitationHint(p, invitationNow, t, getCurrencyLabel);
       const preferred = p.currency_balances?.find((row) => row.currency === p.currency) ?? p;
       const balances = addOnly
         ? p.currency_balances?.filter((row) => row.last_entry_at != null)
@@ -568,11 +573,7 @@ export default function PersonAddOrFindScreen() {
             <Text style={[styles.rowSub, textDir(isRTL)]} numberOfLines={1}>
               {isFriend ? `${t("peopleSearch.friend")} · ${phoneLabel}` : phoneLabel}
             </Text>
-            {sharedStatus === "waiting" || sharedStatus === "declined" ? (
-              <Text style={[styles.rowSub, textDir(isRTL)]}>
-                {t(sharedStatus === "declined" ? "tab.chip.declined" : "tab.chip.waiting")}
-              </Text>
-            ) : null}
+            {inviteHint ? <Text style={[styles.rowSub, textDir(isRTL)]}>{inviteHint}</Text> : null}
           </View>
           <View style={styles.amounts}>
             {amounts.map((amount) => (

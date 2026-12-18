@@ -20,6 +20,7 @@
 }
 .shared-tallies-heading p,
 .shared-notice,
+.shared-invite-pending p,
 .shared-invitation p,
 .shared-action-confirm > p,
 .shared-currency-form p,
@@ -28,6 +29,27 @@
   font-size: 12px;
   line-height: 1.85;
   margin-top: 7px;
+}
+.shared-invite-pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  border: 1px solid #e5e5e5;
+  border-radius: 12px;
+  padding: 14px;
+  font-size: 13px;
+  background: #fafafa;
+}
+.shared-invite-pending > div {
+  flex: 1 1 200px;
+}
+.shared-invite-pending button {
+  height: auto;
+  min-height: 36px;
+  padding-block: 8px;
+  white-space: normal;
 }
 .shared-selectors,
 .shared-form-fields {

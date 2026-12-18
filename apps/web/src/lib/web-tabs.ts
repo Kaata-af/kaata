@@ -940,11 +940,56 @@ export async function joinWebSharedInvitation(
     }),
   );
 }
+export function canCancelWebInvitation(tab: WebTab) {
+  return (
+    tab.you === "a" &&
+    tab.closed_at_ms == null &&
+    tab.unjoined_invitation &&
+    !tab.parties.b.bound &&
+    tab.parties.b.joined_at_ms == null &&
+    tab.access?.manage === true
+  );
+}
+
+// Closing a shared account is a different operation. A join can race this
+// request, so only the invitation-specific endpoint may handle cancellation.
+export async function cancelWebInvitation(tab: WebTab, signal?: AbortSignal): Promise<void> {
+  writeAllowed(tab, "manage");
+  if (!canCancelWebInvitation(tab))
+    throw new WebApiError("This invitation has changed.", 409, "invitation_changed");
+  const path = tab.group_id
+    ? `/v1/tab-groups/${id(tab.group_id)}/cancel-invitation`
+    : `/v1/tabs/${id(tab.id)}/cancel-invitation`;
+  const response = await request(path, {
+    session: capture(),
+    signal,
+    tab,
+    mutation: true,
+    body: {},
+  });
+  if (tab.group_id) {
+    const { group, tabs } = parseGroup(response);
+    if (
+      group.id !== tab.group_id ||
+      group.you !== tab.you ||
+      group.closed_at_ms == null ||
+      !tabs.some((period) => period.tab.id === tab.id) ||
+      tabs.some((period) => period.tab.closed_at_ms == null || !period.tab.unjoined_invitation)
+    )
+      fail();
+  } else {
+    const closed = parseWebTabResponse(response).tab;
+    assertTabMatch(closed, tab);
+    if (closed.closed_at_ms == null || !closed.unjoined_invitation) fail();
+  }
+}
 export async function closeWebSharedAccount(
   tab: WebTab,
   signal?: AbortSignal,
 ): Promise<WebTabGroupResponse | WebTabResponse> {
   writeAllowed(tab, "manage");
+  if (tab.unjoined_invitation)
+    throw new WebApiError("Cancel the invitation instead.", 409, "invitation_changed");
   const path = tab.group_id
     ? `/v1/tab-groups/${id(tab.group_id)}/close`
     : `/v1/tabs/${id(tab.id)}/close`;

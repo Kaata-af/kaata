@@ -610,7 +610,7 @@ const en = {
   "person.balance.notSettled": "NOT SETTLED",
   "person.empty.title": "No entries yet",
   "person.empty.subtitle":
-    'Tap "I gave" when money or goods leave your hand, "I received" when they come in.',
+    "You can find this customer in Search. Add the first entry with “I gave” or “I received” to see them on Home.",
   // Settle-up ("rule off the account", 2026-07-27). The ruled-line row only
   // appears at balance zero with an open chapter; history collapses behind
   // one quiet row. Nothing is ever deleted.
@@ -1858,6 +1858,8 @@ const en = {
   "peopleProfile.openTallyHint": "See your entries and balance with them in {kaata}.",
   "peopleProfile.tallyPending": "Account invitation sent",
   "peopleProfile.tallyPendingHint": "Waiting for them to accept your account invitation.",
+  "peopleProfile.managePendingHint":
+    "Waiting for them to join. Open the account to manage the invitation.",
   "peopleProfile.tallyDeclinedHint":
     "They declined the invitation. You can still view your records.",
   "peopleProfile.tallySyncHint": "Sync this Kaata to view the account on this device.",
@@ -2786,11 +2788,15 @@ const en = {
   "tab.chip.waiting": "Waiting to join",
   "tab.chip.declined": "Invite declined",
   "tab.chip.expired": "Invite expired",
-  "tab.invite.declinedHint": "Open the contact’s sharing options to clear this invitation.",
+  "tab.invite.declinedHint": "You can cancel this invitation and keep the customer in your Kaata.",
+  "tab.invite.private": "Keep private",
+  "tab.invite.alreadyJoined": "They’ve already joined. The shared account is still open.",
+  "tab.invite.syncFirst": "Sync your new tallies before cancelling this invitation.",
+  "tab.invite.failed": "Couldn’t confirm cancellation. Check your connection and try again.",
   "tab.invite.cancel": "Cancel invitation",
   "tab.invite.cancelBody":
-    "This closes the invitation. Your tallies and balances stay in your Kaata.",
-  "tab.invite.cancelled": "Invitation cancelled",
+    "The invite link will stop working. Your customer and existing tallies stay in your Kaata. New tallies will be private.",
+  "tab.invite.cancelled": "Invitation cancelled. New tallies are private.",
   // Fold row over the pre-link local rows (D8: visible, excluded from the balance).
   "tab.beforeLinking": "Before linking · {count}",
   "tab.notSent": "Not sent · {count}",
@@ -3563,7 +3569,7 @@ const fa: Partial<Record<Key, string>> = {
   "person.balance.notSettled": "تصفیه نشده",
   "person.empty.title": "هنوز ثبتی نیست",
   "person.empty.subtitle":
-    'وقتی پول یا جنس از دست‌تان می‌رود "دادم" را بزنید، وقتی به دست‌تان می‌آید "گرفتم".',
+    "این مشتری را در جستجو پیدا می‌کنید. با اولین ثبت «دادم» یا «گرفتم» در صفحهٔ اصلی هم دیده می‌شود.",
   "person.settle.row": "تصفیهٔ این حساب",
   "person.settle.confirm.title": "حساب تصفیه شود؟",
   "person.settle.confirm.body":
@@ -4687,6 +4693,8 @@ const fa: Partial<Record<Key, string>> = {
   "peopleProfile.openTallyHint": "ثبت‌ها و ماندهٔ حساب خود با این شخص را در {kaata} ببینید.",
   "peopleProfile.tallyPending": "دعوت حساب فرستاده شد",
   "peopleProfile.tallyPendingHint": "منتظر پذیرش دعوت حساب از سوی این شخص هستید.",
+  "peopleProfile.managePendingHint":
+    "در انتظار پیوستن او هستید. برای مدیریت دعوت، حساب را باز کنید.",
   "peopleProfile.tallyDeclinedHint":
     "این شخص دعوت را رد کرد. هنوز می‌توانید ثبت‌های خود را ببینید.",
   "peopleProfile.tallySyncHint": "برای دیدن حساب در این دستگاه، این کاتا را همگام کنید.",
@@ -5535,10 +5543,15 @@ const fa: Partial<Record<Key, string>> = {
   "tab.chip.waiting": "در انتظار پیوستن",
   "tab.chip.declined": "دعوت رد شد",
   "tab.chip.expired": "دعوت منقضی شد",
-  "tab.invite.declinedHint": "برای پاک کردن این دعوت، گزینه‌های اشتراک مخاطب را باز کنید.",
+  "tab.invite.declinedHint": "می‌توانید دعوت را لغو کنید و مشتری را در کاتای خود نگه دارید.",
+  "tab.invite.private": "خصوصی نگه دارید",
+  "tab.invite.alreadyJoined": "او قبلاً پیوسته است. حساب مشترک هنوز باز است.",
+  "tab.invite.syncFirst": "پیش از لغو دعوت، ثبت‌های تازه را همگام کنید.",
+  "tab.invite.failed": "لغو دعوت تأیید نشد. اتصال انترنت را بررسی کنید و دوباره کوشش کنید.",
   "tab.invite.cancel": "لغو دعوت",
-  "tab.invite.cancelBody": "این دعوت بسته می‌شود. ثبت‌ها و مانده‌های شما در کاتای خودتان می‌مانند.",
-  "tab.invite.cancelled": "دعوت لغو شد",
+  "tab.invite.cancelBody":
+    "لینک دعوت از کار می‌افتد. مشتری و ثبت‌های قبلی در کاتای شما می‌مانند. ثبت‌های تازه خصوصی خواهند بود.",
+  "tab.invite.cancelled": "دعوت لغو شد. ثبت‌های تازه خصوصی هستند.",
   "tab.beforeLinking": "پیش از پیوند · {count}",
   "tab.notSent": "فرستاده نشد · {count}",
   "tab.notSent.body":
@@ -6464,6 +6477,7 @@ const ps: Record<Key, string> = {
   "peopleProfile.openTallyHint": "له دې کس سره خپل ثبتونه او د حساب پاتې شونی په {kaata} کې وګورئ.",
   "peopleProfile.tallyPending": "د حساب بلنه ولېږل شوه",
   "peopleProfile.tallyPendingHint": "د دې کس له خوا د حساب بلنې منلو ته انتظار دی.",
+  "peopleProfile.managePendingHint": "د یوځای کېدو په تمه یاست. د بلنې د تنظیم لپاره حساب پرانیزئ.",
   "peopleProfile.tallyDeclinedHint": "دې کس بلنه رد کړه. خپل ثبتونه لا هم لیدلی شئ.",
   "peopleProfile.tallySyncHint": "په دې وسیله د حساب لیدلو لپاره دا کاټه همغږې کړئ.",
   "peopleProfile.inviteMember": "د غړي په توګه بلنه ورکړئ",
@@ -6657,7 +6671,7 @@ const ps: Record<Key, string> = {
   "person.balance.notSettled": "حساب نه دی پاک شوی",
   "person.empty.title": "لا راکړه ورکړه نشته",
   "person.empty.subtitle":
-    "چې پیسې یا توکي ورکوئ «ورکړل» ووهئ، او چې یې ترلاسه کوئ «ترلاسه کړل» ووهئ.",
+    "دا پېرودونکی په لټون کې موندلای شئ. د «ورکړل» یا «ترلاسه کړل» له لومړي ثبت وروسته به په اصلي پاڼه کې هم ښکاره شي.",
   "person.settle.row": "دا حساب تصفیه کړئ",
   "person.settle.confirm.title": "حساب تصفیه شي؟",
   "person.settle.confirm.body":
@@ -7529,11 +7543,15 @@ const ps: Record<Key, string> = {
   "tab.chip.waiting": "د یوځای کېدو په تمه",
   "tab.chip.declined": "بلنه رد شوه",
   "tab.chip.expired": "بلنه پای ته ورسېده",
-  "tab.invite.declinedHint": "د دې بلنې د لرې کولو لپاره د اړیکې د شریکولو غوراوي پرانیزئ.",
+  "tab.invite.declinedHint": "تاسو کولای شئ بلنه لغوه کړئ او پېرودونکی په خپله کاټه کې وساتئ.",
+  "tab.invite.private": "شخصي یې وساتئ",
+  "tab.invite.alreadyJoined": "هغه مخکې یوځای شوی دی. ګډ حساب لا هم پرانیستی دی.",
+  "tab.invite.syncFirst": "د بلنې له لغوه کولو مخکې خپلې نوې راکړې ورکړې همغږې کړئ.",
+  "tab.invite.failed": "د بلنې لغوه کېدل تایید نه شول. انټرنېټ وګورئ او بیا هڅه وکړئ.",
   "tab.invite.cancel": "بلنه لغوه کړئ",
   "tab.invite.cancelBody":
-    "دا بلنه تړل کېږي. ستاسو راکړې ورکړې او پاتې حسابونه ستاسو په کاټه کې پاتې کېږي.",
-  "tab.invite.cancelled": "بلنه لغوه شوه",
+    "د بلنې لینک نور کار نه کوي. پېرودونکی او پخوانۍ راکړې ورکړې ستاسو په کاټه کې پاتې کېږي. نوې راکړې ورکړې به شخصي وي.",
+  "tab.invite.cancelled": "بلنه لغوه شوه. نوې راکړې ورکړې شخصي دي.",
   "tab.beforeLinking": "تر نښلولو مخکې · {count}",
   "tab.notSent": "نه دي لېږل شوې · {count}",
   "tab.notSent.body":

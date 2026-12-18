@@ -413,6 +413,12 @@ export const closeTabGroup = (groupId: string, auth?: TabAuth) =>
     { withdraw_unjoined_opening: true },
     auth,
   );
+// Never fall back to /close here. Only the server can check for a concurrent
+// join while it holds the locks for every currency in the invitation.
+export const cancelTabGroupInvitation = (groupId: string, auth: TabAuth) =>
+  requestGroup("POST", `/v1/tab-groups/${encodeURIComponent(groupId)}/cancel-invitation`, {}, auth);
+export const cancelTabInvitation = (tabId: string, auth: TabAuth) =>
+  request<TabResponse>("POST", `/v1/tabs/${encodeURIComponent(tabId)}/cancel-invitation`, auth, {});
 export const regenerateTabGroupLink = (groupId: string, auth?: TabAuth) =>
   requestGroup("POST", `/v1/tab-groups/${encodeURIComponent(groupId)}/regenerate-link`, {}, auth);
 

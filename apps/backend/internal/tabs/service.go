@@ -55,6 +55,7 @@ var (
 	// effect (the vaults.ErrInviteNotFound discipline).
 	ErrNotFound                     = errors.New("tab not found")
 	ErrTabClosed                    = errors.New("tab is closed")
+	ErrInvitationAlreadyJoined      = errors.New("this invitation is no longer pending")
 	ErrSharedHistoryPending         = errors.New("review or cancel pending tallies in the previous shared account before linking again")
 	ErrInvalidRecordingMode         = errors.New("recording mode must be review, notify or notify_one_way")
 	ErrOneWayReadOnly               = errors.New("only the creator can record tallies in this shared account")
@@ -2477,6 +2478,12 @@ func withdrawPendingEntry(ctx context.Context, tx pgx.Tx, p Party, orig Entry) (
 	return VoidResponse{Voided: voided, Void: void}, nil
 }
 
+type closeOptions struct {
+	withdrawOpening bool
+	invitationOnly  bool
+	groupID         string
+}
+
 // Close stops new shared tallies and linking changes. Existing pending rows
 // remain reviewable/withdrawable so either party can leave without trapping
 // an unconfirmed claim in the other party's balance. Final decisions stay final.
@@ -2484,12 +2491,22 @@ func withdrawPendingEntry(ctx context.Context, tx pgx.Tx, p Party, orig Entry) (
 // same lock as Join. It may also clean up an already-closed legacy invitation.
 // Old callers omit the flag and retain the original idempotent close behavior.
 func (s *Service) Close(ctx context.Context, p Party, withdrawUnjoinedOpening ...bool) (TabResponse, error) {
+	return s.closeTab(ctx, p, closeOptions{withdrawOpening: len(withdrawUnjoinedOpening) > 0 && withdrawUnjoinedOpening[0]})
+}
+
+// CancelInvitation cannot end a shared account if the recipient joined while
+// the sender was deciding whether to cancel.
+func (s *Service) CancelInvitation(ctx context.Context, p Party) (TabResponse, error) {
+	return s.closeTab(ctx, p, closeOptions{invitationOnly: true})
+}
+
+func (s *Service) closeTab(ctx context.Context, p Party, opts closeOptions) (TabResponse, error) {
 	tx, err := s.beginMutation(ctx, p.actorAccount())
 	if err != nil {
 		return TabResponse{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	result, changed, err := s.closeTx(ctx, tx, p, withdrawUnjoinedOpening...)
+	result, changed, err := s.closeTx(ctx, tx, p, false, opts)
 	if err != nil {
 		return TabResponse{}, err
 	}
@@ -2502,11 +2519,7 @@ func (s *Service) Close(ctx context.Context, p Party, withdrawUnjoinedOpening ..
 	return result, nil
 }
 
-func (s *Service) closeTx(ctx context.Context, tx pgx.Tx, p Party, withdrawUnjoinedOpening ...bool) (TabResponse, bool, error) {
-	return s.closeTxWithNotice(ctx, tx, p, false, withdrawUnjoinedOpening...)
-}
-
-func (s *Service) closeTxWithNotice(ctx context.Context, tx pgx.Tx, p Party, suppress bool, withdrawUnjoinedOpening ...bool) (TabResponse, bool, error) {
+func (s *Service) closeTx(ctx context.Context, tx pgx.Tx, p Party, suppress bool, opts closeOptions) (TabResponse, bool, error) {
 	if !p.allows(rankEditor) {
 		return TabResponse{}, false, ErrRoleInsufficient
 	}
@@ -2527,10 +2540,21 @@ func (s *Service) closeTxWithNotice(ctx context.Context, tx pgx.Tx, p Party, sup
 		return TabResponse{}, false, ErrNotFound
 	}
 	changed := false
-	if p.Role == "a" && len(withdrawUnjoinedOpening) > 0 && withdrawUnjoinedOpening[0] {
+	if opts.invitationOnly && p.Role != "a" {
+		return TabResponse{}, false, ErrNotPartyA
+	}
+	if p.Role == "a" && (opts.withdrawOpening || opts.invitationOnly) {
 		current, err := loadTabForParty(ctx, tx, p)
 		if err != nil {
 			return TabResponse{}, false, err
+		}
+		if opts.invitationOnly && current.GroupID != nil && *current.GroupID != opts.groupID {
+			return TabResponse{}, false, ErrGroupOperation
+		}
+		// Join, binding and review all take this same tab lock. Rechecking
+		// here also catches participation missing from a legacy group row.
+		if opts.invitationOnly && !current.UnjoinedInvitation {
+			return TabResponse{}, false, ErrInvitationAlreadyJoined
 		}
 		if current.UnjoinedInvitation {
 			entries, err := loadEntries(ctx, tx, p.TabID, 0)

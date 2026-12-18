@@ -33,6 +33,7 @@ export const PersonRow = memo(function PersonRow(props: {
   onLongPress?: (person: PersonWithBalance) => void;
   creditStatus?: CreditStatus;
   sharedStatus?: ReturnType<typeof personSharedAccountStatus>;
+  inviteHint?: string;
   isFriend?: boolean;
   onKaata?: boolean;
   showReference?: boolean;
@@ -79,10 +80,12 @@ export const PersonRow = memo(function PersonRow(props: {
       : (person.tab_pending_count ?? 0) > 0
         ? `${t("tab.row.awaiting", { count: person.tab_pending_count ?? 0 })} · ${detail}`
         : detail;
-  const subtitle =
-    sharedStatus === "waiting" || sharedStatus === "declined" || sharedStatus === "expired"
-      ? `${t(sharedStatus === "declined" ? "tab.chip.declined" : sharedStatus === "expired" ? "tab.chip.expired" : "tab.chip.waiting")} · ${activitySubtitle}`
-      : activitySubtitle;
+  const inviteHint =
+    props.inviteHint ??
+    (sharedStatus === "waiting" || sharedStatus === "declined" || sharedStatus === "expired"
+      ? t(`tab.chip.${sharedStatus}`)
+      : undefined);
+  const subtitle = inviteHint ? `${inviteHint} · ${activitySubtitle}` : activitySubtitle;
 
   return (
     <Pressable
