@@ -478,6 +478,23 @@ async function main() {
     vault_epoch: 0,
   };
   const missingBook = { ...firstBook, vault_id: "missing", role: "owner" };
+  const setupBook = { ...firstBook, vault_id: "blank-setup", role: "owner" };
+  const returning = fixture();
+  returning.meta.set("default_vault_id", "blank-setup");
+  returning.setListing([setupBook, missingBook, firstBook]);
+  const restored = await returning.recovery.recoverAllVaults({ preferAnotherVault: "blank-setup" });
+  assert.deepEqual(restored.recovered, ["blank-setup", "missing", "vault-a"]);
+  assert.equal(restored.activeVaultId, "vault-a", "prefer the account's recovered default");
+  assert.equal(returning.meta.get("default_vault_id"), "vault-a");
+
+  const onlySetup = fixture();
+  onlySetup.meta.set("default_vault_id", "blank-setup");
+  onlySetup.setListing([setupBook]);
+  assert.equal(
+    (await onlySetup.recovery.recoverAllVaults({ preferAnotherVault: "blank-setup" })).activeVaultId,
+    "blank-setup",
+    "a sole restored setup book is still usable",
+  );
   const oldPhone = fixture();
   oldPhone.meta.set("onboarding_step", "done");
   oldPhone.meta.set("active_vault_id", "vault-a");

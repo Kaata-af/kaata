@@ -92,6 +92,8 @@ export type RecoveryProgress = {
 export type RecoverOptions = {
   /** Optional progress sink. A throwing sink can never break recovery. */
   onProgress?: (p: RecoveryProgress) => void;
+  /** Prefer another restored book over this phone's blank setup book. */
+  preferAnotherVault?: string;
   /** Deletion cancellation must keep its retry marker until every ledger is current. */
   requireComplete?: boolean;
   /** Deletion recovery includes retained owner archives and member archive metadata. */
@@ -478,12 +480,14 @@ async function recoverVaults(
     ) {
       const originalDefault = await getAppMeta("default_vault_id");
       const accountDefault = await getAppMeta("signin_default_vault_id");
+      const alternatives = activeRecovered.filter((id) => id !== opts.preferAnotherVault);
+      const choices = alternatives.length ? alternatives : activeRecovered;
       activeVaultId =
-        originalDefault && activeRecovered.includes(originalDefault)
+        originalDefault && choices.includes(originalDefault)
           ? originalDefault
-          : accountDefault && activeRecovered.includes(accountDefault)
+          : accountDefault && choices.includes(accountDefault)
             ? accountDefault
-            : activeRecovered[0];
+            : choices[0];
       await setAppMeta(ACTIVE_VAULT_META_KEY, activeVaultId);
       await setAppMeta("default_vault_id", activeVaultId);
       setActiveVaultIdCache(activeVaultId);

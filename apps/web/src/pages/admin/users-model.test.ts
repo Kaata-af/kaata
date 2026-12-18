@@ -217,6 +217,25 @@ test("facets combine with search across profile fields and normalized phone digi
   assert.equal(filterUsers(rows, filters, "Ahmad missing-word", NOW).visible.length, 0);
 });
 
+test("a full email matches the account address without matching profile text", () => {
+  const email = "sara@example.test";
+  const rows = userRows(
+    data(
+      [install("copied-shop-label", { shop_name: email })],
+      [
+        account(),
+        account({ account_id: "different-email", email: "other@example.test", shop_name: email }),
+        account({ account_id: "same-email", name: "Other Sara", email }),
+      ],
+    ),
+  );
+  assert.deepEqual(
+    filterUsers(rows, DEFAULT_FILTERS, " SARA@EXAMPLE.TEST ", NOW).visible.map((row) => row.id),
+    ["a:account-1", "a:same-email"],
+  );
+  assert.equal(filterUsers(rows, DEFAULT_FILTERS, "sara@example", NOW).visible.length, 4);
+});
+
 test("the inclusive version filter compares numbered releases and combines with other filters", () => {
   const rows = userRows(
     data(

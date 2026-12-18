@@ -11,6 +11,7 @@ test("account detail separates web and phone check-ins while version belongs to 
     <AccountDetail
       u={
         {
+          account_id: "885fe408-1f07-421e-8521-e6d5f41f593c",
           name: "Ahmad",
           platform: "web",
           platforms: ["ios", "android", "web"],
@@ -24,6 +25,7 @@ test("account detail separates web and phone check-ins while version belongs to 
       }
     />,
   );
+  assert.match(html, /Account ID<\/dt><dd[^>]*>885fe408-1f07-421e-8521-e6d5f41f593c<\/dd>/);
   assert.match(html, /Platforms<\/dt><dd[^>]*>Android · iOS · Web/);
   assert.match(html, /Latest platform<\/dt><dd[^>]*>Web<\/dd>/);
   assert.doesNotMatch(html, /vweb/);

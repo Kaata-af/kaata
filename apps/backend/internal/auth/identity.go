@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -284,12 +285,13 @@ func resolveOrCreateAccount(
 //     overwhelmingly on personal Gmail (never recycled) and Apple private-
 //     relay addresses can never collide. Closing it fully needs an in-band
 //     re-verification (email OTP) we don't have infrastructure for.
-//   - Deterministic pick when several rows share the email (legal — the
-//     column is non-unique): content-bearing accounts first (an active vault
-//     membership), then oldest. requireContent=true additionally REQUIRES the
-//     target to have content (an active membership or an owned vault) — used
-//     by the hollow-duplicate healer, where moving identities is only
-//     justified by reaching real data.
+//   - Gmail linking requires exactly one eligible address match after excluding
+//     the account being healed. An unreferenced row from a previous heal does
+//     not count. Other domains retain their existing priority across matching
+//     accounts (active membership first, then oldest).
+//   - requireContent=true additionally requires the target to have an active
+//     membership or an owned vault. The hollow-duplicate healer uses this
+//     check before moving an identity onto an account with data.
 //
 // excludeAccountID ("" = none) removes a known account from consideration.
 // Returns "" when no linkable account exists.
@@ -299,11 +301,31 @@ func linkableAccountByVerifiedEmail(
 	provider, emailNormalized, excludeAccountID string,
 	requireContent bool,
 ) (string, error) {
+	emailMatch := "a.email_normalized = $2"
+	if strings.HasSuffix(emailNormalized, "@gmail.com") {
+		// Migration 006 could append @gmail.com to an address that still
+		// contained the domain. Derive the Gmail key from the stored address
+		// using the verified-email index from migration 053.
+		emailMatch = `a.id = (
+			SELECT (array_agg(matches.id))[1]
+			FROM (
+				SELECT candidate.id
+				FROM accounts candidate
+				WHERE candidate.email_verified AND kaata_email_key(candidate.email) = $2
+				  AND ($3 = '' OR candidate.id::text != $3)
+				  AND (candidate.google_sub IS NOT NULL OR EXISTS (
+					SELECT 1 FROM account_identities ai WHERE ai.account_id = candidate.id
+				  ))
+				LIMIT 2
+			) matches
+			HAVING COUNT(*) = 1
+		)`
+	}
 	var linkID string
 	err := tx.QueryRow(ctx, `
 		SELECT a.id::text
 		  FROM accounts a
-		 WHERE a.email_normalized = $2
+		 WHERE `+emailMatch+`
 		   AND a.email_verified
 		   AND ($3 = '' OR a.id::text != $3)
 		   AND NOT EXISTS (

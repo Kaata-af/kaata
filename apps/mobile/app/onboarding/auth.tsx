@@ -25,6 +25,8 @@ import { RestoreProgress, restoreProgressLabel } from "../../components/RestoreP
 import { useToast } from "../../components/Toast";
 import { reconcileVaultRegistrations } from "../../lib/sync/reconcile";
 import {
+  applyForCurrentSession,
+  captureCurrentSession,
   type DifferentAccountChoice,
   type DifferentAccountPromptArgs,
   type EmailFlowPending,
@@ -49,7 +51,7 @@ import { queueCrashReport } from "../../lib/crash-report";
 import { connectionFailureText } from "../../lib/account-rules";
 import { colors } from "../../lib/colors";
 import { usePrimary } from "../../lib/primary-theme";
-import { getAppMeta, getLocalSelf, setAppMeta } from "../../lib/db";
+import { getAppMeta, getLocalSelf, isUnregisteredSetupVaultEmpty, setAppMeta } from "../../lib/db";
 import { getActiveVaultIdSyncMaybe, setActiveVaultId } from "../../lib/db-tx";
 import { applyVaultCurrency } from "../../lib/currency";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
@@ -238,6 +240,7 @@ export function AuthScreen({
   const { scrollProps, focusInput, blurInput } = useOnboardingKeyboardScroll();
 
   const busyRef = useRef(false);
+  const blankSetupVault = useRef<string | null>(null);
   const emailOpenedRef = useRef(false);
   const focusedRef = useRef(isFocused);
   focusedRef.current = isFocused;
@@ -372,6 +375,15 @@ export function AuthScreen({
     router.replace(destination);
   }
 
+  async function rememberBlankSetupVault() {
+    const id = getActiveVaultIdSyncMaybe();
+    // Signing in can register the setup book before cloud recovery starts.
+    blankSetupVault.current = null;
+    if (id && (await isUnregisteredSetupVaultEmpty(id).catch(() => false))) {
+      blankSetupVault.current = id;
+    }
+  }
+
   // All providers, including a sign-in opened by an invitation, enter the
   // same recovery screen before setup can create a second, empty ledger.
   async function completeSignIn(user: SessionUser, method: "google" | "apple" | "email") {
@@ -399,12 +411,21 @@ export function AuthScreen({
     }
     if (redirected) {
       // A phone with its own ledger keeps working even during a sync outage.
+      const session = await captureCurrentSession();
       const previousVault = getActiveVaultIdSyncMaybe();
+      const preferAnotherVault =
+        previousVault &&
+        previousVault === blankSetupVault.current &&
+        !profileTarget &&
+        !(await pendingSignInDestination(getAppMeta, true))
+          ? previousVault
+          : undefined;
       setRestoring("start");
       let result: Awaited<ReturnType<typeof recoverAllVaults>>;
       try {
         await reconcileVaultRegistrations().catch(() => undefined);
         result = await recoverAllVaults({
+          preferAnotherVault,
           onProgress: (next) => {
             if (focusedRef.current) setRestoring(next);
           },
@@ -412,11 +433,19 @@ export function AuthScreen({
       } finally {
         setRestoring(null);
       }
-      if (previousVault) {
-        await setActiveVaultId(previousVault);
-        await applyVaultCurrency(previousVault);
-      }
-      await setAppMeta("onboarding_step", "done");
+      await applyForCurrentSession(session, async () => {
+        const openRestored =
+          preferAnotherVault &&
+          result.activeVaultId &&
+          result.activeVaultId !== previousVault &&
+          !(await pendingSignInDestination(getAppMeta, true));
+        const nextVault = openRestored ? result.activeVaultId : previousVault;
+        if (nextVault) {
+          if (getActiveVaultIdSyncMaybe() !== nextVault) await setActiveVaultId(nextVault);
+          await applyVaultCurrency(nextVault);
+        }
+        await setAppMeta("onboarding_step", "done");
+      });
       toast.push(
         result.failed.length
           ? t(
@@ -468,6 +497,7 @@ export function AuthScreen({
     setRetired(false);
     setBusy("google");
     try {
+      if (redirected) await rememberBlankSetupVault();
       const user = await signInWithGoogle(promptDifferentAccount);
       await completeSignIn(user, "google");
     } catch (err) {
@@ -490,6 +520,7 @@ export function AuthScreen({
     setRetired(false);
     setBusy("apple");
     try {
+      if (redirected) await rememberBlankSetupVault();
       const user = await signInWithApple(promptDifferentAccount);
       await completeSignIn(user, "apple");
     } catch (err) {
@@ -512,6 +543,7 @@ export function AuthScreen({
     setRetired(false);
     setBusy("email");
     try {
+      if (redirected) await rememberBlankSetupVault();
       await task();
     } finally {
       busyRef.current = false;

@@ -4413,6 +4413,31 @@ export async function healActiveVaultId(): Promise<void> {
   }
 }
 
+/** Identify the single, unused book created when a phone was set up offline. */
+export async function isUnregisteredSetupVaultEmpty(vaultId: string): Promise<boolean> {
+  const db = await getDb();
+  const row = await db.getFirstAsync<{ id: string }>(
+    `SELECT v.id FROM vaults v
+      WHERE v.id = ? AND v.is_default = 1 AND v.archived_at IS NULL
+        AND v.account_id IS NULL AND v.registered_with_server_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM vaults WHERE id <> v.id)
+        AND NOT EXISTS (SELECT 1 FROM relationships WHERE vault_id = v.id)
+        AND NOT EXISTS (SELECT 1 FROM entries WHERE vault_id = v.id)
+        AND NOT EXISTS (SELECT 1 FROM customer_groups WHERE vault_id = v.id)
+        AND NOT EXISTS (SELECT 1 FROM tab_links WHERE vault_id = v.id)
+        AND NOT EXISTS (SELECT 1 FROM book_transactions WHERE vault_id = v.id)
+        AND NOT EXISTS (SELECT 1 FROM book_inventory WHERE vault_id = v.id)
+        AND NOT EXISTS (SELECT 1 FROM book_cashbook WHERE vault_id = v.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM event_log WHERE vault_id = v.id AND event_type NOT IN (
+            'shop_profile_updated', 'vault_setting_set', 'vault_member_added', 'vault_device_added'
+          )
+        )`,
+    vaultId,
+  );
+  return row != null;
+}
+
 export async function createSelfProfile(
   name: string,
   shopName: string,

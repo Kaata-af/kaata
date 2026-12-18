@@ -311,6 +311,9 @@ function normalizedText(value: string): string {
 function matchesSearch(row: UserListRow, search: string): boolean {
   const query = normalizedText(search.trim());
   if (!query) return true;
+  if (/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(query)) {
+    return row.email.trim().toLowerCase() === search.trim().toLowerCase();
+  }
   const fields = [row.name, row.phone, row.shop, row.email].map(normalizedText);
   const compactPhone = normalizedText(row.phone).replace(/\D/g, "");
   if (/^[+\d\s()\-]+$/.test(query)) {

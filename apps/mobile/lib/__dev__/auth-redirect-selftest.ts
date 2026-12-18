@@ -5,16 +5,21 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import ts from "typescript";
 import { standardPrimary } from "../primary-theme";
+import type { RecoveryResult } from "../recovery";
 import { compileUI, flattenStyle, mockLoadingComponent } from "./ui-fixture";
 
 let slots: any[] = [],
   cursor = 0,
   self: any = { name: "Matee" };
 let recoveries = 0;
-let recovery = { recovered: [] as string[], failed: [] as any[] };
+let recovery: RecoveryResult = { recovered: [], failed: [], activeVaultId: null };
 let routes: any[] = [],
   authCalls = 0,
-  restoredVault = "",
+  activeVault = "current-vault",
+  currencyVault = "",
+  blankSetupVault = false,
+  preferAnotherVault: string | undefined,
+  inviteDuringRecovery = false,
   googleAvailable = true,
   appleAvailable = true,
   focused = true,
@@ -89,13 +94,18 @@ const mocks: Record<string, any> = {
   "../../components/ConfirmDialog": { ConfirmDialog: "Dialog" },
   "../../lib/sign-in-destination": require("../sign-in-destination"),
   "../../lib/recovery": {
-    recoverAllVaults: async () => {
+    recoverAllVaults: async (options: { preferAnotherVault?: string }) => {
       recoveries++;
+      preferAnotherVault = options.preferAnotherVault;
+      if (recovery.activeVaultId) activeVault = recovery.activeVaultId;
+      if (inviteDuringRecovery) meta.set("pending_invite_token", "member");
       return recovery;
     },
   },
   "../../lib/sync/reconcile": { reconcileVaultRegistrations: async () => {} },
   "../../lib/auth": {
+    captureCurrentSession: async () => ({}),
+    applyForCurrentSession: async (_session: unknown, run: () => Promise<void>) => run(),
     isGoogleSignInAvailable: () => googleAvailable,
     isAppleSignInAvailable: () => appleAvailable,
     refreshAppleSignInAvailability: async () => appleAvailable,
@@ -106,11 +116,13 @@ const mocks: Record<string, any> = {
     signInWithGoogle: async (guard: any) => {
       assert.equal(typeof guard, "function");
       authCalls++;
+      blankSetupVault = false; // The auth response can register the book.
       return { name: "Matee", email: "test@example.com" };
     },
     signInWithApple: async (guard: any) => {
       assert.equal(typeof guard, "function");
       authCalls++;
+      blankSetupVault = false;
       return { name: "Matee" };
     },
   },
@@ -125,14 +137,19 @@ const mocks: Record<string, any> = {
       meta.set(k, v);
     },
     getLocalSelf: async () => self,
+    isUnregisteredSetupVaultEmpty: async () => blankSetupVault,
   },
   "../../lib/db-tx": {
-    getActiveVaultIdSyncMaybe: () => (self ? "current-vault" : null),
+    getActiveVaultIdSyncMaybe: () => (self ? activeVault : null),
     setActiveVaultId: async (id: string) => {
-      restoredVault = id;
+      activeVault = id;
     },
   },
-  "../../lib/currency": { applyVaultCurrency: async () => {} },
+  "../../lib/currency": {
+    applyVaultCurrency: async (id: string) => {
+      currencyVault = id;
+    },
+  },
   "../../lib/direction": {
     ltrIsolate: (value: string) => value,
     rowDir: (isRTL: boolean) => ({ flexDirection: isRTL ? "row-reverse" : "row" }),
@@ -184,8 +201,12 @@ function reset() {
   authCalls = 0;
   recoveries = 0;
   self = { name: "Matee" };
-  recovery = { recovered: [], failed: [] };
-  restoredVault = "";
+  recovery = { recovered: [], failed: [], activeVaultId: null };
+  activeVault = "current-vault";
+  currencyVault = "";
+  blankSetupVault = false;
+  preferAnotherVault = undefined;
+  inviteDuringRecovery = false;
   googleAvailable = true;
   appleAvailable = true;
   focused = true;
@@ -766,12 +787,15 @@ async function main() {
     true,
   );
   reset();
+  blankSetupVault = true;
+  recovery = { recovered: ["cloud-vault"], failed: [], activeVaultId: "cloud-vault" };
   meta.set("pending_tab_person", "person");
   await signIn();
   assert.deepEqual(routes, [{ pathname: "/person/[id]", params: { id: "person" } }]);
   assert.equal(meta.get("onboarding_step"), "done");
+  assert.equal(preferAnotherVault, undefined);
   assert.equal(
-    restoredVault,
+    activeVault,
     "current-vault",
     "recovery must not open this contact in the default book",
   );
@@ -797,6 +821,37 @@ async function main() {
     [["menu.account.signIn.toast", "success"]],
     "Settings sign-in says it worked",
   );
+  for (const provider of ["google", "apple", "email"]) {
+    reset();
+    blankSetupVault = true;
+    recovery = { recovered: ["cloud-vault"], failed: [], activeVaultId: "cloud-vault" };
+    if (provider === "email") {
+      const flow = nodes(await renderEmail(true)).find((n) => n.type === "EmailAuthFlow");
+      await flow.props.run(async () => {
+        blankSetupVault = false;
+        await flow.props.onSignedIn({});
+      });
+    } else {
+      await nodes(render())
+        .find((n) => n.props.accessibilityLabel === `onboardingMode.${provider}.title`)
+        .props.onPress();
+    }
+    assert.equal(preferAnotherVault, "current-vault", `${provider} remembers the blank setup book`);
+    assert.equal(activeVault, "cloud-vault", `${provider} opens the recovered book`);
+    assert.equal(currencyVault, "cloud-vault");
+  }
+  reset();
+  recovery = { recovered: ["cloud-vault"], failed: [], activeVaultId: "cloud-vault" };
+  await signIn();
+  assert.equal(preferAnotherVault, undefined);
+  assert.equal(activeVault, "current-vault", "an existing book keeps its selection");
+  reset();
+  blankSetupVault = true;
+  inviteDuringRecovery = true;
+  recovery = { recovered: ["cloud-vault"], failed: [], activeVaultId: "cloud-vault" };
+  await signIn();
+  assert.equal(activeVault, "current-vault", "a link received during recovery keeps its context");
+  assert.deepEqual(routes, [{ pathname: "/invite/[token]", params: { token: "member" } }]);
   // Some kaatas did not come back: said, not silent (audit #2).
   reset();
   recovery.recovered = ["cloud-vault"];

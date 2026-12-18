@@ -289,6 +289,46 @@ func TestResolveOrCreateAccount_AppleLinksIntoGoogleAccountByVerifiedEmail(t *te
 	}
 }
 
+func TestResolveOrCreateAccount_AppleLinksToLegacyGmailBackfill(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	googleID, _ := resolveInTx(t, pool, ProviderGoogle, "sub-gmail-backfill-google",
+		googleProfile("legacy.shop@gmail.com", "Legacy Shop"))
+	seedVaultOwnedBy(t, pool, googleID)
+	// Migration 006 retained the Gmail domain before stripping dots and then
+	// appended it again. This account has not signed in since to refresh its key.
+	if _, err := pool.Exec(t.Context(), `UPDATE accounts SET email_normalized='legacyshop@gmailcom@gmail.com' WHERE id=$1::uuid`, googleID); err != nil {
+		t.Fatal(err)
+	}
+	appleID, created := resolveInTx(t, pool, ProviderApple, "sub-gmail-backfill-apple",
+		appleProfile("legacyshop@googlemail.com", true, "Legacy Shop"))
+	if created || appleID != googleID {
+		t.Fatalf("Apple sign-in resolved (%s, created=%v), want original account %s", appleID, created, googleID)
+	}
+}
+
+func TestResolveOrCreateAccount_AmbiguousGmailDoesNotLinkOrAdopt(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	first, _ := resolveInTx(t, pool, ProviderGoogle, "sub-gmail-ambiguous-first",
+		googleProfile("same.shop@gmail.com", "First Shop"))
+	seedVaultOwnedBy(t, pool, first)
+	second, _ := resolveInTx(t, pool, ProviderGoogle, "sub-gmail-ambiguous-second",
+		googleProfile("sameshop@gmail.com", "Second Shop"))
+	if second == first {
+		t.Fatal("expected separate provider identities for the fixture")
+	}
+	profile := appleProfile("same.shop+book@gmail.com", true, "Apple Shop")
+	const appleSub = "sub-gmail-ambiguous-apple"
+	apple, created := resolveInTx(t, pool, ProviderApple, appleSub, profile)
+	if !created || apple == first || apple == second {
+		t.Fatalf("first Apple sign-in chose a matching account: (%s, created=%v)", apple, created)
+	}
+	// The second account has no vaults. Its identity still makes the match
+	// ambiguous, so a later sign-in must not move Apple to the first account.
+	if got, created := resolveInTx(t, pool, ProviderApple, appleSub, profile); created || got != apple {
+		t.Fatalf("returning Apple sign-in resolved (%s, created=%v), want %s", got, created, apple)
+	}
+}
+
 // Reverse direction: Apple-first user later signs in with Google (same
 // verified email) — the Google identity links in, and the dual-written
 // google_sub lands on the linked account.
@@ -354,6 +394,12 @@ func TestResolveOrCreateAccount_HollowDuplicateAdoptedOnSignIn(t *testing.T) {
 
 	googleID, _ := resolveInTx(t, pool, ProviderGoogle, "sub-heal-g1", googleProfile("healme@gmail.com", "Healed"))
 	seedVaultOwnedBy(t, pool, googleID)
+
+	// An older heal can leave a same-email accounts row without identities.
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (email, email_normalized, email_verified)
+		VALUES ('healme@gmail.com', 'healme@gmail.com', TRUE)`); err != nil {
+		t.Fatalf("seed previously healed account: %v", err)
+	}
 
 	// Simulate the pre-linking duplicate: a separate empty account holding
 	// the apple identity for the same verified email.
