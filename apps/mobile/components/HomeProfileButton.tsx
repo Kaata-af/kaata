@@ -4,7 +4,7 @@ import { colors } from "../lib/colors";
 import { useProfilePhoto } from "../lib/profile-photo";
 import { GoldTabIcon } from "./GoldTabIcon";
 import { InitialAvatar } from "./InitialAvatar";
-import { goldHighlight, ProfileGoldRing } from "./ProfileGoldRing";
+import { ProfileGoldRing } from "./ProfileGoldRing";
 
 const size = 32;
 
@@ -37,10 +37,10 @@ export function HomeProfileButton({
       size={size}
       label={initial}
       backgroundColor={gold ? colors.goldBlack : colors.borderDefault}
-      color={gold ? goldHighlight : undefined}
+      color={gold ? colors.textInverted : undefined}
     />
   ) : gold ? (
-    <GoldTabIcon tab="profile" selected={button["aria-selected"] === true} />
+    <GoldTabIcon tab="profile" color={colors.textInverted} />
   ) : (
     <Ionicons name="person-circle-outline" size={size} color={colors.actionPrimary} />
   );

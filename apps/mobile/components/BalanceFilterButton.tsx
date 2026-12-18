@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { type useAnimatedStyle } from "react-native-reanimated";
-import { colors } from "../lib/colors";
+import { colors, goldBalance } from "../lib/colors";
 import { fonts, monoLineHeight, sansLineHeight } from "../lib/fonts";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -12,6 +12,7 @@ type Props = {
   gold?: boolean;
   selected: boolean;
   compact: boolean;
+  compactLabelLines?: 1 | 2;
   disabled: boolean;
   isRTL: boolean;
   largeText: boolean;
@@ -31,6 +32,7 @@ export function BalanceFilterButton({
   gold,
   selected,
   compact,
+  compactLabelLines = 2,
   disabled,
   isRTL,
   largeText,
@@ -45,11 +47,8 @@ export function BalanceFilterButton({
   // Fit text to its final width once. Only the clipping button resizes during
   // a filter animation, so long amounts never pulse between font sizes.
   const contentWidth = Math.max(0, targetWidth - (compact ? 12 : 24) - (incoming ? 0 : 1));
-  const tone = gold
-    ? colors.goldLight
-    : incoming
-      ? colors.entryActionReceivedText
-      : colors.payStrong;
+  const palette = gold ? goldBalance[incoming ? "collect" : "pay"] : undefined;
+  const tone = palette?.fg ?? (incoming ? colors.entryActionReceivedText : colors.payStrong);
   const foreground = gold ? colors.textInverted : selected ? tone : undefined;
   return (
     <AnimatedPressable
@@ -66,11 +65,7 @@ export function BalanceFilterButton({
         !incoming && styles.flowButtonGave,
         compact && styles.compactFlowButton,
         selected && {
-          backgroundColor: gold
-            ? colors.goldBg
-            : incoming
-              ? colors.entryActionReceived
-              : colors.payBg,
+          backgroundColor: palette?.bg ?? (incoming ? colors.entryActionReceived : colors.payBg),
         },
         disabled && styles.disabledFlowButton,
         widthStyle,
@@ -78,7 +73,9 @@ export function BalanceFilterButton({
         gold && !incoming && styles.goldDivider,
       ]}
     >
-      {gold && selected ? <View style={styles.goldSelection} pointerEvents="none" /> : null}
+      {gold && selected ? (
+        <View style={[styles.goldSelection, { backgroundColor: tone }]} pointerEvents="none" />
+      ) : null}
       <View
         testID={ids.content}
         style={[
@@ -98,14 +95,13 @@ export function BalanceFilterButton({
           <Text
             testID={ids.label}
             accessible={false}
-            numberOfLines={largeText ? undefined : compact ? 2 : 1}
+            numberOfLines={largeText ? undefined : compact ? compactLabelLines : 1}
             adjustsFontSizeToFit={!largeText}
             maxFontSizeMultiplier={largeText ? 0 : 1.3}
             style={[
               styles.footerLabel,
-              styles.flowButtonLabel,
+              compact ? styles.compactFlowLabel : styles.flowButtonLabel,
               { writingDirection: isRTL ? "rtl" : "ltr" },
-              compact && styles.compactFlowLabel,
               foreground && { color: foreground },
             ]}
           >
@@ -154,13 +150,12 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 2,
-    backgroundColor: colors.goldLight,
   },
   flowHeading: { flexDirection: "row", direction: "ltr", alignItems: "center", gap: 5 },
   flowButtonLabel: { flex: 1, minWidth: 0 },
   compactFlowButton: { paddingHorizontal: 6, alignItems: "center" },
   compactFlowHeading: { flexDirection: "column", gap: 4, maxWidth: "100%" },
-  compactFlowLabel: { flex: 0, textAlign: "center", color: colors.textDefault },
+  compactFlowLabel: { width: "100%", textAlign: "center", color: colors.textDefault },
   disabledFlowButton: { opacity: 0.55 },
   footerLabel: {
     fontFamily: fonts.sansRegular,

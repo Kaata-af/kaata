@@ -580,30 +580,6 @@ async function main() {
     assert.ok(neutralBase, "Neutral balances have an opaque white backing on both platforms");
     for (const edge of ["top", "right", "bottom", "left"])
       assert.equal(flattenStyle(neutralBase.props.style)[edge], 0);
-    const hasGoldBase = (surface: any) =>
-      nodes(surface).some(
-        (node) =>
-          node.type === "View" &&
-          flattenStyle(node.props.style)?.backgroundColor === colors.goldBlack,
-      );
-    for (const tone of ["collect", "pay", "neutral"] as const) {
-      const gold = hooks.render(() => material({ gold: true, tone }));
-      assert.ok(hasGoldBase(gold), "Gold cards use the opaque Inventory black base");
-      assert.ok(nodes(gold).some((node) => node.type === "RadialGradient"));
-      assert.ok(
-        !nodes(gold).some((node) =>
-          ["BlurView", "BlurTargetView", "AnimatedView"].includes(node.type),
-        ),
-        "Gold light is static and requires no native blur",
-      );
-      const stops = nodes(gold).filter((node) => node.type === "Stop");
-      assert.ok(stops.some((stop) => Number(stop.props.stopOpacity) > 0));
-      for (const stop of stops) {
-        assert.equal(stop.props.stopColor, colors.goldLight);
-        const opacity = Number(stop.props.stopOpacity);
-        assert.ok(opacity >= 0 && opacity <= 0.4, "Gold light remains soft behind white text");
-      }
-    }
     for (const tone of [undefined, "collect", "pay", "neutral"] as const) {
       const explicitOpaque = hooks.render(() => material({ tone, reducedTransparency: true }));
       assert.ok(
@@ -613,17 +589,7 @@ async function main() {
         "An explicit opaque preference removes decoration for every tone",
       );
     }
-    for (const reducedTransparency of [true, undefined]) {
-      contextReducedTransparency = reducedTransparency === undefined;
-      const opaqueGold = hooks.render(() => material({ gold: true, reducedTransparency }));
-      assert.ok(hasGoldBase(opaqueGold), "Reduced transparency retains the opaque Gold base");
-      assert.ok(
-        !nodes(opaqueGold).some((node) =>
-          ["BlurView", "BlurTargetView", "Svg"].includes(node.type),
-        ),
-        "Gold honors reduced transparency",
-      );
-    }
+    contextReducedTransparency = true;
     for (const tone of [undefined, "collect", "pay", "neutral"] as const) {
       const contextualOpaque = hooks.render(() => material({ tone }));
       assert.ok(

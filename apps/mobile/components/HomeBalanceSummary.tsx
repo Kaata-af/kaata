@@ -12,7 +12,7 @@ import {
   type ScrollViewInstance,
 } from "react-native";
 import { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import { colors } from "../lib/colors";
+import { colors, goldBalance } from "../lib/colors";
 import {
   selectedCustomerCurrencyCodes,
   type CustomerBalanceFilter,
@@ -657,7 +657,8 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
 }: CurrencyBalanceCardProps) {
   const largeText = fontScale > 1.3;
   const innerWidth = Math.max(0, pageWidth - 2);
-  const compactWidth = Math.min(innerWidth / 2, largeText ? 104 : 80);
+  // Leave room for the translated label and customer count on one line.
+  const compactWidth = Math.min(innerWidth / 2, 120);
   const targetCollectWidth =
     direction === "collect"
       ? innerWidth - compactWidth
@@ -689,8 +690,9 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
         : withTiming(targetCollectWidth, { duration: 200 });
   }, [targetCollectWidth, pageWidth, reducedMotion, prefetched, animationEnabled, collectWidth]);
   const net = netBalance(row);
+  const tone = net.side ?? "neutral";
   const netColor = gold
-    ? colors.textInverted
+    ? goldBalance[tone].fg
     : row.pending
       ? colors.textMuted
       : net.side === "collect"
@@ -700,7 +702,7 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
           : colors.textEmphasis;
   return (
     <BalanceCard
-      tone={net.side ?? "neutral"}
+      tone={tone}
       gold={gold}
       testID={`${idPrefix}-${row.currency}`}
       style={{ direction: "ltr", width: pageWidth }}
@@ -725,11 +727,12 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
           accessibilityLabel={`${getCurrencyLabel(row.currency)}, ${net.spoken}`}
         >
           {!row.pending ? (
-            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-              <Chip
-                label={net.label.toUpperCase()}
-                variant={gold ? "gold" : (net.side ?? "neutral")}
-              />
+            <View
+              style={styles.status}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
+              <Chip label={net.label.toUpperCase()} variant={tone} gold={gold} />
             </View>
           ) : null}
         </BalanceHeadline>
@@ -757,6 +760,7 @@ const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
               gold={gold}
               selected={selected}
               compact={compact}
+              compactLabelLines={1}
               disabled={!enabled}
               isRTL={isRTL}
               largeText={largeText}
@@ -791,6 +795,7 @@ const styles = StyleSheet.create({
   },
   compactSummary: { marginTop: 2, marginBottom: 8 },
   header: { minWidth: 0, paddingHorizontal: 14, paddingVertical: 10 },
+  status: { maxWidth: "100%" },
   quoteRow: {
     flexDirection: "row",
     direction: "ltr",

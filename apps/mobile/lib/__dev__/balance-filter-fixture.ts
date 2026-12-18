@@ -1,4 +1,4 @@
-import { colors } from "../colors";
+import { colors, goldBalance } from "../colors";
 import { compileUI, jsx } from "./ui-fixture";
 
 const lineHeight = (_size: number, height: number) => height;
@@ -16,7 +16,7 @@ export const balanceFilterButton = compileUI("../../components/BalanceFilterButt
     default: { createAnimatedComponent: () => "Animated.Pressable" },
   },
   "@expo/vector-icons": { Ionicons: "Icon" },
-  "../lib/colors": { colors },
+  "../lib/colors": { colors, goldBalance },
   "../lib/fonts": {
     fonts: { sansRegular: "sans", monoMedium: "mono" },
     sansLineHeight: lineHeight,

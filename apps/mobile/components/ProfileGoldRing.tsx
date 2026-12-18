@@ -3,22 +3,13 @@ import { StyleSheet, View } from "react-native";
 import Svg, { Circle, Defs, LinearGradient, Stop } from "react-native-svg";
 import { colors } from "../lib/colors";
 
-export const goldHighlight = "#F5D677";
-
-/** Compensate for the book's quarter turn so all of the gold catches the same light. */
-export function GoldGradient({ id, rotated = false }: { id: string; rotated?: boolean }) {
+function GoldGradient({ id }: { id: string }) {
   return (
     <Defs>
-      <LinearGradient
-        id={id}
-        x1={rotated ? "100%" : "0%"}
-        y1="0%"
-        x2={rotated ? "0%" : "85%"}
-        y2={rotated ? "85%" : "100%"}
-      >
+      <LinearGradient id={id} x1="0%" y1="0%" x2="85%" y2="100%">
         <Stop offset="0%" stopColor={colors.gold} />
         <Stop offset="32%" stopColor="#E5AF38" />
-        <Stop offset="48%" stopColor={goldHighlight} />
+        <Stop offset="48%" stopColor="#F5D677" />
         <Stop offset="75%" stopColor="#BB8214" />
         <Stop offset="100%" stopColor={colors.gold} />
       </LinearGradient>

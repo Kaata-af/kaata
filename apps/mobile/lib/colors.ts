@@ -90,6 +90,13 @@ export const colors = {
   danger: "#DC2626",
 } as const;
 
+// Direction on the solid black Home card. Neutral and pending totals have no tint.
+export const goldBalance = {
+  collect: { fg: colors.goldLight, bg: colors.goldBg },
+  pay: { fg: "#FF8580", bg: "#482526" },
+  neutral: { fg: colors.textInverted, bg: "#353535" },
+} as const;
+
 // memberTints — the ONLY place in the app where color identifies a PERSON
 // rather than a direction or a danger.
 //

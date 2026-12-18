@@ -47,17 +47,19 @@ const goldIcons = compileUI("../../components/GoldTabIcon", {
   "react/jsx-runtime": { jsx, jsxs: jsx },
   "react-native-svg": svg,
   "./KaataBookIcon": bookIcon,
-  "./ProfileGoldRing": ring,
 });
 for (const tab of tabs) {
-  for (const selected of [false, true]) {
-    const [gradient, path] = goldIcons.GoldTabIcon({ tab, selected }).props.children;
-    assert.equal(gradient.type, ring.GoldGradient);
-    const definition = gradient.type(gradient.props).props.children;
-    assert.equal(definition.props.children.length, 5);
-    assert.ok([path.props.fill, path.props.stroke].includes(`url(#${definition.props.id})`));
+  for (const color of [colors.textInverted, colors.textEmphasis]) {
+    const path = goldIcons.GoldTabIcon({ tab, color }).props.children;
+    assert.equal(path.type, "Path");
+    assert.equal(tab === "home" ? path.props.fill : path.props.stroke, color);
   }
 }
+const rim = nodes(ring.ProfileGoldRing({ size: 32 })).find((n) => n.type === "Svg")!;
+const [gradient, circle] = rim.props.children;
+const definition = gradient.type(gradient.props).props.children;
+assert.equal(definition.props.children.length, 5);
+assert.equal(circle.props.stroke, `url(#${definition.props.id})`);
 
 function fixture({
   locale = "en" as keyof typeof labels,
@@ -492,15 +494,45 @@ for (const locale of ["en", "fa", "ps"] as const) {
   f.props.profileName = "سمیرا";
   f.props.picture = "https://example.test/self.png";
   f.props.gravatar = "https://gravatar.com/avatar/" + "a".repeat(64);
-  f.layout(320);
-  assert.equal(flattenStyle(f.material().props.style).backgroundColor, "#1E1D1B");
+  const railWidth = f.layout(320);
+  assert.equal(flattenStyle(f.material().props.style).backgroundColor, "#212121");
   f.items()
     .slice(0, -1)
     .forEach((item, index) => {
       assert.equal(item.props.children.type, goldIcons.GoldTabIcon);
       assert.equal(item.props.children.props.tab, tabs[index]);
-      assert.equal(item.props.children.props.selected, index === 0);
+      assert.equal(item.props.children.props.color, colors.textInverted);
     });
+  const selection = f.all().find((node) => node.props.testID === "home-tab-selection")!;
+  const strip = selection.props.children;
+  const highlight = () => flattenStyle(selection.props.style);
+  const icons = () => flattenStyle(strip.props.style);
+  assert.equal(highlight().backgroundColor, colors.bgDefault);
+  assert.equal(highlight().height, highlight().width);
+  assert.equal(highlight().overflow, "hidden");
+  assert.equal(selection.props.pointerEvents, "none");
+  assert.equal(selection.props.importantForAccessibility, "no-hide-descendants");
+  assert.equal(icons().width, railWidth);
+  assert.equal(icons().flexDirection, locale === "en" ? "row" : "row-reverse");
+  const glyphs = nodes(strip).filter((node) => node.type === goldIcons.GoldTabIcon);
+  assert.deepEqual(
+    glyphs.map((node) => node.props.tab),
+    tabs.slice(0, -1),
+  );
+  assert.ok(glyphs.every((node) => node.props.color === colors.textEmphasis));
+  const pan = f.pan();
+  pan.onBegin();
+  pan.onActivate({ x: 54, y: 25 });
+  for (const x of [0, 54, 112, railWidth]) {
+    pan.onUpdate({ x, y: 25 });
+    assert.equal(
+      highlight().left + f.position() + icons().left + icons().transform[0].translateX,
+      0,
+      "The dark icons stay aligned while the white circle slides across the bar",
+    );
+  }
+  pan.onDeactivate({ x: 54, y: 25, canceled: true });
+  pan.onFinalize();
   const avatar = (selected: boolean) => {
     f.render();
     const { props } = f.items().at(-1)!;
@@ -521,12 +553,13 @@ for (const locale of ["en", "fa", "ps"] as const) {
   assert.equal(initial.type, "Avatar");
   assert.equal(initial.props.label, "س");
   assert.equal(initial.props.backgroundColor, colors.goldBlack);
-  assert.equal(initial.props.color, ring.goldHighlight);
+  assert.equal(initial.props.color, colors.textInverted);
   f.items().at(-1)!.props.onPress();
   assert.deepEqual(f.selected, ["profile"]);
   f.props.profileName = null;
   assert.equal(avatar(true).type, goldIcons.GoldTabIcon);
   assert.equal(avatar(true).props.tab, "profile");
+  assert.equal(avatar(true).props.color, colors.textInverted);
   f.props.profileGold = false;
   f.render();
   const { props } = f.items().at(-1)!;

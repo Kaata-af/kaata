@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { colors } from "../colors";
+import { colors, goldBalance } from "../colors";
 import { balanceFilterButton } from "./balance-filter-fixture";
 import { formatMinorAmount, formatMoneyAmount, fromMinorUnits, toMinorUnits } from "../money";
 import { currencyBalances, personCurrencyRows } from "../multi-currency-view";
@@ -43,6 +43,13 @@ const isBalanceCell = (node: UINode) =>
   /^home-balance-(collect|pay)-/.test(node.props.testID ?? "");
 const balanceCells = (page: UINode) => nodes(page).filter(isBalanceCell);
 const balanceChip = (page: UINode) => nodes(page).find((node) => node.type === "Chip");
+const { Chip } = compileUI("../../components/Chip", {
+  "react/jsx-runtime": { jsx },
+  "react-native": { View: "View", Text: "Text", StyleSheet: { create: (styles: any) => styles } },
+  "../lib/colors": { colors, goldBalance },
+  "../lib/direction": { useIsRTL: () => language.getLocale() !== "en" },
+  "../lib/tokens": { radius: { sm: 8 }, typography: { caption: {} } },
+});
 const balanceCard = compileUI("../../components/BalanceCard", {
   "react/jsx-runtime": { jsx, jsxs: jsx },
   "react-native": { View: "View", Text: "Text", StyleSheet: { create: (styles: any) => styles } },
@@ -274,7 +281,7 @@ function fixture(
           return value;
         },
       },
-      "../lib/colors": { colors },
+      "../lib/colors": { colors, goldBalance },
       "../lib/customer-list": { selectedCustomerCurrencyCodes },
       "../lib/currency": {
         getCurrentCurrencyCode: () => "AFN",
@@ -439,35 +446,64 @@ const balances = [
   { currency: "EUR", collect: 0, pay: 0, pending: false },
 ].map(withCounts);
 async function main() {
-  {
-    const current = fixture("en", 390, 1, 844, "android");
+  for (const platform of ["ios", "android"]) {
+    const current = fixture("en", 390, 1, 844, platform);
     current.render({
-      balances: [...balances, { currency: "EUR", collect: 0, pay: 0, pending: true }],
+      balances: [
+        ...balances,
+        { currency: "EUR", collect: 0, pay: 0, pending: true },
+        { currency: "GBP", collect: 7, pay: 3, pending: false },
+      ],
       direction: "collect",
+      onDirectionChange: () => {},
     });
     assert.equal(style(realPages(current.scroll())[0]).backgroundColor, colors.bgBalanceGlass);
     current.render({ gold: true });
-    for (const page of realPages(current.scroll())) {
+    const pages = realPages(current.scroll());
+    const tones = ["neutral", "pay", "neutral", "collect"] as const;
+    assert.equal(pages.length, tones.length);
+    for (const [i, page] of pages.entries()) {
+      const tone = tones[i];
+      const currency = page.props.testID.slice("home-balance-".length);
+      const palette = goldBalance[tone];
       assert.equal(style(page).backgroundColor, colors.goldBlack);
       assert.equal(style(page).borderColor, colors.goldBorder);
-      assert.equal(nodes(page).find((node) => node.type === "BalanceCardGlass")?.props.gold, true);
-      assert.ok(nodes(page).filter((node) => node.type === "Text").length > 0);
-      for (const label of nodes(page).filter((node) => node.type === "Text")) {
-        assert.equal(style(label).color, colors.textInverted);
-        assert.ok(contrast(style(label).color, colors.goldBg) >= 4.5);
+      assert.ok(!nodes(page).some((node) => node.type === "BalanceCardGlass"));
+      assert.equal(style(byId(page, "home-balance-net-amount-" + currency)).color, palette.fg);
+      assert.equal(style(byId(page, "home-balance-currency-" + currency)).color, palette.fg);
+      assert.ok(contrast(palette.fg, colors.goldBlack) >= 4.5);
+      if (currency === "EUR") {
+        assert.equal(balanceChip(page), undefined, "Pending balances have no badge");
+      } else {
+        const props = balanceChip(page)!.props;
+        assert.equal(props.variant, tone);
+        const chip = Chip(props);
+        assert.equal(style(chip).backgroundColor, palette.bg);
+        assert.equal(style(chip.props.children).color, palette.fg);
+        assert.ok(contrast(palette.fg, palette.bg) >= 4.5);
       }
       assert.equal(style(quoteRow(page)).borderTopColor, colors.goldBorder);
       const [collect, pay] = balanceCells(page);
       assert.equal(collect.props.accessibilityState.selected, true);
       assert.equal(pay.props.accessibilityState.selected, false);
       assert.equal(style(collect).backgroundColor, colors.goldBg);
-      assert.equal(
-        balanceChip(page)?.props.variant,
-        page.props.testID === "home-balance-EUR" ? undefined : "gold",
-      );
+      for (const cell of [collect, pay]) {
+        for (const label of nodes(cell).filter((node) => node.type === "Text"))
+          assert.equal(style(label).color, colors.textInverted);
+      }
     }
+    current.render({ direction: "pay" });
+    const [compact, selected] = balanceCells(realPages(current.scroll())[0]);
+    assert.equal(style(selected).backgroundColor, goldBalance.pay.bg);
+    assert.equal(byId(compact, "home-balance-count-collect-AFN").props.numberOfLines, 1);
+    assert.equal(goldBalance.collect.fg, colors.goldLight);
+    assert.equal(goldBalance.neutral.fg, colors.textInverted);
+    assert.equal(goldBalance.pay.fg, "#FF8580");
     current.render({ gold: false });
     assert.equal(style(realPages(current.scroll())[0]).backgroundColor, colors.bgBalanceGlass);
+    assert.ok(
+      nodes(realPages(current.scroll())[0]).some((node) => node.type === "BalanceCardGlass"),
+    );
     current.hooks.unmount();
   }
   for (const locale of ["en", "fa", "ps"] as const) {
@@ -615,8 +651,9 @@ async function main() {
         style(byId(expanded, "home-balance-amount-collect-AFN")).color,
         colors.entryActionReceivedText,
       );
-      assert.equal(style(byId(expanded, "home-balance-content-collect-AFN")).width, 182);
-      assert.equal(style(byId(compact, "home-balance-content-pay-AFN")).width, 67);
+      assert.equal(style(byId(expanded, "home-balance-content-collect-AFN")).width, 142);
+      assert.equal(style(byId(compact, "home-balance-content-pay-AFN")).width, 107);
+      assert.equal(byId(compact, "home-balance-count-pay-AFN").props.numberOfLines, 1);
       assert.equal(
         style(byId(compact, "home-balance-count-pay-AFN")).writingDirection,
         locale === "en" ? "ltr" : "rtl",
@@ -662,6 +699,10 @@ async function main() {
       );
       current.render({ direction: "pay" });
       assert.ok(style(cells()[1]).width > style(cells()[0]).width);
+      const collectLabel = byId(cells()[0], "home-balance-count-collect-AFN");
+      assert.equal(collectLabel.props.numberOfLines, 1, "Swiping left keeps the label on one line");
+      assert.equal(collectLabel.props.adjustsFontSizeToFit, true);
+      assert.equal(style(collectLabel).width, "100%");
       assert.equal(cells()[1].props.accessibilityState.selected, true);
       assert.ok(!text(cells()[0]).includes("101"));
       current.emitAccessibility("reduceMotionChanged", true);
@@ -742,7 +783,7 @@ async function main() {
     assert.deepEqual(changes, [], "Automatic currency movement never filters customers");
     for (const currency of ["AFN", "USD", "EUR"]) assertEqualPair(currency);
     current.render({ direction: "collect", currencyFilter: " usd " });
-    assert.deepEqual(widths("USD"), [206, 80]);
+    assert.deepEqual(widths("USD"), [166, 120]);
     assertEqualPair("AFN");
     assertEqualPair("EUR");
     assert.deepEqual(
@@ -764,7 +805,7 @@ async function main() {
       [],
       "Currency swipes and assistive navigation never filter customers",
     );
-    assert.deepEqual(widths("USD"), [206, 80]);
+    assert.deepEqual(widths("USD"), [166, 120]);
     assertEqualPair("EUR");
     cells("AFN")[1].props.onPress();
     cells("USD")[0].props.onPress();
@@ -779,7 +820,7 @@ async function main() {
     assertEqualPair("AFN");
 
     current.render({ direction: "pay", currencyFilter: ["AFN"] });
-    assert.deepEqual(widths("AFN"), [80, 206]);
+    assert.deepEqual(widths("AFN"), [120, 166]);
     assertEqualPair("USD");
     assertEqualPair("EUR");
     assert.ok(
@@ -787,14 +828,14 @@ async function main() {
       "Unrelated currency cards never restart an animation",
     );
     current.render({ currencyFilter: [" usd ", "AFN", "USD"] });
-    assert.deepEqual(widths("AFN"), [80, 206]);
-    assert.deepEqual(widths("USD"), [80, 206]);
+    assert.deepEqual(widths("AFN"), [120, 166]);
+    assert.deepEqual(widths("USD"), [120, 166]);
     assertEqualPair("EUR");
     current.render({ direction: "collect", currencyFilter: undefined });
     for (const currency of ["AFN", "USD", "EUR"])
       assert.deepEqual(
         widths(currency),
-        [206, 80],
+        [166, 120],
         "A global list swipe expands the selected direction for every currency",
       );
     current.render({ direction: "all", currencyFilter: "USD" });
@@ -1372,7 +1413,7 @@ async function main() {
       "A far direction-only change retains the complete native text subtree",
     );
     assert.deepEqual(cardWidths(current.hooks.tree, "home-balance-GBP"), [178, 178]);
-    assert.deepEqual(cardWidths(current.hooks.tree, "home-balance-USD"), [276, 80]);
+    assert.deepEqual(cardWidths(current.hooks.tree, "home-balance-USD"), [236, 120]);
     assert.deepEqual(
       current.animations.map((animation) => animation.page),
       reduced ? [] : ["AFN:real"],
@@ -1407,7 +1448,7 @@ async function main() {
     current.onScroll(step * 3);
     assert.deepEqual(
       cardWidths(current.hooks.tree, "home-balance-GBP"),
-      [80, 276],
+      [120, 236],
       "The next currency catches up while it is still an offscreen neighbor",
     );
     assert.equal(current.animations.length, 0, "Prefetch never replays a deferred expansion");
@@ -1421,10 +1462,10 @@ async function main() {
     current.animations.length = 0;
     current.beginDrag();
     current.onScroll(step * 7);
-    assert.deepEqual(cardWidths(current.hooks.tree, "home-balance-loop-trailing-AFN"), [276, 80]);
+    assert.deepEqual(cardWidths(current.hooks.tree, "home-balance-loop-trailing-AFN"), [236, 120]);
     assert.deepEqual(
       cardWidths(current.hooks.tree, "home-balance-AFN"),
-      [276, 80],
+      [236, 120],
       "The real first card is ready before native can recenter from its trailing copy",
     );
     assert.equal(current.animations.length, 0, "A direct far-page arrival snaps before paint");
@@ -1433,10 +1474,10 @@ async function main() {
     current.render({ direction: "pay" });
     current.beginDrag();
     current.onScroll(0);
-    assert.deepEqual(cardWidths(current.hooks.tree, "home-balance-loop-leading-AUD"), [80, 276]);
+    assert.deepEqual(cardWidths(current.hooks.tree, "home-balance-loop-leading-AUD"), [120, 236]);
     assert.deepEqual(
       cardWidths(current.hooks.tree, "home-balance-AUD"),
-      [80, 276],
+      [120, 236],
       "The last real card also matches its leading copy before recentering",
     );
     current.endDrag(0);
@@ -1458,7 +1499,7 @@ async function main() {
       const cells = nodes(target).filter((node) => node.type === "Animated.Pressable");
       assert.deepEqual(
         cells.map((cell) => style(cell).width),
-        target.props.testID.endsWith("GBP") ? [80, 276] : [178, 178],
+        target.props.testID.endsWith("GBP") ? [120, 236] : [178, 178],
         "Autoplay's next destination is correct before its first native scroll event, including the loop copy",
       );
       current.onScroll(command.x);
@@ -1482,7 +1523,7 @@ async function main() {
         nodes(page)
           .filter((node) => node.type === "Animated.Pressable")
           .map((cell) => style(cell).width),
-        [80, 276],
+        [120, 236],
       );
     current.hooks.unmount();
   }
@@ -1537,7 +1578,7 @@ async function main() {
         nodes(page)
           .filter((node) => node.type === "Animated.Pressable")
           .map((cell) => style(cell).width),
-        [206, 80],
+        [166, 120],
         "A geometry change brings every final layout up to date without animation",
       );
     }
@@ -1598,7 +1639,7 @@ async function main() {
       const cells = nodes(page).filter((node) => node.type === "Animated.Pressable");
       assert.deepEqual(
         cells.map((cell) => style(cell).width),
-        [276, 80],
+        [236, 120],
         "The three-currency window and both loop equivalents hold the final filtered layout",
       );
     }
@@ -1655,7 +1696,7 @@ async function main() {
       );
       assert.deepEqual(
         balanceCells(byId(current.hooks.tree, "home-balance-USD")).map((cell) => style(cell).width),
-        [276, 80],
+        [236, 120],
       );
     }
     assert.equal(

@@ -18,7 +18,7 @@ export function BalanceCard({
 }: ViewProps & { tone: Tone; gold?: boolean }) {
   return (
     <View {...view} style={[styles.card, gold && styles.goldCard, style]}>
-      <BalanceCardGlass tone={tone} gold={gold} />
+      {!gold && <BalanceCardGlass tone={tone} />}
       {children}
     </View>
   );
@@ -74,7 +74,7 @@ export function BalanceHeadline({
         {unit ? (
           <Text
             testID={ids.unit}
-            style={[symbol ? styles.symbol : styles.currency, gold && styles.goldUnit]}
+            style={[symbol ? styles.symbol : styles.currency, gold && { color }]}
             numberOfLines={1}
             maxFontSizeMultiplier={largeText ? 0 : 1.4}
           >
@@ -87,6 +87,7 @@ export function BalanceHeadline({
           testID={ids.status}
           style={[
             styles.status,
+            gold && styles.goldStatus,
             largeText && styles.largeStatus,
             rowDir(isRTL),
             { justifyContent: isRTL ? "flex-start" : "flex-end" },
@@ -108,7 +109,6 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   goldCard: { borderColor: colors.goldBorder, backgroundColor: colors.goldBlack },
-  goldUnit: { color: colors.textInverted },
   headline: {
     direction: "ltr",
     flexDirection: "row",
@@ -158,5 +158,7 @@ const styles = StyleSheet.create({
     gap: 8,
     flexWrap: "wrap",
   },
+  // The single Home badge needs room for the longer Pashto balance directions.
+  goldStatus: { maxWidth: "55%" },
   largeStatus: { maxWidth: "100%", alignSelf: "flex-start" },
 });

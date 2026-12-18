@@ -371,6 +371,16 @@ export function HomeTabBar({
   const indicator = useAnimatedStyle(() => ({
     transform: [{ translateX: position.value * itemWidth }],
   }));
+  const diameter = Math.min(itemWidth, railHeight);
+  const circleInset = (itemWidth - diameter) / 2;
+  const highlight = profileGold
+    ? { left: circleInset, width: diameter, top: (railHeight - diameter) / 2, height: diameter }
+    : { top: 0, bottom: 0, left: highlightInset, width: itemWidth - 2 * highlightInset };
+  // Keep the dark glyphs aligned with the white ones beneath the moving circle.
+  // Clipping the pair works even halfway through a drag, before a tab is chosen.
+  const iconOffset = useAnimatedStyle(() => ({
+    transform: [{ translateX: profileGold ? -position.value * itemWidth : 0 }],
+  }));
   return (
     <View
       testID="home-tab-bar"
@@ -402,19 +412,33 @@ export function HomeTabBar({
             {railWidth > 0 && activeIndex >= 0 && (
               <Animated.View
                 pointerEvents="none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
                 testID="home-tab-selection"
                 style={[
                   s.indicator,
                   profileGold ? s.goldSelected : s.selected,
-                  {
-                    left: profileGold ? Math.max(0, (itemWidth - railHeight) / 2) : highlightInset,
-                    width: profileGold
-                      ? Math.min(itemWidth, railHeight)
-                      : itemWidth - 2 * highlightInset,
-                  },
+                  highlight,
                   indicator,
                 ]}
-              />
+              >
+                {profileGold && (
+                  <Animated.View
+                    style={[
+                      s.iconStrip,
+                      rowDir(rtl),
+                      { width: railWidth, left: -circleInset },
+                      iconOffset,
+                    ]}
+                  >
+                    {visible.map((tab) => (
+                      <View key={tab} style={s.item}>
+                        {tab !== "profile" && <GoldTabIcon tab={tab} color={colors.textEmphasis} />}
+                      </View>
+                    ))}
+                  </Animated.View>
+                )}
+              </Animated.View>
             )}
             {visible.map((tab) => {
               const selected = tab === active;
@@ -436,6 +460,7 @@ export function HomeTabBar({
                 },
                 style: ({ pressed }: PressableStateCallbackType) => [
                   s.item,
+                  profileGold && tab === "profile" && s.goldProfile,
                   !railWidth && selected && !profileGold && s.selected,
                   pressed && s.pressed,
                 ],
@@ -454,7 +479,7 @@ export function HomeTabBar({
               return (
                 <Pressable key={tab} {...button}>
                   {profileGold ? (
-                    <GoldTabIcon tab={tab} selected={selected} />
+                    <GoldTabIcon tab={tab} color={colors.textInverted} />
                   ) : tab === "home" ? (
                     <KaataBookIcon />
                   ) : (
@@ -489,15 +514,17 @@ const s = StyleSheet.create({
     boxShadow: "0 3px 14px rgba(0,0,0,0.11), 0 0 1px rgba(0,0,0,0.16)",
   },
   material: { ...StyleSheet.absoluteFill, borderRadius: pillHeight / 2, overflow: "hidden" },
-  goldMaterial: { backgroundColor: colors.goldBlack },
+  goldMaterial: { backgroundColor: "#212121" },
   slotBackgrounds: { ...StyleSheet.absoluteFill, flexDirection: "row" },
-  goldSlot: { width: 44, height: 44, borderRadius: 22, backgroundColor: "#292826" },
+  goldSlot: { width: 44, height: 44, borderRadius: 22, backgroundColor: "#303030" },
   goldSelected: {
     borderRadius: railHeight / 2,
-    backgroundColor: "#110F0B",
-    borderWidth: 1.5,
-    borderColor: "#E5B853",
+    backgroundColor: colors.bgDefault,
+    overflow: "hidden",
+    zIndex: 1,
   },
+  iconStrip: { position: "absolute", top: 0, bottom: 0 },
+  goldProfile: { zIndex: 2 },
   solid: {
     backgroundColor: colors.bgDefault,
     borderWidth: StyleSheet.hairlineWidth,
@@ -511,8 +538,8 @@ const s = StyleSheet.create({
     borderWidth: 1,
   },
   rail: { flex: 1, alignSelf: "stretch" },
-  indicator: { position: "absolute", top: 0, bottom: 0 },
-  selected: { borderRadius: (pillHeight - 2 * inset) / 2, backgroundColor: "rgba(0,0,0,0.065)" },
+  indicator: { position: "absolute" },
+  selected: { borderRadius: railHeight / 2, backgroundColor: "rgba(0,0,0,0.065)" },
   item: { flex: 1, minWidth: TOUCH_MIN, alignItems: "center", justifyContent: "center" },
   bell: {
     width: TOUCH_MIN,

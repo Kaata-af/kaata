@@ -1,9 +1,14 @@
 import { StyleSheet, Text, View } from "react-native";
-import { colors } from "../lib/colors";
+import { colors, goldBalance } from "../lib/colors";
 import { useIsRTL } from "../lib/direction";
 import { radius, typography } from "../lib/tokens";
 
-type Variant = "collect" | "pay" | "neutral" | "outline" | "gold";
+const palettes = {
+  collect: { bg: colors.collectBg, fg: colors.collectText },
+  pay: { bg: colors.payBg, fg: colors.payText },
+  neutral: { bg: colors.bgSubtle, fg: colors.textDefault },
+  outline: { bg: "transparent", fg: colors.textMuted },
+};
 
 // Tiny uppercase badge. Used to label direction (TO COLLECT / TO PAY) without
 // shouting from a balance number. The chip is the only place pastel color
@@ -13,7 +18,7 @@ type Variant = "collect" | "pay" | "neutral" | "outline" | "gold";
 // flex-end in RTL — because Yoga's automatic RTL handling is disabled
 // globally (see _layout.tsx) so logical alignSelf no longer follows the
 // active script direction on its own.
-export function Chip(props: { label: string; variant?: Variant }) {
+export function Chip(props: { label: string; variant?: keyof typeof palettes; gold?: boolean }) {
   const isRTL = useIsRTL();
   const variant = props.variant ?? "neutral";
   // `outline` is the lightest weight in the set: a hollow pill for a state
@@ -21,16 +26,7 @@ export function Chip(props: { label: string; variant?: Variant }) {
   // never ruled off). Deliberately monochrome — emerald/garnet are reserved
   // for direction (money toward you / away from you), and a zero balance has
   // no direction.
-  const palette =
-    variant === "collect"
-      ? { bg: colors.collectBg, fg: colors.collectText }
-      : variant === "pay"
-        ? { bg: colors.payBg, fg: colors.payText }
-        : variant === "gold"
-          ? { bg: colors.goldBg, fg: colors.textInverted }
-          : variant === "outline"
-            ? { bg: "transparent", fg: colors.textMuted }
-            : { bg: colors.bgSubtle, fg: colors.textDefault };
+  const palette = props.gold && variant !== "outline" ? goldBalance[variant] : palettes[variant];
 
   return (
     <View
