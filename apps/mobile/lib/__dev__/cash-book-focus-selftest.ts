@@ -54,6 +54,7 @@ async function checkFocus(cash: boolean) {
           ledgerChanged = listener;
         },
       },
+      "./inventory-access": { onInventoryAccessChanged: noSubscription },
       "./sync/scheduler": { syncActiveVaultNow: async () => "updated" },
       "./cash-book-store": { readCashBook: read },
       "./transaction-store": { readTransactions: read, TransactionAccessError },

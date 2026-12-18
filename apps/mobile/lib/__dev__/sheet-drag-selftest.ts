@@ -350,7 +350,7 @@ assert.equal(target.props.accessibilityLabel, "common.close");
 target.props.onPress();
 assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader close action");
 
-// Page sheets have their own native gesture root inside the Android dialog.
+// Custom sheet frames have their own gesture root inside the native modal.
 // Run the real pan callbacks and scroll wrappers, mocking just the native bridge.
 {
   const platform = { OS: "android" };
@@ -401,20 +401,23 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
     },
     "react-native-worklets": { scheduleOnRN: (run: () => void) => run() },
     "../lib/design-tokens": { SETTINGS_HEADER_HEIGHT: 52 },
-    "../lib/colors": { colors: {} },
-    "../lib/tokens": { radius: {}, TOUCH_MIN: 44 },
+    "../lib/colors": { colors: { bgDefault: "surface" } },
+    "../lib/tokens": { radius: { sheet: 18 }, TOUCH_MIN: 44 },
     "../lib/use-sheet-drag": module,
     "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
     "./SheetHandle": { SheetHandle: "Handle" },
   });
-  const open = (mode: string) => {
-    const owner = page.PageSheetFrame({ mode, close: () => closes++ });
-    assert.equal(panel.render(() => owner.type(owner.props)).type, "Root");
+  const open = (mode: string, fullScreen = false) => {
+    const owner = page.PageSheetFrame({ mode, fullScreen, close: () => closes++ });
+    const frame = owner.type === "Safe" ? owner.props.children : owner;
+    assert.equal(panel.render(() => frame.type(frame.props)).type, "Root");
     return find("Detector").gesture;
   };
   const position = () => find("Panel").style.at(-1)().transform[0].translateY;
   reducedMotion = false;
   const pan = open("dismissible");
+  assert.equal(flattenStyle(panel.tree.props.style).backgroundColor, "rgba(0,0,0,0.32)");
+  assert.equal(flattenStyle(find("Panel").style).marginTop, 34);
   assert.ok(pan.enabled && pan.activeOffsetY > 0 && pan.failOffsetY < 0);
   assert.equal(pan.maxPointers, 1);
   for (const wrap of [page.SheetScrollView, page.SheetFlatList]) {
@@ -470,9 +473,33 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
   assert.ok(find("Backdrop").disabled);
   find("Handle").onDismiss();
   assert.equal(closes, prior + 1);
+
+  for (const os of ["android", "ios"]) {
+    platform.OS = os;
+    const frame = page.PageSheetFrame({ mode: "dismissible", fullScreen: true });
+    if (os === "ios") assert.equal(frame.type, "Safe", "measure insets inside the iOS modal");
+    const gesture = open("dismissible", true);
+    assert.equal(flattenStyle(panel.tree.props.style).backgroundColor, "surface");
+    const panelStyle = flattenStyle(find("Panel").style);
+    assert.equal(panelStyle.marginTop, undefined, "the opaque editor fills the native window");
+    assert.equal(panelStyle.borderTopLeftRadius, undefined);
+    assert.ok(!nodes(panel.tree).some((n) => n.type === "Backdrop" || n.type === "Handle"));
+    find("ScrollTop").value.value = false;
+    gesture.onBegin({ handlerTag: 20, y: 70 });
+    gesture.onBegin({ handlerTag: 21, y: 90 });
+    assert.deepEqual(failed.splice(0), [21], "the safe inset and header are draggable");
+    const before: number = closes;
+    pull(gesture, 100);
+    assert.equal(closes, before + 1, "the clean editor closes on a downward pan");
+    pull(open("guarded", true), 100);
+    assert.equal(closes, before + 2, "a dirty editor requests confirmation");
+    assert.equal(position(), 0);
+    assert.equal(open("locked", true).enabled, false, "saving disables the pan");
+  }
   panel.unmount();
 
   const keyboardOffset = () => page.SheetKeyboardAvoidingView({}).props.keyboardVerticalOffset;
+  platform.OS = "android";
   assert.equal(keyboardOffset(), 0);
   platform.OS = "ios";
   assert.equal(page.PageSheetFrame({ mode: "dismissible" }).type, "Safe");

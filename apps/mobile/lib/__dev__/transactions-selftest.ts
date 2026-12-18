@@ -302,6 +302,14 @@ async function checkTransactionEditors() {
     "../lib/pro-copy": { proCopy: () => ({ metalRequired: "Gold" }) },
     "../lib/receipt-method": { isMetal: require("../receipt-method").isMetal },
     "../lib/cash-copy": require("../cash-copy"),
+    "../lib/entry-editor-styles": compileUI("../entry-editor-styles", {
+      "./colors": require("../colors"),
+      "./fonts": {
+        fonts: { monoBold: "mono-bold", sansRegular: "sans-regular" },
+        sansLineHeight: (_: number, height: number) => height,
+      },
+      "./tokens": { radius: { md: 12 } },
+    }),
     "../lib/tokens": { radius: {}, space: {}, TOUCH_MIN: 44, typography: {} },
     "../lib/transaction-copy": { transactionCopy },
     "../lib/transaction-view": require("../transaction-view"),
@@ -370,6 +378,7 @@ async function checkTransactionEditors() {
       enabled.some((code) => code !== postedCurrency),
     );
     assert.equal(one("Modal").sheet, "dismissible");
+    assert.equal(one("Modal").presentationStyle, options.cashEntry ? "fullScreen" : undefined);
     const radios = nodes(hooks.tree).filter((node) => node.props.accessibilityRole === "radio");
     assert.equal(radios.length, options.cashEntry ? 0 : 4);
     assert.equal(
@@ -384,6 +393,20 @@ async function checkTransactionEditors() {
       (n) => n.props.accessibilityState?.expanded === false,
     );
     if (options.cashEntry) {
+      const amountStyle = flattenStyle(fields[0].props.style);
+      assert.equal(amountStyle.fontSize, 28, "Cash uses the add-tally amount typography");
+      assert.equal(amountStyle.minHeight, 64);
+      assert.equal(flattenStyle(one("Scroll").contentContainerStyle).maxWidth, 640);
+      const saveButton = nodes(hooks.tree).find((n) => n.type === "Button")!;
+      assert.equal(saveButton.props.size, undefined, "Cash Save uses the standard unraised button");
+      assert.equal(saveButton.props.fullWidth, true);
+      const saveBar = nodes(hooks.tree).find(
+        (node) =>
+          node.type === "View" &&
+          Array.isArray(node.props.children) &&
+          node.props.children.includes(saveButton),
+      )!;
+      assert.equal(flattenStyle(saveBar.props.style).paddingTop, 10);
       assert.equal(datePicker, undefined, "Cash uses the date already selected in the cash book");
       assert.equal(fields[1].props.label, transactionCopy.en.cashItem);
       assert.equal(fields[1].props.value, "");
@@ -393,6 +416,7 @@ async function checkTransactionEditors() {
       }
       fields[1].props.onChangeText(item);
     } else {
+      assert.equal(one("Button").size, "hero");
       assert.ok(datePicker);
       assert.equal(fields[1].props.label, transactionCopy.en.category);
       if (options.original) {

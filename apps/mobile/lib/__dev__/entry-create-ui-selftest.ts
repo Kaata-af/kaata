@@ -22,6 +22,16 @@ const fontEdges = Object.fromEntries(
     }),
   ]),
 );
+const entryEditorEdges = Object.fromEntries(
+  (["android", "ios"] as const).map((os) => [
+    os,
+    compileUI("../entry-editor-styles", {
+      "./colors": require("../colors"),
+      "./fonts": fontEdges[os],
+      "./tokens": { radius: { md: 12 } },
+    }),
+  ]),
+);
 const directionEdges = (rtl: boolean) => ({
   ltrIsolate,
   useIsRTL: () => rtl,
@@ -351,6 +361,7 @@ function fixture({
         queuePendingToast: (...args: any[]) => queued.push(args),
       },
       "../../lib/colors": { colors: require("../colors").colors },
+      "../../lib/entry-editor-styles": entryEditorEdges[os],
       "../../lib/reduced-motion": {
         getReducedMotion: () => reducedMotion,
       },

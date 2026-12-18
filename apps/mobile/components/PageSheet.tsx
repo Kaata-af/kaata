@@ -53,23 +53,28 @@ const failGesture = GestureStateManager.fail;
 export function PageSheetFrame({
   mode,
   close,
+  fullScreen = false,
   children,
-}: PropsWithChildren<{ mode: SheetMode; close: () => void }>) {
-  // The iOS page sheet owns its rounded corners, insets and interactive pan.
-  if (Platform.OS === "ios") return <SafeAreaProvider>{children}</SafeAreaProvider>;
-  return (
-    <AndroidPanel mode={mode} close={close}>
+}: PropsWithChildren<{ mode: SheetMode; close: () => void; fullScreen?: boolean }>) {
+  const panel = (
+    <DraggablePanel mode={mode} close={close} fullScreen={fullScreen}>
       {children}
-    </AndroidPanel>
+    </DraggablePanel>
   );
+  if (Platform.OS !== "ios") return panel;
+  // The native iOS page sheet owns its drag. Full-screen editors need the
+  // same custom pan as Android and insets measured inside their native modal.
+  return <SafeAreaProvider>{fullScreen ? panel : children}</SafeAreaProvider>;
 }
 
-function AndroidPanel({
+function DraggablePanel({
   mode,
   close,
+  fullScreen,
   children,
-}: PropsWithChildren<{ mode: SheetMode; close: () => void }>) {
+}: PropsWithChildren<{ mode: SheetMode; close: () => void; fullScreen: boolean }>) {
   const insets = useSafeAreaInsets();
+  const headerHeight = fullScreen ? insets.top + SETTINGS_HEADER_HEIGHT : HEADER;
   const reduced = useSheetMotionPreference();
   const top = useSharedValue(true);
   const offset = useSharedValue(0);
@@ -79,8 +84,8 @@ function AndroidPanel({
     Keyboard.dismiss();
     close();
   };
-  // The dialog is a separate Android window. Observe the pan natively here
-  // before a child ScrollView can intercept the initial downward movement.
+  // The dialog is a separate native window. Observe the pan before a child
+  // ScrollView can intercept the initial downward movement.
   const pan = usePanGesture({
     enabled: !locked,
     activeOffsetY: 8,
@@ -91,7 +96,7 @@ function AndroidPanel({
     onBegin: ({ handlerTag, y }) => {
       "worklet";
       // Decide once per stroke. Reaching the top mid-scroll cannot dismiss it.
-      if (y > HEADER && !top.value) failGesture(handlerTag);
+      if (y > headerHeight && !top.value) failGesture(handlerTag);
     },
     onActivate: () => {
       "worklet";
@@ -115,16 +120,25 @@ function AndroidPanel({
   });
   const position = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
   return (
-    <GestureHandlerRootView style={styles.window}>
-      <Pressable
-        accessible={false}
-        style={StyleSheet.absoluteFill}
-        disabled={locked}
-        onPress={dismiss}
-      />
+    <GestureHandlerRootView style={[styles.window, fullScreen ? styles.opaque : styles.scrim]}>
+      {!fullScreen && (
+        <Pressable
+          accessible={false}
+          style={StyleSheet.absoluteFill}
+          disabled={locked}
+          onPress={dismiss}
+        />
+      )}
       <GestureDetector gesture={pan}>
-        <Animated.View style={[styles.panel, { marginTop: insets.top + 10 }, position]}>
-          <SheetHandle panHandlers={{}} onDismiss={dismiss} />
+        <Animated.View
+          style={[
+            styles.panel,
+            !fullScreen && styles.raised,
+            !fullScreen && { marginTop: insets.top + 10 },
+            position,
+          ]}
+        >
+          {!fullScreen && <SheetHandle panHandlers={{}} onDismiss={dismiss} />}
           <ScrollTop.Provider value={top}>{children}</ScrollTop.Provider>
         </Animated.View>
       </GestureDetector>
@@ -173,12 +187,16 @@ export function SheetKeyboardAvoidingView(props: ComponentProps<typeof KeyboardA
 }
 
 const styles = StyleSheet.create({
-  window: { flex: 1, backgroundColor: "rgba(0,0,0,0.32)" },
+  window: { flex: 1 },
+  opaque: { backgroundColor: colors.bgDefault },
+  scrim: { backgroundColor: "rgba(0,0,0,0.32)" },
   panel: {
     flex: 1,
     minHeight: 0,
     overflow: "hidden",
     backgroundColor: colors.bgDefault,
+  },
+  raised: {
     borderTopLeftRadius: radius.sheet,
     borderTopRightRadius: radius.sheet,
   },

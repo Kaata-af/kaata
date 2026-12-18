@@ -182,6 +182,52 @@ for (const platform of ["ios", "android"]) {
   f.hooks.unmount();
 }
 
+for (const platform of ["ios", "android"]) {
+  const f = iosFixture(false, platform);
+  let closes = 0;
+  const show = (sheet: string) =>
+    f.render({
+      visible: true,
+      sheet,
+      presentationStyle: "fullScreen",
+      children: child,
+      onRequestClose: () => closes++,
+    });
+  const clean = show("dismissible");
+  assert.equal(clean.props.children.props.fullScreen, true);
+  assert.equal(clean.props.children.props.children, child);
+  if (platform === "ios") {
+    assert.equal(clean.props.presentationStyle, "fullScreen");
+    assert.equal(clean.props.transparent, false);
+    assert.equal(clean.props.allowSwipeDismissal, false, "the custom pan owns dismissal");
+  } else {
+    assert.equal(clean.props.presentationStyle, "overFullScreen");
+    assert.equal(
+      clean.props.transparent,
+      true,
+      "the Android window must not dim behind the editor",
+    );
+    assert.equal(clean.props.statusBarTranslucent, true);
+    assert.equal(clean.props.navigationBarTranslucent, true);
+  }
+  clean.props.children.props.close();
+  assert.equal(closes, 1);
+  const dirty = show("guarded");
+  dirty.props.children.props.close();
+  assert.equal(closes, 2, "a dirty editor still routes the pan to its draft guard");
+  const busy = show("locked");
+  busy.props.onRequestClose({});
+  dirty.props.children.props.close();
+  assert.equal(closes, 2, "a locked editor rejects native and stale gesture dismissals");
+  f.setBlocked(true);
+  assert.equal(show("dismissible").props.children, null, "full-screen forms honor App Lock");
+  f.setBlocked(false);
+  assert.equal(show("dismissible").props.children.props.children, child);
+  const plain = f.render({ visible: true, presentationStyle: "fullScreen", children: child });
+  assert.equal(plain.props.children, child, "full-screen modals only become sheets if requested");
+  f.hooks.unmount();
+}
+
 // A held iOS sheet never dismisses/re-presents across a quick background/auth
 // cycle. UIKit can otherwise reject the second presentation mid-dismissal.
 {

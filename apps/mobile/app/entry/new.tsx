@@ -54,6 +54,7 @@ import { ScreenLoading } from "../../components/ScreenLoading";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { queuePendingToast, useToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
+import { entryEditorStyles } from "../../lib/entry-editor-styles";
 import {
   applyForUnchangedLocalSession,
   captureCurrentSession,
@@ -1912,20 +1913,10 @@ const styles = StyleSheet.create({
   form: { flex: 1 },
   dock: { flexShrink: 0, backgroundColor: colors.bgDefault },
   dockOverlay: { position: "absolute", bottom: 0, left: 0, right: 0 },
-  saveBar: {
-    width: "100%",
-    maxWidth: 640,
-    alignSelf: "center",
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 10,
-    borderTopWidth: 1,
-    borderColor: colors.borderSubtle,
-    gap: 8,
-  },
+  saveBar: entryEditorStyles.saveBar,
   // Intrinsic height is essential: stretching this to the viewport would
   // turn iOS's native keyboard inset into a long, empty scrollable tail.
-  body: { width: "100%", maxWidth: 640, alignSelf: "center", padding: 16, gap: 16 },
+  body: entryEditorStyles.body,
   context: { gap: 4 },
   contextLabel: {
     fontSize: 11,
@@ -2024,33 +2015,8 @@ const styles = StyleSheet.create({
     color: colors.textSubtle,
   },
   errorText: { color: colors.danger },
-  noteInput: {
-    borderWidth: 1,
-    borderColor: colors.borderDefault,
-    borderRadius: radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 16,
-    lineHeight: sansLineHeight(16, 23),
-    textAlignVertical: "top",
-    overflow: "hidden",
-    fontFamily: fonts.sansRegular,
-    color: colors.textEmphasis,
-    backgroundColor: colors.bgDefault,
-  },
-  amountInput: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 64,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    fontSize: 28,
-    fontFamily: fonts.monoBold,
-    color: colors.textEmphasis,
-    backgroundColor: colors.bgDefault,
-    textAlign: "left",
-    writingDirection: "ltr",
-  },
+  noteInput: entryEditorStyles.note,
+  amountInput: { ...entryEditorStyles.amount, flex: 1, minWidth: 0 },
   // Mirrors FormField's error treatment so inline errors look the same
   // whether a screen uses the shared component or a custom input.
   inputError: {

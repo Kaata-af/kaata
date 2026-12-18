@@ -18,6 +18,7 @@ const blockedNow = () => getAppLockPrivacy() || getAndroidCaptureBlocked();
  * rapidly dismissing/re-presenting UIKit controllers can lose the sheet. */
 export function ProtectedModal(props: Props) {
   const { sheet, ...nativeProps } = props;
+  const fullScreen = !!sheet && props.presentationStyle === "fullScreen";
   const captureBlocked = useAndroidCaptureBlocked();
   const blocked = useAppLockPrivacy() || captureBlocked;
   const requestedVisible = props.visible !== false;
@@ -100,12 +101,27 @@ export function ProtectedModal(props: Props) {
   // attempted swipe when dismissal is guarded. Never let it discard a draft.
   const sheetPresentation = !sheet
     ? undefined
-    : ios
-      ? {
-          presentationStyle: "pageSheet" as const,
-          allowSwipeDismissal: !blocked && sheet === "dismissible",
-        }
-      : { transparent: true, statusBarTranslucent: true };
+    : fullScreen
+      ? ios
+        ? {
+            presentationStyle: "fullScreen" as const,
+            transparent: false,
+            allowSwipeDismissal: false,
+          }
+        : {
+            // Android's nontransparent RN modal adds native window dimming.
+            // The custom editor frame provides the opaque surface instead.
+            presentationStyle: "overFullScreen" as const,
+            transparent: true,
+            statusBarTranslucent: true,
+            navigationBarTranslucent: true,
+          }
+      : ios
+        ? {
+            presentationStyle: "pageSheet" as const,
+            allowSwipeDismissal: !blocked && sheet === "dismissible",
+          }
+        : { transparent: true, statusBarTranslucent: true };
   return (
     <NativeModal
       {...nativeProps}
@@ -143,7 +159,7 @@ export function ProtectedModal(props: Props) {
       }}
     >
       {blocked ? null : sheet ? (
-        <PageSheetFrame mode={sheet} close={requestSheetClose}>
+        <PageSheetFrame mode={sheet} close={requestSheetClose} fullScreen={fullScreen}>
           {props.children}
         </PageSheetFrame>
       ) : (

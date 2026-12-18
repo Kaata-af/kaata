@@ -11,6 +11,7 @@ import { fromMinorUnits, parseAmountInput, toMinorUnits } from "../lib/money";
 import { proCopy } from "../lib/pro-copy";
 import { isMetal } from "../lib/receipt-method";
 import { cashCopy } from "../lib/cash-copy";
+import { entryEditorStyles } from "../lib/entry-editor-styles";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import type { BookTransaction, TransactionInput, useTransactions } from "../lib/transactions";
@@ -64,7 +65,7 @@ export function TransactionEditor(props: {
   enabled: readonly string[];
   close: (saved?: TransactionInput) => void;
 }) {
-  const { book, original, enabled, close } = props;
+  const { book, original, cashEntry, enabled, close } = props;
   const copy = transactionCopy[getLocale()];
   const cash = cashCopy[getLocale()];
   const rtl = useIsRTL(),
@@ -76,11 +77,11 @@ export function TransactionEditor(props: {
   // never retarget this editor to a newer revision without the user's consent.
   const [start] = useState(() => ({
     currency: original?.currency ?? props.currency,
-    date: original?.date ?? props.cashEntry?.date ?? transactionDay(Date.now()),
+    date: original?.date ?? cashEntry?.date ?? transactionDay(Date.now()),
     amount: original ? String(fromMinorUnits(original.amount_minor)) : "",
     category: original?.category ?? "",
     note: original?.note ?? "",
-    kind: original?.kind ?? props.cashEntry?.kind ?? "sale",
+    kind: original?.kind ?? cashEntry?.kind ?? "sale",
   }));
   const [amount, setAmount] = useState(start.amount);
   const [kind, setKind] = useState<Kind>(start.kind);
@@ -112,7 +113,7 @@ export function TransactionEditor(props: {
   const locked =
     lockedMetal || (lockedStock && (kind !== start.kind || currency !== start.currency));
   const deletable = original && book.canDelete && !removed && !lockedStock;
-  const title = props.cashEntry
+  const title = cashEntry
     ? isIncome(kind)
       ? cash.cashIn
       : cash.cashOut
@@ -132,7 +133,7 @@ export function TransactionEditor(props: {
   const choices =
     original && !enabled.includes(original.currency) ? [original.currency, ...enabled] : enabled;
   const suggestions = useMemo(() => {
-    if (props.cashEntry) return [];
+    if (cashEntry) return [];
     const list = new Set<string>();
     for (const row of book.rows) {
       if (row.bill || row.deleted || !row.category || row.kind !== kind) continue;
@@ -145,7 +146,7 @@ export function TransactionEditor(props: {
       if (list.size === 4) break;
     }
     return [...list];
-  }, [book.rows, kind, category, props.cashEntry]);
+  }, [book.rows, kind, category, cashEntry]);
 
   // Keep the action and its copy stable through the dialog's exit animation.
   const ask = (action: Action) => {
@@ -177,7 +178,7 @@ export function TransactionEditor(props: {
           return;
         }
         if (Array.from(category.trim()).length > 60 || Array.from(note.trim()).length > 500) {
-          setError(props.cashEntry ? copy.cashTextLimit : copy.textLimit);
+          setError(cashEntry ? copy.cashTextLimit : copy.textLimit);
           return;
         }
         if (!choices.includes(currency)) {
@@ -217,17 +218,27 @@ export function TransactionEditor(props: {
   return (
     <ProtectedModal
       sheet={busy || confirmOpen ? "locked" : dirty ? "guarded" : "dismissible"}
+      presentationStyle={cashEntry ? "fullScreen" : undefined}
       visible
       animationType={reduced ? "none" : "slide"}
       onRequestClose={dismiss}
     >
       <SheetSurface fullScreen style={s.page}>
-        <ScreenHeader title={title} onBack={dismiss} isRTL={rtl} backDisabled={busy} />
+        <ScreenHeader
+          title={title}
+          onBack={dismiss}
+          isRTL={rtl}
+          backDisabled={busy}
+          backLabel={cashEntry ? t("common.cancel") : undefined}
+        />
         <SheetKeyboardAvoidingView
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
+          <SheetScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={cashEntry ? s.cashForm : s.form}
+          >
             {review && (
               <View style={s.callout}>
                 <Text style={[s.title, dir]}>
@@ -265,7 +276,7 @@ export function TransactionEditor(props: {
               )
             ) : (
               <>
-                {!props.cashEntry && (
+                {!cashEntry && (
                   <View style={s.kinds}>
                     {(
                       [
@@ -318,7 +329,7 @@ export function TransactionEditor(props: {
                   </View>
                 )}
 
-                {props.cashEntry && day !== transactionDay(Date.now()) && (
+                {cashEntry && day !== transactionDay(Date.now()) && (
                   <Text style={[s.hint, dir]}>{formatDate(transactionTime(day))}</Text>
                 )}
                 <View style={[s.fields, rowDir(rtl)]}>
@@ -334,7 +345,7 @@ export function TransactionEditor(props: {
                         setError("");
                       }}
                       maxLength={24}
-                      style={[s.amount, LTR_INPUT]}
+                      style={[cashEntry ? s.cashAmount : s.amount, LTR_INPUT]}
                     />
                   </View>
                   {hasCurrencyChoice(currency, choices) && (
@@ -356,7 +367,7 @@ export function TransactionEditor(props: {
                   currency !== start.currency &&
                   !!amount && <Text style={[s.hint, dir]}>{t("entry.currency.editHint")}</Text>
                 )}
-                {!props.cashEntry && (
+                {!cashEntry && (
                   <StockPicker
                     selection={stock}
                     amount={amount}
@@ -368,7 +379,7 @@ export function TransactionEditor(props: {
                   />
                 )}
                 {lockedMetal && <Text style={[s.hint, dir]}>{proCopy().metalRequired}</Text>}
-                {!props.cashEntry && (
+                {!cashEntry && (
                   <View style={s.date}>
                     <Text style={[s.label, dir]}>{copy.date}</Text>
                     <Pressable
@@ -405,12 +416,12 @@ export function TransactionEditor(props: {
                   </View>
                 )}
                 <FormField
-                  label={props.cashEntry ? copy.cashItem : copy.category}
+                  label={cashEntry ? copy.cashItem : copy.category}
                   value={category}
                   editable={!busy}
                   maxLength={120}
                   onChangeText={setCategory}
-                  placeholder={props.cashEntry ? undefined : copy.categoryHint}
+                  placeholder={cashEntry ? undefined : copy.categoryHint}
                 />
                 {suggestions.length > 0 && (
                   <View style={[s.suggestions, rowDir(rtl)]}>
@@ -436,7 +447,7 @@ export function TransactionEditor(props: {
                   maxLength={1000}
                   multiline
                   onChangeText={setNote}
-                  style={s.note}
+                  style={cashEntry ? s.cashNote : s.note}
                 />
               </>
             )}
@@ -453,7 +464,7 @@ export function TransactionEditor(props: {
             )}
           </SheetScrollView>
           {(editable || !!error) && (
-            <View style={s.actions}>
+            <View style={cashEntry ? entryEditorStyles.saveBar : s.actions}>
               {!!error && (
                 <Text accessibilityLiveRegion="polite" style={[s.red, dir]}>
                   {error}
@@ -469,7 +480,7 @@ export function TransactionEditor(props: {
                   }
                   loading={busy}
                   label={original ? t("entry.saveChanges") : t("entry.save")}
-                  size="hero"
+                  size={cashEntry ? undefined : "hero"}
                   fullWidth
                   onPress={() => {
                     Keyboard.dismiss();
@@ -528,6 +539,8 @@ export function TransactionEditor(props: {
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
   form: { padding: space.lg },
+  // FormField supplies the gap between fields in this editor.
+  cashForm: { ...entryEditorStyles.body, gap: 0 },
   grow: { flex: 1 },
   callout: {
     padding: space.md,
@@ -561,6 +574,8 @@ const s = StyleSheet.create({
   },
   choiceLabel: { ...typography.label, flexShrink: 1, textAlign: "center" },
   amount: { ...typography.numRow },
+  cashAmount: { ...entryEditorStyles.amount, borderRadius: radius.md },
+  cashNote: { ...entryEditorStyles.note, minHeight: 84 },
   note: { minHeight: 84, paddingVertical: space.md, textAlignVertical: "top" },
   hint: { ...typography.bodySm, color: colors.textSubtle, marginBottom: space.md },
   title: { ...typography.label, color: colors.textEmphasis },
