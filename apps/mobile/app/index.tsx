@@ -61,7 +61,7 @@ import {
 } from "../components/HomeTabBar";
 import { DashboardPage } from "./summary";
 import { BooksPage } from "../components/BooksPage";
-import { CustomerSearchButton, FLOATING_ADD_CLEARANCE } from "../components/NewBillButton";
+import { FloatingAddButton, FLOATING_ADD_CLEARANCE } from "../components/NewBillButton";
 import { AllKaataResults, SearchScope } from "../components/AllKaataResults";
 import type { AllKaataSearchResult } from "../lib/all-kaata-search";
 import {
@@ -3192,11 +3192,11 @@ export default function HomeScreen() {
             )}
           </BlurTargetView>
           {showFind && (
-            <CustomerSearchButton
+            <FloatingAddButton
               testID="home-find-add"
               label={canCreate ? t("home.findAdd") : labels.search}
               accessibilityLabel={canCreate ? t("home.findAdd.accessibility") : labels.search}
-              canAdd={canCreate}
+              iconName={canCreate ? "add" : "search-outline"}
               onPress={() => selectTab("search")}
               bottomClearance={tabBarHeight}
             />

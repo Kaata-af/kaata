@@ -756,7 +756,7 @@ const drafts = compile("../person-draft", {
   "./digits": { toAsciiDigits },
 });
 libMocks["person-draft"] = drafts;
-const { CustomerSearchButton } = compile("../../components/NewBillButton", {
+const { FloatingAddButton } = compile("../../components/NewBillButton", {
   ...sharedMocks,
   "../lib/bill-book-copy": {},
   "../lib/colors": libMocks.colors,
@@ -765,8 +765,7 @@ const { CustomerSearchButton } = compile("../../components/NewBillButton", {
   "../lib/i18n": libMocks.i18n,
   "../lib/tokens": {
     ...tokens,
-    radius: { ...tokens.radius, lg: 16 },
-    space: { sm: 8, md: 12, lg: 16 },
+    space: { sm: 8, md: 12, lg: 16, xl: 20 },
     lift: {},
   },
 });
@@ -807,7 +806,7 @@ const componentMocks: Record<string, any> = {
   NewBillButton: {
     NEW_BILL_CLEARANCE: 64,
     FLOATING_ADD_CLEARANCE: 64,
-    CustomerSearchButton: "CustomerSearchButton",
+    FloatingAddButton: "FloatingAddButton",
   },
   PersonRow: { PersonRow: "PersonRow" },
   HomeBalanceSummary: { HomeBalanceSummary: "HomeBalanceSummary" },
@@ -1370,7 +1369,7 @@ async function main() {
     assert.equal(nodes(tree).filter((node) => node.type === "ToastHost").length, 1);
     const host = [list.props.children].flat().filter(Boolean).at(-1);
     assert.equal(host.type, "ToastHost", "Messages sit above the tabs or the Search field");
-    const findButton = find("CustomerSearchButton");
+    const findButton = find("FloatingAddButton");
     const barHeight = 60 + (platform === "android" ? dockInset + 14 : Math.max(14, dockInset));
     if (findButton) {
       assert.equal(findButton.props.testID, "home-find-add");
@@ -1586,7 +1585,7 @@ async function main() {
         find("HomeTabBar")!.props.onSelect("home");
         settleHomeCommit();
       }
-      const action = find("CustomerSearchButton");
+      const action = find("FloatingAddButton");
       assert.ok(action, "The floating action opens inline search");
       assert.equal(action.props.testID, "home-find-add");
       action.props.onPress();
@@ -3607,9 +3606,9 @@ async function main() {
   await flush();
   goTo("dashboard");
   assert.equal(find("DashboardPage")!.props.embedded, true);
-  assert.equal(find("CustomerSearchButton"), undefined);
+  assert.equal(find("FloatingAddButton"), undefined);
   goTo("home");
-  assert.ok(find("CustomerSearchButton"));
+  assert.ok(find("FloatingAddButton"));
   assert.ok(find("HomeBalanceSummary"));
   for (const [nextWidth, nextScale, nextRtl] of [
     [393, 1, false],
@@ -3664,31 +3663,23 @@ async function main() {
         assert.equal(homePages().length, 1);
         expectBottomDock();
         assert.equal(homeInput(), undefined, "Home opens one inline query field on demand");
-        const launcher = find("CustomerSearchButton")!;
+        const launcher = find("FloatingAddButton")!;
         const canAdd = nextRole !== "viewer";
-        assert.equal(launcher.props.canAdd, canAdd);
+        const rendered = FloatingAddButton(launcher.props);
         assert.equal(
-          launcher.props.accessibilityLabel,
+          rendered.props.accessibilityLabel,
           canAdd ? "home.findAdd.accessibility" : launcher.props.label,
         );
-        const rendered = CustomerSearchButton(launcher.props);
         const controls = nodes(rendered);
         assert.equal(controls.filter((node) => node.type === "Pressable").length, 1);
-        assert.ok(
-          controls.some((node) => node.type === "Icon" && node.props.name === "search-outline"),
-        );
-        assert.equal(
-          flattenStyle(rendered.props.style({ pressed: false })).flexDirection,
-          nextRtl ? "row-reverse" : "row",
-        );
-        const tile = controls.find((node) => node.props.accessibilityElementsHidden === true);
-        assert.equal(!!tile, canAdd, "Only people who can add see the rounded-square tile");
-        if (tile) {
-          const style = flattenStyle(tile.props.style);
-          assert.equal(style.width, style.height);
-          assert.ok(style.borderRadius > 0 && style.borderRadius < style.width / 2);
-          assert.equal(launcher.props.label, "home.findAdd");
-        }
+        const icon = controls.find((node) => node.type === "Icon")!;
+        assert.equal(icon.props.name, canAdd ? "add" : "search-outline");
+        assert.equal(icon.props.color, colors.textInverted);
+        const style = flattenStyle(rendered.props.style({ pressed: false }));
+        assert.equal(style.backgroundColor, colors.actionPrimary);
+        assert.equal(style.borderRadius, tokens.radius.pill);
+        assert.equal(style.flexDirection, nextRtl ? "row-reverse" : "row");
+        if (canAdd) assert.equal(launcher.props.label, "home.findAdd");
         assert.equal(byLabel("personAdd.new"), undefined);
         assert.equal(byLabel("customers.listOptions"), undefined);
         goTo("search");
