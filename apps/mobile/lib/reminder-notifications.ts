@@ -97,17 +97,19 @@ export async function reminderNotificationStatus(): Promise<"granted" | "denied"
     : "denied";
 }
 
-export async function notificationPermissionDetails(): Promise<
-  "granted" | "denied" | "notAsked" | "unavailable"
-> {
+export async function notificationPermissionDetails(
+  channel?: string,
+): Promise<"granted" | "denied" | "notAsked" | "unavailable"> {
   const n = await native();
   if (!n) return "unavailable";
   const permission = await n.getPermissionsAsync();
-  return permission.granted || permission.ios?.status === n.IosAuthorizationStatus.PROVISIONAL
-    ? "granted"
-    : permission.canAskAgain
-      ? "notAsked"
-      : "denied";
+  if (!permission.granted && permission.ios?.status !== n.IosAuthorizationStatus.PROVISIONAL)
+    return permission.canAskAgain ? "notAsked" : "denied";
+  if (Platform.OS === "android" && channel) {
+    const delivery = await n.getNotificationChannelAsync(channel);
+    if (delivery?.importance === n.AndroidImportance.NONE) return "denied";
+  }
+  return "granted";
 }
 
 /** Only our prefixed requests are touched. Editing, deletion, account changes,

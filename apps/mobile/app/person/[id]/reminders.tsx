@@ -254,13 +254,13 @@ export default function PersonRemindersScreen() {
                 }}
               />
             ) : null}
-            <ReminderPermissionNotice isRTL={rtl} />
             {selectedTab ? (
               activeLink ? (
                 <SharedDueReminder
                   key={`${binding}:${activeLink.tab_id}`}
                   link={activeLink}
                   links={links}
+                  personId={params.id}
                   initialEntryId={params.dueTabId === selectedTab ? params.dueEntryId : undefined}
                   busy={busy}
                   setBusy={setSharedBusy}
@@ -274,6 +274,7 @@ export default function PersonRemindersScreen() {
               )
             ) : (
               <>
+                <ReminderPermissionNotice isRTL={rtl} />
                 <Text style={[styles.hint, textDir(rtl)]}>{t("reminders.personal")}</Text>
                 {editor ? (
                   <ReminderEditor

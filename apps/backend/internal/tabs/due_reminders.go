@@ -28,6 +28,10 @@ type dueReminderState struct {
 	CanSet           bool         `json:"can_set"`
 	CanCancel        bool         `json:"can_cancel"`
 	SuggestedEntryID string       `json:"suggested_entry_id,omitempty"`
+	OfferEntryID     *string      `json:"offer_entry_id"`
+	OfferChapterSeq  int64        `json:"offer_chapter_seq"`
+	YourPushReady    *bool        `json:"your_push_ready,omitempty"`
+	OtherPushReady   *bool        `json:"other_push_ready,omitempty"`
 }
 
 type dueChange struct {
@@ -79,6 +83,9 @@ func (h *Handler) DueReminder(w http.ResponseWriter, r *http.Request) {
 
 type outstandingBalance struct {
 	SuggestedEntryID string
+	FirstEntryID     string
+	FirstEntryAuthor string
+	ChapterSeq       int64
 	EntryStatus      string
 	Current          *dueReminder
 	Paused           bool
@@ -97,13 +104,15 @@ func (b outstandingBalance) deliverable() bool {
 func outstanding(ctx context.Context, q querier, tabID, entryID string) (outstandingBalance, error) {
 	var result outstandingBalance
 	var active dueReminder
-	err := q.QueryRow(ctx, `WITH amounts AS (
-		SELECT id, seq, kind, status, removal_state, direction,
+	err := q.QueryRow(ctx, `WITH chapter AS (
+		SELECT COALESCE(MAX(through_seq),0) AS through_seq FROM tab_settlements WHERE tab_id=$1::uuid
+	), amounts AS (
+		SELECT id, seq, kind, status, removal_state, direction, author_account_id,
 			CASE WHEN direction='a_to_b' THEN amount_minor ELSE -amount_minor END AS amount
 		FROM tab_entries
 		WHERE tab_id=$1::uuid AND kind<>'void' AND voided_by_entry_id IS NULL
 		  AND status IN ('pending','accepted','recorded')
-		  AND seq>COALESCE((SELECT MAX(through_seq) FROM tab_settlements WHERE tab_id=$1::uuid),0)
+		  AND seq>(SELECT through_seq FROM chapter)
 	), balances AS (
 		SELECT *, SUM(amount) OVER w AS projected,
 			SUM(CASE WHEN status='pending' THEN 0 ELSE amount END) OVER w AS confirmed
@@ -124,19 +133,26 @@ func outstanding(ctx context.Context, q querier, tabID, entryID string) (outstan
 			(direction='b_to_a' AND confirmed_high<0))
 	), eligible AS (
 		SELECT * FROM open_entries WHERE ready
+	), chapter_first AS (
+		SELECT id, author_account_id FROM amounts WHERE kind='entry' ORDER BY seq LIMIT 1
 	)
 	SELECT COALESCE((SELECT id::text FROM eligible ORDER BY seq DESC LIMIT 1),''),
+		COALESCE(first_eligible.id::text,''), COALESCE(chapter_first.author_account_id::text,''), chapter.through_seq,
 		COALESCE((SELECT status FROM eligible WHERE id=NULLIF($2,'')::uuid),''),
 		COALESCE(current_entry.id::text,''), COALESCE(d.due_at_ms,0), current_entry.ready IS FALSE,
-		EXISTS(SELECT 1 FROM tab_notifications n WHERE n.tab_id=t.id AND n.event_kind='shared_due'
-		  AND n.created_at>NOW()-INTERVAL '24 hours')
-	FROM tabs t
+		EXISTS(SELECT 1 FROM tab_notifications n JOIN tab_entries sent ON sent.id=n.entry_id AND sent.tab_id=n.tab_id
+		  WHERE n.tab_id=t.id AND n.event_kind='shared_due' AND n.created_at>NOW()-INTERVAL '24 hours'
+		  AND sent.seq>chapter.through_seq)
+	FROM tabs t CROSS JOIN chapter
+	LEFT JOIN chapter_first ON TRUE
+	LEFT JOIN eligible first_eligible ON first_eligible.id=chapter_first.id
 	LEFT JOIN tab_due_reminders d ON d.tab_id=t.id
 	LEFT JOIN open_entries current_entry ON current_entry.id=d.entry_id
 	WHERE t.id=$1::uuid AND t.closed_at IS NULL
 	AND (SELECT COUNT(*) FROM tab_parties p JOIN accounts a ON a.id=p.account_id
 	     WHERE p.tab_id=t.id AND p.joined_at IS NOT NULL AND a.pending_delete_at IS NULL)=2`,
-		tabID, entryID).Scan(&result.SuggestedEntryID, &result.EntryStatus, &active.EntryID, &active.DueAtMS, &result.Paused, &result.RecentlySent)
+		tabID, entryID).Scan(&result.SuggestedEntryID, &result.FirstEntryID, &result.FirstEntryAuthor, &result.ChapterSeq,
+		&result.EntryStatus, &active.EntryID, &active.DueAtMS, &result.Paused, &result.RecentlySent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return outstandingBalance{}, nil
 	}
@@ -201,6 +217,7 @@ func (s *Service) dueReminder(ctx context.Context, p Party, change *dueChange) (
 	state.CanSet = p.allowsAction(rankClerk, rolepolicy.EntryCreate) && tallyWriterAllowed(tab.RecordingMode, p.Role) &&
 		balance.SuggestedEntryID != "" && !balance.RecentlySent && !balance.Paused
 	state.SuggestedEntryID = balance.SuggestedEntryID
+	state.OfferChapterSeq = balance.ChapterSeq
 	state.Reminder = balance.Current
 	if change != nil {
 		var currentTime int64
@@ -234,5 +251,53 @@ func (s *Service) dueReminder(ctx context.Context, p Party, change *dueChange) (
 	// Participants with clerk rank or higher can stop an existing reminder,
 	// including a recipient who cannot schedule reminders for this tally.
 	state.CanCancel = state.Reminder != nil && p.allows(rankClerk)
+	if change == nil && state.CanSet && state.Reminder == nil &&
+		balance.FirstEntryID != "" && balance.FirstEntryAuthor == p.ActorAccountID {
+		state.OfferEntryID = &balance.FirstEntryID
+	}
+	if s.push != nil && (state.CanSet || state.Reminder != nil) {
+		yours, other, err := dueReminderPushReadiness(ctx, tx, p)
+		if err != nil {
+			return state, err
+		}
+		state.YourPushReady, state.OtherPushReady = &yours, &other
+	}
 	return state, tx.Commit(ctx)
+}
+
+// This reports whether either account has a recent authenticated registration
+// for these alerts. The OS and quiet hours still govern delivery on each device.
+func dueReminderPushReadiness(ctx context.Context, q querier, p Party) (yours, other bool, err error) {
+	rows, err := q.Query(ctx, `SELECT s.role=$2, s.preferences
+		FROM tab_push_subscriptions s JOIN tab_parties recipient ON recipient.tab_id=s.tab_id AND recipient.role=s.role
+		WHERE s.tab_id=$1::uuid AND s.renewed_at>NOW()-INTERVAL '30 days'
+		AND s.preferences IS NOT NULL AND recipient.joined_at IS NOT NULL
+		AND (CASE WHEN s.role=$2 THEN s.account_id=$3::uuid ELSE s.account_id=recipient.account_id END)
+		AND NOT vault_limited(recipient.vault_id,s.account_id)
+		AND EXISTS(SELECT 1 FROM auth_credentials ac WHERE ac.install_id=s.install_id AND ac.account_id=s.account_id AND ac.revoked_at IS NULL)
+		AND NOT EXISTS(SELECT 1 FROM vault_members m WHERE m.vault_id=recipient.vault_id
+		  AND m.account_id=s.account_id AND m.revoked_at IS NOT NULL
+		  AND NOT EXISTS(SELECT 1 FROM vault_members active WHERE active.vault_id=m.vault_id
+		    AND active.account_id=s.account_id AND active.accepted_at IS NOT NULL AND active.revoked_at IS NULL))`, p.TabID, p.Role, p.ActorAccountID)
+	if err != nil {
+		return false, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var own bool
+		var raw []byte
+		if err := rows.Scan(&own, &raw); err != nil {
+			return false, false, err
+		}
+		prefs, err := decodeNotificationPreferences(raw)
+		if err != nil || !prefs.Enabled || !prefs.Reminders {
+			continue
+		}
+		if own {
+			yours = true
+		} else {
+			other = true
+		}
+	}
+	return yours, other, rows.Err()
 }

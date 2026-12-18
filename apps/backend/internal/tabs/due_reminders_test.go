@@ -51,8 +51,12 @@ func TestSharedDueHTTPOptInAndConcurrentEdits(t *testing.T) {
 		t.Fatalf("anonymous read = %d", res.status)
 	}
 	got := f.do(t, "GET", path, owner, nil).json(t)
-	if got["reminder"] != nil || got["can_set"] != true || got["suggested_entry_id"] != entry.ID {
+	if got["reminder"] != nil || got["can_set"] != true || got["suggested_entry_id"] != entry.ID ||
+		got["offer_entry_id"] != entry.ID || got["offer_chapter_seq"] != float64(0) {
 		t.Fatalf("first entry should be an unscheduled suggestion: %+v", got)
+	}
+	if got := f.do(t, "GET", path, customer, nil).json(t); got["offer_entry_id"] != nil || got["can_set"] != true {
+		t.Fatalf("the recipient can schedule manually: %+v", got)
 	}
 	put := func(session, entryID string, due int64, expected any, want int) {
 		t.Helper()
@@ -93,6 +97,87 @@ func TestSharedDueHTTPOptInAndConcurrentEdits(t *testing.T) {
 	}
 	if state, err := f.svc.dueReminder(t.Context(), b, nil); err != nil || state.Reminder != nil {
 		t.Fatalf("cancellation not visible: %+v %v", state, err)
+	}
+}
+
+func TestSharedDueOfferAfterReviewedClear(t *testing.T) {
+	f := newTabFixture(t)
+	ctx := t.Context()
+	a, b := settlementParties(t, f)
+	first := f.append(t, a, "a_to_b", "30", 1).Entry
+	if _, err := f.svc.Accept(ctx, b, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	scheduleForTest(t, f, a, first.ID)
+	dispatchForTest(t, f, a.TabID, 2)
+
+	payment := f.append(t, b, "b_to_a", "30", 2).Entry
+	if _, err := f.svc.Accept(ctx, a, payment.ID); err != nil {
+		t.Fatal(err)
+	}
+	clear, err := f.svc.Settle(ctx, a, SettleInput{ID: uuid.NewString(), ExpectedRev: currentSettlementRev(t, f, a)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newEntry := f.append(t, b, "b_to_a", "12", 3).Entry
+	later := f.append(t, a, "b_to_a", "4", 4).Entry
+	state, err := f.svc.dueReminder(ctx, b, nil)
+	if err != nil || !state.CanSet || state.Reminder != nil || state.OfferEntryID == nil ||
+		*state.OfferEntryID != newEntry.ID || state.OfferChapterSeq != clear.Settlement.ThroughSeq ||
+		state.SuggestedEntryID != later.ID {
+		t.Fatalf("new chapter offer and manual target = %+v, %v", state, err)
+	}
+	if _, err := f.svc.dueReminder(ctx, a, &dueChange{Set: &dueReminder{
+		EntryID: first.ID, DueAtMS: time.Now().Add(time.Hour).UnixMilli(),
+	}}); !errors.Is(err, errDueReminderChanged) {
+		t.Fatalf("old chapter schedule = %v", err)
+	}
+
+	if _, err := f.svc.Accept(ctx, a, newEntry.ID); err != nil {
+		t.Fatal(err)
+	}
+	scheduleForTest(t, f, b, newEntry.ID)
+	state, err = f.svc.dueReminder(ctx, b, nil)
+	if err != nil || state.OfferEntryID != nil || state.Reminder == nil {
+		t.Fatalf("active schedule should suppress the offer: %+v, %v", state, err)
+	}
+	dispatchForTest(t, f, b.TabID, 4)
+}
+
+func TestSharedDueReadinessTracksEachAccount(t *testing.T) {
+	f := newHTTPFixture(t)
+	sends, _ := preferenceProvider(t, f)
+	a, _ := settlementParties(t, f.tabFixture)
+	entry := f.append(t, a, "a_to_b", "12", 1).Entry
+	scheduleForTest(t, f.tabFixture, a, entry.ID)
+	url := "/v1/tabs/" + a.TabID + "/due-reminder"
+	yours := f.jwtFor(t, f.acctA)
+	others := f.jwtFor(t, f.acctB)
+	enabled := legacyNotificationPreferences()
+	disabled := enabled
+	disabled.Reminders = false
+	registerPreferences(t, f, a.TabID, yours, "ExpoPushToken[synthetic_readiness_A_123456]", enabled)
+	registerPreferences(t, f, a.TabID, others, "ExpoPushToken[synthetic_readiness_B_123456]", disabled)
+	assertReady := func(jwt string, you, other bool) {
+		t.Helper()
+		res := f.do(t, "GET", url, "Bearer "+jwt, nil)
+		got := res.json(t)
+		if res.status != 200 || got["your_push_ready"] != you || got["other_push_ready"] != other {
+			t.Fatalf("readiness = %d %+v, want %v %v", res.status, got, you, other)
+		}
+	}
+	assertReady(yours, true, false)
+	assertReady(others, false, true)
+
+	registerPreferences(t, f, a.TabID, others, "ExpoPushToken[synthetic_readiness_B_123456]", enabled)
+	assertReady(yours, true, true)
+	if _, err := f.pool.Exec(t.Context(), `UPDATE tab_push_subscriptions SET renewed_at=NOW()-INTERVAL '31 days'
+		WHERE tab_id=$1::uuid AND role='a'`, a.TabID); err != nil {
+		t.Fatal(err)
+	}
+	assertReady(others, true, false)
+	if sends.Load() != 0 {
+		t.Fatal("checking readiness sent a notification")
 	}
 }
 

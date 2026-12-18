@@ -65,6 +65,7 @@ type IconName =
   | "info"
   | "chevron"
   | "settings"
+  | "bell"
   | "subscription";
 export function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
@@ -112,6 +113,7 @@ export function Icon({ name }: { name: IconName }) {
     close: <path d="m6 6 12 12M6 18 18 6" />,
     chevron: <path d="m6 9 6 6 6-6" />,
     settings: <path d="M4 7h16M4 17h16M9 4v6m6 4v6" />,
+    bell: <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" />,
     subscription: <path d="M3 6h18v12H3zM3 10h18m-14 4h4" />,
     info: (
       <>

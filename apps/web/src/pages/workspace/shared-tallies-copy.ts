@@ -40,11 +40,19 @@ const en = {
   cancel: "Cancel",
   saved: "Shared account updated",
   dueTitle: "Shared payment reminder",
-  dueOffer: "Remind you both when payment is due?",
+  dueOffer: "Want Kaata to remind you both?",
+  dueOfferHelp:
+    "Pick a date. If there’s still a balance then, Kaata will send you both a reminder.",
   dueChoose: "Set reminder",
+  duePickDate: "Choose a date",
   dueSkip: "Not now",
   dueHelp:
-    "Kaata will remind both sides once if the balance is still due. A tally awaiting review won’t trigger a reminder.",
+    "If the balance is still due, both of you will get one reminder in Kaata. A tally awaiting review won’t trigger it.",
+  dueNotificationsBoth:
+    "For a phone alert, each of you can turn on Kaata notifications on your phone.",
+  dueNotificationsYou: "Turn on Kaata notifications on your phone to get a phone alert.",
+  dueNotificationsPeer:
+    "The other person can turn on Kaata notifications on their phone to get an alert.",
   dueFuture: "Choose a future date and time.",
   dueChanged: "The balance or reminder changed. Close this form and open it again.",
   dueSave: "Remind both sides",
@@ -175,11 +183,19 @@ const fa: SharedTalliesCopy = {
   cancel: "انصراف",
   saved: "حساب مشترک تازه شد",
   dueTitle: "یادآوری مشترک",
-  dueOffer: "وقتی موعد پرداخت رسید، به هر دوی شما یادآوری شود؟",
+  dueOffer: "می‌خواهید کاتا به هر دوی شما یادآوری کند؟",
+  dueOfferHelp:
+    "تاریخی را انتخاب کنید. اگر تا آن روز هنوز مبلغی باقی مانده باشد، کاتا به هر دوی شما یادآوری می‌کند.",
   dueChoose: "تنظیم یادآوری پرداخت",
+  duePickDate: "انتخاب تاریخ",
   dueSkip: "فعلاً نه",
   dueHelp:
-    "اگر هنوز مبلغی باقی مانده باشد، کاتا یک بار به هر دو طرف یادآوری می‌کند. برای ثبت در انتظار بررسی یادآوری فرستاده نمی‌شود.",
+    "اگر هنوز مبلغی باقی مانده باشد، هر دوی شما یک یادآوری در کاتا دریافت می‌کنید. ثبت در انتظار بررسی باعث ارسال یادآوری نمی‌شود.",
+  dueNotificationsBoth:
+    "برای دریافت هشدار در تلفن، هر دوی شما می‌توانید اعلان‌های کاتا را در تلفن خود روشن کنید.",
+  dueNotificationsYou: "برای دریافت هشدار در تلفن، اعلان‌های کاتا را در تلفن خود روشن کنید.",
+  dueNotificationsPeer:
+    "طرف مقابل می‌تواند اعلان‌های کاتا را در تلفن خود روشن کند تا هشدار را دریافت کند.",
   dueFuture: "تاریخ و ساعتی در آینده انتخاب کنید.",
   dueChanged: "بیلانس یا یادآوری تغییر کرده است. این فورم را ببندید و دوباره باز کنید.",
   dueSave: "یادآوری به هر دو طرف",
@@ -306,11 +322,18 @@ const ps: SharedTalliesCopy = {
   cancel: "لغوه",
   saved: "ګډ حساب تازه شو",
   dueTitle: "ګډه یادونه",
-  dueOffer: "د ورکړې پر وخت تاسو دواړو ته یادونه وکړو؟",
+  dueOffer: "غواړئ کاټه تاسو دواړو ته یادونه وکړي؟",
+  dueOfferHelp: "یوه نېټه وټاکئ. که تر هغې نېټې پیسې پاتې وي، کاټه به تاسو دواړو ته یادونه وکړي.",
   dueChoose: "د ورکړې یادونه وټاکئ",
+  duePickDate: "نېټه وټاکئ",
   dueSkip: "اوس نه",
   dueHelp:
-    "که لا هم پیسې پاتې وي، کاټه به دواړو لورو ته یو ځل یادونه وکړي. د بیاکتنې په تمه ثبت لپاره یادونه نه لېږل کېږي.",
+    "که لا هم پیسې پاتې وي، تاسو دواړو ته به په کاټه کې یو ځل یادونه وشي. د بیاکتنې په تمه ثبت لپاره یادونه نه لېږل کېږي.",
+  dueNotificationsBoth:
+    "په موبایل کې د خبرتیا لپاره، تاسو دواړه کولای شئ پر خپلو موبایلونو د کاټه خبرتیاوې فعالې کړئ.",
+  dueNotificationsYou: "په موبایل کې د خبرتیا لپاره، د کاټه خبرتیاوې پر خپل موبایل فعالې کړئ.",
+  dueNotificationsPeer:
+    "بل لوری کولای شي پر خپل موبایل د کاټه خبرتیاوې فعالې کړي او خبرتیا ترلاسه کړي.",
   dueFuture: "راتلونکې نېټه او وخت وټاکئ.",
   dueChanged: "بیلانس یا یادونه بدله شوې ده. دا فورمه وتړئ او بیا یې پرانیزئ.",
   dueSave: "دواړو لورو ته یادونه",

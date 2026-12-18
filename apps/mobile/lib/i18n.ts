@@ -883,10 +883,17 @@ const en = {
   "reminders.title": "Reminders",
   "sharedDue.personal": "Just me",
   "sharedDue.both": "Both of us",
-  "sharedDue.offer": "Remind you both when this {currency} balance is due?",
+  "sharedDue.offer": "Pick a day to settle up",
+  "sharedDue.offerDescription": "Kaata gives you both a nudge if the balance is still open.",
   "sharedDue.chooseDate": "Choose date",
   "sharedDue.hint":
-    "Kaata will remind you both once if the balance is still due. Tallies awaiting review are skipped. Each person’s notification settings apply.",
+    "If the tally is confirmed and the balance is still open, you’ll both get a reminder in Kaata. Phone alerts follow each person’s notification settings.",
+  "sharedDue.notificationsTitle": "A shared reminder is set",
+  "sharedDue.notificationsOff": "Turn on Kaata notifications to get this reminder on your phone.",
+  "sharedDue.notificationsPending":
+    "Phone alerts aren’t ready yet. You can still find the reminder in Kaata.",
+  "sharedDue.otherNotificationsOff":
+    "The other person may only see the reminder in Kaata until they turn on phone alerts.",
   "sharedDue.save": "Remind both of us",
   "sharedDue.removeConfirm": "Remove this reminder for both of you?",
   "sharedDue.removed": "Shared reminder removed.",
@@ -3840,10 +3847,17 @@ const fa: Partial<Record<Key, string>> = {
   "reminders.title": "یادآوری‌ها",
   "sharedDue.personal": "فقط من",
   "sharedDue.both": "هر دوی ما",
-  "sharedDue.offer": "سررسید این حساب {currency} را به هر دوی‌تان یادآوری کنیم؟",
+  "sharedDue.offer": "روزی برای تصفیهٔ حساب انتخاب کنید",
+  "sharedDue.offerDescription": "اگر حساب باقی باشد، کاته به هر دوی‌تان یادآوری می‌کند.",
   "sharedDue.chooseDate": "انتخاب تاریخ",
   "sharedDue.hint":
-    "اگر معامله تأیید شده باشد و حساب هنوز باقی باشد، کاته یک‌بار به هر دو طرف یادآوری می‌کند. تنظیمات اعلان هر شخص رعایت می‌شود.",
+    "اگر معامله تأیید شده باشد و حساب باقی باشد، هر دوی‌تان در کاته یادآوری می‌گیرید. اعلان تلفون به تنظیمات هر شخص بستگی دارد.",
+  "sharedDue.notificationsTitle": "یادآوری مشترک تنظیم شده است",
+  "sharedDue.notificationsOff": "برای دریافت یادآوری در تلفون، اعلان‌های کاته را فعال کنید.",
+  "sharedDue.notificationsPending":
+    "اعلان‌های تلفون هنوز آماده نیستند. یادآوری در کاته قابل دیدن است.",
+  "sharedDue.otherNotificationsOff":
+    "تا وقتی طرف مقابل اعلان‌های تلفون را فعال کند، ممکن است یادآوری را فقط در کاته ببیند.",
   "sharedDue.save": "به هر دوی ما یادآوری کن",
   "sharedDue.removeConfirm": "این یادآوری برای هر دوی‌تان حذف شود؟",
   "sharedDue.removed": "یادآوری مشترک حذف شد.",
@@ -7064,10 +7078,17 @@ const ps: Record<Key, string> = {
   "reminders.title": "یادونې",
   "sharedDue.personal": "یوازې زه",
   "sharedDue.both": "موږ دواړه",
-  "sharedDue.offer": "د دې {currency} حساب د ورکړې نېټه مو دواړو ته دریاده کړو؟",
+  "sharedDue.offer": "د حساب د تصفیې لپاره یوه ورځ وټاکئ",
+  "sharedDue.offerDescription": "که حساب لا پاتې وي، کاته به دواړو ته یادونه وکړي.",
   "sharedDue.chooseDate": "نېټه وټاکئ",
   "sharedDue.hint":
-    "که راکړه ورکړه تایید شوې وي او حساب لا پاتې وي، کاته دواړو خواوو ته یو ځل یادونه کوي. د هر کس د خبرتیاوو تنظیمات په پام کې نیول کېږي.",
+    "که راکړه ورکړه تایید شوې وي او حساب لا پاتې وي، دواړه به په کاته کې یادونه ترلاسه کړئ. د ټیلیفون خبرتیاوې د هر کس په امستنو پورې اړه لري.",
+  "sharedDue.notificationsTitle": "ګډه یادونه ټاکل شوې ده",
+  "sharedDue.notificationsOff":
+    "پر خپل ټیلیفون د یادونې ترلاسه کولو لپاره د کاته خبرتیاوې فعالې کړئ.",
+  "sharedDue.notificationsPending": "د ټیلیفون خبرتیاوې لا چمتو نه دي. یادونه په کاته کې کتلای شئ.",
+  "sharedDue.otherNotificationsOff":
+    "تر څو چې بل کس د ټیلیفون خبرتیاوې فعالې کړي، ښايي یادونه یوازې په کاته کې وویني.",
   "sharedDue.save": "موږ دواړو ته یادونه وکړه",
   "sharedDue.removeConfirm": "دا یادونه مو د دواړو لپاره لرې شي؟",
   "sharedDue.removed": "ګډه یادونه لرې شوه.",

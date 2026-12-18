@@ -250,6 +250,10 @@ async function request<T>(
 export type SharedDueState = {
   reminder: { entry_id: string; due_at_ms: number } | null;
   suggested_entry_id?: string;
+  offer_entry_id?: string | null;
+  offer_chapter_seq?: number;
+  your_push_ready?: boolean;
+  other_push_ready?: boolean;
   can_set: boolean;
   can_cancel: boolean;
 };
@@ -281,6 +285,11 @@ export async function tabDueReminder(
     typeof result?.can_set !== "boolean" ||
     typeof result.can_cancel !== "boolean" ||
     (result.suggested_entry_id != null && typeof result.suggested_entry_id !== "string") ||
+    (result.offer_entry_id != null && typeof result.offer_entry_id !== "string") ||
+    (result.offer_chapter_seq !== undefined &&
+      (!Number.isSafeInteger(result.offer_chapter_seq) || result.offer_chapter_seq < 0)) ||
+    (result.your_push_ready !== undefined && typeof result.your_push_ready !== "boolean") ||
+    (result.other_push_ready !== undefined && typeof result.other_push_ready !== "boolean") ||
     (result.reminder !== null &&
       (!Number.isSafeInteger(result.reminder?.due_at_ms) || !result.reminder?.entry_id))
   )

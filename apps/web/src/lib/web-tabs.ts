@@ -101,6 +101,10 @@ export type WebTabEntryResponse = {
 export type WebDueReminder = {
   reminder: { entry_id: string; due_at_ms: number } | null;
   suggested_entry_id?: string;
+  offer_entry_id?: string | null;
+  offer_chapter_seq?: number;
+  your_push_ready?: boolean;
+  other_push_ready?: boolean;
   can_set: boolean;
   can_cancel: boolean;
 };
@@ -438,6 +442,14 @@ function parseWebDueReminder(raw: unknown): WebDueReminder {
   if (
     state.suggested_entry_id != null &&
     (typeof state.suggested_entry_id !== "string" || !UUID.test(state.suggested_entry_id))
+  )
+    fail();
+  if (
+    (state.offer_entry_id != null &&
+      (typeof state.offer_entry_id !== "string" || !UUID.test(state.offer_entry_id))) ||
+    (state.offer_chapter_seq !== undefined && !revision(state.offer_chapter_seq)) ||
+    (state.your_push_ready !== undefined && typeof state.your_push_ready !== "boolean") ||
+    (state.other_push_ready !== undefined && typeof state.other_push_ready !== "boolean")
   )
     fail();
   if (state.reminder !== null) {

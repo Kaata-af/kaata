@@ -3,41 +3,94 @@ import { getDb, getSessionAccountIdSync } from "../db-tx";
 import type { Entry } from "../types";
 import { tabDueReminder, type SharedDueChange } from "./api";
 import { canWriteSharedTallies } from "./recording-mode";
-import type { TabLink } from "./types";
+import type { TabLink, TabSettlement } from "./types";
 
 export function joinedForReminders(link: TabLink): boolean {
   return link.closed_at == null && link.other_joined_at != null && link.unjoined_invitation !== 1;
 }
 
-// The save handoff is local. A pull, a review, an opening balance, and the
-// first entry in another currency must never start a fresh conversation.
-export function firstSharedTally(
+type SharedDuePeriod = {
+  tab: TabLink | null;
+  financialTab?: TabLink | null;
+  priorPeriods: readonly { entries: readonly Entry[] }[];
+  sharedSettlements?: readonly TabSettlement[];
+  sharedSettlementsByTab?: ReadonlyMap<string, readonly TabSettlement[]>;
+};
+
+function countsAsTally(entry: Entry): boolean {
+  return (
+    entry.tab?.kind === "entry" &&
+    !entry.tab.voided &&
+    entry.tab.status !== "disputed" &&
+    entry.deleted_at == null
+  );
+}
+
+function savedTallyInPeriod(
   savedId: string,
   entries: readonly Entry[],
-  periods: readonly { tab: TabLink | null; priorPeriods: readonly { entries: Entry[] }[] }[],
-): TabLink | null {
+  periods: readonly SharedDuePeriod[],
+) {
   const entry = entries.find((row) => row.id === savedId);
   if (!entry) return null;
   const tab = entry.tab;
   if (
     !tab?.tab_id ||
     tab.by !== "me" ||
-    tab.kind !== "entry" ||
-    tab.voided ||
-    tab.status === "disputed" ||
+    !countsAsTally(entry) ||
     tab.removal_state === "pending" ||
     entry.settled_at != null ||
-    entry.deleted_at != null
+    entry.transfer_id != null ||
+    entry.bill_balance
   )
     return null;
-  const otherTally = (row: Entry) => row.id !== savedId && row.tab?.kind === "entry";
+
+  const period = periods.find((period) => period.tab?.tab_id === tab.tab_id);
+  const link = period?.tab;
+  if (!period || !link || !joinedForReminders(link) || !canWriteSharedTallies(link)) return null;
+  return { tab, period, link };
+}
+
+// Remember the local save while syncing the entry and any remote clearing.
+export function savedSharedTally(
+  savedId: string,
+  entries: readonly Entry[],
+  periods: readonly SharedDuePeriod[],
+): TabLink | null {
+  return savedTallyInPeriod(savedId, entries, periods)?.link ?? null;
+}
+
+// A confirmed Clear starts a new chapter on its own tab. Server sequence
+// selects the chapter even if the customer backdated the new tally.
+export function firstSharedTally(
+  savedId: string,
+  entries: readonly Entry[],
+  periods: readonly SharedDuePeriod[],
+): TabLink | null {
+  const saved = savedTallyInPeriod(savedId, entries, periods);
+  if (!saved) return null;
+  const { tab, period, link } = saved;
+
+  const markers =
+    period.sharedSettlementsByTab?.get(link.tab_id) ??
+    ((period.financialTab ?? link).tab_id === link.tab_id ? period.sharedSettlements : undefined);
+  const throughSeq = Math.max(0, ...(markers ?? []).map((marker) => marker.through_seq));
+  const savedSeq = tab.seq ?? 0;
+  if (savedSeq > 0 && savedSeq <= throughSeq) return null;
+
+  const earlierTally = (row: Entry) => {
+    if (row.id === savedId || !countsAsTally(row) || row.tab?.local_pending) return false;
+    if (row.tab?.tab_id !== link.tab_id) return throughSeq === 0;
+    const seq = row.tab.seq ?? 0;
+    return (throughSeq === 0 || seq > throughSeq) && (savedSeq <= 0 || seq <= savedSeq);
+  };
   if (
-    entries.some(otherTally) ||
-    periods.some((period) => period.priorPeriods.some((prior) => prior.entries.some(otherTally)))
+    entries.some(earlierTally) ||
+    (throughSeq === 0 &&
+      periods.some((period) => period.priorPeriods.some((prior) => prior.entries.some(earlierTally))))
   )
     return null;
-  const link = periods.find((period) => period.tab?.tab_id === tab.tab_id)?.tab;
-  return link && joinedForReminders(link) && canWriteSharedTallies(link) ? link : null;
+  return link;
 }
 
 export async function sharedDueRequest(
@@ -66,24 +119,33 @@ export async function claimSharedDueOffer(link: TabLink, entryId: string, curren
   const owner = getSessionAccountIdSync();
   if (!owner || !current()) return false;
   const state = await sharedDueRequest(link, current);
-  if (!state.can_set || state.reminder || state.suggested_entry_id !== entryId) return false;
+  const offeredEntry =
+    state.offer_entry_id === undefined ? state.suggested_entry_id : state.offer_entry_id;
+  if (!state.can_set || state.reminder || offeredEntry !== entryId) return false;
   const db = await getDb();
   if (owner !== getSessionAccountIdSync() || !current()) return false;
-  // Claim both keys atomically, even with two customer screens on the stack.
-  // No tally data goes into preferences. Dismissal requires no further write.
+  // Remember the latest offered chapter per tab. Claim it atomically across
+  // screens, keeping the account cooldown for first-ever offers.
   const cooldown = `shared_due_offer:${owner}`;
   const relationship = `${cooldown}:${link.vault_id}:${link.relationship_id}`;
+  const throughSeq = state.offer_chapter_seq ?? 0;
+  const offer = throughSeq > 0 ? `${relationship}:${link.tab_id}` : relationship;
   const now = Date.now();
   const result = await db.runAsync(
-    `WITH keys(k) AS (VALUES (?), (?))
+    `WITH keys(k, v) AS (VALUES (?, ?), (?, ?))
      INSERT OR REPLACE INTO app_meta(key, value)
-     SELECT k, ? FROM keys WHERE NOT EXISTS (
-       SELECT 1 FROM app_meta WHERE key = ? OR (key = ? AND CAST(value AS INTEGER) > ?)
+     SELECT k, v FROM keys WHERE NOT EXISTS (
+       SELECT 1 FROM app_meta
+       WHERE (key = ? AND CAST(value AS INTEGER) >= ?)
+         OR (? = 0 AND key = ? AND CAST(value AS INTEGER) > ?)
      )`,
     cooldown,
-    relationship,
     String(now),
-    relationship,
+    offer,
+    String(throughSeq > 0 ? throughSeq : now),
+    offer,
+    throughSeq,
+    throughSeq,
     cooldown,
     now - OFFER_INTERVAL,
   );

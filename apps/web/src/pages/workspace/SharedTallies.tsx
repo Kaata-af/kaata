@@ -69,10 +69,10 @@ import { sharedTalliesCopy, type SharedTalliesCopy } from "./shared-tallies-copy
 import { SharedDueReminder } from "./SharedDueReminder";
 import { BalanceCheck } from "./BalanceCheck";
 import {
-  isFirstSharedTally,
   sharedDirectionFor,
   sharedAccountCanStart,
   sharedContactActive,
+  sharedDueOfferEntry,
   sharedEntryActions,
   sharedHistoryCSV,
   sharedPeriodCanSettle,
@@ -606,10 +606,11 @@ export function SharedTallies({
                 entry.status !== "disputed",
             ) && (
               <SharedDueReminder
-                key={`${tab.id}:${tab.you}`}
+                key={`${tab.id}:${tab.you}:${throughSeq}`}
                 tab={tab}
                 disabled={unavailable}
-                firstEntryID={isFirstSharedTally(periods, savedEntryID) ? savedEntryID : ""}
+                firstEntryID={sharedDueOfferEntry(periods, selected, savedEntryID, throughSeq)}
+                throughSeq={throughSeq}
                 onOfferChecked={() => setSavedEntryID("")}
                 date={date}
                 mutate={mutate}

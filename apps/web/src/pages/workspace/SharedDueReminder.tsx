@@ -12,11 +12,13 @@ import {
 import { localDateValue, localTimeValue } from "./model";
 import { sharedTalliesCopy } from "./shared-tallies-copy";
 import { claimSharedDueOffer, sharedDueTimestamp } from "./shared-tallies-model";
+import { Icon } from "./WorkspaceUI";
 
 type Props = {
   tab: WebTab;
   disabled: boolean;
   firstEntryID: string;
+  throughSeq: number;
   onOfferChecked: () => void;
   date: (stamp: number) => string;
   mutate: (work: (signal: AbortSignal) => Promise<unknown>) => Promise<boolean>;
@@ -26,6 +28,7 @@ export function SharedDueReminder({
   tab,
   disabled,
   firstEntryID,
+  throughSeq,
   onOfferChecked,
   date,
   mutate,
@@ -33,10 +36,14 @@ export function SharedDueReminder({
   const { lang } = useI18n();
   const c = sharedTalliesCopy[lang];
   const identity = useRef(getWebSession());
-  const [state, setState] = useState<WebDueReminder | null>(null);
+  const [snapshot, setSnapshot] = useState<{ tab: WebTab; state: WebDueReminder } | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [offer, setOffer] = useState("");
-  const [draft, setDraft] = useState<{ initial: WebDueReminder; value: string } | null>(null);
+  const [draft, setDraft] = useState<{
+    initial: WebDueReminder;
+    fromOffer: boolean;
+    value: string;
+  } | null>(null);
   const [invalid, setInvalid] = useState(false);
 
   // Keep this optional read separate from the tally save. Older servers can
@@ -45,16 +52,31 @@ export function SharedDueReminder({
     if (!isSameWebSession(getWebSession(), identity.current)) return;
     const controller = new AbortController();
     void fetchWebDueReminder(tab, controller.signal)
-      .then(setState)
+      .then((result) => {
+        if (!controller.signal.aborted && isSameWebSession(getWebSession(), identity.current))
+          setSnapshot({ tab, state: result });
+      })
       .catch(() => {
-        if (!controller.signal.aborted) setState(null);
+        if (!controller.signal.aborted) setSnapshot(null);
       });
     return () => controller.abort();
   }, [tab, refresh]);
 
+  const state =
+    snapshot?.tab === tab && isSameWebSession(getWebSession(), identity.current)
+      ? snapshot.state
+      : null;
   const reminder = state?.reminder;
   const entryID = reminder?.entry_id ?? state?.suggested_entry_id;
   const canSet = !!(tab.access?.append && state?.can_set && entryID);
+  // Older reminder endpoints do not report offer metadata. An explicit null
+  // from an updated endpoint means the server rejected the automatic offer.
+  const offerEntryID =
+    state?.offer_chapter_seq !== undefined && state.offer_chapter_seq !== throughSeq
+      ? null
+      : state?.offer_entry_id === undefined
+        ? state?.suggested_entry_id
+        : state.offer_entry_id;
   useEffect(() => {
     if (!state || !firstEntryID || disabled) return;
     // Consume the save even when the offer is suppressed. A later refresh,
@@ -64,21 +86,55 @@ export function SharedDueReminder({
     if (
       canSet &&
       !reminder &&
-      firstEntryID === entryID &&
+      firstEntryID === offerEntryID &&
       session &&
       isSameWebSession(getWebSession(), session) &&
-      claimSharedDueOffer(session.account_id)
+      claimSharedDueOffer(session.account_id, tab.id, throughSeq)
     )
       setOffer(firstEntryID);
-  }, [state, firstEntryID, disabled, onOfferChecked, canSet, reminder, entryID]);
+  }, [
+    state,
+    firstEntryID,
+    disabled,
+    onOfferChecked,
+    canSet,
+    reminder,
+    offerEntryID,
+    tab.id,
+    throughSeq,
+  ]);
+  useEffect(() => {
+    if (offer && state && (!canSet || reminder || offerEntryID !== offer)) setOffer("");
+  }, [offer, state, canSet, reminder, offerEntryID]);
 
   if (!state || (!reminder && !canSet)) return null;
   const stale =
     !!draft &&
     (!canSet ||
       draft.initial.reminder?.due_at_ms !== reminder?.due_at_ms ||
-      (draft.initial.reminder?.entry_id ?? draft.initial.suggested_entry_id) !== entryID);
-  const prompt = canSet && !reminder && offer === entryID;
+      (draft.initial.reminder?.entry_id ?? draft.initial.suggested_entry_id) !==
+        (draft.fromOffer ? offerEntryID : entryID));
+  const prompt = canSet && !reminder && offer === offerEntryID;
+  const notificationHelp =
+    state.your_push_ready === false && state.other_push_ready === true
+      ? c.dueNotificationsYou
+      : state.your_push_ready === true && state.other_push_ready === false
+        ? c.dueNotificationsPeer
+        : state.your_push_ready === true && state.other_push_ready === true
+          ? null
+          : c.dueNotificationsBoth;
+
+  function startDraft(fromOffer: boolean) {
+    if (!state) return;
+    const time = reminder?.due_at_ms;
+    setDraft({
+      initial: fromOffer && offerEntryID ? { ...state, suggested_entry_id: offerEntryID } : state,
+      fromOffer,
+      value: time ? `${localDateValue(time)}T${localTimeValue(time)}` : "",
+    });
+    setOffer("");
+    setInvalid(false);
+  }
   async function change(initial: WebDueReminder, dueAt: number | null) {
     if (disabled) return;
     try {
@@ -88,14 +144,41 @@ export function SharedDueReminder({
     } catch {
       // The parent displays the mutation failure. Re-read the peer's choice
       // after a conflict rather than retrying against a new expected time.
+      setSnapshot(null);
       setRefresh((value) => value + 1);
     }
   }
 
   if (!draft) {
+    if (prompt) {
+      return (
+        <section className="shared-due-offer" aria-label={c.dueOffer}>
+          <span className="shared-due-icon">
+            <Icon name="bell" />
+          </span>
+          <div role="status">
+            <h4>{c.dueOffer}</h4>
+            <p>{c.dueOfferHelp}</p>
+          </div>
+          <div className="shared-actions">
+            <Button
+              type="button"
+              size="sm"
+              variant="brand"
+              disabled={disabled}
+              onClick={() => startDraft(true)}
+            >
+              {c.duePickDate}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setOffer("")}>
+              {c.dueSkip}
+            </Button>
+          </div>
+        </section>
+      );
+    }
     return (
       <div className="shared-actions shared-due">
-        {prompt && <span role="status">{c.dueOffer}</span>}
         {reminder && (
           <span>
             {c.dueTitle} · {date(reminder.due_at_ms)}
@@ -105,24 +188,11 @@ export function SharedDueReminder({
           <Button
             type="button"
             size="sm"
-            variant={prompt ? "outline" : "ghost"}
+            variant="ghost"
             disabled={disabled}
-            onClick={() => {
-              const time = reminder?.due_at_ms;
-              setDraft({
-                initial: state,
-                value: time ? `${localDateValue(time)}T${localTimeValue(time)}` : "",
-              });
-              setOffer("");
-              setInvalid(false);
-            }}
+            onClick={() => startDraft(false)}
           >
             {reminder ? c.edit : c.dueChoose}
-          </Button>
-        )}
-        {prompt && (
-          <Button type="button" size="sm" variant="ghost" onClick={() => setOffer("")}>
-            {c.dueSkip}
           </Button>
         )}
         {reminder && state.can_cancel && (
@@ -135,6 +205,9 @@ export function SharedDueReminder({
           >
             {c.dueStop}
           </Button>
+        )}
+        {reminder && state.your_push_ready === false && (
+          <p className="shared-notice shared-due-setup">{c.dueNotificationsYou}</p>
         )}
       </div>
     );
@@ -151,16 +224,16 @@ export function SharedDueReminder({
         else void change(draft.initial, stamp);
       }}
     >
-      <h4>
-        {c.dueTitle} · {tab.currency}
-      </h4>
+      <h4>{c.dueTitle}</h4>
       <p className="shared-notice">{c.dueHelp}</p>
+      {notificationHelp && <p className="shared-notice">{notificationHelp}</p>}
       <label>
         {c.date}
         <Input
           type="datetime-local"
           dir="ltr"
           required
+          autoFocus
           min={`${localDateValue()}T${localTimeValue()}`}
           disabled={disabled || stale}
           value={draft.value}

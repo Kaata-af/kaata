@@ -46,6 +46,7 @@ import { useTallyAttachments } from "../../lib/use-tally-attachments";
 import { CustomerNoteCard } from "../../components/CustomerNoteCard";
 import { TallyNoteRow, useTallyNotes } from "../../components/TallyNotes";
 import { SharedAccountBadge } from "../../components/SharedAccountBadge";
+import { SharedDueSetupNudge } from "../../components/SharedDueNotificationNotice";
 import { SearchControlSlot } from "../../components/SearchControlSlot";
 import { SearchKeyboardFooter, SearchKeyboardFrame } from "../../components/SearchKeyboardMotion";
 import { SelectionToolbar } from "../../components/SelectionToolbar";
@@ -197,7 +198,12 @@ import { useMembersCount } from "../../lib/use-vault-summary";
 import { tallyScrollTarget } from "../../lib/tally-viewport";
 import { compareTallyReviews, type ReviewSnapshot } from "../../lib/tally-review-feedback";
 import { takeSavedEntry } from "../../lib/recent-entry";
-import { claimSharedDueOffer, firstSharedTally } from "../../lib/tabs/due-reminder";
+import {
+  claimSharedDueOffer,
+  firstSharedTally,
+  joinedForReminders,
+  savedSharedTally,
+} from "../../lib/tabs/due-reminder";
 import { reminderOwnerScope } from "../../lib/customer-reminders";
 import { useReminderPing } from "../../lib/use-reminder-ping";
 import type { Entry, PersonWithBalance, Self } from "../../lib/types";
@@ -2309,10 +2315,10 @@ export default function PersonDetailScreen() {
         }
         // Only an actual save can seed the offer. A slow first sync can
         // finish on this screen, but a later visit must not bring it back.
-        const shared = firstSharedTally(savedId, list, periods);
+        const shared = savedSharedTally(savedId, list, periods);
         setDueCandidate(
           shared && shared.vault_id === vault && account
-            ? { scope, entryId: savedId, link: shared, expires: Date.now() + 30_000 }
+            ? { scope, entryId: savedId, link: shared, expires: Date.now() + 120_000 }
             : null,
         );
         setPingNudge(!list.find((entry) => entry.id === savedId)?.tab);
@@ -2401,21 +2407,26 @@ export default function PersonDetailScreen() {
   useEffect(() => {
     if (!dueCandidate || !dueReady) return;
     let active = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const current = () =>
       active &&
       focused.current &&
       screenIsCurrent() &&
       AppState.currentState === "active" &&
       Date.now() < dueCandidate.expires;
-    void claimSharedDueOffer(dueCandidate.link, dueCandidate.entryId, current)
-      .then((show) => {
+    const claim = async (retryOnFailure: boolean) => {
+      if (!current()) return;
+      try {
+        const show = await claimSharedDueOffer(dueCandidate.link, dueCandidate.entryId, current);
         if (show && current()) setOfferedEntry(dueCandidate.entryId);
-      })
-      .catch(() => {
-        // Offline or an older server: never interrupt a successful save.
-      });
+      } catch {
+        if (retryOnFailure && current()) retry = setTimeout(() => void claim(false), 4_000);
+      }
+    };
+    void claim(true);
     return () => {
       active = false;
+      clearTimeout(retry);
     };
   }, [dueCandidate, dueReady, screenIsCurrent]);
   // "Handled means read" (lib/tabs/inbox-reads.ts markTabNoticesSeen), this
@@ -4120,44 +4131,72 @@ export default function PersonDetailScreen() {
                     dueCandidate &&
                     offeredEntry === dueCandidate.entryId &&
                     !selecting ? (
-                      <View style={[styles.pingNudge, rowDir(isRTL)]}>
-                        <Ionicons name="alarm-outline" size={18} color={colors.textEmphasis} />
-                        <Pressable
-                          testID="shared-due-offer"
-                          accessibilityRole="button"
-                          style={[styles.dueOffer, rowDir(isRTL)]}
-                          onPress={() => {
-                            if (!screenIsCurrent() || selectionBusyRef.current) return;
-                            setDueCandidate(null);
-                            dismissSearchKeyboard();
-                            router.push({
-                              pathname: "/person/[id]/reminders",
-                              params: {
-                                id: person.id,
-                                vaultId: dueCandidate.link.vault_id,
-                                dueTabId: dueCandidate.link.tab_id,
-                                dueEntryId: dueCandidate.entryId,
-                              },
-                            });
-                          }}
-                        >
-                          <Text style={[styles.pingNudgeText, textDir(isRTL)]}>
-                            {t("sharedDue.offer", {
-                              currency: getCurrencyLabel(dueCandidate.link.currency),
-                            })}
-                          </Text>
-                          <Text style={styles.dueAction}>{t("sharedDue.chooseDate")}</Text>
-                        </Pressable>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={t("common.notNow")}
-                          onPress={() => setDueCandidate(null)}
-                          hitSlop={10}
-                          style={styles.pingNudgeClose}
-                        >
-                          <Ionicons name="close" size={18} color={colors.textSubtle} />
-                        </Pressable>
+                      <View style={styles.dueOffer}>
+                        <View style={[styles.dueHeader, rowDir(isRTL)]}>
+                          <View style={styles.dueIcon} accessible={false}>
+                            <Ionicons name="alarm-outline" size={22} color={colors.textEmphasis} />
+                          </View>
+                          <View style={styles.dueCopy}>
+                            <Text
+                              accessibilityRole="header"
+                              style={[styles.dueTitle, textDir(isRTL)]}
+                            >
+                              {t("sharedDue.offer")}
+                            </Text>
+                            <Text style={[styles.dueDescription, textDir(isRTL)]}>
+                              {t("sharedDue.offerDescription")}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={[styles.dueActions, rowDir(isRTL)]}>
+                          <Pressable
+                            testID="shared-due-offer"
+                            accessibilityRole="button"
+                            style={({ pressed }) => [
+                              styles.dueAction,
+                              primary.fill,
+                              pressed && { opacity: 0.8 },
+                            ]}
+                            onPress={() => {
+                              if (!screenIsCurrent() || selectionBusyRef.current) return;
+                              setDueCandidate(null);
+                              dismissSearchKeyboard();
+                              router.push({
+                                pathname: "/person/[id]/reminders",
+                                params: {
+                                  id: person.id,
+                                  vaultId: dueCandidate.link.vault_id,
+                                  dueTabId: dueCandidate.link.tab_id,
+                                  dueEntryId: dueCandidate.entryId,
+                                },
+                              });
+                            }}
+                          >
+                            <Text style={[styles.dueActionText, textDir(isRTL)]}>
+                              {t("sharedDue.chooseDate")}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={() => setDueCandidate(null)}
+                            style={styles.dueAction}
+                          >
+                            <Text style={[styles.dueDismissText, textDir(isRTL)]}>
+                              {t("common.notNow")}
+                            </Text>
+                          </Pressable>
+                        </View>
                       </View>
+                    ) : null}
+                    {link &&
+                    joinedForReminders(link) &&
+                    !selecting &&
+                    !(dueReady && offeredEntry === dueCandidate?.entryId) ? (
+                      <SharedDueSetupNudge
+                        key={`${flowScope}:${link.tab_id}:${sharedSettlements.at(-1)?.through_seq ?? 0}`}
+                        link={link}
+                        personId={person.id}
+                      />
                     ) : null}
                     {pingNudge && person.phone && !link && entries.length > 0 && !pinging ? (
                       <View style={[styles.pingNudge, rowDir(isRTL)]}>
@@ -5320,13 +5359,40 @@ const styles = StyleSheet.create({
   },
   pingNudgeSendText: { fontFamily: fonts.sansSemi, fontSize: 13, color: colors.textInverted },
   pingNudgeClose: { padding: 4 },
-  dueOffer: { flex: 1, gap: 10, alignItems: "center", minHeight: 44 },
+  dueOffer: {
+    gap: 12,
+    marginTop: 12,
+    padding: 14,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    backgroundColor: colors.bgMuted,
+  },
+  dueHeader: { gap: 12, alignItems: "center" },
+  dueIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    backgroundColor: colors.bgDefault,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dueCopy: { flex: 1, gap: 3 },
+  dueTitle: { ...typography.title, color: colors.textEmphasis },
+  dueDescription: { ...typography.bodySm, color: colors.textSubtle },
+  dueActions: { gap: 8, flexWrap: "wrap" },
   dueAction: {
-    fontFamily: fonts.sansSemi,
-    fontSize: 13,
-    color: colors.textEmphasis,
+    minHeight: 44,
+    justifyContent: "center",
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: radius.sm,
     flexShrink: 1,
   },
+  dueActionText: { ...typography.labelBold, color: colors.textInverted },
+  dueDismissText: { ...typography.labelBold, color: colors.textSubtle },
   unsyncedNote: {
     fontSize: 12,
     fontFamily: fonts.sansRegular,

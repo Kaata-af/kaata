@@ -149,6 +149,44 @@
   line-height: 1.7;
   color: #525252;
 }
+.shared-due-setup {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+.shared-due-offer {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid #e5e5e5;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #f3f3f3, #fff 80%);
+}
+.shared-due-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 12px;
+  background: #262626;
+  color: #fff;
+}
+.shared-due-offer h4 {
+  font-size: 15px;
+  line-height: 1.5;
+}
+.shared-due-offer p {
+  margin-top: 3px;
+  color: #525252;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.shared-due-offer .shared-actions {
+  grid-column: 2;
+  margin-top: 0;
+}
 .shared-entry-form,
 .shared-action-confirm {
   margin-top: 18px;

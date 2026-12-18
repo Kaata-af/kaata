@@ -215,6 +215,25 @@ test("shared reminders use the observed time and allow one-way recipients to sto
   assert.equal(stopped.reminder, null);
   assert.deepEqual(calls, ["GET", "PUT", "PUT", "DELETE"]);
 });
+
+test("shared reminder reads preserve chapter eligibility and role-relative push readiness", async () => {
+  let state: unknown = {
+    reminder: null,
+    can_set: true,
+    can_cancel: false,
+    suggested_entry_id: ENTRY,
+    offer_entry_id: null,
+    offer_chapter_seq: 7,
+    your_push_ready: false,
+    other_push_ready: true,
+  };
+  globalThis.fetch = (async () => Response.json(state)) as typeof fetch;
+  assert.deepEqual(await fetchWebDueReminder(tab()), state);
+  state = { ...(state as object), offer_entry_id: ENTRY };
+  assert.deepEqual(await fetchWebDueReminder(tab()), state);
+  state = { ...(state as object), offer_entry_id: "wrong-tab" };
+  await assert.rejects(fetchWebDueReminder(tab()));
+});
 test("only a receiving party can classify a payment and the method survives acknowledgement", async () => {
   let saved = 0;
   globalThis.fetch = (async (url, init) => {

@@ -16,6 +16,7 @@ import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { ReminderEditor } from "./ReminderEditor";
+import { SharedDueNotificationNotice } from "./SharedDueNotificationNotice";
 import { useToast } from "./Toast";
 
 function tomorrowMorning() {
@@ -29,6 +30,7 @@ function tomorrowMorning() {
 export function SharedDueReminder({
   link,
   links,
+  personId,
   initialEntryId,
   busy,
   setBusy,
@@ -37,6 +39,7 @@ export function SharedDueReminder({
 }: {
   link: TabLink;
   links: TabLink[];
+  personId: string;
   initialEntryId?: string;
   busy: boolean;
   setBusy: (busy: boolean) => void;
@@ -47,7 +50,8 @@ export function SharedDueReminder({
   const toast = useToast();
   const [state, setState] = useState<SharedDueState | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<{ entryId: string; dueAt: number | null } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [retry, setRetry] = useState(0);
   const [owner] = useState(getSessionAccountIdSync);
@@ -55,26 +59,40 @@ export function SharedDueReminder({
   const focused = useRef(false);
   const working = useRef(false);
   const initial = useRef(initialEntryId);
+  const reload = useCallback(() => {
+    if (!working.current) setRetry((n) => n + 1);
+  }, []);
   useFocusEffect(
     useCallback(() => {
       const generation = ++request.current;
       focused.current = true;
       const current = () => generation === request.current && owner === getSessionAccountIdSync();
-      setState(null);
+      setRefreshing(true);
       setError(null);
       setConfirm(false);
       void sharedDueRequest(link, current)
         .then((result) => {
           if (!current()) return;
-          // Never silently substitute a different balance for the first-save offer.
-          const stale = initial.current && initial.current !== result.suggested_entry_id;
-          setEditing(!!initial.current && !stale && result.can_set && !result.reminder);
-          if (stale && !result.reminder) setError(t("sharedDue.changed"));
-          initial.current = undefined;
+          if (initial.current) {
+            const candidate =
+              result.offer_entry_id === undefined
+                ? result.suggested_entry_id
+                : result.offer_entry_id;
+            if (result.can_set && !result.reminder && initial.current === candidate)
+              setDraft({ entryId: initial.current, dueAt: null });
+            else if (!result.reminder) setError(t("sharedDue.changed"));
+            initial.current = undefined;
+          }
           setState(result);
         })
         .catch(() => {
-          if (current()) setError(t("sharedDue.loadFailed"));
+          if (current()) {
+            setState(null);
+            setError(t("sharedDue.loadFailed"));
+          }
+        })
+        .finally(() => {
+          if (current()) setRefreshing(false);
         });
       return () => {
         focused.current = false;
@@ -92,6 +110,7 @@ export function SharedDueReminder({
       !focused.current ||
       !state ||
       busy ||
+      refreshing ||
       working.current ||
       !owner ||
       owner !== getSessionAccountIdSync()
@@ -107,7 +126,7 @@ export function SharedDueReminder({
       const result = await sharedDueRequest(link, current, change);
       if (!current()) return;
       setState(result);
-      setEditing(false);
+      setDraft(null);
       toast.push(t("cancel" in change ? "sharedDue.removed" : "reminders.saved"), "success");
     } catch (err) {
       if (!current()) return;
@@ -116,7 +135,7 @@ export function SharedDueReminder({
         // A timeout may mean the write succeeded. Reload before permitting
         // another write, including when the other side edited the schedule.
         setState(null);
-        setEditing(false);
+        setDraft(null);
         setError(
           t(
             err instanceof TabApiError && err.status === 409
@@ -135,14 +154,21 @@ export function SharedDueReminder({
 
   const reminder = state?.reminder;
   const entryId = reminder?.entry_id ?? state?.suggested_entry_id;
+  const draftChanged =
+    draft != null &&
+    state != null &&
+    (!state.can_set ||
+      draft.dueAt !== (reminder?.due_at_ms ?? null) ||
+      (draft.entryId !== entryId && draft.entryId !== state.offer_entry_id));
   const currencyOptions = links.map((item) => item.currency);
   return (
     <View style={styles.body}>
-      {hasCurrencyChoice(link.currency, currencyOptions) ? (
+      {!(initialEntryId && draft && !reminder) &&
+      hasCurrencyChoice(link.currency, currencyOptions) ? (
         <CurrencySelector
           value={link.currency}
           allowedCurrencies={currencyOptions}
-          disabled={busy}
+          disabled={busy || refreshing}
           onChange={(code) => {
             const next = links.find((item) => item.currency === code);
             if (next && !working.current) onChoose(next.tab_id);
@@ -150,25 +176,31 @@ export function SharedDueReminder({
         />
       ) : null}
       <Text style={[styles.hint, textDir(rtl)]}>{t("sharedDue.hint")}</Text>
-      {error ? (
+      {state && (state.can_set || reminder) ? (
+        <SharedDueNotificationNotice
+          vaultId={link.vault_id}
+          personId={personId}
+          yourPushReady={state.your_push_ready}
+          otherPushReady={state.other_push_ready}
+          onRefresh={reload}
+          busy={busy || refreshing}
+        />
+      ) : null}
+      {error || draftChanged ? (
         <Text style={[styles.error, textDir(rtl)]} accessibilityLiveRegion="polite">
-          {error}
+          {error ?? t("sharedDue.changed")}
         </Text>
       ) : null}
       {!state ? (
         error ? (
-          <Button
-            variant="secondary"
-            label={t("inbox.retry")}
-            onPress={() => setRetry((n) => n + 1)}
-          />
+          <Button variant="secondary" label={t("inbox.retry")} onPress={reload} />
         ) : (
           <ActivityIndicator color={colors.textDefault} />
         )
-      ) : editing && state.can_set && entryId ? (
+      ) : draft && !draftChanged ? (
         <ReminderEditor
-          value={{ kind: "once", at: reminder?.due_at_ms ?? tomorrowMorning() }}
-          busy={busy}
+          value={{ kind: "once", at: draft.dueAt ?? tomorrowMorning() }}
+          busy={busy || refreshing}
           oneOffAction={t("sharedDue.save")}
           onSave={(schedule) => {
             if (schedule.kind !== "once" || schedule.at <= Date.now()) {
@@ -176,13 +208,13 @@ export function SharedDueReminder({
               return;
             }
             void submit({
-              entry_id: entryId,
+              entry_id: draft.entryId,
               due_at_ms: schedule.at,
-              expected_due_at_ms: reminder?.due_at_ms ?? null,
+              expected_due_at_ms: draft.dueAt,
             });
           }}
           onCancel={() => {
-            setEditing(false);
+            setDraft(null);
             setError(null);
             if (!reminder && initialEntryId) onCancel();
           }}
@@ -197,10 +229,10 @@ export function SharedDueReminder({
           {state.can_set && entryId ? (
             <Button
               label={t(reminder ? "reminders.edit" : "sharedDue.chooseDate")}
-              disabled={busy}
+              disabled={busy || refreshing}
               onPress={() => {
                 setError(null);
-                setEditing(true);
+                setDraft({ entryId, dueAt: reminder?.due_at_ms ?? null });
               }}
               fullWidth
             />
@@ -210,7 +242,7 @@ export function SharedDueReminder({
               <Button
                 label={t("reminders.remove")}
                 variant="secondary"
-                disabled={busy}
+                disabled={busy || refreshing}
                 onPress={() => setConfirm(true)}
                 fullWidth
               />

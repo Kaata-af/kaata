@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { WebTab, WebTabEntry, WebTabResponse, WebTabSettlement } from "../../lib/web-tabs";
 import {
   claimSharedDueOffer,
-  isFirstSharedTally,
+  sharedDueOfferEntry,
   sharedDueTimestamp,
   sharedDirectionFor,
   sharedAccountCanStart,
@@ -82,20 +82,50 @@ test("shared transfers reverse correctly for party B", () => {
 test("only a freshly saved first tally earns an offer across all shared periods and currencies", () => {
   const opening = { ...entry, id: "opening", kind: "opening" } as WebTabEntry;
   const current = { tab, entries: [opening, { ...entry, created_by: tab.you }], full: true };
-  assert.equal(isFirstSharedTally([current], entry.id), true);
-  assert.equal(isFirstSharedTally([{ ...current, entries: [entry] }], entry.id), false);
-  assert.equal(isFirstSharedTally([current], ""), false);
-  assert.equal(isFirstSharedTally([current], opening.id), false);
-  assert.equal(isFirstSharedTally([{ ...current, full: false }], entry.id), false);
+  assert.equal(sharedDueOfferEntry([current], current, entry.id, 0), entry.id);
+  assert.equal(sharedDueOfferEntry([current], { ...current, entries: [entry] }, entry.id, 0), "");
+  assert.equal(sharedDueOfferEntry([current], current, "", 0), "");
+  assert.equal(sharedDueOfferEntry([current], current, opening.id, 0), "");
+  assert.equal(sharedDueOfferEntry([current], { ...current, full: false }, entry.id, 0), "");
   const prior = {
     tab: { ...tab, closed_at_ms: 1, currency: "USD" },
     entries: [{ ...entry, id: "old", voided_by_entry_id: "void" }],
     full: true,
   };
-  assert.equal(isFirstSharedTally([current, prior], entry.id), false);
+  assert.equal(sharedDueOfferEntry([current, prior], current, entry.id, 0), "");
 });
 
-test("the browser offers at most once a day per signed-in account", () => {
+test("a confirmed clearing starts a new offer window in that tab even for backdated tallies", () => {
+  const past = {
+    ...entry,
+    id: "old",
+    seq: 4,
+    occurred_at_ms: 5000,
+    status: "accepted",
+  } as WebTabEntry;
+  const voided = { ...entry, id: "voided", seq: 5, voided_by_entry_id: "void" };
+  const disputed = { ...entry, id: "disputed", seq: 6, status: "disputed" } as WebTabEntry;
+  const fresh = { ...entry, seq: 8, created_by: tab.you, occurred_at_ms: 1000 };
+  const later = { ...fresh, id: "second", seq: 9 };
+  const current = {
+    tab,
+    entries: [later, past, fresh, voided, disputed],
+    settlements: [{ id: "line", through_seq: 4 } as WebTabSettlement],
+    full: true,
+  };
+  const other = { tab: { ...tab, currency: "USD" }, entries: [past], full: true };
+  assert.equal(sharedDueOfferEntry([current, other], current, fresh.id, 4), fresh.id);
+  assert.equal(sharedDueOfferEntry([current, other], current, later.id, 4), "");
+  assert.equal(sharedDueOfferEntry([current, other], current, past.id, 4), "");
+  assert.equal(sharedDueOfferEntry([current, other], other, fresh.id, 4), "");
+  assert.equal(sharedDueOfferEntry([current, other], current, fresh.id, 8), "");
+  assert.equal(
+    sharedDueOfferEntry([current], { ...current, tab: { ...tab, closed_at_ms: 1 } }, fresh.id, 4),
+    "",
+  );
+});
+
+test("the browser limits first-use offers per account and separately tracks each settled chapter", () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   const values = new Map<string, string>();
   const localStorage = {
@@ -105,10 +135,15 @@ test("the browser offers at most once a day per signed-in account", () => {
   };
   Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage } });
   try {
-    assert.equal(claimSharedDueOffer("me", 1), true);
-    assert.equal(claimSharedDueOffer("me", 86_400_000), false);
-    assert.equal(claimSharedDueOffer("other", 2), true);
-    assert.equal(claimSharedDueOffer("me", 86_400_001), true);
+    assert.equal(claimSharedDueOffer("me", "tab", 0, 1), true);
+    assert.equal(claimSharedDueOffer("me", "tab", 0, 86_400_000), false);
+    assert.equal(claimSharedDueOffer("other", "tab", 0, 2), true);
+    assert.equal(claimSharedDueOffer("me", "tab", 0, 86_400_001), true);
+    assert.equal(claimSharedDueOffer("me", "tab", 4, 2), true);
+    assert.equal(claimSharedDueOffer("me", "tab", 4, 3), false);
+    assert.equal(claimSharedDueOffer("me", "tab", 8, 3), true);
+    assert.equal(claimSharedDueOffer("me", "tab", 4, 4), false);
+    assert.equal(claimSharedDueOffer("other", "tab", 4, 4), true);
   } finally {
     if (previous) Object.defineProperty(globalThis, "window", previous);
     else Reflect.deleteProperty(globalThis, "window");

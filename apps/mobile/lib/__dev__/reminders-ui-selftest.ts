@@ -944,12 +944,16 @@ async function sharedEditorTests() {
   const hooks = uiHooks(),
     focus = focusBoundary(hooks);
   const calls: any[] = [];
-  const link = { tab_id: "afn-tab", currency: "AFN" };
+  const link = { tab_id: "afn-tab", vault_id: "kaata", currency: "AFN" };
   const eligible = {
     can_set: true,
     can_cancel: false,
     reminder: null,
-    suggested_entry_id: "entry",
+    suggested_entry_id: "latest-entry",
+    offer_entry_id: "entry",
+    offer_chapter_seq: 4,
+    your_push_ready: true,
+    other_push_ready: false,
   };
   const { SharedDueReminder } = compileUI("../../components/SharedDueReminder", {
     "react/jsx-runtime": jsxRuntime,
@@ -974,8 +978,10 @@ async function sharedEditorTests() {
     "./Button": { Button: "Button" },
     "./ConfirmDialog": { ConfirmDialog: "Confirm" },
     "./CurrencySelector": { CurrencySelector: "CurrencySelector" },
+    "./SharedDueNotificationNotice": { SharedDueNotificationNotice: "Notice" },
     "../lib/currency": {
-      hasCurrencyChoice: (value: string, options: string[]) => options.some((code) => code !== value),
+      hasCurrencyChoice: (value: string, options: string[]) =>
+        options.some((code) => code !== value),
     },
     "./ReminderEditor": { ReminderEditor: "Editor" },
     "./Toast": { useToast: () => ({ push() {} }) },
@@ -985,7 +991,8 @@ async function sharedEditorTests() {
     hooks.render(() =>
       SharedDueReminder({
         link,
-        links: [link],
+        links: [link, { ...link, tab_id: "usd-tab", currency: "USD" }],
+        personId: "person",
         initialEntryId: "entry",
         setBusy,
         busy: false,
@@ -997,6 +1004,20 @@ async function sharedEditorTests() {
   assert.equal(calls.length, 0, "opening the offer schedules nothing");
   const editor = find(hooks.tree, "Editor").props;
   assert.equal(editor.oneOffAction, "sharedDue.save");
+  assert.equal(
+    find(hooks.tree, "CurrencySelector"),
+    undefined,
+    "an exact offer needs no currency picker",
+  );
+  assert.equal(find(hooks.tree, "Notice").props.otherPushReady, false);
+  focus.blur();
+  focus.focus();
+  await settleUI();
+  render();
+  assert.ok(
+    find(hooks.tree, "Editor"),
+    "coming back from notification settings keeps the date editor",
+  );
   editor.onSave({ kind: "once", at: Date.now() - 1 });
   assert.equal(calls.length, 0);
   const due = Date.now() + 600_000;
@@ -1021,10 +1042,135 @@ async function sharedEditorTests() {
   hooks.unmount();
 }
 
+async function sharedNotificationSetupTests() {
+  const hooks = uiHooks();
+  const focus = focusBoundary(hooks);
+  const routes: unknown[] = [];
+  const listeners = new Set<(state: string) => void>();
+  const policy = (enabled = true, reminders = true) => ({ enabled, reminders });
+  let settings = { global: policy(), effective: policy(), overrides: null as unknown };
+  let permission = "notAsked";
+  let otherPushReady: boolean | undefined = false;
+  let yourPushReady = false;
+  let asks = 0,
+    registrations = 0,
+    refreshes = 0,
+    phoneSettings = 0;
+  const { SharedDueNotificationNotice } = compileUI(
+    "../../components/SharedDueNotificationNotice",
+    {
+      "react/jsx-runtime": jsxRuntime,
+      react: hooks.react,
+      expo: { isRunningInExpoGo: () => false },
+      "expo-router": {
+        ...focus,
+        useRouter: () => ({ push: (route: unknown) => routes.push(route) }),
+      },
+      "react-native": {
+        ...primitives,
+        AppState: {
+          addEventListener: (_: string, listener: (state: string) => void) => {
+            listeners.add(listener);
+            return { remove: () => listeners.delete(listener) };
+          },
+        },
+        Linking: {
+          openSettings: async () => {
+            phoneSettings++;
+          },
+        },
+      },
+      "./Button": { Button: "Button" },
+      "../lib/colors": { colors },
+      "../lib/direction": direction,
+      "../lib/i18n": { t: (key: string) => key },
+      "../lib/notification-policy": { notificationChannel: () => "tab-updates" },
+      "../lib/notification-preferences": {
+        notificationOwnerScope: () => "account:self",
+        onNotificationPreferencesChanged: () => () => {},
+        readNotificationSettings: async (contact: unknown) => {
+          assert.deepEqual(contact, { vaultId: "kaata", personId: "person" });
+          return settings;
+        },
+      },
+      "../lib/reminder-notifications": {
+        notificationPermissionDetails: async (channel: string) => {
+          assert.equal(channel, "tab-updates");
+          return permission;
+        },
+        requestReminderNotifications: async () => {
+          asks++;
+          return (permission = "granted");
+        },
+      },
+      "../lib/tabs/due-reminder": {},
+      "../lib/tabs/notify": {
+        ensureTabNotificationPermission: async () => {
+          registrations++;
+          yourPushReady = true;
+        },
+      },
+      "../lib/tokens": tokens,
+    },
+  );
+  const render = () =>
+    hooks.render(() =>
+      SharedDueNotificationNotice({
+        vaultId: "kaata",
+        personId: "person",
+        yourPushReady,
+        otherPushReady,
+        onRefresh: () => refreshes++,
+      }),
+    );
+  const shows = (key: string) => nodes(hooks.tree).some((node) => node.props.children === key);
+  const resume = async () => {
+    for (const listener of listeners) listener("active");
+    await settleUI();
+    render();
+  };
+  render();
+  await settleUI();
+  render();
+  assert.equal(asks, 0, "viewing the reminder never opens a system prompt");
+  assert.ok(shows("sharedDue.otherNotificationsOff"));
+  label(hooks.tree, "notificationSettings.permission.request").props.onPress();
+  await settleUI();
+  render();
+  assert.deepEqual([asks, registrations, refreshes], [1, 1, 1]);
+  assert.equal(shows("sharedDue.notificationsOff"), false);
+  assert.ok(shows("sharedDue.otherNotificationsOff"), "each person’s setup is independent");
+
+  otherPushReady = undefined;
+  permission = "denied";
+  await resume();
+  label(hooks.tree, "notificationSettings.permission.settings").props.onPress();
+  assert.equal(phoneSettings, 1);
+  permission = "granted";
+  await resume();
+  assert.deepEqual([asks, registrations, refreshes], [1, 2, 2]);
+  assert.equal(hooks.tree, null, "returning from settings resolves the prompt");
+
+  settings = { global: policy(), effective: policy(true, false), overrides: { reminders: false } };
+  await resume();
+  label(hooks.tree, "notificationSettings.title").props.onPress();
+  assert.deepEqual(routes.at(-1), {
+    pathname: "/notification-settings",
+    params: { personId: "person", vaultId: "kaata" },
+  });
+  settings = { global: policy(false), effective: policy(false), overrides: null };
+  await resume();
+  label(hooks.tree, "notificationSettings.title").props.onPress();
+  assert.equal(routes.at(-1), "/notification-settings");
+  hooks.unmount();
+  assert.equal(listeners.size, 0);
+}
+
 async function main() {
   formatTests();
   await editorTests();
   await sharedEditorTests();
+  await sharedNotificationSetupTests();
   await screenTests();
   await hookTests();
   await openTests();

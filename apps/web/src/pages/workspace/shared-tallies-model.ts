@@ -27,34 +27,61 @@ export function sharedDirectionFor(role: WebTabRole, type: "debt" | "payment") {
   return source === "a" ? ("a_to_b" as const) : ("b_to_a" as const);
 }
 
-// The local append supplies the only ID that can earn an offer. Include old
-// periods, other currencies and cancelled tallies when checking for prior use.
-export function isFirstSharedTally(periods: WebTabResponse[], savedID: string) {
-  if (!savedID) return false;
-  let found = false;
-  for (const period of periods) {
-    if (!period.full) return false;
-    for (const entry of period.entries) {
-      if (entry.kind !== "entry") continue;
-      if (
-        entry.id !== savedID ||
-        found ||
-        entry.created_by !== period.tab.you ||
-        entry.voided_by_entry_id != null ||
-        entry.status === "disputed"
-      )
-        return false;
-      found = true;
-    }
+// Only a local save can open an offer. Server sequence keeps entries added
+// after a confirmed clearing in the new chapter even when they were backdated.
+export function sharedDueOfferEntry(
+  periods: WebTabResponse[],
+  selected: WebTabResponse,
+  savedID: string,
+  throughSeq: number,
+) {
+  if (!savedID || !selected.full || selected.tab.closed_at_ms != null) return "";
+  const saved = selected.entries.find((entry) => entry.id === savedID);
+  if (
+    saved?.kind !== "entry" ||
+    saved.created_by !== selected.tab.you ||
+    saved.seq <= throughSeq ||
+    saved.voided_by_entry_id != null ||
+    saved.status === "disputed"
+  )
+    return "";
+  if (throughSeq > 0) {
+    return selected.entries.some(
+      (entry) =>
+        entry.seq > throughSeq &&
+        entry.seq < saved.seq &&
+        entry.kind === "entry" &&
+        entry.voided_by_entry_id == null &&
+        entry.status !== "disputed",
+    )
+      ? ""
+      : saved.id;
   }
-  return found;
+  return periods.every(
+    (period) =>
+      period.full &&
+      period.entries.every((entry) => entry.kind !== "entry" || entry.id === saved.id),
+  )
+    ? saved.id
+    : "";
 }
 
-export function claimSharedDueOffer(accountID: string, now = Date.now()) {
-  // No contact names, contact IDs or balances in storage. The shared history
-  // enforces once per person, this timestamp limits prompts across people.
-  const key = `kaata_web_due_offer_v1:${accountID}`;
+export function claimSharedDueOffer(
+  accountID: string,
+  tabID: string,
+  throughSeq: number,
+  now = Date.now(),
+) {
   try {
+    // A newly cleared chapter can be offered immediately, even when the
+    // first-use offer was shown earlier today. Keep only its sequence marker.
+    if (throughSeq > 0) {
+      const key = `kaata_web_due_chapter:${accountID}:${tabID}`;
+      if (Number(readWebBrowserValue(key)) >= throughSeq) return false;
+      writeWebBrowserValue(key, String(throughSeq));
+      return true;
+    }
+    const key = `kaata_web_due_offer_v1:${accountID}`;
     const last = readWebBrowserValue(key);
     if (last && now - Number(last) < 86_400_000) return false;
     writeWebBrowserValue(key, String(now));

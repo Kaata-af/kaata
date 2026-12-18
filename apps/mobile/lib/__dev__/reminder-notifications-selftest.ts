@@ -15,6 +15,7 @@ async function main() {
     nativeImports = 0;
   let scheduleGate: Promise<void> | null = null;
   let permissionAfterRequest: any = null;
+  let blockedChannel: string | null = null;
   const handlers: { handleNotification: (notification: any) => Promise<any> }[] = [];
   const scheduled = new Map<string, any>(),
     presented = new Map<string, any>();
@@ -44,12 +45,14 @@ async function main() {
     setNotificationHandler: (handler: (typeof handlers)[number]) => {
       handlers.push(handler);
     },
-    AndroidImportance: { DEFAULT: 3 },
+    AndroidImportance: { NONE: 0, DEFAULT: 3 },
     IosAuthorizationStatus: { PROVISIONAL: 3 },
     setNotificationChannelAsync: async (id: string, options: Record<string, unknown>) => {
       channels.push([id, options]);
     },
     getPermissionsAsync: async () => permission,
+    getNotificationChannelAsync: async (id: string) =>
+      id === blockedChannel ? { importance: 0 } : null,
     requestPermissionsAsync: async () => {
       requests++;
       if (permissionAfterRequest) permission = permissionAfterRequest;
@@ -140,6 +143,14 @@ async function main() {
     "iOS provisional counts as usable",
   );
   permission = { granted: true, canAskAgain: true };
+  blockedChannel = notificationPolicy.notificationChannel(deliveryPolicy);
+  assert.equal(
+    await module.notificationPermissionDetails(blockedChannel),
+    "denied",
+    "a blocked Android delivery channel needs phone settings even with app permission granted",
+  );
+  assert.equal(await module.notificationPermissionDetails(), "granted");
+  blockedChannel = null;
   rows = [
     make("once", { kind: "once", at: Date.now() + 3600_000 }),
     make("daily", { kind: "daily", hour: 11, minute: 30 }),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import type { SharedDueState } from "../tabs/api";
 import * as recordingMode from "../tabs/recording-mode";
-import type { TabEntryMeta, TabLink } from "../tabs/types";
+import type { TabEntryMeta, TabLink, TabSettlement } from "../tabs/types";
 import type { Entry } from "../types";
 import { compileUI } from "./ui-fixture";
 
@@ -25,7 +25,7 @@ const tally = (overrides: Partial<TabEntryMeta> = {}) =>
     tab: { tab_id: link.tab_id, by: "me", kind: "entry", status: "pending", ...overrides },
   }) as Entry;
 
-function checkFirstTally({ firstSharedTally }: Due) {
+function checkFirstTally({ firstSharedTally, savedSharedTally }: Due) {
   const select = (entry: Entry, tab: TabLink = link, previous: Entry[] = []) =>
     firstSharedTally("saved", [entry], [{ tab, priorPeriods: [{ entries: previous }] }]);
   assert.equal(select(tally()), link);
@@ -35,6 +35,8 @@ function checkFirstTally({ firstSharedTally }: Due) {
     { ...tally(), tab: undefined },
     { ...tally(), settled_at: 1 },
     { ...tally(), deleted_at: 1 },
+    { ...tally(), transfer_id: "transfer" },
+    { ...tally(), bill_balance: 1 },
     tally({ by: "them" }),
     tally({ kind: "opening" }),
     tally({ kind: "void" }),
@@ -62,6 +64,65 @@ function checkFirstTally({ firstSharedTally }: Due) {
   );
   const opening = { ...tally({ kind: "opening" }), id: "opening" };
   assert.equal(firstSharedTally("saved", [opening, tally()], periods), link);
+
+  const settlement = { through_seq: 10, settled_at_ms: 100 } as TabSettlement;
+  const cleared = [{ tab: link, priorPeriods: [], sharedSettlements: [settlement] }];
+  const old = { ...tally({ seq: 10, status: "accepted" }), id: "closed", created_at: 30 };
+  const fresh = { ...tally({ seq: 11 }), created_at: 2 };
+  assert.equal(
+    savedSharedTally("saved", [old, fresh], periods),
+    link,
+    "a remote clear can still sync",
+  );
+  assert.equal(firstSharedTally("saved", [old, fresh], periods), null, "no confirmed cut yet");
+  assert.equal(firstSharedTally("saved", [old, fresh, previous], cleared), link, "backdated save");
+  assert.equal(firstSharedTally("saved", [tally({ seq: 10 })], cleared), null, "on the cut");
+  const pending = tally({ seq: -1, local_pending: true });
+  assert.equal(firstSharedTally("saved", [old, pending], cleared), link, "optimistic save");
+  const later = { ...tally({ seq: 12 }), id: "later" };
+  assert.equal(firstSharedTally("saved", [old, later, fresh], cleared), link, "later save");
+  const second = tally({ seq: 12 });
+  const earlier = { ...tally({ seq: 11, by: "them" }), id: "earlier" };
+  assert.equal(
+    firstSharedTally("saved", [old, earlier, second], cleared),
+    null,
+    "pending earlier tally",
+  );
+  assert.equal(
+    firstSharedTally(
+      "saved",
+      [old, { ...earlier, tab: { ...earlier.tab!, status: "disputed" } }, second],
+      cleared,
+    ),
+    link,
+    "rejected earlier tally",
+  );
+  assert.equal(
+    firstSharedTally(
+      "saved",
+      [old, { ...earlier, tab: { ...earlier.tab!, voided: true } }, second],
+      cleared,
+    ),
+    link,
+    "voided earlier tally",
+  );
+  const foreignClear = [
+    {
+      tab: link,
+      financialTab: { ...link, tab_id: "old-tab" },
+      priorPeriods: [],
+      sharedSettlements: [settlement],
+      sharedSettlementsByTab: new Map([["old-tab", [settlement]]]),
+    },
+  ];
+  assert.equal(firstSharedTally("saved", [old, fresh], foreignClear), null, "another tab's cut");
+  const matchingClear = [
+    {
+      ...foreignClear[0],
+      sharedSettlementsByTab: new Map([[link.tab_id, [settlement]]]),
+    },
+  ];
+  assert.equal(firstSharedTally("saved", [old, fresh], matchingClear), link, "own tab's cut");
 }
 
 async function main() {
@@ -110,7 +171,7 @@ async function main() {
     },
     { Date: { now: () => now } },
   );
-  const claim = (target = link) => due.claimSharedDueOffer(target, "saved", current);
+  const claim = (target = link, entryId = "saved") => due.claimSharedDueOffer(target, entryId, current);
   try {
     checkFirstTally(due);
     const change = { entry_id: "saved", due_at_ms: now + 60_000, expected_due_at_ms: null };
@@ -142,6 +203,8 @@ async function main() {
     for (const unavailable of [
       { ...eligible, can_set: false },
       { ...eligible, suggested_entry_id: "different" },
+      { ...eligible, offer_entry_id: "different", offer_chapter_seq: 2 },
+      { ...eligible, offer_entry_id: null, offer_chapter_seq: 2 },
       { ...eligible, reminder: { entry_id: "saved", due_at_ms: now + 1 } },
     ]) {
       state = unavailable;
@@ -154,6 +217,17 @@ async function main() {
     const rows = db.prepare("SELECT key, value FROM app_meta").all();
     assert.equal(rows.length, 2);
     assert.ok(rows.every((row) => row.value === String(now)));
+    state = { ...eligible, suggested_entry_id: "later", offer_entry_id: "saved", offer_chapter_seq: 2 };
+    assert.equal(await claim(), true, "an explicit clearing opens a new chapter the same day");
+    assert.equal(await claim(), false, "the chapter can be claimed only once");
+    state = { ...state, offer_entry_id: "replacement" };
+    assert.equal(await claim(link, "replacement"), false, "a new entry in a claimed chapter stays quiet");
+    assert.equal(await claim({ ...link, tab_id: "another-currency" }, "replacement"), true);
+    state = { ...state, offer_chapter_seq: 9 };
+    assert.equal(await claim(link, "replacement"), true, "a second clearing opens a new chapter");
+    state = { ...state, offer_chapter_seq: 2 };
+    assert.equal(await claim(link, "replacement"), false, "a slower response cannot reopen an older chapter");
+    state = eligible;
     const another = { ...link, relationship_id: "other-contact", tab_id: "other-tab" };
     now += 86_400_000 - 1;
     assert.equal(await claim(another), false, "the cooldown crosses contacts");
@@ -162,7 +236,7 @@ async function main() {
     assert.equal(await claim(another), true, "a skipped offer did not reset the cooldown");
     account = "other";
     assert.equal(await claim(), true, "the cooldown and contact claim are account specific");
-    console.log("Shared due reminders passed first-tally, session and SQLite offer checks.");
+    console.log("Shared due reminders passed chapter, session and SQLite offer checks.");
   } finally {
     db.close();
   }

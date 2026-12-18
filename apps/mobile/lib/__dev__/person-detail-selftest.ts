@@ -387,6 +387,7 @@ const mocks: Record<string, any> = {
     },
   },
   ...components,
+  "../../components/SharedDueNotificationNotice": { SharedDueSetupNudge: "SharedDueSetupNudge" },
   "../../components/TallyNotes": {
     TallyNoteRow: "TallyNoteRow",
     useTallyNotes: ({ vaultId: noteVault, personId }: any) => ({
@@ -6776,6 +6777,8 @@ async function main() {
   review("pending");
   await flush();
   assert.ok(dueOffer(), "the first synced shared tally offers a due date");
+  assert.ok(nodes(tree).some((node) => node.props.children === "sharedDue.offer"));
+  assert.ok(nodes(tree).some((node) => node.props.children === "sharedDue.offerDescription"));
   dueOffer()!.props.onPress();
   await flush();
   assert.deepEqual(routes.at(-1), {
@@ -6785,6 +6788,35 @@ async function main() {
   review("accepted");
   await flush();
   assert.equal(dueOffer(), undefined);
+  assert.ok(
+    find("SharedDueSetupNudge"),
+    "the shared tally can prompt either person to enable alerts",
+  );
+
+  blur();
+  await flush();
+  justSaved = "new-chapter";
+  const settledRows = entries;
+  entries = [
+    tally("new-chapter", "first debt after clearing", 10, 200, {
+      tab_id: "tab",
+      kind: "entry",
+      by: "me",
+      seq: 3,
+      status: "pending",
+    }),
+    ...settledRows,
+  ];
+  refocus();
+  await flush();
+  assert.equal(dueOffer(), undefined, "do not offer while the clearing is still missing locally");
+  markers = [{ id: "cleared", through_seq: 2, settled_at_ms: 400, actor_name: "Owner" }];
+  await ledgerRefresh();
+  await flush();
+  assert.ok(dueOffer(), "the first tally after clearing gets an offer when the clearing syncs");
+  dueOffer()!.props.onPress();
+  await flush();
+  assert.equal(routes.at(-1).params.dueEntryId, "new-chapter");
 
   // Audit #1: right after a tally is saved, the page offers the WhatsApp ping.
   fixture();
