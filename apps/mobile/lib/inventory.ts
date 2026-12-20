@@ -55,6 +55,7 @@ export function useInventory() {
     canManage: book.canManageInventory,
     canUse: book.canUseInventory,
     roleCanUse: book.inventoryRoleCanUse,
+    roleCanManage: book.inventoryRoleCanManage,
     canCreate: book.canUseInventory && book.canCreate,
     book,
     isCurrent: book.isCurrent,

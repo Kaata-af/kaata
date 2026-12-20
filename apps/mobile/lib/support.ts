@@ -63,34 +63,40 @@ export async function openSupportSms(
 }
 
 /**
- * Open the support chat with `text` prefilled. Never throws.
+ * Open a WhatsApp chat with `text` prefilled. The recipient is in E.164 format.
  *
  * Deliberately does NOT call Linking.canOpenURL first. On Android 11+ that
  * needs a <queries> entry and on iOS an LSApplicationQueriesSchemes entry —
  * neither of which this app declares — so canOpenURL answers "no" even when
  * WhatsApp is installed and openURL would have worked. Try, and catch.
  */
-export async function openSupportWhatsApp(
+export async function openWhatsAppChat(
+  recipient: string,
   text: string,
   canOpen: () => boolean = () => true,
 ): Promise<SupportHandoff> {
   if (!stillCurrent(canOpen)) return "failed";
-  const phone = SUPPORT_WHATSAPP_E164.replace(/[^0-9]/g, "");
+  if (!/^\+[1-9][0-9]{7,14}$/.test(recipient)) return "failed";
+  const phone = recipient.slice(1);
   const encoded = encodeURIComponent(text);
 
   try {
     await Linking.openURL(`whatsapp://send?phone=${phone}&text=${encoded}`);
     return "app";
-  } catch (err) {
-    console.warn("[support] whatsapp:// open failed, falling back to wa.me", err);
-  }
+  } catch {}
 
   if (!stillCurrent(canOpen)) return "failed";
   try {
     await Linking.openURL(`https://wa.me/${phone}?text=${encoded}`);
     return "web";
-  } catch (err) {
-    console.warn("[support] wa.me open failed", err);
+  } catch {
     return "failed";
   }
+}
+
+export function openSupportWhatsApp(
+  text: string,
+  canOpen?: () => boolean,
+): Promise<SupportHandoff> {
+  return openWhatsAppChat(SUPPORT_WHATSAPP_E164, text, canOpen);
 }

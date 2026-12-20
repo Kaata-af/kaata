@@ -40,7 +40,11 @@ export function proCopy() {
       "حساب طلا و نقره را ثبت کنید",
       "د سرو او سپینو زرو حسابونه وساتئ",
     ),
-    stock: tr("Track products and stock", "اجناس و موجودی را پیگیری کنید", "توکي او زېرمه وڅارئ"),
+    stock: tr(
+      "Add products, update stock, and record purchases and sales",
+      "جنس اضافه کنید، موجودی را تغییر دهید و خرید و فروش را ثبت کنید",
+      "توکي زیات کړئ، زېرمه تازه کړئ او پېر او پلور ثبت کړئ",
+    ),
     combined: tr(
       "See charts for all your Kaatas together",
       "نمودارهای همهٔ کاتاها را یکجا ببینید",
@@ -73,7 +77,23 @@ export function proCopy() {
     ),
     month: tr("1 month", "۱ ماه", "۱ میاشت"),
     year: tr("12 months", "۱۲ ماه", "۱۲ میاشتې"),
-    extend: tr("Extend Gold membership", "تمدید اشتراک گولد", "د ګولډ ګډون وغځوئ"),
+    buyWhatsApp: tr("Buy Gold on WhatsApp", "خرید گولد در واتساپ", "په واټس‌اپ کې ګولډ واخلئ"),
+    renewWhatsApp: tr(
+      "Renew Gold on WhatsApp",
+      "تمدید گولد در واتساپ",
+      "په واټس‌اپ کې ګولډ نوی کړئ",
+    ),
+    salesMessage: tr(
+      "Hello! I’d like to buy Kaata Gold. Can you help me get started?",
+      "سلام! می‌خواهم کاتا گولد بخرم. می‌توانید راهنمایی‌ام کنید؟",
+      "سلام! غواړم کاټه ګولډ واخلم. مرسته راسره کولای شئ؟",
+    ),
+    salesUnavailable: tr(
+      "Couldn’t open Gold sales on WhatsApp. Try again.",
+      "گفتگو با فروش گولد در واتساپ باز نشد. دوباره تلاش کنید.",
+      "په واټس‌اپ کې د ګولډ پلور خبرې خلاصې نه شوې. بیا هڅه وکړئ.",
+    ),
+    payOnline: tr("Pay online with HesabPay", "پرداخت آنلاین با حساب‌پی", "په حساب‌پی آنلاین تادیه وکړئ"),
     manual: tr(
       "Pay once through HesabPay. Gold activates here after your payment is confirmed. No automatic renewal.",
       "یک‌بار از طریق حساب‌پی پرداخت کنید. پس از تأیید پرداخت، گولد همین‌جا فعال می‌شود. تمدید خودکار ندارد.",
@@ -124,11 +144,6 @@ export function proCopy() {
       "اشتراک بررسی نشد. دوباره تلاش کنید.",
       "ګډون ونه کتل شو. بیا هڅه وکړئ.",
     ),
-    unavailable: tr(
-      "Gold checkout is temporarily unavailable. Try again later.",
-      "پرداخت برای گولد موقتاً در دسترس نیست. بعداً دوباره تلاش کنید.",
-      "د ګولډ تادیه اوس نشته. وروسته بیا هڅه وکړئ.",
-    ),
     pending: tr(
       "This checkout is still open. If you’ve paid, refresh instead of paying again.",
       "این پرداخت هنوز تکمیل نشده است. اگر پرداخت کرده‌اید، وضعیت را تازه کنید و دوباره پول نپردازید.",
@@ -151,9 +166,9 @@ export function proCopy() {
     ),
     previous: tr("Previous checkout", "پرداخت قبلی", "پخوانۍ تادیه"),
     confirm: tr(
-      "I wasn’t charged · Show plans",
-      "پولی کسر نشده، نمایش طرح‌ها",
-      "پیسې نه دي ګرځېدلې، پلانونه وګورئ",
+      "I wasn’t charged · Show purchase options",
+      "پولی کسر نشده، نمایش گزینه‌های خرید",
+      "پیسې نه دي ګرځېدلې، د پېرود لارې وګورئ",
     ),
     resume: tr("Continue payment", "ادامهٔ پرداخت", "تادیه روانه وساتئ"),
     retry: tr(

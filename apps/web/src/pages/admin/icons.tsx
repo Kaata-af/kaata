@@ -9,6 +9,7 @@ export type AdminIconName =
   | "sponsor-proposals"
   | "retention"
   | "users"
+  | "gold-sales"
   | "outreach"
   | "logout";
 
@@ -61,6 +62,7 @@ const paths: Record<AdminIconName, React.ReactNode> = {
       <path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5" />
     </>
   ),
+  "gold-sales": <path d="m3 9 4-5h10l4 5-9 11L3 9Zm0 0h18M7 4l5 16 5-16" />,
   // Paper plane — the section is the operator's WhatsApp desk.
   outreach: (
     <>

@@ -38,11 +38,13 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     orderOffline = false,
     expired = false,
     failPayment = false,
-    failWeb = false;
+    failWeb = false,
+    failSales = false;
   let foreground = (_state: string) => {};
   let reads = 0;
   let orderReads = 0;
   let webVisits = 0;
+  const salesMessages: string[] = [];
   const payments: any[] = [];
   const paymentBrowsers: ("auto" | "external")[] = [];
   const routes: unknown[] = [];
@@ -51,7 +53,10 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     react: hooks.react,
     "react/jsx-runtime": { jsx: runtime, jsxs: runtime, Fragment: "Fragment" },
     "@expo/vector-icons": { Ionicons: "Icon" },
-    "expo-router": { useRouter: () => ({ push: (route: unknown) => routes.push(route) }) },
+    "expo-router": {
+      useRouter: () => ({ push: (route: unknown) => routes.push(route) }),
+      useFocusEffect: (effect: () => () => void) => hooks.react.useEffect(effect, [effect]),
+    },
     "react-native": {
       AppState: {
         currentState: "active",
@@ -83,6 +88,18 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     },
     "../lib/fonts": { fonts: {}, sansLineHeight: (_size: number, height: number) => height },
     "../lib/format": { formatAmount: String, formatDate: () => "tomorrow" },
+    "../lib/gold-sales": {
+      openGoldSalesWhatsApp: async (
+        session: { accountId: string },
+        message: string,
+        canOpen: () => boolean,
+      ) => {
+        assert.equal(session.accountId, account);
+        assert.ok(canOpen(), "Only the focused screen can open Gold sales");
+        salesMessages.push(message);
+        return failSales ? "failed" : "app";
+      },
+    },
     "../lib/pro-copy": copy,
     "../lib/pro": {
       usePro: () => ({
@@ -157,7 +174,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     }
     assert.ok(c.signIn.includes(titles[locale]));
     assert.ok(c.attach.includes("PDF") && c.media.includes("PDF"));
-    for (const label of [c.gold, c.extend, c.checked, c.checkAccount]) {
+    for (const label of [c.gold, c.renewWhatsApp, c.checked, c.checkAccount]) {
       assert.ok(label.includes(titles[locale].split(" ")[1]), label);
     }
     assert.ok(find(c.checking)?.loading);
@@ -165,7 +182,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     const unsupported = os === "ios" ? c.appleUnavailable : c.playUnavailable;
     assert.ok(contains(unsupported));
     assert.ok(contains("user@example.invalid") && contains(c.freePlan));
-    assert.ok(!find(c.pay) && !find(c.openOnWeb));
+    assert.ok(!find(c.pay) && !find(c.openOnWeb) && !find(c.buyWhatsApp));
     assert.equal(find(c.refresh)?.variant, "primary");
     press(c.refresh);
     press(c.refresh);
@@ -176,13 +193,30 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     press(c.refresh);
     await flush();
     assert.ok(contains(c.storeUnknown) && !contains(unsupported) && !find(c.pay));
-    assert.ok(!find(c.openOnWeb), "An unknown storefront cannot offer an external link");
+    assert.ok(!find(c.openOnWeb) && !find(c.buyWhatsApp), "Unknown storefront cannot open sales");
     current = { ...trial, checkout_ready: false };
     availability = "available";
     press(c.refresh);
     await flush();
-    assert.ok(contains(c.unavailable) && !find(c.pay));
-    assert.equal(find(c.openOnWeb)?.variant, "primary");
+    assert.ok(find(c.buyWhatsApp) && !find(c.pay) && !find(c.payOnline));
+    const beforeSales = reads;
+    failSales = true;
+    press(c.buyWhatsApp);
+    press(c.buyWhatsApp);
+    await flush();
+    assert.deepEqual(salesMessages, [c.salesMessage]);
+    assert.equal(result(), c.salesUnavailable);
+    failSales = false;
+    press(c.buyWhatsApp);
+    await flush();
+    assert.equal(salesMessages.length, 2);
+    assert.equal(reads, beforeSales, "Opening sales does not reload membership or start checkout");
+    assert.equal(payments.length, 0);
+    current = trial;
+    await flush();
+    press(c.payOnline);
+    hooks.render();
+    assert.equal(find(c.openOnWeb)?.variant, "secondary");
     const beforeWeb = reads;
     press(c.openOnWeb);
     await flush();
@@ -202,7 +236,8 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     offline = false;
     press(c.tryAgain);
     await flush();
-    assert.equal(find(c.pay)?.variant, "primary");
+    assert.ok(find(c.buyWhatsApp));
+    assert.equal(find(c.pay)?.variant, "secondary");
     assert.ok(contains("200 AFN") && contains("2000 AFN"));
     const rows = nodes(hooks.tree).filter((n) => n.props.accessibilityRole === "radio");
     rows[1].props.onPress();
@@ -222,7 +257,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     foreground("active");
     await flush();
     assert.equal(result(), c.pending);
-    assert.ok(!find(c.pay));
+    assert.ok(!find(c.pay) && !find(c.buyWhatsApp));
     press(c.resume);
     await flush();
     assert.deepEqual(payments[1], { resume: id });
@@ -235,21 +270,24 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     expired = true;
     press(c.refresh);
     await flush();
-    assert.ok(!find(c.pay) && !find(c.resume));
+    assert.ok(!find(c.pay) && !find(c.resume) && !find(c.buyWhatsApp));
     assert.equal(result(), c.expired);
     press(c.confirm);
+    hooks.render();
+    assert.ok(find(c.buyWhatsApp));
+    press(c.payOnline);
     hooks.render();
     failPayment = true;
     press(c.pay);
     await flush();
     assert.equal(payments[3].reviewedOrder, id);
     assert.equal(result(), c.retry);
-    assert.ok(find(c.openOnWeb) && !find(c.pay));
+    assert.ok(find(c.openOnWeb) && !find(c.pay) && !find(c.buyWhatsApp));
     current = paid;
     foreground("active");
     await flush();
     assert.ok(!find(c.pay) && !find(c.resume));
-    assert.ok(find(c.extend));
+    assert.ok(find(c.renewWhatsApp));
     press(c.refresh);
     await flush();
     assert.equal(result(), c.checked);
@@ -257,7 +295,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     foreground("background");
     foreground("active");
     await flush();
-    assert.ok(!find(c.extend));
+    assert.ok(!find(c.renewWhatsApp));
     assert.ok(contains(c.active + " tomorrow"));
     current = pending;
     press(c.refresh);
@@ -292,11 +330,11 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     expired = false;
     press(c.refresh);
     await flush();
-    assert.ok(contains(c.complimentary) && !find(c.resume) && !find(c.extend));
+    assert.ok(contains(c.complimentary) && !find(c.resume) && !find(c.renewWhatsApp));
     assert.equal(orderReads, beforeGrant, "a grant does not wait on an abandoned checkout");
     current = trial;
     await flush();
-    assert.ok(contains(c.freePlan) && find(c.pay));
+    assert.ok(contains(c.freePlan) && find(c.buyWhatsApp));
     offline = true;
     press(c.refresh);
     await flush();

@@ -104,16 +104,23 @@ export function InventoryPage(props: InventoryPageProps) {
     );
   // Signed-in Free owners can still open real inventory their team has saved.
   return gold.account ? (
-    <LiveInventory key={gold.account} {...props} gold={gold.active} />
+    <LiveInventory
+      key={gold.account}
+      {...props}
+      offerGold={!gold.active && (!gold.unavailable || !!gold.status)}
+    />
   ) : (
     <InventoryBook key={gold.account} {...props} />
   );
 }
 
-function LiveInventory({ gold, ...props }: InventoryPageProps & { gold: boolean }) {
+function LiveInventory({ offerGold, ...props }: InventoryPageProps & { offerGold: boolean }) {
   const inventory = useInventory();
-  const preview = !gold && inventory.ready && !inventory.products.length && inventory.roleCanUse;
-  return <InventoryBook {...props} inventory={preview ? undefined : inventory} />;
+  const preview =
+    offerGold && inventory.ready && !inventory.products.length && inventory.roleCanUse;
+  return (
+    <InventoryBook {...props} inventory={preview ? undefined : inventory} offerGold={offerGold} />
+  );
 }
 
 function InventoryBook({
@@ -121,7 +128,8 @@ function InventoryBook({
   bottomClearance,
   dockScroll,
   inventory,
-}: InventoryPageProps & { inventory?: Inventory }) {
+  offerGold,
+}: InventoryPageProps & { inventory?: Inventory; offerGold?: boolean }) {
   const rtl = useIsRTL();
   const copy = inventoryCopy[getLocale()];
   const problem =
@@ -161,6 +169,7 @@ function InventoryBook({
             <Catalog
               key={inventory?.vaultId ?? "preview"}
               inventory={inventory}
+              offerGold={offerGold}
               bottomClearance={bottomClearance}
               dockScroll={dockScroll}
             />
@@ -175,10 +184,12 @@ function InventoryBook({
 
 function Catalog({
   inventory,
+  offerGold,
   bottomClearance,
   dockScroll,
 }: {
   inventory?: Inventory;
+  offerGold?: boolean;
   bottomClearance: number;
   dockScroll?: DockScroll;
 }) {
@@ -191,7 +202,15 @@ function Catalog({
   );
   const records = inventory?.records ?? [];
   const canManage = inventory?.canManage ?? false;
-  const showAdd = !inventory || canManage;
+  const manageLocked = !!(offerGold && inventory?.roleCanManage);
+  const tradeLocked = !!(
+    offerGold &&
+    inventory?.roleCanUse &&
+    inventory.canAccessTransactions &&
+    inventory.book.canCreate
+  );
+  const showAdd = !inventory || canManage || manageLocked;
+  const canRequestUpgrade = !inventory || manageLocked || tradeLocked;
   const router = useRouter();
   const rtl = useIsRTL(),
     dir = textDir(rtl);
@@ -205,6 +224,9 @@ function Catalog({
   }, [canManage]);
   const [open, setOpen] = useState<string | null>(null);
   const [upgrade, setUpgrade] = useState(false);
+  useEffect(() => {
+    if (!canRequestUpgrade) setUpgrade(false);
+  }, [canRequestUpgrade]);
   const [review, setReview] = useState(false);
   const { fontScale, width } = useWindowDimensions();
   const [order, setOrder] = useState<CatalogOrder>("nameAsc");
@@ -282,11 +304,13 @@ function Catalog({
   };
   // Present inside the current native sheet when a product is open. Cancel
   // leaves the selected filter, search and product exactly as they were.
-  const prompt = !inventory && (
+  const prompt = canRequestUpgrade && (
     <ConfirmDialog
       visible={upgrade}
-      title={preview.title}
-      description={report || active ? copy.sampleAction : preview.message}
+      title={inventory ? copy.goldInventory : preview.title}
+      description={
+        inventory ? copy.goldInventoryHint : report || active ? copy.sampleAction : preview.message
+      }
       confirmLabel={preview.upgrade}
       cancelLabel={preview.cancel}
       stacked
@@ -604,10 +628,12 @@ function Catalog({
         <FloatingAddButton
           testID="inventory-add-product"
           label={copy.create}
+          accessibilityLabel={manageLocked ? copy.create + " · " + preview.upgrade : undefined}
+          iconName={manageLocked ? "lock-closed-outline" : undefined}
           bottomClearance={bottomClearance}
           onPress={() => {
             Keyboard.dismiss();
-            if (inventory) setCreate(true);
+            if (canManage) setCreate(true);
             else setUpgrade(true);
           }}
         />
@@ -629,6 +655,8 @@ function Catalog({
           key={active.id}
           product={active}
           inventory={inventory}
+          manageLocked={manageLocked}
+          tradeLocked={tradeLocked}
           movements={movements}
           openReport={openReport}
           requestUpgrade={() => setUpgrade(true)}
@@ -649,6 +677,8 @@ function Catalog({
 function ProductDetails({
   product,
   inventory,
+  manageLocked,
+  tradeLocked,
   movements,
   openReport,
   requestUpgrade,
@@ -657,6 +687,8 @@ function ProductDetails({
 }: {
   product: Product;
   inventory?: Inventory;
+  manageLocked: boolean;
+  tradeLocked: boolean;
   movements: Movement[];
   openReport: (kind: InventoryReportKind) => void;
   requestUpgrade: () => void;
@@ -692,12 +724,12 @@ function ProductDetails({
   );
   const current = useRef(inventory);
   current.current = inventory;
+  const tradable = !product.archived && !stockProblem(product) && hasHistory;
   const canTrade =
-    !product.archived &&
-    !stockProblem(product) &&
-    hasHistory &&
-    (!inventory || (inventory.canAccessTransactions && inventory.canCreate));
+    tradable && (!inventory || (inventory.canAccessTransactions && inventory.canCreate));
   const canBill = canTrade && !isMetal(product.currency);
+  const showTrade = canTrade || (tradable && tradeLocked);
+  const showBill = showTrade && !isMetal(product.currency);
   const balances = useMemo(
     () => (hasHistory ? closingQuantities(product, history) : []),
     [product, history, hasHistory],
@@ -722,6 +754,9 @@ function ProductDetails({
   };
   const level = stockLevel(product);
   const manage = !inventory || (inventory.canManage && !stockProblem(product));
+  const showManage = manage || (manageLocked && !stockProblem(product));
+  const lockedLabel = (label: string, locked: boolean) =>
+    locked ? label + " · " + inventoryPreviewCopy[getLocale()].upgrade : undefined;
   useEffect(() => {
     if (!manage) {
       setEditor(null);
@@ -730,6 +765,7 @@ function ProductDetails({
     if (!manage || product.archived) setAdjust(false);
   }, [manage, product.archived]);
   const action = product.archived ? copy.restore : copy.archive;
+  const archiveIcon = product.archived ? "refresh-outline" : "archive-outline";
   const archiveAction = async () => {
     if (!inventory || !archive || saving.current || !manage) return;
     saving.current = true;
@@ -795,52 +831,56 @@ function ProductDetails({
       <Text style={[s.body, dir]}>{copy.lowLevel + "  " + units(product, product.low_milli)}</Text>
       <PriceLabels product={product} />
       {!!sync && <Text style={[s.hint, dir, stockProblem(product) && local.red]}>{sync}</Text>}
-      {manage && (
+      {showManage && (
         <View style={[local.actions, rowDir(rtl)]}>
           {!product.archived && (
             <View style={local.action}>
               <Button
                 label={copy.adjust}
+                accessibilityLabel={lockedLabel(copy.adjust, manageLocked)}
+                icon={manageLocked ? "lock-closed-outline" : undefined}
                 variant="secondary"
                 disabled={busy}
-                onPress={inventory ? () => setAdjust(true) : requestUpgrade}
+                onPress={inventory && manage ? () => setAdjust(true) : requestUpgrade}
               />
             </View>
           )}
           <View style={local.action}>
             <Button
               label={copy.edit}
+              accessibilityLabel={lockedLabel(copy.edit, manageLocked)}
+              icon={manageLocked ? "lock-closed-outline" : undefined}
               disabled={busy}
               variant="secondary"
-              onPress={inventory ? () => setEditor(product) : requestUpgrade}
+              onPress={inventory && manage ? () => setEditor(product) : requestUpgrade}
             />
           </View>
         </View>
       )}
       {failed && <Text style={[s.warn, dir]}>{copy.saveFailed}</Text>}
-      {(canBill || manage) && (
+      {(showBill || showManage) && (
         <View style={[local.actions, rowDir(rtl)]}>
-          {canBill && (
+          {showBill && (
             <View style={local.action}>
               <Button
                 variant="muted"
                 label={billBookCopy[getLocale()].create}
-                icon="receipt-outline"
+                accessibilityLabel={lockedLabel(billBookCopy[getLocale()].create, tradeLocked)}
+                icon={tradeLocked ? "lock-closed-outline" : "receipt-outline"}
                 disabled={busy}
-                onPress={inventory ? () => setBillProduct(product) : requestUpgrade}
+                onPress={inventory && canBill ? () => setBillProduct(product) : requestUpgrade}
               />
             </View>
           )}
-          {manage && (
+          {showManage && (
             <View style={local.action}>
               <Button
                 variant="muted"
                 label={action}
+                accessibilityLabel={lockedLabel(action, manageLocked)}
                 disabled={busy}
-                icon={
-                  canBill ? undefined : product.archived ? "refresh-outline" : "archive-outline"
-                }
-                onPress={inventory ? () => setArchive(product) : requestUpgrade}
+                icon={manageLocked ? "lock-closed-outline" : showBill ? undefined : archiveIcon}
+                onPress={inventory && manage ? () => setArchive(product) : requestUpgrade}
               />
             </View>
           )}
@@ -940,19 +980,24 @@ function ProductDetails({
             />
           )}
         />
-        {canTrade && (
+        {showTrade && (
           <View style={[s.footer, rowDir(rtl), local.actions]}>
-            {(["purchase", "sale"] as const).map((kind) => (
-              <View style={local.action} key={kind}>
-                <Button
-                  label={kind === "purchase" ? copy.buy : copy.sell}
-                  icon={kind === "purchase" ? "arrow-down" : "arrow-up"}
-                  variant={kind === "purchase" ? "secondary" : "primary"}
-                  disabled={busy}
-                  onPress={inventory ? () => setTrade(kind) : requestUpgrade}
-                />
-              </View>
-            ))}
+            {(["purchase", "sale"] as const).map((kind) => {
+              const label = kind === "purchase" ? copy.buy : copy.sell;
+              const icon = kind === "purchase" ? "arrow-down" : "arrow-up";
+              return (
+                <View style={local.action} key={kind}>
+                  <Button
+                    label={label}
+                    accessibilityLabel={lockedLabel(label, tradeLocked)}
+                    icon={tradeLocked ? "lock-closed-outline" : icon}
+                    variant={kind === "purchase" ? "secondary" : "primary"}
+                    disabled={busy}
+                    onPress={inventory && canTrade ? () => setTrade(kind) : requestUpgrade}
+                  />
+                </View>
+              );
+            })}
           </View>
         )}
         {trade && canTrade && inventory && (

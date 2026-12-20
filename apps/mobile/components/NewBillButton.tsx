@@ -19,7 +19,7 @@ type FloatingAddProps = {
   bottomClearance?: number;
   testID?: string;
   disabled?: boolean;
-  iconName?: "add" | "search-outline";
+  iconName?: "add" | "search-outline" | "lock-closed-outline";
 };
 
 export function NewBillButton(props: Pick<FloatingAddProps, "onPress" | "bottomClearance">) {

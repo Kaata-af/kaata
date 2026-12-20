@@ -390,6 +390,39 @@ export async function fetchAdmin<T>(
 export const AdminTokenContext = createContext("");
 export const useAdminToken = () => useContext(AdminTokenContext);
 
+export type GoldSalesContact = {
+  whatsapp_e164: string;
+  message: string;
+  revision: number;
+};
+
+const GOLD_SALES_CONTACT_PATH = "/v1/admin/pro/sales-contact";
+export const goldSalesContactKey = (token: string) => ["admin", "gold-sales-contact", token] as const;
+export const goldSalesPhone = /^\+[1-9][0-9]{7,14}$/;
+
+function readGoldSalesContact(data: GoldSalesContact) {
+  if (
+    typeof data?.whatsapp_e164 !== "string" ||
+    !goldSalesPhone.test(data.whatsapp_e164) ||
+    typeof data.message !== "string" ||
+    !Number.isSafeInteger(data.revision) ||
+    data.revision < 1
+  )
+    throw new Error("The Gold sales settings were incomplete.");
+  return data;
+}
+
+export async function getGoldSalesContact(token: string, signal?: AbortSignal) {
+  return readGoldSalesContact(await fetchAdmin<GoldSalesContact>(GOLD_SALES_CONTACT_PATH, token, { signal }));
+}
+
+export async function saveGoldSalesContact(token: string, next: GoldSalesContact) {
+  const res = await writeAdminResponse(GOLD_SALES_CONTACT_PATH, token, next, "PUT");
+  if (res.status === 409) throw new ConflictError((await responseError(res)).message);
+  if (!res.ok) throw await responseError(res);
+  return readGoldSalesContact(await readJson<GoldSalesContact>(res));
+}
+
 export type SponsorArtwork = { image_url: string; aspect_ratio: number; poster_url?: string };
 export type SponsorAppAudience = "all" | "legacy" | "modern";
 export type SponsorSlide = SponsorArtwork & {

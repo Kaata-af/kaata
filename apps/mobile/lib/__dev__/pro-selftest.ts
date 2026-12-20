@@ -465,11 +465,79 @@ async function checkoutTest() {
   assert.deepEqual(opened.splice(0), ["system https://kaata.af/app/subscription"]);
   assert.equal(posted.length, postedOrders, "The plans page itself never creates a checkout");
 }
+async function goldSalesTest() {
+  const session = { accountId: "account-a", jwt: "token", bindingVersion: 1 };
+  const localized = "سلام! می‌خواهم کاتا گولد بخرم.";
+  const recipient = "+93700123456";
+  const custom = "سلام! گولد می‌خواهم.\nممنون";
+  let eligible = true;
+  let focused = true;
+  let signedIn = true;
+  let responseOkay = true;
+  let read = () => ({ whatsapp_e164: recipient, message: custom });
+  let requests = 0;
+  const chats: string[][] = [];
+  const api = compileUI(
+    "../gold-sales",
+    {
+      "./api": { getBackendUrl: async () => "https://api.example.invalid" },
+      "./auth": {
+        applyForCurrentSession: async (expected: unknown) => {
+          assert.equal(expected, session);
+          if (!signedIn) throw Error("session_changed");
+        },
+      },
+      "./pro-checkout": { canCheckout: async () => eligible },
+      "./support": {
+        openWhatsAppChat: async (number: string, text: string, canOpen: () => boolean) => {
+          assert.ok(canOpen());
+          chats.push([number, text]);
+          return "app";
+        },
+      },
+    },
+    {
+      fetch: async (url: string, options: RequestInit) => {
+        requests++;
+        assert.equal(url, "https://api.example.invalid/v1/pro/sales-contact");
+        assert.deepEqual(options.headers, { "Cache-Control": "no-cache" });
+        return { ok: responseOkay, json: async () => read() };
+      },
+    },
+  ) as typeof import("../gold-sales");
+  const open = () => api.openGoldSalesWhatsApp(session, localized, () => focused);
+
+  assert.equal(await open(), "app");
+  read = () => ({ whatsapp_e164: recipient, message: "" });
+  assert.equal(await open(), "app");
+  assert.deepEqual(chats, [[recipient, custom], [recipient, localized]]);
+  eligible = false;
+  assert.equal(await open(), "ineligible");
+  assert.equal(requests, 2);
+  eligible = true;
+  responseOkay = false;
+  await assert.rejects(open(), /sales_contact_unavailable/);
+  responseOkay = true;
+  read = () => ({ whatsapp_e164: "https://example.invalid", message: custom });
+  await assert.rejects(open(), /invalid_sales_contact/);
+  read = () => {
+    focused = false;
+    return { whatsapp_e164: recipient, message: custom };
+  };
+  assert.equal(await open(), "cancelled");
+  focused = true;
+  signedIn = false;
+  read = () => ({ whatsapp_e164: recipient, message: custom });
+  await assert.rejects(open(), /session_changed/);
+  assert.equal(chats.length, 2);
+}
+
 void test()
   .then(storefrontTest)
   .then(checkoutTest)
+  .then(goldSalesTest)
   .then(() =>
-    console.log("PASS account-wide Gold, fresh storefront gates, AFN checkout, resume and expiry"),
+    console.log("PASS account-wide Gold, storefront gates, AFN checkout and WhatsApp sales"),
   )
   .catch((e) => {
     console.error(e);

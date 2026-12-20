@@ -45,6 +45,7 @@ export type Access = {
   canUseInventory: boolean;
   canManageInventory: boolean;
   inventoryRoleCanUse: boolean;
+  inventoryRoleCanManage: boolean;
   inventoryRequiresGold: boolean;
   canCreate: boolean;
   canEdit: boolean;
@@ -103,6 +104,9 @@ export async function bookAccess(
     (grant === "manage" ||
       grant === "use" ||
       (grant === "legacy" && (may("entry.create") || may("entry.amend"))));
+  const inventoryRoleCanManage =
+    canPerformAction(role, "entry.amend") &&
+    (grant === "manage" || (grant === "legacy" && may("entry.amend")));
   const canUseInventory =
     canReadInventory &&
     paid &&
@@ -111,8 +115,7 @@ export async function bookAccess(
   const canManageInventory =
     canReadInventory &&
     paid &&
-    canPerformAction(role, "entry.amend") &&
-    (grant === "manage" || (grant === "legacy" && may("entry.amend"))) &&
+    inventoryRoleCanManage &&
     (!hasStockCapabilities || stockActions.includes("inventory.manage"));
   return {
     owner,
@@ -122,6 +125,7 @@ export async function bookAccess(
     canUseInventory,
     canManageInventory,
     inventoryRoleCanUse,
+    inventoryRoleCanManage,
     inventoryRequiresGold: grant === "legacy",
     canCreate: may("entry.create"),
     canEdit: may("entry.amend"),

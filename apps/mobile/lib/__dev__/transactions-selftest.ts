@@ -969,6 +969,9 @@ async function main() {
     edgeBlocked = null;
     gold = false;
     assert.equal(await onHand(), 10000, "Free owners retain the catalog and stock counts");
+    const freeOwner = await store.readTransactions(session, vault, true);
+    assert.equal(freeOwner.inventoryRoleCanManage, true);
+    assert.equal(freeOwner.canManageInventory, false);
     await assert.rejects(write({ ...sale, stock: [line] }));
     await assert.rejects(stock.saveInventory(session, vault, { ...product, sku: "Free" }));
     role = "manager";
@@ -981,6 +984,7 @@ async function main() {
     await store.saveTransactionStock(session, vault, {}, ["entry.amend", "inventory.read"]);
     const viewOnly = await store.readTransactions(session, vault, true);
     assert.equal(viewOnly.inventory.length, 1);
+    assert.equal(viewOnly.inventoryRoleCanManage, false);
     assert.equal(viewOnly.canUseInventory, false);
     stockGrant = "hidden";
     await assert.rejects(store.readTransactions(session, vault, true));

@@ -286,6 +286,7 @@ export function useTransactions(includeInventory = false) {
     canUseInventory: gold.active && !!data?.canUseInventory,
     canManageInventory: gold.active && !!data?.canManageInventory,
     inventoryRoleCanUse: data?.inventoryRoleCanUse,
+    inventoryRoleCanManage: data?.inventoryRoleCanManage,
     transactionStockMilli: data?.transactionStockMilli,
     ready: !!data,
     unavailable: !current() || unavailable || !!lostInventoryAccess,

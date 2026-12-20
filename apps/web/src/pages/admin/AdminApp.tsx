@@ -47,6 +47,7 @@ const SponsorProposals = lazy(() =>
 const Retention = lazy(() => import("./Retention").then((m) => ({ default: m.Retention })));
 const Users = lazy(() => import("./Users").then((m) => ({ default: m.Users })));
 const Outreach = lazy(() => import("./Outreach").then((m) => ({ default: m.Outreach })));
+const GoldSales = lazy(() => import("./GoldSales").then((m) => ({ default: m.GoldSales })));
 
 const SECTIONS = [
   { id: "overview", label: "Overview", component: Overview },
@@ -57,6 +58,7 @@ const SECTIONS = [
   { id: "sponsor-proposals", label: "Promotion proposals", component: SponsorProposals },
   { id: "retention", label: "Retention", component: Retention },
   { id: "users", label: "Users", component: Users },
+  { id: "gold-sales", label: "Gold sales", component: GoldSales },
   { id: "outreach", label: "Outreach", component: Outreach },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];

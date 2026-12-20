@@ -1370,12 +1370,15 @@ async function inventoryNavigationTest() {
     records: [product],
     canAccessTransactions: true,
     canCreate: true,
+    roleCanUse: false,
+    roleCanManage: false,
+    book: { canCreate: true },
     isCurrent: () => validGrant,
     adjust: async (data: unknown) => {
       adjustments.push(data);
     },
   };
-  const gold = { active: false, ready: false, account: null as string | null };
+  const gold = { active: false, ready: false, account: null as string | null, unavailable: false };
   let reads = 0;
   const runtime = {
     ...shared,
@@ -1611,6 +1614,61 @@ async function inventoryNavigationTest() {
   render();
   assert.equal(list(0).data[0].id, product.id, "Free owners see retained inventory");
   assert.equal(add(), undefined);
+  inventory.roleCanManage = true;
+  inventory.roleCanUse = true;
+  inventory.canCreate = false;
+  gold.unavailable = true;
+  render();
+  assert.equal(list(0).data[0].id, product.id);
+  assert.ok(!add(), "An unavailable membership check must preserve stock without an upsell");
+  gold.unavailable = false;
+  render();
+  assert.equal(add()!.accessibilityLabel, copy.create + " · " + example.upgrade);
+  add()!.onPress();
+  render();
+  const livePrompt = () =>
+    nodes(hooks.tree).find((n) => n.type === "ConfirmDialog" && n.props.visible)?.props;
+  assert.equal(livePrompt()!.title, copy.goldInventory);
+  assert.equal(livePrompt()!.description, copy.goldInventoryHint);
+  assert.ok(!find("ProductEditor"));
+  livePrompt()!.onCancel();
+  render();
+  list(0)
+    .renderItem({ item: list(0).data[0] })
+    .props.onPress();
+  render();
+  assert.equal(find("ScreenHeader")!.title, product.name);
+  assert.ok(list(1).data.length > 0, "Gold expiry preserves stock history");
+  for (const label of [copy.edit, copy.adjust, billBookCopy[locale].create, copy.archive]) {
+    const action = nodes(list(1).ListHeaderComponent).find((n) => n.props.label === label)!;
+    assert.equal(action.props.icon, "lock-closed-outline");
+    action.props.onPress();
+    render();
+    assert.equal(livePrompt()!.description, copy.goldInventoryHint);
+    assert.ok(!find("ProductEditor") && !find("BillEditor") && !find("FormField"));
+    livePrompt()!.onCancel();
+    render();
+    assert.equal(find("ScreenHeader")!.title, product.name);
+  }
+  inventory.roleCanManage = false;
+  render();
+  assert.ok(!add(), "Record-stock seats cannot add products after upgrading");
+  const lockedTrade = () => nodes(hooks.tree).find((n) => n.props.label === copy.buy)?.props;
+  assert.equal(lockedTrade()!.icon, "lock-closed-outline");
+  inventory.roleCanUse = false;
+  render();
+  assert.equal(lockedTrade(), undefined, "Viewing stock is independent of Gold eligibility");
+  inventory.roleCanUse = true;
+  render();
+  lockedTrade()!.onPress();
+  render();
+  assert.ok(!find("InventoryTrade"));
+  livePrompt()!.onConfirm();
+  render();
+  assert.deepEqual(routes.splice(0), ["/pro"]);
+  assert.equal(list(0).data[0].id, product.id);
+  inventory.roleCanManage = true;
+  inventory.canCreate = true;
   gold.active = true;
   inventory.unavailable = true;
   inventory.ready = false;

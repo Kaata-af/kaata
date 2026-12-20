@@ -381,6 +381,7 @@ func main() {
 	r.With(httpx.RateLimitPerIP(600, time.Minute)).Post("/v1/pro/store/webhook", webProH.StoreWebhook)
 	r.With(middleware.SetHeader("Cache-Control", "no-store"), httpx.RateLimitPerIP(30, time.Minute)).
 		Post("/v1/web-pro/mobile-checkout", webProH.MobileCheckout)
+	r.With(httpx.RateLimitPerIP(600, time.Minute)).Get("/v1/pro/sales-contact", webProH.SalesContact)
 	r.Group(func(pr chi.Router) {
 		pr.Use(authenticator.OptionalMiddleware())
 		pr.With(httpx.RateLimitPerIP(checkInLimit, checkInWindow)).
@@ -564,6 +565,8 @@ func main() {
 		pr.Get("/v1/admin/users", adminH.Users)
 		pr.Get("/v1/admin/web-usage", adminH.WebUsage)
 		pr.Get("/v1/admin/users/{account_id}/pro", webProH.AdminStatus)
+		pr.Get("/v1/admin/pro/sales-contact", webProH.AdminSalesContact)
+		pr.With(httpx.RateLimitPerIP(30, time.Minute)).Put("/v1/admin/pro/sales-contact", webProH.SaveSalesContact)
 		pr.Get("/v1/admin/users/{account_id}/ads", sponsorH.AdminAccountAds)
 		pr.With(httpx.RateLimitPerIP(60, time.Minute)).Put("/v1/admin/users/{account_id}/ads", sponsorH.SaveAccountAds)
 		pr.With(httpx.RateLimitPerIP(30, time.Minute)).Post("/v1/admin/users/{account_id}/pro", webProH.AdminRecordPayment)
