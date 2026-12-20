@@ -13,7 +13,10 @@ function documentPage(title, css, body) {
   return `<!doctype html><html lang="fa"><head><meta charset="utf-8"><title>${title}</title><style>${S.CSS}\n${SCENE_CSS}\n${css}</style></head><body>${body}</body></html>`;
 }
 
-const strip = '<div class="color-strip"><i></i><i></i><i></i></div>';
+// The soft light echoes the two corners of BalanceCardGlass.
+const backdrop = `radial-gradient(ellipse 74% 51% at -6% 38%, #c8ecde 0%, #e8f6f080 58%, transparent 100%),
+  radial-gradient(ellipse 76% 54% at 110% 73%, #f6d2da 0%, #fae8ed9c 61%, transparent 100%),
+  linear-gradient(#fdfdfc, #f4f6f5)`;
 const wordmark = `<div class="brand-lockup" dir="rtl"><img src="${logo}" alt=""><span>کاتا.</span></div>`;
 
 function page(panel, format, { freeForever = false } = {}) {
@@ -23,10 +26,10 @@ function page(panel, format, { freeForever = false } = {}) {
   const iphone = format.platform === "ios" && format.kind === "phone";
   const legacyIphone = format.id === "iphone-legacy";
   const tablet = format.kind === "tablet";
-  const top = compact ? 350 : iphone ? 562 : 466;
-  const deviceHeight = artHeight - top - 70;
-  const bezel = tablet ? 15 : 11;
-  const corner = tablet ? 35 : iphone ? 54 : 45;
+  const top = compact ? 235 : iphone ? 367 : 304;
+  const deviceHeight = artHeight - top - (compact ? 56 : iphone ? 100 : 72);
+  const bezel = tablet ? 15 : 14;
+  const corner = tablet ? 38 : iphone ? 96 : 70;
   const k = (deviceHeight - bezel * 2) / format.dpHeight;
   const screenWidth = format.dpWidth * k;
   const deviceWidth = screenWidth + bezel * 2;
@@ -34,14 +37,10 @@ function page(panel, format, { freeForever = false } = {}) {
   const description = freeForever ? "دفتر حساب، همیشه رایگان" : panel.description;
   const css = `
 html,body{width:${format.width}px;height:${format.height}px;overflow:hidden;background:${P.white};}
-.store-art{position:relative;width:1080px;height:${artHeight}px;overflow:hidden;background:radial-gradient(1100px 950px at 50% 66%,#e4e5e4 0%,#f3f3f2 56%,#fbfbfa 100%);font-family:"Vaz",sans-serif;color:${P.ink};transform:scale(${scale});transform-origin:top left;-webkit-font-smoothing:antialiased;}
-.campaign-top{position:absolute;top:${compact ? 37 : 48}px;left:72px;right:72px;display:flex;align-items:center;justify-content:center;direction:rtl;}
-.brand-lockup{display:flex;align-items:center;gap:11px;font-size:34px;font-weight:800;white-space:nowrap;}
-.brand-lockup img{width:46px;height:46px;border-radius:12px;}
-.campaign-copy{position:absolute;top:${compact ? 113 : iphone ? 184 : 129}px;left:54px;right:54px;text-align:center;direction:rtl;}
-.campaign-copy h1{font-size:${compact ? 58 : 72}px;line-height:1.5;font-weight:700;letter-spacing:0;}
-.campaign-copy em{color:#464744;font-style:normal;}
-.campaign-copy p{font-size:${compact ? 24 : 27}px;line-height:1.75;margin-top:${compact ? 12 : 20}px;color:${P.muted};}
+.store-art{position:relative;width:1080px;height:${artHeight}px;overflow:hidden;background:${backdrop};font-family:"Vaz",sans-serif;color:${P.ink};transform:scale(${scale});transform-origin:top left;-webkit-font-smoothing:antialiased;}
+.campaign-copy{position:absolute;top:0;left:44px;right:44px;height:${top}px;display:flex;flex-direction:column;justify-content:center;align-items:center;direction:rtl;text-align:center;padding-top:${compact ? 2 : 10}px;}
+.campaign-copy h1{font-size:${compact ? 68 : iphone ? 94 : 88}px;line-height:1.4;font-weight:800;}
+.campaign-copy p{font-size:${compact ? 34 : iphone ? 44 : 42}px;line-height:1.65;margin-top:6px;color:${P.muted};font-weight:500;}
 .campaign-copy p.free-forever{font-weight:700;color:${P.ink};}
 .store-device{position:absolute;top:${top}px;left:50%;transform:translateX(-50%);width:${deviceWidth}px;height:${deviceHeight}px;padding:${bezel}px;border-radius:${corner}px;background:linear-gradient(105deg,#4a4946 0%,#adaba4 12%,#777872 27%,#aaa9a2 42%,#64645f 65%,#343432 93%);box-shadow:0 2px 3px #14151442,0 16px 29px -13px #14151446,0 35px 74px -29px #14151454,inset 0 0 0 1px #191a19ad,inset 1px 2px 2px #fff8;}
 .store-device.android{background:linear-gradient(108deg,#35393b 0%,#989c9e 11%,#64696b 27%,#878b8e 47%,#46494b 74%,#25282a 95%);}
@@ -72,29 +71,30 @@ html,body{width:${format.width}px;height:${format.height}px;overflow:hidden;back
   return documentPage(
     panel.label,
     css,
-    `<main class="store-art"><header class="campaign-top">${wordmark}</header><section class="campaign-copy"><h1>${panel.head}</h1><p${freeForever ? ' class="free-forever"' : ""}>${description}</p></section><div class="store-device ${format.platform} ${format.kind}${legacyIphone ? " face-id-notch" : ""}">${tablet ? "" : '<i class="device-key primary" aria-hidden="true"></i><i class="device-key volume" aria-hidden="true"></i><i class="device-key volume-low" aria-hidden="true"></i><i class="device-sensor" aria-hidden="true"></i>'}<div class="store-screen">${screen}<div class="home-indicator"></div></div></div></main>`,
+    `<main class="store-art"><section class="campaign-copy"><h1>${panel.head}</h1><p${freeForever ? ' class="free-forever"' : ""}>${description}</p></section><div class="store-device ${format.platform} ${format.kind}${legacyIphone ? " face-id-notch" : ""}">${tablet ? "" : '<i class="device-key primary" aria-hidden="true"></i><i class="device-key volume" aria-hidden="true"></i><i class="device-key volume-low" aria-hidden="true"></i><i class="device-sensor" aria-hidden="true"></i>'}<div class="store-screen">${screen}<div class="home-indicator"></div></div></div></main>`,
   );
 }
 
 function featurePage() {
-  // Play also shows this 1024x500 asset in narrower cards (including 16:9).
-  // Keep the complete foreground inside 132px side insets; only the footer
-  // reaches the edge, so the phone and RTL copy survive a centered crop.
+  // Keep the copy and the balance summary inside Play's center crop.
   return documentPage(
-    "کتابچهٔ حساب کاتا",
+    "دفتر حساب کاتا",
     `
 html,body{width:1024px;height:500px;overflow:hidden;background:#fff;}
-.feature{width:1024px;height:500px;position:relative;overflow:hidden;background:#fff;font-family:"Vaz",sans-serif;color:${P.ink};}
-.feature-copy{position:absolute;right:132px;top:64px;width:436px;direction:rtl;}
-.brand-lockup{display:flex;align-items:center;gap:10px;font-size:28px;font-weight:800;}.brand-lockup img{width:38px;height:38px;border-radius:10px;}
-.feature h1{font-size:42px;line-height:1.55;margin-top:24px;font-weight:700;}.feature h1 em{color:${P.blue};font-style:normal;}
-.feature p{font-size:18px;line-height:1.8;color:${P.muted};margin-top:18px;}
-.feature-phone{position:absolute;left:132px;top:64px;width:224px;height:372px;padding:6px;border-radius:24px;background:#222;box-shadow:0 10px 20px #00000017;}
-.feature-screen{position:relative;width:100%;height:100%;border-radius:19px;overflow:hidden;background:#fff;--k:.5394;--ib:14px;--sbar:26px;}
-.feature-screen .sbar{height:26px;padding:7px 14px 0;}.feature-screen .sb-time{font-size:8px;}.feature-screen .sb-right{transform:scale(.345);transform-origin:right center;}
-.color-strip{display:flex;position:absolute;bottom:0;left:0;right:0;height:10px;}.color-strip i{flex:1;background:${P.yellow};}.color-strip i:nth-child(2){background:${P.blue};}.color-strip i:nth-child(3){background:${P.red};}
+.feature{width:1024px;height:500px;position:relative;overflow:hidden;background:${backdrop};font-family:"Vaz",sans-serif;color:${P.ink};}
+.feature-copy{position:absolute;right:120px;top:116px;width:400px;direction:rtl;}
+.brand-lockup{display:flex;align-items:center;gap:14px;font-size:37px;font-weight:800;}
+.brand-lockup img{width:54px;height:54px;border-radius:14px;}
+.feature h1{font-size:51px;line-height:1.6;margin-top:30px;font-weight:800;}
+.feature p{font-size:25px;line-height:1.7;color:${P.muted};margin-top:10px;font-weight:500;}
+.feature-phone{position:absolute;left:117px;top:88px;width:371px;height:790px;padding:7px;border-radius:38px;background:#141515;box-shadow:0 0 0 2px #666,0 16px 55px #162a2030,inset 0 0 0 1px #fff8;}
+.feature-screen{position:relative;width:100%;height:100%;border-radius:31px;overflow:hidden;background:#fff;--k:.9084;--ib:18px;--sbar:44px;}
+.feature-screen .sbar{height:44px;padding:8px 22px 0;}
+.feature-screen .sb-time{font-size:12px;}
+.feature-screen .sb-right{transform:scale(.568);transform-origin:right center;}
+.feature-screen::after{content:"";position:absolute;top:17px;left:50%;width:8px;height:8px;background:#121212;border-radius:50%;}
 `,
-    `<main class="feature"><section class="feature-copy">${wordmark}<h1>کتابچهٔ حساب شما،<br><em>همیشه همراه شما.</em></h1><p>ثبت قرض‌ها، حساب مشتری‌ها و یادآوری‌ها<br>ساده، روشن و به زبان خودتان.</p></section><div class="feature-phone"><div class="feature-screen">${S.screenHome({ compact: true })}</div></div>${strip}</main>`,
+    `<main class="feature"><section class="feature-copy">${wordmark}<h1>دفتر حساب شما</h1><p>طلب و بدهی مشتریان دکان را<br>حتی بدون انترنت ثبت کنید.</p></section><div class="feature-phone"><div class="feature-screen store-screen">${S.screenHome({ platform: "android" })}</div></div></main>`,
   );
 }
 

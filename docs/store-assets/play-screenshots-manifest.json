@@ -5,42 +5,42 @@
       {
         "fileName": "01-home.png",
         "path": "docs/store-assets/screenshots/01-home.png",
-        "sha256": "51074c4f0e71a4054f8500f437059a47a242564b4b4b998f23358e2fc5a229a8",
+        "sha256": "fe24c0a5823282d6746aba43a71c8fc96e46d935b73ca15e50095967bfbf460a",
         "width": 1080,
         "height": 1920
       },
       {
         "fileName": "02-person-detail.png",
         "path": "docs/store-assets/screenshots/02-person-detail.png",
-        "sha256": "6d3ef5f3d5fb79570fb4e5347bc9a070d15246367566082a4154d6e3715a49ad",
+        "sha256": "dd623a17e7c117baa556011532fbd9083d37f96dcce5cb1a9abff3fe31e0c783",
         "width": 1080,
         "height": 1920
       },
       {
         "fileName": "03-add-entry.png",
         "path": "docs/store-assets/screenshots/03-add-entry.png",
-        "sha256": "1067f1762682869d53cf90e1e722880dfd4e67f6f008b37d9b1ac258eb97f13f",
+        "sha256": "55fec45127794f101083d3fdc8aca3f8921ba3b1e3ca02e4a66e0e64fb4ed17d",
         "width": 1080,
         "height": 1920
       },
       {
-        "fileName": "04-search.png",
-        "path": "docs/store-assets/screenshots/04-search.png",
-        "sha256": "6e6c88a0312a3e331be285c195ddc1230c8c3047da9f50ec62016883e290c4be",
+        "fileName": "04-recurring.png",
+        "path": "docs/store-assets/screenshots/04-recurring.png",
+        "sha256": "a4804e69163928da2ad8f44391cca6624d15cc6f1c0c59d4e8230f5a287c4667",
         "width": 1080,
         "height": 1920
       },
       {
         "fileName": "05-app-lock.png",
         "path": "docs/store-assets/screenshots/05-app-lock.png",
-        "sha256": "34bbc0ea409676fec886d2cd674e13c4fc915358795743ced8cc815f4bf99e90",
+        "sha256": "10df6b29824dbfda9e91a393a2de87cc89d20f68b837629f31b9fea7095283dd",
         "width": 1080,
         "height": 1920
       },
       {
         "fileName": "06-reminder.png",
         "path": "docs/store-assets/screenshots/06-reminder.png",
-        "sha256": "a7e2087b7d1a3f258365beb7d521cccb3bcd75567eb12e9c270bdbeb9420723e",
+        "sha256": "18860e115efe405df8692b72616d54025627a942a3d3341d0bb56c6b09c67b17",
         "width": 1080,
         "height": 1920
       }
@@ -49,42 +49,42 @@
       {
         "fileName": "01-home.png",
         "path": "docs/store-assets/tablet-screenshots/7-inch/01-home.png",
-        "sha256": "3130977dc13a14a2eb0e85b68564a953920073b256aac8d921ae6194fead23b7",
+        "sha256": "f4b5eebdf48d8f809aa18d2b55544048e589105c40d9f240c11f31b7ae466382",
         "width": 1260,
         "height": 2240
       },
       {
         "fileName": "02-person-detail.png",
         "path": "docs/store-assets/tablet-screenshots/7-inch/02-person-detail.png",
-        "sha256": "34744fb038b600fbcfbad6a737859a6d9b8c2853d37da33836161e9a80db31a7",
+        "sha256": "cf22e9fd14fef656cc6db6d9bb41809ad0b2860004c54ef7a3eddf89ce6136a3",
         "width": 1260,
         "height": 2240
       },
       {
         "fileName": "03-add-entry.png",
         "path": "docs/store-assets/tablet-screenshots/7-inch/03-add-entry.png",
-        "sha256": "c568bbb3500c026ba46bd0962412c5b0162b816f9bb1f8075a8783a01ffed9d2",
+        "sha256": "26fe1e9cc92005148dd9570f3f3f1fe3fa29be03a0198bbda85f54a507dc26c5",
         "width": 1260,
         "height": 2240
       },
       {
-        "fileName": "04-search.png",
-        "path": "docs/store-assets/tablet-screenshots/7-inch/04-search.png",
-        "sha256": "d7faafe5fc51210306f0bfd38f06f065ad47eaf3a32492ccde61b8356d78372f",
+        "fileName": "04-recurring.png",
+        "path": "docs/store-assets/tablet-screenshots/7-inch/04-recurring.png",
+        "sha256": "10a857c966026994148aef26341971a1e1a72cb205fbca66ff44694cacd3dd83",
         "width": 1260,
         "height": 2240
       },
       {
         "fileName": "05-app-lock.png",
         "path": "docs/store-assets/tablet-screenshots/7-inch/05-app-lock.png",
-        "sha256": "19a1f1dce48dabdac19a5f5edab87f38b0b469f7fcb61ab6e662d9df9e966dc9",
+        "sha256": "35f1ad31e030d1bee23e2277f7723bd3d737d32091e0b875fc8d3d1c4fe9fbaa",
         "width": 1260,
         "height": 2240
       },
       {
         "fileName": "06-reminder.png",
         "path": "docs/store-assets/tablet-screenshots/7-inch/06-reminder.png",
-        "sha256": "f21cba1622709346462231520a2304ae460766836c2f943d6b15552d2f67cbc4",
+        "sha256": "beba2b68fe1e69d585eb8e8e361d097b1b9e9d06a16b107b85aea2522c582fa3",
         "width": 1260,
         "height": 2240
       }
@@ -93,42 +93,42 @@
       {
         "fileName": "01-home.png",
         "path": "docs/store-assets/tablet-screenshots/10-inch/01-home.png",
-        "sha256": "bdac806b579c7de40e1de31944169f936c0380288cb7b2bbab494c55cd3ad29b",
+        "sha256": "3355735400c7bfa1ba4eeaf6eafb8b39568c82372405909f4bae3b5c993e236a",
         "width": 1620,
         "height": 2880
       },
       {
         "fileName": "02-person-detail.png",
         "path": "docs/store-assets/tablet-screenshots/10-inch/02-person-detail.png",
-        "sha256": "3bd35eeb755b6599f570d3b5e7ea3c94944b60abbacdc93c9419c84eb467e724",
+        "sha256": "c7eea2a573cf42388897743f1fdae72ddccdbae792a9e3f03c06af8d03bef054",
         "width": 1620,
         "height": 2880
       },
       {
         "fileName": "03-add-entry.png",
         "path": "docs/store-assets/tablet-screenshots/10-inch/03-add-entry.png",
-        "sha256": "d07bc0f92b77e9ec578ca470aae91db633d2929235ccf9f0a3f5ae1d33b3638a",
+        "sha256": "5287ca85134e6e8cbb0f9b983fdb6bb32ea923e10a2e6fad90658af7f2b4064a",
         "width": 1620,
         "height": 2880
       },
       {
-        "fileName": "04-search.png",
-        "path": "docs/store-assets/tablet-screenshots/10-inch/04-search.png",
-        "sha256": "7e43230c6e8ccf802c4140826ce8f4e18d3a26971d9a5afbc860fca331a8d0c3",
+        "fileName": "04-recurring.png",
+        "path": "docs/store-assets/tablet-screenshots/10-inch/04-recurring.png",
+        "sha256": "510fa907cea85d50e67d1702d0b347af0388292c138814c7b60fd1a5ff231d00",
         "width": 1620,
         "height": 2880
       },
       {
         "fileName": "05-app-lock.png",
         "path": "docs/store-assets/tablet-screenshots/10-inch/05-app-lock.png",
-        "sha256": "b45f4a7591aea93d1259268239f9d505da4daabdfc2217f893676f141eb3e4b7",
+        "sha256": "1134106891ee25cedc10487eddd3360a010d24bae532b4790e94341c793bf1c3",
         "width": 1620,
         "height": 2880
       },
       {
         "fileName": "06-reminder.png",
         "path": "docs/store-assets/tablet-screenshots/10-inch/06-reminder.png",
-        "sha256": "ae0d649c4006944bb80403159b8fb566d114bc9b915a150aa078aa8fc8781830",
+        "sha256": "7bd2495a3e0ea392845df8da47c9d467dd3082fbcc338ed74db69ead1918ac6e",
         "width": 1620,
         "height": 2880
       }

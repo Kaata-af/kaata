@@ -1,5 +1,15 @@
 // Source-faithful Kaata promotional compositions. All displayed data is
 // fictional; no account, database, customer record or backend is accessed.
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { screenRecurring, RECURRING_CSS } = require("./store-recurring");
+const book = readFileSync(
+  join(__dirname, "../../apps/mobile/components/KaataBookIcon.tsx"),
+  "utf8",
+);
+const [, viewBox, transform, bookPath] = book.match(
+  /bookViewBox = "([^"]+)"[\s\S]+?transform: "([^"]+)"[\s\S]+?d: `([^`]+)`/,
+);
 const d = (n) => `calc(var(--k)*${n}px)`;
 
 function createScenes({ app, ion, statusBar }) {
@@ -24,20 +34,15 @@ function createScenes({ app, ion, statusBar }) {
     ["احمد رحیمی", "دیروز", "3,000", "red"],
   ];
   const row = ([name, when, value, tone], includeOther = true) =>
-    `<div class="v-person-row"><div class="v-row-balances">${money(value, "AFN", `v-${tone}`)}${includeOther && name === "احمد ولی" ? money("100", "USD", "v-green") : ""}</div><div dir="rtl"><strong>${name}</strong><small>${when}</small></div></div>`;
+    `<div class="v-person-row"><div class="v-row-balances">${money((tone === "green" ? "+" : "−") + value, "AFN", `v-${tone}`)}${includeOther && name === "احمد ولی" ? money("+100", "USD", "v-green") : ""}</div><div dir="rtl"><strong>${name}</strong><small>${when}</small></div></div>`;
   const homeTabs = () =>
-    `<div class="v-tab-dock" dir="rtl">${[
-      ["home", "خانه"],
-      ["wallet-outline", "دفتر نقدی"],
-      ["cube-outline", "موجودی"],
-      ["stats-chart-outline", "داشبورد"],
-      ["person-circle-outline", "پروفایل"],
-    ]
-      .map(
-        ([icon, label], index) =>
-          `<div${index ? "" : ' class="v-current-tab"'}>${I(icon, 19)}<span>${label}</span></div>`,
-      )
-      .join("")}</div>`;
+    `<div class="v-tab-dock" dir="rtl">
+      <div class="v-current-tab"><svg viewBox="${viewBox}"><path transform="${transform}" d="${bookPath}"/></svg></div>
+      <div>${I("wallet-outline", 26, "#000")}</div>
+      <div>${I("cube-outline", 26, "#946B0C")}</div>
+      <div>${I("stats-chart-outline", 26, "#000")}</div>
+      <div><span class="v-profile">م</span></div>
+    </div>`;
   const homeFind = () =>
     `<div class="v-home-find" dir="rtl">${I("add", 18, "#fff")} جستجو یا افزودن</div>`;
   function screenHome(opts = {}) {
@@ -54,10 +59,10 @@ function createScenes({ app, ion, statusBar }) {
   const tally = (gave, value, currency, note, when) =>
     `<div class="v-tally"><span class="v-tally-icon ${gave ? "v-red-tile" : "v-green-tile"}">${I(gave ? "arrow-up-outline" : "arrow-down-outline", 19, gave ? app.payStrong : app.collectStrong)}</span><div class="v-tally-detail"><div class="v-tally-top">${money(value, currency)}<small dir="rtl">${when}</small></div>${note ? `<p dir="rtl">${note}</p>` : ""}</div></div>`;
   const tallyNote = () =>
-    `<div class="v-tally-note" dir="rtl"><div><strong>${I("document-text-outline", 15, "#59472D")} یادداشت ثبت</strong><p>رسید خرید را بررسی کنید.</p><small>توسط مریم<br>امروز، 10:30</small></div><span>${I("trash-outline", 19, "#59472D")}</span></div>`;
+    `<div class="v-tally-note" dir="rtl"><div><strong>${I("document-text-outline", 15, "#59472D")} یادداشت ثبت</strong><p>رسید خرید را بررسی کنید.</p><small>توسط مریم<br>امروز، 9:15</small></div><span>${I("trash-outline", 19, "#59472D")}</span></div>`;
   function screenPerson(opts = {}) {
     return wrap(
-      `${header("احمد ولی")}<div class="v-customer-content"><div class="v-note"><div class="v-note-head">${I("create-outline", 18, app.textSubtle)}<span dir="rtl">${I("document-text-outline", 15, app.textSubtle)} یادداشت مشتری</span></div><p dir="rtl">پرداخت‌ها را هر شنبه بررسی کنید.</p><small dir="rtl">آخرین تغییر توسط مریم · امروز، 9:30</small></div><div class="v-person-balance"><div class="v-person-head">${money("12,500", "AFN", "v-green")}<span class="v-chip" dir="rtl">از شما قرضدار</span></div><div class="v-flow"><div><span dir="rtl">${I("arrow-down-outline", 12, app.entryActionReceivedText)} گرفتم (1)</span><b>2,500</b></div><div><span dir="rtl">${I("arrow-up-outline", 12, app.payStrong)} دادم (2)</span><b>15,000</b></div></div></div>${indicator()}<div class="v-list v-tallies">${tallyNote()}${tally(true, "5,000", "AFN", "روغن و برنج", "2 ساعت پیش")}${tally(false, "2,500", "AFN", "", "دیروز")}${tally(true, "10,000", "AFN", "آرد", "4 روز پیش")}${tally(true, "100", "USD", "خرید جنس", "1 هفته پیش")}</div></div>${customerDock()}`,
+      `${header("احمد ولی")}<div class="v-customer-content"><div class="v-note"><div class="v-note-head">${I("create-outline", 18, app.textSubtle)}<span dir="rtl">${I("document-text-outline", 15, app.textSubtle)} یادداشت مشتری</span></div><p dir="rtl">پرداخت‌ها را هر شنبه بررسی کنید.</p><small dir="rtl">آخرین تغییر توسط مریم · دیروز، 5:30</small></div><div class="v-person-balance"><div class="v-person-head">${money("12,500", "AFN", "v-green")}<span class="v-chip" dir="rtl">از شما قرضدار</span></div><div class="v-flow"><div><span dir="rtl">${I("arrow-down-outline", 12, app.entryActionReceivedText)} گرفتم (1)</span><b>2,500</b></div><div><span dir="rtl">${I("arrow-up-outline", 12, app.payStrong)} دادم (2)</span><b>15,000</b></div></div></div>${indicator()}<div class="v-list v-tallies">${tallyNote()}${tally(true, "5,000", "AFN", "روغن و برنج", "2 ساعت پیش")}${tally(false, "2,500", "AFN", "", "دیروز")}${tally(true, "10,000", "AFN", "آرد", "4 روز پیش")}${tally(true, "100", "USD", "خرید جنس", "1 هفته پیش")}</div></div>${customerDock()}`,
       opts,
       "v-person",
     );
@@ -75,7 +80,7 @@ function createScenes({ app, ion, statusBar }) {
     return `<div class="v-calculator"><div class="v-calc-tools"><span>( )</span><span>+/−</span><span>MC</span><span>MR</span>${I("time-outline", 18, app.textSubtle)}</div><div class="v-key-row">${key("AC", "v-utility")}${key("M+", "v-utility")}${key("M−", "v-utility")}${key(I("backspace-outline", 21), "v-utility")}</div><div class="v-key-row">${["%", "÷", "×", "−"].map((v) => key(v, "v-utility")).join("")}</div><div class="v-key-row">${["7", "8", "9", "+"].map((v) => key(v)).join("")}</div><div class="v-key-row">${["4", "5", "6"].map((v) => key(v)).join("")}${key("=", "v-equals")}</div><div class="v-key-bottom"><div><div class="v-key-row">${["1", "2", "3"].map((v) => key(v)).join("")}</div><div class="v-key-row">${key("0", "v-zero")}${key(".")}</div></div>${key(I("arrow-forward", 25), "v-next")}</div></div>`;
   }
   function screenEntry(opts = {}) {
-    const content = `<div class="v-entry-modal"><div class="v-entry-customer" dir="rtl"><small>به</small><strong>احمد ولی</strong></div><div class="v-entry-fields"><label dir="rtl">مقدار (AFN)</label><div class="v-amount-box"><div class="v-expression">3000+2000<span class="v-caret"></span>${I("backspace-outline", 18, app.textSubtle)}</div><div class="v-result"><span>؋ ${I("chevron-down", 13, app.textSubtle)}</span><b>= 5,000</b></div></div><label dir="rtl">یادداشت</label><div class="v-note-field" dir="rtl">روغن و برنج</div><div class="v-show-more" dir="rtl">نمایش بیشتر ${I("chevron-down", 14, app.textSubtle)}</div></div><div class="v-entry-bottom"><div class="v-save">ذخیره</div>${calculator()}</div></div>`;
+    const content = `<div class="v-entry-modal"><div class="v-entry-customer" dir="rtl"><small>به</small><strong>احمد ولی</strong></div><div class="v-entry-fields"><label dir="rtl">مقدار (AFN)</label><div class="v-amount-box"><div class="v-expression">3000+2000<span class="v-caret"></span>${I("backspace-outline", 18, app.textSubtle)}</div><div class="v-result"><span>؋ ${I("chevron-down", 13, app.textSubtle)}</span><b>= 5,000</b></div></div><label dir="rtl">یادداشت</label><div class="v-note-field" dir="rtl">روغن و برنج</div><small class="v-note-hint" dir="rtl">برای ذخیرهٔ یادداشت ثبت، مبلغ را خالی بگذارید.</small><div class="v-repeat" dir="rtl">${I("repeat-outline", 19)} تکرار<i></i></div><div class="v-show-more" dir="rtl">نمایش بیشتر ${I("chevron-down", 14, app.textSubtle)}</div></div><div class="v-entry-bottom"><div class="v-save">ذخیره</div>${calculator()}</div></div>`;
     return wrap(content, opts, `v-entry ${opts.platform === "ios" ? "v-ios-modal" : ""}`);
   }
   function screenLock(opts = {}) {
@@ -99,7 +104,15 @@ function createScenes({ app, ion, statusBar }) {
       "v-reminder",
     );
   }
-  return { screenHome, screenPerson, screenEntry, screenSearch, screenLock, screenReminder };
+  return {
+    screenHome,
+    screenPerson,
+    screenEntry,
+    screenSearch,
+    screenLock,
+    screenReminder,
+    screenRecurring: (opts) => screenRecurring({ wrap, header }, opts),
+  };
 }
 
 const SCENE_CSS = `
@@ -122,6 +135,7 @@ const SCENE_CSS = `
 const HOME_CSS = `
 .v-home-nav .v-kaata{margin-left:0;font-size:${d(15)};}
 .v-home-nav>strong{margin-left:auto;font-size:${d(23)};}
+.v-person-row{padding:${d(12)} ${d(14)};}
 .v-home-balance{border-radius:${d(16)};}
 .v-balance-cap{padding:${d(12)} ${d(14)};}
 .v-balance-cap .v-money b{font-size:${d(34)};}
@@ -130,10 +144,30 @@ const HOME_CSS = `
 .v-quotes{border-top:1px solid #E2E2E2;}
 .v-quote>div{justify-content:flex-start;}
 .v-quote .v-number{font-size:${d(16)};margin-top:${d(3)};}
-.v-home-find{position:absolute;z-index:2;bottom:calc(var(--k)*(74px + var(--ib)));right:${d(16)};display:flex;align-items:center;gap:${d(7)};border-radius:${d(24)};padding:${d(11)} ${d(14)};background:#000;color:#fff;font-size:${d(14)};font-weight:600;box-shadow:0 ${d(4)} ${d(14)} #0002;}
-.v-tab-dock{position:absolute;z-index:2;bottom:calc(var(--k)*(12px + var(--ib)));left:${d(16)};right:${d(16)};display:flex;justify-content:space-around;align-items:stretch;gap:${d(1)};padding:${d(4)};border:1px solid #E2E2E2;border-radius:${d(28)};background:#fafafaf5;box-shadow:0 ${d(5)} ${d(16)} #0001;}
-.v-tab-dock>div{display:flex;flex:1;min-width:0;flex-direction:column;align-items:center;justify-content:center;gap:${d(2)};padding:${d(5)} ${d(2)};border-radius:${d(22)};font-size:${d(9)};color:#292929;white-space:nowrap;}
-.v-tab-dock .v-current-tab{background:#e8e8e7;}
+.v-home-find{position:absolute;z-index:2;bottom:calc(var(--k)*(86px + var(--ib)));right:${d(16)};display:flex;align-items:center;gap:${d(7)};border-radius:${d(24)};padding:${d(11)} ${d(14)};background:#000;color:#fff;font-size:${d(14)};font-weight:600;box-shadow:0 ${d(4)} ${d(14)} #0002;}
+.v-tab-dock{position:absolute;z-index:2;bottom:calc(var(--k)*(14px + var(--ib)));left:50%;transform:translateX(-50%);width:calc(100% - ${d(40)});max-width:${d(460)};height:${d(60)};display:flex;align-items:stretch;padding:${d(5)};border:1px solid #E2E2E2;border-radius:${d(30)};background:#ffffffed;box-shadow:0 ${d(3)} ${d(14)} #0000001c;}
+.v-tab-dock>div{display:flex;flex:1;align-items:center;justify-content:center;border-radius:${d(25)};}
+.v-tab-dock svg{width:${d(24)};height:${d(24)};}
+.v-tab-dock .v-current-tab{background:#ececec;}
+.v-profile{display:grid;place-items:center;background:#e2e2e2;border-radius:50%;width:${d(32)};height:${d(32)};font-size:${d(15)};font-weight:600;}
+.v-entry-fields .v-note-hint{display:block;margin-top:${d(4)};font-size:${d(11)};}
+.v-repeat{display:flex;align-items:center;gap:${d(8)};font-size:${d(15)};font-weight:500;margin-top:${d(12)};border-radius:${d(12)};border:1px solid #e2e2e2;padding:0 ${d(12)};min-height:${d(56)};}
+.v-repeat i{width:${d(42)};height:${d(25)};border-radius:${d(16)};background:#dedee1;margin-right:auto;padding:${d(2)};direction:ltr;}
+.v-repeat i::before{content:"";display:block;width:${d(21)};height:${d(21)};border-radius:50%;background:white;box-shadow:0 1px 3px #0003;}
+.v-entry-modal{overflow:hidden;}
+.phone .v-entry-customer{padding-top:${d(8)};padding-bottom:0;}
+.phone .v-entry-fields>label{margin:${d(5)} 0;}
+.phone .v-entry-fields .v-show-more,.phone .v-tally-note{display:none;}
+.phone .v-entry-fields .v-note-field{min-height:${d(45)};padding:${d(9)};}
+.phone .v-entry-fields .v-amount-box{padding:${d(10)};}
+.phone .v-entry-fields .v-repeat{margin-top:${d(8)};}
+.phone .v-tally{padding:${d(10)} ${d(13)};}
+.phone .v-tallies .v-tally:nth-child(2){border-top:0;}
+.phone .v-tallies .v-tally:last-child{display:none;}
+.phone .v-home-find{height:${d(52)};padding:0 ${d(20)};border-radius:${d(26)};}
+.ios .v-home-find{bottom:calc(var(--k)*(72px + var(--ib)));}
+.ios .v-tab-dock{bottom:calc(var(--k)*var(--ib));}
+.v-home-balance,.v-person-balance{background:radial-gradient(ellipse 80% 140% at 0 0,#BFE5CF,#BFE5CF59 50%,transparent),radial-gradient(ellipse 75% 140% at 100% 100%,#F8DCE2,#F8DCE259 50%,transparent),#fff;}
 .v-search-entry{display:flex;align-items:center;gap:${d(9)};padding:${d(4)} ${d(16)} ${d(8)};}
 `;
-module.exports = { createScenes, SCENE_CSS: SCENE_CSS + HOME_CSS };
+module.exports = { createScenes, SCENE_CSS: SCENE_CSS + HOME_CSS + RECURRING_CSS };

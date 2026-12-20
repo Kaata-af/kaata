@@ -1,5 +1,9 @@
 # Play Store listing copy
 
+## 3.0.1 production submission
+
+See the [submission record](3.0.1-production-release.md) and [current store artwork](store-assets/README.md). The 3.0.1 submission updated the screenshots, Play feature graphic and public release notes. It preserved the existing titles, descriptions, locales and icon. The search metadata below was a separate proposal.
+
 ## 3.0.0 store search metadata
 
 The [3.0.0 metadata](store-assets/store-search-metadata-3.0.0.json) contains the Google Play title `Kaata (کاتا)`, an updated English description and a new `fa-AF` listing with its localized title, short description and full description. Keep the other default listing fields and use the refreshed screenshots for the localized listing too. Play uses the same listings across testing and production tracks. Apply these updates with the approved production release. [Google Play listing setup](https://support.google.com/googleplay/android-developer/answer/9859152) · [Google Play supported listing languages](https://support.google.com/googleplay/android-developer/answer/9844778)
@@ -8,7 +12,7 @@ For the App Store, use the staged description and keyword list on the editable i
 
 Once each public listing is live, check the exact search `کاتا` in the Google Play and App Store apps using the relevant target storefront. Internal testing and TestFlight verify installability. Public search results depend on the store indexing the new metadata.
 
-Use the six standard screenshots per device format from the [3.0.0 art package](store-assets/README.md). The store descriptions and website explain that the core ledger is free forever. The alternate lead image is for internal review only.
+Use the six standard screenshots per device format from the [current art package](store-assets/README.md). The store descriptions and website explain that the core ledger is free forever. The alternate lead image is for internal review only.
 
 ## Published 2.3.0 screenshots — October 30, 2026
 

@@ -5,6 +5,7 @@
  * Uses installed Playwright (including NODE_PATH) and Chrome. No downloads.
  */
 const fs = require("node:fs/promises");
+const { createHash } = require("node:crypto");
 const { existsSync } = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -206,6 +207,19 @@ async function inspect(page) {
         }
       }
     }
+    // Fixed controls should never cover the example that demonstrates a feature.
+    for (const [content, controls] of [
+      [".v-repeat", ".v-entry-bottom"],
+      [".v-tallies", ".v-customer-dock"],
+      [".v-settled", ".v-home-find"],
+      [".v-plans", ".home-indicator"],
+    ]) {
+      const box = document.querySelector(content)?.getBoundingClientRect();
+      const limit = document.querySelector(controls)?.getBoundingClientRect();
+      if (box && limit && box.bottom > limit.top) {
+        overflow.push({ content, controls, issue: "controls overlap content" });
+      }
+    }
     const images = [...document.images]
       .filter((image) => !image.complete || !image.naturalWidth)
       .map((image) => image.currentSrc || image.src);
@@ -273,7 +287,7 @@ function previewHtml(items) {
     home: "حساب مشتری‌ها",
     "person-detail": "جزئیات حساب",
     "add-entry": "ثبت قرض و پرداخت",
-    search: "جستجوی سریع",
+    recurring: "ثبت‌های تکراری",
     "app-lock": "قفل اختیاری برنامه",
     reminder: "یادآوری حساب",
   };
@@ -341,12 +355,7 @@ async function makeReviews(browser, items) {
 
 async function render(filters = {}) {
   const { generate } = require("./generate-store-assets.js");
-  // The release refresh covers screenshots only. Preserve the existing store
-  // feature graphic and icon; their upload guards treat them independently.
-  const manifest = await generate({
-    only: require("./store-design.js").formats.map((f) => f.id),
-    freeForever: filters.freeForever,
-  });
+  const manifest = await generate({ freeForever: filters.freeForever });
   validateManifest(manifest);
   const items = manifest.filter(
     (item) =>
@@ -397,7 +406,8 @@ async function render(filters = {}) {
         }
         await fs.mkdir(path.dirname(item.png), { recursive: true });
         await fs.writeFile(item.png, buffer);
-        report.push({ ...item, valid, diagnostics, failures });
+        const sha256 = createHash("sha256").update(buffer).digest("hex");
+        report.push({ ...item, valid, diagnostics, failures, sha256 });
         console.log(`Exported ${item.platform}/${item.slug}: ${item.width} × ${item.height}`);
       } catch (error) {
         report.push({ ...item, valid: false, error: error.message, failures });
