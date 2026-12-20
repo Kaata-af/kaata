@@ -3707,6 +3707,49 @@ async function main() {
   await goTo("home");
   assert.ok(find("FloatingAddButton"));
   assert.ok(find("HomeBalanceSummary"));
+  // The Home launcher is navigation, not a direct add action. A routine
+  // resume recheck leaves the same copy and layout while permissions settle.
+  for (const nextPlatform of ["android", "ios"]) {
+    fixture(home, "owner", false, nextPlatform);
+    await flush();
+    const launcher = () => find("FloatingAddButton")?.props;
+    const initialLabel = launcher()?.label;
+    const initialClearance = launcher()?.bottomClearance;
+    assert.equal(launcher()?.iconName, "add");
+    let finishResumeRead!: () => void;
+    delayedRole = new Promise((resolve) => {
+      finishResumeRead = resolve;
+    });
+    changeAppState("background");
+    changeAppState("active");
+    await flush();
+    assert.equal(launcher()?.iconName, "add", "A pending resume read cannot flash Search");
+    assert.equal(launcher()?.label, initialLabel);
+    assert.equal(launcher()?.bottomClearance, initialClearance);
+    finishResumeRead();
+    await flush();
+    assert.equal(launcher()?.iconName, "add");
+
+    let finishDowngrade!: () => void;
+    delayedRole = new Promise((resolve) => {
+      finishDowngrade = resolve;
+    });
+    changeAppState("background");
+    applyRole("viewer");
+    changeAppState("active");
+    await flush();
+    assert.equal(
+      launcher()?.iconName,
+      "search-outline",
+      "An actual role invalidation discards the previous launcher copy",
+    );
+    await goTo("search");
+    assert.equal(newCustomer(), undefined, "The pending role cannot grant a write action");
+    assert.equal(find("DeviceContactResults"), undefined);
+    finishDowngrade();
+    await flush();
+    assert.equal(newCustomer(), undefined);
+  }
   for (const [nextWidth, nextScale, nextRtl] of [
     [393, 1, false],
     [320, 1.8, true],

@@ -59,9 +59,15 @@ export function changeCarousel(
     if (!slides[to]) return { error: "That banner cannot move any further." };
     [slides[change.index], slides[to]] = [slides[to], slides[change.index]];
   } else if (index !== undefined && sameAd(slides[index], change.slide)) {
-    // Audience-only edits must update every occurrence of a legacy duplicate.
+    // Settings-only edits must update every occurrence of a legacy duplicate.
     slides = slides.map((item) =>
-      sameAd(item, change.slide) ? { ...item, selected_only: change.slide.selected_only } : item,
+      sameAd(item, change.slide)
+        ? {
+            ...item,
+            selected_only: change.slide.selected_only,
+            hide_ad_indicator: change.slide.hide_ad_indicator,
+          }
+        : item,
     );
   } else {
     if (slides.some((item, position) => position !== index && sameAd(item, change.slide))) {

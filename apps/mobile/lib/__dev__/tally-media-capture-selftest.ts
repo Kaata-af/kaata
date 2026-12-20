@@ -35,6 +35,7 @@ function pickerFixture(hooks: ReturnType<typeof uiHooks>, capture: Record<string
     "react-native-safe-area-context": {},
     "react-native-gesture-handler": {},
     "react-native-reanimated": {},
+    "react-native-worklets": {},
     "expo-file-system": {
       File: class {
         contentUri = "content://cache/doc.pdf";
@@ -50,7 +51,11 @@ function pickerFixture(hooks: ReturnType<typeof uiHooks>, capture: Record<string
     "../lib/pro": { usePro: () => pro },
     "../lib/i18n": { getLocale: () => "en", t: (v: string) => v },
     "../lib/tally-media-capture": capture,
-    "../lib/app-lock-privacy": { getAppLockPrivacy: () => privacy.locked },
+    "../lib/app-lock-privacy": {
+      getAppLockPrivacy: () => privacy.locked,
+      useAppLockPrivacy: () => privacy.locked,
+    },
+    "../lib/reduced-motion": { useReducedMotion: () => false },
     "./ProtectedModal": {},
     "./GoldFeatureButton": compileUI("../../components/GoldFeatureButton", shared),
   });

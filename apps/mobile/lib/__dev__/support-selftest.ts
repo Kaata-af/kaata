@@ -175,6 +175,7 @@ async function sponsorPlacementChecks() {
   let path = firstPath;
   let poster: string | undefined;
   let video: string | undefined;
+  let hideAdIndicator: unknown;
   let includeSecond = false;
   let buttonEnabled = true;
   let bannerEnabled = true;
@@ -291,6 +292,7 @@ async function sponsorPlacementChecks() {
                   image_url: image,
                   video_url: video,
                   poster_url: poster,
+                  hide_ad_indicator: hideAdIndicator,
                   destination_url: link,
                   tracking_id:
                     image === firstPath ? trackingId : image === nextPath ? "bad" : undefined,
@@ -372,6 +374,7 @@ async function sponsorPlacementChecks() {
   assert.equal(home.render().placement, null);
   await settle();
   const initial = home.render().placement;
+  assert.equal(home.render().validated, true);
   assert.deepEqual(initial, {
     button: { enabled: true, label: "Advertise here" },
     banner: {
@@ -408,13 +411,31 @@ async function sponsorPlacementChecks() {
   home.appState("background");
   assert.equal(seen.current.size, 0, "Backgrounding ends the impression window");
   assert.equal(flushes, 3);
-  assert.equal(home.render().placement, null);
-  assert.equal(await home.poll(), null);
+  assert.equal(
+    home.render().placement,
+    initial,
+    "Keep the approved carousel mounted in the background",
+  );
+  assert.equal(home.render().validated, false, "Backgrounding disables ad interactions");
+  assert.equal(await home.poll(), initial);
   assert.equal(requests.length, 2, "No requests while backgrounded");
+  const resume = deferred<void>();
+  waitForResponse = resume.promise;
   home.appState("active");
-  assert.equal(home.render().placement, null);
+  assert.equal(home.render().placement, initial, "No empty frame while revalidating on resume");
   await settle();
-  assert.deepEqual(home.render().placement, initial);
+  assert.equal(home.render().placement, initial);
+  assert.equal(home.render().validated, false, "Do not track or open ads before revalidation");
+  assert.equal(requests.length, 3, "Resume still makes a fresh server decision request");
+  waitForResponse = undefined;
+  resume.resolve();
+  await settle();
+  assert.equal(
+    home.render().placement,
+    initial,
+    "An unchanged decision never remounts the carousel",
+  );
+  assert.equal(home.render().validated, true, "A fresh decision re-enables ad interactions");
   assert.deepEqual(downloads, [[firstPath]], "Previously downloaded media remains reusable");
   assert.equal(home.switchBook(), null, "A different book waits for a new decision");
   await settle();
@@ -448,6 +469,26 @@ async function sponsorPlacementChecks() {
   }
   assert.ok(requests.every(({ url }) => url === api + "/v1/account/sponsor-placement?locale=en"));
   status = 200;
+  assert.deepEqual(await reopened.poll(), initial);
+  reopened.appState("background");
+  unavailable = true;
+  reopened.appState("active");
+  await settle();
+  assert.equal(reopened.render().placement, null, "A failed resume discards the prior decision");
+  unavailable = false;
+  assert.deepEqual(await reopened.poll(), initial);
+  reopened.appState("background");
+  const resumeTimeout = deferred<void>();
+  waitForResponse = resumeTimeout.promise;
+  reopened.appState("active");
+  await settle();
+  assert.deepEqual(reopened.render().placement, initial);
+  reopened.timeouts.forEach((fn) => fn());
+  assert.equal(reopened.render().placement, null, "A timed-out resume discards the prior decision");
+  waitForResponse = undefined;
+  resumeTimeout.resolve();
+  await settle();
+  assert.equal(reopened.render().placement, null, "Late resume decisions stay discarded");
   assert.deepEqual(await reopened.poll(), initial);
   invalid = true;
   assert.equal(await reopened.poll(), null, "Invalid decisions hide prior placements");
@@ -588,6 +629,19 @@ async function sponsorPlacementChecks() {
   assert.deepEqual(animated?.animation, { backend: api, path: firstPath });
   assert.equal(animated?.tracking_id, trackingId);
   assert.equal((await fresh.poll())?.banner.slides[0], animated, "Polling preserves playback");
+  hideAdIndicator = true;
+  const firstParty = (await fresh.poll())?.banner.slides[0];
+  assert.equal(firstParty?.hide_ad_indicator, true, "A fresh decision can hide the ad indicator");
+  assert.equal(firstParty?.tracking_id, animated?.tracking_id, "Disclosure does not affect tracking");
+  assert.deepEqual(downloads, [[poster]], "Changing disclosure retains cached media");
+  for (const value of [false, null, "true", 1, undefined]) {
+    hideAdIndicator = value;
+    assert.equal(
+      (await fresh.poll())?.banner.slides[0].hide_ad_indicator,
+      undefined,
+      "Only a literal true can hide the disclosure",
+    );
+  }
   const beforeVideo = downloads.length;
   video = `/v1/sponsor-videos/${"f".repeat(64)}.mp4`;
   const clip = (await fresh.poll())?.banner.slides[0];
@@ -668,7 +722,12 @@ async function sponsorAnimationCacheChecks() {
   bytes = 14_000;
   await cache.stageSponsorArtwork(backend, [poster], [path], signal);
   assert.equal(files.size, 2, "The current GIF survives poster staging");
+  const posterUri = cache.cachedSponsorArtwork(backend, poster);
+  assert.equal(posterUri, "file:///cache/" + "b".repeat(64) + ".img");
+  const priorDownloads = started.length;
   await cache.stageSponsorArtwork(backend, [poster], [], signal);
+  assert.equal(started.length, priorDownloads, "A cached poster is never downloaded again");
+  assert.equal(cache.cachedSponsorArtwork(backend, poster), posterUri);
   assert.deepEqual([...files.keys()], ["b".repeat(64) + ".img"], "Unused GIFs are evicted");
 }
 
@@ -856,6 +915,16 @@ async function sponsorCarouselChecks() {
     assert.equal(flattenStyle(label.props.style).flexDirection, rtl ? "row-reverse" : "row");
     assert.equal(flattenStyle(text[0].props.style).writingDirection, rtl ? "rtl" : "ltr");
   };
+  const assertNoIndicator = (root: typeof tree) => {
+    assert.ok(!nodes(root).some((node) => node.props.testID === "home-sponsor-disclosure"));
+    assert.ok(!nodes(root).some((node) => node.props.name === "megaphone-outline"));
+    assert.ok(
+      !nodes(root).some(
+        (node) =>
+          node.type === "Text" && node.props.children === language.t("sponsorBanner.sponsored"),
+      ),
+    );
+  };
   assertDisclosure(tree, "Advertisement");
   assert.equal(link(tree).props.disabled, true);
   assert.equal(flattenStyle(tree.props.style).borderBottomWidth, 1);
@@ -928,6 +997,7 @@ async function sponsorCarouselChecks() {
     ],
     "A quick open counts one impression and one click for the active slide only",
   );
+  Object.assign(slides[1], { hide_ad_indicator: true });
   intervals.forEach((rotate) => rotate());
   assert.deepEqual(offsets(ready), [-176, 176]);
   await link(ready).props.onPress();
@@ -959,7 +1029,24 @@ async function sponsorCarouselChecks() {
   assert.equal(timers.size, 1);
   finishSecond();
   assert.deepEqual(events[2], [slides[1].tracking_id, "impression"]);
-  assertDisclosure(rotated, "Advertisement");
+  assertNoIndicator(rotated);
+  assert.equal(link(rotated).props.accessibilityLabel, language.t("sponsorBanner.visit"));
+  const secondDestination = slides[1].destination_url;
+  slides[1].destination_url = "https://wa.me/93700000000";
+  assert.equal(link(hooks.render()).props.accessibilityLabel, language.t("sponsorBanner.chat"));
+  slides[1].destination_url = secondDestination;
+  const spacer = nodes(rotated).find((n) => n.props.testID === "home-sponsor-header-spacer")!;
+  assert.equal(flattenStyle(spacer.props.style).opacity, 0, "Reserve the mixed header invisibly");
+  assert.equal(spacer.props.accessibilityElementsHidden, true);
+  Object.assign(slides[0], { hide_ad_indicator: true });
+  const allHidden = hooks.render();
+  assertNoIndicator(allHidden);
+  assert.ok(
+    !nodes(allHidden).some((n) => n.props.testID === "home-sponsor-header-spacer"),
+    "All-hidden still images do not reserve a disclosure row",
+  );
+  Object.assign(slides[0], { hide_ad_indicator: false });
+  hooks.render();
   assert.deepEqual(flattenStyle(frame(rotated).props.style), initialFrame);
   assert.deepEqual(imageUrls(rotated), imageUrls(ready), "The visible image never changes layers");
   await link(rotated).props.onPress();
@@ -1042,6 +1129,7 @@ async function sponsorCarouselChecks() {
   assert.equal(timers.size, 0, "An inactive app stops the visibility timer");
   onAppState("active");
   hooks.render();
+  Object.assign(slides[1], { hide_ad_indicator: false });
   language.setLocale("fa");
   assertDisclosure(hooks.render(), "تبلیغات");
   language.setLocale("ps");
@@ -1055,17 +1143,27 @@ async function sponsorCarouselChecks() {
   const withVideo = hooks.render();
   assert.equal(link(withVideo).props.accessibilityRole, "button");
   assert.ok(nodes(withVideo).some((node) => node.props.testID === "home-sponsor-watch"));
-  await link(withVideo).props.onPress();
-  await link(withVideo).props.onPress();
+  Object.assign(slides[1], { hide_ad_indicator: true });
+  const hiddenVideo = hooks.render();
+  assertNoIndicator(hiddenVideo);
+  assert.ok(nodes(hiddenVideo).some((node) => node.props.testID === "home-sponsor-watch"));
+  assert.equal(link(hiddenVideo).props.accessibilityLabel, language.t("sponsorBanner.watch"));
+  await link(hiddenVideo).props.onPress();
+  await link(hiddenVideo).props.onPress();
   const players = nodes(hooks.render()).filter((node) => node.type === "SponsorVideoPlayer");
   assert.equal(players.length, 1);
   assert.equal(players[0].props.slide.video_url, videoUrl);
   assert.equal(players[0].props.slide.destination_url, slides[1].destination_url);
+  assert.equal(
+    players[0].props.slide.hide_ad_indicator,
+    true,
+    "The player uses the slide's disclosure setting",
+  );
   assert.equal(urls.length, priorLinks);
   assert.deepEqual(events.slice(priorEvents), [[slides[1].tracking_id, "impression"]]);
   assert.equal(intervals.size, 0, "The carousel pauses while the player is open");
   players[0].props.onClose();
-  Object.assign(slides[1], { video_url: undefined });
+  Object.assign(slides[1], { video_url: undefined, hide_ad_indicator: false });
   assertDisclosure(hooks.render(), "سوداګریز اعلان");
   assert.equal(intervals.size, 1);
   images[0].props.onError();

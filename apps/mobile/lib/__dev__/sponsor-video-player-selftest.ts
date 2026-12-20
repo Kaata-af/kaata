@@ -11,7 +11,7 @@ const clip = "https://api.example.invalid/v1/sponsor-videos/" + "b".repeat(64) +
 const tracking = "a".repeat(64);
 const chat = "https://wa.me/93700000000?text=Hello%20there";
 
-function fixture(destination: string) {
+function fixture(destination: string, hideAdIndicator = false) {
   const hooks = uiHooks();
   const events: string[] = [];
   const links: string[] = [];
@@ -87,7 +87,12 @@ function fixture(destination: string) {
   });
   hooks.render(() =>
     SponsorVideoPlayer({
-      slide: { video_url: clip, destination_url: destination, tracking_id: tracking },
+      slide: {
+        video_url: clip,
+        destination_url: destination,
+        tracking_id: tracking,
+        hide_ad_indicator: hideAdIndicator,
+      },
       onClose: () => (state.closed = true),
     }),
   );
@@ -161,6 +166,25 @@ async function main() {
   g.node("close").onPress();
   assert.equal(g.state.closed, true);
   g.hooks.unmount();
+
+  const promo = fixture("https://kaata.af/gold", true);
+  const promoNodes = nodes(promo.hooks.render());
+  assert.ok(!promoNodes.some((item) => item.props.name === "megaphone-outline"));
+  assert.ok(
+    !promoNodes.some(
+      (item) => item.type === "Text" && item.props.children === language.t("sponsorBanner.sponsored"),
+    ),
+  );
+  assert.equal(promo.node("view").nativeControls, true);
+  promo.node("mute").onPress();
+  assert.equal(promo.player.muted, true);
+  promo.emit("playingChange", { isPlaying: true });
+  promo.emit("playToEnd");
+  await promo.node("link").onPress();
+  assert.deepEqual(promo.events, ["video_play", "video_complete", "click"]);
+  promo.node("close").onPress();
+  assert.equal(promo.state.closed, true);
+  promo.hooks.unmount();
   console.log("PASS sponsor video playback, privacy, retry, destination links and analytics");
 }
 

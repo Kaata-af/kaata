@@ -85,13 +85,13 @@ export function invalidateVaultRoleCache(vaultId?: string): void {
 
 function useLiveRoleRefresh(
   vaultId: string | null,
-  reread: (invalidate?: boolean) => () => void,
+  reread: (invalidate?: boolean, routineRecheck?: boolean) => () => void,
 ): void {
   const latestCancel = useRef<(() => void) | null>(null);
   const refresh = useCallback(
-    (invalidate = true) => {
+    (invalidate = true, routineRecheck = false) => {
       latestCancel.current?.();
-      const cancel = reread(invalidate);
+      const cancel = reread(invalidate, routineRecheck);
       latestCancel.current = cancel;
       return cancel;
     },
@@ -107,7 +107,7 @@ function useLiveRoleRefresh(
     const sub = AppState.addEventListener("change", (next) => {
       const resumed = previous !== "active" && next === "active";
       previous = next;
-      if (resumed) refresh();
+      if (resumed) refresh(true, true);
     });
     return () => {
       latestCancel.current?.();
@@ -115,7 +115,7 @@ function useLiveRoleRefresh(
       sub.remove();
     };
   }, [vaultId, refresh]);
-  useFocusEffect(refresh);
+  useFocusEffect(useCallback(() => refresh(true, true), [refresh]));
   // The projection invalidates inside its transaction; re-read after the
   // committed notification as well. Burst applies share one coalesced read.
   useLedgerRefresh(vaultId, () => {
@@ -316,20 +316,32 @@ export function useActiveVaultWriteCaps(vaultId: string | null): ReturnType<type
   /** True only after the role for this exact vault was read successfully.
    * Consumers offering optional write/phone-book flows can wait for it. */
   resolved: boolean;
+  /** Presentation only: Home's Find/Add launcher always opens Search, even
+   * while optional write controls fail closed during a routine recheck. */
+  recheckingCanAddPerson: boolean;
 } {
   const [caps, setCaps] = useState<ReturnType<typeof writeCaps> & {
     resolvedVaultId: string | null | undefined;
     resolvedAccountId?: string | null;
+    presentationVaultId?: string | null;
   }>({ ...unresolvedCaps, resolvedVaultId: undefined });
   const generation = useRef(0);
   const reread = useCallback(
-    (invalidate = true) => {
+    (invalidate = true, routineRecheck = false) => {
       let cancelled = false;
       const run = ++generation.current;
       const accountId = getAccountIdSync();
       // Fail closed for optional write/phone-book flows throughout the new read,
       // including an in-place downgrade while this screen is continuously open.
-      if (invalidate) setCaps((previous) => ({ ...previous, resolvedVaultId: undefined }));
+      if (invalidate)
+        setCaps((previous) => ({
+          ...previous,
+          resolvedVaultId: undefined,
+          presentationVaultId:
+            routineRecheck && previous.resolvedAccountId === accountId
+              ? previous.resolvedVaultId ?? previous.presentationVaultId
+              : undefined,
+        }));
       const current = () =>
         !cancelled && run === generation.current && getAccountIdSync() === accountId;
       const cancel = () => {
@@ -373,8 +385,14 @@ export function useActiveVaultWriteCaps(vaultId: string | null): ReturnType<type
     [vaultId],
   );
   useLiveRoleRefresh(vaultId, reread);
-  const { resolvedVaultId, resolvedAccountId, ...permissions } = caps;
-  return { ...permissions, resolved: resolvedVaultId === vaultId && resolvedAccountId === getAccountIdSync() };
+  const { resolvedVaultId, resolvedAccountId, presentationVaultId, ...permissions } = caps;
+  const sameAccount = resolvedAccountId === getAccountIdSync();
+  return {
+    ...permissions,
+    resolved: resolvedVaultId === vaultId && sameAccount,
+    recheckingCanAddPerson:
+      vaultId != null && presentationVaultId === vaultId && sameAccount && permissions.canAddPerson,
+  };
 }
 
 /** Back-compat sugar: the append capability (hides creation for viewers). */

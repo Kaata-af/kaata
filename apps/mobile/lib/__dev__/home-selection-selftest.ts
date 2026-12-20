@@ -202,6 +202,8 @@ const navigations: unknown[] = [];
 const personDrafts: unknown[] = [];
 let hasGold = true;
 let sponsorMembership: boolean;
+let sponsorValidated = true;
+let sponsorContext: Parameters<typeof import("../sponsor-placement").useSponsorPlacement>[1];
 let goldAccountOverride: string | undefined;
 let goldRefreshes = 0;
 let transactionAccess: boolean | null = true;
@@ -386,9 +388,10 @@ const mocks: Record<string, any> = {
   },
   "../lib/app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
   "../lib/sponsor-placement": {
-    useSponsorPlacement: (_locale: string, context: unknown, membership: boolean) => {
+    useSponsorPlacement: (_locale: string, context: typeof sponsorContext, membership: boolean) => {
+      sponsorContext = context;
       sponsorMembership = membership;
-      return { placement: context ? sponsorPlacement : null };
+      return { placement: context ? sponsorPlacement : null, validated: sponsorValidated };
     },
   },
   "../lib/use-store-review-prompt": {
@@ -1643,6 +1646,21 @@ async function main() {
   tree.props.onTouchStart();
   assert.equal(reviewInteractionCancels, 1, "The review coordinator sees Home interactions");
   expectSponsorInteraction(true);
+  const homeSponsorContext = sponsorContext;
+  assert.ok(homeSponsorContext, "The loaded Home has an approved placement scope");
+  showTab("transactions");
+  assert.equal(sponsorContext, homeSponsorContext, "Cash Book keeps the same ad decision scope");
+  assert.equal(sponsorAd(), undefined, "Cash Book does not display the Home banner");
+  assert.equal(sponsorButton(), undefined);
+  showTab("home");
+  assert.equal(sponsorContext, homeSponsorContext, "Returning Home does not restart ad delivery");
+  expectSponsorInteraction(true);
+  sponsorValidated = false;
+  render();
+  expectSponsorInteraction(false);
+  sponsorValidated = true;
+  render();
+  expectSponsorInteraction(true);
 
   const expectNoSponsors = () => {
     render();
@@ -1676,6 +1694,7 @@ async function main() {
   await flush();
   expectSponsorInteraction(true);
   await openSearch();
+  assert.equal(sponsorContext, null, "The separate Search route does not request an ad decision");
   assert.equal(sponsorAd(), undefined, "The keyboard still frees the banner space for search");
   assert.equal(sponsorButton(), undefined);
   input().props.ref.current.blur();
@@ -1845,7 +1864,10 @@ async function main() {
   assert.ok(!balanceOnHome().props.gold, "Free accounts keep the standard balance cards");
   assert.equal(transferAction().action, undefined);
   expectNoHomeShortcuts();
+  const tabSponsorContext = sponsorContext;
+  assert.ok(tabSponsorContext, "The ad decision is scoped to the loaded workspace");
   showTab("dashboard");
+  assert.equal(sponsorContext, tabSponsorContext, "Dashboard keeps the same ad decision scope");
   assert.equal(
     homeNodes().find((node) => node.type === "DashboardPage")?.props.embedded,
     true,
@@ -1861,6 +1883,7 @@ async function main() {
     return page;
   };
   showTab("inventory");
+  assert.equal(sponsorContext, tabSponsorContext, "Inventory keeps the same ad decision scope");
   const preview = expectInventory();
   bell(preview.props.header)!.props.onPress();
   render();
@@ -1870,6 +1893,7 @@ async function main() {
   expectInventory();
   assert.equal(bar()!.props.showTransactions, true);
   showTab("transactions");
+  assert.equal(sponsorContext, tabSponsorContext, "Transactions keep the same ad decision scope");
   assert.ok(
     nodes(homeNodes().find((n) => n.type === "BooksPage")?.props.header).some(
       (n) => n.props.testID === "kaata-switcher",
@@ -3198,8 +3222,12 @@ async function main() {
   hasGold = false;
   render();
   expectSponsorInteraction(true);
+  const profileSponsorContext = sponsorContext;
+  assert.ok(profileSponsorContext);
   openSettings();
   await flush();
+  assert.equal(sponsorContext, profileSponsorContext, "Profile keeps the same ad decision scope");
+  assert.equal(sponsorButton(), undefined, "Profile does not display the Home sponsor button");
   assert.equal(meshImports, 1);
   assert.equal(meshSubscriptions, 1);
   assert.equal(meshListeners.size, 1);
@@ -3216,6 +3244,7 @@ async function main() {
   homeFocusEpoch++;
   await flush();
   expectProfile(false);
+  assert.equal(sponsorContext, null, "An unfocused workspace cannot retain ad authorization");
   assert.equal(meshRemovals, 1);
   assert.equal(meshListeners.size, 0, "Profile suspends its peer listener behind child screens");
   firstPeerCallback({ activePeers: 77 });

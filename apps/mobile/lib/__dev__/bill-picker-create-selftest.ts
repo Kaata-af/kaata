@@ -116,7 +116,11 @@ async function product() {
     ...common,
     react: form.react,
     "./ProductPhoto": { useProductPhotoEditor: () => image },
-    "../lib/currency": { getEnabledCurrencies: async () => ["USD"] },
+    "../lib/currency": {
+      getEnabledCurrencies: async () => ["USD"],
+      hasCurrencyChoice: (value: string, allowed: string[]) => allowed.some((code) => code !== value),
+      amountLabelWithCurrency: (label: string, code: string) => `${label} (${code})`,
+    },
     "../lib/money": require("../money"),
     "../lib/product-barcode": require("../product-barcode"),
     "../lib/transaction-copy": require("../transaction-copy"),
@@ -124,6 +128,7 @@ async function product() {
     "./CurrencySelector": { CurrencySelector: "Currency" },
   });
   form.render(() => ProductEditor(editor));
+  assert.equal(props(form, "Modal").sheet, "locked", "Opening the camera locks sheet dismissal");
   assert.equal(props(form, "Field", 1).value, "000234");
   props(form, "Field").onChangeText("Soap");
   form.render();
@@ -133,6 +138,13 @@ async function product() {
   assert.deepEqual(savedPhotos, [], "cannot submit while the camera is still open");
   image.busy = false;
   form.render();
+  assert.equal(props(form, "Modal").sheet, "guarded", "An unsaved photo must not be discarded");
+  props(form, "Modal").onRequestClose();
+  form.render();
+  assert.equal(props(form, "Confirm").visible, true, "A swipe requests discard confirmation");
+  props(form, "Confirm").onCancel();
+  form.render();
+  assert.equal(props(form, "Modal").sheet, "guarded");
   props(form, "Button").onPress();
   await settleUI();
   assert.deepEqual(savedPhotos, [photo], "the product created during billing keeps its photo");

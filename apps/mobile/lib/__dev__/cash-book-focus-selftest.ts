@@ -5,11 +5,18 @@ import { compileUI, deferred, jsx, settleUI, uiHooks } from "./ui-fixture";
 async function checkFocus(cash: boolean) {
   const hooks = uiHooks();
   const requests: ReturnType<typeof deferred<void>>[] = [];
+  let retryActiveFailure = false;
   const vault = "shop";
   let focused = true;
   let allowed = true;
   let reads = 0;
   let holdRead: Promise<void> | undefined;
+  let readError = false;
+  let network: { isConnected?: boolean; isInternetReachable?: boolean } = {
+    isConnected: true,
+    isInternetReachable: true,
+  };
+  let ledgerStatus = "updated";
   let date = "2026-01-01";
   let notify: (id: string, change: string) => void;
   let invalidate: (id: string) => void;
@@ -20,6 +27,7 @@ async function checkFocus(cash: boolean) {
   async function read() {
     const version = ++reads;
     if (!allowed) throw new TransactionAccessError();
+    if (readError) throw new Error("Local database read failed");
     await holdRead;
     return { version, rows: [version], canAccessTransactions: true };
   }
@@ -55,7 +63,12 @@ async function checkFocus(cash: boolean) {
         },
       },
       "./inventory-access": { onInventoryAccessChanged: noSubscription },
-      "./sync/scheduler": { syncActiveVaultNow: async () => "updated" },
+      "./sync/scheduler": { syncActiveVaultNow: async () => ledgerStatus },
+      "./use-book-sync-status": compileUI("../use-book-sync-status", {
+        react: hooks.react,
+        "expo-network": { useNetworkState: () => network },
+        "react-native": { AppState: { currentState: "active" } },
+      }),
       "./cash-book-store": { readCashBook: read },
       "./transaction-store": { readTransactions: read, TransactionAccessError },
       "./transaction-access": {
@@ -69,7 +82,13 @@ async function checkFocus(cash: boolean) {
           notify = listener;
           return () => {};
         },
-        syncTransactions: () => {
+        syncTransactions: (
+          _: string,
+          _cash: boolean,
+          _inventory: boolean,
+          options?: { retryActiveFailure?: boolean },
+        ) => {
+          retryActiveFailure = options?.retryActiveFailure === true;
           const request = deferred<void>();
           requests.push(request);
           return request.promise;
@@ -120,6 +139,66 @@ async function checkFocus(cash: boolean) {
     requests[requests.length - 1].resolve();
     await manual;
     assert.equal(render().refreshing, false);
+
+    // A request can reject before Expo's connectivity listener updates.
+    notify!(vault, "failed");
+    assert.equal(render().syncWarning, true, "An online failure remains visible");
+    network = { isConnected: false, isInternetReachable: false };
+    assert.equal(render().syncWarning, false, "Disconnecting immediately hides a sync warning");
+    assert.equal(render().syncFailed, true, "Financial freshness remains unverified");
+    const offlinePull = render().refresh();
+    await settleUI();
+    requests.at(-1)!.reject(new Error("No connection"));
+    await offlinePull;
+    assert.equal(render().syncWarning, false, "An offline pull is not an error banner");
+    assert.ok(version(), "Local data still reloads without internet");
+
+    network = { isConnected: true, isInternetReachable: true };
+    const beforeReconnect = requests.length;
+    assert.equal(render().syncWarning, false, "Old offline errors do not flash on reconnect");
+    await settleUI();
+    assert.equal(requests.length, beforeReconnect + 1, "Returning online retries the focused book");
+    assert.equal(retryActiveFailure, true, "Reconnect must retry a joined stale request's failure");
+    requests.at(-1)!.reject(new Error("Server failure"));
+    await settleUI();
+    assert.equal(render().syncWarning, true, "A new failure while connected is visible");
+
+    // Connected Wi-Fi without internet is offline too; so is a positive
+    // offline result from the ledger scheduler, even before a network update.
+    network = { isConnected: true, isInternetReachable: false };
+    assert.equal(render().syncWarning, false);
+    network = {};
+    assert.equal(render().syncWarning, false);
+    await settleUI();
+    requests.at(-1)!.resolve();
+    await settleUI();
+    assert.equal(render().syncFailed, false);
+    if (cash) {
+      ledgerStatus = "offline";
+      const schedulerOffline = render().refresh();
+      await settleUI();
+      requests.at(-1)!.resolve();
+      await schedulerOffline;
+      assert.equal(render().syncFailed, true, "An incomplete ledger cannot certify cash totals");
+      assert.equal(render().syncWarning, false, "Scheduler's offline result isn't a failure banner");
+      ledgerStatus = "updated";
+    }
+
+    network = { isConnected: false };
+    render();
+    readError = true;
+    notify!(vault, "data");
+    await settleUI();
+    assert.equal(render().loadingError, true, "Local database failures remain visible offline");
+    readError = false;
+    notify!(vault, "data");
+    await settleUI();
+    assert.ok(version());
+    network = { isConnected: true, isInternetReachable: true };
+    render();
+    await settleUI();
+    requests.at(-1)!.resolve();
+    await settleUI();
 
     if (cash) {
       const before = reads;

@@ -146,15 +146,21 @@ export function SponsorVideoPlayer({
     >
       <SafeAreaView style={styles.screen} accessibilityViewIsModal onAccessibilityEscape={close}>
         <View style={[styles.header, rowDir(rtl)]}>
-          <Ionicons
-            name="megaphone-outline"
-            size={18}
-            color={colors.textSubtle}
-            style={rtl ? { transform: [{ scaleX: -1 }] } : undefined}
-          />
-          <Text accessibilityRole="header" style={[styles.title, textDir(rtl)]}>
-            {t("sponsorBanner.sponsored")}
-          </Text>
+          {slide.hide_ad_indicator === true ? (
+            <View style={styles.titleSpacer} />
+          ) : (
+            <>
+              <Ionicons
+                name="megaphone-outline"
+                size={18}
+                color={colors.textSubtle}
+                style={rtl ? { transform: [{ scaleX: -1 }] } : undefined}
+              />
+              <Text accessibilityRole="header" style={[styles.title, textDir(rtl)]}>
+                {t("sponsorBanner.sponsored")}
+              </Text>
+            </>
+          )}
           <Pressable
             testID="sponsor-video-mute"
             accessibilityRole="button"
@@ -261,6 +267,7 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   title: { ...typography.labelBold, flex: 1, color: colors.textEmphasis },
+  titleSpacer: { flex: 1 },
   iconButton: {
     width: TOUCH_MIN,
     height: TOUCH_MIN,

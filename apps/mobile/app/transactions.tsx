@@ -285,7 +285,7 @@ function TransactionList({
   const listClearance = bottomClearance + (embedded && book.canCreate ? FLOATING_ADD_CLEARANCE : 0);
   const header = (
     <View style={s.header}>
-      {(book.loadingError || book.syncFailed || currencyError) && (
+      {(book.loadingError || book.syncWarning || currencyError) && (
         <Pressable accessibilityRole="button" style={[s.retry, rowDir(rtl)]} onPress={refresh}>
           <Ionicons name="refresh" color={colors.payText} size={18} />
           <Text style={[s.hint, s.warn, s.grow, dir]}>

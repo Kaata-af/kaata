@@ -19,6 +19,7 @@ type Slide = {
   destination_url: string;
   aspect_ratio: number;
   tracking_id?: string;
+  hide_ad_indicator?: boolean;
 };
 
 // The carousel always has a decoded still. Only a visible ad needs its GIF.
@@ -82,6 +83,8 @@ function parsePlacement(data: unknown): PlacementSettings {
             ...(typeof slide.tracking_id === "string" && /^[a-f0-9]{64}$/.test(slide.tracking_id)
               ? { tracking_id: slide.tracking_id }
               : {}),
+            // Older responses and malformed values must keep the disclosure.
+            ...(slide.hide_ad_indicator === true ? { hide_ad_indicator: true } : {}),
             aspect_ratio:
               Number.isFinite(ratio) && ratio >= 2 && ratio <= 2048 ? ratio : ORIGINAL_ASPECT_RATIO,
           },
@@ -167,7 +170,8 @@ function requestPlacement(
   });
 }
 
-/** Only media is reusable. Each Home visit needs a fresh server decision.
+/** Keep the current decision in memory for this screen and scope. Revalidate
+ * on foreground and on the refresh interval, and discard on any failure.
  * A membership change invalidates an earlier response, just like switching books. */
 export function useSponsorPlacement(
   locale: LocaleCode,
@@ -178,9 +182,11 @@ export function useSponsorPlacement(
     () => ({ locale, context, membershipActive }),
     [locale, context, membershipActive],
   );
-  const [view, setView] = useState<{ scope: typeof scope; placement: SponsorPlacement } | null>(
-    null,
-  );
+  const [view, setView] = useState<{
+    scope: typeof scope;
+    placement: SponsorPlacement;
+    validated: boolean;
+  } | null>(null);
   const seenBanners = useRef(new Set<string>());
   const media = useRef<Partial<Record<LocaleCode, string[]>>>({});
 
@@ -190,10 +196,13 @@ export function useSponsorPlacement(
       if (!context) return;
       let request: AbortController | null = null;
       let timeout: ReturnType<typeof setTimeout>;
-      const clear = () => {
+      const cancelRequest = () => {
         clearTimeout(timeout);
         request?.abort();
         request = null;
+      };
+      const clear = () => {
+        cancelRequest();
         setView(null);
       };
       const refresh = async () => {
@@ -231,8 +240,10 @@ export function useSponsorPlacement(
                 setView((previous) =>
                   previous?.scope === scope &&
                   JSON.stringify(previous.placement) === JSON.stringify(placement)
-                    ? previous
-                    : { scope, placement },
+                    ? previous.validated
+                      ? previous
+                      : { ...previous, validated: true }
+                    : { scope, placement, validated: true },
                 );
               }
               return missing;
@@ -263,8 +274,21 @@ export function useSponsorPlacement(
           }
         }
       };
-      const leaveHome = () => {
-        clear();
+      const endVisit = (discardPlacement: boolean) => {
+        // The app isn't visible in the background. Preserve the already
+        // approved artwork and carousel while the same scope revalidates on
+        // resume; never carry a decision across route or scope changes.
+        if (discardPlacement) clear();
+        else {
+          cancelRequest();
+          // The old artwork is a visual placeholder only. New impressions,
+          // playback and clicks must await the fresh decision on resume.
+          setView((previous) =>
+            previous?.scope === scope && previous.validated
+              ? { ...previous, validated: false }
+              : previous,
+          );
+        }
         seenBanners.current = new Set();
         flushSponsorEvents();
       };
@@ -272,14 +296,15 @@ export function useSponsorPlacement(
       const timer = setInterval(() => void refresh(), REFRESH_MS);
       const subscription = AppState.addEventListener("change", (state) => {
         if (state === "active") void refresh();
-        else leaveHome();
+        else endVisit(false);
       });
       return () => {
         subscription.remove();
         clearInterval(timer);
-        leaveHome();
+        endVisit(true);
       };
     }, [scope]),
   );
-  return { placement: view?.scope === scope ? view.placement : null, seenBanners };
+  const current = view?.scope === scope ? view : null;
+  return { placement: current?.placement ?? null, validated: !!current?.validated, seenBanners };
 }

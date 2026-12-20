@@ -22,6 +22,11 @@ import {
   writeTransaction,
 } from "./transaction-store";
 import { notifyTransactions, subscribeTransactions, syncTransactions } from "./transaction-sync";
+import {
+  type BookSyncReason,
+  useBookSyncReconnect,
+  useBookSyncStatus,
+} from "./use-book-sync-status";
 
 export type { BookTransaction, TransactionInput } from "./transaction-model";
 type Snapshot = Awaited<ReturnType<typeof readTransactions>> & { onlineAccount: boolean };
@@ -115,7 +120,7 @@ export function useTransactions(includeInventory = false) {
   const [loadingError, setLoadingError] = useState(false);
   const [unavailable, setUnavailable] = useState(!vault);
   const [refreshing, setRefreshing] = useState(false);
-  const [syncFailed, setSyncFailed] = useState(false);
+  const { offline, syncFailed, syncWarning, setSyncFailed } = useBookSyncStatus();
   const focused = useRef(false);
   const generation = useRef(0);
   const syncRun = useRef(0);
@@ -158,23 +163,26 @@ export function useTransactions(includeInventory = false) {
   }, [vault, account, current, includeInventory, inventoryGold]);
 
   const sync = useCallback(
-    async (manual = false) => {
+    async (reason?: BookSyncReason) => {
       if (!focused.current || !vault || !current()) return load();
       const run = ++syncRun.current;
-      if (manual) setRefreshing(true);
+      if (reason === "manual") setRefreshing(true);
       try {
-        await syncTransactions(vault, false, includeInventory);
-        if (run === syncRun.current) setSyncFailed(false);
+        await syncTransactions(vault, false, includeInventory, {
+          retryActiveFailure: reason === "reconnect",
+        });
+        if (run === syncRun.current && current()) setSyncFailed(false);
       } catch {
-        if (run === syncRun.current) setSyncFailed(true);
+        if (run === syncRun.current && current()) setSyncFailed(true);
       } finally {
         if (run === syncRun.current) await load();
         if (run === syncRun.current) setRefreshing(false);
       }
     },
-    [vault, current, load, includeInventory],
+    [vault, current, load, includeInventory, setSyncFailed],
   );
-  const refresh = useCallback(() => sync(true), [sync]);
+  useBookSyncReconnect(offline, sync);
+  const refresh = useCallback(() => sync("manual"), [sync]);
 
   useLedgerRefresh(vault, () => {
     if (focused.current) void load();
@@ -212,7 +220,7 @@ export function useTransactions(includeInventory = false) {
         if (change === "refresh") {
           if (AppState.currentState === "active") void sync();
         } else {
-          if (change === "failed") setSyncFailed(true);
+          if (change === "failed" && current()) setSyncFailed(true);
           reload();
         }
       });
@@ -231,7 +239,7 @@ export function useTransactions(includeInventory = false) {
         appState.remove();
         stopData();
       };
-    }, [vault, load, sync, enabled]),
+    }, [vault, load, sync, enabled, current, setSyncFailed]),
   );
 
   const change = useCallback(
@@ -252,12 +260,12 @@ export function useTransactions(includeInventory = false) {
       if (session.jwt)
         void syncTransactions(vault)
           .then(() => {
-            if (focused.current && run === syncRun.current) setSyncFailed(false);
+            if (focused.current && run === syncRun.current && current()) setSyncFailed(false);
           })
           .catch(() => {});
       return id;
     },
-    [current, vault, load],
+    [current, vault, load, setSyncFailed],
   );
 
   const lostInventoryAccess = includeInventory && snapshot?.inventoryRequiresGold && !inventoryGold;
@@ -280,6 +288,7 @@ export function useTransactions(includeInventory = false) {
     loadingError,
     refreshing,
     syncFailed,
+    syncWarning,
     onlineAccount: !!data?.onlineAccount,
     canCreate: !!data?.canCreate,
     canEdit: !!data?.canEdit,

@@ -161,12 +161,21 @@ These counters are per installation, persist across account changes on the
 same installation and may group offline activity into one day. Selection
 uses the existing check-in summaries and never reads ledger contents.
 
-Home requests a fresh decision on entry, foreground, membership changes
-and once a minute while active. The response contains just the button and
-ordered slides for this viewer and language. Media can be cached. A previous
-decision cannot authorize offline display after the request fails. The
-ledger loads independently. The server can change ranking in `selectSlides`
-without changing the app or the separate event reporting protocol.
+The focused main app route requests a fresh decision on entry, foreground,
+account, book, language or membership changes, and once a minute while active.
+Its internal bottom tabs share that decision and its downloaded artwork; only
+Home displays the banner and button. Switching tabs does not interrupt media
+staging or restart the decision request. Backgrounding ends the impression
+window, but a previously approved same-scope placement can remain in memory
+while a fresh no-store request revalidates it on resume. The artwork is visible
+but non-interactive until validated; no new impressions or clicks are recorded.
+It is never persisted as approval or reused across a route blur or scope change;
+errors, timeouts and revocations discard it. A different placement must await
+a server decision.
+The response contains just the button and ordered slides for this viewer and
+language. Media can be cached. The ledger loads independently. The server
+can change ranking in `selectSlides` without changing the app or the separate
+event reporting protocol.
 
 ### Managing the carousel and archive
 
@@ -177,6 +186,14 @@ specific slot. **Archive** hides a banner, **Restore** appends it, and
 eight slots filled. The displaced banner keeps its artwork, destination
 and analytics. **Undo** uses the revision returned by that save, so it
 cannot overwrite someone else's later changes.
+
+Each banner has a **Show ad indicator** setting, on by default. Disable it
+for first-party Kaata promotions that do not need an advertisement label.
+The slide's `hide_ad_indicator` flag is preserved in the archive and does
+not change its tracking ID, destination, or audience. The current editor
+sends `supports_ad_indicator: true` to protect saved settings from older
+editors. Mobile clients that understand the flag omit the disclosure when
+it is set; older app versions continue showing it.
 
 The admin placement GET and PUT responses include an `archived` array
 from `sponsor_banner_ads` rows with no position, including ads that
@@ -242,10 +259,11 @@ pausing preserves history. Migration 108 includes the video digest in this
 identity. A different link, cover or clip gets separate results.
 Slides without an ID generate no events.
 
-The loaded, interactive slide counts once per foreground Home visit, even
-if search temporarily hides it. At least half its frame must be in the Home
-scroll viewport for a continuous second. A successful URL handoff counts
-as a click and qualifies an earlier impression if needed. Preloads, failed
+The loaded, interactive slide counts once per focused, foreground workspace
+visit, even when switching to another bottom tab temporarily hides it. At
+least half its frame must be in the Home scroll viewport for a continuous
+second. A successful URL handoff counts as a click and qualifies an earlier
+impression if needed. Preloads, failed
 opens, transitions and repeated carousel loops cannot add extra views.
 This measures link openings. It cannot verify page loads or conversions.
 

@@ -362,7 +362,7 @@ function BillBook({
           backDisabled={!!busy}
         />
       )}
-      {(book.syncFailed || book.loadingError) && (
+      {(book.syncWarning || book.loadingError) && (
         <Pressable accessibilityRole="button" style={s.banner} onPress={book.refresh}>
           <Text style={[s.hint, dir]}>{book.loadingError ? trans.failed : trans.syncFailed}</Text>
         </Pressable>

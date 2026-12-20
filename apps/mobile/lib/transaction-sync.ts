@@ -332,12 +332,14 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
 
 const active = new Map<string, Promise<void>>();
 const again = new Set<string>();
+const retryAfterFailure = new Set<string>();
 const cashRequested = new Set<string>();
 const inventoryRequested = new Set<string>();
 export function syncTransactions(
   vault: string,
   includeCash = false,
   includeInventory = false,
+  { retryActiveFailure = false }: { retryActiveFailure?: boolean } = {},
 ): Promise<void> {
   if (includeCash) cashRequested.add(vault);
   if (includeInventory) inventoryRequested.add(vault);
@@ -345,13 +347,25 @@ export function syncTransactions(
   if (existing) {
     // Include an edit/poke arriving after this pass read the empty queue.
     again.add(vault);
+    if (retryActiveFailure) retryAfterFailure.add(vault);
     return existing;
   }
   const job = (async () => {
     try {
       do {
         again.delete(vault);
-        await exchange(vault, cashRequested.delete(vault), inventoryRequested.delete(vault));
+        retryAfterFailure.delete(vault);
+        const cash = cashRequested.delete(vault);
+        const inventory = inventoryRequested.delete(vault);
+        try {
+          await exchange(vault, cash, inventory);
+        } catch (error) {
+          // A reconnect can join a request made before the connection returned.
+          // Complete its fresh pass before publishing a failure to the books.
+          if (!retryAfterFailure.has(vault)) throw error;
+          if (cash) cashRequested.add(vault);
+          if (inventory) inventoryRequested.add(vault);
+        }
       } while (again.has(vault));
     } catch (error) {
       notifyTransactions(vault, "failed");
@@ -359,6 +373,7 @@ export function syncTransactions(
     } finally {
       active.delete(vault);
       again.delete(vault);
+      retryAfterFailure.delete(vault);
       cashRequested.delete(vault);
       inventoryRequested.delete(vault);
     }

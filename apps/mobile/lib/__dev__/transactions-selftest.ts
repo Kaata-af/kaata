@@ -72,6 +72,9 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     ready: true,
     canAccessTransactions: true,
     canCreate: true,
+    syncFailed: false,
+    syncWarning: false,
+    loadingError: false,
     rows: [example, receipt, blockedBill, trade],
     refresh: async () => {},
   };
@@ -195,6 +198,19 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     assert.equal(get("KeyboardAvoidingView")!.enabled, android);
     assert.equal(create().length, 1, "One create action in either layout");
     assert.ok(controls().some((n) => n.type === "Dates"));
+    book.syncFailed = true;
+    render();
+    assert.ok(!controls().some((n) => n.props.children === copy.syncFailed));
+    book.syncWarning = true;
+    render();
+    assert.ok(controls().some((n) => n.props.children === copy.syncFailed));
+    book.syncWarning = false;
+    book.loadingError = true;
+    render();
+    assert.ok(controls().some((n) => n.props.children === copy.failed));
+    book.loadingError = false;
+    book.syncFailed = false;
+    render();
     assert.deepEqual(list().data, [trade, example], "Stock trades stay, itemized bills do not");
     const totals = controls().find((n) => n.type === "Flow")!.props;
     assert.deepEqual([totals.incoming, totals.outgoing], [BigInt(29), BigInt(29)]);
@@ -517,6 +533,11 @@ async function checkAccessAcrossFocus() {
     "./ledger-events": { useLedgerRefresh: () => {} },
     "./inventory-access": { onInventoryAccessChanged: noSubscription },
     "./pro": { usePro: () => ({ active: false }) },
+    "./use-book-sync-status": compileUI("../use-book-sync-status", {
+      react: hooks.react,
+      "expo-network": { useNetworkState: () => ({ isConnected: true }) },
+      "react-native": { AppState: { currentState: "active" } },
+    }),
     "./transaction-access": grants,
     "./transaction-store": {
       transactionAccess: access,

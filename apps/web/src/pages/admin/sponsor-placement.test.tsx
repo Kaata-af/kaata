@@ -10,6 +10,7 @@ import {
   type SponsorPlacement as Placement,
 } from "./api";
 import { SponsorPlacement } from "./SponsorPlacement";
+import { BannerForm } from "./SponsorBanners";
 import { changeCarousel, makesBannerPublic, MAX_BANNERS } from "./sponsor-carousel";
 
 const placement: Placement = {
@@ -53,6 +54,26 @@ function render(data: Placement) {
   );
   client.clear();
   return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+}
+
+function renderBannerForm(data: Placement, editIndex?: number) {
+  const client = new QueryClient();
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <AdminTokenContext.Provider value="test">
+        <BannerForm
+          placement={data}
+          slides={data.locales.en.slides}
+          editIndex={editIndex}
+          busy={false}
+          onSave={() => {}}
+          onCancel={() => {}}
+        />
+      </AdminTokenContext.Provider>
+    </QueryClientProvider>,
+  );
+  client.clear();
+  return html;
 }
 
 test("banner requirements show the saved minimums even with the banner switched off", () => {
@@ -143,6 +164,45 @@ test("audience restrictions survive archive, restore, duplicate edits and reorde
   assert.equal(makesBannerPublic(restored, widened), true, "Public edit requires confirmation");
 });
 
+test("the ad indicator defaults on, reflects saved settings and survives carousel changes", () => {
+  const hidden = { ...archived, hide_ad_indicator: true };
+  const base = { ...running, archived: [hidden] };
+  assert.match(render(base), /Archived Ad indicator hidden/);
+  const restored = changeCarousel(base, "en", { type: "put", slide: hidden });
+  assert.ok(!("error" in restored));
+  assert.match(render(restored), /Banner 3 Live Ad indicator hidden/);
+  const moved = changeCarousel(restored, "en", { type: "move", index: 2, offset: -1 });
+  assert.ok(!("error" in moved));
+  assert.equal(moved.locales.en.slides[1].hide_ad_indicator, true);
+  const swap = changeCarousel(base, "en", { type: "put", slide: hidden, index: 0 });
+  assert.ok(!("error" in swap));
+  assert.equal(swap.locales.en.slides[0].hide_ad_indicator, true);
+
+  const indicatorInput = (html: string) =>
+    html.match(/<input\b[^>]*name="show_ad_indicator"[^>]*>/)?.[0];
+  const freshForm = renderBannerForm(restored);
+  assert.match(freshForm, /Show ad indicator/);
+  assert.match(freshForm, /Keep it on for third-party ads/);
+  assert.match(indicatorInput(freshForm) || "", /checked=""/);
+  assert.match(indicatorInput(renderBannerForm(restored, 0)) || "", /checked=""/);
+  const hiddenInput = indicatorInput(renderBannerForm(restored, 2));
+  assert.ok(hiddenInput);
+  assert.doesNotMatch(hiddenInput, /checked/);
+
+  const duplicates = {
+    ...running,
+    locales: { ...running.locales, en: { button_label: "Ad", slides: [hidden, hidden] } },
+  };
+  const shown = changeCarousel(duplicates, "en", {
+    type: "put",
+    index: 1,
+    slide: { ...hidden, hide_ad_indicator: false },
+  });
+  assert.ok(!("error" in shown));
+  assert.ok(shown.locales.en.slides.every((ad) => !ad.hide_ad_indicator));
+  assert.ok(shown.locales.en.slides.every((ad) => ad.tracking_id === hidden.tracking_id));
+});
+
 test("animated banners offer opt-in previews in both the carousel and the archive", () => {
   const poster = { poster_url: ad(9).image_url };
   const text = render({
@@ -227,12 +287,13 @@ test("a full carousel offers a swap without dropping a banner or adding a duplic
   assert.equal(swapped.locales.en.slides[3], archived);
 });
 
-test("restore saves the video, cover and link without resubmitting the archive or tracking metadata", async () => {
+test("restore saves the video, cover, link and indicator without resubmitting archive or tracking metadata", async () => {
   const original = globalThis.fetch;
   try {
     const clip = {
       ...archived,
       selected_only: true,
+      hide_ad_indicator: true,
       video_url: "/v1/sponsor-videos/" + "a".repeat(64) + ".mp4",
     };
     const restored = changeCarousel(running, "en", { type: "put", slide: clip });
@@ -244,6 +305,7 @@ test("restore saves the video, cover and link without resubmitting the archive o
       assert.equal(body.expected_updated_at, running.updated_at);
       assert.equal(body.supports_video, true);
       assert.equal(body.supports_audience, true);
+      assert.equal(body.supports_ad_indicator, true);
       assert.equal("archived" in body, false);
       assert.deepEqual(body.locales.en.slides[0], {
         image_url: ad(1).image_url,
@@ -254,10 +316,24 @@ test("restore saves the video, cover and link without resubmitting the archive o
         destination_url: archived.destination_url,
         video_url: clip.video_url,
         selected_only: true,
+        hide_ad_indicator: true,
       });
       return Response.json({ ...restored, archived: [] });
     };
     assert.deepEqual((await saveSponsorPlacement("test", restored)).archived, []);
+    const shown = changeCarousel(restored, "en", {
+      type: "put",
+      index: restored.locales.en.slides.length - 1,
+      slide: { ...clip, hide_ad_indicator: false },
+    });
+    assert.ok(!("error" in shown));
+    globalThis.fetch = async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.supports_ad_indicator, true);
+      assert.equal("hide_ad_indicator" in body.locales.en.slides.at(-1), false);
+      return Response.json(shown);
+    };
+    await saveSponsorPlacement("test", shown);
   } finally {
     globalThis.fetch = original;
   }
@@ -276,6 +352,7 @@ test("saving requirements preserves all languages and the revision used for conf
         expected_updated_at: placement.updated_at,
         supports_video: true,
         supports_audience: true,
+        supports_ad_indicator: true,
       });
       return Response.json(configured);
     };

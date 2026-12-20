@@ -9,7 +9,7 @@ import * as grants from "../transaction-access";
 import { transactionDay, transactionTime } from "../transaction-view";
 import { shiftLocalDay } from "../tally-date-filter";
 import { Mutex } from "../util/mutex";
-import { compileUI, jsx, uiHooks } from "./ui-fixture";
+import { compileUI, deferred, jsx, uiHooks } from "./ui-fixture";
 
 async function run() {
   const sql = new DatabaseSync(":memory:");
@@ -394,6 +394,11 @@ async function run() {
     "./transaction-store": tx,
     "./ledger-events": { useLedgerRefresh() {} },
     "./sync/scheduler": { syncActiveVaultNow: async () => "updated" },
+    "./use-book-sync-status": compileUI("../use-book-sync-status", {
+      react: hooks.react,
+      "expo-network": { useNetworkState: () => ({ isConnected: true }) },
+      "react-native": { AppState: { currentState: "active" } },
+    }),
     "./transaction-sync": {
       notifyTransactions() {},
       subscribeTransactions: noopSubscription,
@@ -438,6 +443,7 @@ async function run() {
     supported = true,
     forbidden = false;
   const requests: string[] = [];
+  let interruptedPull: (() => Promise<void>) | undefined;
   const sync = compileUI(
     "../transaction-sync",
     {
@@ -451,7 +457,8 @@ async function run() {
       fetch: async (url: string, init: RequestInit) => {
         const endpoint = url.slice(("https://fixture.invalid/v1/vaults/" + vault + "/").length);
         requests.push(endpoint);
-        if (endpoint.startsWith("transactions?"))
+        if (endpoint.startsWith("transactions?")) {
+          await interruptedPull?.();
           return Response.json({
             transactions: [],
             permissions,
@@ -459,6 +466,7 @@ async function run() {
             has_more: false,
             ...(supported && { supports_cashbook: true }),
           });
+        }
         if (forbidden)
           return Response.json({ error_code: "transaction_forbidden" }, { status: 403 });
         if (endpoint.startsWith("cashbook?")) {
@@ -504,6 +512,33 @@ async function run() {
   assert.equal(puts, 2);
   assert.equal((await read()).day.counted, 460);
   assert.equal(await store.cashCursor(session, vault), 1, "PUT must not skip an unread page");
+
+  const pullStarted = deferred<void>();
+  const oldPull = deferred<void>();
+  interruptedPull = () => {
+    interruptedPull = undefined;
+    pullStarted.resolve();
+    return oldPull.promise;
+  };
+  let failures = 0;
+  const stopWatching = sync.subscribeTransactions((_, change) => {
+    if (change === "failed") failures++;
+  });
+  const beforeReconnect = requests.length;
+  const startedOffline = sync.syncTransactions(vault, true);
+  await pullStarted.promise;
+  const reconnected = sync.syncTransactions(vault, false, false, { retryActiveFailure: true });
+  oldPull.reject(new Error("The old connection dropped"));
+  await Promise.all([startedOffline, reconnected]);
+  stopWatching();
+  const reconnectRequests = requests.slice(beforeReconnect);
+  assert.equal(
+    reconnectRequests.filter((endpoint) => endpoint.startsWith("transactions?")).length,
+    2,
+  );
+  assert.ok(reconnectRequests.some((endpoint) => endpoint.startsWith("cashbook?")));
+  assert.equal(failures, 0, "The stale failure stays hidden when the fresh pass succeeds");
+
   await save((await read()).day, 500, 470);
   remote.push(
     model.cashRecord({ ...remote[1], mutation_id: randomUUID(), revision: 3, counted_minor: 510 }),

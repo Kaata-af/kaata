@@ -22,13 +22,14 @@ type promotionButton struct {
 }
 
 type placementSlide struct {
-	ImageURL       string  `json:"image_url"`
-	PosterURL      string  `json:"poster_url,omitempty"`
-	VideoURL       string  `json:"video_url,omitempty"`
-	DestinationURL string  `json:"destination_url"`
-	AspectRatio    float64 `json:"aspect_ratio"`
-	TrackingID     string  `json:"tracking_id,omitempty"`
-	SelectedOnly   bool    `json:"selected_only,omitempty"`
+	ImageURL        string  `json:"image_url"`
+	PosterURL       string  `json:"poster_url,omitempty"`
+	VideoURL        string  `json:"video_url,omitempty"`
+	DestinationURL  string  `json:"destination_url"`
+	AspectRatio     float64 `json:"aspect_ratio"`
+	TrackingID      string  `json:"tracking_id,omitempty"`
+	SelectedOnly    bool    `json:"selected_only,omitempty"`
+	HideAdIndicator bool    `json:"hide_ad_indicator,omitempty"`
 }
 
 type bannerEligibility struct {
@@ -84,6 +85,7 @@ const readSavedPlacement = `
 	           SELECT jsonb_agg(jsonb_build_object(
 	               'locale', a.locale, 'tracking_id', a.tracking_id,
 	               'selected_only', a.selected_only,
+	               'hide_ad_indicator', a.hide_ad_indicator,
 	               'image_url', a.image_url, 'destination_url', a.destination_url,
 	               'poster_url', $1::text || i.poster_digest,
 	               'video_url', $2::text || a.video_digest || '.mp4',
@@ -142,8 +144,9 @@ type placementInput struct {
 	ExpectedUpdatedAt time.Time                      `json:"expected_updated_at"`
 	// Older dashboard tabs omit all video URLs on save. Reject that change
 	// when the current placement has clips, even if another locale was edited.
-	SupportsVideo    bool `json:"supports_video"`
-	SupportsAudience bool `json:"supports_audience"`
+	SupportsVideo       bool `json:"supports_video"`
+	SupportsAudience    bool `json:"supports_audience"`
+	SupportsAdIndicator bool `json:"supports_ad_indicator"`
 }
 
 func (in *placementInput) videoDigests() ([]string, error) {
@@ -210,8 +213,13 @@ func (in *placementInput) normalize() ([]string, error) {
 			// Duplicate slides in older carousels have one tracking ID.
 			for _, prior := range content.Slides[:i] {
 				if prior.ImageURL == slide.ImageURL && prior.DestinationURL == slide.DestinationURL &&
-					prior.VideoURL == slide.VideoURL && prior.SelectedOnly != slide.SelectedOnly {
-					return nil, errors.New("copies of the same banner must use the same audience")
+					prior.VideoURL == slide.VideoURL {
+					if prior.SelectedOnly != slide.SelectedOnly {
+						return nil, errors.New("copies of the same banner must use the same audience")
+					}
+					if prior.HideAdIndicator != slide.HideAdIndicator {
+						return nil, errors.New("copies of the same banner must use the same ad indicator setting")
+					}
 				}
 			}
 			if !validWebURL(slide.DestinationURL) {
@@ -328,8 +336,11 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 			  ))
 			  AND ($10 OR NOT EXISTS (
 				SELECT 1 FROM sponsor_banner_ads WHERE selected_only
+			  ))
+			  AND ($12 OR NOT EXISTS (
+				SELECT 1 FROM sponsor_banner_ads WHERE hide_ad_indicator
 			  ))`, *input.Button.Enabled, *input.Banner.Enabled, input.Banner.RotationSeconds,
-			input.Locales, input.ExpectedUpdatedAt, minDays, minTallies, minActiveDays, input.SupportsVideo, input.SupportsAudience, input.LegacyEnabled)
+			input.Locales, input.ExpectedUpdatedAt, minDays, minTallies, minActiveDays, input.SupportsVideo, input.SupportsAudience, input.LegacyEnabled, input.SupportsAdIndicator)
 		if err != nil {
 			return err
 		}
@@ -337,14 +348,16 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 			return pgx.ErrNoRows
 		}
 		// The existing trigger has just stamped the stable IDs. Remember
-		// each live creative's audience for the day it moves to the archive.
+		// each live creative's settings for the day it moves to the archive.
 		if _, err := tx.Exec(ctx, `
 			UPDATE sponsor_banner_ads a
-			SET selected_only = COALESCE((s.slide->>'selected_only')::boolean, false)
+			SET selected_only = COALESCE((s.slide->>'selected_only')::boolean, false),
+			    hide_ad_indicator = COALESCE((s.slide->>'hide_ad_indicator')::boolean, false)
 			FROM sponsor_placement p, jsonb_each(p.locale_settings) l,
 			     jsonb_array_elements(l.value->'slides') s(slide)
 			WHERE a.tracking_id = s.slide->>'tracking_id'
-			  AND a.selected_only <> COALESCE((s.slide->>'selected_only')::boolean, false)`); err != nil {
+			  AND (a.selected_only <> COALESCE((s.slide->>'selected_only')::boolean, false)
+			       OR a.hide_ad_indicator <> COALESCE((s.slide->>'hide_ad_indicator')::boolean, false))`); err != nil {
 			return err
 		}
 		// Read after the trigger has updated the archive, while the placement

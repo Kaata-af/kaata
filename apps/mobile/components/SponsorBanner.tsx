@@ -252,6 +252,22 @@ export function SponsorBanner({
   if (!current) return null;
   const adLabel = t("sponsorBanner.sponsored");
   const watchLabel = t("sponsorBanner.watch");
+  const showAdIndicator = current.hide_ad_indicator !== true;
+  const showHeader = showAdIndicator || !!current.video_url;
+  // A mixed rotation reserves the header's height without exposing an ad
+  // label on a hidden creative. All-hidden still-image banners have no header.
+  const reserveHeader = available.some(
+    (slide) => slide.hide_ad_indicator !== true || !!slide.video_url,
+  );
+  const host = /^https?:\/\/([^/?#]+)/i.exec(current.destination_url)?.[1] ?? "";
+  const whatsapp = /^(?:wa\.me|(?:api\.|www\.)?whatsapp\.com)$/i.test(host);
+  const accessibilityLabel = current.video_url
+    ? showAdIndicator
+      ? `${adLabel}. ${watchLabel}`
+      : watchLabel
+    : showAdIndicator
+      ? adLabel
+      : t(whatsapp ? "sponsorBanner.chat" : "sponsorBanner.visit");
   const openAd = async () => {
     if (!interaction.current || transition.current || opening.current || !ready) return;
     const visit = seen.current;
@@ -284,32 +300,49 @@ export function SponsorBanner({
     <View style={separated ? styles.divider : styles.singleRowBorder}>
       {/* Keep the disclosure outside the animated track. Announce one
           accessible action for both the play label and the cover. */}
-      <Pressable
-        testID="home-sponsor-disclosure"
-        style={[styles.disclosure, rowDir(isRTL)]}
-        pointerEvents={current.video_url ? "auto" : "none"}
-        disabled={!ready || !canInteract || !current.video_url}
-        onPress={current.video_url ? openAd : undefined}
-        accessible={false}
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-      >
-        <Ionicons
-          name="megaphone-outline"
-          size={14}
-          color={colors.textSubtle}
-          style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
-        />
-        <Text style={[styles.disclosureText, textDir(isRTL)]}>{adLabel}</Text>
-        {current.video_url && (
-          <View testID="home-sponsor-watch" style={[styles.watch, rowDir(isRTL)]}>
-            <Ionicons name="play-circle" size={16} color={colors.textEmphasis} />
-            <Text numberOfLines={1} style={[styles.disclosureText, textDir(isRTL)]}>
-              {watchLabel}
-            </Text>
-          </View>
-        )}
-      </Pressable>
+      {showHeader ? (
+        <Pressable
+          testID={showAdIndicator ? "home-sponsor-disclosure" : "home-sponsor-watch-header"}
+          style={[styles.disclosure, rowDir(isRTL)]}
+          pointerEvents={current.video_url ? "auto" : "none"}
+          disabled={!ready || !canInteract || !current.video_url}
+          onPress={current.video_url ? openAd : undefined}
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          {showAdIndicator && (
+            <>
+              <Ionicons
+                name="megaphone-outline"
+                size={14}
+                color={colors.textSubtle}
+                style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
+              />
+              <Text style={[styles.disclosureText, textDir(isRTL)]}>{adLabel}</Text>
+            </>
+          )}
+          {current.video_url && (
+            <View testID="home-sponsor-watch" style={[styles.watch, rowDir(isRTL)]}>
+              <Ionicons name="play-circle" size={16} color={colors.textEmphasis} />
+              <Text numberOfLines={1} style={[styles.disclosureText, textDir(isRTL)]}>
+                {watchLabel}
+              </Text>
+            </View>
+          )}
+        </Pressable>
+      ) : reserveHeader ? (
+        <View
+          testID="home-sponsor-header-spacer"
+          style={[styles.disclosure, styles.hidden]}
+          pointerEvents="none"
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <Text style={styles.disclosureText}>{" "}</Text>
+        </View>
+      ) : null}
       <View
         ref={frame}
         testID="home-sponsor-banner-frame"
@@ -322,7 +355,7 @@ export function SponsorBanner({
           testID="home-sponsor-banner"
           accessible={ready}
           accessibilityRole={current.video_url ? "button" : "link"}
-          accessibilityLabel={current.video_url ? `${adLabel}. ${watchLabel}` : adLabel}
+          accessibilityLabel={accessibilityLabel}
           disabled={!ready || !canInteract}
           style={StyleSheet.absoluteFill}
           onPress={openAd}

@@ -16,6 +16,11 @@ import { syncActiveVaultNow } from "./sync/scheduler";
 import { onTransactionAccessChanged } from "./transaction-access";
 import { TransactionAccessError, writeTransaction } from "./transaction-store";
 import { notifyTransactions, subscribeTransactions, syncTransactions } from "./transaction-sync";
+import {
+  type BookSyncReason,
+  useBookSyncReconnect,
+  useBookSyncStatus,
+} from "./use-book-sync-status";
 
 export type { CashBook, CashDay, CashMovement } from "./cash-book-model";
 
@@ -30,7 +35,7 @@ export function useCashBook(currency: string, date: string) {
   const [loadingError, setLoadingError] = useState(false);
   const [unavailable, setUnavailable] = useState(!vault);
   const [refreshing, setRefreshing] = useState(false);
-  const [syncFailed, setSyncFailed] = useState(false);
+  const { offline, syncFailed, syncWarning, setSyncFailed } = useBookSyncStatus();
   const reading = useRef<{ again: boolean } | null>(null);
   const syncRun = useRef(0);
   const focused = useRef(false);
@@ -82,36 +87,42 @@ export function useCashBook(currency: string, date: string) {
   );
 
   const sync = useCallback(
-    async (manual = false) => {
+    async (reason?: BookSyncReason) => {
       if (!focused.current || !vault || !valid()) return load();
       const run = ++syncRun.current;
-      if (manual) setRefreshing(true);
+      if (reason === "manual") setRefreshing(true);
       try {
         const session = await captureCurrentSession();
         if (run !== syncRun.current) return;
         if (session.jwt && session.accountId === account && valid()) {
           const [ledger, book] = await Promise.allSettled([
             syncActiveVaultNow(),
-            syncTransactions(vault, true),
+            syncTransactions(vault, true, false, { retryActiveFailure: reason === "reconnect" }),
           ]);
-          if (run === syncRun.current && valid())
+          if (run === syncRun.current && valid()) {
+            const ledgerStatus =
+              ledger.status === "fulfilled"
+                ? typeof ledger.value === "object"
+                  ? ledger.value.status
+                  : ledger.value
+                : "failed";
             setSyncFailed(
-              book.status === "rejected" ||
-                ledger.status === "rejected" ||
-                (typeof ledger.value === "object" ? ledger.value.status : ledger.value) !==
-                  "updated",
+              book.status === "rejected" || ledgerStatus !== "updated",
+              ledgerStatus === "offline",
             );
+          }
         }
       } catch {
-        if (run === syncRun.current) setSyncFailed(true);
+        if (run === syncRun.current && valid()) setSyncFailed(true);
       } finally {
         if (run === syncRun.current) await load();
         if (run === syncRun.current) setRefreshing(false);
       }
     },
-    [valid, vault, account, load],
+    [valid, vault, account, load, setSyncFailed],
   );
-  const refresh = useCallback(() => sync(true), [sync]);
+  useBookSyncReconnect(offline, sync);
+  const refresh = useCallback(() => sync("manual"), [sync]);
 
   useLedgerRefresh(vault, () => void load());
   useEffect(() => {
@@ -148,7 +159,7 @@ export function useCashBook(currency: string, date: string) {
           if (AppState.currentState === "active") void sync();
           return;
         }
-        if (change === "failed") setSyncFailed(true);
+        if (change === "failed" && valid()) setSyncFailed(true);
         void load();
       });
       const appState = AppState.addEventListener("change", (state) => {
@@ -167,7 +178,7 @@ export function useCashBook(currency: string, date: string) {
         appState.remove();
         clearInterval(timer);
       };
-    }, [load, sync, vault, valid]),
+    }, [load, sync, vault, valid, setSyncFailed]),
   );
 
   const data =
@@ -212,6 +223,7 @@ export function useCashBook(currency: string, date: string) {
     unavailable: !valid() || unavailable,
     refreshing,
     syncFailed,
+    syncWarning,
     refresh,
     async save(opening: number | null, counted: number | null, original?: CashDay) {
       if (!data || !data.canSave || (original && original.date !== date))

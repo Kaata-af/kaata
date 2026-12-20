@@ -1339,6 +1339,7 @@ async function inventoryNavigationTest() {
   const routes: any[] = [];
   let focused = true;
   let validGrant = true;
+  let refreshes = 0;
   const exportChecks: (() => void)[] = [];
   const adjustments: unknown[] = [];
   const copyModule = require("../inventory-copy") as typeof import("../inventory-copy");
@@ -1348,7 +1349,11 @@ async function inventoryNavigationTest() {
     ready: true,
     canManage: false,
     unavailable: false,
-    refresh: () => {},
+    failed: false,
+    loadingError: false,
+    syncWarning: false,
+    refreshing: false,
+    refresh: () => refreshes++,
     records: [product],
     canAccessTransactions: true,
     canCreate: true,
@@ -1399,6 +1404,7 @@ async function inventoryNavigationTest() {
     "./InventoryTrade": { InventoryTrade: "InventoryTrade" },
     "./InventoryArtwork": { StockArtwork: "StockArtwork", SamplePack: "SamplePack" },
     "./ProductPhoto": { ProductThumbnail: "ProductThumbnail" },
+    "./LoadingIndicator": { LoadingIndicator: "LoadingIndicator" },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "./SearchKeyboardMotion": { SearchKeyboardFrame: "SearchKeyboardFrame" },
     "./InventoryControls": {
@@ -1535,6 +1541,13 @@ async function inventoryNavigationTest() {
   free.list(0).renderItem({ item: sample }).props.onPress();
   free.render();
   assert.equal(free.find("ScreenHeader")!.title, sample.name);
+  assert.equal(free.find("ProtectedModal")!.sheet, "dismissible");
+  free.find("ProtectedModal")!.onRequestClose();
+  free.render();
+  assert.ok(!free.find("ProtectedModal"), "Swiping down returns to the product catalog");
+  assert.deepEqual(free.list(0).data, [sample], "Dismissing preserves the catalog search");
+  free.list(0).renderItem({ item: sample }).props.onPress();
+  free.render();
   const history: typeof inventory.movements = free.list(1).data;
   assert.ok(history.every((item) => item.product_id === sample.id));
   assert.deepEqual(history.map((item) => item.kind).sort(), ["opening", "purchase", "sale"]);
@@ -1585,6 +1598,20 @@ async function inventoryNavigationTest() {
   assert.equal(find("EmptyState")!.title, inventoryCopy[locale].unavailable);
   assert.ok(!find("FlatList") && !add());
   inventory.unavailable = false;
+  render();
+  const syncFailure = transactionCopy[locale].syncFailed;
+  const headerText = (label: string) =>
+    nodes(list(0).ListHeaderComponent).some((n) => n.props.children === label);
+  assert.ok(!headerText(syncFailure), "A usable offline inventory has no sync-failure warning");
+  inventory.syncWarning = true;
+  render();
+  assert.ok(headerText(syncFailure), "A genuine cloud sync failure is still shown");
+  inventory.syncWarning = false;
+  inventory.loadingError = true;
+  render();
+  assert.ok(headerText(inventoryCopy[locale].failed));
+  assert.ok(!headerText(syncFailure), "A local read failure must not masquerade as a sync failure");
+  inventory.loadingError = false;
   render();
   assert.ok(find("TabHeader") && !find("ScreenHeader") && !find("SafeAreaView"));
   assert.equal(find("SearchKeyboardFrame")!.avoidAndroidKeyboard, true);
@@ -1653,6 +1680,25 @@ async function inventoryNavigationTest() {
   render();
   list(0).renderItem({ item: product }).props.onPress();
   render();
+  assert.equal(find("ProtectedModal")!.sheet, "dismissible");
+  assert.equal(list(1).onRefresh, undefined, "The detail list cannot intercept a downward drag");
+  assert.equal(list(1).refreshing, undefined);
+  assert.equal(list(0).onRefresh, inventory.refresh, "Catalog pull-to-refresh remains available");
+  const refreshProduct = () => find("ScreenHeader")!.trailing.props;
+  assert.equal(refreshProduct().testID, "product-refresh");
+  refreshProduct().onPress();
+  assert.equal(refreshes, 1, "Product detail can still refresh explicitly");
+  inventory.refreshing = true;
+  render();
+  assert.equal(refreshProduct().disabled, true);
+  refreshProduct().onPress();
+  assert.equal(refreshes, 1);
+  inventory.refreshing = false;
+  render();
+  validGrant = false;
+  refreshProduct().onPress();
+  assert.equal(refreshes, 1, "Stale product detail cannot refresh a different scope");
+  validGrant = true;
   const buy = () =>
     nodes(hooks.tree).find((n) => n.type === "Button" && n.props.label === copy.buy);
   buy()!.props.onPress();

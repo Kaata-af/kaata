@@ -1520,9 +1520,11 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     }
   }, [loaded, hasSelf, currentPeopleScope, currentVaultScope, activeAccountId, activeVaultId]);
   // A bound phone with an expired session must never request guest ads.
+  // Dock tabs share this root screen. Keep its approved placement warm
+  // instead of starting a network request every time the user returns Home.
   const sponsorContext =
     focused &&
-    tab === "home" &&
+    !searchPage &&
     !forceUpdate &&
     !loadError &&
     !signingOut &&
@@ -1530,11 +1532,11 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     activeAccountId === sessionAccountId
       ? homeContext
       : null;
-  const { placement: sponsorship, seenBanners } = useSponsorPlacement(
-    locale,
-    sponsorContext,
-    gold.active,
-  );
+  const {
+    placement: sponsorship,
+    validated: sponsorshipValidated,
+    seenBanners,
+  } = useSponsorPlacement(locale, sponsorContext, gold.active);
   const cancelStoreReview = useStoreReviewPrompt({
     context: homeContext,
     ready:
@@ -2242,6 +2244,10 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     }
   }, [ready, accessSettled, activeVaultId, activeAccountId, showTransactions]);
   const showFind = tab === "home" && ready && !keyboardLayoutShown && !headerActionsDisabled;
+  // This launcher only navigates to Search. Retain its last verified
+  // same-book copy during a routine permission recheck; Search still uses
+  // canCreate to gate every add flow.
+  const findAddLabel = canCreate || (currentVaultScope && caps.recheckingCanAddPerson);
   const homeClearance = bottomClearance + (showFind ? FLOATING_ADD_CLEARANCE : 0);
   const switchKaata = async (vaultId: string) => {
     if (
@@ -3065,7 +3071,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                               {showHomeExtras && sponsorship ? (
                                 <SponsorButton
                                   {...sponsorship.button}
-                                  interactive={sponsorshipInteractive}
+                                  interactive={sponsorshipInteractive && sponsorshipValidated}
                                 />
                               ) : null}
                             </>
@@ -3140,7 +3146,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                                   slides={sponsorship.banner.slides}
                                   rotationSeconds={sponsorship.banner.rotation_seconds}
                                   separated={hasFollowingRows}
-                                  interactive={sponsorshipInteractive}
+                                  interactive={sponsorshipInteractive && sponsorshipValidated}
                                   seen={seenBanners}
                                   viewport={homeScrollRef}
                                   bottomClearance={homeClearance}
@@ -3249,9 +3255,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           {showFind && (
             <FloatingAddButton
               testID="home-find-add"
-              label={canCreate ? t("home.findAdd") : labels.search}
-              accessibilityLabel={canCreate ? t("home.findAdd.accessibility") : labels.search}
-              iconName={canCreate ? "add" : "search-outline"}
+              label={findAddLabel ? t("home.findAdd") : labels.search}
+              accessibilityLabel={findAddLabel ? t("home.findAdd.accessibility") : labels.search}
+              iconName={findAddLabel ? "add" : "search-outline"}
               onPress={() => selectTab("search")}
               bottomClearance={tabBarHeight}
             />

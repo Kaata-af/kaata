@@ -32,6 +32,7 @@ import {
   type Inventory,
 } from "./InventoryControls";
 import { LoadingSkeleton } from "./LoadingSkeleton";
+import { LoadingIndicator } from "./LoadingIndicator";
 import { FLOATING_ADD_CLEARANCE, FloatingAddButton } from "./NewBillButton";
 import { SheetFlatList, SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { useDraftDismissal } from "./useDraftDismissal";
@@ -311,7 +312,11 @@ function Catalog({
           {inventory?.onlineAccount ? tx.pending : tx.local}
         </Text>
       )}
-      {inventory?.failed && <Text style={[s.warn, dir]}>{tx.syncFailed}</Text>}
+      {inventory?.loadingError ? (
+        <Text style={[s.warn, dir]}>{copy.failed}</Text>
+      ) : inventory?.syncWarning ? (
+        <Text style={[s.warn, dir]}>{tx.syncFailed}</Text>
+      ) : null}
       {!!problems.length && (
         <Pressable
           style={s.banner}
@@ -660,6 +665,9 @@ function ProductDetails({
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
+  const dismiss = () => {
+    if (!saving.current) close();
+  };
   const hasHistory = !inventory || inventory.canAccessTransactions;
   const history = useMemo(
     () =>
@@ -856,19 +864,53 @@ function ProductDetails({
       sheet={busy ? "locked" : "dismissible"}
       visible
       animationType={reduced ? "none" : "slide"}
-      onRequestClose={() => {
-        if (!saving.current) close();
-      }}
+      onRequestClose={dismiss}
     >
       <SheetSurface fullScreen style={s.page}>
-        <ScreenHeader title={product.name} isRTL={rtl} onBack={close} backDisabled={busy} />
+        <ScreenHeader
+          title={product.name}
+          isRTL={rtl}
+          onBack={dismiss}
+          backDisabled={busy}
+          trailing={
+            inventory ? (
+              <Pressable
+                testID="product-refresh"
+                accessibilityRole="button"
+                accessibilityLabel={t("diagnostics.refresh")}
+                accessibilityState={{
+                  disabled: busy || inventory.refreshing,
+                  busy: inventory.refreshing,
+                }}
+                disabled={busy || inventory.refreshing}
+                hitSlop={8}
+                onPress={() => {
+                  const latest = current.current;
+                  if (!saving.current && latest?.isCurrent() && !latest.refreshing)
+                    void latest.refresh();
+                }}
+                style={({ pressed }) => [local.refreshProduct, pressed && s.pressed]}
+              >
+                {inventory.refreshing ? (
+                  <LoadingIndicator size={18} decorative />
+                ) : (
+                  <Ionicons
+                    name="refresh-outline"
+                    size={22}
+                    color={busy ? colors.textSubtle : colors.textEmphasis}
+                  />
+                )}
+              </Pressable>
+            ) : undefined
+          }
+        />
         <SheetFlatList
           data={history}
           keyExtractor={(m) => m.kind + ":" + m.id}
           ListHeaderComponent={header}
           contentContainerStyle={s.form}
-          onRefresh={inventory?.refresh}
-          refreshing={inventory?.refreshing}
+          // Pulling down at the top dismisses this sheet. A native refresh
+          // control would compete for that drag; refresh is in the header.
           ListEmptyComponent={
             <Text style={[s.hint, dir]}>{copy.opening + "  " + units(product, 0)}</Text>
           }
@@ -1425,6 +1467,12 @@ const local = StyleSheet.create({
     paddingTop: space.sm,
   },
   detailLink: { minHeight: TOUCH_MIN, alignItems: "center", gap: 3 },
+  refreshProduct: {
+    width: 28,
+    height: TOUCH_MIN,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   card: {
     borderWidth: 1,
     borderColor: colors.borderBalanceGlass,

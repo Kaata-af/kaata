@@ -16,16 +16,28 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  initialWindowMetrics,
+  SafeAreaProvider,
+  SafeAreaView,
+} from "react-native-safe-area-context";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
-import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
+import Animated, {
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { GoldFeatureButton } from "./GoldFeatureButton";
 import { ProtectedModal as Modal } from "./ProtectedModal";
-import { getAppLockPrivacy } from "../lib/app-lock-privacy";
+import { getAppLockPrivacy, useAppLockPrivacy } from "../lib/app-lock-privacy";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
+import { useReducedMotion } from "../lib/reduced-motion";
 import type { MediaDraft } from "../lib/tally-media";
 import {
   discardDraft,
@@ -370,18 +382,62 @@ function VoicePreview({ uri }: { uri: string }) {
   );
 }
 
-// The native ScrollView pinch controls are iOS-only. Receipts often need
-// magnification on both platforms, including inside an Android modal window.
-function ReceiptImage({ uri, label }: { uri: string; label: string }) {
+const PHOTO_DISMISS_MS = 180;
+
+// Native ScrollView pinch controls are iOS-only. Keep one gesture surface on
+// both platforms, with panning at zoom and vertical dismissal at fit scale.
+function ReceiptImage({
+  uri,
+  label,
+  rtl,
+  reducedMotion,
+  onClose,
+}: {
+  uri: string;
+  label: string;
+  rtl: boolean;
+  reducedMotion: boolean;
+  onClose: () => void;
+}) {
   const frame = useSharedValue({ width: 0, height: 0 });
   const pose = useSharedValue({ x: 0, y: 0, scale: 1 });
   const origin = useSharedValue({ x: 0, y: 0, scale: 1, fx: 0, fy: 0 });
+  const panOrigin = useSharedValue({ x: 0, y: 0, scale: 1 });
+  const dragY = useSharedValue(0);
+  const panMode = useSharedValue<"pending" | "zoom" | "dismiss" | "blocked">("blocked");
+  const pinching = useSharedValue(false);
+  const closing = useSharedValue(false);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (closeTimer.current !== null) clearTimeout(closeTimer.current);
+    };
+  }, []);
+  function closeAfterSwipe() {
+    if (!mounted.current) return;
+    if (reducedMotion) {
+      onClose();
+      return;
+    }
+    // Once accepted, the swipe closes this viewer even if the animation stalls
+    // or is interrupted. The timer belongs to this opening of the photo.
+    closeTimer.current = setTimeout(onClose, PHOTO_DISMISS_MS);
+  }
   const style = useAnimatedStyle(() => ({
     transform: [
       { translateX: pose.value.x },
-      { translateY: pose.value.y },
-      { scale: pose.value.scale },
+      { translateY: pose.value.y + dragY.value },
+      {
+        scale:
+          pose.value.scale * (reducedMotion ? 1 : 1 - Math.min(0.13, Math.abs(dragY.value) / 1000)),
+      },
     ],
+  }));
+  const backdrop = useAnimatedStyle(() => ({
+    opacity: Math.max(0, 1 - Math.abs(dragY.value) / Math.max(1, frame.value.height * 0.55)),
   }));
   function update(x: number, y: number, scale: number) {
     "worklet";
@@ -389,13 +445,30 @@ function ReceiptImage({ uri, label }: { uri: string; label: string }) {
     const dy = (frame.value.height * (scale - 1)) / 2;
     pose.value = { x: Math.max(-dx, Math.min(dx, x)), y: Math.max(-dy, Math.min(dy, y)), scale };
   }
+  function settleDrag() {
+    "worklet";
+    cancelAnimation(dragY);
+    dragY.value = reducedMotion
+      ? 0
+      : withSpring(0, { damping: 25, stiffness: 240, overshootClamping: true });
+  }
+  function blockPan() {
+    "worklet";
+    panMode.value = "blocked";
+    // Don't snap an image partway through an actual dismissal back into view.
+    if (!closing.value && dragY.value !== 0) settleDrag();
+  }
   const pinch = Gesture.Pinch()
     .onStart((e) => {
       "worklet";
+      if (closing.value) return;
+      pinching.value = true;
+      blockPan();
       origin.value = { ...pose.value, fx: e.focalX, fy: e.focalY };
     })
     .onUpdate((e) => {
       "worklet";
+      if (closing.value || !pinching.value) return;
       const { scale, x, y, fx, fy } = origin.value;
       const zoom = Math.max(1, Math.min(5, scale * e.scale));
       const cx = frame.value.width / 2,
@@ -405,20 +478,89 @@ function ReceiptImage({ uri, label }: { uri: string; label: string }) {
         e.focalY - cy - ((fy - cy - y) * zoom) / scale,
         zoom,
       );
+    })
+    .onFinalize(() => {
+      "worklet";
+      pinching.value = false;
     });
   const pan = Gesture.Pan()
     .maxPointers(1)
-    .onChange((e) => {
+    .minDistance(8)
+    .onBegin(() => {
       "worklet";
-      if (e.numberOfPointers !== 1) return;
-      const { scale, x, y } = pose.value;
-      update(x + e.changeX, y + e.changeY, scale);
+      if (pinching.value || closing.value) return;
+      cancelAnimation(dragY);
+      dragY.value = 0;
+      panOrigin.value = { ...pose.value };
+      panMode.value = pose.value.scale > 1 ? "zoom" : "pending";
+    })
+    .onTouchesDown((e) => {
+      "worklet";
+      if (e.numberOfTouches !== 1) blockPan();
+    })
+    .onUpdate((e) => {
+      "worklet";
+      if (closing.value) return;
+      if (pinching.value || e.numberOfPointers !== 1) {
+        blockPan();
+        return;
+      }
+      const x = e.translationX,
+        y = e.translationY;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        blockPan();
+        return;
+      }
+      if (panMode.value === "zoom") {
+        const base = panOrigin.value;
+        update(base.x + x, base.y + y, base.scale);
+        return;
+      }
+      if (panMode.value === "pending") {
+        if (Math.max(Math.abs(x), Math.abs(y)) < 8) return;
+        // Choose an axis once. A horizontal/diagonal pan at fit scale is
+        // never interpreted as a request to close, even if it turns later.
+        panMode.value = Math.abs(y) >= 1.25 * Math.abs(x) ? "dismiss" : "blocked";
+      }
+      if (panMode.value === "dismiss") dragY.value = y;
+    })
+    .onEnd((e, success) => {
+      "worklet";
+      if (closing.value || panMode.value !== "dismiss") return;
+      const y = e.translationY;
+      const threshold = Math.min(120, Math.max(70, frame.value.height * 0.18));
+      const flick = Math.abs(y) >= 35 && Math.abs(e.velocityY) >= 650 && y * e.velocityY > 0;
+      if (
+        !success ||
+        pinching.value ||
+        pose.value.scale > 1 ||
+        e.numberOfPointers > 1 ||
+        frame.value.height <= 0 ||
+        !Number.isFinite(y) ||
+        !Number.isFinite(e.translationX) ||
+        Math.abs(y) < 1.25 * Math.abs(e.translationX) ||
+        (Math.abs(y) < threshold && !flick)
+      ) {
+        blockPan();
+        return;
+      }
+      closing.value = true;
+      scheduleOnRN(closeAfterSwipe);
+      if (!reducedMotion) {
+        dragY.value = withTiming(Math.sign(y) * (frame.value.height + 100), {
+          duration: PHOTO_DISMISS_MS,
+        });
+      }
+    })
+    .onFinalize(() => {
+      "worklet";
+      if (panMode.value !== "blocked") blockPan();
     });
   const tap = Gesture.Tap()
     .numberOfTaps(2)
     .onEnd((e, success) => {
       "worklet";
-      if (!success) return;
+      if (!success || pinching.value || closing.value) return;
       const zoom = pose.value.scale > 1 ? 1 : 3;
       update(
         (frame.value.width / 2 - e.x) * (zoom - 1),
@@ -426,66 +568,114 @@ function ReceiptImage({ uri, label }: { uri: string; label: string }) {
         zoom,
       );
     });
+  // The measured modal inset wins, but keep the control below system UI
+  // even for an initial zero-inset frame (e.g. a nested iOS sheet).
+  const initialTop = initialWindowMetrics?.insets.top ?? 0;
+  const minimumTop = initialTop > 0 ? initialTop + 8 : Platform.OS === "ios" ? 64 : 32;
   return (
-    <GestureHandlerRootView style={s.canvas}>
-      <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, tap)}>
-        <View
-          style={s.canvas}
-          onLayout={({ nativeEvent: { layout } }) => {
-            frame.value = { width: layout.width, height: layout.height };
-          }}
-        >
-          <Animated.Image
-            source={{ uri }}
-            accessibilityLabel={label}
-            resizeMode="contain"
-            style={[s.full, style]}
-          />
+    <GestureHandlerRootView style={s.viewer}>
+      <Animated.View pointerEvents="none" style={[s.viewerBackdrop, backdrop]} />
+      <SafeAreaView
+        style={[s.viewerSafe, { paddingTop: minimumTop }]}
+        edges={{ top: "maximum", bottom: "additive", left: "additive", right: "additive" }}
+        accessibilityViewIsModal
+        onAccessibilityEscape={onClose}
+      >
+        <View style={[s.viewerHeader, rowDir(rtl)]}>
+          <Pressable
+            testID="photo-viewer-close"
+            accessibilityRole="button"
+            accessibilityLabel={t("common.close")}
+            onPress={onClose}
+            style={({ pressed }) => [s.viewerClose, pressed && s.dim]}
+          >
+            <Ionicons name="close" size={26} color={colors.textInverted} />
+          </Pressable>
         </View>
-      </GestureDetector>
+        <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, tap)}>
+          <View
+            style={s.canvas}
+            onLayout={({ nativeEvent: { layout } }) => {
+              frame.value = { width: layout.width, height: layout.height };
+            }}
+          >
+            <Animated.Image
+              source={{ uri }}
+              accessibilityLabel={label}
+              resizeMode="contain"
+              style={[s.full, style]}
+            />
+          </View>
+        </GestureDetector>
+      </SafeAreaView>
     </GestureHandlerRootView>
   );
 }
 
 export function PhotoPreview({ uri }: { uri: string }) {
   const rtl = useIsRTL();
-  const [open, setOpen] = useState(false);
+  const reducedMotion = useReducedMotion();
+  const blocked = useAppLockPrivacy();
+  const [open, setOpen] = useState<{ id: number; uri: string } | null>(null);
+  const sequence = useRef(0);
+  const focused = useRef(false);
   const label = copy("View photo", "دیدن عکس", "عکس وګورئ");
+  // A scheduled close from an old gesture must not dismiss a later opening.
+  const close = useCallback(() => {
+    setOpen((current) => (current === open ? null : current));
+  }, [open]);
   useFocusEffect(
     useCallback(() => {
+      focused.current = true;
       const subscription = AppState.addEventListener("change", (state) => {
-        if (state !== "active") setOpen(false);
+        if (state !== "active") setOpen(null);
       });
       return () => {
+        focused.current = false;
         subscription.remove();
-        setOpen(false);
+        setOpen(null);
       };
     }, [uri]),
   );
+  useEffect(() => {
+    if (blocked) setOpen(null);
+  }, [blocked]);
   return (
     <>
       <Pressable
         accessibilityRole="imagebutton"
         accessibilityLabel={label}
         onPress={() => {
+          if (!focused.current || getAppLockPrivacy() || AppState.currentState !== "active") return;
           Keyboard.dismiss();
-          setOpen(true);
+          setOpen({ id: ++sequence.current, uri });
         }}
       >
         <Image source={{ uri }} style={s.thumbnail} />
       </Pressable>
-      {open && (
+      {open?.uri === uri && !blocked && (
         <Modal
-          animationType="fade"
+          animationType={reducedMotion ? "none" : "fade"}
+          presentationStyle="overFullScreen"
+          transparent
+          statusBarTranslucent
+          navigationBarTranslucent
           supportedOrientations={["portrait"]}
-          onRequestClose={() => setOpen(false)}
+          onRequestClose={close}
         >
-          <SafeAreaView style={s.viewer}>
-            <View style={rowDir(rtl)}>
-              <Action icon="close" label={t("common.close")} onPress={() => setOpen(false)} />
-            </View>
-            <ReceiptImage uri={uri} label={label} />
-          </SafeAreaView>
+          {/* The photo may open from a native page sheet whose insets don't
+              include the iPhone's status bar. Measure this full-screen modal
+              itself and seed it with the window insets, not the sheet's. */}
+          <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+            <ReceiptImage
+              key={open.id}
+              uri={uri}
+              label={label}
+              rtl={rtl}
+              reducedMotion={reducedMotion}
+              onClose={close}
+            />
+          </SafeAreaProvider>
         </Modal>
       )}
     </>
@@ -906,7 +1096,25 @@ const s = StyleSheet.create({
   remove: { width: 36, minHeight: 44, alignItems: "center", justifyContent: "center" },
   audio: { minHeight: 56, alignItems: "center", gap: 8, paddingHorizontal: 12, flexShrink: 1 },
   thumbnail: { width: 64, height: 64, borderRadius: radius.md, backgroundColor: colors.bgSubtle },
-  viewer: { flex: 1, backgroundColor: colors.bgInverted, paddingHorizontal: 12, paddingTop: 12 },
+  viewer: { flex: 1 },
+  viewerBackdrop: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: colors.bgInverted,
+  },
+  viewerSafe: { flex: 1, paddingHorizontal: 12 },
+  viewerHeader: { justifyContent: "flex-end", zIndex: 1 },
+  viewerClose: {
+    width: 48,
+    height: 48,
+    borderRadius: radius.pill,
+    backgroundColor: "#303030",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   canvas: { flex: 1, overflow: "hidden" },
   full: { width: "100%", height: "100%" },
 });

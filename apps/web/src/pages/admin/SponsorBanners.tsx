@@ -147,6 +147,7 @@ export function SponsorBanners({
                       {enabled ? "Live" : "Paused"}
                     </span>
                     {ad.selected_only && <AudienceBadge />}
+                    {ad.hide_ad_indicator && <IndicatorHiddenBadge />}
                   </div>
                   {slides.length > 1 && (
                     <div className="flex gap-1">
@@ -254,6 +255,7 @@ export function SponsorBanners({
                       Archived
                     </span>
                     {ad.selected_only && <AudienceBadge />}
+                    {ad.hide_ad_indicator && <IndicatorHiddenBadge />}
                     {ad.stopped_at && <span>Last live {fmtDateTime(ad.stopped_at)}</span>}
                   </div>
                   <Preview ad={ad} alt={languageName + " archived banner"} />
@@ -366,6 +368,14 @@ function AudienceBadge() {
   return (
     <span className="rounded-full bg-brand-ink px-2 py-0.5 text-xs font-medium text-white">
       Selected accounts only
+    </span>
+  );
+}
+
+function IndicatorHiddenBadge() {
+  return (
+    <span className="rounded-full bg-brand-faint px-2 py-0.5 text-xs font-medium text-brand-sub">
+      Ad indicator hidden
     </span>
   );
 }
@@ -564,7 +574,7 @@ function BannerDialog({
 }
 
 const fieldClass = "block min-w-0 space-y-1.5 text-sm font-medium text-brand-ink";
-function BannerForm({
+export function BannerForm({
   placement,
   slides,
   editIndex,
@@ -588,6 +598,7 @@ function BannerForm({
   const [useFrame, setUseFrame] = useState(!original);
   const [index, setIndex] = useState(editIndex);
   const [selectedOnly, setSelectedOnly] = useState(!!original?.selected_only);
+  const [showAdIndicator, setShowAdIndicator] = useState(!original?.hide_ad_indicator);
   const [slide, setSlide] = useState({
     destinationType: chat ? "whatsapp" : "website",
     website: chat ? "" : (original?.destination_url ?? ""),
@@ -701,6 +712,7 @@ function BannerForm({
         destination_url: destination.url,
         video_url: playVideo ? clip : undefined,
         selected_only: selectedOnly,
+        hide_ad_indicator: !showAdIndicator,
       },
       index,
     );
@@ -756,6 +768,21 @@ function BannerForm({
               {selectedOnly
                 ? "Only accounts assigned this banner can see it. To assign it, open an account in Users and choose Manage ads."
                 : "This banner joins the default rotation for eligible users, including signed-out users."}
+            </span>
+          </span>
+        </label>
+        <label className="flex cursor-pointer gap-3 rounded-lg border border-brand-border p-3">
+          <input
+            type="checkbox"
+            name="show_ad_indicator"
+            className="mt-0.5 size-4 shrink-0 accent-black"
+            checked={showAdIndicator}
+            onChange={(event) => setShowAdIndicator(event.currentTarget.checked)}
+          />
+          <span className="text-sm font-medium text-brand-ink">
+            Show ad indicator
+            <span className="mt-1 block text-xs font-normal leading-5 text-brand-sub">
+              Turn off only for Kaata's own promotions. Keep it on for third-party ads.
             </span>
           </span>
         </label>

@@ -397,6 +397,7 @@ export type SponsorSlide = SponsorArtwork & {
   // Assigned when saved. Unsaved artwork has no stable ID for targeting.
   tracking_id?: string;
   selected_only?: boolean;
+  hide_ad_indicator?: boolean;
 };
 export type ArchivedBanner = SponsorSlide & {
   tracking_id: string;
@@ -1073,12 +1074,15 @@ export async function saveSponsorPlacement(
       language,
       {
         button_label,
-        slides: slides.map(({ image_url, destination_url, video_url, selected_only }) => ({
-          image_url,
-          destination_url,
-          video_url: video_url || undefined,
-          selected_only: selected_only || undefined,
-        })),
+        slides: slides.map(
+          ({ image_url, destination_url, video_url, selected_only, hide_ad_indicator }) => ({
+            image_url,
+            destination_url,
+            video_url: video_url || undefined,
+            selected_only: selected_only || undefined,
+            hide_ad_indicator: hide_ad_indicator || undefined,
+          }),
+        ),
       },
     ]),
   );
@@ -1093,6 +1097,7 @@ export async function saveSponsorPlacement(
       expected_updated_at: updated_at,
       supports_video: true,
       supports_audience: true,
+      supports_ad_indicator: true,
     },
     "PUT",
   );

@@ -606,7 +606,7 @@ function CashDayView({
             {tx.review} · {tx.reviewHint}
           </Text>
         )}
-        {cash.syncFailed ? (
+        {cash.syncWarning ? (
           <Text style={[s.note, dir]}>{tx.syncFailed}</Text>
         ) : (
           data.pending &&
