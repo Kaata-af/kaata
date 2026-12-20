@@ -1873,6 +1873,24 @@ async function main() {
     true,
     "The single-Kaata dashboard remains available without Gold",
   );
+  const pane = (type: "DashboardPage" | "BooksPage" | "InventoryPage") =>
+    homeNodes().find((node) => node.type === type);
+  const paneKey = (node: UINode | undefined) => {
+    assert.ok(node);
+    // JSX passes the React key separately from props.
+    const { key } = node as UINode & { key?: unknown };
+    assert.ok(typeof key === "string" && key.length > 0);
+    return key;
+  };
+  const dashboardKey = paneKey(pane("DashboardPage"));
+  const expectDistinctPane = (type: "BooksPage" | "InventoryPage") => {
+    const retainedDashboard = pane("DashboardPage");
+    assert.equal(retainedDashboard?.props.enabled, false);
+    assert.equal(paneKey(retainedDashboard), dashboardKey, "Tab switches retain the Dashboard");
+    const key = paneKey(pane(type));
+    assert.notEqual(key, dashboardKey, `${type} and the retained Dashboard need distinct keys`);
+    return key;
+  };
   const expectInventory = () => {
     assert.equal(bar()?.props.active, "inventory");
     const page = homeNodes().find((n) => n.type === "InventoryPage");
@@ -1885,6 +1903,7 @@ async function main() {
   showTab("inventory");
   assert.equal(sponsorContext, tabSponsorContext, "Inventory keeps the same ad decision scope");
   const preview = expectInventory();
+  const inventoryKey = expectDistinctPane("InventoryPage");
   bell(preview.props.header)!.props.onPress();
   render();
   expectInventory();
@@ -1894,6 +1913,8 @@ async function main() {
   assert.equal(bar()!.props.showTransactions, true);
   showTab("transactions");
   assert.equal(sponsorContext, tabSponsorContext, "Transactions keep the same ad decision scope");
+  const booksKey = expectDistinctPane("BooksPage");
+  assert.notEqual(booksKey, inventoryKey);
   assert.ok(
     nodes(homeNodes().find((n) => n.type === "BooksPage")?.props.header).some(
       (n) => n.props.testID === "kaata-switcher",
@@ -1911,6 +1932,7 @@ async function main() {
   render();
   assert.equal(bar()?.props.transactionsPending, false);
   assert.ok(homeNodes().some((n) => n.type === "BooksPage"));
+  assert.equal(expectDistinctPane("BooksPage"), booksKey, "Same-book access refresh keeps the key");
   transactionAccess = false;
   render();
   assert.equal(
@@ -1926,6 +1948,11 @@ async function main() {
   assert.ok(!homeNodes().some((n) => n.type === "BooksPage"));
   showTab("inventory");
   const inventory = expectInventory();
+  assert.equal(
+    expectDistinctPane("InventoryPage"),
+    inventoryKey,
+    "Returning to Inventory keeps its key",
+  );
   bell(inventory.props.header)!.props.onPress();
   render();
   homeNodes().find((n) => n.type === "NotificationDropdown")!.props.onSeeAll();

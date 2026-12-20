@@ -1613,10 +1613,12 @@ async function inventoryNavigationTest() {
   assert.equal(add(), undefined);
   gold.active = true;
   inventory.unavailable = true;
+  inventory.ready = false;
   render();
   assert.equal(find("EmptyState")!.title, inventoryCopy[locale].unavailable);
   assert.ok(!find("FlatList") && !add());
   inventory.unavailable = false;
+  inventory.ready = true;
   render();
   const syncFailure = transactionCopy[locale].syncFailed;
   const headerText = (label: string) =>

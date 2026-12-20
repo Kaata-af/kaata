@@ -2788,7 +2788,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                 onSelectKaata={(id) => {
                   if (hasGold()) void switchKaata(id);
                 }}
-                key={summaryScopeKey}
+                key={`dashboard:${summaryScopeKey}`}
                 bottomClearance={bottomClearance}
               />
             )}
@@ -2813,14 +2813,14 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                   <BooksPage
                     dockScroll={tabMotion.dockScroll}
                     header={pageHeading(t("books.title"))}
-                    key={summaryScopeKey}
+                    key={`books:${summaryScopeKey}`}
                     bottomClearance={bottomClearance}
                   />
                 ) : null
               ) : tab === "inventory" && fullBook ? (
                 <InventoryPage
                   dockScroll={tabMotion.dockScroll}
-                  key={summaryScopeKey}
+                  key={`inventory:${summaryScopeKey}`}
                   header={pageHeading(labels.inventory)}
                   bottomClearance={bottomClearance}
                 />
