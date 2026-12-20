@@ -1,0 +1,550 @@
+/* All designs share a 1080px artboard. Keep important Story text clear of
+   placement controls. Backgrounds and the device can extend to the edge. */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  --k: 1;
+  --mid: 675px;
+  position: relative;
+  font:
+    500 40px/1.5 Vaz,
+    sans-serif;
+  color: #141414;
+  text-align: center;
+  white-space: nowrap;
+}
+.square {
+  --mid: 540px;
+}
+.story {
+  --mid: 904px;
+}
+h1 {
+  font-weight: 800;
+  line-height: 1.45;
+  font-size: 98px;
+}
+.glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  font-weight: 400;
+}
+.logo,
+.install,
+header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.logo {
+  font: 800 59px/1 Vaz;
+  letter-spacing: -3.5px;
+  gap: 15px;
+}
+.logo img {
+  width: 70px;
+  height: 70px;
+  border-radius: 22%;
+}
+.install {
+  font-size: 37px;
+  font-weight: 700;
+  gap: 16px;
+}
+header {
+  position: absolute;
+  top: calc(var(--mid) - 600px);
+  left: 75px;
+  right: 75px;
+  justify-content: space-between;
+  direction: ltr;
+}
+header .install {
+  direction: rtl;
+}
+.square header {
+  top: 50px;
+}
+.story header {
+  top: 305px;
+}
+.photo {
+  display: block;
+  position: absolute;
+}
+
+/* Receipt on the shop counter. The paper is centered in the original plate. */
+.balance {
+  background: #1b1a19;
+  color: white;
+}
+.balance .photo {
+  top: var(--mid);
+  left: 0;
+  width: 1080px;
+  transform: translateY(-50%);
+}
+.balance.story .photo {
+  mask-image: linear-gradient(transparent, black 8%, black 92%, transparent);
+}
+.balance-title,
+.balance footer {
+  position: absolute;
+  width: 100%;
+  display: grid;
+  justify-items: center;
+}
+.balance-title {
+  bottom: calc(100% - var(--mid) + 317px);
+  gap: 26px;
+}
+.balance .logo img,
+.offline .logo img {
+  filter: invert(1);
+}
+.balance .slip {
+  position: absolute;
+  top: var(--mid);
+  transform: translateY(-50%);
+  left: 182px;
+  width: 700px;
+  color: #161616;
+}
+.slip-top,
+.entry,
+.total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.slip-top {
+  border-bottom: 3px dashed #a6a6a6;
+  font-size: 34px;
+  height: 77px;
+  margin-bottom: 12px;
+  color: #393939;
+}
+.entry {
+  font-size: 44px;
+  line-height: 1.75;
+}
+.slip bdi {
+  font: 600 46px/1.4 Mono;
+  letter-spacing: -2px;
+}
+.total {
+  border-top: 3px dashed #929292;
+  padding-top: 12px;
+  margin-top: 13px;
+  color: #0a644e;
+}
+.total strong {
+  font-size: 47px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.total bdi {
+  font-weight: 800;
+  font-size: 79px;
+  letter-spacing: -4px;
+}
+.balance footer {
+  top: calc(var(--mid) + 333px);
+  gap: 35px;
+}
+.balance footer p {
+  font-size: 40px;
+}
+.balance .install,
+.offline .install {
+  background: white;
+  border-radius: 100px;
+  padding: 20px 48px;
+  color: #151515;
+  font-size: 40px;
+}
+.balance.square .balance-title {
+  bottom: calc(50% + 299px);
+  gap: 9px;
+}
+.balance.square h1 {
+  font-size: 85px;
+}
+.balance.square footer {
+  top: calc(50% + 308px);
+  gap: 14px;
+}
+.balance.square .install {
+  padding: 12px 46px;
+}
+.balance.story h1 {
+  font-size: 96px;
+}
+.balance.story footer {
+  gap: 26px;
+}
+
+/* Keep the shopkeeper and phone clear of the type on the right. */
+.offline {
+  background: #11100f;
+  color: white;
+}
+.offline .photo {
+  width: 1080px;
+  left: 0;
+  top: 0;
+}
+.shade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, transparent 36%, #100d0966 58%, #100d0999 77%, #100d0933),
+    linear-gradient(0deg, #11100f 20%, transparent 46%);
+}
+.offline-title {
+  position: absolute;
+  right: 60px;
+  top: 103px;
+  text-align: right;
+}
+.offline-title .logo {
+  justify-content: flex-end;
+}
+.offline-title h1 {
+  font-size: 75px;
+  margin-top: 119px;
+}
+.offline-title p {
+  font-weight: 600;
+  font-size: 58px;
+  line-height: 1.52;
+  white-space: pre-line;
+  margin-top: 9px;
+}
+.offline footer {
+  position: absolute;
+  left: 65px;
+  right: 65px;
+  bottom: 91px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  direction: ltr;
+}
+.offline .install {
+  direction: rtl;
+  font-size: 37px;
+  padding: 21px 40px;
+}
+.proof {
+  text-align: left;
+}
+.proof strong {
+  font-size: 108px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -4px;
+  display: block;
+}
+.proof p {
+  font-weight: 500;
+  font-size: 37px;
+  direction: rtl;
+  margin-top: 8px;
+}
+:lang(ps) .proof p {
+  font-size: 32px;
+}
+.offline.square .shade {
+  background:
+    linear-gradient(90deg, transparent 40%, #0d09098c 61%, #0d090966),
+    linear-gradient(0deg, #11100ff5 0, #11100fdd 13%, transparent 32%);
+}
+.offline.square .offline-title {
+  top: 66px;
+}
+.offline.square footer {
+  bottom: 46px;
+}
+.offline.square .proof strong {
+  font-size: 90px;
+}
+.offline.story .photo {
+  top: 165px;
+  mask-image: linear-gradient(transparent, black 8%, black 76%, transparent);
+}
+.offline.story .shade {
+  background: linear-gradient(90deg, transparent 38%, #100d0977 58%, #100d0999 80%);
+}
+.offline.story .offline-title {
+  top: 314px;
+}
+.offline.story footer {
+  bottom: 425px;
+  border-top: 2px solid #ffffff44;
+  padding-top: 60px;
+}
+
+/* Search is an enlargement of the store demo, with example labels. */
+.search {
+  background:
+    radial-gradient(ellipse at 50% 35%, #fff 3%, transparent 73%),
+    repeating-linear-gradient(#0000 0 83px, #1515150d 83px 85px), linear-gradient(#ffffff, #ebecea);
+}
+.search-title,
+.bill-title {
+  position: absolute;
+  width: 100%;
+  top: calc(var(--mid) - 466px);
+}
+.search-title h1 {
+  font-size: 136px;
+}
+.search-title p {
+  font-size: 41px;
+}
+.device {
+  --k: 2.3;
+  position: absolute;
+  left: 62px;
+  right: 62px;
+  height: 1650px;
+  top: calc(var(--mid) - 67px);
+  border-radius: 120px;
+  padding: 20px;
+  background: linear-gradient(
+    98deg,
+    #474747,
+    #f2f2f2 3%,
+    #797979 8%,
+    #373737 70%,
+    #ededed 97%,
+    #494949
+  );
+  box-shadow:
+    inset 0 0 0 3px #373737,
+    inset 0 0 0 6px #d0d0d0,
+    0 30px 80px #16171830,
+    0 0 12px #2222;
+}
+.case {
+  position: relative;
+  border-radius: 101px;
+  overflow: hidden;
+  height: 100%;
+  background: white;
+  box-shadow:
+    0 0 0 13px #111,
+    0 0 0 15px #444;
+}
+.case .v23 {
+  padding-top: 68px;
+}
+.device > i {
+  position: absolute;
+  top: 39px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 26px;
+  height: 26px;
+  border-radius: 100%;
+  background: radial-gradient(circle at 40% 36%, #617081, #121722 19%, #171717 43%, #000 46%);
+}
+.v-home-nav {
+  display: none;
+}
+.case .v-home-list {
+  padding-top: 25px;
+}
+.case .v-person-row {
+  padding: 32px;
+  min-height: 160px;
+}
+.case .v-person-row strong,
+.case .v-search span:not(.glyph) {
+  font-size: 46px;
+  font-weight: 700;
+}
+.case .v-money b {
+  font-size: 43px;
+}
+.case .v-money small,
+.case .v-person-row small {
+  font-size: 29px;
+}
+.v-person-row:first-child > div:last-child small {
+  color: #0a5a46;
+}
+.v-person-row:last-child > div:last-child small {
+  color: #7e1b30;
+}
+.example {
+  position: absolute;
+  top: calc(var(--mid) - 138px);
+  width: 100%;
+  font-size: 30px;
+  color: #565656;
+}
+.search.square .search-title {
+  top: 134px;
+}
+.search.square .search-title h1 {
+  font-size: 112px;
+}
+.search.square .example {
+  top: 377px;
+}
+.search.square .device {
+  top: 438px;
+}
+.search.square .case .v23 {
+  padding-top: 56px;
+}
+.search.square .case .v-person-row {
+  padding: 16px 30px;
+  min-height: 132px;
+}
+.search.square .case .v-home-list {
+  padding-top: 12px;
+}
+.search.square .case .v-filter-summary {
+  margin-bottom: 12px;
+}
+.search.square .case .v-money b {
+  font-size: 40px;
+}
+.search.square .case .v-row-balances {
+  gap: 3px;
+}
+.search.story .device {
+  top: 805px;
+}
+.search.story .example {
+  top: 731px;
+}
+
+/* Bill in the customer's browser. Position in the plate's original coordinates. */
+.bill {
+  background: #faf2e8;
+}
+.stage {
+  --scale: 1.53;
+  position: absolute;
+  top: 407px;
+  left: 50%;
+  width: 1122px;
+  height: 1402px;
+  transform: translate(-50%, -399px) scale(var(--scale));
+  transform-origin: center 399px;
+}
+.stage > .photo {
+  top: 0;
+  left: 0;
+  width: 1122px;
+  mask-image: linear-gradient(transparent, black 21%);
+}
+.bill-title {
+  top: 194px;
+}
+.bill-title h1 {
+  font-size: 83px;
+}
+.bill-title p {
+  font-size: 43px;
+  margin-top: 7px;
+}
+.browser {
+  position: absolute;
+  top: 468px;
+  left: 379px;
+  width: 364px;
+  padding: 0 6px;
+  line-height: 1.4;
+}
+.address {
+  font: 500 21px/1.2 Vaz;
+  display: flex;
+  align-items: center;
+  background: #f2f2f2;
+  color: #5d5d5d;
+  border-radius: 32px;
+  padding: 9px 16px;
+  gap: 10px;
+}
+.browser h2 {
+  font-size: 34px;
+  margin-top: 19px;
+}
+.date {
+  font-size: 21px;
+  color: #555;
+  margin-top: 4px;
+}
+.debt {
+  border: 1px solid #d9d9d9;
+  border-radius: 19px;
+  padding: 16px 14px 12px;
+  font-size: 25px;
+  font-weight: 600;
+  text-align: right;
+  margin: 22px 0 9px;
+}
+.debt strong {
+  display: block;
+  color: #a3203a;
+  font: 700 54px/1.25 Mono;
+  text-align: left;
+  margin-top: 6px;
+}
+.debt small {
+  font: 600 23px/1 Vaz;
+  color: #555;
+}
+.bill-row {
+  font-size: 24px;
+  font-weight: 600;
+  border-bottom: 1.5px solid #e1e1e1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 63px;
+  padding: 0 7px;
+}
+.bill-row bdi {
+  font-family: Mono;
+}
+.bill-row:last-child {
+  border-bottom: none;
+}
+.bill.square .stage {
+  top: 343px;
+  --scale: 1.22;
+}
+.bill.square .bill-title {
+  top: 139px;
+}
+.bill.square .bill-title h1 {
+  font-size: 75px;
+}
+.bill.square .bill-title p {
+  font-size: 39px;
+}
+.bill.story .stage {
+  top: 636px;
+  --scale: 1.47;
+}
+.bill.story .bill-title {
+  top: 416px;
+}
