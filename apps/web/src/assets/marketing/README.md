@@ -2,7 +2,7 @@
 
 ## App captures
 
-The screenshots come from Kaata for Android 3.0.1 (build 111) running in an isolated emulator with a fictional offline shop. Each 1080 × 2280 WebP preserves the pixels of its original PNG capture. The website adds the device frame in CSS.
+The screenshots come from Kaata for Android 3.0.1 (build 111) running in an isolated emulator with a fictional offline shop. Each 1080 × 2280 WebP preserves the pixels of its original PNG capture. The website overlays an iPhone-style frame with a static clock and Dynamic Island. When updating the captures, check that the 66-pixel margins at the top and bottom still cover only the system bars.
 
 Each language (`en`, `fa`, `ps`) has four screens. The home view shows Bahar Market, the collect and pay views show the two balance filters, and the person view opens Farhad’s account. When updating the release, capture all four views per language and check the customer name, balance and alternative text together. Use fictional data throughout.
 

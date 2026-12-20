@@ -38,7 +38,7 @@ const en = {
 
   // Hero
   "hero.title": "One ledger for your whole shop.",
-  "hero.screen": "Kaata on Android showing Bahar Market’s sample customer balances",
+  "hero.screen": "Kaata showing Bahar Market’s sample customer balances",
   "hero.sub":
     "Share your shop’s accounts with your team. Choose who can view, add or edit entries.",
   "hero.guide": "Watch the guide",
@@ -150,8 +150,8 @@ const en = {
   "comparison.status.unknown": "Not confirmed",
   "comparison.csvNote":
     "CSV keeps your entries in a structured table you can open in Excel or prepare for a move to another system.",
-  "comparison.reviewNote":
-    "Cells marked * reflect Kaata’s product assessment. Numbered references link to the providers’ published information.",
+  "comparison.with": "Compare Kaata with",
+  "comparison.reviewNote": "This comparison draws on Kaata’s assessment and the sources below.",
   "comparison.reviewLink": "Kaata product assessment",
   "comparison.scrollHint":
     "Swipe or scroll sideways to compare all apps. The feature names stay in view.",
@@ -205,6 +205,7 @@ const en = {
   "footer.followInstagram": "Follow Kaata on Instagram",
   "footer.followTiktok": "Follow Kaata on TikTok",
   "footer.followYoutube": "Follow Kaata on YouTube",
+  "footer.followLinkedIn": "Follow Kaata on LinkedIn",
   "footer.copyright": "© 2026 Kaata · Made in Kabul.",
 
   // Download page — official store badges.
@@ -296,7 +297,7 @@ const fa: Record<keyof typeof en, string> = {
 
   // Hero
   "hero.title": "یک دفتر حساب برای تمام دکان",
-  "hero.screen": "بیلانس مشتری‌های نمونۀ بهار مارکیت در کاتای اندروید",
+  "hero.screen": "بیلانس مشتری‌های نمونۀ بهار مارکیت در کاتا",
   "hero.sub":
     "حساب‌های دکان را با همکاران‌تان شریک کنید. خودتان تعیین کنید کی حساب‌ها را ببیند، ثبت کند یا تغییر بدهد.",
   "hero.guide": "ویدیوی راهنما",
@@ -409,8 +410,8 @@ const fa: Record<keyof typeof en, string> = {
   "comparison.status.unknown": "تأیید نشده",
   "comparison.csvNote":
     "CSV ثبت‌های شما را در یک جدول منظم نگه می‌دارد که می‌توانید در اکسل باز کنید یا برای انتقال به سیستم دیگری آماده سازید.",
-  "comparison.reviewNote":
-    "خانه‌هایی که با * نشانی شده‌اند، ارزیابی کاتا را نشان می‌دهند. منابع شماره‌دار به معلومات نشرشدۀ ارائه‌کنندگان پیوند دارند.",
+  "comparison.with": "مقایسۀ کاتا با",
+  "comparison.reviewNote": "این مقایسه بر اساس ارزیابی کاتا و منابع زیر است.",
   "comparison.reviewLink": "ارزیابی محصولات از سوی کاتا",
   "comparison.scrollHint":
     "برای مقایسهٔ همهٔ اپ‌ها، جدول را به پهلو بکشید. نام امکانات در دید می‌ماند.",
@@ -465,6 +466,7 @@ const fa: Record<keyof typeof en, string> = {
   "footer.followInstagram": "کاتا را در اینستاگرام دنبال کنید",
   "footer.followTiktok": "کاتا را در تیک‌تاک دنبال کنید",
   "footer.followYoutube": "کاتا را در یوتیوب دنبال کنید",
+  "footer.followLinkedIn": "کاتا را در لینکدین دنبال کنید",
   "footer.copyright": "© ۲۰۲۶ کاتا · ساخت کابل.",
 
   // Download page — store badges and video guide.
@@ -554,7 +556,7 @@ const ps: Record<keyof typeof en, string> = {
   "nav.web": "کاتا وېب",
   "nav.pricing": "بیې",
   "hero.title": "ستاسو د ټول دوکان لپاره یو حساب کتاب",
-  "hero.screen": "په اندروید کې د بهار مارکېټ د بېلګې پېرودونکو پاتې حسابونه",
+  "hero.screen": "په کاټه کې د بهار مارکېټ د بېلګې پېرودونکو پاتې حسابونه",
   "hero.sub":
     "د خپل دوکان حسابونه له خپلې ډلې سره شریک کړئ. تاسو ټاکئ چې څوک راکړې ورکړې لیدلای، زیاتولای یا سمولای شي.",
   "hero.guide": "لارښود وګورئ",
@@ -663,8 +665,8 @@ const ps: Record<keyof typeof en, string> = {
   "comparison.status.unknown": "تایید نه شو",
   "comparison.csvNote":
     "CSV ستاسو ثبتونه په منظم جدول کې ساتي؛ په اېکسل کې یې پرانیستلی شئ یا بل سیستم ته د لېږد لپاره یې چمتو کولی شئ.",
-  "comparison.reviewNote":
-    "په * نښه شوې خانې د کاتا له خوا د محصولاتو ارزونه ښيي. شمېرې د وړاندې کوونکو خپرو شویو معلوماتو ته تړوني دي.",
+  "comparison.with": "کاټه ورسره پرتله کړئ",
+  "comparison.reviewNote": "دا پرتله د کاټې د ارزونې او لاندې سرچینو پر بنسټ ده.",
   "comparison.reviewLink": "د کاتا له خوا د محصولاتو ارزونه",
   "comparison.scrollHint":
     "د ټولو اپونو د پرتله کولو لپاره جدول یوې خوا ته کش کړئ. د امکاناتو نومونه په لید کې پاتې کېږي.",
@@ -714,6 +716,7 @@ const ps: Record<keyof typeof en, string> = {
   "footer.followInstagram": "کاټه په Instagram کې تعقیب کړئ",
   "footer.followTiktok": "کاټه په TikTok کې تعقیب کړئ",
   "footer.followYoutube": "کاټه په YouTube کې تعقیب کړئ",
+  "footer.followLinkedIn": "کاټه په LinkedIn کې تعقیب کړئ",
   "footer.copyright": "© 2026 کاټه · په کابل کې جوړه شوې.",
   "download.title": "کاټه ښکته کړئ",
   "download.sub": "د اندروید یا آیفون لپاره وړیا اپ ترلاسه کړئ.",

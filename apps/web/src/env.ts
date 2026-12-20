@@ -23,6 +23,7 @@ export const FACEBOOK_URL = "https://www.facebook.com/profile.php?id=61595065627
 export const INSTAGRAM_URL = "https://www.instagram.com/kaata.af";
 export const TIKTOK_URL = "https://www.tiktok.com/@kaata.af";
 export const YOUTUBE_URL = "https://www.youtube.com/@KaataAF";
+export const LINKEDIN_URL = "https://www.linkedin.com/company/145638225/";
 
 // Official store listings are stable brand URLs, not environment settings.
 export const APP_STORE_URL = "https://apps.apple.com/us/app/kaata/id6789651127";

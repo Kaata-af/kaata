@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { FACEBOOK_URL, INSTAGRAM_URL, TIKTOK_URL, WHATSAPP_CONTACT_URL, YOUTUBE_URL } from "../env";
+import {
+  FACEBOOK_URL,
+  INSTAGRAM_URL,
+  LINKEDIN_URL,
+  TIKTOK_URL,
+  WHATSAPP_CONTACT_URL,
+  YOUTUBE_URL,
+} from "../env";
 import { campaignDownloadPath, campaignStoreHref, fireStoreClick } from "../lib/analytics";
 import { useI18n, type Lang } from "../lib/i18n";
 import { currentPhonePlatform } from "../lib/web-phone";
@@ -217,6 +224,7 @@ export function SiteFooter() {
               { href: INSTAGRAM_URL, label: t("footer.followInstagram"), icon: <InstagramIcon /> },
               { href: TIKTOK_URL, label: t("footer.followTiktok"), icon: <TiktokIcon /> },
               { href: YOUTUBE_URL, label: t("footer.followYoutube"), icon: <YoutubeIcon /> },
+              { href: LINKEDIN_URL, label: t("footer.followLinkedIn"), icon: <LinkedInIcon /> },
             ].map(({ href, label, icon }) => (
               <Button
                 key={href}
@@ -361,6 +369,25 @@ function TiktokIcon() {
       aria-hidden="true"
     >
       <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
+    </svg>
+  );
+}
+
+function LinkedInIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-5" fill="currentColor" aria-hidden="true">
+      <rect
+        x="2"
+        y="2"
+        width="20"
+        height="20"
+        rx="4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+      />
+      <circle cx="7.3" cy="7" r="1.35" />
+      <path d="M6.1 10h2.4v8H6.1zM10.6 10h2.3v1.1a2.9 2.9 0 0 1 2.6-1.3c2.2 0 3.1 1.3 3.1 3.7V18h-2.4v-4.2c0-1.3-.4-1.9-1.4-1.9-1.2 0-1.8.8-1.8 2.1v4h-2.4z" />
     </svg>
   );
 }

@@ -19,7 +19,7 @@
 .marketing [id] {
   scroll-margin-top: calc(var(--bar) + 0.75rem);
 }
-.marketing :is(a, button, summary):focus-visible {
+.marketing :is(a, button, summary, select):focus-visible {
   outline: 2px solid #171717;
   outline-offset: 4px;
 }
@@ -205,23 +205,45 @@
     inset 0 0 0 1px #d1d1d1,
     0 10px 24px -9px #0003;
 }
-/* Preserve the full native status bar under the curved corners of the frame. */
-.market-device img {
-  width: 100%;
+.market-display {
+  position: relative;
+  overflow: hidden;
   border-radius: calc(var(--device) * 0.133);
   border: calc(var(--device) * 0.027) solid #080808;
-  padding-block: calc(var(--device) * 0.055) calc(var(--device) * 0.012);
   background: #fff;
 }
-.market-device::after {
+.market-status {
+  display: block;
+  width: 100%;
+  position: relative;
+  color: #090909;
+  background: #fff;
+  user-select: none;
+}
+/* The first and last 66 pixels of each 1080-wide capture are system bars.
+   Only replace those areas. The app header and navigation stay untouched. */
+.market-display img {
+  width: 100%;
+  height: auto;
+  margin-block: calc(-100% * 66 / 1080);
+}
+.market-display::after {
+  content: "";
+  display: block;
+  position: relative;
+  padding-top: 6.5%;
+  background: #fff;
+}
+.market-display::before {
   content: "";
   position: absolute;
-  width: 3.4%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  left: 48.3%;
-  top: calc(var(--device) * 0.061);
-  background: radial-gradient(circle, #303034, #0a0a0a 54%);
+  z-index: 1;
+  width: 34%;
+  height: calc(var(--device) * 0.012);
+  border-radius: 999px;
+  left: 33%;
+  bottom: calc(var(--device) * 0.02);
+  background: #0a0a0a;
 }
 .market-hero > .market-device,
 .install-mobile {
@@ -232,9 +254,6 @@
 .market-hero > .market-device {
   border-end-start-radius: 0;
   border-end-end-radius: 0;
-}
-.market-hero > .market-device img {
-  height: auto;
 }
 .market-hero .market-device {
   animation: market-rise 650ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -256,6 +275,11 @@
       linear-gradient(to bottom, transparent, black 5rem);
     mask-composite: intersect;
   }
+}
+
+.ledger-compare[open] > summary > svg:last-child,
+.ledger-compare details[open] > summary > svg:last-child {
+  transform: rotate(180deg);
 }
 
 .market-section {

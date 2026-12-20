@@ -15,7 +15,7 @@ Help a shopkeeper understand who can see or change the shop’s ledger and get K
 
 The street and the shop share a horizon. The app stands at the counter. Use the release UI with fictional accounts for each language. Keep the shopkeeper and cyclist visible on small screens.
 
-Use black ink on white, close-set Rethink Sans for English headings and Vazirmatn for Dari and Pashto. Reserve color for the app’s financial information and official store badges.
+Use black ink on white, close-set Rethink Sans for English headings and Vazirmatn for Dari and Pashto. Reserve color for the app’s financial information, the Kaata Gold plan and official store badges.
 
 ## First screen
 

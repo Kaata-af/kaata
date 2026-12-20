@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { QRCodeSVG } from "qrcode.react";
@@ -27,6 +28,17 @@ test("marketing pages render through Vite with localized app captures", async (t
   const { Download } = await vite.ssrLoadModule("/src/pages/Download.tsx");
   const { AppScreen } = await vite.ssrLoadModule("/src/components/Marketing.tsx");
   const { I18nProvider, TABLES } = await vite.ssrLoadModule("/src/lib/i18n.tsx");
+  const { COMPARISON_BRANDS, COMPARISON_ROWS } = await vite.ssrLoadModule(
+    "/src/components/comparison-data.ts",
+  );
+  const shell = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const organization = JSON.parse(
+    /<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(shell)[1],
+  );
+  const linkedIn = organization.sameAs.find((url) =>
+    url.startsWith("https://www.linkedin.com/company/"),
+  );
+  assert.equal(linkedIn, "https://www.linkedin.com/company/145638225/");
 
   const location = new URL("https://kaata.af/download?s=bill_share");
   globalThis.window = { location };
@@ -50,12 +62,31 @@ test("marketing pages render through Vite with localized app captures", async (t
       assert.ok(html.includes(`dir="${lang === "en" ? "ltr" : "rtl"}"`));
       assert.ok(html.includes('href="/download?s=bill_share"'));
       assert.ok(html.includes(`src="/src/assets/marketing/home-${lang}.webp"`));
+      for (const page of [html, render(el(Download))]) {
+        const footer = page.match(/<footer\b[^>]*>([\s\S]*?)<\/footer>/)[1];
+        assert.ok(footer.includes(`href="${linkedIn}"`));
+        assert.ok(footer.includes(`aria-label="${TABLES[lang]["footer.followLinkedIn"]}"`));
+      }
       for (const screen of ["collect", "pay", "person"]) {
         const preview = render(el(AppScreen, { screen }));
         assert.ok(preview.includes(`src="/src/assets/marketing/${screen}-${lang}.webp"`), preview);
       }
     });
   }
+
+  await t.test("the ledger comparison starts closed and offers every alternative on phones", () => {
+    const html = render(el(Home));
+    const details = html.match(/<details([^>]*)>\s*<summary id="compare"/);
+    assert.ok(details);
+    assert.doesNotMatch(details[1], /\bopen\b/);
+    const comparison = html.slice(details.index);
+    const options = comparison.match(/<select\b[^>]*>([\s\S]*?)<\/select>/)[1];
+    for (const { id, name } of COMPARISON_BRANDS) {
+      assert.equal(options.includes(`value="${id}"`), id !== "kaata", name);
+    }
+    const rows = comparison.match(/<tbody>([\s\S]*?)<\/tbody>/)[1].match(/<tr\b/g);
+    assert.equal(rows.length, COMPARISON_ROWS.length);
+  });
 
   location.pathname = "/download";
   for (const [userAgent, appleFirst, showQR] of [

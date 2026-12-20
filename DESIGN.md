@@ -64,7 +64,7 @@ A black ink drawing of the bazaar frames the phone. The open sky gives the headl
 
 ## Colors
 
-Use black for actions and gray for supporting text. The red and green in the ledger show the direction of money alongside arrows and labels.
+Use black for actions and gray for supporting text. The red and green in the ledger show the direction of money alongside arrows and labels. The Kaata Gold plan alone uses the app’s warm black surface (`#1e1d1b`) and gold accents (`#ffdb89`).
 
 ## Typography
 
@@ -87,7 +87,8 @@ Round the ends of actions and role selectors. Keep the device corners proportion
 ## Components
 
 - **Home** pairs a filled download link with a quieter video link. The role selector changes the explanation. The balance selector changes the displayed account list.
-- **AppScreen** uses native Android captures with fictional records from `apps/web/src/assets/marketing/`. Match the home, collect, pay or person view to the page language.
+- **AppScreen** frames native Android captures from `apps/web/src/assets/marketing/` with an iPhone-style status bar. Match the home, collect, pay or person view to the page language. Keep the clock on the left in all languages.
+- **Comparison** starts collapsed. Keep Kaata visible alongside all four alternatives on desktop. On narrow screens let readers select one app at a time.
 - **Download** shows both official store badges. On larger desktop screens, center the QR code over the street. On phones, show the app preview.
 
 ## Do's and Don'ts
