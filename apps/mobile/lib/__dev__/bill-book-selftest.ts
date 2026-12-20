@@ -491,12 +491,19 @@ async function editorTest(original?: BillRow, amountOnly = false, singleCurrency
         },
       }),
     );
+  const editorNodes = () => {
+    const tree = nodes(hooks.tree);
+    return [
+      ...tree,
+      ...tree.filter((node) => node.type === "Field").flatMap((node) => nodes(node.props.trailing)),
+    ];
+  };
   const get = (label: string) =>
-    nodes(hooks.tree).find(
+    editorNodes().find(
       (n) => n.type === label || n.props.label === label || n.props.accessibilityLabel === label,
     )!.props;
   const has = (label: string) =>
-    nodes(hooks.tree).some(
+    editorNodes().some(
       (n) =>
         n.props.label === label ||
         n.props.accessibilityLabel === label ||
@@ -504,7 +511,7 @@ async function editorTest(original?: BillRow, amountOnly = false, singleCurrency
     );
   const c = billBookCopy[locale];
   const stockAction = c.addStock + " · Kaata Gold";
-  const hasCurrencySelector = () => nodes(hooks.tree).some((n) => n.type === "CurrencySelector");
+  const hasCurrencySelector = () => editorNodes().some((n) => n.type === "CurrencySelector");
   if (original) {
     render();
     await settleUI();
@@ -588,6 +595,10 @@ async function editorTest(original?: BillRow, amountOnly = false, singleCurrency
   assert.equal(get("CurrencySelector").value, "USD");
   assert.equal(get("ProtectedModal").sheet, "dismissible");
   assert.deepEqual(get("CurrencySelector").allowedCurrencies, ["AFN", "USD"]);
+  const amount = get(c.amount);
+  assert.equal(amount.trailing.type, "CurrencySelector", "Currency shares the input row");
+  assert.equal(amount.placeholder, "0");
+  assert.equal(flattenStyle(amount.style).lineHeight, undefined, "Use native input line metrics");
   assert.ok(!has("Party") && has(c.chooseAccount) && has(c.number) && has(c.note));
   assert.ok(has(c.amount) && has(c.manual) && has(stockAction));
   assert.equal(get(c.number).value, "1");

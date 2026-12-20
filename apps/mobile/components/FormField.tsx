@@ -2,9 +2,10 @@ import type { TextInputInstance } from "react-native";
 import { forwardRef, type ReactNode, useEffect, useRef } from "react";
 import { Animated, StyleSheet, Text, TextInput, type TextInputProps, View } from "react-native";
 import { colors } from "../lib/colors";
-import { textDir, useIsRTL } from "../lib/direction";
+import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { SETTINGS_DISABLED_OPACITY } from "../lib/design-tokens";
+import { space, TOUCH_MIN } from "../lib/tokens";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 
 // Reusable form field that handles validation errors visibly — red border
@@ -30,6 +31,8 @@ export type FormFieldProps = TextInputProps & {
    * LTR in both languages (see LTR_INPUT).
    */
   accessory?: ReactNode;
+  /** A separate control aligned with the input below the field label. */
+  trailing?: ReactNode;
 };
 
 /**
@@ -41,13 +44,16 @@ export type FormFieldProps = TextInputProps & {
 export const LTR_INPUT = { writingDirection: "ltr", textAlign: "left" } as const;
 
 export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function FormField(
-  { label, required, error, hint, style, onChangeText, value, accessory, ...inputProps },
+  { label, required, error, hint, style, onChangeText, value, accessory, trailing, ...inputProps },
   ref,
 ) {
   const isRTL = useIsRTL();
   const reducedMotion = useSheetMotionPreference();
   const hasError = Boolean(error && error.length > 0);
   const disabled = inputProps.editable === false || inputProps.readOnly === true;
+  const decimalInput =
+    !inputProps.multiline &&
+    (inputProps.inputMode === "decimal" || inputProps.keyboardType === "decimal-pad");
 
   // One-shot shake — runs on the rising edge of hasError. We track the
   // previous value with a ref so we only animate when error transitions
@@ -74,6 +80,46 @@ export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function 
     };
   }, [hasError, shake, reducedMotion]);
 
+  const input = (
+    <Animated.View
+      style={[trailing ? styles.inputArea : null, { transform: [{ translateX: shake }] }]}
+    >
+      <TextInput
+        ref={ref}
+        value={value}
+        onChangeText={onChangeText}
+        placeholderTextColor={colors.textMuted}
+        // Associate the visible label with the input — without this,
+        // TalkBack announces only the placeholder, which disappears as
+        // soon as the user types. Callers can still override via
+        // inputProps.
+        accessibilityLabel={label}
+        accessibilityHint={hasError ? undefined : hint}
+        {...inputProps}
+        accessibilityState={{ ...inputProps.accessibilityState, disabled }}
+        style={[
+          styles.input,
+          decimalInput && styles.decimalInput,
+          textDir(isRTL),
+          hasError && styles.inputError,
+          accessory ? styles.inputWithAccessory : null,
+          style,
+          disabled && styles.inputDisabled,
+        ]}
+      />
+      {accessory ? (
+        <View
+          style={[styles.accessory, disabled && styles.accessoryDisabled]}
+          pointerEvents={disabled ? "none" : "auto"}
+          accessibilityElementsHidden={disabled}
+          importantForAccessibility={disabled ? "no-hide-descendants" : "auto"}
+        >
+          {accessory}
+        </View>
+      ) : null}
+    </Animated.View>
+  );
+
   return (
     <View style={styles.field}>
       {label ? (
@@ -84,40 +130,10 @@ export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function 
           ) : null}
         </Text>
       ) : null}
-      <Animated.View style={{ transform: [{ translateX: shake }] }}>
-        <TextInput
-          ref={ref}
-          value={value}
-          onChangeText={onChangeText}
-          placeholderTextColor={colors.textMuted}
-          // Associate the visible label with the input — without this,
-          // TalkBack announces only the placeholder, which disappears as
-          // soon as the user types. Callers can still override via
-          // inputProps.
-          accessibilityLabel={label}
-          accessibilityHint={hasError ? undefined : hint}
-          {...inputProps}
-          accessibilityState={{ ...inputProps.accessibilityState, disabled }}
-          style={[
-            styles.input,
-            textDir(isRTL),
-            hasError && styles.inputError,
-            accessory ? styles.inputWithAccessory : null,
-            style,
-            disabled && styles.inputDisabled,
-          ]}
-        />
-        {accessory ? (
-          <View
-            style={[styles.accessory, disabled && styles.accessoryDisabled]}
-            pointerEvents={disabled ? "none" : "auto"}
-            accessibilityElementsHidden={disabled}
-            importantForAccessibility={disabled ? "no-hide-descendants" : "auto"}
-          >
-            {accessory}
-          </View>
-        ) : null}
-      </Animated.View>
+      <View style={trailing ? [styles.inputRow, rowDir(isRTL)] : undefined}>
+        {input}
+        {trailing ? <View style={styles.trailing}>{trailing}</View> : null}
+      </View>
       {hasError ? (
         <Text style={[styles.errorText, textDir(isRTL)]} accessibilityLiveRegion="polite">
           {error}
@@ -131,6 +147,9 @@ export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function 
 
 const styles = StyleSheet.create({
   field: { marginBottom: 20 },
+  inputRow: { alignItems: "center", gap: space.md },
+  inputArea: { flex: 1, minWidth: 0 },
+  trailing: { flexShrink: 1, maxWidth: "55%" },
   label: {
     fontSize: 13,
     fontFamily: fonts.sansMedium,
@@ -140,7 +159,7 @@ const styles = StyleSheet.create({
   required: { color: colors.danger },
   labelDisabled: { color: colors.textMuted },
   input: {
-    minHeight: 44,
+    minHeight: TOUCH_MIN,
     borderWidth: 1,
     borderColor: colors.borderDefault,
     borderRadius: 8,
@@ -150,6 +169,7 @@ const styles = StyleSheet.create({
     color: colors.textEmphasis,
     backgroundColor: colors.bgDefault,
   },
+  decimalInput: { paddingVertical: space.xs, textAlignVertical: "center" },
   // Room for the accessory's 44px target at the right edge.
   inputWithAccessory: { paddingRight: 48 },
   inputDisabled: {

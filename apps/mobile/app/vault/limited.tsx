@@ -384,7 +384,7 @@ function Workspace({ id }: { id: string }) {
                   {!showCurrency ? <Text style={[s.label, dir]}>{amountLabel}</Text> : null}
                   <View style={[s.line, rowDir(rtl)]}>
                     <TextInput
-                      style={[field, s.flex]}
+                      style={[field, s.amountField, s.flex]}
                       value={amount}
                       onChangeText={setAmount}
                       keyboardType="decimal-pad"
@@ -573,6 +573,7 @@ const s = StyleSheet.create({
   greenText: { color: colors.collectText },
   red: { backgroundColor: colors.payBg },
   redText: { color: colors.payText },
+  amountField: { lineHeight: undefined, textAlignVertical: "center" },
   field: {
     ...typography.label,
     color: colors.textDefault,

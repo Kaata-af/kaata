@@ -188,7 +188,7 @@ const styles = StyleSheet.create({
     borderColor: colors.borderDefault,
     borderRadius: radius.pill,
   },
-  caption: { ...typography.bodySm, color: colors.textSubtle },
+  caption: { ...typography.bodySm, color: colors.textSubtle, flexShrink: 1 },
   value: { ...typography.label, color: colors.textEmphasis, writingDirection: "ltr" },
   symbol: { fontSize: 18 },
 });

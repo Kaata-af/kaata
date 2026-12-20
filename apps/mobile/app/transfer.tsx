@@ -729,7 +729,7 @@ const s = StyleSheet.create({
     alignItems: "center",
   },
   divider: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.borderEmphasis },
-  amount: { ...typography.heading },
+  amount: { ...typography.heading, lineHeight: undefined },
   date: { gap: space.sm, alignItems: "center", minHeight: TOUCH_MIN },
   actions: {
     padding: space.lg,

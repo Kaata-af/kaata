@@ -25,6 +25,7 @@ export const entryEditorStyles = {
     color: colors.textEmphasis,
     backgroundColor: colors.bgDefault,
     textAlign: "left",
+    textAlignVertical: "center",
     writingDirection: "ltr",
   },
   note: {

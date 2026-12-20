@@ -387,12 +387,18 @@ async function checkTransactionEditors() {
     assert.equal(fields[0].props.keyboardType, "decimal-pad");
     const postedCurrency = options.original?.currency ?? options.currency ?? "AFN";
     const enabled = options.enabled ?? ["AFN", "USD", "XAU"];
-    const selector = nodes(hooks.tree).find((node) => node.type === "Currency")?.props;
+    const currencyControl = fields[0].props.trailing;
+    const selector = currencyControl?.props;
     assert.equal(fields[0].props.label, `Amount (${postedCurrency})`);
     assert.equal(
       !!selector,
       enabled.some((code) => code !== postedCurrency),
     );
+    if (selector) {
+      assert.equal(currencyControl.type, "Currency", "Currency shares the input row");
+      assert.equal(selector.compact, true);
+    }
+    assert.equal(flattenStyle(fields[0].props.style).lineHeight, undefined);
     assert.equal(one("Modal").sheet, "dismissible");
     assert.equal(one("Modal").presentationStyle, options.cashEntry ? "fullScreen" : undefined);
     const radios = nodes(hooks.tree).filter((node) => node.props.accessibilityRole === "radio");

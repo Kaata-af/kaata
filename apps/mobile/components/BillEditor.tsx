@@ -316,6 +316,17 @@ export function BillEditor({
     draft?.payment ??
     (!original ? "cash" : !original.bill.paid_minor ? "unpaid" : original.payment_method);
   const quick = draft?.items.length === 1 && draft.items[0].amountOnly;
+  const currencySelector =
+    showCurrency && draft ? (
+      <CurrencySelector
+        compact
+        value={draft.currency}
+        allowedCurrencies={choices}
+        disabled={busy}
+        onOpen={Keyboard.dismiss}
+        onChange={(currency) => update({ currency })}
+      />
+    ) : null;
   return (
     <ProtectedModal
       sheet={busy || confirmLeave || upgrade ? "locked" : dirty ? "guarded" : "dismissible"}
@@ -650,41 +661,31 @@ export function BillEditor({
                   </Pressable>
                 </View>
               )}
-              <View style={[s.row, row]}>
-                {quick ? (
-                  <View style={[s.flex, s.tight]}>
-                    <FormField
-                      label={moneyLabel(c.amount)}
-                      placeholder="0"
-                      keyboardType="decimal-pad"
-                      style={[LTR_INPUT, s.invoice]}
-                      maxLength={24}
-                      editable={!busy}
-                      value={draft.items[0].price}
-                      onChangeText={(price) => lineChange(draft.items[0].key, { price })}
-                    />
-                  </View>
-                ) : (
+              {quick ? (
+                <View style={s.tight}>
+                  <FormField
+                    label={moneyLabel(c.amount)}
+                    placeholder="0"
+                    keyboardType="decimal-pad"
+                    style={[LTR_INPUT, s.invoice]}
+                    maxLength={24}
+                    editable={!busy}
+                    value={draft.items[0].price}
+                    onChangeText={(price) => lineChange(draft.items[0].key, { price })}
+                    trailing={currencySelector}
+                  />
+                </View>
+              ) : (
+                <View style={[s.row, row]}>
                   <View style={s.flex}>
                     <Text style={[s.hint, dir]}>{moneyLabel(c.subtotal)}</Text>
                     <Text style={[s.amount, dir]}>
                       {Number.isFinite(values.subtotal) ? money(values.subtotal) : "—"}
                     </Text>
                   </View>
-                )}
-                {showCurrency && (
-                  <View style={quick && s.currency}>
-                    <CurrencySelector
-                      compact
-                      value={draft.currency}
-                      allowedCurrencies={choices}
-                      disabled={busy}
-                      onOpen={Keyboard.dismiss}
-                      onChange={(currency) => update({ currency })}
-                    />
-                  </View>
-                )}
-              </View>
+                  {currencySelector}
+                </View>
+              )}
               <Pressable
                 style={[s.row, row, s.disclosure]}
                 accessibilityRole="button"
@@ -817,31 +818,31 @@ export function BillEditor({
                     })}
                   </View>
                   {payment !== "unpaid" && (
-                    <View style={[s.row, row]}>
-                      <View style={[s.flex, s.tight]}>
-                        <FormField
-                          label={moneyLabel(c.advance)}
-                          style={LTR_INPUT}
-                          keyboardType="decimal-pad"
-                          selectTextOnFocus
-                          maxLength={24}
-                          editable={!busy}
-                          value={draft.paid ?? String(fromMinorUnits(values.total))}
-                          onChangeText={(paid) => update({ paid })}
-                        />
-                      </View>
-                      <Pressable
-                        style={[s.full, s.currency]}
-                        accessibilityRole="button"
-                        accessibilityLabel={c.full}
-                        disabled={busy || draft.paid === null}
-                        onPress={() => {
-                          Keyboard.dismiss();
-                          update({ paid: null });
-                        }}
-                      >
-                        <Text style={[s.label, dir]}>{c.full}</Text>
-                      </Pressable>
+                    <View style={s.tight}>
+                      <FormField
+                        label={moneyLabel(c.advance)}
+                        style={LTR_INPUT}
+                        keyboardType="decimal-pad"
+                        selectTextOnFocus
+                        maxLength={24}
+                        editable={!busy}
+                        value={draft.paid ?? String(fromMinorUnits(values.total))}
+                        onChangeText={(paid) => update({ paid })}
+                        trailing={
+                          <Pressable
+                            style={s.full}
+                            accessibilityRole="button"
+                            accessibilityLabel={c.full}
+                            disabled={busy || draft.paid === null}
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              update({ paid: null });
+                            }}
+                          >
+                            <Text style={[s.label, dir]}>{c.full}</Text>
+                          </Pressable>
+                        }
+                      />
                     </View>
                   )}
                   {values.due === null && <Text style={[s.problem, dir]}>{c.invalidPaid}</Text>}
@@ -1015,9 +1016,8 @@ const s = StyleSheet.create({
   },
   walkIn: { minHeight: TOUCH_MIN, alignItems: "center", gap: space.xs },
   disclosure: { minHeight: TOUCH_MIN, gap: space.sm },
-  currency: { marginTop: space.sm },
   tight: { marginBottom: -space.md },
-  invoice: { ...typography.numRow },
+  invoice: { ...typography.numRow, lineHeight: undefined },
   number: { paddingVertical: 0 },
   rate: {
     backgroundColor: colors.bgMuted,

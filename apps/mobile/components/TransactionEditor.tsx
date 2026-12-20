@@ -332,34 +332,31 @@ export function TransactionEditor(props: {
                 {cashEntry && day !== transactionDay(Date.now()) && (
                   <Text style={[s.hint, dir]}>{formatDate(transactionTime(day))}</Text>
                 )}
-                <View style={[s.fields, rowDir(rtl)]}>
-                  <View style={s.grow}>
-                    <FormField
-                      label={t("entry.amount.labelTemplate", { code: ltrIsolate(currency) })}
-                      keyboardType="decimal-pad"
-                      value={amount}
-                      editable={!busy}
-                      placeholder="0"
-                      onChangeText={(value) => {
-                        setAmount(value);
-                        setError("");
-                      }}
-                      maxLength={24}
-                      style={[cashEntry ? s.cashAmount : s.amount, LTR_INPUT]}
-                    />
-                  </View>
-                  {hasCurrencyChoice(currency, choices) && (
-                    <View style={s.currency}>
+                <FormField
+                  label={t("entry.amount.labelTemplate", { code: ltrIsolate(currency) })}
+                  keyboardType="decimal-pad"
+                  value={amount}
+                  editable={!busy}
+                  placeholder="0"
+                  onChangeText={(value) => {
+                    setAmount(value);
+                    setError("");
+                  }}
+                  maxLength={24}
+                  style={[cashEntry ? s.cashAmount : s.amount, LTR_INPUT]}
+                  trailing={
+                    hasCurrencyChoice(currency, choices) ? (
                       <CurrencySelector
+                        compact
                         value={currency}
                         onChange={setCurrency}
                         allowedCurrencies={choices}
                         disabled={busy}
                         onOpen={Keyboard.dismiss}
                       />
-                    </View>
-                  )}
-                </View>
+                    ) : null
+                  }
+                />
 
                 {!choices.includes(currency) ? (
                   <Text style={[s.hint, s.red, dir]}>{t("entry.currency.disabled")}</Text>
@@ -559,8 +556,6 @@ const s = StyleSheet.create({
   },
   kinds: { gap: space.sm, marginBottom: space.xl },
   line: { gap: space.sm },
-  fields: { gap: space.md, alignItems: "flex-start" },
-  currency: { width: 104 },
   choice: {
     minHeight: TOUCH_MIN,
     flex: 1,
@@ -573,7 +568,7 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   choiceLabel: { ...typography.label, flexShrink: 1, textAlign: "center" },
-  amount: { ...typography.numRow },
+  amount: { ...typography.numRow, lineHeight: undefined },
   cashAmount: { ...entryEditorStyles.amount, borderRadius: radius.md },
   cashNote: { ...entryEditorStyles.note, minHeight: 84 },
   note: { minHeight: 84, paddingVertical: space.md, textAlignVertical: "top" },

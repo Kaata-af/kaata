@@ -175,6 +175,7 @@ const shared = {
   const hooks = uiHooks(),
     native = nativeMotion();
   let reduced = true;
+  let rtl = false;
   const { FormField } = compileUI("../../components/FormField", {
     ...shared,
     react: { ...hooks.react, forwardRef: (fn: any) => fn },
@@ -188,6 +189,12 @@ const shared = {
     },
     "./SheetBackdrop": { useSheetMotionPreference: () => reduced },
     "../lib/design-tokens": { SETTINGS_DISABLED_OPACITY: 0.5 },
+    "../lib/direction": {
+      ...shared["../lib/direction"],
+      useIsRTL: () => rtl,
+      rowDir: (rtl: boolean) => ({ flexDirection: rtl ? "row-reverse" : "row" }),
+    },
+    "../lib/tokens": { space: { xs: 4, md: 12 }, TOUCH_MIN: 44 },
   });
   let error: string | null = null;
   const render = () =>
@@ -230,6 +237,25 @@ const shared = {
   reduced = false;
   render();
   assert.equal(native.motions.length, count);
+  const currency = jsx("Currency", {});
+  for (rtl of [false, true]) {
+    hooks.render(() =>
+      FormField(
+        { label: "Amount", keyboardType: "decimal-pad", placeholder: "0", trailing: currency },
+        null,
+      ),
+    );
+    const [label, inputRow] = hooks.tree.props.children;
+    assert.ok(nodes(label).some((node) => node.props.children?.includes?.("Amount")));
+    const rowStyle = flattenStyle(inputRow.props.style);
+    assert.equal(rowStyle.alignItems, "center");
+    assert.equal(rowStyle.flexDirection, rtl ? "row-reverse" : "row");
+    assert.ok(nodes(inputRow).includes(currency));
+    const input = nodes(inputRow).find((node) => node.type === "Input")!;
+    assert.equal(input.props.accessibilityLabel, "Amount");
+    assert.equal(input.props.placeholder, "0");
+    assert.equal(flattenStyle(input.props.style).textAlignVertical, "center");
+  }
   hooks.unmount();
 }
 
