@@ -43,6 +43,7 @@
     },
     "android": {
       "package": "af.kaata.app",
+      "version": "3.0.1",
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png"
@@ -64,7 +65,7 @@
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.READ_MEDIA_IMAGES"
       ],
-      "versionCode": 109
+      "versionCode": 110
     },
     "web": {
       "favicon": "./assets/favicon.png"
