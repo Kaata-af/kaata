@@ -82,33 +82,35 @@ export function Pricing() {
             </Button>
           </div>
 
-          <div className="flex min-w-0 flex-col rounded-2xl border border-neutral-200 bg-white p-6 sm:p-8">
-            <span className="w-fit rounded-full bg-neutral-100 px-3 py-1 text-xs font-semibold text-neutral-600">
+          <div className="flex min-w-0 flex-col rounded-2xl border border-neutral-800 bg-neutral-950 bg-[radial-gradient(ellipse_at_top_right,#e9c67718,transparent_58%)] p-6 text-white shadow-lg shadow-neutral-950/10 sm:p-8">
+            <span className="w-fit rounded-full bg-[#e9c677]/10 px-3 py-1 text-xs font-semibold text-[#e9c677] ring-1 ring-inset ring-[#e9c677]/20">
               {t("pricing.pro.badge")}
             </span>
-            <h3 className="mt-5 text-xl font-semibold text-neutral-900">{t("pricing.pro.name")}</h3>
-            <p className="mt-3 text-sm leading-relaxed text-neutral-600">{t("pricing.pro.body")}</p>
+            <h3 className="mt-5 text-2xl font-semibold ltr:tracking-tight">
+              {t("pricing.pro.name")}
+            </h3>
+            <p className="mt-3 text-sm leading-relaxed text-neutral-300">{t("pricing.pro.body")}</p>
             <div className="mt-6 flex flex-wrap items-baseline gap-x-3 gap-y-3">
               {WEB_PRO_OFFERS.map((offer, index) => (
                 <div key={offer.id} className="contents">
                   {index > 0 && (
-                    <span className="text-xs text-neutral-500">{t("pricing.pro.or")}</span>
+                    <span className="text-xs text-neutral-400">{t("pricing.pro.or")}</span>
                   )}
                   <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <bdi className="text-2xl font-bold tracking-tight text-neutral-900">
+                    <bdi className="text-2xl font-bold tracking-tight">
                       {prices.format(offer.amount_minor / 100)}
                     </bdi>
-                    <span className="text-xs text-neutral-500">
+                    <span className="text-xs text-neutral-400">
                       / {t(offer.duration_months === 1 ? "pricing.pro.month" : "pricing.pro.year")}
                     </span>
                   </p>
                 </div>
               ))}
             </div>
-            <p className="mt-3 text-xs leading-relaxed text-neutral-500">
+            <p className="mt-3 text-xs leading-relaxed text-neutral-400">
               {t("pricing.pro.account")}
             </p>
-            <ul className="my-7 space-y-3 text-sm leading-relaxed text-neutral-700">
+            <ul className="my-7 space-y-3 text-sm leading-relaxed text-neutral-200">
               {(
                 [
                   "pricing.pro.item3",
@@ -119,18 +121,23 @@ export function Pricing() {
                 ] as const
               ).map((key) => (
                 <li key={key} className="flex items-start gap-3">
-                  <Check />
+                  <Check className="text-[#e9c677]" />
                   <span>{t(key)}</span>
                 </li>
               ))}
             </ul>
-            <p className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-sm leading-relaxed text-neutral-700">
+            <p className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm leading-relaxed text-neutral-300">
               {t("pricing.pro.viewing")}
             </p>
-            <p className="mb-7 mt-4 text-xs leading-relaxed text-neutral-500">
+            <p className="mb-7 mt-4 text-xs leading-relaxed text-neutral-400">
               {t("pricing.pro.payment")}
             </p>
-            <Button asChild variant="outline" size="lg" className="mt-auto w-full min-h-11">
+            <Button
+              asChild
+              variant="brand"
+              size="lg"
+              className="mt-auto min-h-11 w-full border-[#e9c677] bg-[#e9c677] font-semibold text-neutral-950 hover:border-[#f2d48f] hover:bg-[#f2d48f] focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950"
+            >
               <Link reloadDocument to={WEB_ROUTES.subscription}>
                 {t("pricing.pro.cta")}
               </Link>
@@ -177,7 +184,7 @@ export function Pricing() {
   );
 }
 
-function Check() {
+function Check({ className = "text-brand-primary" }: { className?: string }) {
   return (
     <svg
       viewBox="0 0 20 20"
@@ -187,7 +194,7 @@ function Check() {
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
-      className="mt-0.5 h-4 w-4 shrink-0 text-brand-primary"
+      className={`mt-0.5 h-4 w-4 shrink-0 ${className}`}
     >
       <path d="m4 10 4 4 8-8" />
     </svg>
