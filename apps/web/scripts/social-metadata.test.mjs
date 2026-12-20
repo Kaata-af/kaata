@@ -140,8 +140,8 @@ test("UI language changes update document language/search copy while Persian soc
     },
     { document, window, navigator: { languages: ["en-US"] } },
   );
-  const render = () => {
-    const tree = app.I18nProvider({ children: null });
+  const render = (download = false) => {
+    const tree = app.I18nProvider({ children: null, download });
     const pending = effects;
     effects = [];
     pending.forEach((effect) => effect());
@@ -158,6 +158,13 @@ test("UI language changes update document language/search copy while Persian soc
     assert.equal(storage.get("kaata_lang"), lang);
     assert.equal(meta.get("description"), app.TABLES[lang]["hero.sub"]);
     assert.ok(document.title.startsWith({ en: "Kaata", fa: "کاتا", ps: "کاټه" }[lang]));
+    window.location.pathname = "/download";
+    render(true);
+    assert.equal(document.title, app.TABLES[lang]["download.title"]);
+    assert.equal(meta.get("description"), app.TABLES[lang]["download.sub"]);
+    window.location.pathname = "/";
+    render();
+    assert.equal(meta.get("description"), app.TABLES[lang]["hero.sub"]);
     assert.deepEqual(
       social(),
       initialSocial,

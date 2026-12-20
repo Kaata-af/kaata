@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { QRCodeSVG } from "qrcode.react";
+import { createElement as el } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { StaticRouter } from "react-router-dom";
+
+test("marketing pages render through Vite with localized app captures", async (t) => {
+  // Vite's SSR module loader and node:test's scoped getter mocks need Node.
+  // Run the same suite when invoked as part of the wider Bun test command.
+  if (process.versions.bun) {
+    execFileSync("node", ["--test", fileURLToPath(import.meta.url)], { stdio: "inherit" });
+    return;
+  }
+  const { createServer } = await import("vite");
+  const vite = await createServer({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    server: { middlewareMode: true, watch: null, hmr: false },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    // Match Node 22's ESM resolution for React Router and its provider context.
+    ssr: { resolve: { externalConditions: ["node", "module-sync"] } },
+  });
+  t.after(() => vite.close());
+  const { Home } = await vite.ssrLoadModule("/src/pages/Home.tsx");
+  const { Download } = await vite.ssrLoadModule("/src/pages/Download.tsx");
+  const { AppScreen } = await vite.ssrLoadModule("/src/components/Marketing.tsx");
+  const { I18nProvider, TABLES } = await vite.ssrLoadModule("/src/lib/i18n.tsx");
+
+  const location = new URL("https://kaata.af/download?s=bill_share");
+  globalThis.window = { location };
+  t.after(() => delete globalThis.window);
+  function render(content) {
+    return renderToStaticMarkup(
+      el(
+        StaticRouter,
+        { location: location.pathname + location.search },
+        el(I18nProvider, null, content),
+      ),
+    );
+  }
+
+  for (const lang of ["en", "fa", "ps"]) {
+    await t.test(`home and balance previews in ${lang}`, (t) => {
+      location.pathname = "/";
+      t.mock.getter(globalThis, "navigator", () => ({ languages: [lang], userAgent: "Desktop" }));
+      const html = render(el(Home));
+      assert.ok(html.includes(TABLES[lang]["hero.title"]));
+      assert.ok(html.includes(`dir="${lang === "en" ? "ltr" : "rtl"}"`));
+      assert.ok(html.includes('href="/download?s=bill_share"'));
+      assert.ok(html.includes(`src="/src/assets/marketing/home-${lang}.webp"`));
+      for (const screen of ["collect", "pay", "person"]) {
+        const preview = render(el(AppScreen, { screen }));
+        assert.ok(preview.includes(`src="/src/assets/marketing/${screen}-${lang}.webp"`), preview);
+      }
+    });
+  }
+
+  location.pathname = "/download";
+  for (const [userAgent, appleFirst, showQR] of [
+    ["Desktop", false, true],
+    ["Android Mobile", false, false],
+    ["iPhone", true, false],
+    ["iPad", true, true],
+  ]) {
+    await t.test(`download choices on ${userAgent}`, (t) => {
+      t.mock.getter(globalThis, "navigator", () => ({ languages: ["en"], userAgent }));
+      const html = render(el(Download));
+      // The mobile header has its own store link, separate from the badge pair.
+      const main = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)[1];
+      const apple = main.indexOf("https://apps.apple.com/");
+      const play = main.indexOf("https://play.google.com/");
+      assert.ok(apple >= 0 && play >= 0);
+      assert.equal(apple < play, appleFirst);
+      assert.ok(main.includes("referrer=kaata_source%3Dbill_share"));
+      assert.equal(main.includes(TABLES.en["download.scan"]), showQR);
+      if (showQR) {
+        // Compare the encoded modules, independent of the displayed size and title.
+        const qr = renderToStaticMarkup(
+          el(QRCodeSVG, { value: location.href, level: "M", marginSize: 4 }),
+        );
+        const modules = [...qr.matchAll(/ d="[^"]+"/g)].at(-1)[0];
+        assert.ok(main.includes(modules), "QR should retain the campaign URL");
+      }
+    });
+  }
+});

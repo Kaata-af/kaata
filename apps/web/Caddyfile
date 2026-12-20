@@ -87,6 +87,10 @@
 			host kaata.af www.kaata.af
 			path /
 		}
+		@public_download {
+			host kaata.af www.kaata.af
+			path /download /download/
+		}
 		@public_privacy {
 			host kaata.af www.kaata.af
 			path /privacy /privacy/
@@ -96,6 +100,7 @@
 			path /terms /terms/
 		}
 		rewrite @public_home /_public/home.html
+		rewrite @public_download /_public/download.html
 		rewrite @public_privacy /_public/privacy.html
 		rewrite @public_terms /_public/terms.html
 		try_files {path} /index.html
@@ -111,13 +116,12 @@
 		# HTML must always be revalidated: a heuristically-cached stale page
 		# would reference hashed chunks a later deploy has deleted and
 		# white-screen until a hard refresh. Hashed assets stay immutable below.
-		@html path / /index.html /privacy /privacy/ /terms /terms/ /_public/*
+		@html path / /index.html /download /download/ /privacy /privacy/ /terms /terms/ /_public/*
 		header @html Cache-Control "no-cache"
 
 		# Aggressive cache for hashed asset files (Vite emits content-hashed names).
 		@hashed_assets path /assets/*
 		header @hashed_assets Cache-Control "public, max-age=31536000, immutable"
-
 	}
 
 	# Backend unreachable / 5xx → fall back to the SPA shell (its React

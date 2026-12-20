@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { FACEBOOK_URL, INSTAGRAM_URL, TIKTOK_URL, WHATSAPP_CONTACT_URL, YOUTUBE_URL } from "../env";
 import { campaignDownloadPath, campaignStoreHref, fireStoreClick } from "../lib/analytics";
@@ -8,11 +8,13 @@ import { BrandLogo } from "./BrandLogo";
 import { Button } from "./ui/button";
 import { SelectField } from "./ui/select-field";
 
-// Header mirrors dub.co's chassis: logo at the start, nav links centered,
-// primary CTA at the end (start/end flip with the document direction for
-// Persian). Border and backdrop blur are absent at the top of the page and
-// fade in once the user starts scrolling.
-export function SiteHeader() {
+export function SiteHeader({ marketing = false }: { marketing?: boolean }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const firstLink = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (menuOpen) firstLink.current?.focus();
+  }, [menuOpen]);
   const scrolled = useScrolled(8);
   const { t, lang, setLang } = useI18n();
   const [phone] = useState(currentPhonePlatform);
@@ -20,17 +22,32 @@ export function SiteHeader() {
 
   return (
     <header
+      onClick={(event) => {
+        if (event.target instanceof Element && event.target.closest("a")) setMenuOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && menuOpen) {
+          setMenuOpen(false);
+          menuButton.current?.focus();
+        }
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+      }}
       className={`sticky top-0 z-50 transition-[background-color,border-color,backdrop-filter] duration-200 border-b ${
-        scrolled
+        scrolled || menuOpen
           ? "bg-white/70 backdrop-blur-xl border-neutral-200/60"
           : "bg-transparent border-transparent"
       }`}
     >
       {/* Flex on mobile (logo + actions hug the edges), grid on desktop so
           the nav stays perfectly centered between the two. */}
-      <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex lg:grid lg:grid-cols-[1fr_auto_1fr] items-center justify-between">
+      <div className="site-row max-w-6xl mx-auto px-3 sm:px-6 h-16 flex lg:grid lg:grid-cols-[1fr_auto_1fr] items-center justify-between">
         {/* Logo */}
-        <Link to="/" className="flex items-center gap-1.5 sm:gap-2 md:justify-self-start">
+        <Link
+          to="/"
+          className="site-brand flex items-center gap-1.5 sm:gap-2 md:justify-self-start"
+        >
           <BrandLogo />
           {/* Persian wordmark (کاتا.) drops tracking-tight — negative
               letter-spacing breaks Arabic-script joining. */}
@@ -41,52 +58,68 @@ export function SiteHeader() {
           </span>
         </Link>
 
-        {/* Center nav (desktop only) */}
-        <nav className="hidden lg:flex lg:justify-self-center items-center gap-7 text-[13px]">
-          <Link
-            to="/#product"
-            className="text-neutral-600 hover:text-neutral-900 font-medium transition-colors"
-          >
-            {t("nav.product")}
-          </Link>
-          <Link
-            to="/#how"
-            className="text-neutral-600 hover:text-neutral-900 font-medium transition-colors"
-          >
-            {t("nav.how")}
-          </Link>
-          <Link
-            to="/#pricing"
-            className="text-neutral-600 hover:text-neutral-900 font-medium transition-colors"
-          >
-            {t("nav.pricing")}
-          </Link>
-          <Link
-            to={campaignDownloadPath()}
-            className="text-neutral-600 hover:text-neutral-900 font-medium transition-colors"
-          >
-            {t("nav.download")}
-          </Link>
+        <nav
+          id="site-nav"
+          className={`site-nav hidden lg:flex lg:justify-self-center items-center gap-7 text-[13px] ${menuOpen ? "is-open" : ""}`}
+        >
+          {(
+            [
+              ["/#product", t("nav.product")],
+              ["/#how", t("nav.how")],
+              ["/#pricing", t("nav.pricing")],
+              [campaignDownloadPath(), t("nav.download")],
+            ] as const
+          ).map(([to, label], index) => (
+            <Link
+              ref={index === 0 ? firstLink : undefined}
+              key={to}
+              to={to}
+              className="text-neutral-600 hover:text-neutral-900 font-medium transition-colors"
+            >
+              {label}
+            </Link>
+          ))}
         </nav>
 
-        <div className="flex items-center gap-1 sm:gap-2 md:justify-self-end">
+        <div className="site-actions flex items-center gap-1 sm:gap-2 md:justify-self-end">
           <label className="sr-only" htmlFor="site-language">
             {lang === "ps" ? "ژبه" : lang === "fa" ? "زبان" : "Language"}
           </label>
-          <SelectField
-            id="site-language"
-            value={lang}
-            onValueChange={(value) => setLang(value as Lang)}
-            dir={lang === "en" ? "ltr" : "rtl"}
-            className="w-[84px] px-2 text-xs sm:w-[100px] sm:px-3 sm:text-[13px] border-neutral-200 bg-white/60 text-muted-foreground"
-            options={[
-              { value: "en", label: <span lang="en">English</span> },
-              { value: "fa", label: <span lang="fa">دری</span> },
-              { value: "ps", label: <span lang="ps">پښتو</span> },
-            ]}
-          />
+          <div className="flex items-center relative">
+            {marketing && (
+              <svg
+                aria-hidden="true"
+                className="site-globe"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+              >
+                <circle cx="12" cy="12" r="9.5" />
+                <ellipse cx="12" cy="12" rx="4.5" ry="9.5" />
+                <path d="M3 9h18M3 15h18" />
+              </svg>
+            )}
+            <SelectField
+              id="site-language"
+              value={lang}
+              onValueChange={(value) => setLang(value as Lang)}
+              dir={lang === "en" ? "ltr" : "rtl"}
+              className="w-[84px] px-2 text-xs sm:w-[100px] sm:px-3 sm:text-[13px] border-neutral-200 bg-white/60 text-muted-foreground"
+              options={[
+                { value: "en", label: <span lang="en">English</span> },
+                { value: "fa", label: <span lang="fa">دری</span> },
+                { value: "ps", label: <span lang="ps">پښتو</span> },
+              ]}
+            />
+          </div>
 
-          <Button asChild variant="brand" size="sm" className="h-9 rounded-full px-3 text-xs sm:px-4 sm:text-[13px]">
+          <Button
+            asChild
+            variant="brand"
+            size="sm"
+            className="site-action h-9 rounded-full px-3 text-xs sm:px-4 sm:text-[13px]"
+          >
             {store ? (
               <a
                 href={campaignStoreHref(store)}
@@ -95,14 +128,51 @@ export function SiteHeader() {
                 referrerPolicy="no-referrer"
                 onClick={() => fireStoreClick(store)}
               >
-                {t("nav.downloadApp")}
+                {t(marketing ? "nav.getApp" : "nav.downloadApp")}
               </a>
             ) : (
               <Link reloadDocument={!phone} to={phone ? campaignDownloadPath() : "/app"}>
-                {t(phone ? "nav.downloadApp" : "nav.web")}
+                {t(phone ? (marketing ? "nav.getApp" : "nav.downloadApp") : "nav.web")}
+                {marketing && !phone && (
+                  <svg
+                    className="rtl:-scale-x-100"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M6 18 18 6M6 6h12v12" />
+                  </svg>
+                )}
               </Link>
             )}
           </Button>
+          {marketing && (
+            <button
+              ref={menuButton}
+              type="button"
+              aria-label={t("nav.menu")}
+              aria-controls="site-nav"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen(!menuOpen)}
+              className="grid size-10 place-items-center rounded-full hover:bg-neutral-100 lg:hidden"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="size-5"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              >
+                <path d={menuOpen ? "m5 5 14 14M5 19 19 5" : "M3 6h18M3 12h18M3 18h18"} />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
     </header>

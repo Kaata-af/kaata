@@ -1,0 +1,644 @@
+@font-face {
+  font-family: "Rethink Sans";
+  src: url("../assets/marketing/rethink-sans-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+.marketing {
+  color: #101010;
+  background: white;
+  --heading: "Rethink Sans", "Inter", sans-serif;
+  --tracking: -0.025em;
+  --bar: clamp(4rem, 4.4vw, 4.75rem);
+}
+.marketing:dir(rtl) {
+  --heading: "Vazirmatn", sans-serif;
+  --tracking: normal;
+}
+.marketing [id] {
+  scroll-margin-top: calc(var(--bar) + 0.75rem);
+}
+.marketing :is(a, button, summary):focus-visible {
+  outline: 2px solid #171717;
+  outline-offset: 4px;
+}
+.marketing .site-row {
+  max-width: 108rem;
+  height: var(--bar);
+  padding-inline: 5.25%;
+}
+.marketing .site-brand {
+  font: 700 clamp(1.5rem, 2vw, 2rem)/1 var(--heading);
+  letter-spacing: var(--tracking);
+}
+.marketing .site-brand > span:first-child {
+  width: 1.07em;
+  height: 1.07em;
+}
+.marketing .site-brand > span:last-child {
+  font: inherit;
+  letter-spacing: inherit;
+}
+.marketing .site-nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(1.5rem, 2.75vw, 3rem);
+  font-size: clamp(0.95rem, 1.14vw, 1.2rem);
+}
+.marketing .site-nav a {
+  color: #262626;
+  font-weight: 500;
+}
+.marketing .site-nav a:hover {
+  color: #737373;
+}
+.marketing .site-actions {
+  gap: 1.2vw;
+  font-size: clamp(0.875rem, 1.08vw, 1.1rem);
+}
+.marketing .site-action {
+  font-size: inherit;
+  height: 2.65em;
+  padding-inline: 1.25em;
+  background: #101010;
+  font-weight: 600;
+}
+.marketing .site-action:hover,
+.market-download:hover {
+  background: #333;
+}
+.marketing .site-globe {
+  position: absolute;
+  inset-inline-start: 0.5em;
+  width: 1.15em;
+  height: 1.15em;
+  pointer-events: none;
+}
+.marketing #site-language {
+  font-size: inherit;
+  width: auto;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  padding-inline: 2.15em 0.5em;
+  min-height: 2.6em;
+  color: inherit;
+}
+.marketing #site-language:hover {
+  background: rgb(0 0 0 / 4%);
+}
+
+/* Keep the horizon anchored to the bottom of the street, even when translated
+   copy adds a line. The phone always rises out of the same vanishing point. */
+.market-hero {
+  --device: clamp(18rem, 27vw, 28rem);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  text-align: center;
+}
+.market-hero::before,
+.market-hero::after {
+  content: "";
+  background: url("../assets/marketing/kaata-bazaar.webp") center bottom / 100% auto no-repeat;
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  aspect-ratio: 1600/983;
+  max-width: 120rem;
+  max-height: 100%;
+  user-select: none;
+  pointer-events: none;
+}
+.market-hero::after {
+  display: none;
+}
+.market-intro {
+  padding: clamp(2.5rem, 2.9vw, 3.5rem) 1rem 0;
+}
+.market-intro h1,
+.market-title {
+  font: 700 clamp(2rem, 3.35vw, 3.35rem)/1.1 var(--heading);
+  letter-spacing: var(--tracking);
+  text-wrap: balance;
+  color: #0a0a0a;
+}
+.market-intro h1 {
+  font-size: clamp(3rem, 5.15vw, 5.7rem);
+  letter-spacing: var(--tracking);
+}
+.marketing:dir(rtl) :is(h1, .market-title) {
+  line-height: 1.35;
+}
+.market-intro p {
+  color: #525252;
+  font-size: clamp(1.05rem, 1.44vw, 1.55rem);
+  line-height: 1.52;
+  max-width: 73%;
+  margin: 0.22em auto 0;
+  text-wrap: balance;
+}
+.market-actions,
+.install-stores {
+  margin-top: clamp(1.5rem, 2vw, 2.3rem);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: clamp(1.5rem, 2.6vw, 3rem);
+  font-size: clamp(1rem, 1.32vw, 1.375rem);
+}
+.market-download,
+.market-guide,
+.market-account {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6em;
+  min-height: 44px;
+  font-weight: 600;
+  transition:
+    background-color 180ms,
+    color 180ms;
+}
+.market-download {
+  border-radius: 999px;
+  background: #0c0c0c;
+  color: white;
+  padding: 0.58em 1.5em;
+}
+.market-download svg {
+  width: 1.28em;
+  height: 1.28em;
+}
+.market-guide {
+  color: #525252;
+}
+.market-guide svg {
+  width: 1.65em;
+  height: 1.65em;
+}
+.market-guide:hover {
+  color: #111;
+}
+.market-device {
+  position: relative;
+  width: var(--device);
+  margin-inline: auto;
+  border-radius: calc(var(--device) * 0.143);
+  background: linear-gradient(
+    115deg,
+    #777,
+    #eee 7%,
+    #333 23%,
+    #bbb 36%,
+    #5c5c5c 64%,
+    #ddd 91%,
+    #555
+  );
+  padding: calc(var(--device) * 0.01);
+  box-shadow:
+    0 0 0 1px #343434,
+    inset 0 0 0 1px #d1d1d1,
+    0 10px 24px -9px #0003;
+}
+/* Preserve the full native status bar under the curved corners of the frame. */
+.market-device img {
+  width: 100%;
+  border-radius: calc(var(--device) * 0.133);
+  border: calc(var(--device) * 0.027) solid #080808;
+  padding-block: calc(var(--device) * 0.055) calc(var(--device) * 0.012);
+  background: #fff;
+}
+.market-device::after {
+  content: "";
+  position: absolute;
+  width: 3.4%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  left: 48.3%;
+  top: calc(var(--device) * 0.061);
+  background: radial-gradient(circle, #303034, #0a0a0a 54%);
+}
+.market-hero > .market-device,
+.install-mobile {
+  margin-top: clamp(2rem, 3vw, 3.6rem);
+  height: max(calc(var(--device) * 1.58), 42vw);
+  max-height: calc(var(--device) * 1.61);
+}
+.market-hero > .market-device {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+.market-hero > .market-device img {
+  height: auto;
+}
+.market-hero .market-device {
+  animation: market-rise 650ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes market-rise {
+  from {
+    transform: translateY(24px);
+  }
+}
+@media (min-width: 1720px) {
+  .market-hero::before {
+    mask-image: linear-gradient(to bottom, transparent, black 5rem);
+  }
+}
+@media (min-width: 1921px) {
+  .market-hero::before {
+    mask-image:
+      linear-gradient(to right, transparent, black 8%, black 92%, transparent),
+      linear-gradient(to bottom, transparent, black 5rem);
+    mask-composite: intersect;
+  }
+}
+
+.market-section {
+  display: grid;
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 6rem 2rem;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 6vw;
+}
+.market-copy {
+  font-size: 1.1rem;
+  line-height: 1.7;
+  color: #525252;
+  margin-top: 1.25rem;
+  text-wrap: pretty;
+}
+.market-toggle {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 999px;
+  background: #f1f1f1;
+  padding: 4px;
+  margin-top: 1.75rem;
+}
+.market-toggle button {
+  border-radius: 999px;
+  font-size: 0.925rem;
+  font-weight: 500;
+  line-height: 1.35;
+  padding: 0.5rem clamp(0.8rem, 1.45vw, 1.375rem);
+  min-height: 44px;
+  color: #525252;
+  transition: background 150ms;
+}
+.market-toggle button:hover {
+  background: #e6e6e6;
+}
+.market-toggle button[aria-pressed="true"] {
+  background: #171717;
+  color: #fff;
+}
+.market-reveal {
+  animation: market-in 230ms ease-out;
+}
+@keyframes market-in {
+  from {
+    opacity: 0.4;
+    transform: translateY(4px);
+  }
+}
+.market-section details summary {
+  list-style: none;
+  font-size: 1.05rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-weight: 500;
+  cursor: pointer;
+  padding-block: 1.05rem;
+}
+.market-section details summary::-webkit-details-marker {
+  display: none;
+}
+.market-section summary::after {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background:
+    linear-gradient(#525252, #525252) center/100% 1.5px no-repeat,
+    linear-gradient(#525252, #525252) center/1.5px 100% no-repeat;
+}
+.market-section details[open] summary::after {
+  background-size:
+    100% 1.5px,
+    0 0;
+}
+.market-section summary:hover {
+  color: #525252;
+}
+.market-section details :is(p, ul) {
+  color: #525252;
+  line-height: 1.68;
+  padding-bottom: 1.25rem;
+}
+.market-example {
+  --device: 17.5rem;
+  text-align: center;
+  min-width: 0;
+}
+.market-example .market-toggle {
+  margin: 0 auto 1.75rem;
+}
+.market-example .market-toggle button {
+  font-size: 0.875rem;
+  padding-inline: 1rem;
+}
+.market-account {
+  margin-top: 0.875rem;
+  font-size: 0.925rem;
+}
+.market-account:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.market-close {
+  text-align: center;
+  background: #fafafa;
+  padding: 6rem 1.25rem;
+  border-top: 1px solid #e5e5e5;
+}
+
+.install:has(.install-qr) {
+  padding-bottom: clamp(7rem, 13vw, 14rem);
+  min-height: min(64vw, 76.8rem);
+}
+.install-preview {
+  position: relative;
+  container-type: inline-size;
+  aspect-ratio: 16/9;
+  background: #f5f5f5;
+  display: flex;
+  direction: ltr;
+  justify-content: center;
+  gap: 6%;
+  overflow: hidden;
+}
+.install-preview .market-device {
+  --device: 39cqw;
+  flex-shrink: 0;
+  margin: 8% 0 0;
+  transform: rotate(-7deg);
+}
+.install-preview .market-device:nth-child(2) {
+  transform: rotate(6deg);
+  margin-top: 13%;
+}
+.install .market-intro h1 {
+  font-size: clamp(3rem, 4.8vw, 5.5rem);
+}
+.install-stores {
+  gap: 0.8rem;
+}
+.install-stores a {
+  display: block;
+}
+.market-intro .install-note {
+  font-size: clamp(0.875rem, 1.1vw, 1.1rem);
+  margin-top: 1.2em;
+  color: #525252;
+}
+.install-qr {
+  display: grid;
+  justify-items: center;
+  padding: 0.9rem 0.9rem 1.6rem;
+  width: fit-content;
+  margin: 2.5rem auto 0;
+  background: white;
+  border-radius: 1.45rem;
+  box-shadow:
+    0 10px 30px -8px #0003,
+    0 0 0 1px #0001;
+}
+.install-qr svg {
+  width: clamp(11rem, 14vw, 15rem);
+  height: auto;
+}
+.install-qr figcaption {
+  font-size: 0.96rem;
+  font-weight: 500;
+  max-width: 13rem;
+  text-wrap: balance;
+}
+
+@media (min-width: 768px) {
+  .marketing:lang(ps) .market-intro h1 {
+    font-size: clamp(2.45rem, 4.55vw, 5rem);
+  }
+}
+@media (max-width: 1023px) {
+  .marketing .site-row {
+    padding-inline: 1rem;
+  }
+  .marketing .site-nav {
+    display: none;
+  }
+  .marketing .site-nav.is-open {
+    position: absolute;
+    top: 100%;
+    inset-inline: 0;
+    display: grid;
+    gap: 0;
+    background: white;
+    box-shadow: 0 10px 18px -14px #0003;
+    border-bottom: 1px solid #e5e5e5;
+    padding: 0 1.25rem 1rem;
+  }
+  .marketing .site-nav a {
+    padding-block: 0.85rem;
+  }
+  .market-intro p {
+    max-width: 38rem;
+  }
+  .market-section {
+    gap: 2rem;
+  }
+  .market-toggle button,
+  .market-example .market-toggle button {
+    padding-inline: 0.8rem;
+  }
+}
+@media (max-width: 767px) {
+  .marketing .site-row {
+    padding-inline: 1rem 0.5rem;
+  }
+  .marketing .site-brand {
+    font-size: 1.32rem;
+    gap: 0.3em;
+  }
+  .marketing .site-actions {
+    font-size: 0.8rem;
+    gap: 0.2rem;
+  }
+  .marketing .site-action {
+    padding-inline: 0.95em;
+    min-height: 2.25rem;
+  }
+  .marketing .site-action svg {
+    display: none;
+  }
+  .marketing .site-globe {
+    display: none;
+  }
+  .marketing #site-language {
+    padding-inline: 0.5em;
+    gap: 0.25rem;
+    min-height: 44px;
+  }
+  .market-hero {
+    --device: clamp(14.75rem, 61vw, 18rem);
+  }
+  .market-intro {
+    padding: 2rem 1rem 0;
+  }
+  .market-intro h1,
+  .install .market-intro h1 {
+    font-size: clamp(2.3rem, 10.6vw, 3.1rem);
+    line-height: 1.08;
+  }
+  .market-intro p {
+    max-width: 30rem;
+    font-size: 1rem;
+    margin-top: 1rem;
+  }
+  .market-actions {
+    flex-wrap: wrap;
+    font-size: 0.89rem;
+    gap: 1rem;
+    margin-top: 1.35rem;
+  }
+  .market-actions .market-download {
+    padding-inline: 1.1rem;
+  }
+  .market-guide {
+    gap: 0.38em;
+  }
+  .market-guide svg {
+    width: 1.42em;
+    height: 1.42em;
+  }
+  .market-hero > .market-device,
+  .install-mobile {
+    margin-top: 2rem;
+    height: calc(var(--device) * 1.61);
+  }
+  /* Crop the two sides independently behind the phone to keep both the
+     shopkeeper and cyclist in the small strips of street on narrow screens. */
+  .market-hero::before,
+  .market-hero::after {
+    --street: max(100vw, var(--device) * 2.7);
+    display: block;
+    left: 0;
+    width: 50%;
+    transform: none;
+    height: calc(var(--street) * 0.614);
+    background-size: var(--street) auto;
+    background-position: left calc((50vw - var(--device) * 0.5) * 0.5 - var(--street) * 0.11) bottom;
+  }
+  .market-hero::after {
+    left: 50%;
+    background-position: right calc((50vw - var(--device) * 0.5) * 0.5 - var(--street) * 0.18)
+      bottom;
+  }
+  .market-section {
+    padding: 3.5rem 1.25rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.75rem;
+  }
+  .market-close {
+    padding: 3.5rem 1.25rem;
+  }
+  .market-copy {
+    font-size: 1rem;
+  }
+  .market-example {
+    --device: min(17rem, 73vw);
+  }
+  .market-example .market-toggle button {
+    font-size: 0.8rem;
+    padding-inline: 0.65rem;
+  }
+  .market-toggle button {
+    font-size: 0.86rem;
+    padding-inline: 1rem;
+  }
+  .install:has(.install-qr) {
+    padding-bottom: 0;
+    min-height: 0;
+  }
+  .install-stores {
+    margin-top: 1.5rem;
+    gap: 0.6rem;
+  }
+  .install-stores img {
+    height: clamp(40px, 11.7vw, 52px);
+  }
+  .install-qr {
+    display: none;
+  }
+  .market-intro .install-note {
+    font-size: 0.9rem;
+    max-width: 21rem;
+  }
+}
+@media (max-width: 380px) {
+  .marketing .site-row {
+    padding-inline: 0.6rem 0.25rem;
+  }
+  .marketing .site-actions {
+    font-size: 0.745rem;
+    gap: 0;
+  }
+  .marketing .site-action {
+    padding-inline: 0.7em;
+  }
+  .market-actions {
+    gap: 0.7rem;
+    font-size: 0.8rem;
+  }
+  .market-intro {
+    padding-inline: 0.625rem;
+  }
+}
+@media (max-width: 365px) {
+  .market-actions {
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.925rem;
+  }
+  .market-actions .market-download {
+    padding-inline: 1.4rem;
+  }
+  .market-hero > .market-device,
+  .install-mobile {
+    margin-top: 1.25rem;
+  }
+  .marketing .site-brand {
+    font-size: 1.2rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .marketing *,
+  .marketing *::before,
+  .marketing *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .marketing header {
+    background: white;
+    backdrop-filter: none;
+  }
+}

@@ -2,7 +2,7 @@
 import { mobilePayment } from "./lib/mobile-hesabpay";
 import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter, useMatch } from "react-router-dom";
 // Self-hosted fonts (Fontsource) — bundled and served from kaata.af itself.
 // The previous render-blocking fonts.googleapis.com stylesheet white-screened
 // the page when Google was slow or unreachable, a real failure mode on
@@ -112,6 +112,17 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: bo
   }
 }
 
+function RoutedApp() {
+  const download = useMatch("/download");
+  return (
+    <I18nProvider download={!!download}>
+      <AppErrorBoundary>
+        <App />
+      </AppErrorBoundary>
+    </I18nProvider>
+  );
+}
+
 const root = createRoot(document.getElementById("root")!);
 if (mobilePayment) {
   document.documentElement.lang = mobilePayment.lang;
@@ -122,11 +133,7 @@ if (mobilePayment) {
   root.render(
     <StrictMode>
       <BrowserRouter>
-        <I18nProvider>
-          <AppErrorBoundary>
-            <App />
-          </AppErrorBoundary>
-        </I18nProvider>
+        <RoutedApp />
       </BrowserRouter>
     </StrictMode>,
   );

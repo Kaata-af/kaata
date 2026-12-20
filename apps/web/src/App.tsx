@@ -125,10 +125,7 @@ function ScrollManager() {
       const el = document.getElementById(hash.slice(1));
       if (el) {
         // 50ms delay lets the route's components mount before measuring.
-        const t = window.setTimeout(
-          () => el.scrollIntoView({ behavior: "smooth", block: "start" }),
-          50,
-        );
+        const t = window.setTimeout(() => el.scrollIntoView({ block: "start" }), 50);
         return () => window.clearTimeout(t);
       }
     }

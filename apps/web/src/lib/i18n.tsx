@@ -27,7 +27,8 @@ const en = {
   "brand.wordmark": "kaata.",
 
   // Header / nav
-  "nav.product": "Product",
+  "nav.menu": "Menu",
+  "nav.product": "Features",
   "nav.how": "How it works",
   "nav.download": "Download",
   "nav.getApp": "Get the app",
@@ -36,13 +37,12 @@ const en = {
   "nav.pricing": "Pricing",
 
   // Hero
-  "hero.title.line1": "Run your shop",
-  "hero.title.line2": "on trust.",
+  "hero.title": "One ledger for your whole shop.",
+  "hero.screen": "Kaata on Android showing Bahar Market’s sample customer balances",
   "hero.sub":
-    "Kaata is a digital ledger for shopkeepers. Track what you give and receive, share accounts with people you trust, and send payment reminders over WhatsApp.",
-  "hero.cta": "Download Kaata",
-  "hero.how": "See how it works ↓",
-  "hero.pricing": "Free ledger",
+    "Share your shop’s accounts with your team. Choose who can view, add or edit entries.",
+  "hero.guide": "Watch the guide",
+  "hero.cta": "Download for free",
 
   // Pricing
   "pricing.eyebrow": "Simple pricing",
@@ -84,7 +84,7 @@ const en = {
   "pricing.reassurance.title": "What happens when Gold ends?",
   "pricing.reassurance.body":
     "Your tallies and existing attachments stay available. You can keep adding customers, sharing tallies and inviting team members for free.",
-  "pricing.faq.title": "A few clear answers.",
+  "pricing.faq.title": "Common questions",
   "pricing.faq.q1": "Do I need an account to start?",
   "pricing.faq.a1":
     "You can start a personal ledger on your phone without signing up or adding a card. Sign in for free to use Kaata on the web.",
@@ -96,65 +96,49 @@ const en = {
     "No. Your ledger stays free. Gold ends when your prepaid period runs out. Renew on WhatsApp or through HesabPay whenever you’re ready.",
 
   // Feature sections
-  "feature.offline.eyebrow": "Built for the bazaar",
-  "feature.offline.title": "A personal tally that works offline.",
+  "feature.summary":
+    "Record a sale on credit, then add each payment as it comes in. Kaata keeps a running balance for every customer, separately in each currency.",
+  "feature.open": "See Farhad’s account",
+  "feature.back": "Back to balances",
+  "feature.title": "From a sale to a settled account.",
+  "feature.person": "Farhad’s example account in Kaata with 14,600 AFN left to collect",
+  "feature.offline.eyebrow": "Offline entries",
   "feature.offline.body":
-    "Your kaata book lives on your phone. Add people, record what you gave and what you received — in the shop, on the road, with no signal at all. No sign-up, no setup. Open the app and start writing.",
+    "Start a personal ledger on your phone without signing up. Record a credit sale or a payment even when there’s no signal.",
   "feature.shared.eyebrow": "Shared tallies",
-  "feature.shared.title": "One account. A clear record for both.",
   "feature.shared.body":
-    "Sign in and invite the other person to a shared account. Both of you can follow its tallies and balance from your own phones.",
-  "feature.shared.point1": "Choose who can add tallies, or require approval for each tally.",
-  "feature.shared.point2": "In approval mode, see what's pending and what's confirmed.",
-  "feature.shared.point3": "Keep each currency's balance separate.",
-  "feature.businesses.eyebrow": "Manage Multiple Businesses",
-  "feature.businesses.title": "A separate book for every business.",
+    "Invite a customer to see just their account. You can both follow the balance and require approval for each new entry.",
+  "feature.businesses.eyebrow": "Separate shops",
   "feature.businesses.body":
     "Keep your shop, side business or partnership in its own Kaata. Switch between them from the home screen without mixing their accounts.",
-  "feature.businesses.point1": "Keep each business’s people, tallies and balances separate.",
-  "feature.businesses.point2": "Tap the Kaata name on the home screen to switch books.",
-  "feature.businesses.point3": "Choose team access separately for each Kaata.",
   "feature.members.eyebrow": "Access Management",
-  "feature.members.title": "Bring your team into the same Kaata.",
+  "feature.members.title": "Choose who can do what.",
   "feature.members.body":
-    "Sign in and invite someone to your Kaata with a link. They join on their own phone and can access this Kaata’s whole ledger, with the role you choose.",
-  "feature.members.point1": "Editors can add, edit and delete entries.",
-  "feature.members.point2": "Clerks can add entries without changing old records.",
-  "feature.members.point3": "Viewers can read the ledger without making changes.",
+    "Sign in, pick a role and send an invite link. Each teammate joins from their own phone and can see the whole shop ledger.",
+  "feature.members.point1": "An editor can record a sale, correct a mistake or delete an entry.",
+  "feature.members.point2":
+    "A clerk can record a new payment, but can’t change or delete earlier entries.",
+  "feature.members.point3":
+    "A viewer can check balances and read every entry without changing the ledger.",
   "feature.notifications.eyebrow": "In-app notifications",
-  "feature.notifications.title": "Know when the account changes.",
   "feature.notifications.body":
     "Your in-app inbox keeps new tallies and review decisions together. Open a tally update to go straight to that entry and see its details.",
-  "feature.notifications.point1": "Spot unread updates in one place.",
-  "feature.notifications.point2": "Go from an update to the exact tally.",
-  "feature.notifications.point3": "Set quiet hours and previews; adjust alerts for each contact.",
   "feature.bills.eyebrow": "Bills and statements",
-  "feature.bills.title": "A clear bill. Ready to send.",
   "feature.bills.body":
     "Send a PDF with the entries and remaining balance, or share a bill link over WhatsApp. The link opens in a browser, with no app to install.",
-  "feature.bills.point1": "Dates, notes and given/received amounts in one statement.",
-  "feature.bills.point2": "Save or share PDF and CSV files.",
-  "feature.bills.point3": "Bill links preserve a dated copy of the account.",
   "feature.ping.eyebrow": "WhatsApp reminders",
-  "feature.ping.title": "A reminder, two taps away.",
   "feature.ping.body":
-    "Open a person and tap the WhatsApp button at the top. Kaata opens WhatsApp with a polite, pre-filled message — their name, your shop, their balance, and a private link where they can see their full kaata without installing anything. No copy-paste, no awkward typing. A friendly nudge, sent in seconds.",
-  "feature.backup.eyebrow": "Automatic Backup",
-  "feature.backup.title": "Phones get lost. Your kaata comes back.",
+    "Kaata prepares a WhatsApp message with the customer’s balance. Check it, add a bill link if you like, then tap send in WhatsApp.",
+  "feature.backup.eyebrow": "Backup and restore",
   "feature.backup.body":
     "Sign in to sync and restore your ledger with Kaata Cloud. You can also connect Google Drive in Backups to save a copy of eligible records in your own Drive and restore it on a new phone. Google sign-in and Drive backup are separate choices.",
 
   "extras.eyebrow": "For your everyday accounts",
-  "extras.title": "More ways to keep your book in order.",
-  "extras.currencies.title": "Each currency, its own balance.",
   "extras.currencies.body":
     "Keep AFN, USD and other currencies side by side without mixing their totals.",
-  "extras.search.title": "Find the entry you need.",
   "extras.search.body": "Search notes or exact amounts, and narrow tallies by date.",
-  "extras.reminders.title": "Remember when to follow up.",
   "extras.reminders.body":
     "Set a date to follow up with someone and keep due reminders together in Kaata.",
-  "extras.lock.title": "App lock when you need it.",
   "extras.lock.body": "Use an optional app lock to keep your ledger private on your phone.",
 
   "comparison.eyebrow": "Compare ledger apps",
@@ -203,13 +187,11 @@ const en = {
   "comparison.feature.csv": "Export ledger data as CSV",
 
   // Final CTA
-  "cta.title.line1": "Stop chasing slips",
-  "cta.title.line2": "of paper.",
-  "cta.sub": "Start a free ledger on your phone. No payment card needed.",
-  "cta.button": "Download Kaata",
+  "cta.title": "Start your shop’s ledger today.",
+  "cta.sub": "Get Kaata free on your phone. No payment card needed.",
 
   // Footer
-  "footer.tagline": "A personal ledger between you and the people you trust. Built in Kabul.",
+  "footer.tagline": "A shared ledger for shopkeepers. Built in Kabul.",
   "footer.product": "Product",
   "footer.download": "Download",
   "footer.how": "How it works",
@@ -226,17 +208,16 @@ const en = {
   "footer.copyright": "© 2026 Kaata · Made in Kabul.",
 
   // Download page — official store badges.
-  "download.title": "Install Kaata",
-  "download.sub": "Keep your daily accounts in your pocket.",
-  "download.android.title": "For Android",
-  "download.android.body": "Get the official app on Google Play.",
-  "download.ios.title": "For iPhone",
-  "download.ios.body": "Get the official app on the App Store.",
+  "download.title": "Download Kaata",
+  "download.sub": "Get the free app for Android or iPhone.",
+  "download.scan": "Scan with your phone to download",
+  "download.web": "Open Kaata Web",
+  "download.webBody": "Sign in on your computer to work with the same ledger as your team.",
   "download.assurance": "Start a personal ledger without signing up or adding a card.",
   "download.appStoreButton": "Download on the App Store",
   "download.playStoreButton": "Get it on Google Play",
   "download.demo.title": "How to use Kaata",
-  "download.demo.body": "Watch a quick guide, then start your first Kaata.",
+  "download.demo.body": "Watch a short guide to keeping your shop’s accounts in Kaata.",
   "download.demo.youtube": "Watch on YouTube",
 
   // Not found
@@ -292,129 +273,19 @@ const en = {
   "invite.privacyNote.edit":
     "Kaata never shows your ledger to anyone outside the people you invite. Accepting this invitation lets you edit this shop's entries on your device.",
 
-  // --- Landing-page phone mockups ---
-  // These first keys are copied VERBATIM from apps/mobile/lib/i18n.ts so the
-  // depicted WhatsApp message + home screen read EXACTLY like the real app.
-  // KEEP IN SYNC if the mobile share.* / home.* / format.* strings change.
-  "share.greeting": "Salaam {name}.",
-  "share.theyOwe.header": "Your kaata at {accountWith}:",
-  "share.theyOwe.amount": "🔴 You owe: −{amount} {currency}",
-  "share.theyOwe.cta": "Let me know if you have any questions.",
-  "share.footer": "— Sent via www.kaata.af",
-  "home.title": "Kaata.",
-  "home.findAdd": "Search or add",
   "home.tab.collect": "To collect",
   "home.tab.pay": "To pay",
-  "home.total.label.collect": "To collect",
-  "home.from.many": "from {count} people",
-  "customers.search": "Search customers",
-  "format.yesterday": "yesterday",
-  "format.daysAgo": "{n}d ago",
-  "format.weeksAgo": "{n}w ago",
-  // Illustrative sample data + marketing captions (web-only, not in the app).
-  "mock.self.name": "Sultan",
-  "mock.self.shop": "Shop Sultan",
-  "mock.home.tab.home": "Home",
-  "mock.home.tab.transactions": "Cash book",
-  "mock.home.tab.inventory": "Inventory",
-  "mock.home.tab.dashboard": "Dashboard",
-  "mock.home.tab.profile": "Profile",
-  "mock.businesses.preview.label": "Kaata business switcher preview with fictional businesses",
-  "mock.businesses.shop2": "Sultan Wholesale",
-  "mock.businesses.shop3": "Sultan Personal",
-  "menu.allKaatas": "All Kaatas",
-  "menu.allKaatas.add": "Add a Kaata",
-  "mock.name.mahmood": "Mahmood",
-  "mock.name.ahmad": "Ahmad",
-  "mock.name.sultan": "Sultan",
-  "mock.name.wahid": "Wahid",
-  "mock.preview.label": "Kaata app preview with fictional demo customers",
-  "mock.shared.preview.label": "Kaata shared-account preview with fictional tallies",
-  "mock.shared.acceptedAt": "1 Nov 2026 · 10:23 AM",
-  "mock.notifications.preview.label": "Kaata notifications preview with fictional account updates",
-  "tab.join.title": "Shared account",
-  "tab.balance.confirmed": "Confirmed shared balance: {amount} {currency}",
-  "tab.balance.pending": "{count} pending · net change {amount} {currency}",
-  "tab.status.pending": "Pending",
-  "tab.status.accepted": "Accepted",
-  "tab.accept": "Accept",
-  "tab.reject": "Reject",
-  "tab.addedBy": "Added by {name}",
-  "tab.reviewedBy": "Reviewed by {name}",
-  "entry.by.self": "{name} (you)",
-  "inbox.title": "Notifications",
-  "inbox.markAll": "Mark all read",
-  "format.minutesAgo": "{n}m ago",
-  "format.justNow": "just now",
-  "mock.notification.added": "{name} added a tally ({amount}). Accept or reject it.",
-  "mock.notification.accepted": "Your tally ({amount}) was accepted by {name}.",
-  "mock.notification.voided": "{name} voided a tally ({amount}).",
-  "mock.members.list.caption": "Your Kaata team",
-  "mock.members.invite.caption": "Choose their role",
-  "mock.members.list.preview.label": "Kaata team members with fictional names and roles",
-  "mock.members.invite.preview.label": "Kaata member invitation role options",
-  "members.title": "Members",
-  "members.section.members": "Members ({count})",
-  "members.youSuffix": " (You)",
-  "members.rolesHelp":
-    "Admins manage staff and credit limits. Only owners appoint admins, transfer ownership or archive this Kaata.",
-  "members.row.sendInvite": "Send invite link",
-  "members.row.sendInvite.hint": "Email a join link — requires internet",
-  "vaultSettings.row.transfer": "Transfer ownership",
-  "vaultSettings.role.owner": "Owner",
   "vaultSettings.role.editor": "Editor",
   "vaultSettings.role.clerk": "Clerk",
   "vaultSettings.role.viewer": "Viewer",
-  "invite.title": "Invite member",
-  "invite.link.intro":
-    "Create a link to share this Kaata. Send it to one person — they open it, sign in, and join.",
-  "invite.section.role": "Role",
-  "invite.role.editor.hint": "Add, edit, and delete entries",
-  "invite.role.clerk.hint": "Add entries only — never edit or delete",
-  "invite.role.viewer.hint": "Read-only access",
-  "invite.link.editorDisclosure":
-    "Editors can add, edit and delete tallies in this Kaata. In shared accounts they can also accept or reject the other side's tallies (final) and unlink the account.",
-  "invite.managerNote":
-    "Owners can appoint admins to manage staff and credit limits. Invite the person first, then open Members, tap their name and choose Make admin.",
-  "invite.link.create": "Create link",
-  "mock.bill.send.caption": "Send a statement",
-  "mock.bill.receive.caption": "What the customer sees",
-  "mock.bill.send.preview.label": "Kaata statement export options with fictional account data",
-  "mock.bill.receive.preview.label": "Dated Kaata bill with fictional entries and balance",
-  "mock.bill.dated": "Bill dated {date}",
-  "mock.bill.owes": "owes",
-  "mock.bill.transactions": "Transactions",
-  "personEdit.export": "Export statement",
-  "export.action.sharePdf": "Share as PDF",
-  "export.action.shareCsv": "Share as CSV",
-  "export.action.savePdf": "Save PDF to phone",
-  "export.action.saveCsv": "Save CSV to phone",
-  "mock.balance.title": "Balances",
-  "mock.balance.pay": "To pay",
-  "mock.balance.netCollect": "They owe you",
-  "mock.balance.netPay": "You owe them",
-  "person.search.placeholder": "Search notes or amounts",
-  "person.date.title": "Filter by date",
-  "person.flows.received": "I received ({count})",
-  "person.flows.gave": "I gave ({count})",
-  "mock.owesYou": "Owes you",
-  "mock.gave": "I gave",
-  "mock.received": "I received",
-  "mock.today": "today",
-  "mock.payment": "Payment",
-  "mock.supplies": "Store supplies",
-  "mock.goods": "Rice and oil",
-  "mock.entrySaved.title": "Entry saved",
-  "mock.restored.title": "Kaata restored.",
-  "mock.restored.sub": "4 people · 132 entries · every balance, back on this phone.",
-  "mock.whatsapp.reply": "Thanks, will pay tomorrow inshaAllah.",
-  "mock.whatsapp.messagePlaceholder": "Message",
+  "feature.balances": "Balances",
 };
 
 const fa: Record<keyof typeof en, string> = {
   // Header / nav
   "brand.wordmark": "کاتا.",
 
+  "nav.menu": "فهرست",
   "nav.product": "امکانات",
   "nav.how": "طرز کار",
   "nav.download": "دانلود",
@@ -424,13 +295,12 @@ const fa: Record<keyof typeof en, string> = {
   "nav.pricing": "قیمت‌ها",
 
   // Hero
-  "hero.title.line1": "دکان خود را",
-  "hero.title.line2": "با اعتماد بچرخانید.",
+  "hero.title": "یک دفتر حساب برای تمام دکان",
+  "hero.screen": "بیلانس مشتری‌های نمونۀ بهار مارکیت در کاتای اندروید",
   "hero.sub":
-    "کاتا دفتر حساب دیجیتالی برای دکانداران است. داد و گرفت خود را ثبت کنید، با کسانی که به آن‌ها اعتماد دارید حساب مشترک داشته باشید و در واتساپ یادآوری پرداخت بفرستید.",
-  "hero.cta": "دانلود کاتا",
-  "hero.how": "ببینید چطور کار می‌کند ↓",
-  "hero.pricing": "دفتر حساب رایگان",
+    "حساب‌های دکان را با همکاران‌تان شریک کنید. خودتان تعیین کنید کی حساب‌ها را ببیند، ثبت کند یا تغییر بدهد.",
+  "hero.guide": "ویدیوی راهنما",
+  "hero.cta": "دانلود رایگان",
 
   // Pricing
   "pricing.eyebrow": "قیمت‌گذاری ساده",
@@ -472,7 +342,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.reassurance.title": "پس از پایان گولد چه می‌شود؟",
   "pricing.reassurance.body":
     "ثبت‌ها و پیوست‌های قبلی شما در دسترس می‌مانند. افزودن مشتری، شریک ساختن ثبت‌ها و دعوت اعضای تیم همچنان رایگان است.",
-  "pricing.faq.title": "چند جواب روشن.",
+  "pricing.faq.title": "پرسش‌های معمول",
   "pricing.faq.q1": "آیا برای شروع به حساب کاربری نیاز دارم؟",
   "pricing.faq.a1":
     "در تلفون می‌توانید دفتر حساب شخصی را بدون ثبت‌نام یا کارت پرداخت شروع کنید. برای استفاده از کاتا در وب، رایگان وارد حساب شوید.",
@@ -484,66 +354,50 @@ const fa: Record<keyof typeof en, string> = {
     "نخیر. دفتر حساب شما رایگان می‌ماند. گولد در پایان دورۀ پیش‌پرداخت تمام می‌شود. هر وقت خواستید، آن را در واتساپ یا از طریق حساب‌پی تمدید کنید.",
 
   // Feature sections
-  "feature.offline.eyebrow": "ساخته‌شده برای بازار",
-  "feature.offline.title": "حساب‌وکتابی شخصی که بدون انترنت کار می‌کند.",
+  "feature.summary":
+    "فروش قرضی و هر پرداخت را ثبت کنید. کاتا باقی‌ماندۀ هر مشتری را برای هر واحد پول جداگانه حساب می‌کند.",
+  "feature.open": "حساب فرهاد را ببینید",
+  "feature.back": "برگشت به باقی‌مانده‌ها",
+  "feature.title": "از فروش تا تصفیۀ حساب",
+  "feature.person": "حساب نمونۀ فرهاد در کاتا با ۱۴٬۶۰۰ افغانی باقی‌ماندۀ قابل وصول",
+  "feature.offline.eyebrow": "ثبت بدون انترنت",
   "feature.offline.body":
-    "کتاب کاتای شما روی تلفون خودتان می‌ماند. افراد را اضافه کنید و آنچه دادید و گرفتید را ثبت کنید — در دکان، در راه، حتی بدون یک خط انترنت. بدون ثبت‌نام، بدون تنظیمات. اپ را باز کنید و شروع به نوشتن کنید.",
+    "بدون ثبت‌نام در تلفون‌تان یک دفتر حساب شخصی باز کنید. فروش قرضی یا پرداخت را حتی بدون انترنت ثبت کنید.",
   "feature.shared.eyebrow": "حساب‌های مشترک",
-  "feature.shared.title": "یک حساب؛ روشن برای هر دو.",
   "feature.shared.body":
-    "وارد کاتا شوید و شخص مقابل را به یک حساب مشترک دعوت کنید. هر دوی شما ثبت‌ها و باقی‌ماندهٔ حساب را روی تلفون خود می‌بینید.",
-  "feature.shared.point1": "انتخاب کنید چه کسی ثبت کند، یا برای هر ثبت تأیید بخواهید.",
-  "feature.shared.point2": "در حالت تأیید، ثبت‌های در انتظار و تأییدشده را جدا ببینید.",
-  "feature.shared.point3": "باقی‌ماندهٔ هر واحد پول جدا می‌ماند.",
-  "feature.businesses.eyebrow": "مدیریت چند کاروبار",
-  "feature.businesses.title": "برای هر کاروبار، یک دفتر جدا.",
+    "مشتری را دعوت کنید تا فقط حساب خودش را ببیند. هر دو باقی‌مانده را می‌بینید و می‌توانید برای هر ثبت تازه تأیید بخواهید.",
+  "feature.businesses.eyebrow": "دکان‌های جداگانه",
   "feature.businesses.body":
     "دکان، کاروبار جانبی یا شراکت خود را در کاتاهای جداگانه نگه دارید. از صفحۀ اصلی میان آن‌ها جابه‌جا شوید، بدون این‌که حساب‌های‌شان مخلوط شود.",
-  "feature.businesses.point1": "اشخاص، ثبت‌ها و مانده‌های هر کاروبار را جدا نگه دارید.",
-  "feature.businesses.point2": "برای عوض کردن دفتر، نام کاتا را در صفحۀ اصلی بزنید.",
-  "feature.businesses.point3": "دسترسی اعضای تیم را برای هر کاتا جداگانه انتخاب کنید.",
   "feature.members.eyebrow": "مدیریت دسترسی",
-  "feature.members.title": "همکاران خود را به همین کاتا دعوت کنید.",
+  "feature.members.title": "صلاحیت هر همکار را تعیین کنید.",
   "feature.members.body":
-    "وارد کاتا شوید و لینک دعوت را برای کسی بفرستید. او با تلفون خودش می‌پیوندد و با نقشی که شما انتخاب می‌کنید، به تمام حساب‌های این کاتا دسترسی پیدا می‌کند.",
-  "feature.members.point1": "ویرایشگرها می‌توانند ثبت اضافه، ویرایش و حذف کنند.",
-  "feature.members.point2": "ثبت‌کننده‌ها فقط ثبت تازه اضافه می‌کنند؛ سابقه را تغییر نمی‌دهند.",
-  "feature.members.point3": "بیننده‌ها حساب‌ها را می‌بینند و تغییری نمی‌دهند.",
+    "وارد کاتا شوید، نقش همکارتان را انتخاب کنید و لینک دعوت را بفرستید. هر همکار با تلفون خودش به دفتر حساب می‌پیوندد و تمام حساب‌های دکان را می‌بیند.",
+  "feature.members.point1":
+    "ویرایشگر می‌تواند فروش را ثبت کند، اشتباه را اصلاح کند یا یک ثبت را حذف کند.",
+  "feature.members.point2":
+    "ثبت‌کننده می‌تواند پرداخت تازه را ثبت کند، اما ثبت‌های قبلی را تغییر داده یا حذف کرده نمی‌تواند.",
+  "feature.members.point3":
+    "بیننده می‌تواند باقی‌مانده و تمام ثبت‌ها را ببیند، اما حساب‌ها را تغییر داده نمی‌تواند.",
   "feature.notifications.eyebrow": "اعلان‌های داخل اپ",
-  "feature.notifications.title": "از تغییرات حساب خبر بمانید.",
   "feature.notifications.body":
     "ثبت‌های تازه و نتیجهٔ بررسی‌ها را در بخش اعلان‌های کاتا یک‌جا دنبال کنید. روی اعلان یک ثبت بزنید تا مستقیم همان ثبت را با جزئیاتش ببینید.",
-  "feature.notifications.point1": "اعلان‌های ناخوانده را یک‌جا ببینید.",
-  "feature.notifications.point2": "از اعلان، مستقیم به ثبت مربوط بروید.",
-  "feature.notifications.point3":
-    "ساعت‌های سکوت و جزئیات اعلان را انتخاب کنید؛ اعلان‌های هر شخص را تنظیم کنید.",
   "feature.bills.eyebrow": "بل و صورت‌حساب",
-  "feature.bills.title": "بل روشن، آمادهٔ فرستادن.",
   "feature.bills.body":
     "ثبت‌ها و باقی‌ماندهٔ حساب را به شکل PDF بفرستید، یا لینک بل را در واتساپ شریک کنید. شخص مقابل می‌تواند لینک را در مرورگر و بدون نصب کاتا باز کند.",
-  "feature.bills.point1": "تاریخ‌ها، یادداشت‌ها و مبلغ‌های «دادم» و «گرفتم» در یک صورت‌حساب.",
-  "feature.bills.point2": "فایل‌های PDF و CSV را ذخیره کنید یا بفرستید.",
-  "feature.bills.point3": "لینک بل یک نسخهٔ تاریخ‌دار از حساب را نگه می‌دارد.",
   "feature.ping.eyebrow": "یادآوری در واتساپ",
-  "feature.ping.title": "یادآوری، فقط با دو ضربه.",
   "feature.ping.body":
-    "صفحهٔ شخص را باز کنید و دکمهٔ واتساپ را در بالای صفحه بزنید. کاتا واتساپ را با یک پیام مودبانه و آماده باز می‌کند — نام او، دکان شما، باقی‌ماندهٔ حساب و یک لینک خصوصی که کاتای کامل خود را بدون نصب چیزی ببیند. بدون کاپی‌پیست، بدون تایپ. یک یادآوری دوستانه، در چند ثانیه.",
-  "feature.backup.eyebrow": "نسخۀ پشتیبان خودکار",
-  "feature.backup.title": "تلفون گم می‌شود. کاتای شما برمی‌گردد.",
+    "کاتا پیام واتساپ را با باقی‌ماندۀ حساب مشتری آماده می‌کند. پیام را بخوانید، اگر خواستید لینک بل را اضافه کنید و در واتساپ بفرستید.",
+  "feature.backup.eyebrow": "نسخۀ پشتیبان و بازیابی",
   "feature.backup.body":
     "برای همگام‌سازی و بازیابی دفتر حساب خود با فضای ابری کاتا وارد حساب شوید. در بخش نسخه‌های پشتیبان می‌توانید گوگل درایو را هم وصل کنید تا یک نسخه از حساب‌های قابل پشتیبان‌گیری در درایو خودتان ذخیره و در تلفون نو بازیابی شود. ورود با گوگل و پشتیبان‌گیری در درایو دو گزینۀ جداگانه‌اند.",
 
   "extras.eyebrow": "برای حساب‌وکتاب هر روز",
-  "extras.title": "امکانات بیشتر برای حساب‌وکتاب روزانه.",
-  "extras.currencies.title": "هر واحد پول، حساب جدا.",
   "extras.currencies.body":
     "حساب افغانی، دالر و ارزهای دیگر را نگه دارید؛ باقی‌ماندهٔ هر کدام جدا می‌ماند.",
-  "extras.search.title": "ثبت مورد نیاز را پیدا کنید.",
   "extras.search.body": "یادداشت یا مبلغ مشخص را جستجو کنید و ثبت‌ها را بر اساس تاریخ محدود کنید.",
-  "extras.reminders.title": "پیگیری حساب را فراموش نکنید.",
   "extras.reminders.body":
     "برای پیگیری حساب یک شخص تاریخ تعیین کنید و یادآوری‌های سررسیده را در کاتا یک‌جا ببینید.",
-  "extras.lock.title": "قفل اپ، هر وقت لازم بود.",
   "extras.lock.body": "قفل اختیاری اپ را روشن کنید تا حساب‌وکتاب شما روی تلفون محفوظ بماند.",
 
   "comparison.eyebrow": "مقایسهٔ اپ‌های حساب‌وکتاب",
@@ -593,13 +447,11 @@ const fa: Record<keyof typeof en, string> = {
   "comparison.feature.csv": "خروجی CSV از معلومات دفتر حساب",
 
   // Final CTA
-  "cta.title.line1": "دیگر دنبال",
-  "cta.title.line2": "کاغذپاره‌ها نگردید.",
+  "cta.title": "دفتر حساب دکان‌تان را امروز باز کنید.",
   "cta.sub": "حساب‌تان را در تلفون رایگان شروع کنید. به کارت پرداخت نیاز نیست.",
-  "cta.button": "دانلود کاتا",
 
   // Footer
-  "footer.tagline": "یک کاتای شخصی بین شما و کسانی که به آنها اعتماد دارید. ساخته‌شده در کابل.",
+  "footer.tagline": "دفتر حساب مشترک برای دکانداران. ساخت کابل.",
   "footer.product": "محصول",
   "footer.download": "دانلود",
   "footer.how": "طرز کار",
@@ -616,17 +468,17 @@ const fa: Record<keyof typeof en, string> = {
   "footer.copyright": "© ۲۰۲۶ کاتا · ساخت کابل.",
 
   // Download page — store badges and video guide.
-  "download.title": "نصب کاتا",
-  "download.sub": "حساب‌های روزمرۀ خود را در تلفون‌تان نگه دارید.",
-  "download.android.title": "برای اندروید",
-  "download.android.body": "اپ رسمی را از Google Play بگیرید.",
-  "download.ios.title": "برای آیفون",
-  "download.ios.body": "اپ رسمی را از App Store بگیرید.",
+  "download.title": "دانلود کاتا",
+  "download.sub": "اپ رایگان کاتا را برای اندروید یا آیفون بگیرید.",
+  "download.scan": "با کمرۀ تلفون‌تان اسکن کنید",
+  "download.web": "کاتای وب را باز کنید",
+  "download.webBody":
+    "در کمپیوتر وارد حساب‌تان شوید تا با همکاران‌تان روی همان دفتر حساب کار کنید.",
   "download.assurance": "دفتر حساب شخصی خود را بدون ثبت‌نام یا کارت پرداخت شروع کنید.",
   "download.appStoreButton": "دانلود از App Store",
   "download.playStoreButton": "دریافت از Google Play",
   "download.demo.title": "طرز استفاده از کاتا",
-  "download.demo.body": "راهنمای کوتاه را ببینید، بعد اولین کاتای خود را شروع کنید.",
+  "download.demo.body": "این ویدیوی کوتاه نشان می‌دهد چطور حساب دکان‌تان را در کاتا نگه دارید.",
   "download.demo.youtube": "تماشا در یوتیوب",
 
   // Not found
@@ -683,137 +535,30 @@ const fa: Record<keyof typeof en, string> = {
   "invite.privacyNote.edit":
     "کاتا هرگز کاتای شما را به کسی بیرون از افراد دعوت‌شده نشان نمی‌دهد. با پذیرفتن این دعوت می‌توانید ثبت‌های این دکان را روی دستگاه خود ویرایش کنید.",
 
-  // --- Landing-page phone mockups (mirror of apps/mobile/lib/i18n.ts) ---
-  "share.greeting": "سلام {name}.",
-  "share.theyOwe.header": "کاتای شما با {accountWith}:",
-  "share.theyOwe.amount": "🔴 قرض شما: −{amount} {currency}",
-  "share.theyOwe.cta": "اگر سوالی داشتید، خوش می‌شوم کمک کنم.",
-  "share.footer": "پیام از طرف www.kaata.af",
-  "home.title": "کاتا.",
-  "home.findAdd": "جستجو یا افزودن",
   "home.tab.collect": "وصول",
   "home.tab.pay": "پرداخت",
-  "home.total.label.collect": "قابل وصول",
-  "home.from.many": "از {count} نفر",
-  "customers.search": "جستجوی مشتری‌ها",
-  "format.yesterday": "دیروز",
-  "format.daysAgo": "{n} روز پیش",
-  "format.weeksAgo": "{n} هفته پیش",
-  "mock.self.name": "سلطان",
-  "mock.self.shop": "دکان سلطان",
-  "mock.home.tab.home": "خانه",
-  "mock.home.tab.transactions": "دفتر نقدی",
-  "mock.home.tab.inventory": "موجودی",
-  "mock.home.tab.dashboard": "داشبورد",
-  "mock.home.tab.profile": "پروفایل",
-  "mock.businesses.preview.label": "پیش‌نمایش جابه‌جایی میان کاتاها با کاروبارهای فرضی",
-  "mock.businesses.shop2": "عمده‌فروشی سلطان",
-  "mock.businesses.shop3": "حساب شخصی سلطان",
-  "menu.allKaatas": "همه کاتاها",
-  "menu.allKaatas.add": "افزودن کاتا",
-  "mock.name.mahmood": "محمود",
-  "mock.name.ahmad": "احمد",
-  "mock.name.sultan": "سلطان",
-  "mock.name.wahid": "وحید",
-  "mock.preview.label": "پیش‌نمایش کاتا با مشتری‌های نمونه و خیالی",
-  "mock.shared.preview.label": "پیش‌نمایش حساب مشترک کاتا با ثبت‌های نمونه و خیالی",
-  "mock.shared.acceptedAt": "۱۰ عقرب ۱۴۰۵، ۱۰:۲۳ ق.ظ",
-  "mock.notifications.preview.label": "پیش‌نمایش اعلان‌های کاتا با تغییرات نمونه و خیالی حساب",
-  "tab.join.title": "حساب مشترک",
-  "tab.balance.confirmed": "ماندهٔ تأییدشدهٔ مشترک: {amount} {currency}",
-  "tab.balance.pending": "{count} در انتظار · تغییر خالص {amount} {currency}",
-  "tab.status.pending": "در انتظار",
-  "tab.status.accepted": "پذیرفته شده",
-  "tab.accept": "تأیید",
-  "tab.reject": "رد کردن",
-  "tab.addedBy": "ثبت‌شده توسط {name}",
-  "tab.reviewedBy": "بررسی‌کننده: {name}",
-  "entry.by.self": "{name} (شما)",
-  "inbox.title": "اعلان‌ها",
-  "inbox.markAll": "همه خوانده شد",
-  "format.minutesAgo": "{n} دقیقه پیش",
-  "format.justNow": "همین حالا",
-  "mock.notification.added": "{name} یک ثبت {amount} افزود. قبول یا رد کنید.",
-  "mock.notification.accepted": "ثبت {amount} شما توسط {name} قبول شد.",
-  "mock.notification.voided": "ثبت {amount} توسط {name} لغو شد.",
-  "mock.members.list.caption": "اعضای کاتای شما",
-  "mock.members.invite.caption": "نقش عضو را انتخاب کنید",
-  "mock.members.list.preview.label": "پیش‌نمایش اعضای کاتا با نام‌ها و نقش‌های نمونه و خیالی",
-  "mock.members.invite.preview.label": "پیش‌نمایش نقش‌های دعوت عضو در کاتا",
-  "members.title": "اعضا",
-  "members.section.members": "اعضا ({count})",
-  "members.youSuffix": " (شما)",
-  "members.rolesHelp":
-    "مدیرها کارکنان و حد قرض را مدیریت می‌کنند. تنها مالک می‌تواند مدیر تعیین کند، مالکیت را انتقال دهد یا این کاتا را بایگانی کند.",
-  "members.row.sendInvite": "ارسال لینک دعوت",
-  "members.row.sendInvite.hint": "ارسال لینک پیوستن از طریق ایمیل — به اینترنت نیاز دارد",
-  "vaultSettings.row.transfer": "انتقال مالکیت",
-  "vaultSettings.role.owner": "مالک",
   "vaultSettings.role.editor": "ویرایشگر",
   "vaultSettings.role.clerk": "ثبت‌کننده",
   "vaultSettings.role.viewer": "بیننده",
-  "invite.title": "دعوت عضو",
-  "invite.link.intro":
-    "یک لینک برای اشتراک این کاتا بسازید. آن را به یک نفر بفرستید — او لینک را باز می‌کند، وارد می‌شود و می‌پیوندد.",
-  "invite.section.role": "نقش",
-  "invite.role.editor.hint": "افزودن، ویرایش و حذف ثبت‌ها",
-  "invite.role.clerk.hint": "فقط افزودن ثبت — بدون ویرایش و حذف",
-  "invite.role.viewer.hint": "دسترسی فقط‌خواندنی",
-  "invite.link.editorDisclosure":
-    "ویرایشگرها می‌توانند در این کاتا ثبت اضافه، ویرایش و حذف کنند. در حساب‌های مشترک، ثبت‌های طرف مقابل را تأیید یا رد (نهایی) و حساب مشترک را قطع هم می‌توانند.",
-  "invite.managerNote":
-    "مالک می‌تواند برای مدیریت کارکنان و حد قرض مدیر تعیین کند. اول شخص را دعوت کنید، بعد در «اعضا» روی نامش بزنید و «مدیر کردن» را انتخاب کنید.",
-  "invite.link.create": "ساختن لینک",
-  "mock.bill.send.caption": "فرستادن صورت‌حساب",
-  "mock.bill.receive.caption": "آنچه مشتری می‌بیند",
-  "mock.bill.send.preview.label": "گزینه‌های فرستادن صورت‌حساب کاتا با حساب نمونه و خیالی",
-  "mock.bill.receive.preview.label": "بل تاریخ‌دار کاتا با ثبت‌ها و باقی‌ماندهٔ نمونه و خیالی",
-  "mock.bill.dated": "بل مورخ {date}",
-  "mock.bill.owes": "قرضدار است",
-  "mock.bill.transactions": "معاملات",
-  "personEdit.export": "صورت حساب",
-  "export.action.sharePdf": "ارسال به شکل PDF",
-  "export.action.shareCsv": "ارسال به شکل CSV",
-  "export.action.savePdf": "ذخیرهٔ PDF در تلفون",
-  "export.action.saveCsv": "ذخیرهٔ CSV در تلفون",
-  "mock.balance.title": "مجموع حساب‌ها",
-  "mock.balance.pay": "قابل پرداخت",
-  "mock.balance.netCollect": "از شما قرضدارند",
-  "mock.balance.netPay": "از آن‌ها قرضدارید",
-  "person.search.placeholder": "جستجو: یادداشت یا مقدار",
-  "person.date.title": "فیلتر بر اساس تاریخ",
-  "person.flows.received": "گرفتم ({count})",
-  "person.flows.gave": "دادم ({count})",
-  "mock.owesYou": "از شما قرضدار",
-  "mock.gave": "دادم",
-  "mock.received": "گرفتم",
-  "mock.today": "امروز",
-  "mock.payment": "پرداخت",
-  "mock.supplies": "جنس دکان",
-  "mock.goods": "برنج و روغن",
-  "mock.entrySaved.title": "ثبت شد",
-  "mock.restored.title": "کاتا بازیابی شد.",
-  "mock.restored.sub": "۴ نفر · ۱۳۲ ثبت · هر باقی‌مانده، دوباره روی همین تلفون.",
-  "mock.whatsapp.reply": "تشکر، فردا انشاالله پرداخت می‌کنم.",
-  "mock.whatsapp.messagePlaceholder": "پیام",
+  "feature.balances": "مجموع حساب‌ها",
 };
 
 const ps: Record<keyof typeof en, string> = {
   "brand.wordmark": "کاټه.",
-  "nav.product": "کاټه",
+  "nav.menu": "مېنو",
+  "nav.product": "ځانګړنې",
   "nav.how": "څنګه کار کوي",
   "nav.download": "ښکته کول",
   "nav.getApp": "اپ ترلاسه کړئ",
   "nav.downloadApp": "اپ ښکته کړئ",
   "nav.web": "کاتا وېب",
   "nav.pricing": "بیې",
-  "hero.title.line1": "خپل دوکان وچلوئ",
-  "hero.title.line2": "په باور.",
+  "hero.title": "ستاسو د ټول دوکان لپاره یو حساب کتاب",
+  "hero.screen": "په اندروید کې د بهار مارکېټ د بېلګې پېرودونکو پاتې حسابونه",
   "hero.sub":
-    "کاټه د دوکاندارانو لپاره د حساب ډیجیټلي کتاب دی. ورکړې او ترلاسه کړې ثبت کړئ، له باوري خلکو سره حسابونه شریک کړئ او په WhatsApp کې د پیسو یادونې ولېږئ.",
-  "hero.cta": "کاټه ښکته کړئ",
-  "hero.how": "وګورئ چې څنګه کار کوي ↓",
-  "hero.pricing": "وړیا حساب کتاب",
+    "د خپل دوکان حسابونه له خپلې ډلې سره شریک کړئ. تاسو ټاکئ چې څوک راکړې ورکړې لیدلای، زیاتولای یا سمولای شي.",
+  "hero.guide": "لارښود وګورئ",
+  "hero.cta": "وړیا یې ښکته کړئ",
 
   // Pricing
   "pricing.eyebrow": "ساده بیې",
@@ -856,7 +601,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.reassurance.title": "د ګولډ له پای وروسته څه کېږي؟",
   "pricing.reassurance.body":
     "راکړې ورکړې او پخوانۍ ضمیمې مو پاتې کېږي. پېرودونکي، د راکړې ورکړې شریکول او د ټیم د غړو رابلل لا هم وړیا دي.",
-  "pricing.faq.title": "څو روښانه ځوابونه.",
+  "pricing.faq.title": "عامې پوښتنې",
   "pricing.faq.q1": "ایا د پیل لپاره حساب ته اړتیا لرم؟",
   "pricing.faq.a1":
     "په موبایل کې له نوم لیکنې یا د پیسو له کارت پرته شخصي حساب کتاب پیلولی شئ. په وېب کې د کاټا کارولو لپاره وړیا خپل حساب ته ننوځئ.",
@@ -866,64 +611,47 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.faq.q3": "ایا په خپله به رانه پیسې واخیستل شي؟",
   "pricing.faq.a3":
     "نه. د حساب کتاب مو وړیا پاتې کېږي. ګولډ د مخکې ورکړې مودې په پای کې ختمېږي. هر وخت چې وغواړئ، په واټس‌اپ یا د حساب‌پي له لارې یې نوی کړئ.",
-  "feature.offline.eyebrow": "د بازار لپاره جوړه شوې",
-  "feature.offline.title": "یوه شخصي کاټه چې بې انټرنېټه هم کار کوي.",
+  "feature.summary":
+    "پور پلور او هره ورکړه ثبت کړئ. کاټه د هر پېرودونکي پاتې حساب د هرې پیسې لپاره جلا ساتي.",
+  "feature.open": "د فرهاد حساب وګورئ",
+  "feature.back": "پاتې حسابونو ته ستنېدل",
+  "feature.title": "له پلور نه تر حساب پاکولو پورې",
+  "feature.person": "په کاټه کې د فرهاد د حساب بېلګه، ۱۴٬۶۰۰ افغانۍ یې لا پاتې دي",
+  "feature.offline.eyebrow": "بې انټرنېټه ثبت",
   "feature.offline.body":
-    "ستاسو د کاټې کتاب ستاسو په ټیلیفون کې دی. خلک ورزیات کړئ، هغه څه ولیکئ چې مو ورکړي او ترلاسه کړي دي — په دوکان کې، په لاره کې، حتی چې هېڅ شبکه هم نه وي. نوم لیکنې او تنظیم ته اړتیا نشته. اپ خلاص کړئ او لیکل پیل کړئ.",
+    "پر خپل موبایل له نوم لیکنې پرته شخصي حساب پیل کړئ. پور یا ورکړه له انټرنېټ پرته هم ثبت کړئ.",
   "feature.shared.eyebrow": "ګډ حسابونه",
-  "feature.shared.title": "یو ګډ حساب، دواړو ته روښانه.",
   "feature.shared.body":
-    "کاټې ته ننوځئ او بل کس ګډ حساب ته راوبلئ. دواړه کولی شئ په خپلو ټیلیفونونو کې راکړې ورکړې او پاتې حساب وګورئ.",
-  "feature.shared.point1": "وټاکئ چې څوک ثبت کولی شي، یا د هرې راکړې ورکړې لپاره تایید وغواړئ.",
-  "feature.shared.point2": "د تایید په حالت کې، په تمه او تایید شوې راکړې ورکړې جلا وګورئ.",
-  "feature.shared.point3": "د پیسو د هر واحد پاتې حساب جلا وساتئ.",
-  "feature.businesses.eyebrow": "د څو کاروبارونو اداره",
-  "feature.businesses.title": "د هر کاروبار لپاره جلا دفتر.",
+    "پېرودونکي ته بلنه ورکړئ چې یوازې خپل حساب وویني. دواړه پاتې حساب لیدلای شئ او هرې نوې راکړې ورکړې ته تایید غوښتلای شئ.",
+  "feature.businesses.eyebrow": "جلا دوکانونه",
   "feature.businesses.body":
     "خپل دوکان، بل کاروبار یا شراکت په جلا کاټو کې وساتئ. له اصلي پاڼې د هغوی ترمنځ واوړئ، پرته له دې چې حسابونه یې سره ګډ شي.",
-  "feature.businesses.point1": "د هر کاروبار کسان، راکړې ورکړې او پاتې حساب جلا وساتئ.",
-  "feature.businesses.point2": "د دفتر د بدلولو لپاره په اصلي پاڼه کې د کاټې نوم ووهئ.",
-  "feature.businesses.point3": "د هرې کاټې لپاره د ټیم لاسرسی جلا وټاکئ.",
   "feature.members.eyebrow": "د لاسرسي مدیریت",
-  "feature.members.title": "خپل همکاران همدې کاټې ته راوبلئ.",
+  "feature.members.title": "د هر همکار واک وټاکئ.",
   "feature.members.body":
-    "کاټې ته ننوځئ او د بلنې لینک بل کس ته ولېږئ. هغه په خپل ټیلیفون کې ګډون کوي او د هغې ونډې له مخې چې تاسو یې ټاکئ، د همدې کاټې ټول حساب کتاب ته لاسرسی مومي.",
-  "feature.members.point1": "سمونګر راکړې ورکړې زیاتولای، سمولای او ړنګولای شي.",
-  "feature.members.point2": "کارکوونکي یوازې نوې راکړې ورکړې زیاتوي؛ پخوانۍ مخینه نه بدلوي.",
-  "feature.members.point3": "کتونکي حساب کتاب لیدلای شي، خو بدلون نه شي راوستلای.",
+    "کاټې ته ننوځئ، د همکار ونډه وټاکئ او د بلنې لینک ورولېږئ. هر همکار له خپل موبایل څخه یوځای کېږي او د دوکان ټول حسابونه ویني.",
+  "feature.members.point1": "سمونګر پلور ثبتولای، تېروتنه سمولای او راکړه ورکړه ړنګولای شي.",
+  "feature.members.point2":
+    "کارکوونکی نوې ورکړه ثبتولای شي، خو پخوانۍ راکړې ورکړې نشي بدلولای یا ړنګولای.",
+  "feature.members.point3":
+    "کتونکی پاتې حسابونه او ټولې راکړې ورکړې لیدلای شي، خو بدلون نشي راوستلی.",
   "feature.notifications.eyebrow": "د اپ دننه خبرتیاوې",
-  "feature.notifications.title": "د حساب له بدلونونو خبر اوسئ.",
   "feature.notifications.body":
     "نوې راکړې ورکړې او د بیاکتنو پایلې د کاټې په خبرتیاوو کې یوځای وګورئ. د یوې راکړې ورکړې پر خبرتیا ټک وکړئ او هماغه ثبت له جزیاتو سره پرانیزئ.",
-  "feature.notifications.point1": "نالوستې خبرتیاوې په یوه ځای کې ووینئ.",
-  "feature.notifications.point2": "له خبرتیا څخه اړوندې راکړې ورکړې ته ورشئ.",
-  "feature.notifications.point3":
-    "د چوپتیا ساعتونه او د خبرتیا جزیات وټاکئ؛ د هر کس خبرتیاوې تنظیم کړئ.",
   "feature.bills.eyebrow": "بلونه او د حساب پاڼې",
-  "feature.bills.title": "روښانه بل، لېږلو ته چمتو.",
   "feature.bills.body":
     "راکړې ورکړې او پاتې حساب د PDF په بڼه ولېږئ، یا د WhatsApp له لارې د بل لینک شریک کړئ. بل کس کولی شي لینک په خپل براوزر کې د کاټې له نصبولو پرته پرانیزي.",
-  "feature.bills.point1": "نېټې، یادښتونه او د ورکړل شویو او ترلاسه شویو پیسو مبلغونه یوځای.",
-  "feature.bills.point2": "د PDF او CSV فایلونه خوندي یا شریک کړئ.",
-  "feature.bills.point3": "د بل لینک د حساب یوه نېټه لرونکې نسخه ساتي.",
   "feature.ping.eyebrow": "د WhatsApp یادونې",
-  "feature.ping.title": "یوه یادونه، په دوو ټکونو.",
   "feature.ping.body":
-    "د یوه کس حساب خلاص کړئ او په سر کې د WhatsApp تڼۍ ووهئ. کاټه WhatsApp له یوه مؤدب او چمتو پیغام سره خلاصوي — د هغه کس نوم، ستاسو دوکان، پاتې حساب او یو شخصي لینک چې پکې خپله ټوله کاټه د اپ له نصبولو پرته لیدلی شي. کاپي او پیسټ یا د پیغام لیکلو زحمت ته اړتیا نشته. یوه دوستانه یادونه په څو شېبو کې لېږل کېږي.",
-  "feature.backup.eyebrow": "اتومات شاتړ",
-  "feature.backup.title": "ټیلیفون ورکېږي. کاټه مو بېرته راځي.",
+    "کاټه د پېرودونکي له پاتې حساب سره د WhatsApp پیغام چمتو کوي. ویې ګورئ، که غواړئ د بل لینک ورزیات کړئ او په WhatsApp کې یې ولېږئ.",
+  "feature.backup.eyebrow": "شاتړ او بېرته راګرځول",
   "feature.backup.body":
     "خپل حساب ته ننوځئ څو د کاټه په کلاوډ کې خپل حسابونه همغږي او بېرته راواخلئ. د شاتړ په برخه کې Google Drive هم نښلولای شئ، څو د شاتړ وړ حسابونو کاپي په خپل ډرایو کې خوندي او په نوي ټیلیفون کې بېرته راواخلئ. له Google سره ننوتل او په ډرایو کې شاتړ جلا انتخابونه دي.",
   "extras.eyebrow": "د ورځني حساب کتاب لپاره",
-  "extras.title": "د حساب کتاب نورې ګټورې اسانتیاوې.",
-  "extras.currencies.title": "د پیسو هر واحد، خپل جلا حساب.",
   "extras.currencies.body": "افغانۍ، ډالر او نورې پیسې یوځای وساتئ؛ د هرې یوې پاتې حساب جلا وي.",
-  "extras.search.title": "اړونده راکړه ورکړه ومومئ.",
   "extras.search.body": "یادښتونه یا ټاکلي مبلغونه ولټوئ او راکړې ورکړې د نېټې له مخې چاڼ کړئ.",
-  "extras.reminders.title": "د حساب د تعقیب وخت مه هېروئ.",
   "extras.reminders.body":
     "د حساب د تعقیب نېټه وټاکئ او هغه یادونې چې وخت یې رسېدلی، په کاټه کې یوځای وګورئ.",
-  "extras.lock.title": "د اړتیا پر وخت اپ قلف کړئ.",
   "extras.lock.body": "د اپ اختیاري قلف وکاروئ او خپل حساب کتاب په ټیلیفون کې شخصي وساتئ.",
 
   "comparison.eyebrow": "د حساب کتاب اپونه پرتله کړئ",
@@ -970,11 +698,9 @@ const ps: Record<keyof typeof en, string> = {
   "comparison.feature.withoutAccount": "له نوم‌لیکنې پرته پیل",
   "comparison.feature.freeNoTrial": "وړیا حساب کتاب د وخت له محدودیت پرته",
   "comparison.feature.csv": "د حساب معلومات په CSV کې صادرول",
-  "cta.title.line1": "د کاغذ په ټوټو پسې",
-  "cta.title.line2": "ګرځېدل پرېږدئ.",
+  "cta.title": "نن د خپل دوکان حساب پیل کړئ.",
   "cta.sub": "په موبایل کې وړیا حساب کتاب پیل کړئ. د پیسو کارت ته اړتیا نشته.",
-  "cta.button": "کاټه ښکته کړئ",
-  "footer.tagline": "ستاسو او د هغو خلکو ترمنځ یوه شخصي کاټه چې باور پرې لرئ. په کابل کې جوړه شوې.",
+  "footer.tagline": "د دوکاندارانو لپاره ګډ حساب کتاب. په کابل کې جوړه شوې.",
   "footer.product": "کاټه",
   "footer.download": "ښکته کول",
   "footer.how": "څنګه کار کوي",
@@ -989,17 +715,17 @@ const ps: Record<keyof typeof en, string> = {
   "footer.followTiktok": "کاټه په TikTok کې تعقیب کړئ",
   "footer.followYoutube": "کاټه په YouTube کې تعقیب کړئ",
   "footer.copyright": "© 2026 کاټه · په کابل کې جوړه شوې.",
-  "download.title": "کاټه نصب کړئ",
-  "download.sub": "خپل ورځني حسابونه په موبایل کې له ځان سره ولرئ.",
-  "download.android.title": "د اندروید لپاره",
-  "download.android.body": "رسمي اپ له Google Play څخه ترلاسه کړئ.",
-  "download.ios.title": "د آیفون لپاره",
-  "download.ios.body": "رسمي اپ له App Store څخه ترلاسه کړئ.",
+  "download.title": "کاټه ښکته کړئ",
+  "download.sub": "د اندروید یا آیفون لپاره وړیا اپ ترلاسه کړئ.",
+  "download.scan": "د ښکته کولو لپاره په موبایل سکین کړئ",
+  "download.web": "کاټه وېب پرانیزئ",
+  "download.webBody":
+    "په کمپیوټر کې خپل حساب ته ننوځئ او له خپلې ډلې سره په هماغه دفتر کې کار وکړئ.",
   "download.assurance": "له نوم لیکنې یا د پیسو له کارت پرته شخصي حساب کتاب پیل کړئ.",
   "download.appStoreButton": "له App Store څخه یې ښکته کړئ",
   "download.playStoreButton": "له Google Play څخه یې ترلاسه کړئ",
   "download.demo.title": "د کاټې د کارولو لار",
-  "download.demo.body": "لنډه لارښود ویډیو وګورئ، بیا خپله لومړۍ کاټه پیل کړئ.",
+  "download.demo.body": "په دې لنډه ویډیو کې وګورئ چې د خپل دوکان حساب په کاټه کې څنګه وساتئ.",
   "download.demo.youtube": "په YouTube کې یې وګورئ",
   "notFound.kicker": "404",
   "notFound.title": "دا پاڼه نشته.",
@@ -1051,126 +777,21 @@ const ps: Record<keyof typeof en, string> = {
     "کاټه ستاسو حساب کتاب یوازې هغو خلکو ته ښيي چې تاسو ورته بلنه ورکړې ده. د دې بلنې په منلو تاسو کولی شئ د دې دوکان راکړې ورکړې په خپل ټیلیفون کې وګورئ.",
   "invite.privacyNote.edit":
     "کاټه ستاسو حساب کتاب یوازې هغو خلکو ته ښيي چې تاسو ورته بلنه ورکړې ده. د دې بلنې په منلو تاسو کولی شئ د دې دوکان راکړې ورکړې په خپل ټیلیفون کې سمې کړئ.",
-  "share.greeting": "سلام {name}.",
-  "share.theyOwe.header": "له {accountWith} سره ستاسو کاټه:",
-  "share.theyOwe.amount": "🔴 ستاسو پور: −{amount} {currency}",
-  "share.theyOwe.cta": "که کومه پوښتنه لرئ، راته ووایاست.",
-  "share.footer": "— د www.kaata.af له لارې لېږل شوی",
-  "home.title": "کاتا.",
-  "home.findAdd": "لټون یا زیاتول",
+
   "home.tab.collect": "د اخیستلو پیسې",
   "home.tab.pay": "د ورکولو پیسې",
-  "home.total.label.collect": "د اخیستلو پیسې",
-  "home.from.many": "له {count} کسانو څخه",
-  "customers.search": "پېرودونکي ولټوئ",
-  "format.yesterday": "پرون",
-  "format.daysAgo": "{n} ورځې مخکې",
-  "format.weeksAgo": "{n} اوونۍ مخکې",
-  "mock.self.name": "سلطان",
-  "mock.self.shop": "د سلطان دوکان",
-  "mock.home.tab.home": "کور",
-  "mock.home.tab.transactions": "د نغدو کتاب",
-  "mock.home.tab.inventory": "توکي",
-  "mock.home.tab.dashboard": "ډشبورډ",
-  "mock.home.tab.profile": "پروفایل",
-  "mock.businesses.preview.label": "د خیالي کاروبارونو ترمنځ د کاټې د بدلولو مخکتنه",
-  "mock.businesses.shop2": "د سلطان عمده پلور",
-  "mock.businesses.shop3": "د سلطان شخصي حساب",
-  "menu.allKaatas": "ټولې کاټې",
-  "menu.allKaatas.add": "کاټه ورزیاته کړئ",
-  "mock.name.mahmood": "محمود",
-  "mock.name.ahmad": "احمد",
-  "mock.name.sultan": "سلطان",
-  "mock.name.wahid": "وحید",
-  "mock.preview.label": "د کاټې مخکتنه له خیالي بېلګه پېرودونکو سره",
-  "mock.shared.preview.label": "د کاټې د ګډ حساب مخکتنه له خیالي راکړو ورکړو سره",
-  "mock.shared.acceptedAt": "۱۰ لړم ۱۴۰۵، ۱۰:۲۳ له غرمې مخکې",
-  "mock.notifications.preview.label": "د کاټې د خبرتیاوو مخکتنه له خیالي حسابي بدلونونو سره",
-  "tab.join.title": "ګډ حساب",
-  "tab.balance.confirmed": "تایید شوی ګډ پاتې حساب: {amount} {currency}",
-  "tab.balance.pending": "{count} په تمه · خالص بدلون {amount} {currency}",
-  "tab.status.pending": "په تمه",
-  "tab.status.accepted": "ومنل شوه",
-  "tab.accept": "ومنئ",
-  "tab.reject": "رد کړئ",
-  "tab.addedBy": "د {name} له خوا زیاته شوې",
-  "tab.reviewedBy": "د {name} له خوا بیاکتل شوې",
-  "entry.by.self": "{name} (تاسو)",
-  "inbox.title": "خبرتیاوې",
-  "inbox.markAll": "ټولې د لوستل شویو په نښه کړئ",
-  "format.minutesAgo": "{n} دقیقې مخکې",
-  "format.justNow": "همدا اوس",
-  "mock.notification.added": "{name} یوه راکړه ورکړه ({amount}) زیاته کړه. ویې منئ یا یې رد کړئ.",
-  "mock.notification.accepted": "ستاسو راکړه ورکړه ({amount}) د {name} له خوا ومنل شوه.",
-  "mock.notification.voided": "{name} یوه راکړه ورکړه ({amount}) لغوه کړه.",
-  "mock.members.list.caption": "ستاسو د کاټې غړي",
-  "mock.members.invite.caption": "د غړي ونډه وټاکئ",
-  "mock.members.list.preview.label": "د کاټې د غړو مخکتنه له خیالي نومونو او ونډو سره",
-  "mock.members.invite.preview.label": "د کاټې د غړي د بلنې د ونډو مخکتنه",
-  "members.title": "غړي",
-  "members.section.members": "غړي ({count})",
-  "members.youSuffix": " (تاسو)",
-  "members.rolesHelp":
-    "سمبالوونکي کارکوونکي او د پور حدونه سمبالوي. یوازې خاوندان سمبالوونکي ټاکلای، مالکیت سپارلای او دا کاټه ارشیف کولای شي.",
-  "members.row.sendInvite": "د بلنې لینک ولېږئ",
-  "members.row.sendInvite.hint": "د ګډون لینک په برېښنالیک ولېږئ — انټرنېټ غواړي",
-  "vaultSettings.row.transfer": "مالکیت ولېږدوئ",
-  "vaultSettings.role.owner": "مالک",
   "vaultSettings.role.editor": "سمونګر",
   "vaultSettings.role.clerk": "کارکوونکی",
   "vaultSettings.role.viewer": "کتونکی",
-  "invite.title": "غړي ته بلنه ورکړئ",
-  "invite.link.intro":
-    "د دې کاټې د شریکولو لپاره لینک جوړ کړئ. یوه کس ته یې ولېږئ — هغه به یې پرانیزي، ننوځي او ګډون به وکړي.",
-  "invite.section.role": "ونډه",
-  "invite.role.editor.hint": "راکړې ورکړې زیاتې، سمې او ړنګې کړئ",
-  "invite.role.clerk.hint": "یوازې راکړې ورکړې زیاتول — سمول او ړنګول نشي کولای",
-  "invite.role.viewer.hint": "یوازې د لیدلو لاسرسی",
-  "invite.link.editorDisclosure":
-    "سمونګر په دې کاټه کې راکړې ورکړې زیاتولای، سمولای او ړنګولای شي. په ګډو حسابونو کې د بل لوري راکړې ورکړې هم منلای یا ردولای شي؛ دا پرېکړه وروستۍ ده. د حساب اړیکه هم پرېکولای شي.",
-  "invite.managerNote":
-    "خاوندان د کارکوونکو او د پور د حدونو د سمبالولو لپاره سمبالوونکي ټاکلای شي. لومړی کس راوبلئ، بیا «غړي» پرانیزئ، د هغه نوم ووهئ او «سمبالوونکی یې کړئ» وټاکئ.",
-  "invite.link.create": "لینک جوړ کړئ",
-  "mock.bill.send.caption": "د حساب پاڼه ولېږئ",
-  "mock.bill.receive.caption": "پېرودونکی څه ویني",
-  "mock.bill.send.preview.label": "د خیالي حساب لپاره د کاټې د حساب پاڼې د صادرولو غوراوي",
-  "mock.bill.receive.preview.label": "د کاټې نېټه لرونکی بل له خیالي راکړو ورکړو او پاتې حساب سره",
-  "mock.bill.dated": "د {date} نېټې بل",
-  "mock.bill.owes": "پوروړی دی",
-  "mock.bill.transactions": "راکړې ورکړې",
-  "personEdit.export": "د حساب پاڼه صادره کړئ",
-  "export.action.sharePdf": "د PDF په بڼه یې شریک کړئ",
-  "export.action.shareCsv": "د CSV په بڼه یې شریک کړئ",
-  "export.action.savePdf": "PDF په ټیلیفون کې خوندي کړئ",
-  "export.action.saveCsv": "CSV په ټیلیفون کې خوندي کړئ",
-  "mock.balance.title": "د حسابونو ټولیز",
-  "mock.balance.pay": "ورکونکې پیسې",
-  "mock.balance.netCollect": "هغوی ستاسې پوروړي دي",
-  "mock.balance.netPay": "تاسې د هغوی پوروړي یاست",
-  "person.search.placeholder": "یادښتونه یا پیسې ولټوئ",
-  "person.date.title": "د نېټې له مخې چاڼ کړئ",
-  "person.flows.received": "ترلاسه کړل ({count})",
-  "person.flows.gave": "ورکړل ({count})",
-  "mock.owesYou": "ستاسو پوروړی دی",
-  "mock.gave": "ورکړل",
-  "mock.received": "ترلاسه کړل",
-  "mock.today": "نن",
-  "mock.payment": "ورکړه",
-  "mock.supplies": "د دوکان توکي",
-  "mock.goods": "وریجې او غوړي",
-  "mock.entrySaved.title": "راکړه ورکړه خوندي شوه",
-  "mock.restored.title": "کاټه بېرته راستانه شوه.",
-  "mock.restored.sub": "4 کسان · 132 راکړې ورکړې · هر پاتې حساب بېرته په همدې ټیلیفون کې.",
-  "mock.whatsapp.reply": "مننه، سبا به یې ان شاء الله درکړم.",
-  "mock.whatsapp.messagePlaceholder": "پیغام",
+  "feature.balances": "د حسابونو ټولیز",
 };
 
 export const TABLES = { en, fa, ps };
 
 const PAGE_TITLES: Record<Lang, string> = {
-  en: "Kaata — A personal ledger between you and the people you trust.",
-  fa: "کاتا — یک کاتای شخصی بین شما و کسانی که به آنها اعتماد دارید.",
-  ps: "کاټه — ستاسو او د هغو خلکو ترمنځ یوه شخصي کاټه چې باور پرې لرئ.",
+  en: "Kaata — One ledger for your whole shop",
+  fa: "کاتا — یک دفتر حساب برای تمام دکان",
+  ps: "کاټه — ستاسو د ټول دوکان لپاره یو حساب کتاب",
 };
 
 export type TKey = keyof typeof en;
@@ -1200,7 +821,13 @@ type I18nValue = {
 
 const I18nContext = createContext<I18nValue | null>(null);
 
-export function I18nProvider({ children }: { children: ReactNode }) {
+export function I18nProvider({
+  children,
+  download = false,
+}: {
+  children: ReactNode;
+  download?: boolean;
+}) {
   const [lang, setLangState] = useState<Lang>(detectInitialLang);
 
   // Keep the document element in sync so native form controls, text
@@ -1210,13 +837,21 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     document.documentElement.dir = isRtlLanguage(lang) ? "rtl" : "ltr";
     // Workspace routes own their page-specific titles, including on language
     // changes. A parent language effect must not overwrite the auth page title.
-    if (!/^\/app(?:\/|$)/.test(window.location?.pathname ?? "")) document.title = PAGE_TITLES[lang];
+    const path = window.location?.pathname ?? "";
+    if (!/^\/app(?:\/|$)/.test(path)) {
+      document.title = download ? TABLES[lang]["download.title"] : PAGE_TITLES[lang];
+    }
+    if (/^\/(?:download\/?|privacy\/?|terms\/?)?$/.test(path)) {
+      document
+        .querySelector('link[rel="canonical"]')
+        ?.setAttribute("href", `https://kaata.af${path.replace(/\/$/, "") || "/"}`);
+    }
     // Social previews intentionally keep the Persian copy/image in index.html.
     // Page title and search description still follow the visitor's UI language.
     document
       .querySelector('meta[name="description"]')
-      ?.setAttribute("content", TABLES[lang]["hero.sub"]);
-  }, [lang]);
+      ?.setAttribute("content", TABLES[lang][download ? "download.sub" : "hero.sub"]);
+  }, [lang, download]);
 
   const setLang = useCallback((next: Lang) => {
     try {

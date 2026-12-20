@@ -3,178 +3,81 @@ import { campaignDownloadPath } from "../lib/analytics";
 import { useI18n } from "../lib/i18n";
 import { WEB_PRO_OFFERS } from "../lib/web-pro";
 import { WEB_ROUTES } from "../lib/web-routes";
+import { ProductComparison } from "./ProductComparison";
 import { Button } from "./ui/button";
 
-export function Pricing() {
-  const { t, lang } = useI18n();
-  const prices = new Intl.NumberFormat(lang === "en" ? "en-US" : `${lang}-AF`, {
-    style: "currency",
-    currency: "AFN",
-    currencyDisplay: "code",
-    numberingSystem: lang === "en" ? "latn" : "arabext",
-    maximumFractionDigits: 0,
-  });
+const features = {
+  free: [
+    "pricing.free.item3",
+    "pricing.free.item2",
+    "pricing.free.item7",
+    "pricing.free.item8",
+    "pricing.free.item4",
+    "pricing.free.item5",
+    "pricing.free.item6",
+    "pricing.free.item1",
+  ],
+  pro: [
+    "pricing.pro.item4",
+    "pricing.pro.item5",
+    "pricing.pro.item3",
+    "pricing.pro.item1",
+    "pricing.pro.item2",
+  ],
+} as const;
 
+const questions = [
+  ["pricing.faq.q1", "pricing.faq.a1"],
+  ["pricing.faq.q2", "pricing.faq.a2"],
+  ["pricing.faq.q3", "pricing.faq.a3"],
+  ["pricing.reassurance.title", "pricing.reassurance.body"],
+] as const;
+
+export function Pricing() {
+  const { t } = useI18n();
   return (
     <section
       id="pricing"
       aria-labelledby="pricing-title"
-      className="scroll-mt-16 border-t border-neutral-200 px-6 py-20 md:py-24"
+      className="scroll-mt-16 border-t border-neutral-200 bg-white"
     >
-      <div className="mx-auto max-w-6xl">
-        <div className="max-w-2xl">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
-            {t("pricing.eyebrow")}
-          </p>
-          <h2
-            id="pricing-title"
-            className="mt-4 text-3xl font-bold leading-tight tracking-tight text-brand-primary md:text-4xl"
-          >
-            {t("pricing.title")}
-          </h2>
-          <p className="mt-5 text-base leading-relaxed text-neutral-600">{t("pricing.body")}</p>
+      <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 md:py-24">
+        <h2 id="pricing-title" className="market-title text-balance text-center">
+          {t("pricing.title")}
+        </h2>
+        <p className="mx-auto mt-4 max-w-2xl text-balance text-center leading-relaxed text-neutral-600 md:text-lg">
+          {t("pricing.body")}
+        </p>
+
+        <div className="mt-10 grid border-y border-neutral-200 md:grid-cols-2">
+          <Plan tier="free" />
+          <Plan tier="pro" />
         </div>
+        <ProductComparison />
 
-        <div className="mt-10 grid gap-5 lg:grid-cols-2">
-          <div className="flex min-w-0 flex-col rounded-2xl border border-neutral-200 bg-neutral-50 p-6 sm:p-8">
-            <span className="w-fit rounded-full bg-white/70 px-3 py-1 text-xs font-semibold text-brand-primary">
-              {t("pricing.free.badge")}
-            </span>
-            <h3 className="mt-5 text-xl font-semibold text-brand-primary">
-              {t("pricing.free.name")}
-            </h3>
-            <p className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-brand-primary">
-              <span className="inline-flex items-baseline gap-2.5">
-                <bdi dir="ltr" className="font-mono text-4xl font-bold tracking-tight tabular-nums">
-                  0
-                </bdi>
-                <span className="text-2xl font-semibold">{t("pricing.free.currency")}</span>
-              </span>
-              <span className="text-sm">{t("pricing.free.period")}</span>
-            </p>
-            <p className="mt-5 text-sm leading-relaxed text-neutral-600">
-              {t("pricing.free.body")}
-            </p>
-            <ul className="my-7 space-y-3 text-sm leading-relaxed text-neutral-800">
-              {(
-                [
-                  "pricing.free.item1",
-                  "pricing.free.item2",
-                  "pricing.free.item7",
-                  "pricing.free.item8",
-                  "pricing.free.item3",
-                  "pricing.free.item4",
-                  "pricing.free.item5",
-                  "pricing.free.item6",
-                ] as const
-              ).map((key) => (
-                <li key={key} className="flex items-start gap-3">
-                  <Check />
-                  <span>{t(key)}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="mb-7 text-xs leading-relaxed text-neutral-600">
-              {t("pricing.free.note")}
-            </p>
-            <Button asChild variant="brand" size="lg" className="mt-auto w-full min-h-11">
-              <Link to={campaignDownloadPath()}>{t("pricing.free.cta")}</Link>
-            </Button>
-          </div>
-
-          <div className="flex min-w-0 flex-col rounded-2xl border border-neutral-800 bg-neutral-950 bg-[radial-gradient(ellipse_at_top_right,#e9c67718,transparent_58%)] p-6 text-white shadow-lg shadow-neutral-950/10 sm:p-8">
-            <span className="w-fit rounded-full bg-[#e9c677]/10 px-3 py-1 text-xs font-semibold text-[#e9c677] ring-1 ring-inset ring-[#e9c677]/20">
-              {t("pricing.pro.badge")}
-            </span>
-            <h3 className="mt-5 text-2xl font-semibold ltr:tracking-tight">
-              {t("pricing.pro.name")}
-            </h3>
-            <p className="mt-3 text-sm leading-relaxed text-neutral-300">{t("pricing.pro.body")}</p>
-            <div className="mt-6 flex flex-wrap items-baseline gap-x-3 gap-y-3">
-              {WEB_PRO_OFFERS.map((offer, index) => (
-                <div key={offer.id} className="contents">
-                  {index > 0 && (
-                    <span className="text-xs text-neutral-400">{t("pricing.pro.or")}</span>
-                  )}
-                  <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <bdi className="text-2xl font-bold tracking-tight">
-                      {prices.format(offer.amount_minor / 100)}
-                    </bdi>
-                    <span className="text-xs text-neutral-400">
-                      / {t(offer.duration_months === 1 ? "pricing.pro.month" : "pricing.pro.year")}
-                    </span>
-                  </p>
-                </div>
-              ))}
-            </div>
-            <p className="mt-3 text-xs leading-relaxed text-neutral-400">
-              {t("pricing.pro.account")}
-            </p>
-            <ul className="my-7 space-y-3 text-sm leading-relaxed text-neutral-200">
-              {(
-                [
-                  "pricing.pro.item3",
-                  "pricing.pro.item4",
-                  "pricing.pro.item5",
-                  "pricing.pro.item1",
-                  "pricing.pro.item2",
-                ] as const
-              ).map((key) => (
-                <li key={key} className="flex items-start gap-3">
-                  <Check className="text-[#e9c677]" />
-                  <span>{t(key)}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm leading-relaxed text-neutral-300">
-              {t("pricing.pro.viewing")}
-            </p>
-            <p className="mb-7 mt-4 text-xs leading-relaxed text-neutral-400">
-              {t("pricing.pro.payment")}
-            </p>
-            <Button
-              asChild
-              variant="brand"
-              size="lg"
-              className="mt-auto min-h-11 w-full border-[#e9c677] bg-[#e9c677] font-semibold text-neutral-950 hover:border-[#f2d48f] hover:bg-[#f2d48f] focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950"
-            >
-              <Link reloadDocument to={WEB_ROUTES.subscription}>
-                {t("pricing.pro.cta")}
-              </Link>
-            </Button>
-          </div>
-        </div>
-
-        <div className="mt-6 rounded-2xl border border-neutral-200 px-6 py-5 sm:px-8">
-          <p className="text-base font-semibold text-brand-primary">
-            {t("pricing.reassurance.title")}
-          </p>
-          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-neutral-600">
-            {t("pricing.reassurance.body")}
-          </p>
-        </div>
-
-        <div className="mt-14 max-w-3xl">
-          <h3 className="text-xl font-semibold text-neutral-900">{t("pricing.faq.title")}</h3>
-          <div className="mt-5 divide-y divide-neutral-200 border-y border-neutral-200">
-            {([1, 2, 3] as const).map((index) => (
-              <details key={index} className="group py-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-5 text-sm font-medium text-neutral-900 [&::-webkit-details-marker]:hidden">
-                  {t(`pricing.faq.q${index}`)}
+        <div className="mt-16 grid gap-6 md:mt-20 md:grid-cols-[1fr_2fr] md:gap-12">
+          <h3 className="text-balance text-2xl font-semibold ltr:tracking-tight md:pt-4 md:text-3xl">
+            {t("pricing.faq.title")}
+          </h3>
+          <div className="divide-y divide-neutral-200 border-y border-neutral-200">
+            {questions.map(([question, answer]) => (
+              <details key={question} className="group">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-5 font-medium text-neutral-900 hover:text-neutral-600 focus-visible:outline-offset-4 [&::-webkit-details-marker]:hidden">
+                  {t(question)}
                   <svg
                     viewBox="0 0 20 20"
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="1.5"
+                    strokeLinecap="round"
                     aria-hidden="true"
-                    className="h-4 w-4 shrink-0 text-neutral-500 transition-transform group-open:rotate-180"
+                    className="size-5 shrink-0"
                   >
-                    <path d="m5 7.5 5 5 5-5" />
+                    <path d="M4 10h12" />
+                    <path d="M10 4v12" className="group-open:hidden" />
                   </svg>
                 </summary>
-                <p className="mt-4 text-sm leading-relaxed text-neutral-600">
-                  {t(`pricing.faq.a${index}`)}
-                </p>
+                <p className="max-w-prose pb-5 leading-relaxed text-neutral-600">{t(answer)}</p>
               </details>
             ))}
           </div>
@@ -184,19 +87,84 @@ export function Pricing() {
   );
 }
 
-function Check({ className = "text-brand-primary" }: { className?: string }) {
+function Plan({ tier }: { tier: keyof typeof features }) {
+  const { t, lang } = useI18n();
+  const gold = tier === "pro";
+  const prices = new Intl.NumberFormat(lang === "en" ? "en-US" : `${lang}-AF`, {
+    numberingSystem: lang === "en" ? "latn" : "arabext",
+  });
   return (
-    <svg
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={`mt-0.5 h-4 w-4 shrink-0 ${className}`}
-    >
-      <path d="m4 10 4 4 8-8" />
-    </svg>
+    <article className="grid min-w-0 items-start py-8 last:border-t md:row-span-5 md:grid-rows-subgrid md:py-10 md:first:pe-8 md:last:border-s md:last:border-t-0 md:last:ps-8 lg:px-10">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h3 className="text-2xl font-semibold ltr:tracking-tight">{t(`pricing.${tier}.name`)}</h3>
+        <span className="text-sm font-medium text-neutral-600">{t(`pricing.${tier}.badge`)}</span>
+      </div>
+      <p className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-neutral-600">
+        {gold ? (
+          WEB_PRO_OFFERS.map((offer, index) => (
+            <span key={offer.id} className="inline-flex flex-wrap items-baseline gap-1.5">
+              {index > 0 && <span className="me-1.5">{t("pricing.pro.or")}</span>}
+              <strong className="text-xl font-semibold tabular-nums text-neutral-950 ltr:tracking-tight">
+                <bdi>{prices.format(offer.amount_minor / 100)}</bdi> {t("pricing.free.currency")}
+              </strong>
+              <span>
+                / {t(offer.duration_months === 1 ? "pricing.pro.month" : "pricing.pro.year")}
+              </span>
+            </span>
+          ))
+        ) : (
+          <>
+            <strong className="text-xl font-semibold tabular-nums text-neutral-950 ltr:tracking-tight">
+              <bdi>{prices.format(0)}</bdi> {t("pricing.free.currency")}
+            </strong>
+            {t("pricing.free.period")}
+          </>
+        )}
+      </p>
+      <p className="mt-2 text-sm leading-relaxed text-neutral-600">{t(`pricing.${tier}.body`)}</p>
+      <div className="my-6">
+        <ul className="space-y-2.5 text-sm leading-relaxed text-neutral-800 sm:text-[15px]">
+          {features[tier].map((key) => (
+            <li key={key} className="flex items-start gap-2.5">
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                className="mt-0.5 size-[18px] shrink-0"
+              >
+                <path d="m4 10 4 4 8-8" />
+              </svg>
+              <span>{t(key)}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-5 space-y-2 text-sm leading-relaxed text-neutral-600">
+          {gold ? (
+            <>
+              <p>{t("pricing.pro.viewing")}</p>
+              <p>
+                {t("pricing.pro.account")} {t("pricing.pro.payment")}
+              </p>
+            </>
+          ) : (
+            <p>{t("pricing.free.note")}</p>
+          )}
+        </div>
+      </div>
+      <Button
+        asChild
+        variant="brand"
+        size="lg"
+        className="min-h-11 w-full rounded-full shadow-none focus-visible:ring-2 focus-visible:ring-offset-2"
+      >
+        <Link reloadDocument={gold} to={gold ? WEB_ROUTES.subscription : campaignDownloadPath()}>
+          {t(`pricing.${tier}.cta`)}
+        </Link>
+      </Button>
+    </article>
   );
 }

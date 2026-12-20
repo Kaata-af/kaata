@@ -1,35 +1,35 @@
-import demoPoster from "../assets/kaata-demo.jpg";
+import { AppScreen } from "./Marketing";
 import { useI18n } from "../lib/i18n";
+
+export const GUIDE_URL = "https://www.youtube.com/watch?v=_QmnfAnOM4s";
 
 /** A self-hosted thumbnail links straight to the guide; no third-party player. */
 export function DownloadDemo() {
   const { t } = useI18n();
 
   return (
-    <section aria-labelledby="download-demo-title" className="mx-auto max-w-4xl">
-      <h2 id="download-demo-title" className="text-xl font-semibold text-neutral-900 md:text-2xl">
-        {t("download.demo.title")}
-      </h2>
-      <p className="mt-3 max-w-xl text-sm leading-relaxed text-neutral-600">
-        {t("download.demo.body")}
-      </p>
-
+    <section
+      aria-labelledby="download-demo-title"
+      className="mx-auto grid max-w-6xl items-center gap-7 px-5 py-16 sm:px-8 md:grid-cols-[.85fr_1.15fr] md:gap-16 md:py-24"
+    >
+      <div>
+        <h2 id="download-demo-title" className="market-title">
+          {t("download.demo.title")}
+        </h2>
+        <p className="mt-4 max-w-md text-base leading-relaxed text-neutral-600">
+          {t("download.demo.body")}
+        </p>
+      </div>
       <a
-        href="https://www.youtube.com/watch?v=_QmnfAnOM4s"
+        href={GUIDE_URL}
         target="_blank"
         rel="noopener noreferrer"
         aria-label={`${t("download.demo.title")} — ${t("download.demo.youtube")}`}
-        className="group mt-6 block overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm hover:border-neutral-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-900"
+        className="group block overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm hover:border-neutral-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-900"
       >
-        <div className="relative">
-          <img
-            src={demoPoster}
-            alt=""
-            width={1280}
-            height={720}
-            decoding="async"
-            className="block h-auto w-full"
-          />
+        <div className="install-preview" aria-hidden="true">
+          <AppScreen />
+          <AppScreen screen="person" />
           <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
             <span className="flex h-16 w-16 items-center justify-center rounded-full bg-brand-primary text-white shadow-lg ring-4 ring-white/90 group-hover:bg-brand-hover">
               <svg viewBox="0 0 24 24" className="h-7 w-7" fill="currentColor">

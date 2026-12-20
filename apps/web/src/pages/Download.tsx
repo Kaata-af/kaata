@@ -1,63 +1,75 @@
+import { QRCodeSVG } from "qrcode.react";
+import { Link } from "react-router-dom";
 import { DownloadDemo } from "../components/DownloadDemo";
+import { AppScreen } from "../components/Marketing";
 import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 import { AppStoreBadge, PlayStoreBadge } from "../components/StoreButtons";
+import { campaignDownloadPath } from "../lib/analytics";
 import { useI18n } from "../lib/i18n";
+import { currentPhonePlatform } from "../lib/web-phone";
+import { WEB_ROUTES } from "../lib/web-routes";
 
-// Store-only download page: official badges, also reached by existing QR links.
 export function Download() {
-  const { t } = useI18n();
-  // Put the visitor's own store first; desktop and unknown agents get Android first.
-  const isIOS =
-    typeof navigator !== "undefined" && /iPad|iPhone|iPod/.test(navigator.userAgent ?? "");
-  const platforms: ("ios" | "android")[] = isIOS ? ["ios", "android"] : ["android", "ios"];
+  const { t, lang, isRTL } = useI18n();
+  const ios = typeof navigator !== "undefined" && /iPad|iPhone|iPod/.test(navigator.userAgent);
+  const platforms = ios ? ["ios", "android"] : ["android", "ios"];
+  const phone = currentPhonePlatform();
+
   return (
-    <main className="bg-surface">
-      <SiteHeader />
-
-      <section data-download-hero className="px-4 pb-12 pt-12 sm:px-6 md:pb-16 md:pt-20">
-        <div className="mx-auto max-w-4xl">
-          <div className="mx-auto max-w-2xl text-center">
-            <span className="inline-flex rounded-full border border-neutral-200 bg-neutral-50 px-4 py-2 text-xs font-medium text-brand-primary">
-              {t("pricing.free.badge")}
-            </span>
-            <h1 className="mt-6 text-4xl font-bold leading-tight tracking-tight text-brand-primary md:text-6xl">
-              {t("download.title")}
-            </h1>
-            <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-neutral-600 md:text-lg">
-              {t("download.sub")}
-            </p>
-          </div>
-
-          <div className="mt-9 grid gap-4 sm:grid-cols-2 md:mt-12">
-            {platforms.map((platform, index) => (
-              <div
-                key={platform}
-                data-download-platform={platform}
-                className={`flex min-w-0 flex-col rounded-2xl border p-6 sm:p-8 ${index === 0 ? "border-neutral-200 bg-neutral-50" : "border-neutral-200 bg-white"}`}
-              >
-                <h2 className="text-lg font-semibold text-neutral-900 sm:text-xl">
-                  {t(`download.${platform}.title`)}
-                </h2>
-                <p className="mb-6 mt-2 text-sm leading-relaxed text-neutral-600">
-                  {t(`download.${platform}.body`)}
-                </p>
-                <div className="mt-auto flex items-center">
+    <div className="marketing" lang={lang} dir={isRTL ? "rtl" : "ltr"}>
+      <SiteHeader marketing />
+      <main>
+        <section data-download-hero className="market-hero install">
+          <div className="market-intro">
+            <h1>{t("download.title")}</h1>
+            <p>{t("download.sub")}</p>
+            <div className="install-stores">
+              {platforms.map((platform) => (
+                <div key={platform} data-download-platform={platform}>
                   {platform === "ios" ? <AppStoreBadge /> : <PlayStoreBadge />}
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
+            <p className="install-note">{t("download.assurance")}</p>
           </div>
-          <p className="mx-auto mt-6 max-w-xl text-center text-xs leading-relaxed text-neutral-500 sm:text-sm">
-            {t("download.assurance")}
-          </p>
-        </div>
-      </section>
-
-      <div className="border-t border-neutral-200 px-4 py-12 sm:px-6 md:py-16">
+          {!phone && (
+            <figure className="install-qr">
+              <QRCodeSVG
+                value={`https://kaata.af${campaignDownloadPath()}`}
+                size={180}
+                level="M"
+                marginSize={4}
+                title={t("download.scan")}
+              />
+              <figcaption>{t("download.scan")}</figcaption>
+            </figure>
+          )}
+          <div className={phone ? "install-mobile" : "install-mobile md:hidden"}>
+            <AppScreen />
+          </div>
+        </section>
         <DownloadDemo />
-      </div>
-
+        <div className="market-close">
+          <h2 className="market-title">{t("download.web")}</h2>
+          <p className="mb-7 mt-4 text-neutral-600">{t("download.webBody")}</p>
+          <Link reloadDocument className="market-download" to={WEB_ROUTES.workspace}>
+            {t("nav.web")}
+            <svg
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              className="rtl:-scale-x-100"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M6 18 18 6M6 6h12v12" />
+            </svg>
+          </Link>
+        </div>
+      </main>
       <SiteFooter />
-    </main>
+    </div>
   );
 }
