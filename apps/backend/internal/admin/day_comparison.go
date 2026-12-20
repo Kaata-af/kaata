@@ -13,11 +13,13 @@ var ErrDayComparisonDate = errors.New("invalid day comparison date")
 // Hour 0 is midnight; hour 24 is the following midnight. Nil means that the
 // hour has not completed or that full-day-prefix activity was not tracked.
 type DayComparisonPoint struct {
-	Hour           int    `json:"hour"`
-	Active         *int64 `json:"active"`
-	Installs       *int64 `json:"installs"`
-	HourlyActive   *int64 `json:"hourly_active"`
-	HourlyInstalls *int64 `json:"hourly_installs"`
+	Hour                         int    `json:"hour"`
+	Active                       *int64 `json:"active"`
+	Installs                     *int64 `json:"installs"`
+	HourlyActive                 *int64 `json:"hourly_active"`
+	HourlyInstalls               *int64 `json:"hourly_installs"`
+	FirstRecognizedDevices       *int64 `json:"first_recognized_devices"`
+	HourlyFirstRecognizedDevices *int64 `json:"hourly_first_recognized_devices"`
 }
 
 type ComparedDay struct {
@@ -153,17 +155,29 @@ func (s *Service) queryDayComparison(ctx context.Context, now time.Time, dates [
 		completed[index] = int32(day.CompletedHours)
 	}
 	rows, err := s.pool.Query(ctx, `
-		WITH `+installMetricCTEs+`,
+		WITH `+reportExclusionCTEs+`,
 		days(idx, starts_at, completed_hours) AS (
 		  SELECT (selected.ord - 1)::int, selected.starts_at, selected.completed_hours
 		  FROM unnest($3::timestamptz[], $4::int[]) WITH ORDINALITY
 		    AS selected(starts_at, completed_hours, ord)
-		), kept_installs AS (
-		  SELECT install_id, LEAST(installed_at, first_seen_at) AS installed_at
-		  FROM report_native_installs
+		), kept_installs AS NOT MATERIALIZED (
+		  SELECT install_id, installed_at, first_seen_at, device_id_kind, device_id_hash
+		  FROM installs
 		  WHERE first_seen_at <= $2::timestamptz
+		    AND NOT (`+webSessionPredicate+`)
 		    AND install_id NOT IN (SELECT install_id FROM report_excluded_installs)
-		), activity_rows AS (
+		), arrival_installs AS (
+		  SELECT * FROM kept_installs
+		  WHERE first_seen_at >= (SELECT MIN(starts_at) FROM days)
+		), device_candidates AS (
+		  SELECT DISTINCT i.device_id_kind, i.device_id_hash
+		  FROM arrival_installs i
+		  WHERE i.device_id_hash IS NOT NULL AND EXISTS (
+		    SELECT 1 FROM days d WHERE i.first_seen_at >= d.starts_at
+		      AND i.first_seen_at < d.starts_at + d.completed_hours * INTERVAL '1 hour'
+		  )
+		), `+firstRecognizedDevicesCTE("JOIN device_candidates USING (device_id_kind, device_id_hash)")+`,
+		activity_rows AS (
 		  SELECT d.idx, h.install_id, h.active_hour,
 		         FLOOR(EXTRACT(EPOCH FROM (h.active_hour - d.starts_at)) / 3600)::int + 1 AS hour
 		  FROM days d
@@ -181,22 +195,26 @@ func (s *Service) queryDayComparison(ctx context.Context, now time.Time, dates [
 		         COUNT(*) AS n
 		  FROM first_activity a JOIN days d USING (idx)
 		  GROUP BY a.idx, hour
-		), install_buckets AS (
-		  SELECT d.idx, FLOOR(EXTRACT(EPOCH FROM (i.installed_at - d.starts_at)) / 3600)::int + 1 AS hour,
-		         COUNT(*) AS n
-		  FROM days d JOIN kept_installs i ON i.installed_at >= d.starts_at
-		    AND i.installed_at < d.starts_at + d.completed_hours * INTERVAL '1 hour'
+		), `+installArrivalsCTE("$2")+`, install_buckets AS (
+		  SELECT d.idx, FLOOR(EXTRACT(EPOCH FROM (i.observed_at - d.starts_at)) / 3600)::int + 1 AS hour,
+		         COUNT(*) FILTER (WHERE NOT i.first_device) AS setups,
+		         COUNT(*) FILTER (WHERE i.first_device) AS devices
+		  FROM days d JOIN arrivals i ON i.observed_at >= d.starts_at
+		    AND i.observed_at < d.starts_at + d.completed_hours * INTERVAL '1 hour'
 		  GROUP BY d.idx, hour
 		)
 		SELECT d.idx, h.hour, c.started_at,
 		       CASE WHEN h.hour > d.completed_hours OR d.starts_at < c.started_at THEN NULL
 		            ELSE (SUM(COALESCE(a.n, 0)) OVER (PARTITION BY d.idx ORDER BY h.hour))::bigint END,
 		       CASE WHEN h.hour > d.completed_hours THEN NULL
-		            ELSE (SUM(COALESCE(i.n, 0)) OVER (PARTITION BY d.idx ORDER BY h.hour))::bigint END,
+		            ELSE (SUM(COALESCE(i.setups, 0)) OVER (PARTITION BY d.idx ORDER BY h.hour))::bigint END,
 		       CASE WHEN h.hour = 0 OR h.hour > d.completed_hours
 		              OR d.starts_at + (h.hour - 1) * INTERVAL '1 hour' < c.started_at THEN NULL
 		            ELSE COALESCE(hourly.n, 0) END,
-		       CASE WHEN h.hour = 0 OR h.hour > d.completed_hours THEN NULL ELSE COALESCE(i.n, 0) END
+		       CASE WHEN h.hour = 0 OR h.hour > d.completed_hours THEN NULL ELSE COALESCE(i.setups, 0) END,
+		       CASE WHEN h.hour > d.completed_hours THEN NULL
+		            ELSE (SUM(COALESCE(i.devices, 0)) OVER (PARTITION BY d.idx ORDER BY h.hour))::bigint END,
+		       CASE WHEN h.hour = 0 OR h.hour > d.completed_hours THEN NULL ELSE COALESCE(i.devices, 0) END
 		FROM days d CROSS JOIN generate_series(0, 24) AS h(hour)
 		CROSS JOIN (SELECT started_at FROM analytics_calendar WHERE singleton LIMIT 1) c
 		LEFT JOIN activity_buckets a ON a.idx = d.idx AND a.hour = h.hour
@@ -212,7 +230,8 @@ func (s *Service) queryDayComparison(ctx context.Context, now time.Time, dates [
 		var index int
 		var point DayComparisonPoint
 		var tracking time.Time
-		if err := rows.Scan(&index, &point.Hour, &tracking, &point.Active, &point.Installs, &point.HourlyActive, &point.HourlyInstalls); err != nil {
+		if err := rows.Scan(&index, &point.Hour, &tracking, &point.Active, &point.Installs,
+			&point.HourlyActive, &point.HourlyInstalls, &point.FirstRecognizedDevices, &point.HourlyFirstRecognizedDevices); err != nil {
 			return out, err
 		}
 		if index < 0 || index >= len(out.Days) {

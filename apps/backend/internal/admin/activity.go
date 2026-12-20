@@ -62,7 +62,7 @@ func (s *Service) activityStats(ctx context.Context, now time.Time, bucket strin
 	// lands between them. A check-in counts even without ledger edits.
 	// All new day/hour/week/month boundaries are explicitly Kabul-local.
 	rows, err := s.pool.Query(ctx, `
-		WITH `+installMetricCTEs+`, `+firstRecognizedDevicesCTE+`,
+		WITH `+installMetricCTEs+`, `+firstRecognizedDevicesCTE("")+`,
 		clock AS (
 		  SELECT $6::timestamptz AT TIME ZONE 'Asia/Kabul' AS local_now, c.kabul_since, c.started_at
 		  FROM analytics_calendar c WHERE c.singleton LIMIT 1
@@ -78,18 +78,17 @@ func (s *Service) activityStats(ctx context.Context, now time.Time, bucket strin
 		         (SELECT MIN(b) FROM buckets) AS chart_start,
 		         LEAST((SELECT MIN(b) FROM buckets), (local_now::date - 29)::timestamp) AS history_start
 		  FROM clock
-		), kept AS (
+		), kept_installs AS (
 		  SELECT install_id, installed_at, first_seen_at
 		  FROM report_native_installs
 		  WHERE first_seen_at <= $6 AND install_id NOT IN (SELECT install_id FROM report_excluded_installs)
-		), arrivals AS (
-		  SELECT LEAST(installed_at, first_seen_at) AS observed_at, false AS first_device FROM kept
-		  UNION ALL
-		  SELECT i.first_seen_at, true FROM report_first_native_devices i JOIN kept USING (install_id)
-		), acquisition AS (
-		  -- Match admin_install_dates before the calendar cutover. Device times
-		  -- cannot move a setup later than the server's first observation.
-		  SELECT admin_bucket_start($2, CASE WHEN $2 <> 'hour'
+		), arrival_installs AS (
+		  SELECT * FROM kept_installs
+		  WHERE first_seen_at >= (SELECT chart_start AT TIME ZONE 'Asia/Kabul' FROM bounds)
+		), `+installArrivalsCTE("$6")+`, acquisition AS (
+		  -- Keep the legacy setup calendar before the cutover. First device
+		  -- contact has an exact time and uses Kabul in every activity view.
+		  SELECT admin_bucket_start($2, CASE WHEN $2 <> 'hour' AND NOT first_device
 		           AND (observed_at AT TIME ZONE 'Asia/Kabul')::date < (SELECT kabul_since FROM bounds)
 		         THEN observed_at AT TIME ZONE 'UTC' ELSE observed_at AT TIME ZONE 'Asia/Kabul' END) AS b,
 		         COUNT(*) FILTER (WHERE NOT first_device) AS setups,
@@ -114,7 +113,7 @@ func (s *Service) activityStats(ctx context.Context, now time.Time, bucket strin
 		    AND h.active_hour <= $6
 		), activity AS (
 		  SELECT a.install_id, a.local_at, a.hourly
-		  FROM checkins a JOIN kept USING (install_id)
+		  FROM checkins a JOIN kept_installs USING (install_id)
 		), act AS (
 		  SELECT CASE WHEN $2 = 'week' THEN admin_bucket_start('week', local_at)
 		              ELSE date_trunc($2, local_at) END AS b,

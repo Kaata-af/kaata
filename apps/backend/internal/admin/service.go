@@ -259,7 +259,7 @@ func (s *Service) GetStats(ctx context.Context, bucket string, points int) (Stat
 	// Show setup history with independent device and account evidence. A new
 	// installation ID can represent an existing account, an existing device, or both.
 	irrows, err := s.pool.Query(ctx, `
-		`+userReportInstalls+`, `+reportExclusionCTEs+`, `+firstRecognizedDevicesCTE+`
+		`+userReportInstalls+`, `+reportExclusionCTEs+`, `+firstRecognizedDevicesCTE("")+`
 		SELECT i.install_id::text,
 		       COALESCE(NULLIF(a.display_name, ''), NULLIF(a.name, ''), i.self_name, ''),
 		       COALESCE(i.platform, ''),

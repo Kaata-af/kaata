@@ -1,7 +1,12 @@
 import type { DayComparisonResult, DayComparisonPreset } from "./api";
 
-export type ComparisonMetric = "active" | "installs";
+export type ComparisonMetric = "active" | "installs" | "first_recognized_devices";
 export type ComparisonMode = "cumulative" | "hourly";
+const csvMetric: Record<ComparisonMetric, string> = {
+  active: "active_installs",
+  installs: "new_installs",
+  first_recognized_devices: "first_recognized_devices",
+};
 export const COMPARISON_PRESETS: { value: DayComparisonPreset; label: string }[] = [
   { value: "today-yesterday", label: "Today and yesterday" },
   { value: "last7", label: "Last 7 days · includes today" },
@@ -63,7 +68,10 @@ export function parseComparisonPreferences(value: unknown): ComparisonPreference
   return {
     preset,
     customDates: customValid ? [...dates] : [],
-    metric: input.metric === "installs" ? "installs" : "active",
+    metric:
+      input.metric === "installs" || input.metric === "first_recognized_devices"
+        ? input.metric
+        : defaults.metric,
     mode: input.mode === "hourly" ? "hourly" : "cumulative",
     requestedHour:
       typeof input.requestedHour === "number" &&
@@ -147,11 +155,7 @@ export function advancedComparisonModel(
   const complete = totals.length > 0 && totals.every((day) => day.value !== null);
   const best = complete ? Math.max(...totals.map((day) => day.value!)) : null;
   const key =
-    preferences.mode === "hourly"
-      ? preferences.metric === "active"
-        ? "hourly_active"
-        : "hourly_installs"
-      : preferences.metric;
+    preferences.mode === "hourly" ? (`hourly_${preferences.metric}` as const) : preferences.metric;
   return {
     cutoff,
     maxCutoff,
@@ -210,7 +214,7 @@ export function comparisonCsv(
     ["tracking_since", data.tracking_since],
     ["cutoff_kabul", `${String(model.cutoff).padStart(2, "0")}:00`],
     ["chart_mode", preferences.mode],
-    ["metric", preferences.metric === "active" ? "active_installs" : "new_installs"],
+    ["metric", csvMetric[preferences.metric]],
     ["baseline_date", model.baselineDate],
     ["summary_totals", "cumulative since midnight through shared cutoff"],
     [

@@ -39,6 +39,83 @@ func assertHourlyComparisonPoint(t *testing.T, day ComparedDay, hour int, active
 	}
 }
 
+func TestDayComparisonRecognizedDevicesMatchActivityStats(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	setActivityCutover(t, pool, "2026-10-20")
+	operator := seedActivityAccount(t, pool)
+	for _, fixture := range []struct {
+		account                           *string
+		seen, installed, platform, device string
+	}{
+		{nil, "2026-10-18T20:00:00Z", "2026-10-18T20:00:00Z", "android", "a"},
+		// The returning install's device clock predates the first server contact.
+		{nil, "2026-10-20T18:00:00Z", "2026-10-18T18:00:00Z", "android", "a"},
+		// Exclude the operator's install without promoting its later reset to a first device.
+		{&operator, "2026-10-20T01:00:00Z", "2026-10-20T01:00:00Z", "android", "b"},
+		{nil, "2026-10-20T02:00:00Z", "2026-10-20T02:00:00Z", "android", "b"},
+		{nil, "2026-10-20T02:15:00Z", "2026-10-20T02:15:00Z", "android", ""},
+		{nil, "2026-10-20T03:00:00Z", "2026-10-20T03:00:00Z", "web", "c"},
+		// A device first reaching the server just before Kabul midnight belongs to that day.
+		{nil, "2026-10-20T19:29:59.999999Z", "2026-10-19T19:29:59Z", "android", "c"},
+		{nil, "2026-10-20T19:30:00Z", "2026-10-20T19:30:00Z", "android", "d"}, // Today at 00:00.
+		{nil, "2026-10-20T20:30:00Z", "2026-10-20T20:30:00Z", "android", "e"}, // Today at 01:00.
+		{nil, "2026-10-21T07:30:00Z", "2026-10-21T07:30:00Z", "android", "f"}, // Current incomplete hour.
+	} {
+		id := seedActivityInstall(t, pool, fixture.account, fixture.seen)
+		if _, err := pool.Exec(ctx, `UPDATE installs SET installed_at=$2::timestamptz, platform=$3,
+			device_id_hash=NULLIF($4,''), device_id_kind=CASE WHEN $4 <> '' THEN 'android_id' END
+			WHERE install_id=$1::uuid`, id, activityTime(t, fixture.installed), fixture.platform, strings.Repeat(fixture.device, 64)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := NewService(pool, []string{operator}, nil)
+	now := activityTime(t, "2026-10-21T07:47:30Z") // Kabul 12:17.
+	svc.now = func() time.Time { return now }
+	result, err := svc.GetDayComparisons(ctx, []string{"2026-10-21", "2026-10-20", "2026-10-19"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily, err := svc.activityStats(ctx, now, "day", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Device recognition has exact Kabul timestamps even on legacy UTC activity dates.
+	legacyDay := daily.Series[0]
+	if legacyDay.FirstRecognizedDevices != 1 ||
+		!reflect.DeepEqual(result.Days[2].Points[24].FirstRecognizedDevices, comparisonCount(legacyDay.FirstRecognizedDevices)) {
+		t.Fatalf("pre-cutover device contact should use Kabul in both reports: Daily=%+v", legacyDay)
+	}
+	yesterday := result.CompareDay.Points[24]
+	if daily.Series[1].FirstRecognizedDevices != 1 || !reflect.DeepEqual(yesterday.FirstRecognizedDevices, comparisonCount(daily.Series[1].FirstRecognizedDevices)) ||
+		!reflect.DeepEqual(yesterday.Installs, comparisonCount(2)) {
+		t.Fatalf("yesterday: Compare devices/setups=%v/%v, Daily=%+v", yesterday.FirstRecognizedDevices, yesterday.Installs, daily.Series[1])
+	}
+	today := result.Day.Points
+	if daily.Series[2].FirstRecognizedDevices != 3 || !reflect.DeepEqual(today[12].FirstRecognizedDevices, comparisonCount(2)) ||
+		today[13].FirstRecognizedDevices != nil || today[13].HourlyFirstRecognizedDevices != nil {
+		t.Fatalf("today: Daily should include the current hour, Compare should stop at 12:00")
+	}
+	if !reflect.DeepEqual(today[0].FirstRecognizedDevices, comparisonCount(0)) || today[0].HourlyFirstRecognizedDevices != nil ||
+		!reflect.DeepEqual(today[1].FirstRecognizedDevices, comparisonCount(1)) ||
+		!reflect.DeepEqual(today[2].FirstRecognizedDevices, comparisonCount(2)) {
+		t.Fatal("a first contact on the boundary belongs to the following hour")
+	}
+	hourly, err := svc.activityStats(ctx, now, "hour", 37) // Yesterday 00:00 through today 12:00.
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, row := range hourly.Series[:36] {
+		day, hour := result.CompareDay, index+1
+		if hour > 24 {
+			day, hour = result.Day, hour-24
+		}
+		if !reflect.DeepEqual(day.Points[hour].HourlyFirstRecognizedDevices, comparisonCount(row.FirstRecognizedDevices)) {
+			t.Errorf("Compare %s through hour %d disagrees with Hourly for %s", day.Date, hour, row.T)
+		}
+	}
+}
+
 func TestDayComparisonCumulativeDistinctInstallsAndExclusions(t *testing.T) {
 	pool := testutil.ConnectTestDB(t)
 	ctx := t.Context()

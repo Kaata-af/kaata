@@ -172,10 +172,12 @@ export type DayComparisonPoint = {
   hour: number;
   active: number | null;
   installs: number | null;
+  first_recognized_devices?: number | null;
   // H=1..24 covers the preceding [H-1, H) hour; H=0 has no hourly value.
   // Optional only while an older comparison backend is deployed.
   hourly_active?: number | null;
   hourly_installs?: number | null;
+  hourly_first_recognized_devices?: number | null;
 };
 export type DayComparisonDay = {
   date: string;

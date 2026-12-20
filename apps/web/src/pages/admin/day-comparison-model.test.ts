@@ -87,6 +87,33 @@ test("missing and invalid server values stay unknown instead of becoming zero", 
   assert.equal(model.totals[2].difference, null);
   assert.equal(model.average, null);
 });
+test("recognized device totals, hourly values and CSV stay separate from app setups", () => {
+  const input = data(2);
+  const preferences = prefs({ metric: "first_recognized_devices", mode: "hourly" });
+  Object.assign(input.day.points[14], {
+    installs: 46,
+    hourly_installs: 8,
+    first_recognized_devices: 31,
+    hourly_first_recognized_devices: 3,
+  });
+  input.day.points[15].first_recognized_devices = 32;
+  input.compare_day.points[14].first_recognized_devices = 0;
+
+  const hourly = advancedComparisonModel(input, preferences);
+  assert.equal(hourly.totals[0].value, 31);
+  assert.equal(hourly.totals[0].difference, 31);
+  assert.equal(hourly.totals[1].value, 0);
+  assert.equal(hourly.points[14].values[input.day.date], 3);
+  assert.equal(hourly.points[14].values[input.compare_day.date], null);
+  assert.equal(hourly.points[15].values[input.day.date], null);
+  const csv = comparisonCsv(input, hourly, preferences);
+  assert.match(csv, /metric,first_recognized_devices/);
+  assert.match(csv, /14:00,3,\r\n/);
+
+  const cumulative = advancedComparisonModel(input, { ...preferences, mode: "cumulative" });
+  assert.equal(cumulative.points[14].values[input.day.date], 31);
+  assert.equal(advancedComparisonModel(input, prefs({ metric: "installs" })).totals[0].value, 46);
+});
 test("baseline is selectable and stays the baseline even when its line is hidden", () => {
   const input = data();
   const baseline = input.days![6].date;
@@ -164,6 +191,7 @@ test("preferences whitelist harmless controls and preserve relative preset keys"
   });
   assert.equal(restored.preset, "last7");
   assert.equal(restored.requestedHour, 8);
+  assert.equal(restored.metric, "installs");
   assert.equal(restored.mode, "hourly");
   assert.ok(!("token" in restored));
   assert.ok(!("arbitrary" in restored));
@@ -176,6 +204,10 @@ test("preferences whitelist harmless controls and preserve relative preset keys"
     "today-yesterday",
   );
   assert.equal(parseComparisonPreferences({ requestedHour: 0 }).requestedHour, null);
+  assert.equal(
+    parseComparisonPreferences({ metric: "first_recognized_devices" }).metric,
+    "first_recognized_devices",
+  );
 });
 test("old pair-only or incomplete contracts require a server update", () => {
   const input = data();

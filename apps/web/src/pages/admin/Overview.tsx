@@ -326,11 +326,11 @@ const ActivityChart = memo(function ActivityChart(
         Today is still in progress. Each install counts once per day, even if it checks in multiple
         times.
         {showRecognizedDevices
-          ? " First recognized devices count once, at their earliest known setup with an identifier."
+          ? " First recognized devices count once, on the Kabul date their earliest identified setup reached the server."
           : " App setups include reinstalls and resets."}
         {s.activity_timezone_since
-          ? ` Dates before ${s.activity_timezone_since} keep their original UTC history; later days use Kabul.`
-          : " Earlier date-only history may use UTC boundaries."}
+          ? ` Activity and app setups before ${s.activity_timezone_since} keep their UTC dates. Later dates use Kabul.`
+          : " Earlier activity and app setup history may use UTC dates."}
       </p>
     </div>
   );

@@ -57,6 +57,24 @@ test("per-hour mode keeps summary totals explicitly cumulative and reports bucke
   assert.match(html, /14:00 means 13:00–14:00 Kabul/);
   assert.match(html, /cannot be added into distinct daily activity/);
 });
+test("first recognized devices reports the Daily metric through the shared cutoff", () => {
+  const input = data();
+  for (const day of input.days!) day.points[0].first_recognized_devices = 0;
+  input.day.points[14].first_recognized_devices = 31;
+  input.day.points[14].installs = 46;
+  const html = render(input, { metric: "first_recognized_devices" });
+  assert.match(html, /aria-pressed="true"[^>]*>First recognized devices<\/button>/);
+  assert.match(html, /Oct 21, 2026: 31 first recognized devices/);
+  assert.doesNotMatch(html, /Oct 21, 2026: 46/);
+  assert.match(html, /Daily shows full past days and can include the current hour/);
+  assert.match(render(input, { metric: "installs" }), /Oct 21, 2026: 46 app setups/);
+});
+test("an older comparison response leaves recognized device counts unavailable", () => {
+  const html = render(data(), { metric: "first_recognized_devices" });
+  assert.match(html, /First recognized device comparisons require the server update/);
+  assert.match(html, /disabled="">Download CSV<\/button>/);
+  assert.doesNotMatch(html, /Oct 21, 2026: \d+ first recognized devices/);
+});
 test("unknown totals suppress averages and best-day claims without hiding known individual hours", () => {
   const input = data();
   input.days![0].activity_available = false;

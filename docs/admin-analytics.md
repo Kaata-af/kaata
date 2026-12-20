@@ -189,7 +189,7 @@ store-distribution change accompanies this dashboard update.
 ## Comparing days at the same hour
 
 **Activity & installs → Compare days** overlays two to seven Kabul days,
-initially today and yesterday. Choose **Active installs** or **New installs**,
+initially today and yesterday. Choose **Active installs**, **First recognized devices** or **App setups**,
 a cumulative or hourly chart, and a common hour cutoff. Daily remains the
 dashboard's initial chart view. Presets select today/yesterday, the last seven
 days including today, the last seven completed days, or today and the same
@@ -221,6 +221,11 @@ including hidden lines, participates in the common cutoff. The chart, table
 totals, absolute changes and percentages use that cutoff; a zero baseline
 never produces an infinite percentage.
 
+Daily includes the current hour for today and full totals for past days.
+Select **First recognized devices** in Compare days to use the same acquisition
+metric as Daily. For completed days, compare through 24:00 to match the full
+Daily total. Earlier cutoffs compare only the selected part of each day.
+
 `GET /v1/admin/day-comparison` accepts one of:
 
 - `preset=today-yesterday|last7|last7-complete|same-weekday`, resolved from one
@@ -231,8 +236,9 @@ never produces an infinite percentage.
 
 The response adds ordered `days[]` while retaining `day` and `compare_day` as
 aliases of the first two entries for compatibility. Each day has 25 boundaries
-(0–24), cumulative `active`/`installs`, preceding-hour
-`hourly_active`/`hourly_installs`, completed-hour limits and tracking coverage.
+(0–24), cumulative `active`, `installs` and `first_recognized_devices`,
+their preceding-hour counterparts prefixed with `hourly_`, completed-hour limits
+and tracking coverage.
 Top-level metadata includes server time and date-picker bounds. Invalid,
 future, out-of-range, duplicate custom dates, mixed selection parameters,
 unknown presets and custom selections outside the two-to-seven limit return 400. All days and both metrics come from one database snapshot and apply the
@@ -246,8 +252,12 @@ within that individual hour; subtracting consecutive cumulative active totals
 would count only installations making their first appearance that day and is
 not an hourly-active metric. Activity includes signed-out and background
 check-ins; it does not count authenticated accounts or the separate device estimate.
-Installation timestamps use `LEAST(installed_at, first_seen_at)`, and offline
-installations may appear in historical totals when they first reach the server.
+App setups include reinstalls and resets and use
+`LEAST(installed_at, first_seen_at)`. Offline installations may appear in
+historical totals when they first reach the server. First recognized devices
+count once by native device identifier, at first server contact. Daily and
+Compare days use Kabul boundaries for first recognized devices, including dates
+where Daily still shows activity and setup history by UTC.
 
 Hourly history cannot reconstruct exact by-minute activity. Unfinished hours
 are not compared. A date whose midnight precedes the exact hourly tracking

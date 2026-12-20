@@ -4,12 +4,14 @@ package admin
 // own UUID. They establish account/platform usage, never a physical app install.
 // The old app_version marker is sufficient to recover known browser rows, but
 // an unknown platform alone is not evidence that a native install was a browser.
+const webSessionPredicate = `(platform = 'web' OR (COALESCE(platform, '') IN ('', 'unknown') AND app_version = 'web')) IS TRUE`
+
 const installReportingCTEs = `
 	report_classified_installs AS (
 	  SELECT i.*,
-	    CASE WHEN platform = 'web' OR (COALESCE(platform, '') IN ('', 'unknown') AND app_version = 'web')
+	    CASE WHEN ` + webSessionPredicate + `
 	      THEN 'web' ELSE COALESCE(platform, '') END AS reported_platform,
-	    (platform = 'web' OR (COALESCE(platform, '') IN ('', 'unknown') AND app_version = 'web')) IS TRUE AS is_web_session
+	    ` + webSessionPredicate + ` AS is_web_session
 	  FROM installs i
 	),
 	report_native_installs AS (
@@ -24,13 +26,29 @@ const installReportingCTEs = `
 
 const installMetricCTEs = reportExclusionCTEs + "," + installReportingCTEs
 
-// Rank by server contact, not the device clock. A device already seen in test
-// activity is still a returning device after a new installation ID appears.
-const firstRecognizedDevicesCTE = `
+// The optional candidate join limits the device identities being ranked. Their
+// complete native history still participates, including excluded test setups.
+func firstRecognizedDevicesCTE(candidateJoin string) string {
+	return `
 	report_first_native_devices AS (
 	  SELECT DISTINCT ON (device_id_kind, device_id_hash)
 	         install_id, device_id_kind, device_id_hash, first_seen_at
-	  FROM report_native_installs
+	  FROM installs ` + candidateJoin + `
 	  WHERE device_id_kind IS NOT NULL AND device_id_hash IS NOT NULL
+	    AND NOT (` + webSessionPredicate + `)
 	  ORDER BY device_id_kind, device_id_hash, first_seen_at, install_id
 	)`
+}
+
+// The activity chart and comparison use the same timestamps. Offline setups
+// can predate server contact, but a device is recognized at first contact.
+func installArrivalsCTE(asOf string) string {
+	return `
+	arrivals AS (
+	  SELECT LEAST(installed_at, first_seen_at) AS observed_at, false AS first_device FROM arrival_installs
+	  UNION ALL
+	  SELECT first_seen_at, true FROM report_first_native_devices
+	  WHERE first_seen_at <= ` + asOf + `::timestamptz
+	    AND install_id NOT IN (SELECT install_id FROM report_excluded_installs)
+	)`
+}

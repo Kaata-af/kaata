@@ -11,6 +11,7 @@ import {
   customDateError,
   parseComparisonPreferences,
   supportsAdvancedComparison,
+  type ComparisonMetric,
   type ComparisonPreferences,
 } from "./day-comparison-model";
 import { ErrorCard, fmtInt } from "./ui";
@@ -20,6 +21,11 @@ const FIELD =
 const BUTTON =
   "min-h-11 rounded-lg border border-brand-border bg-white px-3 py-2 text-xs font-medium text-brand-ink transition hover:bg-brand-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:opacity-40";
 const STORAGE_KEY = "kaata_admin_day_comparison_v1";
+const METRIC_LABELS: Record<ComparisonMetric, string> = {
+  active: "Active installs",
+  first_recognized_devices: "First recognized devices",
+  installs: "App setups",
+};
 const COLORS = ["#2a78d6", "#199e70", "#8b5cf6", "#b45309", "#be185d", "#64748b", "#e34948"];
 // Tremor emits these classes dynamically; keep literal scanner entries here.
 // bg-[#2a78d6] text-[#2a78d6] fill-[#2a78d6] stroke-[#2a78d6]
@@ -180,7 +186,10 @@ export function DayComparisonPanel({
     ...Object.fromEntries(dates.map((date) => [labels[date], point.values[date]])),
   }));
   const cutoff = `${String(model.cutoff).padStart(2, "0")}:00`;
-  const metricLabel = preferences.metric === "active" ? "active installs" : "app setups";
+  const metricLabel = METRIC_LABELS[preferences.metric].toLowerCase();
+  const needsRecognizedDevicesUpdate =
+    preferences.metric === "first_recognized_devices" &&
+    days.some((day) => day.points[0].first_recognized_devices === undefined);
   const first = model.totals[0];
   const hasData = model.points.some((point) =>
     model.visibleDates.some((date) => point.values[date] !== null),
@@ -232,7 +241,12 @@ export function DayComparisonPanel({
             ]}
           />
         </label>
-        <button type="button" className={BUTTON} disabled={model.cutoff === 0} onClick={download}>
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={model.cutoff === 0 || needsRecognizedDevicesUpdate}
+          onClick={download}
+        >
           Download CSV
         </button>
       </div>
@@ -313,10 +327,7 @@ export function DayComparisonPanel({
       <div className="mt-4 flex min-w-0 flex-wrap items-end gap-3">
         <Toggle
           label="Comparison metric"
-          values={[
-            ["active", "Active installs"],
-            ["installs", "App setups"],
-          ]}
+          values={Object.entries(METRIC_LABELS)}
           value={preferences.metric}
           onChange={(metric) => update({ metric: metric as ComparisonPreferences["metric"] })}
         />
@@ -421,15 +432,19 @@ export function DayComparisonPanel({
       {model.cutoff === 0 || !hasData ? (
         <div className="flex min-h-56 flex-col items-center justify-center gap-2 py-6 text-center sm:min-h-64">
           <p className="text-sm font-medium text-brand-sub">
-            {model.cutoff === 0
-              ? "The first comparison is available after 01:00 Kabul"
-              : "No recorded values for the visible lines"}
+            {needsRecognizedDevicesUpdate
+              ? "First recognized device comparisons require the server update."
+              : model.cutoff === 0
+                ? "The first comparison is available after 01:00 Kabul"
+                : "No recorded values for the visible lines"}
           </p>
-          <p className="max-w-md text-xs leading-5 text-brand-sub">
-            {model.cutoff === 0
-              ? "Wait for the first completed hour, or choose earlier days."
-              : "Try another metric, chart mode or date with recorded hourly history."}
-          </p>
+          {!needsRecognizedDevicesUpdate && (
+            <p className="max-w-md text-xs leading-5 text-brand-sub">
+              {model.cutoff === 0
+                ? "Wait for the first completed hour, or choose earlier days."
+                : "Try another metric, chart mode or date with recorded hourly history."}
+            </p>
+          )}
         </div>
       ) : (
         <LineChart
@@ -541,21 +556,22 @@ export function DayComparisonPanel({
       {missingTotals.length ? (
         <p className="mt-3 rounded-lg bg-brand-faint p-3 text-xs leading-5 text-brand-sub">
           Cumulative totals are unknown for{" "}
-          {missingTotals.map((day) => labels[day.date]).join(", ")}. A partly tracked day may still
-          have known individual hours in Per hour mode.
+          {missingTotals.map((day) => labels[day.date]).join(", ")}.
+          {preferences.metric === "active" &&
+            " A partly tracked day may still have known individual hours in Per hour mode."}
         </p>
       ) : null}
       <p className="mt-3 text-xs leading-relaxed text-brand-sub">
         {preferences.mode === "cumulative"
-          ? "Each line counts distinct installations since Kabul midnight through each completed hour."
-          : "Each point covers one completed hour: 14:00 means 13:00–14:00 Kabul. Hourly active counts cannot be added into distinct daily activity."}{" "}
-        Every line stops at the shared cutoff. History is hourly; minute-by-minute comparisons are
-        unavailable.
+          ? "Each point shows the total from midnight through that completed hour."
+          : "Each point covers one completed hour. 14:00 means 13:00–14:00 Kabul. Hourly active counts cannot be added into distinct daily activity."}{" "}
+        Daily shows full past days and can include the current hour for today. Compare days stops at
+        the shared cutoff.
       </p>
       <p className="mt-2 text-xs leading-relaxed text-brand-sub">
-        Active installs include signed-out and background check-ins. App setups include reinstalls
-        and resets. These counts are separate from accounts and the device estimate. Operator and
-        test installations are excluded.
+        First recognized devices count once, when their earliest identified setup reached the
+        server. App setups include reinstalls and resets. Active installs include signed-out and
+        background check-ins. Operator and test installations are excluded.
         {data.tracking_since
           ? ` Hourly activity tracking began ${fmtExactDateTime(data.tracking_since)} Kabul.`
           : ""}
