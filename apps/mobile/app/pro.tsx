@@ -12,13 +12,12 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { BalanceCardGlass } from "../components/BalanceCardGlass";
 import { Button } from "../components/Button";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { applyForCurrentSession, captureCurrentSession, getSessionUser } from "../lib/auth";
 import { colors } from "../lib/colors";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
-import { fonts } from "../lib/fonts";
+import { fonts, sansLineHeight } from "../lib/fonts";
 import { formatDate, formatAmount } from "../lib/format";
 import { refreshPro, usePro } from "../lib/pro";
 import { checkoutAvailability, payWithHesabPay, pendingOrder } from "../lib/pro-checkout";
@@ -266,13 +265,12 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
         isRTL={rtl}
       />
       <ScrollView contentContainerStyle={s.body}>
-        <View style={s.hero}>
-          <BalanceCardGlass />
+        <View testID="gold-status-card" style={s.hero}>
           <View style={[row, s.feature]}>
             <Ionicons
               name={active ? "checkmark-circle" : "diamond-outline"}
               size={24}
-              color={colors.textEmphasis}
+              color={colors.goldBlack}
             />
             <Text testID="gold-access" style={[s.title, dir]}>
               {active
@@ -287,13 +285,15 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
             </Text>
           </View>
           {active && (
-            <Text style={[s.result, dir]}>{c.active + " " + formatDate(state.until)}</Text>
+            <Text style={[s.result, s.heroEmphasis, dir]}>
+              {c.active + " " + formatDate(state.until)}
+            </Text>
           )}
-          {complimentary && <Text style={[s.small, dir]}>{c.complimentary}</Text>}
+          {complimentary && <Text style={[s.small, s.heroSecondary, dir]}>{c.complimentary}</Text>}
           {contact ? (
             <View style={s.account}>
-              <Text style={[s.small, dir]}>{c.account}</Text>
-              <Text testID="gold-account" selectable style={[s.result, dir]}>
+              <Text style={[s.small, s.heroSecondary, dir]}>{c.account}</Text>
+              <Text testID="gold-account" selectable style={[s.result, s.heroEmphasis, dir]}>
                 {contact}
               </Text>
             </View>
@@ -471,15 +471,18 @@ const s = StyleSheet.create({
     overflow: "hidden",
     padding: 22,
     borderWidth: 1,
-    borderColor: colors.borderBalanceGlass,
+    borderColor: "#D5AD58",
+    backgroundColor: colors.goldLight,
     gap: 12,
   },
+  heroEmphasis: { color: colors.goldBlack },
+  heroSecondary: { color: colors.goldBg },
   title: {
     flex: 1,
     fontSize: 23,
-    lineHeight: 34,
+    lineHeight: sansLineHeight(23, 34),
     fontFamily: fonts.sansSemi,
-    color: colors.textEmphasis,
+    color: colors.goldBlack,
   },
   account: { gap: 3 },
   benefits: {

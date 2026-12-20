@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import { colors } from "../colors";
+import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 import type { ProStatus } from "../pro-model";
 
 const trial: ProStatus = {
@@ -62,7 +63,6 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
       StyleSheet: { create: (s: any) => s },
     },
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
-    "../components/BalanceCardGlass": { BalanceCardGlass: "Glass" },
     "../components/Button": { Button: "Button" },
     "../components/SettingsScreen": { ScreenHeader: "Header" },
     "../lib/auth": {
@@ -70,13 +70,13 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
       getSessionUser: async () => ({ email: "user@example.invalid" }),
       applyForCurrentSession: async (_session: unknown, fn: () => Promise<void>) => fn(),
     },
-    "../lib/colors": { colors: {} },
+    "../lib/colors": { colors },
     "../lib/direction": {
       useIsRTL: () => locale !== "en",
       textDir: () => ({}),
       rowDir: () => ({}),
     },
-    "../lib/fonts": { fonts: {} },
+    "../lib/fonts": { fonts: {}, sansLineHeight: (_size: number, height: number) => height },
     "../lib/format": { formatAmount: String, formatDate: () => "tomorrow" },
     "../lib/pro-copy": copy,
     "../lib/pro": {
@@ -121,6 +121,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     nodes(hooks.tree).find((n) => n.props.testID === "pro-result")?.props.children;
   const contains = (text: string) =>
     nodes(hooks.tree).some((n) => n.type === "Text" && [n.props.children].flat().join("") === text);
+  const statusCard = () => nodes(hooks.tree).find((n) => n.props.testID === "gold-status-card");
   const flush = async () => {
     await settleUI();
     hooks.render();
@@ -134,6 +135,8 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     hooks.render(() => screen.default());
     const header = nodes(hooks.tree).find((n) => n.type === "Header");
     assert.equal(header?.props.title, titles[locale]);
+    assert.equal(flattenStyle(statusCard()?.props.style).backgroundColor, colors.goldLight);
+    assert.equal(nodes(statusCard()).find((n) => n.type === "Icon")?.props.name, "diamond-outline");
     for (const feature of [c.metals, c.stock, c.combined, c.media, c.viewing]) {
       assert.ok(feature && contains(feature));
     }
@@ -230,6 +233,17 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     press(c.refresh);
     await flush();
     assert.ok(contains(c.activePlan) && contains(c.complimentary));
+    const cardContents = nodes(statusCard());
+    assert.equal(cardContents.find((n) => n.type === "Icon")?.props.name, "checkmark-circle");
+    assert.equal(
+      flattenStyle(cardContents.find((n) => n.props.testID === "gold-access")?.props.style).color,
+      colors.goldBlack,
+    );
+    assert.equal(
+      flattenStyle(cardContents.find((n) => n.props.children === c.complimentary)?.props.style)
+        .color,
+      colors.goldBg,
+    );
     assert.ok(!contains(c.pendingCheck) && !contains(c.pending) && !contains(unsupported));
     assert.ok(!find(c.pay) && !find(c.confirm) && !find(c.resume));
     availability = "available";

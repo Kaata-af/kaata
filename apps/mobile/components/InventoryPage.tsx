@@ -11,7 +11,6 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { BalanceCardGlass } from "./BalanceCardGlass";
 import { BillEditor } from "./BillEditor";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { Button } from "./Button";
@@ -654,6 +653,7 @@ function ProductDetails({
 }) {
   const router = useRouter();
   const copy = inventoryCopy[getLocale()];
+  const primary = usePrimary();
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const reduced = useSheetMotionPreference();
@@ -737,8 +737,7 @@ function ProductDetails({
   const sync = statusText(product.status, inventory?.onlineAccount ?? false);
   const header = (
     <View style={local.stack}>
-      <View style={[local.card, local.hero]}>
-        <BalanceCardGlass tone={product.on_hand_milli <= 0 ? "pay" : "collect"} />
+      <View testID="product-stock-card" style={[local.hero, primary.solid]}>
         <View style={[s.line, rowDir(rtl)]}>
           {inventory ? (
             <ProductThumbnail
@@ -751,14 +750,15 @@ function ProductDetails({
             <SamplePack sku={product.sku} />
           )}
           <View style={s.grow}>
-            <Text style={[s.title, dir]}>
+            <Text style={[s.title, local.heroText, dir]}>
               {inventory ? copy[level] : inventoryPreviewCopy[getLocale()].preview}
             </Text>
             <Text
               style={[
                 typography.display,
+                local.heroText,
                 dir,
-                product.on_hand_milli <= 0 ? local.red : local.green,
+                product.on_hand_milli <= 0 && local.heroShortage,
               ]}
             >
               {units(product)}
@@ -766,7 +766,7 @@ function ProductDetails({
           </View>
         </View>
         {value && (
-          <Text style={[s.body, dir]}>
+          <Text style={[s.body, local.heroText, dir]}>
             {reports.value +
               "  " +
               (value.valueMinor === null
@@ -775,7 +775,7 @@ function ProductDetails({
           </Text>
         )}
         {!!(product.sku || product.category) && (
-          <Text style={[s.hint, dir]}>
+          <Text style={[s.hint, local.heroMetadata, dir]}>
             {[product.sku, product.category].filter(Boolean).join(" · ")}
           </Text>
         )}
@@ -1473,15 +1473,16 @@ const local = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  card: {
+  hero: {
     borderWidth: 1,
-    borderColor: colors.borderBalanceGlass,
     borderRadius: radius.lg,
     overflow: "hidden",
-    backgroundColor: colors.bgBalanceGlass,
-    padding: space.sm,
+    padding: space.lg,
+    gap: space.xs,
   },
-  hero: { padding: space.lg, gap: space.xs },
+  heroText: { color: colors.textInverted },
+  heroMetadata: { color: "#D4D4D4" },
+  heroShortage: { color: "#FF8580" },
   vertical: { flexDirection: "column" },
   wide: { justifyContent: "space-between", gap: space.md },
   filterBar: { gap: 2, backgroundColor: colors.bgMuted, borderRadius: radius.md, padding: 3 },

@@ -19,8 +19,10 @@ import {
 } from "../bill-book";
 import { billBookCopy } from "../bill-book-copy";
 import { ltrIsolate } from "../bidi";
+import { colors } from "../colors";
 import { inventoryCopy, inventoryPreviewCopy } from "../inventory-copy";
 import { inventoryView, type Product } from "../inventory-model";
+import { goldPrimary, standardPrimary } from "../primary-theme";
 import { transactionCopy } from "../transaction-copy";
 import { transactionDay, transactionTime } from "../transaction-view";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
@@ -1390,6 +1392,7 @@ async function inventoryNavigationTest() {
       useRouter: () => ({ push: (path: any) => routes.push(path) }),
     },
     "../lib/pro": { usePro: () => gold },
+    "../lib/primary-theme": { usePrimary: () => (gold.active ? goldPrimary : standardPrimary) },
     "../lib/inventory": {
       useInventory: () => {
         reads++;
@@ -1431,7 +1434,6 @@ async function inventoryNavigationTest() {
       FormField: "FormField",
       ProtectedModal: "ProtectedModal",
       SheetSurface: "SheetSurface",
-      BalanceCardGlass: "BalanceCardGlass",
     }),
   };
   const expand = (node: any): any => {
@@ -1552,6 +1554,12 @@ async function inventoryNavigationTest() {
   free.list(0).renderItem({ item: sample }).props.onPress();
   free.render();
   assert.equal(free.find("ScreenHeader")!.title, sample.name);
+  const stockCard = (header: unknown) =>
+    nodes(header).find((n) => n.props.testID === "product-stock-card")!;
+  assert.equal(
+    flattenStyle(stockCard(free.list(1).ListHeaderComponent).props.style).backgroundColor,
+    standardPrimary.color,
+  );
   assert.equal(free.find("ProtectedModal")!.sheet, "dismissible");
   free.find("ProtectedModal")!.onRequestClose();
   free.render();
@@ -1691,6 +1699,10 @@ async function inventoryNavigationTest() {
   render();
   list(0).renderItem({ item: product }).props.onPress();
   render();
+  const liveCard = stockCard(list(1).ListHeaderComponent);
+  assert.equal(flattenStyle(liveCard.props.style).backgroundColor, goldPrimary.color);
+  const stockLabel = nodes(liveCard).find((n) => n.props.children === copy.onHand)!;
+  assert.equal(flattenStyle(stockLabel.props.style).color, colors.textInverted);
   assert.equal(find("ProtectedModal")!.sheet, "dismissible");
   assert.equal(list(1).onRefresh, undefined, "The detail list cannot intercept a downward drag");
   assert.equal(list(1).refreshing, undefined);
