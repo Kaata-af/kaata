@@ -8,7 +8,7 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 // require a reachable, truthful privacy policy URL once any personal data is
 // collected — this page is that URL (kaata.af/privacy) and must stay accurate to
 // what the app actually does. When you change a data flow, change this page.
-const UPDATED = "18 December 2026";
+const UPDATED = "20 December 2026";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -130,6 +130,14 @@ export function Privacy() {
               <strong>names, phone numbers, debt amounts, and notes</strong>, stored in transit over
               HTTPS and at rest on our database. It is not additionally encrypted with a key only
               you hold.
+            </li>
+            <li>
+              If you use <strong>Inventory</strong>, Kaata syncs product names, codes, categories,
+              units, selling prices, purchase costs, stock levels and adjustment notes across your
+              devices. We store the product photos you upload, and your phone can cache copies for
+              offline viewing. The owner and members of your kaata with Inventory access can view
+              the catalog, stock levels and product photos. Access to individual sales and purchases
+              depends on separate permissions.
             </li>
           </ul>
           <p>

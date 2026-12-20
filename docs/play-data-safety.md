@@ -1,13 +1,13 @@
 # Google Play — Data Safety answers (Kaata)
 
 Original audit: app **0.8.6 / versionCode 19**, with shared-account and notification
-implementation updates on **2 October 2026**. Original audit ran against
-`apps/mobile` + `apps/backend`, multi-agent code audit). If a data flow changes,
-update this and the Play form together. Source of truth is the code, not this file.
+implementation updates on **2 October 2026**. The audit covered `apps/mobile`
+and `apps/backend`. When data flows change, use the code to update this document
+and the Play form together.
 
-**Play Console update — 11 October 2026, 2.1.1 / versionCode 50:** the answers below
-match the form saved for review. The changes are ready in Publishing overview;
-saving the form does not mean Google has approved it.
+**Previous form — 11 October 2026, 2.1.1 / versionCode 50.** The table in §2
+records the answers saved for review at that time. The separate **3.0.0 /
+versionCode 107** checklist records proposed changes for Play Console.
 
 **Collection channels**
 
@@ -47,8 +47,8 @@ saving the form does not mean Google has approved it.
    never accepts, rejects, cancels or settles entries. This is a product retention
    design, not a legal conclusion that all such data may be kept indefinitely.
 
-5. **Home banner reporting** (added 15 December 2026 for the next mobile release).
-   Updated apps automatically send impressions and successful link openings to
+5. **Home banner reporting** (added 15 December 2026). Updated apps automatically
+   send impressions, video starts and completions, and successful link openings to
    `POST /v1/sponsor-events`, including in Ninja mode. Reports contain the banner
    ID, event time, event kind, a random event UUID and a separate random viewer
    UUID for this installation. The server stores the viewer hash and removes
@@ -58,12 +58,21 @@ saving the form does not mean Google has approved it.
 
 6. **Home ad selection** (18 December 2026). Updated apps request ads using
    the signed-in session or a guest installation ID and the app language.
-   Kaata uses existing check-in counts, activity days, installation age,
-   membership and operator choices to decide which ads to return. Ledger
-   contents and customer details are excluded. This is separate from the
-   reporting ID above. Before release, review advertising and personalization
-   purposes for identifiers and app activity in both stores. The table below
-   records previous console answers and has not been updated in the stores.
+   Kaata uses existing tally counts from check-ins, activity days, installation
+   age, Gold status and account-level banner rules to decide which ads to
+   return. The selector reads usage summaries and account eligibility. It uses
+   the installation ID from check-in, while reporting uses the separate viewer
+   ID above.
+
+7. **Inventory and attachments** (3.0.0). Signed-in inventory sync includes
+   product details, prices, costs, quantities, stock adjustments and purchase and
+   sale records. Users can optionally upload product photos or attach photos,
+   voice recordings and PDFs to tallies and sales bills. Kaata keeps these files
+   in private storage with metadata linking each file to its uploader and record.
+   It checks the viewer's access to that record on download. When a user includes
+   attachments in a bill link, anyone with that link can access permanent copies
+   of the selected tally photos and voice notes. [Tally attachments](tally-attachments.md),
+   [private media storage](media-object-store.md).
 
 So a user who never signs in **still transmits** their own name/phone/shop (check-in),
 crash+IP telemetry, and — if they use the share — a customer's ledger. **We collect
@@ -156,7 +165,8 @@ the old assertion that no messaging provider exists no longer describes 2.0.
 - [ ] Other financial info — **✅ Yes** (the ledger debt/credit **amounts** — Google's
       definition of "Other financial info" literally names _"debts"_. Sent via sync
       **and** via the WhatsApp share.)
-- User payment info — No (no cards/bank instruments) · Purchase history — No · Credit score — No
+- Purchase history — Review synced purchase and sale records in the 3.0.0 checklist.
+- User payment info — No (no cards/bank instruments) · Credit score — No
 
 ### Contacts — **✅ Yes** (declare defensively)
 
@@ -172,8 +182,8 @@ Google's definitions exclude purely on-device processing. (Verified:
 
 ### App activity
 
-- [ ] App interactions — **✅ Yes** (usage counters and, on updated apps, banner impressions and link opens)
-- [ ] Other user-generated content — **✅ Yes** (transaction **notes**, shop/vault name)
+- [ ] App interactions — **✅ Yes** (usage counters, banner impressions, video starts and completions, link opens)
+- [ ] Other user-generated content — **✅ Yes** (transaction notes, shop/vault name, product details and stock adjustment notes)
 - In-app search history — No · Installed apps — No · Other actions — No (folds into App interactions)
 
 ### App info and performance
@@ -199,21 +209,28 @@ the check-in self-profile and crash reports, and a claimed web visit's IP. Accou
 deletion retires the `installs` row (self-profile cleared, crash reports deleted) but
 keeps it, with its usage history and the deleted account's UUID as a deletion receipt.
 
+### Photos, audio and files — 3.0.0
+
+These selections cover files users upload to Kaata's servers. The earlier
+assessment covered the Google profile-picture URL.
+
+- [ ] Photos and videos → **Photos** (products, tallies and sales bills)
+- [ ] Audio files → **Voice or sound recordings** (voice notes)
+- [ ] Files and docs → **Files and docs** (PDF attachments)
+
 ### Select **No** for all of these
 
 Health & fitness · Messages (the WhatsApp reminder is composed by the user and handed to
-WhatsApp — the app doesn't read messages) · Photos & videos · Audio · Files & docs ·
+WhatsApp — the app doesn't read messages) · Videos · Music files · Other audio files ·
 Calendar · Web browsing history.
-
-> **Judgment call — Photos:** signing in returns a Google **profile-picture URL**
-> (`picture_url`). It's an OAuth avatar URL, not photo-library access, so **No** is the
-> standard, defensible answer.
 
 ---
 
 ## 2. Per-type follow-up answers
 
-For **every** selected type, the saved form answers are **Collected = Yes · Processed
+### Previous form
+
+For **every** type in the table below, the saved answers were **Collected = Yes · Processed
 ephemerally = No · Shared = No**. The off-device records described above are stored;
 the retained defensive Contacts declaration is explained separately in §1.
 Encrypted in transit: **Yes** (see §3).
@@ -234,8 +251,8 @@ No data sold; no ad/analytics SDKs.
 
 | Data type                                                      | Purpose(s) saved in Play Console                                                 | Collection is…                                                                   |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Device or other IDs (`install_id`, IP, banner reporting ID)     | App functionality, Analytics, Fraud prevention, security and compliance          | **Required** (automatic)                                                         |
-| App activity → App interactions (usage counters, banner events) | Analytics                                                                        | **Required** (automatic)                                                         |
+| Device or other IDs (`install_id`, IP)                         | App functionality, Analytics, Fraud prevention, security and compliance          | **Required** (automatic)                                                         |
+| App activity → App interactions (usage counters)               | Analytics                                                                        | **Required** (automatic)                                                         |
 | App info & performance → Diagnostics                           | App functionality, Analytics                                                     | **Required** (automatic)                                                         |
 | App info & performance → Crash logs                            | Analytics                                                                        | **Required** (automatic)                                                         |
 | Personal info → **Name**                                       | App functionality, Analytics, Account management, Developer communications       | **Required** (own name via check-in — no opt-out)                                |
@@ -253,6 +270,34 @@ The UGC type is **Required** because `shop_name` is sent automatically; transact
 notes leave only through optional sync or sharing. Developer communications for
 Name/Phone covers the disclosed feedback outreach. Security purposes cover sign-in,
 session protection and the HMAC-keyed address/client/account throttle records.
+
+### 3.0.0 checks before publishing
+
+On 20 December 2026, the public Data safety page did not list the three upload
+types or advertising purposes. The app listing did not display the **Contains
+ads** label. Check pending drafts separately in Play Console.
+[Published Data safety disclosures](https://play.google.com/store/apps/datasafety?id=af.kaata.app&hl=en&gl=US),
+[published app listing](https://play.google.com/store/apps/details?id=af.kaata.app&hl=en&gl=US).
+
+- [ ] For **Photos**, **Voice or sound recordings** and **Files and docs**, select
+      **Collected**, **Optional**, **App functionality** and **No** for ephemeral
+      processing. For **Shared**, verify that Cloudflare R2 processes media on
+      Kaata's behalf and that the bill review gives senders a clear choice about
+      including photos and voice notes. Check these flows against
+      [Google’s sharing exceptions](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en).
+- [ ] Check **App functionality** for product details and stock adjustment notes
+      under **Other user-generated content** and for prices and costs under
+      **Other financial info**. Review synced stock purchases and sales bills
+      under **Purchase history**. Google's definition includes user transactions.
+      [Google’s data type definitions](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en).
+- [ ] Add **Advertising or marketing** for **User IDs** (account selection),
+      **Device or other IDs** (installation and separate reporting IDs) and
+      **App interactions** (eligibility and banner measurement). Review whether
+      account-specific choices also require **Personalization**.
+      [Google’s data purposes](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en).
+- [ ] Set the separate **Contains ads** declaration to **Yes** under App content →
+      Ads for the third-party sponsor banners Kaata serves directly.
+      [Google’s ads declaration](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en).
 
 ---
 
