@@ -35,6 +35,7 @@ import {
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CountryPickerSheet } from "../components/CountryPickerSheet";
+import { EntryActionLabelSetting } from "../components/EntryActionLabelSetting";
 import { OptionSheet } from "../components/OptionSheet";
 import { AppLockSetting } from "../components/AppLockSetting";
 import { ScreenLoading } from "../components/ScreenLoading";
@@ -593,6 +594,7 @@ export default function AccountScreen() {
               isRTL={isRTL}
             />
           ) : null}
+          <EntryActionLabelSetting isRTL={isRTL} />
           <NavRow
             icon="flag-outline"
             label={t("preferences.country.label")}

@@ -69,6 +69,7 @@
     "selftest:notification-navigation": "tsx lib/__dev__/notification-navigation-selftest.ts",
     "selftest:auth-redirect": "tsx lib/__dev__/auth-redirect-selftest.ts",
     "selftest:tally-ui": "tsx lib/__dev__/tally-ui-selftest.ts",
+    "selftest:entry-action-labels": "tsx lib/__dev__/entry-action-labels-selftest.ts && tsx lib/__dev__/entry-action-label-setting-selftest.ts",
     "selftest:tally-capture": "tsx lib/__dev__/tally-media-capture-selftest.ts && tsx lib/__dev__/photo-viewer-selftest.ts",
     "selftest:product-photos": "tsx lib/__dev__/product-photos-selftest.ts",
     "selftest:tally-media": "tsx lib/__dev__/tally-media-selftest.ts && tsx lib/__dev__/bill-media-selftest.ts",

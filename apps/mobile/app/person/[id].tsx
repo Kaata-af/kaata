@@ -121,6 +121,7 @@ import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/di
 import { fonts } from "../../lib/fonts";
 import { formatAmount, formatDate } from "../../lib/format";
 import { sumAmounts } from "../../lib/money";
+import { getEntryActionLabels, useEntryActionPreset } from "../../lib/entry-action-labels";
 import { entryRecordedAt } from "../../lib/entry-date";
 import { getReducedMotion } from "../../lib/reduced-motion";
 import { getLocale, resolveShareLang, t, type LocaleCode } from "../../lib/i18n";
@@ -716,6 +717,7 @@ export default function PersonDetailScreen() {
   // this screen and all its descendants, so strings via t() refresh too.
   const isRTL = useIsRTL();
   const locale = getLocale();
+  const entryActionLabels = getEntryActionLabels(useEntryActionPreset());
   // Repaints the settled-chapter lines when the calendar OR the language
   // changes — the latter matters even at a fixed calendar, because language
   // picks the script ("5 Aug 2026" vs "۵ اگست ۲۰۲۶").
@@ -4638,7 +4640,7 @@ export default function PersonDetailScreen() {
                     <EntryActionPair
                       rtl={isRTL}
                       incoming={{
-                        label: t("person.action.iReceived"),
+                        label: entryActionLabels.incoming,
                         onPress: () =>
                           router.push({
                             pathname: "/entry/new",
@@ -4646,7 +4648,7 @@ export default function PersonDetailScreen() {
                           }),
                       }}
                       outgoing={{
-                        label: t("person.action.iGave"),
+                        label: entryActionLabels.outgoing,
                         onPress: () =>
                           router.push({
                             pathname: "/entry/new",

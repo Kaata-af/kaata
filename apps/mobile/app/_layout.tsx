@@ -105,6 +105,7 @@ import {
 import { configureGoogleSignIn, InstallRetiredError } from "../lib/auth";
 import { initCalendarFromPref } from "../lib/calendar";
 import { initCurrencyFromPref } from "../lib/currency";
+import { initEntryActionPreset } from "../lib/entry-action-labels";
 import { initDefaultCountryFromPref } from "../lib/phone";
 import { fonts, monoLineHeight, useAppFontsWithError } from "../lib/fonts";
 import {
@@ -522,6 +523,7 @@ function RootLayoutContent() {
           initLocaleFromPref(),
           initCurrencyFromPref(),
           initDefaultCountryFromPref(),
+          initEntryActionPreset(),
           // Must land before first render like the rest: a date that paints
           // Gregorian and then flips to Solar Hijri a frame later is the
           // exact "did my ledger change?" flicker this audience reads as

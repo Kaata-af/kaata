@@ -27,6 +27,7 @@ import {
   onLimitedAccessChanged,
 } from "../../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
+import { getEntryActionLabels, useEntryActionPreset } from "../../lib/entry-action-labels";
 import { isMetal } from "../../lib/receipt-method";
 import { usePro } from "../../lib/pro";
 import { proCopy } from "../../lib/pro-copy";
@@ -86,6 +87,7 @@ function Workspace({ id }: { id: string }) {
   const gold = usePro();
   const rtl = useIsRTL();
   const dir = textDir(rtl);
+  const entryActionLabels = getEntryActionLabels(useEntryActionPreset());
   const [book, setBook] = useState<LimitedBookView | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -373,8 +375,10 @@ function Workspace({ id }: { id: string }) {
                       size={18}
                       color={value === "debt" ? colors.payText : colors.collectText}
                     />
-                    <Text style={[s.label, value === "debt" ? s.redText : s.greenText]}>
-                      {direction(value)}
+                    <Text
+                      style={[s.label, s.choiceLabel, value === "debt" ? s.redText : s.greenText]}
+                    >
+                      {value === "debt" ? entryActionLabels.outgoing : entryActionLabels.incoming}
                     </Text>
                   </Pressable>
                 ))}
@@ -569,6 +573,7 @@ const s = StyleSheet.create({
   hint: { ...typography.bodySm, color: colors.textSubtle },
   text: { ...typography.body, color: colors.textDefault },
   label: { ...typography.labelBold, color: colors.textEmphasis },
+  choiceLabel: { flexShrink: 1, textAlign: "center" },
   green: { backgroundColor: colors.collectBg },
   greenText: { color: colors.collectText },
   red: { backgroundColor: colors.payBg },

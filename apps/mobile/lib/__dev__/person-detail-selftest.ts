@@ -19,6 +19,7 @@ import { toJalali, toQamari } from "../jalali";
 import { afterSharedSettlement, sharedHistory, visibleTally } from "../tabs/chapters";
 import { sumAmounts } from "../money";
 import * as money from "../money";
+import type { EntryActionPreset } from "../entry-action-labels";
 import { entryRecordedAt } from "../entry-date";
 import { tallyScrollTarget } from "../tally-viewport";
 import { compareTallyReviews } from "../tally-review-feedback";
@@ -204,6 +205,8 @@ let accountId = "account",
   vaultId = "vault";
 let balanceLabelLocale: "en" | "fa" | "ps" | null = null;
 const tabLinksById = new Map<string, any>();
+const alternateEntryLabels = { incoming: "Incoming tally", outgoing: "Outgoing tally" };
+let entryActionPreset: EntryActionPreset = "default";
 let tabLinkReadGate: Promise<any> | null = null;
 const sharedActions: Array<{ name: string; link: any; entryId: string }> = [];
 const removalCalls: Array<{
@@ -572,6 +575,13 @@ const mocks: Record<string, any> = {
     formatDate: () => "fixture date",
   },
   "../../lib/money": { sumAmounts },
+  "../../lib/entry-action-labels": {
+    useEntryActionPreset: () => entryActionPreset,
+    getEntryActionLabels: (preset: EntryActionPreset) =>
+      preset === "default"
+        ? { incoming: "person.action.iReceived", outgoing: "person.action.iGave" }
+        : alternateEntryLabels,
+  },
   "../../lib/i18n": {
     getLocale: () => balanceLabelLocale ?? (rtl ? "fa" : "en"),
     resolveShareLang: (value: string) => value,
@@ -888,6 +898,7 @@ const tally = (
   tab,
 });
 function fixture(shared = false) {
+  entryActionPreset = "default";
   staffNote = null;
   timelineNotes = [];
   openedNoteComposer = 0;
@@ -5777,6 +5788,31 @@ async function main() {
   await notificationReminderFlowTests();
   await billLinkPreferenceTests();
   await whatsappEditorTests();
+  fixture();
+  await flush();
+  const tallyButton = (label: string) =>
+    nodes(tree).find((node) => node.type === "Pressable" && words(node) === label);
+  assert.ok(tallyButton("person.action.iReceived") && tallyButton("person.action.iGave"));
+  entryActionPreset = "formal";
+  dirty = true;
+  await flush();
+  for (const [label, arrow, type] of [
+    [alternateEntryLabels.incoming, "arrow-down-outline", "payment"],
+    [alternateEntryLabels.outgoing, "arrow-up-outline", "debt"],
+  ]) {
+    const button = tallyButton(label)!;
+    assert.equal(nodes(button).find((node) => node.type === "Icon")?.props.name, arrow);
+    button.props.onPress();
+    assert.deepEqual(routes.at(-1), {
+      pathname: "/entry/new",
+      params: { personId: person.id, type },
+    });
+  }
+  entryActionPreset = "default";
+  dirty = true;
+  await flush();
+  assert.ok(tallyButton("person.action.iReceived") && tallyButton("person.action.iGave"));
+  console.log("PASS tally wording changes the mounted buttons and preserves their directions");
   for (const p of ["android", "ios"])
     for (const r of [false, true]) {
       platform = p;

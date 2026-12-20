@@ -11,6 +11,7 @@ import { useSheetDrag } from "../lib/use-sheet-drag";
 // hairline dividers, 220ms exit defer, numeric maxHeight cap).
 
 import { Ionicons } from "@expo/vector-icons";
+import type { ReactNode } from "react";
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
@@ -44,6 +45,7 @@ export function OptionSheet(props: {
   title: string;
   description?: string;
   options: ReadonlyArray<OptionSheetItem>;
+  footer?: ReactNode;
   selected: string;
   onSelect: (key: string) => void;
   onDismiss: () => void;
@@ -120,6 +122,7 @@ export function OptionSheet(props: {
                   </Pressable>
                 );
               })}
+              {props.footer}
             </ScrollView>
           </View>
         </SheetSurface>

@@ -4380,6 +4380,7 @@ const accountMocks = {
   "../lib/db-tx": { getAccountIdSync: () => accountBinding.accountId },
   "../components/ConfirmDialog": { ConfirmDialog: "Dialog" },
   "../components/CountryPickerSheet": { CountryPickerSheet: "CountryPicker" },
+  "../components/EntryActionLabelSetting": { EntryActionLabelSetting: "EntryActionLabelSetting" },
   "../components/OptionSheet": { OptionSheet: "OptionSheet" },
   "../components/AppLockSetting": { AppLockSetting: "AppLockSetting" },
   "../components/ScreenLoading": { ScreenLoading: "ScreenLoading" },
@@ -4811,6 +4812,7 @@ componentTest("account: global notifications have one home in Profile settings",
         "The removed animation preference is not offered in either session state",
       );
       assert.ok(tree.some((node) => node.type === "AppLockSetting"));
+      assert.ok(tree.some((node) => node.type === "EntryActionLabelSetting"));
       assert.deepEqual(accountRoutes, [], "Reading account preferences does not redirect");
     }
 });
