@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { BACKEND_URL } from "../env";
 import { createWebAppleFlow } from "./web-apple";
 import { createWebAuthNonce, type WebSession, WebApiError } from "./web-auth";
+import { WEB_ROUTES, webAuthPath } from "./web-routes";
 
 const START = `${BACKEND_URL}/v1/auth/apple/browser/start`;
 const PENDING = "kaata_web_apple_pending_v1";
@@ -112,6 +113,44 @@ test("Apple requests the initiating www origin and consumes its same-tab pending
   if (result.status !== "ready") return assert.fail("same-origin return should be ready");
   await result.complete();
   assert.equal(f.calls.length, 1);
+});
+
+test("Apple resumes Gold after a full-page callback using the validated pending attempt", async () => {
+  const f = fixture();
+  f.setURL(`https://kaata.af${webAuthPath(WEB_ROUTES.emailSignin, WEB_ROUTES.subscription)}`);
+  f.flow.start(START);
+  assert.equal(JSON.parse(f.storage.get(PENDING)!).returnTo, WEB_ROUTES.subscription);
+  assert.equal(new URL(f.navigations[0]).searchParams.has("next"), false);
+  f.reload();
+  f.callback();
+  const result = f.flow.consume();
+  if (result.status !== "ready") return assert.fail("return should be ready");
+  assert.equal(result.returnTo, WEB_ROUTES.subscription);
+  assert.equal(f.storage.has(PENDING), false);
+  assert.strictEqual(await result.complete(), account);
+});
+
+test("Apple keeps the Gold choice on cancellation and discards any unapproved stored destination", () => {
+  const cancelled = fixture();
+  cancelled.setURL(`https://kaata.af${webAuthPath(WEB_ROUTES.signin, WEB_ROUTES.subscription)}`);
+  cancelled.flow.start(START);
+  const state = JSON.parse(cancelled.storage.get(PENDING)!).state;
+  cancelled.reload();
+  cancelled.callback({ kaata_apple: "1", state, error: "user_cancelled_authorize" }, false);
+  assert.deepEqual(cancelled.flow.consume(), {
+    status: "cancelled",
+    returnTo: WEB_ROUTES.subscription,
+  });
+
+  const tampered = fixture();
+  tampered.flow.start(START);
+  const pending = JSON.parse(tampered.storage.get(PENDING)!);
+  tampered.storage.set(PENDING, JSON.stringify({ ...pending, returnTo: "//example.invalid" }));
+  tampered.reload();
+  tampered.callback();
+  const result = tampered.flow.consume();
+  if (result.status !== "ready") return assert.fail("return should be ready");
+  assert.equal(result.returnTo, undefined);
 });
 
 test("Apple allows local development return origins but rejects insecure non-local origins", () => {

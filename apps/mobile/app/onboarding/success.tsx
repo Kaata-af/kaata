@@ -10,11 +10,17 @@ import {
   onboardingStyles,
 } from "../../components/Onboarding";
 import { PersonalBackupSetup } from "../../components/PersonalBackupSetup";
+import { applyForCurrentSession, captureCurrentSession } from "../../lib/auth";
 import { colors } from "../../lib/colors";
 import { getAppMeta, getLocalSelf, setAppMeta } from "../../lib/db";
 import { getAccountIdSync } from "../../lib/db-tx";
 import { rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { t } from "../../lib/i18n";
+import {
+  hasGoldSignInReturn,
+  takeGoldSignInReturn,
+  type SignInReturnTarget,
+} from "../../lib/sign-in-destination";
 import { icon, radius, space, typography } from "../../lib/tokens";
 
 // The previous step has already committed the first kaata
@@ -100,11 +106,25 @@ export default function OnboardingSuccessScreen() {
       // Opening the new kaata must still work if backup setup is unavailable.
     }
     if (!mounted.current) return;
+    let goldTarget: SignInReturnTarget | undefined;
+    if (accountId && (await hasGoldSignInReturn(getAppMeta, accountId))) {
+      try {
+        const session = await captureCurrentSession();
+        if (mounted.current && session.jwt && session.accountId === accountId) {
+          goldTarget = await applyForCurrentSession(session, () =>
+            takeGoldSignInReturn(getAppMeta, setAppMeta, accountId),
+          );
+        }
+      } catch {
+        // A stale session or unavailable marker must not block setup completion.
+      }
+    }
+    if (!mounted.current) return;
     if (pendingTab) {
       router.replace({ pathname: "/t/[token]", params: { token: pendingTab } });
       return;
     }
-    router.replace("/");
+    router.replace(accountId === getAccountIdSync() ? (goldTarget ?? "/") : "/");
   }
 
   return (

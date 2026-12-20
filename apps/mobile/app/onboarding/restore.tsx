@@ -34,6 +34,7 @@ import { RestoreSessionExpiredError, RestoreTimeoutError } from "../../lib/resto
 import {
   parseProfileSignInAccountId,
   pendingSignInDestination,
+  takeGoldSignInReturn,
 } from "../../lib/sign-in-destination";
 import { icon, typography } from "../../lib/tokens";
 import { listVaults } from "../../lib/vault-api";
@@ -110,11 +111,18 @@ export default function OnboardingRestoreScreen() {
         await setAppMeta("onboarding_restore_account", "");
     }
     if (!mounted.current || !focused.current) return;
+    const goldTarget =
+      restored || pending
+        ? await takeGoldSignInReturn(getAppMeta, setAppMeta, accountId).catch(() => undefined)
+        : undefined;
+    if (!mounted.current || !focused.current) return;
     if (pending) {
       if (pending.consume) await setAppMeta(pending.consume, "");
       router.replace(pending.route);
     } else if (restored && profileTarget) {
       router.dismissTo({ pathname: "/people/[accountId]", params: { accountId: profileTarget } });
+    } else if (goldTarget) {
+      router.dismissTo(goldTarget);
     } else {
       router.replace(restored ? "/" : "/onboarding/profile");
     }

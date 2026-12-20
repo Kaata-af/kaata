@@ -38,6 +38,7 @@ import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
+import type { SignInReturnTarget } from "../lib/sign-in-destination";
 import { TOUCH_MIN } from "../lib/tokens";
 import { FormField, LTR_INPUT } from "./FormField";
 import { GoogleGIcon } from "./GoogleGIcon";
@@ -88,6 +89,7 @@ export type EmailAuthFlowProps = {
   entry: "signin" | "signup";
   /** A code step to reopen (lib/auth readEmailFlowPending), or null. */
   resume?: EmailFlowPending | null;
+  returnTo?: SignInReturnTarget;
   isRTL: boolean;
   /** Any sign-in on the screen is running: every control holds still. */
   busy: boolean;
@@ -353,7 +355,7 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
     if (badPassword) next.newPassword = badPassword;
     if (refuse(next)) return;
     await attempt("submit", async () => {
-      const sent = await emailSignUpStart(address, getLocale());
+      const sent = await emailSignUpStart(address, getLocale(), props.returnTo);
       setEmail(address);
       setCode("");
       setAskPassword(false);
@@ -387,7 +389,7 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
     const badEmail = emailError(address);
     if (refuse(badEmail ? { email: badEmail } : {})) return;
     await attempt("submit", async () => {
-      const sent = await emailResetStart(address, getLocale());
+      const sent = await emailResetStart(address, getLocale(), props.returnTo);
       setEmail(address);
       setCode("");
       setNewPassword("");
@@ -420,8 +422,8 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
     const reset = step === "reset";
     await attempt("resend", async () => {
       const sent = reset
-        ? await emailResetStart(email, getLocale())
-        : await emailSignUpStart(email, getLocale());
+        ? await emailResetStart(email, getLocale(), props.returnTo)
+        : await emailSignUpStart(email, getLocale(), props.returnTo);
       startCountdown(sent.resendAfterS);
       setInfo(t("auth.email.code.resent"));
     });

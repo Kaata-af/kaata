@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useI18n } from "../../lib/i18n";
@@ -13,7 +13,7 @@ import {
   WebApiError,
   type WebSession,
 } from "../../lib/web-auth";
-import { WEB_ROUTES } from "../../lib/web-routes";
+import { WEB_ROUTES, getWebAuthReturn, webAuthPath } from "../../lib/web-routes";
 import {
   newWebPasswordProblem,
   normalizeWebEmailAddress as emailAddress,
@@ -71,6 +71,8 @@ export function EmailAuth({
 }) {
   const { lang } = useI18n();
   const c = emailAuthCopy[lang];
+  const { search } = useLocation();
+  const providerSignIn = webAuthPath(WEB_ROUTES.signin, getWebAuthReturn(search));
   const navigate = useNavigate();
   const [initial] = useState(readPending);
   const [history, setHistory] = useState<Step[]>(
@@ -152,13 +154,13 @@ export function EmailAuth({
     setPassword("");
     setVisiblePassword(false);
     if (history.length > 1) setHistory((value) => value.slice(0, -1));
-    else navigate(WEB_ROUTES.signin);
+    else navigate(providerSignIn);
   }
   function providers() {
     if (isSignInBusy()) return;
     clearWebEmailAuthPending();
     cancelPendingWebSignIn();
-    navigate(WEB_ROUTES.signin);
+    navigate(providerSignIn);
   }
   function signInInstead() {
     if (isSignInBusy()) return;

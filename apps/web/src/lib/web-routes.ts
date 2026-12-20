@@ -5,6 +5,23 @@ export const WEB_ROUTES = {
   emailSignin: "/app/sign-in/email",
 } as const;
 
+export type WebAuthReturn = typeof WEB_ROUTES.subscription;
+type WebAuthPath = typeof WEB_ROUTES.signin | typeof WEB_ROUTES.emailSignin;
+
+export function normalizeWebAuthReturn(value: unknown): WebAuthReturn | undefined {
+  return value === WEB_ROUTES.subscription ? value : undefined;
+}
+
+export function getWebAuthReturn(search: string): WebAuthReturn | undefined {
+  const values = new URLSearchParams(search).getAll("next");
+  return values.length === 1 ? normalizeWebAuthReturn(values[0]) : undefined;
+}
+
+export function webAuthPath(path: WebAuthPath, returnTo?: WebAuthReturn): string {
+  const next = normalizeWebAuthReturn(returnTo);
+  return next ? `${path}?${new URLSearchParams({ next })}` : path;
+}
+
 export function isWebAuthPath(pathname: string): boolean {
   const path = pathname.replace(/\/$/, "");
   return path === WEB_ROUTES.signin || path === WEB_ROUTES.emailSignin;

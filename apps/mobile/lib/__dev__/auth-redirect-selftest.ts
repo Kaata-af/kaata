@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import ts from "typescript";
 import { standardPrimary } from "../primary-theme";
 import type { RecoveryResult } from "../recovery";
+import { hasGoldSignInReturn } from "../sign-in-destination";
 import { compileUI, flattenStyle, mockLoadingComponent } from "./ui-fixture";
 
 let slots: any[] = [],
@@ -104,7 +105,7 @@ const mocks: Record<string, any> = {
   },
   "../../lib/sync/reconcile": { reconcileVaultRegistrations: async () => {} },
   "../../lib/auth": {
-    captureCurrentSession: async () => ({}),
+    captureCurrentSession: async () => ({ accountId: meta.get("account_id"), jwt: "session" }),
     applyForCurrentSession: async (_session: unknown, run: () => Promise<void>) => run(),
     isGoogleSignInAvailable: () => googleAvailable,
     isAppleSignInAvailable: () => appleAvailable,
@@ -185,14 +186,14 @@ new Function(
 function nodes(n: any): any[] {
   return Array.isArray(n) ? n.flatMap(nodes) : n?.props ? [n, ...nodes(n.props.children)] : [];
 }
-function render(redirected = true, emailRoute = false, profileAccountId?: string) {
+function render(redirected = true, emailRoute = false, profileAccountId?: string, returnTo?: string) {
   cursor = 0;
-  return out.AuthScreen({ redirected, emailRoute, profileAccountId });
+  return out.AuthScreen({ redirected, emailRoute, profileAccountId, returnTo });
 }
-async function renderEmail(redirected: boolean, profileAccountId?: string) {
-  render(redirected, true, profileAccountId);
+async function renderEmail(redirected: boolean, profileAccountId?: string, returnTo?: string) {
+  render(redirected, true, profileAccountId, returnTo);
   await Promise.resolve();
-  return render(redirected, true, profileAccountId);
+  return render(redirected, true, profileAccountId, returnTo);
 }
 function reset() {
   slots = [];
@@ -342,8 +343,8 @@ function settingsSignIn() {
     "PASS: one settings Sign in row in EN/FA on Android/iOS, single push to provider page",
   );
 }
-async function signIn(profileAccountId?: string, provider = "google") {
-  const tree = render(true, false, profileAccountId);
+async function signIn(profileAccountId?: string, provider = "google", returnTo?: string) {
+  const tree = render(true, false, profileAccountId, returnTo);
   await nodes(tree)
     .find((n) => n.props.accessibilityLabel === `onboardingMode.${provider}.title`)
     .props.onPress();
@@ -482,6 +483,7 @@ async function main() {
       "auth/email",
       "person/[id]",
       "people/[accountId]",
+      "pro",
     ],
     routeParamList: {},
     routeGetIdList: {},
@@ -525,6 +527,7 @@ async function main() {
   let wrapperState: any;
   let wrapperRedirected = "1";
   let wrapperProfileAccountId: string | undefined;
+  let wrapperReturnTo: string | undefined;
   const emailRouteModule: any = {};
   new Function(
     "require",
@@ -545,6 +548,7 @@ async function main() {
         useLocalSearchParams: () => ({
           redirected: wrapperRedirected,
           profileAccountId: wrapperProfileAccountId,
+          returnTo: wrapperReturnTo,
         }),
         // The real hook returns expo-router's outer slot navigator, whose only
         // route is "__root" with the root Stack nested inside it. Faking the
@@ -614,6 +618,41 @@ async function main() {
       wrapperState = stackRouter.getStateForAction(wrapperState, { type: "GO_BACK" }, stackOptions);
       assert.equal(wrapperState.routes[wrapperState.index].name, provider);
     }
+  }
+  reset();
+  wrapperRedirected = "1";
+  wrapperReturnTo = "/pro";
+  wrapperState = stackRouter.getStateForAction(
+    stackRouter.getInitialState(stackOptions),
+    { type: "PUSH", payload: { name: "auth/email" } },
+    stackOptions,
+  );
+  assert.equal(emailRouteModule.default().props.returnTo, "/pro");
+  const goldProvider = { pathname: "/sign-in", params: { returnTo: "/pro" } };
+  assert.deepEqual(routes, [
+    goldProvider,
+    { pathname: "/auth/email", params: { redirected: "1", returnTo: "/pro" } },
+  ]);
+  wrapperReturnTo = undefined;
+  for (const openedFromGold of [true, false]) {
+    reset();
+    const actions = nodes(await renderEmail(true, undefined, "/pro"))
+      .find((n) => n.type === "EmailAuthFlow");
+    await actions.props.onSignedIn({});
+    assert.deepEqual(routes, [{ dismissTo: goldProvider }, { dismissTo: "/pro" }]);
+    let state = stackRouter.getInitialState(stackOptions);
+    for (const name of [...(openedFromGold ? ["pro"] : []), "sign-in", "auth/email"]) {
+      state = stackRouter.getStateForAction(state, { type: "PUSH", payload: { name } }, stackOptions);
+    }
+    for (const { dismissTo } of routes) {
+      const pathname = typeof dismissTo === "string" ? dismissTo : dismissTo.pathname;
+      state = stackRouter.getStateForAction(
+        state,
+        { type: "POP_TO", payload: { name: pathname.slice(1) } },
+        stackOptions,
+      );
+    }
+    assert.deepEqual(state.routes.map((route: { name: string }) => route.name), ["index", "pro"]);
   }
   const profileAccountId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   const profileSignIn = { pathname: "/sign-in", params: { profileAccountId } };
@@ -930,6 +969,35 @@ async function main() {
   assert.deepEqual(routes, ["/onboarding/restore"]);
   assert.equal(meta.get("onboarding_auth_method"), undefined);
   assert.equal(meta.get("onboarding_step"), undefined);
+  reset();
+  nodes(render(true, false, undefined, "/pro"))
+    .find((n) => n.props.accessibilityLabel === "onboardingMode.email.title")
+    .props.onPress();
+  assert.deepEqual(routes, [{ pathname: "/auth/email", params: { redirected: "1", returnTo: "/pro" } }]);
+  reset();
+  const goldEmail = nodes(await renderEmail(true, undefined, "/pro"))
+    .find((n) => n.type === "EmailAuthFlow");
+  assert.equal(goldEmail.props.returnTo, "/pro");
+  await goldEmail.props.onSignedIn({});
+  assert.deepEqual(routes, [
+    { dismissTo: { pathname: "/sign-in", params: { returnTo: "/pro" } } },
+    { dismissTo: "/pro" },
+  ]);
+  for (const provider of ["google", "apple"]) {
+    reset();
+    await signIn(undefined, provider, "/pro");
+    assert.deepEqual(routes, [{ dismissTo: "/pro" }]);
+  }
+  reset();
+  await signIn(undefined, "google", "https://outside.example/pro");
+  assert.deepEqual(routes, [{ dismissTo: "/" }]);
+  reset();
+  self = null;
+  meta.set("account_id", "account-a");
+  await signIn(undefined, "google", "/pro");
+  assert.deepEqual(routes, ["/onboarding/restore"]);
+  assert.equal(await hasGoldSignInReturn(async (key) => meta.get(key) ?? null, "account-a"), true);
+  assert.equal(await hasGoldSignInReturn(async (key) => meta.get(key) ?? null, "account-b"), false);
   console.log(
     "PASS: redirect-only sign-in, provider guard, existing and fresh accounts, required recovery, preserved intent and active vault",
   );

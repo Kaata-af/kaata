@@ -7,6 +7,7 @@ import {
   type Handoff,
   type MobilePayment,
 } from "../lib/mobile-hesabpay";
+import { WEB_ROUTES } from "../lib/web-routes";
 
 const copy = {
   en: {
@@ -14,14 +15,15 @@ const copy = {
     month: "One month",
     year: "One year",
     loading: "Checking your order…",
-    failed: "We couldn’t verify this order. Try again or open Kaata to check your order.",
+    failed: "We couldn’t verify this order. Try again or check your subscription on the web.",
     tryAgain: "Try again",
     review: "Check the recipient and the amount in AFN on HesabPay before you pay.",
     proceed: "Continue to HesabPay",
     return: "Check your payment",
     status: "Open Kaata to check your Gold status. Confirmation may take a few moments.",
     invalid: "This link is unavailable",
-    retry: "Open Kaata Gold in the app to check your order or continue payment.",
+    retry: "Check your Gold subscription on the web or review your order in Kaata.",
+    web: "Open Kaata Gold on the web",
     back: "Return to Kaata",
   },
   fa: {
@@ -29,14 +31,15 @@ const copy = {
     month: "یک ماه",
     year: "یک سال",
     loading: "در حال بررسی سفارش…",
-    failed: "سفارش تأیید نشد. دوباره تلاش کنید یا سفارش خود را در کاتا بررسی کنید.",
+    failed: "سفارش تأیید نشد. دوباره تلاش کنید یا اشتراک خود را در وب بررسی کنید.",
     tryAgain: "تلاش دوباره",
     review: "پیش از پرداخت، نام گیرنده و مبلغ را به افغانی در حساب‌پی بررسی کنید.",
     proceed: "ادامه در حساب‌پی",
     return: "بررسی وضعیت پرداخت",
     status: "برای بررسی وضعیت کاتا گولد، برنامه را باز کنید. تأیید پرداخت ممکن است کمی زمان بگیرد.",
     invalid: "این لینک قابل استفاده نیست",
-    retry: "برای بررسی سفارش یا ادامهٔ پرداخت، کاتا گولد را در برنامه باز کنید.",
+    retry: "اشتراک گولد را در وب یا سفارش خود را در برنامهٔ کاتا بررسی کنید.",
+    web: "باز کردن کاتا گولد در وب",
     back: "بازگشت به کاتا",
   },
   ps: {
@@ -44,20 +47,52 @@ const copy = {
     month: "یوه میاشت",
     year: "یو کال",
     loading: "فرمایش مو کتل کېږي…",
-    failed: "فرمایش تایید نه شو. بیا هڅه وکړئ یا خپل فرمایش په کاتا کې وګورئ.",
+    failed: "فرمایش تایید نه شو. بیا هڅه وکړئ یا خپل ګډون په وېب کې وګورئ.",
     tryAgain: "بیا هڅه وکړئ",
     review: "له تادیې مخکې په حساب‌پی کې د ترلاسه کوونکي نوم او په افغانیو کې د پیسو اندازه وګورئ.",
     proceed: "په حساب‌پی کې دوام ورکړئ",
     return: "د تادیې حالت وګورئ",
     status: "د کاټه ګولډ د حالت کتلو لپاره اپلیکیشن پرانیزئ. د تادیې تایید ښايي لږ وخت ونیسي.",
     invalid: "دا لینک د کارولو وړ نه دی",
-    retry: "د خپل فرمایش کتلو یا تادیې ته د دوام لپاره په اپلیکیشن کې کاټه ګولډ پرانیزئ.",
+    retry: "خپل ګولډ ګډون په وېب کې یا خپل فرمایش په کاټه کې وګورئ.",
+    web: "کاټه ګولډ په وېب کې پرانیزئ",
     back: "کاتا ته بېرته لاړ شئ",
   },
 };
 
 const action =
   "mt-7 flex min-h-14 w-full items-center justify-center rounded-2xl bg-black px-4 py-3 font-semibold text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4";
+const webSubscription = "https://kaata.af" + WEB_ROUTES.subscription;
+const secondaryAction = "block py-2 underline";
+
+export function CheckoutRecovery({
+  lang,
+  onRetry,
+}: {
+  lang: MobilePayment["lang"];
+  onRetry?: () => void;
+}) {
+  const c = copy[lang];
+  return (
+    <>
+      {onRetry && (
+        <button className={action} type="button" onClick={onRetry}>
+          {c.tryAgain}
+        </button>
+      )}
+      <a
+        className={onRetry ? `mt-4 ${secondaryAction}` : action}
+        href={webSubscription}
+        referrerPolicy="no-referrer"
+      >
+        {c.web}
+      </a>
+      <a className={`mt-2 ${secondaryAction}`} href="kaata://pro" referrerPolicy="no-referrer">
+        {c.back}
+      </a>
+    </>
+  );
+}
 
 export function VerifiedCheckout({ payment, checkout }: { payment: Handoff; checkout: Checkout }) {
   const c = copy[payment.lang];
@@ -118,23 +153,13 @@ function ReviewOrder({ payment }: { payment: Handoff }) {
         <p className="mt-3 leading-7 text-neutral-600" role="alert">
           {c.failed}
         </p>
-        <button
-          className={action}
-          type="button"
-          onClick={() => {
+        <CheckoutRecovery
+          lang={payment.lang}
+          onRetry={() => {
             setResult("loading");
             setAttempt((value) => value + 1);
           }}
-        >
-          {c.tryAgain}
-        </button>
-        <a
-          className="mt-4 inline-block py-2 underline"
-          href="kaata://pro"
-          referrerPolicy="no-referrer"
-        >
-          {c.back}
-        </a>
+        />
       </>
     );
   return <VerifiedCheckout payment={payment} checkout={result} />;
@@ -154,9 +179,13 @@ export function MobileHesabPay({ payment }: { payment: MobilePayment }) {
             <p className="mt-3 leading-7 text-neutral-600">
               {payment.page === "return" ? c.status : c.retry}
             </p>
-            <a className={action} href="kaata://pro" referrerPolicy="no-referrer">
-              {c.back}
-            </a>
+            {payment.page === "invalid" ? (
+              <CheckoutRecovery lang={payment.lang} />
+            ) : (
+              <a className={action} href="kaata://pro" referrerPolicy="no-referrer">
+                {c.back}
+              </a>
+            )}
           </>
         )}
       </section>

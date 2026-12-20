@@ -1,5 +1,6 @@
 import { onboardingJSX, onboardingMock } from "./onboarding-fixture";
 import assert from "node:assert/strict";
+import { hasGoldSignInReturn, rememberGoldSignInReturn } from "../sign-in-destination";
 import { compileUI, deferred, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const requiredKey = "onboarding_restore_account";
@@ -35,6 +36,7 @@ function restoreFixture(marker = "account-a", options: Options = {}) {
     focused = true;
   const router = {
     replace: (route: string) => routes.push(route),
+    dismissTo: (route: string) => routes.push(route),
     push: (route: any) => routes.push(route),
   };
   const session = () => ({
@@ -360,6 +362,20 @@ async function restoreDestinations() {
   assert.equal(invited.meta.get("pending_invite_token"), "");
   assert.equal(invited.recoveries, 0);
   invited.hooks.unmount();
+
+  for (const listing of [undefined, "empty"] as const) {
+    const meta: Record<string, string> = {};
+    await rememberGoldSignInReturn(async (key, value) => { meta[key] = value; }, "account-a");
+    const gold = restoreFixture("", { noSelf: true, listing, meta });
+    await gold.flush();
+    assert.deepEqual(gold.routes, [listing === "empty" ? "/onboarding/profile" : "/pro"]);
+    assert.equal(
+      await hasGoldSignInReturn(async (key) => gold.meta.get(key) ?? null, "account-a"),
+      listing === "empty",
+      "a restored account opens Gold, while new setup retains the intent",
+    );
+    gold.hooks.unmount();
+  }
 }
 
 async function main() {

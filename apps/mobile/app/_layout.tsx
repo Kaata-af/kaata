@@ -1114,6 +1114,7 @@ function RootLayoutContent() {
                 </MotionStack>
                 <PendingEmailFlowResume
                   hasOnboarded={hasOnboarded}
+                  allowGoldResume={launchRoute === "index"}
                   launchNotificationsReady={launchNotificationsReady}
                   launchNotificationOpened={launchNotificationOpened}
                 />

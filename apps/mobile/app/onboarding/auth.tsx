@@ -45,7 +45,11 @@ import {
 import {
   hasPendingRestore,
   parseProfileSignInAccountId,
+  parseSignInReturnTarget,
   pendingSignInDestination,
+  redirectedSignInRoute,
+  rememberGoldSignInReturn,
+  type SignInReturnTarget,
 } from "../../lib/sign-in-destination";
 import { queueCrashReport } from "../../lib/crash-report";
 import { connectionFailureText } from "../../lib/account-rules";
@@ -165,6 +169,7 @@ export function AuthScreen({
   emailRoute = false,
   providerReady = true,
   profileAccountId,
+  returnTo,
 }: {
   redirected?: boolean;
   /** "email": open straight on the email flow (/sign-in?mode=email). */
@@ -175,6 +180,7 @@ export function AuthScreen({
   providerReady?: boolean;
   /** Profile selected before the signed-out viewer opened sign-in. */
   profileAccountId?: string;
+  returnTo?: SignInReturnTarget;
 }) {
   const primary = usePrimary();
   const router = useRouter();
@@ -223,11 +229,10 @@ export function AuthScreen({
     };
   }, [isFocused, redirected, emailRoute]);
   const profileTarget = redirected ? parseProfileSignInAccountId(profileAccountId) : undefined;
-  const providerRoute: Href = profileTarget
-    ? { pathname: "/sign-in", params: { profileAccountId: profileTarget } }
-    : redirected
-      ? "/sign-in"
-      : "/onboarding/auth";
+  const goldTarget = redirected && !profileTarget ? parseSignInReturnTarget(returnTo) : undefined;
+  const providerRoute: Href = redirected
+    ? redirectedSignInRoute(profileTarget, goldTarget)
+    : "/onboarding/auth";
   const inEmailMode = emailRoute;
   // Native swipe is available at the first form. Deeper steps use the flow's
   // Back handler, which also cancels a pending code when leaving its step.
@@ -305,6 +310,7 @@ export function AuthScreen({
       params: {
         redirected: redirected ? "1" : "0",
         ...(profileTarget ? { profileAccountId: profileTarget } : {}),
+        ...(goldTarget ? { returnTo: goldTarget } : {}),
       },
     });
   }
@@ -402,6 +408,14 @@ export function AuthScreen({
     const hadSelf = await getLocalSelf();
     if (!hadSelf || (await hasPendingRestore(getAppMeta, accountId))) {
       if (!focusedRef.current) return;
+      if (goldTarget && accountId) {
+        const session = await captureCurrentSession();
+        if (session.accountId !== accountId || !focusedRef.current) return;
+        await applyForCurrentSession(session, () =>
+          rememberGoldSignInReturn(setAppMeta, accountId).catch(() => {}),
+        );
+      }
+      if (!focusedRef.current) return;
       replaceAuthRoute(
         profileTarget
           ? { pathname: "/onboarding/restore", params: { profileAccountId: profileTarget } }
@@ -409,9 +423,9 @@ export function AuthScreen({
       );
       return;
     }
-    if (redirected) {
+    const session = redirected ? await captureCurrentSession() : undefined;
+    if (session) {
       // A phone with its own ledger keeps working even during a sync outage.
-      const session = await captureCurrentSession();
       const previousVault = getActiveVaultIdSyncMaybe();
       const preferAnotherVault =
         previousVault &&
@@ -469,6 +483,12 @@ export function AuthScreen({
       router.dismissTo({
         pathname: "/people/[accountId]",
         params: { accountId: profileTarget },
+      });
+    } else if (goldTarget && session) {
+      await applyForCurrentSession(session, async () => {
+        if (!focusedRef.current) return;
+        if (emailRoute) router.dismissTo(providerRoute);
+        router.dismissTo(goldTarget);
       });
     } else if (redirected) {
       router.dismissTo("/");
@@ -829,6 +849,7 @@ export function AuthScreen({
                 key={resume ? `resume-${resume.sentAt}` : "fresh"}
                 entry={redirected ? "signin" : "signup"}
                 resume={resume}
+                returnTo={goldTarget}
                 isRTL={isRTL}
                 busy={busy !== null}
                 googleAvailable={googleAvailable && !IS_EXPO_GO}

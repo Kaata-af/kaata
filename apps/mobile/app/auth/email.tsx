@@ -1,15 +1,21 @@
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { AuthScreen, parseProfileSignInAccountId } from "../onboarding/auth";
+import {
+  parseProfileSignInAccountId,
+  parseSignInReturnTarget,
+  redirectedSignInRoute,
+} from "../../lib/sign-in-destination";
+import { AuthScreen } from "../onboarding/auth";
 
 type StackRoutes = { key?: string; index: number; routes: { name: string }[] } | undefined;
 
 /** A native email form above its provider selector, so swiping Back returns
  * to Google/Apple/email choices in both onboarding and settings sign-in. */
 export default function EmailAuthScreen() {
-  const { redirected, profileAccountId } = useLocalSearchParams<{
+  const { redirected, profileAccountId, returnTo } = useLocalSearchParams<{
     redirected?: string;
     profileAccountId?: string;
+    returnTo?: string;
   }>();
   // Read the root Stack that actually holds this screen. useRootNavigationState()
   // returns expo-router's outer slot navigator, whose only route is "__root",
@@ -25,6 +31,7 @@ export default function EmailAuthScreen() {
   const repairing = useRef(false);
   const isRedirected = redirected === "1";
   const profileTarget = isRedirected ? parseProfileSignInAccountId(profileAccountId) : undefined;
+  const goldTarget = isRedirected && !profileTarget ? parseSignInReturnTarget(returnTo) : undefined;
   const providerName = isRedirected ? "sign-in" : "onboarding/auth";
   const index = stack?.index ?? 0;
   const activeRoute = stack?.routes[index];
@@ -38,21 +45,16 @@ export default function EmailAuthScreen() {
     if (!stack?.key || activeRoute?.name !== "auth/email" || providerReady || repairing.current)
       return;
     repairing.current = true;
-    router.replace(
-      profileTarget
-        ? { pathname: "/sign-in", params: { profileAccountId: profileTarget } }
-        : isRedirected
-          ? "/sign-in"
-          : "/onboarding/auth",
-    );
+    router.replace(isRedirected ? redirectedSignInRoute(profileTarget, goldTarget) : "/onboarding/auth");
     router.push({
       pathname: "/auth/email",
       params: {
         redirected: isRedirected ? "1" : "0",
         ...(profileTarget ? { profileAccountId: profileTarget } : {}),
+        ...(goldTarget ? { returnTo: goldTarget } : {}),
       },
     });
-  }, [activeRoute?.name, isRedirected, profileTarget, stack?.key, providerReady, router]);
+  }, [activeRoute?.name, goldTarget, isRedirected, profileTarget, stack?.key, providerReady, router]);
 
   return (
     <AuthScreen
@@ -60,6 +62,7 @@ export default function EmailAuthScreen() {
       redirected={isRedirected}
       providerReady={providerReady}
       profileAccountId={profileTarget}
+      returnTo={goldTarget}
     />
   );
 }

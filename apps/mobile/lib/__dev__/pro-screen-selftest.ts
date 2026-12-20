@@ -31,22 +31,27 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
   const copy = compileUI("../pro-copy", { "./i18n": { getLocale: () => locale } });
   const c = copy.proCopy();
   const account = "account-a";
+  let signedIn = true;
   let current: ProStatus = trial;
   let availability = "unsupported";
   let offline = false,
     orderOffline = false,
     expired = false,
-    failPayment = false;
+    failPayment = false,
+    failWeb = false;
   let foreground = (_state: string) => {};
   let reads = 0;
   let orderReads = 0;
+  let webVisits = 0;
   const payments: any[] = [];
+  const paymentBrowsers: ("auto" | "external")[] = [];
+  const routes: unknown[] = [];
   const hold = deferred<void>();
   const screen = compileUI("../../app/pro", {
     react: hooks.react,
     "react/jsx-runtime": { jsx: runtime, jsxs: runtime, Fragment: "Fragment" },
     "@expo/vector-icons": { Ionicons: "Icon" },
-    "expo-router": { useRouter: () => ({}) },
+    "expo-router": { useRouter: () => ({ push: (route: unknown) => routes.push(route) }) },
     "react-native": {
       AppState: {
         currentState: "active",
@@ -81,7 +86,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     "../lib/pro-copy": copy,
     "../lib/pro": {
       usePro: () => ({
-        account,
+        account: signedIn ? account : null,
         status: current,
         active: current.status === "active",
         until: Date.parse(current.subscription_expires_at ?? "") || 0,
@@ -94,6 +99,10 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     },
     "../lib/pro-checkout": {
       checkoutAvailability: async () => availability,
+      openGoldPlansOnWeb: async () => {
+        webVisits++;
+        if (failWeb) throw Error("browser_unavailable");
+      },
       pendingOrder: async () => {
         orderReads++;
         if (orderOffline) throw Error("offline");
@@ -106,9 +115,15 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
           can_start_new_checkout: expired,
         };
       },
-      payWithHesabPay: async (_session: unknown, displayed: ProStatus, selection: any) => {
+      payWithHesabPay: async (
+        _session: unknown,
+        displayed: ProStatus,
+        selection: unknown,
+        browser: "auto" | "external" = "auto",
+      ) => {
         assert.equal(displayed, current);
         payments.push(selection);
+        paymentBrowsers.push(browser);
         if (failPayment) throw Error("failed");
         await hold.promise;
         current = pending;
@@ -150,7 +165,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     const unsupported = os === "ios" ? c.appleUnavailable : c.playUnavailable;
     assert.ok(contains(unsupported));
     assert.ok(contains("user@example.invalid") && contains(c.freePlan));
-    assert.ok(!find(c.pay));
+    assert.ok(!find(c.pay) && !find(c.openOnWeb));
     assert.equal(find(c.refresh)?.variant, "primary");
     press(c.refresh);
     press(c.refresh);
@@ -161,11 +176,24 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     press(c.refresh);
     await flush();
     assert.ok(contains(c.storeUnknown) && !contains(unsupported) && !find(c.pay));
+    assert.ok(!find(c.openOnWeb), "An unknown storefront cannot offer an external link");
     current = { ...trial, checkout_ready: false };
     availability = "available";
     press(c.refresh);
     await flush();
     assert.ok(contains(c.unavailable) && !find(c.pay));
+    assert.equal(find(c.openOnWeb)?.variant, "primary");
+    const beforeWeb = reads;
+    press(c.openOnWeb);
+    await flush();
+    assert.equal(webVisits, 1);
+    assert.equal(reads, beforeWeb, "Opening the web plans does not immediately reload Gold");
+    failWeb = true;
+    press(c.openOnWeb);
+    await flush();
+    assert.equal(webVisits, 2);
+    assert.equal(result(), c.linkError);
+    failWeb = false;
     current = trial;
     offline = true;
     press(c.refresh);
@@ -185,13 +213,25 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     assert.ok(find(c.pay)?.loading);
     assert.equal(payments.length, 1);
     assert.equal(payments[0].plan.id, "web_pro_yearly");
+    const beforeCheckout = reads;
     hold.resolve();
+    await flush();
+    assert.equal(result(), c.browserOpened);
+    assert.equal(reads, beforeCheckout, "Checkout opens before another membership read");
+    foreground("background");
+    foreground("active");
     await flush();
     assert.equal(result(), c.pending);
     assert.ok(!find(c.pay));
     press(c.resume);
     await flush();
     assert.deepEqual(payments[1], { resume: id });
+    assert.equal(paymentBrowsers[1], "auto");
+    press(c.openOnWeb);
+    await flush();
+    assert.deepEqual(payments[2], { resume: id });
+    assert.equal(paymentBrowsers[2], "external");
+    assert.equal(webVisits, 2, "An open payment can resume directly in the system browser");
     expired = true;
     press(c.refresh);
     await flush();
@@ -202,8 +242,9 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     failPayment = true;
     press(c.pay);
     await flush();
-    assert.equal(payments[2].reviewedOrder, id);
+    assert.equal(payments[3].reviewedOrder, id);
     assert.equal(result(), c.retry);
+    assert.ok(find(c.openOnWeb) && !find(c.pay));
     current = paid;
     foreground("active");
     await flush();
@@ -267,6 +308,13 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
       contains(c.activePlan) && !contains(c.error),
       "restored access clears an older error",
     );
+    signedIn = false;
+    hooks.render();
+    press(c.signIn);
+    assert.deepEqual(routes, [{ pathname: "/sign-in", params: { returnTo: "/pro" } }]);
+    signedIn = true;
+    hooks.render();
+    await flush();
     press(c.refresh);
   } finally {
     hooks.unmount();

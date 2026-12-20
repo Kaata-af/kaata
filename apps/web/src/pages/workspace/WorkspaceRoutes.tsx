@@ -13,8 +13,10 @@ import { captureSharedInvitation } from "../../lib/web-shared-invite";
 import {
   WEB_AUTH_ROUTE_EVENT,
   WEB_ROUTES,
+  getWebAuthReturn,
   isRetiredWebAuthPath,
   isWebAuthPath,
+  webAuthPath,
 } from "../../lib/web-routes";
 
 const Auth = lazy(() => import("./Auth").then((module) => ({ default: module.WorkspaceAuth })));
@@ -68,9 +70,6 @@ export default function WorkspaceRoutes() {
     return { session, appleReturn: session ? NO_APPLE_RETURN : appleReturn };
   });
   const [session, setSession] = useState(initial.session);
-  // Keep the pricing link's destination through the sign-in and email steps.
-  // Only a fixed Kaata route can be restored, never a user-controlled URL.
-  const [openPro, setOpenPro] = useState(false);
   const [appleReturn, setAppleReturn] = useState(initial.appleReturn);
   const clearAppleReturn = useCallback(() => setAppleReturn(NO_APPLE_RETURN), []);
   const signedIn = useCallback(() => {
@@ -92,11 +91,7 @@ export default function WorkspaceRoutes() {
   const retiredAuth = isRetiredWebAuthPath(pathname);
   const workspace = pathname === WEB_ROUTES.workspace;
   const subscription = pathname === WEB_ROUTES.subscription;
-
-  useEffect(() => {
-    if (subscription) setOpenPro(!session);
-    else if (!signin) setOpenPro(false);
-  }, [subscription, signin, session]);
+  const authReturn = getWebAuthReturn(location.search);
 
   useEffect(() => {
     const previous = document.title;
@@ -109,10 +104,31 @@ export default function WorkspaceRoutes() {
 
   // Retain old bookmarks without retaining separate registration or recovery.
   if (retiredAuth)
-    return <Navigate replace to={session ? WEB_ROUTES.workspace : WEB_ROUTES.signin} />;
+    return (
+      <Navigate
+        replace
+        to={
+          session
+            ? (authReturn ?? WEB_ROUTES.workspace)
+            : webAuthPath(WEB_ROUTES.signin, authReturn)
+        }
+      />
+    );
 
   if (location.pathname !== pathname && (workspace || subscription || signin))
-    return <Navigate replace to={pathname} />;
+    return (
+      <Navigate
+        replace
+        to={
+          signin
+            ? webAuthPath(
+                pathname === WEB_ROUTES.emailSignin ? WEB_ROUTES.emailSignin : WEB_ROUTES.signin,
+                authReturn,
+              )
+            : pathname
+        }
+      />
+    );
 
   // Only known routes are guarded. A typo must not silently open a ledger.
   if (!workspace && !subscription && !signin)
@@ -131,9 +147,15 @@ export default function WorkspaceRoutes() {
       </main>
     );
 
-  if (!session && (workspace || subscription)) return <Navigate replace to={WEB_ROUTES.signin} />;
-  if (session && signin)
-    return <Navigate replace to={openPro ? WEB_ROUTES.subscription : WEB_ROUTES.workspace} />;
+  if (!session && (workspace || subscription)) {
+    const returnTo = subscription
+      ? WEB_ROUTES.subscription
+      : appleReturn.status !== "none"
+        ? appleReturn.returnTo
+        : undefined;
+    return <Navigate replace to={webAuthPath(WEB_ROUTES.signin, returnTo)} />;
+  }
+  if (session && signin) return <Navigate replace to={authReturn ?? WEB_ROUTES.workspace} />;
 
   return (
     <Suspense

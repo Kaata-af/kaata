@@ -21,6 +21,7 @@ import { resolveAccountIdCandidates } from "./effective-account";
 import { appendAccountBound } from "./event-log";
 import { clearInstallRetired, ensureInstallId, markInstallRetired } from "./install-id";
 import { normalizePhone } from "./phone";
+import { parseSignInReturnTarget, type SignInReturnTarget } from "./sign-in-destination";
 import type { DeletionCleanupBaseline } from "./account-deletion-backup";
 
 // `import type` is erased at compile time — it does NOT execute a runtime
@@ -1382,8 +1383,8 @@ export const EMAIL_CODE_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_RESEND_AFTER_S = 60;
 
 // app_meta: the code step to reopen when the phone killed the app while the
-// user read their email. JSON {purpose, email, sent_at}: never a password, never
-// a code. Cleared on success, on cancel ("Change email") and after the TTL.
+// user read their email. Never a password or a code. Cleared on success,
+// on cancel ("Change email") and after the TTL.
 const EMAIL_FLOW_PENDING_KEY = "email_flow_pending";
 
 export type EmailFlowPending = {
@@ -1392,6 +1393,7 @@ export type EmailFlowPending = {
   sentAt: number;
   /** A set-password step's account (app_meta account_id at the start); null otherwise. */
   accountId: string | null;
+  returnTo?: SignInReturnTarget;
 };
 
 /** The code step still worth reopening, or null (cleared when expired or unreadable). */
@@ -1403,7 +1405,13 @@ export async function readEmailFlowPending(): Promise<EmailFlowPending | null> {
     return null;
   }
   if (!raw) return null;
-  type Stored = { purpose?: unknown; email?: unknown; sent_at?: unknown; account_id?: unknown };
+  type Stored = {
+    purpose?: unknown;
+    email?: unknown;
+    sent_at?: unknown;
+    account_id?: unknown;
+    return_to?: unknown;
+  };
   let parsed: Stored | null = null;
   try {
     parsed = JSON.parse(raw) as Stored | null;
@@ -1421,7 +1429,8 @@ export async function readEmailFlowPending(): Promise<EmailFlowPending | null> {
   ) {
     const accountId =
       typeof parsed.account_id === "string" && parsed.account_id ? parsed.account_id : null;
-    return { purpose, email: parsed.email, sentAt, accountId };
+    const returnTo = purpose === "setup" ? undefined : parseSignInReturnTarget(parsed.return_to);
+    return { purpose, email: parsed.email, sentAt, accountId, ...(returnTo ? { returnTo } : {}) };
   }
   await clearEmailFlowPending();
   return null;
@@ -1467,6 +1476,7 @@ async function rememberEmailFlowPending(
   purpose: EmailFlowPurpose,
   email: string,
   accountId: string | null = null,
+  returnTo?: SignInReturnTarget,
 ): Promise<void> {
   try {
     const db = await getDb();
@@ -1497,6 +1507,7 @@ async function rememberEmailFlowPending(
         first_sent_at: sends[0],
         sends,
         ...(accountId ? { account_id: accountId } : {}),
+        ...(returnTo ? { return_to: returnTo } : {}),
       }),
     );
   } catch (err) {
@@ -1526,6 +1537,7 @@ async function emailCodeStart(
   purpose: "signup" | "reset",
   email: string,
   lang: string,
+  returnTo?: SignInReturnTarget,
 ): Promise<EmailCodeSent> {
   const address = email.trim();
   const baseUrl = await getBackendUrl();
@@ -1536,7 +1548,7 @@ async function emailCodeStart(
   if (!res.ok) {
     const refusal = apiRefusal(res.status, body, res.headers);
     if (retried && refusal?.reason === "too_many_requests" && refusal.extra.limit === "minute") {
-      await rememberEmailFlowPending(purpose, address);
+      await rememberEmailFlowPending(purpose, address, null, parseSignInReturnTarget(returnTo));
       return { resendAfterS: refusal.extra.retryAfterS ?? DEFAULT_RESEND_AFTER_S };
     }
     if (refusal) throw refusal;
@@ -1546,18 +1558,26 @@ async function emailCodeStart(
       String(res.status),
     );
   }
-  await rememberEmailFlowPending(purpose, address);
+  await rememberEmailFlowPending(purpose, address, null, parseSignInReturnTarget(returnTo));
   return { resendAfterS: resendAfter(body) };
 }
 
 /** Send a sign-up code to `email` (or, for a taken address, an "already have an account" notice). */
-export function emailSignUpStart(email: string, lang: string): Promise<EmailCodeSent> {
-  return emailCodeStart("/v1/auth/email/signup/start", "signup", email, lang);
+export function emailSignUpStart(
+  email: string,
+  lang: string,
+  returnTo?: SignInReturnTarget,
+): Promise<EmailCodeSent> {
+  return emailCodeStart("/v1/auth/email/signup/start", "signup", email, lang, returnTo);
 }
 
 /** Send a reset code to an account that has a password (others get a notice or nothing). */
-export function emailResetStart(email: string, lang: string): Promise<EmailCodeSent> {
-  return emailCodeStart("/v1/auth/email/reset/start", "reset", email, lang);
+export function emailResetStart(
+  email: string,
+  lang: string,
+  returnTo?: SignInReturnTarget,
+): Promise<EmailCodeSent> {
+  return emailCodeStart("/v1/auth/email/reset/start", "reset", email, lang, returnTo);
 }
 
 export type EmailSignInOptions = {

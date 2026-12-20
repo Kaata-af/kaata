@@ -215,6 +215,11 @@ function successFixture(
     "react-native-safe-area-context": { SafeAreaView: "SafeArea" },
     "../../components/Onboarding": ui,
     "../../components/PersonalBackupSetup": { PersonalBackupSetup: "PersonalBackupSetup" },
+    "../../lib/auth": {
+      captureCurrentSession: async () => ({ accountId: options.accountId ?? null, jwt: "session" }),
+      applyForCurrentSession: async (_session: unknown, run: () => Promise<unknown>) => run(),
+    },
+    "../../lib/sign-in-destination": require("../sign-in-destination"),
     "../../lib/db-tx": { getAccountIdSync: () => options.accountId ?? null },
     "../../lib/personal-cloud-backup": {
       dismissPersonalCloudBackupOffer: async (accountId: string | null) => {
@@ -479,6 +484,20 @@ async function main() {
   await backupPreferenceFailure.flush();
   assert.deepEqual(backupPreferenceFailure.backupDismissals, ["account-a"]);
   assert.deepEqual(backupPreferenceFailure.routes, ["/"], "a preference write cannot block access to the new kaata");
+
+  const { rememberGoldSignInReturn, hasGoldSignInReturn } = require("../sign-in-destination");
+  for (const account of ["account-a", "account-b"]) {
+    const gold = successFixture({ accountId: account });
+    await rememberGoldSignInReturn(async (key: string, value: string) => { gold.meta.set(key, value); }, "account-a");
+    gold.action().props.onPress();
+    await gold.flush();
+    assert.deepEqual(gold.routes, [account === "account-a" ? "/pro" : "/"]);
+    assert.equal(
+      await hasGoldSignInReturn(async (key: string) => gold.meta.get(key) ?? null, "account-a"),
+      account !== "account-a",
+    );
+    gold.hooks.unmount();
+  }
 
   const pendingRead = deferred<void>();
   const linked = successFixture({ pending: "shared-ledger", waitForToken: pendingRead.promise });

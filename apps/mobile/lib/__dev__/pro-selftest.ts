@@ -318,6 +318,9 @@ async function checkoutTest() {
   let availability = "unsupported";
   let expired = false,
     wrongAccount = false;
+  let failTab = false,
+    closeTab = false,
+    changeAccountOnTabFailure = false;
   let link = checkout;
   function build(os: string, direct = false) {
     return compileUI(
@@ -334,7 +337,16 @@ async function checkoutTest() {
           digestStringAsync: async (algorithm: string, value: string) =>
             createHash(algorithm).update(value).digest("hex"),
         },
-        "expo-web-browser": { openBrowserAsync: async (url: string) => opened.push(url) },
+        "expo-web-browser": {
+          openBrowserAsync: async (url: string) => {
+            opened.push(url);
+            if (failTab) {
+              if (changeAccountOnTabFailure) wrongAccount = true;
+              throw Error("tab_unavailable");
+            }
+            return { type: closeTab ? "cancel" : "opened" };
+          },
+        },
         "./auth": {
           applyForCurrentSession: async () => {
             if (wrongAccount) throw Error("wrong_account");
@@ -388,6 +400,7 @@ async function checkoutTest() {
       );
       assert.equal(await blocked.checkoutAvailability(), reason);
       assert.equal(await blocked.canCheckout(), false);
+      await assert.rejects(blocked.openGoldPlansOnWeb(session), /storefront_changed/);
     }
   }
   assert.equal(posted.length, 0);
@@ -426,6 +439,31 @@ async function checkoutTest() {
   wrongAccount = true;
   await assert.rejects(pay(), /wrong_account/);
   assert.equal(opened.length, 4);
+
+  wrongAccount = false;
+  current = pending;
+  expired = false;
+  const postedOrders = posted.length;
+  opened.length = 0;
+  failTab = true;
+  await play.payWithHesabPay(session, pending, { resume: id });
+  assert.deepEqual(opened.splice(0), [handoff, "system " + handoff]);
+  assert.equal(posted.length, postedOrders, "Browser fallback reuses the same payment order");
+
+  changeAccountOnTabFailure = true;
+  await assert.rejects(play.payWithHesabPay(session, pending, { resume: id }), /wrong_account/);
+  assert.deepEqual(opened.splice(0), [handoff], "Changed sessions cannot use the fallback");
+  wrongAccount = false;
+  changeAccountOnTabFailure = false;
+  failTab = false;
+  closeTab = true;
+  await play.payWithHesabPay(session, pending, { resume: id });
+  assert.deepEqual(opened.splice(0), [handoff], "Closing a tab never reopens it in a browser");
+  await play.payWithHesabPay(session, pending, { resume: id }, "external");
+  assert.deepEqual(opened.splice(0), ["system " + handoff]);
+  await play.openGoldPlansOnWeb(session);
+  assert.deepEqual(opened.splice(0), ["system https://kaata.af/app/subscription"]);
+  assert.equal(posted.length, postedOrders, "The plans page itself never creates a checkout");
 }
 void test()
   .then(storefrontTest)

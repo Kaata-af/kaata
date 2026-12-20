@@ -5,6 +5,12 @@ import {
   WebApiError,
   type WebSession,
 } from "./web-auth";
+import {
+  getWebAuthReturn,
+  isWebAuthPath,
+  normalizeWebAuthReturn,
+  type WebAuthReturn,
+} from "./web-routes";
 
 const PENDING_KEY = "kaata_web_apple_pending_v1";
 const NAME_KEY = "kaata_web_apple_name_v1";
@@ -12,11 +18,12 @@ const MAX_AGE = 10 * 60_000;
 const VALID_RANDOM = /^[A-Za-z0-9_-]{32,128}$/;
 
 export type WebAppleCallback =
-  | { status: "none" | "cancelled" }
-  | { status: "error"; code: string }
-  | { status: "ready"; complete: () => Promise<WebSession> };
+  | { status: "none" }
+  | { status: "cancelled"; returnTo?: WebAuthReturn }
+  | { status: "error"; code: string; returnTo?: WebAuthReturn }
+  | { status: "ready"; complete: () => Promise<WebSession>; returnTo?: WebAuthReturn };
 
-type Pending = { state: string; nonce: string; createdAt: number };
+type Pending = { state: string; nonce: string; createdAt: number; returnTo?: WebAuthReturn };
 type NameCache = { subject: string; name: string; createdAt: number };
 
 type AppleEnvironment = {
@@ -99,6 +106,7 @@ export function createWebAppleFlow(environment: AppleEnvironment) {
       state: environment.random(),
       nonce: environment.random(),
       createdAt: environment.now(),
+      returnTo: isWebAuthPath(current.pathname) ? getWebAuthReturn(current.search) : undefined,
     };
     if (!VALID_RANDOM.test(pending.state) || !VALID_RANDOM.test(pending.nonce))
       throw new Error("Secure sign-in is unavailable");
@@ -165,12 +173,16 @@ export function createWebAppleFlow(environment: AppleEnvironment) {
     )
       return invalid();
     if (!validAge(pending.createdAt, environment.now())) return invalid("apple_callback_expired");
+    // The provider returns to /app. Restore billing only from the same tab's
+    // validated pending attempt, never from the callback's URL.
+    const returnTo = normalizeWebAuthReturn(pending.returnTo);
+    const destination = returnTo ? { returnTo } : {};
     if (params.has("error")) {
       if (params.has("identity_token") || params.has("user")) return invalid();
       return (cached =
         params.get("error") === "user_cancelled_authorize"
-          ? { status: "cancelled" }
-          : { status: "error", code: "apple_sign_in_failed" });
+          ? { status: "cancelled", ...destination }
+          : { status: "error", code: "apple_sign_in_failed", ...destination });
     }
     let token = params.get("identity_token") ?? "";
     const subject = appleSubject(token);
@@ -207,6 +219,7 @@ export function createWebAppleFlow(environment: AppleEnvironment) {
     let completion: Promise<WebSession> | undefined;
     const result: WebAppleCallback = {
       status: "ready",
+      ...destination,
       complete: () => {
         if (!completion)
           completion = Promise.resolve()

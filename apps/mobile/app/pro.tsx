@@ -20,12 +20,17 @@ import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { formatDate, formatAmount } from "../lib/format";
 import { refreshPro, usePro } from "../lib/pro";
-import { checkoutAvailability, payWithHesabPay, pendingOrder } from "../lib/pro-checkout";
+import {
+  checkoutAvailability,
+  openGoldPlansOnWeb,
+  payWithHesabPay,
+  pendingOrder,
+} from "../lib/pro-checkout";
 import { proCopy } from "../lib/pro-copy";
 import type { ProStatus } from "../lib/pro-model";
 
-type Action = "load" | "status" | "pay" | "resume";
-type Feedback = "checked" | "error" | "retry" | "linkError";
+type Action = "load" | "status" | "pay" | "resume" | "web";
+type Feedback = "checked" | "error" | "retry" | "linkError" | "browserOpened";
 
 // Older servers omit paid_expires_at. Only treat a confirmed grant that
 // extends beyond any paid time as complimentary.
@@ -74,28 +79,26 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
   const options = status?.plans ?? [];
   const plan = options.find((option) => option.id === selected) ?? options[0];
   const failed = notice === "error" || state.unavailable;
-  const ready =
-    availability === "available" &&
-    status?.checkout_ready &&
-    !store &&
-    !status.store_pending &&
-    !failed &&
-    notice !== "retry";
   // Access and orders are independent. An abandoned checkout can predate a
   // complimentary grant, and must never make that account look unpaid.
   const complimentary = active && hasComplimentaryAccess(status);
+  const externalAllowed =
+    availability === "available" && !store && !status?.store_pending && !complimentary;
+  const ready = externalAllowed && status?.checkout_ready && !failed;
+  const canStart = ready && notice !== "retry" && notice !== "browserOpened";
   const unresolved = !!waiting && replace !== waiting;
   const canResume =
     ready &&
-    !complimentary &&
     unresolved &&
     prior?.status === "pending" &&
     !!prior.checkout_url &&
     !prior.can_start_new_checkout;
-  const canReplace = ready && !complimentary && unresolved && !!prior?.can_start_new_checkout;
-  const canExtend = ready && active && !complimentary && !unresolved && !extend;
-  const visibleOffers = ready && !!plan && !unresolved && (!active || (!complimentary && extend));
-  const hasAction = visibleOffers || canResume || canReplace || canExtend || (active && store);
+  const canReplace = canStart && unresolved && !!prior?.can_start_new_checkout;
+  const canExtend = canStart && active && !unresolved && !extend;
+  const visibleOffers = canStart && !!plan && !unresolved && (!active || extend);
+  const showWeb = externalAllowed && !checking;
+  const hasCheckoutAction = visibleOffers || canResume || canReplace || canExtend;
+  const hasAction = hasCheckoutAction || showWeb || (active && store);
   const showOrder = unresolved && !complimentary && !store && !status?.store_pending;
   const showInfo =
     !active &&
@@ -114,9 +117,10 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
         : c.playUnavailable;
   const checked = active ? c.checked : c.free;
   let result: string | null = null;
-  if (failed) result = c.error;
-  else if (notice === "linkError") result = c.linkError;
+  if (notice === "linkError") result = c.linkError;
+  else if (failed) result = c.error;
   else if (notice === "retry" && !complimentary) result = c.retry;
+  else if (notice === "browserOpened" && !complimentary) result = c.browserOpened;
   else if (status?.store_pending && !active) result = c.storePending;
   else if (showOrder)
     result = prior?.can_start_new_checkout
@@ -135,6 +139,22 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
       const session = await captureCurrentSession();
       if (!live.current) return;
       if (session.accountId !== account) throw Error("session_changed");
+      if (action === "web") {
+        try {
+          if (canResume && status && prior) {
+            // Continue the same order without making the user sign in again.
+            await payWithHesabPay(session, status, { resume: prior.order_id }, "external").catch(
+              () => openGoldPlansOnWeb(session),
+            );
+          } else {
+            await openGoldPlansOnWeb(session);
+          }
+          if (live.current) setNotice("browserOpened");
+        } catch {
+          if (live.current) setNotice("linkError");
+        }
+        return;
+      }
       const paying = action === "pay" || action === "resume";
       let paymentError = false;
       if (paying) {
@@ -145,6 +165,13 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
           } else if (action === "resume" && canResume && prior) {
             await payWithHesabPay(session, status, { resume: prior.order_id });
           } else throw Error("recheck_status");
+          if (live.current) {
+            setExtend(false);
+            setNotice("browserOpened");
+          }
+          // The browser opening is not a payment result. Recheck when the
+          // user returns, rather than reloading the plans as checkout opens.
+          return;
         } catch {
           // A lost checkout response can still leave an order on the server.
           // Always reconcile it before offering another payment.
@@ -300,7 +327,10 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
           ) : null}
         </View>
         {!account ? (
-          <Button label={c.signIn} onPress={() => router.push("/sign-in")} />
+          <Button
+            label={c.signIn}
+            onPress={() => router.push({ pathname: "/sign-in", params: { returnTo: "/pro" } })}
+          />
         ) : (
           <>
             {active && store && (
@@ -402,6 +432,19 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
                   onPress={() => void run("pay")}
                 />
               </View>
+            )}
+            {showWeb && (
+              <Button
+                label={c.openOnWeb}
+                variant={hasCheckoutAction ? "secondary" : "primary"}
+                size={hasCheckoutAction ? "md" : "hero"}
+                icon="open-outline"
+                loading={working === "web"}
+                showLabelWhileLoading
+                disabled={busy}
+                fullWidth
+                onPress={() => void run("web")}
+              />
             )}
             {!active && !checking && !failed && (
               <Text style={[s.small, dir]}>{c.checkAccount}</Text>

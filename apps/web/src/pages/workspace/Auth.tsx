@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
@@ -14,7 +14,7 @@ import {
   type WebSession,
 } from "../../lib/web-auth";
 import { mountGoogleButton } from "../../lib/web-google";
-import { WEB_ROUTES } from "../../lib/web-routes";
+import { WEB_ROUTES, getWebAuthReturn, webAuthPath } from "../../lib/web-routes";
 import { clearWebEmailAuthPending, EmailAuth } from "./EmailAuth";
 import { MobileAppPrompt } from "./MobileAppPrompt";
 import {
@@ -155,6 +155,7 @@ export function WorkspaceAuth({
   emailMode?: boolean;
 }) {
   const { lang, setLang, t } = useI18n();
+  const { search } = useLocation();
   const navigate = useNavigate();
   const toast = useToast();
   const copy = copies[lang];
@@ -288,7 +289,7 @@ export function WorkspaceAuth({
             if (pendingRef.current) return;
             cancelPendingWebSignIn();
             dismissWebAppleCallback();
-            navigate(WEB_ROUTES.emailSignin);
+            navigate(webAuthPath(WEB_ROUTES.emailSignin, getWebAuthReturn(search)));
           }}
         >
           <svg

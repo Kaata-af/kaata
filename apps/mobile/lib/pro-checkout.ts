@@ -7,6 +7,8 @@ import { getLocale } from "./i18n";
 import { proRequest } from "./pro";
 import { billingID, checkoutURL, parseStatus, type ProStatus, type Plan } from "./pro-model";
 
+const GOLD_PLANS_URL = "https://kaata.af/app/subscription";
+
 // Only the standalone APK bypasses the store-account check. The device's
 // language, IP address, and Kaata currency never determine eligibility.
 export async function checkoutAvailability(): Promise<CheckoutAvailability> {
@@ -18,6 +20,12 @@ export async function checkoutAvailability(): Promise<CheckoutAvailability> {
 
 export async function canCheckout() {
   return (await checkoutAvailability()) === "available";
+}
+
+export async function openGoldPlansOnWeb(session: SessionSnapshot) {
+  if (!(await canCheckout())) throw Error("storefront_changed");
+  await applyForCurrentSession(session, async () => {});
+  await Linking.openURL(GOLD_PLANS_URL);
 }
 
 type Pending = {
@@ -52,6 +60,7 @@ export async function payWithHesabPay(
   session: SessionSnapshot,
   displayed: ProStatus,
   selection: Selection,
+  browser: "auto" | "external" = "auto",
 ) {
   const [eligible, status] = await Promise.all([
     canCheckout(),
@@ -109,7 +118,16 @@ export async function payWithHesabPay(
     "&proof=" +
     proof;
   await applyForCurrentSession(session, async () => {});
-  if (Platform.OS === "ios") await Linking.openURL(handoff);
-  else await WebBrowser.openBrowserAsync(handoff);
+  if (Platform.OS === "android" && browser === "auto") {
+    try {
+      await WebBrowser.openBrowserAsync(handoff);
+      return;
+    } catch {
+      // If Android cannot open a Custom Tab, hand off the same order to the
+      // device browser. A normal browser close must never start another launch.
+      await applyForCurrentSession(session, async () => {});
+    }
+  }
+  await Linking.openURL(handoff);
   // Neither launching a browser nor returning from it grants membership.
 }

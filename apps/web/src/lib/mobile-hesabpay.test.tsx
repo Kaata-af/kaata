@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BACKEND_URL } from "../env";
-import { MobileHesabPay, VerifiedCheckout } from "../pages/MobileHesabPay";
+import { CheckoutRecovery, MobileHesabPay, VerifiedCheckout } from "../pages/MobileHesabPay";
 import { TABLES } from "./i18n";
 import {
   readMobilePayment,
@@ -25,6 +25,7 @@ const monthly = {
   amount_minor: 20_000,
 };
 const returned = "/app/subscription?order=" + order + "&data=private#other";
+const webSubscription = "https://kaata.af/app/subscription";
 
 function tab() {
   const state = { url: "", marker: "" };
@@ -88,8 +89,25 @@ test("only the Kaata origin and an unambiguous fragment can supply an order proo
     assert.equal(state.marker, "");
     const html = renderToStaticMarkup(<MobileHesabPay payment={result!} />);
     assert.match(html, /href="kaata:\/\/pro"/);
+    assert.ok(html.includes(`href="${webSubscription}"`));
     assert.doesNotMatch(html, /evil|javascript|developers\.hesab|sample%2B/);
     assert.ok(!html.includes(proof));
+  }
+});
+
+test("failed order lookup offers retry and a fixed web fallback in each language", () => {
+  for (const [lang, label] of [
+    ["en", "Open Kaata Gold on the web"],
+    ["fa", "باز کردن کاتا گولد در وب"],
+    ["ps", "کاټه ګولډ په وېب کې پرانیزئ"],
+  ] as const) {
+    const onRetry = () => assert.fail("rendering recovery must not retry checkout");
+    const html = renderToStaticMarkup(<CheckoutRecovery lang={lang} onRetry={onRetry} />);
+    assert.match(html, /<button[^>]*type="button"/);
+    assert.ok(html.includes(`href="${webSubscription}" referrerPolicy="no-referrer"`));
+    assert.match(html, /href="kaata:\/\/pro"/);
+    assert.ok(html.includes(label));
+    assert.doesNotMatch(html, /developers\.hesab|\bproof=|\border=/);
   }
 });
 
@@ -130,6 +148,7 @@ test("verified replies display the matching AFN price and period with a click-on
     assert.ok(html.includes(offer === monthly ? "200 AFN" : "2,000 AFN"));
     assert.ok(html.includes(offer === monthly ? "One month" : "One year"));
     assert.ok(html.includes('href="' + offer.checkout_url + '"'));
+    assert.ok(!html.includes(webSubscription));
     assert.match(html, /referrerPolicy="origin"/i);
     assert.doesNotMatch(html, /<script|http-equiv|noreferrer/i);
     assert.ok(!html.includes(proof) && !html.includes(order));
@@ -185,6 +204,7 @@ test("only a matching, recent, same-tab return bypasses sign-in, once", () => {
   assert.equal(state.marker, "");
   const html = renderToStaticMarkup(<MobileHesabPay payment={result!} />);
   assert.match(html, /href="kaata:\/\/pro"/);
+  assert.ok(!html.includes(webSubscription));
   assert.ok(!html.includes(order) && !html.includes("private"));
   assert.equal(visit(returned), null);
   assert.equal(state.url, returned);

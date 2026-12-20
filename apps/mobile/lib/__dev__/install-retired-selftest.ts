@@ -263,6 +263,7 @@ const auth = load<Auth>("../auth", {
     },
   },
   "./effective-account": {},
+  "./sign-in-destination": require("../sign-in-destination"),
   "./event-log": {},
   "./phone": {},
   "./install-id": installId,

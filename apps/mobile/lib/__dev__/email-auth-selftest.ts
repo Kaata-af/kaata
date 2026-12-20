@@ -312,6 +312,7 @@ const authMocks = {
       fixture.exec(LEDGER);
     },
   },
+  "./sign-in-destination": require("../sign-in-destination"),
   "./effective-account": {
     resolveAccountIdCandidates: async (id: string | null) => [
       ...(id ? [id] : []),
@@ -2868,6 +2869,9 @@ const startup = load<typeof import("../../components/PendingEmailFlowResume")>(
     },
     "../lib/app-meta-context": { useAppMeta: () => ({ forceUpdate: startupForceUpdate }) },
     "../lib/auth": auth,
+    "../lib/db": { getAppMeta: async (key: string) => metaGet(key), setAppMeta: async (key: string, value: string) => metaSet(key, value) },
+    "../lib/db-tx": { getAccountIdSync: () => metaGet("account_id") },
+    "../lib/sign-in-destination": require("../sign-in-destination"),
   },
 );
 type StartupProps = Parameters<typeof startup.PendingEmailFlowResume>[0];
@@ -2946,6 +2950,38 @@ test("cold start: fresh signup/reset survives language or calendar onboarding re
     release(null);
     await settle();
     assert.deepEqual(startupRoutes, ["/onboarding/auth"], purpose);
+  }
+});
+
+test("cold start: the email code remembers only a valid Gold return destination", async () => {
+  for (const returnTo of ["/pro", "https://outside.example", ["/pro"]]) {
+    freshPhone();
+    resetStartup();
+    pendingStartup("signup", { return_to: returnTo });
+    renderStartup({ hasOnboarded: false });
+    await settle();
+    assert.deepEqual(
+      startupRoutes,
+      returnTo === "/pro" ? [{ pathname: "/sign-in", params: { mode: "email", returnTo } }] : ["/onboarding/auth"],
+    );
+  }
+});
+
+test("cold start: completed setup restores Gold for the same account only", async () => {
+  const { rememberGoldSignInReturn, hasGoldSignInReturn } = require("../sign-in-destination");
+  for (const state of ["matching", "different", "external-link", "restore-required"] as const) {
+    boundPhone();
+    resetStartup();
+    signedIn();
+    if (state === "external-link") startupURL = "kaata://invite/example";
+    const accountId = metaGet("account_id")!;
+    accountCache = accountId;
+    const intendedAccount = state === "different" ? "another-account" : accountId;
+    await rememberGoldSignInReturn(async (key: string, value: string) => metaSet(key, value), intendedAccount);
+    renderStartup({ allowGoldResume: state !== "restore-required" });
+    await settle();
+    assert.deepEqual(startupRoutes, state === "matching" ? ["/pro"] : []);
+    assert.equal(await hasGoldSignInReturn(async (key: string) => metaGet(key), intendedAccount), state !== "matching");
   }
 });
 
@@ -3531,7 +3567,7 @@ componentTest("flow, sign-up → code: the request, the code step, then the acco
   type("auth.email.newPassword", "Kabul-tea-77");
   authAnswers = [answer({ resendAfterS: 75 })];
   let tree = await submit();
-  assert.deepEqual(authCalls[0], { fn: "emailSignUpStart", args: ["A@Example.com", "en"] });
+  assert.deepEqual(authCalls[0], { fn: "emailSignUpStart", args: ["A@Example.com", "en", undefined] });
   const code = field(tree, "auth.email.code.label");
   // A step the user moved to is focused: ref + setTimeout(280), never autoFocus.
   const focus = timers.find((t) => !t.repeat && t.ms === 280 && !t.cleared);
@@ -3661,7 +3697,7 @@ componentTest("flow, forgot → reset: a code and a new password, then signed in
   assert.equal(field(tree, "auth.email.email").props.value, "a@example.com", "carried over");
   authAnswers = [answer({ resendAfterS: 60 })];
   tree = await submit();
-  assert.deepEqual(authCalls[0], { fn: "emailResetStart", args: ["a@example.com", "en"] });
+  assert.deepEqual(authCalls[0], { fn: "emailResetStart", args: ["a@example.com", "en", undefined] });
   assert.ok(texts(tree).some((s) => s.startsWith("auth.email.reset.sent")));
   assert.equal(field(tree, "auth.email.reset.newPassword").type, "PasswordField");
   assert.equal(
@@ -3805,7 +3841,7 @@ componentTest("flow: resend waits for the countdown, then sends a new code", asy
   assert.ok(control(tree, "auth.email.code.resend"), "the wait is over");
   authAnswers = [answer({ resendAfterS: 60 })];
   tree = await press("auth.email.code.resend");
-  assert.deepEqual(authCalls.at(-1), { fn: "emailSignUpStart", args: ["a@example.com", "en"] });
+  assert.deepEqual(authCalls.at(-1), { fn: "emailSignUpStart", args: ["a@example.com", "en", undefined] });
   assert.ok(texts(tree).includes("auth.email.code.resent"));
   assert.equal(control(tree, "auth.email.code.resend"), undefined, "counting down again");
   assert.ok(texts(tree).includes(`auth.email.code.resendIn {"time":"<1:00>"}`));

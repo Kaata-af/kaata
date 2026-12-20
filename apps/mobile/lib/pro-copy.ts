@@ -75,11 +75,17 @@ export function proCopy() {
     year: tr("12 months", "۱۲ ماه", "۱۲ میاشتې"),
     extend: tr("Extend Gold membership", "تمدید اشتراک گولد", "د ګولډ ګډون وغځوئ"),
     manual: tr(
-      "Pay once in your browser. Gold activates here after HesabPay confirms payment. No automatic renewal.",
-      "یک‌بار در مرورگر پرداخت کنید. پس از تأیید حساب‌پی، گولد همین‌جا فعال می‌شود. تمدید خودکار ندارد.",
-      "په براوزر کې یو ځل پیسې ورکړئ. د حساب‌پی له تایید وروسته ګولډ دلته فعالېږي. ګډون په خپله نه نوي کېږي.",
+      "Pay once through HesabPay. Gold activates here after your payment is confirmed. No automatic renewal.",
+      "یک‌بار از طریق حساب‌پی پرداخت کنید. پس از تأیید پرداخت، گولد همین‌جا فعال می‌شود. تمدید خودکار ندارد.",
+      "د حساب‌پی له لارې یو ځل پیسې ورکړئ. د تادیې له تایید وروسته ګولډ دلته فعالېږي. ګډون په خپله نه نوي کېږي.",
     ),
     pay: tr("Continue to HesabPay", "ادامه با حساب‌پی", "حساب‌پی ته لاړ شئ"),
+    openOnWeb: tr("Continue on the web", "ادامه در وب", "په وېب کې دوام ورکړئ"),
+    browserOpened: tr(
+      "Continue in your browser. Return here to check your Gold status.",
+      "در مرورگر ادامه دهید. برای بررسی وضعیت گولد به این صفحه برگردید.",
+      "په براوزر کې دوام ورکړئ. د ګولډ حالت کتلو لپاره دې پاڼې ته بیا راشئ.",
+    ),
     refresh: tr("Refresh Gold status", "تازه‌کردن وضعیت گولد", "د ګولډ حالت تازه کړئ"),
     checking: tr("Checking membership…", "در حال بررسی اشتراک…", "ګډون کتل کېږي…"),
     checked: tr(
