@@ -78,7 +78,7 @@ func (in accountAdsInput) valid() bool {
 
 var (
 	errAccountAdsStale = errors.New("account ad settings changed")
-	errBannerRemoved   = errors.New("selected banner is no longer in the carousel")
+	errBannerRemoved   = errors.New("selected banner is no longer available for updated apps")
 )
 
 func (h *Handler) SaveAccountAds(w http.ResponseWriter, r *http.Request) {
@@ -108,13 +108,13 @@ func (h *Handler) SaveAccountAds(w http.ResponseWriter, r *http.Request) {
 			return errAccountAdsStale
 		}
 		if input.Mode == "selected" {
-			// Paused creatives are selectable, archived ones are not. Hold a
-			// shared lock until commit so a concurrent removal cannot slip in.
+			// The selection applies only to updated apps. Hold a shared lock
+			// so a concurrent placement edit cannot invalidate these choices.
 			var count int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM (
 				SELECT 1 FROM sponsor_banner_ads WHERE tracking_id=ANY($1)
-				AND position IS NOT NULL FOR SHARE
-			) current_ads`, input.TrackingIDs).Scan(&count); err != nil {
+				AND position IS NOT NULL AND app_audience <> $2 FOR SHARE
+			) current_ads`, input.TrackingIDs, legacyAppAudience).Scan(&count); err != nil {
 				return err
 			}
 			if count != len(input.TrackingIDs) {

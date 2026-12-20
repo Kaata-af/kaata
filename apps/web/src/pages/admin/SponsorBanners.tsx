@@ -18,6 +18,7 @@ import {
   useAdminToken,
   validSponsorUrl,
   type ArchivedBanner,
+  type SponsorAppAudience,
   type SponsorArtwork,
   type SponsorPlacement,
   type SponsorSlide,
@@ -33,6 +34,14 @@ import {
 } from "./sponsor-video";
 import { buildSponsorWhatsAppLink, parseSponsorWhatsAppLink } from "./sponsor-whatsapp";
 import { Card, fmtDateTime } from "./ui";
+
+const appAudiences = {
+  all: "Older and updated apps",
+  legacy: "Older apps only",
+  modern: "Updated apps only",
+} as const;
+const appAudienceLabel = (ad: SponsorSlide) =>
+  appAudiences[ad.selected_only ? "modern" : (ad.app_audience ?? "all")];
 
 type Props = {
   placement: SponsorPlacement;
@@ -68,6 +77,10 @@ export function SponsorBanners({
   const archived = placement.archived?.filter((ad) => ad.locale === language);
   const available = hasBanners(placement);
   const enabled = placement.banner.enabled;
+  const supportsAppAudience = placement.supports_app_audience === true;
+  const olderAppsPaused = (ad: SponsorSlide) =>
+    ad.app_audience === "legacy" && placement.legacy_enabled === false;
+  const isLive = (ad: SponsorSlide) => enabled && !olderAppsPaused(ad);
   const full = slides.length >= MAX_BANNERS;
   const stale = editor && editor.base.updated_at !== placement.updated_at;
   const message = stale
@@ -139,15 +152,16 @@ export function SponsorBanners({
                     <span
                       className={
                         "rounded-full px-2 py-0.5 text-xs font-medium " +
-                        (enabled
+                        (isLive(ad)
                           ? "bg-collect-bg text-collect-text"
                           : "bg-brand-faint text-brand-sub")
                       }
                     >
-                      {enabled ? "Live" : "Paused"}
+                      {isLive(ad) ? "Live" : "Paused"}
                     </span>
                     {ad.selected_only && <AudienceBadge />}
                     {ad.hide_ad_indicator && <IndicatorHiddenBadge />}
+                    {supportsAppAudience && <AppAudienceBadge ad={ad} />}
                   </div>
                   {slides.length > 1 && (
                     <div className="flex gap-1">
@@ -256,6 +270,7 @@ export function SponsorBanners({
                     </span>
                     {ad.selected_only && <AudienceBadge />}
                     {ad.hide_ad_indicator && <IndicatorHiddenBadge />}
+                    {supportsAppAudience && <AppAudienceBadge ad={ad} />}
                     {ad.stopped_at && <span>Last live {fmtDateTime(ad.stopped_at)}</span>}
                   </div>
                   <Preview ad={ad} alt={languageName + " archived banner"} />
@@ -267,13 +282,15 @@ export function SponsorBanners({
                         onClick={() =>
                           apply(
                             { type: "put", slide: ad },
-                            available && !enabled
-                              ? "Restored to the paused carousel."
-                              : "Banner restored to the carousel.",
+                            olderAppsPaused(ad)
+                              ? "Banner restored. Ads are off on older versions."
+                              : available && !enabled
+                                ? "Restored to the paused carousel."
+                                : "Banner restored to the carousel.",
                           )
                         }
                       >
-                        {available ? "Restore" : "Restore & show"}
+                        {available || olderAppsPaused(ad) ? "Restore" : "Restore & show"}
                       </Button>
                     )}
                     {slides.length > 0 && (
@@ -330,6 +347,7 @@ export function SponsorBanners({
                       Replace banner {index + 1}
                       {ad.video_url && " · Video"}
                       {ad.selected_only && " · Selected accounts only"}
+                      {supportsAppAudience && ` · ${appAudienceLabel(ad)}`}
                     </span>
                     <span className="block truncate text-xs font-normal text-brand-sub">
                       {destinationLabel(ad)}
@@ -368,6 +386,14 @@ function AudienceBadge() {
   return (
     <span className="rounded-full bg-brand-ink px-2 py-0.5 text-xs font-medium text-white">
       Selected accounts only
+    </span>
+  );
+}
+
+function AppAudienceBadge({ ad }: { ad: SponsorSlide }) {
+  return (
+    <span className="rounded-full bg-brand-faint px-2 py-0.5 text-xs font-medium text-brand-sub">
+      {appAudienceLabel(ad)}
     </span>
   );
 }
@@ -597,6 +623,10 @@ export function BannerForm({
   const [clip, setClip] = useState(original?.video_url);
   const [useFrame, setUseFrame] = useState(!original);
   const [index, setIndex] = useState(editIndex);
+  const [appAudience, setAppAudience] = useState<SponsorAppAudience>(
+    original?.app_audience ?? "all",
+  );
+  const appAudienceHelp = useId();
   const [selectedOnly, setSelectedOnly] = useState(!!original?.selected_only);
   const [showAdIndicator, setShowAdIndicator] = useState(!original?.hide_ad_indicator);
   const [slide, setSlide] = useState({
@@ -695,7 +725,12 @@ export function BannerForm({
       : validSponsorUrl(slide.website.trim())
         ? { url: slide.website.trim() }
         : { error: "Enter a valid HTTP or HTTPS website." };
-  const ready = !locked && !!artwork && (!playVideo || !!clip) && (!full || index !== undefined);
+  const ready =
+    !locked &&
+    !!artwork &&
+    (!playVideo || !!clip) &&
+    (!full || index !== undefined) &&
+    !(appAudience === "legacy" && selectedOnly);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -713,6 +748,7 @@ export function BannerForm({
         video_url: playVideo ? clip : undefined,
         selected_only: selectedOnly,
         hide_ad_indicator: !showAdIndicator,
+        app_audience: appAudience === "all" ? undefined : appAudience,
       },
       index,
     );
@@ -729,8 +765,14 @@ export function BannerForm({
               value={index ?? ""}
               onChange={(event) => {
                 const position = event.currentTarget.value;
-                setIndex(position === "" ? undefined : Number(position));
-                if (position && slides[Number(position)].selected_only) setSelectedOnly(true);
+                const nextIndex = position === "" ? undefined : Number(position);
+                setIndex(nextIndex);
+                if (nextIndex === undefined) return;
+                const replaced = slides[nextIndex];
+                const audience = replaced.app_audience ?? "all";
+                setAppAudience(audience);
+                if (audience === "legacy") setSelectedOnly(false);
+                else if (replaced.selected_only) setSelectedOnly(true);
               }}
             >
               <option value="" disabled={full}>
@@ -755,19 +797,61 @@ export function BannerForm({
             </p>
           </div>
         )}
+        {placement.supports_app_audience === true && (
+          <label className={fieldClass}>
+            <span>App versions</span>
+            <select
+              name="app_audience"
+              aria-describedby={appAudienceHelp}
+              className="block h-9 w-full rounded-md border border-input bg-white px-3 text-sm font-normal"
+              value={appAudience}
+              onChange={({ currentTarget }) => {
+                const audience = currentTarget.value;
+                if (
+                  audience === "all" ||
+                  audience === "modern" ||
+                  (audience === "legacy" && !selectedOnly)
+                )
+                  setAppAudience(audience);
+              }}
+            >
+              <option value="all">{appAudiences.all}</option>
+              <option value="legacy" disabled={selectedOnly}>
+                {appAudiences.legacy}
+              </option>
+              <option value="modern">{appAudiences.modern}</option>
+            </select>
+            <span
+              id={appAudienceHelp}
+              className="block text-xs font-normal leading-5 text-brand-sub"
+            >
+              {selectedOnly
+                ? "Selected accounts can see their banners on updated apps only."
+                : appAudience === "modern"
+                  ? "This banner stays hidden on older apps."
+                  : placement.legacy_enabled === false
+                    ? "Ads are off on older apps. Use the Older app versions switch to allow them."
+                    : "Older apps can show general banners while ads are allowed for those versions."}
+            </span>
+          </label>
+        )}
         <label className="flex cursor-pointer gap-3 rounded-lg border border-brand-border p-3">
           <input
             type="checkbox"
+            name="selected_only"
             className="mt-0.5 size-4 shrink-0 accent-black"
             checked={selectedOnly}
+            disabled={appAudience === "legacy"}
             onChange={(event) => setSelectedOnly(event.currentTarget.checked)}
           />
           <span className="text-sm font-medium text-brand-ink">
             Selected accounts only
             <span className="mt-1 block text-xs font-normal leading-5 text-brand-sub">
-              {selectedOnly
-                ? "Only accounts assigned this banner can see it. To assign it, open an account in Users and choose Manage ads."
-                : "This banner joins the default rotation for eligible users, including signed-out users."}
+              {appAudience === "legacy"
+                ? "Account targeting is unavailable on older apps."
+                : selectedOnly
+                  ? "Only accounts assigned this banner can see it. To assign it, open an account in Users and choose Manage ads."
+                  : "This banner joins the default rotation for eligible users, including signed-out users."}
             </span>
           </span>
         </label>

@@ -29,7 +29,7 @@ func TestSponsorAdIndicatorWireDefault(t *testing.T) {
 	}
 	slide.SelectedOnly = true
 	slide.TrackingID = "selected"
-	selected := selectSlides([]placementSlide{slide}, "selected", []string{"selected"})
+	selected := selectSlides([]placementSlide{slide}, modernAppAudience, "selected", []string{"selected"})
 	if len(selected) != 1 || !selected[0].HideAdIndicator || selected[0].SelectedOnly {
 		t.Fatalf("decision did not preserve the indicator preference independently of audience: %+v", selected)
 	}

@@ -75,14 +75,15 @@ export function AdminAccountAds({
 }
 
 // A single creative may occur more than once in older carousels. Target the
-// saved ID once, regardless of reordering. Never offer archive rows.
+// saved ID once, regardless of reordering. Account settings only apply on updated apps.
 function bannerChoices(placement?: SponsorPlacement) {
   const seen = new Set<string>();
   return (["en", "fa", "ps"] as const).flatMap((locale) => {
     const language = { en: "English", fa: "Dari", ps: "Pashto" }[locale];
     return (placement?.locales?.[locale]?.slides ?? []).flatMap((slide, i) => {
       const id = slide.tracking_id;
-      if (!id || !/^[0-9a-f]{64}$/.test(id) || seen.has(id)) return [];
+      if (slide.app_audience === "legacy" || !id || !/^[0-9a-f]{64}$/.test(id) || seen.has(id))
+        return [];
       seen.add(id);
       return [{ id, slide, label: `${language} banner ${i + 1}` }];
     });
@@ -196,11 +197,14 @@ export function AccountAdsEditor({
                 <>
                   {!placement.data.banner.enabled && <p>Banners are currently paused.</p>}
                   {!choices.length && (
-                    <p>Add or restore a banner in Sponsorships to make a selection.</p>
+                    <p>
+                      Add or restore a banner for updated apps in Sponsorships to make a selection.
+                    </p>
                   )}
                   {active.length < ids.length && (
                     <p role="status">
-                      Some selections are no longer in a carousel. They will be removed on save.
+                      Some selections are no longer in a carousel or are limited to older app
+                      versions. They will be removed on save.
                     </p>
                   )}
                   <div className="grid min-w-0 gap-2 md:grid-cols-2">

@@ -28,7 +28,14 @@ const placement: SponsorPlacement = {
   button: { enabled: true },
   banner: { enabled: false, rotation_seconds: 8 },
   locales: {
-    en: { button_label: "", slides: [{ ...ad("a"), selected_only: true }, ad("a")] },
+    en: {
+      button_label: "",
+      slides: [
+        { ...ad("a"), selected_only: true, app_audience: "modern" },
+        { ...ad("a"), app_audience: "modern" },
+        { ...ad("f"), app_audience: "legacy" },
+      ],
+    },
     fa: { button_label: "", slides: [{ ...ad("b"), poster_url: ad("e").image_url }] },
     ps: { button_label: "", slides: [ad("c")] },
   },
@@ -80,12 +87,15 @@ test("account overrides keep Gold ad-free and list each saved banner once in lan
   assert.equal(html.match(/type="checkbox"/g)?.length, 3);
   assert.equal(html.match(/type="checkbox"[^>]*checked/g)?.length, 1);
   assert.match(html, new RegExp(ad("e").image_url));
-  assert.doesNotMatch(html, /example.test\/d|English banner 2/);
+  assert.doesNotMatch(html, /example.test\/[df]|English banner [23]/);
   assert.doesNotMatch(render(standard), /type="checkbox"|Gold is active/);
   assert.match(render({ ...standard, mode: "off" }), /Hide all banners and the promotion button/);
   const retired = render({ ...selected, tracking_ids: [ad("d").tracking_id] });
   assert.match(retired, /no longer in a carousel/);
   assert.match(retired, /<button [^>]*disabled[^>]*>Save ad settings/);
+  const olderOnly = render({ ...selected, tracking_ids: [ad("f").tracking_id] });
+  assert.match(olderOnly, /limited to older app versions/);
+  assert.match(olderOnly, /<button [^>]*disabled[^>]*>Save ad settings/);
 });
 
 test("GET and versioned PUT use the operator token and keep the server in charge of Gold", async () => {

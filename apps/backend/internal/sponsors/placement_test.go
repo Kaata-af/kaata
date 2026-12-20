@@ -61,7 +61,7 @@ func registerSponsorViewer(t *testing.T, h *Handler, router chi.Router) (string,
 		var p sponsorPlacement
 		if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Banner.Slides == nil ||
 			strings.Contains(w.Body.String(), `"eligibility":`) || strings.Contains(w.Body.String(), `"archived":`) ||
-			strings.Contains(w.Body.String(), `"selected_only":`) {
+			strings.Contains(w.Body.String(), `"selected_only":`) || strings.Contains(w.Body.String(), `"app_audience":`) {
 			t.Fatalf("invalid account placement: %s (%v)", w.Body, err)
 		}
 		return p

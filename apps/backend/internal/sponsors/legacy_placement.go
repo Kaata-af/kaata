@@ -52,11 +52,16 @@ func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
 		public.Banner.Enabled = false
 	}
 	if public.Banner.Enabled {
-		content.Slides = selectSlides(content.Slides, "default", nil)
+		slides := selectSlides(content.Slides, legacyAppAudience, "default", nil)
+		// Keep the original global switch for languages without any carousel.
+		// An existing carousel with no matching creatives is hidden on this feed.
+		if len(content.Slides) > 0 && len(slides) == 0 {
+			public.Banner.Enabled = false
+		}
 		// A still and its animation report to the same ad. Clients must opt
 		// into motion before receiving the larger animated asset.
-		for i := range content.Slides {
-			slide := &content.Slides[i]
+		for i := range slides {
+			slide := &slides[i]
 			if query.Get("motion") != "1" && slide.PosterURL != "" {
 				slide.ImageURL, slide.PosterURL = slide.PosterURL, ""
 			}
@@ -65,7 +70,7 @@ func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
 				slide.VideoURL = ""
 			}
 		}
-		public.Banner.Slides = content.Slides
+		public.Banner.Slides = slides
 	} else {
 		public.Banner.Slides = []placementSlide{}
 	}

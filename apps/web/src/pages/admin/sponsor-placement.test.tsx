@@ -164,6 +164,120 @@ test("audience restrictions survive archive, restore, duplicate edits and reorde
   assert.equal(makesBannerPublic(restored, widened), true, "Public edit requires confirmation");
 });
 
+test("app audiences are shown and retained through edits, reordering, archive restore and swaps", () => {
+  const older = { ...archived, app_audience: "legacy" as const };
+  const updated = { ...ad(2), app_audience: "modern" as const, selected_only: true };
+  const base: Placement = {
+    ...running,
+    legacy_enabled: false,
+    supports_app_audience: true,
+    locales: { ...running.locales, en: { button_label: "Promote", slides: [ad(1), updated] } },
+    archived: [older],
+  };
+  assert.match(render(base), /Set each banner’s app versions in its editor/);
+  assert.match(render(base), /Banner 1 Live Older and updated apps/);
+  assert.match(render(base), /Banner 2 Live Selected accounts only Updated apps only/);
+  assert.match(render(base), /Archived Older apps only/);
+
+  const restored = changeCarousel(base, "en", { type: "put", slide: older });
+  assert.ok(!("error" in restored));
+  assert.match(render(restored), /Banner 3 Paused Older apps only/);
+  const moved = changeCarousel(restored, "en", { type: "move", index: 2, offset: -1 });
+  assert.ok(!("error" in moved));
+  assert.equal(moved.locales.en.slides[1].app_audience, "legacy");
+  assert.equal(moved.locales.en.slides[2].app_audience, "modern");
+  const swapped = changeCarousel(base, "en", { type: "put", index: 1, slide: older });
+  assert.ok(!("error" in swapped));
+  assert.equal(swapped.locales.en.slides[1].app_audience, "legacy");
+
+  assert.doesNotMatch(renderBannerForm(running), /name="app_audience"/);
+  assert.match(renderBannerForm(base), /<option value="all" selected="">/);
+  const updatedForm = renderBannerForm(base, 1);
+  assert.match(updatedForm, /<option value="modern" selected="">/);
+  assert.match(updatedForm, /<option value="legacy" disabled="">/);
+  assert.match(updatedForm, /Selected accounts can see their banners on updated apps only/);
+  const olderForm = renderBannerForm(restored, 2);
+  assert.match(olderForm, /<option value="legacy" selected="">/);
+  const accountsInput = olderForm.match(/<input\b[^>]*name="selected_only"[^>]*>/)?.[0];
+  assert.match(accountsInput ?? "", /disabled=""/);
+  assert.match(olderForm, /Ads are off on older apps/);
+  assert.deepEqual(
+    changeCarousel(base, "en", { type: "put", slide: { ...older, selected_only: true } }),
+    {
+      error: "Banners for older apps can’t be limited to selected accounts.",
+    },
+  );
+
+  const duplicates: Placement = {
+    ...base,
+    locales: {
+      ...base.locales,
+      en: { ...base.locales.en, slides: [updated, updated] },
+    },
+  };
+  const edited = changeCarousel(duplicates, "en", {
+    type: "put",
+    index: 1,
+    slide: { ...updated, app_audience: undefined },
+  });
+  assert.ok(!("error" in edited));
+  assert.ok(edited.locales.en.slides.every((ad) => ad.app_audience === undefined));
+  assert.ok(edited.locales.en.slides.every((ad) => ad.selected_only));
+});
+
+test("placement saves require a server that confirms requested app audiences", async () => {
+  const original = globalThis.fetch;
+  const scoped: Placement = {
+    ...running,
+    supports_app_audience: true,
+    locales: {
+      ...running.locales,
+      en: {
+        ...running.locales.en,
+        slides: [
+          { ...ad(1), app_audience: "all" },
+          { ...ad(2), app_audience: "legacy" },
+        ],
+      },
+    },
+  };
+  const canonical: Placement = {
+    ...scoped,
+    locales: {
+      ...scoped.locales,
+      en: { ...scoped.locales.en, slides: [ad(1), scoped.locales.en.slides[1]] },
+    },
+  };
+  try {
+    globalThis.fetch = async () =>
+      assert.fail("Unsupported restrictions must never reach the server");
+    await assert.rejects(
+      saveSponsorPlacement("test", { ...scoped, supports_app_audience: undefined }),
+      /does not support banner app audiences/,
+    );
+    globalThis.fetch = async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.supports_app_audience, true);
+      assert.equal("app_audience" in body.locales.en.slides[0], false);
+      assert.equal(body.locales.en.slides[1].app_audience, "legacy");
+      return Response.json(canonical);
+    };
+    assert.deepEqual(await saveSponsorPlacement("test", scoped), canonical);
+    globalThis.fetch = async () => Response.json(running);
+    await assert.rejects(
+      saveSponsorPlacement("test", scoped),
+      /didn’t confirm the saved app audiences/,
+    );
+    globalThis.fetch = async () => Response.json({ ...running, supports_app_audience: true });
+    await assert.rejects(
+      saveSponsorPlacement("test", scoped),
+      /didn’t confirm the saved app audiences/,
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("the ad indicator defaults on, reflects saved settings and survives carousel changes", () => {
   const hidden = { ...archived, hide_ad_indicator: true };
   const base = { ...running, archived: [hidden] };

@@ -208,6 +208,12 @@ export function SponsorPlacement() {
             promotion button settings. Even Gold accounts and people marked No ads may see general
             ads. Individual banner choices don’t apply. Banners for selected accounts stay hidden.
           </p>
+          {placement.supports_app_audience === true && (
+            <p className="mt-2 max-w-3xl text-xs leading-5 text-brand-sub">
+              Set each banner’s app versions in its editor. When allowed, older apps can see banners
+              set to Older apps only or Older and updated apps.
+            </p>
+          )}
         </Card>
       )}
       <SponsorBanners

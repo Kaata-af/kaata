@@ -391,6 +391,7 @@ export const AdminTokenContext = createContext("");
 export const useAdminToken = () => useContext(AdminTokenContext);
 
 export type SponsorArtwork = { image_url: string; aspect_ratio: number; poster_url?: string };
+export type SponsorAppAudience = "all" | "legacy" | "modern";
 export type SponsorSlide = SponsorArtwork & {
   destination_url: string;
   video_url?: string;
@@ -398,6 +399,7 @@ export type SponsorSlide = SponsorArtwork & {
   tracking_id?: string;
   selected_only?: boolean;
   hide_ad_indicator?: boolean;
+  app_audience?: SponsorAppAudience;
 };
 export type ArchivedBanner = SponsorSlide & {
   tracking_id: string;
@@ -411,6 +413,7 @@ export type SponsorEligibility = {
 };
 export type SponsorPlacement = {
   legacy_enabled?: boolean;
+  supports_app_audience?: true;
   button: { enabled: boolean };
   // Older servers reject unknown fields. Only offer the editor once the server sends rules.
   banner: { enabled: boolean; rotation_seconds: number; eligibility?: SponsorEligibility };
@@ -1067,7 +1070,7 @@ export async function postAdmin<T>(path: string, token: string, body: unknown): 
 
 export async function saveSponsorPlacement(
   token: string,
-  { button, banner, locales, updated_at, legacy_enabled }: SponsorPlacement,
+  { button, banner, locales, updated_at, legacy_enabled, supports_app_audience }: SponsorPlacement,
 ): Promise<SponsorPlacement> {
   const content = Object.fromEntries(
     Object.entries(locales).map(([language, { button_label, slides }]) => [
@@ -1075,13 +1078,26 @@ export async function saveSponsorPlacement(
       {
         button_label,
         slides: slides.map(
-          ({ image_url, destination_url, video_url, selected_only, hide_ad_indicator }) => ({
+          ({
             image_url,
             destination_url,
-            video_url: video_url || undefined,
-            selected_only: selected_only || undefined,
-            hide_ad_indicator: hide_ad_indicator || undefined,
-          }),
+            video_url,
+            selected_only,
+            hide_ad_indicator,
+            app_audience,
+          }) => {
+            const audience = app_audience === "all" ? undefined : app_audience;
+            if (audience && supports_app_audience !== true)
+              throw new Error("The server does not support banner app audiences yet.");
+            return {
+              image_url,
+              destination_url,
+              video_url: video_url || undefined,
+              selected_only: selected_only || undefined,
+              hide_ad_indicator: hide_ad_indicator || undefined,
+              app_audience: audience,
+            };
+          },
         ),
       },
     ]),
@@ -1098,12 +1114,29 @@ export async function saveSponsorPlacement(
       supports_video: true,
       supports_audience: true,
       supports_ad_indicator: true,
+      supports_app_audience: supports_app_audience === true ? true : undefined,
     },
     "PUT",
   );
   if (res.status === 409) throw new ConflictError((await responseError(res)).message);
   if (!res.ok) throw await responseError(res);
-  return readJson<SponsorPlacement>(res);
+  const saved = await readJson<SponsorPlacement>(res);
+  if (
+    supports_app_audience === true &&
+    (saved.supports_app_audience !== true ||
+      Object.entries(locales).some(([language, { slides }]) => {
+        const savedSlides = saved.locales?.[language as Lang]?.slides;
+        return (
+          savedSlides?.length !== slides.length ||
+          slides.some(
+            (slide, index) =>
+              (slide.app_audience ?? "all") !== (savedSlides[index]?.app_audience ?? "all"),
+          )
+        );
+      }))
+  )
+    throw new Error("The server didn’t confirm the saved app audiences. Refresh and try again.");
+  return saved;
 }
 
 export function uploadSponsorImage(token: string, file: File): Promise<SponsorArtwork> {

@@ -50,6 +50,8 @@ export function changeCarousel(
   let slides = [...current.slides];
   const index = change.index;
   if (index !== undefined && !slides[index]) return { error: "Choose a banner in this carousel." };
+  if (change.type === "put" && change.slide.app_audience === "legacy" && change.slide.selected_only)
+    return { error: "Banners for older apps can’t be limited to selected accounts." };
   if (change.type === "archive") {
     // Legacy editors allowed duplicates. All copies share one analytics ID.
     const removed = slides[change.index];
@@ -66,6 +68,7 @@ export function changeCarousel(
             ...item,
             selected_only: change.slide.selected_only,
             hide_ad_indicator: change.slide.hide_ad_indicator,
+            app_audience: change.slide.app_audience,
           }
         : item,
     );

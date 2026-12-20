@@ -113,23 +113,29 @@ The mobile app's local SQLite has an `app_meta` key-value table that holds:
 
 ## Home sponsor banners
 
-The API makes the Home ad decision. Apply migration 128 and deploy the
-backend before using the new dashboard or mobile app. Older apps send no
-identity with `GET /v1/sponsor-placement`. During rollout they keep the
-general banners and global button settings. Their anonymous feed excludes
-restricted creatives and cannot enforce account exceptions, including Gold.
+The API makes the Home ad decision. Older apps send no identity with
+`GET /v1/sponsor-placement`. Their anonymous feed follows the global banner
+and promotion button switches. It excludes banners reserved for selected
+accounts and has no account identity to check for Gold.
 
-After the app ships, turn off **Older app versions** in **Admin → Sponsorships**
-to stop anonymous delivery. This sets `legacy_enabled` to false and returns
-an empty placement on the next online refresh. An old app that stays offline
-can still show its previously saved placement.
+Keep **Older app versions** enabled in **Admin → Sponsorships** to serve
+legacy banners. Turning it off sets `legacy_enabled` to false and returns an
+empty placement on the next online refresh. An old app that stays offline can
+still show its previously saved placement.
 
 ### Choosing an audience
 
 **Admin → Sponsorships** sets the global switches, languages, order, rotation
-and minimum usage. To reserve a banner for specific people, enable **Selected
-accounts only** before publishing it. This limits placement delivery. Media
-URLs remain public, so keep private information out of the artwork and links.
+and minimum usage. Each banner can be served to older apps, newer apps, or both.
+To keep different ads on each feed, set the old banner to older apps and the
+new banner to newer apps in each supported language. Android build 107 and iOS
+build 70 of Kaata 3.0.0 introduced the newer account and guest requests. Earlier
+3.0.0 test builds use the older feed.
+
+To reserve a banner for specific people, enable **Selected accounts only**
+before publishing it. This setting requires the newer account feed. These
+settings limit placement delivery. Media URLs remain public, so keep private
+information out of the artwork and links.
 
 **Admin → Users → Manage ads** controls one signed-in account across devices.
 **Use defaults** follows the general carousel. **No ads** hides both the
@@ -138,13 +144,14 @@ the saved IDs for the current language in dashboard order. An empty match
 shows no banners. Changing the artwork, destination or clip creates a new
 ID that needs a new selection. Restoring the same creative restores its ID.
 Pauses and minimums still apply. The promotion button has its own switch.
-Active Gold always suppresses both, including store and manual grants.
+On the newer feed, active Gold suppresses both, including store and manual grants.
 
 The admin GET and PUT at `/v1/admin/users/{account_id}/ads` use `mode`
 (`default`, `off` or `selected`) and `tracking_ids`. PUT checks
 `expected_updated_at` against the revision returned by GET, initially null.
-The placement editor sends `supports_audience: true` to preserve restrictions
-when saving. The API rejects older editors once any banner is restricted.
+The placement editor sends `supports_audience: true` for selected accounts and
+`supports_app_audience: true` for older/newer app targeting. The API rejects
+older editors that cannot preserve a saved restriction.
 
 ### Mobile delivery
 

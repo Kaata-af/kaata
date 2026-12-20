@@ -104,7 +104,7 @@ func (h *Handler) servePlacement(w http.ResponseWriter, r *http.Request, install
 	default:
 		result.Button.Label = content.ButtonLabel
 		if eligible {
-			result.Banner.Slides = selectSlides(content.Slides, mode, selected)
+			result.Banner.Slides = selectSlides(content.Slides, modernAppAudience, mode, selected)
 			result.Banner.Enabled = len(result.Banner.Slides) != 0
 		}
 	}
@@ -113,12 +113,16 @@ func (h *Handler) servePlacement(w http.ResponseWriter, r *http.Request, install
 
 // Only the server chooses and orders creatives. A removed selection or
 // missing translation never widens the audience to the default rotation.
-func selectSlides(slides []placementSlide, mode string, selected []string) []placementSlide {
+func selectSlides(slides []placementSlide, audience appAudience, mode string, selected []string) []placementSlide {
 	out := make([]placementSlide, 0, len(slides))
 	for _, slide := range slides {
+		if slide.AppAudience != "" && slide.AppAudience != audience {
+			continue
+		}
 		if (mode == "default" && !slide.SelectedOnly) ||
 			(mode == "selected" && slices.Contains(selected, slide.TrackingID)) {
 			slide.SelectedOnly = false // Audience settings are admin-only.
+			slide.AppAudience = ""
 			out = append(out, slide)
 		}
 	}
