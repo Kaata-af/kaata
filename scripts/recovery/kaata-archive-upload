@@ -15,8 +15,11 @@ from pathlib import Path
 
 CONFIG = Path("/etc/kaata-recovery/r2.json")
 DIRECTORY = Path("/var/backups/kaata-pg")
+LOCK = Path("/run/kaata-archive-upload.lock")
 NAME = re.compile(r"kaata-([0-9]{8}T[0-9]{6}Z)\.dump\.gpg")
 CHUNK = 1024 * 1024
+KEEP = 3
+PREFIXES = ("daily/", "monthly/")
 
 
 def regular(path):
@@ -166,34 +169,89 @@ def publish(client, bucket, path, stamp):
     return "verified"
 
 
-def upload_recent(client, bucket, directory, now):
-    found = failed = False
+def recent_archives(directory, now):
+    recent = []
     for marker in sorted(directory.glob("*.dump.gpg.sha256"), reverse=True):
         match = NAME.fullmatch(marker.stem)
         if not match:
             continue
         try:
             stamp = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
-            if not now - timedelta(days=7) <= stamp <= now:
+        except ValueError:
+            continue
+        if now - timedelta(days=7) <= stamp <= now:
+            recent.append((marker.with_suffix(""), stamp))
+            if len(recent) == KEEP:
+                break
+    return recent
+
+
+def prune_older(client, bucket, oldest_kept):
+    # Collect the keys before deleting anything. Compare source timestamps,
+    # since a delayed upload may arrive after a newer snapshot.
+    archives = {}
+    paginator = client.get_paginator("list_objects_v2")
+    for prefix in PREFIXES:
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+            for item in page.get("Contents", []):
+                key = item["Key"]
+                archive = key.removesuffix(".sha256")
+                match = NAME.fullmatch(archive.removeprefix(prefix))
+                if match and match[1] < oldest_kept:
+                    archives.setdefault(archive, set()).add(key)
+
+    for archive, keys in sorted(archives.items()):
+        # Unpublish the marker first. If it is locked, leave the pair intact.
+        for key in (archive + ".sha256", archive):
+            if key not in keys:
                 continue
-            found = True
-            print(match[0], publish(client, bucket, marker.with_suffix(""), stamp))
+            try:
+                client.delete_object(Bucket=bucket, Key=key)
+            except Exception as error:
+                code = getattr(error, "response", {}).get("Error", {}).get("Code")
+                if status(error) == 409 and code == "ObjectLockedByBucketPolicy":
+                    print(archive, "retained by bucket lock")
+                    break
+                raise
+        else:
+            print(archive, "pruned")
+
+
+def upload_recent(client, bucket, directory, now):
+    recent = recent_archives(directory, now)
+    failed = False
+    for path, stamp in recent:
+        try:
+            print(path.name, publish(client, bucket, path, stamp))
         except Exception:
             failed = True
-            print(match[0], "archive verification or upload failed", file=sys.stderr)
-    if not found:
+            print(path.name, "archive verification or upload failed", file=sys.stderr)
+    if not recent:
         print("No recent completed archives", file=sys.stderr)
-    return 0 if found and not failed else 1
+        return 1
+    if failed:
+        return 1
+    if len(recent) == KEEP:
+        try:
+            prune_older(client, bucket, recent[-1][1].strftime("%Y%m%dT%H%M%SZ"))
+        except Exception:
+            print("Archive retention check failed", file=sys.stderr)
+            return 1
+    return 0
 
 
 def main():
+    import fcntl
+
     logging.disable(logging.CRITICAL)
     try:
         if os.geteuid() != 0:
             raise PermissionError()
         config = read_config(CONFIG)
-        return upload_recent(create_client(config), config["bucket"], DIRECTORY,
-                             datetime.now(timezone.utc))
+        with LOCK.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return upload_recent(create_client(config), config["bucket"], DIRECTORY,
+                                 datetime.now(timezone.utc))
     except Exception:
         print("Archive setup or directory check failed", file=sys.stderr)
         return 1

@@ -24,9 +24,11 @@ NOW = datetime(2026, 12, 3, 12, tzinfo=timezone.utc)
 
 
 class StorageError(Exception):
-    def __init__(self, status):
+    def __init__(self, status, code=None):
         super().__init__("secret-do-not-log")
         self.response = {"ResponseMetadata": {"HTTPStatusCode": status}}
+        if code:
+            self.response["Error"] = {"Code": code}
 
 
 class FakeR2:
@@ -34,6 +36,7 @@ class FakeR2:
         self.data = {}
         self.metadata = {}
         self.calls = []
+        self.locked = set()
         self.meta = SimpleNamespace(events=self)
         self.before_sign = None
 
@@ -67,6 +70,25 @@ class FakeR2:
         assert len(data) == ContentLength
         self.data[Key] = data
         self.metadata[Key] = Metadata
+
+    def get_paginator(self, operation):
+        assert operation == "list_objects_v2"
+        return SimpleNamespace(paginate=self.list_pages)
+
+    def list_pages(self, Bucket, Prefix):
+        assert Bucket == BUCKET
+        self.calls.append(("list", Prefix))
+        for key in sorted(self.data):
+            if key.startswith(Prefix):
+                yield {"Contents": [{"Key": key}]}
+
+    def delete_object(self, Bucket, Key):
+        assert Bucket == BUCKET
+        self.calls.append(("delete", Key))
+        if Key in self.locked:
+            raise StorageError(409, "ObjectLockedByBucketPolicy")
+        self.data.pop(Key, None)
+        self.metadata.pop(Key, None)
 
 
 class UploadTests(unittest.TestCase):
@@ -125,6 +147,42 @@ class UploadTests(unittest.TestCase):
         self.r2.data[key] = b"encrypted"
         self.assertEqual(self.run_job(), 0)
         self.assertEqual([k for op, k in self.r2.calls if op == "put"], [key + ".sha256"])
+
+    def test_keeps_three_across_prefixes_and_does_not_reupload_older_snapshots(self):
+        older = [self.dump(date) for date in ("20261127", "20261128", "20261129")]
+        for key in older:
+            self.r2.data[key] = b"encrypted"
+            self.r2.data[key + ".sha256"] = b"marker"
+        retained = [self.dump(date) for date in ("20261130", "20261201", "20261202")]
+        self.r2.data["monthly/unrelated"] = b"ignore"
+        self.r2.data["daily/kaata-20261203T110000Z.dump.gpg"] = b"newer"
+        locked = older[-1]
+        self.r2.locked.add(locked + ".sha256")
+
+        self.assertEqual(self.run_job(), 0)
+        self.assertEqual([key for op, key in self.r2.calls if op == "delete"],
+                         [older[0] + ".sha256", older[0], older[1] + ".sha256", older[1],
+                          locked + ".sha256"])
+        self.assertEqual(set(self.r2.data),
+                         {key for archive in [*retained, locked] for key in (archive, archive + ".sha256")}
+                         | {"monthly/unrelated", "daily/kaata-20261203T110000Z.dump.gpg"})
+        self.r2.locked.clear()
+        self.r2.calls.clear()
+        self.assertEqual(self.run_job(), 0)
+        self.assertNotIn(locked, self.r2.data)
+        self.assertFalse(any(op == "put" for op, _ in self.r2.calls))
+
+    def test_pruning_waits_for_three_verified_archives(self):
+        old = "daily/kaata-20261125T044503Z.dump.gpg"
+        self.r2.data[old] = b"encrypted"
+        self.dump("20261130")
+        self.dump("20261201")
+        self.assertEqual(self.run_job(), 0)
+        new = self.dump("20261202")
+        (self.directory / Path(new).name).write_bytes(b"bad")
+        self.assertEqual(self.run_job(), 1)
+        self.assertIn(old, self.r2.data)
+        self.assertFalse(any(op in ("list", "delete") for op, _ in self.r2.calls))
 
     def test_no_matching_completed_backups_fails(self):
         self.dump("20261101")
