@@ -49,6 +49,8 @@ export function useInventory() {
     loadingError: book.loadingError,
     syncWarning: book.syncWarning,
     refreshing: book.refreshing,
+    offline: book.offline,
+    checking: book.checkingInventory,
     onlineAccount: book.onlineAccount,
     canManage: book.canManageInventory,
     canUse: book.canUseInventory,

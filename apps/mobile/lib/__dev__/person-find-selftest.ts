@@ -3750,19 +3750,41 @@ async function main() {
     await flush();
     assert.equal(newCustomer(), undefined);
   }
-  for (const [nextWidth, nextScale, nextRtl] of [
-    [393, 1, false],
-    [320, 1.8, true],
+  for (const [nextWidth, nextScale, nextRtl, stacked] of [
+    [393, 1, false, false],
+    [320, 1, false, false],
+    [320, 1.8, false, true],
+    [320, 1.8, true, true],
   ] as const) {
     fixture(home, "owner", nextRtl, "android");
     screenWidth = nextWidth;
     screenFontScale = nextScale;
     cachedAccountId = persistedAccountId = "account-a";
-    const name = nextRtl
-      ? "فروشگاه مواد خوراکه و لوازم خانه در کابل"
-      : "Central Market Grocery and Household Supplies";
+    // Keep an Arabic-script name even when the workspace UI is English.
+    const name = "فروشگاه مواد خوراکه و لوازم خانه در کابل";
     activeVaultsOverride = [{ id: "kaata", name, currency: "AFN" }];
     await flush();
+    await goTo("inventory");
+    const inventoryHeader = find("InventoryPage")!.props.header;
+    const inventoryNodes = nodes(inventoryHeader);
+    const inventoryTitle = inventoryNodes.find((node) => node.props.testID === "kaata-page-title")!;
+    assert.equal(inventoryTitle.props.numberOfLines, 1);
+    assert.notEqual(inventoryTitle.props.allowFontScaling, false);
+    if (!nextRtl) assert.equal(inventoryTitle.props.children, "Inventory");
+    const inventorySwitcher = inventoryNodes.find(
+      (node) => node.props.testID === "kaata-switcher",
+    )!;
+    assert.equal(inventorySwitcher.props.accessibilityValue.text, name);
+    const primaryRow = inventoryNodes.find((node) => node.props.testID === "kaata-page-header-row");
+    assert.equal(!!primaryRow, stacked);
+    if (primaryRow) assert.ok(!nodes(primaryRow).includes(inventorySwitcher));
+    const mainRow = primaryRow ?? inventoryHeader;
+    assert.equal(flattenStyle(mainRow.props.style).flexDirection, nextRtl ? "row-reverse" : "row");
+    assert.equal(
+      nodes(mainRow).find((node) => node.type === "HomeNotificationButton")?.props.count,
+      5,
+    );
+
     await goTo("search");
     const header = nodes(tree).find((node) => node.props.testID === "kaata-page-header")!;
     const headerNodes = nodes(header);

@@ -250,7 +250,7 @@ export function readTransactions(
       const stock = await getAppMetaInTx(db, stockKey(vault, caps.owner));
       // Wait for the privacy-preserving stock snapshot instead of reporting
       // a quantity that ignores the book's purchases and sales.
-      if (!stock) throw new TransactionAccessError();
+      if (!stock) throw new Error("Inventory stock totals have not synced yet");
       transactionStockMilli = parseTransactionStock(JSON.parse(stock));
     }
     const inventory = includeInventory

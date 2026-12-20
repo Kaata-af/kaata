@@ -199,6 +199,10 @@ import { useStoreReviewPrompt } from "../lib/use-store-review-prompt";
 import { hasCustomerLedgerActivity, isSettledCustomer } from "../lib/settled-customers";
 
 const TOAST_GAP = 12;
+const HEADER_GUTTER = 16;
+const HEADER_GAP = 8;
+const HEADER_SWITCHER_RESERVE = 80;
+const HEADER_TITLE_ALLOWANCE = 120;
 const EMPTY_PEOPLE: PersonWithBalance[] = [];
 const EMPTY_PERSON_IDS: ReadonlySet<string> = new Set();
 const EMPTY_CURRENCIES: string[] = [];
@@ -2617,40 +2621,68 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       setTab(inboxReturn.current);
     }
   };
-  const pageHeading = (label?: string, { badge }: { badge?: ReactNode } = {}) => (
-    <View style={[styles.header, rowDir(isRTL)]} testID="kaata-page-header">
-      {(searching || tab === "notifications") && (
-        <Pressable
-          testID="home-mode-back"
-          accessibilityRole="button"
-          accessibilityLabel={t("common.back")}
-          disabled={headerActionsDisabled}
-          onPress={closePage}
-          style={styles.scanButton}
-        >
-          <Ionicons
-            name={isRTL ? "arrow-forward" : "arrow-back"}
-            size={24}
-            color={colors.textDefault}
-          />
-        </Pressable>
-      )}
-      {label ? (
-        <Text
-          accessibilityRole="header"
-          testID="kaata-page-title"
-          numberOfLines={2}
-          style={[styles.tabTitle, textDir(isRTL)]}
-        >
-          {label}
-        </Text>
-      ) : null}
-      {badge}
-      <View style={{ flex: 1 }} pointerEvents="none" />
-      {tab !== "notifications" && ready ? notificationDropdown.trigger : null}
-      {kaataSwitcher}
-    </View>
-  );
+  const pageHeading = (label?: string, { badge }: { badge?: ReactNode } = {}) => {
+    const back = searching || tab === "notifications";
+    const bell = tab !== "notifications" && ready ? notificationDropdown.trigger : null;
+    const headerWidth = width - insets.left - insets.right - HEADER_GUTTER * 2;
+    const titleSpace =
+      headerWidth -
+      (Number(back) + Number(!!bell)) * (TOUCH_MIN + HEADER_GAP) -
+      (badge ? headerWidth / 4 + HEADER_GAP : 0) -
+      HEADER_GAP;
+    const switcherSpace = kaataSwitcher ? HEADER_SWITCHER_RESERVE + HEADER_GAP : 0;
+    // Let the name truncate before the title shrinks. At narrow widths or large
+    // text sizes, give the switcher its own row when both need more room.
+    const stacked =
+      !!label && !!kaataSwitcher && titleSpace - switcherSpace < HEADER_TITLE_ALLOWANCE * fontScale;
+    const maxTitleWidth = Math.max(0, titleSpace - (stacked ? 0 : switcherSpace));
+    const heading = (
+      <View
+        style={[!stacked && styles.header, styles.headerRow, rowDir(isRTL)]}
+        testID={stacked ? "kaata-page-header-row" : "kaata-page-header"}
+      >
+        {back && (
+          <Pressable
+            testID="home-mode-back"
+            accessibilityRole="button"
+            accessibilityLabel={t("common.back")}
+            disabled={headerActionsDisabled}
+            onPress={closePage}
+            style={styles.scanButton}
+          >
+            <Ionicons
+              name={isRTL ? "arrow-forward" : "arrow-back"}
+              size={24}
+              color={colors.textDefault}
+            />
+          </Pressable>
+        )}
+        {label ? (
+          <Text
+            accessibilityRole="header"
+            testID="kaata-page-title"
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+            style={[styles.tabTitle, { maxWidth: maxTitleWidth }, textDir(isRTL)]}
+          >
+            {label}
+          </Text>
+        ) : null}
+        {badge}
+        <View style={styles.headerSpacer} pointerEvents="none" />
+        {bell}
+        {!stacked && kaataSwitcher}
+      </View>
+    );
+    if (!stacked) return heading;
+    return (
+      <View style={[styles.header, styles.stackedHeader]} testID="kaata-page-header">
+        {heading}
+        <View style={[styles.headerSwitcherRow, rowDir(isRTL)]}>{kaataSwitcher}</View>
+      </View>
+    );
+  };
   const showCustomerList = loaded && (!loadError || allPeople.length > 0);
   const searchActionsInList = searching && !!activeVaultId && !allKaatas && showCustomerList;
   const showNewCustomer = searchActionsInList && canCreate && !selecting && !savedPhone;
@@ -3887,13 +3919,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 32,
   },
   header: {
-    paddingHorizontal: 16,
+    paddingHorizontal: HEADER_GUTTER,
     paddingVertical: 8,
-    gap: 8,
     minHeight: 60,
+  },
+  headerRow: {
+    gap: HEADER_GAP,
+    minHeight: TOUCH_MIN,
     alignItems: "center",
   },
-  tabTitle: { ...typography.heading, color: colors.textEmphasis, flexShrink: 1 },
+  headerSpacer: { flex: 1 },
+  stackedHeader: { gap: 4 },
+  headerSwitcherRow: { justifyContent: "flex-end" },
+  tabTitle: { ...typography.heading, color: colors.textEmphasis, flexShrink: 0 },
   // Keep the switcher tappable only around the name and chevron.
   headerTitleBlock: {
     minWidth: 0,
@@ -3904,7 +3942,7 @@ const styles = StyleSheet.create({
   kaataButton: {
     minHeight: Math.max(44, sansLineHeight(20, 26) + 14),
     gap: 4,
-    minWidth: 0,
+    minWidth: TOUCH_MIN,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderWidth: 1,

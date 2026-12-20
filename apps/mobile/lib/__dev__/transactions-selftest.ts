@@ -509,6 +509,8 @@ async function checkAccessAcrossFocus() {
   let focused = true;
   let reads = 0;
   let pending: Promise<void> | undefined;
+  let stockReady = false;
+  const initialStockSync = deferred<void>();
   class TransactionAccessError extends Error {}
   const { useTransactionAccess, useTransactions } = compileUI("../transactions", {
     react: hooks.react,
@@ -538,7 +540,7 @@ async function checkAccessAcrossFocus() {
     },
     "./ledger-events": { useLedgerRefresh: () => {} },
     "./inventory-access": { onInventoryAccessChanged: noSubscription },
-    "./pro": { usePro: () => ({ active: false }) },
+    "./pro": { usePro: () => ({ active: false, account: session.accountId }) },
     "./use-book-sync-status": compileUI("../use-book-sync-status", {
       react: hooks.react,
       "expo-network": { useNetworkState: () => ({ isConnected: true }) },
@@ -547,7 +549,11 @@ async function checkAccessAcrossFocus() {
     "./transaction-access": grants,
     "./transaction-store": {
       transactionAccess: access,
-      readTransactions: async () => {
+      readTransactions: async (_session: unknown, _vault: string, includeInventory: boolean) => {
+        if (includeInventory) {
+          if (!stockReady) throw new Error("Inventory stock totals have not synced yet");
+          return { inventory: [], rows: [], canAccessTransactions: false };
+        }
         if (!access()) throw new TransactionAccessError();
         return { rows: [example], canAccessTransactions: true };
       },
@@ -555,13 +561,21 @@ async function checkAccessAcrossFocus() {
     },
     "./transaction-sync": {
       subscribeTransactions: noSubscription,
-      syncTransactions: async () => {},
+      syncTransactions: async (_vault: string, _cash: boolean, includeInventory: boolean) => {
+        if (includeInventory) await initialStockSync.promise;
+      },
     },
   });
-  function expectAccess(allowed: boolean, message: string) {
-    const state = hooks.render(() =>
-      jsx("Access", { tab: useTransactionAccess(vault), book: useTransactions() }),
+  const renderAccess = () =>
+    hooks.render(() =>
+      jsx("Access", {
+        tab: useTransactionAccess(vault),
+        book: useTransactions(),
+        inventory: useTransactions(true),
+      }),
     ).props;
+  function expectAccess(allowed: boolean, message: string) {
+    const state = renderAccess();
     assert.equal(state.tab === true, allowed, message);
     assert.equal(state.book.canAccessTransactions, allowed, message);
     assert.deepEqual(state.book.rows, allowed ? [example] : [], message);
@@ -571,6 +585,15 @@ async function checkAccessAcrossFocus() {
     expectAccess(false, "Initial render waits for permission");
     await settleUI();
     expectAccess(true, "Verified member can read the ledger");
+    const waitingForStock = renderAccess().inventory;
+    assert.equal(waitingForStock.ready, false);
+    assert.equal(waitingForStock.unavailable, false);
+    assert.equal(waitingForStock.checkingInventory, true);
+    stockReady = true;
+    initialStockSync.resolve();
+    await settleUI();
+    assert.equal(renderAccess().inventory.ready, true);
+    assert.equal(renderAccess().inventory.checkingInventory, false);
     focused = false;
     expectAccess(true, "Covering the screen preserves the authorized transition");
     const before = reads;
@@ -687,6 +710,7 @@ async function main() {
     gold = true,
     forbidden = false,
     stockDenied = false,
+    edgeBlocked: "inventory" | "transactions" | null = null,
     stockGrant = "legacy",
     inventoryPermissions = ["entry.create", "entry.amend"],
     hiddenStock: Record<string, number> = {},
@@ -777,6 +801,7 @@ async function main() {
           return Response.json({ ...fields, kind, id, revision: base_revision + 1 });
         }
         if (url.startsWith(stockEndpoint + "?")) {
+          if (edgeBlocked === "inventory") return new Response("Forbidden", { status: 403 });
           if (stockDenied) return Response.json({ error_code: "pro_required" }, { status: 403 });
           return Response.json({
             records: [],
@@ -788,6 +813,7 @@ async function main() {
         const endpoint = "https://fixture.invalid/v1/vaults/" + vault + "/transactions";
         assert.ok(url.startsWith(endpoint));
         if (init.method === "GET") {
+          if (edgeBlocked === "transactions") return new Response("Forbidden", { status: 403 });
           if (forbidden)
             return Response.json({ error_code: "transaction_forbidden" }, { status: 403 });
           const after = Number(new URL(url).searchParams.get("after"));
@@ -883,12 +909,23 @@ async function main() {
     const [rice] = (await view()).products;
     const onHand = async () => (await view()).products[0].on_hand_milli;
     const line = { product_id: rice.id, qty_milli: 1500, unit_minor: rice.price_minor };
+    for (const resource of ["inventory", "transactions"] as const) {
+      edgeBlocked = resource;
+      await assert.rejects(sync.syncTransactions(vault));
+      assert.equal(await onHand(), 10000, `An uncoded ${resource} 403 preserves local stock`);
+    }
+    edgeBlocked = null;
     gold = false;
     assert.equal(await onHand(), 10000, "Free owners retain the catalog and stock counts");
     await assert.rejects(write({ ...sale, stock: [line] }));
     await assert.rejects(stock.saveInventory(session, vault, { ...product, sku: "Free" }));
     role = "manager";
     stockGrant = "view";
+    await assert.rejects(
+      store.readTransactions(session, vault, true),
+      (error) => error instanceof Error && !(error instanceof store.TransactionAccessError),
+      "Waiting for redacted net stock is a load failure, not a permission denial",
+    );
     await store.saveTransactionStock(session, vault, {}, ["entry.amend", "inventory.read"]);
     const viewOnly = await store.readTransactions(session, vault, true);
     assert.equal(viewOnly.inventory.length, 1);

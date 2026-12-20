@@ -120,6 +120,7 @@ export function useTransactions(includeInventory = false) {
   const [loadingError, setLoadingError] = useState(false);
   const [unavailable, setUnavailable] = useState(!vault);
   const [refreshing, setRefreshing] = useState(false);
+  const [checkedInventory, setCheckedInventory] = useState(false);
   const { offline, syncFailed, syncWarning, setSyncFailed } = useBookSyncStatus();
   const focused = useRef(false);
   const generation = useRef(0);
@@ -176,7 +177,10 @@ export function useTransactions(includeInventory = false) {
         if (run === syncRun.current && current()) setSyncFailed(true);
       } finally {
         if (run === syncRun.current) await load();
-        if (run === syncRun.current) setRefreshing(false);
+        if (run === syncRun.current) {
+          if (includeInventory) setCheckedInventory(true);
+          setRefreshing(false);
+        }
       }
     },
     [vault, current, load, includeInventory, setSyncFailed],
@@ -287,6 +291,8 @@ export function useTransactions(includeInventory = false) {
     unavailable: !current() || unavailable || !!lostInventoryAccess,
     loadingError,
     refreshing,
+    offline,
+    checkingInventory: includeInventory && !checkedInventory && current(),
     syncFailed,
     syncWarning,
     onlineAccount: !!data?.onlineAccount,

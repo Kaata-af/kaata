@@ -42,6 +42,16 @@ class ResponseError extends Error {
     super("Transaction request failed");
   }
 }
+
+function deniesBookAccess(code: string | undefined) {
+  return (
+    code === "not_member" ||
+    code === "visibility_restricted" ||
+    code === "vault_archived" ||
+    code === "device_removed"
+  );
+}
+
 async function request(
   session: SessionSnapshot,
   vault: string,
@@ -93,13 +103,13 @@ async function pull(session: SessionSnapshot, vault: string) {
       page = await request(session, vault, "?after=" + after);
     } catch (err) {
       if (err instanceof ResponseError && (err.status === 401 || err.status === 403)) {
-        if (err.code === "vault_unknown") throw err;
+        const fullSeat = err.code === "transaction_forbidden";
+        if (err.status === 403 && !fullSeat && !deniesBookAccess(err.code)) throw err;
         await applyForCurrentSession(session, async () =>
           setTransactionAccess(session, vault, check, false, false),
         );
         // A book can be fully readable without permission to read the cashbook.
         if (err.status === 401) throw err;
-        const fullSeat = err.code === "transaction_forbidden";
         await setBookDenied(session, vault, !fullSeat);
         notifyTransactions(vault);
         if (fullSeat) return false;
@@ -182,6 +192,10 @@ async function exchangeInventory(session: SessionSnapshot, vault: string) {
     await pullInventory(session, vault);
   } catch (err) {
     if (!(err instanceof ResponseError) || err.status !== 403) throw err;
+    // The edge can reject a request before it reaches the book. Only a
+    // denial with an access code from the API revokes the local stock view.
+    if (!deniesBookAccess(err.code) && err.code !== "inventory_forbidden" && err.code !== "pro_required")
+      throw err;
     await setInventoryDenied(session, vault);
     return;
   }

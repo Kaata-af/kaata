@@ -48,11 +48,7 @@ const labels = {
     "موجودی فعلی را وارد کنید. برای تغییر خودکار موجودی، هنگام فروش، خرید یا ثبت حساب جنس را انتخاب کنید.",
     "اوسنۍ زېرمه ثبت کړئ. د پلور، پېرود یا حساب ثبت پر وخت توکي وټاکئ چې شمېر یې پخپله بدل شي.",
   ],
-  readOnly: [
-    "Your access lets you view stock.",
-    "دسترسی شما برای دیدن موجودی است.",
-    "ستاسو لاسرسی د زېرمتون د کتلو لپاره دی.",
-  ],
+  readOnly: ["Stock is read-only.", "موجودی فقط قابل مشاهده است.", "زېرمه یوازې د کتلو وړ ده."],
   noResults: ["No matching products", "جنس مورد نظر یافت نشد", "ورته توکي ونه موندل شول"],
   search: ["Search name, code or category", "جستجوی نام، کُد یا دسته", "نوم، کوډ یا ډله ولټوئ"],
   active: ["Products", "اجناس", "توکي"],
@@ -184,10 +180,21 @@ const labels = {
   ],
   missing: ["Unavailable product", "جنس در دسترس نیست", "توکی نشته"],
   failed: ["Couldn't load inventory.", "دریافت موجودی ممکن نشد.", "زېرمه رانغله."],
+  offline: ["You’re offline", "آفلاین هستید", "انټرنېټ سره نه یاست نښتي"],
+  offlineHint: [
+    "Connect to the internet to load stock for this Kaata.",
+    "برای دریافت موجودی این کاتا به اینترنت وصل شوید.",
+    "د دې کاټې د زېرمې د کتلو لپاره انټرنېټ سره ونښلئ.",
+  ],
   unavailable: [
-    "Inventory is unavailable for this Kaata.",
-    "موجودی برای این کاته در دسترس نیست.",
-    "د دې کاټې زېرمه نشته.",
+    "Inventory access needed",
+    "دسترسی به موجودی لازم است",
+    "زېرمتون ته لاسرسی پکار دی",
+  ],
+  accessHint: [
+    "Check your Inventory permissions for this Kaata.",
+    "دسترسی خود به موجودی این کاتا را بررسی کنید.",
+    "د دې کاټې زېرمتون ته خپل لاسرسی وګورئ.",
   ],
   saveFailed: [
     "Couldn't save. Refresh and check your access and the current stock.",

@@ -6,6 +6,7 @@ import {
   Keyboard,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -123,13 +124,27 @@ function InventoryBook({
 }: InventoryPageProps & { inventory?: Inventory }) {
   const rtl = useIsRTL();
   const copy = inventoryCopy[getLocale()];
+  const problem =
+    inventory &&
+    !inventory.ready &&
+    (!inventory.checking || inventory.offline) &&
+    (inventory.offline || inventory.failed || inventory.unavailable);
+  const offline = inventory?.offline;
+  const denied = inventory?.unavailable && !inventory.failed;
   return (
     <View style={s.page}>
       {header}
-      {inventory && (inventory.unavailable || (inventory.failed && !inventory.ready)) ? (
-        <View style={[s.grow, { paddingBottom: bottomClearance }]}>
+      {problem ? (
+        <ScrollView
+          style={s.grow}
+          contentContainerStyle={[local.statusContent, { paddingBottom: bottomClearance + space.lg }]}
+          showsVerticalScrollIndicator={false}
+        >
           <EmptyState
-            title={inventory.unavailable ? copy.unavailable : copy.failed}
+            size="inline"
+            icon={offline ? "cloud-offline-outline" : denied ? "lock-closed-outline" : undefined}
+            title={offline ? copy.offline : denied ? copy.unavailable : copy.failed}
+            subtitle={offline ? copy.offlineHint : denied ? copy.accessHint : undefined}
             isRTL={rtl}
             action={
               <Button
@@ -139,7 +154,7 @@ function InventoryBook({
               />
             }
           />
-        </View>
+        </ScrollView>
       ) : !inventory || (inventory.ready && inventory.vaultId) ? (
         <SearchKeyboardFrame style={s.grow} avoidAndroidKeyboard>
           <View style={s.grow}>
@@ -303,9 +318,6 @@ function Catalog({
     );
   const header = (
     <View style={local.stack}>
-      {inventory && products.length > 0 && !inventory.canManage && !inventory.canUse && (
-        <Text style={[s.hint, dir]}>{copy.readOnly}</Text>
-      )}
       {waiting && (
         <Text style={[s.hint, dir, local.center]}>
           {inventory?.onlineAccount ? tx.pending : tx.local}
@@ -549,7 +561,7 @@ function Catalog({
               icon="cube-outline"
               isRTL={rtl}
               title={copy.empty}
-              subtitle={canManage ? copy.intro : copy.readOnly}
+              subtitle={canManage ? copy.intro : undefined}
             />
           ) : (
             <EmptyState
@@ -1412,6 +1424,7 @@ function RecordInfo({ row, inventory }: { row: InventoryRecord; inventory: Inven
 }
 
 const local = StyleSheet.create({
+  statusContent: { flexGrow: 1, justifyContent: "center", paddingTop: space.lg },
   stack: { gap: space.md },
   valuation: {
     alignItems: "center",
