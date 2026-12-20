@@ -39,7 +39,7 @@
           }
         ]
       },
-      "buildNumber": "71"
+      "buildNumber": "72"
     },
     "android": {
       "package": "af.kaata.app",
@@ -64,7 +64,7 @@
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.READ_MEDIA_IMAGES"
       ],
-      "versionCode": 108
+      "versionCode": 109
     },
     "web": {
       "favicon": "./assets/favicon.png"
