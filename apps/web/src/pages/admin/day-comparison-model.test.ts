@@ -4,8 +4,10 @@ import type { DayComparisonDay, DayComparisonResult } from "./api";
 import {
   advancedComparisonModel,
   comparisonCsv,
+  COMPARISON_PREFERENCES_KEY,
   customDateError,
   parseComparisonPreferences,
+  readComparisonPreferences,
   supportsAdvancedComparison,
   validComparisonDate,
   type ComparisonPreferences,
@@ -19,9 +21,7 @@ function day(date: string, index = 0): DayComparisonDay {
     points: Array.from({ length: 25 }, (_, hour) => ({
       hour,
       active: hour * (index + 2),
-      installs: hour * (index + 1),
       hourly_active: hour ? 10 + index : null,
-      hourly_installs: hour ? index + 1 : null,
     })),
   };
 }
@@ -38,7 +38,7 @@ function data(count = 7): DayComparisonResult {
   };
 }
 function prefs(patch: Partial<ComparisonPreferences> = {}): ComparisonPreferences {
-  return { ...parseComparisonPreferences(null), ...patch };
+  return { ...parseComparisonPreferences({ metric: "active" }), ...patch };
 }
 
 test("the shared cutoff includes all seven selected dates, including hidden days", () => {
@@ -75,7 +75,11 @@ test("a partly tracked day can have known individual hours and unknown cumulativ
   assert.equal(hourly.points[5].values[input.days![2].date], null);
   assert.equal(hourly.average, null);
   assert.deepEqual(hourly.bestDates, []);
-  assert.equal(advancedComparisonModel(input, prefs({ metric: "installs" })).totals[2].value, 42);
+  input.days![2].points[14].first_recognized_devices = 42;
+  assert.equal(
+    advancedComparisonModel(input, parseComparisonPreferences(null)).totals[2].value,
+    42,
+  );
 });
 test("missing and invalid server values stay unknown instead of becoming zero", () => {
   const input = data();
@@ -87,9 +91,9 @@ test("missing and invalid server values stay unknown instead of becoming zero", 
   assert.equal(model.totals[2].difference, null);
   assert.equal(model.average, null);
 });
-test("recognized device totals, hourly values and CSV stay separate from app setups", () => {
+test("the removed app setups preference uses recognized device totals, hour values and CSV", () => {
   const input = data(2);
-  const preferences = prefs({ metric: "first_recognized_devices", mode: "hourly" });
+  const preferences = parseComparisonPreferences({ metric: "installs", mode: "hourly" });
   Object.assign(input.day.points[14], {
     installs: 46,
     hourly_installs: 8,
@@ -112,7 +116,6 @@ test("recognized device totals, hourly values and CSV stay separate from app set
 
   const cumulative = advancedComparisonModel(input, { ...preferences, mode: "cumulative" });
   assert.equal(cumulative.points[14].values[input.day.date], 31);
-  assert.equal(advancedComparisonModel(input, prefs({ metric: "installs" })).totals[0].value, 46);
 });
 test("baseline is selectable and stays the baseline even when its line is hidden", () => {
   const input = data();
@@ -191,7 +194,7 @@ test("preferences whitelist harmless controls and preserve relative preset keys"
   });
   assert.equal(restored.preset, "last7");
   assert.equal(restored.requestedHour, 8);
-  assert.equal(restored.metric, "installs");
+  assert.equal(restored.metric, "first_recognized_devices");
   assert.equal(restored.mode, "hourly");
   assert.ok(!("token" in restored));
   assert.ok(!("arbitrary" in restored));
@@ -208,6 +211,28 @@ test("preferences whitelist harmless controls and preserve relative preset keys"
     parseComparisonPreferences({ metric: "first_recognized_devices" }).metric,
     "first_recognized_devices",
   );
+});
+test("old saved metrics adopt the new default once and keep the rest of the comparison", () => {
+  const entries = new Map<string, string>();
+  const storage = { getItem: (key: string) => entries.get(key) ?? null };
+  const legacy = {
+    preset: "custom",
+    customDates: ["2026-10-21", "2026-10-20"],
+    mode: "hourly",
+    requestedHour: 8,
+    baselineDate: "2026-10-20",
+    hiddenDates: ["2026-10-21"],
+  };
+  assert.equal(readComparisonPreferences(storage).metric, "first_recognized_devices");
+  for (const metric of ["active", "installs"]) {
+    entries.set("kaata_admin_day_comparison_v1", JSON.stringify({ ...legacy, metric }));
+    assert.deepEqual(readComparisonPreferences(storage), {
+      ...legacy,
+      metric: "first_recognized_devices",
+    });
+  }
+  entries.set(COMPARISON_PREFERENCES_KEY, JSON.stringify({ ...legacy, metric: "active" }));
+  assert.deepEqual(readComparisonPreferences(storage), { ...legacy, metric: "active" });
 });
 test("old pair-only or incomplete contracts require a server update", () => {
   const input = data();

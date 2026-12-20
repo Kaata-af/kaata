@@ -16,9 +16,9 @@ function data(): DayComparisonResult {
     points: Array.from({ length: 25 }, (_, hour) => ({
       hour,
       active: hour * (index + 2),
-      installs: hour * (index + 1),
+      first_recognized_devices: hour * (index + 1),
       hourly_active: hour ? 10 + index : null,
-      hourly_installs: hour ? index + 1 : null,
+      hourly_first_recognized_devices: hour ? index + 1 : null,
     })),
   }));
   return {
@@ -41,7 +41,7 @@ function render(input = data(), patch: Partial<ComparisonPreferences> = {}) {
 }
 
 test("seven date totals share the last completed hour and default second-day baseline", () => {
-  const html = render();
+  const html = render(data(), { metric: "active" });
   assert.match(html, /Through 14:00 Kabul · last completed hour/);
   assert.match(html, /Cumulative totals through 14:00 Kabul/);
   assert.match(html, /Oct 21, 2026: 28 active installs/);
@@ -50,27 +50,34 @@ test("seven date totals share the last completed hour and default second-day bas
   assert.match(html, /All 7 selected days set the shared cutoff/);
 });
 test("per-hour mode keeps summary totals explicitly cumulative and reports bucket semantics", () => {
-  const html = render(data(), { mode: "hourly" });
+  const html = render(data(), { metric: "active", mode: "hourly" });
   assert.match(html, /aria-pressed="true"[^>]*>Per hour<\/button>/);
   assert.match(html, /Cumulative totals through 14:00 Kabul/);
   assert.match(html, /Table totals stay cumulative in both chart modes/);
   assert.match(html, /14:00 means 13:00–14:00 Kabul/);
   assert.match(html, /cannot be added into distinct daily activity/);
 });
-test("first recognized devices reports the Daily metric through the shared cutoff", () => {
+test("Compare defaults to Daily's first recognized devices and omits app setups", () => {
   const input = data();
-  for (const day of input.days!) day.points[0].first_recognized_devices = 0;
   input.day.points[14].first_recognized_devices = 31;
-  input.day.points[14].installs = 46;
-  const html = render(input, { metric: "first_recognized_devices" });
+  Object.assign(input.day.points[14], { installs: 46 });
+  const html = render(input);
   assert.match(html, /aria-pressed="true"[^>]*>First recognized devices<\/button>/);
   assert.match(html, /Oct 21, 2026: 31 first recognized devices/);
   assert.doesNotMatch(html, /Oct 21, 2026: 46/);
   assert.match(html, /Daily shows full past days and can include the current hour/);
-  assert.match(render(input, { metric: "installs" }), /Oct 21, 2026: 46 app setups/);
+  assert.doesNotMatch(html, /app setups/i);
+  assert.match(html, />Active installs<\/button>/);
 });
 test("an older comparison response leaves recognized device counts unavailable", () => {
-  const html = render(data(), { metric: "first_recognized_devices" });
+  const input = data();
+  for (const day of input.days!) {
+    for (const point of day.points) {
+      delete point.first_recognized_devices;
+      delete point.hourly_first_recognized_devices;
+    }
+  }
+  const html = render(input);
   assert.match(html, /First recognized device comparisons require the server update/);
   assert.match(html, /disabled="">Download CSV<\/button>/);
   assert.doesNotMatch(html, /Oct 21, 2026: \d+ first recognized devices/);
@@ -78,7 +85,7 @@ test("an older comparison response leaves recognized device counts unavailable",
 test("unknown totals suppress averages and best-day claims without hiding known individual hours", () => {
   const input = data();
   input.days![0].activity_available = false;
-  const html = render(input, { mode: "hourly" });
+  const html = render(input, { metric: "active", mode: "hourly" });
   assert.match(html, /Cumulative totals are unknown for Oct 21, 2026/);
   assert.match(html, /Average and highest day require known cumulative totals/);
   assert.doesNotMatch(html, /Average across/);

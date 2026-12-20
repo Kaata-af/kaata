@@ -7,9 +7,11 @@ import { fmtDateTime, fmtExactDateTime } from "./dates";
 import {
   advancedComparisonModel,
   comparisonCsv,
+  COMPARISON_PREFERENCES_KEY,
   COMPARISON_PRESETS,
   customDateError,
   parseComparisonPreferences,
+  readComparisonPreferences,
   supportsAdvancedComparison,
   type ComparisonMetric,
   type ComparisonPreferences,
@@ -20,11 +22,9 @@ const FIELD =
   "mt-1.5 min-h-11 min-w-0 w-full max-w-full rounded-lg border border-brand-border bg-white px-2.5 py-2 text-sm text-brand-ink outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/10";
 const BUTTON =
   "min-h-11 rounded-lg border border-brand-border bg-white px-3 py-2 text-xs font-medium text-brand-ink transition hover:bg-brand-ivory focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:opacity-40";
-const STORAGE_KEY = "kaata_admin_day_comparison_v1";
 const METRIC_LABELS: Record<ComparisonMetric, string> = {
-  active: "Active installs",
   first_recognized_devices: "First recognized devices",
-  installs: "App setups",
+  active: "Active installs",
 };
 const COLORS = ["#2a78d6", "#199e70", "#8b5cf6", "#b45309", "#be185d", "#64748b", "#e34948"];
 // Tremor emits these classes dynamically; keep literal scanner entries here.
@@ -36,27 +36,21 @@ const COLORS = ["#2a78d6", "#199e70", "#8b5cf6", "#b45309", "#be185d", "#64748b"
 // bg-[#64748b] text-[#64748b] fill-[#64748b] stroke-[#64748b]
 // bg-[#e34948] text-[#e34948] fill-[#e34948] stroke-[#e34948]
 
-function initialPreferences(): ComparisonPreferences {
-  try {
-    return parseComparisonPreferences(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null"));
-  } catch {
-    return parseComparisonPreferences(null);
-  }
-}
-
-export function comparisonSelection(preferences = initialPreferences()): DayComparisonSelection {
+export function comparisonSelection(
+  preferences = readComparisonPreferences(),
+): DayComparisonSelection {
   return preferences.preset === "custom"
     ? { days: preferences.customDates }
     : { preset: preferences.preset };
 }
 
 export function DayComparison() {
-  const [preferences, setPreferences] = useState(initialPreferences);
+  const [preferences, setPreferences] = useState(readComparisonPreferences);
   const colorRegistry = useRef(new Map<string, string>());
   const query = useDayComparison(comparisonSelection(preferences));
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
+      localStorage.setItem(COMPARISON_PREFERENCES_KEY, JSON.stringify(preferences));
     } catch {
       /* Display controls still work without storage. */
     }
@@ -570,8 +564,8 @@ export function DayComparisonPanel({
       </p>
       <p className="mt-2 text-xs leading-relaxed text-brand-sub">
         First recognized devices count once, when their earliest identified setup reached the
-        server. App setups include reinstalls and resets. Active installs include signed-out and
-        background check-ins. Operator and test installations are excluded.
+        server. Active installs include signed-out and background check-ins. Operator and test
+        installations are excluded.
         {data.tracking_since
           ? ` Hourly activity tracking began ${fmtExactDateTime(data.tracking_since)} Kabul.`
           : ""}

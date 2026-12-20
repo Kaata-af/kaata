@@ -1,12 +1,9 @@
 import type { DayComparisonResult, DayComparisonPreset } from "./api";
 
-export type ComparisonMetric = "active" | "installs" | "first_recognized_devices";
+export type ComparisonMetric = "active" | "first_recognized_devices";
 export type ComparisonMode = "cumulative" | "hourly";
-const csvMetric: Record<ComparisonMetric, string> = {
-  active: "active_installs",
-  installs: "new_installs",
-  first_recognized_devices: "first_recognized_devices",
-};
+export const COMPARISON_PREFERENCES_KEY = "kaata_admin_day_comparison_v2";
+const LEGACY_PREFERENCES_KEY = "kaata_admin_day_comparison_v1";
 export const COMPARISON_PRESETS: { value: DayComparisonPreset; label: string }[] = [
   { value: "today-yesterday", label: "Today and yesterday" },
   { value: "last7", label: "Last 7 days · includes today" },
@@ -25,7 +22,7 @@ export type ComparisonPreferences = {
 export const DEFAULT_COMPARISON_PREFERENCES: ComparisonPreferences = {
   preset: "today-yesterday",
   customDates: [],
-  metric: "active",
+  metric: "first_recognized_devices",
   mode: "cumulative",
   requestedHour: null,
   baselineDate: "",
@@ -68,10 +65,7 @@ export function parseComparisonPreferences(value: unknown): ComparisonPreference
   return {
     preset,
     customDates: customValid ? [...dates] : [],
-    metric:
-      input.metric === "installs" || input.metric === "first_recognized_devices"
-        ? input.metric
-        : defaults.metric,
+    metric: input.metric === "active" ? input.metric : defaults.metric,
     mode: input.mode === "hourly" ? "hourly" : "cumulative",
     requestedHour:
       typeof input.requestedHour === "number" &&
@@ -87,6 +81,23 @@ export function parseComparisonPreferences(value: unknown): ComparisonPreference
   };
 }
 
+export function readComparisonPreferences(
+  storage?: Pick<Storage, "getItem">,
+): ComparisonPreferences {
+  try {
+    const store = storage ?? localStorage;
+    const current = store.getItem(COMPARISON_PREFERENCES_KEY);
+    if (current !== null) return parseComparisonPreferences(JSON.parse(current));
+    const previous = parseComparisonPreferences(
+      JSON.parse(store.getItem(LEGACY_PREFERENCES_KEY) ?? "null"),
+    );
+    // The previous UI saved Active installs on mount, even without a metric choice.
+    return { ...previous, metric: DEFAULT_COMPARISON_PREFERENCES.metric };
+  } catch {
+    return parseComparisonPreferences(null);
+  }
+}
+
 export function supportsAdvancedComparison(data: DayComparisonResult): boolean {
   return (
     Array.isArray(data.days) &&
@@ -98,10 +109,7 @@ export function supportsAdvancedComparison(data: DayComparisonResult): boolean {
         validComparisonDate(day.date) &&
         Array.isArray(day.points) &&
         day.points.length === 25 &&
-        day.points.every(
-          (point) =>
-            Object.hasOwn(point, "hourly_active") && Object.hasOwn(point, "hourly_installs"),
-        ),
+        day.points.every((point) => Object.hasOwn(point, "hourly_active")),
     )
   );
 }
@@ -214,7 +222,7 @@ export function comparisonCsv(
     ["tracking_since", data.tracking_since],
     ["cutoff_kabul", `${String(model.cutoff).padStart(2, "0")}:00`],
     ["chart_mode", preferences.mode],
-    ["metric", csvMetric[preferences.metric]],
+    ["metric", preferences.metric === "active" ? "active_installs" : preferences.metric],
     ["baseline_date", model.baselineDate],
     ["summary_totals", "cumulative since midnight through shared cutoff"],
     [
