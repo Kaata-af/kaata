@@ -1,6 +1,7 @@
 import {
   getWebSession,
   isSameWebSession,
+  webPublicRequest,
   webRequest,
   WebApiError,
   type WebSession,
@@ -173,6 +174,23 @@ export async function getWebProStatus(
   const result = await webRequest<unknown>("/v1/web-pro", { signal });
   currentSession(session);
   return parseWebProStatus(result);
+}
+
+export async function getWebProSalesLink(fallback: string, signal?: AbortSignal): Promise<string> {
+  const contact = record(await webPublicRequest<unknown>("/v1/pro/sales-contact", { signal }));
+  if (
+    typeof contact.whatsapp_e164 !== "string" ||
+    !/^\+[1-9][0-9]{7,14}$/.test(contact.whatsapp_e164) ||
+    typeof contact.message !== "string"
+  )
+    invalid();
+
+  const query = new URLSearchParams({
+    phone: contact.whatsapp_e164.slice(1),
+    text: contact.message.trim() || fallback,
+  });
+  // Use the direct destination to preserve Unicode in the configured message.
+  return "https://api.whatsapp.com/send/?" + query.toString().replace(/\+/g, "%20");
 }
 
 export async function createWebProCheckout(

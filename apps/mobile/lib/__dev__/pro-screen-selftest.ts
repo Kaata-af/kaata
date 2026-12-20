@@ -16,6 +16,7 @@ const trial: ProStatus = {
 };
 const id = "cf814999-edaf-4011-88f6-d826cdba00ac";
 const pending = { ...trial, pending_order_id: id };
+const nextOrder = { ...trial, pending_order_id: "95e63879-e63f-4ca1-8e10-70dbeee315e6" };
 const paid: ProStatus = {
   ...trial,
   status: "active",
@@ -25,7 +26,7 @@ const paid: ProStatus = {
 const titles = { en: "Kaata Gold", fa: "کاتا گولد", ps: "کاټه ګولډ" };
 
 async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
-  const hooks = uiHooks();
+  let hooks = uiHooks();
   const runtime = (type: any, props: any) =>
     typeof type === "function" ? type(props) : jsx(type, props);
   const copy = compileUI("../pro-copy", { "./i18n": { getLocale: () => locale } });
@@ -45,14 +46,20 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
   let orderReads = 0;
   let webVisits = 0;
   const salesMessages: string[] = [];
+  const supportMessages: string[] = [];
+  const secureValues = new Map<string, string>();
   const payments: any[] = [];
   const paymentBrowsers: ("auto" | "external")[] = [];
   const routes: unknown[] = [];
   const hold = deferred<void>();
-  const screen = compileUI("../../app/pro", {
+  const openScreen = () => compileUI("../../app/pro", {
     react: hooks.react,
     "react/jsx-runtime": { jsx: runtime, jsxs: runtime, Fragment: "Fragment" },
     "@expo/vector-icons": { Ionicons: "Icon" },
+    "expo-secure-store": {
+      getItemAsync: async (key: string) => secureValues.get(key) ?? null,
+      setItemAsync: async (key: string, value: string) => void secureValues.set(key, value),
+    },
     "expo-router": {
       useRouter: () => ({ push: (route: unknown) => routes.push(route) }),
       useFocusEffect: (effect: () => () => void) => hooks.react.useEffect(effect, [effect]),
@@ -101,6 +108,13 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
       },
     },
     "../lib/pro-copy": copy,
+    "../lib/support": {
+      openSupportWhatsApp: async (message: string, canOpen: () => boolean) => {
+        assert.ok(canOpen(), "Only the focused screen can open support");
+        supportMessages.push(message);
+        return "app";
+      },
+    },
     "../lib/pro": {
       usePro: () => ({
         account: signedIn ? account : null,
@@ -120,12 +134,12 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
         webVisits++;
         if (failWeb) throw Error("browser_unavailable");
       },
-      pendingOrder: async () => {
+      pendingOrder: async (_session: unknown, displayed: ProStatus) => {
         orderReads++;
         if (orderOffline) throw Error("offline");
         return {
           status: "pending",
-          order_id: id,
+          order_id: displayed.pending_order_id,
           plan_id: "web_pro_yearly",
           amount_minor: 200000,
           checkout_url: expired ? undefined : "https://developers.hesab.com/",
@@ -164,6 +178,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     button.onPress();
   };
   try {
+    const screen = openScreen();
     hooks.render(() => screen.default());
     const header = nodes(hooks.tree).find((n) => n.type === "Header");
     assert.equal(header?.props.title, titles[locale]);
@@ -183,7 +198,13 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     assert.ok(contains(unsupported));
     assert.ok(contains("user@example.invalid") && contains(c.freePlan));
     assert.ok(!find(c.pay) && !find(c.openOnWeb) && !find(c.buyWhatsApp));
-    assert.equal(find(c.refresh)?.variant, "primary");
+    assert.equal(find(c.refresh)?.variant, "secondary");
+    assert.equal(find(c.accountHelp)?.variant, "primary");
+    press(c.accountHelp);
+    press(c.accountHelp);
+    await flush();
+    assert.deepEqual(supportMessages, [c.accountHelpMessage]);
+    assert.equal(salesMessages.length, 0);
     press(c.refresh);
     press(c.refresh);
     await flush();
@@ -199,6 +220,12 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     press(c.refresh);
     await flush();
     assert.ok(find(c.buyWhatsApp) && !find(c.pay) && !find(c.payOnline));
+    const layout = nodes(hooks.tree);
+    assert.ok(
+      layout.indexOf(layout.find((n) => n.props.label === c.buyWhatsApp)!) <
+        layout.indexOf(layout.find((n) => n.props.children === c.included)!),
+      "Buy Gold is visible before the benefits list",
+    );
     const beforeSales = reads;
     failSales = true;
     press(c.buyWhatsApp);
@@ -258,6 +285,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     await flush();
     assert.equal(result(), c.pending);
     assert.ok(!find(c.pay) && !find(c.buyWhatsApp));
+    assert.ok(find(c.paymentHelp) && !find(c.confirm));
     press(c.resume);
     await flush();
     assert.deepEqual(payments[1], { resume: id });
@@ -275,6 +303,10 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     press(c.confirm);
     hooks.render();
     assert.ok(find(c.buyWhatsApp));
+    foreground("background");
+    foreground("active");
+    await flush();
+    assert.ok(find(c.buyWhatsApp) && !contains(c.expired), "Foreground reload keeps the review");
     press(c.payOnline);
     hooks.render();
     failPayment = true;
@@ -297,15 +329,42 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     await flush();
     assert.ok(!find(c.renewWhatsApp));
     assert.ok(contains(c.active + " tomorrow"));
-    current = pending;
+    current = nextOrder;
     press(c.refresh);
     await flush();
     assert.ok(contains(unsupported) && contains(c.expired));
-    assert.ok(!find(c.resume) && !find(c.confirm) && !find(c.pay));
+    assert.ok(!find(c.resume) && !find(c.pay) && !find(c.buyWhatsApp));
+    assert.equal(find(c.paymentHelp)?.variant, "primary");
+    press(c.paymentHelp);
+    await flush();
+    assert.deepEqual(supportMessages, [c.accountHelpMessage, c.paymentHelpMessage]);
+    press(c.confirm);
+    hooks.render();
+    assert.ok(!contains(c.expired) && !find(c.confirm) && !find(c.buyWhatsApp));
+    press(c.refresh);
+    await flush();
+    assert.ok(!contains(c.expired) && find(c.paymentHelp));
+    hooks.unmount();
+    assert.equal(hooks.lateWrites, 0);
+    hooks = uiHooks();
+    const reopened = openScreen();
+    hooks.render(() => reopened.default());
+    await flush();
+    assert.ok(!contains(c.expired) && find(c.paymentHelp) && !find(c.confirm));
+    assert.equal(secureValues.get(`pro.reviewed-checkout.${account}`), nextOrder.pending_order_id);
     orderOffline = true;
     press(c.refresh);
     await flush();
     assert.equal(result(), c.pendingCheck);
+    assert.ok(find(c.paymentHelp) && !find(c.confirm) && !find(c.buyWhatsApp));
+    orderOffline = false;
+    expired = false;
+    availability = "available";
+    press(c.refresh);
+    await flush();
+    assert.equal(result(), c.pending);
+    assert.ok(find(c.resume) && find(c.paymentHelp) && !find(c.confirm) && !find(c.buyWhatsApp));
+    availability = "unsupported";
     const granted = { ...paid, paid_expires_at: null, pending_order_id: id };
     const beforeGrant = orderReads;
     current = granted;
@@ -326,8 +385,6 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     assert.ok(!contains(c.pendingCheck) && !contains(c.pending) && !contains(unsupported));
     assert.ok(!find(c.pay) && !find(c.confirm) && !find(c.resume));
     availability = "available";
-    orderOffline = false;
-    expired = false;
     press(c.refresh);
     await flush();
     assert.ok(contains(c.complimentary) && !find(c.resume) && !find(c.renewWhatsApp));

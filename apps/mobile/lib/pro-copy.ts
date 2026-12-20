@@ -145,19 +145,19 @@ export function proCopy() {
       "ګډون ونه کتل شو. بیا هڅه وکړئ.",
     ),
     pending: tr(
-      "This checkout is still open. If you’ve paid, refresh instead of paying again.",
-      "این پرداخت هنوز تکمیل نشده است. اگر پرداخت کرده‌اید، وضعیت را تازه کنید و دوباره پول نپردازید.",
-      "دا تادیه لا خلاصه ده. که پیسې مو ورکړې وي، حالت تازه کړئ او بیا پیسې مه ورکوئ.",
+      "This checkout is still open. If you’ve already paid, get help before paying again.",
+      "این پرداخت هنوز باز است. اگر قبلاً پرداخت کرده‌اید، پیش از پرداخت دوباره کمک بگیرید.",
+      "دا تادیه لا خلاصه ده. که مخکې مو پیسې ورکړې وي، له بیا تادیې مخکې مرسته وغواړئ.",
     ),
     expired: tr(
-      "Your previous payment link expired. If you were charged, don’t pay again. Refresh to check for confirmation.",
-      "مهلت لینک پرداخت قبلی تمام شده است. اگر پول کسر شده، دوباره پرداخت نکنید. برای بررسی تأیید پرداخت، وضعیت را تازه کنید.",
-      "د پخوانۍ تادیې د لینک وخت تېر شوی. که پیسې درڅخه ګرځېدلې وي، بیا یې مه ورکوئ. د تایید لپاره حالت تازه کړئ.",
+      "Your previous payment link expired. If you were charged or aren’t sure, get help before paying again.",
+      "مهلت لینک پرداخت قبلی تمام شده است. اگر پول کسر شده یا مطمئن نیستید، پیش از پرداخت دوباره کمک بگیرید.",
+      "د پخوانۍ تادیې د لینک وخت تېر شوی. که پیسې درڅخه ګرځېدلې وي یا ډاډه نه یاست، له بیا تادیې مخکې مرسته وغواړئ.",
     ),
     pendingCheck: tr(
-      "We couldn’t confirm your earlier checkout. If you’ve paid, don’t pay again. Refresh to check its status.",
-      "پرداخت قبلی تأیید نشد. اگر پول پرداخته‌اید، دوباره پرداخت نکنید و وضعیت را تازه کنید.",
-      "پخوانۍ تادیه تایید نه شوه. که پیسې مو ورکړې وي، بیا یې مه ورکوئ او حالت تازه کړئ.",
+      "We couldn’t confirm your earlier checkout. If you paid or aren’t sure, get help before trying again.",
+      "پرداخت قبلی بررسی نشد. اگر پول پرداخته‌اید یا مطمئن نیستید، پیش از تلاش دوباره کمک بگیرید.",
+      "پخوانۍ تادیه مو تایید نه شوه. که پیسې مو ورکړې وي یا ډاډه نه یاست، له بیا هڅې مخکې مرسته وغواړئ.",
     ),
     storePending: tr(
       "A store purchase is being checked. Refresh in a few minutes before trying another payment.",
@@ -165,10 +165,26 @@ export function proCopy() {
       "د پلورنځي پېرود کتل کېږي. له بلې تادیې مخکې څو دقیقې وروسته حالت تازه کړئ.",
     ),
     previous: tr("Previous checkout", "پرداخت قبلی", "پخوانۍ تادیه"),
-    confirm: tr(
-      "I wasn’t charged · Show purchase options",
-      "پولی کسر نشده، نمایش گزینه‌های خرید",
-      "پیسې نه دي ګرځېدلې، د پېرود لارې وګورئ",
+    confirm: tr("I wasn’t charged", "پولی از حسابم کسر نشده", "له حسابه مې پیسې نه دي ګرځېدلې"),
+    paymentHelp: tr(
+      "Get payment help on WhatsApp",
+      "راهنمایی پرداخت در واتساپ",
+      "په واټس‌اپ کې د تادیې مرسته",
+    ),
+    paymentHelpMessage: tr(
+      "Hello, can you help me check the status of a previous Kaata Gold payment?",
+      "سلام، می‌توانید در بررسی وضعیت پرداخت قبلی کاتا گولد به من کمک کنید؟",
+      "سلام، ایا د کاټه ګولډ د پخوانۍ تادیې د حالت په کتلو کې راسره مرسته کولای شئ؟",
+    ),
+    accountHelp: tr(
+      "Contact support on WhatsApp",
+      "تماس با پشتیبانی در واتساپ",
+      "په واټس‌اپ کې له ملاتړ سره اړیکه",
+    ),
+    accountHelpMessage: tr(
+      "Hello, I need help checking my Kaata Gold membership status.",
+      "سلام، برای بررسی وضعیت اشتراک کاتا گولد کمک می‌خواهم.",
+      "سلام، د خپل کاټه ګولډ ګډون د حالت په کتلو کې مرستې ته اړتیا لرم.",
     ),
     resume: tr("Continue payment", "ادامهٔ پرداخت", "تادیه روانه وساتئ"),
     retry: tr(

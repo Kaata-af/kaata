@@ -10,6 +10,7 @@ import {
 import {
   createWebProCheckout,
   getWebProOrder,
+  getWebProSalesLink,
   getWebProStatus,
   parseWebProStatus,
   validateWebProCheckoutURL,
@@ -171,6 +172,36 @@ test("checkout destination is exact-host HTTPS and signed URL encoding stays unc
     " https://developers.hesab.com/checkout",
   ])
     assert.throws(() => validateWebProCheckoutURL(value, hosts));
+});
+
+test("the Gold sales link uses the configured number and message without account credentials", async () => {
+  await login();
+  const message = "سلام! I’d like Kaata Gold & its + features. 🤝";
+  globalThis.fetch = (async (url, init) => {
+    assert.ok(String(url).endsWith("/v1/pro/sales-contact"));
+    assert.equal(init?.credentials, "omit");
+    assert.equal(init?.cache, "no-store");
+    assert.equal(new Headers(init?.headers).has("Authorization"), false);
+    return Response.json({ whatsapp_e164: "+12025550123", message });
+  }) as typeof fetch;
+
+  const link = new URL(await getWebProSalesLink("Hello"));
+  assert.equal(link.origin, "https://api.whatsapp.com");
+  assert.equal(link.pathname, "/send/");
+  assert.equal(link.searchParams.get("phone"), "12025550123");
+  assert.equal(link.searchParams.get("text"), message);
+});
+
+test("the Gold sales link accepts a localized fallback and refuses an invalid contact", async () => {
+  globalThis.fetch = (async () =>
+    Response.json({ whatsapp_e164: "+12025550123", message: "  " })) as typeof fetch;
+  const fallback = "سلام! غواړم کاټه ګولډ واخلم.";
+  const link = new URL(await getWebProSalesLink(fallback));
+  assert.equal(link.searchParams.get("text"), fallback);
+
+  globalThis.fetch = (async () =>
+    Response.json({ whatsapp_e164: "+12025550123@outside.invalid", message: "" })) as typeof fetch;
+  await assert.rejects(getWebProSalesLink(fallback), { code: "invalid_response" });
 });
 
 test("browser return only identifies an order and never trusts success flags", () => {

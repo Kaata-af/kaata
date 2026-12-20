@@ -9,6 +9,7 @@ import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import {
   createWebProCheckout,
   getWebProOrder,
+  getWebProSalesLink,
   getWebProStatus,
   WEB_PRO_OFFERS,
   webProAccess,
@@ -61,6 +62,12 @@ const copies = {
     choose: "Choose your plan",
     pay: "Subscribe with HesabPay",
     extend: "Add more Gold time",
+    buyWhatsApp: "Buy Gold on WhatsApp",
+    renewWhatsApp: "Renew Gold on WhatsApp",
+    salesMessage: "Hello! I’d like to buy Kaata Gold. Can you help me get started?",
+    salesLoading: "Loading WhatsApp contact…",
+    salesUnavailable: "Couldn’t load the Gold sales contact.",
+    salesRetry: "Retry WhatsApp contact",
     preparing: "Preparing checkout…",
     continue: "Continue to HesabPay",
     checkoutReady: "Your checkout is ready.",
@@ -89,7 +96,7 @@ const copies = {
     reviewPending: "Review earlier payment",
     replaceWarning:
       "The earlier checkout has expired, but an already-started payment may still be confirmed. Check HesabPay before starting another payment.",
-    replaceAcknowledge: "I checked HesabPay and want to start a new checkout.",
+    replaceAcknowledge: "I checked HesabPay and wasn’t charged.",
     phone:
       "When Gold ends, you can still view saved inventory and attachments where your Kaata permissions allow it.",
   },
@@ -113,6 +120,12 @@ const copies = {
     choose: "اشتراک خود را انتخاب کنید",
     pay: "خرید اشتراک با حساب‌پی",
     extend: "افزودن مدت اشتراک گولد",
+    buyWhatsApp: "خرید گولد در واتساپ",
+    renewWhatsApp: "تمدید گولد در واتساپ",
+    salesMessage: "سلام! می‌خواهم کاتا گولد بخرم. می‌توانید راهنمایی‌ام کنید؟",
+    salesLoading: "در حال دریافت شمارۀ واتساپ…",
+    salesUnavailable: "شمارۀ فروش گولد دریافت نشد.",
+    salesRetry: "دریافت دوبارۀ شمارۀ واتساپ",
     preparing: "آماده‌سازی پرداخت…",
     continue: "ادامه در حساب‌پی",
     checkoutReady: "صفحۀ پرداخت شما آماده است.",
@@ -141,7 +154,7 @@ const copies = {
     reviewPending: "بررسی پرداخت قبلی",
     replaceWarning:
       "مهلت صفحۀ پرداخت قبلی پایان یافته، اما پرداختی که آغاز شده ممکن است هنوز تأیید شود. پیش از پرداخت دوباره، حساب‌پی را بررسی کنید.",
-    replaceAcknowledge: "حساب‌پی را بررسی کردم و می‌خواهم صفحۀ پرداخت تازه باز کنم.",
+    replaceAcknowledge: "حساب‌پی را بررسی کردم و پولی از حسابم کم نشده است.",
     phone:
       "پس از پایان گولد، اگر صلاحیت آن را در کاتا دارید، همچنان می‌توانید موجودی و پیوست‌های ذخیره‌شده را ببینید.",
   },
@@ -165,6 +178,12 @@ const copies = {
     choose: "خپل ګډون وټاکئ",
     pay: "د حساب‌پی له لارې ګډون",
     extend: "د ګولډ موده زیاته کړئ",
+    buyWhatsApp: "په واټس‌اپ کې ګولډ واخلئ",
+    renewWhatsApp: "په واټس‌اپ کې ګولډ نوی کړئ",
+    salesMessage: "سلام! غواړم کاټه ګولډ واخلم. مرسته راسره کولای شئ؟",
+    salesLoading: "د واټس‌اپ شمېره رااخیستل کېږي…",
+    salesUnavailable: "د ګولډ د پلور شمېره ترلاسه نه شوه.",
+    salesRetry: "د واټس‌اپ شمېرې لپاره بیا هڅه وکړئ",
     preparing: "د پیسو پاڼه چمتو کېږي…",
     continue: "په حساب‌پی کې دوام",
     checkoutReady: "ستاسو د پیسو پاڼه چمتو ده.",
@@ -190,7 +209,7 @@ const copies = {
     reviewPending: "پخوانۍ تادیه وګورئ",
     replaceWarning:
       "د پخوانۍ تادیې د پاڼې موده پای ته رسېدلې، خو پیل شوې تادیه لا هم تایید کېدای شي. تر بلې تادیې مخکې حساب‌پی وګورئ.",
-    replaceAcknowledge: "حساب‌پی مې وکوت او غواړم د تادیې نوې پاڼه پرانیزم.",
+    replaceAcknowledge: "حساب‌پی مې وکوت او پیسې رانه نه دي ګرځېدلې.",
     phone:
       "د ګولډ له پای وروسته، که په کاټه کې یې اجازه لرئ، خوندي شوې زېرمه او ضمیمې لیدلی شئ.",
   },
@@ -204,6 +223,69 @@ function expiresAt(value: string, lang: Lang) {
     new Date(value),
   );
 }
+
+function WebProSalesAction({
+  copy,
+  active,
+  disabled,
+}: {
+  copy: (typeof copies)[Lang];
+  active: boolean;
+  disabled: boolean;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [contact, setContact] = useState<{ attempt: number; href: string | null }>();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getWebProSalesLink(copy.salesMessage, controller.signal).then(
+      (href) => {
+        if (!controller.signal.aborted) setContact({ attempt, href });
+      },
+      () => {
+        if (!controller.signal.aborted) setContact({ attempt, href: null });
+      },
+    );
+    return () => controller.abort();
+  }, [attempt, copy.salesMessage]);
+
+  const label = active ? copy.renewWhatsApp : copy.buyWhatsApp;
+  if (contact?.attempt !== attempt)
+    return (
+      <button type="button" className="web-pro-primary" disabled aria-busy="true">
+        {copy.salesLoading}
+      </button>
+    );
+  if (!contact.href)
+    return (
+      <div>
+        <p className="web-pro-payment-note" role="status">
+          {copy.salesUnavailable}
+        </p>
+        <button
+          type="button"
+          className="web-pro-primary"
+          disabled={disabled}
+          onClick={() => setAttempt((value) => value + 1)}
+        >
+          {copy.salesRetry}
+        </button>
+      </div>
+    );
+  if (disabled)
+    return (
+      <button type="button" className="web-pro-primary" disabled>
+        {label}
+      </button>
+    );
+
+  return (
+    <a className="web-pro-primary" href={contact.href} target="_blank" rel="noopener noreferrer">
+      {label} <span aria-hidden="true">↗</span>
+    </a>
+  );
+}
+
 export function useWebProStatus(session: WebSession) {
   const [status, setStatus] = useState<WebProStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -283,13 +365,18 @@ export function WebProPage({ session }: { session: WebSession }) {
     ? null
     : (localOrderID ?? returnOrder ?? status?.pending_order_id);
   const currentOrder = order?.order_id === trackedOrderID ? order : null;
-  const orderNotFound = !!trackedOrderID && missingOrderID === trackedOrderID;
-  const orderFailed = !!trackedOrderID && failedOrderID === trackedOrderID;
+  const orderMissing = !!trackedOrderID && missingOrderID === trackedOrderID;
+  const orderFailed =
+    !!trackedOrderID &&
+    (failedOrderID === trackedOrderID ||
+      (orderMissing && status?.pending_order_id === trackedOrderID));
+  const orderNotFound = orderMissing && !orderFailed;
   const hasDifferentPending =
     !storeManaged && !!status?.pending_order_id && status.pending_order_id !== trackedOrderID;
   const canStartCheckout =
     !!status &&
     !storeManaged &&
+    !orderFailed &&
     !hasDifferentPending &&
     webProCanStartCheckout(
       !!trackedOrderID,
@@ -320,6 +407,7 @@ export function WebProPage({ session }: { session: WebSession }) {
     }
   }
   const checkoutPlan = offers.find((offer) => offer.id === currentOrder?.plan_id) ?? plan;
+  const offerWhatsApp = canStartCheckout && !preparedCheckout;
 
   useEffect(() => {
     const element = dialog.current;
@@ -594,6 +682,14 @@ export function WebProPage({ session }: { session: WebSession }) {
                       </label>
                     </div>
                   )}
+                {offerWhatsApp && (
+                  <WebProSalesAction
+                    key={lang}
+                    copy={c}
+                    active={active}
+                    disabled={loading || busy || failed}
+                  />
+                )}
                 {preparedCheckout ? (
                   <div className="web-pro-checkout" role="status">
                     <strong>{c.checkoutReady}</strong>
@@ -619,7 +715,9 @@ export function WebProPage({ session }: { session: WebSession }) {
                 ) : (
                   <button
                     type="button"
-                    className="web-pro-primary"
+                    className={
+                      offerWhatsApp ? "web-pro-primary web-pro-secondary" : "web-pro-primary"
+                    }
                     disabled={
                       !status.checkout_ready || loading || busy || failed || !canStartCheckout
                     }

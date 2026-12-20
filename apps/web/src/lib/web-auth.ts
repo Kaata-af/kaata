@@ -332,6 +332,10 @@ export function webRequest<T>(path: string, init: RequestInit = {}): Promise<T> 
   return request<T>(path, init, true);
 }
 
+export function webPublicRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return request<T>(path, init, false);
+}
+
 export function webMediaBlob(path: string, signal: AbortSignal): Promise<Blob> {
   return request<Blob>(path, { signal }, true, true);
 }

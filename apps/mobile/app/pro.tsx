@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
+import * as SecureStore from "expo-secure-store";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppState,
@@ -29,8 +30,9 @@ import {
 } from "../lib/pro-checkout";
 import { proCopy } from "../lib/pro-copy";
 import type { ProStatus } from "../lib/pro-model";
+import { openSupportWhatsApp } from "../lib/support";
 
-type Action = "load" | "status" | "sales" | "pay" | "resume" | "web";
+type Action = "load" | "status" | "sales" | "help" | "pay" | "resume" | "web";
 type Feedback = "checked" | "error" | "retry" | "linkError" | "browserOpened" | "salesUnavailable";
 
 // Older servers omit paid_expires_at. Only treat a confirmed grant that
@@ -54,6 +56,7 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
   const row = rowDir(rtl);
   const c = proCopy();
   const { account, active, status } = state;
+  const reviewKey = account ? `pro.reviewed-checkout.${account}` : null;
   const [availability, setAvailability] =
     useState<Awaited<ReturnType<typeof checkoutAvailability>>>("unverified");
   const [contact, setContact] = useState("");
@@ -88,7 +91,10 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
     availability === "available" && !store && !status?.store_pending && !complimentary;
   const ready = externalAllowed && status?.checkout_ready && !failed;
   const canStart = ready && notice !== "retry" && notice !== "browserOpened";
-  const unresolved = !!waiting && replace !== waiting;
+  // An acknowledgement only applies when the current server order is known to
+  // be expired. Unavailable order details must not enable a second payment.
+  const reviewedOrder = prior?.can_start_new_checkout && replace === waiting ? waiting : undefined;
+  const unresolved = !!waiting && !reviewedOrder;
   const canResume =
     ready &&
     unresolved &&
@@ -97,7 +103,12 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
     !prior.can_start_new_checkout;
   const salesAvailable = externalAllowed && !!status && !checking && !failed;
   const canBuy = salesAvailable && !unresolved && notice !== "retry" && notice !== "browserOpened";
-  const canReplace = salesAvailable && unresolved && !!prior?.can_start_new_checkout;
+  const showOrder = unresolved && !complimentary && !store && !status?.store_pending;
+  const canAcknowledge = !checking && !failed && showOrder && !!prior?.can_start_new_checkout;
+  const paymentHelp =
+    !complimentary && ((!store && !!waiting) || status?.store_pending || notice === "retry");
+  const accountHelp = !active && (failed || (!!status && availability !== "available"));
+  const showHelp = !checking && (paymentHelp || accountHelp);
   const canChooseOnline = canStart && !!plan && !unresolved;
   const visibleOffers = canChooseOnline && showOnline;
   const showWeb =
@@ -105,9 +116,9 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
     !checking &&
     !failed &&
     (canResume || notice === "retry" || (!unresolved && showOnline));
-  const hasCheckoutAction = visibleOffers || canResume || canReplace;
-  const hasAction = canBuy || hasCheckoutAction || showWeb || (active && store);
-  const showOrder = unresolved && !complimentary && !store && !status?.store_pending;
+  const hasCheckoutAction = visibleOffers || canResume || canAcknowledge;
+  const primaryHelp =
+    !canBuy && !canResume && !showWeb && !(active && store) && !(canAcknowledge && externalAllowed);
   const showInfo =
     !active &&
     !status?.store_pending &&
@@ -148,8 +159,8 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
       const session = await captureCurrentSession();
       if (!live.current) return;
       if (session.accountId !== account) throw Error("session_changed");
+      const canOpen = () => live.current && focused.current && AppState.currentState === "active";
       if (action === "sales") {
-        const canOpen = () => live.current && focused.current && AppState.currentState === "active";
         try {
           const handoff = await openGoldSalesWhatsApp(session, c.salesMessage, canOpen);
           if (!canOpen()) return;
@@ -158,6 +169,14 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
         } catch {
           if (canOpen()) setNotice("salesUnavailable");
         }
+        return;
+      }
+      if (action === "help") {
+        const handoff = await openSupportWhatsApp(
+          paymentHelp ? c.paymentHelpMessage : c.accountHelpMessage,
+          canOpen,
+        ).catch(() => "failed");
+        if (handoff === "failed" && canOpen()) setNotice("linkError");
         return;
       }
       if (action === "web") {
@@ -182,7 +201,7 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
         if (!status) throw Error("recheck_status");
         try {
           if (action === "pay" && visibleOffers) {
-            await payWithHesabPay(session, status, { plan, reviewedOrder: replace });
+            await payWithHesabPay(session, status, { plan, reviewedOrder });
           } else if (action === "resume" && canResume && prior) {
             await payWithHesabPay(session, status, { resume: prior.order_id });
           } else throw Error("recheck_status");
@@ -207,7 +226,6 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
       ]);
       if (!live.current) return;
       setAvailability(availabilityNow);
-      setReplace(undefined);
       setPending(null);
       if (!current) {
         setNotice("error");
@@ -227,7 +245,15 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
           // Payment settled between the membership and order reads.
           await refreshPro(session);
           if (!live.current) return;
-        } else setPending(order);
+        } else {
+          const savedReview =
+            order?.can_start_new_checkout && reviewKey
+              ? await SecureStore.getItemAsync(reviewKey).catch(() => null)
+              : null;
+          if (!live.current) return;
+          if (order && savedReview === order.order_id) setReplace(order.order_id);
+          setPending(order);
+        }
       }
       const activated =
         current.status === "active" &&
@@ -313,6 +339,12 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
       if (live.current) setNotice("linkError");
     });
   }
+  function acknowledge() {
+    if (!canAcknowledge || !prior || !reviewKey || running.current) return;
+    setNotice(null);
+    setReplace(prior.order_id);
+    void SecureStore.setItemAsync(reviewKey, prior.order_id).catch(() => {});
+  }
   return (
     <SafeAreaView style={s.page}>
       <ScreenHeader
@@ -354,24 +386,6 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
               </Text>
             </View>
           ) : null}
-        </View>
-        <View style={s.benefits}>
-          <Text style={[s.result, dir]}>{c.included}</Text>
-          {(
-            [
-              ["scale-outline", c.metals],
-              ["cube-outline", c.stock],
-              ["bar-chart-outline", c.combined],
-              ["attach-outline", c.media],
-            ] as const
-          ).map(([icon, label]) => (
-            <View key={icon} style={[row, s.feature]}>
-              <Ionicons name={icon} size={19} color={colors.textEmphasis} />
-              <Text style={[s.text, dir]}>{label}</Text>
-            </View>
-          ))}
-          <Text style={[s.small, dir]}>{c.viewing}</Text>
-          {account && <Text style={[s.small, dir]}>{c.same}</Text>}
         </View>
         {!account ? (
           <Button
@@ -425,15 +439,12 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
                 onPress={() => void run("resume")}
               />
             )}
-            {canReplace && prior && (
+            {canAcknowledge && (
               <Button
-                variant="primary"
+                variant={externalAllowed ? "primary" : "secondary"}
                 label={c.confirm}
                 disabled={busy}
-                onPress={() => {
-                  setNotice(null);
-                  setReplace(prior.order_id);
-                }}
+                onPress={acknowledge}
               />
             )}
             {canBuy && (
@@ -502,7 +513,20 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
                 onPress={() => void run("web")}
               />
             )}
-            {!active && !checking && !failed && (
+            {showHelp && (
+              <Button
+                label={paymentHelp ? c.paymentHelp : c.accountHelp}
+                variant={primaryHelp ? "primary" : "secondary"}
+                size={primaryHelp ? "hero" : "md"}
+                icon="logo-whatsapp"
+                loading={working === "help"}
+                showLabelWhileLoading
+                disabled={busy}
+                fullWidth
+                onPress={() => void run("help")}
+              />
+            )}
+            {!active && !checking && !failed && !showHelp && (
               <Text style={[s.small, dir]}>{c.checkAccount}</Text>
             )}
             <Button
@@ -511,13 +535,30 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
               showLabelWhileLoading
               icon="refresh-outline"
               disabled={busy}
-              variant={hasAction ? "secondary" : "primary"}
-              size={hasAction ? "md" : "hero"}
+              variant="secondary"
               fullWidth
               onPress={() => void run("status")}
             />
           </>
         )}
+        <View style={s.benefits}>
+          <Text style={[s.result, dir]}>{c.included}</Text>
+          {(
+            [
+              ["scale-outline", c.metals],
+              ["cube-outline", c.stock],
+              ["bar-chart-outline", c.combined],
+              ["attach-outline", c.media],
+            ] as const
+          ).map(([icon, label]) => (
+            <View key={icon} style={[row, s.feature]}>
+              <Ionicons name={icon} size={19} color={colors.textEmphasis} />
+              <Text style={[s.text, dir]}>{label}</Text>
+            </View>
+          ))}
+          <Text style={[s.small, dir]}>{c.viewing}</Text>
+          {account && <Text style={[s.small, dir]}>{c.same}</Text>}
+        </View>
         <View style={[s.links, row]}>
           <Pressable
             accessibilityRole="link"

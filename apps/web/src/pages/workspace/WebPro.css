@@ -249,6 +249,17 @@
     0 3px 10px #17171724,
     inset 0 1px #ffffff1f;
 }
+.web-pro-primary.web-pro-secondary {
+  margin-top: 10px;
+  border-color: #dedede;
+  background: #fff;
+  box-shadow: none;
+  color: #262626;
+}
+.web-pro-primary.web-pro-secondary:not(:disabled):hover {
+  border-color: #a3a3a3;
+  background: #fafafa;
+}
 .web-pro-payment-note {
   margin-top: 18px;
   padding: 12px 14px;

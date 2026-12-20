@@ -71,7 +71,7 @@ const en = {
   "pricing.pro.month": "month",
   "pricing.pro.year": "year",
   "pricing.pro.or": "or",
-  "pricing.pro.account": "Pay in Afghanis (AFN) through HesabPay.",
+  "pricing.pro.account": "Buy Gold on WhatsApp or pay in Afghanis (AFN) through HesabPay.",
   "pricing.pro.item1": "Attach up to 4 photos to each tally",
   "pricing.pro.item2": "Record one voice note of up to 2 minutes per tally",
   "pricing.pro.item3": "Keep gold and silver accounts",
@@ -93,7 +93,7 @@ const en = {
     "With Gold you can track stock, keep gold and silver accounts and compare all your Kaatas. You can also add receipt photos and voice notes to tallies.",
   "pricing.faq.q3": "Will I be charged automatically?",
   "pricing.faq.a3":
-    "No. Your ledger stays free. Gold ends when your prepaid period runs out unless you renew it through HesabPay.",
+    "No. Your ledger stays free. Gold ends when your prepaid period runs out. Renew on WhatsApp or through HesabPay whenever you’re ready.",
 
   // Feature sections
   "feature.offline.eyebrow": "Built for the bazaar",
@@ -459,7 +459,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.pro.month": "ماه",
   "pricing.pro.year": "سال",
   "pricing.pro.or": "یا",
-  "pricing.pro.account": "از طریق حساب‌پی به افغانی پرداخت کنید.",
+  "pricing.pro.account": "گولد را در واتساپ بخرید یا از طریق حساب‌پی به افغانی پرداخت کنید.",
   "pricing.pro.item1": "افزودن تا ۴ عکس به هر ثبت",
   "pricing.pro.item2": "ضبط یک پیام صوتی تا ۲ دقیقه برای هر ثبت",
   "pricing.pro.item3": "حساب طلا و نقره",
@@ -481,7 +481,7 @@ const fa: Record<keyof typeof en, string> = {
     "با گولد می‌توانید موجودی و حساب طلا و نقره را مدیریت کنید و همهٔ کاتاها را مقایسه کنید. عکس رسید و پیام صوتی را هم می‌توانید به ثبت‌ها بیفزایید.",
   "pricing.faq.q3": "آیا به‌طور خودکار از من پول گرفته می‌شود؟",
   "pricing.faq.a3":
-    "نخیر. دفتر حساب شما رایگان می‌ماند. اشتراک گولد در پایان دوره به‌طور خودکار تمدید نمی‌شود. هر وقت خواستید، آن را از طریق حساب‌پی تمدید کنید.",
+    "نخیر. دفتر حساب شما رایگان می‌ماند. گولد در پایان دورۀ پیش‌پرداخت تمام می‌شود. هر وقت خواستید، آن را در واتساپ یا از طریق حساب‌پی تمدید کنید.",
 
   // Feature sections
   "feature.offline.eyebrow": "ساخته‌شده برای بازار",
@@ -842,7 +842,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.pro.month": "میاشت",
   "pricing.pro.year": "کال",
   "pricing.pro.or": "یا",
-  "pricing.pro.account": "د حساب‌پي له لارې په افغانیو پیسې ورکړئ.",
+  "pricing.pro.account": "ګولډ په واټس‌اپ کې واخلئ یا د حساب‌پي له لارې په افغانیو پیسې ورکړئ.",
   "pricing.pro.item1": "له هرې راکړې ورکړې سره تر ۴ انځورونو پورې نښلول",
   "pricing.pro.item2": "د هرې راکړې ورکړې لپاره تر ۲ دقیقو پورې یو غږیز پیغام ثبتول",
   "pricing.pro.item3": "د سرو او سپینو زرو حساب",
@@ -865,7 +865,7 @@ const ps: Record<keyof typeof en, string> = {
     "په ګولډ کې د توکو، سرو او سپینو زرو حساب ساتلی شئ او ټولې کاټاګانې پرتله کولی شئ. د رسید انځور او غږیز پیغام هم ورزیاتولی شئ.",
   "pricing.faq.q3": "ایا په خپله به رانه پیسې واخیستل شي؟",
   "pricing.faq.a3":
-    "نه. د حساب کتاب مو وړیا پاتې کېږي. د ګولډ ګډون د مودې په پای کې په اتومات ډول نه نوي کېږي. هر وخت چې وغواړئ، د حساب‌پي له لارې یې نوی کړئ.",
+    "نه. د حساب کتاب مو وړیا پاتې کېږي. ګولډ د مخکې ورکړې مودې په پای کې ختمېږي. هر وخت چې وغواړئ، په واټس‌اپ یا د حساب‌پي له لارې یې نوی کړئ.",
   "feature.offline.eyebrow": "د بازار لپاره جوړه شوې",
   "feature.offline.title": "یوه شخصي کاټه چې بې انټرنېټه هم کار کوي.",
   "feature.offline.body":
