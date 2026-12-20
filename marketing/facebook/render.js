@@ -43,7 +43,7 @@ function balance(c, a) {
 function offline(c, a) {
   return `${photo("shop")}<div class="shade"></div>
     <div class="offline-title">${logo}<h1>${a.hook}</h1><p>${a.sub}</p></div>
-    <footer><div class="proof"><strong dir="ltr">1,000+</strong><p>${c.downloads}</p></div>${install(c)}</footer>`;
+    <footer><div class="proof"><strong dir="ltr">5,000+</strong><p>${c.users}</p></div>${install(c)}</footer>`;
 }
 
 function search(c, a) {
