@@ -1394,6 +1394,7 @@ export async function queueTabMutation(
   opts: {
     deferAppend?: boolean;
     deferFinancial?: boolean;
+    skipAppend?: (db: import("../db-tx").SQLiteTx) => Promise<boolean>;
     media?: import("../tally-media").PreparedMedia;
     saveBookDetails?: (
       tx: import("../db-tx").SQLiteTx,
@@ -1405,7 +1406,12 @@ export async function queueTabMutation(
 ): Promise<void> {
   const db = await getDb();
   const p = JSON.parse(op.payload);
+  let skipped = false;
   await transaction(async () => {
+    if (opts.skipAppend && op.op === "append" && (await opts.skipAppend(db))) {
+      skipped = true;
+      return;
+    }
     if (opts.deferFinancial && (op.op === "accept" || op.op === "dispute" || op.op === "void")) {
       const waiting = await db.getFirstAsync<{ id: string }>(
         "SELECT id FROM tab_outbox WHERE tab_id=? AND op IN ('accept','dispute','void') AND json_extract(payload,'$.entry_id')=? LIMIT 1",
@@ -1470,6 +1476,7 @@ export async function queueTabMutation(
     if (op.op === "append") await opts.media?.(db, link.vault_id, op.id, link);
     if (op.op === "append") await opts.saveBookDetails?.(db, op.id, "shared", p.occurred_at_ms);
   });
+  if (skipped) return;
   await notifyBookChanged({
     tabId: link.tab_id,
     relationshipId: link.relationship_id,

@@ -5792,6 +5792,69 @@ async function main(): Promise<void> {
     );
   });
 
+  await test("private recurring tally is signed once and recovers an existing credit intent", async () => {
+    const occurrence = { entryId: randomUUID(), eventId: randomUUID(), target: "private" };
+    const failedOccurrence = { entryId: randomUUID(), eventId: randomUUID(), target: "private" };
+    await assert.rejects(db.createEntryDetailed(CONTACT, "debt", 5, null, {
+      occurrence: {
+        ...failedOccurrence,
+        onPosted: async (tx) => {
+          await tx.runAsync("INSERT INTO app_meta VALUES('failed_tally','posted')");
+          throw new Error("advance failed");
+        },
+      },
+    }), /advance failed/);
+    assert.equal(count("event_log"), 0);
+    assert.equal(count("entries"), 0);
+    assert.equal(count("app_meta", "WHERE key='failed_tally'"), 0);
+
+    let acknowledged = 0;
+    const confirm = () => db.createEntryDetailed(CONTACT, "debt", 5, null, {
+      occurrence: { ...occurrence, onPosted: async () => { acknowledged++; } },
+    });
+    const result = await Promise.all([confirm(), confirm()]);
+    assert.deepEqual(result.map((item) => item.entry_id), [occurrence.entryId, occurrence.entryId]);
+    assert.equal(acknowledged, 2);
+    assert.equal(count("entries"), 1);
+    assert.deepEqual(fixture.prepare("SELECT event_id,target_id FROM event_log").get(), {
+      event_id: occurrence.eventId, target_id: occurrence.entryId,
+    });
+
+    fixture.prepare("UPDATE event_log SET applied_at=NULL WHERE event_id=?").run(occurrence.eventId);
+    fixture.prepare("INSERT INTO credit_admission_intents(event_id,vault_id,relationship_id,status) VALUES(?,?,?,'pending')")
+      .run(occurrence.eventId, VAULT, REL);
+    assert.equal((await confirm()).admission_status, "pending");
+    fixture.exec("UPDATE credit_admission_intents SET status='refused'");
+    assert.equal((await confirm()).admission_status, "refused");
+    assert.equal(count("event_log"), 1);
+  });
+
+  await test("shared recurring tally uses the same queued and remote ID and cannot move accounts", async () => {
+    await tabsDb.upsertTabLink(link());
+    server.parties.b.joined_at_ms = 2_000;
+    net.connected = false;
+    const occurrence = { entryId: randomUUID(), eventId: randomUUID(), target: TAB };
+    const confirm = () => db.createEntryDetailed(CONTACT, "debt", 5, null, { occurrence });
+    const result = await Promise.all([confirm(), confirm()]);
+    assert.deepEqual(result.map((item) => item.entry_id), [occurrence.entryId, occurrence.entryId]);
+    assert.deepEqual(fixture.prepare("SELECT id FROM tab_outbox").all(), [{ id: occurrence.entryId }]);
+    assert.equal(count("tab_entries"), 1);
+    net.connected = true;
+    await sync.syncTab(TAB);
+    assert.deepEqual(server.entries.map((entry) => entry.id), [occurrence.entryId]);
+    assert.equal((await confirm()).entry_id, occurrence.entryId);
+    assert.equal(count("tab_outbox"), 0);
+
+    const newOccurrence = { ...occurrence, entryId: randomUUID(), eventId: randomUUID() };
+    await tabsDb.markTabClosedLocally(TAB, Date.now());
+    await assert.rejects(
+      db.createEntryDetailed(CONTACT, "debt", 5, null, { occurrence: newOccurrence }),
+      (error: any) => error.code === "recurring_tally_target_changed",
+    );
+    assert.equal((await confirm()).entry_id, occurrence.entryId, "known saves still replay after closing a link");
+    assert.equal(count("event_log"), 0);
+  });
+
   await test("pending invitations and active groups cannot append or alter private financial records", async () => {
     const id = await db.createEntry(CONTACT, "debt", 5, "original");
     const before = fixture.prepare("SELECT * FROM entries ORDER BY id").all();

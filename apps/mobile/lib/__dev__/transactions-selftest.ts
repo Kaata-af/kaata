@@ -82,6 +82,7 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
   const android = locale === "ps";
   let dismissed = 0;
   let back = "";
+  let recurringDestination: unknown;
   let clearance = 92;
   const sheets: boolean[] = [];
   const onEditorChange = (open: boolean) => sheets.push(open);
@@ -109,6 +110,7 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
         canGoBack: () => true,
         back: () => (back = "back"),
         replace: (path: string) => (back = path),
+        push: (destination: unknown) => { recurringDestination = destination; },
       }),
     },
     "../components/SettingsScreen": { ScreenHeader: "Header" },
@@ -138,6 +140,7 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     "../lib/format": { formatDate: String },
     "../lib/i18n": { getLocale: () => locale, t: String },
     "../lib/ledger-events": { useLedgerRefresh: () => {} },
+    "../lib/recurring-copy": require("../recurring-copy"),
     "../lib/tally-date-filter": require("../tally-date-filter"),
     "../lib/tokens": { radius: {}, space: { lg: 16 }, TOUCH_MIN: 44, typography: {} },
     "../lib/transaction-copy": { transactionCopy },
@@ -198,6 +201,10 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     assert.equal(get("KeyboardAvoidingView")!.enabled, android);
     assert.equal(create().length, 1, "One create action in either layout");
     assert.ok(controls().some((n) => n.type === "Dates"));
+    const repeatButton = controls().find((n) => n.props.icon === "repeat-outline");
+    assert.ok(repeatButton);
+    repeatButton.props.onPress();
+    assert.deepEqual(recurringDestination, { pathname: "/recurring", params: { kind: "transaction" } });
     book.syncFailed = true;
     render();
     assert.ok(!controls().some((n) => n.props.children === copy.syncFailed));
@@ -282,6 +289,31 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
 
 async function checkTransactionEditors() {
   let hooks = uiHooks();
+  const recurringHooks = uiHooks();
+  const { RecurringEditor, scheduleFromRecurringDraft } = compileUI("../../components/RecurringEditor", {
+    react: recurringHooks.react,
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "react-native": {
+      Platform: { OS: "android" },
+      Pressable: "Pressable",
+      StyleSheet: { create: (styles: unknown) => styles },
+      Switch: "Switch",
+      Text: "Text",
+      View: "View",
+    },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "../lib/colors": require("../colors"),
+    "../lib/digits": require("../digits"),
+    "../lib/direction": { rowDir: () => ({}), textDir: () => ({}), useIsRTL: () => false },
+    "../lib/i18n": { getLocale: () => "en", t: String },
+    "../lib/jalali": { formatCalendarDate: String },
+    "../lib/recurring-copy": require("../recurring-copy"),
+    "../lib/recurring-schedule": require("../recurring-schedule"),
+    "../lib/tokens": { radius: {}, space: {}, TOUCH_MIN: 44, typography: {} },
+    "./CalendarDayPicker": { CalendarDayPicker: "Calendar" },
+    "./FormField": { FormField: "Field", LTR_INPUT: {} },
+    "./OptionSheet": { OptionSheet: "OptionSheet" },
+  });
   const { TransactionEditor } = compileUI("../../components/TransactionEditor", {
     react: {
       useMemo: (...args: Parameters<typeof hooks.react.useMemo>) => hooks.react.useMemo(...args),
@@ -316,6 +348,7 @@ async function checkTransactionEditors() {
     },
     "../lib/money": require("../money"),
     "../lib/pro-copy": { proCopy: () => ({ metalRequired: "Gold" }) },
+    "../lib/recurring-copy": require("../recurring-copy"),
     "../lib/receipt-method": { isMetal: require("../receipt-method").isMetal },
     "../lib/cash-copy": require("../cash-copy"),
     "../lib/entry-editor-styles": compileUI("../entry-editor-styles", {
@@ -336,6 +369,7 @@ async function checkTransactionEditors() {
     "./FormField": { FormField: "Field" },
     "./PageSheet": { SheetScrollView: "Scroll", SheetKeyboardAvoidingView: "Keyboard" },
     "./ProtectedModal": { ProtectedModal: "Modal" },
+    "./RecurringEditor": { RecurringEditor: "Recurring", scheduleFromRecurringDraft },
     "./SettingsScreen": { ScreenHeader: "Header" },
     "./StockPicker": {
       StockPicker: "Stock",
@@ -358,6 +392,7 @@ async function checkTransactionEditors() {
       enabled?: string[];
     },
     item = "",
+    plainExpense = false,
   ) {
     hooks = uiHooks();
     const saved: model.TransactionInput[] = [];
@@ -383,6 +418,20 @@ async function checkTransactionEditors() {
       );
     const one = (type: string) => nodes(hooks.tree).find((node) => node.type === type)!.props;
     render();
+    if (plainExpense) {
+      const expense = nodes(hooks.tree).find((node) => node.props.accessibilityRole === "radio" &&
+        nodes(node).some((child) => child.props.children === transactionCopy.en.expense));
+      assert.ok(expense);
+      expense.props.onPress();
+      render();
+      const recurring = one("Recurring");
+      assert.equal(recurring.value, null, "Repeat is disabled by default even for recurring-eligible expenses");
+      recurringHooks.render(() => RecurringEditor(recurring));
+      const repeat = nodes(recurringHooks.tree).find((node) => node.type === "Switch");
+      assert.equal(repeat?.props.value, false);
+      assert.ok(!nodes(recurringHooks.tree).some((node) => node.type === "Field"));
+      recurringHooks.unmount();
+    }
     const fields = nodes(hooks.tree).filter((node) => node.type === "Field");
     assert.equal(fields[0].props.keyboardType, "decimal-pad");
     const postedCurrency = options.original?.currency ?? options.currency ?? "AFN";
@@ -399,7 +448,7 @@ async function checkTransactionEditors() {
       assert.equal(selector.compact, true);
     }
     assert.equal(flattenStyle(fields[0].props.style).lineHeight, undefined);
-    assert.equal(one("Modal").sheet, "dismissible");
+    assert.equal(one("Modal").sheet, plainExpense ? "guarded" : "dismissible");
     assert.equal(one("Modal").presentationStyle, options.cashEntry ? "fullScreen" : undefined);
     const radios = nodes(hooks.tree).filter((node) => node.props.accessibilityRole === "radio");
     assert.equal(radios.length, options.cashEntry ? 0 : 4);
@@ -465,6 +514,9 @@ async function checkTransactionEditors() {
     return saved[0];
   }
   assert.equal((await save({})).payment_method, "cash");
+  const plainExpense = await save({}, "", true);
+  assert.equal(plainExpense.kind, "expense");
+  assert.equal(plainExpense.payment_method, "cash", "Repeat off still records the ordinary transaction");
   const cashEntry = { kind: "income" as const, date: sale.date };
   assert.equal((await save({ cashEntry, enabled: ["AFN"] })).currency, "AFN");
   assert.equal((await save({ cashEntry, enabled: ["USD"] })).currency, "USD");
@@ -1246,6 +1298,42 @@ async function main() {
     assert.equal(gate(refusedImage), undefined, "discarding a rejected product clears its photo");
     assert.equal(gate(imageId), null, "the other product's queued photo is untouched");
     assert.equal(photoFlushes, 1);
+
+    const expense = { ...sale, kind: "expense", category: "Rent" } as const;
+    const occurrence = { entryId: randomUUID(), eventId: randomUUID() };
+    const failedOccurrence = { entryId: randomUUID(), eventId: randomUUID() };
+    await assert.rejects(
+      store.writeTransaction(session, vault, expense, undefined, undefined, {
+        ...failedOccurrence,
+        onPosted: async (tx: typeof db) => {
+          await tx.runAsync("INSERT INTO app_meta VALUES('failed_occurrence','posted')");
+          throw new Error("advance failed");
+        },
+      }),
+      /advance failed/,
+    );
+    assert.equal(sql.prepare("SELECT id FROM book_transactions WHERE id=?").get(failedOccurrence.entryId), undefined);
+    assert.equal(sql.prepare("SELECT value FROM app_meta WHERE key='failed_occurrence'").get(), undefined);
+
+    let acknowledgements = 0;
+    const confirm = (amount_minor: number) =>
+      store.writeTransaction(session, vault, { ...expense, amount_minor }, undefined, undefined, {
+        ...occurrence,
+        onPosted: async () => { acknowledgements++; },
+      });
+    assert.deepEqual(await Promise.all([confirm(500), confirm(600)]), [occurrence.entryId, occurrence.entryId]);
+    const [posted] = (await rows()).filter((row) => row.id === occurrence.entryId);
+    assert.equal(posted.mutation_id, occurrence.eventId);
+    assert.equal(posted.amount_minor, 500);
+    const { status: _status, ...record } = posted;
+    await store.receiveTransactions(session, vault, [{ ...record, revision: 20 }], null);
+    await store.receiveTransactions(session, vault, [{
+      ...record, revision: 21, mutation_id: randomUUID(), deleted: true,
+    }], null);
+    assert.equal(await confirm(700), occurrence.entryId);
+    assert.equal(acknowledgements, 3);
+    assert.ok(!(await rows()).some((row) => row.id === occurrence.entryId), "a replay must not resurrect deleted rent");
+
     active = randomUUID();
     await assert.rejects(rows());
     await assert.rejects(write(sale));

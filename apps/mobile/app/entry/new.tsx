@@ -20,6 +20,7 @@ import { Button } from "../../components/Button";
 import { EntryCalculator } from "../../components/EntryCalculator";
 import { EntryDateField } from "../../components/EntryDateField";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { RecurringEditor, scheduleFromRecurringDraft, type RecurringDraft } from "../../components/RecurringEditor";
 import { GoldFeatureButton } from "../../components/GoldFeatureButton";
 import { TallyCashParty } from "../../components/TallyCashParty";
 import { TallyPartyPicker } from "../../components/TallyPartyPicker";
@@ -86,7 +87,9 @@ import { EntryCurrencyBaselineRequiredError } from "../../lib/projection/errors"
 import { fonts, sansLineHeight } from "../../lib/fonts";
 import { getLocale, t } from "../../lib/i18n";
 import { onLedgerApplied } from "../../lib/ledger-events";
-import { parseAmountInput } from "../../lib/money";
+import { parseAmountInput, toMinorUnits } from "../../lib/money";
+import { recurringCopy } from "../../lib/recurring-copy";
+import { localRecurringDate } from "../../lib/recurring-schedule";
 import { getReducedMotion } from "../../lib/reduced-motion";
 import { evaluateCalculation } from "../../lib/calculator";
 import {
@@ -138,6 +141,7 @@ export default function EntryFormScreen({
   const router = useRouter();
   const gold = usePro();
   const locale = getLocale();
+  const repeat = recurringCopy[locale];
   const details = extraCopy[locale];
   const transfer = transferCopy[locale];
   const isRTL = useIsRTL();
@@ -171,6 +175,7 @@ export default function EntryFormScreen({
   const [note, setNote] = useState(initialNote.text);
   const [billNumber, setBillNumber] = useState(initialNote.bill);
   const [cashChoice, setCashChoice] = useState<boolean | null>(null);
+  const [recurring, setRecurring] = useState<RecurringDraft | null>(null);
   const [party, setParty] = useState<TransferAccount | null>(null);
   const [choosingParty, setChoosingParty] = useState(false);
   const [partyHint, setPartyHint] = useState(false);
@@ -325,6 +330,8 @@ export default function EntryFormScreen({
   const cash = allowCash && !party && cashChoice === true;
   const allowParty = !currentCurrencyLink && !editingEntry;
   const drafts = media.key === mediaKey ? media.drafts : [];
+  const canRepeat = !editingEntry && !isMetal(currency) && !party && !hasProducts &&
+    !drafts.length && !billNumber.trim() && cashChoice === null;
   const hasEvidence = drafts.length > 0 || hasProducts;
   const draftsRef = useRef(media);
   draftsRef.current = media;
@@ -339,7 +346,7 @@ export default function EntryFormScreen({
     drafts.length > 0 && media.audience !== sharedAudience(currentCurrencyLink);
   // Note-only records have no financial entry id. Never silently drop a file.
   const canSaveNote =
-    !editingEntry && !drafts.length && !hasProducts && !party && !billNumber.trim();
+    !editingEntry && !recurring && !drafts.length && !hasProducts && !party && !billNumber.trim();
   const noteOnly = canSaveNote && calculation.expression.trim() === "" && note.trim() !== "";
   const combinedNote = withBillReference(note, billNumber, initialNote.prefix ?? details.prefix);
   const noteTooLong =
@@ -786,6 +793,32 @@ export default function EntryFormScreen({
         );
         return;
       }
+      if (recurring) {
+        if (!canRepeat) {
+          setSaveError(repeat.simpleOnly);
+          return;
+        }
+        const schedule = scheduleFromRecurringDraft(recurring, toMinorUnits(parsedAmount));
+        if (!schedule) {
+          setSaveError(repeat.invalidSchedule);
+          return;
+        }
+        const { saveRecurringPlan } = await import("../../lib/recurring-store");
+        if (!isCurrent(attempt)) return;
+        await saveRecurringPlan(vaultId, {
+          kind: "tally", direction: type, personId: attempt.personId, currency, note: savedNote ?? "",
+        }, schedule, recurring.notification, session);
+        if (recurring.notification !== "off") {
+          void import("../../lib/recurring-notifications")
+            .then(({ requestRecurringNotifications }) => requestRecurringNotifications())
+            .catch(() => {});
+        }
+        await present(() => {
+          toast.push(repeat.scheduleSaved, "success");
+          router.back();
+        });
+        return;
+      }
       if (editingEntry) {
         const updateStock =
           stock.dirty ||
@@ -949,6 +982,10 @@ export default function EntryFormScreen({
       // same generic "couldn't save" copy in both cases and assumes the
       // app is broken, when the real story is "you're now a viewer".
       if (err instanceof SessionChangedError || !isCurrent(attempt)) return;
+      if (recurring) {
+        setSaveError(repeat.scheduleFailed);
+        return;
+      }
       if (party) {
         setReview(null);
         setSaveError(err instanceof TransferError ? transfer[err.code] : transfer.storage);
@@ -1232,7 +1269,9 @@ export default function EntryFormScreen({
     >
       <Button
         label={
-          metalLocked && !noteOnly
+          recurring
+            ? repeat.saveSchedule
+            : metalLocked && !noteOnly
             ? gold.ready
               ? proCopy().title
               : proCopy().checking
@@ -1598,6 +1637,14 @@ export default function EntryFormScreen({
                 <Text accessibilityRole="alert" style={[styles.fieldError, textDir(isRTL)]}>
                   {party && !billNumber.trim() ? transfer.noteLimit : details.tooLong}
                 </Text>
+              )}
+              {(canRepeat || recurring) && (
+                <RecurringEditor
+                  value={recurring}
+                  onChange={setRecurring}
+                  disabled={busy || mediaBusy}
+                  defaultStartDate={localRecurringDate()}
+                />
               )}
               <Pressable
                 testID="entry-more-options"

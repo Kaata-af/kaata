@@ -38,7 +38,12 @@ import {
   listActiveVaults,
 } from "../db";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe, getDb, setActiveVaultId } from "../db-tx";
-import { RoleGateRejectionError } from "../event-log";
+import {
+  assertTallyOccurrenceTarget,
+  recoverTallyOccurrence,
+  RoleGateRejectionError,
+  type OccurrencePosting,
+} from "../event-log";
 import {
   getLedgerCurrencyCode,
   setLedgerCurrencyCode,
@@ -879,6 +884,7 @@ export async function addTabEntry(
   expected?: {
     receiptMethod?: import("../receipt-method").ReceiptMethod | null;
     media?: import("../tally-media").PreparedMedia;
+    occurrence?: OccurrencePosting;
     saveBookDetails?: (
       tx: import("../db-tx").SQLiteTx,
       id: string,
@@ -890,7 +896,13 @@ export async function addTabEntry(
     occurredAtMs?: number;
     currency?: string;
   },
-): Promise<{ entryId: string; duplicateHint: DuplicateHint | null; pendingAdmission?: boolean }> {
+): Promise<{
+  entryId: string;
+  duplicateHint: DuplicateHint | null;
+  pendingAdmission?: boolean;
+  refusedAdmission?: boolean;
+  replayed?: boolean;
+}> {
   const currency = requireCurrencyCode(expected?.currency ?? getLedgerCurrencyCode());
   if (isMetal(currency) && !(await import("../pro")).hasGold())
     throw new TabApiError(403, "pro_required", "Metal accounts require Kaata Gold");
@@ -909,11 +921,13 @@ export async function addTabEntry(
   await assertVaultAction(link.vault_id, "entry.create");
   const admission = await needsSharedCreditAdmission(link);
   const cleanNote = note?.trim().slice(0, ENTRY_NOTE_MAX_LENGTH) || null;
-  const id = Crypto.randomUUID();
+  const occurrence = expected?.occurrence;
+  const id = occurrence?.entryId ?? Crypto.randomUUID();
   const recordedAt = Date.now();
   const occurredAt = expected?.occurredAtMs ?? recordedAt;
   if (!isValidEntryDate(occurredAt)) throw new TabInputError("occurred_at_invalid");
 
+  const replay: { status?: Awaited<ReturnType<typeof recoverTallyOccurrence>> } = {};
   await applyForCurrentSession(session, async () => {
     if (getActiveVaultIdSyncMaybe() !== link.vault_id) throw new TabAuthUnavailableError();
     await queueTabMutation(
@@ -940,10 +954,33 @@ export async function addTabEntry(
       {
         deferAppend: admission,
         ...(expected?.media ? { media: expected.media } : {}),
-        ...(expected?.saveBookDetails ? { saveBookDetails: expected.saveBookDetails } : {}),
+        ...(occurrence && {
+          skipAppend: async (db: import("../db-tx").SQLiteTx) => {
+            replay.status = await recoverTallyOccurrence(db, link.vault_id, session.accountId, occurrence);
+            if (!replay.status && occurrence.target)
+              await assertTallyOccurrenceTarget(
+                db, link.vault_id, link.relationship_id, currency, occurrence.target, link.tab_id,
+              );
+            return !!replay.status;
+          },
+        }),
+        ...((expected?.saveBookDetails || occurrence?.onPosted) && {
+          saveBookDetails: async (db, entryId, source, ms) => {
+            await expected?.saveBookDetails?.(db, entryId, source, ms);
+            await occurrence?.onPosted?.(db);
+          },
+        }),
       },
     );
   });
+  if (replay.status)
+    return {
+      entryId: id,
+      duplicateHint: null,
+      pendingAdmission: replay.status === "pending",
+      refusedAdmission: replay.status === "refused",
+      replayed: true,
+    };
 
   let online = true;
   try {

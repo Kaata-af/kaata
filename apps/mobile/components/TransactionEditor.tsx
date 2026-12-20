@@ -9,6 +9,7 @@ import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { fromMinorUnits, parseAmountInput, toMinorUnits } from "../lib/money";
 import { proCopy } from "../lib/pro-copy";
+import { recurringCopy } from "../lib/recurring-copy";
 import { isMetal } from "../lib/receipt-method";
 import { cashCopy } from "../lib/cash-copy";
 import { entryEditorStyles } from "../lib/entry-editor-styles";
@@ -29,6 +30,7 @@ import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
+import { RecurringEditor, scheduleFromRecurringDraft, type RecurringDraft } from "./RecurringEditor";
 import { ScreenHeader } from "./SettingsScreen";
 import { StockPicker, StockSummary, useStockSelection } from "./StockPicker";
 import type { Product } from "../lib/inventory-model";
@@ -68,6 +70,7 @@ export function TransactionEditor(props: {
   const { book, original, cashEntry, enabled, close } = props;
   const copy = transactionCopy[getLocale()];
   const cash = cashCopy[getLocale()];
+  const repeat = recurringCopy[getLocale()];
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const calendar = useCalendar();
@@ -89,6 +92,8 @@ export function TransactionEditor(props: {
   const [day, setDay] = useState(start.date);
   const [category, setCategory] = useState(start.category);
   const [note, setNote] = useState(start.note);
+  const [recurring, setRecurring] = useState<RecurringDraft | null>(null);
+  const canRepeat = !original && !cashEntry && !isMetal(currency) && (kind === "income" || kind === "expense");
   const stock = useStockSelection({
     scope: JSON.stringify([book.vaultId, original?.id]),
     direction: kind === "sale" ? "out" : kind === "purchase" ? "in" : null,
@@ -123,7 +128,7 @@ export function TransactionEditor(props: {
         ? copy.edit
         : copy.details;
   const dirty =
-    stock.dirty ||
+    !!recurring || stock.dirty ||
     amount !== start.amount ||
     kind !== start.kind ||
     day !== start.date ||
@@ -185,6 +190,28 @@ export function TransactionEditor(props: {
           setError(t("entry.currency.disabled"));
           return;
         }
+        if (recurring) {
+          if (!canRepeat || !book.vaultId) {
+            setError(repeat.invalidSchedule);
+            return;
+          }
+          const schedule = scheduleFromRecurringDraft(recurring, toMinorUnits(major));
+          if (!schedule) {
+            setError(repeat.invalidSchedule);
+            return;
+          }
+          const { saveRecurringPlan } = await import("../lib/recurring-store");
+          await saveRecurringPlan(book.vaultId, {
+            kind: "transaction", direction: kind, currency, category: category.trim(), note: note.trim(),
+          }, schedule, recurring.notification);
+          if (recurring.notification !== "off") {
+            void import("../lib/recurring-notifications")
+              .then(({ requestRecurringNotifications }) => requestRecurringNotifications())
+              .catch(() => {});
+          }
+          close();
+          return;
+        }
         // A new money entry affects cash. Editing older records must not
         // reclassify a bank, non-cash or unclassified transaction.
         const method = original ? original.payment_method : "cash";
@@ -208,7 +235,7 @@ export function TransactionEditor(props: {
         close();
       } else setError(copy.unavailable);
     } catch {
-      setError(copy.saveFailed);
+      setError(recurring ? repeat.scheduleFailed : copy.saveFailed);
     } finally {
       writing.current = false;
       setBusy(false);
@@ -446,6 +473,14 @@ export function TransactionEditor(props: {
                   onChangeText={setNote}
                   style={cashEntry ? s.cashNote : s.note}
                 />
+                {(canRepeat || recurring) && (
+                  <RecurringEditor
+                    value={recurring}
+                    onChange={setRecurring}
+                    disabled={busy}
+                    defaultStartDate={day >= transactionDay(Date.now()) ? day : transactionDay(Date.now())}
+                  />
+                )}
               </>
             )}
             {deletable && (
@@ -476,7 +511,7 @@ export function TransactionEditor(props: {
                     (!!original && !review && !dirty)
                   }
                   loading={busy}
-                  label={original ? t("entry.saveChanges") : t("entry.save")}
+                  label={recurring ? repeat.saveSchedule : original ? t("entry.saveChanges") : t("entry.save")}
                   size={cashEntry ? undefined : "hero"}
                   fullWidth
                   onPress={() => {

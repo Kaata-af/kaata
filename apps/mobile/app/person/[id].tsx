@@ -201,6 +201,7 @@ import {
   savedSharedTally,
 } from "../../lib/tabs/due-reminder";
 import { reminderOwnerScope } from "../../lib/customer-reminders";
+import { recurringCopy } from "../../lib/recurring-copy";
 import { useReminderPing } from "../../lib/use-reminder-ping";
 import type { Entry, PersonWithBalance, Self } from "../../lib/types";
 
@@ -3600,6 +3601,15 @@ export default function PersonDetailScreen() {
                       });
                     },
                   },
+                  ...(canCreate ? [{
+                    label: recurringCopy[getLocale()].title,
+                    icon: "repeat-outline" as const,
+                    onPress: () => {
+                      if (!screenIsCurrent() || selectionBusyRef.current || selectionContext.current.selecting) return;
+                      dismissSearchKeyboard();
+                      router.push({ pathname: "/recurring", params: { kind: "tally", personId: person.id } });
+                    },
+                  }] : []),
                   ...(canSendHeaderWhatsApp && !hasCustomerPhone
                     ? [
                         {

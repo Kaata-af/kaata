@@ -256,6 +256,16 @@ async function bootstrap() {
   n.setNotificationHandler({
     handleNotification: async (notification) => {
       let data = notification.request.content.data;
+      if (data?.kind === "recurring_reminder") {
+        return import("../recurring-notifications")
+          .then((service) => service.recurringNotificationPresentation(data))
+          .catch(() => ({
+            shouldShowBanner: false,
+            shouldShowList: false,
+            shouldPlaySound: false,
+            shouldSetBadge: false,
+          }));
+      }
       if (data?.kind === "credit_alert") {
         const resolved = await import("../credit-alert-notifications")
           .then((service) => service.resolveCreditAlertNotificationData(data))

@@ -51,6 +51,14 @@ Net equals money in minus money out for the current currency and filters. It mea
 
 Choose a currency, date range or type to narrow the list. Search for an amount, type, category or note. Select a record to review, correct or delete it. On the web, the CSV download uses the current filters.
 
+### Recurring entries on mobile
+
+Turn on **Repeat** when adding a tally, income entry or expense to save a schedule. One-time entries keep their usual save behavior. **Recurring** in the customer menu or in Income & expenses lists the schedules for that Kaata. Open a due item to review its date, amount and direction before recording it. You can skip an occurrence or pause its schedule. Shared tallies still follow the agreement’s existing review and credit rules.
+
+Schedules use Gregorian dates and the phone’s time zone at creation. Choose an interval or a list of specific dates. A schedule anchored to day 31 uses the last available day in a shorter month and returns to day 31 when possible. Daily rent shows the amount accrued for completed days in the current rental period. The full period amount becomes reviewable on the due date. Accrued amounts stay outside posted totals until you review and record the entry.
+
+Choose whether to get a private notice on the due date or the day before. The phone schedules a small batch of upcoming notices and refreshes it when Kaata opens. Schedules stay on the phone that created them. Recorded entries follow the usual sync rules. Each schedule and date uses the same posting identity on retries, including after restoring an earlier copy of the local schedule.
+
 ## Access and recovery
 
 - Income and expenses are free. By default only the owner can see them. On mobile the owner opens **Members**, chooses an accepted member, then selects **Income & expenses access → Allow access**. Choose **Hidden** to revoke it. On the web the owner uses the checkbox beside that member in Kaata settings. Changes require a connection.

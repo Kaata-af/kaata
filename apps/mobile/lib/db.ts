@@ -33,7 +33,9 @@ import {
   appendPersonRenamed,
   appendShopProfileUpdated,
   findPhoneConflictInVault,
+  recoverTallyOccurrence,
   RoleGateRejectionError,
+  type OccurrencePosting,
 } from "./event-log";
 import { requestImmediateCheckIn } from "./checkin-trigger";
 import { assertLedgerReadable } from "./db-health";
@@ -5954,6 +5956,7 @@ export async function createEntryDetailed(
     receiptMethod?: ReceiptMethod | null;
     media?: import("./tally-media").PreparedMedia;
     inventory?: import("./inventory-store").TallyInventory;
+    occurrence?: OccurrencePosting;
     session?: import("./auth").SessionSnapshot;
     vaultId?: string;
     occurredAtMs?: number;
@@ -5973,6 +5976,27 @@ export async function createEntryDetailed(
     await import("./auth");
   const session = expected?.session ?? (await captureCurrentSession());
   const vaultId = expected?.vaultId ?? getActiveVaultIdSync();
+  const occurrence = expected?.occurrence;
+  if (occurrence) {
+    const recovered = await applyForUnchangedLocalSession(session, async () => {
+      const { applyEventMutex } = require("./projection") as typeof import("./projection");
+      const db = await getDb();
+      return applyEventMutex.runExclusive(async () => {
+        if (getActiveVaultIdSync() !== vaultId) throw new SessionChangedError();
+        let status: Awaited<ReturnType<typeof recoverTallyOccurrence>>;
+        await db.withTransactionAsync(async () => {
+          status = await recoverTallyOccurrence(db, vaultId, session.accountId, occurrence);
+        });
+        return status;
+      });
+    });
+    if (recovered)
+      return {
+        entry_id: occurrence.entryId,
+        duplicate_hint: null,
+        admission_status: recovered === "recorded" ? undefined : recovered,
+      };
+  }
   const credit = await import("./credit-limits");
   const warning = await credit.creditWarning(personId, type, amountAfn, vaultId, currency);
   const selection = expected?.inventory;
@@ -6015,7 +6039,11 @@ export async function createEntryDetailed(
         }
       : undefined;
   let link = await getTabLinkForPerson(personId, currency);
+  if (occurrence?.target && (link?.tab_id ?? "private") !== occurrence.target)
+    throw new TabApiError(409, "recurring_tally_target_changed", "The recurring tally's account changed");
   if (!link && (await getTabGroupLinkForPerson(personId))) {
+    if (occurrence?.target)
+      throw new TabApiError(409, "recurring_tally_target_changed", "The recurring tally's account changed");
     const { ensureContactGroupCurrency } = await import("./tabs/groups");
     link = await ensureContactGroupCurrency(personId, currency, { session, vaultId });
     if (!link) throw new Error("Shared currency could not be prepared");
@@ -6026,16 +6054,17 @@ export async function createEntryDetailed(
       receiptMethod,
       ...(saveBookDetails ? { saveBookDetails } : {}),
       ...(expected?.media ? { media: expected.media } : {}),
+      ...(occurrence ? { occurrence } : {}),
       session,
       vaultId,
       occurredAtMs: expected?.occurredAtMs,
       currency,
     });
-    await bumpUsageCounter("entries_created");
+    if (!r.replayed) await bumpUsageCounter("entries_created");
     return {
       entry_id: r.entryId,
       duplicate_hint: r.duplicateHint,
-      admission_status: r.pendingAdmission ? "pending" : undefined,
+      admission_status: r.refusedAdmission ? "refused" : r.pendingAdmission ? "pending" : undefined,
       credit_warning: warning,
     };
   }
@@ -6057,6 +6086,7 @@ export async function createEntryDetailed(
       receiptMethod,
       ...(saveBookDetails ? { saveBookDetails } : {}),
       ...(expected?.media ? { media: expected.media } : {}),
+      ...(occurrence ? { occurrence } : {}),
       relationshipId: relId,
       type,
       amountAfn,
@@ -6065,10 +6095,12 @@ export async function createEntryDetailed(
       currency,
     });
   });
-  await bumpUsageCounter("entries_created");
-  const status = saved.pending_admission
-    ? await credit.finishCreditAdmission(saved.event_id, vaultId)
-    : "recorded";
+  if (!saved.replayed) await bumpUsageCounter("entries_created");
+  let status: "recorded" | "pending" | "refused" = saved.refused_admission
+    ? "refused"
+    : saved.pending_admission ? "pending" : "recorded";
+  if (status === "pending" && !saved.replayed)
+    status = await credit.finishCreditAdmission(saved.event_id, vaultId);
   return {
     entry_id: saved.entry_id,
     duplicate_hint: null,

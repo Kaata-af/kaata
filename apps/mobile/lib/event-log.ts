@@ -55,6 +55,7 @@ import type {
   VaultRole,
   VaultSettingSetEvent,
 } from "./events";
+import { transactionUUID } from "./transaction-model";
 import {
   applyEvent,
   applyEventMutex,
@@ -217,15 +218,118 @@ type PrivateEntryInput = {
   currency?: string;
 };
 
-export function preparePrivateEntry(args: PrivateEntryInput): EntryCreatedEvent {
+export type OccurrencePosting = {
+  entryId: string;
+  eventId: string;
+  /** A recurring tally stays private or belongs to a specific shared tab. */
+  target?: string;
+  onPosted?: (db: SQLiteTx) => Promise<void>;
+};
+
+type TallyOccurrenceStatus = "recorded" | "pending" | "refused";
+
+/** Both tally routes share the writer lock, including when a customer is linked
+ * or unlinked between the original save and a retry. Check both before writing. */
+export async function recoverTallyOccurrence(
+  db: SQLiteTx,
+  vault: string,
+  account: string | null,
+  occurrence: OccurrencePosting,
+): Promise<TallyOccurrenceStatus | undefined> {
+  if (!transactionUUID.test(occurrence.entryId) || !transactionUUID.test(occurrence.eventId))
+    throw new Error("Invalid recurring tally identity");
+  const existing = await db.getFirstAsync<{
+    vault_id: string;
+    event_type: string;
+    target_id: string;
+    actor_account_id: string | null;
+    applied_at: number | null;
+    rejected_at: number | null;
+    credit_status: "pending" | "refused" | null;
+  }>(
+    `SELECT e.vault_id,e.event_type,e.target_id,e.actor_account_id,e.applied_at,e.rejected_at,
+       i.status AS credit_status FROM event_log e
+       LEFT JOIN credit_admission_intents i ON i.event_id=e.event_id AND i.vault_id=e.vault_id
+       WHERE e.event_id=?`,
+    occurrence.eventId,
+  );
+  if (existing) {
+    if (
+      existing.vault_id !== vault ||
+      existing.event_type !== "entry_created" ||
+      existing.target_id !== occurrence.entryId ||
+      existing.actor_account_id !== account
+    )
+      throw new Error("Recurring tally identity conflict");
+    if (existing.rejected_at != null || existing.credit_status === "refused") {
+      await occurrence.onPosted?.(db);
+      return "refused";
+    }
+    if (existing.applied_at == null && existing.credit_status !== "pending")
+      throw new Error("Recurring tally is awaiting ledger verification");
+    await occurrence.onPosted?.(db);
+    return existing.applied_at != null ? "recorded" : "pending";
+  }
+
+  const shared = await db.getFirstAsync<{ status: TallyOccurrenceStatus }>(
+    `SELECT status FROM (
+       SELECT 'refused' AS status, 0 AS priority
+         FROM tab_failed_ops WHERE id=? AND vault_id=? AND op='append'
+       UNION ALL
+       SELECT CASE WHEN e.local_pending=1 THEN 'pending' ELSE 'recorded' END, 1
+         FROM tab_entries e JOIN tab_links l ON l.tab_id=e.tab_id AND l.role=e.created_by
+         WHERE e.id=? AND l.vault_id=? AND e.kind='entry'
+           AND (e.author_account_id IS NULL OR e.author_account_id=?)
+       UNION ALL
+       SELECT 'pending', 2 FROM tab_outbox WHERE id=? AND vault_id=? AND op='append'
+     ) ORDER BY priority LIMIT 1`,
+    occurrence.entryId,
+    vault,
+    occurrence.entryId,
+    vault,
+    account,
+    occurrence.entryId,
+    vault,
+  );
+  if (shared) await occurrence.onPosted?.(db);
+  return shared?.status;
+}
+
+export async function assertTallyOccurrenceTarget(
+  db: SQLiteTx,
+  vault: string,
+  relationship: string,
+  currency: string,
+  target: string,
+  destination: string,
+) {
+  const active = await db.getFirstAsync<{ tab_id: string }>(
+    `SELECT tab_id FROM tab_links WHERE vault_id=? AND relationship_id=? AND currency=?
+     AND closed_at IS NULL LIMIT 1`,
+    vault,
+    relationship,
+    currency,
+  );
+  if (target !== destination || (active?.tab_id ?? "private") !== target)
+    throw new TabApiError(
+      409,
+      "recurring_tally_target_changed",
+      "The recurring tally's account changed",
+    );
+}
+
+export function preparePrivateEntry(
+  args: PrivateEntryInput,
+  occurrence?: OccurrencePosting,
+): EntryCreatedEvent {
   if (
     typeof args.amountAfn !== "number" ||
     parseAmountInput(String(args.amountAfn)) !== args.amountAfn
   ) {
     throw new Error("Invalid entry amount");
   }
-  const entryId = Crypto.randomUUID();
-  const eventId = Crypto.randomUUID();
+  const entryId = occurrence?.entryId ?? Crypto.randomUUID();
+  const eventId = occurrence?.eventId ?? Crypto.randomUUID();
   const deviceNow = Date.now();
   const currency = requireCurrencyCode(args.currency ?? getLedgerCurrencyCode());
   const occurredAtMs = args.occurredAtMs ?? deviceNow;
@@ -272,27 +376,59 @@ export function preparePrivateEntry(args: PrivateEntryInput): EntryCreatedEvent 
 
 export async function appendEntryCreated(args: PrivateEntryInput & {
   media?: import("./tally-media").PreparedMedia;
+  occurrence?: OccurrencePosting;
   saveBookDetails?: (tx: SQLiteTx, id: string, kind: "private", ms: number, eventId: string) => Promise<void>;
-}): Promise<{ event_id: string; entry_id: string; pending_admission?: boolean }> {
-  const event = preparePrivateEntry(args);
+}): Promise<{
+  event_id: string;
+  entry_id: string;
+  pending_admission?: boolean;
+  refused_admission?: boolean;
+  replayed?: boolean;
+}> {
+  const { occurrence } = args;
+  const event = preparePrivateEntry(args, occurrence);
   const { event_id: eventId, target_id: entryId } = event;
   const vaultId = event.vault_id!;
   const { occurred_at_ms: occurredAtMs, currency = getLedgerCurrencyCode() } = event.payload;
   // A phone with an older clock must still append after a completed shared
   // period. The user's business date remains independent of recording order.
-  const boundary = await assertPrivateGroupWrite(args.relationshipId, vaultId);
+  // The locked preflight can recognize a replay even if the account has
+  // since become shared. A new occurrence still needs the ordinary check.
+  const boundary = occurrence ? -1 : await assertPrivateGroupWrite(args.relationshipId, vaultId);
   const recordedAtMs = Math.max(event.payload.recorded_at_ms!, boundary + 1);
   event.payload.recorded_at_ms = recordedAtMs;
 
+  const replay: { status?: TallyOccurrenceStatus } = {};
   const result = await applyEvent(event, {
     origin: "local",
-    onLocalAdmission: (args.media || args.saveBookDetails) && (async (tx) => {
-      await args.media?.(tx,vaultId,entryId,null);
-      await args.saveBookDetails?.(tx, entryId, "private", occurredAtMs, eventId);
-    }),
+    onLocalAdmission:
+      (args.media || args.saveBookDetails || occurrence?.onPosted) &&
+      (async (tx) => {
+        await args.media?.(tx, vaultId, entryId, null);
+        await args.saveBookDetails?.(tx, entryId, "private", occurredAtMs, eventId);
+        await occurrence?.onPosted?.(tx);
+      }),
     preflightAbort: async (tx) => {
+      if (occurrence) {
+        replay.status = await recoverTallyOccurrence(
+          tx,
+          vaultId,
+          event.actor_account_id,
+          occurrence,
+        );
+        if (replay.status) return true;
+        if (occurrence.target)
+          await assertTallyOccurrenceTarget(
+            tx,
+            vaultId,
+            args.relationshipId,
+            currency,
+            occurrence.target,
+            "private",
+          );
+      }
       const latestBoundary = await assertPrivateGroupWrite(args.relationshipId, vaultId, tx);
-      if (recordedAtMs <= latestBoundary)
+      if (!occurrence && recordedAtMs <= latestBoundary)
         throw new TabApiError(
           409,
           "shared_account_changed",
@@ -307,11 +443,23 @@ export async function appendEntryCreated(args: PrivateEntryInput & {
         vaultId,
         args.relationshipId,
       );
-      event.payload.recorded_at_ms = Math.max(recordedAtMs, (privateBoundary?.boundary ?? 0) + 1);
+      event.payload.recorded_at_ms = Math.max(
+        recordedAtMs,
+        latestBoundary + 1,
+        (privateBoundary?.boundary ?? 0) + 1,
+      );
       return false;
     },
   });
   if (!result.applied) {
+    if (replay.status)
+      return {
+        event_id: eventId,
+        entry_id: entryId,
+        ...(replay.status === "pending" ? { pending_admission: true } : {}),
+        ...(replay.status === "refused" ? { refused_admission: true } : {}),
+        replayed: true,
+      };
     if (result.reason === "credit_admission")
       return { event_id: eventId, entry_id: entryId, pending_admission: true };
     // Discriminated by reason:

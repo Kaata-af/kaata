@@ -13,6 +13,7 @@ import {
   type SQLiteTx,
 } from "./db-tx";
 import { restrictedVisibility } from "./limited-access";
+import type { OccurrencePosting } from "./event-log";
 import { parseTransactionStock } from "./inventory-model";
 import { hasGold } from "./pro";
 import { isMetal } from "./receipt-method";
@@ -308,7 +309,16 @@ export async function writeTransaction(
   edit: TransactionInput | "delete" | "discard",
   original?: BookTransaction,
   attachments?: MediaDraft[],
+  occurrence?: OccurrencePosting,
 ) {
+  if (
+    occurrence &&
+    (typeof edit === "string" ||
+      original ||
+      !transactionUUID.test(occurrence.entryId) ||
+      !transactionUUID.test(occurrence.eventId))
+  )
+    throw new Error("Invalid recurring transaction identity");
   if (attachments?.length && (typeof edit === "string" || !edit.bill || !hasGold()))
     throw new TransactionAccessError();
   // Read bounded bytes before entering the database write lock. The outbox
@@ -329,9 +339,14 @@ export async function writeTransaction(
       !(edit === "delete" ? caps.canDelete : original ? caps.canEdit : caps.canCreate)
     )
       throw new TransactionAccessError();
-    const id = original?.id ?? randomUUID().toLowerCase();
+    const id = occurrence?.entryId ?? original?.id ?? randomUUID().toLowerCase();
     const current = await find(db, vault, caps, id);
-    const next = changeTransaction(current, original, edit, id, randomUUID().toLowerCase());
+    if (occurrence && (current.confirmed || current.pending || current.sending)) {
+      await occurrence.onPosted?.(db);
+      return id;
+    }
+    const mutationId = occurrence?.eventId ?? randomUUID().toLowerCase();
+    const next = changeTransaction(current, original, edit, id, mutationId);
     const before = visibleTransaction(current);
     const after = next.pending;
     const stockChange =
@@ -401,6 +416,7 @@ export async function writeTransaction(
       await media(db, vault, id, after.mutation_id);
     }
     await markBackupChange(db);
+    await occurrence?.onPosted?.(db);
     return id;
   });
   if (ledgerChanged) notifyLedger(vault);

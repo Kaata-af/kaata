@@ -81,6 +81,7 @@
     "selftest:balance-check": "tsx lib/__dev__/balance-check-selftest.ts",
     "selftest:transfers": "tsx lib/__dev__/transfers-selftest.ts && tsx lib/__dev__/transfer-ui-selftest.ts && tsx lib/__dev__/sync-push-selftest.ts",
     "selftest:inventory": "tsx lib/__dev__/inventory-view-selftest.ts && tsx lib/__dev__/inventory-report-selftest.ts && tsx lib/__dev__/inventory-output-selftest.ts && tsx lib/__dev__/inventory-trade-selftest.ts && tsx lib/__dev__/product-barcode-selftest.ts && tsx lib/__dev__/transactions-selftest.ts",
+    "selftest:recurring": "tsx lib/__dev__/recurring-schedule-selftest.ts && tsx lib/__dev__/recurring-store-selftest.ts && tsx lib/__dev__/recurring-ui-selftest.ts && tsx lib/__dev__/recurring-notifications-selftest.ts",
     "selftest:tally-notes": "tsx lib/__dev__/tally-note-projection-selftest.ts && tsx lib/__dev__/tally-note-data-selftest.ts && tsx lib/__dev__/tally-notes-ui-selftest.ts",
     "selftest:selection-ui": "tsx lib/__dev__/selection-ui-selftest.ts",
     "selftest:toast-host": "tsx lib/__dev__/toast-host-selftest.ts",

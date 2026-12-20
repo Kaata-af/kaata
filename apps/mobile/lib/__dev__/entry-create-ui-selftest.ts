@@ -2,7 +2,8 @@
 // Delayed admissions remain durable; feedback belongs only to its tap's screen.
 import assert from "node:assert/strict";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
-import { normalizeAmountInput, parseAmountInput } from "../money";
+import { normalizeAmountInput, parseAmountInput, toMinorUnits } from "../money";
+import { recurringCopy } from "../recurring-copy";
 import { ENTRY_NOTE_MAX_LENGTH } from "../types";
 import { calculatorDraft, calculatorKey } from "../calculator-input";
 import { ltrIsolate } from "../bidi";
@@ -230,6 +231,7 @@ function fixture({
   });
   const party = { id: "other", name: "Other customer", balances: { AFN: 23 } };
   const transfers: any[] = [];
+  const schedules: any[] = [];
   class TransferError extends Error {
     constructor(public code: string) { super(code); }
   }
@@ -252,6 +254,13 @@ function fixture({
       "../../components/TallyCashParty": { TallyCashParty: "TallyCashParty" },
       "../../components/TallyPartyPicker": { TallyPartyPicker: "TallyPartyPicker" },
       "../../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+      "../../components/RecurringEditor": {
+        RecurringEditor: "RecurringEditor",
+        scheduleFromRecurringDraft: (_draft: unknown, amountMinor: number) => ({ amountMinor }),
+      },
+      "../../lib/recurring-copy": { recurringCopy },
+      "../../lib/recurring-schedule": require("../recurring-schedule"),
+      "../../lib/recurring-store": { saveRecurringPlan: async (...args: any[]) => { schedules.push(args); } },
       "../../components/GoldFeatureButton": { GoldFeatureButton: "GoldFeatureButton" },
       "../../lib/bill-book-copy": require("../bill-book-copy"),
       "../../lib/transactions": { useTransactionAccess: () => cashAccess },
@@ -423,7 +432,7 @@ function fixture({
           key === "entry.amount.labelTemplate" ? `Amount (${params?.code})` : key,
         getLocale: () => "en",
       },
-      "../../lib/money": { normalizeAmountInput, parseAmountInput },
+      "../../lib/money": { normalizeAmountInput, parseAmountInput, toMinorUnits },
       "../../lib/calculator": require("../calculator"),
       "../../lib/calculator-input": require("../calculator-input"),
       "../../lib/credit-limits": {
@@ -530,7 +539,7 @@ function fixture({
   const accessory = () => nodes(hooks.tree).find((n) => n.type === "InputAccessoryView");
   const isSaveButton = (n: { type: string; props: any }) =>
     n.type === "Button" &&
-    ["entry.saveChanges", "entry.save", "tallyNotes.save", "Kaata Gold", "Review transfer"].includes(n.props.label);
+    ["entry.saveChanges", "entry.save", "tallyNotes.save", "Kaata Gold", "Review transfer", recurringCopy.en.saveSchedule].includes(n.props.label);
   const accessoryButton = () => nodes(accessory()).find(isSaveButton);
   const bodyButton = () =>
     nodes(nodes(hooks.tree).find((n) => n.props.testID === "entry-keyboard-viewport")).find(
@@ -659,6 +668,7 @@ function fixture({
     writes,
     tallyNotes,
     transfers,
+    schedules,
     party,
     stockDraft,
     creditChecks,
@@ -981,6 +991,21 @@ function testWeightPicker(locale: "en" | "fa" | "ps", code: "AUM" | "AGM") {
 
 async function main() {
   let cases = 0;
+  {
+    const f = fixture({});
+    await f.ready();
+    const editor = nodes(f.hooks.tree).find((node) => node.type === "RecurringEditor")!;
+    assert.equal(editor.props.value, null, "Repeat is off on a fresh tally");
+    editor.props.onChange({ notification: "off" });
+    f.render();
+    assert.equal(f.button().props.label, recurringCopy.en.saveSchedule);
+    await f.button().props.onPress();
+    assert.equal(f.writes.length, 0, "enabling Repeat saves a plan without recording a tally");
+    assert.equal(f.schedules.length, 1);
+    assert.equal(f.schedules[0][2].amountMinor, 12550);
+    f.transitions.unmount();
+    cases++;
+  }
   const moreOptions = (form: { hooks: ReturnType<typeof uiHooks> }) =>
     nodes(form.hooks.tree).find((node) => node.props.testID === "entry-more-options")!;
   function toggle(form: ReturnType<typeof fixture>) {

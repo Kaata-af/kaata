@@ -202,6 +202,11 @@ async function routeFromNotificationData(
     }
     return;
   }
+  if (reminder?.kind === "recurring_reminder") {
+    const { openRecurringNotification } = await import("../lib/recurring-notifications");
+    if (canOpen()) await openRecurringNotification(data, canOpen);
+    return;
+  }
   if (reminder?.kind === "credit_alert") {
     const { openCreditAlertNotification } = await import("../lib/credit-alert-notifications");
     if (canOpen()) await openCreditAlertNotification(data, canOpen);

@@ -790,6 +790,7 @@ const mocks: Record<string, any> = {
   "../../lib/tally-viewport": { tallyScrollTarget },
   "../../lib/tally-review-feedback": { compareTallyReviews },
   "../../lib/customer-reminders": { reminderOwnerScope: reminderOwner },
+  "../../lib/recurring-copy": require("../recurring-copy"),
 };
 mocks["../../components/BalanceCard"] = compileUI("../../components/BalanceCard", {
   "react/jsx-runtime": mocks["react/jsx-runtime"],

@@ -29,6 +29,7 @@ import { TransactionEditor } from "../components/TransactionEditor";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
+import { recurringCopy } from "../lib/recurring-copy";
 import {
   amountLabelWithCurrency,
   getCurrentCurrencyCode,
@@ -138,6 +139,7 @@ function TransactionList({
   onEditorChange?: (open: boolean) => void;
 }) {
   const primary = usePrimary();
+  const router = useRouter();
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const copy = transactionCopy[getLocale()];
@@ -285,6 +287,14 @@ function TransactionList({
   const listClearance = bottomClearance + (embedded && book.canCreate ? FLOATING_ADD_CLEARANCE : 0);
   const header = (
     <View style={s.header}>
+      {book.canCreate && (
+        <Button
+          variant="secondary"
+          icon="repeat-outline"
+          label={recurringCopy[getLocale()].title}
+          onPress={() => router.push({ pathname: "/recurring", params: { kind: "transaction" } })}
+        />
+      )}
       {(book.loadingError || book.syncWarning || currencyError) && (
         <Pressable accessibilityRole="button" style={[s.retry, rowDir(rtl)]} onPress={refresh}>
           <Ionicons name="refresh" color={colors.payText} size={18} />
