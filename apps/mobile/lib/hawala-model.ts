@@ -1,12 +1,26 @@
 import { getCurrencyNameForLocale } from "./currency-catalog";
 import { toAsciiDigits } from "./digits";
+import { formatCalendarDate, type DateLocale } from "./jalali";
 import { fromMinorUnits, parseAmountInput, toMinorUnits } from "./money";
 import { isMetal } from "./receipt-method";
 import { transactionUUID } from "./transaction-model";
 
 // Journal reads and writes understand settlement independently of identity.
 // The signed ledger format stays compatible with pre-journal phones.
-export const HAWALA_JOURNAL_VERSION = "3";
+export const HAWALA_JOURNAL_VERSION = "4";
+
+export type HawalaCalendar = "shamsi" | "miladi";
+export type HawalaSettings = {
+  revision: number;
+  format: "image" | "text";
+  calendar: HawalaCalendar;
+  company: string;
+  phones: string;
+  office: string;
+  note: string;
+  logo: string;
+  include_contacts: boolean;
+};
 
 export type HawalaParty = {
   name: string;
@@ -50,6 +64,8 @@ export type HawalaInput = {
   origin: string;
   destination: string;
   district: string;
+  address?: string;
+  calendar?: HawalaCalendar;
   sender: HawalaParty;
   recipient: HawalaParty;
   amount_minor: number;
@@ -122,10 +138,13 @@ export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): Hawa
   const { number, direction } = reference(draft);
   const amount = parseAmountInput(draft.amount);
   const { id, currency, occurred_at_ms } = draft;
+  const address = draft.address === undefined ? "" : clean(draft.address, 240, true);
+  const { calendar } = draft;
   const sender = party(draft.sender),
     recipient = party(draft.recipient);
   if (
     !transactionUUID.test(id) ||
+    (calendar !== undefined && calendar !== "shamsi" && calendar !== "miladi") ||
     !amount ||
     !enabled.includes(currency) ||
     isMetal(currency) ||
@@ -143,6 +162,8 @@ export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): Hawa
     origin: clean(draft.origin, 80, true),
     destination: clean(draft.destination, 80),
     district: clean(draft.district, 80, true),
+    ...(address ? { address } : {}),
+    ...(calendar ? { calendar } : {}),
     sender,
     recipient,
     amount_minor: toMinorUnits(amount),
@@ -356,11 +377,131 @@ export function hawalaChangePayloads(
   });
 }
 
-export function hawalaMessage(input: HawalaInput) {
-  const amount = fromMinorUnits(input.amount_minor);
-  const place = [input.destination, input.district].filter(Boolean).join("، ");
-  const currency = getCurrencyNameForLocale(input.currency, "fa");
-  return `${input.number} حواله نمبر\n${input.sender.name} برای ${input.recipient.name} مبلغ ${amount}/${currency} ${place}`;
+export function hawalaSettings(raw: unknown, fallback: HawalaCalendar): HawalaSettings {
+  const s = raw as HawalaSettings;
+  if (!s || !Number.isSafeInteger(s.revision) || s.revision < 0) invalid();
+  if (s.revision === 0 && Object.keys(s).length === 1) {
+    return {
+      revision: 0,
+      format: "image",
+      calendar: fallback,
+      include_contacts: true,
+      company: "",
+      phones: "",
+      office: "",
+      note: "",
+      logo: "",
+    };
+  }
+  if (
+    (s.format !== "text" && s.format !== "image") ||
+    (s.calendar !== "shamsi" && s.calendar !== "miladi") ||
+    typeof s.include_contacts !== "boolean" ||
+    typeof s.logo !== "string" ||
+    s.logo.length > 180000 ||
+    (s.logo && !/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(s.logo))
+  )
+    invalid();
+  return {
+    revision: s.revision,
+    format: s.format,
+    calendar: s.calendar,
+    include_contacts: s.include_contacts,
+    company: clean(s.company, 100, true),
+    phones: clean(s.phones, 100, true),
+    office: clean(s.office, 180, true),
+    note: clean(s.note, 140, true),
+    logo: s.logo,
+  };
+}
+
+export function hawalaDate(
+  row: Pick<HawalaInput, "occurred_at_ms" | "calendar">,
+  lang: DateLocale,
+  fallback: HawalaCalendar = lang === "en" ? "miladi" : "shamsi",
+) {
+  return formatCalendarDate(
+    row.occurred_at_ms,
+    lang,
+    (row.calendar ?? fallback) === "shamsi" ? "jalali" : "gregorian",
+  );
+}
+
+export const hawalaSample: HawalaInput = {
+  id: "00000000-0000-4000-8000-000000000001",
+  number: "1555",
+  direction: "sent",
+  origin: "خوست",
+  destination: "کابل",
+  district: "چهار آسیا",
+  address: "ستانکزی مارکیت، منزل ۱، دوکان نمبر ۲۵",
+  sender: { name: "احمد", father_name: "محمود", phone: "07•• ••• •••" },
+  recipient: { name: "اجمل", father_name: "محمد", phone: "07•• ••• •••" },
+  amount_minor: 1500000,
+  currency: "AFN",
+  occurred_at_ms: new Date(2026, 11, 21, 12).getTime(),
+};
+
+// Build a deliberately small public view. Account identifiers, credit,
+// balances, edit reasons and actor details must never reach a renderer.
+export function hawalaSlip(row: HawalaInput, preferences?: HawalaSettings) {
+  if ((row as HawalaRecord).cancelled) invalid();
+  const settings = preferences
+    ? hawalaSettings(preferences, "shamsi")
+    : { ...hawalaSettings({ revision: 0 }, "shamsi"), include_contacts: false };
+  const contact = (p: HawalaParty) => ({
+    name: p.name,
+    father: settings.include_contacts ? (p.father_name ?? "") : "",
+    phone: settings.include_contacts ? p.phone : "",
+  });
+  const calendar = row.calendar ?? settings.calendar;
+  const amount = String(fromMinorUnits(row.amount_minor));
+  const [whole, fraction] = amount.split(".");
+  return {
+    company: settings.company,
+    phones: settings.phones,
+    office: settings.office,
+    note: settings.note,
+    logo: settings.logo,
+    number: row.number,
+    title: row.direction === "sent" ? "حوالهٔ ارسالی" : "حوالهٔ دریافتی",
+    date: hawalaDate(row, "fa", calendar) + (calendar === "shamsi" ? " شمسی" : " میلادی"),
+    amount,
+    displayAmount:
+      whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (fraction ? "." + fraction.padEnd(2, "0") : ""),
+    currency: row.currency,
+    currencyName: getCurrencyNameForLocale(row.currency, "fa"),
+    sender: contact(row.sender),
+    recipient: contact(row.recipient),
+    origin: row.origin,
+    destination: row.destination,
+    district: row.district,
+    address: row.address ?? "",
+  };
+}
+
+export function hawalaMessage(input: HawalaInput, settings?: HawalaSettings) {
+  const s = hawalaSlip(input, settings);
+  const contact = (p: typeof s.sender) =>
+    [p.name, p.father && "نام پدر " + p.father, p.phone && "شماره " + p.phone]
+      .filter(Boolean)
+      .join(" / ");
+  return [
+    s.company,
+    s.number + " نمبر حواله",
+    "تاریخ: " + s.date,
+    "از طرف: " + contact(s.sender),
+    "برای: " + contact(s.recipient),
+    "مبلغ " + s.amount + " /" + s.currencyName,
+    s.origin && "از " + s.origin,
+    "ولایت " + s.destination + (s.district ? " / ولسوالی " + s.district : ""),
+    s.address && "آدرس تحویل: " + s.address,
+    s.phones && "تماس: " + s.phones,
+    s.office && "آدرس دفتر: " + s.office,
+    s.note,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export type HawalaWhatsAppTarget = "recipient" | "sender" | "choose";
@@ -382,8 +523,9 @@ function hawalaShareLink(
   app: "whatsapp" | "telegram",
   target: HawalaWhatsAppTarget,
   native: boolean,
+  settings?: HawalaSettings,
 ) {
-  const text = encodeURIComponent(hawalaMessage(input));
+  const text = encodeURIComponent(hawalaMessage(input, settings));
   if (app === "telegram") {
     return (native ? "tg://msg_url" : "https://t.me/share/url") + "?url=&text=" + text;
   }
@@ -396,50 +538,54 @@ export function hawalaLink(
   input: HawalaInput,
   app: "whatsapp" | "telegram",
   target: HawalaWhatsAppTarget = "recipient",
+  settings?: HawalaSettings,
 ) {
-  return hawalaShareLink(input, app, target, false);
+  return hawalaShareLink(input, app, target, false, settings);
+}
+
+export function hawalaChatLink(input: HawalaInput, target: HawalaWhatsAppTarget = "recipient") {
+  const phone = target === "choose" ? null : hawalaWhatsAppPhone(input[target].phone);
+  return "https://wa.me/" + (phone ?? "");
 }
 
 export function hawalaNativeLink(
   input: HawalaInput,
   app: "whatsapp" | "telegram",
   target: HawalaWhatsAppTarget = "recipient",
+  settings?: HawalaSettings,
 ) {
-  return hawalaShareLink(input, app, target, true);
+  return hawalaShareLink(input, app, target, true, settings);
 }
 
-// A standalone, printable slip with no remote dependencies or private contacts.
-export function hawalaReceipt(row: HawalaInput) {
-  const esc = (s: string) =>
-    s
+// Local print HTML, including only the same public fields as the image.
+export function hawalaReceipt(row: HawalaInput, settings?: HawalaSettings) {
+  const s = hawalaSlip(row, settings);
+  const esc = (value: string) =>
+    value
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;")
       .replaceAll('"', "&quot;")
       .replaceAll("'", "&#39;");
-  const date = new Date(row.occurred_at_ms);
-  const dateLabel = [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, "0"),
-    String(date.getDate()).padStart(2, "0"),
-  ].join("/");
-  return (
-    '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>حواله ' +
-    esc(row.number) +
-    "</title><style>@page{margin:8mm}body{margin:0 auto;max-width:110mm;font:16px/1.9 sans-serif;color:#161616;overflow-wrap:anywhere}header,footer{display:flex;justify-content:space-between;gap:8px;font-size:13px}p{font-size:18px;white-space:pre-wrap;border-block:1px dashed #777;padding:12px 0;margin:8px 0}</style></head><body><header><strong>کاتا · حوالهٔ " +
-    (row.direction === "sent" ? "ارسالی" : "دریافتی") +
-    "</strong><bdi>" +
-    dateLabel +
-    "</bdi></header><p>" +
-    esc(hawalaMessage(row)) +
-    "</p><footer><span>" +
-    (row.origin ? "از " + esc(row.origin) + " " : "") +
-    "به " +
-    esc(row.destination) +
-    "</span><bdi>" +
-    esc(row.currency) +
-    "</bdi></footer></body></html>"
-  );
+  const block = (label: string, value: string) =>
+    value ? `<div><small>${label}</small> <bdi>${esc(value)}</bdi></div>` : "";
+  const contact = (label: string, p: typeof s.sender) =>
+    `<section>${block(label, p.name)}${block("نام پدر", p.father)}${block("شماره", p.phone)}</section>`;
+  return `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
+    <title>حواله ${esc(s.number)}</title><style>
+    @page{margin:8mm}body{margin:0 auto;max-width:110mm;font:16px/1.85 sans-serif;color:#161616;overflow-wrap:anywhere}
+    h1{font-size:20px;margin:0}img{float:left;max-width:24mm;max-height:18mm}
+    header,footer{display:flex;justify-content:space-between;gap:12px;font-size:13px;clear:both}
+    section{padding:8px 0;border-bottom:1px solid #999;break-inside:avoid}
+    small{color:#555;margin-inline-end:6px}strong{font-size:22px}footer{border-top:1px dashed #999;margin-top:12px}
+    </style></head><body>${s.logo ? `<img alt="" src="${esc(s.logo)}">` : ""}
+    <h1>${esc(s.company || s.title)}</h1>
+    <header><bdi>نمبر حواله ${esc(s.number)}</bdi><bdi>${esc(s.date)}</bdi></header>
+    <section>مبلغ <strong dir="ltr">${esc(s.displayAmount)} ${esc(s.currency)}</strong> ${esc(s.currencyName)}</section>
+    ${contact("از طرف", s.sender)}${contact("برای", s.recipient)}
+    <section>${block("از", s.origin)}${block("ولایت", s.destination)}${block("ولسوالی", s.district)}${block("آدرس تحویل", s.address)}</section>
+    ${block("تماس", s.phones)}${block("آدرس دفتر", s.office)}${block("", s.note)}
+    <footer><span>کاتا</span><span>${esc(s.title)}</span></footer></body></html>`;
 }
 
 export function normalizeHawalaText(text: string) {
@@ -486,6 +632,7 @@ export function filterHawalas(
         r.origin,
         r.destination,
         r.district,
+        r.address,
         r.currency,
         fromMinorUnits(r.amount_minor),
       ].join(" "),

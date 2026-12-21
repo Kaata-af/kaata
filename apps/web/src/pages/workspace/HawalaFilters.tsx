@@ -3,9 +3,10 @@ import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import { hawalaCopy } from "../../lib/mobile-domain";
 import { workspaceCopy } from "./copy";
-import type { JournalFilters } from "./hawala-journal-model";
+import { validHawalaDay, type JournalFilters } from "./hawala-journal-model";
 import { ReportSearch } from "./ReportControls";
 import { transactionsCopy } from "./transactions-copy";
+import { HawalaDateField } from "./HawalaDateField";
 
 export const journalCopy = {
   en: {
@@ -59,7 +60,15 @@ export function HawalaFilters({
   const labels = journalCopy[lang];
   const dates = transactionsCopy[lang];
   const dir = isRTL ? "rtl" : "ltr";
-  const { query, direction, method, period, order, currency } = filters;
+  const {
+    query,
+    direction,
+    method,
+    period,
+    order,
+    currency,
+    calendar = lang === "en" ? "miladi" : "shamsi",
+  } = filters;
   return (
     <div className="report-toolbar hawala-filters">
       <ReportSearch label={t.search} value={query} onChange={(query) => update({ query })} />
@@ -96,6 +105,24 @@ export function HawalaFilters({
           value,
           label: labels[value],
         }))}
+      />
+      <SelectField
+        aria-label={t.calendar}
+        value={calendar}
+        dir={dir}
+        onValueChange={(value) =>
+          update({
+            calendar: value as JournalFilters["calendar"],
+            ...(period === "custom" && {
+              from: validHawalaDay(filters.from, today) ? filters.from : today,
+              to: validHawalaDay(filters.to, today) ? filters.to : today,
+            }),
+          })
+        }
+        options={[
+          { value: "shamsi", label: t.shamsi },
+          { value: "miladi", label: t.miladi },
+        ]}
       />
       <SelectField
         aria-label={dates.period}
@@ -140,17 +167,14 @@ export function HawalaFilters({
       {period === "custom" && (
         <div className="hawala-range">
           {(["from", "to"] as const).map((key) => (
-            <label key={key}>
-              {dates[key]}
-              <input
-                type="date"
-                dir="ltr"
-                min="1900-01-01"
-                max="9999-12-31"
-                value={filters[key]}
-                onChange={(e) => update({ [key]: e.target.value })}
-              />
-            </label>
+            <HawalaDateField
+              key={key}
+              calendar={calendar}
+              label={dates[key]}
+              value={filters[key]}
+              today={today}
+              onChange={(value) => update({ [key]: value })}
+            />
           ))}
         </div>
       )}

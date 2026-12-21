@@ -6,7 +6,7 @@ import {
   hawalaCopy,
   hawalaEffect,
   hawalaInputOf,
-  hawalaMessage,
+  type HawalaSettings,
   hawalaNumber,
   hawalaNumberTaken,
   hawalaSettlement,
@@ -38,6 +38,8 @@ import { creditCopy } from "./CreditPanel";
 import { entryTimestamp, localDateValue, money, peopleInView } from "./model";
 import { Icon } from "./WorkspaceUI";
 import { HawalaActions } from "./HawalaActions";
+import { HawalaCalendarChoice, HawalaDateField } from "./HawalaDateField";
+import { validHawalaDay } from "./hawala-journal-model";
 import { HawalaImpacts, HawalaSummary, HawalaVersions } from "./HawalaDetails";
 import { exceedsHawalaCredit, reviewHawala, type HawalaReview } from "./hawala-review";
 import "./HawalaDialog.css";
@@ -46,6 +48,7 @@ type Side = "sender" | "recipient";
 const sides = ["sender", "recipient"] as const;
 type Props = {
   ledger: WebLedger;
+  settings: HawalaSettings | null;
   rows: HawalaRecord[];
   existing: HawalaRecord | null;
   initialDirection: HawalaInput["direction"];
@@ -341,6 +344,7 @@ export function HawalaPartyFields({
 
 export function HawalaDialog({
   ledger,
+  settings,
   rows,
   existing,
   initialDirection,
@@ -359,6 +363,7 @@ export function HawalaDialog({
   const accounts = useMemo(() => ledger.people.filter(isTransferAccount), [ledger.people]);
   const [draft, setDraft] = useState<HawalaDraft>(() => ({
     id: existing?.id ?? crypto.randomUUID(),
+    calendar: settings?.calendar ?? (lang === "en" ? "miladi" : "shamsi"),
     direction: initialDirection,
     number: hawalaNumber(rows, initialDirection),
     currency: currencies.includes(ledger.default_entry_currency)
@@ -374,6 +379,7 @@ export function HawalaDialog({
   }));
   const [picker, setPicker] = useState<Side | null>(null);
   const [date, setDate] = useState(() => localDateValue(draft.occurred_at_ms));
+  const calendar = draft.calendar ?? settings?.calendar ?? (lang === "en" ? "miladi" : "shamsi");
   const [review, setReview] = useState<{
     input: HawalaInput;
     book: WebLedger;
@@ -597,6 +603,7 @@ export function HawalaDialog({
             key={saved.revision}
             vault={ledger.vault_id}
             row={saved}
+            calendar={settings?.calendar}
             onDenied={onDenied}
             onLatest={onLatest}
           />
@@ -606,29 +613,36 @@ export function HawalaDialog({
             {correction && !cancelling && (
               <>
                 <strong>{t.previous}</strong>
-                <HawalaSummary row={correction.previous} />
+                <HawalaSummary row={correction.previous} calendar={settings?.calendar} />
                 <strong>{t.current}</strong>
               </>
             )}
-            <HawalaSummary row={details} cancelled={saved?.cancelled} />
+            <HawalaSummary
+              row={details}
+              cancelled={saved?.cancelled}
+              calendar={settings?.calendar}
+            />
             {review?.change && (
               <p className="hawala-reason">
                 {t.reason} · <bdi>{review.change.reason}</bdi>
               </p>
             )}
-            {review && <HawalaImpacts review={review.impacts} />}
-            {!cancelling && !saved?.cancelled && (
-              <div className="hawala-message">
-                <strong>{t.message}</strong>
-                <p lang="fa" dir="rtl">
-                  {hawalaMessage(details)}
-                </p>
-                <small>{t.private}</small>
-              </div>
+            {review && (
+              <HawalaImpacts
+                review={review.impacts}
+                calendar={details.calendar ?? settings?.calendar}
+              />
+            )}
+            {!cancelling && !saved?.cancelled && settings && (
+              <HawalaActions
+                key={details.id}
+                row={details}
+                settings={settings}
+                previewOnly={!saved}
+              />
             )}
             {saved ? (
               <>
-                {!saved.cancelled && <HawalaActions row={saved} />}
                 <div className="hawala-management">
                   <button
                     type="button"
@@ -675,33 +689,44 @@ export function HawalaDialog({
           </>
         ) : cancelling && correction ? (
           <>
-            <HawalaSummary row={correction.previous} />
+            <HawalaSummary row={correction.previous} calendar={settings?.calendar} />
             <p className="workspace-dialog-description">{t.cancelWarning}</p>
           </>
         ) : (
           <fieldset>
-            <div className="report-segments" role="group" aria-label={t.direction}>
-              {(["sent", "received"] as const).map((direction) => (
-                <button
-                  key={direction}
-                  type="button"
-                  aria-pressed={draft.direction === direction}
-                  onClick={() =>
-                    change({
-                      direction,
-                      number:
-                        !correction && draft.number === hawalaNumber(rows, draft.direction)
-                          ? hawalaNumber(rows, direction)
-                          : draft.number,
-                    })
-                  }
-                >
-                  <Icon name={direction === "sent" ? "up" : "down"} />
-                  {t[direction]}
-                </button>
-              ))}
-            </div>
-            <div className="hawala-pair">
+            <div className="hawala-pair hawala-basics">
+              <div className="hawala-calendar-choice">
+                <span>{t.direction}</span>
+                <div className="report-segments" role="group" aria-label={t.direction}>
+                  {(["sent", "received"] as const).map((direction) => (
+                    <button
+                      key={direction}
+                      type="button"
+                      aria-pressed={draft.direction === direction}
+                      onClick={() =>
+                        change({
+                          direction,
+                          number:
+                            !correction && draft.number === hawalaNumber(rows, draft.direction)
+                              ? hawalaNumber(rows, direction)
+                              : draft.number,
+                        })
+                      }
+                    >
+                      <Icon name={direction === "sent" ? "up" : "down"} />
+                      {t[direction]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <HawalaCalendarChoice
+                value={calendar}
+                onChange={(value) => {
+                  change({ calendar: value });
+                  if (!validHawalaDay(date, localDateValue()))
+                    setDate(localDateValue(draft.occurred_at_ms));
+                }}
+              />
               <label>
                 {t.number}
                 <input
@@ -713,18 +738,13 @@ export function HawalaDialog({
                   onChange={(e) => change({ number: e.target.value })}
                 />
               </label>
-              <label>
-                {t.date}
-                <input
-                  required
-                  dir="ltr"
-                  type="date"
-                  value={date}
-                  min="1900-01-01"
-                  max={localDateValue()}
-                  onChange={(e) => setDate(e.target.value)}
-                />
-              </label>
+              <HawalaDateField
+                label={t.date}
+                value={date}
+                calendar={calendar}
+                today={localDateValue()}
+                onChange={setDate}
+              />
               <label>
                 {t.amount}
                 <input
@@ -774,7 +794,12 @@ export function HawalaDialog({
                     aria-label={formCopy[lang].swap}
                     disabled={!draft.origin.trim() || !draft.destination.trim()}
                     onClick={() =>
-                      change({ origin: draft.destination, destination: draft.origin, district: "" })
+                      change({
+                        origin: draft.destination,
+                        destination: draft.origin,
+                        district: "",
+                        address: "",
+                      })
                     }
                   >
                     <ArrowLeftRight aria-hidden="true" />
@@ -801,6 +826,17 @@ export function HawalaDialog({
                 ))}
               </datalist>
             </div>
+            <label>
+              {t.address}
+              <input
+                type="text"
+                dir="auto"
+                maxLength={240}
+                value={draft.address ?? ""}
+                placeholder={t.optional}
+                onChange={(e) => change({ address: e.target.value })}
+              />
+            </label>
           </fieldset>
         )}
         {correction && !review && (

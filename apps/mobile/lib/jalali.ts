@@ -1,4 +1,3 @@
-import type { LocaleCode } from "./i18n";
 // Date rendering for the three calendar systems the app supports.
 //
 // Solar Hijri uses AFGHAN month names — the zodiac set (حمل … حوت), not the
@@ -34,7 +33,9 @@ import type { LocaleCode } from "./i18n";
 // catch a drift between them.
 // ---------------------------------------------------------------------------
 
-import type { Calendar } from "./calendar";
+// Keep this portable so the web journal uses the very same Afghan calendar.
+export type Calendar = "gregorian" | "jalali" | "qamari";
+export type DateLocale = "en" | "fa" | "ps";
 
 export const AFGHAN_MONTHS = [
   "حمل",
@@ -360,7 +361,7 @@ export function toQamari(
  */
 export function formatCalendarDate(
   ms: number,
-  locale: LocaleCode,
+  locale: DateLocale,
   calendar: Calendar,
   qamariOffset: number = qamariOffsetDays,
 ): string {
@@ -403,6 +404,6 @@ export function formatCalendarDate(
  * Note this used to derive the calendar from the locale — fa implied Jalali.
  * It no longer does: the calendar is the user's setting and is passed in.
  */
-export function formatSettlementDate(ms: number, locale: LocaleCode, calendar: Calendar): string {
+export function formatSettlementDate(ms: number, locale: DateLocale, calendar: Calendar): string {
   return formatCalendarDate(ms, locale, calendar);
 }

@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { useCalendar } from "../lib/calendar";
+import { useCalendar, type Calendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -23,13 +23,16 @@ export type TransactionPeriod = "all" | "today" | "month" | TallyDateRange;
 export function TransactionDates({
   value,
   onChange,
+  calendar: calendarOverride,
 }: {
   value: TransactionPeriod;
   onChange: (period: TransactionPeriod) => void;
+  calendar?: Calendar;
 }) {
   const primary = usePrimary();
   const rtl = useIsRTL();
-  const calendar = useCalendar();
+  const preference = useCalendar();
+  const calendar = calendarOverride ?? preference;
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState(Date.now);
   const [first, setFirst] = useState<number | null>(null);

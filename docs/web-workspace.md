@@ -20,6 +20,14 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 
 This release deliberately excludes reminders, contact import, shared-account financial actions/history, member administration, combined credit-alert rule configuration, settlement actions and offline browser editing. People ever linked to a mutual tab are clearly labeled and their incomplete local balances are excluded from totals; their internal team notes and credit settings remain available. Use the phone app for the excluded features. Archived kaatas are view-only for their owner; archived people are hidden. Settled chapters remain visible and immutable.
 
+## Hawala dates and sharing
+
+Open **Hawala → Slip settings** to choose Shamsi or Miladi and set your default sharing format. These choices and your business details follow your account for this kaata across web and mobile. New slips use your preferred calendar. You can switch calendars on a hawala without changing the selected day. Earlier records with no calendar use your preference.
+
+Enter the delivery address separately from your office address. The slip shows the destination province, district and delivery instructions. Add a company name, logo, phone numbers, office address or footer note in settings if you want them on your slips. Preview the sample before saving. The logo appears on images. Both formats include fathers’ names and phone numbers when supplied unless you turn that option off. Review the preview before sharing. Private balances, settlement methods and correction notes stay out of the slip.
+
+**Slip image** is the default. Choose **Share image** to select a messaging app and recipient, or download the PNG on web and attach it in the chat. **Text** opens WhatsApp with the message filled in, or lets you use Telegram or copy the text. Check the recipient and press Send yourself. You can change the format for a single slip without changing your default. Both formats use Dari for the recipient.
+
 ## Hawala settlement and corrections
 
 Open **Hawala** or follow **Open hawala** from a linked tally. People with access to transactions can read the journal and its history. Changes require permission to create entries, plus permission to edit or delete entries for corrections or cancellations respectively.

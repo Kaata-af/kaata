@@ -58,6 +58,41 @@ function view(filters: Partial<JournalFilters> = {}, selected = "") {
   return journalView(rows, { ...allHawalas, ...filters }, selected, today);
 }
 
+test("the month filter follows the selected calendar and custom ranges always use local business dates", () => {
+  const dated = (month: number, day: number) => ({
+    ...sent,
+    id: crypto.randomUUID(),
+    occurred_at_ms: new Date(2026, month - 1, day).getTime(),
+  });
+  const before = dated(3, 20),
+    newYear = dated(3, 21),
+    april = dated(4, 1);
+  const records = [before, newYear, april];
+  const filters = { ...allHawalas, period: "month" as const };
+  const end = "2026-04-01";
+  assert.deepEqual(journalView(records, { ...filters, calendar: "shamsi" }, "", end).visible, [
+    april,
+    newYear,
+  ]);
+  assert.deepEqual(journalView(records, { ...filters, calendar: "miladi" }, "", end).visible, [
+    april,
+  ]);
+  for (const calendar of ["shamsi", "miladi"] as const) {
+    const custom = {
+      ...filters,
+      period: "custom" as const,
+      from: "2026-03-21",
+      to: "2026-03-31",
+      calendar,
+    };
+    assert.deepEqual(journalView(records, custom, "", end).visible, [newYear]);
+    assert.deepEqual(
+      daybookHawalaCash(records, custom, end).movements.map((item) => item.row),
+      [newYear],
+    );
+  }
+});
+
 test("filters and Daybook follow settlement on each side, independently of saved identities", () => {
   const sender = { ...sent.sender, relationship_id: crypto.randomUUID() };
   const recipient = { ...sent.recipient, relationship_id: crypto.randomUUID() };

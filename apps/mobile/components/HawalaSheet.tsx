@@ -3,17 +3,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { captureCurrentSession } from "../lib/auth";
 import { billBookCopy } from "../lib/bill-book-copy";
-import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { getCurrentCurrencyCode, getEnabledCurrencies } from "../lib/currency";
 import { customerReference } from "../lib/customer-reference";
 import { toAsciiDigits } from "../lib/digits";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { withEntryDay } from "../lib/entry-date";
-import { formatDate, formatTimestamp } from "../lib/format";
+import { formatTimestamp } from "../lib/format";
 import { hawalaCopy } from "../lib/hawala-copy";
 import {
   hawalaCashDeltas,
+  hawalaDate,
   hawalaEffect,
   hawalaInputOf,
   hawalaMessage,
@@ -23,11 +23,13 @@ import {
   hawalaSettlement,
   hawalaWhatsAppPhone,
   makeHawala,
+  type HawalaCalendar,
   type HawalaChange,
   type HawalaDraft,
   type HawalaHistoryRecord,
   type HawalaInput,
   type HawalaRecord,
+  type HawalaSettings,
   type HawalaWhatsAppTarget,
 } from "../lib/hawala-model";
 import {
@@ -56,6 +58,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { EmptyState } from "./EmptyState";
 import { FormField, LTR_INPUT } from "./FormField";
+import { HawalaPngPreview, HawalaSlipOptions } from "./HawalaSlipOptions";
 import { LoadingIndicator } from "./LoadingIndicator";
 import { SheetFlatList, SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
@@ -68,6 +71,7 @@ type Side = "sender" | "recipient";
 type Props = {
   vault: string;
   entries: HawalaRecord[];
+  settings: HawalaSettings;
   initial: "new" | HawalaRecord;
   direction: HawalaInput["direction"];
   current: () => boolean;
@@ -86,6 +90,7 @@ type Props = {
 export function HawalaSheet({
   vault,
   entries,
+  settings,
   initial,
   direction,
   current,
@@ -104,8 +109,9 @@ export function HawalaSheet({
     dir = textDir(rtl),
     row = rowDir(rtl);
   const reduced = useSheetMotionPreference();
-  const calendar = useCalendar();
   const toast = useToast();
+  const [selectedFormat, setSelectedFormat] = useState<HawalaSettings["format"] | null>(null);
+  const format = selectedFormat ?? settings.format;
   const [draft, setDraft] = useState<HawalaDraft>(() => ({
     id: randomUUID(),
     direction,
@@ -113,12 +119,15 @@ export function HawalaSheet({
     origin: "",
     destination: "",
     district: "",
+    address: "",
+    calendar: settings.calendar,
     currency: "",
     amount: "",
     sender: { name: "", phone: "", settlement: "cash" },
     recipient: { name: "", phone: "", settlement: "cash" },
     occurred_at_ms: Date.now(),
   }));
+  const calendar = draft.calendar ?? settings.calendar;
   const [review, setReview] = useState<HawalaReview | null>(null);
   const [intent, setIntent] = useState<{
     previous: HawalaRecord;
@@ -283,18 +292,7 @@ export function HawalaSheet({
         let input: HawalaInput;
         try {
           input =
-            cancel && intent
-              ? hawalaInputOf(intent.previous)
-              : makeHawala(
-                  {
-                    ...draft,
-                    occurred_at_ms: withEntryDay(
-                      intent?.previous.occurred_at_ms ?? Date.now(),
-                      draft.occurred_at_ms,
-                    ),
-                  },
-                  currencies ?? [],
-                );
+            cancel && intent ? hawalaInputOf(intent.previous) : makeHawala(draft, currencies ?? []);
         } catch {
           throw new HawalaError("invalid");
         }
@@ -555,7 +553,12 @@ export function HawalaSheet({
                           ? c.cancelled
                           : c.edited}
                       {" · "}
-                      {formatTimestamp(version.recorded_at_ms)}
+                      {formatTimestamp(
+                        version.recorded_at_ms,
+                        (version.calendar ?? settings.calendar) === "shamsi"
+                          ? "jalali"
+                          : "gregorian",
+                      )}
                     </Text>
                     <Text style={[s.hint, dir]}>
                       {c.changedBy} · {bidiIsolate(version.actor)}
@@ -565,7 +568,7 @@ export function HawalaSheet({
                         {c.reason} · {bidiIsolate(version.reason)}
                       </Text>
                     )}
-                    <HawalaDetails input={version} review={null} />
+                    <HawalaDetails input={version} review={null} calendar={settings.calendar} />
                   </View>
                 ))}
               </SheetScrollView>
@@ -606,38 +609,59 @@ export function HawalaSheet({
               {!saved &&
                 review &&
                 (review.correction ? (
-                  <CorrectionReview review={review} />
+                  <CorrectionReview review={review} calendar={settings.calendar} />
                 ) : (
-                  <HawalaDetails input={detail} review={review} />
+                  <HawalaDetails input={detail} review={review} calendar={settings.calendar} />
                 ))}
               {!saved?.cancelled && !cancel && (
                 <>
-                  <View style={s.message}>
-                    <Text style={[s.hint, dir]}>{c.message}</Text>
-                    <Text selectable style={[s.title, textDir(true)]}>
-                      {hawalaMessage(detail)}
-                    </Text>
-                  </View>
-                  <Text style={[s.hint, dir]}>{c.private}</Text>
+                  <HawalaSlipOptions kind="format" value={format} onChange={setSelectedFormat} />
+                  <Text style={[s.hint, dir]}>
+                    {settings.include_contacts ? c.contactsHint : c.private}
+                  </Text>
+                  {format === "image" ? (
+                    <HawalaPngPreview
+                      key={JSON.stringify([
+                        detail.id,
+                        saved?.revision,
+                        settings.revision,
+                        settings.include_contacts,
+                      ])}
+                      row={detail}
+                      settings={settings}
+                      current={saved ? live : undefined}
+                    />
+                  ) : (
+                    <View style={s.message}>
+                      <Text style={[s.hint, dir]}>{c.message}</Text>
+                      <Text selectable style={[s.title, textDir(true)]}>
+                        {hawalaMessage(detail, settings)}
+                      </Text>
+                    </View>
+                  )}
                 </>
               )}
               {saved ? (
                 <>
                   {!saved.cancelled && (
                     <>
-                      <View style={s.whatsapp}>
-                        {whatsappButton(recipient ? "recipient" : "choose", recipient, true)}
-                        {sender && sender !== recipient && whatsappButton("sender", sender)}
-                        {recipient && whatsappButton("choose", null)}
-                        <Text style={[s.hint, dir]}>{c.whatsappHint}</Text>
-                      </View>
-                      <Button
-                        fullWidth
-                        variant="secondary"
-                        label="Telegram"
-                        icon="paper-plane-outline"
-                        onPress={() => share(saved, "telegram")}
-                      />
+                      {format === "text" && (
+                        <>
+                          <View style={s.whatsapp}>
+                            {whatsappButton(recipient ? "recipient" : "choose", recipient, true)}
+                            {sender && sender !== recipient && whatsappButton("sender", sender)}
+                            {recipient && whatsappButton("choose", null)}
+                            <Text style={[s.hint, dir]}>{c.whatsappHint}</Text>
+                          </View>
+                          <Button
+                            fullWidth
+                            variant="secondary"
+                            label="Telegram"
+                            icon="paper-plane-outline"
+                            onPress={() => share(saved, "telegram")}
+                          />
+                        </>
+                      )}
                       <View style={[s.row, row]}>
                         <View style={s.grow}>
                           <Button
@@ -658,7 +682,7 @@ export function HawalaSheet({
                       </View>
                     </>
                   )}
-                  <HawalaDetails input={saved} review={null} />
+                  <HawalaDetails input={saved} review={null} calendar={settings.calendar} />
                   {canCancel && !saved.cancelled && (
                     <Button
                       label={c.cancelHawala}
@@ -709,7 +733,7 @@ export function HawalaSheet({
               contentContainerStyle={s.form}
             >
               <Text style={[s.error, dir]}>{c.cancelWarning}</Text>
-              <HawalaDetails input={intent.previous} review={null} />
+              <HawalaDetails input={intent.previous} review={null} calendar={settings.calendar} />
               {reasonField}
               {feedback}
               {reviewButton}
@@ -849,11 +873,24 @@ export function HawalaSheet({
                   maxLength={80}
                   onChangeText={(district) => update({ district })}
                 />
+                <FormField
+                  label={c.address}
+                  placeholder={c.optional}
+                  value={draft.address ?? ""}
+                  maxLength={240}
+                  onChangeText={(address) => update({ address })}
+                />
                 {party("sender")}
                 {party("recipient")}
+                <Text style={[s.label, dir]}>{c.calendar}</Text>
+                <HawalaSlipOptions
+                  kind="calendar"
+                  value={calendar}
+                  onChange={(calendar) => update({ calendar })}
+                />
                 <Button
                   fullWidth
-                  label={c.date + " · " + formatDate(draft.occurred_at_ms)}
+                  label={c.date + " · " + hawalaDate(draft, lang, settings.calendar)}
                   icon="calendar-outline"
                   variant="secondary"
                   onPress={() => {
@@ -863,12 +900,12 @@ export function HawalaSheet({
                 />
                 {dateOpen && (
                   <CalendarDayPicker
-                    calendar={calendar}
+                    calendar={calendar === "shamsi" ? "jalali" : "gregorian"}
                     value={draft.occurred_at_ms}
                     isRTL={rtl}
                     minimum={new Date(1970, 0, 2).getTime()}
-                    onChange={(occurred_at_ms) => {
-                      update({ occurred_at_ms });
+                    onChange={(day) => {
+                      update({ occurred_at_ms: withEntryDay(draft.occurred_at_ms, day) });
                       setDateOpen(false);
                     }}
                   />
@@ -897,7 +934,13 @@ export function HawalaSheet({
   );
 }
 
-function CorrectionReview({ review }: { review: HawalaReview }) {
+function CorrectionReview({
+  review,
+  calendar,
+}: {
+  review: HawalaReview;
+  calendar: HawalaCalendar;
+}) {
   const dir = textDir(useIsRTL());
   const c = hawalaCopy[getLocale()];
   if (!review.correction) return null;
@@ -920,11 +963,11 @@ function CorrectionReview({ review }: { review: HawalaReview }) {
         {c.reason} · {bidiIsolate(change.reason)}
       </Text>
       <Text style={[s.label, dir]}>{c.previous}</Text>
-      <HawalaDetails input={previous} review={null} />
+      <HawalaDetails input={previous} review={null} calendar={calendar} />
       {next && (
         <>
           <Text style={[s.label, dir]}>{c.current}</Text>
-          <HawalaDetails input={next} review={null} />
+          <HawalaDetails input={next} review={null} calendar={calendar} />
         </>
       )}
       <View style={s.message}>
@@ -939,7 +982,13 @@ function CorrectionReview({ review }: { review: HawalaReview }) {
         {cash.length > 0 && <Text style={[s.label, dir]}>{c.cashChanges}</Text>}
         {cash.map((d) => (
           <View key={d.date + d.currency}>
-            <Text style={[s.hint, dir]}>{formatDate(d.date)}</Text>
+            <Text style={[s.hint, dir]}>
+              {hawalaDate(
+                next && d.date === next.occurred_at_ms ? next : previous,
+                getLocale(),
+                calendar,
+              )}
+            </Text>
             {!!d.cash_in && (
               <Text style={[s.label, dir]}>
                 {c.cashIn} · {signed(d.cash_in, d.currency)}
@@ -960,7 +1009,15 @@ function CorrectionReview({ review }: { review: HawalaReview }) {
   );
 }
 
-function HawalaDetails({ input, review }: { input: HawalaInput; review: HawalaReview | null }) {
+function HawalaDetails({
+  input,
+  review,
+  calendar,
+}: {
+  input: HawalaInput;
+  review: HawalaReview | null;
+  calendar: HawalaCalendar;
+}) {
   const c = hawalaCopy[getLocale()],
     tr = transferCopy[getLocale()];
   const dir = textDir(useIsRTL());
@@ -974,7 +1031,7 @@ function HawalaDetails({ input, review }: { input: HawalaInput; review: HawalaRe
       <View style={s.card}>
         <Text style={[s.hint, dir]}>
           {c[input.direction]} · {bidiIsolate("#" + input.number)} ·{" "}
-          {formatDate(input.occurred_at_ms)}
+          {hawalaDate(input, getLocale(), calendar)} · {c[input.calendar ?? calendar]}
         </Text>
         <Text style={[s.amount, dir]}>{amount(input.amount_minor)}</Text>
         <Text style={[s.label, dir]}>
@@ -983,6 +1040,11 @@ function HawalaDetails({ input, review }: { input: HawalaInput; review: HawalaRe
             .map(bidiIsolate)
             .join(" · ")}
         </Text>
+        {!!input.address && (
+          <Text style={[s.hint, dir]}>
+            {c.address} · {bidiIsolate(input.address)}
+          </Text>
+        )}
         {(["sender", "recipient"] as const).map((side) => {
           const party = input[side],
             sender = side === "sender";

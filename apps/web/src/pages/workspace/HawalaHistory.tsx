@@ -3,6 +3,9 @@ import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import {
   hawalaCopy,
+  hawalaDate,
+  type HawalaSettings,
+  type HawalaCalendar,
   hawalaSettlement,
   type HawalaParty,
   type HawalaRecord,
@@ -10,13 +13,15 @@ import {
 import { HawalaActions } from "./HawalaActions";
 import { journalCopy } from "./HawalaFilters";
 import { routeTitle, type journalView } from "./hawala-journal-model";
-import { localDateValue, money } from "./model";
+import { money } from "./model";
 import { Empty } from "./WorkspaceUI";
 import { transactionsCopy } from "./transactions-copy";
 
 type View = ReturnType<typeof journalView>;
 type Props = {
   view: View;
+  settings: HawalaSettings | null;
+  calendar?: HawalaCalendar;
   route: string;
   onRoute: (route: string) => void;
   onOpen: (row: HawalaRecord) => void;
@@ -25,7 +30,13 @@ type Props = {
   reset: () => void;
 };
 
-function RouteList({ view, route, onRoute }: Pick<Props, "view" | "route" | "onRoute">) {
+function RouteList({
+  view,
+  route,
+  onRoute,
+  calendar,
+  settings,
+}: Pick<Props, "view" | "route" | "onRoute" | "calendar" | "settings">) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
   const label = journalCopy[lang].routes;
@@ -47,7 +58,16 @@ function RouteList({ view, route, onRoute }: Pick<Props, "view" | "route" | "onR
                 <span>
                   <bdi dir="ltr">#{latest.number}</bdi> ·{" "}
                 </span>
-                <bdi dir="ltr">{localDateValue(latest.occurred_at_ms)}</bdi>
+                <bdi>
+                  {hawalaDate(
+                    {
+                      occurred_at_ms: latest.occurred_at_ms,
+                      calendar: calendar ?? latest.calendar,
+                    },
+                    lang,
+                    settings?.calendar,
+                  )}
+                </bdi>
                 {latest.cancelled && <> · {t.cancelled}</>}
               </span>
             )}
@@ -75,7 +95,17 @@ function PartyName({ party }: { party: HawalaParty }) {
   );
 }
 
-export function HawalaHistory({ view, route, onRoute, onOpen, limit, more, reset }: Props) {
+export function HawalaHistory({
+  view,
+  route,
+  onRoute,
+  onOpen,
+  limit,
+  more,
+  reset,
+  settings,
+  calendar,
+}: Props) {
   const { lang, isRTL } = useI18n();
   const t = hawalaCopy[lang];
   const labels = journalCopy[lang];
@@ -83,7 +113,13 @@ export function HawalaHistory({ view, route, onRoute, onOpen, limit, more, reset
   const selected = view.routes.find((group) => group.key === route);
   return (
     <div className="hawala-workspace">
-      <RouteList view={view} route={route} onRoute={onRoute} />
+      <RouteList
+        view={view}
+        route={route}
+        onRoute={onRoute}
+        calendar={calendar}
+        settings={settings}
+      />
       <div className="hawala-history">
         <div className="hawala-history-heading">
           <h2>
@@ -158,7 +194,16 @@ export function HawalaHistory({ view, route, onRoute, onOpen, limit, more, reset
                         <bdi dir="ltr">#{row.number}</bdi>
                       </button>
                       <small>
-                        <bdi dir="ltr">{localDateValue(row.occurred_at_ms)}</bdi>
+                        <bdi>
+                          {hawalaDate(
+                            {
+                              occurred_at_ms: row.occurred_at_ms,
+                              calendar: calendar ?? row.calendar,
+                            },
+                            lang,
+                            settings?.calendar,
+                          )}
+                        </bdi>
                       </small>
                     </td>
                     <td>
@@ -196,8 +241,17 @@ export function HawalaHistory({ view, route, onRoute, onOpen, limit, more, reset
                         <button type="button" className="hawala-ref" onClick={() => onOpen(row)}>
                           {t.cancelled}
                         </button>
+                      ) : settings ? (
+                        <HawalaActions
+                          row={row}
+                          settings={settings}
+                          compact
+                          onPreview={() => onOpen(row)}
+                        />
                       ) : (
-                        <HawalaActions row={row} compact />
+                        <button type="button" className="hawala-ref" onClick={() => onOpen(row)}>
+                          {t.viewHawala}
+                        </button>
                       )}
                     </td>
                   </tr>

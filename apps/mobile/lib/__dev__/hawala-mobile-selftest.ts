@@ -5,10 +5,15 @@ import {
   hawalaInputOf,
   hawalaMessage,
   hawalaReceipt,
+  hawalaSettings,
+  hawalaSample,
+  hawalaSlip,
+  makeHawala,
   type HawalaInput,
   type HawalaRecord,
+  type HawalaSettings,
 } from "../hawala-model";
-import { compileUI, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const vault = randomUUID(),
   device = randomUUID();
@@ -48,6 +53,9 @@ const auth = {
 };
 const transfers = { readTransferAccounts: async () => ({ accounts, canCreate: true }) };
 const requests: { url: string; body?: string }[] = [];
+const settingsRequests: { method: string; body?: string }[] = [];
+let settingsRespond: (body?: string) => unknown = () => ({ revision: 0 });
+let settingsStatus = 200;
 let respond: (body?: string) => unknown = () => null;
 let limited = false,
   granted = true,
@@ -116,8 +124,14 @@ const client = compileUI(
   },
   {
     fetch: async (url: string, init: RequestInit) => {
-      assert.equal((init.headers as Record<string, string>)["X-Kaata-Hawala"], "3");
+      assert.equal((init.headers as Record<string, string>)["X-Kaata-Hawala"], "4");
       const body = init.body as string | undefined;
+      if (url.endsWith("/hawala-settings")) {
+        assert.equal(url, "https://example.test/v1/vaults/" + vault + "/hawala-settings");
+        settingsRequests.push({ method: init.method!, body });
+        const status = body ? settingsStatus : 200;
+        return { ok: status === 200, status, json: async () => settingsRespond(body) };
+      }
       requests.push({ url, body });
       return { ok: status === 200, status, json: async () => respond(body) };
     },
@@ -232,6 +246,13 @@ async function corrections() {
   await assert.rejects(client.reviewHawala(session, vault, both, correction), {
     code: "noChanges",
   });
+  for (const address of ["", "   "]) {
+    const old = makeHawala({ ...both, amount: "28030", address }, ["AFN"]);
+    assert.equal(old.address, undefined);
+    await assert.rejects(client.reviewHawala(session, vault, old, correction), {
+      code: "noChanges",
+    });
+  }
   for (const reason of [" ", "x".repeat(241)]) {
     await assert.rejects(
       client.reviewHawala(session, vault, metadata, {
@@ -349,7 +370,7 @@ async function editor(lang: keyof typeof hawalaCopy) {
     },
     "../lib/auth": auth,
     "../lib/bill-book-copy": require("../bill-book-copy"),
-    "../lib/calendar": { useCalendar: () => "gregory" },
+    "../lib/calendar": { useCalendar: () => "jalali" },
     "../lib/colors": require("../colors"),
     "../lib/currency": currency,
     "../lib/customer-reference": { customerReference: () => "" },
@@ -391,6 +412,7 @@ async function editor(lang: keyof typeof hawalaCopy) {
     "./CurrencySelector": { CurrencySelector: "Currency" },
     "./EmptyState": { EmptyState: "Empty" },
     "./FormField": { FormField: "Field" },
+    "./HawalaSlipOptions": { HawalaSlipOptions: "SlipOptions", HawalaPngPreview: "Png" },
     "./PageSheet": {
       SheetFlatList: "List",
       SheetKeyboardAvoidingView: "Keyboard",
@@ -405,6 +427,7 @@ async function editor(lang: keyof typeof hawalaCopy) {
   const shared: string[] = [];
   const props = {
     initial: "new" as "new" | HawalaRecord,
+    settings: hawalaSettings({ revision: 0 }, "shamsi"),
     vault,
     entries: [{ ...cash, revision: 1 }],
     direction: "received",
@@ -424,6 +447,8 @@ async function editor(lang: keyof typeof hawalaCopy) {
   const get = (type: string, label?: string) =>
     nodes(hooks.tree).find((n) => n.type === type && (!label || n.props.label === label))!.props;
   const button = (label: string) => get("Button", label);
+  const option = (kind: string) =>
+    nodes(hooks.tree).find((n) => n.type === "SlipOptions" && n.props.kind === kind)!.props;
   const father = (side: "sender" | "recipient") =>
     nodes(hooks.tree).find((n) => n.props.testID === "hawala-" + side + "-father")!.props;
   const method = (side: "sender" | "recipient", key: "cash" | "ledger") =>
@@ -467,6 +492,18 @@ async function editor(lang: keyof typeof hawalaCopy) {
   assert.deepEqual(get("Field", c.amount).trailing.props.allowedCurrencies, ["AFN", "USD"]);
   change(c.amount, "۲۸۰۳۰");
   change(c.destination, "خوست");
+  change(c.address, "منزل دوم، دکان ۴۱");
+  assert.equal(option("calendar").value, "shamsi");
+  nodes(hooks.tree)
+    .find((n) => n.props.icon === "calendar-outline")!
+    .props.onPress();
+  render();
+  const occurred = get("Calendar").value;
+  assert.equal(get("Calendar").calendar, "jalali");
+  option("calendar").onChange("miladi");
+  render();
+  assert.equal(get("Calendar").calendar, "gregorian");
+  assert.equal(get("Calendar").value, occurred);
   assert.equal(father("sender").label, c.fatherName);
   assert.ok(!father("recipient").required);
   const recipientPhone = () =>
@@ -557,10 +594,15 @@ async function editor(lang: keyof typeof hawalaCopy) {
     assert.ok(detail.some((n) => n.type === "Text" && n.props.children?.includes(fatherName)));
     assert.ok(!hawalaReceipt(preview).includes(fatherName));
   }
-  assert.equal(
-    hawalaMessage(preview),
-    "2108 حواله نمبر\nسیلاب برای قمرالله مبلغ 28030/افغانی خوست",
-  );
+  assert.equal(preview.occurred_at_ms, occurred);
+  assert.equal(preview.calendar, "miladi");
+  assert.equal(preview.address, "منزل دوم، دکان ۴۱");
+  assert.match(hawalaMessage(preview), /28030/);
+  assert.match(hawalaMessage(preview), /منزل دوم، دکان ۴۱/);
+  assert.match(hawalaMessage(preview), /میلادی/);
+  assert.doesNotMatch(hawalaMessage(preview), /احمدخان|نورمحمد/);
+  assert.match(hawalaMessage(preview, props.settings), /احمدخان/);
+  assert.equal(get("Png").current, undefined, "Review cannot hand off an unsaved image");
   respond = () => null;
   await Promise.all([button(c.confirm).onPress(), button(c.confirm).onPress()]);
   render();
@@ -582,6 +624,15 @@ async function editor(lang: keyof typeof hawalaCopy) {
       .filter((n) => n.type === "Button" && n.props.icon === "logo-whatsapp")
       .map((n) => n.props);
   assert.deepEqual(shared, [], "Saving must never open a chat automatically");
+  assert.equal(whatsapp().length, 0);
+  assert.equal(option("format").value, "image");
+  assert.equal(get("Png").current(), true);
+  assert.equal(get("Png").row.address, preview.address);
+  option("format").onChange("text");
+  render();
+  assert.ok(
+    nodes(hooks.tree).some((n) => n.props.children === hawalaMessage(preview, props.settings)),
+  );
   assert.equal(whatsapp().length, 1);
   for (const label of [c.chooseChat, "Telegram", c.copy, c.print]) button(label).onPress();
   assert.deepEqual(shared, ["choose", "telegram", "copy", "print"]);
@@ -639,11 +690,18 @@ async function editor(lang: keyof typeof hawalaCopy) {
   assert.ok(method("recipient", "cash").accessibilityState.checked);
   assert.equal(get("Field", c.number).value, saved.number);
   assert.equal(get("Field", c.amount).value, "28030");
+  assert.equal(get("Field", c.address).value, saved.address);
+  assert.equal(option("calendar").value, "miladi", "Keep the original record's calendar");
   assert.equal(father("recipient").value, "نورمحمد");
   await button(c.review).onPress();
   render();
   assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.reasonRequired));
   change(c.reason, "Different amount");
+  change(c.address, "Bad\nline");
+  await button(c.review).onPress();
+  render();
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.invalid));
+  change(c.address, "  " + saved.address + "  ");
   chooseMethod("sender", "cash");
   await button(c.review).onPress();
   render();
@@ -716,6 +774,7 @@ async function editor(lang: keyof typeof hawalaCopy) {
   await button(c.confirmCancel).onPress();
   render();
   assert.equal(props.initial.cancelled, true);
+  assert.ok(!nodes(hooks.tree).some((n) => n.type === "Png" || n.type === "SlipOptions"));
   assert.equal(ledgerRefreshes, 3, "Refresh only after confirmed create, edit and cancellation");
   assert.deepEqual(
     cashRefreshes,
@@ -755,6 +814,8 @@ async function editor(lang: keyof typeof hawalaCopy) {
 async function journal(linked = false) {
   const hooks = uiHooks();
   const links: URL[] = [];
+  const copies: string[] = [],
+    prints: string[] = [];
   let fallback = false;
   const c = hawalaCopy.fa;
   const keyAware = (type: unknown, props: Record<string, unknown>, key?: string) => ({
@@ -765,8 +826,14 @@ async function journal(linked = false) {
     react: hooks.react,
     "react/jsx-runtime": { jsx: keyAware, jsxs: keyAware, Fragment: "Fragment" },
     "@expo/vector-icons": { Ionicons: "Icon" },
-    "expo-clipboard": {},
-    "expo-print": {},
+    "expo-clipboard": {
+      setStringAsync: async (s: string, options: unknown) => {
+        assert.deepEqual(options, { android: { isSensitive: true } });
+        copies.push(s);
+        return true;
+      },
+    },
+    "expo-print": { printAsync: async ({ html }: { html: string }) => prints.push(html) },
     "expo-router": { useRouter: () => ({}), useIsFocused: () => true },
     "react-native": {
       AppState: { addEventListener: () => ({ remove() {} }) },
@@ -787,7 +854,7 @@ async function journal(linked = false) {
     },
     "../lib/auth": auth,
     "../lib/db-tx": { getAccountIdSync: () => session.accountId },
-    "../lib/calendar": { useCalendar: () => "gregory" },
+    "../lib/calendar": { useCalendar: () => "jalali" },
     "../lib/colors": require("../colors"),
     "../lib/direction": {
       bidiIsolate: String,
@@ -808,6 +875,7 @@ async function journal(linked = false) {
     "./EmptyState": { EmptyState: "Empty" },
     "./FormField": { FormField: "Field" },
     "./HawalaSheet": { HawalaSheet: "Sheet" },
+    "./HawalaSettingsSheet": { HawalaSettingsSheet: "Settings" },
     "./OptionSheet": { OptionSheet: "Options" },
     "./Toast": { useToast: () => ({ push() {} }) },
     "./TransactionDates": { TransactionDates: "Dates" },
@@ -867,8 +935,50 @@ async function journal(linked = false) {
     hooks.unmount();
     return;
   }
+  const initialList = nodes(hooks.tree).find((n) => n.type === "List")!.props;
+  nodes(initialList.renderItem({ item: initialList.data[0] }))
+    .find((n) => n.props.accessibilityLabel?.includes(c.preview))!
+    .props.onPress();
+  render();
+  const preview = nodes(hooks.tree).find((n) => n.type === "Sheet")!.props;
+  assert.equal(preview.initial.id, cash.id);
+  assert.equal(preview.settings.format, "image");
+  assert.equal(links.length, 0, "An image preview never opens a text link");
+  preview.onClose();
+  await settleUI();
+  await settleUI();
+  render();
+  nodes(initialList.ListHeaderComponent)
+    .find((n) => n.props.accessibilityLabel === c.settings)!
+    .props.onPress();
+  render();
+  const options = nodes(hooks.tree).find((n) => n.type === "Settings")!.props;
+  assert.equal(options.initial.format, "image");
+  assert.equal(options.initial.calendar, "shamsi");
+  assert.equal(options.initial.include_contacts, true);
+  const next = {
+    ...options.initial,
+    revision: 1,
+    format: "text",
+    calendar: "miladi",
+    include_contacts: false,
+    company: "Journal",
+  };
+  settingsRespond = () => next;
+  options.onSaved(next);
+  render();
   const list = nodes(hooks.tree).find((n) => n.type === "List")!.props;
   assert.equal(list.data.length, 1);
+  assert.equal(
+    nodes(list.ListHeaderComponent).find((n) => n.type === "Dates")!.props.calendar,
+    "gregorian",
+  );
+  await preview.share(preview.initial, "copy");
+  assert.equal(
+    copies.length,
+    0,
+    "A previous handler cannot share after turning off contact details",
+  );
   assert.ok(!nodes(list.ListHeaderComponent).some((n) => n.props.label === c.new));
   const row = list.renderItem({ item: list.data[0] });
   assert.ok(nodes(row).some((n) => n.type === "Text" && n.props.children?.includes("احمدخان")));
@@ -897,7 +1007,17 @@ async function journal(linked = false) {
   assert.ok(!links[5].searchParams.has("phone"));
   assert.equal(links[6].host, "wa.me");
   assert.equal(links[6].pathname, "/");
-  for (const url of links) assert.equal(url.searchParams.get("text"), hawalaMessage(cash));
+  for (const url of links) assert.equal(url.searchParams.get("text"), hawalaMessage(cash, next));
+  nodes(row)
+    .find((n) => n.type === "Pressable")!
+    .props.onPress();
+  render();
+  const slip = nodes(hooks.tree).find((n) => n.type === "Sheet")!.props;
+  await slip.share(slip.initial, "copy");
+  await slip.share(slip.initial, "print");
+  assert.deepEqual(copies, [hawalaMessage(cash, next)]);
+  assert.deepEqual(prints, [hawalaReceipt(cash, next)]);
+  assert.doesNotMatch(copies[0] + prints[0], /احمدخان|93700123456|0791234567/);
   current = false;
   await action(c.whatsappTo)();
   assert.equal(links.length, 7, "A stale handler must not share on a different account");
@@ -954,6 +1074,216 @@ async function journal(linked = false) {
     ),
   );
   assert.equal(selectMethod("all").length, 3);
+  hooks.unmount();
+}
+
+async function slipSettings() {
+  const hooks = uiHooks();
+  const c = hawalaCopy.en;
+  const removed: string[] = [];
+  const released: string[] = [];
+  const stored: HawalaSettings[] = [],
+    conflicts: HawalaSettings[] = [];
+  const base = await client.readHawalaSettings(session, vault, "miladi");
+  assert.equal(base.revision, 0);
+  assert.equal(base.calendar, "miladi");
+  assert.equal(base.include_contacts, true);
+  const { HawalaSettingsSheet } = compileUI("../../components/HawalaSettingsSheet", {
+    react: hooks.react,
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "react-native": {
+      Platform: { OS: "android" },
+      Keyboard: { dismiss() {} },
+      View: "View",
+      Text: "Text",
+      Switch: "Switch",
+      Image: "Image",
+      StyleSheet: { create: (s: unknown) => s },
+    },
+    "expo-image-picker": {
+      launchImageLibraryAsync: async () => ({
+        canceled: false,
+        assets: [{ uri: "file:///original" }],
+      }),
+    },
+    "expo-image-manipulator": {
+      SaveFormat: { PNG: "png", JPEG: "jpeg" },
+      ImageManipulator: {
+        manipulate: (source: string, options: unknown) => {
+          assert.equal(source, "file:///original");
+          assert.deepEqual(options, { maxWidth: 400, maxHeight: 400 });
+          return {
+            renderAsync: async () => ({
+              saveAsync: async ({ format }: { format: string }) => ({
+                uri: "file:///temp." + format,
+                base64: format === "png" ? "X".repeat(180000) : "QUJD",
+              }),
+              release: () => released.push("image"),
+            }),
+            release: () => released.push("context"),
+          };
+        },
+      },
+    },
+    "expo-file-system": {
+      File: class {
+        constructor(private uri: string) {}
+        delete() {
+          removed.push(this.uri);
+        }
+      },
+    },
+    "../lib/auth": auth,
+    "../lib/colors": require("../colors"),
+    "../lib/direction": { rowDir: () => ({}), textDir: () => ({}), useIsRTL: () => false },
+    "../lib/hawala-copy": { hawalaCopy },
+    "../lib/hawala-model": require("../hawala-model"),
+    "../lib/hawalas": client,
+    "../lib/i18n": { getLocale: () => "en" },
+    "../lib/tokens": { radius: {}, space: {}, typography: {} },
+    "./Button": { Button: "Button" },
+    "./FormField": { FormField: "Field" },
+    "./HawalaSlipOptions": { HawalaSlipOptions: "Option", HawalaPngPreview: "Png" },
+    "./PageSheet": { SheetKeyboardAvoidingView: "KAV", SheetScrollView: "Scroll" },
+    "./ProtectedModal": { ProtectedModal: "Modal" },
+    "./SettingsScreen": { ScreenHeader: "Header" },
+    "./SheetBackdrop": { useSheetMotionPreference: () => false },
+    "./SheetSurface": { SheetSurface: "Surface" },
+  });
+  let current = true;
+  const render = () =>
+    hooks.render(() =>
+      HawalaSettingsSheet({
+        vault,
+        initial: base,
+        current: () => current,
+        onSaved: (s: HawalaSettings) => stored.push(s),
+        onConflict: (s: HawalaSettings) => conflicts.push(s),
+      }),
+    );
+  const get = (type: string, label?: string) =>
+    nodes(hooks.tree).find(
+      (n) => n.type === type && (!label || n.props.label === label || n.props.kind === label),
+    )!.props;
+  render();
+  assert.equal(get("Png").settings.include_contacts, true);
+  get("Field", c.office).onChangeText("Bad\nline");
+  render();
+  assert.ok(get("Button", c.save).disabled);
+  assert.ok(!nodes(hooks.tree).some((n) => n.type === "Png"));
+  get("Field", c.office).onChangeText(" Kabul ");
+  get("Field", c.company).onChangeText("Nawin");
+  get("Field", c.phones).onChangeText("0700123456");
+  get("Field", c.note).onChangeText("Thank you");
+  get("Switch").onValueChange(false);
+  get("Option", "calendar").onChange("shamsi");
+  render();
+  assert.equal(get("Png").row.calendar, "shamsi");
+  await get("Button", c.chooseLogo).onPress();
+  render();
+  assert.deepEqual(removed, ["file:///temp.png", "file:///temp.jpeg"]);
+  assert.deepEqual(released, ["image", "context"]);
+  assert.equal(get("Png").settings.logo, "data:image/jpeg;base64,QUJD");
+  get("Button", c.removeLogo).onPress();
+  get("Option", "format").onChange("text");
+  render();
+  const expected = {
+    ...base,
+    calendar: "shamsi",
+    format: "text",
+    company: "Nawin",
+    phones: "0700123456",
+    office: "Kabul",
+    note: "Thank you",
+    include_contacts: false,
+  } as const;
+  const message = hawalaMessage({ ...hawalaSample, calendar: "shamsi" }, expected);
+  const legacy = { ...cash, amount_minor: 1234567 };
+  for (const settings of [base, expected]) {
+    assert.equal(hawalaSlip(legacy, settings).amount, "12345.67");
+    assert.equal(legacy.amount_minor, 1234567);
+  }
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === message));
+  assert.ok(!message.includes(hawalaSample.sender.father_name!));
+  settingsRespond = (body) => ({ ...JSON.parse(body!), revision: 1 });
+  await Promise.all([get("Button", c.save).onPress(), get("Button", c.save).onPress()]);
+  assert.equal(settingsRequests.at(-1)?.method, "PUT");
+  assert.deepEqual(JSON.parse(settingsRequests.at(-1)!.body!), expected);
+  assert.deepEqual(stored, [{ ...expected, revision: 1 }]);
+  settingsStatus = 409;
+  const fresh = { ...base, revision: 2, company: "Updated elsewhere" };
+  settingsRespond = (body) => (body ? { error_code: "hawala_settings_conflict" } : fresh);
+  await get("Button", c.save).onPress();
+  render();
+  assert.deepEqual(conflicts, [fresh]);
+  assert.equal(get("Field", c.company).value, fresh.company);
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.settingsStale));
+  assert.deepEqual(
+    settingsRequests.slice(-2).map((r) => r.method),
+    ["PUT", "GET"],
+  );
+  const before = settingsRequests.length;
+  current = false;
+  await get("Button", c.save).onPress();
+  assert.equal(settingsRequests.length, before);
+  settingsStatus = 200;
+  settingsRespond = () => ({ revision: 0 });
+  hooks.unmount();
+}
+
+async function sharePng() {
+  const hooks = uiHooks();
+  const c = hawalaCopy.ps;
+  const shares: unknown[][] = [];
+  const { HawalaPngPreview } = compileUI("../../components/HawalaSlipOptions", {
+    react: hooks.react,
+    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+    "react-native": { View: "View", Text: "Text", StyleSheet: { create: (s: unknown) => s } },
+    "expo-sharing": {
+      isAvailableAsync: async () => true,
+      shareAsync: async (...args: unknown[]) => {
+        shares.push(args);
+      },
+    },
+    "../lib/colors": require("../colors"),
+    "../lib/direction": { textDir: () => ({}), useIsRTL: () => true },
+    "../lib/hawala-copy": { hawalaCopy },
+    "../lib/i18n": { getLocale: () => "ps" },
+    "../lib/tokens": { radius: {}, space: {}, typography: {} },
+    "./Button": { Button: "Button" },
+    "./HawalaSlipImage": { HawalaSlipImage: "Slip" },
+  });
+  let current = true;
+  const settings = hawalaSettings({ revision: 0 }, "shamsi");
+  const render = () =>
+    hooks.render(() => HawalaPngPreview({ row: cash, settings, current: () => current }));
+  const get = (type: string) => nodes(hooks.tree).find((n) => n.type === type)!.props;
+  render();
+  const ref = get("Slip").ref;
+  ref.current = { capture: async () => "file:///slip.png" };
+  assert.equal(get("Button").disabled, true);
+  await get("Button").onPress();
+  get("Slip").onReady(true);
+  render();
+  assert.deepEqual(shares, []);
+  await Promise.all([get("Button").onPress(), get("Button").onPress()]);
+  assert.deepEqual(shares, [
+    ["file:///slip.png", { mimeType: "image/png", UTI: "public.png", dialogTitle: c.shareImage }],
+  ]);
+  const pending = deferred<string>();
+  ref.current.capture = () => pending.promise;
+  const sharing = get("Button").onPress();
+  await settleUI();
+  current = false;
+  pending.resolve("file:///stale.png");
+  await sharing;
+  assert.equal(shares.length, 1, "Switching books during capture stops sharing");
+  current = true;
+  ref.current.capture = () => Promise.reject(new Error("Capture failed"));
+  await get("Button").onPress();
+  render();
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.imageFailed));
+  assert.equal(shares.length, 1, "Image failure must not silently send text");
   hooks.unmount();
 }
 
@@ -1049,11 +1379,13 @@ async function run() {
   await protocol();
   await corrections();
   for (const lang of ["en", "fa", "ps"] as const) await editor(lang);
+  await slipSettings();
+  await sharePng();
   await journal();
   await journal(true);
   await sourceLink();
   console.log(
-    "PASS mobile hawala create, correction, cancellation, history, source links, credit checks, signed retries and WhatsApp sharing in EN/FA/PS",
+    "PASS mobile hawala create, correction, cancellation, history, source links, credit checks, signed retries, calendars, settings, PNG and text sharing in EN/FA/PS",
   );
 }
 void run().catch((error) => {

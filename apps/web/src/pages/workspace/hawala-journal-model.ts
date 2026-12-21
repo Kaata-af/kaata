@@ -1,12 +1,14 @@
 import type { Lang } from "../../lib/i18n";
 import {
   filterHawalas,
+  datePresetRange,
   hawalaCashDeltas,
   hawalaCopy,
   hawalaMethod,
   mergeHawalaHeads,
   normalizeHawalaText,
   hawalaTotals,
+  type HawalaCalendar,
   type HawalaRecord,
 } from "../../lib/mobile-domain";
 import { csvCell, localDateValue, money } from "./model";
@@ -15,6 +17,7 @@ export type JournalFilters = {
   query: string;
   direction: "all" | HawalaRecord["direction"];
   method: "all" | ReturnType<typeof hawalaMethod>;
+  calendar?: HawalaCalendar;
   currency: string;
   period: "all" | "today" | "month" | "custom";
   from: string;
@@ -24,6 +27,7 @@ export type JournalFilters = {
 export const allHawalas: JournalFilters = {
   query: "",
   direction: "all",
+  calendar: undefined,
   method: "all",
   currency: "",
   period: "all",
@@ -31,6 +35,17 @@ export const allHawalas: JournalFilters = {
   to: "",
   order: "recent",
 };
+
+// Native date fields can report out-of-range years while a user is typing.
+// Keep those out of the secondary calendar's conversion and date comparisons.
+export function validHawalaDay(value: string, today: string) {
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    value >= "1970-01-01" &&
+    value <= today &&
+    localDateValue(new Date(value + "T12:00:00").getTime()) === value
+  );
+}
 
 // Incoming pages may overlap an already confirmed local write or include a
 // second revision of a record fetched earlier in the same paged download.
@@ -64,7 +79,17 @@ export function journalView(
   today: string,
 ) {
   const { query, direction, method, currency, period, from, to, order } = filters;
-  const invalid = period === "custom" && (!from || !to || from > to);
+  const invalid =
+    period === "custom" &&
+    (!validHawalaDay(from, today) || !validHawalaDay(to, today) || from > to);
+  const month =
+    period === "month"
+      ? datePresetRange(
+          "month",
+          new Date(today + "T12:00:00").getTime(),
+          filters.calendar === "shamsi" ? "jalali" : "gregorian",
+        )
+      : null;
   const groups = new Map<string, RouteGroup>();
   const visible: HawalaRecord[] = [];
   let count = 0;
@@ -74,7 +99,7 @@ export function journalView(
     if (period !== "all") {
       const date = localDateValue(row.occurred_at_ms);
       if (period === "today" && date !== today) continue;
-      if (period === "month" && date.slice(0, 7) !== today.slice(0, 7)) continue;
+      if (month && (row.occurred_at_ms < month.start || row.occurred_at_ms >= month.end)) continue;
       if (period === "custom" && (date < from || date > to)) continue;
     }
     const key = routeKey(row);

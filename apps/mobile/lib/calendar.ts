@@ -37,11 +37,16 @@
 
 import { getAppMeta } from "./db";
 import { getLocale, subscribeLocale } from "./i18n";
-import { clampQamariOffset, getQamariOffsetDays, setQamariOffsetDays } from "./jalali";
+import {
+  type Calendar,
+  clampQamariOffset,
+  getQamariOffsetDays,
+  setQamariOffsetDays,
+} from "./jalali";
 import { useEffect, useState } from "react";
 
 /** The resolved calendar actually used for rendering. */
-export type Calendar = "gregorian" | "jalali" | "qamari";
+export type { Calendar };
 
 /** What the user picked. 'auto' follows the app language. */
 export type CalendarPref = "auto" | Calendar;

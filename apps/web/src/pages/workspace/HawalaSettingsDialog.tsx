@@ -1,0 +1,239 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ImagePlus } from "lucide-react";
+import { useI18n } from "../../lib/i18n";
+import {
+  hawalaCopy,
+  hawalaSettings,
+  hawalaSample,
+  type HawalaSettings,
+} from "../../lib/mobile-domain";
+import { compressHawalaLogo } from "../../lib/hawala-image";
+import { saveHawalaSettings } from "../../lib/web-hawala-settings";
+import { WebApiError } from "../../lib/web-auth";
+import { HawalaCalendarChoice } from "./HawalaDateField";
+import { HawalaActions } from "./HawalaActions";
+import { Icon } from "./WorkspaceUI";
+
+const fields = [
+  ["company", 100],
+  ["phones", 100],
+  ["office", 180],
+  ["note", 140],
+] as const;
+
+export function HawalaSettingsDialog({
+  vault,
+  initial,
+  online,
+  onClose,
+  onDenied,
+  onUpdate,
+}: {
+  vault: string;
+  initial: HawalaSettings;
+  online: boolean;
+  onClose: () => void;
+  onDenied: () => void;
+  onUpdate: (settings: HawalaSettings, saved: boolean) => void;
+}) {
+  const { lang } = useI18n();
+  const t = hawalaCopy[lang];
+  const dialog = useRef<HTMLDialogElement>(null);
+  const logoInput = useRef<HTMLInputElement>(null);
+  const request = useRef<AbortController | null>(null);
+  const [draft, setDraft] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const preview = useMemo(() => {
+    try {
+      return hawalaSettings(draft, draft.calendar);
+    } catch {
+      return null;
+    }
+  }, [draft]);
+  useEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => {
+      request.current?.abort();
+      node.close();
+    };
+  }, []);
+  function change(update: Partial<HawalaSettings>) {
+    setDraft((old) => ({ ...old, ...update }));
+    setError("");
+  }
+  async function upload(file: File) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const logo = await compressHawalaLogo(file);
+      if (dialog.current) change({ logo });
+    } catch {
+      if (dialog.current) setError(t.invalidLogo);
+    } finally {
+      if (dialog.current) setBusy(false);
+    }
+  }
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!preview || busy || !online || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const { settings, saved } = await saveHawalaSettings(vault, preview, controller.signal);
+      if (controller.signal.aborted) return;
+      onUpdate(settings, saved);
+      if (!saved) {
+        setDraft(settings);
+        setError(t.settingsStale);
+      }
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      if (cause instanceof WebApiError && [401, 403, 410].includes(cause.status)) return onDenied();
+      setError(
+        cause instanceof WebApiError && cause.code === "hawala_upgrade_required"
+          ? t.upgrade
+          : t.settingsFailed,
+      );
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby="hawala-settings-heading"
+      className="workspace-dialog hawala-dialog hawala-settings-dialog"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
+      }}
+    >
+      <form onSubmit={save}>
+        <div className="workspace-dialog-heading">
+          <h2 id="hawala-settings-heading">{t.settings}</h2>
+          <button
+            type="button"
+            className="workspace-icon-button"
+            disabled={busy}
+            aria-label={t.close}
+            onClick={onClose}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        <div className="hawala-profile">
+          <fieldset disabled={busy}>
+            <div className="hawala-calendar-choice">
+              <span>{t.format}</span>
+              <div className="report-segments" role="group" aria-label={t.format}>
+                {(["image", "text"] as const).map((format) => (
+                  <button
+                    type="button"
+                    key={format}
+                    aria-pressed={draft.format === format}
+                    onClick={() => change({ format })}
+                  >
+                    {t[format]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <HawalaCalendarChoice
+              value={draft.calendar}
+              onChange={(calendar) => change({ calendar })}
+            />
+            <div className="hawala-logo">
+              {draft.logo ? (
+                <img src={draft.logo} alt={t.logo} />
+              ) : (
+                <ImagePlus aria-hidden="true" />
+              )}
+              <input
+                type="file"
+                hidden
+                ref={logoInput}
+                accept="image/png,image/jpeg"
+                aria-label={t.logo}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void upload(file);
+                }}
+              />
+              <button
+                type="button"
+                className="workspace-button"
+                onClick={() => logoInput.current?.click()}
+              >
+                {t.chooseLogo}
+              </button>
+              {draft.logo && (
+                <button
+                  type="button"
+                  className="workspace-button"
+                  onClick={() => change({ logo: "" })}
+                >
+                  {t.removeLogo}
+                </button>
+              )}
+            </div>
+            {fields.map(([key, limit]) => (
+              <label key={key}>
+                {t[key]}
+                <input
+                  type="text"
+                  dir={key === "phones" ? "ltr" : "auto"}
+                  maxLength={limit}
+                  autoComplete="off"
+                  value={draft[key]}
+                  placeholder={t.optional}
+                  onChange={(e) => change({ [key]: e.target.value })}
+                />
+              </label>
+            ))}
+            <label className="hawala-inclusion">
+              <input
+                type="checkbox"
+                checked={draft.include_contacts}
+                onChange={(e) => change({ include_contacts: e.target.checked })}
+              />
+              <span>
+                {t.includeContacts}
+                <small>{t.contactsHint}</small>
+              </span>
+            </label>
+          </fieldset>
+          <div className="hawala-sample">
+            <strong>{t.preview}</strong>
+            {preview && (
+              <HawalaActions row={hawalaSample} settings={preview} fixedFormat previewOnly />
+            )}
+          </div>
+        </div>
+        {(error || !preview) && (
+          <p className="workspace-form-error" role="alert">
+            {error || t.settingsFailed}
+          </p>
+        )}
+        <div className="workspace-dialog-footer">
+          <button type="button" className="workspace-button" disabled={busy} onClick={onClose}>
+            {t.cancel}
+          </button>
+          <button
+            type="submit"
+            className="workspace-button primary"
+            disabled={busy || !preview || !online}
+          >
+            {t.save}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}

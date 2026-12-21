@@ -136,11 +136,11 @@ test("browser keeps its signing identity across reopen and safely retries a lost
             : null,
       });
     if (path.startsWith(`/v1/vaults/${vaultID}/hawalas/`) && path.endsWith("/history")) {
-      assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "3");
+      assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "4");
       return respond({ records: hawalaHistory });
     }
     if (path === `/v1/vaults/${vaultID}/hawalas`) {
-      assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "3");
+      assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "4");
       return respond({ records: hawalaHistory.slice(-1), has_more: false });
     }
     if (
@@ -149,7 +149,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       path === "/v1/sync/hawala" ||
       path === "/v1/sync/hawala-change"
     ) {
-      if (body.hawala) assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "3");
+      if (body.hawala) assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "4");
       if (path === "/v1/sync/hawala-change") {
         assert.ok(body.change.id);
         changeAttempts.push(String(init?.body));

@@ -21,11 +21,14 @@ import {
   hawalaHistoryRecord,
   hawalaPayloads,
   hawalaRecord,
+  hawalaSettings,
   hawalaSettlement,
   sameHawalaInput,
+  type HawalaCalendar,
   type HawalaChange,
   type HawalaInput,
   type HawalaRecord,
+  type HawalaSettings,
 } from "./hawala-model";
 import { deserializeHLC, serializeHLC, tickLocal } from "./hlc";
 import { getDeviceSigner } from "./mesh/device-key";
@@ -73,11 +76,17 @@ function refused(reason?: string): never {
   }
 }
 
-async function request(session: SessionSnapshot, vault: string, path: string, body?: string) {
+async function request(
+  session: SessionSnapshot,
+  vault: string,
+  path: string,
+  body?: string,
+  method: "GET" | "POST" | "PUT" = body ? "POST" : "GET",
+) {
   if (!session.jwt || !session.accountId || !transactionUUID.test(vault))
     throw new HawalaError("access");
   const url = (await getBackendUrl()) + path;
-  const headers = body ? await currencyRequestHeaders(await getDb(), vault) : {};
+  const headers = method === "POST" ? await currencyRequestHeaders(await getDb(), vault) : {};
   const guard = () =>
     applyForCurrentSession(session, async () => {
       if (isLimitedVault(vault) || (body && vault !== getActiveVaultIdSyncMaybe()))
@@ -89,7 +98,7 @@ async function request(session: SessionSnapshot, vault: string, path: string, bo
   const timer = setTimeout(() => controller.abort(), 25_000);
   try {
     const response = await fetch(url, {
-      method: body ? "POST" : "GET",
+      method,
       headers: {
         ...headers,
         "X-Kaata-Hawala": HAWALA_JOURNAL_VERSION,
@@ -111,12 +120,40 @@ async function request(session: SessionSnapshot, vault: string, path: string, bo
         );
       throw new HawalaError("access");
     }
+    if (method === "PUT" && response.status === 409) throw new HawalaError("stale");
     if (!response.ok && [400, 409, 422, 426].includes(response.status)) refused(data?.error_code);
     if (!response.ok || !data) throw new HawalaError("storage");
     return data;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function readHawalaSettings(
+  session: SessionSnapshot,
+  vault: string,
+  fallback: HawalaCalendar,
+) {
+  const result = await request(session, vault, "/v1/vaults/" + vault + "/hawala-settings");
+  return hawalaSettings(result, fallback);
+}
+
+export async function saveHawalaSettings(
+  session: SessionSnapshot,
+  vault: string,
+  draft: HawalaSettings,
+) {
+  const clean = hawalaSettings(draft, draft.calendar);
+  const result = await request(
+    session,
+    vault,
+    "/v1/vaults/" + vault + "/hawala-settings",
+    JSON.stringify(clean),
+    "PUT",
+  );
+  const saved = hawalaSettings(result, draft.calendar);
+  if (saved.revision <= draft.revision) throw new HawalaError("storage");
+  return saved;
 }
 
 // Never advance a sync cursor from the POST response. Another device could

@@ -21,6 +21,8 @@
 !apps/mobile/lib/transfer-copy.ts
 !apps/mobile/lib/hawala-model.ts
 !apps/mobile/lib/hawala-copy.ts
+!apps/mobile/lib/jalali.ts
+!apps/mobile/lib/tally-date-filter.ts
 !apps/mobile/lib/entry-action-presets.ts
 !apps/mobile/lib/receipt-method.ts
 !apps/mobile/lib/types.ts

@@ -4,8 +4,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "../../lib/i18n";
 import {
   hawalaCopy,
+  hawalaDate,
   hawalaMessage,
+  hawalaSettings,
   sameHawalaInput,
+  type HawalaSettings,
   type HawalaParty,
   type HawalaRecord,
 } from "../../lib/mobile-domain";
@@ -13,6 +16,8 @@ import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
 import { EntryNote, OpenHawala } from "./EntryNote";
 import { exceedsHawalaCredit, reviewHawala } from "./hawala-review";
 import { HawalaActions } from "./HawalaActions";
+import { HawalaDateField, shamsiDays } from "./HawalaDateField";
+import { HawalaSettingsDialog } from "./HawalaSettingsDialog";
 import { HawalaCashRows } from "./HawalaCash";
 import { allHawalas, daybookHawalaCash } from "./hawala-journal-model";
 import {
@@ -59,10 +64,19 @@ const book: WebLedger = {
   entries: [],
 };
 
-function render(existing: HawalaRecord | null, origin = row.origin, ledger = book) {
+const defaults = hawalaSettings({ revision: 0 }, "shamsi");
+const safeSettings: HawalaSettings = { ...defaults, format: "text", include_contacts: false };
+
+function render(
+  existing: HawalaRecord | null,
+  origin = row.origin,
+  ledger = book,
+  settings: HawalaSettings | null = safeSettings,
+) {
   return renderToStaticMarkup(
     <I18nProvider>
       <HawalaDialog
+        settings={settings}
         existing={existing}
         ledger={ledger}
         rows={[row]}
@@ -358,7 +372,7 @@ test("the journal goes to the recipient, while the receipt offers distinct chat 
   function journal(entry: HawalaRecord) {
     return renderToStaticMarkup(
       <I18nProvider>
-        <HawalaActions row={entry} compact />
+        <HawalaActions row={entry} compact settings={safeSettings} />
       </I18nProvider>,
     );
   }
@@ -374,7 +388,7 @@ test("the journal goes to the recipient, while the receipt offers distinct chat 
   assert.deepEqual(paths(render(same)), ["/93700200200", "/"]);
 });
 
-test("addressed WhatsApp links keep both fathers and phone numbers out of the message in all languages", () => {
+test("opting out of contacts keeps both fathers and phone numbers out of the public message in all languages", () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "window");
   try {
     for (const lang of ["en", "fa", "ps"] as const) {
@@ -405,4 +419,90 @@ test("addressed WhatsApp links keep both fathers and phone numbers out of the me
     if (original) Object.defineProperty(globalThis, "window", original);
     else Reflect.deleteProperty(globalThis, "window");
   }
+});
+
+test("Shamsi dates use real month lengths and match the Miladi business date", () => {
+  assert.equal(shamsiDays(1403, 12).length, 30);
+  assert.equal(shamsiDays(1404, 12).length, 29);
+  assert.equal(shamsiDays(1405, 1)[0], "2026-03-21");
+  const html = (calendar: HawalaSettings["calendar"]) =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <HawalaDateField
+          label="Date"
+          calendar={calendar}
+          value="2026-03-21"
+          today="2026-06-30"
+          onChange={() => {}}
+        />
+      </I18nProvider>,
+    );
+  assert.match(html("miladi"), /type="date"[^>]*value="2026-03-21"/);
+  assert.match(html("shamsi"), /selected="">1405<\/option>/);
+  assert.equal(html("shamsi").match(/value="1" selected=""/g)?.length, 2);
+  const draft = render(null);
+  assert.match(draft, /Delivery address<input[^>]*maxLength="240"/i);
+  assert.match(draft, /hawala-date-parts/);
+  assert.match(render(null, "", book, { ...defaults, calendar: "miladi" }), /type="date"/);
+});
+
+test("slips wait for settings, open in image mode by default and honor contact and calendar options in text mode", () => {
+  const addressed = { ...row, address: "دوکان ۲۵", calendar: "miladi" as const };
+  const waiting = render(addressed, "", book, null);
+  assert.doesNotMatch(waiting, /hawala-message|hawala-share-preview|wa\.me|t\.me|Print|Copy/);
+  const png = render(addressed, "", book, defaults);
+  assert.match(png, /hawala-image-preview/);
+  assert.ok(png.includes(hawalaCopy.en.downloadImage));
+  assert.doesNotMatch(png, /hawala-message|wa\.me|t\.me/);
+  assert.ok(png.includes(hawalaDate(addressed, "en")));
+  assert.match(png, /دوکان ۲۵/);
+  const opts: HawalaSettings = { ...defaults, format: "text", company: "My Exchange" };
+  const text = render(addressed, "", book, opts);
+  const links = whatsappLinks(text);
+  assert.equal(links.length, 3);
+  for (const link of links) {
+    const slip = link.searchParams.get("text")!;
+    assert.equal(slip, hawalaMessage(addressed, opts));
+    for (const field of [
+      opts.company,
+      addressed.address,
+      "رحیم",
+      "حبیب",
+      row.sender.phone,
+      row.recipient.phone,
+      "میلادی",
+    ])
+      assert.ok(slip.includes(field));
+    assert.ok(!slip.includes(relationship_id));
+  }
+});
+
+test("settings show the optional logo, identity and sample without sharing or printing", () => {
+  const html = renderToStaticMarkup(
+    <I18nProvider>
+      <HawalaSettingsDialog
+        vault={book.vault_id}
+        initial={{ ...safeSettings, company: "My Exchange" }}
+        online
+        onClose={() => {}}
+        onDenied={() => {}}
+        onUpdate={() => {}}
+      />
+    </I18nProvider>,
+  );
+  for (const key of [
+    "chooseLogo",
+    "office",
+    "note",
+    "phones",
+    "company",
+    "includeContacts",
+    "calendar",
+    "format",
+  ] as const)
+    assert.ok(html.includes(hawalaCopy.en[key]));
+  assert.match(html, /image\/png,image\/jpeg/);
+  assert.match(html, /hawala-message/);
+  assert.match(html, /My Exchange/);
+  assert.doesNotMatch(html, /wa\.me|t\.me|Print|Copy/);
 });

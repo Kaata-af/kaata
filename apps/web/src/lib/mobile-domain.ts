@@ -73,6 +73,20 @@ export { transferCopy } from "../../../mobile/lib/transfer-copy";
 export * from "../../../mobile/lib/hawala-model";
 export { hawalaCopy } from "../../../mobile/lib/hawala-copy";
 export {
+  calendarDay,
+  calendarMonthDays,
+  adjacentCalendarMonth,
+  datePresetRange,
+  shiftLocalDay,
+} from "../../../mobile/lib/tally-date-filter";
+export {
+  formatCalendarDate,
+  AFGHAN_MONTHS,
+  AFGHAN_MONTHS_LATIN,
+  AFGHAN_MONTHS_PS,
+  toJalali,
+} from "../../../mobile/lib/jalali";
+export {
   balanceCheckCopy,
   compareBalances,
   parseBalanceInput,

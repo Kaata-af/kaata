@@ -4,6 +4,8 @@ import {
   filterHawalas,
   hawalaCashDeltas,
   hawalaChangePayloads,
+  hawalaChatLink,
+  hawalaDate,
   hawalaDeltas,
   hawalaHistoryRecord,
   hawalaInputOf,
@@ -17,6 +19,9 @@ import {
   hawalaReceipt,
   hawalaRecord,
   hawalaRoute,
+  hawalaSample,
+  hawalaSettings,
+  hawalaSlip,
   hawalaSettlement,
   hawalaTotals,
   hawalaWhatsAppPhone,
@@ -64,8 +69,16 @@ test("old slip numbers stay searchable and reserved in the original direction", 
   );
 });
 
-test("a Dari hawala shares the saraf's exact two lines with neither contact's phone", () => {
-  const message = "2107 حواله نمبر\nسیلاب برای قمرالله مبلغ 28030/افغانی خوست";
+test("a Dari hawala omits missing fields, withholds contacts without settings and escapes print markup", () => {
+  const message = [
+    "2107 نمبر حواله",
+    "تاریخ: " + hawalaDate(input, "fa") + " شمسی",
+    "از طرف: سیلاب",
+    "برای: قمرالله",
+    "مبلغ 28030 /افغانی",
+    "از کابل",
+    "ولایت خوست",
+  ].join("\n");
   assert.equal(hawalaMessage(input), message);
   for (const app of ["whatsapp", "telegram"] as const) {
     const url = new URL(hawalaLink(input, app));
@@ -76,7 +89,7 @@ test("a Dari hawala shares the saraf's exact two lines with neither contact's ph
   assert.equal(input.sender.phone, "0700000000");
   assert.match(
     hawalaMessage({ ...input, amount_minor: 29, district: "متون" }),
-    /0\.29\/افغانی خوست، متون$/,
+    /0\.29 \/افغانی\nاز کابل\nولایت خوست \/ ولسوالی متون$/,
   );
   const printed = hawalaReceipt({
     ...input,
@@ -85,6 +98,127 @@ test("a Dari hawala shares the saraf's exact two lines with neither contact's ph
   });
   assert.doesNotMatch(printed, /<img|<script|000000/);
   assert.match(printed, /&lt;img src=x&gt;/);
+});
+
+test("the sample slip, printed copy and text link share the chosen calendar and public details", () => {
+  const settings = hawalaSettings({ revision: 0 }, "shamsi");
+  assert.equal(settings.format, "image");
+  assert.equal(settings.include_contacts, true);
+  const row = {
+    ...hawalaSample,
+    sender: {
+      ...hawalaSample.sender,
+      phone: "0701234567",
+      relationship_id: crypto.randomUUID(),
+      settlement: "ledger" as const,
+    },
+    recipient: { ...hawalaSample.recipient, phone: "0791234567" },
+  };
+  const branded = hawalaSettings(
+    {
+      ...settings,
+      format: "text",
+      company: "  صرافی نمونه  ",
+      phones: "0701111111 / 0702222222",
+      office: "کابل",
+      note: "اصل تذکره",
+    },
+    "miladi",
+  );
+  const text = hawalaMessage(row, branded);
+  assert.equal(
+    text,
+    [
+      "صرافی نمونه",
+      "1555 نمبر حواله",
+      "تاریخ: ۳۰ قوس ۱۴۰۵ شمسی",
+      "از طرف: احمد / نام پدر محمود / شماره 0701234567",
+      "برای: اجمل / نام پدر محمد / شماره 0791234567",
+      "مبلغ 15000 /افغانی",
+      "از خوست",
+      "ولایت کابل / ولسوالی چهار آسیا",
+      "آدرس تحویل: ستانکزی مارکیت، منزل ۱، دوکان نمبر ۲۵",
+      "تماس: 0701111111 / 0702222222",
+      "آدرس دفتر: کابل",
+      "اصل تذکره",
+    ].join("\n"),
+  );
+  for (const link of [hawalaLink, hawalaNativeLink]) {
+    for (const app of ["whatsapp", "telegram"] as const) {
+      const url = new URL(link(row, app, "recipient", branded));
+      assert.deepEqual(url.searchParams.getAll("text"), [text]);
+    }
+  }
+  assert.equal(hawalaChatLink(row), "https://wa.me/93791234567");
+  assert.equal(hawalaChatLink(row, "sender"), "https://wa.me/93701234567");
+  const published = hawalaSlip(row, branded);
+  assert.equal(published.displayAmount, "15,000");
+  assert.ok(!JSON.stringify(published).includes(row.sender.relationship_id));
+  assert.doesNotMatch(text, /ledger|settlement/);
+  assert.match(hawalaReceipt(row, branded), /محمود/);
+  const privateSettings = { ...branded, include_contacts: false };
+  for (const x of [
+    hawalaMessage(row, privateSettings),
+    hawalaReceipt(row, privateSettings),
+    JSON.stringify(hawalaSlip(row, privateSettings)),
+  ]) {
+    assert.doesNotMatch(x, /محمود|محمد|0701234567|0791234567/);
+    assert.match(x, /0702222222/);
+  }
+  assert.throws(() => hawalaSlip({ ...row, cancelled: true } as typeof row, branded));
+});
+
+test("calendar selection and address changes never change the business day, drawer or ledger", () => {
+  const original = {
+    ...record,
+    occurred_at_ms: new Date(2024, 2, 20, 16, 20).getTime(),
+    calendar: "shamsi" as const,
+  };
+  const changed = {
+    ...hawalaInputOf(original),
+    calendar: "miladi" as const,
+    address: "بازار مرکزی",
+  };
+  assert.equal(hawalaDate(original, "en"), "1 Hamal 1403");
+  assert.equal(hawalaDate(changed, "en"), "20 Mar 2024");
+  assert.match(
+    hawalaMessage(changed, hawalaSettings({ revision: 0 }, "shamsi")),
+    /۲۰ مارچ ۲۰۲۴ میلادی/,
+  );
+  assert.equal(hawalaRecord({ ...changed, revision: 3 }).address, changed.address);
+  assert.deepEqual(hawalaCashDeltas(original, changed), []);
+  assert.deepEqual(
+    hawalaChangePayloads(
+      original,
+      changed,
+      { action: "edit", id: crypto.randomUUID(), reason: "Deliver here", expected_revision: 1 },
+      () => crypto.randomUUID(),
+      Date.now(),
+    ),
+    [],
+  );
+  assert.throws(() => hawalaRecord({ ...record, calendar: "unknown" }));
+  assert.throws(() => hawalaRecord({ ...record, address: "A".repeat(241) }));
+  assert.throws(() => hawalaRecord({ ...record, address: "hide\nnew line" }));
+  assert.equal(filterHawalas([{ ...changed, revision: 2 }], "مرکزی", "", "all").length, 1);
+});
+
+test("receipt preferences reject unsupported calendars, external logos and unsafe text", () => {
+  const settings = hawalaSettings({ revision: 0 }, "miladi");
+  assert.equal(settings.calendar, "miladi");
+  for (const change of [
+    { calendar: "lunar" },
+    { format: "other" },
+    { note: "\u202e" },
+    { include_contacts: "no" },
+    { logo: "https://example.test/icon.png" },
+    { logo: "data:image/svg+xml;base64,Zm9v" },
+    { logo: "data:image/png;base64," + "a".repeat(180000) },
+    { company: "x".repeat(101) },
+  ]) {
+    assert.throws(() => hawalaSettings({ ...settings, ...change }, "shamsi"));
+  }
+  assert.throws(() => hawalaSettings({ revision: 1 }, "shamsi"));
 });
 
 test("WhatsApp recognizes local Afghan mobiles and explicit international numbers", () => {

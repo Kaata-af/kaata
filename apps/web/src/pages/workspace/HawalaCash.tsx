@@ -1,13 +1,19 @@
 import { useMemo, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
-import { hawalaCopy, hawalaSettlement } from "../../lib/mobile-domain";
+import {
+  hawalaCopy,
+  hawalaDate,
+  hawalaSettlement,
+  type HawalaCalendar,
+} from "../../lib/mobile-domain";
 import type { WebLedger } from "../../lib/web-ledger";
 import { localDateValue, money } from "./model";
 import { Empty, Notice } from "./WorkspaceUI";
 import { ReportLoading } from "./ReportControls";
 import { HawalaFilters } from "./HawalaFilters";
 import { useHawalaRows } from "./useHawalaRows";
+import { useHawalaSettings } from "./useHawalaSettings";
 import { allHawalas, daybookHawalaCash, type JournalFilters } from "./hawala-journal-model";
 import { transactionsCopy } from "./transactions-copy";
 import "./HawalaJournal.css";
@@ -32,9 +38,17 @@ export function HawalaCash({
   const dates = transactionsCopy[lang];
   const today = localDateValue();
   const { rows, error, reload } = useHawalaRows(ledger, online, refreshVersion, onDenied);
+  const { settings } = useHawalaSettings(ledger.vault_id, online, onDenied);
   const [filters, setFilters] = useState(allHawalas);
   const [limit, setLimit] = useState(pageSize);
-  const view = useMemo(() => daybookHawalaCash(rows ?? [], filters, today), [rows, filters, today]);
+  const effective = useMemo(
+    () => ({ ...filters, calendar: filters.calendar ?? settings.calendar }),
+    [filters, settings.calendar],
+  );
+  const view = useMemo(
+    () => daybookHawalaCash(rows ?? [], effective, today),
+    [rows, effective, today],
+  );
   function update(changes: Partial<JournalFilters>) {
     setFilters((old) => ({ ...old, ...changes }));
     setLimit(pageSize);
@@ -59,7 +73,7 @@ export function HawalaCash({
     <>
       <HawalaFilters
         cashbook
-        filters={filters}
+        filters={effective}
         currencies={view.currencies}
         today={today}
         update={update}
@@ -77,7 +91,13 @@ export function HawalaCash({
         </div>
       ) : (
         <div className="report-list daybook-cash">
-          <HawalaCashRows view={view} limit={limit} onOpen={onOpen} />
+          <HawalaCashRows
+            view={view}
+            limit={limit}
+            onOpen={onOpen}
+            calendar={filters.calendar}
+            fallback={settings.calendar}
+          />
           {limit < view.movements.length && (
             <button
               type="button"
@@ -95,10 +115,14 @@ export function HawalaCash({
 
 export function HawalaCashRows({
   view,
+  calendar,
+  fallback,
   limit,
   onOpen,
 }: {
   view: ReturnType<typeof daybookHawalaCash>;
+  calendar?: HawalaCalendar;
+  fallback?: HawalaCalendar;
   limit: number;
   onOpen?: (id: string) => void;
 }) {
@@ -157,7 +181,14 @@ export function HawalaCashRows({
                   <bdi dir="ltr">#{row.number}</bdi>
                 )}
                 <small>
-                  <bdi dir="ltr">{localDateValue(row.occurred_at_ms)}</bdi> · {t[row.direction]}
+                  <bdi>
+                    {hawalaDate(
+                      { occurred_at_ms: row.occurred_at_ms, calendar: calendar ?? row.calendar },
+                      lang,
+                      fallback,
+                    )}
+                  </bdi>{" "}
+                  · {t[row.direction]}
                 </small>
               </td>
               <td>

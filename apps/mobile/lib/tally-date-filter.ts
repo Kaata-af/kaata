@@ -1,5 +1,4 @@
-import type { LocaleCode } from "./i18n";
-import type { Calendar } from "./calendar";
+import type { DateLocale as LocaleCode, Calendar } from "./jalali";
 import { faDigits, formatSettlementDate, toJalali, toQamari } from "./jalali";
 
 /** Local business dates, [start,end). Never mutate ledger times or totals. */

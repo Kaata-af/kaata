@@ -2,20 +2,30 @@ import { useEffect, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
   hawalaCopy,
+  hawalaDate,
   hawalaEffect,
   hawalaRecord,
   hawalaSettlement,
   transferCopy,
   type HawalaInput,
+  type HawalaCalendar,
   type HawalaHistoryRecord,
   type HawalaRecord,
 } from "../../lib/mobile-domain";
 import { WebApiError } from "../../lib/web-auth";
 import { readWebHawalaHistory } from "../../lib/web-ledger";
-import { localDateValue, localTimeValue, money } from "./model";
+import { localTimeValue, money } from "./model";
 import type { HawalaReview } from "./hawala-review";
 
-export function HawalaSummary({ row, cancelled }: { row: HawalaInput; cancelled?: boolean }) {
+export function HawalaSummary({
+  row,
+  cancelled,
+  calendar,
+}: {
+  row: HawalaInput;
+  cancelled?: boolean;
+  calendar?: HawalaCalendar;
+}) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
   return (
@@ -24,7 +34,10 @@ export function HawalaSummary({ row, cancelled }: { row: HawalaInput; cancelled?
         <strong>
           <bdi>#{row.number}</bdi> · {t[row.direction]}
         </strong>
-        <bdi dir="ltr">{localDateValue(row.occurred_at_ms)}</bdi>
+        <bdi>
+          {hawalaDate(row, lang, calendar)} ·{" "}
+          {t[row.calendar ?? calendar ?? (lang === "en" ? "miladi" : "shamsi")]}
+        </bdi>
       </div>
       <div>
         <bdi>{[row.origin, row.destination, row.district].filter(Boolean).join(" · ")}</bdi>
@@ -32,6 +45,11 @@ export function HawalaSummary({ row, cancelled }: { row: HawalaInput; cancelled?
           {money(BigInt(row.amount_minor))} {row.currency}
         </strong>
       </div>
+      {row.address && (
+        <div>
+          <small>{t.address}</small> <bdi>{row.address}</bdi>
+        </div>
+      )}
       {(["sender", "recipient"] as const).map((side) => {
         const party = row[side];
         const method = hawalaSettlement(party);
@@ -65,7 +83,13 @@ export function HawalaSummary({ row, cancelled }: { row: HawalaInput; cancelled?
   );
 }
 
-export function HawalaImpacts({ review }: { review: HawalaReview }) {
+export function HawalaImpacts({
+  review,
+  calendar,
+}: {
+  review: HawalaReview;
+  calendar?: HawalaCalendar;
+}) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
   const { accounts, cash } = review;
@@ -107,7 +131,14 @@ export function HawalaImpacts({ review }: { review: HawalaReview }) {
       {!!cash.length && <strong>{t.cashChanges}</strong>}
       {cash.map(({ date, cash_in, cash_out, currency }) => (
         <div key={date + currency}>
-          <bdi dir="ltr">{date}</bdi>
+          <bdi>
+            {date &&
+              hawalaDate(
+                { occurred_at_ms: new Date(date + "T12:00:00").getTime() },
+                lang,
+                calendar,
+              )}
+          </bdi>
           {[
             { label: t.cashIn, amount: cash_in },
             { label: t.cashOut, amount: cash_out },
@@ -133,11 +164,13 @@ export function HawalaImpacts({ review }: { review: HawalaReview }) {
 export function HawalaVersions({
   vault,
   row,
+  calendar,
   onDenied,
   onLatest,
 }: {
   vault: string;
   row: HawalaRecord;
+  calendar?: HawalaCalendar;
   onDenied?: () => void;
   onLatest?: (row: HawalaRecord) => void;
 }) {
@@ -193,8 +226,13 @@ export function HawalaVersions({
                   ? t.edited
                   : t.created}
             </strong>
-            <bdi dir="ltr">
-              {localDateValue(version.recorded_at_ms)} · {localTimeValue(version.recorded_at_ms)}
+            <bdi>
+              {hawalaDate(
+                { occurred_at_ms: version.recorded_at_ms, calendar: version.calendar },
+                lang,
+                calendar,
+              )}{" "}
+              · <bdi dir="ltr">{localTimeValue(version.recorded_at_ms)}</bdi>
             </bdi>
           </div>
           {version.actor && (
@@ -207,7 +245,7 @@ export function HawalaVersions({
               {t.reason} · <bdi>{version.reason}</bdi>
             </p>
           )}
-          <HawalaSummary row={version} cancelled={version.cancelled} />
+          <HawalaSummary row={version} cancelled={version.cancelled} calendar={calendar} />
         </li>
       ))}
     </ol>
