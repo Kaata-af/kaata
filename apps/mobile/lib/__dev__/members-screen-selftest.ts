@@ -973,7 +973,7 @@ export async function runMembersScreenSelftest() {
   const memberSheet = () => nodes(tree).find((node) => node.type === "BottomSheet")!;
   const permissionSheet = () => nodes(tree).find((node) => node.type === "OptionSheet")!;
   const accessAction = () =>
-    memberSheet().props.actions.find((a: any) => a.label === "Cash, bills and income & expenses");
+    memberSheet().props.actions.find((a: any) => a.label === "Daybook access");
   const inventoryAction = () =>
     memberSheet().props.actions.find((a: any) => a.label === "Inventory access");
   assert.equal(accessAction(), undefined, "managers cannot grant access");
@@ -1024,6 +1024,7 @@ export async function runMembersScreenSelftest() {
     accessAction().onPress();
     await flush();
     assert.equal(accessSheet().props.selected, selected);
+    assert.match(accessSheet().props.description, /hawalas/);
     accessSheet().props.onSelect(save);
     await flush();
   }

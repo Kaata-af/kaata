@@ -76,7 +76,17 @@ test("a limited book has just the ledger and no tool launchers", () => {
     "active",
   );
   assert.match(html, /Ledger/);
-  assert.doesNotMatch(html, /Inventory|Dashboard|Income &amp; expenses|Hawala|Transfer|Book tools/);
+  assert.doesNotMatch(html, /Inventory|Dashboard|Daybook|Hawala|Transfer|Book tools/);
+});
+
+test("Daybook is the second section in all three languages and keeps the transactions URL", () => {
+  const titles = { en: "Daybook", fa: "روزنامچه", ps: "ورځنی دفتر" };
+  for (const lang of ["en", "fa", "ps"] as const) {
+    const { links } = navigationItems(lang, full, {});
+    assert.equal(links[1].label, titles[lang]);
+    assert.equal(links[1].to, "/app/transactions");
+    assert.ok(links.some((link) => link.id === "hawala"));
+  }
 });
 
 test("free transaction readers can open the hawala journal without an upgrade", () => {
@@ -96,7 +106,7 @@ test("a free seat with inventory visibility opens the real section", () => {
 test("only an upgradeable inventory seat gets a labeled billing link", () => {
   const html = render("ledger", { ...full, inventory: "upgrade" }, "free");
   const nav = html.split("</nav>")[0];
-  assert.match(nav, /Income &amp; expenses/);
+  assert.match(nav, /Daybook/);
   assert.match(nav, /href="\/app\/subscription".*Inventory.*Kaata Gold/);
   assert.match(nav, /Dashboard/);
   assert.doesNotMatch(nav, /Transfer/);

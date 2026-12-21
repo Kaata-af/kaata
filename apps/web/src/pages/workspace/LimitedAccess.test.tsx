@@ -169,9 +169,9 @@ test("only an active owner can set income and inventory access within each membe
   const html = render({ ...book, role: "owner" });
   assert.equal(html.match(/aria-label="Kaata Gold"/g)?.length, 1);
   assert.match(html, /aria-label="Kaata Gold"[^>]*>.*?<bdi[^>]*>Manager<\/bdi>/);
-  assert.match(html, /Income &amp; expenses · Manager" checked=""/);
-  assert.match(html, /Income &amp; expenses · Viewer"\/>/);
-  assert.doesNotMatch(html, /Income &amp; expenses · Owner/);
+  assert.match(html, /Daybook · Manager" checked=""/);
+  assert.match(html, /Daybook · Viewer"\/>/);
+  assert.doesNotMatch(html, /Daybook · Owner/);
   const viewer = /aria-label="Inventory access · Viewer"[^>]*>(.*?)<\/select>/.exec(html)?.[1];
   assert.match(viewer ?? "", /value="view" selected="">View only/);
   assert.doesNotMatch(viewer ?? "", /value="use"|value="manage"/);
@@ -179,12 +179,12 @@ test("only an active owner can set income and inventory access within each membe
   assert.match(manager ?? "", /value="legacy" disabled="" selected=""/);
   assert.match(manager ?? "", /value="manage"/);
   for (const role of ["manager", "editor", "clerk", "viewer"] as const) {
-    assert.doesNotMatch(render({ ...book, role }), /Income &amp; expenses/);
+    assert.doesNotMatch(render({ ...book, role }), /Daybook/);
     assert.doesNotMatch(render({ ...book, role }), /Inventory access ·/);
   }
   assert.doesNotMatch(
     render({ ...book, role: "owner", archived_at_ms: 100 }),
-    /Income &amp; expenses/,
+    /Daybook/,
   );
 });
 

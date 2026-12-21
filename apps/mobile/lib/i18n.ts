@@ -475,7 +475,7 @@ const en = {
   "guide.gettingStarted": "Getting started",
   "guide.navigation.title": "Tabs and notifications",
   "guide.navigation.body":
-    "Use the bottom bar to switch between Home, Cash book, Inventory and Dashboard. Some tabs depend on your access. Tap Profile at the bottom right for settings. Tap the bell at the top of Home for notifications.",
+    "Use the bottom bar to switch between Home, Daybook, Inventory and Dashboard. Some tabs depend on your access. Tap Profile at the bottom right for settings. Tap the bell at the top of Home for notifications.",
   "guide.add.title": "Add a customer",
   "guide.add.body":
     "On Home, tap “Search or add” at the bottom right. Choose a phone contact or tap “New customer” to enter a name. Tap the add button to open the account. You can add a phone number later.",
@@ -491,13 +491,13 @@ const en = {
   "guide.business": "Bills, cash, inventory and reports",
   "guide.bill.title": "Create a bill",
   "guide.bill.body":
-    "In Cash book, tap “New bill” at the bottom right. Enter items, prices and the amount paid. With Gold, “Add from inventory” deducts stock when you save. For a partial payment, use “Select account” to choose a private customer account. Tap “Save bill” to post the unpaid balance. You can then print or share the bill.",
+    "In Daybook, open “Bill book” and tap “New bill” at the bottom right. Enter items, prices and the amount paid. With Gold, “Add from inventory” deducts stock when you save. For a partial payment, use “Select account” to choose a private customer account. Tap “Save bill” to post the unpaid balance. You can then print or share the bill.",
   "guide.cash.title": "Count cash at the end of the day",
   "guide.cash.body":
-    "In Cash book, choose the day and currency. Tap “Set opening cash” to enter the starting amount. Use “Cash in” and “Cash out” during the day. Cash payments on bills already count. Tap “Count cash” and enter what’s in the drawer to see any difference. If Cash book is missing, ask the owner for “Income & expenses” access.",
+    "In Daybook, open “Cash book” and choose the day and currency. Tap “Set opening cash” to enter the starting amount. Use “Cash in” and “Cash out” during the day. Cash payments on bills already count. Tap “Count cash” and enter what’s in the drawer to see any difference. If Daybook is missing, ask the owner for access.",
   "guide.inventory.title": "Explore inventory and add products",
   "guide.inventory.body":
-    "Explore “Sample inventory” for free. Tap the stock value to see what’s on hand at cost. With Kaata Gold and edit access, tap “Add product” and enter a name, unit and opening stock. You can scan a barcode for the product code. With cash book access, open a product to buy or sell it. Choose “New bill” for a customer sale or partial payment.",
+    "Explore “Sample inventory” for free. Tap the stock value to see what’s on hand at cost. With Kaata Gold and edit access, tap “Add product” and enter a name, unit and opening stock. You can scan a barcode for the product code. With Daybook access, open a product to buy or sell it. Choose “New bill” for a customer sale or partial payment.",
   "guide.dashboard.title": "Read the dashboard",
   "guide.dashboard.body":
     "Open Dashboard and choose a currency and time period to compare sales and costs. Customer balances show what’s owed today. Reports for a single Kaata are free. With Kaata Gold, select “All Kaatas” to see combined totals.",
@@ -1289,7 +1289,7 @@ const en = {
     "This relabels how amounts are shown. It does not convert existing entries.",
   "settings.currency.changed": "Currency updated.",
   "home.title": "Kaata.",
-  "books.title": "Books",
+  "books.title": "Daybook",
   "home.exit.hint": "Press back again to exit.",
   "entry.amount.labelTemplate": "Amount ({code})",
 
@@ -3478,7 +3478,7 @@ const fa: Partial<Record<Key, string>> = {
   "guide.gettingStarted": "شروع کار",
   "guide.navigation.title": "بخش‌های کاتا و اعلان‌ها",
   "guide.navigation.body":
-    "از نوار پایین صفحه بین «خانه»، «دفتر نقدی»، «موجودی» و «داشبورد» جابه‌جا شوید. نمایش بعضی بخش‌ها به دسترسی شما بستگی دارد. برای تنظیمات روی «پروفایل» در نوار پایین و برای دیدن اعلان‌ها روی زنگ بالای صفحهٔ خانه بزنید.",
+    "از نوار پایین صفحه بین «خانه»، «روزنامچه»، «موجودی» و «داشبورد» جابه‌جا شوید. نمایش بعضی بخش‌ها به دسترسی شما بستگی دارد. برای تنظیمات روی «پروفایل» در نوار پایین و برای دیدن اعلان‌ها روی زنگ بالای صفحهٔ خانه بزنید.",
   "guide.add.title": "افزودن مشتری",
   "guide.add.body":
     "در پایین صفحهٔ خانه، سمت راست، روی «جستجو یا افزودن» بزنید. یک نفر را از مخاطبین تلفون انتخاب کنید یا «مشتری جدید» را بزنید، نامش را بنویسید و دکمهٔ افزودن را بزنید تا حسابش باز شود. شماره تلفون را بعداً هم می‌توانید اضافه کنید.",
@@ -3494,13 +3494,13 @@ const fa: Partial<Record<Key, string>> = {
   "guide.business": "بل‌ها، پول نقد، موجودی و گزارش‌ها",
   "guide.bill.title": "ساختن بل",
   "guide.bill.body":
-    "در «دفتر نقدی» روی «بل جدید» در پایین سمت راست بزنید. جنس‌ها، مقدار و قیمت را اضافه کنید و مبلغ پرداخت‌شده را بنویسید. با کاتا گولد، جنس‌هایی که از موجودی انتخاب می‌کنید هنگام ذخیره از موجودی کم می‌شوند. اگر مشتری بخشی از پول را می‌پردازد، با «انتخاب حساب» یک حساب شخصی و غیرمشترک را انتخاب کنید. با زدن «ذخیره بل»، کاتا باقی پول را در همان حساب ثبت می‌کند. می‌توانید بل را چاپ کنید یا به شکل PDF بفرستید.",
+    "در «روزنامچه»، «دفتر بل‌ها» را باز کنید و روی «بل جدید» در پایین سمت راست بزنید. جنس‌ها، مقدار و قیمت را اضافه کنید و مبلغ پرداخت‌شده را بنویسید. با کاتا گولد، جنس‌هایی که از موجودی انتخاب می‌کنید هنگام ذخیره از موجودی کم می‌شوند. اگر مشتری بخشی از پول را می‌پردازد، با «انتخاب حساب» یک حساب شخصی و غیرمشترک را انتخاب کنید. با زدن «ذخیره بل»، کاتا باقی پول را در همان حساب ثبت می‌کند. می‌توانید بل را چاپ کنید یا به شکل PDF بفرستید.",
   "guide.cash.title": "شمارش نقد در پایان روز",
   "guide.cash.body":
-    "در «دفتر نقدی» روز و واحد پول را انتخاب کنید. با «ثبت نقد اول روز» مبلغ آغاز روز را بنویسید. در جریان روز از «ورود نقد» و «خروج نقد» استفاده کنید. پول نقد بل‌ها خودکار حساب می‌شود. «شمارش نقد» را بزنید و پول صندوق را وارد کنید تا تفاوت را ببینید. اگر دفتر نقدی را نمی‌بینید، از مالک دسترسی به «دخل و خرچ» بخواهید.",
+    "در «روزنامچه»، «دفتر نقدی» را باز کنید و روز و واحد پول را انتخاب کنید. با «ثبت نقد اول روز» مبلغ آغاز روز را بنویسید. در جریان روز از «ورود نقد» و «خروج نقد» استفاده کنید. پول نقد بل‌ها خودکار حساب می‌شود. «شمارش نقد» را بزنید و پول صندوق را وارد کنید تا تفاوت را ببینید. اگر «روزنامچه» را نمی‌بینید، از مالک بخواهید به شما دسترسی بدهد.",
   "guide.inventory.title": "دیدن موجودی و افزودن جنس",
   "guide.inventory.body":
-    "«نمونهٔ موجودی» را رایگان ببینید. روی ارزش موجودی بزنید تا ارزش اجناس را به قیمت خرید ببینید. با کاتا گولد و اجازهٔ ویرایش، «افزودن جنس» را بزنید و نام، واحد و موجودی اولیه را وارد کنید. برای کُد جنس می‌توانید بارکُد را اسکن کنید. اگر به دفتر نقدی دسترسی دارید، جنس را برای ثبت خرید یا فروش باز کنید. برای فروش به مشتری یا پرداخت قسمی، بل جدید بسازید.",
+    "«نمونهٔ موجودی» را رایگان ببینید. روی ارزش موجودی بزنید تا ارزش اجناس را به قیمت خرید ببینید. با کاتا گولد و اجازهٔ ویرایش، «افزودن جنس» را بزنید و نام، واحد و موجودی اولیه را وارد کنید. برای کُد جنس می‌توانید بارکُد را اسکن کنید. اگر به «روزنامچه» دسترسی دارید، جنس را برای ثبت خرید یا فروش باز کنید. برای فروش به مشتری یا پرداخت قسمی، بل جدید بسازید.",
   "guide.dashboard.title": "دیدن گزارش‌های داشبورد",
   "guide.dashboard.body":
     "«داشبورد» را باز کنید و برای مقایسهٔ فروش و مصارف، واحد پول و دورهٔ زمانی را انتخاب کنید. بیلانس مشتریان حساب امروز را نشان می‌دهد. گزارش «این کاتا» رایگان است. با کاتا گولد «همهٔ کاتاها» را انتخاب کنید تا مجموع را ببینید.",
@@ -4308,7 +4308,7 @@ const fa: Partial<Record<Key, string>> = {
   "settings.currency.hint": "این فقط برچسب است. اعداد تغییر نمیکند.",
   "settings.currency.changed": "ارز تغییر کرد.",
   "home.title": "کاتا.",
-  "books.title": "دفترها",
+  "books.title": "روزنامچه",
   "home.exit.hint": "برای خروج دوباره برگشت را بزنید.",
   "entry.amount.labelTemplate": "مقدار ({code})",
 
@@ -6031,7 +6031,7 @@ const ps: Record<Key, string> = {
   "guide.gettingStarted": "پیل",
   "guide.navigation.title": "د کاټې برخې او خبرتیاوې",
   "guide.navigation.body":
-    "د پاڼې له لاندې پټې څخه «کور»، «د نغدو کتاب»، «توکي» او «ډشبورډ» ته تللی شئ. ځینې برخې ستاسو د لاسرسي له مخې ښکاري. د امستنو لپاره په لاندې پټه کې «پروفایل» او د خبرتیاوو لپاره د کور پاڼې په سر کې د زنګ نښه ووهئ.",
+    "د پاڼې له لاندې پټې څخه «کور»، «ورځنی دفتر»، «توکي» او «ډشبورډ» ته تللی شئ. ځینې برخې ستاسو د لاسرسي له مخې ښکاري. د امستنو لپاره په لاندې پټه کې «پروفایل» او د خبرتیاوو لپاره د کور پاڼې په سر کې د زنګ نښه ووهئ.",
   "guide.add.title": "پېرودونکی زیاتول",
   "guide.add.body":
     "د کور پاڼې په لاندې ښي اړخ کې «لټون یا زیاتول» ووهئ. د ټیلیفون له اړیکو یو کس وټاکئ یا «نوی پېرودونکی» ووهئ، نوم یې ولیکئ او د زیاتولو تڼۍ ووهئ چې حساب یې پرانیستل شي. د ټیلیفون شمېره وروسته هم زیاتولی شئ.",
@@ -6047,13 +6047,13 @@ const ps: Record<Key, string> = {
   "guide.business": "بېلونه، نغدې، توکي او راپورونه",
   "guide.bill.title": "بېل جوړول",
   "guide.bill.body":
-    "په «د نغدو کتاب» کې لاندې ښي اړخ ته «نوی بېل» ووهئ. توکي، مقدار او بیې ورزیاتې کړئ او ورکړل شوې پیسې ولیکئ. په کاټه ګولډ کې له زېرمې ټاکل شوي توکي د بېل د خوندي کولو پر وخت له زېرمې کمېږي. که پېرودونکی یوازې یوه برخه ورکوي، «حساب ټاکل» ووهئ او د پېرودونکي شخصي حساب وټاکئ. چې «بېل خوندي کول» ووهئ، پاتې پیسې یې په هماغه حساب کې ثبتېږي. بېل چاپولی شئ یا یې د PDF په بڼه لېږلی شئ.",
+    "«ورځنی دفتر» پرانیزئ او «د بېلونو کتاب» وټاکئ. لاندې ښي اړخ ته «نوی بېل» ووهئ. توکي، مقدار او بیې ورزیاتې کړئ او ورکړل شوې پیسې ولیکئ. په کاټه ګولډ کې له زېرمې ټاکل شوي توکي د بېل د خوندي کولو پر وخت له زېرمې کمېږي. که پېرودونکی یوازې یوه برخه ورکوي، «حساب ټاکل» ووهئ او د پېرودونکي شخصي حساب وټاکئ. چې «بېل خوندي کول» ووهئ، پاتې پیسې یې په هماغه حساب کې ثبتېږي. بېل چاپولی شئ یا یې د PDF په بڼه لېږلی شئ.",
   "guide.cash.title": "د ورځې په پای کې نغدې شمېرل",
   "guide.cash.body":
-    "په «د نغدو کتاب» کې ورځ او د پیسو ډول وټاکئ. «د پیل نغدې ثبت کړئ» ووهئ او د ورځې د پیل پیسې ولیکئ. د ورځې په اوږدو کې «نغدې راغلې» او «نغدې ووتلې» وکاروئ. د بېلونو نغدې په خپله حسابېږي. «نغدې وشمېرئ» ووهئ او د صندوق پیسې ولیکئ چې توپیر ووینئ. که د نغدو کتاب نه ښکاري، له خاوند څخه «عاید او لګښتونو» ته لاسرسی وغواړئ.",
+    "«ورځنی دفتر» پرانیزئ او «د نغدو کتاب» وټاکئ. بیا ورځ او د پیسو ډول وټاکئ. «د پیل نغدې ثبت کړئ» ووهئ او د ورځې د پیل پیسې ولیکئ. د ورځې په اوږدو کې «نغدې راغلې» او «نغدې ووتلې» وکاروئ. د بېلونو نغدې په خپله حسابېږي. «نغدې وشمېرئ» ووهئ او د صندوق پیسې ولیکئ چې توپیر ووینئ. که «ورځنی دفتر» نه ښکاري، له خاوند څخه د لاسرسي اجازه وغواړئ.",
   "guide.inventory.title": "د زېرمې کتل او د توکو زیاتول",
   "guide.inventory.body":
-    "«د زېرمې بېلګه» وړیا وګورئ. د زېرمې پر ارزښت ووهئ چې د توکو ارزښت د پېر په بیه وګورئ. له کاټه ګولډ او د سمون له اجازې سره «توکی زیاتول» ووهئ او نوم، واحد او لومړنۍ اندازه ولیکئ. د توکي د کوډ لپاره بارکوډ سکین کولای شئ. که د نغدو کتاب ته لاسرسی لرئ، د پېرود یا پلور ثبتولو لپاره توکی پرانیزئ. پېرېدونکي ته د پلور یا د یوې برخې د پیسو اخیستلو لپاره نوی بېل جوړ کړئ.",
+    "«د زېرمې بېلګه» وړیا وګورئ. د زېرمې پر ارزښت ووهئ چې د توکو ارزښت د پېر په بیه وګورئ. له کاټه ګولډ او د سمون له اجازې سره «توکی زیاتول» ووهئ او نوم، واحد او لومړنۍ اندازه ولیکئ. د توکي د کوډ لپاره بارکوډ سکین کولای شئ. که ورځني دفتر ته لاسرسی لرئ، د پېرود یا پلور ثبتولو لپاره توکی پرانیزئ. پېرېدونکي ته د پلور یا د یوې برخې د پیسو اخیستلو لپاره نوی بېل جوړ کړئ.",
   "guide.dashboard.title": "د ډشبورډ راپورونه کتل",
   "guide.dashboard.body":
     "«ډشبورډ» پرانیزئ او د پلور او لګښتونو د پرتله کولو لپاره د پیسو ډول او موده وټاکئ. د پېرودونکو حسابونه د نن ورځې پاتې پیسې ښيي. د «دا کاټه» راپور وړیا دی. له کاټه ګولډ سره «ټولې کاټې» وټاکئ چې ټولیز حساب ووینئ.",
@@ -6697,7 +6697,7 @@ const ps: Record<Key, string> = {
   "customers.noGroupResults": "په دې خوا کې د غوره شویو ډلو پېرودونکي نشته.",
   "home.fab.blockedArchived": "دا کاټه آرشیف شوې ده. بېرته یې را وګرځوئ یا بله وټاکئ.",
   "home.title": "کاتا.",
-  "books.title": "کتابونه",
+  "books.title": "ورځنی دفتر",
   "home.exit.hint": "د وتلو لپاره د بېرته تګ تڼۍ بیا ووهئ.",
   "home.loadFailed": "ستاسو د کاټې معلومات راوړل نه شول. ستاسو راکړې ورکړې خوندي دي؛ بیا هڅه وکړئ.",
   "home.refreshSignedOut": "د دې کاټې د همغږۍ لپاره بیا ننوځئ.",

@@ -25,7 +25,7 @@ const copy = {
     gold: "Kaata Gold",
     noMembers: "Member details are unavailable.",
     accessHint:
-      "Choose who can see income and expenses. Each member’s role still limits what they can change.",
+      "Daybook access includes cash, bills, income and expenses, and hawalas. Each member’s role determines what they can change.",
     accessFailed: "Couldn’t confirm this permission. Refresh and try again.",
     inventory: "Inventory access",
     inventoryHint:
@@ -76,7 +76,7 @@ const copy = {
       transfer_completed: "Ownership transferred",
       ownership_transferred: "Ownership transferred",
       credit_permission_changed: "Credit permission changed",
-      transaction_permission_changed: "Income and expenses access changed",
+      transaction_permission_changed: "Daybook access changed",
       inventory_access_changed: "Inventory access changed",
     },
   },
@@ -87,7 +87,7 @@ const copy = {
     members: "اعضا",
     gold: "کاتا گولد",
     noMembers: "جزئیات اعضا در دسترس نیست.",
-    accessHint: "انتخاب کنید چه کسی دخل و خرچ را ببیند. صلاحیت تغییرات به نقش هر عضو بستگی دارد.",
+    accessHint: "دسترسی به روزنامچه شامل دفتر نقدی، بل‌ها، دخل و خرچ و حواله‌ها است. صلاحیت تغییرات به نقش هر عضو بستگی دارد.",
     accessFailed: "تغییر دسترسی تأیید نشد. صفحه را تازه کنید و دوباره کوشش کنید.",
     inventory: "دسترسی به موجودی",
     inventoryHint:
@@ -138,7 +138,7 @@ const copy = {
       transfer_completed: "مالکیت منتقل شد",
       ownership_transferred: "مالکیت منتقل شد",
       credit_permission_changed: "اجازهٔ نسیه تغییر کرد",
-      transaction_permission_changed: "اجازهٔ دسترسی به دخل و خرچ تغییر کرد",
+      transaction_permission_changed: "دسترسی به روزنامچه تغییر کرد",
       inventory_access_changed: "دسترسی به موجودی تغییر کرد",
     },
   },
@@ -149,7 +149,7 @@ const copy = {
     members: "غړي",
     gold: "کاټه ګولډ",
     noMembers: "د غړو معلومات نشته.",
-    accessHint: "وټاکئ چې څوک عاید او لګښت لیدلی شي. د هر غړي رول د هغه د بدلونونو واک ټاکي.",
+    accessHint: "ورځني دفتر ته لاسرسی د نغدو، بېلونو، عاید، لګښتونو او حوالو د لیدلو اجازه ورکوي. د هر غړي رول د هغه د بدلونونو واک ټاکي.",
     accessFailed: "د لاسرسي بدلون تایید نه شو. پاڼه تازه کړئ او بیا هڅه وکړئ.",
     inventory: "زېرمو ته لاسرسی",
     inventoryHint:
@@ -200,7 +200,7 @@ const copy = {
       transfer_completed: "مالکیت ولېږدول شو",
       ownership_transferred: "مالکیت ولېږدول شو",
       credit_permission_changed: "د پور اجازه بدله شوه",
-      transaction_permission_changed: "د عاید او لګښتونو لاسرسی بدل شو",
+      transaction_permission_changed: "ورځني دفتر ته لاسرسی بدل شو",
       inventory_access_changed: "زېرمو ته لاسرسی بدل شو",
     },
   },

@@ -25,7 +25,7 @@ import { SHEET_BLUR_METHOD } from "../lib/blur";
 import { colors } from "../lib/colors";
 import { rowDir, useIsRTL } from "../lib/direction";
 import { fonts, monoLineHeight } from "../lib/fonts";
-import { getLocale } from "../lib/i18n";
+import { getLocale, tIn } from "../lib/i18n";
 import { inventoryHomeCopy } from "../lib/inventory-copy";
 import { usePrimary } from "../lib/primary-theme";
 import { proCopy } from "../lib/pro-copy";
@@ -42,7 +42,7 @@ export const homeTabCopy = {
   en: {
     home: "Home",
     search: "Search",
-    transactions: "Cash book",
+    transactions: tIn("en", "books.title"),
     inventory: inventoryHomeCopy.en.title,
     dashboard: "Dashboard",
     profile: "Profile",
@@ -51,7 +51,7 @@ export const homeTabCopy = {
   fa: {
     home: "خانه",
     search: "جستجو",
-    transactions: "دفتر نقدی",
+    transactions: tIn("fa", "books.title"),
     inventory: inventoryHomeCopy.fa.title,
     dashboard: "داشبورد",
     profile: "پروفایل",
@@ -60,7 +60,7 @@ export const homeTabCopy = {
   ps: {
     home: "کور",
     search: "لټون",
-    transactions: "د نغدو کتاب",
+    transactions: tIn("ps", "books.title"),
     inventory: inventoryHomeCopy.ps.title,
     dashboard: "ډشبورډ",
     profile: "پروفایل",

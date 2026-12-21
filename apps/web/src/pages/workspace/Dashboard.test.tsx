@@ -189,7 +189,7 @@ test("free dashboard shows working single-Kaata charts and only links to Gold fo
   assert.match(free, /123\.45/);
   assert.match(free, /href="\/app\/subscription".*All my Kaatas/);
   assert.match(free, /Private tallies/);
-  assert.doesNotMatch(free, /Market|Income &amp; expenses/);
+  assert.doesNotMatch(free, /Market|Income &amp; expenses|Daybook/);
   assert.match(free, /aria-label="Currency"/);
   const single = render(false, ["AFN"]);
   assert.match(single.replace(/<[^>]*>/g, ""), /123\.45 AFN/);

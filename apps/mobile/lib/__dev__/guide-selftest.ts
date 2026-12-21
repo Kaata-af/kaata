@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { billBookCopy } from "../bill-book-copy";
+import { cashCopy } from "../cash-copy";
 import type { LocaleCode } from "../i18n";
 import { inventoryCopy, inventoryHomeCopy, inventoryPreviewCopy } from "../inventory-copy";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
@@ -95,6 +96,12 @@ async function exerciseGuide(locale: LocaleCode) {
   }
   assert.ok(label("guide.search.body").includes(quotedButton));
   assert.ok(label("guide.navigation.body").includes(inventoryHomeCopy[locale].title));
+  const daybook = label("books.title");
+  for (const section of ["navigation", "bill", "cash"] as const) {
+    assert.ok(label(`guide.${section}.body`).includes(daybook));
+  }
+  assert.ok(label("guide.cash.body").includes(cashCopy[locale].title));
+  assert.ok(label("guide.bill.body").includes(billBookCopy[locale].title));
   const inventoryHelp = label("guide.inventory.body");
   assert.ok(inventoryHelp.includes(inventoryPreviewCopy[locale].preview));
   assert.ok(inventoryHelp.includes(inventoryCopy[locale].create));

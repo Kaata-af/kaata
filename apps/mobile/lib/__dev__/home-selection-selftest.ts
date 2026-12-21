@@ -346,7 +346,7 @@ const mocks: Record<string, any> = {
       en: {
         home: "Home",
         search: "Search",
-        transactions: "Cash book",
+        transactions: "Daybook",
         inventory: "Inventory",
         notifications: "Notifications",
         dashboard: "Dashboard",

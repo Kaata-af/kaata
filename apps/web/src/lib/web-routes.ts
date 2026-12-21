@@ -9,9 +9,9 @@ export const WEB_ROUTES = {
 // any pending edits stay in the mounted workspace.
 export const WORKSPACE_PATHS = {
   ledger: WEB_ROUTES.workspace,
-  dashboard: "/app/dashboard",
   transactions: "/app/transactions",
   hawala: "/app/hawala",
+  dashboard: "/app/dashboard",
   inventory: "/app/inventory",
 } as const;
 export type WorkspaceSection = keyof typeof WORKSPACE_PATHS;

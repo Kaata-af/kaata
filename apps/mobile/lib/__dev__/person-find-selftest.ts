@@ -876,7 +876,7 @@ const homeModule = compile("../../app/index", {
     homeTabCopy: {
       en: {
         search: "Search",
-        transactions: "Cash book",
+        transactions: "Daybook",
         dashboard: "Dashboard",
         inventory: "Inventory",
         profile: "Profile",
@@ -884,7 +884,7 @@ const homeModule = compile("../../app/index", {
       },
       fa: {
         search: "جستجو",
-        transactions: "دفتر نقدی",
+        transactions: "روزنامچه",
         dashboard: "داشبورد",
         inventory: "موجودی",
         profile: "پروفایل",

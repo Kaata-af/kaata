@@ -1,10 +1,10 @@
 import type { Lang } from "../../lib/i18n";
 
 const en = {
-  title: "Income & expenses",
+  title: "Daybook",
   add: "Add transaction",
   edit: "Edit transaction",
-  hint: "Track sales and costs here. Customer balances stay separate.",
+  hint: "Record sales, purchases, other income and expenses. Customer balances stay separate.",
   sale: "Sale",
   income: "Other income",
   purchase: "Purchase",
@@ -47,10 +47,10 @@ type Copy = Record<keyof typeof en, string>;
 export const transactionsCopy: Record<Lang, Copy> = {
   en,
   fa: {
-    title: "دخل و خرچ",
+    title: "روزنامچه",
     add: "افزودن معامله",
     edit: "ویرایش معامله",
-    hint: "فروش و مصارف را اینجا ثبت کنید. بیلانس مشتریان جدا می‌ماند.",
+    hint: "خرید، فروش و سایر دخل و خرچ را اینجا ثبت کنید. بیلانس مشتریان جدا می‌ماند.",
     sale: "فروش",
     income: "سایر درآمدها",
     purchase: "خرید",
@@ -88,10 +88,10 @@ export const transactionsCopy: Record<Lang, Copy> = {
     loading: "معاملات باز می‌شود…",
   },
   ps: {
-    title: "عاید او لګښتونه",
+    title: "ورځنی دفتر",
     add: "راکړه ورکړه زیاته کړئ",
     edit: "راکړه ورکړه سمه کړئ",
-    hint: "پلور او لګښتونه دلته ثبت کړئ. د پېرودونکو بیلانسونه جلا پاتې کېږي.",
+    hint: "پېرود، پلور، نور عاید او لګښتونه دلته ثبت کړئ. د پېرودونکو بیلانسونه جلا پاتې کېږي.",
     sale: "پلور",
     income: "نور عاید",
     purchase: "پېرود",

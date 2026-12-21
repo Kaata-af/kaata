@@ -3,12 +3,16 @@ import { SHEET_BLUR_METHOD } from "../blur";
 import { colors } from "../colors";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 
+const { tIn } = compileUI("../i18n", {
+  "expo-localization": { getLocales: () => [] },
+  "./db": {},
+});
 const tabs = ["home", "transactions", "inventory", "dashboard", "profile"] as const;
 type Tab = (typeof tabs)[number];
 const labels = {
-  en: ["Home", "Cash book", "Inventory · Kaata Gold", "Dashboard", "Profile"],
-  fa: ["خانه", "دفتر نقدی", "موجودی · کاتا گولد", "داشبورد", "پروفایل"],
-  ps: ["کور", "د نغدو کتاب", "توکي · کاټه ګولډ", "ډشبورډ", "پروفایل"],
+  en: ["Home", "Daybook", "Inventory · Kaata Gold", "Dashboard", "Profile"],
+  fa: ["خانه", "روزنامچه", "موجودی · کاتا گولد", "داشبورد", "پروفایل"],
+  ps: ["کور", "ورځنی دفتر", "توکي · کاټه ګولډ", "ډشبورډ", "پروفایل"],
 };
 const notificationLabels = { en: "Notifications", fa: "اعلان‌ها", ps: "خبرتیاوې" };
 const searchLabels = { en: "Search", fa: "جستجو", ps: "لټون" };
@@ -168,7 +172,7 @@ function fixture({
         rowDir: (r: boolean) => ({ flexDirection: r ? "row-reverse" : "row" }),
         useIsRTL: () => rtl,
       },
-      "../lib/i18n": { getLocale: () => locale },
+      "../lib/i18n": { getLocale: () => locale, tIn },
       "../lib/inventory-copy": require("../inventory-copy"),
       "../lib/pro-copy": compileUI("../pro-copy", { "./i18n": { getLocale: () => locale } }),
       "../lib/tokens": compileUI("../tokens", {
