@@ -22,7 +22,7 @@ This release deliberately excludes reminders, contact import, shared-account fin
 
 ## Hawala dates and sharing
 
-Open **Hawala → Slip settings** to choose Shamsi or Miladi and set your default sharing format. These choices and your business details follow your account for this kaata across web and mobile. New slips use your preferred calendar. You can switch calendars on a hawala without changing the selected day. Earlier records with no calendar use your preference.
+Open **Hawala → Hawala settings** to choose Shamsi or Miladi and set your default sharing format. These choices and your business details follow your account for this kaata across web and mobile. New slips use your preferred calendar. You can switch calendars on a hawala without changing the selected day. Earlier records with no calendar use your preference.
 
 Enter the delivery address separately from your office address. The slip shows the destination province, district and delivery instructions. Add a company name, logo, phone numbers, office address or footer note in settings if you want them on your slips. Preview the sample before saving. The logo appears on images. Both formats include fathers’ names and phone numbers when supplied unless you turn that option off. Review the preview before sharing. Private balances, settlement methods and correction notes stay out of the slip.
 
@@ -32,7 +32,11 @@ Enter the delivery address separately from your office address. The slip shows t
 
 ## Hawala commission on web
 
-Enter the amount and an optional flat commission in the same currency. **Deduct commission from amount** starts checked. With an amount of 15,000 AFN and a commission of 100 AFN, the two options work as follows.
+Choose **Hawala settings → How to enter amounts**. Kaata remembers the choice for your account in this kaata. You can switch at any time without rewriting existing records.
+
+With **Sender + recipient amounts**, enter the amount paid by the sender and the amount due to the recipient in the same currency. Kaata calculates the difference as commission. Equal amounts give zero commission. The recipient amount must be positive and cannot exceed the sender amount. For new transfers Kaata records the sender amount as the hawala amount and deducts the commission. Editing a slip originally charged separately preserves that treatment.
+
+The default **Amount + commission** mode lets you enter an amount and an optional flat commission. **Deduct commission from amount** starts checked. With an amount of 15,000 AFN and a commission of 100 AFN, the two options work as follows.
 
 | Deduct commission | Collect from sender | Pay recipient | Commission |
 | --- | ---: | ---: | ---: |
@@ -45,7 +49,7 @@ The slip and prefilled message show the recipient’s payout. The journal and it
 
 Open the linked hawala number to correct a commission. Changing the amount, currency or date updates the existing income. Waiving the commission or cancelling the hawala removes that income. The journal retains the history. Check for commissions you previously entered by hand to avoid counting them twice. Kaata leaves unlinked manual transactions untouched.
 
-**Daybook → Hawala cash** shows actual receipts and payouts. Its commission subtotal covers just the displayed hawalas, including mixed settlements. A fee already included in either side never creates an extra cash entry. Older phones can keep syncing account entries. Refresh an older browser tab if it encounters a commission it cannot display.
+**Daybook → Hawala cash** shows actual receipts, payouts and net cash. In the first example, if both sides settle in cash the drawer gains 100 AFN. The income row describes the same 100 AFN and creates no additional receipt. If both sides settle by ledger, cash stays unchanged and the fee still counts as income. Older phones can keep syncing account entries. Refresh an older browser tab if it encounters a commission it cannot display.
 
 ## Hawala settlement and corrections
 

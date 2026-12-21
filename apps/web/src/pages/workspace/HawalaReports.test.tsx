@@ -72,10 +72,11 @@ test("the journal and Daybook explain the commission method, principal and actua
           assert.ok(html.includes("1,234.50 AFN"));
           assert.ok(html.includes(payer === "recipient" ? "1,134 AFN" : "1,335 AFN"));
           assert.ok(html.includes("100.50 AFN"));
-          assert.ok(html.includes("hawala-commission-total"));
           assert.doesNotMatch(html, /78\.90|179\.40/);
         }
         assert.ok(journal.includes(t.cancelled));
+        assert.match(journal, /hawala-commission-total/);
+        assert.doesNotMatch(cash, /hawala-commission-total/);
         assert.ok(cash.includes(t.cashIn) && cash.includes(t.cashOut));
         assert.match(cash, /\+100\.50/);
         assert.doesNotMatch(cash, /0700123456|احمد|#111/);

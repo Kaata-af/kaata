@@ -21,6 +21,34 @@ const fields = [
   ["note", 140],
 ] as const;
 
+const amountEntry = {
+  en: {
+    label: "How to enter amounts",
+    commission: "Amount + commission",
+    sides: "Sender + recipient amounts",
+    commissionHint:
+      "Enter the amount and commission. Choose whether to deduct the fee or charge it separately.",
+    sidesHint:
+      "Kaata calculates the difference as commission. If the sender pays 15,100 and the recipient gets 15,000, the commission is 100.",
+  },
+  fa: {
+    label: "روش وارد کردن مبلغ",
+    commission: "مبلغ + کمیشن",
+    sides: "مبلغ فرستنده و گیرنده",
+    commissionHint: "مبلغ حواله و کمیشن را بنویسید. کمیشن را از مبلغ کم کنید یا جداگانه بگیرید.",
+    sidesHint:
+      "کاتا تفاوت دو مبلغ را کمیشن حساب می‌کند. اگر فرستنده ۱۵٬۱۰۰ بدهد و گیرنده ۱۵٬۰۰۰ بگیرد، کمیشن ۱۰۰ است.",
+  },
+  ps: {
+    label: "د مبلغ لیکلو طریقه",
+    commission: "مبلغ + کمېشن",
+    sides: "د لېږونکي او اخیستونکي مبلغونه",
+    commissionHint: "د حوالې مبلغ او کمېشن ولیکئ. کمېشن له مبلغ څخه کم کړئ یا یې جلا واخلئ.",
+    sidesHint:
+      "کاتا د دواړو مبلغونو توپیر د کمېشن په توګه حسابوي. که لېږونکی ۱۵٬۱۰۰ ورکړي او اخیستونکی ۱۵٬۰۰۰ واخلي، کمېشن ۱۰۰ دی.",
+  },
+};
+
 export function HawalaSettingsDialog({
   vault,
   initial,
@@ -42,6 +70,8 @@ export function HawalaSettingsDialog({
   const logoInput = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState(initial);
+  const entry = amountEntry[lang];
+  const mode = draft.amount_mode ?? "commission";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const preview = useMemo(() => {
@@ -129,6 +159,29 @@ export function HawalaSettingsDialog({
         </div>
         <div className="hawala-profile">
           <fieldset disabled={busy}>
+            <div className="hawala-amount-choice">
+              <span>{entry.label}</span>
+              <div
+                className="report-segments"
+                role="group"
+                aria-label={entry.label}
+                aria-describedby="hawala-amount-hint"
+              >
+                {(["commission", "sides"] as const).map((amount_mode) => (
+                  <button
+                    type="button"
+                    key={amount_mode}
+                    aria-pressed={mode === amount_mode}
+                    onClick={() => change({ amount_mode })}
+                  >
+                    {entry[amount_mode]}
+                  </button>
+                ))}
+              </div>
+              <small id="hawala-amount-hint" aria-live="polite">
+                {mode === "sides" ? entry.sidesHint : entry.commissionHint}
+              </small>
+            </div>
             <div className="hawala-calendar-choice">
               <span>{t.format}</span>
               <div className="report-segments" role="group" aria-label={t.format}>

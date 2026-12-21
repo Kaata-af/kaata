@@ -10,6 +10,17 @@
 .hawala-profile fieldset {
   gap: 12px;
 }
+.hawala-amount-choice {
+  padding-block-end: 12px;
+  border-block-end: 1px solid var(--workspace-line);
+}
+.hawala-amount-choice .report-segments button {
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: 6px;
+  white-space: normal;
+  line-height: 1.5;
+}
 .hawala-logo {
   display: flex;
   gap: 8px;
@@ -109,6 +120,7 @@
   max-height: 90vh;
   object-fit: contain;
 }
+.hawala-amount-choice,
 .hawala-calendar-choice,
 .hawala-date-field {
   display: grid;
@@ -172,6 +184,11 @@
   }
   .hawala-dialog .hawala-date-parts select {
     font-size: 16px;
+  }
+}
+@media (max-width: 420px) {
+  .hawala-amount-choice .report-segments {
+    flex-direction: column;
   }
 }
 @media print {

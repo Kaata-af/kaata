@@ -57,9 +57,11 @@ test("slip settings are scoped, revision checked and reloaded on conflict withou
     assert.equal(defaults.format, "image");
     assert.equal(defaults.calendar, "miladi");
     assert.equal(defaults.include_contacts, true);
+    assert.equal(defaults.amount_mode, "commission");
     const draft = {
       ...defaults,
       format: "text" as const,
+      amount_mode: "sides" as const,
       calendar: "shamsi" as const,
       company: "Exchange",
       include_contacts: false,
@@ -86,6 +88,12 @@ test("slip settings are scoped, revision checked and reloaded on conflict withou
       assert.match(call.headers.get("Authorization")!, /^Bearer /);
     }
     conflict = false;
+    saved = { ...draft, revision: 1, amount_mode: "commission" };
+    await assert.rejects(saveHawalaSettings(vault, draft, signal), { code: "invalid_response" });
+    saved = { ...draft, revision: 1, amount_mode: "bogus" };
+    await assert.rejects(requestHawalaSettings(vault, "shamsi", signal));
+    saved = { ...draft, revision: 1, amount_mode: undefined };
+    assert.equal((await requestHawalaSettings(vault, "shamsi", signal)).amount_mode, "commission");
     saved = draft;
     await assert.rejects(saveHawalaSettings(vault, draft, signal), { code: "invalid_response" });
     saved = { ...draft, revision: 1, logo: "https://invalid.example/logo.png" };

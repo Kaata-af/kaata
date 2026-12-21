@@ -5,6 +5,7 @@ import {
   hawalaCashDeltas,
   hawalaChangePayloads,
   hawalaDeltas,
+  hawalaEditDraft,
   hawalaHistoryRecord,
   hawalaInputOf,
   hawalaLink,
@@ -46,6 +47,73 @@ const change = {
   expected_revision: 1,
   reason: "Fee correction",
 };
+
+test("two entered amounts produce the same journal, payout and commission with no extra posting", () => {
+  const sides: HawalaDraft = {
+    ...draft,
+    amountMode: "sides",
+    senderAmount: "۱۵۰۰۰",
+    recipientAmount: "١٤٩٠٠",
+    amount: "",
+    commission: "222",
+  };
+  const row = makeHawala(sides, ["AFN"]);
+  assert.deepEqual(row, deducted);
+  assert.deepEqual(previewHawalaAmounts(sides), hawalaAmounts(row));
+  assert.deepEqual(hawalaPayloads(row, uuid, now), []);
+  assert.deepEqual(hawalaCashDeltas(null, row), [
+    { currency: "AFN", cash_in: 1500000, cash_out: 1490000 },
+  ]);
+  assert.equal(hawalaSlip(row).amount, "14900");
+  assert.equal(hawalaMessage(row), hawalaMessage(deducted));
+  const cents = makeHawala({ ...sides, senderAmount: "500٫30", recipientAmount: "500,29" }, [
+    "AFN",
+  ]);
+  assert.equal(cents.commission_minor, 1);
+  const free = { ...sides, recipientAmount: "15000" };
+  assert.equal(previewHawalaAmounts(free)?.commission, 0);
+  assert.deepEqual(makeHawala(free, ["AFN"]), makeHawala({ ...draft, commission: "" }, ["AFN"]));
+  for (const bad of [
+    { senderAmount: "" },
+    { recipientAmount: "" },
+    { senderAmount: "0" },
+    { recipientAmount: "-1" },
+    { recipientAmount: "0" },
+    { recipientAmount: "15000.01" },
+    { senderAmount: "15000.001" },
+    { senderAmount: "10000000000" },
+    { recipientAmount: "wrong" },
+  ])
+    assert.throws(() => makeHawala({ ...sides, ...bad }, ["AFN"]));
+});
+
+test("switching entry mode preserves old amounts and fee basis through corrections", () => {
+  for (const saved of [deducted, separate, makeHawala({ ...draft, commission: "0" }, ["AFN"])]) {
+    for (const mode of ["sides", "commission"] as const) {
+      const edit = hawalaEditDraft(saved, mode);
+      assert.deepEqual(makeHawala(edit, ["AFN"]), saved);
+    }
+  }
+  const credit = {
+    ...separate,
+    sender: { ...separate.sender, settlement: "ledger" as const },
+    recipient: { ...separate.recipient, settlement: "ledger" as const },
+  };
+  const edit = hawalaEditDraft(credit, "sides");
+  assert.equal(edit.senderAmount, "15100");
+  assert.equal(edit.recipientAmount, "15000");
+  const next = makeHawala({ ...edit, senderAmount: "15115.25" }, ["AFN"]);
+  assert.equal(next.commission_minor, 11525);
+  assert.equal(next.amount_minor, 1500000);
+  assert.equal(next.commission_payer, "sender");
+  const before = { ...credit, revision: 1 };
+  const postings = hawalaChangePayloads(before, next, change, uuid, now);
+  assert.deepEqual(
+    postings.map((p) => [p.relationship_id, p.type, p.amount_afn]),
+    [[credit.sender.relationship_id, "debt", 15.25]],
+  );
+  assert.deepEqual(hawalaCashDeltas(before, next), []);
+});
 
 test("deduct commission by default, preserving face value and cumulative commission", () => {
   assert.equal(deducted.amount_minor, 1500000);

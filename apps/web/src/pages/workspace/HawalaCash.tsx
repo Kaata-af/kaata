@@ -135,14 +135,13 @@ export function HawalaCashRows({
   const { lang, isRTL } = useI18n();
   const t = hawalaCopy[lang];
   const fee = hawalaCommissionCopy[lang];
-  const showCommission = view.totals.some((total) => total.commission > 0n);
   const dates = transactionsCopy[lang];
   const arrow = isRTL ? " ← " : " → ";
   return (
     <>
       <div className="daybook-cash-totals" aria-live="polite">
-        {view.totals.map(({ currency, cashIn, cashOut, commission }) => (
-          <div key={currency} className={showCommission ? "hawala-cash-with-fees" : undefined}>
+        {view.totals.map(({ currency, cashIn, cashOut }) => (
+          <div key={currency}>
             <strong dir="ltr">{currency}</strong>
             <span className="hawala-received">
               <ArrowDownLeft />
@@ -152,13 +151,8 @@ export function HawalaCashRows({
               <ArrowUpRight />
               {t.cashOut} <bdi dir="ltr">{money(cashOut)}</bdi>
             </span>
-            {showCommission && (
-              <span className="hawala-commission-total">
-                {fee.commission} <bdi dir="ltr">{money(commission)}</bdi>
-              </span>
-            )}
             <span>
-              {dates.net}{" "}
+              {dates.netCash}{" "}
               <bdi dir="ltr">
                 {cashIn < cashOut ? "−" : cashIn > cashOut ? "+" : ""}
                 {money(cashIn - cashOut)}

@@ -5,6 +5,7 @@ import { useI18n } from "../../lib/i18n";
 import {
   hawalaCommissionCopy,
   hawalaCopy,
+  hawalaEditDraft,
   hawalaEffect,
   hawalaInputOf,
   type HawalaSettings,
@@ -376,6 +377,7 @@ export function HawalaDialog({
     destination: initialRoute?.destination ?? "",
     district: "",
     amount: "",
+    amountMode: settings?.amount_mode ?? "commission",
     sender: { name: "", phone: "", settlement: "cash" },
     recipient: { name: "", phone: "", settlement: "cash" },
   }));
@@ -383,6 +385,8 @@ export function HawalaDialog({
   const [date, setDate] = useState(() => localDateValue(draft.occurred_at_ms));
   const calendar = draft.calendar ?? settings?.calendar ?? (lang === "en" ? "miladi" : "shamsi");
   const fee = hawalaCommissionCopy[lang];
+  const bySides = draft.amountMode === "sides";
+  const amountError = bySides ? fee.invalidSides : fee.invalid;
   let split: ReturnType<typeof previewHawalaAmounts> = null;
   let invalidFee = false;
   try {
@@ -431,13 +435,9 @@ export function HawalaDialog({
   function startCorrection(action: HawalaChange["action"]) {
     if (!saved || saved.cancelled || !canWrite || !(action === "edit" ? canEdit : canCancel))
       return;
-    const { amount_minor, commission_minor, commission_payer, ...original } = hawalaInputOf(saved);
     setDraft({
-      ...original,
+      ...hawalaEditDraft(saved, settings?.amount_mode ?? draft.amountMode ?? "commission"),
       occurred_at_ms: Date.now(),
-      amount: money(BigInt(amount_minor)).replaceAll(",", ""),
-      commission: commission_minor ? money(BigInt(commission_minor)).replaceAll(",", "") : "",
-      deductCommission: commission_payer !== "sender",
     });
     setDate(localDateValue(saved.occurred_at_ms));
     setReason("");
@@ -492,7 +492,12 @@ export function HawalaDialog({
         return setError(t.reasonRequired);
       }
       try {
-        if (!cancelling && invalidFee) return setError(fee.invalid);
+        if (!cancelling && invalidFee) {
+          dialog.current
+            ?.querySelector<HTMLInputElement>('.hawala-basics input[aria-invalid="true"]')
+            ?.focus();
+          return;
+        }
         const previous = correction?.previous ?? null;
         const input =
           cancelling && previous
@@ -758,18 +763,36 @@ export function HawalaDialog({
                 today={localDateValue()}
                 onChange={setDate}
               />
-              <label>
-                {t.amount}
-                <input
-                  required
-                  dir="ltr"
-                  placeholder="0.00"
-                  inputMode="decimal"
-                  maxLength={24}
-                  value={draft.amount}
-                  onChange={(e) => change({ amount: e.target.value })}
-                />
-              </label>
+              {bySides ? (
+                (["senderAmount", "recipientAmount"] as const).map((key) => (
+                  <label key={key}>
+                    {fee[key]}
+                    <input
+                      required
+                      dir="ltr"
+                      placeholder="0.00"
+                      inputMode="decimal"
+                      maxLength={24}
+                      aria-invalid={invalidFee}
+                      value={draft[key] ?? ""}
+                      onChange={(e) => change({ [key]: e.target.value })}
+                    />
+                  </label>
+                ))
+              ) : (
+                <label>
+                  {t.amount}
+                  <input
+                    required
+                    dir="ltr"
+                    placeholder="0.00"
+                    inputMode="decimal"
+                    maxLength={24}
+                    value={draft.amount}
+                    onChange={(e) => change({ amount: e.target.value })}
+                  />
+                </label>
+              )}
               <label>
                 {t.currency}
                 <SelectField
@@ -779,32 +802,44 @@ export function HawalaDialog({
                   onValueChange={(currency) => change({ currency })}
                 />
               </label>
-              <label>
-                {fee.commission} · {draft.currency}
-                <input
-                  dir="ltr"
-                  placeholder="0.00"
-                  inputMode="decimal"
-                  maxLength={24}
-                  aria-invalid={invalidFee}
-                  value={draft.commission ?? ""}
-                  onChange={(e) => change({ commission: e.target.value })}
-                />
-              </label>
-              <label className="hawala-deduct">
-                <input
-                  type="checkbox"
-                  checked={draft.deductCommission ?? true}
-                  onChange={(event) => change({ deductCommission: event.target.checked })}
-                />
-                {fee.deduct}
-              </label>
+              {bySides ? (
+                <div className="hawala-auto-fee">
+                  <span>{fee.automatic}</span>
+                  <output dir="ltr" aria-label={fee.automatic} aria-live="polite">
+                    {split ? money(BigInt(split.commission)) + " " + draft.currency : "—"}
+                  </output>
+                </div>
+              ) : (
+                <>
+                  <label>
+                    {fee.commission} · {draft.currency}
+                    <input
+                      dir="ltr"
+                      placeholder="0.00"
+                      inputMode="decimal"
+                      maxLength={24}
+                      aria-invalid={invalidFee}
+                      value={draft.commission ?? ""}
+                      onChange={(e) => change({ commission: e.target.value })}
+                    />
+                  </label>
+                  <label className="hawala-deduct">
+                    <input
+                      type="checkbox"
+                      checked={draft.deductCommission ?? true}
+                      onChange={(event) => change({ deductCommission: event.target.checked })}
+                    />
+                    {fee.deduct}
+                  </label>
+                </>
+              )}
               {invalidFee && (
                 <small className="hawala-fee-error" role="alert">
-                  {fee.invalid}
+                  {amountError}
                 </small>
               )}
-              {split && (
+              {bySides && split && <small className="hawala-payout-hint">{fee.slip}</small>}
+              {!bySides && split && (
                 <div className="hawala-split" aria-live="polite">
                   {sides.map((side) => (
                     <div key={side}>

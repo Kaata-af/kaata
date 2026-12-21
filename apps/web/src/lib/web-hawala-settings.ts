@@ -30,8 +30,12 @@ export async function requestHawalaSettings(
   if (signal.aborted || !isSameWebSession(getWebSession(), session))
     throw new DOMException("Session changed", "AbortError");
   const result = hawalaSettings(raw, fallback);
-  if (update && result.revision <= update.revision)
-    throw new WebApiError("Unconfirmed slip settings.", 502, "invalid_response");
+  if (
+    update &&
+    (result.revision <= update.revision ||
+      result.amount_mode !== (update.amount_mode ?? "commission"))
+  )
+    throw new WebApiError("Unconfirmed hawala settings.", 502, "invalid_response");
   return result;
 }
 

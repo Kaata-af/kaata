@@ -1,4 +1,5 @@
 import * as base from "../../../mobile/lib/hawala-model";
+import { hawalaCopy as sharedCopy } from "../../../mobile/lib/hawala-copy";
 import {
   MAX_ENTRY_AMOUNT,
   fromMinorUnits,
@@ -14,15 +15,57 @@ export * from "../../../mobile/lib/hawala-model";
 export const HAWALA_JOURNAL_VERSION = "5";
 type Side = "sender" | "recipient";
 type Commission = { commission_minor?: number; commission_payer?: Side };
-export type HawalaDraft = base.HawalaDraft & { commission?: string; deductCommission?: boolean };
+export type HawalaAmountMode = "commission" | "sides";
+export type HawalaSettings = base.HawalaSettings & { amount_mode?: HawalaAmountMode };
+export type HawalaDraft = base.HawalaDraft & {
+  commission?: string;
+  deductCommission?: boolean;
+  amountMode?: HawalaAmountMode;
+  senderAmount?: string;
+  recipientAmount?: string;
+};
 export type HawalaInput = base.HawalaInput & Commission;
 export type HawalaRecord = base.HawalaRecord & Commission;
 export type HawalaHistoryRecord = base.HawalaHistoryRecord & Commission;
 const maxMinor = toMinorUnits(MAX_ENTRY_AMOUNT);
 
+export const hawalaCopy = {
+  en: {
+    ...sharedCopy.en,
+    settings: "Hawala settings",
+    settingsSaved: "Hawala settings saved.",
+    settingsFailed: "Couldn’t load or save hawala settings. Check your connection and try again.",
+  },
+  fa: {
+    ...sharedCopy.fa,
+    settings: "تنظیمات حواله",
+    settingsSaved: "تنظیمات حواله ذخیره شد.",
+    settingsFailed: "تنظیمات حواله در دسترس نیست. انترنت را بررسی و دوباره تلاش کنید.",
+  },
+  ps: {
+    ...sharedCopy.ps,
+    settings: "د حوالې امستنې",
+    settingsSaved: "د حوالې امستنې خوندي شوې.",
+    settingsFailed: "د حوالې امستنې نه دي چمتو. انټرنېټ وګورئ او بیا هڅه وکړئ.",
+  },
+};
+
+export function hawalaSettings(raw: unknown, fallback: base.HawalaCalendar): HawalaSettings {
+  const settings = base.hawalaSettings(raw, fallback);
+  const mode = (raw as HawalaSettings).amount_mode;
+  if (mode !== undefined && mode !== "commission" && mode !== "sides")
+    throw new Error("Invalid hawala amount mode");
+  return { ...settings, amount_mode: mode ?? "commission" };
+}
+
 export const hawalaCommissionCopy = {
   en: {
     commission: "Commission",
+    automatic: "Calculated commission",
+    senderAmount: "Sender amount",
+    recipientAmount: "Recipient amount",
+    invalidSides:
+      "Enter two positive amounts. The recipient can’t receive more than the sender pays.",
     mode: "Commission method",
     deduct: "Deduct commission from amount",
     deducted: "Deducted",
@@ -35,6 +78,11 @@ export const hawalaCommissionCopy = {
   },
   fa: {
     commission: "کمیشن",
+    automatic: "کمیشن محاسبه‌شده",
+    senderAmount: "مبلغ فرستنده",
+    recipientAmount: "مبلغ گیرنده",
+    invalidSides:
+      "هر دو مبلغ باید بیشتر از صفر باشد. مبلغ گیرنده نمی‌تواند از مبلغ فرستنده بیشتر باشد.",
     mode: "روش کمیشن",
     deduct: "کمیشن از مبلغ کم شود",
     deducted: "کسر از مبلغ",
@@ -46,6 +94,11 @@ export const hawalaCommissionCopy = {
   },
   ps: {
     commission: "کمېشن",
+    automatic: "محاسبه شوی کمېشن",
+    senderAmount: "د لېږونکي مبلغ",
+    recipientAmount: "د اخیستونکي مبلغ",
+    invalidSides:
+      "دواړه مبلغونه باید له صفره زیات وي. د اخیستونکي مبلغ د لېږونکي له مبلغ څخه زیاتېدای نه شي.",
     mode: "د کمېشن طریقه",
     deduct: "کمېشن له مبلغ څخه کم کړئ",
     deducted: "له مبلغ څخه کم شوی",
@@ -96,7 +149,23 @@ function draftFee(draft: HawalaDraft): Commission {
   };
 }
 
+// Explicit sides are a different way to enter the same two ledger legs.
+// Use integer minor units before subtracting, even for fractional amounts.
+function enteredSides(draft: HawalaDraft) {
+  const sender = parseAmountInput(draft.senderAmount ?? "");
+  const recipient = parseAmountInput(draft.recipientAmount ?? "");
+  if (sender === null || recipient === null) throw new RangeError("Invalid hawala amounts");
+  const collected = toMinorUnits(sender);
+  const paid = toMinorUnits(recipient);
+  if (paid > collected) throw new RangeError("Negative hawala commission");
+  return { sender: collected, recipient: paid, commission: collected - paid };
+}
+
 export function previewHawalaAmounts(draft: HawalaDraft) {
+  if (draft.amountMode === "sides") {
+    if (!draft.senderAmount?.trim() || !draft.recipientAmount?.trim()) return null;
+    return enteredSides(draft);
+  }
   const fee = draftFee(draft);
   const amount = parseAmountInput(draft.amount);
   if (!fee.commission_minor || !amount) return null;
@@ -104,9 +173,38 @@ export function previewHawalaAmounts(draft: HawalaDraft) {
 }
 
 export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): HawalaInput {
+  if (draft.amountMode === "sides") {
+    const { sender, recipient, commission } = enteredSides(draft);
+    // New slips take the gross amount as their face value. Preserve the
+    // original commission basis when correcting a separately charged slip.
+    const separate = draft.deductCommission === false;
+    const amount = String(fromMinorUnits(separate ? recipient : sender));
+    const row = base.makeHawala({ ...draft, amount }, enabled);
+    return commission
+      ? {
+          ...row,
+          commission_minor: commission,
+          commission_payer: separate ? "sender" : "recipient",
+        }
+      : row;
+  }
   const row = { ...base.makeHawala(draft, enabled), ...draftFee(draft) };
   hawalaAmounts(row);
   return row;
+}
+
+export function hawalaEditDraft(row: HawalaInput, amountMode: HawalaAmountMode): HawalaDraft {
+  const { amount_minor, commission_minor, commission_payer, ...original } = hawalaInputOf(row);
+  const { sender, recipient } = hawalaAmounts(row);
+  return {
+    ...original,
+    amountMode,
+    amount: String(fromMinorUnits(amount_minor)),
+    commission: commission_minor ? String(fromMinorUnits(commission_minor)) : "",
+    deductCommission: commission_payer !== "sender",
+    senderAmount: String(fromMinorUnits(sender)),
+    recipientAmount: String(fromMinorUnits(recipient)),
+  };
 }
 export function hawalaInputOf(row: HawalaInput): HawalaInput {
   return { ...base.hawalaInputOf(row), ...commissionFields(row) };
