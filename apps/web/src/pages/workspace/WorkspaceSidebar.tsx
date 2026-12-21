@@ -1,302 +1,305 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import * as Tooltip from "@radix-ui/react-tooltip";
+import { ChevronsLeft, Gem, Menu, PanelLeft, X } from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MouseEvent,
+  type ReactElement,
+} from "react";
 import { Link } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
-import { SelectField } from "../../components/ui/select-field";
-import { useI18n, type Lang } from "../../lib/i18n";
-import { dashboardCopy } from "./dashboard-model";
-import type { WebSession } from "../../lib/web-auth";
-import type { WebVault } from "../../lib/web-ledger";
-import { WEB_ROUTES } from "../../lib/web-routes";
+import { useI18n } from "../../lib/i18n";
+import { WEB_ROUTES, type WorkspaceSection } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
-import { transactionsCopy } from "./transactions-copy";
-import { inventoryCopy } from "./inventory-copy";
-import { Icon } from "./WorkspaceUI";
+import {
+  AccountMenu,
+  BookName,
+  BookPicker,
+  type AccountProps,
+  type BookPickerProps,
+} from "./WorkspaceMenus";
+import {
+  navigationCopy,
+  navigationItems,
+  type BookActions,
+  type SectionAccess,
+} from "./workspace-navigation";
+import "./WorkspaceSidebar.css";
 
-const labels = {
-  en: {
-    tools: "Book tools",
-    upgrade: "Upgrade to Kaata Gold",
-    compact: "Get Gold",
-    manage: "Manage subscription",
-  },
-  fa: {
-    tools: "ابزارهای کاتا",
-    upgrade: "ارتقا به کاتا گولد",
-    compact: "کاتا گولد",
-    manage: "مدیریت اشتراک",
-  },
-  ps: {
-    tools: "د کاتا وسایل",
-    upgrade: "کاټه ګولډ ته لوړول",
-    compact: "کاټه ګولډ",
-    manage: "د ګډون اداره",
-  },
+type SidebarProps = {
+  active: WorkspaceSection;
+  access: SectionAccess;
+  actions: BookActions;
+  picker: BookPickerProps;
+  account: AccountProps;
+  onLedger: () => void;
 };
 
-export function WorkspaceSidebar({
-  user,
-  vaults,
-  vaultID,
-  switchDisabled,
-  createDisabled,
-  signOutDisabled,
-  onSelectVault,
-  onNewVault,
-  onSignOut,
-  tools,
-  accountTools,
-  transactions,
-  inventory,
-  dashboard,
-  onLedger,
-  plan,
-}: {
-  user: WebSession["user"];
-  vaults: readonly WebVault[];
-  vaultID: string;
-  switchDisabled: boolean;
-  createDisabled: boolean;
-  signOutDisabled: boolean;
-  onSelectVault: (id: string) => void;
-  onNewVault: () => void;
-  onSignOut: () => void;
-  tools?: ReactNode;
-  accountTools: ReactNode;
-  transactions?: { active: boolean; onOpen: () => void };
-  inventory?: { active: boolean; read?: boolean; onOpen: () => void };
-  dashboard?: { active: boolean; onOpen: () => void };
-  onLedger: () => void;
-  plan?: "free" | "active";
-}) {
-  const { lang, setLang, t } = useI18n();
-  const c = workspaceCopy[lang];
-  const label = labels[lang];
-  const dir = lang === "en" ? "ltr" : "rtl";
-  const ledgerActive = !transactions?.active && !inventory?.active && !dashboard?.active;
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menu = useRef<HTMLButtonElement>(null);
-  const sidebar = useRef<HTMLElement>(null);
-  const account = useRef<HTMLDetailsElement>(null);
+const compactKey = "kaata_web_nav_compact";
+const smallViewport = "(max-width: 1024px)";
+function watchSize(update: () => void) {
+  const media = window.matchMedia(smallViewport);
+  media.addEventListener("change", update);
+  return () => media.removeEventListener("change", update);
+}
+function readCompact() {
+  try {
+    return localStorage.getItem(compactKey) === "1";
+  } catch {
+    return false;
+  }
+}
 
-  useEffect(() => {
-    function closeOutside(event: PointerEvent) {
-      const target = event.target as Node;
-      if (!sidebar.current?.contains(target)) setMenuOpen(false);
-      if (
-        account.current?.open &&
-        !account.current.contains(target) &&
-        !(target instanceof Element && target.closest('[role="listbox"]'))
-      ) {
-        account.current.open = false;
-      }
-    }
-    function escape(event: KeyboardEvent) {
-      if (
-        event.key !== "Escape" ||
-        event.defaultPrevented ||
-        document.querySelector("dialog[open], [role=listbox]")
-      )
-        return;
-      if (account.current?.open) {
-        account.current.open = false;
-        account.current.querySelector("summary")?.focus();
-      } else if (menuOpen) {
-        setMenuOpen(false);
-        menu.current?.focus();
-      }
-    }
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOutside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [menuOpen]);
-
+function Hint({ children, label, show }: { children: ReactElement; label: string; show: boolean }) {
+  const { isRTL } = useI18n();
+  if (!show) return children;
   return (
-    <aside ref={sidebar} className="workspace-sidebar" aria-label={c.web}>
+    <Tooltip.Root>
+      <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content
+          className="nav-hint"
+          side={isRTL ? "left" : "right"}
+          sideOffset={12}
+          collisionPadding={8}
+        >
+          {label}
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  );
+}
+
+function Navigation({
+  active,
+  access,
+  actions,
+  account,
+  onLedger,
+  compact,
+  dismiss,
+}: Omit<SidebarProps, "picker"> & {
+  compact: boolean;
+  dismiss?: () => void;
+}) {
+  const { lang, t } = useI18n();
+  const c = workspaceCopy[lang];
+  const copy = navigationCopy[lang];
+  const { links, tools } = navigationItems(lang, access, actions);
+  function follow(event: MouseEvent<HTMLAnchorElement>, id?: WorkspaceSection) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+      return;
+    dismiss?.();
+    if (!id) return;
+    if (id === "ledger") onLedger();
+    document.getElementById("workspace-main")?.focus({ preventScroll: true });
+    if (id === active) {
+      event.preventDefault();
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }
+  return (
+    <>
+      <div className="nav-body">
+        <nav className="workspace-nav" aria-label={c.web}>
+          {links.map(({ id, icon: Icon, label, upgrade, to }) => (
+            <Hint
+              key={id}
+              label={upgrade ? label + " · " + t("pricing.pro.name") : label}
+              show={compact}
+            >
+              <Link
+                to={to}
+                aria-current={active === id && !upgrade ? "page" : undefined}
+                aria-haspopup={upgrade ? "dialog" : undefined}
+                className="nav-item"
+                data-nav-id={id}
+                onClick={(event) => follow(event, upgrade ? undefined : id)}
+              >
+                <Icon />
+                <span className="nav-label">{label}</span>
+                {upgrade && <span className="nav-plan">{t("pricing.pro.name")}</span>}
+              </Link>
+            </Hint>
+          ))}
+        </nav>
+        {tools.length > 0 && (
+          <section className="nav-tools" aria-label={copy.tools}>
+            <h2>{copy.tools}</h2>
+            {tools.map(({ id, icon: Icon, label, disabled, open }) => (
+              <Hint key={id} label={label} show={compact}>
+                <button
+                  type="button"
+                  className="nav-item"
+                  data-book-tool={id}
+                  aria-haspopup="dialog"
+                  disabled={disabled}
+                  onClick={() => {
+                    dismiss?.();
+                    open();
+                  }}
+                >
+                  <Icon />
+                  <span className="nav-label">{label}</span>
+                </button>
+              </Hint>
+            ))}
+          </section>
+        )}
+      </div>
+      {account.plan === "free" && (
+        <Hint label={copy.upgrade} show={compact}>
+          <Link
+            to={WEB_ROUTES.subscription}
+            className="nav-item nav-upgrade"
+            aria-haspopup="dialog"
+            onClick={(event) => follow(event)}
+          >
+            <Gem />
+            <span className="nav-label">{copy.upgrade}</span>
+          </Link>
+        </Hint>
+      )}
+    </>
+  );
+}
+
+function Brand() {
+  const { t } = useI18n();
+  return (
+    <div className="nav-brand">
+      <BrandLogo className="h-7 w-7" />
+      {t("brand.wordmark")}
+    </div>
+  );
+}
+
+function MobileSidebar({ picker, ...navigation }: SidebarProps) {
+  const { t, lang } = useI18n();
+  const c = workspaceCopy[lang];
+  const current = picker.books.find((book) => book.vault_id === picker.selected);
+  const [open, setOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  function dismiss() {
+    // Close synchronously so a tool dialog takes focus outside the drawer.
+    dialog.current?.close();
+    setOpen(false);
+  }
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!open || !element) return;
+    element.showModal();
+    return () => element.close();
+  }, [open]);
+  return (
+    <aside className="workspace-mobile-bar" aria-label={c.web}>
       <button
         type="button"
-        className="workspace-menu-toggle"
-        ref={menu}
-        aria-expanded={menuOpen}
-        aria-controls="workspace-nav"
+        className="workspace-menu-toggle nav-icon"
         aria-label={t("nav.menu")}
-        onClick={() => setMenuOpen(!menuOpen)}
+        aria-expanded={open}
+        aria-controls="workspace-drawer"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
       >
-        <Icon name={menuOpen ? "close" : "menu"} />
+        <Menu />
       </button>
-      <a href="#workspace-main" onClick={onLedger} className="workspace-brand" aria-label="Kaata">
-        <BrandLogo className="h-8 w-8" />
-        <span>{t("brand.wordmark")}</span>
-      </a>
-      <div className="workspace-book-switch">
-        <label className="workspace-book-label" htmlFor="workspace-vault">
-          {c.kaatas}
-        </label>
-        <SelectField
-          id="workspace-vault"
-          dir={dir}
-          value={vaultID}
-          onValueChange={onSelectVault}
-          disabled={switchDisabled || !vaults.length}
-          className="workspace-book-select"
-          placeholder={c.kaatas}
-          options={vaults.map((book) => ({
-            value: book.vault_id,
-            label: book.name + (book.archived_at_ms ? " · " + c.archived.split(".")[0] : ""),
-          }))}
-        />
-        <button
-          type="button"
-          className="workspace-new-book"
-          onClick={onNewVault}
-          disabled={createDisabled}
-          aria-label={c.newKaata}
-          title={c.newKaata}
-        >
-          <Icon name="plus" />
-          <span>{c.newKaata}</span>
-        </button>
-      </div>
-      <nav
-        className="workspace-nav"
-        id="workspace-nav"
-        data-open={menuOpen}
+      <BookPicker {...picker} />
+      <AccountMenu {...navigation.account} />
+      <dialog
+        id="workspace-drawer"
         aria-label={c.web}
+        className="nav-drawer"
+        ref={dialog}
+        onCancel={(event) => {
+          event.preventDefault();
+          dismiss();
+        }}
         onClick={(event) => {
-          if ((event.target as Element).closest("a")) setMenuOpen(false);
+          if (event.target === event.currentTarget) dismiss();
         }}
       >
-        <a
-          href="#workspace-main"
-          className={ledgerActive ? "workspace-nav-current" : undefined}
-          aria-current={ledgerActive ? "page" : undefined}
-          onClick={onLedger}
-        >
-          <Icon name="book" />
-          {c.ledgerNav}
-        </a>
-        {dashboard && (
-          <a
-            href="#workspace-main"
-            className={dashboard.active ? "workspace-nav-current" : undefined}
-            aria-current={dashboard.active ? "page" : undefined}
-            onClick={dashboard.onOpen}
-          >
-            <Icon name="dashboard" />
-            {dashboardCopy[lang].title}
-          </a>
-        )}
-        {transactions && (
-          <a
-            href="#workspace-main"
-            className={transactions.active ? "workspace-nav-current" : undefined}
-            aria-current={transactions.active ? "page" : undefined}
-            onClick={transactions.onOpen}
-          >
-            <Icon name="transactions" />
-            {transactionsCopy[lang].title}
-          </a>
-        )}
-        {inventory && (inventory.read ?? plan === "active") ? (
-          <a
-            href="#workspace-main"
-            className={inventory.active ? "workspace-nav-current" : undefined}
-            aria-current={inventory.active ? "page" : undefined}
-            onClick={inventory.onOpen}
-          >
-            <Icon name="inventory" />
-            {inventoryCopy[lang].title}
-          </a>
-        ) : inventory && plan === "free" ? (
-          <Link to={WEB_ROUTES.subscription} aria-haspopup="dialog">
-            <Icon name="inventory" />
-            {inventoryCopy[lang].title}
-            <small className="rounded border border-neutral-200 px-1 text-neutral-500">
-              {t("pricing.pro.name")}
-            </small>
-          </Link>
-        ) : null}
-        {tools && (
-          <details className="workspace-sidebar-disclosure">
-            <summary>
-              <Icon name="settings" />
-              {label.tools}
-              <Icon name="chevron" />
-            </summary>
-            <div className="workspace-sidebar-options">{tools}</div>
-          </details>
-        )}
-      </nav>
-      <div className="workspace-sidebar-footer">
-        {plan === "free" && (
-          <Link to={WEB_ROUTES.subscription} className="workspace-upgrade" aria-haspopup="dialog">
-            <span>{label.upgrade}</span>
-            <span>{label.compact}</span>
-          </Link>
-        )}
-        <details
-          ref={account}
-          className="workspace-sidebar-disclosure workspace-sidebar-account"
-          onToggle={(event) => {
-            if (event.currentTarget.open) setMenuOpen(false);
-          }}
-        >
-          <summary aria-label={c.account}>
-            <span className="workspace-avatar" aria-hidden="true">
-              {(user.name || user.email || "K").slice(0, 1).toLocaleUpperCase()}
-            </span>
-            <span className="workspace-account-name">
-              <strong>{user.name || c.account}</strong>
-              <small dir="auto">{user.email || user.username || ""}</small>
-            </span>
-            <Icon name="chevron" />
-          </summary>
-          <div className="workspace-sidebar-options">
-            {accountTools}
-            {plan !== "free" && (
-              <Link
-                to={WEB_ROUTES.subscription}
-                aria-haspopup="dialog"
-                onClick={(event) => {
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                  // The account menu stays mounted behind billing. Return focus to
-                  // its visible trigger when the dialog closes.
-                  const menu = event.currentTarget.closest("details");
-                  if (menu) {
-                    menu.open = false;
-                    menu.querySelector("summary")?.focus({ preventScroll: true });
-                  }
-                }}
-              >
-                <Icon name="subscription" />
-                {label.manage}
-              </Link>
-            )}
-            <SelectField
-              aria-label={c.language}
-              dir={dir}
-              value={lang}
-              onValueChange={(value) => setLang(value as Lang)}
-              className="workspace-language"
-              options={[
-                { value: "en", label: "English" },
-                { value: "fa", label: "دری" },
-                { value: "ps", label: "پښتو" },
-              ]}
-            />
-            <Link to="/download">
-              <Icon name="download" />
-              {c.getApp}
-            </Link>
-            <button type="button" onClick={onSignOut} disabled={signOutDisabled}>
-              <Icon name="logout" />
-              {c.signOut}
+        <div className="nav-rail">
+          <div className="nav-top">
+            {current ? <BookName book={current} /> : <Brand />}
+            <button type="button" className="nav-icon" aria-label={c.close} onClick={dismiss}>
+              <X />
             </button>
           </div>
-        </details>
-      </div>
+          <Navigation {...navigation} compact={false} dismiss={dismiss} />
+        </div>
+      </dialog>
     </aside>
+  );
+}
+
+export function WorkspaceSidebar(props: SidebarProps) {
+  const mobile = useSyncExternalStore(
+    watchSize,
+    () => window.matchMedia(smallViewport).matches,
+    () => false,
+  );
+  const [compact, setCompact] = useState(readCompact);
+  const { lang } = useI18n();
+  const text = navigationCopy[lang];
+  useEffect(() => {
+    try {
+      localStorage.setItem(compactKey, compact ? "1" : "0");
+    } catch {
+      /* Per-tab state still works. */
+    }
+  }, [compact]);
+  if (mobile) return <MobileSidebar {...props} />;
+  const label = compact ? text.expand : text.compact;
+  return (
+    <Tooltip.Provider delayDuration={250}>
+      <aside
+        className="workspace-sidebar nav-rail"
+        aria-label={workspaceCopy[lang].web}
+        data-compact={compact}
+      >
+        <div className="nav-top">
+          {!compact && (
+            <Link
+              to={WEB_ROUTES.workspace}
+              aria-label="Kaata"
+              onClick={(event) => {
+                if (
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey ||
+                  event.button !== 0
+                )
+                  return;
+                props.onLedger();
+                if (props.active === "ledger") window.scrollTo({ top: 0, behavior: "instant" });
+              }}
+            >
+              <Brand />
+            </Link>
+          )}
+          <Hint show={true} label={label}>
+            <button
+              type="button"
+              aria-expanded={!compact}
+              className="nav-icon nav-collapse"
+              onClick={() => setCompact((value) => !value)}
+              aria-label={label}
+            >
+              {compact ? <PanelLeft /> : <ChevronsLeft />}
+            </button>
+          </Hint>
+        </div>
+        <BookPicker {...props.picker} />
+        <Navigation {...props} compact={compact} />
+        <div className="nav-footer">
+          <AccountMenu {...props.account} />
+        </div>
+      </aside>
+    </Tooltip.Provider>
   );
 }

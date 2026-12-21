@@ -1,3 +1,4 @@
+import { WorkspaceHeader } from "./WorkspaceHeader";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { SelectField } from "../../components/ui/select-field";
@@ -8,7 +9,7 @@ import { getWebLedger, type WebLedger, type WebVault } from "../../lib/web-ledge
 import { WEB_ROUTES } from "../../lib/web-routes";
 import { webBookScope } from "../../lib/web-visibility";
 import { BalanceOverview } from "./BalanceOverview";
-import { ReportHeading, ReportLoading } from "./ReportControls";
+import { ReportLoading } from "./ReportControls";
 import { workspaceCopy } from "./copy";
 import {
   dashboardBook,
@@ -123,7 +124,7 @@ export function Dashboard({ ledger, vaults, online, gold }: Props) {
 
   return (
     <section className="workspace-report dashboard" aria-labelledby="dashboard-heading">
-      <ReportHeading
+      <WorkspaceHeader
         id="dashboard-heading"
         title={labels.title}
         hint={combined ? labels.eligible : undefined}
@@ -158,7 +159,7 @@ export function Dashboard({ ledger, vaults, online, gold }: Props) {
             />
           )}
         </div>
-      </ReportHeading>
+      </WorkspaceHeader>
       {reports === null ? (
         <Notice error>
           {c.loadError}{" "}

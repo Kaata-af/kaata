@@ -1,4 +1,7 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
+import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
+import { Icon } from "./WorkspaceUI";
+import "./CurrencySettings.css";
 import { useI18n } from "../../lib/i18n";
 import {
   CURRENCIES,
@@ -31,6 +34,9 @@ const copy = {
     none: "No currencies found",
     close: "Close",
     selected: "selected",
+    all: "All currencies",
+    selectedOnly: "Selected",
+    currentDefault: "Default",
   },
   fa: {
     title: "واحدهای پول",
@@ -48,6 +54,9 @@ const copy = {
     none: "واحد پول پیدا نشد",
     close: "بستن",
     selected: "انتخاب‌شده",
+    all: "همه واحدها",
+    selectedOnly: "انتخاب‌شده",
+    currentDefault: "پیش‌فرض",
   },
   ps: {
     title: "د پیسو واحدونه",
@@ -65,6 +74,9 @@ const copy = {
     none: "واحد ونه موندل شو",
     close: "تړل",
     selected: "ټاکل شوي",
+    all: "ټول واحدونه",
+    selectedOnly: "ټاکل شوي",
+    currentDefault: "اصلي",
   },
 };
 
@@ -99,18 +111,32 @@ export function CurrencyPicker({
   return (
     <div className="workspace-currency-picker">
       {label && <p className="workspace-control-label">{label}</p>}
-      <details ref={details}>
+      <details
+        ref={details}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && event.currentTarget.open) {
+            event.preventDefault();
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }
+        }}
+      >
         <summary
           aria-disabled={disabled}
           onClick={(event) => {
             if (disabled) event.preventDefault();
           }}
         >
-          <bdi>{value}</bdi> · {getCurrencyNameForLocale(value, lang)}
+          <bdi>{value}</bdi>
+          <span>{getCurrencyNameForLocale(value, lang)}</span>
+          <Icon name="chevron" />
         </summary>
         <div className="workspace-currency-options">
           <input
             type="search"
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.preventDefault();
+            }}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             aria-label={c.search}
@@ -126,14 +152,29 @@ export function CurrencyPicker({
                 aria-pressed={code === value}
                 onClick={() => {
                   onChange(code);
-                  if (details.current) details.current.open = false;
+                  if (details.current) {
+                    details.current.open = false;
+                    details.current.querySelector("summary")?.focus();
+                  }
                   setQuery("");
                 }}
               >
                 <bdi>{code}</bdi>
                 <span>{getCurrencyNameForLocale(code, lang)}</span>
                 {!gold && isMetal(code) && <small>{t("pricing.pro.name")}</small>}
-                {code === value && <span aria-hidden="true">✓</span>}
+                {code === value && (
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <path d="m5 12 4 4L19 6" />
+                  </svg>
+                )}
               </button>
             ))}
             {!choices.length && !custom.length && <p>{c.none}</p>}
@@ -159,30 +200,45 @@ export function EnabledCurrencies({
   const gold = useContext(WebProAccess) === "active";
   const c = copy[lang];
   const [query, setQuery] = useState("");
+  const [selectedOnly, setSelectedOnly] = useState(false);
   const choices = searchCurrencies(query, lang).map((item) => item.code);
   const custom = value.filter(
     (code) =>
       !CURRENCIES.some((item) => item.code === code) &&
       code.toLowerCase().includes(query.toLowerCase()),
   );
+  const shown = selectedOnly
+    ? value.filter((code) => choices.includes(code) || custom.includes(code))
+    : [...choices, ...custom];
   return (
     <fieldset className="workspace-enabled-currencies" disabled={disabled}>
       <legend>
         {c.enabled}{" "}
         <small>
-          {value.length}/64 {c.selected}
+          <bdi>{value.length}/64</bdi> {c.selected}
         </small>
       </legend>
       <p>{c.hint}</p>
+      <div className="currency-choice-filter" role="group" aria-label={c.enabled}>
+        <button type="button" aria-pressed={!selectedOnly} onClick={() => setSelectedOnly(false)}>
+          {c.all}
+        </button>
+        <button type="button" aria-pressed={selectedOnly} onClick={() => setSelectedOnly(true)}>
+          {c.selectedOnly}
+        </button>
+      </div>
       <input
         type="search"
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.preventDefault();
+        }}
         aria-label={c.search}
         placeholder={c.search}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
       <div className="workspace-currency-list">
-        {[...choices, ...custom].map((code) => (
+        {shown.map((code) => (
           <label key={code}>
             <input
               type="checkbox"
@@ -201,10 +257,11 @@ export function EnabledCurrencies({
             />
             <bdi>{code}</bdi>
             <span>{getCurrencyNameForLocale(code, lang)}</span>
+            {code === defaultCurrency && <small>{c.currentDefault}</small>}
             {!gold && isMetal(code) && <small>{t("pricing.pro.name")}</small>}
           </label>
         ))}
-        {!choices.length && !custom.length && <p>{c.none}</p>}
+        {!shown.length && <p role="status">{c.none}</p>}
       </div>
     </fieldset>
   );
@@ -232,24 +289,19 @@ export function CurrencySettings({
       enabled.some((code) => isMetal(code) && !baseline.enabled_currencies.includes(code)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
   return (
-    <dialog
-      ref={dialog}
-      className="workspace-dialog"
-      aria-labelledby="currency-settings-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
+    <WorkspaceToolDialog
+      className="currency-settings"
+      title={c.title}
+      subject={ledger.name}
+      closeLabel={c.close}
+      busy={busy}
+      onClose={onClose}
     >
       <form
         onSubmit={async (event) => {
           event.preventDefault();
-          if (busy || blocked) return;
+          if (busy || blocked || stale) return;
           setBusy(true);
           setError("");
           try {
@@ -267,18 +319,6 @@ export function CurrencySettings({
           }
         }}
       >
-        <div className="workspace-dialog-heading">
-          <h2 id="currency-settings-title">{c.title}</h2>
-          <button
-            type="button"
-            className="workspace-icon-button"
-            aria-label={c.close}
-            disabled={busy}
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </div>
         <fieldset disabled={busy}>
           <CurrencyPicker
             label={c.default}
@@ -344,6 +384,6 @@ export function CurrencySettings({
           </button>
         </div>
       </form>
-    </dialog>
+    </WorkspaceToolDialog>
   );
 }

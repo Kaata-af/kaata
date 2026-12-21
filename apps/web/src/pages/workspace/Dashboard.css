@@ -197,7 +197,7 @@
 }
 
 @container (max-width: 640px) {
-  .dashboard .report-heading {
+  .dashboard .workspace-header {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }

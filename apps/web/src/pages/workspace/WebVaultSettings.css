@@ -1,0 +1,147 @@
+.workspace-dialog.vault-settings {
+  width: min(600px, calc(100% - 24px));
+  padding-block-end: var(--tool-pad);
+}
+.vault-settings-sections {
+  display: flex;
+  gap: 3px;
+  border-radius: 10px;
+  padding: 3px;
+  background: #f5f5f5;
+  margin-bottom: 20px;
+}
+.vault-settings-sections button {
+  flex: 1 1 0;
+  border-radius: 8px;
+  padding: 6px 4px;
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 36px;
+  color: #525252;
+}
+.vault-settings-sections button:hover {
+  background: #ebebeb;
+}
+.vault-settings-sections button[aria-pressed="true"] {
+  background: white;
+  color: #171717;
+  box-shadow: 0 1px 3px #1717171f;
+}
+.vault-settings-name {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.vault-settings-name > button[type="submit"] {
+  grid-column: 2;
+  grid-row: 1;
+  min-height: 43px;
+}
+.vault-settings-name > :is(p, .workspace-inline-link) {
+  grid-column: 1/-1;
+  margin-block: 0;
+}
+.vault-settings summary {
+  cursor: pointer;
+  min-height: 38px;
+  padding-block: 8px;
+}
+.vault-settings details > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.vault-settings summary::-webkit-details-marker {
+  display: none;
+}
+.vault-settings details > summary::after {
+  content: "";
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 5px;
+  border: solid #525252;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.vault-settings details[open] > summary::after {
+  transform: rotate(225deg);
+}
+.vault-settings .workspace-dialog-description {
+  font-size: 13px;
+  color: #616161;
+  line-height: 1.65;
+  margin-bottom: 0;
+}
+.vault-settings-members {
+  margin-top: 14px;
+}
+.vault-settings-member {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 14px;
+  border-top: 1px solid #ebebeb;
+}
+.vault-settings-member:last-child {
+  padding-block-end: 0;
+}
+.vault-settings-member > div {
+  flex: 1;
+}
+.vault-settings-member > div > div:first-child {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.vault-settings-gold,
+.vault-settings-role {
+  font-size: 12px;
+  color: #525252;
+}
+.vault-settings-gold {
+  order: 1;
+  border: 1px solid #e5e5e5;
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+.vault-settings .vault-settings-control {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.vault-settings-control > input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  padding: 0;
+}
+.vault-settings-control select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 10px;
+  font-weight: 400;
+  background: white;
+  border-radius: 8px;
+  border: 1px solid #d4d4d4;
+}
+@media (max-width: 480px) {
+  .vault-settings-name {
+    grid-template-columns: 1fr;
+  }
+  .vault-settings-name > button[type="submit"] {
+    width: 100%;
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .vault-settings .vault-settings-control select {
+    width: 100%;
+    font-size: 16px;
+  }
+}

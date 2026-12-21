@@ -1,3 +1,4 @@
+import { WorkspaceHeader } from "./WorkspaceHeader";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
@@ -14,7 +15,7 @@ import {
   type Transaction,
 } from "../../lib/web-transactions";
 import { BalanceCard } from "./BalanceOverview";
-import { ReportHeading, ReportLoading, ReportSearch, ReportExport } from "./ReportControls";
+import { ReportLoading, ReportSearch, ReportExport } from "./ReportControls";
 import { workspaceCopy } from "./copy";
 import { localDateValue, money } from "./model";
 import { useMediaHistory } from "./TallyMedia";
@@ -189,7 +190,7 @@ export function Transactions({
   if (!access.visible) return null;
   return (
     <section className="workspace-report transactions" aria-labelledby="transactions-heading">
-      <ReportHeading id="transactions-heading" title={t.title} hint={t.hint}>
+      <WorkspaceHeader id="transactions-heading" title={t.title} hint={t.hint}>
         {access.create && (
           <button
             type="button"
@@ -201,7 +202,7 @@ export function Transactions({
             {t.add}
           </button>
         )}
-      </ReportHeading>
+      </WorkspaceHeader>
       {error && (
         <Notice error>
           {t.loadError}{" "}

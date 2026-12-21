@@ -1,0 +1,98 @@
+.workspace-currency-picker summary {
+  display: flex;
+  list-style: none;
+  align-items: center;
+  gap: 8px;
+}
+.workspace-currency-picker summary span {
+  flex: 1;
+}
+.workspace-currency-picker summary::-webkit-details-marker {
+  display: none;
+}
+.workspace-currency-picker summary svg {
+  height: 16px;
+  width: 16px;
+  flex-shrink: 0;
+  color: #616161;
+}
+.workspace-currency-picker details[open] summary svg {
+  transform: rotate(180deg);
+}
+.workspace-currency-picker summary bdi {
+  font-weight: 500;
+}
+.workspace-enabled-currencies .currency-choice-filter {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid #e5e5e5;
+}
+.currency-choice-filter button {
+  font-size: 13px;
+  font-weight: 500;
+  padding-block: 10px;
+  color: #616161;
+  border-bottom: 2px solid transparent;
+}
+.currency-choice-filter button[aria-pressed="true"] {
+  color: #171717;
+  border-color: currentColor;
+}
+.currency-settings .workspace-enabled-currencies .workspace-currency-list {
+  height: min(220px, 30dvh);
+  align-content: start;
+}
+.currency-settings .workspace-enabled-currencies legend {
+  display: flex;
+  width: 100%;
+  margin: 0;
+  gap: 5px 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.currency-settings .workspace-enabled-currencies legend small,
+.currency-settings .workspace-enabled-currencies > p {
+  color: #616161;
+  font-size: 12px;
+}
+.currency-settings .workspace-enabled-currencies > p {
+  margin: 6px 0;
+}
+.currency-settings .workspace-enabled-currencies .workspace-currency-list > label,
+.currency-settings .workspace-currency-list > button {
+  min-height: 42px;
+  font-size: 13px;
+  font-weight: 400;
+  border-radius: 6px;
+}
+.currency-settings .workspace-currency-list > label:hover {
+  background: #fafafa;
+}
+.currency-settings .workspace-currency-list > label span {
+  flex: 1;
+}
+.currency-settings .workspace-currency-list > label > input[type="checkbox"] {
+  min-height: 0;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+}
+.currency-settings .workspace-currency-list small {
+  color: #616161;
+  font-size: 12px;
+}
+.currency-settings .workspace-currency-list bdi {
+  min-width: 38px;
+}
+.currency-settings .workspace-currency-list > p {
+  padding: 20px 8px;
+  font-size: 13px;
+  color: #616161;
+  text-align: center;
+}
+@media (max-width: 560px) {
+  .currency-settings input[type="search"] {
+    font-size: 16px;
+  }
+}

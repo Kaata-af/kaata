@@ -29,6 +29,8 @@ test("privacy control never paints unknown as OFF; confirmed switches save indep
 
 test("EN, FA and PS show honest uncertainty and a read-only recovery action", () => {
   for (const lang of ["en", "fa", "ps"] as const) {
+    const visible = render(known, true, lang);
+    assert.ok(visible.includes(webProfileCopy[lang].discoveryImmediate));
     const markup = render({ ...known, enabled: null, error: "save" }, true, lang);
     assert.ok(markup.includes(webProfileCopy[lang].discoverySaveError));
     assert.ok(markup.includes(webProfileCopy[lang].discoveryRetry));

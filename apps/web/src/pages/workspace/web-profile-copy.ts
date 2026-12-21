@@ -11,7 +11,6 @@ const en = {
   signOutError: "We couldn’t sign you out. Please try again.",
   continue: "Save and continue",
   setup: "Complete your profile",
-  body: "Add your own name and phone number, as you do in the mobile app. Your details stay with your Kaata account.",
   name: "Your name",
   phone: "Your phone number",
   phoneHint:
@@ -32,7 +31,8 @@ const en = {
   kaataNext: "Next, create your first kaata to finish setting up.",
   discoveryLabel: "Let people find me",
   discoveryHint:
-    "On by default. Other Kaata users can find you by name, username or full phone number. Search results hide your phone and email. Turn it off to hide from people outside your friends list. Changes save immediately.",
+    "On by default. Other Kaata users can find you by name, username or full phone number. Search results hide your phone and email. Turn it off to hide from people outside your friends list.",
+  discoveryImmediate: "Changes save immediately.",
   discoveryLoading: "Loading your search visibility…",
   discoveryLoadError: "We couldn’t load your search visibility.",
   discoverySaveError:
@@ -55,7 +55,6 @@ export const webProfileCopy: Record<Lang, ProfileCopy> = {
     signOutError: "از حساب خارج نشدید. دوباره کوشش کنید.",
     continue: "ذخیره و ادامه",
     setup: "پروفایل خود را تکمیل کنید",
-    body: "مانند اپ تلفون، نام و شمارۀ تلفون خود را بنویسید. این اطلاعات با حساب کاتای شما می‌ماند.",
     name: "نام شما",
     phone: "شمارۀ تلفون شما",
     phoneHint:
@@ -75,7 +74,8 @@ export const webProfileCopy: Record<Lang, ProfileCopy> = {
     kaataNext: "اکنون اولین کاتای خود را بسازید تا راه‌اندازی تکمیل شود.",
     discoveryLabel: "دیگران مرا پیدا کنند",
     discoveryHint:
-      "به‌صورت پیش‌فرض روشن است. کاربران کاتا می‌توانند با نام، نام کاربری یا شمارۀ کامل تلفون شما را پیدا کنند. شماره و ایمیل در نتایج پنهان می‌ماند. برای پنهان شدن از کسانی که دوست شما نیستند، این گزینه را خاموش کنید. تغییرات فوراً ذخیره می‌شود.",
+      "به‌صورت پیش‌فرض روشن است. کاربران کاتا می‌توانند با نام، نام کاربری یا شمارۀ کامل تلفون شما را پیدا کنند. شماره و ایمیل در نتایج پنهان می‌ماند. برای پنهان شدن از کسانی که دوست شما نیستند، این گزینه را خاموش کنید.",
+    discoveryImmediate: "تغییرات فوراً ذخیره می‌شود.",
     discoveryLoading: "تنظیم پیداشدن شما باز می‌شود…",
     discoveryLoadError: "تنظیم پیداشدن شما باز نشد.",
     discoverySaveError:
@@ -94,7 +94,6 @@ export const webProfileCopy: Record<Lang, ProfileCopy> = {
     signOutError: "له حسابه ونه وتلئ. بیا هڅه وکړئ.",
     continue: "خوندي کړئ او دوام ورکړئ",
     setup: "خپل پروفایل بشپړ کړئ",
-    body: "د موبایل اپ په څېر، خپل نوم او د موبایل شمېره ولیکئ. دا معلومات ستاسو له کاتا حساب سره پاتې کېږي.",
     name: "ستاسو نوم",
     phone: "ستاسو د موبایل شمېره",
     phoneHint:
@@ -114,7 +113,8 @@ export const webProfileCopy: Record<Lang, ProfileCopy> = {
     kaataNext: "اوس خپله لومړۍ کاتا جوړه کړئ ترڅو چمتووالی بشپړ شي.",
     discoveryLabel: "نور خلک مې پیدا کړای شي",
     discoveryHint:
-      "په اصل کې فعال دی. د کاټا کارنان مو په نوم، کارن‌نوم یا بشپړه ټیلیفون شمېره موندلی شي. شمېره او برېښنالیک مو په پایلو کې پټ وي. له هغو کسانو د ځان پټولو لپاره یې بند کړئ چې ملګري مو نه دي. بدلونونه سمدستي خوندي کېږي.",
+      "په اصل کې فعال دی. د کاټا کارنان مو په نوم، کارن‌نوم یا بشپړه ټیلیفون شمېره موندلی شي. شمېره او برېښنالیک مو په پایلو کې پټ وي. له هغو کسانو د ځان پټولو لپاره یې بند کړئ چې ملګري مو نه دي.",
+    discoveryImmediate: "بدلونونه سمدستي خوندي کېږي.",
     discoveryLoading: "ستاسو د موندلو تنظیم پرانیستل کېږي…",
     discoveryLoadError: "ستاسو د موندلو تنظیم پرانیستل نه شو.",
     discoverySaveError:

@@ -18,6 +18,7 @@ import { useI18n, type Lang } from "../../lib/i18n";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import { money } from "./model";
 import { AmountLabel } from "./WorkspaceUI";
+import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
 import "./CreditPanel.css";
 
 const en = {
@@ -188,11 +189,10 @@ export const creditCopy: Record<Lang, Copy> = {
 type Balances = ReadonlyArray<{ currency: string; balance: bigint }>;
 type Props = {
   ledger: WebLedger;
-  person?: WebPerson;
   balances?: Balances;
   canConfigure: boolean;
   onSaved?: () => void | Promise<void>;
-};
+} & ({ person: WebPerson; onClose?: never } | { person?: undefined; onClose: () => void });
 
 function creditError(reason: unknown, c: Copy): string {
   if (reason instanceof WebCreditError) {
@@ -241,7 +241,7 @@ function currencyOptions(
     );
 }
 
-export function CreditPanel({ ledger, person, balances, canConfigure, onSaved }: Props) {
+export function CreditPanel({ ledger, person, balances, canConfigure, onSaved, onClose }: Props) {
   const { lang } = useI18n();
   const c = creditCopy[lang];
   const identity = getWebSession();
@@ -260,7 +260,9 @@ export function CreditPanel({ ledger, person, balances, canConfigure, onSaved }:
   const [retry, setRetry] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
   const policies = data?.scope === scope ? data.policies : null;
-  const shouldLoad = !!person || open === scope;
+  // The book defaults panel is mounted only while its dialog is open.
+  const editing = !person || open === scope;
+  const closeEditor = onClose ?? (() => setOpen(null));
   useEffect(() => {
     // A return to an earlier Kaata must not reopen its old dialog or drafts.
     setOpen(null);
@@ -268,7 +270,6 @@ export function CreditPanel({ ledger, person, balances, canConfigure, onSaved }:
     setFailed(false);
   }, [scope]);
   useEffect(() => {
-    if (!shouldLoad) return;
     const controller = new AbortController();
     setLoading(true);
     setFailed(false);
@@ -284,7 +285,7 @@ export function CreditPanel({ ledger, person, balances, canConfigure, onSaved }:
         if (!controller.signal.aborted && currentScope.current === scope) setLoading(false);
       });
     return () => controller.abort();
-  }, [ledger, scope, retry, shouldLoad]);
+  }, [ledger, scope, retry]);
   const relevant =
     policies?.filter(
       (row) =>
@@ -297,57 +298,37 @@ export function CreditPanel({ ledger, person, balances, canConfigure, onSaved }:
     ledger.archived_at_ms == null &&
     (!person || person.archived_at == null);
   const exposureKnown = !failed && webCreditExposureKnown(ledger, person, balances);
-  const editor =
-    open === scope ? (
-      policies ? (
-        <CreditDialog
-          key={scope}
-          ledger={ledger}
-          person={person}
-          policies={policies}
-          currencies={currencies}
-          allowed={allowed}
-          c={c}
-          lang={lang}
-          onPolicies={(value) => setData({ scope, policies: value })}
-          onClose={() => setOpen(null)}
-          onSaved={onSaved}
-        />
-      ) : (
-        <CreditLoadingDialog
-          key={scope}
-          c={c}
-          lang={lang}
-          failed={failed}
-          onClose={() => setOpen(null)}
-          onRetry={() => setRetry((value) => value + 1)}
-        />
-      )
-    ) : null;
-  if (!person)
-    return (
-      <>
-        <button
-          type="button"
-          className="workspace-button"
-          disabled={!allowed}
-          onClick={() => {
-            // Defaults are a settings action, not another background policy
-            // reader alongside the currently open customer's credit panel.
-            setData(null);
-            setFailed(false);
-            setOpen(scope);
-          }}
-        >
-          {c.defaults}
-        </button>
-        {editor}
-      </>
-    );
+  const editor = editing ? (
+    policies ? (
+      <CreditDialog
+        key={scope}
+        ledger={ledger}
+        person={person}
+        policies={policies}
+        currencies={currencies}
+        allowed={allowed}
+        c={c}
+        lang={lang}
+        onPolicies={(value) => setData({ scope, policies: value })}
+        onClose={closeEditor}
+        onSaved={onSaved}
+      />
+    ) : (
+      <CreditLoadingDialog
+        key={scope}
+        c={c}
+        subject={person?.name ?? ledger.name}
+        failed={failed}
+        onClose={closeEditor}
+        onRetry={() => setRetry((value) => value + 1)}
+      />
+    )
+  ) : null;
+  if (!person) return editor;
   return (
-    <section className="web-credit-panel" aria-label={person ? c.title : c.defaults}>
+    <section className="web-credit-panel" aria-label={c.title}>
       <div className="web-credit-heading">
-        <h3>{person ? c.title : c.defaults}</h3>
+        <h3>{c.title}</h3>
         {allowed && (
           <button
             type="button"
@@ -359,7 +340,6 @@ export function CreditPanel({ ledger, person, balances, canConfigure, onSaved }:
           </button>
         )}
       </div>
-      {!person && <p className="web-credit-hint">{c.defaultsHint}</p>}
       {loading && !policies && (
         <p role="status" className="web-credit-hint">
           {c.loading}
@@ -447,50 +427,36 @@ export function CreditPanel({ ledger, person, balances, canConfigure, onSaved }:
 
 function CreditLoadingDialog({
   c,
-  lang,
+  subject,
   failed,
   onClose,
   onRetry,
 }: {
   c: Copy;
-  lang: Lang;
+  subject: string;
   failed: boolean;
   onClose: () => void;
   onRetry: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    dialog.current?.showModal();
-    return () => dialog.current?.close();
-  }, []);
   return (
-    <dialog
-      ref={dialog}
+    <WorkspaceToolDialog
       className="web-credit-dialog"
-      dir={lang === "en" ? "ltr" : "rtl"}
-      aria-labelledby="web-credit-loading-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
+      title={c.defaults}
+      subject={subject}
+      closeLabel={c.close}
+      onClose={onClose}
     >
-      <header>
-        <h2 id="web-credit-loading-title">{c.defaults}</h2>
-        <button type="button" aria-label={c.close} onClick={onClose}>
-          ×
-        </button>
-      </header>
-      <div className="web-credit-discard">
+      <div className="web-credit-loading">
         <p role="status">{failed ? c.loadError : c.loading}</p>
         {failed && (
-          <div className="web-credit-actions">
-            <button type="button" onClick={onRetry}>
+          <div className="workspace-dialog-footer">
+            <button type="button" className="workspace-button" onClick={onRetry}>
               {c.retry}
             </button>
           </div>
         )}
       </div>
-    </dialog>
+    </WorkspaceToolDialog>
   );
 }
 
@@ -568,7 +534,6 @@ function CreditDialog({
   const [changed, setChanged] = useState(false);
   const [saved, setSaved] = useState(false);
   const [discard, setDiscard] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
   const alive = useRef(true);
   const saving = useRef(false);
   const controller = useRef<AbortController | null>(null);
@@ -576,11 +541,9 @@ function CreditDialog({
   latestAllowed.current = allowed;
   useEffect(() => {
     alive.current = true;
-    dialog.current?.showModal();
     return () => {
       alive.current = false;
       controller.current?.abort();
-      dialog.current?.close();
     };
   }, []);
   useEffect(() => {
@@ -614,7 +577,8 @@ function CreditDialog({
   }
   function close() {
     if (saving.current) return;
-    if (Object.values(drafts).some(dirty)) setDiscard(true);
+    if (discard) setDiscard(false);
+    else if (Object.values(drafts).some(dirty)) setDiscard(true);
     else onClose();
   }
   async function reload() {
@@ -679,33 +643,27 @@ function CreditDialog({
     }
   }
   return (
-    <dialog
-      ref={dialog}
+    <WorkspaceToolDialog
       className="web-credit-dialog"
-      dir={lang === "en" ? "ltr" : "rtl"}
-      aria-labelledby="web-credit-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
+      title={person ? c.title : c.defaults}
+      subject={person?.name ?? ledger.name}
+      closeLabel={c.close}
+      busy={busy}
+      onClose={close}
     >
-      <header>
-        <div>
-          <h2 id="web-credit-title">{person ? c.title : c.defaults}</h2>
-          <p>{person?.name ?? ledger.name}</p>
-        </div>
-        <button type="button" disabled={busy} aria-label={c.close} onClick={close}>
-          ×
-        </button>
-      </header>
       {discard ? (
         <div className="web-credit-discard">
-          <p>{c.discard}</p>
-          <div className="web-credit-actions">
-            <button type="button" onClick={() => setDiscard(false)}>
+          <p role="alert">{c.discard}</p>
+          <div className="workspace-dialog-footer">
+            <button
+              type="button"
+              autoFocus
+              className="workspace-button"
+              onClick={() => setDiscard(false)}
+            >
               {c.keep}
             </button>
-            <button type="button" className="danger" onClick={onClose}>
+            <button type="button" className="workspace-button primary" onClick={onClose}>
               {c.discardButton}
             </button>
           </div>
@@ -716,15 +674,21 @@ function CreditDialog({
           <fieldset disabled={busy || !allowed}>
             {chooseCurrency && (
               <div className="web-credit-picker">
-                <label htmlFor="web-credit-search">{c.currency}</label>
-                <input
-                  id="web-credit-search"
-                  type="search"
-                  placeholder={c.search}
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                />
+                <label htmlFor="web-credit-currency">{c.currency}</label>
+                {currencies.length > 8 && (
+                  <input
+                    aria-label={c.search}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.preventDefault();
+                    }}
+                    type="search"
+                    placeholder={c.search}
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                )}
                 <SelectField
+                  id="web-credit-currency"
                   dir={lang === "en" ? "ltr" : "rtl"}
                   aria-label={c.currency}
                   value={currency}
@@ -738,21 +702,23 @@ function CreditDialog({
                 {!matches.length && <small>{c.noCurrencies}</small>}
               </div>
             )}
-            {(["collect", "pay"] as const).map((direction) => (
-              <label className="web-credit-field" key={direction}>
-                <AmountLabel currency={currency}>
-                  {direction === "collect" ? c.collectCap : c.payCap}
-                </AmountLabel>
-                <input
-                  dir="ltr"
-                  inputMode="decimal"
-                  maxLength={32}
-                  value={draft[direction]}
-                  placeholder={c.unlimited}
-                  onChange={(event) => update({ [direction]: event.target.value })}
-                />
-              </label>
-            ))}
+            <div className="web-credit-amounts">
+              {(["collect", "pay"] as const).map((direction) => (
+                <label className="web-credit-field" key={direction}>
+                  <AmountLabel currency={currency}>
+                    {direction === "collect" ? c.collectCap : c.payCap}
+                  </AmountLabel>
+                  <input
+                    dir="ltr"
+                    inputMode="decimal"
+                    maxLength={32}
+                    value={draft[direction]}
+                    placeholder={c.unlimited}
+                    onChange={(event) => update({ [direction]: event.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
             <p className="web-credit-hint">{c.amountHint}</p>
             <label className="web-credit-field">
               <span>{c.behavior}</span>
@@ -775,12 +741,12 @@ function CreditDialog({
             )}
           </fieldset>
           {!allowed && (
-            <p className="web-credit-error" role="alert">
+            <p className="workspace-form-error" role="alert">
               {c.permission}
             </p>
           )}
           {error && (
-            <p className="web-credit-error" role="alert">
+            <p className="workspace-form-error" role="alert">
               {error}{" "}
               {changed && (
                 <button
@@ -800,16 +766,16 @@ function CreditDialog({
             </p>
           )}
           <p className="web-credit-hint">{c.modeHint}</p>
-          <div className="web-credit-actions">
-            <button type="button" disabled={busy} onClick={close}>
+          <div className="workspace-dialog-footer">
+            <button type="button" className="workspace-button" disabled={busy} onClick={close}>
               {c.cancel}
             </button>
-            <button type="submit" className="primary" disabled={busy || !allowed}>
+            <button type="submit" className="workspace-button primary" disabled={busy || !allowed}>
               {busy ? c.saving : c.save}
             </button>
           </div>
         </form>
       )}
-    </dialog>
+    </WorkspaceToolDialog>
   );
 }

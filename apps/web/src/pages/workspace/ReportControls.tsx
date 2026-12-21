@@ -1,26 +1,5 @@
-import { type ReactNode } from "react";
 import { Icon } from "./WorkspaceUI";
 import "./ReportControls.css";
-
-export function ReportHeading({
-  id,
-  title,
-  hint,
-  children,
-}: {
-  id: string;
-  title: string;
-  hint?: string;
-  children?: ReactNode;
-}) {
-  return (
-    <header className="report-heading">
-      <h2 id={id}>{title}</h2>
-      {children}
-      {hint && <p>{hint}</p>}
-    </header>
-  );
-}
 
 export function ReportSearch({
   label,

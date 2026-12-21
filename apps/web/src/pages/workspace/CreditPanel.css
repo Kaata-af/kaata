@@ -80,148 +80,63 @@
 .web-credit-direction.over small {
   color: #b91c1c;
 }
-.web-credit-dialog {
-  margin: auto;
-  width: min(460px, calc(100% - 32px));
-  max-height: calc(100dvh - 32px);
-  overflow: auto;
-  padding: 0;
-  border: 1px solid #e5e5e5;
-  border-radius: 16px;
-  background: white;
-  color: #171717;
-  box-shadow: 0 24px 80px #0002;
+.web-credit-dialog .web-credit-hint {
+  font-size: 13px !important;
+  color: #616161;
+  line-height: 1.6;
+  margin-top: 0;
 }
-.web-credit-dialog::backdrop {
-  background: #0005;
+.web-credit-dialog form > .web-credit-hint:first-child {
+  margin-bottom: 16px;
 }
-.web-credit-dialog button,
-.web-credit-dialog input {
-  font: inherit;
-}
-.web-credit-dialog button {
-  cursor: pointer;
-}
-.web-credit-dialog button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.web-credit-dialog header {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 22px 24px 17px;
-  border-bottom: 1px solid #f1f1f1;
-}
-.web-credit-dialog h2 {
-  font-size: 17px;
-  font-weight: 600;
-  margin: 0;
-}
-.web-credit-dialog header p {
-  font-size: 12px;
-  color: #737373;
-  margin: 5px 0 0;
-}
-.web-credit-dialog header > button {
-  border: 0;
-  background: none;
-  color: #737373;
-  font-size: 24px;
-  line-height: 1;
-  padding: 2px 4px;
-  align-self: flex-start;
-}
-.web-credit-dialog form,
-.web-credit-discard {
-  padding: 20px 24px 24px;
+.web-credit-dialog fieldset + .web-credit-hint,
+.web-credit-dialog form > .web-credit-hint:last-of-type:not(:first-child) {
+  margin-top: 12px;
 }
 .web-credit-dialog fieldset {
-  border: 0;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
+  gap: 16px;
 }
-.web-credit-picker {
+.web-credit-dialog fieldset .web-credit-hint {
+  margin-top: -8px;
+}
+.web-credit-picker,
+.web-credit-dialog .web-credit-field {
   display: grid;
-  gap: 8px;
-  margin-bottom: 17px;
-}
-.web-credit-picker label,
-.web-credit-field > span:first-child {
-  font-size: 12px;
-  font-weight: 500;
-}
-.web-credit-dialog input,
-.web-credit-dialog [data-slot="select-trigger"] {
-  box-sizing: border-box;
-  border: 1px solid #d4d4d4;
-  border-radius: 7px;
-  background: white;
-  padding: 10px 11px;
-  width: 100%;
+  gap: 7px;
   min-width: 0;
-  font-size: 13px;
-  outline-offset: 3px;
 }
-.web-credit-dialog [data-slot="select-trigger"] {
-  height: auto;
-  min-height: 40px;
+.web-credit-picker :is(input, [data-slot="select-trigger"]) {
+  background: white;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid #d4d4d4;
+  box-shadow: none;
+  min-height: 42px;
 }
 .web-credit-picker small {
-  color: #737373;
-  font-size: 11px;
+  color: #616161;
+  font-size: 12px;
 }
-.web-credit-field {
+.web-credit-amounts {
   display: grid;
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.web-credit-dialog .workspace-dialog-footer {
   margin-top: 16px;
 }
-.web-credit-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 9px;
-  margin-top: 22px;
-}
-.web-credit-actions button {
-  border: 1px solid #d4d4d4;
-  border-radius: 7px;
-  background: white;
-  padding: 10px 15px;
-  font-size: 12px;
-  font-weight: 500;
-}
-.web-credit-actions button.primary {
-  background: #171717;
-  border-color: #171717;
-  color: white;
-}
-.web-credit-actions button.danger {
-  background: #b91c1c;
-  border-color: #b91c1c;
-  color: white;
-}
-.web-credit-error,
 .web-credit-success {
-  font-size: 12px;
-  line-height: 1.8;
-  margin: 15px 0 0;
+  margin-top: 16px;
   padding: 10px 12px;
-  border-radius: 7px;
-}
-.web-credit-error {
-  color: #991b1b;
-  background: #fef2f2;
-}
-.web-credit-success {
-  color: #404040;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
   background: #f5f5f5;
 }
-.web-credit-discard > p {
-  font-size: 14px;
-  line-height: 1.8;
-  margin: 0;
+.web-credit-loading [role="status"] {
+  margin-bottom: 20px;
 }
 @media (max-width: 480px) {
   .web-credit-panel {
@@ -233,11 +148,10 @@
   .web-credit-direction > small {
     grid-column: auto;
   }
-  .web-credit-dialog header {
-    padding: 19px 20px 15px;
+  .web-credit-amounts {
+    grid-template-columns: 1fr;
   }
-  .web-credit-dialog form,
-  .web-credit-discard {
-    padding: 16px 20px 20px;
+  .web-credit-picker input {
+    font-size: 16px;
   }
 }

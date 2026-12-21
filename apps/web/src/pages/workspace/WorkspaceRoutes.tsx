@@ -14,6 +14,8 @@ import { captureSharedInvitation } from "../../lib/web-shared-invite";
 import {
   WEB_AUTH_ROUTE_EVENT,
   WEB_ROUTES,
+  WORKSPACE_PATHS,
+  workspaceSection,
   getWebAuthReturn,
   isRetiredWebAuthPath,
   isWebAuthPath,
@@ -97,8 +99,14 @@ export default function WorkspaceRoutes() {
   const pathname = location.pathname.replace(/\/$/, "");
   const signin = isWebAuthPath(pathname);
   const retiredAuth = isRetiredWebAuthPath(pathname);
-  const workspace = pathname === WEB_ROUTES.workspace;
+  const section = workspaceSection(location.pathname);
+  const workspace = !!section;
   const subscription = pathname === WEB_ROUTES.subscription;
+  // Opening Gold is an overlay. Keep the previous section (and its drafts)
+  // mounted until dismissal. A direct checkout visit starts over the ledger.
+  const [background, setBackground] = useState(section ?? "ledger");
+  if (section && section !== background) setBackground(section);
+  const activeSection = section ?? background;
   const authReturn = getWebAuthReturn(location.search);
 
   // Download the UI in parallel with the profile request. Only the admitted
@@ -174,11 +182,15 @@ export default function WorkspaceRoutes() {
       {session ? (
         <WebProfileGate session={session}>
           {/* Billing is a route modal so visiting it does not discard ledger drafts. */}
-          <Ledger key={session.install_id} session={session} />
+          <Ledger key={session.install_id} session={session} section={activeSection} />
           {subscription && (
             // Loading billing must keep the ledger's layout and scroll position.
             <Suspense fallback={null}>
-              <Subscription key={session.install_id} session={session} />
+              <Subscription
+                key={session.install_id}
+                session={session}
+                returnPath={WORKSPACE_PATHS[activeSection]}
+              />
             </Suspense>
           )}
         </WebProfileGate>

@@ -1,10 +1,11 @@
+import { WorkspaceHeader } from "./WorkspaceHeader";
 import { useMemo, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { useToast } from "../../components/Toast";
 import { formatQuantity, type InventoryRecord, type Product } from "../../lib/mobile-domain";
 import type { WebLedger } from "../../lib/web-ledger";
 import { limitedWebBook } from "../../lib/web-visibility";
-import { ReportHeading, ReportLoading, ReportSearch, ReportExport } from "./ReportControls";
+import { ReportLoading, ReportSearch, ReportExport } from "./ReportControls";
 import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
@@ -83,7 +84,7 @@ export function Inventory({
   if (!allowed || !inventory.access.read) return null;
   return (
     <section className="workspace-report inventory" aria-labelledby="inventory-heading">
-      <ReportHeading
+      <WorkspaceHeader
         id="inventory-heading"
         title={t.title}
         hint={
@@ -107,7 +108,7 @@ export function Inventory({
             {t.add}
           </button>
         )}
-      </ReportHeading>
+      </WorkspaceHeader>
       {inventory.failed && (
         <Notice error>
           {inventory.accessDenied ? t.accessDenied : t.error}{" "}

@@ -5,6 +5,23 @@ export const WEB_ROUTES = {
   emailSignin: "/app/sign-in/email",
 } as const;
 
+// Only stable section names go in the URL. The current book, customer and
+// any pending edits stay in the mounted workspace.
+export const WORKSPACE_PATHS = {
+  ledger: WEB_ROUTES.workspace,
+  dashboard: "/app/dashboard",
+  transactions: "/app/transactions",
+  inventory: "/app/inventory",
+} as const;
+export type WorkspaceSection = keyof typeof WORKSPACE_PATHS;
+
+export function workspaceSection(path: string): WorkspaceSection | undefined {
+  const normalized = path.replace(/\/$/, "");
+  return (Object.keys(WORKSPACE_PATHS) as WorkspaceSection[]).find(
+    (id) => WORKSPACE_PATHS[id] === normalized,
+  );
+}
+
 export type WebAuthReturn = typeof WEB_ROUTES.subscription;
 type WebAuthPath = typeof WEB_ROUTES.signin | typeof WEB_ROUTES.emailSignin;
 
@@ -35,11 +52,11 @@ export function isRetiredWebAuthPath(pathname: string): boolean {
 // Opening or closing billing changes the URL while the same ledger stays
 // mounted. It owns document scroll; the subscription owns its dialog scroll.
 export function preservesWorkspaceScroll(from: string | undefined, to: string): boolean {
-  const isWorkspacePage = (path: string | undefined) => {
-    const normalized = path?.replace(/\/$/, "");
-    return normalized === WEB_ROUTES.workspace || normalized === WEB_ROUTES.subscription;
-  };
-  return isWorkspacePage(from) && isWorkspacePage(to);
+  if (!from) return false;
+  const start = from.replace(/\/$/, "");
+  const end = to.replace(/\/$/, "");
+  if (start === WEB_ROUTES.subscription) return end === start || !!workspaceSection(end);
+  return !!workspaceSection(start) && (end === start || end === WEB_ROUTES.subscription);
 }
 
 export const WEB_AUTH_ROUTE_EVENT = "kaata:web-auth-route-left";

@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { openWebRouteDialog } from "../../lib/web-route-dialog";
+import { useEffect, useRef, useState } from "react";
+import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
+import "./WebVaultSettings.css";
 import { useI18n } from "../../lib/i18n";
 import { WebApiError } from "../../lib/web-auth";
 import { canManageBills, type WebBillSettingsUpdate } from "../../lib/web-bill-settings";
@@ -52,7 +53,7 @@ const copy = {
     renameError: "The name could not be saved. Try again.",
     close: "Close",
     activity: "Team activity",
-    hideActivity: "Hide team activity",
+    general: "General",
     scopedActivity: "Shows activity involving your account.",
     emptyActivity: "No activity to show.",
     loading: "Loading activity…",
@@ -114,7 +115,7 @@ const copy = {
     renameError: "نام ذخیره نشد. دوباره کوشش کنید.",
     close: "بستن",
     activity: "فعالیت اعضا",
-    hideActivity: "پنهان کردن فعالیت اعضا",
+    general: "عمومی",
     scopedActivity: "فعالیت‌های مربوط به حساب شما را نشان می‌دهد.",
     emptyActivity: "فعالیتی برای نمایش وجود ندارد.",
     loading: "در حال بارگذاری فعالیت…",
@@ -176,7 +177,7 @@ const copy = {
     renameError: "نوم خوندي نه شو. بیا هڅه وکړئ.",
     close: "تړل",
     activity: "د غړو فعالیت",
-    hideActivity: "د غړو فعالیت پټ کړئ",
+    general: "عمومي",
     scopedActivity: "ستاسو له حساب سره اړوند فعالیتونه ښکاره کوي.",
     emptyActivity: "د ښودلو لپاره فعالیت نشته.",
     loading: "فعالیت رااخیستل کېږي…",
@@ -226,15 +227,13 @@ export function WebVaultSettings({
 }) {
   const { lang } = useI18n();
   const c = copy[lang];
-  const title = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
   const submitting = useRef(false);
   const [draft, setDraft] = useState<{ base: string; name: string } | null>(null);
   const [notice, setNotice] = useState<"saved" | "stale" | "renameError" | null>(null);
   const [saving, setSaving] = useState<"name" | "bills" | "access" | null>(null);
   const [accessFailed, setAccessFailed] = useState(false);
   const busy = saving !== null;
-  const [auditOpen, setAuditOpen] = useState(false);
+  const [section, setSection] = useState<"general" | "members" | "activity">("general");
   const canRename = canRenameWebVault(vault) && canActInWebBook(ledger, "vault.settings");
   const canReadAudit = canReadWebVaultAudit(vault.role);
   const stale = notice === "stale" || (draft !== null && draft.base !== vault.name);
@@ -246,134 +245,140 @@ export function WebVaultSettings({
   const manageInventory =
     vault.role === "owner" && vault.archived_at_ms == null && onInventoryAccess;
 
-  useEffect(() => {
-    if (dialog.current) return openWebRouteDialog(dialog.current);
-  }, []);
-
+  const hasGeneral = canRename || canManageBills(ledger);
+  const active =
+    (section === "general" && !hasGeneral) || (section === "activity" && !canReadAudit)
+      ? "members"
+      : section;
   return (
-    <dialog
-      ref={dialog}
-      className="workspace-dialog"
-      aria-labelledby={title}
-      onCancel={(event) => {
-        event.preventDefault();
+    <WorkspaceToolDialog
+      className="vault-settings"
+      title={c.title}
+      subject={vault.name}
+      closeLabel={c.close}
+      busy={busy}
+      onClose={() => {
         if (!submitting.current) onClose();
       }}
     >
-      <div className="workspace-dialog-heading">
-        <h2 id={title}>{c.title}</h2>
-        <button
-          type="button"
-          className="workspace-icon-button"
-          aria-label={c.close}
-          disabled={busy}
-          onClick={onClose}
-        >
-          ×
-        </button>
-      </div>
-      {canRename ? (
-        <form
-          className="grid gap-2"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (!canSave || !draft || submitting.current) return;
-            submitting.current = true;
-            setSaving("name");
-            setNotice(null);
-            try {
-              await onRename(name, draft.base);
-              setDraft(null);
-              setNotice("saved");
-            } catch (error) {
-              setNotice(
-                error instanceof Error && "code" in error && error.code === "vault_name_changed"
-                  ? "stale"
-                  : "renameError",
-              );
-            } finally {
-              submitting.current = false;
-              setSaving(null);
-            }
-          }}
-        >
-          <label>
-            {c.name}
-            <input
-              value={draft?.name ?? vault.name}
-              disabled={busy || !online}
-              dir="auto"
-              required
-              maxLength={120}
-              onChange={(event) => {
-                const next = event.currentTarget.value;
-                setDraft((current) => ({ base: current?.base ?? vault.name, name: next }));
-                if (notice !== "stale") setNotice(null);
-              }}
-            />
-          </label>
-          {stale ? (
-            <>
-              <p role="alert" className="workspace-form-error">
-                {c.stale}
-              </p>
+      {(hasGeneral || canReadAudit) && (
+        <div className="vault-settings-sections" role="group" aria-label={c.title}>
+          {(["general", "members", "activity"] as const).map((key) =>
+            (key === "general" && !hasGeneral) || (key === "activity" && !canReadAudit) ? null : (
               <button
+                key={key}
                 type="button"
-                className="workspace-inline-link justify-self-start"
-                onClick={() => {
-                  setDraft(null);
-                  setNotice(null);
-                }}
+                aria-pressed={active === key}
+                disabled={busy}
+                onClick={() => setSection(key)}
               >
-                {c.reload}
+                {c[key]}
               </button>
-            </>
-          ) : (
-            <>
-              {notice === "renameError" && (
-                <p role="alert" className="workspace-form-error">
-                  {c.renameError}
-                </p>
-              )}
-              {notice === "saved" && (
-                <p role="status" className="workspace-dialog-description">
-                  {c.saved}
-                </p>
-              )}
-              <button
-                type="submit"
-                className="workspace-button primary justify-self-end"
-                disabled={!canSave}
-              >
-                {saving === "name" ? c.saving : c.save}
-              </button>
-            </>
+            ),
           )}
-        </form>
-      ) : (
-        <p className="break-words font-medium">
-          <bdi>{vault.name}</bdi>
-        </p>
+        </div>
       )}
-      {canManageBills(ledger) && (
-        <BillSettings
-          ledger={ledger}
-          disabled={busy || !online || !onSaveBills}
-          saving={saving === "bills"}
-          onSave={async (value) => {
-            if (!onSaveBills || submitting.current) throw new Error("Save unavailable");
-            submitting.current = true;
-            setSaving("bills");
-            try {
-              await onSaveBills(value);
-            } finally {
-              submitting.current = false;
-              setSaving(null);
-            }
-          }}
-        />
-      )}
-      <section className="mt-5 border-t border-neutral-200 pt-4" aria-label={c.members}>
+      {/* Keep both forms mounted when checking team permissions mid-edit. */}
+      <div hidden={active !== "general"}>
+        {canRename && (
+          <form
+            className="vault-settings-name"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!canSave || !draft || submitting.current) return;
+              submitting.current = true;
+              setSaving("name");
+              setNotice(null);
+              try {
+                await onRename(name, draft.base);
+                setDraft(null);
+                setNotice("saved");
+              } catch (error) {
+                setNotice(
+                  error instanceof Error && "code" in error && error.code === "vault_name_changed"
+                    ? "stale"
+                    : "renameError",
+                );
+              } finally {
+                submitting.current = false;
+                setSaving(null);
+              }
+            }}
+          >
+            <label>
+              {c.name}
+              <input
+                value={draft?.name ?? vault.name}
+                disabled={busy || !online}
+                dir="auto"
+                required
+                maxLength={120}
+                onChange={(event) => {
+                  const next = event.currentTarget.value;
+                  setDraft((current) => ({ base: current?.base ?? vault.name, name: next }));
+                  if (notice !== "stale") setNotice(null);
+                }}
+              />
+            </label>
+            {stale ? (
+              <>
+                <p role="alert" className="workspace-form-error">
+                  {c.stale}
+                </p>
+                <button
+                  type="button"
+                  className="workspace-inline-link justify-self-start"
+                  onClick={() => {
+                    setDraft(null);
+                    setNotice(null);
+                  }}
+                >
+                  {c.reload}
+                </button>
+              </>
+            ) : (
+              <>
+                {notice === "renameError" && (
+                  <p role="alert" className="workspace-form-error">
+                    {c.renameError}
+                  </p>
+                )}
+                {notice === "saved" && (
+                  <p role="status" className="workspace-dialog-description">
+                    {c.saved}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  className="workspace-button primary justify-self-end"
+                  disabled={!canSave}
+                >
+                  {saving === "name" ? c.saving : c.save}
+                </button>
+              </>
+            )}
+          </form>
+        )}
+        {canManageBills(ledger) && (
+          <BillSettings
+            ledger={ledger}
+            disabled={busy || !online || !onSaveBills}
+            saving={saving === "bills"}
+            onSave={async (value) => {
+              if (!onSaveBills || submitting.current) throw new Error("Save unavailable");
+              submitting.current = true;
+              setSaving("bills");
+              try {
+                await onSaveBills(value);
+              } finally {
+                submitting.current = false;
+                setSaving(null);
+              }
+            }}
+          />
+        )}
+      </div>
+      <section hidden={active !== "members"} aria-label={c.members}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">
             {c.members}{" "}
@@ -398,41 +403,30 @@ export function WebVaultSettings({
           </p>
         )}
         {members.length ? (
-          <ul className="mt-2 divide-y divide-neutral-200">
+          <ul className="vault-settings-members">
             {members.map((member) => (
-              <li
-                key={member.account_id}
-                className="flex items-start justify-between gap-3 py-2.5 text-sm"
-              >
+              <li key={member.account_id} className="vault-settings-member">
                 <div className="min-w-0 break-words">
                   <div className="flex items-center gap-2">
                     {member.is_gold === true && (
                       <span
                         role="img"
                         aria-label={c.gold}
-                        className="grid size-6 shrink-0 place-items-center rounded-full p-[2px]"
-                        style={{
-                          background:
-                            "linear-gradient(145deg, #946B0C, #E5AF38 32%, #F5D677 48%, #BB8214 75%, #946B0C)",
-                        }}
+                        className="vault-settings-gold"
+                        title={c.gold}
                       >
-                        <span
-                          aria-hidden="true"
-                          className="grid size-full place-items-center rounded-full bg-white text-[10px] font-medium text-neutral-800"
-                        >
-                          {Array.from(member.name?.trim() || c.unnamed)[0]?.toUpperCase()}
-                        </span>
+                        {c.gold}
                       </span>
                     )}
                     <bdi className="font-medium">{member.name?.trim() || c.unnamed}</bdi>
                   </div>
                   {member.email && (
-                    <div className="text-xs text-neutral-500">
+                    <div className="text-xs text-neutral-600">
                       <bdi dir="ltr">{member.email}</bdi>
                     </div>
                   )}
                   {manageAccess && member.role !== "owner" && (
-                    <label className="workspace-group-check">
+                    <label className="vault-settings-control">
                       <input
                         type="checkbox"
                         aria-label={`${transactionsCopy[lang].title} · ${member.name || member.email || c.unnamed}`}
@@ -459,7 +453,7 @@ export function WebVaultSettings({
                   {manageInventory &&
                     member.role !== "owner" &&
                     member.inventory_access !== undefined && (
-                      <label className="workspace-group-check">
+                      <label className="vault-settings-control">
                         {c.inventory}
                         <select
                           aria-label={`${c.inventory} · ${member.name || member.email || c.unnamed}`}
@@ -497,7 +491,7 @@ export function WebVaultSettings({
                       </label>
                     )}
                 </div>
-                <span className="shrink-0 text-xs text-neutral-600">{c.roles[member.role]}</span>
+                <span className="vault-settings-role">{c.roles[member.role]}</span>
               </li>
             ))}
           </ul>
@@ -505,26 +499,16 @@ export function WebVaultSettings({
           <p className="workspace-dialog-description mt-2">{c.noMembers}</p>
         )}
       </section>
-      {canReadAudit && (
-        <section className="mt-4 border-t border-neutral-200 pt-4" aria-label={c.activity}>
-          <button
-            type="button"
-            className="workspace-inline-link"
-            aria-expanded={auditOpen}
-            onClick={() => setAuditOpen((open) => !open)}
-          >
-            {auditOpen ? c.hideActivity : c.activity}
-          </button>
-          {auditOpen && (
-            <VaultAudit
-              key={`${vault.vault_id}:${vault.role}:${vault.name}`}
-              vault={vault}
-              online={online}
-            />
-          )}
+      {canReadAudit && active === "activity" && (
+        <section aria-label={c.activity}>
+          <VaultAudit
+            key={`${vault.vault_id}:${vault.role}:${vault.name}`}
+            vault={vault}
+            online={online}
+          />
         </section>
       )}
-    </dialog>
+    </WorkspaceToolDialog>
   );
 }
 

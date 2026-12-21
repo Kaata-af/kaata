@@ -3,95 +3,134 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { I18nProvider } from "../../lib/i18n";
+import {
+  WEB_ROUTES,
+  WORKSPACE_PATHS,
+  workspaceSection,
+  type WorkspaceSection,
+} from "../../lib/web-routes";
+import {
+  availableSection,
+  initials,
+  navigationItems,
+  type SectionAccess,
+} from "./workspace-navigation";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
-function render(
-  plan?: "free" | "active",
-  transactions?: boolean,
-  inventory?: boolean,
-  read?: boolean,
-) {
+const full: SectionAccess = { dashboard: true, transactions: true, inventory: "read" };
+
+function render(active: WorkspaceSection, access: SectionAccess, plan?: "free" | "active") {
   return renderToStaticMarkup(
     <I18nProvider>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[WORKSPACE_PATHS[active]]}>
         <WorkspaceSidebar
-          user={{ name: "Sample Operator", has_password: true }}
-          vaults={[]}
-          vaultID=""
-          switchDisabled={false}
-          createDisabled={false}
-          signOutDisabled={false}
-          onSelectVault={() => {}}
+          active={active}
+          access={access}
+          actions={{}}
+          picker={{
+            books: [],
+            selected: "",
+            switchDisabled: false,
+            createDisabled: false,
+            onSelect() {},
+            onCreate() {},
+          }}
+          account={{
+            user: { name: "Sample Operator", has_password: true },
+            profileDisabled: false,
+            signOutDisabled: false,
+            onProfile() {},
+            onSignOut() {},
+            plan,
+          }}
           onLedger={() => {}}
-          dashboard={{ active: false, onOpen: () => {} }}
-          onNewVault={() => {}}
-          onSignOut={() => {}}
-          accountTools={null}
-          plan={plan}
-          transactions={
-            transactions == null ? undefined : { active: transactions, onOpen: () => {} }
-          }
-          inventory={inventory == null ? undefined : { active: inventory, read, onOpen: () => {} }}
         />
       </MemoryRouter>
     </I18nProvider>,
   );
 }
 
-test("transactions appear beside the ledger only when the book allows them", () => {
-  assert.doesNotMatch(render(), /Income &amp; expenses/);
-  assert.match(render(undefined, false), /Income &amp; expenses/);
-  const current = render(undefined, true).match(/<a [^>]*aria-current="page"[^>]*>.*?<\/a>/g);
-  assert.equal(current?.length, 1);
-  assert.match(current[0], /Income &amp; expenses/);
-});
-
-test("inventory stays hidden without access and is the only active link when selected", () => {
-  assert.doesNotMatch(render(), /Inventory/);
-  const current = render("active", false, true).match(/<a [^>]*aria-current="page"[^>]*>.*?<\/a>/g);
-  assert.equal(current?.length, 1);
-  assert.match(current[0], /Inventory/);
-});
-
-test("the free dashboard and authorized income stay available, transfer is never on Home", () => {
-  for (const plan of [undefined, "free", "active"] as const) {
-    const html = render(plan, false, false);
-    assert.match(html, /Income &amp; expenses/);
-    assert.match(html, /Dashboard/);
-    assert.doesNotMatch(html, /Transfer/);
-    const link = html.match(/<a [^>]*>.*?<\/a>/g)?.find((tag) => tag.includes("Inventory"));
-    if (plan === "active") assert.match(link ?? "", /href="#workspace-main"/);
-    else if (plan === "free") assert.match(link ?? "", /href="\/app\/subscription"/);
-    else assert.equal(link, undefined);
+test("all sections have distinct, reloadable destinations and just one current link", () => {
+  for (const [id, path] of Object.entries(WORKSPACE_PATHS)) {
+    const section = workspaceSection(path);
+    assert.ok(section);
+    assert.equal(section, id);
+    const html = render(section, full, "active");
+    const current = html.match(/<a [^>]*aria-current="page"[^>]*>/g);
+    assert.equal(current?.length, 1);
+    assert.ok(current[0].includes('href="' + path + '"'));
+    assert.equal(html.includes('href="#workspace-main"'), false);
   }
 });
 
-test("free accounts get the upgrade prompt above the account menu and a labeled inventory link", () => {
-  const html = render("free", false, false);
-  const [nav, footer] = html.split("</nav>");
-  assert.match(nav, /Inventory.*Kaata Gold/);
-  assert.equal(footer.match(/href="\/app\/subscription"/g)?.length, 1);
-  assert.match(
-    footer,
-    /workspace-sidebar-footer.*workspace-upgrade.*Upgrade to Kaata Gold.*Get Gold.*workspace-sidebar-account/,
+test("a limited book has just the ledger and no tool launchers", () => {
+  const limited: SectionAccess = { dashboard: false, transactions: false, inventory: "hidden" };
+  for (const id of Object.keys(WORKSPACE_PATHS) as WorkspaceSection[]) {
+    assert.equal(availableSection(id, limited), "ledger");
+    assert.equal(availableSection(id, full), id);
+  }
+  assert.equal(availableSection("inventory", { ...full, inventory: "upgrade" }), "ledger");
+  const html = render(
+    "ledger",
+    { dashboard: false, transactions: false, inventory: "hidden" },
+    "active",
   );
-  assert.doesNotMatch(footer, /Optional|Manage subscription/);
+  assert.match(html, /Ledger/);
+  assert.doesNotMatch(html, /Inventory|Dashboard|Income &amp; expenses|Transfer|Book tools/);
 });
 
-test("a Free seat with stock visibility opens the real inventory", () => {
-  const html = render("free", false, true, true);
-  assert.match(html, /href="#workspace-main"[^>]*aria-current="page"[^>]*>.*?Inventory/);
-  assert.doesNotMatch(html.split("</nav>")[0], /Inventory.*Kaata Gold/);
+test("a free seat with inventory visibility opens the real section", () => {
+  const html = render("inventory", full, "free");
+  assert.match(html, /<a [^>]*aria-current="page"[^>]*href="\/app\/inventory"/);
+  assert.equal(html.match(/href="\/app\/subscription"/g)?.length, 1);
+  assert.match(html, /Upgrade to Kaata Gold/);
 });
 
-test("active or unknown membership keeps billing inside Account with no upgrade prompt", () => {
-  for (const plan of ["active", undefined] as const) {
-    const html = render(plan);
-    assert.doesNotMatch(html, /workspace-upgrade|Kaata Gold|Get Gold|Optional|Active/);
-    assert.equal(html.match(/href="\/app\/subscription"/g)?.length, 1);
-    assert.match(
-      html,
-      /workspace-sidebar-account.*<\/summary>.*href="\/app\/subscription".*Manage subscription.*<\/details>/,
-    );
+test("only an upgradeable inventory seat gets a labeled billing link", () => {
+  const html = render("ledger", { ...full, inventory: "upgrade" }, "free");
+  const nav = html.split("</nav>")[0];
+  assert.match(nav, /Income &amp; expenses/);
+  assert.match(nav, /href="\/app\/subscription".*Inventory.*Kaata Gold/);
+  assert.match(nav, /Dashboard/);
+  assert.doesNotMatch(nav, /Transfer/);
+  const item = navigationItems("en", { ...full, inventory: "upgrade" }, {}).links.find(
+    (link) => link.id === "inventory",
+  );
+  assert.equal(item?.to, WEB_ROUTES.subscription);
+});
+
+test("active or unknown membership has no upgrade prompt, menus stay closed initially", () => {
+  for (const plan of [undefined, "active"] as const) {
+    const html = render("ledger", { ...full, inventory: plan ? "read" : "hidden" }, plan);
+    assert.doesNotMatch(html, /Upgrade to Kaata Gold|Sign out|Manage subscription|nav-upgrade/);
+    assert.match(html, /data-nav-account/);
+    assert.match(html, /data-nav-books/);
   }
+});
+
+test("the same navigation model retains tool order and disabled states across languages", () => {
+  const action = { open() {}, disabled: false };
+  for (const lang of ["en", "ps", "fa"] as const) {
+    const { links, tools } = navigationItems(lang, full, {
+      join: action,
+      settings: action,
+      credit: { ...action, disabled: true },
+    });
+    assert.deepEqual(
+      links.map((link) => link.id),
+      Object.keys(WORKSPACE_PATHS),
+    );
+    assert.deepEqual(
+      tools.map((item) => item.id),
+      ["settings", "credit", "join"],
+    );
+    assert.equal(tools[1].disabled, true);
+    for (const item of [...links, ...tools]) assert.ok(item.label);
+  }
+});
+
+test("avatars use the first and last names in the user's own script", () => {
+  assert.equal(initials("  nasir ali rahimi "), "NR");
+  assert.equal(initials("نصیر رحیمی"), "نر");
+  assert.equal(initials("سحر"), "س");
 });

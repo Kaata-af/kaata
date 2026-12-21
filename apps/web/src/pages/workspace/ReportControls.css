@@ -5,36 +5,6 @@
   container-type: inline-size;
 }
 
-.report-heading {
-  display: grid;
-  align-items: center;
-  grid-template-columns: 1fr auto;
-  gap: 4px 14px;
-  min-height: 44px;
-}
-
-.report-heading h2 {
-  font-size: 1.375rem;
-  font-weight: 600;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-
-.report-heading h2:dir(ltr) {
-  letter-spacing: -0.025em;
-}
-
-.report-heading p {
-  color: var(--workspace-muted);
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  grid-column: 1;
-}
-
-.report-heading:has(p) > .workspace-button {
-  grid-row: span 2;
-}
-
 .report-toolbar {
   display: flex;
   gap: 10px;
@@ -114,7 +84,7 @@
 .report-search input,
 .report-toolbar [data-slot="select-trigger"],
 .report-toolbar input[type="date"],
-.report-heading [data-slot="select-trigger"] {
+.workspace-header [data-slot="select-trigger"] {
   background: white;
   min-width: 0;
   height: 38px;
@@ -140,7 +110,7 @@
 }
 
 .report-toolbar [data-slot="select-trigger"],
-.report-heading [data-slot="select-trigger"] {
+.workspace-header [data-slot="select-trigger"] {
   width: auto;
 }
 
@@ -243,18 +213,6 @@
 }
 
 @container (max-width: 640px) {
-  .report-heading {
-    gap: 8px 12px;
-  }
-  .report-heading:has(p) > .workspace-button {
-    grid-row: auto;
-  }
-  .report-heading h2 {
-    font-size: 1.25rem;
-  }
-  .report-heading p {
-    grid-column: 1 / -1;
-  }
   .workspace-report .workspace-dialog-footer .workspace-button {
     flex: 1;
   }
@@ -289,7 +247,7 @@
 }
 
 @container (max-width: 350px) {
-  .transactions .report-heading:dir(ltr) {
+  .transactions .workspace-header:dir(ltr) {
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;
   }

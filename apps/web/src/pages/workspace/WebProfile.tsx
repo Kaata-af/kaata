@@ -21,16 +21,16 @@ import { isSameWebSession, signOut, WebApiError, type WebSession } from "../../l
 import { createWebActivity } from "../../lib/web-activity";
 import type { WebProfile } from "../../lib/web-profile";
 import { createWebProfileFlow, type WebProfileFlow } from "../../lib/web-profile-flow";
-import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { webProfileCopy } from "./web-profile-copy";
 import { WebDiscoverySetting } from "./WebDiscoverySetting";
+import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
 import "./WebProfile.css";
 
 const ProfileContext = createContext<WebProfileFlow | null>(null);
 
-function useProfileFlow() {
+export function useProfileFlow() {
   const flow = useContext(ProfileContext);
-  if (!flow) throw new Error("WebProfilePanel requires WebProfileGate");
+  if (!flow) throw new Error("useProfileFlow requires WebProfileGate");
   const state = useSyncExternalStore(flow.subscribe, flow.getState, flow.getState);
   return { flow, ...state };
 }
@@ -142,7 +142,7 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
       <main className="web-profile-setup-main">
         <div className="web-profile-setup-card">
           {profile ? (
-            <ProfileForm profile={profile} online={online} onSave={save} setup />
+            <ProfileForm profile={profile} online={online} onSave={save} />
           ) : (
             <ProfileLoad loading={loading} failed={failed} online={online} onRetry={flow.load} />
           )}
@@ -165,20 +165,11 @@ export function WebProfilePanel({
   const { lang } = useI18n();
   const c = webProfileCopy[lang];
   const toast = useToast();
-  const { flow, profile, loading, failed } = useProfileFlow();
-  const [prepared, setPrepared] = useState(false);
-  useEffect(() => {
-    if (!open) {
-      setPrepared(false);
-      return;
-    }
-    let active = true;
-    void flow.load().then(() => {
-      if (active) setPrepared(true);
-    });
-    return () => {
-      active = false;
-    };
+  const { flow, profile } = useProfileFlow();
+  // An admitted account already has a profile. Keep its editor mounted while
+  // refreshing, but don't let stale details overwrite a newer phone edit.
+  useLayoutEffect(() => {
+    if (open) void flow.load();
   }, [flow, open]);
 
   async function save(values: { name: string; phone: string }) {
@@ -188,29 +179,8 @@ export function WebProfilePanel({
     onClose();
   }
 
-  if (!open) return null;
-  const content =
-    prepared && profile && !loading && !failed ? (
-      <ProfileForm
-        key={open ? "edit" : "setup"}
-        profile={profile}
-        online={online}
-        onSave={save}
-        onClose={open ? onClose : undefined}
-      />
-    ) : (
-      <ProfileLoad
-        loading={!prepared || loading}
-        failed={failed}
-        online={online}
-        onRetry={flow.load}
-      />
-    );
-  return (
-    <ProfileDialog onClose={onClose} loading={!prepared || !profile || loading || failed}>
-      {content}
-    </ProfileDialog>
-  );
+  if (!open || !profile) return null;
+  return <ProfileForm profile={profile} online={online} onSave={save} onClose={onClose} />;
 }
 
 function ProfileLoad({
@@ -243,67 +213,43 @@ function ProfileLoad({
   );
 }
 
-function ProfileDialog({
-  children,
-  onClose,
-  loading,
-}: {
-  children: React.ReactNode;
-  onClose: () => void;
-  loading: boolean;
-}) {
-  const { lang } = useI18n();
-  const c = webProfileCopy[lang];
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => (dialog.current ? openWebRouteDialog(dialog.current) : undefined), []);
-  return (
-    <dialog
-      ref={dialog}
-      className="workspace-dialog web-profile-dialog"
-      aria-label={c.title}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (dialog.current?.querySelector('[aria-busy="true"]')) return;
-        onClose();
-      }}
-    >
-      {loading && (
-        <Button type="button" variant="ghost" onClick={onClose}>
-          {c.close}
-        </Button>
-      )}
-      {children}
-    </dialog>
-  );
-}
-
 function ProfileForm({
   profile,
   online,
   onSave,
   onClose,
-  setup = false,
 }: {
   profile: WebProfile;
   online: boolean;
   onSave: (values: { name: string; phone: string }) => Promise<void>;
   onClose?: () => void;
-  setup?: boolean;
 }) {
   const { lang } = useI18n();
   const c = webProfileCopy[lang];
   const id = useId();
-  const [name, setName] = useState(profile.name);
-  const [phone, setPhone] = useState(profile.phone);
+  const [editedName, setName] = useState<string>();
+  const [editedPhone, setPhone] = useState<string>();
+  const name = editedName ?? profile.name;
+  const phone = editedPhone ?? profile.phone;
   const [busy, setBusy] = useState(false);
   const [discoveryBusy, setDiscoveryBusy] = useState(false);
-  const { flow } = useProfileFlow();
+  const { flow, loading, failed } = useProfileFlow();
+  const setup = !onClose;
+  const refreshPending = !setup && (loading || failed);
+  const { email, username } = flow.session.user;
   const saving = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
   const [error, setError] = useState("");
   const [invalid, setInvalid] = useState<"name" | "phone" | null>(null);
+  useLayoutEffect(() => {
+    if (!error || busy) return;
+    const field = form.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
+    field?.focus({ preventScroll: true });
+    (field ?? document.getElementById(`${id}-error`))?.scrollIntoView({ block: "nearest" });
+  }, [error, busy, id]);
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (saving.current || discoveryBusy || !online) return;
+    if (saving.current || discoveryBusy || !online || refreshPending) return;
     setError("");
     setInvalid(null);
     if (Array.from(name.trim()).length < 2 || Array.from(name.trim()).length > 60) {
@@ -335,29 +281,35 @@ function ProfileForm({
       setBusy(false);
     }
   }
-  return (
+  const validation = error && (
+    <p className="web-profile-error" id={`${id}-error`} role="alert">
+      {error}
+    </p>
+  );
+  const editor = (
     <form
+      ref={form}
       className="web-profile-form"
       onSubmit={submit}
       aria-busy={busy}
-      aria-labelledby={`${id}-heading`}
+      aria-label={setup ? c.setup : c.title}
     >
-      <div className="web-profile-heading">
-        {setup ? <h1 id={`${id}-heading`}>{c.setup}</h1> : <h2 id={`${id}-heading`}>{c.title}</h2>}
-        {onClose && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            disabled={busy || discoveryBusy}
-            aria-label={c.close}
-            onClick={onClose}
-          >
-            ×
-          </Button>
-        )}
-      </div>
-      <p className="web-profile-intro">{setup ? c.setupBody : c.body}</p>
+      {setup && (
+        <>
+          <div className="web-profile-heading">
+            <h1>{c.setup}</h1>
+          </div>
+          <p className="web-profile-intro">{c.setupBody}</p>
+        </>
+      )}
+      {refreshPending && loading && (
+        <span className="sr-only" role="status">
+          {c.loading}
+        </span>
+      )}
+      {refreshPending && failed && (
+        <ProfileLoad loading={loading} failed={failed} online={online} onRetry={flow.load} />
+      )}
       <div className="web-profile-fields">
         <div>
           <label htmlFor={`${id}-name`}>{c.name}</label>
@@ -366,7 +318,7 @@ function ProfileForm({
             autoComplete="name"
             dir="auto"
             value={name}
-            disabled={busy}
+            disabled={busy || refreshPending}
             required
             maxLength={120}
             aria-invalid={invalid === "name"}
@@ -377,6 +329,7 @@ function ProfileForm({
               setInvalid(null);
             }}
           />
+          {invalid === "name" && validation}
         </div>
         <div>
           <label htmlFor={`${id}-phone`}>{c.phone}</label>
@@ -387,7 +340,7 @@ function ProfileForm({
             inputMode="tel"
             dir="ltr"
             value={phone}
-            disabled={busy}
+            disabled={busy || refreshPending}
             required
             maxLength={80}
             aria-invalid={invalid === "phone"}
@@ -398,6 +351,7 @@ function ProfileForm({
               setInvalid(null);
             }}
           />
+          {invalid === "phone" && validation}
           <p className="web-profile-hint" id={`${id}-phone-hint`}>
             {c.phoneHint}
           </p>
@@ -406,29 +360,55 @@ function ProfileForm({
       <WebDiscoverySetting
         session={flow.session}
         online={online}
-        disabled={busy}
+        disabled={busy || refreshPending}
         onBusyChange={setDiscoveryBusy}
       />
-      {error && (
-        <p className="web-profile-error" id={`${id}-error`} role="alert">
-          {error}
-        </p>
-      )}
-      {!online && (
+      {!invalid && validation}
+      {!online && !refreshPending && (
         <p className="web-profile-hint" role="status">
           {c.offline}
         </p>
       )}
-      <div className="web-profile-actions">
-        <Button type="submit" variant="brand" disabled={busy || discoveryBusy || !online}>
-          {busy ? c.saving : setup ? c.continue : c.save}
-        </Button>
-        {onClose && (
-          <Button type="button" variant="ghost" disabled={busy || discoveryBusy} onClick={onClose}>
+      {onClose ? (
+        <div className="workspace-dialog-footer">
+          <button
+            type="button"
+            className="workspace-button"
+            disabled={busy || discoveryBusy}
+            onClick={onClose}
+          >
             {c.cancel}
+          </button>
+          <button
+            type="submit"
+            className="workspace-button primary"
+            disabled={busy || discoveryBusy || refreshPending || !online}
+          >
+            {loading && <span className="workspace-spinner" aria-hidden="true" />}
+            <span>{busy ? c.saving : c.save}</span>
+          </button>
+        </div>
+      ) : (
+        <div className="web-profile-actions">
+          <Button type="submit" variant="brand" disabled={busy || discoveryBusy || !online}>
+            {busy ? c.saving : c.continue}
           </Button>
-        )}
-      </div>
+        </div>
+      )}
     </form>
+  );
+
+  if (!onClose) return editor;
+  return (
+    <WorkspaceToolDialog
+      className="web-profile-dialog"
+      title={c.title}
+      subject={email || username || profile.name}
+      closeLabel={c.close}
+      busy={busy || discoveryBusy}
+      onClose={onClose}
+    >
+      {editor}
+    </WorkspaceToolDialog>
   );
 }

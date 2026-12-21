@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Button } from "../../components/ui/button";
+import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
 import { Input } from "../../components/ui/input";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
@@ -10,7 +10,6 @@ import {
   pendingSharedInvitation,
   sharedInvitationToken,
 } from "../../lib/web-shared-invite";
-import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import {
   findWebSharedInvitationContact,
   joinWebSharedInvitation,
@@ -120,7 +119,6 @@ export function SharedInvitation({
   const { lang } = useI18n();
   const c = copy[lang];
   const id = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
   const session = useRef(getWebSession());
   const [link, setLink] = useState(() => pendingSharedInvitation() ?? "");
@@ -133,13 +131,7 @@ export function SharedInvitation({
   const [error, setError] = useState("");
   const created = useRef<string | null>(null);
   const canManage = !ledger.archived_at_ms && ["owner", "manager"].includes(ledger.role);
-  useEffect(() => {
-    const restore = dialog.current ? openWebRouteDialog(dialog.current) : undefined;
-    return () => {
-      request.current?.abort();
-      restore?.();
-    };
-  }, []);
+  useEffect(() => () => request.current?.abort(), []);
 
   async function preview() {
     if (busy || !online) return;
@@ -223,30 +215,15 @@ export function SharedInvitation({
         !person.shared?.tabs.some((tab) => tab.closed_at_ms == null)),
   );
   return (
-    <dialog
-      ref={dialog}
-      className="workspace-dialog shared-invitation-dialog"
-      aria-label={c.title}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
+    <WorkspaceToolDialog
+      className="shared-invitation-dialog"
+      title={c.title}
+      subject={ledger.name}
+      closeLabel={c.close}
+      busy={busy}
+      onClose={onClose}
     >
-      <div className="web-profile-heading">
-        <h2>{c.title}</h2>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          disabled={busy}
-          aria-label={c.close}
-          onClick={onClose}
-        >
-          ×
-        </Button>
-      </div>
       <form
-        className="web-profile-form"
         aria-busy={busy}
         onSubmit={(event) => {
           event.preventDefault();
@@ -259,6 +236,8 @@ export function SharedInvitation({
             <Input
               id={`${id}-link`}
               dir="ltr"
+              inputMode="url"
+              aria-invalid={!!error}
               autoComplete="off"
               spellCheck={false}
               value={link}
@@ -282,13 +261,16 @@ export function SharedInvitation({
                   ? c.oneWay
                   : c.notify}
             </p>
-            <p dir="ltr">
-              {invitation.kind === "group"
-                ? invitation.group.currencies.join(" · ")
-                : invitation.tab.currency}
+            <p className="shared-invitation-currencies">
+              <bdi dir="ltr">
+                {invitation.kind === "group"
+                  ? invitation.group.currencies.join(" · ")
+                  : invitation.tab.currency}
+              </bdi>
             </p>
             <label htmlFor={`${id}-person`}>{c.contact}</label>
             <SelectField
+              dir={lang === "en" ? "ltr" : "rtl"}
               id={`${id}-person`}
               value={target}
               disabled={busy || !!created.current}
@@ -328,28 +310,27 @@ export function SharedInvitation({
             />
           </>
         )}
-        <p>{ledger.name}</p>
         {created.current && <p role="status">{c.created}</p>}
         {!online && <p role="status">{c.offline}</p>}
         {!canManage && <p role="status">{c.permission}</p>}
         {error && (
-          <p className="web-profile-error" role="alert">
+          <p className="workspace-form-error" role="alert">
             {error}
           </p>
         )}
-        <div className="web-profile-actions">
-          <Button
+        <div className="workspace-dialog-footer">
+          <button type="button" className="workspace-button" disabled={busy} onClick={onClose}>
+            {c.cancel}
+          </button>
+          <button
             type="submit"
-            variant="brand"
+            className="workspace-button primary"
             disabled={busy || !online || (!!invitation && !canManage)}
           >
             {busy ? (invitation ? c.joining : c.loading) : invitation ? c.join : c.preview}
-          </Button>
-          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
-            {c.cancel}
-          </Button>
+          </button>
         </div>
       </form>
-    </dialog>
+    </WorkspaceToolDialog>
   );
 }

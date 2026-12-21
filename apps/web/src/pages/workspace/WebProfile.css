@@ -52,9 +52,6 @@
   color: #646464;
   text-align: center;
 }
-.web-profile-setup-card .web-profile-fields {
-  grid-template-columns: minmax(0, 1fr);
-}
 .web-profile-setup-card .web-profile-actions > button {
   width: 100%;
   min-height: 44px;
@@ -65,12 +62,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-}
-.web-profile-heading h2 {
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.5;
-  color: #262626;
 }
 .web-profile-intro,
 .web-profile-load {
@@ -84,7 +75,7 @@
 }
 .web-profile-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   margin-top: 20px;
 }
@@ -121,10 +112,6 @@
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 20px;
-}
-.web-profile-dialog {
-  width: min(580px, calc(100% - 32px));
-  padding: 24px;
 }
 .web-profile-discovery {
   margin-top: 22px;
@@ -183,11 +170,78 @@
 .web-profile-discovery .web-profile-error {
   margin-top: 8px;
 }
-.workspace-profile-button {
-  justify-content: flex-start;
-  width: 100%;
-  margin-top: 10px;
-  font-size: 12px;
+.web-profile-dialog .web-profile-fields input {
+  font-size: 14px;
+  min-height: 40px;
+  border-color: #d4d4d4;
+  border-radius: 8px;
+}
+.web-profile-dialog:dir(rtl) .web-profile-fields input {
+  text-align: right;
+}
+.web-profile-dialog .web-profile-hint {
+  margin-block-start: 6px;
+  line-height: 1.6;
+}
+.web-profile-dialog .web-profile-discovery {
+  border-color: #e5e5e5;
+  margin-block-start: 18px;
+  padding-block-start: 10px;
+}
+.web-profile-dialog .web-profile-discovery-row h3 {
+  font-size: 14px;
+}
+.web-profile-dialog .web-profile-discovery-track {
+  width: 38px;
+}
+.web-profile-dialog .web-profile-discovery-track > span {
+  width: 16px;
+  height: 16px;
+}
+.web-profile-dialog .web-profile-discovery-switch {
+  margin-inline-end: -5px;
+}
+.web-profile-dialog .web-profile-discovery-row + p {
+  margin: 0;
+}
+.web-profile-dialog
+  .web-profile-discovery
+  :is(.web-profile-hint > span, .web-profile-discovery-progress) {
+  display: block;
+  margin-block-start: 5px;
+  color: #404040;
+  font-weight: 500;
+}
+.web-profile-dialog
+  .web-profile-discovery:has(.web-profile-discovery-progress)
+  .web-profile-hint
+  > span {
+  display: none;
+}
+.web-profile-dialog .web-profile-error {
+  margin-block-start: 6px;
+  color: #262626;
+  font-size: 13px;
+  font-weight: 500;
+}
+.web-profile-dialog .web-profile-fields input[aria-invalid="true"] {
+  border-color: currentColor;
+}
+.web-profile-dialog .workspace-button.primary {
+  position: relative;
+}
+.web-profile-dialog .workspace-spinner {
+  position: absolute;
+  border-color: #737373;
+  border-top-color: white;
+}
+.web-profile-dialog .workspace-spinner + span {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .web-profile-dialog .workspace-spinner {
+    animation: none;
+  }
 }
 @media (max-width: 640px) {
   .web-profile-setup-header {
@@ -214,7 +268,14 @@
     padding: 28px 16px 48px;
   }
   .web-profile-fields {
-    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
+  }
+  .web-profile-dialog .web-profile-fields input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .web-profile-dialog .workspace-dialog-footer .workspace-button {
+    min-height: 44px;
+    padding-inline: 6px;
   }
 }

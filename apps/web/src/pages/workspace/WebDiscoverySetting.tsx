@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { Button } from "../../components/ui/button";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { isSameWebSession, type WebSession } from "../../lib/web-auth";
@@ -37,7 +37,9 @@ export function WebDiscoverySetting({
   useEffect(() => {
     if (online) flow.recover();
   }, [flow, online]);
-  useEffect(() => onBusyChange(state.saving), [onBusyChange, state.saving]);
+  // Lock the parent dialog's close and submit actions on the same frame as
+  // this independent update, including an immediate Escape from the switch.
+  useLayoutEffect(() => onBusyChange(state.saving), [onBusyChange, state.saving]);
   return (
     <WebDiscoveryControl
       state={state}
@@ -93,18 +95,18 @@ export function WebDiscoveryControl({
         )}
       </div>
       <p className="web-profile-hint" id={`${id}-hint`}>
-        {c.discoveryHint}
+        {c.discoveryHint} <span>{c.discoveryImmediate}</span>
       </p>
       {!online ? (
         <p className="web-profile-hint" role="status">
           {c.discoveryOffline}
         </p>
       ) : state.loading ? (
-        <p className="web-profile-hint" role="status">
+        <p className="web-profile-hint web-profile-discovery-progress" role="status">
           {c.discoveryLoading}
         </p>
       ) : state.saving ? (
-        <p className="web-profile-hint" role="status">
+        <p className="web-profile-hint web-profile-discovery-progress" role="status">
           {c.saving}
         </p>
       ) : state.error ? (

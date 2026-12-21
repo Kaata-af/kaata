@@ -427,7 +427,7 @@ export function useWebProStatus(session: WebSession) {
   return { status, loading, failed, refresh, access: webProAccess(status, failed) } as const;
 }
 
-export function WebProPage({ session }: { session: WebSession }) {
+export function WebProPage({ session, returnPath }: { session: WebSession; returnPath: string }) {
   const { lang, setLang, t } = useI18n();
   const c = copies[lang];
   const navigate = useNavigate();
@@ -624,15 +624,15 @@ export function WebProPage({ session }: { session: WebSession }) {
       aria-labelledby="web-pro-title"
       onCancel={(event) => {
         event.preventDefault();
-        navigate(WEB_ROUTES.workspace);
+        navigate(returnPath, { replace: true });
       }}
     >
       <header className="web-pro-header">
-        <Link to={WEB_ROUTES.workspace} className="web-pro-brand">
+        <Link to={returnPath} replace className="web-pro-brand">
           <BrandLogo className="h-8 w-8" />
           {t("brand.wordmark")}
         </Link>
-        <Link className="web-pro-back" to={WEB_ROUTES.workspace}>
+        <Link className="web-pro-back" to={returnPath} replace>
           <Icon name="back" />
           {c.back}
         </Link>

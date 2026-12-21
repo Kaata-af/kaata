@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { WEB_ROUTES, type WorkspaceSection } from "../../lib/web-routes";
 import { useToast } from "../../components/Toast";
 import { AppOpening } from "../../components/AppOpening";
 import { useI18n } from "../../lib/i18n";
@@ -40,9 +42,8 @@ import { workspaceCopy, type WorkspaceCopy } from "./copy";
 import { CreditPanel } from "./CreditPanel";
 import { CurrencySettings } from "./CurrencySettings";
 import { refreshWebProDisplays, useWebProStatus, WebProAccess } from "./WebPro";
-import { WebProfilePanel } from "./WebProfile";
-import { webProfileCopy } from "./web-profile-copy";
-import { SharedInvitation, sharedInvitationTitle } from "./SharedInvitation";
+import { WebProfilePanel, useProfileFlow } from "./WebProfile";
+import { SharedInvitation } from "./SharedInvitation";
 import { CustomerGroupsDialog } from "./CustomerGroups";
 import { WebVaultSettings } from "./WebVaultSettings";
 import { BalanceOverview } from "./BalanceOverview";
@@ -54,7 +55,14 @@ import { Dashboard } from "./Dashboard";
 import { inventoryCopy } from "./inventory-copy";
 import { PeoplePane } from "./PeoplePane";
 import { PersonPane } from "./PersonPane";
+import { WorkspaceHeader, WorkspaceStatus } from "./WorkspaceHeader";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
+import {
+  availableSection,
+  readBookChoice,
+  rememberBookChoice,
+  type SectionAccess,
+} from "./workspace-navigation";
 import { mutationError, WorkspaceModal, type Modal } from "./WorkspaceModal";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
 import {
@@ -90,21 +98,24 @@ function permissionForModal(modal: Exclude<Modal, { kind: "vault" }>): WebLedger
   }
 }
 
-export default function LedgerWorkspace({ session }: { session: WebSession }) {
+export default function LedgerWorkspace({
+  session,
+  section,
+}: {
+  session: WebSession;
+  section: WorkspaceSection;
+}) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
-  const vaultSettingsLabel = { en: "Kaata settings", fa: "تنظیمات کاتا", ps: "د کاتا امستنې" }[
-    lang
-  ];
+  const { profile } = useProfileFlow();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const toast = useToast();
   const { access: proAccess } = useWebProStatus(session);
   const gold = proAccess === "active";
   const [vaults, setVaults] = useState<WebVaultSettingsBook[]>([]);
   const [grantsFresh, setGrantsFresh] = useState(false);
   const [vaultID, setVaultID] = useState("");
-  const [section, setSection] = useState<"ledger" | "transactions" | "inventory" | "dashboard">(
-    "ledger",
-  );
   const [loadedLedger, setLedger] = useState<WebLedger | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<BalanceFilter>("all");
@@ -112,7 +123,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const [groupFilter, setGroupFilter] = useState("");
   const [archivedPeople, setArchivedPeople] = useState(false);
   const [toolsDialog, setToolsDialog] = useState<
-    "groups" | "assign-group" | "vault-settings" | "customer-transfer" | null
+    "groups" | "assign-group" | "vault-settings" | "credit" | "customer-transfer" | null
   >(null);
   const [personID, setPersonID] = useState<string | null>(null);
   const personTrigger = useRef<HTMLButtonElement | null>(null);
@@ -142,6 +153,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const [sharedRefreshVersion, setSharedRefreshVersion] = useState(0);
   const [invitationOpen, setInvitationOpen] = useState(() => !!pendingSharedInvitation());
   const activeVault = useRef(vaultID);
+  const bookChoiceKey = `kaata_web_book:${session.account_id}:${session.install_id}`;
   activeVault.current = vaultID;
   const requestVersion = useRef(0);
   const booksVersion = useRef(0);
@@ -155,25 +167,35 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const limited = limitedWebBook(selectedVault);
   const hideTotals = hideWebTotals(selectedVault);
   const ledger = scopeChanged || (limited && !online) ? null : loadedLedger;
+  // The selected book already has its own grants. Keep its navigation in
+  // place while its ledger loads, but do not enable actions until it arrives.
+  const navigationBook = ledger || (loading && !scopeChanged ? selectedVault : undefined);
   const fullBook =
-    !!ledger &&
+    !!navigationBook &&
     !!selectedVault &&
     !limited &&
-    ledger.archived_at_ms == null &&
+    navigationBook.archived_at_ms == null &&
     selectedVault.archived_at_ms == null;
   const transactionAccessAllowed =
     fullBook &&
     (selectedVault.role === "owner" || (online && grantsFresh)) &&
     transactionAccess(selectedVault, []).visible;
-  const showTransactions = transactionAccessAllowed && section === "transactions";
   const inventorySeat =
     fullBook && (selectedVault.role === "owner" || (online && grantsFresh))
       ? (selectedVault.inventory_access ?? "legacy")
       : "hidden";
   const inventoryAccess = inventorySeatAccess(inventorySeat, gold);
-  const showInventory = inventoryAccess.read && section === "inventory";
-  const showDashboard = fullBook && section === "dashboard";
-  const showLedger = !showTransactions && !showInventory && !showDashboard;
+  const access: SectionAccess = {
+    dashboard: fullBook,
+    transactions: transactionAccessAllowed,
+    inventory: inventoryAccess.read
+      ? "read"
+      : inventorySeat === "legacy" && proAccess === "free"
+        ? "upgrade"
+        : "hidden",
+  };
+  const activeSection = availableSection(section, access);
+  const showLedger = activeSection === "ledger";
 
   const selectVault = useCallback((id: string, background = false) => {
     if (id === activeVault.current) return;
@@ -213,11 +235,14 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
         if (version !== booksVersion.current) return;
         setVaults(books);
         setGrantsFresh(navigator.onLine);
-        const target = preferred || activeVault.current || session.default_vault_id;
+        const target = preferred || activeVault.current || readBookChoice(bookChoiceKey);
         const next =
           books.find((book) => book.vault_id === target) ??
+          books.find((book) => book.vault_id === session.default_vault_id) ??
           books.find((book) => !book.archived_at_ms) ??
           books[0];
+        if (target && target !== next?.vault_id) rememberBookChoice(bookChoiceKey);
+        else if (preferred) rememberBookChoice(bookChoiceKey, preferred);
         const changed = next?.vault_id !== activeVault.current;
         selectVault(next?.vault_id ?? "", background);
         if (!next) {
@@ -236,7 +261,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
         if (!background) foregroundBookLoads.current--;
       }
     },
-    [session.default_vault_id, selectVault],
+    [session.default_vault_id, selectVault, bookChoiceKey],
   );
 
   const refresh = useCallback(async (id: string, initial = false) => {
@@ -424,9 +449,14 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     if (!allowTransfer || !canWrite || !isTransferAccount(customer)) return;
     setToolsDialog("customer-transfer");
   }
+  // Resolve deep links against the current seat only after the book and
+  // any legacy inventory entitlement have loaded. Never redirect an overlay.
+  const awaitingInventory =
+    section === "inventory" && inventorySeat === "legacy" && proAccess === "loading";
   useEffect(() => {
-    if (!inventoryAccess.read && section === "inventory") setSection("ledger");
-  }, [inventoryAccess.read, section]);
+    if (pathname === WEB_ROUTES.subscription || loading || error || awaitingInventory) return;
+    if (section !== "ledger" && showLedger) navigate(WEB_ROUTES.workspace, { replace: true });
+  }, [pathname, section, showLedger, loading, error, awaitingInventory, navigate]);
   const personWritable =
     canWrite &&
     !!person &&
@@ -497,6 +527,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     setSigningOut(true);
     try {
       await signOut();
+      rememberBookChoice(bookChoiceKey);
     } catch {
       toast.push(c.unknown, "error");
     } finally {
@@ -538,7 +569,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
 
   // A later book switch, retry or live catch-up must leave the shell in place.
   const opened = useRef(false);
-  const opening = loading && !ledger && !error && online && !pending;
+  const opening = ((loading && !ledger) || awaitingInventory) && !error && online && !pending;
   useLayoutEffect(() => {
     if (!opening) opened.current = true;
   }, [opening]);
@@ -547,334 +578,295 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const workspace = (
     <div className="workspace" dir={lang === "en" ? "ltr" : "rtl"}>
       <WorkspaceSidebar
+        active={activeSection}
+        access={access}
         onLedger={() => {
-          setSection("ledger");
           if (showLedger) setPersonID(null);
         }}
-        dashboard={
-          fullBook ? { active: showDashboard, onOpen: () => setSection("dashboard") } : undefined
-        }
-        transactions={
-          transactionAccessAllowed
-            ? {
-                active: showTransactions,
-                onOpen: () => setSection("transactions"),
-              }
-            : undefined
-        }
-        inventory={
-          inventoryAccess.read || inventorySeat === "legacy"
-            ? {
-                read: inventoryAccess.read,
-                active: showInventory,
-                onOpen: () => setSection("inventory"),
-              }
-            : undefined
-        }
-        user={session.user}
-        vaults={vaults}
-        vaultID={vaultID}
-        switchDisabled={!!modal || currencySettings}
-        createDisabled={!online || !supported || loading || pending}
-        signOutDisabled={signingOut || retrying}
-        onSelectVault={selectVault}
-        onNewVault={() => setModal({ kind: "vault" })}
-        onSignOut={() => {
-          // An inline save may queue its event before pending state updates.
-          const needsConfirmation = hasPendingWebWrite();
-          setPending(needsConfirmation);
-          if (needsConfirmation) setConfirmSignout(true);
-          else void loggedOut();
+        picker={{
+          books: vaults,
+          selected: vaultID,
+          switchDisabled: (!!modal && modal.kind !== "vault") || currencySettings,
+          createDisabled: !online || !supported || loading || pending,
+          onSelect: (id) => {
+            rememberBookChoice(bookChoiceKey, id);
+            selectVault(id);
+          },
+          onCreate: () => setModal({ kind: "vault" }),
         }}
-        plan={proAccess === "active" || proAccess === "free" ? proAccess : undefined}
-        accountTools={
-          <button
-            type="button"
-            onClick={() => setProfileOpen(true)}
-            disabled={!!modal || currencySettings}
-          >
-            <Icon name="user" />
-            {webProfileCopy[lang].title}
-          </button>
-        }
-        tools={
-          ledger && !limited ? (
-            <>
-              <button
-                type="button"
-                disabled={!selectedVault || !!modal || currencySettings}
-                onClick={() => setToolsDialog("vault-settings")}
-              >
-                {vaultSettingsLabel}
-              </button>
-              <button
-                type="button"
-                disabled={!canChangeSettings}
-                onClick={() => setCurrencySettings(true)}
-              >
-                {c.currencySettings}
-              </button>
-              <CreditPanel ledger={ledger} canConfigure={canConfigure} />
-              <button
-                type="button"
-                onClick={() => setInvitationOpen(true)}
-                disabled={
-                  !online ||
-                  pending ||
-                  !!modal ||
-                  currencySettings ||
-                  !["owner", "manager"].includes(ledger.role) ||
-                  !!ledger.archived_at_ms
-                }
-              >
-                {sharedInvitationTitle(lang)}
-              </button>
-            </>
-          ) : undefined
+        account={{
+          user: { ...session.user, name: profile?.name || session.user.name },
+          plan: proAccess === "active" || proAccess === "free" ? proAccess : undefined,
+          profileDisabled: !!modal || currencySettings,
+          signOutDisabled: signingOut || retrying,
+          onProfile: () => setProfileOpen(true),
+          onSignOut: () => {
+            // An inline save may queue its event before pending state updates.
+            const needsConfirmation = hasPendingWebWrite();
+            setPending(needsConfirmation);
+            if (needsConfirmation) setConfirmSignout(true);
+            else void loggedOut();
+          },
+        }}
+        actions={
+          navigationBook && !limited
+            ? {
+                settings: {
+                  disabled: !ledger || !selectedVault || !!modal || currencySettings,
+                  open: () => setToolsDialog("vault-settings"),
+                },
+                ...(fullBook &&
+                  ["owner", "manager"].includes(navigationBook.role) && {
+                    currencies: {
+                      disabled: !canChangeSettings,
+                      open: () => setCurrencySettings(true),
+                    },
+                    credit: { disabled: !canConfigure, open: () => setToolsDialog("credit") },
+                    join: {
+                      disabled: !ledger || !online || pending || !!modal || currencySettings,
+                      open: () => setInvitationOpen(true),
+                    },
+                  }),
+              }
+            : {}
         }
       />
 
-      <main
-        className={`workspace-main ${person && showLedger ? "showing-person" : ""}`}
-        id="workspace-main"
-        tabIndex={-1}
+      <WorkspaceStatus.Provider
+        value={{
+          book: ledger?.name || selectedVault?.name || "",
+          message: !online
+            ? c.offline.split(".")[0]
+            : showRefresh && refreshing
+              ? c.refreshing
+              : error
+                ? c.loadError.split(".")[0]
+                : liveState === "live"
+                  ? c.liveUpdates
+                  : liveState === "connecting"
+                    ? c.connectingUpdates
+                    : liveState === "reconnecting"
+                      ? c.reconnectingUpdates
+                      : c.periodicUpdates,
+          online,
+          refreshing,
+          showRefresh,
+          onRefresh() {
+            refreshWebProDisplays();
+            if (vaultID) {
+              if (Date.now() >= retryAfterUntil.current) setShowRefresh(true);
+              void loadVaults(undefined, true);
+              void refresh(vaultID);
+            } else void loadVaults();
+          },
+        }}
       >
-        <header className="workspace-header">
-          <div>
-            <h1>
-              <bdi dir="auto">{ledger?.name || selectedVault?.name || c.kaatas}</bdi>
-            </h1>
-            <span
-              className={`workspace-status ${!online || error ? "is-offline" : liveState !== "live" ? "is-waiting" : ""}`}
-              role="status"
-            >
-              <i />
-              {!online
-                ? c.offline.split(".")[0]
-                : showRefresh && refreshing
-                  ? c.refreshing
-                  : error
-                    ? c.loadError.split(".")[0]
-                    : liveState === "live"
-                      ? c.liveUpdates
-                      : liveState === "connecting"
-                        ? c.connectingUpdates
-                        : liveState === "reconnecting"
-                          ? c.reconnectingUpdates
-                          : c.periodicUpdates}
-            </span>
-          </div>
-          <div className="workspace-header-actions">
-            <button
-              className="workspace-button"
-              type="button"
-              aria-label={c.refresh}
-              title={c.refresh}
-              aria-busy={showRefresh && refreshing}
-              disabled={refreshing || !online}
-              onClick={() => {
-                refreshWebProDisplays();
-                if (vaultID) {
-                  setShowRefresh(true);
-                  void loadVaults(undefined, true);
-                  void refresh(vaultID);
-                } else void loadVaults();
-              }}
-            >
-              <Icon name="refresh" />
-            </button>
-            {showLedger && hasPeople && allowNewPerson && !archivedPeople && (
+        <main
+          className={`workspace-main ${person && showLedger ? "showing-person" : ""}`}
+          id="workspace-main"
+          tabIndex={-1}
+        >
+          {showLedger && (
+            <WorkspaceHeader id="ledger-heading" title={c.ledgerNav}>
+              {hasPeople && allowNewPerson && !archivedPeople && (
+                <button
+                  type="button"
+                  className="workspace-button primary"
+                  disabled={!canWrite}
+                  onClick={() => setModal({ kind: "person" })}
+                >
+                  <Icon name="plus" />
+                  {c.newPerson}
+                </button>
+              )}
+            </WorkspaceHeader>
+          )}
+          <WebProfilePanel
+            open={profileOpen}
+            onClose={() => setProfileOpen(false)}
+            online={online}
+          />
+          {!online && <Notice>{c.offline}</Notice>}
+          {error && <Notice error>{loadMessage}</Notice>}
+          {pending && (
+            <Notice>
+              {c.pending}{" "}
               <button
                 type="button"
-                className="workspace-button primary"
-                disabled={!canWrite}
-                onClick={() => setModal({ kind: "person" })}
+                className="workspace-button"
+                disabled={retrying || !online}
+                onClick={() => void retrySave()}
               >
-                <Icon name="plus" />
-                {c.newPerson}
+                {retrying ? c.saving : c.retry}
               </button>
-            )}
-          </div>
-        </header>
-        <WebProfilePanel open={profileOpen} onClose={() => setProfileOpen(false)} online={online} />
-        {!online && <Notice>{c.offline}</Notice>}
-        {error && <Notice error>{loadMessage}</Notice>}
-        {pending && (
-          <Notice>
-            {c.pending}{" "}
-            <button
-              type="button"
-              className="workspace-button"
-              disabled={retrying || !online}
-              onClick={() => void retrySave()}
-            >
-              {retrying ? c.saving : c.retry}
-            </button>
-          </Notice>
-        )}
-        {!supported && <Notice>{c.crypto}</Notice>}
-        {ledger?.incomplete_people && !limited && showLedger ? (
-          <Notice>{c.sharedNotice}</Notice>
-        ) : null}
-        {ledger && limited && (
-          <Notice>
-            {ledger.visibility?.own_entries_only
-              ? c.ownEntries
-              : hideTotals
-                ? c.hiddenBalances
-                : c.privateEntries}
-          </Notice>
-        )}
-        {ledger?.archived_at_ms ? (
-          <Notice>{c.archived}</Notice>
-        ) : ledger?.role === "viewer" ? (
-          <Notice>{c.viewer}</Notice>
-        ) : null}
+            </Notice>
+          )}
+          {!supported && <Notice>{c.crypto}</Notice>}
+          {ledger?.incomplete_people && !limited && showLedger ? (
+            <Notice>{c.sharedNotice}</Notice>
+          ) : null}
+          {ledger && limited && (
+            <Notice>
+              {ledger.visibility?.own_entries_only
+                ? c.ownEntries
+                : hideTotals
+                  ? c.hiddenBalances
+                  : c.privateEntries}
+            </Notice>
+          )}
+          {ledger?.archived_at_ms ? (
+            <Notice>{c.archived}</Notice>
+          ) : ledger?.role === "viewer" ? (
+            <Notice>{c.viewer}</Notice>
+          ) : null}
 
-        {limited && !online ? null : loading && !ledger ? (
-          <div className="workspace-loading" role="status">
-            <span className="workspace-spinner" />
-            {c.loading}
-          </div>
-        ) : !ledger ? (
-          <Empty
-            icon="book"
-            title={error || vaultID ? loadMessage : c.noBooks}
-            body={error || vaultID ? c.phoneHint : c.noBooksText}
-          >
-            {error || vaultID ? (
-              <button
-                className="workspace-button primary"
-                onClick={() => (vaultID ? void refresh(vaultID) : void loadVaults())}
-              >
-                {c.retry}
-              </button>
-            ) : (
-              <button
-                className="workspace-button primary"
-                disabled={!online || !supported}
-                onClick={() => setModal({ kind: "vault" })}
-              >
-                <Icon name="plus" />
-                {c.createKaata}
-              </button>
-            )}
-          </Empty>
-        ) : showDashboard ? (
-          <Dashboard
-            key={selectedScope}
-            ledger={ledger}
-            vaults={vaults}
-            gold={gold}
-            online={online}
-          />
-        ) : showInventory ? (
-          <Inventory
-            key={selectedScope + transactionAccessAllowed + inventorySeat}
-            ledger={ledger}
-            online={online}
-            canWrite={canWrite}
-            refreshVersion={sharedRefreshVersion}
-          />
-        ) : showTransactions ? (
-          <Transactions
-            key={selectedScope}
-            ledger={ledger}
-            vault={selectedVault}
-            onDenied={onTransactionDenied}
-            session={session}
-            online={online}
-            canWrite={canWrite}
-            refreshVersion={sharedRefreshVersion}
-          />
-        ) : (
-          <>
-            {summary && hasPeople && <BalanceOverview totals={summary} copy={c} />}
-            <div className={`workspace-ledger ${person ? "has-selection" : ""}`}>
-              <PeoplePane
-                people={people}
-                showActivity={!limited}
-                hideTotals={hideTotals}
-                balances={balances}
-                defaultCurrency={defaultCurrency}
-                customerGroups={ledger.customer_groups}
-                groupFilter={currentGroup ? groupFilter : group === null ? "ungrouped" : ""}
-                query={query}
-                filter={filter}
-                sort={sort}
-                archived={archivedPeople}
-                archivedCount={removedPeopleCount}
-                hasPeople={archivedPeople ? removedPeopleCount > 0 : hasPeople}
-                onAdd={canWrite && allowNewPerson ? () => setModal({ kind: "person" }) : undefined}
-                selectedId={personID}
-                canManageGroups={canManageGroups}
-                onQueryChange={setQuery}
-                onFilterChange={setFilter}
-                onSortChange={setSort}
-                onGroupChange={setGroupFilter}
-                onManageGroups={() => setToolsDialog("groups")}
-                onToggleArchived={() => {
-                  setArchivedPeople(!archivedPeople);
-                  setPersonID(null);
-                  setQuery("");
-                }}
-                onSelect={selectPerson}
-              />
-              {person && (
-                <PersonPane
-                  key={`${session.install_id}:${ledger.vault_id}:${person.relationship_id}`}
-                  ledger={ledger}
-                  person={person}
-                  balances={
-                    hideTotals
-                      ? []
-                      : personBalances(balances, person.relationship_id, defaultCurrency)
-                  }
-                  entries={visibleEntries}
-                  ready={online && !error && !pending}
-                  refreshing={loading || refreshing || retrying}
-                  canWrite={canWritePerson}
-                  canAmend={canAmendPerson}
-                  canDelete={canDeleteEntry}
-                  canEditPerson={canEditPeople && personWritable}
-                  canEditPeople={canEditPeople}
-                  canManageGroups={canManageGroups}
-                  canEditNote={canEditNote}
-                  canConfigure={canConfigure}
-                  canStartShared={canConfigure}
-                  sharedRefreshVersion={sharedRefreshVersion}
-                  onBack={returnToPeople}
-                  onEditPerson={() => setModal({ kind: "person", person })}
-                  onNewEntry={(direction) => setModal({ kind: "entry", person, direction })}
-                  onTransfer={
-                    allowTransfer && isTransferAccount(person)
-                      ? () => openTransfer(person)
-                      : undefined
-                  }
-                  onOpenPeer={selectPerson}
-                  onEditEntry={(entry) =>
-                    setModal({ kind: "entry", person, entry, direction: entry.type })
-                  }
-                  onDeleteEntry={(entry) => setModal({ kind: "delete", entry })}
-                  onExport={exportPerson}
-                  onAssignGroups={() => setToolsDialog("assign-group")}
-                  onPendingChange={setPending}
-                  onNoteSettled={() => setPending(hasPendingWebWrite())}
-                  onChanged={refreshCurrentLedger}
-                  onLifecycleChanged={async () => {
-                    await refreshCurrentLedger();
-                    if (person.archived_at != null && activeVault.current === ledger.vault_id)
-                      setArchivedPeople(false);
-                  }}
-                />
-              )}
+          {limited && !online ? null : loading && !ledger ? (
+            <div className="workspace-loading" role="status">
+              <span className="workspace-spinner" />
+              {c.loading}
             </div>
-            {!limited && !ledger.people.length && (
-              <p className="workspace-phone-hint">{c.phoneHint}</p>
-            )}
-          </>
-        )}
-      </main>
+          ) : !ledger ? (
+            <Empty
+              icon="book"
+              title={error || vaultID ? loadMessage : c.noBooks}
+              body={error || vaultID ? c.phoneHint : c.noBooksText}
+            >
+              {error || vaultID ? (
+                <button
+                  className="workspace-button primary"
+                  onClick={() => (vaultID ? void refresh(vaultID) : void loadVaults())}
+                >
+                  {c.retry}
+                </button>
+              ) : (
+                <button
+                  className="workspace-button primary"
+                  disabled={!online || !supported}
+                  onClick={() => setModal({ kind: "vault" })}
+                >
+                  <Icon name="plus" />
+                  {c.createKaata}
+                </button>
+              )}
+            </Empty>
+          ) : activeSection === "dashboard" ? (
+            <Dashboard
+              key={selectedScope}
+              ledger={ledger}
+              vaults={vaults}
+              gold={gold}
+              online={online}
+            />
+          ) : activeSection === "inventory" ? (
+            <Inventory
+              key={selectedScope + transactionAccessAllowed + inventorySeat}
+              ledger={ledger}
+              online={online}
+              canWrite={canWrite}
+              refreshVersion={sharedRefreshVersion}
+            />
+          ) : activeSection === "transactions" && selectedVault ? (
+            <Transactions
+              key={selectedScope}
+              ledger={ledger}
+              vault={selectedVault}
+              onDenied={onTransactionDenied}
+              session={session}
+              online={online}
+              canWrite={canWrite}
+              refreshVersion={sharedRefreshVersion}
+            />
+          ) : (
+            <>
+              {summary && hasPeople && <BalanceOverview totals={summary} copy={c} />}
+              <div className={`workspace-ledger ${person ? "has-selection" : ""}`}>
+                <PeoplePane
+                  people={people}
+                  showActivity={!limited}
+                  hideTotals={hideTotals}
+                  balances={balances}
+                  defaultCurrency={defaultCurrency}
+                  customerGroups={ledger.customer_groups}
+                  groupFilter={currentGroup ? groupFilter : group === null ? "ungrouped" : ""}
+                  query={query}
+                  filter={filter}
+                  sort={sort}
+                  archived={archivedPeople}
+                  archivedCount={removedPeopleCount}
+                  hasPeople={archivedPeople ? removedPeopleCount > 0 : hasPeople}
+                  onAdd={
+                    canWrite && allowNewPerson ? () => setModal({ kind: "person" }) : undefined
+                  }
+                  selectedId={personID}
+                  canManageGroups={canManageGroups}
+                  onQueryChange={setQuery}
+                  onFilterChange={setFilter}
+                  onSortChange={setSort}
+                  onGroupChange={setGroupFilter}
+                  onManageGroups={() => setToolsDialog("groups")}
+                  onToggleArchived={() => {
+                    setArchivedPeople(!archivedPeople);
+                    setPersonID(null);
+                    setQuery("");
+                  }}
+                  onSelect={selectPerson}
+                />
+                {person && (
+                  <PersonPane
+                    key={`${session.install_id}:${ledger.vault_id}:${person.relationship_id}`}
+                    ledger={ledger}
+                    person={person}
+                    balances={
+                      hideTotals
+                        ? []
+                        : personBalances(balances, person.relationship_id, defaultCurrency)
+                    }
+                    entries={visibleEntries}
+                    ready={online && !error && !pending}
+                    refreshing={loading || refreshing || retrying}
+                    canWrite={canWritePerson}
+                    canAmend={canAmendPerson}
+                    canDelete={canDeleteEntry}
+                    canEditPerson={canEditPeople && personWritable}
+                    canEditPeople={canEditPeople}
+                    canManageGroups={canManageGroups}
+                    canEditNote={canEditNote}
+                    canConfigure={canConfigure}
+                    canStartShared={canConfigure}
+                    sharedRefreshVersion={sharedRefreshVersion}
+                    onBack={returnToPeople}
+                    onEditPerson={() => setModal({ kind: "person", person })}
+                    onNewEntry={(direction) => setModal({ kind: "entry", person, direction })}
+                    onTransfer={
+                      allowTransfer && isTransferAccount(person)
+                        ? () => openTransfer(person)
+                        : undefined
+                    }
+                    onOpenPeer={selectPerson}
+                    onEditEntry={(entry) =>
+                      setModal({ kind: "entry", person, entry, direction: entry.type })
+                    }
+                    onDeleteEntry={(entry) => setModal({ kind: "delete", entry })}
+                    onExport={exportPerson}
+                    onAssignGroups={() => setToolsDialog("assign-group")}
+                    onPendingChange={setPending}
+                    onNoteSettled={() => setPending(hasPendingWebWrite())}
+                    onChanged={refreshCurrentLedger}
+                    onLifecycleChanged={async () => {
+                      await refreshCurrentLedger();
+                      if (person.archived_at != null && activeVault.current === ledger.vault_id)
+                        setArchivedPeople(false);
+                    }}
+                  />
+                )}
+              </div>
+              {!limited && !ledger.people.length && (
+                <p className="workspace-phone-hint">{c.phoneHint}</p>
+              )}
+            </>
+          )}
+        </main>
+      </WorkspaceStatus.Provider>
       {invitationOpen && ledger && !limited && (
         <SharedInvitation
           key={`${session.install_id}:${ledger.vault_id}`}
@@ -886,7 +878,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           }}
           onJoined={async (relationshipID) => {
             if (activeVault.current === ledger.vault_id) {
-              setSection("ledger");
+              navigate(WEB_ROUTES.workspace);
               await refresh(ledger.vault_id);
               setPersonID(relationshipID);
             }
@@ -899,6 +891,14 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           busy={signingOut}
           onCancel={() => setConfirmSignout(false)}
           onConfirm={() => void loggedOut()}
+        />
+      )}
+      {toolsDialog === "credit" && ledger && !limited && (
+        <CreditPanel
+          key={ledger.vault_id}
+          ledger={ledger}
+          canConfigure={canConfigure}
+          onClose={() => setToolsDialog(null)}
         />
       )}
       {currencySettings && ledger && !limited && (
