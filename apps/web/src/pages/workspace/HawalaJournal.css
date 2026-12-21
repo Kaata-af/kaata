@@ -1,0 +1,300 @@
+.hawala-toolbar,
+.hawala-totals,
+.hawala-totals > div,
+.hawala-totals span,
+.hawala-rows small,
+.hawala-summary > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hawalas .report-toolbar input[type="date"] {
+  width: auto;
+}
+.hawalas .report-toolbar [data-slot="select-trigger"] {
+  max-width: min(260px, 100%);
+}
+.hawala-totals,
+.hawala-totals > div {
+  flex-wrap: wrap;
+  gap: 10px 22px;
+}
+.hawala-totals {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.hawala-totals bdi,
+.hawala-ref,
+.hawala-rows td:nth-child(4) {
+  font-weight: 600;
+}
+.hawala-received {
+  color: var(--workspace-received-ink);
+}
+.hawala-sent {
+  color: var(--workspace-gave-ink);
+}
+.hawala-rows small,
+.hawala-dialog small {
+  color: var(--workspace-muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  font-weight: 400;
+}
+.hawala-rows small {
+  gap: 4px;
+  margin-top: 3px;
+}
+.hawala-rows small svg,
+.hawala-totals svg,
+.hawala-dialog .report-segments svg {
+  width: 16px;
+  height: 16px;
+}
+.hawala-ref {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: #d4d4d4;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.hawala-ref:hover {
+  text-decoration-color: currentColor;
+}
+.hawala-rows td:first-child {
+  min-width: 116px;
+}
+.hawala-rows td:last-child {
+  width: 184px;
+}
+.hawala-rows tr:has(.hawala-ref:hover) {
+  background: #f7f7f7;
+}
+.hawala-ref::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.hawala-rows tbody tr {
+  position: relative;
+}
+.hawala-actions {
+  position: relative;
+}
+.hawala-actions [role="status"] {
+  position: absolute;
+  bottom: 0;
+  inset-inline-end: 0;
+  pointer-events: none;
+  background: #171717;
+  color: white;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 0.8125rem;
+  width: max-content;
+  max-width: 240px;
+}
+.hawala-print {
+  display: none;
+}
+@media print {
+  @page hawala-slip {
+    margin: 8mm;
+  }
+  body:has(> .hawala-print) > :not(.hawala-print),
+  .hawala-dialog::backdrop {
+    display: none !important;
+  }
+  .hawala-print {
+    display: block;
+    page: hawala-slip;
+    margin: 0 auto;
+    max-width: 110mm;
+    font:
+      16px/1.9 "Vazirmatn",
+      sans-serif;
+    overflow-wrap: anywhere;
+    color: #161616;
+  }
+  .hawala-print :is(header, footer) {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .hawala-print p {
+    white-space: pre-wrap;
+    border-block: 1px dashed #777;
+    padding: 12px 0;
+    margin: 8px 0;
+    font-size: 18px;
+  }
+}
+.workspace-dialog.hawala-dialog {
+  width: min(650px, calc(100vw - 24px));
+}
+.hawala-dialog .report-segments > * {
+  flex: 1;
+}
+.hawala-pair,
+.hawala-places,
+.hawala-party {
+  display: grid;
+  gap: 12px;
+}
+.hawala-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.hawala-places {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+}
+.hawala-dialog .hawala-party {
+  border-top: 1px solid var(--workspace-line);
+  padding-top: 8px;
+  gap: 10px;
+}
+.hawala-party legend {
+  font-weight: 600;
+  font-size: 14px;
+  padding-inline-end: 8px;
+}
+.hawala-dialog .hawala-selected {
+  min-height: 42px;
+  justify-content: space-between;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.hawala-selected svg {
+  flex-shrink: 0;
+}
+.hawala-matches {
+  display: grid;
+  max-height: 152px;
+  overflow-y: auto;
+  margin-block-start: 5px;
+}
+.hawala-matches button {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: 36px;
+  padding: 5px 8px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  border-block-end: 1px solid var(--workspace-line);
+}
+.hawala-matches button:hover {
+  background: #fafafa;
+}
+.hawala-matches button bdi:last-child {
+  color: var(--workspace-muted);
+  font-size: 12px;
+}
+.hawala-summary > div {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  margin-block: 8px;
+}
+.hawala-summary .hawala-summary-party {
+  border-top: 1px solid var(--workspace-line);
+  padding-block: 10px;
+  margin: 0;
+  align-items: start;
+}
+.hawala-summary-party span {
+  display: grid;
+  gap: 2px;
+}
+.hawala-summary-party span:last-child {
+  text-align: end;
+}
+.hawala-message {
+  padding: 14px;
+  border-radius: 10px;
+  background: #fafafa;
+  border: 1px dashed #d4d4d4;
+  margin-block: 12px;
+}
+.hawala-message strong {
+  font-size: 13px;
+}
+.hawala-message p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.9;
+  font-size: 16px;
+  margin-block: 6px;
+}
+.hawala-dialog .hawala-actions {
+  justify-content: start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@container (max-width:780px) {
+  .hawalas .report-search {
+    flex: 1 0 100%;
+    max-width: none;
+  }
+  .hawala-rows tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 10px;
+    padding: 14px;
+  }
+  .hawala-rows td:nth-child(4) {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: end;
+  }
+  .hawala-rows td:nth-child(4) small {
+    justify-content: end;
+  }
+  .hawala-rows td:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .hawala-rows td:nth-child(3) {
+    grid-row: 2;
+    grid-column: 2;
+    text-align: end;
+  }
+  .hawala-rows td:nth-child(3) small {
+    justify-content: end;
+  }
+  .hawala-rows td:last-child {
+    grid-column: 1/-1;
+  }
+  .hawala-rows .hawala-actions {
+    justify-content: space-between;
+  }
+}
+@container (max-width:420px) {
+  .hawalas .workspace-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hawalas .report-segments {
+    width: 100%;
+  }
+  .hawalas .report-segments > * {
+    flex: 1;
+  }
+}
+@media (max-width: 580px) {
+  .workspace-dialog.hawala-dialog {
+    padding: 16px 14px 0;
+  }
+  .hawala-pair:has(.hawala-party),
+  .hawala-places {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hawala-dialog .hawala-actions .workspace-button {
+    flex: 1 1 44%;
+  }
+}

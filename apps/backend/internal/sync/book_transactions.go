@@ -72,6 +72,7 @@ type bookTransaction struct {
 type transactionPage struct {
 	CanAccessTransactions bool              `json:"can_access_transactions"`
 	SupportsCashbook      bool              `json:"supports_cashbook"`
+	SupportsHawalas       bool              `json:"supports_hawalas"`
 	SupportsBillLinks     bool              `json:"supports_bill_links"`
 	SupportsBillDetails   bool              `json:"supports_bill_details"`
 	Transactions          []bookTransaction `json:"transactions"`
@@ -353,7 +354,7 @@ func (v *bookTransaction) columns() []any {
 }
 
 func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string) (transactionPage, error) {
-	page := transactionPage{CanAccessTransactions: true, SupportsCashbook: true, SupportsBillLinks: true, SupportsBillDetails: true, Transactions: []bookTransaction{}, Permissions: permissions}
+	page := transactionPage{CanAccessTransactions: true, SupportsCashbook: true, SupportsHawalas: true, SupportsBillLinks: true, SupportsBillDetails: true, Transactions: []bookTransaction{}, Permissions: permissions}
 	rows, err := tx.Query(ctx, `SELECT `+transactionColumns+` FROM book_transactions
  WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`,
 		vault, after, transactionPageSize+1)

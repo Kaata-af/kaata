@@ -1,36 +1,19 @@
 import { useSyncExternalStore } from "react";
 import { getAppMeta, setAppMeta } from "./db";
-import { getLocale, t, type LocaleCode } from "./i18n";
+import {
+  ENTRY_ACTION_PRESETS,
+  entryActionLabels,
+  type EntryActionLabels,
+  type EntryActionPreset,
+} from "./entry-action-presets";
+import { getLocale, t } from "./i18n";
 
-export const ENTRY_ACTION_PRESETS = ["default", "money", "formal", "flow"] as const;
-export type EntryActionPreset = (typeof ENTRY_ACTION_PRESETS)[number];
-
-type EntryActionLabels = { incoming: string; outgoing: string };
-const labels: Record<
-  LocaleCode,
-  Record<Exclude<EntryActionPreset, "default">, EntryActionLabels>
-> = {
-  en: {
-    money: { incoming: "I got money", outgoing: "I gave money" },
-    formal: { incoming: "Received", outgoing: "Paid" },
-    flow: { incoming: "Money in", outgoing: "Money out" },
-  },
-  fa: {
-    money: { incoming: "پول گرفتم", outgoing: "پول دادم" },
-    formal: { incoming: "دریافت", outgoing: "پرداخت" },
-    flow: { incoming: "ورود پول", outgoing: "خروج پول" },
-  },
-  ps: {
-    money: { incoming: "پیسې مې واخیستې", outgoing: "پیسې مې ورکړې" },
-    formal: { incoming: "ترلاسه کول", outgoing: "ورکول" },
-    flow: { incoming: "راتلونکې پیسې", outgoing: "وتونکې پیسې" },
-  },
-};
+export { ENTRY_ACTION_PRESETS, type EntryActionPreset };
 
 export function getEntryActionLabels(preset: EntryActionPreset): EntryActionLabels {
   return preset === "default"
     ? { incoming: t("person.action.iReceived"), outgoing: t("person.action.iGave") }
-    : labels[getLocale()][preset];
+    : entryActionLabels[getLocale()][preset];
 }
 
 const PREF_KEY = "entry_action_preset";

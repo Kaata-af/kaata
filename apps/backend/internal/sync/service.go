@@ -221,6 +221,8 @@ type PushInput struct {
 	Transfer bool
 	// Only the dedicated bill route can atomically save a sale with its debt.
 	bill *billWrite
+	// Hawalas can have zero, one, or two signed account entries.
+	hawala *hawalaInput
 }
 
 // PushEvents validates membership, then inserts events one-by-one inside a
@@ -231,6 +233,10 @@ type PushInput struct {
 //
 // Failure semantics: any per-event error rolls back the entire batch.
 func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, error) {
+	atomicPosting := in.Transfer || in.hawala != nil
+	if in.hawala != nil && !validHawalaEnvelope(in) {
+		return nil, errInvalidHawala
+	}
 	if in.bill != nil {
 		in.bill.saved = bookTransaction{}
 		if !validBillEnvelope(in) {
@@ -310,10 +316,10 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 	if err != nil {
 		return nil, fmt.Errorf("recheck push membership: %w", err)
 	}
-	if archived && (role != "owner" || in.Transfer || in.bill != nil) {
+	if archived && (role != "owner" || atomicPosting || in.bill != nil) {
 		return nil, ErrVaultArchived
 	}
-	if limited && (in.Transfer || in.bill != nil || in.ReadmissionInviteID != "" || len(in.Events) == 0) {
+	if limited && (atomicPosting || in.bill != nil || in.ReadmissionInviteID != "" || len(in.Events) == 0) {
 		return nil, ErrVisibilityRestricted
 	}
 	if in.Session != nil {
@@ -405,8 +411,14 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		if retry {
 			return &PushResponse{Duplicates: []string{in.Events[0].EventID}, VaultServerSeqHigh: curSeq}, nil
 		}
-	} else if in.Transfer {
-		if result, err := prepareTransfer(ctx, tx, in, role, curSeq, sharedScopes, creditState); result != nil || err != nil {
+	} else if atomicPosting {
+		var result *PushResponse
+		if in.hawala != nil {
+			result, err = prepareHawala(ctx, tx, in, curSeq, sharedScopes, creditState, vaultAnchor)
+		} else {
+			result, err = prepareTransfer(ctx, tx, in, role, curSeq, sharedScopes, creditState)
+		}
+		if result != nil || err != nil {
 			return result, err
 		}
 		// A hard credit refusal must remain durable on retry even if the
@@ -426,7 +438,7 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 	var goldErr error
 
 	for i := range ordered {
-		if in.Transfer && len(rejected) != 0 {
+		if atomicPosting && len(rejected) != 0 {
 			break
 		}
 		ev := ordered[i]
@@ -435,7 +447,7 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 				return nil, fmt.Errorf("limited write: %w", err)
 			}
 		}
-		if !in.Transfer && in.bill == nil && guards[i] != "" {
+		if !atomicPosting && in.bill == nil && guards[i] != "" {
 			match, err := creditDuplicateMatches(ctx, tx, in.VaultID, ev)
 			if err != nil {
 				return nil, fmt.Errorf("linked entry duplicate check: %w", err)
@@ -762,7 +774,7 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 				continue
 			}
 		}
-		if !in.Transfer {
+		if !atomicPosting {
 			metal, err := usesMetal(ctx, tx, in.VaultID, legacyCurrency, ev, vss)
 			if err != nil {
 				return nil, err
@@ -803,14 +815,14 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: reason})
 			continue
 		}
-		if limited || ((in.Transfer || in.bill != nil) && roleRank[role] < roleRank[eventRole]) {
+		if limited || ((atomicPosting || in.bill != nil) && roleRank[role] < roleRank[eventRole]) {
 			// A formerly higher role at the event's clock cannot bypass
 			// the credit checks on a new clerk's append.
 			eventRole = role
 		}
 		if err := creditAdmit(ctx, tx, in.VaultID, ev, eventRole, eventActor, creditState); err != nil {
 			if errors.Is(err, credit.ErrLimit) {
-				if in.Transfer {
+				if atomicPosting {
 					return refuseTransferCredit(ctx, tx, in, initialSeq, ev.EventID, errors.Is(err, errCreditOverLimit))
 				}
 				// The signed author is the member; the pusher only relays.
@@ -1138,13 +1150,20 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			return nil, err
 		}
 	}
-	if in.Transfer && len(accepted) != 2 {
+	if atomicPosting && len(accepted) != len(in.Events) {
 		// The deferred rollback discards both sides and any author slots.
 		reason := RejectedEvent{Reason: rejectTransferConflict}
 		if len(rejected) != 0 {
 			reason = rejected[0]
 		}
 		return rejectTransfer(in, initialSeq, reason), nil
+	}
+	var hawala *hawalaRecord
+	if in.hawala != nil {
+		hawala, err = saveHawala(ctx, tx, in)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if readmissionSeatID != 0 {
 		if len(accepted) != 2 {
@@ -1193,6 +1212,9 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		// poked client's immediate pull always observes the new events.
 		// Only on accepted>0: duplicates/rejections change nothing to pull.
 		s.NotifyLive(in.VaultID)
+	} else if hawala != nil {
+		// Cash-only postings advance the journal without a ledger event.
+		s.NotifyLive(in.VaultID)
 	}
 
 	if limited {
@@ -1204,6 +1226,7 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		}
 	}
 	return &PushResponse{
+		Hawala:             hawala,
 		Accepted:           accepted,
 		Duplicates:         duplicates,
 		Rejected:           rejected,

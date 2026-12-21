@@ -1,0 +1,422 @@
+import { Ionicons } from "@expo/vector-icons";
+import { setStringAsync } from "expo-clipboard";
+import { printAsync } from "expo-print";
+import { useIsFocused, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AppState,
+  FlatList,
+  Keyboard,
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { captureCurrentSession } from "../lib/auth";
+import { useCalendar } from "../lib/calendar";
+import { colors } from "../lib/colors";
+import { getAccountIdSync } from "../lib/db-tx";
+import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { formatDate } from "../lib/format";
+import { hawalaCopy } from "../lib/hawala-copy";
+import {
+  filterHawalas,
+  hawalaLink,
+  hawalaMessage,
+  hawalaReceipt,
+  hawalaRoute,
+  hawalaTotals,
+  type HawalaRecord,
+} from "../lib/hawala-model";
+import { HawalaError, listHawalas } from "../lib/hawalas";
+import { getLocale, t } from "../lib/i18n";
+import { datePresetRange } from "../lib/tally-date-filter";
+import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
+import { formatTransactionAmount as money } from "../lib/transaction-view";
+import type { useTransactions } from "../lib/transactions";
+import { Button } from "./Button";
+import { EmptyState } from "./EmptyState";
+import { FormField } from "./FormField";
+import { HawalaSheet } from "./HawalaSheet";
+import type { DockScroll } from "./HomeTabBar";
+import { LoadingSkeleton } from "./LoadingSkeleton";
+import { OptionSheet } from "./OptionSheet";
+import { useToast } from "./Toast";
+import { TransactionDates, type TransactionPeriod } from "./TransactionDates";
+
+type Props = {
+  book: ReturnType<typeof useTransactions>;
+  bottomClearance: number;
+  dockScroll?: DockScroll;
+  onEditorChange?: (open: boolean) => void;
+};
+
+export function HawalaPage(props: Props) {
+  const { book } = props;
+  const router = useRouter();
+  const rtl = useIsRTL();
+  const c = hawalaCopy[getLocale()];
+  if (book.unavailable || book.loadingError || (book.ready && !book.canAccessTransactions))
+    return (
+      <EmptyState
+        title={c.failed}
+        isRTL={rtl}
+        action={<Button label={c.retry} onPress={book.refresh} />}
+      />
+    );
+  if (!book.ready || !book.vaultId) return <LoadingSkeleton variant="books" style={s.grow} />;
+  if (!book.onlineAccount)
+    return (
+      <EmptyState
+        title={c.signIn}
+        isRTL={rtl}
+        action={
+          <Button label={t("menu.account.signIn.choose")} onPress={() => router.push("/sign-in")} />
+        }
+      />
+    );
+  return (
+    <Journal
+      key={JSON.stringify([getAccountIdSync(), book.vaultId])}
+      {...props}
+      vault={book.vaultId}
+    />
+  );
+}
+
+function Journal({
+  book,
+  vault,
+  bottomClearance,
+  dockScroll,
+  onEditorChange,
+}: Props & { vault: string }) {
+  const c = hawalaCopy[getLocale()];
+  const rtl = useIsRTL(),
+    dir = textDir(rtl),
+    row = rowDir(rtl);
+  const calendar = useCalendar();
+  const toast = useToast();
+  const active = useIsFocused() && !!onEditorChange;
+  const [entries, setEntries] = useState<HawalaRecord[] | null>(null);
+  const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [query, setQuery] = useState("");
+  const [direction, setDirection] = useState<"all" | HawalaRecord["direction"]>("all");
+  const [period, setPeriod] = useState<TransactionPeriod>("all");
+  const [route, setRoute] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  const [editor, setEditor] = useState<"new" | HawalaRecord | null>(null);
+  const latest = useRef(book);
+  latest.current = book;
+  const generation = useRef(0);
+  const cursor = useRef(0);
+  const sharing = useRef(false);
+  const reload = useCallback(async () => {
+    const run = ++generation.current;
+    setLoading(true);
+    try {
+      const records = await listHawalas(await captureCurrentSession(), vault, cursor.current);
+      if (run !== generation.current || !latest.current.isCurrent()) return;
+      cursor.current = records.at(-1)?.revision ?? cursor.current;
+      setEntries((old) => merge(old, records));
+      setError(false);
+    } catch (error) {
+      if (generation.current !== run) return;
+      if (error instanceof HawalaError && error.code === "access") {
+        cursor.current = 0;
+        setEntries(null);
+        setEditor(null);
+      }
+      setError(true);
+    } finally {
+      if (generation.current === run) setLoading(false);
+    }
+  }, [vault]);
+  useEffect(() => {
+    if (!active) return;
+    void reload();
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "active") void reload();
+    });
+    return () => {
+      generation.current++;
+      listener.remove();
+    };
+  }, [active, reload]);
+  useEffect(() => {
+    if (editor === "new" && !book.canCreate) setEditor(null);
+  }, [editor, book.canCreate]);
+  const editing = editor !== null;
+  useEffect(() => {
+    if (!editing || !onEditorChange) return;
+    onEditorChange(true);
+    return () => onEditorChange(false);
+  }, [editing, onEditorChange]);
+
+  const routes = useMemo(() => [...new Set(entries?.map(hawalaRoute))].sort(), [entries]);
+  const matches = useMemo(() => {
+    const filtered = filterHawalas(entries ?? [], query, route, direction);
+    if (period === "all") return filtered;
+    const range =
+      typeof period === "object" ? period : datePresetRange(period, Date.now(), calendar);
+    return filtered.filter((r) => r.occurred_at_ms >= range.start && r.occurred_at_ms < range.end);
+  }, [entries, query, route, direction, calendar, period]);
+  const totals = useMemo(() => hawalaTotals(matches), [matches]);
+
+  async function share(entry: HawalaRecord, app: "whatsapp" | "telegram" | "copy" | "print") {
+    if (!active || !book.isCurrent() || sharing.current) return;
+    sharing.current = true;
+    try {
+      if (app === "copy") {
+        if (!(await setStringAsync(hawalaMessage(entry), { android: { isSensitive: true } })))
+          throw new Error();
+        if (book.isCurrent()) toast.push(c.copied, "success");
+      } else if (app === "print") await printAsync({ html: hawalaReceipt(entry) });
+      else {
+        // Open the installed app directly. The public link is a fallback
+        // for alternate clients and devices without the app scheme.
+        const message = encodeURIComponent(hawalaMessage(entry));
+        const native =
+          app === "whatsapp"
+            ? "whatsapp://send?text=" + message
+            : "tg://msg_url?url=&text=" + message;
+        try {
+          await Linking.openURL(native);
+        } catch {
+          if (book.isCurrent()) await Linking.openURL(hawalaLink(entry, app));
+        }
+      }
+    } catch {
+      if (book.isCurrent()) {
+        setEditor(entry);
+        toast.push(c.shareFailed, "error");
+      }
+    } finally {
+      sharing.current = false;
+    }
+  }
+  function open(item: "new" | HawalaRecord) {
+    if (!active || !book.isCurrent() || (item === "new" && !book.canCreate)) return;
+    Keyboard.dismiss();
+    setEditor(item);
+  }
+  if (!entries)
+    return error ? (
+      <EmptyState
+        title={c.failed}
+        isRTL={rtl}
+        action={<Button label={c.retry} loading={loading} onPress={reload} />}
+      />
+    ) : (
+      <LoadingSkeleton variant="books" style={s.grow} />
+    );
+  return (
+    <>
+      <FlatList
+        {...dockScroll}
+        data={matches}
+        keyExtractor={(entry) => entry.id}
+        refreshing={loading}
+        onRefresh={reload}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={{ padding: space.lg, paddingBottom: bottomClearance + space.lg }}
+        ListHeaderComponent={
+          <View style={s.header}>
+            <View style={[s.line, row]}>
+              <Text style={[s.heading, s.grow, dir]}>{c.journal}</Text>
+              {book.canCreate && <Button icon="add" label={c.new} onPress={() => open("new")} />}
+            </View>
+            {error && (
+              <Button label={c.failed} icon="refresh" variant="secondary" onPress={reload} />
+            )}
+            {entries.length > 0 && (
+              <>
+                <FormField
+                  value={query}
+                  placeholder={c.search}
+                  accessibilityLabel={c.search}
+                  autoCorrect={false}
+                  returnKeyType="search"
+                  onChangeText={setQuery}
+                />
+                <TransactionDates value={period} onChange={setPeriod} />
+                <View style={[s.line, row]}>
+                  {(["all", "sent", "received"] as const).map((key) => (
+                    <Pressable
+                      key={key}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: direction === key }}
+                      style={[s.chip, s.grow, direction === key && s.selected]}
+                      onPress={() => setDirection(key)}
+                    >
+                      <Text style={s.label}>{c[key]}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Button
+                  label={route || c.routes}
+                  icon="location-outline"
+                  variant="secondary"
+                  fullWidth
+                  onPress={() => setChoosing(true)}
+                />
+                {!!totals.length && (
+                  <View style={s.summary}>
+                    <View style={[s.line, row]}>
+                      <Text style={[s.grow, s.label, dir, s.out]}>↗ {c.sent}</Text>
+                      <Text style={[s.grow, s.label, dir, s.in]}>↙ {c.received}</Text>
+                    </View>
+                    {totals.map((t) => (
+                      <View key={t.currency} style={[s.line, row]}>
+                        {(["sent", "received"] as const).map((side) => (
+                          <Text key={side} style={[s.amount, s.grow, dir]}>
+                            {ltrIsolate(money(t[side]) + " " + t.currency)}
+                          </Text>
+                        ))}
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </>
+            )}
+          </View>
+        }
+        ListEmptyComponent={
+          <EmptyState
+            title={entries.length ? c.noMatches : c.empty}
+            subtitle={entries.length ? undefined : c.intro}
+            isRTL={rtl}
+            icon="swap-horizontal-outline"
+          />
+        }
+        renderItem={({ item }) => {
+          const sent = item.direction === "sent";
+          return (
+            <View style={[s.entry, row]}>
+              <Pressable style={s.grow} accessibilityRole="button" onPress={() => open(item)}>
+                <Text style={[s.subtle, dir]}>
+                  {bidiIsolate("#" + item.number)} · {formatDate(item.occurred_at_ms)}
+                </Text>
+                <Text style={[s.label, dir]}>
+                  {bidiIsolate(item.sender.name)} {rtl ? "←" : "→"}{" "}
+                  {bidiIsolate(item.recipient.name)}
+                </Text>
+                <Text style={[s.subtle, dir]}>
+                  {[item.origin, item.destination, item.district]
+                    .filter(Boolean)
+                    .map(bidiIsolate)
+                    .join(" · ")}
+                </Text>
+                <Text style={[s.label, dir, sent ? s.out : s.in]}>
+                  {sent ? "↗ " : "↙ "}
+                  {c[item.direction]} · {ltrIsolate(money(item.amount_minor) + " " + item.currency)}
+                </Text>
+              </Pressable>
+              <View style={row}>
+                {(["whatsapp", "telegram"] as const).map((app) => (
+                  <Pressable
+                    key={app}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      (app === "whatsapp" ? "WhatsApp" : "Telegram") + " #" + item.number
+                    }
+                    style={({ pressed }) => [s.icon, pressed && s.selected]}
+                    onPress={() => share(item, app)}
+                  >
+                    <Ionicons
+                      name={app === "whatsapp" ? "logo-whatsapp" : "paper-plane-outline"}
+                      size={23}
+                      color={colors.textDefault}
+                    />
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          );
+        }}
+      />
+      <OptionSheet
+        visible={choosing}
+        selected={route}
+        title={c.route}
+        isRTL={rtl}
+        options={[{ key: "", label: c.routes }, ...routes.map((key) => ({ key, label: key }))]}
+        onSelect={(key) => {
+          setRoute(key);
+          setChoosing(false);
+        }}
+        onDismiss={() => setChoosing(false)}
+      />
+      {editor && active && (editor !== "new" || book.canCreate) && (
+        <HawalaSheet
+          vault={vault}
+          entries={entries}
+          initial={editor}
+          direction={direction === "received" ? direction : "sent"}
+          share={share}
+          onClose={() => {
+            setEditor(null);
+            if (editor === "new") void reload();
+          }}
+          current={book.isCurrent}
+          onSaved={(saved) => {
+            setEntries((old) => merge(old, [saved]));
+            setEditor(saved);
+            void reload();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function merge(old: HawalaRecord[] | null, incoming: HawalaRecord[]) {
+  const records = new Map(old?.map((r) => [r.id, r]));
+  for (const item of incoming) records.set(item.id, item);
+  return [...records.values()].sort(
+    (a, b) => b.occurred_at_ms - a.occurred_at_ms || b.revision - a.revision,
+  );
+}
+
+const s = StyleSheet.create({
+  grow: { flex: 1, minWidth: 0 },
+  header: { gap: space.md, paddingBottom: space.md },
+  line: { alignItems: "center", gap: space.sm },
+  heading: { ...typography.title, color: colors.textEmphasis },
+  chip: {
+    minHeight: TOUCH_MIN,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+  },
+  selected: { backgroundColor: colors.bgSubtle, borderColor: colors.textDefault },
+  summary: {
+    gap: space.sm,
+    padding: space.md,
+    backgroundColor: colors.bgMuted,
+    borderRadius: radius.md,
+  },
+  entry: {
+    alignItems: "center",
+    paddingVertical: space.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderDefault,
+  },
+  label: { ...typography.labelBold, color: colors.textDefault },
+  subtle: { ...typography.bodySm, color: colors.textSubtle },
+  amount: { ...typography.numMeta, color: colors.textDefault },
+  out: { color: colors.payStrong },
+  in: { color: colors.collectStrong },
+  icon: {
+    minWidth: TOUCH_MIN,
+    minHeight: TOUCH_MIN,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.sm,
+  },
+});

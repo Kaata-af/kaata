@@ -82,6 +82,7 @@ import {
 } from "../../lib/db";
 import { getPersonEntryCurrency, getPersonEnabledCurrencies } from "../../lib/person-currency";
 import { ltrIsolate, rowDir, textDir, trackingSafe, useIsRTL } from "../../lib/direction";
+import { getEntryActionLabels, useEntryActionPreset } from "../../lib/entry-action-labels";
 import { EventSigningUnavailableError, RoleGateRejectionError } from "../../lib/event-log";
 import { EntryCurrencyBaselineRequiredError } from "../../lib/projection/errors";
 import { fonts, sansLineHeight } from "../../lib/fonts";
@@ -1231,7 +1232,8 @@ export default function EntryFormScreen({
   // Derived above the load branches on purpose: the verb comes from the route
   // param, not from the person, so the loading header can already show the
   // final title and nothing moves when the read resolves.
-  const action = type === "debt" ? t("person.action.iGave") : t("person.action.iReceived");
+  const labels = getEntryActionLabels(useEntryActionPreset());
+  const action = type === "debt" ? labels.outgoing : labels.incoming;
   const verb = editingEntry ? t("entry.edit.title", { verb: action }) : action;
 
   if (loading) {

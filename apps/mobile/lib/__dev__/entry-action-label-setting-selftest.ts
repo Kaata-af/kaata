@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import type { EntryActionPreset } from "../entry-action-labels";
+import { entryActionLabels } from "../entry-action-presets";
 import { compileUI, jsx, nodes, uiHooks } from "./ui-fixture";
 
 const hooks = uiHooks();
 const labels = {
   default: { incoming: "I received", outgoing: "I gave" },
-  money: { incoming: "I got money", outgoing: "I gave money" },
-  formal: { incoming: "Received", outgoing: "Paid" },
-  flow: { incoming: "Money in", outgoing: "Money out" },
+  ...entryActionLabels.en,
 };
 let preset: EntryActionPreset = "default";
 let fail = false;
@@ -65,10 +64,15 @@ async function verify() {
   assert.equal(preview().outgoing.label, labels.flow.outgoing);
   assert.equal(row().hint, "Money in / Money out");
 
+  await sheet().onSelect("role");
+  render();
+  assert.equal(preview().incoming.label, "Creditor");
+  assert.equal(preview().outgoing.label, "Debtor");
+
   fail = true;
   await sheet().onSelect("formal");
   render();
-  assert.equal(sheet().selected, "flow", "A failed write leaves the last saved selection active");
+  assert.equal(sheet().selected, "role", "A failed write leaves the last saved selection active");
   assert.ok(footer().some((n) => n.props.accessibilityRole === "alert"));
   fail = false;
   await sheet().onSelect("default");

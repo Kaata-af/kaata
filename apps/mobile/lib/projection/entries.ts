@@ -48,7 +48,8 @@ export async function applyEntryCreated(tx: SQLiteTx, event: EntryCreatedEvent):
     throw new Error("Invalid entry recording date");
   if (p.currency != null && !isValidCurrencyCode(p.currency))
     throw new Error("Invalid entry currency");
-  if (p.receipt_method != null && (p.type !== "payment" || p.transfer_id || !isReceiptMethod(p.receipt_method)))
+  if (p.receipt_method != null &&
+      (p.type !== "payment" || p.transfer_id || p.hawala_id || !isReceiptMethod(p.receipt_method)))
     throw new Error("Invalid receipt method");
   if (event.vault_id == null) {
     throw new Error(`entry_created event ${event.event_id} missing envelope vault_id`);
@@ -127,6 +128,15 @@ export async function applyEntryCreated(tx: SQLiteTx, event: EntryCreatedEvent):
       "UPDATE entries SET transfer_id=?, transfer_side=? WHERE id=? AND vault_id=?",
       p.transfer_id,
       p.transfer_side ?? null,
+      p.entry_id,
+      event.vault_id,
+    );
+  }
+  if (p.hawala_id) {
+    // Lock only after both transfer fields (if present) have been seeded.
+    await tx.runAsync(
+      "UPDATE entries SET hawala_id=? WHERE id=? AND vault_id=?",
+      p.hawala_id,
       p.entry_id,
       event.vault_id,
     );

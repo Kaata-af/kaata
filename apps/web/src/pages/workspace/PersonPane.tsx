@@ -1,5 +1,6 @@
 import { useId, useMemo, useRef } from "react";
 import { useI18n } from "../../lib/i18n";
+import { useWebEntryLabels } from "../../lib/web-entry-action-labels";
 import { transferCopy, metalUnitLabel } from "../../lib/mobile-domain";
 import { isTransferAccount } from "../../lib/web-transfer";
 import {
@@ -86,6 +87,7 @@ export function PersonPane({
 }) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
+  const labels = useWebEntryLabels(lang, c);
   const groupsCopy = customerGroupCopy[lang];
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -188,7 +190,7 @@ export function PersonPane({
                 disabled={!canWrite}
                 onClick={() => onNewEntry("payment")}
               >
-                <Icon name="down" /> {c.received}
+                <Icon name="down" /> {labels.incoming}
               </button>
               <button
                 type="button"
@@ -196,7 +198,7 @@ export function PersonPane({
                 disabled={!canWrite}
                 onClick={() => onNewEntry("debt")}
               >
-                <Icon name="up" /> {c.gave}
+                <Icon name="up" /> {labels.outgoing}
               </button>
             </div>
           )}

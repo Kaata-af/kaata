@@ -199,6 +199,7 @@ async function reset(
       ('usd-private','vault','relationship','debt',70,'USD','Other currency',50,50,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
     INSERT INTO settlements VALUES('private-chapter','vault','relationship','AFN',200);
     ALTER TABLE entries ADD COLUMN transfer_id TEXT;
+    ALTER TABLE entries ADD COLUMN hawala_id TEXT;
     ALTER TABLE entries ADD COLUMN transfer_side TEXT;
     ALTER TABLE entries ADD COLUMN receipt_method TEXT;`);
   for (const marker of [

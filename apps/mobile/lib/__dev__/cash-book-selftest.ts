@@ -16,6 +16,7 @@ async function run() {
   const source = readFileSync(require.resolve("../db"), "utf8");
   for (const table of [
     "book_cashbook",
+    "book_hawala_cash",
     "book_transactions",
     "book_inventory",
     "tally_media_outbox",
@@ -29,6 +30,7 @@ async function run() {
  CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT);
  CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_b_id TEXT,archived_at INTEGER);
  CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,created_at INTEGER,deleted_at INTEGER,is_deleted INTEGER DEFAULT 0,settled_at INTEGER,disputed_at INTEGER,transfer_id TEXT,transfer_side TEXT,receipt_method TEXT,field_hlcs TEXT);
+ ALTER TABLE entries ADD COLUMN hawala_id TEXT;
  CREATE TABLE event_log(vault_id TEXT,target_id TEXT,event_type TEXT,rejected_at INTEGER);
  CREATE TABLE tab_failed_ops(vault_id TEXT,id TEXT,op TEXT);
  CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT,relationship_id TEXT,role TEXT,currency TEXT,last_synced_at INTEGER,last_error TEXT,history_order TEXT,closed_at INTEGER,PRIMARY KEY(tab_id,vault_id));
@@ -124,6 +126,39 @@ async function run() {
   const classify = (row: model.CashMovement, cash: boolean) => change({ row, cash });
   assert.deepEqual((await read()).currencies, ["AFN", "USD"]);
   assert.equal((await read(date, "XAU")).currency, "AFN");
+  const hawala = {
+    id: randomUUID(),
+    revision: 1,
+    number: "2107",
+    direction: "received" as const,
+    currency: "AFN",
+    amount_minor: 2803000,
+    occurred_at_ms: now,
+    origin: "",
+    destination: "خوست",
+    district: "",
+    sender: { name: "سیلاب", phone: "" },
+    recipient: { name: "قمرالله", phone: "" },
+  };
+  const mixed = {
+    ...hawala,
+    id: randomUUID(),
+    revision: 2,
+    number: "2108",
+    sender: { ...hawala.sender, relationship_id: randomUUID() },
+  };
+  await store.receiveHawalaCash(session, vault, [hawala, mixed]);
+  await store.receiveHawalaCash(session, vault, [hawala, mixed]);
+  assert.equal(await store.hawalaCursor(session, vault), 2);
+  assert.equal(await store.hawalaCursor(session, other), 0);
+  const drawer = await read();
+  assert.equal(drawer.rows.length, 3);
+  assert.equal(drawer.day.received, 2803000n);
+  assert.equal(drawer.day.lent, 5606000n);
+  assert.equal(drawer.day.expected, -2803000n);
+  assert.equal(drawer.day.unclassified, 0);
+  await assert.rejects(classify(drawer.rows[0], false));
+  sql.exec("DELETE FROM book_hawala_cash");
   enabled = ["XAU"];
   historical = ["AGM"];
   assert.equal((await read()).canSave, false);
@@ -159,6 +194,7 @@ async function run() {
     "is_deleted=1",
     "disputed_at=1",
     "transfer_id='link'",
+    "hawala_id='hawala'",
     "transfer_side='to'",
   ]) {
     const id = add("payment", 50, "cash");

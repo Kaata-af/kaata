@@ -278,6 +278,12 @@ for (const direction of [false, true]) {
   assert.equal(linked(opened(transfer)), undefined, "Transfer rows skip stock queries");
   assert.equal(peer(opened({ ...transfer, tab: accepted })), undefined);
   assert.equal(peer(opened({ ...transfer, stockVaultId: null })), undefined);
+  for (const row of [bookRow, transfer]) {
+    const hawala = opened({ ...row, entry: { ...row.entry, hawala_id: "hawala" } });
+    assert.equal(linked(hawala), undefined, "Hawala postings cannot move stock");
+    assert.equal(peer(hawala), undefined, "Hawalas do not show transfer reversal advice");
+    assert.ok(words(hawala).includes("entry.hawalaLocked"));
+  }
   let requests = 0,
     approvals = 0;
   const request = {

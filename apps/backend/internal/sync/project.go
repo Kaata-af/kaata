@@ -120,6 +120,7 @@ type LedgerEvent struct {
 // ---------- Per-entity payload structs ----------
 
 type entryCreatedPayload struct {
+	HawalaID               string      `json:"hawala_id,omitempty"`
 	BillBalance            bool        `json:"bill_balance,omitempty"`
 	ReceiptMethod          *string     `json:"receipt_method,omitempty"`
 	EntryID                string      `json:"entry_id"`
@@ -233,6 +234,7 @@ type RelationshipProjection struct {
 }
 
 type EntryProjection struct {
+	HawalaID         string  `json:"hawala_id,omitempty"`
 	BillBalance      bool    `json:"bill_balance,omitempty"`
 	ReceiptMethod    *string `json:"receipt_method,omitempty"`
 	ReceiptMethodHLC *HLC    `json:"receipt_method_hlc,omitempty"`
@@ -462,10 +464,11 @@ func applyEntryCreated(p *Projection, e *LedgerEvent) error {
 	if payload.Currency == "" {
 		payload.Currency = e.LegacyCurrency
 	}
-	if payload.ReceiptMethod != nil && (payload.Type != "payment" || payload.TransferID != "" || !credit.ValidReceiptMethod(*payload.ReceiptMethod)) {
+	if payload.ReceiptMethod != nil && (payload.Type != "payment" || payload.TransferID != "" || payload.HawalaID != "" || !credit.ValidReceiptMethod(*payload.ReceiptMethod)) {
 		return errInvalidReceiptMethod
 	}
 	entry := &EntryProjection{
+		HawalaID:         payload.HawalaID,
 		BillBalance:      payload.BillBalance,
 		ReceiptMethod:    payload.ReceiptMethod,
 		creatorAccountID: derefStr(e.ActorAccountID),
@@ -551,7 +554,7 @@ func applyEntryAmended(p *Projection, e *LedgerEvent) error {
 	}
 	if len(c.ReceiptMethod) > 0 && (entry.ReceiptMethodHLC == nil || CompareHLC(e.HLC, *entry.ReceiptMethodHLC) > 0) {
 		method, err := receiptChange(c.ReceiptMethod)
-		if err != nil || entry.TransferID != "" {
+		if err != nil || entry.TransferID != "" || entry.HawalaID != "" {
 			return errInvalidReceiptMethod
 		}
 		entry.ReceiptMethod = method

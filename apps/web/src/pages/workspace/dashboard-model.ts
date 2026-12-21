@@ -100,7 +100,8 @@ export function dashboardBook(book: WebVault, ledger: WebLedger, today: string) 
         !customers.has(entry.relationship_id) ||
         entry.is_deleted ||
         entry.disputed_at != null ||
-        entry.transfer_id
+        entry.transfer_id ||
+        entry.hawala_id
       )
         continue;
       const index = dates.indexOf(localDateValue(entry.created_at));

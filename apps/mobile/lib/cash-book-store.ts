@@ -16,10 +16,12 @@ import {
   type CashRecord,
   type CashSource,
   type CashState,
+  type HawalaCash,
   type StoredCash,
 } from "./cash-book-model";
 import { sameCountBasis } from "./cash-count";
 import { getEnabledCurrencies } from "./currency";
+import type { HawalaRecord } from "./hawala-model";
 import { effectiveEntryCurrencySql } from "./currency-scope";
 import { listLedgerCurrencies } from "./db";
 import { getAppMetaInTx, setAppMetaInTx, type SQLiteTx } from "./db-tx";
@@ -76,6 +78,7 @@ export async function customerFlows(
      ${start === undefined ? "" : "AND e.created_at>=?"} ${id ? "AND e.id=?" : ""}
      AND e.type IN ('payment','debt') AND e.deleted_at IS NULL AND e.is_deleted=0
      AND e.disputed_at IS NULL AND e.transfer_id IS NULL AND e.transfer_side IS NULL
+     AND e.hawala_id IS NULL
      AND json_extract(e.field_hlcs,'$.bill_balance') IS NULL
    UNION ALL
    SELECT tl.vault_id,tl.relationship_id,'shared',te.id,
@@ -108,6 +111,67 @@ export async function customerFlows(
   );
 }
 
+// Keep just the cash facts of each confirmed revision locally. A revision
+// with no cash still advances the cursor. Names and phones stay out of SQLite.
+export function hawalaCursor(session: SessionSnapshot, vault: string) {
+  return withBookStore(session, vault, "sync", async (db, caps) => {
+    if (!caps.canAccessTransactions) throw denied();
+    const last = await db.getFirstAsync<{ revision: number }>(
+      "SELECT MAX(revision) AS revision FROM book_hawala_cash WHERE vault_id=?",
+      vault,
+    );
+    return last?.revision ?? 0;
+  });
+}
+
+export function receiveHawalaCash(session: SessionSnapshot, vault: string, rows: HawalaRecord[]) {
+  return withBookStore(session, vault, "sync", async (db, caps) => {
+    if (!caps.canAccessTransactions) throw denied();
+    for (const row of rows) {
+      await db.runAsync(
+        `INSERT INTO book_hawala_cash
+        (vault_id,id,revision,number,currency,amount_minor,occurred_at_ms,cash_in,cash_out)
+        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(vault_id,id) DO NOTHING`,
+        vault,
+        row.id,
+        row.revision,
+        row.number,
+        row.currency,
+        row.amount_minor,
+        row.occurred_at_ms,
+        row.sender.relationship_id ? 0 : 1,
+        row.recipient.relationship_id ? 0 : 1,
+      );
+    }
+  });
+}
+
+export async function hawalaCashCurrencies(db: SQLiteTx, vault: string) {
+  const rows = await db.getAllAsync<{ currency: string }>(
+    "SELECT DISTINCT currency FROM book_hawala_cash WHERE vault_id=? AND (cash_in OR cash_out)",
+    vault,
+  );
+  return rows.map((r) => r.currency);
+}
+
+export function hawalaCashRows(
+  db: SQLiteTx,
+  vault: string,
+  currency: string,
+  end: number,
+  start = 0,
+) {
+  return db.getAllAsync<HawalaCash>(
+    `SELECT id, number, currency, amount_minor, occurred_at_ms, cash_in, cash_out
+     FROM book_hawala_cash WHERE vault_id=? AND currency=? AND occurred_at_ms>=? AND occurred_at_ms<?
+     AND (cash_in OR cash_out)`,
+    vault,
+    currency,
+    start,
+    end,
+  );
+}
+
 export function readCashBook(
   session: SessionSnapshot,
   vault: string,
@@ -136,6 +200,7 @@ async function snapshot(
   const choices = new Set([
     ...enabled,
     ...(await listLedgerCurrencies(vault)).filter(cashCurrency),
+    ...(await hawalaCashCurrencies(db, vault)),
   ]);
   for (const row of tx) if (!row.deleted && cashCurrency(row.currency)) choices.add(row.currency);
   for (const row of records) {
@@ -152,9 +217,8 @@ async function snapshot(
         currency,
       ))
     : false;
-  const customers = currency
-    ? await customerFlows(db, vault, caps.owner, currency, shiftLocalDay(transactionTime(date), 1))
-    : [];
+  const end = shiftLocalDay(transactionTime(date), 1);
+  const customers = currency ? await customerFlows(db, vault, caps.owner, currency, end) : [];
   return deriveCashBook(
     currency,
     date,
@@ -165,6 +229,7 @@ async function snapshot(
     customers,
     tx,
     missing,
+    currency ? await hawalaCashRows(db, vault, currency, end) : [],
   );
 }
 
@@ -292,7 +357,7 @@ export function changeCash(
     if (!caps.canAccessTransactions || !cashCurrency(currency)) throw denied();
     const row = "row" in edit ? edit.row : null;
     const kind = row ? row.source : "day";
-    if (kind === "transaction") throw denied();
+    if (kind === "transaction" || kind === "hawala") throw denied();
     const id = "day" in edit ? cashDayId(currency, edit.day.date) : edit.row.id;
     const state = await find(db, vault, caps, kind, id);
     const token = "day" in edit ? edit.day.token : edit.row.token;

@@ -9,7 +9,7 @@ export type TransferPeers = {
 
 export function EntryNote({ entry, peers }: { entry: WebEntry; peers?: TransferPeers }) {
   const { lang } = useI18n();
-  if (!entry.transfer_id) return entry.note && <p dir="auto">{entry.note}</p>;
+  if (entry.hawala_id || !entry.transfer_id) return entry.note && <p dir="auto">{entry.note}</p>;
   const side = entry.transfer_side ?? (entry.type === "debt" ? "from" : "to");
   const peer = peers?.linked.get(entry.transfer_id);
   const t = transferCopy[lang];

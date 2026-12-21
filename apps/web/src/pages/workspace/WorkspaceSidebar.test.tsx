@@ -76,7 +76,14 @@ test("a limited book has just the ledger and no tool launchers", () => {
     "active",
   );
   assert.match(html, /Ledger/);
-  assert.doesNotMatch(html, /Inventory|Dashboard|Income &amp; expenses|Transfer|Book tools/);
+  assert.doesNotMatch(html, /Inventory|Dashboard|Income &amp; expenses|Hawala|Transfer|Book tools/);
+});
+
+test("free transaction readers can open the hawala journal without an upgrade", () => {
+  const html = render("hawala", { ...full, inventory: "hidden" }, "free");
+  assert.match(html, /<a [^>]*aria-current="page"[^>]*href="\/app\/hawala"/);
+  assert.match(html, /Hawala/);
+  assert.equal(availableSection("hawala", { ...full, transactions: false }), "ledger");
 });
 
 test("a free seat with inventory visibility opens the real section", () => {

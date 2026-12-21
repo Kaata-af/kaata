@@ -27,6 +27,7 @@ INSERT INTO vaults(id,name,currency,created_at,updated_at,is_default) VALUES('v'
 INSERT INTO users(id,display_name,created_at,is_local_self) VALUES('self','Owner',1,1),('p','Person',1,0);
 INSERT INTO relationships(id,vault_id,user_a_id,user_b_id,context,created_at,updated_at) VALUES('r','v','self','p','peer',1,1);
 ALTER TABLE entries ADD COLUMN transfer_id TEXT;
+ALTER TABLE entries ADD COLUMN hawala_id TEXT;
 ALTER TABLE entries ADD COLUMN transfer_side TEXT;
 ALTER TABLE entries ADD COLUMN receipt_method TEXT;
 INSERT INTO entries(id,vault_id,relationship_id,type,amount_afn,created_at,updated_at) VALUES('legacy','v','r','debt',100,100,100);

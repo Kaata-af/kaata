@@ -69,7 +69,7 @@ export default function EditEntryScreen() {
             scope: scopeKey,
             entry: relationship ? entry : undefined,
             personId: relationship?.person_id,
-            locked: Boolean(link || entry.transfer_id || entry.bill_balance),
+            locked: Boolean(link || entry.transfer_id || entry.hawala_id || entry.bill_balance),
           });
         } catch (error) {
           if (!current()) return;
@@ -97,9 +97,11 @@ export default function EditEntryScreen() {
         loaded?.scope === scopeKey
           ? loaded.entry?.bill_balance
             ? billBookCopy[getLocale()].editBalance
-            : loaded.entry?.transfer_id
-              ? transferCopy[getLocale()].reverseHint
-              : t(loaded.locked ? "tab.editLocked" : "entry.notFound")
+            : loaded.entry?.hawala_id
+              ? t("entry.hawalaLocked")
+              : loaded.entry?.transfer_id
+                ? transferCopy[getLocale()].reverseHint
+                : t(loaded.locked ? "tab.editLocked" : "entry.notFound")
           : undefined
       }
       edges={MODAL_EDGES}

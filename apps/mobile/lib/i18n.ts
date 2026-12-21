@@ -643,6 +643,7 @@ const en = {
   // an old entry the accountant's way — a correcting entry on the open page.
   "entry.settledLocked":
     "This entry is under a settled line and can't be changed. Add a correcting entry instead.",
+  "entry.hawalaLocked": "This hawala entry can’t be edited or deleted.",
   "person.freshChapter.title": "All settled",
   "person.freshChapter.subtitle": "A fresh page. Your history together is kept below.",
   "person.ping.button": "WhatsApp message",
@@ -1267,7 +1268,8 @@ const en = {
   "settings.calendar.hint.auto": "Follows your language",
   "settings.calendar.changed": "Calendar updated.",
   "settings.entryActionLabels.title": "Tally button labels",
-  "settings.entryActionLabels.description": "Choose the labels for money coming in and going out.",
+  "settings.entryActionLabels.description":
+    "The first button ↓ means the customer gave you money. The second ↑ means you gave them money.",
   "settings.entryActionLabels.default": "Default",
   "settings.entryActionLabels.preview": "Preview",
   "settings.entryActionLabels.saveFailed": "Couldn’t save these labels. Try again.",
@@ -3621,6 +3623,7 @@ const fa: Partial<Record<Key, string>> = {
   "person.history.settledOn": "تصفیه شد · {date}",
   "entry.settledLocked":
     "این ثبت زیر خط تصفیه است و قابل تغییر نیست. به جای آن یک ثبت اصلاحی اضافه کنید.",
+  "entry.hawalaLocked": "این ثبت حواله را نمی‌توانید تغییر بدهید یا حذف کنید.",
   "person.freshChapter.title": "همه تصفیه شد",
   "person.freshChapter.subtitle": "صفحهٔ تازه. سابقهٔ شما با هم در پایین نگه داشته شده است.",
   "person.ping.button": "پیام واتساپ",
@@ -4285,7 +4288,8 @@ const fa: Partial<Record<Key, string>> = {
   "settings.calendar.hint.auto": "از زبان شما پیروی می‌کند",
   "settings.calendar.changed": "تقویم تغییر کرد.",
   "settings.entryActionLabels.title": "متن دکمه‌های ثبت",
-  "settings.entryActionLabels.description": "متن دکمه‌های ورود و خروج پول را انتخاب کنید.",
+  "settings.entryActionLabels.description":
+    "دکمۀ اول ↓ یعنی مشتری پول آورد. دکمۀ دوم ↑ یعنی مشتری از شما پول گرفت.",
   "settings.entryActionLabels.default": "پیش‌فرض",
   "settings.entryActionLabels.preview": "پیش‌نمایش",
   "settings.entryActionLabels.saveFailed": "متن دکمه‌ها ذخیره نشد. دوباره کوشش کنید.",
@@ -6315,7 +6319,8 @@ const ps: Record<Key, string> = {
   "settings.calendar.hint.auto": "ستاسو د ژبې له مخې ټاکل کېږي",
   "settings.calendar.changed": "کلیز بدل شو.",
   "settings.entryActionLabels.title": "د ثبت تڼیو متن",
-  "settings.entryActionLabels.description": "د پیسو د راتګ او وتلو د تڼیو متن وټاکئ.",
+  "settings.entryActionLabels.description":
+    "لومړۍ تڼۍ ↓ چې پېرودونکي پیسې درکړې. دویمه تڼۍ ↑ چې پېرودونکي له تاسو پیسې واخیستې.",
   "settings.entryActionLabels.default": "اصلي",
   "settings.entryActionLabels.preview": "مخکتنه",
   "settings.entryActionLabels.saveFailed": "د تڼیو متن خوندي نه شو. بیا هڅه وکړئ.",
@@ -7159,6 +7164,7 @@ const ps: Record<Key, string> = {
     "وخت دی چې {name} ته د حساب یادونه وکړئ. د لېږلو لپاره Kaata پرانیزئ.",
   "entry.settledLocked":
     "دا راکړه ورکړه د تصفیې تر کرښې لاندې ده او نه شي بدلېدای. د سمون لپاره نوې راکړه ورکړه ورزیاته کړئ.",
+  "entry.hawalaLocked": "د حوالې دا ثبت نه شئ بدلولای یا ړنګولای.",
   // Tally calculator
   "calculator.open": "حسابګر پرانیزئ",
   "calculator.title": "حسابګر",

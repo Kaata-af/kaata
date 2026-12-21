@@ -16,6 +16,7 @@ import { GoldLink, refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../lib/i18n";
+import { useWebEntryLabels } from "../../lib/web-entry-action-labels";
 import { MediaPicker, useMediaDrafts, useMediaHistory } from "./TallyMedia";
 import { getWebSession, isSameWebSession, WebApiError } from "../../lib/web-auth";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
@@ -146,6 +147,7 @@ export function SharedTallies({
   const { lang } = useI18n();
   const gold = useContext(WebProAccess) === "active";
   const c = sharedTalliesCopy[lang];
+  const labels = useWebEntryLabels(lang, c);
   const id = useId();
   const toast = useToast();
   const [periods, setPeriods] = useState<WebTabResponse[]>([]);
@@ -542,7 +544,7 @@ export function SharedTallies({
                   setError("");
                 }}
               >
-                {c.gave}
+                <Icon name="up" /> {labels.outgoing}
               </Button>
               <Button
                 type="button"
@@ -554,7 +556,7 @@ export function SharedTallies({
                   setError("");
                 }}
               >
-                {c.received}
+                <Icon name="down" /> {labels.incoming}
               </Button>
             </div>
           ) : (
@@ -566,6 +568,7 @@ export function SharedTallies({
               vaultID={ledger.vault_id}
               tab={tab!}
               type={entryType}
+              label={entryType === "debt" ? labels.outgoing : labels.incoming}
               busy={busy}
               online={
                 online &&
@@ -1117,6 +1120,7 @@ function SharedEntryForm({
   vaultID,
   tab,
   type,
+  label,
   busy,
   online,
   onSave,
@@ -1125,6 +1129,7 @@ function SharedEntryForm({
   vaultID: string;
   tab: WebTab;
   type: "debt" | "payment";
+  label: string;
   busy: boolean;
   online: boolean;
   onSave: (
@@ -1232,9 +1237,9 @@ function SharedEntryForm({
     <form
       className="shared-entry-form"
       onSubmit={submit}
-      aria-label={`${c.add} · ${type === "debt" ? c.gave : c.received}`}
+      aria-label={`${c.add} · ${label}`}
     >
-      <h4>{type === "debt" ? c.gave : c.received}</h4>
+      <h4>{label}</h4>
       <div className="shared-form-fields">
         <div>
           <label htmlFor={`${id}-amount`}>
@@ -1391,7 +1396,7 @@ function PrivateHistory({
             {entry.settled_at != null && <p className="shared-status">{c.settled}</p>}
             <EntryNote entry={entry} peers={peers} />
             {media.button(entry.id)}
-            {!entry.read_only && !entry.transfer_id && (onEdit || onDelete) && (
+            {!entry.read_only && !entry.transfer_id && !entry.hawala_id && (onEdit || onDelete) && (
               <div className="shared-actions">
                 {onEdit && (
                   <Button

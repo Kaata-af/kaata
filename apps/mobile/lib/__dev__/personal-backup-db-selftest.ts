@@ -49,7 +49,10 @@ const cashMigration = "061_book_cashbook";
 const pdfMigration = "062_tally_pdf";
 const billMediaMigration = "063_bill_attachments";
 const productPhotoMigration = "064_product_photos";
+const hawalaMigration = "065_hawalas";
 const dbSource = readFileSync(require.resolve("../db"), "utf8");
+const hawalaSchema = dbSource.match(/CREATE TRIGGER IF NOT EXISTS immutable_hawala_entry[^`]+/)?.[0];
+assert.ok(hawalaSchema?.includes("book_hawala_cash"));
 const cashSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_cashbook [^`]+/)?.[0];
 assert.ok(cashSchema?.includes("book_cashbook_pending"));
 const settingsSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS vault_settings [^`]+/)?.[0];
@@ -115,7 +118,7 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 64) {
+function fixture(name: string, account: string | null = null, schemaVersion = 65) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
@@ -140,6 +143,9 @@ function fixture(name: string, account: string | null = null, schemaVersion = 64
   if (schemaVersion < 60)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(receiptMigration);
   else raw.exec(`ALTER TABLE entries ${receiptColumn}; ALTER TABLE tab_entries ${receiptColumn}`);
+  if (schemaVersion < 65)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(hawalaMigration);
+  else raw.exec(`ALTER TABLE entries ADD COLUMN hawala_id TEXT; ${hawalaSchema}`);
   if (schemaVersion < 58)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(inventoryMigration);
   else raw.exec(inventorySchema!);
@@ -981,6 +987,19 @@ async function main() {
   const afterProducts = fixture("after-product-photos");
   await afterProducts.module.stagePersonalBackupRestore(await exported(beforeProducts));
   ok(await afterProducts.boot(), "schema63 restores without the product scope");
+  const beforeHawalas = fixture("before-hawalas", null, 64);
+  beforeHawalas.seed();
+  const afterHawalas = fixture("after-hawalas");
+  await afterHawalas.module.stagePersonalBackupRestore(await exported(beforeHawalas));
+  ok(await afterHawalas.boot(), "schema64 restores without hawala postings");
+  const withHawala = fixture("with-hawala");
+  withHawala.seed();
+  withHawala.sql("UPDATE entries SET hawala_id=? WHERE id='tally'", TARGET);
+  const restoredHawala = fixture("restored-hawala");
+  await restoredHawala.module.stagePersonalBackupRestore(await exported(withHawala));
+  ok(await restoredHawala.boot(), "hawala postings restore read-only");
+  assert.deepEqual(restoredHawala.rows("SELECT hawala_id FROM entries"), [{ hawala_id: TARGET }]);
+  assert.throws(() => restoredHawala.sql("UPDATE entries SET receipt_method='cash'"), /read-only/);
   const beforeCash = fixture("before-cash", null, 60);
   beforeCash.seed();
   const afterCash = fixture("after-cash");
@@ -1449,6 +1468,9 @@ async function main() {
     "DELETE FROM schema_migrations WHERE name='061_book_cashbook'",
     "DELETE FROM schema_migrations WHERE name='062_tally_pdf'",
     "DELETE FROM schema_migrations WHERE name='063_bill_attachments'",
+    "DELETE FROM schema_migrations WHERE name='065_hawalas'",
+    "DROP TRIGGER immutable_hawala_entry",
+    "DROP TABLE book_hawala_cash",
     "DROP INDEX book_cashbook_pending",
     "DROP TABLE book_cashbook",
     "DELETE FROM schema_migrations WHERE name='059_customer_transfers'",
@@ -1556,8 +1578,10 @@ async function main() {
         alterBytes(
           `CREATE TABLE replacement(id TEXT PRIMARY KEY,vault_id TEXT,${entryColumns},transfer_id TEXT,transfer_side TEXT);
           ALTER TABLE replacement ${receiptColumn};
+          ALTER TABLE replacement ADD COLUMN hawala_id TEXT;
           INSERT INTO replacement SELECT * FROM entries; DROP TABLE entries; ALTER TABLE replacement RENAME TO entries;
-          ${transferSchema}`,
+          ${transferSchema}
+          ${hawalaSchema}`,
         ),
       ),
     "unsupported",

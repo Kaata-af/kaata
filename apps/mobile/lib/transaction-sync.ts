@@ -155,6 +155,7 @@ async function pull(session: SessionSnapshot, vault: string) {
     if (!page.has_more)
       return {
         supportsCash: page.supports_cashbook === true,
+        supportsHawalas: page.supports_hawalas === true,
         supportsLinks: page.supports_bill_links === true,
         supportsDetails: page.supports_bill_details === true,
       };
@@ -194,7 +195,11 @@ async function exchangeInventory(session: SessionSnapshot, vault: string) {
     if (!(err instanceof ResponseError) || err.status !== 403) throw err;
     // The edge can reject a request before it reaches the book. Only a
     // denial with an access code from the API revokes the local stock view.
-    if (!deniesBookAccess(err.code) && err.code !== "inventory_forbidden" && err.code !== "pro_required")
+    if (
+      !deniesBookAccess(err.code) &&
+      err.code !== "inventory_forbidden" &&
+      err.code !== "pro_required"
+    )
       throw err;
     await setInventoryDenied(session, vault);
     return;
@@ -326,6 +331,13 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
     const { exchangeCash } = require("./cash-book-sync") as typeof import("./cash-book-sync");
     const check = beginTransactionCheck();
     try {
+      if (access.supportsHawalas) {
+        const { listHawalas } = require("./hawalas") as typeof import("./hawalas");
+        const { hawalaCursor, receiveHawalaCash } =
+          require("./cash-book-store") as typeof import("./cash-book-store");
+        const rows = await listHawalas(session, vault, await hawalaCursor(session, vault));
+        if (rows.length) await receiveHawalaCash(session, vault, rows);
+      }
       await exchangeCash(session, vault, (suffix, body) =>
         request(session, vault, suffix, body, "cashbook"),
       );

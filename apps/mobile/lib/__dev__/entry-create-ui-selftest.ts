@@ -259,6 +259,10 @@ function fixture({
         scheduleFromRecurringDraft: (_draft: unknown, amountMinor: number) => ({ amountMinor }),
       },
       "../../lib/recurring-copy": { recurringCopy },
+      "../../lib/entry-action-labels": {
+        useEntryActionPreset: () => "customer",
+        getEntryActionLabels: () => require("../entry-action-presets").entryActionLabels.en.customer,
+      },
       "../../lib/recurring-schedule": require("../recurring-schedule"),
       "../../lib/recurring-store": { saveRecurringPlan: async (...args: any[]) => { schedules.push(args); } },
       "../../components/GoldFeatureButton": { GoldFeatureButton: "GoldFeatureButton" },
@@ -991,6 +995,15 @@ function testWeightPicker(locale: "en" | "fa" | "ps", code: "AUM" | "AGM") {
 
 async function main() {
   let cases = 0;
+  for (const incoming of [false, true]) {
+    const f = fixture({ gold: false });
+    if (incoming) f.transitions.type();
+    await f.ready();
+    const header = nodes(f.hooks.tree).find((node) => node.type === "ScreenHeader")!;
+    assert.equal(header.props.title, incoming ? "They paid" : "They took");
+    f.transitions.unmount();
+    cases++;
+  }
   {
     const f = fixture({});
     await f.ready();

@@ -193,7 +193,7 @@ export function EntryHistory({
       const amount = money(minorUnits(String(entry.amount_afn)));
       const amountLabel = `${amount} ${metalUnitLabel(entry.currency)}`;
       const given = entry.type === "debt";
-      const writable = !entry.read_only && !entry.transfer_id && entry.disputed_at == null;
+      const writable = !entry.read_only && !entry.transfer_id && !entry.hawala_id && entry.disputed_at == null;
       return (
         <li className="entry-history-row" key={entry.id}>
           <span

@@ -1295,7 +1295,7 @@ export async function listPreLinkEntries(link: TabLink): Promise<Entry[]> {
     `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
             e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms,
             e.updated_at, e.deleted_at, e.proposed_by_user_id,
-            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.receipt_method,
+            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.hawala_id, e.receipt_method,
             json_extract(e.field_hlcs, '$.bill_balance') IS NOT NULL AS bill_balance
        FROM entries e
       WHERE e.relationship_id = ?

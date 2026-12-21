@@ -220,6 +220,9 @@ type ApplyEventOptions = {
 };
 
 function validateEventForApply(event: LedgerEvent, opts: ApplyEventOptions): Applier {
+  // Hawalas are admitted together with the journal record by the server.
+  if (opts.origin === "local" && event.event_type === "entry_created" && event.payload.hawala_id)
+    throw new Error("Record hawalas from the hawala journal");
   if (!isKnownEventType(event.event_type)) {
     // No CHECK constraint on event_type in the schema — validate here at
     // insert. Unknown types from a future client build are refused so the

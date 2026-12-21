@@ -58,6 +58,8 @@ const TALLY_MEDIA_SCHEMA = "056_tally_media_outbox";
 const TALLY_PDF_SCHEMA = "062_tally_pdf";
 const BILL_ATTACHMENTS_SCHEMA = "063_bill_attachments";
 const PRODUCT_PHOTOS_SCHEMA = "064_product_photos";
+const HAWALA_SCHEMA = "065_hawalas";
+const HAWALA_TRIGGER = "immutable_hawala_entry";
 const TRANSACTION_SCHEMA = "057_book_transactions";
 const INVENTORY_SCHEMA = "058_book_inventory";
 const TRANSFER_SCHEMA = "059_customer_transfers";
@@ -79,6 +81,7 @@ const TABLES = new Set([
   "book_transactions",
   "book_inventory",
   "book_cashbook",
+  "book_hawala_cash",
   "event_log",
   "vaults",
   "vault_members_mirror",
@@ -361,6 +364,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
         "tab_links_insert_book",
         "tab_links_delete_book",
         TRANSFER_TRIGGER,
+        HAWALA_TRIGGER,
       ].includes(item.name)
     )
       fail("unsupported");
@@ -383,6 +387,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasPdf = migrations.some((row) => row.name === TALLY_PDF_SCHEMA);
   const hasBillAttachments = migrations.some((row) => row.name === BILL_ATTACHMENTS_SCHEMA);
   const hasProductPhotos = migrations.some((row) => row.name === PRODUCT_PHOTOS_SCHEMA);
+  const hasHawalas = migrations.some((row) => row.name === HAWALA_SCHEMA);
   const expectedMigrations =
     51 +
     [
@@ -399,6 +404,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasPdf,
       hasBillAttachments,
       hasProductPhotos,
+      hasHawalas,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -415,6 +421,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasPdf && !hasCash) ||
     (hasBillAttachments && !hasPdf) ||
     (hasProductPhotos && !hasBillAttachments) ||
+    (hasHawalas && !hasProductPhotos) ||
+    names.has("book_hawala_cash") !== hasHawalas ||
     names.has("book_cashbook") !== hasCash ||
     names.has("book_inventory") !== hasInventory ||
     names.has("book_transactions") !== hasTransactions ||
@@ -435,20 +443,22 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     if (columns.some((column) => column.name === "number_text") !== hasTallyNoteNumbers)
       fail("unsupported");
   }
-  // 059 added the unique transfer side and immutable-entry trigger together.
-  // Keep both in the full SQL comparison against the app's own schema below.
-  for (const [name, type] of [
-    [TRANSFER_TRIGGER, "trigger"],
-    [TRANSFER_INDEX, "index"],
-  ]) {
+  // Check linked entries' triggers and unique index in the full SQL
+  // comparison against the app's own schema below.
+  for (const [name, type, expected] of [
+    [TRANSFER_TRIGGER, "trigger", hasTransfers],
+    [TRANSFER_INDEX, "index", hasTransfers],
+    [HAWALA_TRIGGER, "trigger", hasHawalas],
+  ] as const) {
     const item = items.find((row) => row.name === name);
-    if (!!item !== hasTransfers || (item && (item.type !== type || item.tbl_name !== "entries")))
+    if (!!item !== expected || (item && (item.type !== type || item.tbl_name !== "entries")))
       fail("unsupported");
   }
   for (const table of ["entries", "tab_entries"]) {
     const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_xinfo(${table})`);
     const hasColumn = (name: string) => columns.some((column) => column.name === name);
     if (hasColumn("receipt_method") !== hasReceipts) fail("unsupported");
+    if (table === "entries" && hasColumn("hawala_id") !== hasHawalas) fail("unsupported");
     if (
       table === "entries" &&
       (hasColumn("transfer_id") !== hasTransfers || hasColumn("transfer_side") !== hasTransfers)
@@ -472,6 +482,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       "idx_tab_failed_ops_scope",
     ]);
     const known = (await catalog(trusted))
+      .filter((row) => hasHawalas || (row.name !== HAWALA_TRIGGER && row.tbl_name !== "book_hawala_cash"))
       .filter(
         (row) => hasTransfers || (row.name !== TRANSFER_TRIGGER && row.name !== TRANSFER_INDEX),
       )
@@ -501,7 +512,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasCash || name !== CASH_SCHEMA)
           .filter((name) => hasPdf || name !== TALLY_PDF_SCHEMA)
           .filter((name) => hasBillAttachments || name !== BILL_ATTACHMENTS_SCHEMA)
-          .filter((name) => hasProductPhotos || name !== PRODUCT_PHOTOS_SCHEMA),
+          .filter((name) => hasProductPhotos || name !== PRODUCT_PHOTOS_SCHEMA)
+          .filter((name) => hasHawalas || name !== HAWALA_SCHEMA),
       )
     )
       fail("unsupported");
@@ -568,6 +580,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           omittedColumns.push({ name: "transfer_id", definition: "transfer_id text" });
           omittedColumns.push({ name: "transfer_side", definition: "transfer_side text" });
         }
+        if (item.name === "entries" && !hasHawalas)
+          omittedColumns.push({ name: "hawala_id", definition: "hawala_id text" });
         if ((item.name === "entries" || item.name === "tab_entries") && !hasReceipts)
           omittedColumns.push({
             name: "receipt_method",
@@ -791,6 +805,7 @@ async function assertLedgerScope(db: DB, accountId: string | null): Promise<void
     "book_transactions",
     "book_inventory",
     "book_cashbook",
+    "book_hawala_cash",
     "event_log",
     "shop_profile",
     "tab_links",
@@ -1151,6 +1166,8 @@ async function rollbackBillDrafts(db: DB, keepAccount?: string) {
 async function sanitize(db: DB, target?: Meta): Promise<void> {
   const names = await tables(db);
   await db.execAsync("PRAGMA secure_delete=ON; PRAGMA journal_mode=DELETE;");
+  // The online journal is authoritative. Never trust a restored cash cursor.
+  if (names.has("book_hawala_cash")) await db.execAsync("DELETE FROM book_hawala_cash;");
   if (names.has("_old_shopkeeper")) await db.execAsync("DROP TABLE _old_shopkeeper;");
   for (const { key } of await db.getAllAsync<{
     key: string;

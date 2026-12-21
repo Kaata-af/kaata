@@ -332,6 +332,7 @@ async function openFixture(): Promise<void> {
     ALTER TABLE vaults ADD COLUMN default_entry_currency TEXT DEFAULT 'AFN';
     ALTER TABLE entries ADD COLUMN currency TEXT DEFAULT 'AFN';
     ALTER TABLE entries ADD COLUMN transfer_id TEXT;
+    ALTER TABLE entries ADD COLUMN hawala_id TEXT;
     ALTER TABLE entries ADD COLUMN transfer_side TEXT;
     ALTER TABLE entries ADD COLUMN receipt_method TEXT;
     ALTER TABLE tab_entries ADD COLUMN receipt_method TEXT;
@@ -3905,6 +3906,37 @@ async function main(): Promise<void> {
     assert.equal((await db.getPerson(CONTACT))?.balance, 116);
     await db.softDeleteEntry(merged[0].id);
     assert.equal((await db.getPerson(CONTACT))?.balance, 70);
+  });
+
+  await test("an account posting from a hawala affects the balance but cannot be changed independently", async () => {
+    const { entry_id: id } = await db.createEntryDetailed(CONTACT, "payment", 75, null);
+    const create = fixture.prepare("SELECT * FROM event_log WHERE target_id=?").get(id) as any;
+    const appliers = require("../projection/entries") as typeof import("../projection/entries");
+    const event = {
+      ...create,
+      origin: "remote",
+      payload: { ...JSON.parse(create.payload_json), hawala_id: "hawala" },
+      hlc: { pms: create.hlc_physical_ms, l: create.hlc_logical, did: create.hlc_device_id },
+    };
+    await appliers.applyEntryCreated(sqlite, event);
+    const entry = (await db.getEntry(id))!;
+    assert.equal(entry.hawala_id, "hawala");
+    assert.equal((await db.listEntries(CONTACT))[0].hawala_id, "hawala");
+    assert.equal((await db.getPerson(CONTACT))?.balance, -75);
+    await assert.rejects(db.updateEntry(id, 100, "changed"), db.EntryEditChangedError);
+    await assert.rejects(db.softDeleteEntry(id), db.EntryEditChangedError);
+    await assert.rejects(db.updateEntry(id, 75, null, undefined, "AFN", {
+      session: { jwt: session.jwt, bindingVersion: 0, accountId: null },
+      vaultId: VAULT,
+      original: entry,
+      receiptMethod: "cash",
+      shouldContinue: () => true,
+    }), db.EntryEditChangedError);
+    await assert.rejects(appliers.applyEntryCreated(sqlite, {
+      ...event, payload: { ...event.payload, receipt_method: "bank" },
+    }), /Invalid receipt method/);
+    assert.equal((await db.getEntry(id))?.receipt_method, null);
+    assert.equal((await db.getPerson(CONTACT))?.balance, -75);
   });
 
   await test("private receipt methods survive edits, explicit clears, and out-of-order delivery", async () => {

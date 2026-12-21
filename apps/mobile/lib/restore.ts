@@ -176,6 +176,7 @@ export type SnapshotEntry = {
   receipt_method?: import("./receipt-method").ReceiptMethod;
   receipt_method_hlc?: HLC;
   transfer_id?: string;
+  hawala_id?: string;
   transfer_side?: "from" | "to";
   id: string;
   vault_id: string;
@@ -612,7 +613,7 @@ async function restoreFromSnapshotInner(
             e,
           ),
         );
-        if (e.receipt_method && !e.transfer_id) {
+        if (e.receipt_method && !e.transfer_id && !e.hawala_id) {
           await db.runAsync(
             "UPDATE entries SET receipt_method=? WHERE id=? AND vault_id=?",
             e.receipt_method,
@@ -625,6 +626,14 @@ async function restoreFromSnapshotInner(
             "UPDATE entries SET transfer_id=?,transfer_side=? WHERE id=? AND vault_id=?",
             e.transfer_id,
             e.transfer_side ?? null,
+            e.id,
+            e.vault_id,
+          );
+        }
+        if (e.hawala_id) {
+          await db.runAsync(
+            "UPDATE entries SET hawala_id=? WHERE id=? AND vault_id=?",
+            e.hawala_id,
             e.id,
             e.vault_id,
           );

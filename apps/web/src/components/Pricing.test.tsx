@@ -18,6 +18,8 @@ test("the public plans distinguish individual dashboards and income from Gold fe
   assert.match(free, /Income and expenses, plus a dashboard for each Kaata/);
   assert.match(free, /Team access and permissions/);
   assert.match(free, /Transfer between customer accounts/);
+  assert.match(free, /Hawala journal.*WhatsApp.*Telegram/);
+  assert.doesNotMatch(pro, /Hawala journal/);
   assert.match(pro, /4 photos/);
   assert.match(pro, /gold and silver/);
   assert.match(pro, /Manage inventory/);

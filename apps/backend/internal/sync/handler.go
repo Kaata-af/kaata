@@ -101,6 +101,7 @@ type PushHLC struct {
 }
 
 type PushResponse struct {
+	Hawala             *hawalaRecord   `json:"hawala,omitempty"`
 	Accepted           []AcceptedEvent `json:"accepted"`
 	Duplicates         []string        `json:"duplicates"`
 	Rejected           []RejectedEvent `json:"rejected"`

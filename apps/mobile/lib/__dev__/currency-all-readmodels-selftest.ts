@@ -18,6 +18,7 @@ CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT,phone_e164 TEXT,created
 CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_a_id TEXT,user_b_id TEXT,created_at INTEGER,archived_at INTEGER);
 CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,note TEXT,created_at INTEGER,updated_at INTEGER,deleted_at INTEGER,field_hlcs TEXT,proposed_by_user_id TEXT,accepted_at INTEGER,disputed_at INTEGER,disputed_reason TEXT,settled_at INTEGER);
 ALTER TABLE entries ADD COLUMN transfer_id TEXT;
+ALTER TABLE entries ADD COLUMN hawala_id TEXT;
 ALTER TABLE entries ADD COLUMN transfer_side TEXT;
 ALTER TABLE entries ADD COLUMN receipt_method TEXT;
 CREATE TABLE settlements(id TEXT,vault_id TEXT,relationship_id TEXT,currency TEXT,settled_at_ms INTEGER);

@@ -170,6 +170,7 @@ const MIGRATION_061 = "061_book_cashbook";
 const MIGRATION_062 = "062_tally_pdf";
 const MIGRATION_063 = "063_bill_attachments";
 const MIGRATION_064 = "064_product_photos";
+const MIGRATION_065 = "065_hawalas";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -633,6 +634,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
     await runMigration063(db, applied.has(MIGRATION_056), !applied.has(MIGRATION_062));
   if (!applied.has(MIGRATION_064))
     await runMigration064(db, applied.has(MIGRATION_063));
+  if (!applied.has(MIGRATION_065)) await runMigration065(db);
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -4189,6 +4191,36 @@ async function runMigration064(db: SQLite.SQLiteDatabase, existingQueue: boolean
   });
 }
 
+async function runMigration065(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    if (!(await columnExists(db, "entries", "hawala_id")))
+      await db.execAsync("ALTER TABLE entries ADD COLUMN hawala_id TEXT");
+    // Older clients could already have applied the account posting. Rebuild
+    // the link from its signed creation, never from a matching note or number.
+    await db.execAsync(`UPDATE entries AS e SET hawala_id=json_extract(log.payload_json,'$.hawala_id'),
+        receipt_method=NULL
+      FROM event_log AS log
+      WHERE log.event_type='entry_created' AND log.vault_id=e.vault_id AND log.target_id=e.id
+        AND log.applied_at IS NOT NULL AND log.rejected_at IS NULL
+        AND json_valid(log.payload_json) AND json_extract(log.payload_json,'$.hawala_id') IS NOT NULL;`);
+    await db.execAsync(`CREATE TRIGGER IF NOT EXISTS immutable_hawala_entry
+      BEFORE UPDATE OF amount_afn,type,note,currency,created_at,deleted_at,is_deleted,relationship_id,
+        receipt_method,transfer_id,transfer_side,hawala_id
+      ON entries WHEN OLD.hawala_id IS NOT NULL
+      BEGIN SELECT RAISE(ABORT,'Hawala entries are read-only'); END;
+      CREATE TABLE IF NOT EXISTS book_hawala_cash (
+        vault_id TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, number TEXT NOT NULL,
+        currency TEXT NOT NULL, amount_minor INTEGER NOT NULL, occurred_at_ms INTEGER NOT NULL,
+        cash_in INTEGER NOT NULL, cash_out INTEGER NOT NULL,
+        PRIMARY KEY(vault_id,id), UNIQUE(vault_id,revision));`);
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_065,
+      Date.now(),
+    );
+  });
+}
+
 async function getLocalSelfUserId(db: SQLite.SQLiteDatabase): Promise<string | null> {
   const row = await db.getFirstAsync<{ id: string }>(
     "SELECT id FROM users WHERE is_local_self = 1 LIMIT 1",
@@ -4250,6 +4282,7 @@ export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {
     DROP TABLE IF EXISTS book_transactions;
     DROP TABLE IF EXISTS book_inventory;
     DROP TABLE IF EXISTS book_cashbook;
+    DROP TABLE IF EXISTS book_hawala_cash;
     DROP TABLE IF EXISTS relationships;
     DROP TABLE IF EXISTS relationships_new;
     DROP TABLE IF EXISTS shop_profile;
@@ -4433,6 +4466,7 @@ export async function isUnregisteredSetupVaultEmpty(vaultId: string): Promise<bo
         AND NOT EXISTS (SELECT 1 FROM book_transactions WHERE vault_id = v.id)
         AND NOT EXISTS (SELECT 1 FROM book_inventory WHERE vault_id = v.id)
         AND NOT EXISTS (SELECT 1 FROM book_cashbook WHERE vault_id = v.id)
+        AND NOT EXISTS (SELECT 1 FROM book_hawala_cash WHERE vault_id = v.id)
         AND NOT EXISTS (
           SELECT 1 FROM event_log WHERE vault_id = v.id AND event_type NOT IN (
             'shop_profile_updated', 'vault_setting_set', 'vault_member_added', 'vault_device_added'
@@ -5622,7 +5656,7 @@ export async function listEntries(
       db.getAllAsync<Entry>(
         `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
                 e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.deleted_at, e.proposed_by_user_id,
-                e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.receipt_method,
+                e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.hawala_id, e.receipt_method,
                 json_extract(e.field_hlcs, '$.bill_balance') IS NOT NULL AS bill_balance
          FROM entries e
          WHERE e.relationship_id = ?
@@ -5642,7 +5676,7 @@ export async function listEntries(
   return db.getAllAsync<Entry>(
     `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
             e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.deleted_at, e.proposed_by_user_id,
-            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.receipt_method,
+            e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.hawala_id, e.receipt_method,
             json_extract(e.field_hlcs, '$.bill_balance') IS NOT NULL AS bill_balance
      FROM entries e
      INNER JOIN relationships r ON r.id = e.relationship_id
@@ -6226,6 +6260,7 @@ export async function updateEntry(
     currency: string;
     receipt_method?: ReceiptMethod | null;
     original_currency?: string | null;
+    hawala_id?: string | null;
     recorded_at: number;
     is_deleted: number;
   }>(
@@ -6240,7 +6275,7 @@ export async function updateEntry(
     if (expected) throw new EntryEditChangedError();
     return;
   }
-  if (current.is_deleted === 1) throw new EntryEditChangedError();
+  if (current.is_deleted === 1 || current.hawala_id) throw new EntryEditChangedError();
   const currency = requireCurrencyCode(currencyCode ?? current.currency);
   if ((isMetal(currency) || isMetal(current.currency)) && !(await import("./pro")).hasGold())
     throw new Error("pro_required");
@@ -6430,7 +6465,7 @@ export async function getEntry(id: string): Promise<Entry | null> {
   const row = await db.getFirstAsync<Entry>(
     `SELECT id, relationship_id, type, amount_afn, note, ${effectiveEntryCurrencySql("entries")} AS currency,
             created_at, ${entryRecordedAtSql("entries")} AS recorded_at_ms, updated_at, deleted_at, proposed_by_user_id,
-            accepted_at, disputed_at, disputed_reason, settled_at, transfer_id, transfer_side, receipt_method,
+            accepted_at, disputed_at, disputed_reason, settled_at, transfer_id, transfer_side, hawala_id, receipt_method,
             json_extract(field_hlcs, '$.bill_balance') IS NOT NULL AS bill_balance
      FROM entries
      WHERE id = ?
@@ -6456,14 +6491,15 @@ export async function softDeleteEntry(
   assertMutationScope(scope);
   await assertNotInSettledChapter(db, id);
   assertMutationScope(scope);
-  const current = await db.getFirstAsync<{ is_deleted: number | null }>(
-    "SELECT is_deleted FROM entries WHERE id = ? AND vault_id = ?",
+  const current = await db.getFirstAsync<{ is_deleted: number | null; hawala_id: string | null }>(
+    "SELECT is_deleted, hawala_id FROM entries WHERE id = ? AND vault_id = ?",
     id,
     vaultId,
   );
   assertMutationScope(scope);
   if (!current) return;
   if (current.is_deleted === 1) return;
+  if (current.hawala_id) throw new EntryEditChangedError();
   assertMutationScope(scope);
   const saved = await appendEntryDeleted({ entryId: id });
   await finishEntryMutationAdmission(saved, vaultId);

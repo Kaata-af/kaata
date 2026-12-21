@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { getWebSession, WebApiError } from "../../lib/web-auth";
 import { useI18n } from "../../lib/i18n";
+import { useWebEntryLabels } from "../../lib/web-entry-action-labels";
 import { limitedWebBook } from "../../lib/web-visibility";
 import {
   createWebEntry,
@@ -87,6 +88,7 @@ export function WorkspaceModal({
     ((modal.kind === "entry" && (isMetal(code) || (!!entry && isMetal(entry.currency)))) ||
       (modal.kind === "vault" && enabledCurrencies.some(isMetal)));
   const { lang } = useI18n();
+  const labels = useWebEntryLabels(lang, c);
   const t = inventoryCopy[lang];
   const session = useRef(getWebSession()).current;
   const [stockError, setStockError] = useState<WebStockError | null>(null);
@@ -124,8 +126,8 @@ export function WorkspaceModal({
           : entry
             ? c.editEntry
             : direction === "debt"
-              ? c.gave
-              : c.received;
+              ? labels.outgoing
+              : labels.incoming;
 
   function dismiss() {
     if (submitting.current) return;
@@ -284,7 +286,7 @@ export function WorkspaceModal({
                     className={direction === "payment" ? "received" : ""}
                     onClick={() => setDirection("payment")}
                   >
-                    <Icon name="down" /> {c.received}
+                    <Icon name="down" /> {labels.incoming}
                   </button>
                   <button
                     type="button"
@@ -293,7 +295,7 @@ export function WorkspaceModal({
                     className={direction === "debt" ? "gave" : ""}
                     onClick={() => setDirection("debt")}
                   >
-                    <Icon name="up" /> {c.gave}
+                    <Icon name="up" /> {labels.outgoing}
                   </button>
                 </div>
                 <label className="workspace-entry-amount">

@@ -10,6 +10,7 @@ function fixture(stage?: "entry" | "database" | "relationship" | "link") {
     install = "phone",
     id = "entry";
   let transfer = false,
+    hawala = false,
     bill = false,
     exists = true,
     relationship = true,
@@ -40,6 +41,7 @@ function fixture(stage?: "entry" | "database" | "relationship" | "link") {
               currency: "USD",
               type: "payment",
               transfer_id: transfer ? "paired" : null,
+              hawala_id: hawala ? "hawala" : null,
               bill_balance: bill ? 1 : 0,
             }
           : null;
@@ -98,6 +100,9 @@ function fixture(stage?: "entry" | "database" | "relationship" | "link") {
     setTransfer: () => {
       transfer = true;
     },
+    setHawala: () => {
+      hawala = true;
+    },
     setBill: () => {
       bill = true;
     },
@@ -128,12 +133,13 @@ async function main() {
   );
   good.hooks.unmount();
 
-  for (const kind of ["missing", "archived", "linked", "transfer", "bill"]) {
+  for (const kind of ["missing", "archived", "linked", "transfer", "bill", "hawala"]) {
     const f = fixture();
     if (kind === "missing") f.setMissing();
     if (kind === "archived") f.setArchived();
     if (kind === "linked") f.setLinked();
     if (kind === "transfer") f.setTransfer();
+    if (kind === "hawala") f.setHawala();
     if (kind === "bill") f.setBill();
     await f.ready();
     assert.equal(f.hooks.tree.type, "ScreenLoading");
@@ -145,7 +151,9 @@ async function main() {
           ? require("../transfer-copy").transferCopy.en.reverseHint
           : kind === "linked"
             ? "tab.editLocked"
-            : "entry.notFound",
+            : kind === "hawala"
+              ? "entry.hawalaLocked"
+              : "entry.notFound",
     );
     f.hooks.tree.props.onBack();
     assert.deepEqual(f.routes, ["back"]);

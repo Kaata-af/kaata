@@ -1,6 +1,11 @@
 // These modules are platform-independent release logic. Both clients use the
 // same currency catalog and exact calculator instead of maintaining two rules.
 export {
+  ENTRY_ACTION_PRESETS,
+  entryActionLabels,
+  type EntryActionPreset,
+} from "../../../mobile/lib/entry-action-presets";
+export {
   BILL_MESSAGE_MAX,
   defaultBillTemplate,
   renderBillTemplate,
@@ -65,6 +70,8 @@ export {
   type TransferDraft,
 } from "../../../mobile/lib/transfer-model";
 export { transferCopy } from "../../../mobile/lib/transfer-copy";
+export * from "../../../mobile/lib/hawala-model";
+export { hawalaCopy } from "../../../mobile/lib/hawala-copy";
 export {
   balanceCheckCopy,
   compareBalances,

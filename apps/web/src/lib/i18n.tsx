@@ -62,6 +62,7 @@ const en = {
   "pricing.free.item6": "PDF / CSV statements and WhatsApp sharing",
   "pricing.free.item7": "Income and expenses, plus a dashboard for each Kaata",
   "pricing.free.item8": "Transfer between customer accounts",
+  "pricing.free.item9": "Hawala journal with printable slips and WhatsApp or Telegram sharing",
   "pricing.free.note":
     "Sign in and connect to the internet for sharing, team access and backups. These are free too.",
   "pricing.free.cta": "Get the free app",
@@ -321,6 +322,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.free.item6": "صورت‌حساب PDF / CSV و اشتراک‌گذاری در واتساپ",
   "pricing.free.item7": "دخل و خرچ و داشبورد جداگانه برای هر کاتا",
   "pricing.free.item8": "انتقال بین حساب‌های مشتریان",
+  "pricing.free.item9": "روزنامچهٔ حواله با چاپ رسید و ارسال از طریق واتساپ یا تلگرام",
   "pricing.free.note":
     "برای اشتراک‌گذاری، دسترسی تیم و نسخۀ پشتیبان، وارد حساب شوید و به انترنت وصل شوید. این امکانات هم رایگان است.",
   "pricing.free.cta": "اپ رایگان را بگیرید",
@@ -580,6 +582,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.free.item6": "د PDF / CSV حساب پاڼې او په واټس‌اپ کې شریکول",
   "pricing.free.item7": "عاید او لګښتونه او د هرې کاټا جلا ډشبورډ",
   "pricing.free.item8": "د پېرودونکو د حسابونو ترمنځ لېږد",
+  "pricing.free.item9": "د حوالو ورځنی دفتر، د رسید چاپ او په واټساپ یا ټیلیګرام کې شریکول",
   "pricing.free.note":
     "د شریکولو، د ټیم د لاسرسي او بیک‌اپ لپاره خپل حساب ته ننوځئ او انټرنېټ سره ونښلئ. دا هم وړیا دي.",
   "pricing.free.cta": "وړیا اپ ترلاسه کړئ",

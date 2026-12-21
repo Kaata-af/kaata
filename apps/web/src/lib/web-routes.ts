@@ -11,6 +11,7 @@ export const WORKSPACE_PATHS = {
   ledger: WEB_ROUTES.workspace,
   dashboard: "/app/dashboard",
   transactions: "/app/transactions",
+  hawala: "/app/hawala",
   inventory: "/app/inventory",
 } as const;
 export type WorkspaceSection = keyof typeof WORKSPACE_PATHS;

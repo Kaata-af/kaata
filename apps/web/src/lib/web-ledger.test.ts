@@ -40,6 +40,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
   let loseTransferResponse = true;
   let rejectTransfer = "";
   const transferAttempts: string[] = [];
+  const hawalaAttempts: string[] = [];
   let notePushCount = 0;
   let renewDuringRead = false;
   const historyEventID = crypto.randomUUID();
@@ -132,7 +133,13 @@ test("browser keeps its signing identity across reopen and safely retries a lost
               }
             : null,
       });
-    if (path === "/v1/sync/push" || path === "/v1/sync/transfer") {
+    if (path === "/v1/sync/push" || path === "/v1/sync/transfer" || path === "/v1/sync/hawala") {
+      if (path === "/v1/sync/hawala") {
+        hawalaAttempts.push(String(init?.body));
+        if (body.hawala.number === "taken")
+          return Response.json({ error_code: "hawala_number_taken" }, { status: 409 });
+        for (const event of body.events) assert.equal(event.payload.hawala_id, body.hawala.id);
+      } else assert.equal(body.hawala, undefined);
       const transfer = path === "/v1/sync/transfer";
       if (transfer) {
         assert.equal(body.events.length, 2);
@@ -158,7 +165,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       for (const event of body.events) {
         assert.equal(
           !!event.payload.transfer_id,
-          transfer,
+          transfer || (!!body.hawala && body.events.length === 2),
           "only atomic transfers use the transfer endpoint",
         );
         const key = await crypto.subtle.importKey(
@@ -272,6 +279,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
             created_at: event.payload.occurred_at_ms,
             recorded_at_ms: event.payload.recorded_at_ms,
             transfer_id: event.payload.transfer_id,
+            hawala_id: event.payload.hawala_id,
             transfer_side: event.payload.transfer_side,
             receipt_method: event.payload.receipt_method,
             updated_at: event.hlc.physical_ms,
@@ -358,6 +366,16 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       if (transfer && loseTransferResponse) {
         loseTransferResponse = false;
         throw new TypeError("transfer response lost after commit");
+      }
+      if (body.hawala) {
+        if (hawalaAttempts.length === 1 || hawalaAttempts.length === 4)
+          throw new TypeError("hawala response lost after commit");
+        return respond({
+          accepted,
+          duplicates,
+          rejected: [],
+          hawala: { ...body.hawala, revision: 1 },
+        });
       }
       return respond({ accepted, duplicates, rejected: [] });
     }
@@ -1040,6 +1058,53 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.equal(transferAttempts[2], transferAttempts[3]);
     assert.equal(client.hasPendingWebWrite(), false);
     assert.equal(ledger.entries.length, priorEntries + 2);
+
+    // Cash-only writes are real mutations even without an entry to sign.
+    const cash = {
+      id: crypto.randomUUID(),
+      number: "2107",
+      direction: "received" as const,
+      origin: "",
+      destination: "خوست",
+      district: "",
+      amount_minor: 2803000,
+      currency: "AFN",
+      occurred_at_ms: Date.now(),
+      sender: { name: "سیلاب", phone: "" },
+      recipient: { name: "قمرالله", phone: "" },
+    };
+    await assert.rejects(client.createWebHawala(ledger, cash), /Cannot reach/);
+    assert.equal(await client.retryPendingWebWrite(), vaultID);
+    assert.equal(hawalaAttempts[0], hawalaAttempts[1]);
+    assert.equal(ledger.entries.length, priorEntries + 2);
+    const mixed = {
+      ...cash,
+      id: crypto.randomUUID(),
+      number: "2108",
+      sender: { ...cash.sender, name: lifecycle.name, relationship_id: lifecycleID },
+    };
+    assert.equal(await client.createWebHawala(ledger, mixed), mixed.id);
+    const debit = ledger.entries.at(-1)!;
+    assert.equal(debit.hawala_id, mixed.id);
+    assert.equal(debit.transfer_id, undefined);
+    assert.equal(debit.type, "debt");
+    await assert.rejects(client.deleteWebEntry(ledger, debit), { code: "entry_read_only" });
+    const pair = {
+      ...mixed,
+      id: crypto.randomUUID(),
+      number: "2109",
+      recipient: { name: "Recipient", phone: "", relationship_id: recipientID },
+    };
+    await assert.rejects(client.createWebHawala(ledger, pair), /Cannot reach/);
+    await client.retryPendingWebWrite();
+    assert.equal(hawalaAttempts[3], hawalaAttempts[4]);
+    assert.equal(ledger.entries.length, priorEntries + 5);
+    assert.equal(ledger.entries.at(-1)?.type, "payment");
+    assert.equal(ledger.entries.at(-1)?.transfer_id, pair.id);
+    await assert.rejects(client.createWebHawala(ledger, { ...cash, number: "taken" }), {
+      code: "hawala_number_taken",
+    });
+    assert.equal(client.hasPendingWebWrite(), false);
 
     // Reuse the signed-event fixture to exercise first use of a newly
     // restricted seat, then revoke its create permission in the fresh read.

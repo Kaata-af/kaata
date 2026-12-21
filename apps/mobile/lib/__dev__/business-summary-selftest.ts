@@ -22,11 +22,13 @@ async function run() {
  CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT);
  CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_b_id TEXT,archived_at INTEGER);
  CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,created_at INTEGER,deleted_at INTEGER,is_deleted INTEGER DEFAULT 0,settled_at INTEGER,disputed_at INTEGER,transfer_id TEXT,transfer_side TEXT,receipt_method TEXT);
+ ALTER TABLE entries ADD COLUMN hawala_id TEXT;
  CREATE TABLE tab_links(tab_id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,role TEXT,currency TEXT,last_synced_at INTEGER,last_error TEXT,closed_at INTEGER,history_order TEXT);
  CREATE TABLE tab_entries(id TEXT PRIMARY KEY,tab_id TEXT,kind TEXT,status TEXT,local_pending INTEGER DEFAULT 0,local_action_pending INTEGER DEFAULT 0,direction TEXT,occurred_at INTEGER,amount_minor INTEGER,receipt_method TEXT,voided_by_entry_id TEXT);
  CREATE TABLE book_inventory(vault_id TEXT,kind TEXT,id TEXT,pending TEXT,confirmed TEXT,account_id TEXT);
  CREATE TABLE book_transactions(vault_id TEXT,id TEXT,account_id TEXT,confirmed TEXT,pending TEXT,sending TEXT,problem TEXT);
  CREATE TABLE book_cashbook(vault_id TEXT,kind TEXT,id TEXT,account_id TEXT,confirmed TEXT,pending TEXT,sending TEXT,problem TEXT);
+ CREATE TABLE book_hawala_cash(vault_id TEXT,id TEXT,number TEXT,currency TEXT,amount_minor INTEGER,occurred_at_ms INTEGER,cash_in INTEGER,cash_out INTEGER);
  ALTER TABLE entries ADD COLUMN field_hlcs TEXT;
  ALTER TABLE tab_entries ADD COLUMN removal_state TEXT;
  INSERT INTO users VALUES('p','Farid');`);
@@ -67,6 +69,7 @@ async function run() {
   add("legacy", 500, null);
   add("other", 420, "other");
   add("transfer", 1000, "bank");
+  add("hawala", 2500, null);
   add("deleted", 50, "cash");
   add("stock", 600, "cash");
   add("gave", 79, "cash");
@@ -80,6 +83,7 @@ async function run() {
   add("silver-mg", 108, "bank", now, a, "AGM");
   for (const vault of books.slice(2)) add(vault, 10000, "bank", now, vault);
   sql.exec(`UPDATE entries SET transfer_id='move' WHERE id='transfer';
+ UPDATE entries SET hawala_id='hawala' WHERE id='hawala';
  UPDATE entries SET type='debt' WHERE id='gave';
  UPDATE entries SET settled_at=123 WHERE id='settled';
  UPDATE entries SET deleted_at=1 WHERE id='deleted';

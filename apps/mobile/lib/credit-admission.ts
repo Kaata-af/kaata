@@ -41,6 +41,8 @@ export async function captureCreditMutationBaseline(
     event.vault_id,
   );
   if (!row) return;
+  if (row.hawala_id && event.origin === "local")
+    throw new Error("Hawala entries are read-only");
   // Refuse before deferring a hard-limit edit or deleting stock. A transfer
   // can only be corrected by a new pair in the opposite direction.
   if (row.transfer_id && event.origin === "local")

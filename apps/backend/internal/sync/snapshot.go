@@ -146,6 +146,7 @@ type SnapshotRelationship struct {
 }
 
 type SnapshotEntry struct {
+	HawalaID         string      `json:"hawala_id,omitempty"`
 	ReceiptMethod    *string     `json:"receipt_method,omitempty"`
 	ReceiptMethodHLC *HLC        `json:"receipt_method_hlc,omitempty"`
 	ID               string      `json:"id"`
@@ -478,6 +479,7 @@ func projectEntries(in map[string]*EntryProjection) []SnapshotEntry {
 			proposedByUserID = &id
 		}
 		out = append(out, SnapshotEntry{
+			HawalaID:         e.HawalaID,
 			ReceiptMethod:    e.ReceiptMethod,
 			ReceiptMethodHLC: e.ReceiptMethodHLC,
 			ID:               e.ID,

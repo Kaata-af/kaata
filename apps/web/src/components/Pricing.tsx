@@ -13,6 +13,7 @@ const features = {
     "pricing.free.item2",
     "pricing.free.item7",
     "pricing.free.item8",
+    "pricing.free.item9",
     "pricing.free.item4",
     "pricing.free.item5",
     "pricing.free.item6",

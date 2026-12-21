@@ -96,7 +96,7 @@ export async function readTransferPeer(session: SessionSnapshot, vaultId: string
 export async function readTransferAccounts(session: SessionSnapshot, vaultId: string) {
   try {
     return await withBookStore(session, vaultId, "read", async (tx, access) => {
-      const accounts = new Map<string, TransferAccount>();
+      const accounts = new Map<string, TransferAccount & { relationshipId: string }>();
       if (access.canCreate) {
         const rows = await relationships(tx, vaultId, session);
         const eligible = new Map(rows.filter((r) => !r.shared).map((r) => [r.person, r]));
@@ -106,12 +106,13 @@ export async function readTransferAccounts(session: SessionSnapshot, vaultId: st
           for (const person of await listAllPeopleForSearch(vaultId, code)) {
             const row = eligible.get(person.id);
             if (!row) continue;
-            const account: TransferAccount = accounts.get(person.id) ?? {
+            const account = accounts.get(person.id) ?? {
               id: person.id,
+              relationshipId: row.id,
               name: person.name,
               phone: person.phone,
               currency: row.currency,
-              balances: {},
+              balances: {} as Record<string, number>,
             };
             account.balances[code] = person.balance;
             accounts.set(person.id, account);

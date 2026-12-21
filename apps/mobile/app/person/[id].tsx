@@ -1538,7 +1538,7 @@ export default function PersonDetailScreen() {
     () =>
       flowHistory?.scope === flowScope && roleResolved
         ? displayedEntries.filter((entry) => {
-            if (entry.transfer_id || entry.bill_balance) return false;
+            if (entry.transfer_id || entry.hawala_id || entry.bill_balance) return false;
             const period = currencyPeriods.find(
               (period) =>
                 period.currency === (entry.currency ?? person?.currency ?? selectedCurrency),
@@ -2921,7 +2921,7 @@ export default function PersonDetailScreen() {
   // One existing menu serves local edits and explicitly requested shared removals.
   const sheetActions = (() => {
     const target = sheetFor;
-    if (!target || target.transfer_id || target.bill_balance) return [];
+    if (!target || target.transfer_id || target.hawala_id || target.bill_balance) return [];
     const meta = target.tab;
     if (!meta) {
       return [
@@ -3042,6 +3042,7 @@ export default function PersonDetailScreen() {
     open: (entry) => {
       if (
         !entry.transfer_id &&
+        !entry.hawala_id &&
         !entry.bill_balance &&
         searchIsCurrent() &&
         (entry.tab ? canAmendShared || canDelete : canAmend || canDelete)
@@ -3157,6 +3158,7 @@ export default function PersonDetailScreen() {
           removalAllowed(entry, "decline") ||
           (canAmend &&
             !entry.transfer_id &&
+            !entry.hawala_id &&
             !entry.bill_balance &&
             !inSettledChapter &&
             !entry.tab &&

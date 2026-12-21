@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import ts from "typescript";
 import * as ed from "@noble/ed25519";
+import type { SQLiteTx } from "../db-tx";
 import {
   transferBalances,
   transferRate,
@@ -97,7 +98,7 @@ const tx = {
       throw error;
     }
   },
-};
+} as unknown as SQLiteTx;
 function stub(path: string, exports: object) {
   const filename = require.resolve(path);
   require.cache[filename] = { id: filename, filename, loaded: true, exports } as NodeJS.Module;
@@ -130,11 +131,13 @@ const migration = schema.slice(
   schema.indexOf("async function runMigration059"),
   schema.indexOf("async function getLocalSelfUserId("),
 );
-const migrate = new Function(
+const { runMigration059, runMigration065 } = new Function(
   "columnExists",
   "MIGRATION_059",
-  ts.transpile(migration, { target: ts.ScriptTarget.ES2022 }) + "\nreturn runMigration059;",
-)(async () => false, "059_customer_transfers");
+  "MIGRATION_065",
+  ts.transpile(migration, { target: ts.ScriptTarget.ES2022 }) +
+    "\nreturn { runMigration059, runMigration065 };",
+)(async () => false, "059_customer_transfers", "065_hawalas");
 stub("expo-crypto", { randomUUID, getRandomBytes: randomBytes });
 stub("../db-tx", db);
 stub("../db", db);
@@ -206,7 +209,7 @@ const count = (table: string) =>
     .get();
 
 async function run() {
-  await migrate(tx);
+  await runMigration059(tx);
   await assert.rejects(createTransfer(session, vault, { ...draft, fromCurrency: "XAU" }), {
     code: "access",
   });
@@ -330,6 +333,36 @@ async function run() {
       .get(),
     2,
   );
+  // Earlier builds read the underlying tally without knowing about hawalas.
+  // The migration recovers only applied creations from the right vault.
+  sql.exec(`ALTER TABLE entries ADD COLUMN receipt_method TEXT;
+    INSERT INTO entries(id,vault_id,receipt_method) VALUES('single','${vault}','cash'),('ordinary','${vault}','bank');
+    INSERT INTO event_log(event_id,event_type,vault_id,target_id,payload_json,applied_at,rejected_at)
+      VALUES('one','entry_created','${vault}','single','{"hawala_id":"link"}',1,NULL),
+        ('other','entry_created','other','ordinary','{"hawala_id":"wrong"}',1,NULL),
+        ('failed','entry_created','${vault}','ordinary','{"hawala_id":"failed"}',1,1);`);
+  await runMigration065(tx);
+  const posting = sql.prepare("SELECT hawala_id,receipt_method FROM entries WHERE id=?");
+  assert.deepEqual(posting.get("single"), { hawala_id: "link", receipt_method: null });
+  assert.deepEqual(posting.get("ordinary"), { hawala_id: null, receipt_method: "bank" });
+  for (const change of ["receipt_method='bank'", "is_deleted=1", "note='edit'", "hawala_id=NULL"])
+    assert.throws(() => sql.exec(`UPDATE entries SET ${change} WHERE id='single'`), /read-only/);
+  const appliers = require("../projection/entries") as typeof import("../projection/entries");
+  for (const [i, row] of pair.entries()) {
+    const create = sql.prepare("SELECT * FROM event_log WHERE event_id=?").get(row.current_event_id) as any;
+    const payload = {
+      ...JSON.parse(create.payload_json),
+      entry_id: "posted-" + i,
+      transfer_id: "both",
+      hawala_id: "both",
+    };
+    await appliers.applyEntryCreated(tx, {
+      ...create, origin: "remote", payload, target_id: payload.entry_id,
+      hlc: { pms: create.hlc_physical_ms, l: create.hlc_logical, did: create.hlc_device_id },
+    });
+    assert.deepEqual(posting.get(payload.entry_id), { hawala_id: "both", receipt_method: null });
+    assert.throws(() => sql.exec(`UPDATE entries SET receipt_method='cash' WHERE id='posted-${i}'`), /read-only/);
+  }
   console.log(
     "PASS transfer math, eligibility, stale review, atomic signing, paired admission, immutable history and interrupted replica replay",
   );

@@ -36,6 +36,7 @@ function checkFirstTally({ firstSharedTally, savedSharedTally }: Due) {
     { ...tally(), settled_at: 1 },
     { ...tally(), deleted_at: 1 },
     { ...tally(), transfer_id: "transfer" },
+    { ...tally(), hawala_id: "hawala" },
     { ...tally(), bill_balance: 1 },
     tally({ by: "them" }),
     tally({ kind: "opening" }),

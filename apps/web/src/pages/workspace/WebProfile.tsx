@@ -23,6 +23,7 @@ import type { WebProfile } from "../../lib/web-profile";
 import { createWebProfileFlow, type WebProfileFlow } from "../../lib/web-profile-flow";
 import { webProfileCopy } from "./web-profile-copy";
 import { WebDiscoverySetting } from "./WebDiscoverySetting";
+import { WebEntryActionSetting } from "./WebEntryActionSetting";
 import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
 import "./WebProfile.css";
 
@@ -356,6 +357,7 @@ function ProfileForm({
             {c.phoneHint}
           </p>
         </div>
+        {!setup && <WebEntryActionSetting lang={lang} disabled={busy} />}
       </div>
       <WebDiscoverySetting
         session={flow.session}

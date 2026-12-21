@@ -75,7 +75,7 @@ func checkPrivateCashTally(ctx context.Context, tx pgx.Tx, vault, id string, mar
 	amount, err := credit.Minor(entry.AmountAFN.String())
 	if err != nil || amount != mark.AmountMinor || entry.Currency != mark.Currency || entry.CreatedAt != mark.OccurredAt ||
 		entry.IsDeleted || entry.DeletedAt != nil || entry.DisputedAt != nil || entry.ReceiptMethod != nil ||
-		entry.BillBalance || entry.TransferID != "" || entry.TransferSide != "" ||
+		entry.BillBalance || entry.HawalaID != "" || entry.TransferID != "" || entry.TransferSide != "" ||
 		(mark.Direction == "out" && entry.Type != "debt") || (mark.Direction == "in" && entry.Type != "payment") {
 		return errCashbookConflict
 	}

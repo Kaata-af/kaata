@@ -3,7 +3,7 @@ import { transactionUUID, type BookTransaction } from "./transaction-model";
 import { isIncome, needsReview, postedSale, transactionDay } from "./transaction-view";
 
 export type CashMovement = {
-  source: "private" | "shared" | "transaction";
+  source: "private" | "shared" | "transaction" | "hawala";
   id: string;
   name: string;
   kind: "received" | "lent" | "income" | "spent";
@@ -233,6 +233,16 @@ export function matchesSource(mark: CashRecord, source: CashSource) {
   );
 }
 
+export type HawalaCash = {
+  id: string;
+  number: string;
+  currency: string;
+  amount_minor: number;
+  occurred_at_ms: number;
+  cash_in: number;
+  cash_out: number;
+};
+
 type Permissions = { canCreate: boolean; canEdit: boolean; owner: string };
 export function canWriteCash(caps: Permissions, state?: CashState) {
   return state?.confirmed || state?.sending ? caps.canEdit : caps.canCreate;
@@ -250,6 +260,7 @@ export function deriveCashBook(
   customers: CashSource[],
   transactions: BookTransaction[],
   missing: boolean,
+  hawalas: HawalaCash[] = [],
 ): CashBook {
   const id = cashDayId(currency || "AFN", date);
   const choices = new Set(currencies.filter(cashCurrency));
@@ -358,6 +369,29 @@ export function deriveCashBook(
       problem,
       token: cashToken(state),
     });
+  }
+  // Journal direction describes the route. It is the two settlement choices
+  // that determine whether money actually entered or left the drawer.
+  for (const row of hawalas) {
+    if (row.currency !== currency) continue;
+    const keyDate = transactionDay(row.occurred_at_ms);
+    if (keyDate > date) continue;
+    for (const kind of ["received", "lent"] as const) {
+      if (!(kind === "received" ? row.cash_in : row.cash_out)) continue;
+      add({
+        source: "hawala",
+        id: row.id + ":" + kind,
+        kind,
+        name: "حواله #" + row.number,
+        amount: BigInt(row.amount_minor),
+        date: keyDate,
+        occurredAt: row.occurred_at_ms,
+        cash: true,
+        canClassify: false,
+        problem: false,
+        token: row.id,
+      });
+    }
   }
   for (const draft of transactions) {
     if (draft.bill && draft.date <= date && draft.currency === currency) {

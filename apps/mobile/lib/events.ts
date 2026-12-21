@@ -68,6 +68,7 @@ export type EntryCreatedEvent = EventEnvelope & {
     entry_id: string;
     relationship_id: string;
     transfer_id?: string;
+    hawala_id?: string;
     bill_balance?: true;
     transfer_side?: "from" | "to";
     receipt_method?: ReceiptMethod;

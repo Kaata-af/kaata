@@ -47,6 +47,7 @@ export type Entry = {
   bill_balance?: number;
   receipt_method?: import("./receipt-method").ReceiptMethod | null;
   transfer_id?: string | null;
+  hawala_id?: string | null;
   transfer_side?: "from" | "to" | null;
   /** Immutable denomination; old fixtures may omit it, persisted reads resolve it. */
   currency?: string;

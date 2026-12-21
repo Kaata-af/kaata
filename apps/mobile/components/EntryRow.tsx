@@ -455,7 +455,10 @@ export const EntryRow = memo(function EntryRow(props: {
               shared ledger that reassurance is the other half of the feature.
               Start-aligned like every meta line under the note: the trailing
               edge belongs to the date. */}
-            {rowOpen && !props.selecting && !tab && entry.transfer_id &&
+            {rowOpen && !props.selecting && !tab && entry.hawala_id ? (
+              <Text style={[styles.byLine, textDir(isRTL)]}>{t("entry.hawalaLocked")}</Text>
+            ) : null}
+            {rowOpen && !props.selecting && !tab && entry.transfer_id && !entry.hawala_id &&
             props.stockVaultId && props.selfAccountId !== undefined ? (
               <TransferPeerDetails
                 key={JSON.stringify([props.stockVaultId, props.selfAccountId, entry.id, entry.transfer_id])}
@@ -473,7 +476,7 @@ export const EntryRow = memo(function EntryRow(props: {
                 entry={entry.id}
               />
             ) : null}
-            {rowOpen && !entry.transfer_id && !entry.bill_balance && props.stockVaultId && props.selfAccountId !== undefined &&
+            {rowOpen && !entry.transfer_id && !entry.hawala_id && !entry.bill_balance && props.stockVaultId && props.selfAccountId !== undefined &&
             (!tab || (tab.kind === "entry" && tab.by === "me")) ? (
               <EntryStock
                 key={JSON.stringify([props.stockVaultId, props.selfAccountId, entry.id, tab?.tab_id])}

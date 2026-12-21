@@ -71,6 +71,10 @@ func lockPushAccounts(ctx context.Context, tx pgx.Tx, in PushInput) (map[uuid.UU
 		keys = append(keys, id.String())
 	}
 	lock := "FOR KEY SHARE"
+	if in.hawala != nil {
+		// bookPermissions rechecks the active account under this lock.
+		lock = "FOR SHARE"
+	}
 	if in.ReadmissionInviteID != "" {
 		// Serialize the accepting account with sign-in and deletion while the
 		// approval revalidates the exact install and registered key.

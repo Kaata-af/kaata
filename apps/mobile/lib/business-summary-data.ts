@@ -3,7 +3,7 @@ import type { Receipt, SummaryBook } from "./business-summary";
 import { addCatalogCost, summaryRange } from "./business-summary";
 import type { Calendar } from "./calendar";
 import { cashCurrency, deriveCashBook, type StoredCash } from "./cash-book-model";
-import { customerFlows } from "./cash-book-store";
+import { customerFlows, hawalaCashCurrencies, hawalaCashRows } from "./cash-book-store";
 import { getEnabledCurrencies } from "./currency";
 import { effectiveEntryCurrencySql } from "./currency-scope";
 import { listActiveVaults, listCustomerBalances, listLedgerCurrencies } from "./db";
@@ -36,7 +36,7 @@ async function receipts(db: SQLiteTx, vault: string, owner: string, range: Tally
         e.receipt_method AS method, 0 AS pending
         FROM entries e WHERE e.vault_id=? AND e.created_at>=? AND e.created_at<?
          AND e.type='payment' AND e.deleted_at IS NULL AND e.is_deleted=0 AND e.disputed_at IS NULL
-         AND e.transfer_id IS NULL AND e.transfer_side IS NULL
+         AND e.transfer_id IS NULL AND e.transfer_side IS NULL AND e.hawala_id IS NULL
       UNION ALL
       SELECT tl.vault_id, 'shared', te.id, tl.relationship_id, te.occurred_at,
         te.amount_minor, tl.currency, te.receipt_method,
@@ -174,6 +174,7 @@ export function readBusinessSummary(
           ...new Set([
             ...(await getEnabledCurrencies(id)),
             ...(await listLedgerCurrencies(id)),
+            ...(caps.canAccessTransactions ? await hawalaCashCurrencies(db, id) : []),
             ...records.filter((r) => !r.deleted).map((r) => r.currency),
             ...cashRows
               .filter(
@@ -223,6 +224,7 @@ export function readBusinessSummary(
             movements,
             selected,
             missing,
+            await hawalaCashRows(db, id, currency, range.end, range.start),
           );
           cashDays = [cash.day, ...cash.history];
           cashReview = cash.missing || cash.review;

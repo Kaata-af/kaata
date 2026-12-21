@@ -13,6 +13,7 @@ import { BillBookSection } from "../app/bill-book";
 import { TransactionSection } from "../app/transactions";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { cashCopy } from "../lib/cash-copy";
+import { hawalaCopy } from "../lib/hawala-copy";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { useIsRTL } from "../lib/direction";
@@ -21,14 +22,15 @@ import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { useTransactions } from "../lib/transactions";
 import { CashBookPage } from "./CashBookPage";
+import { HawalaPage } from "./HawalaPage";
 import type { DockScroll } from "./HomeTabBar";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 
-const books = ["cash", "bills", "transactions"] as const;
+const books = ["cash", "bills", "transactions", "hawala"] as const;
 type Book = (typeof books)[number];
 const reversed = [...books].reverse();
 
-// One set of permissions and ledger rows for all three views. The wallet
+// One set of permissions and ledger rows for all views. The wallet
 // remounts with the account and Kaata so drafts never follow a book switch.
 export function BooksPage({
   header,
@@ -49,6 +51,7 @@ export function BooksPage({
     cash: cashCopy[locale].title,
     bills: billBookCopy[locale].title,
     transactions: transactionCopy[locale].title,
+    hawala: hawalaCopy[locale].title,
   };
   const pager = useRef<ScrollViewInstance | null>(null);
   const { width: windowWidth } = useWindowDimensions();
@@ -70,8 +73,9 @@ export function BooksPage({
     if (editing) return;
     dragging.current = false;
     Keyboard.dismiss();
-    if (!reduced && Math.abs(pages.indexOf(activeRef.current) - pages.indexOf(next)) > 1)
-      visit("bills");
+    const from = pages.indexOf(activeRef.current),
+      to = pages.indexOf(next);
+    if (!reduced) for (let i = Math.min(from, to) + 1; i < Math.max(from, to); i++) visit(pages[i]);
     select(next);
     pager.current?.scrollTo({ x: pages.indexOf(next) * width, animated: !reduced });
   };
@@ -177,6 +181,8 @@ export function BooksPage({
                   <CashBookPage {...props} />
                 ) : key === "bills" ? (
                   <BillBookSection {...props} />
+                ) : key === "hawala" ? (
+                  <HawalaPage {...props} />
                 ) : (
                   <TransactionSection {...props} embedded />
                 ))}

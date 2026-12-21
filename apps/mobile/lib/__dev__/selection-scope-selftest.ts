@@ -13,6 +13,7 @@ let queries: { sql: string; args: unknown[] }[] = [];
 let events: any[] = [];
 let archived = false;
 let deleted = false;
+let hawala = false;
 let nextEvent = 0;
 let archiveReads = 0;
 let pause: { point: string; promise: Promise<void>; release: () => void; reached: boolean } | null =
@@ -64,7 +65,7 @@ const database = {
     }
     if (sql.includes("SELECT is_deleted")) {
       await checkpoint("entry");
-      return { is_deleted: deleted ? 1 : 0 };
+      return { is_deleted: deleted ? 1 : 0, hawala_id: hawala ? "linked" : null };
     }
     throw new Error("unexpected synthetic query: " + sql);
   },
@@ -100,6 +101,7 @@ function compile(file: string, mocks: Record<string, any>): any {
   return exports;
 }
 const append = compile("../event-log", {
+  "./transaction-model": require("../transaction-model"),
   "./customer-note": require("../customer-note"),
   "expo-crypto": { randomUUID: () => "event-" + ++nextEvent },
   "./db-tx": tx,
@@ -160,6 +162,7 @@ function reset() {
   events = [];
   archived = false;
   deleted = false;
+  hawala = false;
   archiveReads = 0;
   pause = null;
 }
@@ -208,6 +211,10 @@ async function rejectsScopeChange(
 async function main() {
   const archive = (scope?: Scope) => db.archivePerson("shared-contact", scope);
   const remove = (scope?: Scope) => db.softDeleteEntry("entry", scope);
+  reset();
+  hawala = true;
+  await assert.rejects(remove(originalScope), db.EntryEditChangedError);
+  assert.equal(events.length, 0, "A hawala cannot be deleted separately");
   for (const mutation of [archive, remove]) {
     reset();
     vaultId = "next-kaata";

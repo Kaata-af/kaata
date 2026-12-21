@@ -6,10 +6,12 @@ import {
   Coins,
   Gauge,
   Link2,
+  Route,
   Settings2,
   type LucideIcon,
 } from "lucide-react";
 import type { Lang } from "../../lib/i18n";
+import { hawalaCopy } from "../../lib/mobile-domain";
 import type { WebRole } from "../../lib/web-ledger";
 import { WORKSPACE_PATHS, WEB_ROUTES, type WorkspaceSection } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
@@ -83,6 +85,7 @@ export function availableSection(
   access: SectionAccess,
 ): WorkspaceSection {
   if (request === "ledger") return request;
+  if (request === "hawala") return access.transactions ? request : "ledger";
   const allowed = request === "inventory" ? access.inventory === "read" : access[request];
   return allowed ? request : "ledger";
 }
@@ -91,6 +94,7 @@ const icons: Record<WorkspaceSection | BookTool, LucideIcon> = {
   ledger: BookOpen,
   dashboard: ChartColumn,
   transactions: ArrowLeftRight,
+  hawala: Route,
   inventory: Boxes,
   settings: Settings2,
   currencies: Coins,
@@ -105,6 +109,7 @@ export function navigationItems(lang: Lang, access: SectionAccess, actions: Book
     ledger: workspaceCopy[lang].ledgerNav,
     dashboard: dashboardCopy[lang].title,
     transactions: transactionsCopy[lang].title,
+    hawala: hawalaCopy[lang].title,
     inventory: inventoryCopy[lang].title,
   };
   const links = (Object.keys(WORKSPACE_PATHS) as WorkspaceSection[])

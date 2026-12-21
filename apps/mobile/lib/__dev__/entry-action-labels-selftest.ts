@@ -16,6 +16,7 @@ function fixture(initial: string | null) {
   const published: EntryActionPreset[] = [];
   const gates = new Map<EntryActionPreset, ReturnType<typeof deferred<void>>>();
   const pref = compileUI("../entry-action-labels", {
+    "./entry-action-presets": require("../entry-action-presets"),
     "./i18n": language,
     "./db": {
       getAppMeta: async (key: string) => {
@@ -62,7 +63,15 @@ function fixture(initial: string | null) {
 async function main() {
   const existing = fixture(null);
   const { pref } = existing;
-  assert.deepEqual(pref.ENTRY_ACTION_PRESETS, ["default", "money", "formal", "flow"]);
+  assert.deepEqual(pref.ENTRY_ACTION_PRESETS, [
+    "default",
+    "money",
+    "formal",
+    "flow",
+    "customer",
+    "account",
+    "role",
+  ]);
   await pref.initEntryActionPreset();
   assert.equal(pref.useEntryActionPreset(), "default");
   assert.deepEqual(existing.writes, [], "Installations without the preference keep the defaults");
@@ -76,6 +85,25 @@ async function main() {
       incoming: { en: "Received", fa: "دریافت", ps: "ترلاسه کول" }[locale],
       outgoing: { en: "Paid", fa: "پرداخت", ps: "ورکول" }[locale],
     });
+    for (const key of pref.ENTRY_ACTION_PRESETS) {
+      const { incoming, outgoing } = pref.getEntryActionLabels(key);
+      assert.ok(incoming && outgoing && incoming !== outgoing);
+    }
+  }
+
+  language.setLocale("fa");
+  for (const [key, incoming, outgoing] of [
+    ["customer", "طلب", "گرفت"],
+    ["account", "بنام", "گرفت"],
+    ["role", "طلبکار", "بدهکار"],
+  ] as const) {
+    const saved = fixture(key);
+    await saved.pref.initEntryActionPreset();
+    assert.deepEqual(saved.pref.getEntryActionLabels(saved.pref.useEntryActionPreset()), {
+      incoming,
+      outgoing,
+    });
+    saved.stop();
   }
 
   const firstWrite = existing.hold("money");

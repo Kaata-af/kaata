@@ -194,7 +194,7 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 		if person.Shared.PrivateWritable && roleRank[view.Role] >= 3 {
 			for i := range view.SharedPrivateEntries {
 				entry := &view.SharedPrivateEntries[i]
-				if entry.RelationshipID != person.RelationshipID || entry.BillBalance || entry.TransferID != "" || entry.IsDeleted || entry.SettledAt != nil || entry.DisputedAt != nil {
+				if entry.RelationshipID != person.RelationshipID || entry.BillBalance || entry.HawalaID != "" || entry.TransferID != "" || entry.IsDeleted || entry.SettledAt != nil || entry.DisputedAt != nil {
 					continue
 				}
 				if source := projection.Entries[entry.ID]; source != nil && source.IsSettled {

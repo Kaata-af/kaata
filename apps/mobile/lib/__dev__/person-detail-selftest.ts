@@ -1976,6 +1976,12 @@ async function inlineSearchScopeTests() {
   const paired = tallies().find((row) => row.props.entry.id === "new-rice")!;
   assert.equal(paired.props.onLongPress, undefined, "Transfer halves have no edit/delete sheet");
   assert.equal(paired.props.onToggleSelection, undefined, "Bulk deletion excludes transfer halves");
+  fixture();
+  entries[0].hawala_id = "hawala";
+  await flush();
+  const hawala = tallies().find((row) => row.props.entry.id === "new-rice")!;
+  assert.equal(hawala.props.onLongPress, undefined, "No edits on a single-account hawala");
+  assert.equal(hawala.props.onToggleSelection, undefined, "Bulk deletion excludes hawalas");
   assert.equal(transfer(), undefined, "Transfers are in the tally's Show more section");
   fixture(true);
   await flush();

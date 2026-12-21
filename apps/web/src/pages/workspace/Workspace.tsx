@@ -48,6 +48,7 @@ import { CustomerGroupsDialog } from "./CustomerGroups";
 import { WebVaultSettings } from "./WebVaultSettings";
 import { BalanceOverview } from "./BalanceOverview";
 import { Transactions } from "./Transactions";
+import { HawalaJournal } from "./HawalaJournal";
 import { TransferDialog } from "./TransferDialog";
 import { Inventory } from "./Inventory";
 import { InventoryBookSeat, InventoryTransactionAccess } from "./use-inventory";
@@ -720,6 +721,20 @@ export default function LedgerWorkspace({
               online={online}
               canWrite={canWrite}
               refreshVersion={sharedRefreshVersion}
+            />
+          ) : activeSection === "hawala" ? (
+            <HawalaJournal
+              key={selectedScope}
+              ledger={ledger}
+              canCreate={allowNewEntry}
+              canWrite={canWrite}
+              online={online}
+              onDenied={onTransactionDenied}
+              refreshVersion={sharedRefreshVersion}
+              onSettled={(saved) => {
+                setPending(hasPendingWebWrite());
+                if (saved) void refreshCurrentLedger();
+              }}
             />
           ) : activeSection === "transactions" && selectedVault ? (
             <Transactions

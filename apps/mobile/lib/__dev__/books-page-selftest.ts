@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { billBookCopy } from "../bill-book-copy";
 import { cashCopy } from "../cash-copy";
+import { hawalaCopy } from "../hawala-copy";
 import { transactionCopy } from "../transaction-copy";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks, type UINode } from "./ui-fixture";
 
@@ -10,6 +11,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
     cash: cashCopy[locale].title,
     bills: billBookCopy[locale].title,
     transactions: transactionCopy[locale].title,
+    hawala: hawalaCopy[locale].title,
   };
   type Page = keyof typeof labels;
   const order = Object.keys(labels) as Page[];
@@ -43,9 +45,11 @@ for (const locale of ["en", "fa", "ps"] as const) {
     "../app/bill-book": { BillBookSection: "bills" },
     "../app/transactions": { TransactionSection: "transactions" },
     "./CashBookPage": { CashBookPage: "cash" },
+    "./HawalaPage": { HawalaPage: "hawala" },
     "./SheetBackdrop": { useSheetMotionPreference: () => reduced },
     "../lib/bill-book-copy": { billBookCopy },
     "../lib/cash-copy": { cashCopy },
+    "../lib/hawala-copy": { hawalaCopy },
     "../lib/transaction-copy": { transactionCopy },
     "../lib/colors": require("../colors"),
     "../lib/direction": { useIsRTL: () => rtl },
@@ -78,7 +82,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
   function check(active: Page, locked = false) {
     assert.equal(pager().scrollEnabled, !locked);
     const pages: UINode[] = pager().children;
-    assert.equal(pages.length, 3);
+    assert.equal(pages.length, order.length);
     for (const [i, key] of order.entries()) {
       const hidden = key !== active;
       const page = pages[i].props;
@@ -163,6 +167,15 @@ for (const locale of ["en", "fa", "ps"] as const) {
   render();
   check("cash");
   assert.ok(section("transactions") && section("bills"), "Previously visited lists stay mounted");
+  tab("hawala").onPress();
+  render();
+  check("hawala");
+  assert.deepEqual(scrolls.at(-1), { x: offset("hawala"), animated: true });
+  section("hawala")!.onEditorChange(true);
+  render();
+  check("hawala", true);
+  section("hawala")!.onEditorChange(false);
+  render();
   reduced = true;
   bottomClearance = 0;
   render();

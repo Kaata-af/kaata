@@ -203,7 +203,7 @@ func prepareTransfer(ctx context.Context, tx pgx.Tx, in PushInput, role string, 
 }
 
 // One indexed lookup per ordinary batch, including for legacy callers that
-// know nothing about transfers or bills. A fresh create cannot overwrite a protected
+// know nothing about transfers, hawalas or bills. A fresh create cannot overwrite a protected
 // entry by reusing its ID in the payload and naming another target.
 func linkedEntryGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []PushEvent) ([]string, error) {
 	reasons := make([]string, len(events))
@@ -215,7 +215,7 @@ func linkedEntryGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []
 		var payload map[string]json.RawMessage
 		_ = json.Unmarshal(ev.Payload, &payload)
 		for key, value := range payload {
-			if strings.EqualFold(key, "transfer_id") || strings.EqualFold(key, "transfer_side") {
+			if strings.EqualFold(key, "transfer_id") || strings.EqualFold(key, "transfer_side") || strings.EqualFold(key, "hawala_id") {
 				reasons[i] = rejectTransferRequired
 			}
 			if strings.EqualFold(key, "bill_balance") {
@@ -241,7 +241,7 @@ func linkedEntryGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []
 	}
 	rows, err := tx.Query(ctx, `SELECT payload->>'entry_id', payload ? 'bill_balance' FROM events
 		WHERE vault_id=$1::uuid AND event_type='entry_created' AND redacted_at IS NULL
-		AND (payload ? 'transfer_id' OR payload ? 'bill_balance') AND payload->>'entry_id'=ANY($2::text[])`, vaultID, ids)
+		AND (payload ? 'transfer_id' OR payload ? 'hawala_id' OR payload ? 'bill_balance') AND payload->>'entry_id'=ANY($2::text[])`, vaultID, ids)
 	if err != nil {
 		return nil, err
 	}

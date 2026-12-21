@@ -41,6 +41,7 @@ function savedTallyInPeriod(
     tab.removal_state === "pending" ||
     entry.settled_at != null ||
     entry.transfer_id != null ||
+    entry.hawala_id != null ||
     entry.bill_balance
   )
     return null;
