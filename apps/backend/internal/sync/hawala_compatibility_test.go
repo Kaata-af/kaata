@@ -109,7 +109,7 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 	if err := generateSnapshotForVault(ctx, f.pool, snapshotCandidate{vaultID: f.vaultID}); err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []string{"", "2", "3", "4", ""} {
+	for _, version := range []string{"", "2", "3", "4", "5", ""} {
 		journal := version != ""
 		var snapshot SnapshotResponse
 		raw = call("snapshot?", nil, phone, version, 200)
@@ -183,7 +183,7 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 	}
 	// Only the opt-in recovery extension needs a journal-aware caller.
 	call("pull?after_server_seq=3&hawala_baselines=1&", nil, phone, "", 426)
-	for _, version := range []string{"2", "3", "4"} {
+	for _, version := range []string{"2", "3", "4", "5"} {
 		recovery := string(call("pull?after_server_seq=3&hawala_baselines=1&", nil, phone, version, 200))
 		if !strings.Contains(recovery, first.EventID) || strings.Contains(recovery, "Farid") || strings.Contains(recovery, "+93") {
 			t.Fatalf("unsafe recovery %s", recovery)
@@ -191,6 +191,24 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 	}
 	if bytes.Contains(call("pull?after_server_seq=3&", nil, phone, "", 200), []byte("hawala_baselines")) {
 		t.Fatal("recovery leaked into cached response")
+	}
+	// The journal is versioned separately from account sync. An old phone
+	// still needs both signed sides, even if a fee makes the amounts differ.
+	pair := hawalaRequest(t, f, rel, *people[1].RelationshipID)
+	pair.hawala.Number = "1900"
+	pair.hawala.CommissionMinor, pair.hawala.CommissionPayer = 55, "sender"
+	for i := range pair.Events {
+		changeTransfer(t, f, &pair.Events[i], map[string]any{"note": "حواله #1900"})
+	}
+	changeTransfer(t, f, &pair.Events[0], map[string]any{"amount_afn": 124})
+	write(pair, 5, "5")
+	for _, version := range []string{"", "2", "3", "4", "5"} {
+		raw = call("pull?after_server_seq=6&limit=1&", nil, phone, version, 200)
+		if err := json.Unmarshal(raw, &page); err != nil || page.NextAfterServerSeq != 8 ||
+			bytes.Contains(raw, []byte("commission")) {
+			t.Fatalf("unexpected commissioned pull %s %v", raw, err)
+		}
+		assertPreservedSignedEvents(t, f.vaultID, pair.Events, page.Events)
 	}
 }
 

@@ -69,8 +69,8 @@ func (h *Handler) HawalaHistory(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(&v.Revision, &v.hawalaInput, &v.Action, &v.Reason, &v.Actor, &v.RecordedAt); err != nil {
 				return nil, false, err
 			}
-			if r.Header.Get("X-Kaata-Hawala") == "2" && v.hasLinkedCash() {
-				return nil, false, errHawalaSettlement
+			if err := v.checkJournalVersion(r.Header.Get("X-Kaata-Hawala")); err != nil {
+				return nil, false, err
 			}
 			v.Cancelled = v.Action == "cancel"
 			records = append(records, v)
@@ -86,9 +86,13 @@ type hawalaAccount struct{ relationship, currency string }
 // next is nil, so we compute the exact inverse of the latest revision.
 func hawalaAccounts(next, old *hawalaInput) map[hawalaAccount]int64 {
 	amounts := map[hawalaAccount]int64{}
-	add := func(h *hawalaInput, sign int64) {
+	add := func(h *hawalaInput, sign int64) bool {
 		if h == nil {
-			return
+			return true
+		}
+		sender, recipient, ok := h.sideAmounts()
+		if !ok {
+			return false
 		}
 		addParty := func(p hawalaParty, amount int64) {
 			if p.Relationship == "" {
@@ -101,11 +105,13 @@ func hawalaAccounts(next, old *hawalaInput) map[hawalaAccount]int64 {
 			// checks, without erasing a prior revision's ledger reversal.
 			amounts[hawalaAccount{p.Relationship, h.Currency}] += amount
 		}
-		addParty(h.Sender, sign*h.AmountMinor)
-		addParty(h.Recipient, -sign*h.AmountMinor)
+		addParty(h.Sender, sign*sender)
+		addParty(h.Recipient, -sign*recipient)
+		return true
 	}
-	add(next, 1)
-	add(old, -1)
+	if !add(next, 1) || !add(old, -1) {
+		return nil
+	}
 	return amounts
 }
 
@@ -117,6 +123,9 @@ func validHawalaDeltas(in PushInput, old *hawalaInput) bool {
 		next = nil
 	}
 	expected := hawalaAccounts(next, old)
+	if expected == nil {
+		return false
+	}
 	for _, ev := range in.Events {
 		var leg entryCreatedPayload
 		if json.Unmarshal(ev.Payload, &leg) != nil {
@@ -174,8 +183,8 @@ func hawalaRetry(ctx context.Context, tx pgx.Tx, in PushInput, high int64) (*Pus
 	if err != nil {
 		return nil, err
 	}
-	if in.hawalaVersion == "2" && row.hasLinkedCash() {
-		return nil, errHawalaSettlement
+	if err := row.checkJournalVersion(in.hawalaVersion); err != nil {
+		return nil, err
 	}
 	if !sameActor || row.withSettlementDefaults() != in.hawala.withSettlementDefaults() || stored != request ||
 		(in.hawalaChange != nil && !slices.Equal(ids, hawalaEventIDs(in.Events))) {
