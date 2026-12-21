@@ -8,7 +8,7 @@
 // returns to the prompt.
 //
 // Chrome follows the public site's neutral shadcn theme: black navigation and
-// controls, dark text, white cards and a gray page. Chart/status hues
+// controls, dark text, white content and a gray rail. Chart/status hues
 // keep their separate data meanings. Data is live over the admin WebSocket, with
 // 60-second polling and a Kabul-midnight invalidation as the authoritative
 // fallbacks, so there is no manual refresh control; the footer says when the
@@ -28,11 +28,30 @@ import { Input } from "../../components/ui/input";
 import { AdminTokenContext, AuthError, retryAdminRead, TOKEN_KEY } from "./api";
 import { msUntilReportingMidnight, reportingDay } from "./dates";
 import { Freshness } from "./Freshness";
-import { AdminIcon } from "./icons";
-import { Overview } from "./Overview";
+import {
+  Activity,
+  ChartNoAxesCombined,
+  CreditCard,
+  Eye,
+  EyeOff,
+  Handshake,
+  LayoutDashboard,
+  LogOut,
+  Megaphone,
+  Menu,
+  MessageCircle,
+  MessagesSquare,
+  Presentation,
+  ScrollText,
+  UsersRound,
+  X,
+} from "lucide-react";
+import "./admin-shell.css";
+import { AdminNavigation } from "./admin-navigation";
 import { useAdminLive } from "./useAdminLive";
 
-// Keep the other sections out of the initial activity download.
+// Signing in and managing billing do not need the analytics chart bundle.
+const Overview = lazy(() => import("./Overview").then((m) => ({ default: m.Overview })));
 const Acquisition = lazy(() => import("./Acquisition").then((m) => ({ default: m.Acquisition })));
 const Campaigns = lazy(() => import("./Campaigns").then((m) => ({ default: m.Campaigns })));
 const Sponsorships = lazy(() =>
@@ -49,22 +68,80 @@ const Users = lazy(() => import("./Users").then((m) => ({ default: m.Users })));
 const Outreach = lazy(() => import("./Outreach").then((m) => ({ default: m.Outreach })));
 const GoldSales = lazy(() => import("./GoldSales").then((m) => ({ default: m.GoldSales })));
 
+const Billing = lazy(() => import("./Billing"));
+
 const SECTIONS = [
-  { id: "overview", label: "Overview", component: Overview },
-  { id: "acquisition", label: "Acquisition", component: Acquisition },
-  { id: "campaigns", label: "Campaigns", component: Campaigns },
-  { id: "sponsorships", label: "Sponsorships", component: Sponsorships },
-  { id: "sponsor-analytics", label: "Banner analytics", component: SponsorAnalytics },
-  { id: "sponsor-proposals", label: "Promotion proposals", component: SponsorProposals },
-  { id: "retention", label: "Retention", component: Retention },
-  { id: "users", label: "Users", component: Users },
-  { id: "gold-sales", label: "Gold sales", component: GoldSales },
-  { id: "outreach", label: "Outreach", component: Outreach },
+  {
+    id: "overview",
+    label: "Overview",
+    icon: LayoutDashboard,
+    group: "Workspace",
+    component: Overview,
+  },
+  {
+    id: "billing",
+    label: "Gold & billing",
+    icon: CreditCard,
+    group: "Workspace",
+    component: Billing,
+  },
+  { id: "users", label: "Users", icon: UsersRound, group: "Workspace", component: Users },
+  {
+    id: "outreach",
+    label: "Outreach",
+    icon: MessagesSquare,
+    group: "Workspace",
+    component: Outreach,
+  },
+  {
+    id: "acquisition",
+    label: "Acquisition",
+    icon: ChartNoAxesCombined,
+    group: "Insights",
+    component: Acquisition,
+  },
+  { id: "retention", label: "Retention", icon: Activity, group: "Insights", component: Retention },
+  {
+    id: "campaigns",
+    label: "Campaigns",
+    icon: Megaphone,
+    group: "Promotions",
+    component: Campaigns,
+  },
+  {
+    id: "sponsorships",
+    label: "Sponsorships",
+    icon: Handshake,
+    group: "Promotions",
+    component: Sponsorships,
+  },
+  {
+    id: "sponsor-analytics",
+    label: "Banner analytics",
+    icon: Presentation,
+    group: "Promotions",
+    component: SponsorAnalytics,
+  },
+  {
+    id: "sponsor-proposals",
+    label: "Promotion proposals",
+    icon: ScrollText,
+    group: "Promotions",
+    component: SponsorProposals,
+  },
+  {
+    id: "gold-sales",
+    label: "Sales contact",
+    icon: MessageCircle,
+    group: "Settings",
+    component: GoldSales,
+  },
 ] as const;
+const GROUPS = [...new Set(SECTIONS.map((s) => s.group))];
 type SectionId = (typeof SECTIONS)[number]["id"];
 
-function sectionFromHash(): SectionId {
-  const h = window.location.hash.replace(/^#\/?/, "").split("?")[0];
+function sectionFromHash(hash: string): SectionId {
+  const h = hash.replace(/^#\/?/, "").split("?")[0];
   return (SECTIONS.find((s) => s.id === h)?.id ?? "overview") as SectionId;
 }
 
@@ -133,74 +210,122 @@ export function AdminApp() {
   );
 }
 
-function Wordmark({ large = false }: { large?: boolean }) {
+function Wordmark() {
   return (
-    <span className="flex items-center gap-2">
-      <BrandLogo className={large ? "h-7 w-7" : "h-6 w-6"} />
-      <span
-        className={`font-bold tracking-tight text-brand-primary ${large ? "text-lg" : "text-base"}`}
-      >
-        kaata.
-      </span>
-    </span>
+    <div className="ka-admin-brand">
+      <BrandLogo className="h-7 w-7" />
+      kaata.<span>Admin</span>
+    </div>
   );
 }
 
 function KeyPrompt(props: { error: string | null; onSubmit: (key: string) => void }) {
   const [input, setInput] = useState("");
+  const [reveal, setReveal] = useState(false);
   return (
-    <div className="flex min-h-screen min-w-0 items-center justify-center bg-brand-ivory px-4 py-10">
+    <main className="ka-admin-login" dir="ltr" lang="en">
       <form
-        className="flex w-full min-w-0 max-w-sm flex-col gap-6 rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm"
         onSubmit={(e) => {
           e.preventDefault();
           if (input.trim()) props.onSubmit(input.trim());
         }}
       >
-        <Wordmark large />
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-neutral-900">Admin</h1>
-          <p className="mt-1.5 text-sm leading-6 text-neutral-500">
-            Enter your admin key to open the dashboard.
-          </p>
-        </div>
-        <div>
-          <label htmlFor="admin-key" className="mb-1.5 block text-sm font-medium text-neutral-700">
-            Admin key
-          </label>
+        <Wordmark />
+        <h1>Sign in to admin</h1>
+        <label htmlFor="admin-key">Admin key</label>
+        <div className="relative">
           <Input
             id="admin-key"
-            type="password"
+            type={reveal ? "text" : "password"}
             autoComplete="current-password"
             autoFocus
+            required
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Paste your key"
             aria-invalid={!!props.error}
             aria-describedby={props.error ? "admin-key-error" : undefined}
-            className="h-10 min-w-0"
+            className="h-11 pr-12 rounded-lg"
           />
-          {props.error ? (
-            <p id="admin-key-error" role="alert" className="mt-2 text-sm text-red-600">
-              {props.error}
-            </p>
-          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="absolute top-1 right-1"
+            aria-label={reveal ? "Hide admin key" : "Show admin key"}
+            onClick={() => setReveal(!reveal)}
+          >
+            {reveal ? <EyeOff /> : <Eye />}
+          </Button>
         </div>
-        <Button type="submit" className="h-10" disabled={!input.trim()}>
+        {props.error && (
+          <p id="admin-key-error" role="alert" className="mt-2 text-sm text-red-700">
+            {props.error}
+          </p>
+        )}
+        <Button type="submit" className="mt-4 h-11 w-full rounded-lg" disabled={!input.trim()}>
           Open dashboard
         </Button>
-        <p className="text-xs leading-5 text-neutral-500">
-          For Kaata operators. The key stays in this browser until you sign out.
+        <p className="mt-5 text-center text-[13px] leading-5 text-neutral-600">
+          Your key stays in this browser until you sign out.
         </p>
       </form>
+    </main>
+  );
+}
+
+function Navigation({
+  section,
+  onSignOut,
+  close,
+}: {
+  section: SectionId;
+  onSignOut: () => void;
+  close?: () => void;
+}) {
+  return (
+    <div className="ka-admin-nav">
+      <div className="ka-admin-logo">
+        <Wordmark />
+        {close && (
+          <Button variant="ghost" size="icon" aria-label="Close navigation" onClick={close}>
+            <X />
+          </Button>
+        )}
+      </div>
+      <nav aria-label="Main navigation">
+        {GROUPS.map((group) => (
+          <div key={group}>
+            <h2>{group}</h2>
+            {SECTIONS.filter((s) => s.group === group).map(({ id, icon: Icon, label }) => (
+              <a
+                key={id}
+                href={"#" + id}
+                aria-current={id === section ? "page" : undefined}
+                onClick={close}
+              >
+                <Icon aria-hidden="true" />
+                {label}
+              </a>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <button type="button" onClick={onSignOut}>
+        <LogOut aria-hidden="true" />
+        Sign out
+      </button>
     </div>
   );
 }
 
 function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: () => void }) {
-  const [section, setSection] = useState<SectionId>(() => sectionFromHash());
+  const [hash, setHash] = useState(() => window.location.hash);
+  const section = sectionFromHash(hash);
+  const guard = useRef<null | (() => boolean)>(null);
   const client = useQueryClient();
-  const liveState = useAdminLive(props.token, props.onUnauthorized);
+  const drawer = useRef<HTMLDialogElement>(null);
+  useAdminLive(props.token, props.onUnauthorized);
 
   // Polling keeps counts fresh, but its 60s interval isn't aligned to midnight.
   // Invalidate at the reporting-day boundary, including when a sleeping or
@@ -238,15 +363,35 @@ function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: ()
   // Hash routing — the admin host renders only this app (no react-router
   // routes), but #retention etc. survive a refresh and are linkable.
   useEffect(() => {
-    const onHash = () => setSection(sectionFromHash());
+    const onHash = (event: HashChangeEvent) => {
+      if (guard.current && !guard.current()) {
+        window.history.replaceState(window.history.state, "", event.oldURL);
+        return;
+      }
+      setHash(window.location.hash);
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const Active = SECTIONS.find((s) => s.id === section)?.component ?? Overview;
-
+  function signOut() {
+    if (!guard.current || guard.current()) props.onSignOut();
+  }
+  const active = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
+  const Active = active.component;
+  useEffect(() => {
+    document.title = active.label + " · Kaata Admin";
+    drawer.current?.close();
+    window.scrollTo(0, 0);
+  }, [active]);
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const close = () => drawer.current?.close();
+    desktop.addEventListener("change", close);
+    return () => desktop.removeEventListener("change", close);
+  }, []);
   return (
-    <div className="min-h-screen min-w-0 w-full bg-brand-ivory text-neutral-900 lg:flex">
+    <div className="ka-admin" dir="ltr" lang="en">
       <a
         href="#admin-main"
         onClick={(event) => {
@@ -257,118 +402,51 @@ function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: ()
       >
         Skip to content
       </a>
-
-      {/* White sidebar; the selected destination carries the signature color. */}
-      <aside className="sticky top-0 hidden h-screen w-[240px] shrink-0 flex-col overflow-y-auto border-r border-neutral-200 bg-white px-4 py-5 lg:flex">
-        <div className="px-2 py-1.5">
-          <Wordmark />
-        </div>
-        <nav aria-label="Main navigation" className="mt-8 flex flex-col gap-0.5">
-          {SECTIONS.map((s) => {
-            const active = section === s.id;
-            return (
-              <a
-                key={s.id}
-                href={`#${s.id}`}
-                aria-current={active ? "page" : undefined}
-                className={`flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300 ${
-                  active
-                    ? "bg-brand-primary font-medium text-white"
-                    : "text-neutral-600 hover:bg-brand-ivory hover:text-neutral-900"
-                }`}
-              >
-                <AdminIcon
-                  name={s.id}
-                  className={`h-4 w-4 ${active ? "text-white" : "text-neutral-500"}`}
-                />
-                {s.label}
-              </a>
-            );
-          })}
-        </nav>
-        <div className="mt-auto flex flex-col gap-3 border-t border-neutral-200 px-2.5 pt-4">
-          <LiveStatus state={liveState} />
-          <p className="text-xs leading-5 text-neutral-500">Kabul time · days reset at midnight</p>
-          <button
-            onClick={props.onSignOut}
-            className="flex h-8 items-center gap-2 rounded-md text-left text-[13px] font-medium text-neutral-600 transition-colors hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-300"
-          >
-            <AdminIcon name="logout" className="h-4 w-4" /> Sign out
-          </button>
-        </div>
+      <aside>
+        <Navigation section={section} onSignOut={signOut} />
       </aside>
-
-      <div className="min-w-0 w-full lg:w-0 lg:flex-1">
-        {/* Mobile chrome only. On desktop the page header carries the title
-            and the sidebar carries status, so no second bar competes. */}
-        <header className="sticky top-0 z-20 border-b border-neutral-200 bg-white/80 backdrop-blur-xl lg:hidden">
-          <div className="flex h-14 min-w-0 items-center justify-between gap-3 px-4">
-            <Wordmark />
-            <div className="flex items-center gap-3">
-              <LiveStatus state={liveState} />
-              <button
-                onClick={props.onSignOut}
-                aria-label="Sign out"
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
-              >
-                <AdminIcon name="logout" className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-          <nav aria-label="Mobile navigation" className="flex gap-1 overflow-x-auto px-2 pb-2">
-            {SECTIONS.map((s) => (
-              <a
-                key={s.id}
-                href={`#${s.id}`}
-                aria-current={section === s.id ? "page" : undefined}
-                className={`flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-300 ${section === s.id ? "bg-brand-primary text-white" : "text-neutral-600 hover:bg-brand-ivory"}`}
-              >
-                <AdminIcon name={s.id} className="h-4 w-4" />
-                {s.label}
-              </a>
-            ))}
-          </nav>
-        </header>
-
-        <main
-          id="admin-main"
-          tabIndex={-1}
-          className="mx-auto min-w-0 w-full max-w-[1200px] px-4 py-6 outline-none sm:px-8 sm:py-10"
+      <header className="ka-admin-mobile">
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Open navigation"
+          aria-haspopup="dialog"
+          onClick={() => drawer.current?.showModal()}
         >
-          <Suspense
-            key={section}
-            fallback={
-              <p className="text-sm text-brand-muted" role="status">
-                Loading report…
-              </p>
-            }
-          >
+          <Menu />
+        </Button>
+        <Wordmark />
+      </header>
+      <dialog
+        ref={drawer}
+        className="ka-admin-drawer"
+        aria-label="Admin navigation"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) drawer.current?.close();
+        }}
+      >
+        <Navigation section={section} onSignOut={signOut} close={() => drawer.current?.close()} />
+      </dialog>
+      <main id="admin-main" tabIndex={-1}>
+        <Suspense
+          key={section}
+          fallback={
+            <p className="text-sm text-brand-muted" role="status">
+              Loading {active.label.toLowerCase()}…
+            </p>
+          }
+        >
+          <AdminNavigation.Provider value={{ hash, guard }}>
             <Active />
-          </Suspense>
+          </AdminNavigation.Provider>
+        </Suspense>
+        {section !== "billing" && section !== "gold-sales" && (
           <footer className="mt-10 border-t border-neutral-200 pt-4">
             <Freshness />
           </footer>
-        </main>
-      </div>
+        )}
+      </main>
     </div>
-  );
-}
-
-function LiveStatus({ state }: { state: ReturnType<typeof useAdminLive> }) {
-  const live = state === "live";
-  return (
-    <span
-      role="status"
-      title={
-        live
-          ? "Connected for live updates. Data also refreshes every 60 seconds."
-          : "Data refreshes every 60 seconds while live updates reconnect."
-      }
-      className="inline-flex items-center gap-2 whitespace-nowrap text-xs font-medium text-neutral-600"
-    >
-      <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-emerald-500" : "bg-neutral-300"}`} />
-      {live ? "Live" : state === "connecting" ? "Connecting" : "Polling"}
-    </span>
   );
 }
 

@@ -16,8 +16,9 @@ import (
 func adminBillingTestRouter(s *Service, key string) chi.Router {
 	h := NewHandler(s)
 	r := chi.NewRouter()
+	r.Use(httpx.AdminKeyMiddleware(key))
+	r.Get("/v1/admin/pro/billing-index", h.AdminBillingIndex)
 	r.Route("/v1/admin/users/{account_id}/pro", func(r chi.Router) {
-		r.Use(httpx.AdminKeyMiddleware(key))
 		r.Get("/invoices", h.AdminListInvoices)
 		r.Get("/payments", h.AdminListBillingPayments)
 		r.Post("/invoices", h.AdminIssueInvoice)
@@ -43,6 +44,14 @@ func TestAdminBillingHTTPProtectsEveryRoute(t *testing.T) {
 	prefix := "/v1/admin/users/" + uuid.NewString() + "/pro"
 	invoice := "/invoices/" + uuid.NewString()
 	r := adminBillingTestRouter(nil, key)
+	for _, token := range []string{"", "regular-user-token"} {
+		if got := adminBillingRequest(r, http.MethodGet, "/v1/admin/pro/billing-index", token, ""); got.Code != http.StatusUnauthorized {
+			t.Fatalf("billing index accepted a non-admin: %d", got.Code)
+		}
+	}
+	if got := adminBillingRequest(adminBillingTestRouter(nil, ""), http.MethodGet, "/v1/admin/pro/billing-index", key, ""); got.Code != http.StatusNotFound {
+		t.Fatalf("billing index exposed without an admin key: %d", got.Code)
+	}
 	for _, route := range []struct{ method, suffix string }{
 		{http.MethodGet, "/invoices"}, {http.MethodGet, "/payments"}, {http.MethodPost, "/invoices"},
 		{http.MethodPost, invoice + "/apply-payment"}, {http.MethodPost, invoice + "/void"}, {http.MethodPost, "/receipts"},
@@ -63,6 +72,47 @@ func TestAdminBillingHTTPProtectsEveryRoute(t *testing.T) {
 		got := adminBillingRequest(r, http.MethodPost, prefix+"/invoices", key, body)
 		if got.Code != http.StatusBadRequest || got.Header().Get("Cache-Control") != "no-store" || !strings.Contains(got.Body.String(), "pro_billing_invalid") {
 			t.Fatalf("invalid invoice request was not privately rejected: %d %s", got.Code, got.Body.String())
+		}
+	}
+}
+
+func TestAdminBillingIndexHTTP(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	accountID := seedAccount(t, pool)
+	key := "synthetic-operator-key"
+	s := NewService(pool, Config{})
+	r := adminBillingTestRouter(s, key)
+	get := func() string {
+		t.Helper()
+		response := adminBillingRequest(r, http.MethodGet, "/v1/admin/pro/billing-index", key, "")
+		if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("Referrer-Policy") != "no-referrer" {
+			t.Fatalf("billing index response: %d %v", response.Code, response.Header())
+		}
+		return response.Body.String()
+	}
+	if got := strings.TrimSpace(get()); got != `{"accounts":[]}` {
+		t.Fatalf("empty billing index: %s", got)
+	}
+	invoice, err := s.IssueInvoice(t.Context(), accountID, IssueInvoiceInput{uuid.NewString(), "web_pro_monthly", nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only summary fields belong here, never document numbers, contact details or payment references.
+	var index struct {
+		Accounts []map[string]any `json:"accounts"`
+	}
+	body := get()
+	if err := json.Unmarshal([]byte(body), &index); err != nil || len(index.Accounts) != 1 {
+		t.Fatalf("billing index: %s, %v", body, err)
+	}
+	row := index.Accounts[0]
+	if len(row) != 8 || row["account_id"] != accountID || row["open_invoices"] != float64(1) ||
+		row["outstanding_minor"] != float64(invoice.AmountMinor) || row["last_activity_at"] == nil {
+		t.Fatalf("invoice-only summary: %v", row)
+	}
+	for _, field := range []string{"paid_expires_at", "grant_expires_at", "next_due_on", "last_payment_at"} {
+		if value, ok := row[field]; !ok || value != nil {
+			t.Fatalf("%s should be null: %v", field, row)
 		}
 	}
 }

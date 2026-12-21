@@ -89,7 +89,7 @@ export function Card(props: {
 }) {
   return (
     <ShadcnCard
-      className={`min-w-0 w-full max-w-full rounded-xl border border-brand-border bg-white p-4 shadow-sm sm:p-5 ${props.className ?? ""}`}
+      className={`min-w-0 w-full max-w-full rounded-xl border border-brand-border bg-white p-4 shadow-none sm:p-5 ${props.className ?? ""}`}
     >
       {props.title ? (
         <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3 sm:mb-5">

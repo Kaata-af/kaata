@@ -52,7 +52,7 @@ export function ActivityInsights(props: {
       }
       action={
         <div
-          className="grid grid-cols-2 rounded-lg border border-brand-border bg-brand-ivory p-1 sm:inline-flex"
+          className="grid grid-cols-2 rounded-lg bg-neutral-100 p-1 sm:inline-flex"
           role="group"
           aria-label="Activity view"
         >
@@ -94,7 +94,7 @@ export function ActivityInsights(props: {
               </span>
             </p>
             <div
-              className="inline-flex max-w-full rounded-lg border border-brand-border p-1"
+              className="inline-flex max-w-full rounded-lg bg-neutral-100 p-1"
               role="group"
               aria-label="Activity date range"
             >
@@ -136,7 +136,7 @@ function Choice(props: { selected: boolean; onClick(): void; children: ReactNode
       type="button"
       aria-pressed={props.selected}
       onClick={props.onClick}
-      className={`min-h-10 rounded-md px-3 py-2 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-primary ${props.selected ? "bg-brand-primary text-white shadow-sm" : "text-brand-sub hover:text-brand-ink"}`}
+      className={`min-h-10 rounded-md px-3 py-1.5 text-xs font-medium sm:min-h-8 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-primary ${props.selected ? "bg-white text-neutral-950 shadow-sm" : "text-brand-sub hover:text-brand-ink"}`}
     >
       {props.children}
     </button>

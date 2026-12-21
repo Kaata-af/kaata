@@ -5,10 +5,11 @@ import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
 import { postExclusion, useAdminToken, useUsers, type OutreachExclusionBody } from "./api";
 import { fmtDateTimeParts, reportingDay } from "./dates";
-import { ErrorCard, PageHeader, SkeletonCard, fmtDateTime, fmtInt, lastSeenInfo } from "./ui";
+import { ErrorCard, SkeletonCard, fmtDateTime, fmtInt, lastSeenInfo } from "./ui";
 import { AccountDetail, InstallDetail } from "./UsersDetails";
 import { AdminAccountAds } from "./AdminAccountAds";
-import { AdminProPayments } from "./AdminProPayments";
+import { Button } from "../../components/ui/button";
+import { CreditCard, ArrowUpRight, ChartNoAxesColumn, ChevronDown } from "lucide-react";
 import { DeviceEstimateCard } from "./DeviceEstimateCard";
 import { platformFacets, platformLabel, platformsLabel } from "./platforms";
 import {
@@ -195,6 +196,7 @@ export function Users() {
   const [preferences, setPreferences] = useState(initialPreferences);
   const { filters, sortKey, sortDesc, pageSize } = preferences;
   const [search, setSearch] = useState("");
+  const [showSummary, setShowSummary] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [page, setPage] = useState(0);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -278,6 +280,7 @@ export function Users() {
     setExpanded({});
   }
   function applyPreset(preset: UserPreset) {
+    setShowSummary(false);
     setPreferences((p) => ({ ...p, filters: presetFilters(preset) }));
     setSearch("");
     setPage(0);
@@ -327,73 +330,86 @@ export function Users() {
 
   return (
     <div className="min-w-0 w-full max-w-full">
-      <PageHeader
-        title="Users"
-        description="Who is using Kaata, their installations, and what they have reported."
-      />
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1>Users</h1>
+        <Button
+          variant="outline"
+          aria-expanded={showSummary}
+          aria-controls="user-statistics"
+          onClick={() => setShowSummary(!showSummary)}
+          disabled={!users.data}
+        >
+          <ChartNoAxesColumn aria-hidden="true" /> Usage summary{" "}
+          <ChevronDown aria-hidden="true" className={showSummary ? "rotate-180" : ""} />
+        </Button>
+      </header>
       {users.isPending ? (
         <SkeletonCard lines={10} />
       ) : users.isError ? (
         <ErrorCard message="Couldn't load users." onRetry={() => void users.refetch()} />
       ) : (
         <>
-          <div className="mb-5 grid min-w-0 grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">
-            <SummaryCard
-              label="Identified people"
-              value={summary.known}
-              sub="Accounts and reported profiles"
-              onClick={() => applyPreset("all")}
-              icon="people"
-            />
-            <SummaryCard
-              label="Signed-in accounts"
-              value={summary.accounts}
-              sub={`${fmtInt(summary.installations)} app installations in total`}
-              onClick={() => {
-                reset();
-                updateFilters({ signIn: "signed-in" });
-              }}
-              icon="account"
-            />
-            <SummaryCard
-              label="Seen in 7 days"
-              value={summary.active}
-              sub="Identified people · check-ins"
-              onClick={() => applyPreset("active")}
-              icon="activity"
-            />
-            <SummaryCard
-              label="Not onboarded"
-              value={summary.onboarding}
-              sub="Includes unidentified installs"
-              onClick={() => applyPreset("onboarding")}
-              icon="onboarding"
-            />
-          </div>
-          <div className="mb-5 min-w-0">
-            <DeviceEstimateCard
-              estimate={users.data.device_estimate}
-              installations={summary.installations}
-            />
+          <div id="user-statistics" hidden={!showSummary}>
+            <div className="mb-5 grid min-w-0 grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">
+              <SummaryCard
+                label="Identified people"
+                value={summary.known}
+                sub="Accounts and reported profiles"
+                onClick={() => applyPreset("all")}
+                icon="people"
+              />
+              <SummaryCard
+                label="Signed-in accounts"
+                value={summary.accounts}
+                sub={`${fmtInt(summary.installations)} app installations in total`}
+                onClick={() => {
+                  reset();
+                  updateFilters({ signIn: "signed-in" });
+                }}
+                icon="account"
+              />
+              <SummaryCard
+                label="Seen in 7 days"
+                value={summary.active}
+                sub="Identified people · check-ins"
+                onClick={() => applyPreset("active")}
+                icon="activity"
+              />
+              <SummaryCard
+                label="Not onboarded"
+                value={summary.onboarding}
+                sub="Includes unidentified installs"
+                onClick={() => applyPreset("onboarding")}
+                icon="onboarding"
+              />
+            </div>
+            <div className="mb-5 min-w-0">
+              <DeviceEstimateCard
+                estimate={users.data.device_estimate}
+                installations={summary.installations}
+              />
+            </div>
           </div>
           <section
-            className="min-w-0 w-full max-w-full rounded-xl border border-brand-border bg-white shadow-sm"
+            className="min-w-0 w-full max-w-full rounded-xl border border-brand-border bg-white"
             aria-label="User directory"
           >
-            <div className="border-b border-brand-faint px-4 pt-5 sm:px-6">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-base font-semibold text-brand-ink">People directory</h2>
-                  <p className="mt-1 text-xs leading-5 text-brand-muted">
-                    One row per account or signed-out installation. Expand a person for details.
-                  </p>
-                </div>
-                <span className="rounded-full bg-brand-faint px-3 py-1 text-xs font-medium tabular-nums text-brand-muted">
-                  {fmtInt(allRows.length)} total rows
-                </span>
-              </div>
+            <div className="border-b border-brand-faint px-3 pt-2 sm:px-4">
+              <h2 className="sr-only">People directory</h2>
+              <SelectField
+                className="my-2 h-11 w-full sm:hidden"
+                aria-label="Quick view"
+                placeholder="Custom filters"
+                value={selectedPreset ?? ""}
+                onValueChange={(value) => {
+                  const preset = PRESETS.find((p) => p.id === value);
+                  if (preset) applyPreset(preset.id);
+                }}
+                options={PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+              />
               <div
-                className="mt-4 grid min-w-0 grid-cols-2 gap-1 sm:flex sm:flex-wrap"
+                className="hidden min-w-0 gap-1 sm:flex sm:flex-wrap"
+                role="group"
                 aria-label="Quick views"
               >
                 {PRESETS.map((preset) => (
@@ -1376,17 +1392,20 @@ function UserDetails({
       </div>
       {row.account ? (
         <>
+          {!row.account.billing_unavailable && (
+            <a
+              className="inline-flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm font-medium shadow-sm hover:bg-neutral-50"
+              href={"#billing?account=" + encodeURIComponent(row.account.account_id)}
+            >
+              <CreditCard size={16} aria-hidden="true" /> Manage Gold &amp; billing{" "}
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </a>
+          )}
           <AccountDetail u={row.account} />
           <AdminAccountAds
             key={`ads-${row.account.account_id}`}
             accountID={row.account.account_id}
             accountName={displayName(row)}
-          />
-          <AdminProPayments
-            key={row.account.account_id}
-            accountID={row.account.account_id}
-            accountName={displayName(row)}
-            accountContact={row.email || row.phone}
           />
         </>
       ) : row.install ? (

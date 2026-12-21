@@ -1,0 +1,200 @@
+.ka-admin,
+.ka-admin-login {
+  min-height: 100dvh;
+  width: 100%;
+  color: #171717;
+  background: white;
+}
+.ka-admin,
+.ka-admin-login,
+.kaata-pro-print {
+  font-family: Inter, "Vazirmatn", system-ui, sans-serif;
+}
+.ka-admin-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.055em;
+}
+.ka-admin-brand > span:last-child {
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0;
+  padding: 0 6px;
+  color: #525252;
+  border: 1px solid #dedede;
+  border-radius: 6px;
+  background: white;
+}
+.ka-admin-login {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.ka-admin-login form {
+  width: min(100%, 360px);
+  min-width: 0;
+  margin-bottom: 6vh;
+}
+.ka-admin-login h1 {
+  margin: 32px 0 24px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+.ka-admin-login label {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+.ka-admin > aside {
+  display: none;
+}
+.ka-admin > main {
+  margin: 0 auto;
+  width: 100%;
+  max-width: 1240px;
+  min-width: 0;
+  padding: 24px clamp(16px, 4vw, 48px);
+  outline: none;
+}
+.ka-admin > main h1 {
+  font-size: clamp(24px, 2.5vw, 28px);
+  font-weight: 600;
+  letter-spacing: -0.039em;
+  line-height: 1.28;
+  overflow-wrap: anywhere;
+}
+.ka-admin-mobile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: white;
+  border-bottom: 1px solid #e5e5e5;
+}
+.ka-admin-mobile button {
+  width: 44px;
+  height: 44px;
+}
+.ka-admin-mobile button svg {
+  width: 20px;
+  height: 20px;
+}
+.ka-admin-drawer {
+  margin: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+  width: min(88vw, 300px);
+  padding: 0;
+  border: 0;
+}
+.ka-admin dialog::backdrop {
+  background: rgb(0 0 0 / 32%);
+}
+html:has(.ka-admin dialog[open]) {
+  overflow: hidden;
+}
+.ka-admin-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  height: 100%;
+  padding: 16px 12px;
+  background: #fafafa;
+}
+.ka-admin-logo {
+  padding: 4px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ka-admin-nav nav {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+  margin: -3px;
+}
+.ka-admin-nav h2 {
+  margin: 20px 10px 6px;
+  color: #737373;
+  font-size: 12px;
+  font-weight: 500;
+}
+.ka-admin-nav nav > div:first-child h2 {
+  margin-top: 4px;
+}
+.ka-admin-nav a,
+.ka-admin-nav > button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 44px;
+  margin-top: 2px;
+  padding: 6px 10px;
+  color: #525252;
+  font-size: 14px;
+  border-radius: 8px;
+}
+.ka-admin-nav svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.75;
+}
+.ka-admin-nav a:hover,
+.ka-admin-nav > button:hover {
+  background: #f1f1f1;
+  color: #171717;
+}
+.ka-admin-nav [aria-current="page"] {
+  background: #eaeaea;
+  color: #111;
+  font-weight: 550;
+}
+.ka-admin-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: #525252;
+  padding-block: 6px;
+  margin-bottom: 16px;
+}
+.ka-admin-back:hover {
+  color: #111;
+}
+@media (min-width: 1024px) {
+  .ka-admin {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr);
+  }
+  .ka-admin > aside {
+    display: block;
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    border-right: 1px solid #e5e5e5;
+  }
+  .ka-admin-nav {
+    padding-block: 24px 16px;
+  }
+  .ka-admin-nav a,
+  .ka-admin-nav > button {
+    min-height: 37px;
+    font-size: 13px;
+  }
+  .ka-admin-mobile {
+    display: none;
+  }
+  .ka-admin > main {
+    padding-block: 44px;
+  }
+}

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,39 @@ import (
 
 	"github.com/matee/kaata-backend/internal/testutil"
 )
+
+func TestGetUsersKeepsAccountsUnavailableForBilling(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	active, disabled, deleting := seedActivityAccount(t, pool), seedActivityAccount(t, pool), seedActivityAccount(t, pool)
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET disabled_at=NOW() WHERE id=$1`, disabled); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET pending_delete_at=NOW() WHERE id=$1`, deleting); err != nil {
+		t.Fatal(err)
+	}
+	report, err := NewService(pool, nil, nil).GetUsers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.SignedInCount != 3 || len(report.Users) != 3 {
+		t.Fatalf("expected all three accounts in the report, got %d signed in and %d rows", report.SignedInCount, len(report.Users))
+	}
+	for _, row := range report.Users {
+		data, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		flag, present := fields["billing_unavailable"]
+		if row.AccountID == active && present || row.AccountID != active && string(flag) != "true" {
+			t.Fatalf("account %s has unexpected billing_unavailable value %q", row.AccountID, flag)
+		}
+	}
+}
 
 func TestLedgerIdentityOnlyUsesLatestSnapshotUsers(t *testing.T) {
 	pool := testutil.ConnectTestDB(t)

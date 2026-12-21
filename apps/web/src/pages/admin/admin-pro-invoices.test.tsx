@@ -1,20 +1,23 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AdminProDocument } from "./AdminProDocument";
-import type { AdminProPayment } from "./admin-pro";
+import { AdminProInvoices } from "./AdminProInvoices";
+import { adminProKey, type AdminProPayment } from "./admin-pro";
 import {
   BillingWriteError,
   billingDate,
   listBillingPayments,
   listInvoices,
+  matchesInvoice,
   runBillingOperation,
   type AdminInvoice,
   type AdminReceipt,
   type BillingDocument,
   type BillingOperation,
 } from "./admin-pro-invoices";
-import { AuthError } from "./api";
+import { AdminTokenContext, AuthError } from "./api";
 
 const ACCOUNT = "00000000-0000-4000-8000-000000000001";
 const REQUEST = "00000000-0000-4000-8000-000000000002";
@@ -201,6 +204,44 @@ test("payment listing identifies records already applied to an invoice", async (
     items: [linked, providerPayment],
     next: null,
   });
+  globalThis.fetch = async () =>
+    Response.json({ payments: [{ ...linked, linked_invoice_number: "bad" }], next_offset: null });
+  await assert.rejects(
+    () => listBillingPayments(KEY, ACCOUNT, 0, signal),
+    /Invalid linked invoice/,
+  );
+});
+
+test("only unapplied payments for the same plan and amount match an unpaid invoice", () => {
+  assert.ok(matchesInvoice(open, manualPayment));
+  assert.ok(matchesInvoice(open, providerPayment));
+  assert.ok(!matchesInvoice(paid, providerPayment));
+  assert.ok(!matchesInvoice(voided, manualPayment));
+  assert.ok(!matchesInvoice(open, { ...manualPayment, linked_invoice_number: INVOICE_CODE }));
+  assert.ok(!matchesInvoice(open, { ...manualPayment, plan_id: "web_pro_yearly" }));
+  assert.ok(!matchesInvoice(open, { ...manualPayment, amount_minor: plan.amount_minor + 1 }));
+});
+
+test("voiding an unpaid invoice sends the reason and checks that the invoice was voided", async () => {
+  const operation = { kind: "void", invoice: open, reason: "Duplicate billing request" } as const;
+  let result = open;
+  globalThis.fetch = async (input, init) => {
+    assert.equal(
+      new URL(String(input)).pathname,
+      `/v1/admin/users/${ACCOUNT}/pro/invoices/${INVOICE}/void`,
+    );
+    assert.deepEqual(JSON.parse(String(init?.body)), { reason: operation.reason });
+    return Response.json(result);
+  };
+  await assert.rejects(
+    () => runBillingOperation(KEY, ACCOUNT, operation),
+    (error: unknown) => error instanceof BillingWriteError && error.unconfirmed,
+  );
+  result = voided;
+  assert.deepEqual(await runBillingOperation(KEY, ACCOUNT, operation), {
+    kind: "invoice",
+    invoice: voided,
+  });
 });
 
 test("billing documents reject legacy sequential numbers", async () => {
@@ -216,11 +257,16 @@ test("billing documents reject legacy sequential numbers", async () => {
   );
 });
 
-test("operator authentication errors and write conflicts stay distinct from an unconfirmed result", async () => {
+test("a blocked retry is distinct from a confirmed conflict or authentication failure", async () => {
+  globalThis.fetch = async () => Response.json({}, { status: 429 });
+  await assert.rejects(
+    () => runBillingOperation(KEY, ACCOUNT, issue),
+    (error: unknown) => error instanceof BillingWriteError && error.kind === "rejected",
+  );
   globalThis.fetch = async () => Response.json({}, { status: 409 });
   await assert.rejects(
     () => runBillingOperation(KEY, ACCOUNT, issue),
-    (error: unknown) => error instanceof BillingWriteError && !error.unconfirmed,
+    (error: unknown) => error instanceof BillingWriteError && error.kind === "conflict",
   );
   globalThis.fetch = async () => Response.json({}, { status: 401 });
   await assert.rejects(() => runBillingOperation(KEY, ACCOUNT, issue), AuthError);
@@ -229,6 +275,82 @@ test("operator authentication errors and write conflicts stay distinct from an u
 function preview(data: BillingDocument) {
   return renderToStaticMarkup(<AdminProDocument data={data} onClose={() => {}} />);
 }
+
+function history(
+  view: "invoices" | "payments",
+  options: { openEditor?: boolean; disabled?: boolean } = {},
+) {
+  const client = new QueryClient();
+  const key = [...adminProKey(KEY, ACCOUNT), "documents"];
+  client.setQueryData([...key, "invoices"], {
+    pages: [
+      {
+        items: [
+          open,
+          { ...paid, invoice_id: RECEIPT, invoice_number: "KPRO-I-2D2A060B34567890FEAB" },
+        ],
+        next: 2,
+      },
+    ],
+    pageParams: [0],
+  });
+  client.setQueryData([...key, "payments"], {
+    pages: [
+      {
+        items: [{ ...manualPayment, linked_invoice_number: INVOICE_CODE }, providerPayment],
+        next: null,
+      },
+    ],
+    pageParams: [0],
+  });
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <AdminTokenContext.Provider value={KEY}>
+        <AdminProInvoices
+          accountID={ACCOUNT}
+          accountName={open.bill_to_name}
+          plans={[plan]}
+          view={view}
+          {...options}
+        />
+      </AdminTokenContext.Provider>
+    </QueryClientProvider>,
+  );
+}
+
+test("invoice history shows outstanding actions only for unpaid invoices", () => {
+  const html = history("invoices");
+  assert.match(html, /Create invoice/);
+  assert.match(html, /Filter invoices by status/);
+  assert.match(html, /Due Nov 14, 2026/);
+  assert.equal(html.match(/Link payment/g)?.length, 1);
+  assert.equal(html.match(/View invoice KPRO-I-/g)?.length, 2);
+  assert.match(html, /Load older invoices/);
+  assert.doesNotMatch(html, /<details|CASH-1042|Receipt for/);
+  assert.match(
+    history("invoices", { disabled: true }),
+    /<button[^>]+disabled=""[^>]*>Link payment/,
+  );
+});
+
+test("the create shortcut opens a blank invoice editor with price, recipient and no default plan", () => {
+  const html = history("invoices", { openEditor: true });
+  assert.match(html, /Fixture &lt;b&gt;Customer&lt;\/b&gt;/);
+  assert.match(html, /200 AFN/);
+  assert.match(html, /type="date"[^>]*min="\d{4}-\d\d-\d\d"/);
+  assert.match(html, /type="submit"[^>]*disabled=""[^>]*>Issue invoice/);
+  assert.doesNotMatch(html, /checked=""|View invoice|Link payment/);
+});
+
+test("payment history distinguishes providers with the same ID and shows their receipt actions", () => {
+  const html = history("payments");
+  assert.match(html, /Payment history/);
+  assert.match(html, /HesabPay/);
+  assert.match(html, /CASH-1042/);
+  assert.match(html, /Linked to KPRO-I-/);
+  assert.equal(html.match(/Receipt for/g)?.length, 2);
+  assert.doesNotMatch(html, /Create invoice|Link payment|Record payment/);
+});
 
 test("invoice previews distinguish an unpaid amount, a paid amount, and a void invoice", () => {
   const unpaidHTML = preview({ kind: "invoice", invoice: open });

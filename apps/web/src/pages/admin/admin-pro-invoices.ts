@@ -45,18 +45,25 @@ export type BillingDocument =
 
 export class BillingWriteError extends Error {
   constructor(
-    public readonly unconfirmed: boolean,
+    public readonly kind: "unconfirmed" | "conflict" | "rejected",
     message: string,
   ) {
     super(message);
     this.name = "BillingWriteError";
+  }
+
+  get unconfirmed() {
+    return this.kind === "unconfirmed";
   }
 }
 
 const invoiceNumber = /^KPRO-I-[0-9A-F]{20}$/;
 const receiptNumber = /^KPRO-R-[0-9A-F]{20}$/;
 const unconfirmed = () =>
-  new BillingWriteError(true, "Kaata could not confirm the result. Retry this same action.");
+  new BillingWriteError(
+    "unconfirmed",
+    "Kaata could not confirm the result. Retry this same action.",
+  );
 
 function object(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -72,6 +79,16 @@ export function billingDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d$/.test(value)) return false;
   const instant = new Date(`${value}T00:00:00Z`);
   return Number.isFinite(instant.valueOf()) && instant.toISOString().slice(0, 10) === value;
+}
+
+export function matchesInvoice(invoice: AdminInvoice, payment: BillingPayment) {
+  return (
+    invoice.status === "unpaid" &&
+    !payment.linked_invoice_number &&
+    payment.plan_id === invoice.plan_id &&
+    payment.amount_minor === invoice.amount_minor &&
+    payment.currency === invoice.currency
+  );
 }
 
 export function paymentSource(payment: AdminProPayment): PaymentSource {
@@ -138,10 +155,12 @@ function parseReceipt(input: unknown): AdminReceipt {
 function parseBillingPayment(input: unknown): BillingPayment {
   const value = object(input);
   const payment = parseAdminProPayment(value);
-  return typeof value.linked_invoice_number === "string" &&
-    invoiceNumber.test(value.linked_invoice_number)
-    ? { ...payment, linked_invoice_number: value.linked_invoice_number }
-    : payment;
+  const linked = value.linked_invoice_number;
+  if (linked == null) return payment;
+  // A malformed link must never make an already applied payment look available.
+  if (typeof linked !== "string" || !invoiceNumber.test(linked))
+    throw new Error("Invalid linked invoice number.");
+  return { ...payment, linked_invoice_number: linked };
 }
 
 async function listPage<T>(
@@ -248,12 +267,12 @@ export async function runBillingOperation(
   }
   if (response.status === 409)
     throw new BillingWriteError(
-      false,
+      "conflict",
       "The billing record changed or this payment was already applied. Review the latest details.",
     );
   if ([400, 403, 404, 422, 429].includes(response.status))
     throw new BillingWriteError(
-      false,
+      "rejected",
       "Kaata refused this action. Check the details and try again.",
     );
   if (!response.ok) throw unconfirmed();

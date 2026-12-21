@@ -210,6 +210,7 @@ export type UserKaata = {
   members: KaataMember[];
 };
 export type UserRow = {
+  billing_unavailable?: boolean;
   account_id: string;
   name: string;
   email: string;

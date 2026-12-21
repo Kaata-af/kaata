@@ -12,6 +12,12 @@ import (
 	"github.com/matee/kaata-backend/internal/httpx"
 )
 
+func (h *Handler) AdminBillingIndex(w http.ResponseWriter, r *http.Request) {
+	privateResponse(w)
+	index, err := h.svc.AdminBillingIndex(r.Context())
+	writeAdminBilling(w, index, err)
+}
+
 func (h *Handler) AdminListInvoices(w http.ResponseWriter, r *http.Request) {
 	privateResponse(w)
 	offset, err := billingOffset(r)

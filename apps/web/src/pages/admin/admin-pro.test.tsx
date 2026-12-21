@@ -82,8 +82,8 @@ test("account Gold details use the operator key and show confirmed expiry and pa
   assert.match(html, /A HesabPay payment is still unconfirmed/);
   assert.match(html, /225\.5 AFN/);
   assert.match(html, /CASH-1042/);
-  assert.match(html, /Record offline payment/);
-  assert.doesNotMatch(html, /Review offline payment|>Record payment</);
+  assert.match(html, /Record payment/);
+  assert.doesNotMatch(html, /Review payment|Retry same receipt/);
   client.setQueryData(adminProKey(KEY, ACCOUNT), {
     ...loaded,
     status: "trial",

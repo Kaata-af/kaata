@@ -1,10 +1,17 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useInfiniteQuery,
+  useIsMutating,
+  useMutation,
+  useQueryClient,
+  type UseInfiniteQueryResult,
+} from "@tanstack/react-query";
+import { Ban, CheckCircle2, CircleDashed, FileText, Plus, ReceiptText } from "lucide-react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
-import { SelectField } from "../../components/ui/select-field";
 import type { WebProPlan } from "../../lib/web-pro";
 import { useAdminToken } from "./api";
+import { fmtDateTime, reportingDay } from "./dates";
 import {
   AdminProDocument,
   billingAmount,
@@ -18,6 +25,7 @@ import {
   billingDate,
   listBillingPayments,
   listInvoices,
+  matchesInvoice,
   paymentSource,
   runBillingOperation,
   type AdminInvoice,
@@ -25,54 +33,155 @@ import {
   type BillingOperation,
   type BillingPayment,
 } from "./admin-pro-invoices";
-import { ErrorCard } from "./ui";
 
 type Editor =
   | { kind: "issue"; planID: string; dueOn: string }
   | { kind: "apply"; invoice: AdminInvoice; paymentKey: string }
   | { kind: "void"; invoice: AdminInvoice; reason: string };
 
-const STATE_LABELS = { unpaid: "Unpaid", paid: "Paid", void: "Void" } as const;
-const LABEL = "block min-w-0 space-y-1.5 text-xs font-medium text-brand-ink";
-const ACTION_CLASS = "h-8 px-2.5 text-xs";
+const NEW_INVOICE: Editor = { kind: "issue", planID: "", dueOn: "" };
+const STATE_LABELS = { all: "All", unpaid: "Unpaid", paid: "Paid", void: "Voided" } as const;
+const STATE_ICONS = { unpaid: CircleDashed, paid: CheckCircle2, void: Ban };
+const SUBMIT = { issue: "Issue invoice", apply: "Link payment", void: "Void invoice" };
+const LABEL = "block text-sm font-medium text-neutral-900";
+const ROW = "flex flex-wrap items-center justify-between gap-x-4 gap-y-3 py-4";
+const META = "text-[13px] leading-5 text-neutral-600";
+const CHOICE =
+  "flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border border-neutral-200 px-3 py-2.5 has-[:checked]:border-neutral-900 has-[:checked]:bg-neutral-50 has-[:disabled]:cursor-default";
+const TITLE = "text-base font-semibold tracking-tight text-neutral-900 outline-none";
 
 function paymentKey(payment: BillingPayment) {
   return `${paymentSource(payment)}:${payment.payment_id}`;
 }
 
-function PageButtons({
-  offset,
-  next,
-  onPage,
-}: {
-  offset: number;
-  next: number | null;
-  onPage: (offset: number) => void;
-}) {
-  if (!offset && next === null) return null;
+function PaymentInfo({ payment }: { payment: BillingPayment }) {
   return (
-    <div className="flex flex-wrap gap-2">
-      {offset > 0 && (
-        <Button
-          type="button"
-          variant="outline"
-          className={ACTION_CLASS}
-          onClick={() => onPage(Math.max(0, offset - 20))}
-        >
-          Newer
-        </Button>
-      )}
-      {next !== null && (
-        <Button
-          type="button"
-          variant="outline"
-          className={ACTION_CLASS}
-          onClick={() => onPage(next)}
-        >
-          Older
-        </Button>
+    <div className="min-w-0 flex-1 basis-48 space-y-0.5">
+      <p className="font-medium">
+        {billingAmount(payment.amount_minor)} · {billingMethod[payment.method]}
+      </p>
+      <p className={META}>
+        {billingPlan(payment.plan_id)} · {fmtDateTime(payment.recorded_at)}
+      </p>
+      <p className={META}>
+        {payment.reference ? "Ref" : "Payment ID"}{" "}
+        <bdi className="font-mono text-xs text-neutral-800">
+          {payment.reference || payment.payment_id}
+        </bdi>
+      </p>
+      {payment.linked_invoice_number && (
+        <p className={META}>Linked to {payment.linked_invoice_number}</p>
       )}
     </div>
+  );
+}
+
+function InvoiceInfo({ invoice }: { invoice: AdminInvoice }) {
+  const Status = STATE_ICONS[invoice.status];
+  const overdue =
+    invoice.status === "unpaid" && invoice.due_on && invoice.due_on < reportingDay(Date.now());
+  return (
+    <div className="min-w-0 flex-1 basis-60 space-y-0.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p className="font-medium">
+          {billingAmount(invoice.amount_minor)} · {billingPlan(invoice.plan_id)}
+        </p>
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-neutral-700">
+          <Status aria-hidden size={14} />
+          {STATE_LABELS[invoice.status]}
+        </span>
+      </div>
+      <p className={META}>
+        Issued {billingDateLabel(invoice.issued_at)}
+        {invoice.status === "unpaid" &&
+          invoice.due_on &&
+          ` · Due ${billingDateLabel(invoice.due_on)}`}
+        {overdue && <span className="font-medium text-neutral-900"> (overdue)</span>}
+        {invoice.paid_at && ` · Paid ${billingDateLabel(invoice.paid_at)}`}
+        {invoice.voided_at && ` · Voided ${billingDateLabel(invoice.voided_at)}`}
+      </p>
+      <p className="font-mono text-xs leading-5 text-neutral-600">{invoice.invoice_number}</p>
+      {invoice.void_reason && (
+        <p className={META}>
+          Reason · <bdi>{invoice.void_reason}</bdi>
+        </p>
+      )}
+    </div>
+  );
+}
+
+// The API pages by offset. A new record between requests can shift a row onto the next page.
+function uniqueRows<T>(pages: { items: T[] }[] | undefined, key: (item: T) => string) {
+  const records = new Map<string, T>();
+  for (const page of pages ?? []) {
+    for (const item of page.items) records.set(key(item), item);
+  }
+  return [...records.values()];
+}
+
+function History({
+  query,
+  resource,
+  empty,
+  children,
+}: {
+  query: Pick<
+    UseInfiniteQueryResult,
+    | "isPending"
+    | "isFetching"
+    | "isFetchNextPageError"
+    | "error"
+    | "refetch"
+    | "hasNextPage"
+    | "fetchNextPage"
+  >;
+  resource: "invoices" | "payments";
+  empty: string | null;
+  children: ReactNode;
+}) {
+  if (query.isPending)
+    return (
+      <p role="status" className={META}>
+        Loading {resource}…
+      </p>
+    );
+  return (
+    <>
+      {query.error && (
+        <div role="alert" className="flex flex-wrap items-center gap-2">
+          <span>{query.error.message}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={query.isFetching}
+            onClick={() =>
+              void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())
+            }
+          >
+            Try again
+          </Button>
+        </div>
+      )}
+      {empty
+        ? !query.error && (
+            <p role="status" className="py-3 text-sm text-neutral-600">
+              {empty}
+            </p>
+          )
+        : children}
+      {query.hasNextPage && !query.error && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={query.isFetching}
+          onClick={() => void query.fetchNextPage()}
+        >
+          Load older {resource}
+        </Button>
+      )}
+    </>
   );
 }
 
@@ -80,64 +189,56 @@ export function AdminProInvoices({
   accountID,
   accountName,
   plans,
+  view = "invoices",
+  disabled = false,
+  onBusyChange,
+  onRecordPayment,
+  openEditor = false,
 }: {
   accountID: string;
   accountName: string;
   plans: WebProPlan[];
-}) {
-  const [opened, setOpened] = useState(false);
-  return (
-    <details
-      onToggle={(event) => {
-        if (event.currentTarget.open) setOpened(true);
-      }}
-      className="rounded-lg border border-brand-border"
-    >
-      <summary className="cursor-pointer rounded-lg px-3 py-2.5 text-xs font-semibold text-brand-ink focus-visible:outline-brand-sub">
-        Invoices and receipts
-      </summary>
-      {opened && <BillingPanel accountID={accountID} accountName={accountName} plans={plans} />}
-    </details>
-  );
-}
-
-function BillingPanel({
-  accountID,
-  accountName,
-  plans,
-}: {
-  accountID: string;
-  accountName: string;
-  plans: WebProPlan[];
+  view?: "invoices" | "payments";
+  disabled?: boolean;
+  onRecordPayment?: (planID: string) => void;
+  onBusyChange?: (busy: boolean) => void;
+  openEditor?: boolean;
 }) {
   const token = useAdminToken();
   const client = useQueryClient();
   const rootKey = [...adminProKey(token, accountID), "documents"];
   const mutationKey = [...rootKey, "write"];
-  const [invoiceOffset, setInvoiceOffset] = useState(0);
-  const [paymentOffset, setPaymentOffset] = useState(0);
-  const [editor, setEditor] = useState<Editor | null>(null);
+  const [filter, setFilter] = useState<keyof typeof STATE_LABELS>("all");
+  const [editor, setEditor] = useState<Editor | null>(
+    openEditor && view === "invoices" && !disabled ? NEW_INVOICE : null,
+  );
   const [attempt, setAttempt] = useState<BillingOperation | null>(null);
-  const [document, setDocument] = useState<BillingDocument | null>(null);
+  const [uncertain, setUncertain] = useState(false);
+  const [preview, setPreview] = useState<BillingDocument | null>(null);
   const [notice, setNotice] = useState("");
   const [formError, setFormError] = useState("");
-  const planField = useId();
-  const paymentField = useId();
+  const titleID = useId();
   const editorHeading = useRef<HTMLHeadingElement>(null);
+  const saveAlert = useRef<HTMLDivElement>(null);
   const editorKind = editor?.kind;
   useEffect(() => {
     if (editorKind) editorHeading.current?.focus();
   }, [editorKind]);
-  const invoices = useQuery({
-    queryKey: [...rootKey, "invoices", invoiceOffset],
-    queryFn: ({ signal }) => listInvoices(token, accountID, invoiceOffset, signal),
-    enabled: !!token,
+
+  const invoices = useInfiniteQuery({
+    queryKey: [...rootKey, "invoices"],
+    queryFn: ({ pageParam, signal }) => listInvoices(token, accountID, pageParam, signal),
+    initialPageParam: 0,
+    getNextPageParam: (page) => page.next,
+    enabled: !!token && view === "invoices",
     retry: false,
   });
-  const payments = useQuery({
-    queryKey: [...rootKey, "payments", paymentOffset],
-    queryFn: ({ signal }) => listBillingPayments(token, accountID, paymentOffset, signal),
-    enabled: !!token,
+  const payments = useInfiniteQuery({
+    queryKey: [...rootKey, "payments"],
+    queryFn: ({ pageParam, signal }) => listBillingPayments(token, accountID, pageParam, signal),
+    initialPageParam: 0,
+    getNextPageParam: (page) => page.next,
+    enabled: !!token && (view === "payments" || editorKind === "apply"),
     retry: false,
   });
   const busy = useIsMutating({ mutationKey, exact: true }) > 0;
@@ -146,35 +247,71 @@ function BillingPanel({
     mutationFn: (operation: BillingOperation) => runBillingOperation(token, accountID, operation),
     retry: false,
     onSuccess: (result, operation) => {
+      setUncertain(false);
       setAttempt(null);
       setEditor(null);
-      if (result.kind === "receipt" || operation.kind === "issue") setDocument(result);
-      if (operation.kind === "issue") setInvoiceOffset(0);
+      if (result.kind === "receipt" || operation.kind === "issue") setPreview(result);
       if (result.kind === "invoice") {
+        setFilter("all");
         const label = result.invoice.invoice_number;
         setNotice(
           operation.kind === "apply"
-            ? `Payment applied to ${label}.`
+            ? `Payment linked to ${label}.`
             : operation.kind === "void"
               ? `${label} was voided.`
               : `${label} was issued.`,
         );
       }
     },
-    onSettled: () => client.invalidateQueries({ queryKey: rootKey }),
+    onError: (error) => {
+      // A rejected retry (e.g. rate limiting) tells us nothing about a prior lost response.
+      if (error instanceof BillingWriteError) {
+        if (error.kind === "unconfirmed") setUncertain(true);
+        if (error.kind === "conflict") setUncertain(false);
+      }
+    },
+    onSettled: async (_, __, operation) => {
+      if (operation.kind === "receipt") return;
+      await Promise.all([
+        client.invalidateQueries({ queryKey: rootKey }),
+        client.invalidateQueries({ queryKey: ["admin", "billing-index"] }),
+      ]);
+    },
   });
-  const uncertain = save.error instanceof BillingWriteError && save.error.unconfirmed;
   const locked = busy || uncertain;
-  const availablePayments =
+  const blocked = disabled || locked;
+  const editing = !!editor || locked;
+  useEffect(() => {
+    onBusyChange?.(editing);
+  }, [editing, onBusyChange]);
+  useEffect(() => {
+    if (save.error) saveAlert.current?.focus();
+  }, [save.error]);
+
+  const allInvoices = uniqueRows(invoices.data?.pages, (invoice) => invoice.invoice_id);
+  const visible = allInvoices.filter((invoice) => filter === "all" || invoice.status === filter);
+  const confirmed = uniqueRows(payments.data?.pages, paymentKey);
+  const available =
     editor?.kind === "apply"
-      ? (payments.data?.items ?? []).filter(
-          (item) =>
-            item.plan_id === editor.invoice.plan_id &&
-            item.amount_minor === editor.invoice.amount_minor &&
-            item.currency === editor.invoice.currency &&
-            !item.linked_invoice_number,
-        )
+      ? confirmed.filter((item) => matchesInvoice(editor.invoice, item))
       : [];
+  const selectedPayment =
+    editor?.kind === "apply"
+      ? available.find((item) => paymentKey(item) === editor.paymentKey)
+      : undefined;
+  const selectedPlan =
+    editor?.kind === "issue" ? plans.find((plan) => plan.id === editor.planID) : undefined;
+  const outstanding =
+    selectedPlan &&
+    allInvoices.some(
+      (invoice) => invoice.plan_id === selectedPlan.id && invoice.status === "unpaid",
+    );
+  const stale =
+    editor &&
+    editor.kind !== "issue" &&
+    !allInvoices.some(
+      (invoice) => invoice.invoice_id === editor.invoice.invoice_id && invoice.status === "unpaid",
+    );
 
   function start(next: Editor | null) {
     save.reset();
@@ -182,10 +319,11 @@ function BillingPanel({
     setEditor(next);
     setNotice("");
     setFormError("");
+    if (!next) editorHeading.current?.focus();
   }
 
   function run(operation: BillingOperation) {
-    if (client.isMutating({ mutationKey, exact: true })) return;
+    if (disabled || client.isMutating({ mutationKey, exact: true })) return;
     setAttempt(operation);
     setNotice("");
     save.mutate(operation);
@@ -193,25 +331,29 @@ function BillingPanel({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editor || locked) return;
+    if (!editor || blocked || stale || !invoices.data || invoices.isError) return;
     setFormError("");
     switch (editor.kind) {
       case "issue": {
-        const plan = plans.find((item) => item.id === editor.planID);
-        if (!plan || (editor.dueOn && !billingDate(editor.dueOn))) {
-          setFormError("Choose a plan and enter a valid due date.");
+        if (!selectedPlan) return;
+        if (
+          editor.dueOn &&
+          (!billingDate(editor.dueOn) || editor.dueOn < reportingDay(Date.now()))
+        ) {
+          setFormError("Choose today or a later date in Kabul.");
           return;
         }
-        run({ kind: "issue", requestID: crypto.randomUUID(), plan, dueOn: editor.dueOn });
+        run({
+          kind: "issue",
+          requestID: crypto.randomUUID(),
+          plan: selectedPlan,
+          dueOn: editor.dueOn,
+        });
         break;
       }
       case "apply": {
-        const payment = availablePayments.find((item) => paymentKey(item) === editor.paymentKey);
-        if (!payment) {
-          setFormError("Choose an available confirmed payment.");
-          return;
-        }
-        run({ kind: "apply", invoice: editor.invoice, payment });
+        if (!selectedPayment || payments.isError) return;
+        run({ kind: "apply", invoice: editor.invoice, payment: selectedPayment });
         break;
       }
       case "void": {
@@ -226,316 +368,394 @@ function BillingPanel({
     }
   }
 
-  const applyEditor = editor?.kind === "apply" ? editor : null;
-  const currentPlan =
-    editor?.kind === "issue" ? plans.find((plan) => plan.id === editor.planID) : null;
-  function changePaymentPage(offset: number) {
-    setPaymentOffset(offset);
-    if (applyEditor) setEditor({ ...applyEditor, paymentKey: "" });
-  }
-
-  return (
-    <div className="min-w-0 space-y-4 border-t border-brand-border p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs leading-5 text-brand-muted">
-          Issue an unpaid invoice or get a receipt for a confirmed payment.
-        </p>
-        {!editor && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={locked || !plans.length || !invoices.data}
-            onClick={() => start({ kind: "issue", planID: "", dueOn: "" })}
-          >
-            New invoice
-          </Button>
-        )}
-      </div>
-      {notice && (
-        <p role="status" className="text-xs text-emerald-700">
-          {notice}
-        </p>
-      )}
-      {save.error && (
-        <div className="space-y-2" role="alert">
-          <p className="text-xs text-red-700">{save.error.message}</p>
+  const saveError =
+    uncertain && busy ? (
+      <p role="status">Retrying…</p>
+    ) : (
+      save.error && (
+        <div
+          ref={saveAlert}
+          tabIndex={-1}
+          role="alert"
+          className="space-y-2 text-sm text-neutral-900"
+        >
+          <p>{save.error.message}</p>
+          {uncertain && save.error instanceof BillingWriteError && !save.error.unconfirmed && (
+            <p>The original result is still unconfirmed. Retry with the same details.</p>
+          )}
           {uncertain && attempt && (
-            <Button type="button" variant="outline" disabled={busy} onClick={() => run(attempt)}>
+            <Button type="button" disabled={busy || disabled} onClick={() => run(attempt)}>
               Retry same action
             </Button>
           )}
         </div>
-      )}
-      {editor && (
-        <form
-          onSubmit={submit}
-          className="space-y-3 rounded-lg border border-brand-border bg-brand-ivory p-3"
-        >
-          <div className="space-y-1">
-            <h5
-              ref={editorHeading}
-              tabIndex={-1}
-              className="text-sm font-semibold text-brand-ink outline-none"
-            >
-              {editor.kind === "issue"
-                ? "Issue invoice"
-                : editor.kind === "apply"
-                  ? `Apply payment to ${editor.invoice.invoice_number}`
-                  : `Void ${editor.invoice.invoice_number}`}
-            </h5>
-            {editor.kind === "issue" ? (
-              <p className="text-xs text-brand-muted">
-                Bill to <bdi className="font-medium">{accountName}</bdi>
-              </p>
-            ) : (
-              <p className="text-xs text-brand-muted">
-                {billingPlan(editor.invoice.plan_id)} · {billingAmount(editor.invoice.amount_minor)}
-              </p>
-            )}
-          </div>
-          {editor.kind === "issue" && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className={LABEL}>
-                <label htmlFor={planField}>Invoice plan</label>
-                <SelectField
-                  id={planField}
-                  className="min-h-10 w-full"
-                  required
-                  disabled={locked}
-                  placeholder="Choose a plan"
-                  value={editor.planID}
-                  onValueChange={(planID) => setEditor({ ...editor, planID })}
-                  options={plans.map((plan) => ({
-                    value: plan.id,
-                    label: `${billingPlan(plan.id)} · ${billingAmount(plan.amount_minor)}`,
-                  }))}
-                />
-              </div>
-              <label className={LABEL}>
-                <span>Due date (optional)</span>
-                <Input
-                  type="date"
-                  disabled={locked}
-                  value={editor.dueOn}
-                  onChange={(event) => setEditor({ ...editor, dueOn: event.target.value })}
-                />
-              </label>
-            </div>
-          )}
-          {applyEditor && (
-            <div className="space-y-2">
-              <div className={LABEL}>
-                <label htmlFor={paymentField}>Confirmed payment</label>
-                <SelectField
-                  id={paymentField}
-                  className="min-h-10 w-full"
-                  required
-                  disabled={locked || !availablePayments.length || payments.isError}
-                  value={applyEditor.paymentKey}
-                  placeholder={
-                    availablePayments.length
-                      ? "Choose a payment"
-                      : "No matching payments on this page"
-                  }
-                  onValueChange={(selected) => setEditor({ ...applyEditor, paymentKey: selected })}
-                  options={availablePayments.map((item) => ({
-                    value: paymentKey(item),
-                    label: `${billingMethod[item.method]} · ${billingDateLabel(item.recorded_at)} · ${item.reference ?? item.payment_id.slice(0, 8)}`,
-                  }))}
-                />
-              </div>
-              {payments.data && !locked && (
-                <PageButtons
-                  offset={paymentOffset}
-                  next={payments.data.next}
-                  onPage={changePaymentPage}
-                />
-              )}
-              <p className="text-xs text-brand-muted">
-                The selected payment has already been recorded and this action only marks the
-                invoice paid.
-              </p>
-            </div>
-          )}
-          {editor.kind === "void" && (
-            <label className={LABEL}>
-              <span>Reason for voiding</span>
-              <Input
-                required
-                maxLength={240}
-                disabled={locked}
-                value={editor.reason}
-                onChange={(event) => setEditor({ ...editor, reason: event.target.value })}
-              />
-            </label>
-          )}
-          {formError && (
-            <p className="text-xs text-red-700" role="alert">
-              {formError}
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" disabled={locked} onClick={() => start(null)}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={
-                locked ||
-                (editor.kind === "issue" && !currentPlan) ||
-                (editor.kind === "apply" &&
-                  !availablePayments.some((item) => paymentKey(item) === editor.paymentKey))
-              }
-            >
-              {editor.kind === "issue"
-                ? "Issue unpaid invoice"
-                : editor.kind === "apply"
-                  ? "Apply payment"
-                  : "Void invoice"}
-            </Button>
-          </div>
-        </form>
-      )}
-      <div className="space-y-1">
-        <h5 className="text-xs font-semibold text-brand-sub">Invoices</h5>
-        {invoices.isPending && (
-          <p role="status" className="text-xs text-brand-muted">
-            Loading invoices…
-          </p>
-        )}
-        {invoices.isError && (
-          <ErrorCard message={invoices.error.message} onRetry={() => void invoices.refetch()} />
-        )}
-        {invoices.data && (
-          <>
-            {invoices.data.items.length === 0 && (
-              <p className="text-xs text-brand-muted">No invoices on this page.</p>
-            )}
-            <ul className="divide-y divide-brand-faint">
-              {invoices.data.items.map((invoice) => (
-                <li
-                  key={invoice.invoice_id}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <p className="font-medium text-brand-ink">
-                      {invoice.invoice_number} · {STATE_LABELS[invoice.status]}
-                    </p>
-                    <p className="text-brand-muted">
-                      {billingPlan(invoice.plan_id)} · {billingAmount(invoice.amount_minor)} ·{" "}
-                      {billingDateLabel(invoice.issued_at)}
-                    </p>
-                    {invoice.void_reason && (
-                      <p className="break-words text-brand-muted" dir="auto">
-                        {invoice.void_reason}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className={ACTION_CLASS}
-                      onClick={() => setDocument({ kind: "invoice", invoice })}
-                    >
-                      View invoice
-                    </Button>
-                    {invoice.status === "unpaid" && (
-                      <>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className={ACTION_CLASS}
-                          disabled={locked || !!editor || invoices.isError}
-                          onClick={() => start({ kind: "apply", invoice, paymentKey: "" })}
-                        >
-                          Apply payment
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className={ACTION_CLASS}
-                          disabled={locked || !!editor || invoices.isError}
-                          onClick={() => start({ kind: "void", invoice, reason: "" })}
-                        >
-                          Void
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-            <PageButtons
-              offset={invoiceOffset}
-              next={invoices.data.next}
-              onPage={setInvoiceOffset}
-            />
-          </>
-        )}
-      </div>
-      <div className="space-y-1">
-        <h5 className="text-xs font-semibold text-brand-sub">Payment receipts</h5>
-        {payments.isPending && (
-          <p role="status" className="text-xs text-brand-muted">
-            Loading confirmed payments…
-          </p>
-        )}
-        {payments.isError && (
-          <ErrorCard message={payments.error.message} onRetry={() => void payments.refetch()} />
-        )}
-        {payments.data && (
-          <>
-            {payments.data.items.length === 0 && (
-              <p className="text-xs text-brand-muted">No confirmed payments on this page.</p>
-            )}
-            <ul className="divide-y divide-brand-faint">
-              {payments.data.items.map((payment) => (
-                <li
-                  key={paymentKey(payment)}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <p className="font-medium text-brand-ink">
-                      {billingMethod[payment.method]} · {billingAmount(payment.amount_minor)} ·{" "}
-                      {billingDateLabel(payment.recorded_at)}
-                    </p>
-                    <p className="text-brand-muted">
-                      {billingPlan(payment.plan_id)}
-                      {payment.reference && (
-                        <>
-                          {" "}
-                          · <bdi className="break-all">{payment.reference}</bdi>
-                        </>
-                      )}
-                    </p>
-                    {payment.linked_invoice_number && (
-                      <p className="text-brand-muted">Applied to {payment.linked_invoice_number}</p>
-                    )}
-                  </div>
+      )
+    );
+
+  return (
+    <section
+      className="min-w-0 space-y-4 text-sm text-neutral-900 [overflow-wrap:anywhere]"
+      aria-labelledby={titleID}
+    >
+      {view === "payments" ? (
+        <>
+          <h3 id={titleID} className={TITLE}>
+            Payment history
+          </h3>
+          {saveError}
+          <History
+            query={payments}
+            resource="payments"
+            empty={confirmed.length ? null : "No confirmed payments yet."}
+          >
+            <ul className="divide-y divide-neutral-200 border-y border-neutral-200">
+              {confirmed.map((payment) => (
+                <li key={paymentKey(payment)} className={ROW}>
+                  <PaymentInfo payment={payment} />
                   <Button
                     type="button"
                     variant="outline"
-                    className={ACTION_CLASS}
-                    disabled={locked || !!editor || payments.isError}
+                    size="sm"
+                    disabled={blocked || payments.isError}
+                    aria-label={`Receipt for ${payment.reference || payment.payment_id}`}
                     onClick={() => run({ kind: "receipt", payment })}
                   >
-                    Get receipt
+                    <ReceiptText aria-hidden />
+                    {busy &&
+                    attempt?.kind === "receipt" &&
+                    paymentKey(attempt.payment) === paymentKey(payment)
+                      ? "Opening…"
+                      : "Receipt"}
                   </Button>
                 </li>
               ))}
             </ul>
-            {!applyEditor && (
-              <PageButtons
-                offset={paymentOffset}
-                next={payments.data.next}
-                onPage={changePaymentPage}
-              />
+          </History>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 ref={editorHeading} id={titleID} tabIndex={-1} className={TITLE}>
+              {editor?.kind === "issue"
+                ? "Create invoice"
+                : editor
+                  ? SUBMIT[editor.kind]
+                  : "Invoices"}
+            </h3>
+            {!editor && (
+              <Button
+                type="button"
+                className="px-3"
+                disabled={blocked || !plans.length || !invoices.data || invoices.isError}
+                onClick={() => start(NEW_INVOICE)}
+              >
+                <Plus aria-hidden /> Create invoice
+              </Button>
             )}
-          </>
-        )}
-      </div>
-      {document && <AdminProDocument data={document} onClose={() => setDocument(null)} />}
-    </div>
+          </div>
+          {notice && (
+            <p role="status" className={META}>
+              {notice}
+            </p>
+          )}
+          {editor ? (
+            <form onSubmit={submit} className="space-y-4" aria-labelledby={titleID}>
+              {editor.kind === "issue" ? (
+                <>
+                  <p>
+                    Bill to <bdi className="font-medium">{accountName}</bdi>
+                  </p>
+                  <fieldset disabled={blocked} className="min-w-0">
+                    <legend className={LABEL}>Gold plan</legend>
+                    <div className="mt-2 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
+                      {plans.map((plan) => (
+                        <label key={plan.id} className={CHOICE}>
+                          <input
+                            type="radio"
+                            name="invoice-plan"
+                            value={plan.id}
+                            className="size-4 shrink-0 accent-neutral-900"
+                            required
+                            checked={editor.planID === plan.id}
+                            onChange={() => setEditor({ ...editor, planID: plan.id })}
+                          />
+                          <span className="flex flex-1 flex-wrap items-baseline justify-between gap-x-2">
+                            <span>{billingPlan(plan.id)}</span>
+                            <strong className="font-semibold tabular-nums">
+                              {billingAmount(plan.amount_minor)}
+                            </strong>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    {!plans.length && (
+                      <p role="alert" className={META}>
+                        No plans available for this account.
+                      </p>
+                    )}
+                  </fieldset>
+                  <label className={LABEL}>
+                    Due date <span className="font-normal text-neutral-600">(optional)</span>
+                    <Input
+                      className="mt-1.5 min-w-0 max-w-60"
+                      type="date"
+                      disabled={blocked}
+                      min={reportingDay(Date.now())}
+                      max="9999-12-31"
+                      value={editor.dueOn}
+                      onChange={(event) => {
+                        setEditor({ ...editor, dueOn: event.target.value });
+                        setFormError("");
+                      }}
+                    />
+                  </label>
+                  <p className={META}>
+                    This creates an unpaid invoice
+                    {selectedPlan ? ` for ${billingAmount(selectedPlan.amount_minor)}` : ""}. Gold
+                    access stays the same.
+                  </p>
+                  {invoices.isPending && (
+                    <p role="status" className={META}>
+                      Checking invoices…
+                    </p>
+                  )}
+                  {outstanding && (
+                    <p role="status" className="font-medium">
+                      This account already has an unpaid invoice for this plan.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <InvoiceInfo invoice={editor.invoice} />
+                  {editor.kind === "apply" ? (
+                    <>
+                      <fieldset disabled={blocked} className="min-w-0 space-y-2">
+                        <legend className={LABEL}>Matching payments</legend>
+                        <History
+                          query={payments}
+                          resource="payments"
+                          empty={
+                            available.length
+                              ? null
+                              : payments.hasNextPage
+                                ? "No match in the payments loaded so far."
+                                : "No unused payments match this plan and amount."
+                          }
+                        >
+                          <div className="max-h-64 space-y-2 overflow-y-auto">
+                            {available.map((payment) => (
+                              <label key={paymentKey(payment)} className={CHOICE}>
+                                <input
+                                  type="radio"
+                                  name="invoice-payment"
+                                  disabled={payments.isError}
+                                  value={paymentKey(payment)}
+                                  className="size-4 shrink-0 accent-neutral-900"
+                                  required
+                                  checked={editor.paymentKey === paymentKey(payment)}
+                                  onChange={() =>
+                                    setEditor({ ...editor, paymentKey: paymentKey(payment) })
+                                  }
+                                />
+                                <PaymentInfo payment={payment} />
+                              </label>
+                            ))}
+                          </div>
+                        </History>
+                      </fieldset>
+                      {onRecordPayment &&
+                        !available.length &&
+                        !payments.hasNextPage &&
+                        payments.isSuccess &&
+                        !payments.isFetching &&
+                        !stale &&
+                        plans.some(
+                          (plan) =>
+                            plan.id === editor.invoice.plan_id &&
+                            plan.amount_minor === editor.invoice.amount_minor &&
+                            plan.currency === editor.invoice.currency,
+                        ) && (
+                          <div className="flex flex-wrap items-center gap-3">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              disabled={blocked}
+                              onClick={() => {
+                                start(null);
+                                onRecordPayment(editor.invoice.plan_id);
+                              }}
+                            >
+                              Record payment
+                            </Button>
+                            <span className={META}>
+                              After recording, return here to link the payment.
+                            </span>
+                          </div>
+                        )}
+                      <p className={META}>
+                        Linking a recorded payment marks this invoice paid. It won’t charge the
+                        customer or extend Gold again.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <label className={LABEL}>
+                        Reason for voiding
+                        <Input
+                          className="mt-1.5"
+                          required
+                          maxLength={240}
+                          disabled={blocked}
+                          value={editor.reason}
+                          onChange={(event) => {
+                            setEditor({ ...editor, reason: event.target.value });
+                            setFormError("");
+                          }}
+                        />
+                      </label>
+                      <p className={META}>
+                        Voiding is permanent. The invoice will stay in the history with a zero
+                        balance.
+                      </p>
+                    </>
+                  )}
+                </>
+              )}
+              {invoices.error && (
+                <div role="alert">
+                  {invoices.error.message}{" "}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void invoices.refetch()}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              )}
+              {stale && !uncertain && !invoices.error && (
+                <p role="alert">
+                  This invoice is no longer unpaid. Cancel to see the latest details.
+                </p>
+              )}
+              {formError && <p role="alert">{formError}</p>}
+              {saveError}
+              {!uncertain && (
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={locked}
+                    onClick={() => start(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={
+                      blocked ||
+                      !!stale ||
+                      !invoices.data ||
+                      invoices.isError ||
+                      (editor.kind === "issue" && !selectedPlan) ||
+                      (editor.kind === "apply" && (!selectedPayment || payments.isError)) ||
+                      (editor.kind === "void" && !editor.reason.trim())
+                    }
+                  >
+                    {busy ? "Saving…" : SUBMIT[editor.kind]}
+                  </Button>
+                </div>
+              )}
+            </form>
+          ) : (
+            <>
+              {saveError}
+              {!!allInvoices.length && (
+                <div
+                  role="group"
+                  aria-label="Filter invoices by status"
+                  className="flex flex-wrap gap-1"
+                >
+                  {(Object.keys(STATE_LABELS) as (keyof typeof STATE_LABELS)[]).map((status) => (
+                    <Button
+                      key={status}
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="px-2.5 text-[13px] text-neutral-600 aria-pressed:bg-neutral-100 aria-pressed:text-neutral-900"
+                      aria-pressed={filter === status}
+                      onClick={() => setFilter(status)}
+                    >
+                      {STATE_LABELS[status]}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <History
+                query={invoices}
+                resource="invoices"
+                empty={
+                  visible.length
+                    ? null
+                    : !allInvoices.length
+                      ? "No invoices yet."
+                      : invoices.hasNextPage
+                        ? "No match in the invoices loaded so far."
+                        : `No ${filter} invoices.`
+                }
+              >
+                <ul className="divide-y divide-neutral-200 border-y border-neutral-200">
+                  {visible.map((invoice) => (
+                    <li key={invoice.invoice_id} className={ROW}>
+                      <InvoiceInfo invoice={invoice} />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="px-2.5"
+                          aria-label={`View invoice ${invoice.invoice_number}`}
+                          disabled={blocked}
+                          onClick={() => setPreview({ kind: "invoice", invoice })}
+                        >
+                          <FileText aria-hidden /> View
+                        </Button>
+                        {invoice.status === "unpaid" && (
+                          <>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="px-2.5"
+                              disabled={blocked || invoices.isError}
+                              onClick={() => start({ kind: "apply", invoice, paymentKey: "" })}
+                            >
+                              Link payment
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="px-2 text-neutral-600"
+                              disabled={blocked || invoices.isError}
+                              onClick={() => start({ kind: "void", invoice, reason: "" })}
+                            >
+                              Void
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </History>
+            </>
+          )}
+        </>
+      )}
+      {preview && <AdminProDocument data={preview} onClose={() => setPreview(null)} />}
+    </section>
   );
 }

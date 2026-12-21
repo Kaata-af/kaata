@@ -1,68 +1,150 @@
-.kaata-pro-document {
-  color: #18241d;
+.ka-admin .kb-body section > dialog.kaata-document-preview,
+.kaata-document-preview {
+  width: min(40rem, 100% - 1.5rem);
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: #171717;
   background: white;
-  border: 1px solid #dae3db;
-  border-radius: 12px;
-  padding: clamp(1rem, 4vw, 1.75rem);
+  border: 1px solid #e5e5e5;
+  border-radius: 0.875rem;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.12);
+}
+
+.kaata-document-preview::backdrop {
+  background: rgb(0 0 0 / 0.3);
+}
+
+.kaata-document-toolbar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 0.75rem 0.75rem 1.25rem;
+  border-bottom: 1px solid #e5e5e5;
+  background: white;
+}
+
+.kaata-pro-document {
+  padding: clamp(1rem, 5vw, 2.5rem);
+  color: #171717;
+  background: white;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.kaata-pro-document header {
+
+.kaata-pro-document header,
+.kaata-pro-document header strong,
+.kaata-pro-document-total {
   display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.kaata-pro-document header {
   justify-content: space-between;
-  gap: 1rem;
-  font-size: 0.8rem;
 }
+
 .kaata-pro-document header strong {
-  font-size: 1.5rem;
+  font-size: 1.375rem;
+  letter-spacing: -0.05em;
 }
+
 .kaata-pro-document-state {
-  display: inline-block;
-  border: 1px solid #dae3db;
-  border-radius: 0.4rem;
+  border: 1px solid #d4d4d4;
+  border-radius: 0.375rem;
   padding: 0.2rem 0.6rem;
-  font-weight: 600;
+  font-size: 0.8125rem;
+  font-weight: 500;
 }
+
 .kaata-pro-document h2 {
-  margin-top: 1.3rem;
-  font-size: 1.15rem;
+  margin: 1.75rem 0 0.25rem;
+  font-size: 1.375rem;
+  letter-spacing: -0.03em;
   font-weight: 600;
+  line-height: 1.3;
 }
+
 .kaata-pro-document-number {
-  color: #43564a;
-  font-size: 0.9rem;
-  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, monospace;
+  font-size: 0.8125rem;
+  color: #525252;
 }
+
 .kaata-pro-document dl {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-  gap: 0.8rem;
-  margin: 1.25rem 0;
-  font-size: 0.85rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 1rem;
+  margin: 1.75rem 0;
 }
-.kaata-pro-document dt {
-  font-weight: 600;
+
+.kaata-pro-document dl > div:first-child {
+  grid-column: 1 / -1;
 }
+
+.kaata-pro-document dt,
+.kaata-pro-document th,
+.kaata-pro-document footer {
+  color: #525252;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
 .kaata-pro-document table {
   width: 100%;
-  font-size: 0.85rem;
 }
+
 .kaata-pro-document :is(td, th) {
-  padding: 0.55rem 0;
-  border-bottom: 1px solid #dae3db;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid #e5e5e5;
   text-align: start;
 }
+
 .kaata-pro-document :is(td, th):last-child {
+  padding-inline-start: 0.75rem;
   text-align: end;
   white-space: nowrap;
 }
+
 .kaata-pro-document-total {
-  margin-top: 0.75rem;
-  text-align: end;
-  font-size: 0.85rem;
+  margin-top: 1rem;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  column-gap: 1rem;
 }
+
 .kaata-pro-document-total strong {
-  margin-inline-start: 0.5rem;
+  font-size: 1.25rem;
+  letter-spacing: -0.025em;
+  font-weight: 600;
 }
+
+.kaata-pro-document footer {
+  margin-top: 2rem;
+  font-weight: 400;
+}
+
+@media screen and (max-width: 26rem) {
+  .kaata-document-toolbar {
+    padding: 0.625rem;
+    justify-content: space-between;
+  }
+
+  .kaata-document-toolbar h4 {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+
 .kaata-pro-print {
   display: none;
 }

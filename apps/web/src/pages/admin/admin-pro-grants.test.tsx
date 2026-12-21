@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AdminProGrants, grantChangeNotice } from "./AdminProGrants";
-import type { AdminProStatus } from "./admin-pro";
+import { AdminProGrants, grantChangeNotice, grantEffect } from "./AdminProGrants";
+import { AdminProPayments } from "./AdminProPayments";
+import { adminProKey, type AdminProStatus } from "./admin-pro";
 import {
   AdminProGrantError,
   changeAdminProGrant,
@@ -144,6 +145,16 @@ test("outdated access and operator authentication failures remain distinct", asy
   await assert.rejects(() => changeAdminProGrant(TOKEN, ACCOUNT, grantAction), AuthError);
 });
 
+test("a grant review explains overlapping paid time and whether revoking returns to free", () => {
+  assert.match(grantEffect(grantAction, PAID), /already covers this period/);
+  assert.match(
+    grantEffect(revokeAction, PAID, Date.parse(GRANTED)),
+    /Dec 8, 2026, 17:00 Kabul time/,
+  );
+  assert.match(grantEffect(revokeAction, PAID, Date.parse(PAID)), /free plan/);
+  assert.match(grantEffect(revokeAction, null), /free plan/);
+});
+
 test("admin shows paid time separately and offers grant or revoke according to the current grant", () => {
   const status: AdminProStatus = {
     account_id: ACCOUNT,
@@ -158,26 +169,33 @@ test("admin shows paid time separately and offers grant or revoke according to t
     grant_history: [grant],
   };
   const client = new QueryClient();
-  const render = (data: AdminProStatus) =>
-    renderToStaticMarkup(
+  const render = (data: AdminProStatus, accountPage = false) => {
+    client.setQueryData(adminProKey(TOKEN, ACCOUNT), data);
+    return renderToStaticMarkup(
       <QueryClientProvider client={client}>
         <AdminTokenContext.Provider value={TOKEN}>
-          <AdminProGrants accountID={ACCOUNT} accountName="Customer" status={data} />
+          {accountPage ? (
+            <AdminProPayments accountID={ACCOUNT} accountName="Customer" initialAction="grant" />
+          ) : (
+            <AdminProGrants accountID={ACCOUNT} accountName="Customer" status={data} />
+          )}
         </AdminTokenContext.Provider>
       </QueryClientProvider>,
     );
-  const active = render(status);
+  };
+  const active = render(status, true);
   assert.match(active, /Paid through/);
   assert.match(active, /Dec 8, 2026, 17:00 Kabul time/);
   assert.match(active, /Through Dec 7, 2026, 23:59 Kabul time/);
   assert.match(active, /Revoke manual grant/);
-  assert.doesNotMatch(active, /Grant Gold until/);
-  const history = render({ ...status, manual_grant: null, grant_history: [revoked] });
-  assert.match(history, /Grant Gold until/);
+  assert.doesNotMatch(active, /Grant Gold/);
+  const past = { ...status, manual_grant: null, grant_history: [revoked] };
+  const history = render(past);
+  assert.match(history, /Grant Gold/);
   assert.match(history, /No active grant/);
   assert.match(history, /Complimentary access history/);
   assert.match(history, /Trial ended/);
-  assert.match(history, /Dec 8, 2026, 17:00 Kabul time/);
+  assert.match(render(past, true), /Dec 8, 2026, 17:00 Kabul time/);
   assert.doesNotMatch(history, /Revoke manual grant/);
   client.clear();
 });

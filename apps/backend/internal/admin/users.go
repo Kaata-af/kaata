@@ -95,8 +95,11 @@ type UserRow struct {
 	// metrics leave out (all of them when Excluded; otherwise devices
 	// excluded by hand, or also linked to an operator or excluded account).
 	ExcludedInstalls int `json:"excluded_installs"`
-	hasAccountName   bool
-	hasAccountPhone  bool
+	// Disabled accounts and pending deletions remain in reporting, but Gold
+	// operations require an active account.
+	BillingUnavailable bool `json:"billing_unavailable,omitempty"`
+	hasAccountName     bool
+	hasAccountPhone    bool
 }
 
 // InstallRow is a device with no known account binding. We have
@@ -219,7 +222,8 @@ func (s *Service) GetUsers(ctx context.Context) (UsersResult, error) {
 		)
 		SELECT a.id::text, COALESCE(NULLIF(a.display_name, ''), a.name, ''), a.email, COALESCE(a.locale, ''),
 		       a.created_at, a.last_login_at, als.last_seen, web.last_web_active, als.last_mobile_seen,
-		       NULLIF(a.display_name, '') IS NOT NULL, NULLIF(a.phone_e164, '') IS NOT NULL
+		       NULLIF(a.display_name, '') IS NOT NULL, NULLIF(a.phone_e164, '') IS NOT NULL,
+		       (a.disabled_at IS NOT NULL OR a.pending_delete_at IS NOT NULL) AS billing_unavailable
 		FROM accounts a
 		LEFT JOIN account_last_seen als ON als.resolved_account_id = a.id
 		LEFT JOIN account_last_web web ON web.resolved_account_id = a.id
@@ -234,7 +238,7 @@ func (s *Service) GetUsers(ctx context.Context) (UsersResult, error) {
 		var created, lastLogin time.Time
 		var lastSeen, lastWebActive, lastMobileSeen *time.Time
 		if err := rows.Scan(&u.AccountID, &u.Name, &u.Email, &u.Locale, &created, &lastLogin, &lastSeen, &lastWebActive, &lastMobileSeen,
-			&u.hasAccountName, &u.hasAccountPhone); err != nil {
+			&u.hasAccountName, &u.hasAccountPhone, &u.BillingUnavailable); err != nil {
 			rows.Close()
 			return out, err
 		}

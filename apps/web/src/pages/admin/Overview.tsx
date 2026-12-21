@@ -2,6 +2,7 @@
 import { format, parseISO } from "date-fns";
 import { useQueryClient } from "@tanstack/react-query";
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { SelectField } from "../../components/ui/select-field";
 import { comparisonSelection } from "./DayComparison";
 import {
   dayComparisonQuery,
@@ -53,19 +54,25 @@ export function Overview() {
   );
   return (
     <div className="min-w-0 max-w-full">
-      <h1 className="text-2xl font-semibold tracking-tight text-brand-ink sm:text-[28px]">
-        Overview
-      </h1>
-      <nav
-        className="mb-5 mt-4 grid grid-cols-3 gap-1 rounded-lg bg-neutral-100 p-1 sm:mb-6 sm:flex sm:gap-6 sm:rounded-none sm:border-b sm:bg-transparent sm:p-0"
-        aria-label="Overview reports"
-      >
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-2 sm:mb-0">
+        <h1>Overview</h1>
+        <SelectField
+          className="h-10 w-36 sm:hidden"
+          aria-label="Report"
+          value={report}
+          options={reports.map(([id, label]) => ({ value: id, label }))}
+          onValueChange={(next) => {
+            window.location.hash = next === "activity" ? "overview" : "overview?report=" + next;
+          }}
+        />
+      </div>
+      <nav className="mb-6 mt-4 hidden gap-6 border-b sm:flex" aria-label="Overview reports">
         {reports.map(([id, label]) => (
           <a
             key={id}
             href={id === "activity" ? "#overview" : `#overview?report=${id}`}
             aria-current={id === report ? "page" : undefined}
-            className={`flex min-h-10 items-center justify-center rounded-md text-[13px] font-medium transition-colors focus-visible:outline-neutral-600 sm:-mb-px sm:rounded-none sm:border-b-2 sm:px-1 ${id === report ? "border-neutral-900 bg-white text-neutral-900 shadow-sm sm:bg-transparent sm:shadow-none" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
+            className={`-mb-px flex min-h-10 items-center border-b-2 px-1 text-[13px] font-medium transition-colors focus-visible:outline-neutral-600 ${id === report ? "border-neutral-900 text-neutral-900" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
           >
             {label}
           </a>
@@ -322,16 +329,18 @@ const ActivityChart = memo(function ActivityChart(
           showAnimation={false}
         />
       )}
-      <p className="mt-3 text-xs leading-relaxed text-brand-sub">
-        Today is still in progress. Each install counts once per day, even if it checks in multiple
-        times.
+      <details className="mt-4 text-xs leading-relaxed text-brand-sub">
+        <summary className="cursor-pointer py-1">
+          Today is still in progress. How are installs counted?
+        </summary>
+        Each install counts once per day, even if it checks in multiple times.
         {showRecognizedDevices
           ? " First recognized devices count once, on the Kabul date their earliest identified setup reached the server."
           : " App setups include reinstalls and resets."}
         {s.activity_timezone_since
           ? ` Activity and app setups before ${s.activity_timezone_since} keep their UTC dates. Later dates use Kabul.`
           : " Earlier activity and app setup history may use UTC dates."}
-      </p>
+      </details>
     </div>
   );
 });

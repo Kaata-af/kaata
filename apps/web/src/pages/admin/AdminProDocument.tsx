@@ -1,21 +1,18 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Printer, X } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { BrandLogo } from "../../components/BrandLogo";
 import { Button } from "../../components/ui/button";
 import type { WebProPlan } from "../../lib/web-pro";
 import type { AdminProPayment } from "./admin-pro";
 import type { BillingDocument } from "./admin-pro-invoices";
+import { fmtDateTimeParts } from "./dates";
 import "./AdminProDocument.css";
 
-const dateFormat = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "Asia/Kabul",
-});
 const amountFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
 export function billingDateLabel(date: string) {
-  return dateFormat.format(new Date(date));
+  return fmtDateTimeParts(date).date;
 }
 
 export function billingAmount(amount: number) {
@@ -58,13 +55,11 @@ function DocumentPaper({ data }: { data: BillingDocument }) {
       aria-label={`${invoice ? "Invoice" : "Receipt"} ${number}`}
     >
       <header>
-        <div>
-          <strong>Kaata</strong>
-          <p>kaata.af · hello@kaata.af</p>
-        </div>
-        <div>
-          <span className="kaata-pro-document-state">{status}</span>
-        </div>
+        <strong>
+          <BrandLogo className="size-7" />
+          kaata.
+        </strong>
+        <span className="kaata-pro-document-state">{status}</span>
       </header>
       <h2>{invoice ? "Kaata Gold invoice" : "Kaata Gold payment receipt"}</h2>
       <p className="kaata-pro-document-number">{number}</p>
@@ -115,6 +110,7 @@ function DocumentPaper({ data }: { data: BillingDocument }) {
         {status === "Paid" ? "Amount paid" : "Amount due"}{" "}
         <strong>{billingAmount(status === "Void" ? 0 : line.amount_minor)}</strong>
       </p>
+      <footer>kaata.af · hello@kaata.af</footer>
     </article>
   );
 }
@@ -129,12 +125,18 @@ export function AdminProDocument({
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const [printing, setPrinting] = useState(false);
+  const beforePrint = useCallback(() => flushSync(() => setPrinting(true)), []);
   useEffect(() => {
     dialog.current?.showModal();
+    // Cover the browser's Print command too. Only the document belongs on paper.
     const afterPrint = () => setPrinting(false);
+    window.addEventListener("beforeprint", beforePrint);
     window.addEventListener("afterprint", afterPrint);
-    return () => window.removeEventListener("afterprint", afterPrint);
-  }, []);
+    return () => {
+      window.removeEventListener("beforeprint", beforePrint);
+      window.removeEventListener("afterprint", afterPrint);
+    };
+  }, [beforePrint]);
 
   return (
     <>
@@ -142,32 +144,37 @@ export function AdminProDocument({
         ref={dialog}
         aria-labelledby={heading}
         onClose={onClose}
-        className="max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-[600px] overflow-auto rounded-xl border border-brand-border bg-white p-4 shadow-xl backdrop:bg-black/30 sm:p-6"
+        className="kaata-document-preview"
       >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h4 className="text-sm font-semibold text-brand-ink" id={heading}>
+        <div className="kaata-document-toolbar">
+          <h4 className="mr-auto text-sm font-semibold" id={heading}>
             {data.kind === "invoice" ? "Invoice preview" : "Receipt preview"}
           </h4>
-          <Button type="button" variant="outline" onClick={() => dialog.current?.close()}>
-            Close
-          </Button>
-        </div>
-        <DocumentPaper data={data} />
-        <div className="mt-4 flex justify-end">
           <Button
             type="button"
+            className="px-3 text-[13px]"
             onClick={() => {
-              flushSync(() => setPrinting(true));
+              beforePrint();
               window.print();
             }}
           >
-            Print / save PDF
+            <Printer aria-hidden /> Print / save PDF
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            aria-label="Close preview"
+            onClick={() => dialog.current?.close()}
+          >
+            <X aria-hidden />
           </Button>
         </div>
+        <DocumentPaper data={data} />
       </dialog>
       {printing &&
         createPortal(
-          <div className="kaata-pro-print">
+          <div className="kaata-pro-print" dir="ltr" lang="en">
             <DocumentPaper data={data} />
           </div>,
           document.body,

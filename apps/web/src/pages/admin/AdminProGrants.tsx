@@ -1,9 +1,9 @@
-import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { CircleMinus, Plus } from "lucide-react";
+import { useId, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { ReviewAccount, useGoldEditor, type GoldEditorProps } from "./AdminGoldEditor";
 import {
-  AdminProGrantError,
   changeAdminProGrant,
   MAX_GRANT_REASON_LENGTH,
   proGrantExpiry,
@@ -11,293 +11,314 @@ import {
   type AdminProGrant,
   type AdminProGrantAction,
 } from "./admin-pro-grants";
-import { adminProKey, type AdminProStatus } from "./admin-pro";
-import { useAdminToken } from "./api";
 import { fmtDateTime, reportingDay } from "./dates";
 
-const LABEL = "block min-w-0 space-y-1.5 text-xs font-medium text-brand-ink";
 type Draft = { reason: string } & (
   | { kind: "grant"; day: string }
   | { kind: "revoke"; grant: AdminProGrant }
 );
 
-export function AdminProGrants({
-  accountID,
-  accountName,
-  accountContact,
-  status,
-  unavailable = false,
-}: {
-  accountID: string;
-  accountName: string;
-  accountContact?: string;
-  status: AdminProStatus;
-  unavailable?: boolean;
-}) {
-  const token = useAdminToken();
-  const client = useQueryClient();
-  const key = adminProKey(token, accountID);
-  const mutationKey = [...key, "change-grant"];
-  const busy = useIsMutating({ mutationKey, exact: true }) > 0;
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [lastAction, setLastAction] = useState<AdminProGrantAction | null>(null);
-  const [formError, setFormError] = useState("");
-  const dateHint = useId();
-  const formHeadingID = useId();
-  const formHeading = useRef<HTMLHeadingElement>(null);
-  const save = useMutation({
-    mutationKey,
-    mutationFn: (action: AdminProGrantAction) => changeAdminProGrant(token, accountID, action),
-    retry: false,
-    onSuccess: () => {
-      setDraft(null);
-      setLastAction(null);
-    },
-    onSettled: () => client.invalidateQueries({ queryKey: key, exact: true }),
-  });
-  const editing = !!draft;
-  useEffect(() => {
-    if (editing) formHeading.current?.focus({ preventScroll: true });
-  }, [editing]);
+function newDraft(active: AdminProGrant | null): Draft {
+  return active
+    ? { kind: "revoke", grant: active, reason: "" }
+    : { kind: "grant", day: "", reason: "" };
+}
 
+function grantHeading(draft: Draft | null, reviewing: boolean) {
+  if (!draft) return "Complimentary access";
+  if (draft.kind === "revoke") return reviewing ? "Review revocation" : "Revoke complimentary Gold";
+  return reviewing ? "Review Gold grant" : "Grant complimentary Gold";
+}
+
+function grantHint(available: boolean, active: AdminProGrant | null, draft: Draft | null) {
+  if (!available) return "Complimentary access is unavailable on this server.";
+  if (active) return "Revoking this grant leaves paid Gold access unchanged.";
+  return draft
+    ? "Set an end date for Gold access without a payment."
+    : "No active grant. Give Gold for a fixed period without a payment.";
+}
+
+export function grantEffect(review: AdminProGrantAction, paid: string | null, now = Date.now()) {
+  if (review.kind === "revoke") {
+    return paid && Date.parse(paid) > now
+      ? `Complimentary access ends now. Paid Gold continues through ${fmtDateTime(paid)} Kabul time.`
+      : "Gold ends immediately and this account returns to the free plan.";
+  }
+  return paid && Date.parse(paid) >= Date.parse(review.expires_at)
+    ? "Paid Gold already covers this period. This grant won’t extend access."
+    : "The grant starts immediately and leaves any paid time unchanged.";
+}
+
+export function AdminProGrants(props: GoldEditorProps) {
+  const { status, disabled, openEditor } = props;
   const active = status.manual_grant;
-  // A successful retry can refer to a grant that was revoked or replaced.
-  // Wait for the account refresh, then describe the current grant.
+  const id = useId();
+  const [draft, setDraft] = useState<Draft | null>(
+    openEditor && !disabled && status.grants_available ? newDraft(active) : null,
+  );
+  const [review, setReview] = useState<AdminProGrantAction | null>(null);
+  const [error, setError] = useState("");
+  const { save, heading, busy, blocked, uncertain, conflict, confirm } = useGoldEditor(
+    props,
+    "change-grant",
+    changeAdminProGrant,
+    !!draft,
+    review,
+    () => {
+      setDraft(null);
+      setReview(null);
+    },
+  );
+
+  // A retry may confirm an older operation. Only describe the refreshed account.
   const notice =
-    !unavailable && save.isSuccess
+    !disabled && save.isSuccess
       ? grantChangeNotice(save.variables.kind, save.data.grant.id, active)
       : "";
-  const conflict = save.error instanceof AdminProGrantError && save.error.kind === "conflict";
-  const unconfirmed = save.error instanceof AdminProGrantError && save.error.kind === "unconfirmed";
   const stale =
-    draft?.kind === "grant" ? !!active : draft?.kind === "revoke" && active?.id !== draft.grant.id;
+    !uncertain &&
+    (!status.grants_available ||
+      (draft?.kind === "grant"
+        ? !!active
+        : draft?.kind === "revoke" && active?.id !== draft.grant.id));
+  const revoke = draft?.kind === "revoke";
+  const endDate =
+    draft?.kind === "revoke"
+      ? draft.grant.expires_at
+      : review?.kind === "grant"
+        ? review.expires_at
+        : "";
 
-  function begin() {
-    save.reset();
-    setFormError("");
-    setDraft(
-      active
-        ? { kind: "revoke", grant: active, reason: "" }
-        : { kind: "grant", day: "", reason: "" },
-    );
+  function update(next: Draft | null) {
+    if (!save.isIdle) save.reset();
+    setError("");
+    setReview(null);
+    setDraft(next);
   }
 
-  function cancel() {
-    save.reset();
-    setDraft(null);
-    setLastAction(null);
-    setFormError("");
-  }
-
-  function submit(event: FormEvent<HTMLFormElement>) {
+  function reviewGrant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft || busy || client.isMutating({ mutationKey, exact: true })) return;
-    if (unconfirmed) {
-      if (lastAction) save.mutate(lastAction);
-      return;
-    }
-    if (unavailable || stale || conflict) return;
+    if (!draft || review || blocked || stale) return;
     const reason = proGrantReason(draft.reason);
     if (!reason) {
-      setFormError(`Enter a reason of up to ${MAX_GRANT_REASON_LENGTH} characters.`);
+      setError(`Enter a reason of up to ${MAX_GRANT_REASON_LENGTH} characters.`);
       return;
     }
     const operation_id = crypto.randomUUID();
-    let action: AdminProGrantAction;
     if (draft.kind === "grant") {
       const expires_at = proGrantExpiry(draft.day);
       if (!expires_at) {
-        setFormError("Choose a valid date whose Kabul end time is still in the future.");
+        setError("Choose a date that ends in the future in Kabul.");
         return;
       }
-      action = { kind: "grant", operation_id, reason, expires_at };
+      setReview({ kind: "grant", operation_id, reason, expires_at });
     } else {
-      action = { kind: "revoke", operation_id, reason, grant_id: draft.grant.id };
+      setReview({ kind: "revoke", operation_id, reason, grant_id: draft.grant.id });
     }
-    setFormError("");
-    setLastAction(action);
-    save.mutate(action);
+    setError("");
   }
 
-  const confirmLabel = draft?.kind === "revoke" ? "Revoke manual grant" : "Grant Gold";
+  function confirmGrant() {
+    if (!review || stale) return;
+    if (!uncertain && review.kind === "grant" && Date.parse(review.expires_at) <= Date.now()) {
+      setError("This date has passed. Go back and choose a new end date.");
+      return;
+    }
+    confirm();
+  }
 
   return (
-    <section
-      aria-label="Gold access"
-      className="min-w-0 space-y-3 border-t border-brand-faint pt-3"
-    >
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <dl className="grid min-w-0 flex-1 gap-x-6 gap-y-2 text-xs leading-5 sm:grid-cols-2">
-          <div className="min-w-0">
-            <dt className="font-semibold text-brand-sub">Paid through</dt>
-            <dd className="text-brand-muted">
-              {status.paid_expires_at
-                ? `${fmtDateTime(status.paid_expires_at)} Kabul time`
-                : "No paid term"}
-            </dd>
-          </div>
-          <div className="min-w-0">
-            <dt className="font-semibold text-brand-sub">
-              {unavailable ? "Last known complimentary access" : "Complimentary access"}
-            </dt>
-            <dd className="text-brand-muted">
-              {active ? `Through ${fmtDateTime(active.expires_at)} Kabul time` : "No active grant"}
-            </dd>
-            {active && (
-              <dd className="break-words text-brand-ink">
-                <bdi>{active.reason}</bdi>
-              </dd>
-            )}
-          </div>
-        </dl>
-        {!draft && (
+    <section aria-labelledby={id} className="min-w-0 space-y-4 text-sm text-brand-ink">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-60">
+          <h3
+            id={id}
+            ref={heading}
+            tabIndex={-1}
+            className="text-base font-semibold tracking-tight outline-none"
+          >
+            {grantHeading(draft, !!review)}
+          </h3>
+          {!review && (
+            <p className="mt-1 text-brand-sub">
+              {grantHint(status.grants_available, active, draft)}
+            </p>
+          )}
+        </div>
+        {!draft && status.grants_available && (
           <Button
             type="button"
-            variant="outline"
-            size="sm"
-            disabled={busy || unavailable}
-            onClick={begin}
+            variant={active ? "outline" : "default"}
+            disabled={blocked}
+            onClick={() => update(newDraft(active))}
           >
-            {active ? "Revoke manual grant" : "Grant Gold until…"}
+            {active ? (
+              <>
+                <CircleMinus aria-hidden />
+                Revoke manual grant
+              </>
+            ) : (
+              <>
+                <Plus aria-hidden />
+                Grant Gold
+              </>
+            )}
           </Button>
         )}
       </div>
       {notice && (
-        <p role="status" className="text-xs leading-5 text-brand-sub">
+        <p role="status" className="rounded-lg bg-neutral-100 p-3">
           {notice}
         </p>
       )}
       {draft && (
-        <form
-          aria-labelledby={formHeadingID}
-          className="min-w-0 space-y-3 rounded-lg border border-brand-border bg-brand-ivory p-3"
-          onSubmit={submit}
-        >
-          <h5
-            id={formHeadingID}
-            ref={formHeading}
-            tabIndex={-1}
-            className="text-sm font-semibold text-brand-ink outline-none"
-          >
-            {draft.kind === "revoke" ? "Revoke complimentary Gold" : "Grant complimentary Gold"}
-          </h5>
-          <p className="break-words text-xs leading-5 text-brand-sub">
-            {draft.kind === "revoke" ? "Revoke access for " : "Grant access to "}
-            <bdi className="font-medium">{accountName}</bdi>
-            {accountContact && accountContact !== accountName && (
-              <>
-                {" "}
-                (<bdi>{accountContact}</bdi>)
-              </>
-            )}
-            .{" "}
-            {draft.kind === "revoke"
-              ? "Any paid Gold time stays active through its paid expiry."
-              : "The grant is recorded in access history."}
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {draft.kind === "grant" && (
-              <label className={LABEL}>
-                <span>Grant through date</span>
+        <form aria-labelledby={id} className="space-y-4" onSubmit={reviewGrant}>
+          {review ? (
+            <>
+              <dl className="grid gap-4 rounded-lg border border-brand-border p-4 sm:grid-cols-2">
+                <ReviewAccount {...props} />
+                <div className="min-w-0 [overflow-wrap:anywhere]">
+                  <dt className="text-brand-sub">
+                    {revoke ? "Reason for revoking" : "Grant reason"}
+                  </dt>
+                  <dd className="mt-1 font-medium">
+                    <bdi>{review.reason}</bdi>
+                  </dd>
+                  <dt className="mt-2 text-brand-sub">
+                    {revoke ? "Original end date" : "Through"}
+                  </dt>
+                  <dd>{fmtDateTime(endDate)} Kabul time</dd>
+                </div>
+              </dl>
+              <p className="text-brand-sub">{grantEffect(review, status.paid_expires_at)}</p>
+            </>
+          ) : (
+            <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+              {draft.kind === "grant" && (
+                <div>
+                  <label htmlFor={`${id}-day`} className="mb-1.5 block font-medium">
+                    Last day of access
+                  </label>
+                  <Input
+                    type="date"
+                    id={`${id}-day`}
+                    required
+                    min={reportingDay(Date.now())}
+                    aria-describedby={`${id}-hint`}
+                    value={draft.day}
+                    className="min-w-0"
+                    disabled={busy || stale}
+                    onChange={(event) => update({ ...draft, day: event.target.value })}
+                  />
+                  <p className="mt-1.5 text-[13px] text-brand-sub" id={`${id}-hint`}>
+                    Access ends at 23:59 Kabul time.
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {[7, 30, 90].map((days) => (
+                      <Button
+                        key={days}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy || stale}
+                        className="px-2.5 shadow-none"
+                        onClick={() =>
+                          update({ ...draft, day: reportingDay(Date.now() + days * 86_400_000) })
+                        }
+                      >
+                        +{days} days
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className={revoke ? "sm:col-span-2" : ""}>
+                <label htmlFor={`${id}-reason`} className="mb-1.5 block font-medium">
+                  {revoke ? "Reason for revoking" : "Grant reason"}
+                </label>
                 <Input
-                  type="date"
+                  id={`${id}-reason`}
                   required
-                  min={unconfirmed ? undefined : reportingDay(Date.now())}
-                  aria-describedby={dateHint}
-                  className="bg-white"
-                  value={draft.day}
-                  disabled={busy || unconfirmed || conflict || stale}
-                  onChange={(event) => {
-                    setDraft({ ...draft, day: event.target.value });
-                    setFormError("");
-                  }}
+                  maxLength={MAX_GRANT_REASON_LENGTH}
+                  autoComplete="off"
+                  dir="auto"
+                  aria-describedby={`${id}-reason-hint`}
+                  placeholder={revoke ? "Trial ended early" : "Customer support extension"}
+                  value={draft.reason}
+                  disabled={busy || stale}
+                  onChange={(event) => update({ ...draft, reason: event.target.value })}
                 />
-                <span id={dateHint} className="block font-normal text-brand-muted">
-                  Through the end of this date in Kabul.
-                </span>
-              </label>
-            )}
-            <label className={`${LABEL} ${draft.kind === "revoke" ? "sm:col-span-2" : ""}`}>
-              <span>Reason</span>
-              <Input
-                required
-                maxLength={MAX_GRANT_REASON_LENGTH}
-                autoComplete="off"
-                className="bg-white"
-                placeholder={
-                  draft.kind === "grant" ? "e.g. Complimentary trial" : "e.g. Trial ended early"
-                }
-                value={draft.reason}
-                disabled={busy || unconfirmed || conflict || stale}
-                onChange={(event) => {
-                  setDraft({ ...draft, reason: event.target.value });
-                  setFormError("");
-                }}
-              />
-            </label>
-          </div>
-          {draft.kind === "revoke" && (
-            <p className="text-xs text-brand-muted">
-              Grant expiry {fmtDateTime(draft.grant.expires_at)} Kabul time
+                <p id={`${id}-reason-hint`} className="mt-1.5 text-[13px] text-brand-sub">
+                  Appears in the access history.
+                </p>
+              </div>
+            </div>
+          )}
+          {stale && !conflict && (
+            <p role="alert">
+              Complimentary access changed. Close this form and check the current grant.
             </p>
           )}
-          {stale && !unconfirmed && !conflict && (
-            <p role="alert" className="text-xs text-amber-800">
-              Complimentary access changed while you were editing. Close this form and check the
-              current access.
-            </p>
-          )}
-          {(formError || save.error) && (
-            <p role="alert" className="text-xs leading-5 text-red-700">
-              {formError || save.error?.message}
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {!unconfirmed && (
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={cancel}>
-                {conflict || stale ? "Close" : "Cancel"}
+          {(error || save.error) && <p role="alert">{error || save.error?.message}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            {!uncertain && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => update(review && !stale && !conflict ? draft : null)}
+              >
+                {conflict || stale ? "Close" : review ? "Back to edit" : "Cancel"}
               </Button>
             )}
-            <Button
-              type="submit"
-              variant={draft.kind === "revoke" ? "destructive" : "default"}
-              size="sm"
-              disabled={busy || (!unconfirmed && (unavailable || conflict || stale))}
-            >
-              {busy ? "Saving…" : unconfirmed ? "Retry same request" : confirmLabel}
-            </Button>
+            {review ? (
+              <Button type="button" disabled={blocked || stale} onClick={confirmGrant}>
+                {busy
+                  ? "Saving…"
+                  : uncertain
+                    ? "Retry same request"
+                    : revoke
+                      ? "Revoke manual grant"
+                      : "Grant Gold"}
+              </Button>
+            ) : (
+              <Button type="submit" disabled={blocked || stale}>
+                {revoke ? "Review revocation" : "Review grant"}
+              </Button>
+            )}
           </div>
         </form>
       )}
-      {status.grant_history.length > 0 && (
-        <details className="min-w-0 text-xs leading-5">
-          <summary className="cursor-pointer font-semibold text-brand-sub">
+      {!!status.grant_history.length && (
+        <div className="min-w-0 pt-2">
+          <h4 className="mb-3 text-base font-semibold tracking-tight">
             Complimentary access history
-          </summary>
-          <ul className="mt-1 divide-y divide-brand-faint">
+          </h4>
+          <ul className="divide-y divide-brand-border border-y border-brand-border">
             {status.grant_history.map((grant) => (
-              <li key={grant.id} className="min-w-0 space-y-1 py-2">
-                <p className="break-words text-brand-ink">
-                  <span className="font-medium">
-                    {grant.revoked_at ? "Revoked" : active?.id === grant.id ? "Active" : "Expired"}
-                  </span>
-                  {" · "}
-                  <bdi>{grant.reason}</bdi>
-                </p>
-                <p className="text-brand-muted">
-                  Granted {fmtDateTime(grant.granted_at)} · Through {fmtDateTime(grant.expires_at)}{" "}
-                  Kabul time
-                </p>
-                {grant.revoked_at && (
-                  <p className="break-words text-brand-muted">
-                    Revoked {fmtDateTime(grant.revoked_at)} Kabul time ·{" "}
-                    <bdi>{grant.revoke_reason}</bdi>
+              <li key={grant.id} className="grid min-w-0 gap-1 py-4 sm:grid-cols-[6rem_1fr]">
+                <span className="font-medium">
+                  {grant.revoked_at ? "Revoked" : active?.id === grant.id ? "Active" : "Expired"}
+                </span>
+                <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+                  <p>
+                    <bdi>{grant.reason}</bdi>
                   </p>
-                )}
+                  <p className="text-[13px] text-brand-sub">
+                    Granted {fmtDateTime(grant.granted_at)} · Through{" "}
+                    {fmtDateTime(grant.expires_at)} Kabul time
+                  </p>
+                  {grant.revoked_at && (
+                    <p className="text-[13px] text-brand-sub">
+                      Revoked {fmtDateTime(grant.revoked_at)} Kabul time ·{" "}
+                      <bdi>{grant.revoke_reason}</bdi>
+                    </p>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
-        </details>
+        </div>
       )}
     </section>
   );
@@ -311,9 +332,9 @@ export function grantChangeNotice(
   if (active && active.id !== grantID) return "A different complimentary grant is now active.";
   if (kind === "revoke")
     return active
-      ? "This grant still appears active. Refresh the account."
+      ? "This grant still appears active. Reload the account."
       : "Complimentary access revoked.";
   return active
     ? `Complimentary Gold is active through ${fmtDateTime(active.expires_at)} Kabul time.`
-    : "This grant is no longer active. Choose “Grant Gold until…” to restore complimentary access.";
+    : "This grant is no longer active. Choose “Grant Gold” to restore complimentary access.";
 }
