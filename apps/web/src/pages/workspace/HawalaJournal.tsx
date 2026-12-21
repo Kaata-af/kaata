@@ -32,7 +32,7 @@ type Props = {
   canWrite: boolean;
   refreshVersion: number;
   onDenied: () => void;
-  onSettled: (saved: boolean) => void;
+  onSettled: () => Promise<void>;
 };
 
 export function HawalaJournal({
@@ -253,12 +253,13 @@ export function HawalaJournal({
           initialRoute={dialog === "new" ? routeForDraft(rows, route, direction) : undefined}
           canWrite={writable}
           onClose={() => setDialog(null)}
+          onRefreshAccounts={onSettled}
           onSettled={(record) => {
             if (record) {
               mergeLatest(record);
               setDialog(record.id);
             }
-            onSettled(!!record);
+            void onSettled();
             reload();
           }}
           onDenied={denied}

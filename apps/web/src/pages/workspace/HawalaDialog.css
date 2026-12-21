@@ -254,9 +254,38 @@
 }
 
 .hawala-party legend {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   font-weight: 650;
   font-size: 14px;
   margin-block-end: 11px;
+}
+
+.hawala-add-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 4px 8px;
+  margin-block: -6px;
+  margin-inline-end: -8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #404040;
+}
+
+.hawala-add-account svg {
+  width: 15px;
+  height: 15px;
+}
+
+.hawala-add-account:hover {
+  background: #f5f5f5;
+  color: #171717;
 }
 
 .hawala-dialog .hawala-selected {

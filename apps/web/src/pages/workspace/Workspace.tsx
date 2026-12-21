@@ -748,10 +748,10 @@ export default function LedgerWorkspace({
               online={online}
               onDenied={onTransactionDenied}
               refreshVersion={sharedRefreshVersion}
-              onSettled={() => {
+              onSettled={async () => {
                 const awaitingConfirmation = hasPendingWebWrite();
                 setPending(awaitingConfirmation);
-                if (!awaitingConfirmation) void refreshCurrentLedger();
+                if (!awaitingConfirmation) await refreshCurrentLedger();
               }}
             />
           ) : activeSection === "transactions" && selectedVault ? (

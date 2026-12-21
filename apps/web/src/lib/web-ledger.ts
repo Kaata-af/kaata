@@ -934,15 +934,39 @@ async function serialized<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
-export function retryPendingWebWrite(): Promise<string | null> {
+// Notes and edits also return the relationship ID. An inline customer retry
+// must never submit one of those writes if another tab replaced the batch.
+function pendingPersonCreation(pending: PendingWrite): string | null {
+  const event = pending.events?.[0];
+  if (
+    !event ||
+    pending.events.length !== 1 ||
+    event.event_type !== "person_added" ||
+    !event.event_sig_b64 ||
+    event.actor_account_id !== pending.accountID ||
+    event.hlc?.device_id !== pending.installID ||
+    !event.relationship_id ||
+    event.relationship_id !== pending.result
+  )
+    return null;
+  return event.relationship_id;
+}
+
+export function retryPendingWebWrite(expectedPersonID?: string): Promise<string | null> {
   const session = currentSession();
   return serialized(async () => {
     assertSession(session);
     const pending = readPending(session);
     if (!pending) return null;
+    if (expectedPersonID !== undefined && pendingPersonCreation(pending) !== expectedPersonID)
+      throw new WebLedgerError("A different save needs confirmation.", "pending_write");
     await replayPending(session, pending, true);
     return pending.vaultID;
   });
+}
+
+function writeFingerprint(ledger: WebLedger, operation: unknown) {
+  return canonicalWebJSON({ vault: ledger.vault_id, operation });
 }
 
 async function write(
@@ -961,7 +985,7 @@ async function write(
   const session = currentSession();
   return serialized(async () => {
     assertSession(session);
-    const fingerprint = canonicalWebJSON({ vault: ledger.vault_id, operation });
+    const fingerprint = writeFingerprint(ledger, operation);
     const pending = readPending(session);
     if (pending) {
       if (pending.fingerprint !== fingerprint)
@@ -999,11 +1023,30 @@ async function write(
   });
 }
 
-export function createWebPerson(
-  ledger: WebLedger,
-  input: { name: string; phone_e164?: string | null },
-): Promise<string> {
-  return write(ledger, { action: "person-create", ...input }, "person.add", (fresh) => {
+type WebPersonInput = { name: string; phone_e164?: string | null };
+
+function personCreateOperation(input: WebPersonInput) {
+  return { action: "person-create", ...input };
+}
+
+export function pendingWebPersonID(ledger: WebLedger, input: WebPersonInput): string | null {
+  try {
+    const session = getWebSession();
+    const pending = session && readPending(session);
+    if (
+      !pending ||
+      pending.vaultID !== ledger.vault_id ||
+      pending.fingerprint !== writeFingerprint(ledger, personCreateOperation(input))
+    )
+      return null;
+    return pendingPersonCreation(pending);
+  } catch {
+    return null;
+  }
+}
+
+export function createWebPerson(ledger: WebLedger, input: WebPersonInput): Promise<string> {
+  return write(ledger, personCreateOperation(input), "person.add", (fresh) => {
     const person = validatePersonInput(fresh, input.name, input.phone_e164);
     const userID = crypto.randomUUID();
     const relationshipID = crypto.randomUUID();

@@ -433,12 +433,40 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     const savedPending = storage.get("kaata_web_pending_v1");
     assert.ok(savedIdentity);
     assert.ok(savedPending);
+    const pendingID = ledger.people[0].relationship_id;
+    assert.equal(client.pendingWebPersonID(initial, personInput), pendingID);
+    assert.equal(client.pendingWebPersonID(initial, { ...personInput, name: "Other" }), null);
+    assert.equal(client.pendingWebPersonID(initial, { ...personInput, phone_e164: null }), null);
+    assert.equal(
+      client.pendingWebPersonID({ ...initial, vault_id: crypto.randomUUID() }, personInput),
+      null,
+    );
+    await assert.rejects(client.retryPendingWebWrite(crypto.randomUUID()), {
+      code: "pending_write",
+    });
+    assert.equal(personPushCount, 1);
+    assert.equal(storage.get("kaata_web_pending_v1"), savedPending);
+    const batch = JSON.parse(savedPending);
+    for (const override of [
+      { accountID: crypto.randomUUID() },
+      { installID: crypto.randomUUID() },
+      { vaultID: crypto.randomUUID() },
+      { result: crypto.randomUUID() },
+      { events: [{ ...batch.events[0], event_sig_b64: "" }] },
+    ]) {
+      storage.set("kaata_web_pending_v1", JSON.stringify({ ...batch, ...override }));
+      assert.equal(client.pendingWebPersonID(initial, personInput), null);
+    }
+    storage.set("kaata_web_pending_v1", "{");
+    assert.equal(client.pendingWebPersonID(initial, personInput), null);
+    storage.set("kaata_web_pending_v1", savedPending);
     // A fresh page has no in-memory signing key or tab storage. It must use
     // the same saved key and retry the exact committed event IDs.
     tabStorage.clear();
     const reopenedModule = "./web-ledger.ts?reopened";
     client = await import(reopenedModule);
     assert.equal(client.hasPendingWebWrite(), true);
+    assert.equal(client.pendingWebPersonID(initial, personInput), pendingID);
     assert.equal(storage.get("kaata_web_pending_v1"), savedPending);
     await assert.rejects(client.createWebPerson(initial, { name: "Different" }), /previous save/);
     const relationshipID = await client.createWebPerson(initial, personInput);
@@ -446,6 +474,9 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.equal(personPushCount, 2);
     assert.equal(ledger.people.length, 1);
     assert.equal(client.hasPendingWebWrite(), false);
+    assert.equal(client.pendingWebPersonID(initial, personInput), null);
+    assert.equal(await client.retryPendingWebWrite(pendingID), null);
+    assert.equal(personPushCount, 2);
 
     // A rolling renewal during a save keeps this same credential and key.
     renewDuringRead = true;
@@ -557,6 +588,10 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     );
     assert.equal(linked.note, "Call first 💬");
     assert.equal(client.hasPendingWebWrite(), true);
+    // A subsequent batch can have the same result ID as the lost creation.
+    assert.equal(client.pendingWebPersonID(initial, personInput), null);
+    await assert.rejects(client.retryPendingWebWrite(pendingID), { code: "pending_write" });
+    assert.equal(notePushCount, 1);
     await client.updateWebPersonNote(ledger, noteOriginal, "  Call first 💬  ");
     assert.equal(notePushCount, 2);
     assert.equal(client.hasPendingWebWrite(), false);
@@ -947,7 +982,14 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       beforeRevokedRelease,
       "a stale release flag cannot bypass the fresh ledger read",
     );
-    const lifecycleID = await client.createWebPerson(ledger, { name: "Lifecycle test" });
+    losePersonResponse = true;
+    const lifecycleInput = { name: "Lifecycle test" };
+    await assert.rejects(client.createWebPerson(ledger, lifecycleInput), /Cannot reach/);
+    const lifecycleID = client.pendingWebPersonID(ledger, lifecycleInput);
+    assert.ok(lifecycleID);
+    assert.equal(await client.retryPendingWebWrite(lifecycleID), vaultID);
+    assert.equal(client.hasPendingWebWrite(), false);
+    assert.equal(ledger.people.filter((p) => p.name === lifecycleInput.name).length, 1);
     const lifecycle = ledger.people.find((item) => item.relationship_id === lifecycleID)!;
     const lifecycleEntry = {
       amount: "7.13",

@@ -20,6 +20,12 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 
 This release deliberately excludes reminders, contact import, shared-account financial actions/history, member administration, combined credit-alert rule configuration, settlement actions and offline browser editing. People ever linked to a mutual tab are clearly labeled and their incomplete local balances are excluded from totals; their internal team notes and credit settings remain available. Use the phone app for the excluded features. Archived kaatas are view-only for their owner; archived people are hidden. Settled chapters remain visible and immutable.
 
+## Sender and recipient accounts on web
+
+When creating or editing a hawala, select **+ New account** next to **Sender** or **Recipient**. You can start with a walk-in or search under **Saved account** first. Check the name and optional phone number, then choose **Save and select**. The father’s name stays on the hawala. You need permission to add people to this kaata.
+
+The account is saved immediately, even if you cancel the hawala. Each new account starts with **Cash** selected. Choose **Ledger** on either side to post that side to the account when you confirm the hawala. Creating the account alone leaves all balances unchanged.
+
 ## Hawala dates and sharing
 
 Open **Hawala → Hawala settings** to choose Shamsi or Miladi and set your default sharing format. These choices and your business details follow your account for this kaata across web and mobile. New slips use your preferred calendar. You can switch calendars on a hawala without changing the selected day. Earlier records with no calendar use your preference.

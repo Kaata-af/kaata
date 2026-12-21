@@ -27,6 +27,7 @@ import {
   recentCashContacts,
 } from "./HawalaDialog";
 import { HawalaImpacts } from "./HawalaDetails";
+import { hawalaAccountSeed } from "./HawalaAccountDialog";
 
 const row: HawalaRecord = {
   id: crypto.randomUUID(),
@@ -84,6 +85,7 @@ function render(
         initialRoute={{ origin, destination: row.destination }}
         canWrite
         onClose={() => {}}
+        onRefreshAccounts={async () => {}}
         onSettled={() => {}}
       />
     </I18nProvider>,
@@ -128,6 +130,52 @@ const recipientAccount: WebPerson = {
   user_id: crypto.randomUUID(),
   phone_e164: "+93700200200",
 };
+
+test("adding accounts from either party requires both entry and person permissions", () => {
+  const html = render(null);
+  assert.match(html, /aria-label="New account · Sender"/);
+  assert.match(html, /aria-label="New account · Recipient"/);
+  assert.doesNotMatch(render(row), /hawala-add-account/);
+  for (const restricted of [
+    { ...book, permissions: ["entry.create"] },
+    { ...book, permissions: ["person.add"] },
+    { ...book, archived_at_ms: Date.now() },
+  ]) {
+    assert.doesNotMatch(render(null, "", restricted), /hawala-add-account/);
+  }
+});
+
+test("creating a walk-in account keeps private details on the same party and defaults to cash", () => {
+  const party = { ...row.recipient, phone: "۰۷۰۰ ۲۰۰ ۲۰۰" };
+  const seed = hawalaAccountSeed(party);
+  assert.deepEqual(seed, { ...row.recipient, phone: recipientAccount.phone_e164 });
+  assert.deepEqual(hawalaAccountSeed(party, " قمرالله "), seed);
+  assert.deepEqual(chooseHawalaAccount(party, recipientAccount, seed), {
+    ...seed,
+    relationship_id: recipientAccount.relationship_id,
+    settlement: "cash",
+  });
+  const withoutPhone = { ...party, phone: "" };
+  assert.equal(
+    chooseHawalaAccount(withoutPhone, recipientAccount, hawalaAccountSeed(withoutPhone))
+      .father_name,
+    party.father_name,
+  );
+  assert.equal(
+    chooseHawalaAccount(party, { ...recipientAccount, phone_e164: senderAccount.phone_e164 }, seed)
+      .father_name,
+    undefined,
+  );
+  assert.equal(chooseHawalaAccount(party, senderAccount, seed).father_name, undefined);
+  assert.equal(chooseHawalaAccount(party, recipientAccount).father_name, undefined);
+  assert.deepEqual(hawalaAccountSeed(row.sender), { name: "", phone: "" });
+  assert.deepEqual(hawalaAccountSeed(party, "Other"), { name: "Other", phone: "" });
+  assert.deepEqual(hawalaAccountSeed(party, "۰۰۹۳۷۰۰۱۰۰۱۰۰"), {
+    name: "",
+    phone: senderAccount.phone_e164,
+  });
+  assert.deepEqual(hawalaAccountSeed(row.sender, "سیلاب"), { name: "سیلاب", phone: "" });
+});
 
 test("identity and settlement have separate controls with a cash default, including a saved account", () => {
   const fields = (party: HawalaParty, choosing = false) =>

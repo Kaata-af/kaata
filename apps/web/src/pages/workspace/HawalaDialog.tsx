@@ -8,6 +8,7 @@ import {
   History,
   MapPin,
   Pencil,
+  Plus,
 } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
@@ -50,6 +51,11 @@ import { creditCopy } from "./CreditPanel";
 import { entryTimestamp, localDateValue, money, peopleInView } from "./model";
 import { Icon } from "./WorkspaceUI";
 import { HawalaActions } from "./HawalaActions";
+import {
+  HawalaAccountDialog,
+  hawalaAccountSeed,
+  type HawalaAccountSeed,
+} from "./HawalaAccountDialog";
 import { HawalaCalendarChoice, HawalaDateField } from "./HawalaDateField";
 import { validHawalaDay } from "./hawala-journal-model";
 import { HawalaImpacts, HawalaSummary, HawalaVersions } from "./HawalaDetails";
@@ -68,6 +74,7 @@ type Props = {
   initialRoute?: { origin: string; destination: string };
   canWrite: boolean;
   onClose: () => void;
+  onRefreshAccounts: () => Promise<void>;
   onSettled: (record?: HawalaRecord) => void;
   onDenied?: () => void;
   onLatest?: (record: HawalaRecord) => void;
@@ -76,6 +83,7 @@ type Props = {
 const formCopy = {
   en: {
     recent: "Recent contacts",
+    newAccount: "New account",
     swap: "Swap origin and destination",
     details: "Transfer details",
     amounts: "Amounts and commission",
@@ -83,6 +91,7 @@ const formCopy = {
   },
   fa: {
     recent: "مخاطبان اخیر",
+    newAccount: "حساب جدید",
     swap: "جابه‌جایی مبدأ و مقصد",
     details: "جزئیات حواله",
     amounts: "مبلغ‌ها و کمیشن",
@@ -90,6 +99,7 @@ const formCopy = {
   },
   ps: {
     recent: "وروستي کسان",
+    newAccount: "نوی حساب",
     swap: "د پیل او منزل ځایونه بدل کړئ",
     details: "د حوالې جزئیات",
     amounts: "مبلغونه او کمېشن",
@@ -127,15 +137,24 @@ export function recentCashContacts(rows: readonly HawalaRecord[], query: string)
 
 // Opening a picker leaves the existing draft intact. Selecting a different
 // customer never copies a prior person's private details or balance choice.
-export function chooseHawalaAccount(party: HawalaParty, account: WebPerson | null): HawalaParty {
+export function chooseHawalaAccount(
+  party: HawalaParty,
+  account: WebPerson | null,
+  seed?: HawalaAccountSeed,
+): HawalaParty {
   if (!account) {
     const { name, phone, father_name } = party;
     return { name, phone, ...(father_name ? { father_name } : {}), settlement: "cash" };
   }
   if (party.relationship_id === account.relationship_id) return { ...party, name: account.name };
+  const sameWalkIn =
+    !party.relationship_id &&
+    seed?.name === account.name &&
+    (!seed.phone || seed.phone === account.phone_e164);
   return {
     name: account.name,
     phone: account.phone_e164 ?? "",
+    ...(sameWalkIn && seed.father_name ? { father_name: seed.father_name } : {}),
     relationship_id: account.relationship_id,
     settlement: "cash",
   };
@@ -148,6 +167,7 @@ export function HawalaPartyFields({
   rows,
   choosing,
   setChoosing,
+  onAddAccount,
   onChange,
 }: {
   side: Side;
@@ -156,6 +176,7 @@ export function HawalaPartyFields({
   rows: HawalaRecord[];
   choosing: boolean;
   setChoosing: (open: boolean) => void;
+  onAddAccount?: (seed: HawalaAccountSeed) => void;
   onChange: (party: HawalaParty) => void;
 }) {
   const { lang } = useI18n();
@@ -181,8 +202,25 @@ export function HawalaPartyFields({
     setChoosing(true);
   }
   return (
-    <fieldset className="hawala-party">
-      <legend>{t[side]}</legend>
+    <fieldset className="hawala-party" aria-label={t[side]}>
+      <legend>
+        {t[side]}
+        {onAddAccount && (
+          <button
+            type="button"
+            className="hawala-add-account"
+            aria-label={formCopy[lang].newAccount + " · " + t[side]}
+            aria-haspopup="dialog"
+            onClick={() => {
+              setSuggesting(false);
+              onAddAccount(hawalaAccountSeed(party, choosing ? query : undefined));
+            }}
+          >
+            <Plus aria-hidden="true" />
+            {formCopy[lang].newAccount}
+          </button>
+        )}
+      </legend>
       <div role="group" aria-label={t[side]} className="report-segments">
         <button
           type="button"
@@ -382,6 +420,7 @@ export function HawalaDialog({
   initialRoute,
   canWrite,
   onClose,
+  onRefreshAccounts,
   onSettled,
   onDenied,
   onLatest,
@@ -412,6 +451,7 @@ export function HawalaDialog({
     recipient: { name: "", phone: "", settlement: "cash" },
   }));
   const [picker, setPicker] = useState<Side | null>(null);
+  const [adding, setAdding] = useState<{ side: Side; seed: HawalaAccountSeed } | null>(null);
   const [date, setDate] = useState(() => localDateValue(draft.occurred_at_ms));
   const calendar = draft.calendar ?? settings?.calendar ?? (lang === "en" ? "miladi" : "shamsi");
   const fee = hawalaCommissionCopy[lang];
@@ -467,8 +507,15 @@ export function HawalaDialog({
   const writable = !limitedWebBook(ledger) && canActInWebBook(ledger, "entry.create");
   const canEdit = writable && canActInWebBook(ledger, "entry.amend");
   const canCancel = writable && canActInWebBook(ledger, "entry.delete");
+  const canAddAccount =
+    canWrite &&
+    !busy &&
+    !stale &&
+    (correction ? canEdit : writable) &&
+    canActInWebBook(ledger, "person.add");
   const disabled =
     busy ||
+    adding !== null ||
     picker !== null ||
     !canWrite ||
     stale ||
@@ -644,6 +691,7 @@ export function HawalaDialog({
       aria-labelledby="hawala-title"
       onCancel={(event) => {
         event.preventDefault();
+        if (adding) return;
         if (picker) setPicker(null);
         else if (!busy) onClose();
       }}
@@ -969,6 +1017,7 @@ export function HawalaDialog({
                     setChoosing={(open) =>
                       setPicker((current) => (open ? side : current === side ? null : current))
                     }
+                    onAddAccount={canAddAccount ? (seed) => setAdding({ side, seed }) : undefined}
                     onChange={(party) => change({ [side]: party })}
                   />
                 ))}
@@ -1082,6 +1131,23 @@ export function HawalaDialog({
           </div>
         </div>
       </form>
+      {adding && (
+        <HawalaAccountDialog
+          side={adding.side}
+          seed={adding.seed}
+          ledger={ledger}
+          canAdd={canAddAccount}
+          onRefresh={onRefreshAccounts}
+          onClose={() => setAdding(null)}
+          onSelect={(account) => {
+            change({
+              [adding.side]: chooseHawalaAccount(draft[adding.side], account, adding.seed),
+            });
+            setPicker((current) => (current === adding.side ? null : current));
+            setAdding(null);
+          }}
+        />
+      )}
     </dialog>
   );
 }
