@@ -70,7 +70,7 @@ export {
   type TransferDraft,
 } from "../../../mobile/lib/transfer-model";
 export { transferCopy } from "../../../mobile/lib/transfer-copy";
-export * from "../../../mobile/lib/hawala-model";
+export * from "./web-hawala";
 export { hawalaCopy } from "../../../mobile/lib/hawala-copy";
 export {
   calendarDay,

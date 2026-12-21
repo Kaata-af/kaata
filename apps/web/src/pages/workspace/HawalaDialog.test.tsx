@@ -290,6 +290,21 @@ test("review checks the net movement and resulting balance, and reverses the pri
     updated_at_ms: 1,
   };
   const increased = reviewHawala(ledger, row, { ...row, amount_minor: 2803100 });
+  const separate = reviewHawala(ledger, row, {
+    ...row,
+    commission_minor: 101,
+    commission_payer: "sender",
+  });
+  assert.equal(separate.accounts[0].after, 2803101n);
+  assert.equal(exceedsHawalaCredit(separate, [cap]), true);
+  assert.deepEqual(separate.cash, []);
+  const deducted = reviewHawala(ledger, row, {
+    ...row,
+    commission_minor: 101,
+    commission_payer: "recipient",
+  });
+  assert.deepEqual(deducted.accounts, []);
+  assert.equal(deducted.cash[0].cash_out, -101);
   assert.equal(increased.accounts[0].after, 2803100n);
   assert.equal(increased.cash[0].cash_out, 100);
   assert.equal(exceedsHawalaCredit(increased, [cap]), false);
@@ -452,6 +467,17 @@ test("slips wait for settings, open in image mode by default and honor contact a
   assert.doesNotMatch(waiting, /hawala-message|hawala-share-preview|wa\.me|t\.me|Print|Copy/);
   const png = render(addressed, "", book, defaults);
   assert.match(png, /hawala-image-preview/);
+  assert.match(png, /Ctrl\+V/);
+  assert.match(png, /Copy image and open WhatsApp · Recipient[^"]*93700200200/);
+  assert.match(png, /Copy image and open WhatsApp · Sender[^"]*93700100100/);
+  const noSender = render(
+    { ...addressed, sender: { ...addressed.sender, phone: "123" } },
+    "",
+    book,
+    defaults,
+  );
+  assert.match(noSender, /Copy image and open WhatsApp · Recipient/);
+  assert.doesNotMatch(noSender, /Copy image and open WhatsApp · Sender/);
   assert.ok(png.includes(hawalaCopy.en.downloadImage));
   assert.doesNotMatch(png, /hawala-message|wa\.me|t\.me/);
   assert.ok(png.includes(hawalaDate(addressed, "en")));

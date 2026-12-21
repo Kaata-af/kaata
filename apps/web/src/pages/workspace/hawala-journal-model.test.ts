@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hawalaRecord, type HawalaRecord } from "../../lib/mobile-domain";
+import {
+  hawalaCommissionCopy,
+  hawalaCopy,
+  hawalaRecord,
+  type HawalaRecord,
+} from "../../lib/mobile-domain";
 import {
   allHawalas,
   daybookHawalaCash,
@@ -120,7 +125,9 @@ test("filters and Daybook follow settlement on each side, independently of saved
   assert.deepEqual(filtered("ledger").visible, [legacy]);
   assert.deepEqual(filtered("cash").visible, [cash]);
   assert.deepEqual(filtered("mixed").visible, [cashOut, cashIn]);
-  assert.deepEqual(filtered("mixed").totals, [{ currency: "AFN", sent: 5606000n, received: 0n }]);
+  assert.deepEqual(filtered("mixed").totals, [
+    { currency: "AFN", sent: 5606000n, received: 0n, commission: 0n },
+  ]);
   assert.equal(filtered("mixed").routes[0].count, 2);
   const daybook = daybookHawalaCash(records, allHawalas, today);
   assert.deepEqual(
@@ -132,7 +139,7 @@ test("filters and Daybook follow settlement on each side, independently of saved
     ],
   );
   assert.deepEqual(daybookHawalaCash(records, { ...allHawalas, method: "mixed" }, today).totals, [
-    { currency: "AFN", cashIn: 2803000n, cashOut: 2803000n },
+    { currency: "AFN", cashIn: 2803000n, cashOut: 2803000n, commission: 0n },
   ]);
 
   const switched = mergeJournalRows(records, [
@@ -141,7 +148,9 @@ test("filters and Daybook follow settlement on each side, independently of saved
     { ...cashOut, revision: 8, cancelled: true },
   ]);
   const updated = daybookHawalaCash(switched, allHawalas, today);
-  assert.deepEqual(updated.totals, [{ currency: "AFN", cashIn: 5606000n, cashOut: 0n }]);
+  assert.deepEqual(updated.totals, [
+    { currency: "AFN", cashIn: 5606000n, cashOut: 0n, commission: 0n },
+  ]);
   assert.deepEqual(
     updated.movements.map(({ row }) => row.id),
     [legacy.id, cashIn.id],
@@ -162,8 +171,8 @@ test("daybook derives only active cash legs and keeps results separate by date a
   const heads = [receipt, payout, privateOnly, cancelled, back];
   const cash = daybookHawalaCash(heads, allHawalas, today);
   assert.deepEqual(cash.totals, [
-    { currency: "AFN", cashIn: 2803000n, cashOut: 2803000n },
-    { currency: "USD", cashIn: 12345n, cashOut: 12345n },
+    { currency: "AFN", cashIn: 2803000n, cashOut: 2803000n, commission: 0n },
+    { currency: "USD", cashIn: 12345n, cashOut: 12345n, commission: 0n },
   ]);
   assert.deepEqual(
     cash.movements.map(({ row, cashIn, cashOut }) => [row.id, cashIn, cashOut]),
@@ -175,7 +184,7 @@ test("daybook derives only active cash legs and keeps results separate by date a
   );
   assert.deepEqual(
     daybookHawalaCash(heads, { ...allHawalas, period: "today", query: "۰۱۰" }, today).totals,
-    [{ currency: "AFN", cashIn: 2803000n, cashOut: 0n }],
+    [{ currency: "AFN", cashIn: 2803000n, cashOut: 0n, commission: 0n }],
   );
   assert.deepEqual(daybookHawalaCash(heads, { ...allHawalas, currency: "USD" }, today).totals, [
     cash.totals[1],
@@ -185,7 +194,7 @@ test("daybook derives only active cash legs and keeps results separate by date a
     { ...receipt, revision: 7, amount_minor: 31 },
   ]);
   assert.deepEqual(daybookHawalaCash(adjusted, allHawalas, today).totals, [
-    { currency: "AFN", cashIn: 31n, cashOut: 2803000n },
+    { currency: "AFN", cashIn: 31n, cashOut: 2803000n, commission: 0n },
   ]);
 });
 
@@ -199,7 +208,9 @@ test("refresh merges edited heads by ID and keeps a cancellation visible but out
   assert.deepEqual(mergeJournalRows(heads, [edit]), heads);
   const result = journalView(heads, allHawalas, route, today);
   assert.deepEqual(result.visible, [{ ...cancel, previous_numbers }, back]);
-  assert.deepEqual(result.totals, [{ currency: "USD", sent: 0n, received: 12345n }]);
+  assert.deepEqual(result.totals, [
+    { currency: "USD", sent: 0n, received: 12345n, commission: 0n },
+  ]);
   assert.doesNotMatch(journalCSV(result.visible, "en"), /2121/);
   assert.equal(routeForDraft([cancel], route, "sent"), undefined);
 });
@@ -214,8 +225,8 @@ test("a route joins both directions while retaining the original trip, date orde
   assert.equal(routes[0].latest.id, sent.id);
   assert.deepEqual(visible, [sent, back]);
   assert.deepEqual(totals, [
-    { currency: "AFN", sent: 2803000n, received: 0n },
-    { currency: "USD", sent: 0n, received: 12345n },
+    { currency: "AFN", sent: 2803000n, received: 0n, commission: 0n },
+    { currency: "USD", sent: 0n, received: 12345n, commission: 0n },
   ]);
   assert.equal(routeKey(sent), routeKey(back));
   assert.equal(routeTitle(sent), "کابل ↔ مزار شریف");
@@ -300,4 +311,98 @@ test("spreadsheet export respects selected records and excludes private details,
   const csv = journalCSV(many, "en");
   assert.equal(csv.split("\r\n").length, 66);
   assert.ok(csv.includes('"\'=A1,""x"""'));
+});
+
+const senderPays: HawalaRecord = { ...sent, commission_minor: 1050, commission_payer: "sender" };
+const recipientPays: HawalaRecord = {
+  ...back,
+  commission_minor: 321,
+  commission_payer: "recipient",
+};
+const mixed: HawalaRecord = {
+  ...other,
+  amount_minor: 10051,
+  commission_minor: 51,
+  commission_payer: "sender",
+  sender: { ...other.sender, relationship_id: crypto.randomUUID() },
+};
+const ledger: HawalaRecord = {
+  ...mixed,
+  id: crypto.randomUUID(),
+  number: "600",
+  revision: 5,
+  recipient: { ...other.recipient, relationship_id: crypto.randomUUID() },
+};
+const cancelled: HawalaRecord = {
+  ...senderPays,
+  id: crypto.randomUUID(),
+  number: "9999",
+  revision: 6,
+  cancelled: true,
+};
+const withFees = [senderPays, recipientPays, mixed, ledger, cancelled];
+
+test("commissions are separate from journal volume and cash, including ledger-paid fees", () => {
+  const journal = journalView(withFees, allHawalas, "", today);
+  assert.deepEqual(journal.totals, [
+    { currency: "AFN", sent: 2823102n, received: 0n, commission: 1152n },
+    { currency: "USD", sent: 0n, received: 12345n, commission: 321n },
+  ]);
+  const filtered = journalView(withFees, { ...allHawalas, period: "today" }, route, today);
+  assert.deepEqual(filtered.totals, [
+    { currency: "AFN", sent: 2803000n, received: 0n, commission: 1050n },
+  ]);
+  const daybook = daybookHawalaCash(withFees, allHawalas, today);
+  assert.deepEqual(daybook.totals, [
+    { currency: "AFN", cashIn: 2804050n, cashOut: 2813051n, commission: 1101n },
+    { currency: "USD", cashIn: 12345n, cashOut: 12024n, commission: 321n },
+  ]);
+  assert.deepEqual(
+    daybook.movements.map(({ row, cashIn, cashOut }) => [row.id, cashIn, cashOut]),
+    [
+      [sent.id, 2804050n, 2803000n],
+      [back.id, 12345n, 12024n],
+      [other.id, 0n, 10051n],
+    ],
+  );
+  const updated = mergeJournalRows(withFees, [
+    { ...senderPays, revision: 7, commission_payer: "recipient" },
+    { ...recipientPays, revision: 8, cancelled: true },
+  ]);
+  assert.deepEqual(daybookHawalaCash(updated, allHawalas, today).totals, [
+    { currency: "AFN", cashIn: 2803000n, cashOut: 2812001n, commission: 1101n },
+  ]);
+});
+
+test("journal CSV separates principal, fees, each settlement and actual cash without private details", () => {
+  for (const lang of ["en", "fa", "ps"] as const) {
+    const t = hawalaCopy[lang],
+      fee = hawalaCommissionCopy[lang];
+    const csv = journalCSV(withFees, lang);
+    const [header, ...records] = csv.split("\r\n").map((line) =>
+      line
+        .split('","')
+        .slice(8)
+        .map((cell) => cell.replace(/"$/, "")),
+    );
+    assert.deepEqual(header, [
+      t.amount,
+      t.currency,
+      fee.commission,
+      fee.mode,
+      fee.collect,
+      fee.pay,
+      t.cashIn,
+      t.cashOut,
+    ]);
+    assert.deepEqual(records, [
+      ["28030", "AFN", "10.50", fee.separate, "28040.50", "28030", "28040.50", "28030"],
+      ["123.45", "USD", "3.21", fee.deducted, "123.45", "120.24", "123.45", "120.24"],
+      ["100.51", "AFN", "0.51", fee.separate, "101.02", "100.51", "0", "100.51"],
+      ["100.51", "AFN", "0.51", fee.separate, "101.02", "100.51", "0", "0"],
+    ]);
+    assert.doesNotMatch(csv, /عبدالرحیم|حبیب|0700|9999/);
+    assert.ok(!csv.includes(mixed.sender.relationship_id!));
+    assert.match(journalCSV([sent], lang), /"AFN","0","","28030","28030","28030","28030"$/);
+  }
 });

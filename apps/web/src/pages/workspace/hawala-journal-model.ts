@@ -2,7 +2,9 @@ import type { Lang } from "../../lib/i18n";
 import {
   filterHawalas,
   datePresetRange,
+  hawalaAmounts,
   hawalaCashDeltas,
+  hawalaCommissionCopy,
   hawalaCopy,
   hawalaMethod,
   mergeHawalaHeads,
@@ -123,21 +125,47 @@ export function journalView(
   return { invalid, routes, count, visible, totals: hawalaTotals(visible) };
 }
 
-// Cash is derived from each active journal head. Keep it separate from
-// transaction income and expense, including both legs of a cash-to-cash trip.
+// Both the cash report and CSV use the actual cash legs. A commission can
+// be on a ledger side of a mixed settlement, so never add it again to cash.
+function reportAmounts(row: HawalaRecord) {
+  const [cash] = hawalaCashDeltas(null, row);
+  const amounts = hawalaAmounts(row);
+  return {
+    cashIn: BigInt(cash?.cash_in ?? 0),
+    cashOut: BigInt(cash?.cash_out ?? 0),
+    commission: BigInt(amounts.commission),
+    collect: BigInt(amounts.sender),
+    pay: BigInt(amounts.recipient),
+  };
+}
+
+export function commissionMethod(row: HawalaRecord, lang: Lang) {
+  const fee = hawalaCommissionCopy[lang];
+  if (!row.commission_payer) return "";
+  return row.commission_payer === "recipient" ? fee.deducted : fee.separate;
+}
+
+// Keep both cash legs separate from transaction income and expense.
 export function daybookHawalaCash(rows: HawalaRecord[], filters: JournalFilters, today: string) {
   const active = rows.filter((r) => !r.cancelled && hawalaMethod(r) !== "ledger");
   const { invalid, visible } = journalView(active, filters, "", today);
-  const totals = new Map<string, { currency: string; cashIn: bigint; cashOut: bigint }>();
+  const totals = new Map<
+    string,
+    { currency: string; cashIn: bigint; cashOut: bigint; commission: bigint }
+  >();
   const movements = visible.map((row) => {
-    const [cash] = hawalaCashDeltas(null, row);
-    const cashIn = BigInt(cash.cash_in);
-    const cashOut = BigInt(cash.cash_out);
-    const total = totals.get(row.currency) ?? { currency: row.currency, cashIn: 0n, cashOut: 0n };
+    const { cashIn, cashOut, commission } = reportAmounts(row);
+    const total = totals.get(row.currency) ?? {
+      currency: row.currency,
+      cashIn: 0n,
+      cashOut: 0n,
+      commission: 0n,
+    };
     total.cashIn += cashIn;
     total.cashOut += cashOut;
+    total.commission += commission;
     totals.set(row.currency, total);
-    return { row, cashIn, cashOut };
+    return { row, cashIn, cashOut, commission };
   });
   return {
     movements,
@@ -172,6 +200,8 @@ export function routeForDraft(
 // private relationship references stay in the permission-scoped journal.
 export function journalCSV(rows: HawalaRecord[], lang: Lang) {
   const t = hawalaCopy[lang];
+  const fee = hawalaCommissionCopy[lang];
+  const decimal = (amount: bigint) => money(amount).replaceAll(",", "");
   const data = [
     [
       t.number,
@@ -184,10 +214,17 @@ export function journalCSV(rows: HawalaRecord[], lang: Lang) {
       t.district,
       t.amount,
       t.currency,
+      fee.commission,
+      fee.mode,
+      fee.collect,
+      fee.pay,
+      t.cashIn,
+      t.cashOut,
     ],
   ];
   for (const row of rows) {
     if (row.cancelled) continue;
+    const { commission, collect, pay, cashIn, cashOut } = reportAmounts(row);
     data.push([
       row.number,
       localDateValue(row.occurred_at_ms),
@@ -197,8 +234,14 @@ export function journalCSV(rows: HawalaRecord[], lang: Lang) {
       row.origin,
       row.destination,
       row.district,
-      money(BigInt(row.amount_minor)).replaceAll(",", ""),
+      decimal(BigInt(row.amount_minor)),
       row.currency,
+      decimal(commission),
+      commissionMethod(row, lang),
+      decimal(collect),
+      decimal(pay),
+      decimal(cashIn),
+      decimal(cashOut),
     ]);
   }
   return "\ufeff" + data.map((row) => row.map(csvCell).join(",")).join("\r\n");

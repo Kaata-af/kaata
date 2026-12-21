@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import {
+  hawalaCommissionCopy,
   hawalaCopy,
   hawalaDate,
   hawalaSettlement,
@@ -14,7 +15,12 @@ import { ReportLoading } from "./ReportControls";
 import { HawalaFilters } from "./HawalaFilters";
 import { useHawalaRows } from "./useHawalaRows";
 import { useHawalaSettings } from "./useHawalaSettings";
-import { allHawalas, daybookHawalaCash, type JournalFilters } from "./hawala-journal-model";
+import {
+  allHawalas,
+  commissionMethod,
+  daybookHawalaCash,
+  type JournalFilters,
+} from "./hawala-journal-model";
 import { transactionsCopy } from "./transactions-copy";
 import "./HawalaJournal.css";
 
@@ -128,13 +134,15 @@ export function HawalaCashRows({
 }) {
   const { lang, isRTL } = useI18n();
   const t = hawalaCopy[lang];
+  const fee = hawalaCommissionCopy[lang];
+  const showCommission = view.totals.some((total) => total.commission > 0n);
   const dates = transactionsCopy[lang];
   const arrow = isRTL ? " ← " : " → ";
   return (
     <>
       <div className="daybook-cash-totals" aria-live="polite">
-        {view.totals.map(({ currency, cashIn, cashOut }) => (
-          <div key={currency}>
+        {view.totals.map(({ currency, cashIn, cashOut, commission }) => (
+          <div key={currency} className={showCommission ? "hawala-cash-with-fees" : undefined}>
             <strong dir="ltr">{currency}</strong>
             <span className="hawala-received">
               <ArrowDownLeft />
@@ -144,6 +152,11 @@ export function HawalaCashRows({
               <ArrowUpRight />
               {t.cashOut} <bdi dir="ltr">{money(cashOut)}</bdi>
             </span>
+            {showCommission && (
+              <span className="hawala-commission-total">
+                {fee.commission} <bdi dir="ltr">{money(commission)}</bdi>
+              </span>
+            )}
             <span>
               {dates.net}{" "}
               <bdi dir="ltr">
@@ -164,7 +177,7 @@ export function HawalaCashRows({
           </tr>
         </thead>
         <tbody>
-          {view.movements.slice(0, limit).map(({ row, cashIn, cashOut }) => (
+          {view.movements.slice(0, limit).map(({ row, cashIn, cashOut, commission }) => (
             <tr key={row.id}>
               <td>
                 {onOpen ? (
@@ -210,6 +223,24 @@ export function HawalaCashRows({
                     </>
                   )}
                 </small>
+                {commission > 0n && row.commission_payer && (
+                  <>
+                    <small>
+                      {t.amount}{" "}
+                      <bdi dir="ltr">
+                        {money(BigInt(row.amount_minor))} {row.currency}
+                      </bdi>
+                    </small>
+                    <small>
+                      {fee.commission}{" "}
+                      <bdi dir="ltr">
+                        {money(commission)} {row.currency}
+                      </bdi>{" "}
+                      · {commissionMethod(row, lang)} ·{" "}
+                      {t[hawalaSettlement(row[row.commission_payer])]}
+                    </small>
+                  </>
+                )}
               </td>
               <td className="hawala-received">
                 <small>{t.cashIn}</small>

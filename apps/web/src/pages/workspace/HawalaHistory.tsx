@@ -2,17 +2,18 @@ import { ArrowDownLeft, ArrowUpRight, Layers, Route } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import {
+  hawalaAmounts,
+  hawalaCommissionCopy,
   hawalaCopy,
   hawalaDate,
   type HawalaSettings,
   type HawalaCalendar,
   hawalaSettlement,
-  type HawalaParty,
   type HawalaRecord,
 } from "../../lib/mobile-domain";
 import { HawalaActions } from "./HawalaActions";
 import { journalCopy } from "./HawalaFilters";
-import { routeTitle, type journalView } from "./hawala-journal-model";
+import { commissionMethod, routeTitle, type journalView } from "./hawala-journal-model";
 import { money } from "./model";
 import { Empty } from "./WorkspaceUI";
 import { transactionsCopy } from "./transactions-copy";
@@ -79,19 +80,65 @@ function RouteList({
   );
 }
 
-function PartyName({ party }: { party: HawalaParty }) {
-  const { lang } = useI18n();
+function Trip({ row }: { row: HawalaRecord }) {
+  const { lang, isRTL } = useI18n();
   const t = hawalaCopy[lang];
-  return (
-    <span className="hawala-history-party">
-      <bdi>{party.name}</bdi>
-      <small>{t[hawalaSettlement(party)]}</small>
-      {party.father_name && (
+  const fee = hawalaCommissionCopy[lang];
+  const arrow = isRTL ? "←" : "→";
+  const amounts = hawalaAmounts(row);
+  const charged = !row.cancelled && amounts.commission > 0;
+  function partyName(side: "sender" | "recipient") {
+    const party = row[side];
+    return (
+      <span className="hawala-history-party">
+        <bdi>{party.name}</bdi>
         <small>
-          {t.fatherName} · <bdi>{party.father_name}</bdi>
+          {t[hawalaSettlement(party)]}
+          {charged && (
+            <bdi dir="ltr">
+              {money(BigInt(amounts[side]))} {row.currency}
+            </bdi>
+          )}
+        </small>
+        {party.father_name && (
+          <small>
+            {t.fatherName} · <bdi>{party.father_name}</bdi>
+          </small>
+        )}
+      </span>
+    );
+  }
+  return (
+    <>
+      <div className="hawala-names">
+        {partyName("sender")}
+        <span aria-hidden="true">{arrow}</span>
+        {partyName("recipient")}
+      </div>
+      <small>
+        {row.origin && (
+          <>
+            <bdi>{row.origin}</bdi> {arrow}{" "}
+          </>
+        )}
+        <bdi>{row.destination}</bdi>
+        {row.district && (
+          <>
+            {" "}
+            · <bdi>{row.district}</bdi>
+          </>
+        )}
+      </small>
+      {charged && (
+        <small>
+          {fee.commission}{" "}
+          <bdi dir="ltr">
+            {money(BigInt(amounts.commission))} {row.currency}
+          </bdi>
+          <span>· {commissionMethod(row, lang)}</span>
         </small>
       )}
-    </span>
+    </>
   );
 }
 
@@ -108,6 +155,8 @@ export function HawalaHistory({
 }: Props) {
   const { lang, isRTL } = useI18n();
   const t = hawalaCopy[lang];
+  const fee = hawalaCommissionCopy[lang];
+  const showCommission = view.totals.some((total) => total.commission > 0n);
   const labels = journalCopy[lang];
   const arrow = isRTL ? "←" : "→";
   const selected = view.routes.find((group) => group.key === route);
@@ -160,6 +209,14 @@ export function HawalaHistory({
                     {money(total.received)} {total.currency}
                   </bdi>
                 </span>
+                {showCommission && (
+                  <span className="hawala-commission-total">
+                    {fee.commission}{" "}
+                    <bdi dir="ltr">
+                      {money(total.commission)} {total.currency}
+                    </bdi>
+                  </span>
+                )}
               </div>
             ))}
           </div>
@@ -207,25 +264,7 @@ export function HawalaHistory({
                       </small>
                     </td>
                     <td>
-                      <div className="hawala-names">
-                        <PartyName party={row.sender} />
-                        <span aria-hidden="true">{arrow}</span>
-                        <PartyName party={row.recipient} />
-                      </div>
-                      <small>
-                        {row.origin && (
-                          <>
-                            <bdi>{row.origin}</bdi> {arrow}{" "}
-                          </>
-                        )}
-                        <bdi>{row.destination}</bdi>
-                        {row.district && (
-                          <>
-                            {" "}
-                            · <bdi>{row.district}</bdi>
-                          </>
-                        )}
-                      </small>
+                      <Trip row={row} />
                     </td>
                     <td className={row.cancelled ? undefined : "hawala-" + row.direction}>
                       <bdi dir="ltr">

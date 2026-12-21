@@ -155,6 +155,17 @@
   gap: 4px;
   flex-wrap: wrap;
 }
+.hawala-commission-total {
+  grid-column: 1 / -1;
+}
+@container (min-width: 641px) {
+  .daybook-cash-totals > .hawala-cash-with-fees {
+    grid-template-columns: 4rem repeat(4, minmax(0, 1fr));
+  }
+  .hawala-cash-with-fees .hawala-commission-total {
+    grid-column: auto;
+  }
+}
 .hawala-totals bdi,
 .hawala-ref,
 .hawala-rows td:nth-child(3) {

@@ -1,3 +1,48 @@
+.hawala-dialog label.hawala-deduct {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  gap: 9px;
+  min-height: 42px;
+  cursor: pointer;
+}
+.hawala-dialog label.hawala-deduct > input {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  flex: none;
+  accent-color: #171717;
+  cursor: pointer;
+  padding: 0;
+}
+.hawala-dialog .hawala-fee-error {
+  grid-column: 1 / -1;
+  color: var(--workspace-red, #a3182c);
+}
+.hawala-split {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  font-size: 13px;
+  padding: 12px;
+  background: #fafafa;
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+}
+.hawala-split div {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.hawala-split strong {
+  justify-self: start;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.hawala-split small {
+  grid-column: 1 / -1;
+}
 .hawala-contact-details {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

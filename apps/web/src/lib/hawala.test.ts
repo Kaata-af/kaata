@@ -521,8 +521,8 @@ test("routes include reverse journeys and totals stay separate by currency", () 
   assert.deepEqual(filterHawalas(rows, "۲۱۰۷ سيلاب 070", "", "sent"), [record]);
   assert.deepEqual(filterHawalas(rows, "۰۰۵", "", "received"), [incoming]);
   assert.deepEqual(hawalaTotals(rows), [
-    { currency: "AFN", sent: 2803000n, received: 0n },
-    { currency: "USD", sent: 0n, received: 29n },
+    { currency: "AFN", sent: 2803000n, received: 0n, commission: 0n },
+    { currency: "USD", sent: 0n, received: 29n, commission: 0n },
   ]);
   assert.equal(hawalaNumber(rows, "sent"), "2108");
   assert.equal(hawalaNumber(rows, "received"), "006");

@@ -3,6 +3,7 @@ import { ArrowLeftRight } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import {
+  hawalaCommissionCopy,
   hawalaCopy,
   hawalaEffect,
   hawalaInputOf,
@@ -14,6 +15,7 @@ import {
   isMetal,
   makeHawala,
   normalizeHawalaText,
+  previewHawalaAmounts,
   sameHawalaInput,
   transferCopy,
   type HawalaChange,
@@ -380,6 +382,14 @@ export function HawalaDialog({
   const [picker, setPicker] = useState<Side | null>(null);
   const [date, setDate] = useState(() => localDateValue(draft.occurred_at_ms));
   const calendar = draft.calendar ?? settings?.calendar ?? (lang === "en" ? "miladi" : "shamsi");
+  const fee = hawalaCommissionCopy[lang];
+  let split: ReturnType<typeof previewHawalaAmounts> = null;
+  let invalidFee = false;
+  try {
+    split = previewHawalaAmounts(draft);
+  } catch {
+    invalidFee = true;
+  }
   const [review, setReview] = useState<{
     input: HawalaInput;
     book: WebLedger;
@@ -421,11 +431,13 @@ export function HawalaDialog({
   function startCorrection(action: HawalaChange["action"]) {
     if (!saved || saved.cancelled || !canWrite || !(action === "edit" ? canEdit : canCancel))
       return;
-    const { amount_minor, ...original } = hawalaInputOf(saved);
+    const { amount_minor, commission_minor, commission_payer, ...original } = hawalaInputOf(saved);
     setDraft({
       ...original,
       occurred_at_ms: Date.now(),
       amount: money(BigInt(amount_minor)).replaceAll(",", ""),
+      commission: commission_minor ? money(BigInt(commission_minor)).replaceAll(",", "") : "",
+      deductCommission: commission_payer !== "sender",
     });
     setDate(localDateValue(saved.occurred_at_ms));
     setReason("");
@@ -480,6 +492,7 @@ export function HawalaDialog({
         return setError(t.reasonRequired);
       }
       try {
+        if (!cancelling && invalidFee) return setError(fee.invalid);
         const previous = correction?.previous ?? null;
         const input =
           cancelling && previous
@@ -766,6 +779,44 @@ export function HawalaDialog({
                   onValueChange={(currency) => change({ currency })}
                 />
               </label>
+              <label>
+                {fee.commission} · {draft.currency}
+                <input
+                  dir="ltr"
+                  placeholder="0.00"
+                  inputMode="decimal"
+                  maxLength={24}
+                  aria-invalid={invalidFee}
+                  value={draft.commission ?? ""}
+                  onChange={(e) => change({ commission: e.target.value })}
+                />
+              </label>
+              <label className="hawala-deduct">
+                <input
+                  type="checkbox"
+                  checked={draft.deductCommission ?? true}
+                  onChange={(event) => change({ deductCommission: event.target.checked })}
+                />
+                {fee.deduct}
+              </label>
+              {invalidFee && (
+                <small className="hawala-fee-error" role="alert">
+                  {fee.invalid}
+                </small>
+              )}
+              {split && (
+                <div className="hawala-split" aria-live="polite">
+                  {sides.map((side) => (
+                    <div key={side}>
+                      <span>{side === "sender" ? fee.collect : fee.pay}</span>
+                      <strong dir="ltr">
+                        {money(BigInt(split[side]))} {draft.currency}
+                      </strong>
+                    </div>
+                  ))}
+                  <small>{fee.slip}</small>
+                </div>
+              )}
             </div>
             <div className="hawala-pair">
               {sides.map((side) => (

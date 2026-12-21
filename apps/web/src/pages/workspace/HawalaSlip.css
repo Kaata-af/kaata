@@ -59,10 +59,25 @@
   margin-block: 12px;
 }
 .hawala-share-preview > small,
-.hawala-inclusion small {
+.hawala-inclusion small,
+.hawala-actions .hawala-image-chat-note {
   color: var(--workspace-muted);
   font-size: 0.8125rem;
   font-weight: 400;
+}
+.hawala-image-chat-note {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.hawala-image-chat-note a {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--workspace-ink);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding-block: 5px;
 }
 .hawala-share-preview .hawala-message {
   margin: 0;

@@ -1,11 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Copy, Download, Image as ImageIcon, Printer, Send, Share2 } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import {
   hawalaCopy,
   hawalaLink,
-  hawalaChatLink,
   hawalaMessage,
   hawalaWhatsAppPhone,
   type HawalaInput,
@@ -13,6 +12,11 @@ import {
   type HawalaWhatsAppTarget,
 } from "../../lib/mobile-domain";
 import { renderHawalaImage, downloadHawalaImage, shareHawalaImage } from "../../lib/hawala-image";
+import {
+  copyHawalaImageToChat,
+  type ImageChatResult,
+  type ImageChatTarget,
+} from "../../lib/hawala-whatsapp-image";
 import { WhatsAppGlyph } from "./WhatsAppGlyph";
 import "./HawalaSlip.css";
 
@@ -69,6 +73,128 @@ function supportsFileShare(file: File) {
   } catch {
     return false;
   }
+}
+
+const imageChatCopy = {
+  en: {
+    action: "Copy image and open WhatsApp",
+    hint: "Choose a contact to copy the image and open WhatsApp.",
+    paste: "Paste the image with Ctrl+V (⌘V on Mac) or tap Paste. Check the slip and send.",
+    pending: "Copying the image…",
+    copied: "Image copied. If the chat didn’t open, use the link below.",
+    failed:
+      "Couldn’t copy the image. Allow clipboard access or download the slip and attach it manually.",
+    unavailable: "This browser can’t copy images. Download the slip and attach it in WhatsApp.",
+    busy: "Another image is being copied. Try again in a moment.",
+  },
+  fa: {
+    action: "کاپی عکس و باز کردن واتساپ",
+    hint: "برای کاپی عکس و باز کردن واتساپ، یک مخاطب را انتخاب کنید.",
+    paste:
+      "عکس را با \u2066Ctrl+V\u2069 (در مک \u2066⌘V\u2069) یا گزینهٔ «چسپاندن» وارد کنید. رسید را بررسی کنید و بفرستید.",
+    pending: "عکس در حال کاپی شدن است…",
+    copied: "عکس کاپی شد. اگر چت باز نشد، از لینک زیر استفاده کنید.",
+    failed:
+      "عکس کاپی نشد. اجازهٔ دسترسی به کلیپ‌بورد را بدهید یا رسید را دانلود و خودتان ضمیمه کنید.",
+    unavailable: "در این مرورگر کاپی عکس ممکن نیست. رسید را دانلود و در واتساپ ضمیمه کنید.",
+    busy: "عکس دیگری در حال کاپی شدن است. کمی بعد دوباره کوشش کنید.",
+  },
+  ps: {
+    action: "انځور کاپي کړئ او واټساپ پرانیزئ",
+    hint: "د انځور د کاپي کولو او د واټساپ د پرانیستلو لپاره یو کس وټاکئ.",
+    paste:
+      "انځور د \u2066Ctrl+V\u2069 (په مک کې \u2066⌘V\u2069) یا د «نښلول» له لارې ونښلوئ. رسید وګورئ او ویې لېږئ.",
+    pending: "انځور کاپي کېږي…",
+    copied: "انځور کاپي شو. که چټ پرانیستل نه شو، لاندې لینک وکاروئ.",
+    failed:
+      "انځور کاپي نه شو. کلیپ‌بورډ ته د لاسرسي اجازه ورکړئ یا رسید ډاونلوډ او په خپله یې ضمیمه کړئ.",
+    unavailable: "په دې براوزر کې انځور نه کاپي کېږي. رسید ډاونلوډ او په واټساپ کې یې ضمیمه کړئ.",
+    busy: "بل انځور کاپي کېږي. لږ وروسته بیا هڅه وکړئ.",
+  },
+};
+
+function ImageChats({
+  row,
+  file,
+  disabled,
+}: {
+  row: Props["row"];
+  file?: File;
+  disabled: boolean;
+}) {
+  const { lang } = useI18n();
+  const t = hawalaCopy[lang];
+  const copy = imageChatCopy[lang];
+  const hintId = useId();
+  const pending = useRef<AbortController | null>(null);
+  const [feedback, setFeedback] = useState<
+    ({ status: "pending" } | ImageChatResult) & { target: ImageChatTarget }
+  >();
+  useLayoutEffect(
+    () => () => {
+      pending.current?.abort();
+      pending.current = null;
+    },
+    [row, file],
+  );
+  async function open(target: ImageChatTarget) {
+    if (!file || disabled || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setFeedback({ status: "pending", target });
+    const result = await copyHawalaImageToChat(row, file, target, controller.signal);
+    if (controller.signal.aborted) return;
+    pending.current = null;
+    setFeedback(result.status === "stale" ? undefined : { ...result, target });
+  }
+  const message = feedback?.status;
+  return (
+    <>
+      <div className="hawala-chats" aria-label={copy.action} role="group">
+        {(["recipient", "sender"] as const).map((target) => {
+          const party = row[target];
+          const phone = hawalaWhatsAppPhone(party.phone);
+          if (!phone) return null;
+          const label = [
+            copy.action,
+            t[target],
+            "\u2068" + party.name + "\u2069",
+            "\u2066+" + phone + "\u2069",
+          ].join(" · ");
+          return (
+            <button
+              type="button"
+              key={target}
+              className="workspace-button"
+              disabled={!file || disabled || message === "pending"}
+              aria-label={label}
+              title={label}
+              aria-describedby={hintId}
+              onClick={() => void open(target)}
+            >
+              <WhatsAppGlyph />
+              <span>
+                {t.whatsappTo} <bdi>{party.name}</bdi>
+                <span>
+                  {t[target]} · <bdi dir="ltr">+{phone}</bdi>
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <small id={hintId} className="hawala-image-chat-note" aria-live="polite" aria-atomic="true">
+        {message && message !== "stale" ? copy[message] : copy.hint}
+        {(!message || message === "copied") && " " + copy.paste}
+        {feedback?.status === "copied" && (
+          <a href={feedback.href} rel="noopener noreferrer" target="_blank">
+            {t.openChat} · {t[feedback.target]} · <bdi>{row[feedback.target].name}</bdi> (
+            <bdi dir="ltr">+{hawalaWhatsAppPhone(row[feedback.target].phone)}</bdi>)
+          </a>
+        )}
+      </small>
+    </>
+  );
 }
 
 export function HawalaActions({
@@ -160,16 +286,13 @@ export function HawalaActions({
     const label =
       target === "choose"
         ? t.chooseChat
-        : [
-            image ? t.openChat : t.whatsappTo,
-            "\u2068" + name + "\u2069",
-            t[target],
-            "\u2066+" + phone + "\u2069",
-          ].join(" · ");
+        : [t.whatsappTo, "\u2068" + name + "\u2069", t[target], "\u2066+" + phone + "\u2069"].join(
+            " · ",
+          );
     return (
       <a
-        className={button + (!compact && !image && target === primary ? " primary" : "")}
-        href={image ? hawalaChatLink(row, target) : hawalaLink(row, "whatsapp", target, settings)}
+        className={button + (!compact && target === primary ? " primary" : "")}
+        href={hawalaLink(row, "whatsapp", target, settings)}
         target="_blank"
         rel="noopener noreferrer"
         title={label}
@@ -181,7 +304,7 @@ export function HawalaActions({
             t.chooseChat
           ) : (
             <span>
-              {image ? t.openChat : t.whatsappTo} <bdi>{name}</bdi>
+              {t.whatsappTo} <bdi>{name}</bdi>
               <span>
                 {t[target]} · <bdi dir="ltr">+{phone}</bdi>
               </span>
@@ -246,6 +369,9 @@ export function HawalaActions({
         <div className="report-actions hawala-actions">
           {image ? (
             <>
+              {(recipient || sender) && (
+                <ImageChats key={png?.url} row={row} file={png?.file} disabled={sharing} />
+              )}
               {canShare && (
                 <button
                   type="button"
@@ -316,12 +442,6 @@ export function HawalaActions({
             {!compact && t.print}
           </button>
           {png && <small>{canShare && fallback !== png.file ? t.imageHint : t.downloadHint}</small>}
-          {png && (!canShare || fallback === png.file) && (recipient || sender) && (
-            <div className="hawala-chats">
-              {recipient && whatsapp("recipient")}
-              {sender && sender !== recipient && whatsapp("sender")}
-            </div>
-          )}
           {status && <span role="status">{status}</span>}
           {printing &&
             createPortal(

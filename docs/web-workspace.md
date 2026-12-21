@@ -26,7 +26,20 @@ Open **Hawala → Slip settings** to choose Shamsi or Miladi and set your defaul
 
 Enter the delivery address separately from your office address. The slip shows the destination province, district and delivery instructions. Add a company name, logo, phone numbers, office address or footer note in settings if you want them on your slips. Preview the sample before saving. The logo appears on images. Both formats include fathers’ names and phone numbers when supplied unless you turn that option off. Review the preview before sharing. Private balances, settlement methods and correction notes stay out of the slip.
 
-**Slip image** is the default. Choose **Share image** to select a messaging app and recipient, or download the PNG on web and attach it in the chat. **Text** opens WhatsApp with the message filled in, or lets you use Telegram or copy the text. Check the recipient and press Send yourself. You can change the format for a single slip without changing your default. Both formats use Dari for the recipient.
+**Slip image** is the default. On web, select the sender or recipient under the slip. Kaata copies the preview to the clipboard and opens the WhatsApp chat for the displayed number. Paste with Ctrl+V, ⌘V or the device’s Paste command. Check the image and recipient before pressing Send. If the browser blocks the new tab, use the chat link under the confirmation. If copying fails, use **Share image** or download the PNG and attach it manually.
+
+**Text** opens WhatsApp with the message filled in, or lets you use Telegram or copy the text. You can change the format for a single slip without changing your default. Both formats use Dari for the recipient.
+
+## Hawala commission on web
+
+Enter the amount and an optional flat commission in the same currency. **Deduct commission from amount** starts checked. With an amount of 15,000 AFN and a commission of 100 AFN, the two options work as follows.
+
+| Deduct commission | Collect from sender | Pay recipient | Commission |
+| --- | ---: | ---: | ---: |
+| Checked | 15,000 | 14,900 | 100 |
+| Unchecked | 15,100 | 15,000 | 100 |
+
+The slip and prefilled message show the recipient’s payout. The journal and its CSV keep the amount, commission and method. The Daybook shows actual cash movements. Its commission subtotal covers the displayed hawalas, including mixed settlements. A fee already included in either side never creates an extra cash entry. Editing or cancelling a hawala adjusts the affected postings and totals. Older phones can keep syncing account entries. Refresh an older browser tab if it encounters a commission it cannot display.
 
 ## Hawala settlement and corrections
 
@@ -36,7 +49,7 @@ Choose the sender and recipient separately. A walk-in pays or receives cash. A s
 
 | Sender | Recipient | Daybook (روزنامچه) | Kaata balances |
 | --- | --- | --- | --- |
-| Cash | Cash | One receipt and one payout, zero net change | Unchanged |
+| Cash | Cash | Receipt less payout equals the commission, or zero without a fee | Unchanged |
 | Cash | Ledger | Cash received | Credit the recipient |
 | Ledger | Cash | Cash paid out | Debit the sender |
 | Ledger | Ledger | No cash movement | Debit the sender and credit the recipient |

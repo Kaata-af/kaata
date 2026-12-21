@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
+  hawalaAmounts,
+  hawalaCommissionCopy,
   hawalaCopy,
   hawalaDate,
   hawalaEffect,
@@ -28,6 +30,8 @@ export function HawalaSummary({
 }) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
+  const fee = hawalaCommissionCopy[lang];
+  const amounts = hawalaAmounts(row);
   return (
     <div className="hawala-summary">
       <div>
@@ -45,6 +49,16 @@ export function HawalaSummary({
           {money(BigInt(row.amount_minor))} {row.currency}
         </strong>
       </div>
+      {row.commission_payer && (
+        <div>
+          <span>
+            {fee.commission} · {row.commission_payer === "recipient" ? fee.deducted : fee.separate}
+          </span>
+          <bdi dir="ltr">
+            {money(BigInt(amounts.commission))} {row.currency}
+          </bdi>
+        </div>
+      )}
       {row.address && (
         <div>
           <small>{t.address}</small> <bdi>{row.address}</bdi>
@@ -75,6 +89,11 @@ export function HawalaSummary({
             <span>
               <small>{t[method]}</small>
               {!cancelled && effect}
+              {amounts.commission > 0 && (
+                <strong dir="ltr">
+                  {money(BigInt(amounts[side]))} {row.currency}
+                </strong>
+              )}
             </span>
           </div>
         );
