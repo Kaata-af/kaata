@@ -1,5 +1,6 @@
+import { createContext, useContext } from "react";
 import { useI18n } from "../../lib/i18n";
-import { transferCopy, transferNote } from "../../lib/mobile-domain";
+import { hawalaCopy, transferCopy, transferNote } from "../../lib/mobile-domain";
 import type { WebEntry, WebPerson } from "../../lib/web-ledger";
 
 export type TransferPeers = {
@@ -7,8 +8,20 @@ export type TransferPeers = {
   open: (id: string, trigger: HTMLButtonElement) => void;
 };
 
+// Shared and ordinary histories both render private postings through EntryNote.
+// Only the authorized workspace supplies a way into the private journal.
+export const OpenHawala = createContext<((id: string) => void) | undefined>(undefined);
+
 export function EntryNote({ entry, peers }: { entry: WebEntry; peers?: TransferPeers }) {
   const { lang } = useI18n();
+  const open = useContext(OpenHawala);
+  const id = entry.hawala_id;
+  if (id && open && !entry.is_deleted)
+    return (
+      <button className="hawala-ref" type="button" onClick={() => open(id)}>
+        <bdi>{entry.note}</bdi> · {hawalaCopy[lang].viewHawala}
+      </button>
+    );
   if (entry.hawala_id || !entry.transfer_id) return entry.note && <p dir="auto">{entry.note}</p>;
   const side = entry.transfer_side ?? (entry.type === "debt" ? "from" : "to");
   const peer = peers?.linked.get(entry.transfer_id);

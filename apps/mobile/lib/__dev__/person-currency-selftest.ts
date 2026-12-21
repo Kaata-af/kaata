@@ -252,6 +252,7 @@ export async function fixture() {
     return require(name);
   });
   const currency = compileUI("../currency", {
+    "./bidi": require("../bidi"),
     "./db": {
       listLedgerCurrencies: async (vault: string) =>
         (
@@ -268,6 +269,7 @@ export async function fixture() {
     "./currency-catalog": require("../currency-catalog"),
   });
   const eventLog = compileUI("../event-log", {
+    "./transaction-model": require("../transaction-model"),
     "expo-crypto": crypto,
     "./db-tx": dbTx,
     "./mesh/device-key": device,

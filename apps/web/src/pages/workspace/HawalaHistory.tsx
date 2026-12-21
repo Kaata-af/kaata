@@ -43,6 +43,7 @@ function RouteList({ view, route, onRoute }: Pick<Props, "view" | "route" | "onR
                   <bdi dir="ltr">#{latest.number}</bdi> ·{" "}
                 </span>
                 <bdi dir="ltr">{localDateValue(latest.occurred_at_ms)}</bdi>
+                {latest.cancelled && <> · {t.cancelled}</>}
               </span>
             )}
           </span>
@@ -144,7 +145,7 @@ export function HawalaHistory({ view, route, onRoute, onOpen, limit, more, reset
               </thead>
               <tbody>
                 {view.visible.slice(0, limit).map((row) => (
-                  <tr key={row.id}>
+                  <tr key={row.id} className={row.cancelled ? "hawala-cancelled" : undefined}>
                     <td>
                       <button type="button" className="hawala-ref" onClick={() => onOpen(row)}>
                         <bdi dir="ltr">#{row.number}</bdi>
@@ -174,7 +175,7 @@ export function HawalaHistory({ view, route, onRoute, onOpen, limit, more, reset
                         )}
                       </small>
                     </td>
-                    <td className={"hawala-" + row.direction}>
+                    <td className={row.cancelled ? undefined : "hawala-" + row.direction}>
                       <bdi dir="ltr">
                         {money(BigInt(row.amount_minor))} {row.currency}
                       </bdi>
@@ -184,7 +185,13 @@ export function HawalaHistory({ view, route, onRoute, onOpen, limit, more, reset
                       </small>
                     </td>
                     <td>
-                      <HawalaActions row={row} compact />
+                      {row.cancelled ? (
+                        <button type="button" className="hawala-ref" onClick={() => onOpen(row)}>
+                          {t.cancelled}
+                        </button>
+                      ) : (
+                        <HawalaActions row={row} compact />
+                      )}
                     </td>
                   </tr>
                 ))}

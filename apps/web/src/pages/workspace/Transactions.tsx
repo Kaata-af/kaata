@@ -20,6 +20,7 @@ import { workspaceCopy } from "./copy";
 import { localDateValue, money } from "./model";
 import { useMediaHistory } from "./TallyMedia";
 import { TransactionDialog, type TransactionEditor } from "./TransactionDialog";
+import { HawalaCash } from "./HawalaCash";
 import { transactionsCopy } from "./transactions-copy";
 import {
   allTransactions,
@@ -39,6 +40,7 @@ export function Transactions({
   session,
   online,
   canWrite,
+  onOpenHawala,
   refreshVersion,
 }: {
   ledger: WebLedger;
@@ -47,6 +49,7 @@ export function Transactions({
   session: WebSession;
   online: boolean;
   canWrite: boolean;
+  onOpenHawala?: (id: string) => void;
   refreshVersion: number;
 }) {
   const { lang } = useI18n();
@@ -63,6 +66,7 @@ export function Transactions({
   const [editor, setEditor] = useState<TransactionEditor | null>(null);
   const [filters, setFilters] = useState(allTransactions);
   const [selected, setSelected] = useState("");
+  const [cash, setCash] = useState(false);
   const [limit, setLimit] = useState(pageSize);
   const today = localDateValue();
   const access = transactionAccess(vault, permissions ?? []);
@@ -153,7 +157,9 @@ export function Transactions({
   const media = useMediaHistory(
     vaultID,
     "bill",
-    access.visible && online ? visibleRows.filter((row) => row.bill).map((row) => row.id) : [],
+    access.visible && online && !cash
+      ? visibleRows.filter((row) => row.bill).map((row) => row.id)
+      : [],
     refreshVersion,
   );
 
@@ -190,8 +196,12 @@ export function Transactions({
   if (!access.visible) return null;
   return (
     <section className="workspace-report transactions" aria-labelledby="transactions-heading">
-      <WorkspaceHeader id="transactions-heading" title={t.title} hint={t.hint}>
-        {access.create && (
+      <WorkspaceHeader
+        id="transactions-heading"
+        title={t.title}
+        hint={cash ? t.hawalaHint : t.hint}
+      >
+        {access.create && !cash && (
           <button
             type="button"
             className="workspace-button primary"
@@ -203,7 +213,15 @@ export function Transactions({
           </button>
         )}
       </WorkspaceHeader>
-      {error && (
+      <div className="report-segments daybook-tabs" role="group" aria-label={t.title}>
+        <button type="button" aria-pressed={!cash} onClick={() => setCash(false)}>
+          {t.transactions}
+        </button>
+        <button type="button" aria-pressed={cash} onClick={() => setCash(true)}>
+          {t.hawalaCash}
+        </button>
+      </div>
+      {!cash && error && (
         <Notice error>
           {t.loadError}{" "}
           <button type="button" className="workspace-button" disabled={!online} onClick={refresh}>
@@ -211,7 +229,15 @@ export function Transactions({
           </button>
         </Notice>
       )}
-      {!permissions ? (
+      {cash ? (
+        <HawalaCash
+          ledger={ledger}
+          online={online}
+          refreshVersion={refreshVersion}
+          onDenied={onDenied}
+          onOpen={onOpenHawala}
+        />
+      ) : !permissions ? (
         online && !error && <ReportLoading label={t.loading} />
       ) : !used.size ? (
         <div className="report-list">

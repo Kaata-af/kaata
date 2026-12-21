@@ -3,8 +3,12 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "../../lib/i18n";
 import { hawalaCopy, hawalaMessage, type HawalaRecord } from "../../lib/mobile-domain";
-import type { WebLedger } from "../../lib/web-ledger";
+import type { WebEntry, WebLedger } from "../../lib/web-ledger";
+import { EntryNote, OpenHawala } from "./EntryNote";
+import { exceedsHawalaCredit, reviewHawala } from "./hawala-review";
 import { HawalaActions } from "./HawalaActions";
+import { HawalaCashRows } from "./HawalaCash";
+import { allHawalas, daybookHawalaCash } from "./hawala-journal-model";
 import { HawalaDialog, recentCashContacts } from "./HawalaDialog";
 
 const row: HawalaRecord = {
@@ -43,12 +47,12 @@ const book: WebLedger = {
   entries: [],
 };
 
-function render(existing: HawalaRecord | null, origin = row.origin) {
+function render(existing: HawalaRecord | null, origin = row.origin, ledger = book) {
   return renderToStaticMarkup(
     <I18nProvider>
       <HawalaDialog
         existing={existing}
-        ledger={book}
+        ledger={ledger}
         rows={[row]}
         initialDirection="sent"
         initialRoute={{ origin, destination: row.destination }}
@@ -59,6 +63,130 @@ function render(existing: HawalaRecord | null, origin = row.origin) {
     </I18nProvider>,
   );
 }
+
+test("only authorized users can change a hawala, cancelled records retain history with no share actions", () => {
+  const owner = render(row);
+  assert.match(owner, /Edit hawala/);
+  assert.match(owner, /Cancel hawala/);
+  const cancelled = { ...row, cancelled: true };
+  const html = render(cancelled);
+  assert.match(html, /Cancelled/);
+  assert.match(html, /History/);
+  assert.doesNotMatch(html, /Edit hawala|Cancel hawala|hawala-message|wa\.me|t\.me|Print|Copy/);
+  assert.deepEqual(recentCashContacts([cancelled], "سیلاب"), []);
+  assert.doesNotMatch(render(row, "", { ...book, role: "clerk" }), /Edit hawala|Cancel hawala/);
+  assert.doesNotMatch(
+    render(row, "", { ...book, permissions: ["entry.amend", "entry.delete"] }),
+    /Edit hawala|Cancel hawala/,
+  );
+  const editor = render(row, "", { ...book, permissions: ["entry.create", "entry.amend"] });
+  assert.match(editor, /Edit hawala/);
+  assert.doesNotMatch(editor, /Cancel hawala/);
+});
+
+const relationship_id = row.sender.relationship_id!;
+const entry: WebEntry = {
+  id: crypto.randomUUID(),
+  relationship_id,
+  hawala_id: row.id,
+  type: "debt",
+  currency: "AFN",
+  amount_afn: "28030",
+  note: "حواله #2107",
+  created_at: 1,
+  updated_at: 1,
+  current_event_id: crypto.randomUUID(),
+  is_deleted: false,
+  read_only: true,
+  settled_at: null,
+};
+
+test("a linked tally offers the journal only when the current book grants access", () => {
+  const renderNote = (authorized: boolean) =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <OpenHawala.Provider value={authorized ? () => {} : undefined}>
+          <EntryNote entry={entry} />
+        </OpenHawala.Provider>
+      </I18nProvider>,
+    );
+  assert.match(renderNote(true), /Open hawala/);
+  assert.doesNotMatch(renderNote(false), /button|Open hawala/);
+  assert.match(renderNote(false), /#2107/);
+});
+
+test("the Daybook cash report links to the source and never exposes private details or a second posting action", () => {
+  const cash = daybookHawalaCash([row], allHawalas, "");
+  const html = renderToStaticMarkup(
+    <I18nProvider>
+      <HawalaCashRows view={cash} limit={10} onOpen={() => {}} />
+    </I18nProvider>,
+  );
+  assert.match(html, /Open hawala #2107/);
+  assert.match(html, /28,030 AFN/);
+  assert.match(html, /−28,030/);
+  assert.doesNotMatch(html, /0700|رحیم|حبیب|Add transaction|Edit transaction|WhatsApp/);
+  assert.ok(!html.includes(relationship_id));
+});
+
+test("review checks the net movement and resulting balance, and reverses the prior cash date", () => {
+  const ledger: WebLedger = {
+    ...book,
+    entries: [entry],
+    people: [
+      {
+        relationship_id,
+        user_id: crypto.randomUUID(),
+        name: row.sender.name,
+        phone_e164: null,
+        default_entry_currency: null,
+        archived_at: null,
+        read_only: false,
+        read_only_reason: null,
+      },
+    ],
+  };
+  const cap = {
+    relationship_id,
+    currency: "AFN",
+    max_collect_minor: 2803100,
+    max_pay_minor: 0,
+    mode: "warn" as const,
+    restrict_editors: false,
+    updated_at_ms: 1,
+  };
+  const increased = reviewHawala(ledger, row, { ...row, amount_minor: 2803100 });
+  assert.equal(increased.accounts[0].after, 2803100n);
+  assert.equal(increased.cash[0].cash_out, 100);
+  assert.equal(exceedsHawalaCredit(increased, [cap]), false);
+  assert.equal(exceedsHawalaCredit(increased, [{ ...cap, max_collect_minor: 2803099 }]), true);
+  const cancel = reviewHawala(ledger, row, null);
+  assert.equal(cancel.accounts[0].after, 0n);
+  assert.equal(cancel.cash[0].cash_out, -2803000);
+  assert.equal(exceedsHawalaCredit(cancel, [cap]), false);
+  const changedCurrency = reviewHawala(ledger, row, { ...row, currency: "USD" });
+  assert.deepEqual(
+    changedCurrency.accounts.map((a) => [a.currency, a.after]),
+    [
+      ["AFN", 0n],
+      ["USD", 2803000n],
+    ],
+  );
+  const moved = reviewHawala(ledger, row, {
+    ...row,
+    occurred_at_ms: row.occurred_at_ms - 2 * 86400000,
+  });
+  assert.deepEqual(moved.accounts, []);
+  assert.deepEqual(
+    moved.cash.map((r) => r.cash_out),
+    [-2803000, 2803000],
+  );
+  assert.notEqual(moved.cash[0].date, moved.cash[1].date);
+  assert.deepEqual(reviewHawala(ledger, row, { ...row, district: "متون" }), {
+    accounts: [],
+    cash: [],
+  });
+});
 
 test("cash lookup uses either party, folds Dari spellings and keeps distinct namesakes without account IDs", () => {
   const namesake = { name: "سیلاب", father_name: "کریم", phone: "0700100100" };

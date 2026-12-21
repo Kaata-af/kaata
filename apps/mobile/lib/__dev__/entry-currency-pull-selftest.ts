@@ -1,6 +1,8 @@
 // Real pull coordination, baseline validation/SQL and entry projection over a
 // synthetic in-memory ledger. No phone data, production requests or app builds.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { recoveryKey } from "../hawala-recovery";
 import Database from "better-sqlite3";
 import { compileUI, deferred, settleUI } from "./ui-fixture";
 import type { EntryCurrencyBaseline } from "../entry-currency-baselines";
@@ -145,6 +147,7 @@ function fixture() {
       "../db": { healActiveVaultId: async () => {} },
       "../db-tx": { getDb: async () => db, getAccountIdSync: () => "account" },
       "../currency-sync": require("../currency-sync"),
+      "../hawala-recovery": require("../hawala-recovery"),
       "../entry-currency-baselines": {
         ...baselines,
         needsEntryCurrencyBaselines: async (tx: SQLiteTx, vaultId: string) => {
@@ -289,6 +292,53 @@ const requestsBaselines = (request: Fixture["requests"][number]) =>
   request.url.searchParams.get("entry_currency_baselines");
 
 async function main() {
+  await using(async (f) => {
+    const payload = {
+      entry_id: randomUUID(),
+      relationship_id: randomUUID(),
+      hawala_id: randomUUID(),
+      type: "debt",
+      currency: "AFN",
+      amount_afn: 28030,
+      occurred_at_ms: 123,
+      note: "حواله #2107",
+    };
+    const accepted = { event_id: randomUUID(), payload };
+    f.seed(undefined, payload.entry_id);
+    f.sql.exec(`ALTER TABLE entries ADD COLUMN relationship_id TEXT;
+      ALTER TABLE entries ADD COLUMN transfer_id TEXT;
+      ALTER TABLE entries ADD COLUMN hawala_id TEXT;
+      ALTER TABLE entries ADD COLUMN receipt_method TEXT;
+      ALTER TABLE event_log ADD COLUMN last_reject_reason TEXT;
+      CREATE TABLE credit_admission_intents(vault_id TEXT,event_id TEXT,status TEXT,reason TEXT);
+      CREATE TABLE book_cashbook(vault_id TEXT,kind TEXT,id TEXT);`);
+    f.sql.prepare("UPDATE entries SET relationship_id=?,is_deleted=1").run(payload.relationship_id);
+    f.sql.prepare("INSERT INTO app_meta VALUES(?,'pending')").run(recoveryKey(VAULT));
+    const original = f.row(payload.entry_id);
+    // An older server omits the field. Retry on the upgraded server, rolling
+    // back every repair if a later row is malformed.
+    f.respond(
+      page({ next_after_server_seq: 1 }),
+      page({ next_after_server_seq: 2, hawala_baselines: [accepted, null] }),
+      page({ next_after_server_seq: 2, hawala_baselines: [accepted] }),
+      page({ next_after_server_seq: 2 }),
+    );
+    await f.pull();
+    await assert.rejects(f.pull(), /Invalid hawala tally/);
+    assert.deepEqual(f.row(payload.entry_id), original);
+    assert.equal(f.cursor(), 1);
+    await f.pull();
+    assert.equal(f.row(payload.entry_id).hawala_id, payload.hawala_id);
+    assert.equal(f.row(payload.entry_id).amount_afn, 28030);
+    assert.equal(f.row(payload.entry_id).is_deleted, 0);
+    assert.equal(f.notifications.length, 1);
+    await f.pull();
+    assert.ok(f.requests.every((r) => r.headers["X-Kaata-Hawala"] === "2"));
+    assert.deepEqual(
+      f.requests.map((r) => r.url.searchParams.get("hawala_baselines")),
+      ["1", "1", "1", null],
+    );
+  });
   const firstPage = page({
     events: [{ event_id: "first", server_seq: 4 }],
     has_more: true,

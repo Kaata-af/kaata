@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -54,12 +55,31 @@ type hawalaInput struct {
 
 type hawalaRecord struct {
 	hawalaInput
-	Revision int64 `json:"revision"`
+	Revision  int64 `json:"revision"`
+	Cancelled bool  `json:"cancelled,omitempty"`
+}
+
+type hawalaNumber struct {
+	Direction string `json:"direction"`
+	Number    string `json:"number"`
+}
+
+type hawalaListRecord struct {
+	hawalaRecord
+	PreviousNumbers []hawalaNumber `json:"previous_numbers,omitempty"`
 }
 
 type hawalaPage struct {
-	Records []hawalaRecord `json:"records"`
-	HasMore bool           `json:"has_more"`
+	Records []hawalaListRecord `json:"records"`
+	HasMore bool               `json:"has_more"`
+}
+
+func requireHawalaJournalClient(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("X-Kaata-Hawala") == "2" {
+		return true
+	}
+	httpx.ErrorCode(w, http.StatusUpgradeRequired, "hawala_upgrade_required", "Update Kaata to view or record hawalas.")
+	return false
 }
 
 func (h *Handler) Hawalas(w http.ResponseWriter, r *http.Request) {
@@ -67,6 +87,9 @@ func (h *Handler) Hawalas(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.Error(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	if !requireHawalaJournalClient(w, r) {
 		return
 	}
 	vault := chi.URLParam(r, "vault_id")
@@ -81,20 +104,28 @@ func (h *Handler) Hawalas(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	result, err := h.svc.withTransactionAccess(ctx, vault, claims.AccountID, claims.InstallID, "", func(tx pgx.Tx, _ []string) (any, bool, error) {
-		rows, err := tx.Query(ctx, `SELECT revision,data FROM book_hawalas
-			WHERE vault_id=$1::uuid AND revision>$2 ORDER BY revision LIMIT $3`, vault, after, transactionPageSize+1)
+		// Search old printed slips without exposing audit details. The history
+		// lookup uses the (vault_id, id, revision) index for each page row.
+		rows, err := tx.Query(ctx, `SELECT h.revision,h.data,h.cancelled,
+			(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
+				'direction',p.data->>'direction','number',p.data->>'number')), '[]'::jsonb)
+			 FROM book_hawala_history p
+			 WHERE p.vault_id=h.vault_id AND p.id=h.id AND p.revision<h.revision
+			 AND (p.data->>'direction',p.data->>'number') <> (h.data->>'direction',h.data->>'number'))
+			FROM book_hawalas h WHERE h.vault_id=$1::uuid AND h.revision>$2
+			ORDER BY h.revision LIMIT $3`, vault, after, transactionPageSize+1)
 		if err != nil {
 			return nil, false, err
 		}
 		defer rows.Close()
-		page := hawalaPage{Records: []hawalaRecord{}}
+		page := hawalaPage{Records: []hawalaListRecord{}}
 		for rows.Next() {
 			if len(page.Records) == transactionPageSize {
 				page.HasMore = true
 				break
 			}
-			var record hawalaRecord
-			if err := rows.Scan(&record.Revision, &record.hawalaInput); err != nil {
+			var record hawalaListRecord
+			if err := rows.Scan(&record.Revision, &record.hawalaInput, &record.Cancelled, &record.PreviousNumbers); err != nil {
 				return nil, false, err
 			}
 			page.Records = append(page.Records, record)
@@ -122,18 +153,35 @@ func parseHawala(raw []byte, h *hawalaInput) bool {
 // Use a distinct endpoint so an older server cannot post one side of a
 // hawala or acknowledge an empty event list without saving the journal.
 func (h *Handler) PushHawala(w http.ResponseWriter, r *http.Request) {
+	h.pushHawala(w, r, false)
+}
+
+func (h *Handler) PushHawalaChange(w http.ResponseWriter, r *http.Request) {
+	h.pushHawala(w, r, true)
+}
+
+func (h *Handler) pushHawala(w http.ResponseWriter, r *http.Request, changing bool) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.Error(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
+	if !requireHawalaJournalClient(w, r) {
+		return
+	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-	var body json.RawMessage
+	var body, change json.RawMessage
 	in := PushInput{AccountID: claims.AccountID, Session: claims, hawala: new(hawalaInput)}
-	if err != nil || !decodeBookObject(raw, map[string]any{
+	fields := map[string]any{
 		"vault_id": &in.VaultID, "device_id": &in.DeviceID, "events": &in.Events, "hawala": &body,
-	}) || !ledgerUUID(in.VaultID) || in.DeviceID != claims.InstallID || !parseHawala(body, in.hawala) {
+	}
+	if changing {
+		fields["change"] = &change
+		in.hawalaChange = new(hawalaChange)
+	}
+	if err != nil || !decodeBookObject(raw, fields) || !ledgerUUID(in.VaultID) || in.DeviceID != claims.InstallID ||
+		!parseHawala(body, in.hawala) || (changing && !parseHawalaChange(change, in.hawalaChange)) {
 		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_hawala", errInvalidHawala.Error())
 		return
 	}
@@ -142,6 +190,8 @@ func (h *Handler) PushHawala(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.PushEvents(r.Context(), in)
 	switch {
+	case errors.Is(err, errHawalaUpgrade):
+		httpx.ErrorCode(w, http.StatusUpgradeRequired, "hawala_upgrade_required", err.Error())
 	case errors.Is(err, errInvalidHawala):
 		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_hawala", err.Error())
 	case errors.Is(err, errHawalaConflict):
@@ -172,55 +222,75 @@ func validHawalaEnvelope(in PushInput) bool {
 		return false
 	}
 
-	accounts := map[string]string{}
-	for kind, p := range map[string]hawalaParty{"debt": h.Sender, "payment": h.Recipient} {
-		if !text(p.Name, 100, true) || !text(p.FatherName, 100, false) ||
-			strings.TrimSpace(p.Phone) != p.Phone || !hawalaPhone.MatchString(p.Phone) {
+	for _, p := range []hawalaParty{h.Sender, h.Recipient} {
+		if !text(p.Name, 100, true) || !text(p.FatherName, 100, false) || strings.TrimSpace(p.Phone) != p.Phone ||
+			!hawalaPhone.MatchString(p.Phone) || (p.Relationship != "" && !ledgerUUID(p.Relationship)) {
 			return false
 		}
-		if p.Relationship != "" {
-			if !ledgerUUID(p.Relationship) || accounts[p.Relationship] != "" {
-				return false
-			}
-			accounts[p.Relationship] = kind
-		}
 	}
-	if len(in.Events) != len(accounts) {
+	if h.Sender.Relationship != "" && h.Sender.Relationship == h.Recipient.Relationship {
 		return false
 	}
+	note := "حواله #" + h.Number
+	if c := in.hawalaChange; c != nil {
+		if !ledgerUUID(c.ID) || c.ID == h.ID || c.ExpectedRevision <= 0 || c.ExpectedRevision > maxJavaScriptSafeInteger ||
+			!text(c.Reason, 240, true) || len(in.Events) > 4 {
+			return false
+		}
+		switch c.Action {
+		case "edit":
+			note = "اصلاح " + note
+		case "cancel":
+			note = "لغو " + note
+		default:
+			return false
+		}
+	}
+	pair := in.hawalaChange == nil && len(in.Events) == 2
 	var recorded int64
+	seenEvents, seenEntries := map[string]bool{}, map[string]bool{}
 	for i, ev := range in.Events {
 		if ev.EventType != EventEntryCreated || ev.SchemaVersion != 1 || !ledgerUUID(ev.EventID) ||
 			ev.HLC.DeviceID != in.DeviceID || ev.HLC.PhysicalMS <= 0 || ev.HLC.Logical < 0 ||
 			derefStr(ev.ActorAccountID) != in.AccountID || (ev.AuthorSeq != nil && *ev.AuthorSeq < 1) {
 			return false
 		}
-		var entry, rel, kind, currency, note, id, transfer, side string
+		var entry, rel, kind, currency, reference, id, transfer, side, changeID string
+		var changeCount int
 		var date, stamp int64
 		var amount json.RawMessage
 		fields := map[string]any{"entry_id": &entry, "relationship_id": &rel, "type": &kind,
-			"amount_afn": &amount, "currency": &currency, "note": &note, "occurred_at_ms": &date,
+			"amount_afn": &amount, "currency": &currency, "note": &reference, "occurred_at_ms": &date,
 			"recorded_at_ms": &stamp, "hawala_id": &id}
-		if len(in.Events) == 2 {
+		if pair {
 			fields["transfer_id"], fields["transfer_side"] = &transfer, &side
 		}
+		// Clients may receive a correction across multiple pull pages. Each
+		// signed leg must identify the complete group before it can be applied.
+		if in.hawalaChange != nil {
+			fields["hawala_change_id"], fields["hawala_change_count"] = &changeID, &changeCount
+		}
 		if !decodeBookObject(ev.Payload, fields) || !ledgerUUID(entry) || entry != derefStr(ev.TargetID) ||
-			rel != derefStr(ev.RelationshipID) || accounts[rel] == "" || accounts[rel] != kind ||
-			id != h.ID || currency != h.Currency || note != "حواله #"+h.Number || date != h.OccurredAt ||
-			stamp <= 0 || stamp > 8_640_000_000_000_000 ||
-			(i > 0 && (stamp != recorded || ev.EventID == in.Events[0].EventID || entry == derefStr(in.Events[0].TargetID))) {
+			!ledgerUUID(rel) || rel != derefStr(ev.RelationshipID) || (kind != "debt" && kind != "payment") ||
+			!currencyCodePattern.MatchString(currency) || gold.Metal(currency) ||
+			id != h.ID || reference != note || date != h.OccurredAt || stamp <= 0 || stamp > 8_640_000_000_000_000 ||
+			(i > 0 && stamp != recorded) || seenEvents[ev.EventID] || seenEntries[entry] {
 			return false
 		}
-		if len(in.Events) == 2 && (transfer != h.ID || (kind == "debt" && side != "from") || (kind == "payment" && side != "to")) {
+		if pair && (transfer != h.ID || (kind == "debt" && side != "from") || (kind == "payment" && side != "to")) {
 			return false
 		}
-		if minor, err := credit.Minor(string(amount)); err != nil || minor != h.AmountMinor {
+		if c := in.hawalaChange; c != nil && (changeID != c.ID || changeCount != len(in.Events)) {
 			return false
 		}
+		if minor, err := credit.Minor(string(amount)); err != nil || minor <= 0 || minor > 999999999999 {
+			return false
+		}
+		seenEvents[ev.EventID], seenEntries[entry] = true, true
 		recorded = stamp
-		delete(accounts, rel)
 	}
-	return true
+	// Changes must be checked against the prior revision under the vault lock.
+	return in.hawalaChange != nil || validHawalaDeltas(in, nil)
 }
 
 // Called under the vault write lock. An exact retry must match both the
@@ -235,57 +305,92 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 	if err != nil {
 		return nil, err
 	}
-	if !allowed || !slices.Contains(perms, rolepolicy.EntryCreate) {
+	required := rolepolicy.EntryCreate
+	if change := in.hawalaChange; change != nil {
+		required = rolepolicy.EntryAmend
+		if change.Action == "cancel" {
+			required = rolepolicy.EntryDelete
+		}
+	}
+	if !allowed || !slices.Contains(perms, rolepolicy.EntryCreate) || !slices.Contains(perms, required) {
 		return nil, errTransactionDenied
+	}
+	if retry, err := hawalaRetry(ctx, tx, in, high); err != nil || retry != nil {
+		return retry, err
+	}
+	if err := requireCompatibleHawalaDevices(ctx, tx, in); err != nil {
+		return nil, err
 	}
 
 	h := in.hawala
-	var existing hawalaRecord
-	var sameActor bool
-	err = tx.QueryRow(ctx, `SELECT revision,data,COALESCE(account_id=$3::uuid,false)
-		FROM book_hawalas WHERE vault_id=$1::uuid AND id=$2::uuid`, in.VaultID, h.ID, in.AccountID).
-		Scan(&existing.Revision, &existing.hawalaInput, &sameActor)
-	if err == nil {
-		if !sameActor || existing.hawalaInput != *h {
+	var old *hawalaInput
+	if change := in.hawalaChange; change != nil {
+		old = new(hawalaInput)
+		err = tx.QueryRow(ctx, `SELECT data FROM book_hawalas
+			WHERE vault_id=$1::uuid AND id=$2::uuid AND revision=$3 AND NOT cancelled`,
+			in.VaultID, h.ID, change.ExpectedRevision).Scan(old)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, errHawalaConflict
 		}
-		res := &PushResponse{Hawala: &existing, Accepted: []AcceptedEvent{}, Duplicates: []string{}, Rejected: []RejectedEvent{}, VaultServerSeqHigh: high}
-		for _, ev := range in.Events {
-			match, err := creditDuplicateMatches(ctx, tx, in.VaultID, ev)
-			if err != nil {
-				return nil, err
-			}
-			if !match {
-				return nil, errHawalaConflict
-			}
-			res.Duplicates = append(res.Duplicates, ev.EventID)
+		if err != nil {
+			return nil, err
 		}
-		return res, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
+		if (change.Action == "cancel") != (*old == *h) || !validHawalaDeltas(in, old) {
+			return nil, errInvalidHawala
+		}
 	}
 	var taken bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM book_hawalas
-		WHERE vault_id=$1::uuid AND data->>'direction'=$2 AND data->>'number'=$3)`, in.VaultID, h.Direction, h.Number).Scan(&taken)
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM book_hawala_history
+		WHERE vault_id=$1::uuid AND data->>'direction'=$2 AND data->>'number'=$3 AND id<>$4::uuid)`,
+		in.VaultID, h.Direction, h.Number, h.ID).Scan(&taken)
 	if err != nil {
 		return nil, err
 	}
 	if taken {
 		return nil, errHawalaNumber
 	}
-	if len(in.Events) == 0 {
-		return nil, nil
-	}
 
 	reject := func(reason string) (*PushResponse, error) {
+		if len(in.Events) == 0 {
+			return nil, errHawalaConflict
+		}
 		return rejectTransfer(in, high, RejectedEvent{Reason: reason}), nil
+	}
+	// Also verify accounts whose financial amount did not change, including
+	// purely descriptive edits. Only active private customers are eligible.
+	accounts := hawalaAccounts(h, old)
+	if len(accounts) == 0 {
+		return nil, nil
 	}
 	p, err := state.load(ctx, tx, in.VaultID)
 	if err != nil {
 		return nil, err
 	}
-	var previous string
+	stamp := time.Now().UnixMilli()
+	if len(in.Events) > 0 {
+		var leg entryCreatedPayload
+		if json.Unmarshal(in.Events[0].Payload, &leg) != nil || leg.RecordedAtMS == nil {
+			return nil, errInvalidHawala
+		}
+		stamp = *leg.RecordedAtMS
+	}
+	seen := map[string]string{}
+	for key := range accounts {
+		rel := p.Relationships[key.relationship]
+		if rel == nil || p.Users[rel.UserBID] == nil {
+			return reject(rejectTransferPending)
+		}
+		if scopes[key.relationship] || rel.VaultID != in.VaultID || rel.ArchivedAt != nil ||
+			!visibleCustomer(p.Users[rel.UserBID]) || (seen[rel.UserBID] != "" && seen[rel.UserBID] != key.relationship) {
+			return reject(rejectTransferPrivate)
+		}
+		seen[rel.UserBID] = key.relationship
+		if err := requirePrivateBillHistory(ctx, tx, in.VaultID, rel.ID, key.currency, stamp); errors.Is(err, errBillPrivate) {
+			return reject(rejectTransferPrivate)
+		} else if err != nil {
+			return nil, err
+		}
+	}
 	for _, ev := range in.Events {
 		signer := verifiedEventSigner(in.VaultID, &ev)
 		if signer == nil {
@@ -299,25 +404,6 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 			return reject(RejectReasonMembershipUnverified)
 		}
 
-		var leg entryCreatedPayload
-		if json.Unmarshal(ev.Payload, &leg) != nil {
-			return nil, errInvalidHawala
-		}
-		rel := p.Relationships[leg.RelationshipID]
-		if rel == nil || p.Users[rel.UserBID] == nil {
-			return reject(rejectTransferPending)
-		}
-		if scopes[leg.RelationshipID] || rel.VaultID != in.VaultID || rel.ArchivedAt != nil ||
-			!visibleCustomer(p.Users[rel.UserBID]) || previous == rel.UserBID {
-			return reject(rejectTransferPrivate)
-		}
-		previous = rel.UserBID
-		if err := requirePrivateBillHistory(ctx, tx, in.VaultID, rel.ID, h.Currency, *leg.RecordedAtMS); errors.Is(err, errBillPrivate) {
-			return reject(rejectTransferPrivate)
-		} else if err != nil {
-			return nil, err
-		}
-
 		// Also reject orphan edits and deletes that might otherwise take
 		// effect only when the new entry is replayed.
 		var collision bool
@@ -325,9 +411,9 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 			OR EXISTS (SELECT 1 FROM events WHERE redacted_at IS NULL
 				AND event_type IN ('entry_created','entry_amended','entry_deleted','entry_settled','entry_disputed','entry_accepted')
 				AND (COALESCE(local_target_id,target_id::text)=$2 OR payload->>'entry_id'=$2))
-			OR EXISTS (SELECT 1 FROM events WHERE vault_id=$3::uuid AND event_type='entry_created'
-				AND payload ? 'transfer_id' AND payload->>'transfer_id'=$4)`,
-			ev.EventID, leg.EntryID, in.VaultID, h.ID).Scan(&collision)
+			OR ($5 AND EXISTS (SELECT 1 FROM events WHERE vault_id=$3::uuid AND event_type='entry_created'
+				AND payload ? 'transfer_id' AND payload->>'transfer_id'=$4))`,
+			ev.EventID, derefStr(ev.TargetID), in.VaultID, h.ID, in.hawalaChange == nil).Scan(&collision)
 		if err != nil {
 			return nil, err
 		}
@@ -340,6 +426,9 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 
 func saveHawala(ctx context.Context, tx pgx.Tx, in PushInput) (*hawalaRecord, error) {
 	row := &hawalaRecord{hawalaInput: *in.hawala}
+	if in.hawalaChange != nil {
+		return saveHawalaChange(ctx, tx, in, row)
+	}
 	err := tx.QueryRow(ctx, `INSERT INTO book_hawalas (vault_id,revision,id,account_id,data)
 		VALUES ($1::uuid,(SELECT COALESCE(MAX(revision),0)+1 FROM book_hawalas WHERE vault_id=$1::uuid),
 			$2::uuid,$3::uuid,$4::jsonb) RETURNING revision`, in.VaultID, row.ID, in.AccountID, row.hawalaInput).Scan(&row.Revision)

@@ -4,22 +4,26 @@ import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import {
   hawalaCopy,
+  hawalaInputOf,
   hawalaMessage,
   hawalaNumber,
+  hawalaNumberTaken,
   hawalaWhatsAppPhone,
   isMetal,
   makeHawala,
   normalizeHawalaText,
   transferCopy,
+  type HawalaChange,
   type HawalaInput,
   type HawalaDraft,
   type HawalaRecord,
   type HawalaParty,
 } from "../../lib/mobile-domain";
 import { WebApiError } from "../../lib/web-auth";
-import { balanceMap } from "../../lib/web-balances";
-import { effectiveWebCreditPolicy, loadWebCreditPolicies } from "../../lib/web-credit";
+import { loadWebCreditPolicies } from "../../lib/web-credit";
+import { canActInWebBook, limitedWebBook } from "../../lib/web-visibility";
 import {
+  changeWebHawala,
   createWebHawala,
   hasPendingWebWrite,
   WebLedgerError,
@@ -31,6 +35,8 @@ import { creditCopy } from "./CreditPanel";
 import { entryTimestamp, localDateValue, money, peopleInView } from "./model";
 import { Icon } from "./WorkspaceUI";
 import { HawalaActions } from "./HawalaActions";
+import { HawalaImpacts, HawalaSummary, HawalaVersions } from "./HawalaDetails";
+import { exceedsHawalaCredit, reviewHawala, type HawalaReview } from "./hawala-review";
 import "./HawalaDialog.css";
 
 type Side = "sender" | "recipient";
@@ -38,12 +44,14 @@ const sides = ["sender", "recipient"] as const;
 type Props = {
   ledger: WebLedger;
   rows: HawalaRecord[];
-  existing: HawalaInput | null;
+  existing: HawalaRecord | null;
   initialDirection: HawalaInput["direction"];
   initialRoute?: { origin: string; destination: string };
   canWrite: boolean;
   onClose: () => void;
-  onSettled: (saved: boolean) => void;
+  onSettled: (record?: HawalaRecord) => void;
+  onDenied?: () => void;
+  onLatest?: (record: HawalaRecord) => void;
 };
 
 const formCopy = {
@@ -61,6 +69,7 @@ export function recentCashContacts(rows: readonly HawalaRecord[], query: string)
   if (!needle) return contacts;
   const seen = new Set<string>();
   for (const row of rows) {
+    if (row.cancelled) continue;
     for (const side of sides) {
       const { name, father_name, phone } = row[side];
       const key = normalizeHawalaText(name);
@@ -283,6 +292,8 @@ export function HawalaDialog({
   canWrite,
   onClose,
   onSettled,
+  onDenied,
+  onLatest,
 }: Props) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
@@ -306,24 +317,57 @@ export function HawalaDialog({
     recipient: { name: "", phone: "" },
   }));
   const [date, setDate] = useState(() => localDateValue(draft.occurred_at_ms));
-  const [review, setReview] = useState<{ input: HawalaInput; book: WebLedger } | null>(null);
-  const [saved, setSaved] = useState(existing);
+  const [review, setReview] = useState<{
+    input: HawalaInput;
+    book: WebLedger;
+    change?: HawalaChange;
+    impacts: HawalaReview;
+  } | null>(null);
+  const [history, setHistory] = useState(false);
+  const [confirmedRevision, setConfirmedRevision] = useState(0);
+  const [correction, setCorrection] = useState<{
+    previous: HawalaRecord;
+    action: HawalaChange["action"];
+  } | null>(null);
+  const [reason, setReason] = useState("");
+  const saved = correction ? null : existing;
+  const cancelling = correction?.action === "cancel";
+  const stale = !!correction && existing?.revision !== correction.previous.revision;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [credit, setCredit] = useState<"ok" | "loading" | "over" | "unavailable">("ok");
   const details = saved ?? review?.input;
   const places = useMemo(
-    () => [...new Set(rows.flatMap((row) => [row.origin, row.destination]).filter(Boolean))],
+    () => [
+      ...new Set(
+        rows.flatMap((row) => (row.cancelled ? [] : [row.origin, row.destination])).filter(Boolean),
+      ),
+    ],
     [rows],
   );
-  const balances = useMemo(
-    () =>
-      review
-        ? balanceMap(review.book.entries, review.book.people)
-        : new Map<string, Map<string, bigint>>(),
-    [review],
-  );
-  const disabled = busy || !canWrite || credit === "loading";
+  const writable = !limitedWebBook(ledger) && canActInWebBook(ledger, "entry.create");
+  const canEdit = writable && canActInWebBook(ledger, "entry.amend");
+  const canCancel = writable && canActInWebBook(ledger, "entry.delete");
+  const disabled =
+    busy ||
+    !canWrite ||
+    stale ||
+    !(correction ? (cancelling ? canCancel : canEdit) : writable) ||
+    credit === "loading";
+  function startCorrection(action: HawalaChange["action"]) {
+    if (!saved || saved.cancelled || !canWrite || !(action === "edit" ? canEdit : canCancel))
+      return;
+    const { amount_minor, ...original } = hawalaInputOf(saved);
+    setDraft({
+      ...original,
+      occurred_at_ms: Date.now(),
+      amount: money(BigInt(amount_minor)).replaceAll(",", ""),
+    });
+    setDate(localDateValue(saved.occurred_at_ms));
+    setReason("");
+    setError("");
+    setCorrection({ previous: saved, action });
+  }
   function change(values: Partial<HawalaDraft>) {
     setError("");
     setDraft((old) => ({ ...old, ...values }));
@@ -336,32 +380,21 @@ export function HawalaDialog({
   }, []);
   useEffect(() => {
     if (dialog.current) dialog.current.scrollTop = 0;
-  }, [review, saved]);
+  }, [review, saved, correction, history]);
   useEffect(() => {
-    if (!review || saved || !sides.some((side) => review.input[side].relationship_id)) return;
+    if (!review?.impacts.accounts.length) return;
     const controller = new AbortController();
-    const { input } = review;
     void loadWebCreditPolicies(review.book.vault_id, controller.signal)
       .then((policies) => {
         if (controller.signal.aborted) return;
-        const over = sides.some((side) => {
-          const id = input[side].relationship_id;
-          if (!id) return false;
-          const policy = effectiveWebCreditPolicy(policies, id, input.currency);
-          const cap = side === "sender" ? policy?.max_collect_minor : policy?.max_pay_minor;
-          const balance = balances.get(id)?.get(input.currency) ?? 0n;
-          return (
-            cap != null &&
-            (side === "sender" ? balance : -balance) + BigInt(input.amount_minor) > BigInt(cap)
-          );
-        });
+        const over = exceedsHawalaCredit(review.impacts, policies);
         setCredit(over ? "over" : "ok");
       })
       .catch(() => {
         if (!controller.signal.aborted) setCredit("unavailable");
       });
     return () => controller.abort();
-  }, [review, balances, saved]);
+  }, [review]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -373,15 +406,47 @@ export function HawalaDialog({
         draft.sender.relationship_id === draft.recipient.relationship_id
       )
         return setError(t.sameCustomer);
+      const explanation = reason.trim();
+      if (
+        correction &&
+        (!explanation ||
+          Array.from(explanation).length > 240 ||
+          /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069]/u.test(explanation))
+      ) {
+        return setError(t.reasonRequired);
+      }
       try {
-        const input = makeHawala(
-          { ...draft, occurred_at_ms: entryTimestamp(date, draft.occurred_at_ms) ?? 0 },
-          currencies,
-        );
-        if (rows.some((row) => row.direction === input.direction && row.number === input.number))
-          return setError(t.duplicate);
-        if (sides.some((side) => input[side].relationship_id)) setCredit("loading");
-        setReview({ input, book: ledger });
+        const previous = correction?.previous ?? null;
+        const input =
+          cancelling && previous
+            ? hawalaInputOf(previous)
+            : makeHawala(
+                {
+                  ...draft,
+                  occurred_at_ms:
+                    entryTimestamp(date, draft.occurred_at_ms, previous?.occurred_at_ms) ?? 0,
+                },
+                currencies,
+              );
+        if (hawalaNumberTaken(rows, input)) return setError(t.duplicate);
+        if (
+          previous &&
+          !cancelling &&
+          JSON.stringify(hawalaInputOf(previous)) === JSON.stringify(input)
+        )
+          return setError(t.noChanges);
+        const change: HawalaChange | undefined =
+          correction && previous
+            ? {
+                id: crypto.randomUUID(),
+                action: correction.action,
+                expected_revision: previous.revision,
+                reason: explanation,
+              }
+            : undefined;
+        const impacts = reviewHawala(ledger, previous, cancelling ? null : input);
+        setCredit(impacts.accounts.length ? "loading" : "ok");
+        setReview({ input, book: ledger, change, impacts });
       } catch {
         setError(t.invalid);
       }
@@ -390,11 +455,27 @@ export function HawalaDialog({
     submitting.current = true;
     setBusy(true);
     try {
-      await createWebHawala(review.book, review.input);
-      setSaved(review.input);
-      onSettled(true);
+      function confirmed(record: HawalaRecord) {
+        setConfirmedRevision(record.revision);
+        setCorrection(null);
+        setReview(null);
+        setCredit("ok");
+        setReason("");
+        onSettled(record);
+      }
+      if (review.change && correction) {
+        await changeWebHawala(
+          review.book,
+          correction.previous,
+          review.input,
+          review.change,
+          confirmed,
+        );
+      } else {
+        await createWebHawala(review.book, review.input, confirmed);
+      }
     } catch (cause) {
-      onSettled(false);
+      onSettled();
       if (hasPendingWebWrite()) {
         onClose();
         return;
@@ -403,25 +484,35 @@ export function HawalaDialog({
         cause instanceof WebApiError || cause instanceof WebLedgerError ? cause.code : "";
       setReview(null);
       setCredit("ok");
-      setError(
-        code === "hawala_number_taken"
-          ? t.duplicate
-          : code === "credit_limit_exceeded"
-            ? t.credit
-            : code === "stale_hawala" ||
-                code === "person_read_only" ||
-                code === "transfer_requires_private_accounts"
-              ? t.changed
-              : code === "transaction_forbidden" || code === "insufficient_role"
-                ? t.access
-                : code === "invalid_hawala"
-                  ? t.invalid
-                  : t.storage,
-      );
+      if (code === "transaction_forbidden" && onDenied) return onDenied();
+      const messages: Record<string, string> = {
+        hawala_upgrade_required: t.upgrade,
+        hawala_conflict: t.stale,
+        hawala_cancelled: t.stale,
+        hawala_number_taken: t.duplicate,
+        credit_limit_exceeded: t.credit,
+        stale_hawala: t.changed,
+        person_read_only: t.changed,
+        transfer_requires_private_accounts: t.changed,
+        transaction_forbidden: t.access,
+        permission_denied: t.access,
+        insufficient_role: t.access,
+        invalid_hawala: t.invalid,
+        invalid_hawala_change: t.invalid,
+      };
+      setError(Object.hasOwn(messages, code) ? messages[code] : t.storage);
     } finally {
       setBusy(false);
       submitting.current = false;
     }
+  }
+  function heading() {
+    if (history) return t.history;
+    if (cancelling) return t.cancelHawala;
+    if (review) return t.review;
+    if (correction) return t.edit;
+    if (saved?.revision === confirmedRevision && !saved.cancelled) return t.saved;
+    return existing ? t.title : t.new;
   }
   return (
     <dialog
@@ -435,9 +526,7 @@ export function HawalaDialog({
     >
       <form onSubmit={submit}>
         <div className="workspace-dialog-heading">
-          <h2 id="hawala-title">
-            {existing ? t.title : saved ? t.saved : review ? t.review : t.new}
-          </h2>
+          <h2 id="hawala-title">{heading()}</h2>
           <button
             type="button"
             className="workspace-icon-button"
@@ -448,79 +537,73 @@ export function HawalaDialog({
             <Icon name="close" />
           </button>
         </div>
-        {details ? (
+        {history && saved ? (
+          <HawalaVersions
+            key={saved.revision}
+            vault={ledger.vault_id}
+            row={saved}
+            onDenied={onDenied}
+            onLatest={onLatest}
+          />
+        ) : details ? (
           <>
-            <div className="hawala-summary">
-              <div>
-                <strong>
-                  <bdi>#{details.number}</bdi> · {t[details.direction]}
-                </strong>
-                <bdi dir="ltr">{localDateValue(details.occurred_at_ms)}</bdi>
-              </div>
-              <div>
-                <bdi>
-                  {[details.origin, details.destination, details.district]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </bdi>
-                <strong dir="ltr">
-                  {money(BigInt(details.amount_minor))} {details.currency}
-                </strong>
-              </div>
-              {sides.map((side) => {
-                const party = details[side];
-                const id = party.relationship_id;
-                const before = id ? (balances.get(id)?.get(details.currency) ?? 0n) : 0n;
-                const after =
-                  before + (side === "sender" ? 1n : -1n) * BigInt(details.amount_minor);
-                const effect =
-                  side === "sender" ? (id ? t.debit : t.cashIn) : id ? t.creditEntry : t.cashOut;
-                return (
-                  <div className="hawala-summary-party" key={side}>
-                    <span>
-                      <small>{t[side]}</small>
-                      <bdi>{party.name}</bdi>
-                      {party.father_name && (
-                        <small className="hawala-contact-private">
-                          {t.fatherName} · <bdi>{party.father_name}</bdi>
-                        </small>
-                      )}
-                      {party.phone && (
-                        <bdi className="hawala-contact-private" dir="ltr">
-                          {party.phone}
-                        </bdi>
-                      )}
-                    </span>
-                    <span>
-                      <small>{id ? t.account : t.cash}</small>
-                      {effect}
-                      {!saved && id && (
-                        <small>
-                          {transferCopy[lang].after} ·{" "}
-                          {after > 0n
-                            ? t.debt
-                            : after < 0n
-                              ? t.payment
-                              : transferCopy[lang].settled}{" "}
-                          <bdi dir="ltr">
-                            {money(after)} {details.currency}
-                          </bdi>
-                        </small>
-                      )}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="hawala-message">
-              <strong>{t.message}</strong>
-              <p lang="fa" dir="rtl">
-                {hawalaMessage(details)}
+            {saved?.cancelled && <p className="hawala-cancelled-label">{t.cancelled}</p>}
+            {correction && !cancelling && (
+              <>
+                <strong>{t.previous}</strong>
+                <HawalaSummary row={correction.previous} />
+                <strong>{t.current}</strong>
+              </>
+            )}
+            <HawalaSummary row={details} cancelled={saved?.cancelled} />
+            {review?.change && (
+              <p className="hawala-reason">
+                {t.reason} · <bdi>{review.change.reason}</bdi>
               </p>
-              <small>{t.private}</small>
-            </div>
+            )}
+            {review && <HawalaImpacts review={review.impacts} />}
+            {!cancelling && !saved?.cancelled && (
+              <div className="hawala-message">
+                <strong>{t.message}</strong>
+                <p lang="fa" dir="rtl">
+                  {hawalaMessage(details)}
+                </p>
+                <small>{t.private}</small>
+              </div>
+            )}
             {saved ? (
-              <HawalaActions row={saved} />
+              <>
+                {!saved.cancelled && <HawalaActions row={saved} />}
+                <div className="hawala-management">
+                  <button
+                    type="button"
+                    className="workspace-button"
+                    onClick={() => setHistory(true)}
+                  >
+                    {t.history}
+                  </button>
+                  {!saved.cancelled && canEdit && (
+                    <button
+                      type="button"
+                      className="workspace-button"
+                      disabled={!canWrite}
+                      onClick={() => startCorrection("edit")}
+                    >
+                      {t.edit}
+                    </button>
+                  )}
+                  {!saved.cancelled && canCancel && (
+                    <button
+                      type="button"
+                      className="workspace-button"
+                      disabled={!canWrite}
+                      onClick={() => startCorrection("cancel")}
+                    >
+                      {t.cancelHawala}
+                    </button>
+                  )}
+                </div>
+              </>
             ) : (
               <>
                 {credit === "over" && (
@@ -529,9 +612,16 @@ export function HawalaDialog({
                   </p>
                 )}
                 {credit === "unavailable" && <p role="status">{creditCopy[lang].loadError}</p>}
-                <p className="workspace-dialog-description">{t.recordOnly}</p>
+                <p className="workspace-dialog-description">
+                  {cancelling ? t.cancelWarning : correction ? t.changeWarning : t.recordOnly}
+                </p>
               </>
             )}
+          </>
+        ) : cancelling && correction ? (
+          <>
+            <HawalaSummary row={correction.previous} />
+            <p className="workspace-dialog-description">{t.cancelWarning}</p>
           </>
         ) : (
           <fieldset>
@@ -545,7 +635,7 @@ export function HawalaDialog({
                     change({
                       direction,
                       number:
-                        draft.number === hawalaNumber(rows, draft.direction)
+                        !correction && draft.number === hawalaNumber(rows, draft.direction)
                           ? hawalaNumber(rows, direction)
                           : draft.number,
                     })
@@ -654,15 +744,38 @@ export function HawalaDialog({
             </div>
           </fieldset>
         )}
-        {error && (
+        {correction && !review && (
+          <label className="hawala-reason">
+            {t.reason}
+            <input
+              type="text"
+              dir="auto"
+              autoComplete="off"
+              autoFocus={cancelling}
+              required
+              maxLength={240}
+              placeholder={t.reasonHint}
+              value={reason}
+              onChange={(event) => {
+                setReason(event.target.value);
+                setError("");
+              }}
+            />
+          </label>
+        )}
+        {(error || stale) && (
           <p className="workspace-form-error" role="alert">
-            {error}
+            {stale ? t.stale : error}
           </p>
         )}
         <div className="workspace-dialog-footer">
           {saved ? (
-            <button type="button" className="workspace-button primary" onClick={onClose}>
-              {t.close}
+            <button
+              type="button"
+              className="workspace-button primary"
+              onClick={history ? () => setHistory(false) : onClose}
+            >
+              {history ? t.back : t.close}
             </button>
           ) : (
             <>
@@ -671,15 +784,23 @@ export function HawalaDialog({
                 className="workspace-button"
                 disabled={busy}
                 onClick={() => {
-                  if (!review) return onClose();
+                  if (!review && !correction) return onClose();
+                  if (!review || stale) setCorrection(null);
+                  setError("");
                   setReview(null);
                   setCredit("ok");
                 }}
               >
-                {review ? t.back : t.cancel}
+                {review || correction ? t.back : t.cancel}
               </button>
               <button type="submit" className="workspace-button primary" disabled={disabled}>
-                {review ? t.confirm : t.review}
+                {review
+                  ? cancelling
+                    ? t.confirmCancel
+                    : correction
+                      ? t.saveChanges
+                      : t.confirm
+                  : t.review}
               </button>
             </>
           )}

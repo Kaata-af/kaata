@@ -672,6 +672,7 @@ func main() {
 		const cashbook = "/v1/vaults/{vault_id}/cashbook"
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(cashbook, syncH.Cashbook)
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get("/v1/vaults/{vault_id}/hawalas", syncH.Hawalas)
+		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get("/v1/vaults/{vault_id}/hawalas/{hawala_id}/history", syncH.HawalaHistory)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(cashbook+"/{kind}/{id}", syncH.Cashbook)
 		const inventory = "/v1/vaults/{vault_id}/inventory"
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(inventory, syncH.Inventory)
@@ -765,6 +766,8 @@ func main() {
 			Post("/v1/sync/transfer", syncH.PushTransfer)
 		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
 			Post("/v1/sync/hawala", syncH.PushHawala)
+		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
+			Post("/v1/sync/hawala-change", syncH.PushHawalaChange)
 		pr.With(httpx.RateLimitPerAccount(120, time.Hour)).
 			Post("/v1/sync/member-readmission", syncH.PushMemberReadmission)
 		pr.Get("/v1/sync/pull", syncH.Pull)

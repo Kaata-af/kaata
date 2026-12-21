@@ -10,20 +10,27 @@ import { customerReference } from "../lib/customer-reference";
 import { toAsciiDigits } from "../lib/digits";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { withEntryDay } from "../lib/entry-date";
-import { formatDate } from "../lib/format";
+import { formatDate, formatTimestamp } from "../lib/format";
 import { hawalaCopy } from "../lib/hawala-copy";
 import {
+  hawalaCashDeltas,
+  hawalaInputOf,
   hawalaMessage,
   hawalaNumber,
+  hawalaNumberTaken,
+  hawalaRecord,
   hawalaWhatsAppPhone,
   makeHawala,
+  type HawalaChange,
   type HawalaDraft,
+  type HawalaHistoryRecord,
   type HawalaInput,
   type HawalaRecord,
   type HawalaWhatsAppTarget,
 } from "../lib/hawala-model";
 import {
   HawalaError,
+  hawalaHistory,
   prepareHawala,
   reviewHawala,
   submitHawala,
@@ -31,7 +38,7 @@ import {
   type HawalaReview,
 } from "../lib/hawalas";
 import { getLocale } from "../lib/i18n";
-import { toMinorUnits } from "../lib/money";
+import { fromMinorUnits, toMinorUnits } from "../lib/money";
 import { isMetal } from "../lib/receipt-method";
 import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
 import { syncActiveVaultNow } from "../lib/sync";
@@ -62,6 +69,9 @@ type Props = {
   initial: "new" | HawalaRecord;
   direction: HawalaInput["direction"];
   current: () => boolean;
+  canEdit: boolean;
+  canCancel: boolean;
+  onRefresh: (newer?: HawalaRecord) => void;
   share: (
     entry: HawalaRecord,
     app: "whatsapp" | "telegram" | "copy" | "print",
@@ -77,6 +87,9 @@ export function HawalaSheet({
   initial,
   direction,
   current,
+  canEdit,
+  canCancel,
+  onRefresh,
   share,
   onClose,
   onSaved,
@@ -105,6 +118,13 @@ export function HawalaSheet({
     occurred_at_ms: Date.now(),
   }));
   const [review, setReview] = useState<HawalaReview | null>(null);
+  const [intent, setIntent] = useState<{
+    previous: HawalaRecord;
+    action: HawalaChange["action"];
+  } | null>(null);
+  const [reason, setReason] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<HawalaHistoryRecord[] | null>(null);
   const [accounts, setAccounts] = useState<HawalaAccount[]>([]);
   const [currencies, setCurrencies] = useState<string[] | null>(null);
   const [dateOpen, setDateOpen] = useState(false);
@@ -118,7 +138,17 @@ export function HawalaSheet({
   const mounted = useRef(true);
   const writing = useRef(false);
   const pending = useRef<Awaited<ReturnType<typeof prepareHawala>> | null>(null);
-  const saved = initial === "new" ? null : initial;
+  const callbacks = useRef({ isCurrent: current, onRefresh });
+  callbacks.current = { isCurrent: current, onRefresh };
+  const saved = initial === "new" || intent ? null : initial;
+  const cancel = intent?.action === "cancel";
+  const stale =
+    intent &&
+    (initial === "new" ||
+      initial.cancelled ||
+      intent.previous.revision !== initial.revision ||
+      intent.previous.id !== initial.id);
+  const revoked = intent && !(cancel ? canCancel : canEdit);
   const detail = saved ?? review?.input;
   const live = () => mounted.current && current();
 
@@ -129,7 +159,28 @@ export function HawalaSheet({
     };
   }, []);
   useEffect(() => {
-    if (saved) return;
+    if (!historyOpen || !saved || history?.[0]?.revision === saved.revision) return;
+    let stopped = false;
+    setHistory(null);
+    setError("");
+    void captureCurrentSession()
+      .then((session) => hawalaHistory(session, vault, saved.id))
+      .then((items) => {
+        if (stopped || !callbacks.current.isCurrent()) return;
+        const head = items.at(-1)!;
+        if (head.revision < saved.revision) throw new HawalaError("stale");
+        if (head.revision > saved.revision) callbacks.current.onRefresh(hawalaRecord(head));
+        setHistory(items.reverse());
+      })
+      .catch((e) => {
+        if (!stopped) setError(e instanceof HawalaError ? c[e.code] : c.failed);
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [historyOpen, history, saved, vault, c, load]);
+  useEffect(() => {
+    if (saved || cancel) return;
     let stopped = false;
     setError("");
     void captureCurrentSession()
@@ -145,7 +196,11 @@ export function HawalaSheet({
         const preferred = getCurrentCurrencyCode();
         setAccounts(accounts);
         setCurrencies(codes);
-        setDraft((old) => ({ ...old, currency: codes.includes(preferred) ? preferred : codes[0] }));
+        if (!intent)
+          setDraft((old) => ({
+            ...old,
+            currency: codes.includes(preferred) ? preferred : codes[0],
+          }));
       })
       .catch((e) => {
         if (!stopped) setError(e instanceof HawalaError ? c[e.code] : transfer.failed);
@@ -153,7 +208,7 @@ export function HawalaSheet({
     return () => {
       stopped = true;
     };
-  }, [load, vault, saved, c, transfer]);
+  }, [load, vault, saved, c, transfer, intent, cancel]);
 
   const options = useMemo(() => {
     if (!picking) return [];
@@ -166,16 +221,47 @@ export function HawalaSheet({
       : searchPeople(search, list);
   }, [picking, accounts, draft, query]);
 
+  function reset() {
+    pending.current = null;
+    setIntent(null);
+    setReason("");
+    setReview(null);
+    setError("");
+    setDiscard(false);
+    setDirty(false);
+    setPicking(null);
+    setDateOpen(false);
+    setCurrencies(null);
+    setAccounts([]);
+  }
+
+  function start(action: HawalaChange["action"]) {
+    if (!saved || saved.cancelled || !live() || !(action === "cancel" ? canCancel : canEdit))
+      return;
+    reset();
+    setDraft({ ...hawalaInputOf(saved), amount: String(fromMinorUnits(saved.amount_minor)) });
+    setIntent({ previous: saved, action });
+  }
+
+  function abandon() {
+    if (intent && !pending.current) reset();
+    else onClose();
+  }
+
   function back() {
     if (writing.current) return;
     Keyboard.dismiss();
-    if (saved) onClose();
+    if (historyOpen) {
+      setHistoryOpen(false);
+      setHistory(null);
+      setError("");
+    } else if (saved) onClose();
     else if (picking) setPicking(null);
     else if (review && !pending.current) {
       setReview(null);
       setError("");
     } else if (dirty && !pending.current) setDiscard(true);
-    else onClose();
+    else abandon();
   }
   function update(change: Partial<HawalaDraft>) {
     if (writing.current || review || saved) return;
@@ -185,7 +271,7 @@ export function HawalaSheet({
   }
 
   async function submit() {
-    if (!live() || writing.current || saved || !currencies) return;
+    if (!live() || writing.current || saved || (!currencies && !cancel) || stale || revoked) return;
     Keyboard.dismiss();
     writing.current = true;
     setBusy(true);
@@ -194,16 +280,40 @@ export function HawalaSheet({
       if (!review) {
         let input: HawalaInput;
         try {
-          input = makeHawala(
-            { ...draft, occurred_at_ms: withEntryDay(Date.now(), draft.occurred_at_ms) },
-            currencies,
-          );
+          input =
+            cancel && intent
+              ? hawalaInputOf(intent.previous)
+              : makeHawala(
+                  {
+                    ...draft,
+                    occurred_at_ms: withEntryDay(
+                      intent?.previous.occurred_at_ms ?? Date.now(),
+                      draft.occurred_at_ms,
+                    ),
+                  },
+                  currencies ?? [],
+                );
         } catch {
           throw new HawalaError("invalid");
         }
-        if (entries.some((r) => r.direction === input.direction && r.number === input.number))
-          throw new HawalaError("duplicate");
-        const snapshot = await reviewHawala(await captureCurrentSession(), vault, input);
+        if (hawalaNumberTaken(entries, input)) throw new HawalaError("duplicate");
+        const correction = intent
+          ? {
+              previous: intent.previous,
+              change: {
+                id: randomUUID(),
+                expected_revision: intent.previous.revision,
+                action: intent.action,
+                reason: reason.trim(),
+              },
+            }
+          : undefined;
+        const snapshot = await reviewHawala(
+          await captureCurrentSession(),
+          vault,
+          input,
+          correction,
+        );
         if (live()) setReview(snapshot);
         return;
       }
@@ -212,18 +322,20 @@ export function HawalaSheet({
       if (!live()) return;
       const record = await submitHawala(pending.current);
       if (live()) {
+        reset();
         onSaved(record);
-        toast.push(c.saved, "success");
+        toast.push(cancel ? c.cancelled : intent ? c.edited : c.saved, "success");
       }
-      // Pull the authoritative entries into the local projection, then
-      // refresh the cash book too. A delayed pull cannot undo a saved slip.
+      // Request fresh passes even when the ledger or cash book is already
+      // syncing. A delayed pull cannot undo a confirmed save.
       void syncActiveVaultNow();
-      void syncTransactions(vault, true).catch(() => {});
+      void syncTransactions(vault, true, false, { retryActiveFailure: true }).catch(() => {});
     } catch (e) {
       if (!live()) return;
       // Timeout or a malformed response may follow a committed POST. Retry
       // only the identical signed request or close and check the journal.
       if (e instanceof HawalaError && e.code !== "storage") pending.current = null;
+      if (e instanceof HawalaError && e.code === "stale") onRefresh();
       setError(e instanceof HawalaError ? c[e.code] : c.storage);
     } finally {
       writing.current = false;
@@ -241,7 +353,7 @@ export function HawalaSheet({
           <View style={s.grow}>
             <Button
               label={c.cash}
-              variant={account ? "secondary" : "primary"}
+              variant={person.relationship_id ? "secondary" : "primary"}
               onPress={() => {
                 if (person.relationship_id)
                   update({ [side]: { ...person, relationship_id: undefined } });
@@ -251,7 +363,7 @@ export function HawalaSheet({
           <View style={s.grow}>
             <Button
               label={c.account}
-              variant={account ? "primary" : "secondary"}
+              variant={person.relationship_id ? "primary" : "secondary"}
               onPress={() => {
                 Keyboard.dismiss();
                 setQuery(account ? "" : person.name);
@@ -260,7 +372,11 @@ export function HawalaSheet({
             />
           </View>
         </View>
-        {account ? (
+        {person.relationship_id && (!account || account.name.trim() !== person.name.trim()) ? (
+          <Text style={[s.error, dir]}>
+            {bidiIsolate(person.name)} · {c.changed}
+          </Text>
+        ) : account ? (
           <Text style={[s.label, dir]}>
             {bidiIsolate(account.name)} · {customerReference(account)}
           </Text>
@@ -302,7 +418,39 @@ export function HawalaSheet({
       </View>
     );
   }
-  const title = saved ? c.title : picking ? c.choose : review ? c.review : c.new;
+  const title = historyOpen
+    ? c.history
+    : saved
+      ? c.title
+      : picking
+        ? c.choose
+        : review
+          ? c.review
+          : cancel
+            ? c.cancelHawala
+            : intent
+              ? c.edit
+              : c.new;
+  const reasonField = intent && (
+    <FormField
+      label={c.reason}
+      required
+      value={reason}
+      placeholder={c.reasonHint}
+      maxLength={240}
+      onChangeText={(value) => {
+        setReason(value);
+        setDirty(true);
+        setError("");
+      }}
+    />
+  );
+  const feedback = !!error && (
+    <Text accessibilityRole="alert" style={[s.error, dir]}>
+      {error}
+    </Text>
+  );
+  const reviewButton = <Button label={c.review} loading={busy} fullWidth onPress={submit} />;
   const recipient = saved && hawalaWhatsAppPhone(saved.recipient.phone);
   const sender = saved && hawalaWhatsAppPhone(saved.sender.phone);
   function whatsappButton(target: HawalaWhatsAppTarget, number: string | null, primary = false) {
@@ -330,7 +478,7 @@ export function HawalaSheet({
   return (
     <ProtectedModal
       visible
-      sheet={busy || discard ? "locked" : saved ? "dismissible" : "guarded"}
+      sheet={busy || discard ? "locked" : saved && !historyOpen ? "dismissible" : "guarded"}
       animationType={reduced ? "none" : "slide"}
       onRequestClose={back}
     >
@@ -340,64 +488,158 @@ export function HawalaSheet({
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          {detail ? (
+          {stale || revoked ? (
+            <EmptyState
+              title={stale ? c.stale : c.access}
+              isRTL={rtl}
+              action={<Button label={c.back} onPress={reset} />}
+            />
+          ) : historyOpen ? (
+            history ? (
+              <SheetScrollView key="history" contentContainerStyle={s.form}>
+                {history.map((version) => (
+                  <View key={version.revision} style={s.whatsapp}>
+                    <Text style={[s.label, dir]}>
+                      {version.action === "create"
+                        ? c.created
+                        : version.action === "cancel"
+                          ? c.cancelled
+                          : c.edited}
+                      {" · "}
+                      {formatTimestamp(version.recorded_at_ms)}
+                    </Text>
+                    <Text style={[s.hint, dir]}>
+                      {c.changedBy} · {bidiIsolate(version.actor)}
+                    </Text>
+                    {!!version.reason && (
+                      <Text style={[s.label, dir]}>
+                        {c.reason} · {bidiIsolate(version.reason)}
+                      </Text>
+                    )}
+                    <HawalaDetails input={version} review={null} />
+                  </View>
+                ))}
+              </SheetScrollView>
+            ) : error ? (
+              <EmptyState
+                title={error}
+                isRTL={rtl}
+                action={<Button label={c.retry} onPress={() => setLoad((n) => n + 1)} />}
+              />
+            ) : (
+              <LoadingIndicator color={colors.textDefault} style={s.grow} />
+            )
+          ) : detail ? (
             <SheetScrollView key={saved ? "receipt" : "review"} contentContainerStyle={s.form}>
-              {!saved && <HawalaDetails input={detail} review={review} />}
-              <View style={s.message}>
-                <Text style={[s.hint, dir]}>{c.message}</Text>
-                <Text selectable style={[s.title, textDir(true)]}>
-                  {hawalaMessage(detail)}
-                </Text>
-              </View>
-              <Text style={[s.hint, dir]}>{c.private}</Text>
+              {saved && (
+                <View style={[row, s.row]}>
+                  <View style={s.grow}>
+                    <Button
+                      label={c.history}
+                      icon="time-outline"
+                      variant="secondary"
+                      onPress={() => setHistoryOpen(true)}
+                    />
+                  </View>
+                  {!saved.cancelled && canEdit && (
+                    <View style={s.grow}>
+                      <Button
+                        label={c.edit}
+                        icon="create-outline"
+                        variant="secondary"
+                        onPress={() => start("edit")}
+                      />
+                    </View>
+                  )}
+                </View>
+              )}
+              {saved?.cancelled && <Text style={[s.title, dir]}>{c.cancelled}</Text>}
+              {!saved &&
+                review &&
+                (review.correction ? (
+                  <CorrectionReview review={review} />
+                ) : (
+                  <HawalaDetails input={detail} review={review} />
+                ))}
+              {!saved?.cancelled && !cancel && (
+                <>
+                  <View style={s.message}>
+                    <Text style={[s.hint, dir]}>{c.message}</Text>
+                    <Text selectable style={[s.title, textDir(true)]}>
+                      {hawalaMessage(detail)}
+                    </Text>
+                  </View>
+                  <Text style={[s.hint, dir]}>{c.private}</Text>
+                </>
+              )}
               {saved ? (
                 <>
-                  <View style={s.whatsapp}>
-                    {whatsappButton(recipient ? "recipient" : "choose", recipient, true)}
-                    {sender && sender !== recipient && whatsappButton("sender", sender)}
-                    {recipient && whatsappButton("choose", null)}
-                    <Text style={[s.hint, dir]}>{c.whatsappHint}</Text>
-                  </View>
-                  <Button
-                    fullWidth
-                    variant="secondary"
-                    label="Telegram"
-                    icon="paper-plane-outline"
-                    onPress={() => share(saved, "telegram")}
-                  />
-                  <View style={[s.row, row]}>
-                    <View style={s.grow}>
+                  {!saved.cancelled && (
+                    <>
+                      <View style={s.whatsapp}>
+                        {whatsappButton(recipient ? "recipient" : "choose", recipient, true)}
+                        {sender && sender !== recipient && whatsappButton("sender", sender)}
+                        {recipient && whatsappButton("choose", null)}
+                        <Text style={[s.hint, dir]}>{c.whatsappHint}</Text>
+                      </View>
                       <Button
-                        label={c.copy}
-                        icon="copy-outline"
+                        fullWidth
                         variant="secondary"
-                        onPress={() => share(saved, "copy")}
+                        label="Telegram"
+                        icon="paper-plane-outline"
+                        onPress={() => share(saved, "telegram")}
                       />
-                    </View>
-                    <View style={s.grow}>
-                      <Button
-                        label={c.print}
-                        icon="print-outline"
-                        variant="secondary"
-                        onPress={() => share(saved, "print")}
-                      />
-                    </View>
-                  </View>
-                  <HawalaDetails input={saved} review={review} />
+                      <View style={[s.row, row]}>
+                        <View style={s.grow}>
+                          <Button
+                            label={c.copy}
+                            icon="copy-outline"
+                            variant="secondary"
+                            onPress={() => share(saved, "copy")}
+                          />
+                        </View>
+                        <View style={s.grow}>
+                          <Button
+                            label={c.print}
+                            icon="print-outline"
+                            variant="secondary"
+                            onPress={() => share(saved, "print")}
+                          />
+                        </View>
+                      </View>
+                    </>
+                  )}
+                  <HawalaDetails input={saved} review={null} />
+                  {canCancel && !saved.cancelled && (
+                    <Button
+                      label={c.cancelHawala}
+                      icon="close-circle-outline"
+                      fullWidth
+                      variant="secondary"
+                      onPress={() => start("cancel")}
+                    />
+                  )}
                   <Button fullWidth label={c.close} variant="muted" onPress={onClose} />
                 </>
               ) : (
                 <>
-                  <Text style={[s.hint, dir]}>{c.recordOnly}</Text>
+                  <Text style={[cancel ? s.error : s.hint, dir]}>
+                    {cancel ? c.cancelWarning : intent ? c.changeWarning : c.recordOnly}
+                  </Text>
                   {review?.warning && <Text style={[s.error, dir]}>{transfer.creditWarning}</Text>}
-                  {!!error && (
-                    <Text accessibilityRole="alert" style={[s.error, dir]}>
-                      {error}
-                    </Text>
-                  )}
+                  {feedback}
                   <Button
                     fullWidth
-                    label={pending.current && !busy ? c.retry : c.confirm}
+                    variant={cancel ? "danger" : "primary"}
+                    label={
+                      pending.current && !busy
+                        ? c.retry
+                        : cancel
+                          ? c.confirmCancel
+                          : intent
+                            ? c.saveChanges
+                            : c.confirm
+                    }
                     loading={busy}
                     onPress={submit}
                   />
@@ -410,6 +652,19 @@ export function HawalaSheet({
                   />
                 </>
               )}
+            </SheetScrollView>
+          ) : cancel && intent ? (
+            <SheetScrollView
+              key="cancel"
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={s.form}
+            >
+              <Text style={[s.error, dir]}>{c.cancelWarning}</Text>
+              <HawalaDetails input={intent.previous} review={null} />
+              {reasonField}
+              {feedback}
+              {reviewButton}
+              <Button label={c.back} variant="secondary" disabled={busy} onPress={back} />
             </SheetScrollView>
           ) : !currencies ? (
             error ? (
@@ -458,6 +713,8 @@ export function HawalaSheet({
                             phone: item.phone ?? "",
                           },
                         });
+                      else if (draft[picking].name !== item.name)
+                        update({ [picking]: { ...draft[picking], name: item.name } });
                       setPicking(null);
                     }}
                   >
@@ -485,7 +742,10 @@ export function HawalaSheet({
                         variant={draft.direction === key ? "primary" : "secondary"}
                         onPress={() => {
                           if (draft.direction !== key)
-                            update({ direction: key, number: hawalaNumber(entries, key) });
+                            update({
+                              direction: key,
+                              number: intent ? draft.number : hawalaNumber(entries, key),
+                            });
                         }}
                       />
                     </View>
@@ -563,14 +823,11 @@ export function HawalaSheet({
                     }}
                   />
                 )}
+                {reasonField}
               </SheetScrollView>
               <View style={s.footer}>
-                {!!error && (
-                  <Text accessibilityRole="alert" style={[s.error, dir]}>
-                    {error}
-                  </Text>
-                )}
-                <Button label={c.review} loading={busy} fullWidth onPress={submit} />
+                {feedback}
+                {reviewButton}
               </View>
             </>
           )}
@@ -581,12 +838,75 @@ export function HawalaSheet({
           description={tx.draftBody}
           destructive
           confirmLabel={billBookCopy[lang].discard}
-          onConfirm={onClose}
+          onConfirm={abandon}
           onCancel={() => setDiscard(false)}
         />
         <ToastHost />
       </SheetSurface>
     </ProtectedModal>
+  );
+}
+
+function CorrectionReview({ review }: { review: HawalaReview }) {
+  const dir = textDir(useIsRTL());
+  const c = hawalaCopy[getLocale()];
+  if (!review.correction) return null;
+  const { previous, change } = review.correction;
+  const next = change.action === "cancel" ? null : review.input;
+  // A different business day moves the full cash legs between drawers,
+  // even when the two amounts offset over the journal's entire lifespan.
+  const cash =
+    next && withEntryDay(previous.occurred_at_ms, next.occurred_at_ms) !== previous.occurred_at_ms
+      ? [
+          ...hawalaCashDeltas(previous, null).map((d) => ({ ...d, date: previous.occurred_at_ms })),
+          ...hawalaCashDeltas(null, next).map((d) => ({ ...d, date: next.occurred_at_ms })),
+        ]
+      : hawalaCashDeltas(previous, next).map((d) => ({ ...d, date: previous.occurred_at_ms }));
+  const signed = (amount: number, code: string) =>
+    ltrIsolate((amount > 0 ? "+" : "") + money(amount) + " " + code);
+  return (
+    <>
+      <Text style={[s.label, dir]}>
+        {c.reason} · {bidiIsolate(change.reason)}
+      </Text>
+      <Text style={[s.label, dir]}>{c.previous}</Text>
+      <HawalaDetails input={previous} review={null} />
+      {next && (
+        <>
+          <Text style={[s.label, dir]}>{c.current}</Text>
+          <HawalaDetails input={next} review={null} />
+        </>
+      )}
+      <View style={s.message}>
+        {review.deltas.length > 0 && <Text style={[s.label, dir]}>{c.accountChanges}</Text>}
+        {review.deltas.map((delta) => (
+          <Text key={delta.relationship_id + delta.currency} style={[s.hint, dir]}>
+            {bidiIsolate(delta.name)} · {delta.amount_minor > 0 ? c.debitChange : c.creditChange}
+            {" · "}
+            {signed(delta.amount_minor, delta.currency)}
+          </Text>
+        ))}
+        {cash.length > 0 && <Text style={[s.label, dir]}>{c.cashChanges}</Text>}
+        {cash.map((d) => (
+          <View key={d.date + d.currency}>
+            <Text style={[s.hint, dir]}>{formatDate(d.date)}</Text>
+            {!!d.cash_in && (
+              <Text style={[s.label, dir]}>
+                {c.cashIn} · {signed(d.cash_in, d.currency)}
+              </Text>
+            )}
+            {!!d.cash_out && (
+              <Text style={[s.label, dir]}>
+                {c.cashOut} · {signed(d.cash_out, d.currency)}
+              </Text>
+            )}
+          </View>
+        ))}
+        {!cash.length && !review.deltas.length && (
+          <Text style={[s.hint, dir]}>{c.noBalanceChange}</Text>
+        )}
+      </View>
+    </>
   );
 }
 

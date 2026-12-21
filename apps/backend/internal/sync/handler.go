@@ -546,7 +546,23 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request) {
 		uncached.EntryCurrencyBaselines = &baselines
 		res = &uncached
 	}
-	if !allowEntryCurrencyEvents(w, r, res.Events) {
+	if !allowHawalaEvents(w, r, res.Events) || !allowEntryCurrencyEvents(w, r, res.Events) {
+		return
+	}
+	if q.Get("hawala_baselines") == "1" {
+		if !requireHawalaJournalClient(w, r) {
+			return
+		}
+		rows, err := h.svc.hawalaBaselines(r.Context(), vaultID, afterServerSeq)
+		if err != nil {
+			httpx.Error(w, http.StatusServiceUnavailable, "Could not recover linked hawala tallies")
+			return
+		}
+		// Keep this one-time recovery out of the ordinary shared pull cache.
+		httpx.JSON(w, http.StatusOK, struct {
+			*PullResult
+			Baselines []hawalaBaseline `json:"hawala_baselines"`
+		}{res, rows})
 		return
 	}
 	httpx.JSON(w, http.StatusOK, res)
@@ -604,7 +620,7 @@ func (h *Handler) Snapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !allowEntryCurrencySnapshot(w, r, resp) {
+	if !allowHawalaSnapshot(w, r, resp) || !allowEntryCurrencySnapshot(w, r, resp) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, resp)

@@ -2,6 +2,11 @@ import type { Lang } from "../../lib/i18n";
 
 const en = {
   title: "Daybook",
+  transactions: "Transactions",
+  hawalaCash: "Hawala cash",
+  hawalaHint:
+    "Cash received and paid out updates automatically from the hawala journal. It stays separate from income and expenses.",
+  noHawalaCash: "No cash movements from hawalas yet",
   add: "Add transaction",
   edit: "Edit transaction",
   hint: "Record sales, purchases, other income and expenses. Customer balances stay separate.",
@@ -48,6 +53,11 @@ export const transactionsCopy: Record<Lang, Copy> = {
   en,
   fa: {
     title: "روزنامچه",
+    transactions: "معاملات",
+    hawalaCash: "نقدی حواله‌ها",
+    hawalaHint:
+      "دریافت و پرداخت نقدی از روزنامچهٔ حواله به‌طور خودکار اینجا نشان داده می‌شود و از عاید و مصرف جداست.",
+    noHawalaCash: "هنوز برای حواله‌ها دریافت یا پرداخت نقدی ثبت نشده",
     add: "افزودن معامله",
     edit: "ویرایش معامله",
     hint: "خرید، فروش و سایر دخل و خرچ را اینجا ثبت کنید. بیلانس مشتریان جدا می‌ماند.",
@@ -89,6 +99,11 @@ export const transactionsCopy: Record<Lang, Copy> = {
   },
   ps: {
     title: "ورځنی دفتر",
+    transactions: "راکړې ورکړې",
+    hawalaCash: "د حوالو نغدې پیسې",
+    hawalaHint:
+      "د حوالو له دفتره اخیستل شوې او ورکړل شوې نغدې پیسې دلته په خپله ښکاري او له عاید او لګښتونو جلا دي.",
+    noHawalaCash: "تر اوسه د حوالو لپاره نغدې پیسې نه دي اخیستل شوې یا ورکړل شوې",
     add: "راکړه ورکړه زیاته کړئ",
     edit: "راکړه ورکړه سمه کړئ",
     hint: "پېرود، پلور، نور عاید او لګښتونه دلته ثبت کړئ. د پېرودونکو بیلانسونه جلا پاتې کېږي.",

@@ -221,8 +221,10 @@ type PushInput struct {
 	Transfer bool
 	// Only the dedicated bill route can atomically save a sale with its debt.
 	bill *billWrite
-	// Hawalas can have zero, one, or two signed account entries.
-	hawala *hawalaInput
+	// Creation posts at most two entries. A correction may affect up to
+	// four distinct account and currency combinations.
+	hawala       *hawalaInput
+	hawalaChange *hawalaChange
 }
 
 // PushEvents validates membership, then inserts events one-by-one inside a
@@ -234,7 +236,7 @@ type PushInput struct {
 // Failure semantics: any per-event error rolls back the entire batch.
 func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, error) {
 	atomicPosting := in.Transfer || in.hawala != nil
-	if in.hawala != nil && !validHawalaEnvelope(in) {
+	if (in.hawalaChange != nil && in.hawala == nil) || (in.hawala != nil && !validHawalaEnvelope(in)) {
 		return nil, errInvalidHawala
 	}
 	if in.bill != nil {

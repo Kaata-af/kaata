@@ -175,6 +175,7 @@ func (s *Service) completeSignIn(ctx context.Context, tx pgx.Tx, t signInTail) (
 	// completion latch for the same account, and clear it on a real switch.
 	// Native installation history is never rewritten by this web-only repair.
 	if _, err := tx.Exec(ctx, `UPDATE installs SET
+		hawala_v2=FALSE,
 		has_onboarded=CASE WHEN platform='web' AND account_id IS DISTINCT FROM $2::uuid THEN FALSE ELSE has_onboarded END,
 		self_name=CASE WHEN platform='web' AND account_id IS DISTINCT FROM $2::uuid THEN NULL ELSE self_name END,
 		self_phone=CASE WHEN platform='web' AND account_id IS DISTINCT FROM $2::uuid THEN NULL ELSE self_phone END,

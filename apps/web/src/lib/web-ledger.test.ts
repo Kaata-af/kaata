@@ -41,6 +41,8 @@ test("browser keeps its signing identity across reopen and safely retries a lost
   let rejectTransfer = "";
   const transferAttempts: string[] = [];
   const hawalaAttempts: string[] = [];
+  const changeAttempts: string[] = [];
+  let hawalaHistory: unknown[] = [];
   let notePushCount = 0;
   let renewDuringRead = false;
   const historyEventID = crypto.randomUUID();
@@ -133,8 +135,25 @@ test("browser keeps its signing identity across reopen and safely retries a lost
               }
             : null,
       });
-    if (path === "/v1/sync/push" || path === "/v1/sync/transfer" || path === "/v1/sync/hawala") {
-      if (path === "/v1/sync/hawala") {
+    if (path.startsWith(`/v1/vaults/${vaultID}/hawalas/`) && path.endsWith("/history")) {
+      assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "2");
+      return respond({ records: hawalaHistory });
+    }
+    if (
+      path === "/v1/sync/push" ||
+      path === "/v1/sync/transfer" ||
+      path === "/v1/sync/hawala" ||
+      path === "/v1/sync/hawala-change"
+    ) {
+      if (body.hawala) assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "2");
+      if (path === "/v1/sync/hawala-change") {
+        assert.ok(body.change.id);
+        changeAttempts.push(String(init?.body));
+        if (body.change.reason === "stale")
+          return Response.json({ error_code: "hawala_conflict" }, { status: 409 });
+        if (body.change.reason === "upgrade")
+          return Response.json({ error_code: "hawala_upgrade_required" }, { status: 426 });
+      } else if (path === "/v1/sync/hawala") {
         hawalaAttempts.push(String(init?.body));
         if (body.hawala.number === "taken")
           return Response.json({ error_code: "hawala_number_taken" }, { status: 409 });
@@ -165,7 +184,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       for (const event of body.events) {
         assert.equal(
           !!event.payload.transfer_id,
-          transfer || (!!body.hawala && body.events.length === 2),
+          transfer || (!!body.hawala && !body.change && body.events.length === 2),
           "only atomic transfers use the transfer endpoint",
         );
         const key = await crypto.subtle.importKey(
@@ -368,6 +387,19 @@ test("browser keeps its signing identity across reopen and safely retries a lost
         throw new TypeError("transfer response lost after commit");
       }
       if (body.hawala) {
+        if (body.change) {
+          if (changeAttempts.length === 1) throw new TypeError("lost change confirmation");
+          return respond({
+            accepted,
+            duplicates,
+            rejected: [],
+            hawala: {
+              ...body.hawala,
+              revision: body.change.expected_revision + 1,
+              cancelled: body.change.action === "cancel",
+            },
+          });
+        }
         if (hawalaAttempts.length === 1 || hawalaAttempts.length === 4)
           throw new TypeError("hawala response lost after commit");
         return respond({
@@ -1087,7 +1119,10 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.equal(await client.createWebHawala(ledger, mixed), mixed.id);
     const debit = ledger.entries.at(-1)!;
     assert.equal(debit.hawala_id, mixed.id);
-    assert.doesNotMatch(JSON.stringify(JSON.parse(hawalaAttempts[2]).events), /father_name|عبدالرحیم|حبیب/);
+    assert.doesNotMatch(
+      JSON.stringify(JSON.parse(hawalaAttempts[2]).events),
+      /father_name|عبدالرحیم|حبیب/,
+    );
     assert.equal(debit.transfer_id, undefined);
     assert.equal(debit.type, "debt");
     await assert.rejects(client.deleteWebEntry(ledger, debit), { code: "entry_read_only" });
@@ -1107,6 +1142,102 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       code: "hawala_number_taken",
     });
     assert.equal(client.hasPendingWebWrite(), false);
+
+    // Amendments need a second permission and replay the exact previous
+    // revision, reason, signed adjustments and change ID after a lost reply.
+    const previous = { ...pair, revision: 1 };
+    const correction = {
+      id: crypto.randomUUID(),
+      action: "edit" as const,
+      expected_revision: 1,
+      reason: "amount correction",
+    };
+    const revised = { ...pair, amount_minor: pair.amount_minor - 120 };
+    ledger.permissions = ["entry.create"];
+    await assert.rejects(client.changeWebHawala(ledger, previous, revised, correction), {
+      code: "permission_denied",
+    });
+    delete ledger.permissions;
+    const staleBook = structuredClone(ledger);
+    staleBook.entries.pop();
+    await assert.rejects(client.changeWebHawala(staleBook, previous, revised, correction), {
+      code: "stale_hawala",
+    });
+    assert.equal(changeAttempts.length, 0);
+    await assert.rejects(
+      client.changeWebHawala(ledger, previous, revised, correction),
+      /Cannot reach/,
+    );
+    assert.equal(client.hasPendingWebWrite(), true);
+    await client.retryPendingWebWrite();
+    assert.equal(changeAttempts[0], changeAttempts[1]);
+    const edit = JSON.parse(changeAttempts[0]);
+    assert.deepEqual(edit.change, correction);
+    assert.deepEqual(edit.hawala, revised);
+    assert.doesNotMatch(JSON.stringify(edit.events), /father_name|amount correction|transfer_id/);
+    assert.equal(ledger.entries.length, priorEntries + 7);
+    assert.deepEqual(
+      ledger.entries.slice(-2).map((e) => [e.type, e.amount_afn, e.hawala_id]),
+      [
+        ["payment", "1.2", pair.id],
+        ["debt", "1.2", pair.id],
+      ],
+    );
+    const corrected = { ...revised, revision: 2 };
+    const details = { ...revised, district: "متون" };
+    const description = {
+      ...correction,
+      id: crypto.randomUUID(),
+      expected_revision: 2,
+      reason: "district correction",
+    };
+    await client.changeWebHawala(ledger, corrected, details, description);
+    assert.deepEqual(JSON.parse(changeAttempts.at(-1)!).events, []);
+    const cancellation = {
+      ...correction,
+      id: crypto.randomUUID(),
+      action: "cancel" as const,
+      expected_revision: 3,
+      reason: "duplicate",
+    };
+    const finalHead = { ...details, revision: 3 };
+    for (const [reason, code] of [
+      ["stale", "hawala_conflict"],
+      ["upgrade", "hawala_upgrade_required"],
+    ]) {
+      await assert.rejects(
+        client.changeWebHawala(ledger, finalHead, details, {
+          ...cancellation,
+          id: crypto.randomUUID(),
+          reason,
+        }),
+        { code },
+      );
+      assert.equal(client.hasPendingWebWrite(), false);
+    }
+    const cancelled = { ...details, revision: 4, cancelled: true };
+    let confirmation;
+    await client.changeWebHawala(ledger, finalHead, details, cancellation, (record) => {
+      confirmation = record;
+    });
+    assert.deepEqual(confirmation, cancelled);
+    assert.deepEqual(JSON.parse(changeAttempts.at(-1)!).hawala, details);
+    assert.equal(ledger.entries.length, priorEntries + 9);
+    const metadata = { actor: "Owner", recorded_at_ms: Date.now() };
+    hawalaHistory = [
+      { ...previous, ...metadata, action: "create", reason: "" },
+      { ...corrected, ...metadata, action: "edit", reason: correction.reason },
+      { ...finalHead, ...metadata, action: "edit", reason: description.reason },
+      { ...cancelled, ...metadata, action: "cancel", reason: cancellation.reason },
+    ];
+    const historySignal = new AbortController().signal;
+    assert.deepEqual(
+      await client.readWebHawalaHistory(vaultID, pair.id, historySignal),
+      hawalaHistory,
+    );
+    await assert.rejects(client.readWebHawalaHistory(vaultID, cash.id, historySignal));
+    hawalaHistory.reverse();
+    await assert.rejects(client.readWebHawalaHistory(vaultID, pair.id, historySignal));
 
     // Reuse the signed-event fixture to exercise first use of a newly
     // restricted seat, then revoke its create permission in the fresh read.

@@ -171,6 +171,7 @@ const MIGRATION_062 = "062_tally_pdf";
 const MIGRATION_063 = "063_bill_attachments";
 const MIGRATION_064 = "064_product_photos";
 const MIGRATION_065 = "065_hawalas";
+const MIGRATION_066 = "066_hawala_recovery";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -635,6 +636,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!applied.has(MIGRATION_064))
     await runMigration064(db, applied.has(MIGRATION_063));
   if (!applied.has(MIGRATION_065)) await runMigration065(db);
+  if (!applied.has(MIGRATION_066)) await runMigration066(db);
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -4203,7 +4205,17 @@ async function runMigration065(db: SQLite.SQLiteDatabase): Promise<void> {
       WHERE log.event_type='entry_created' AND log.vault_id=e.vault_id AND log.target_id=e.id
         AND log.applied_at IS NOT NULL AND log.rejected_at IS NULL
         AND json_valid(log.payload_json) AND json_extract(log.payload_json,'$.hawala_id') IS NOT NULL;`);
-    await db.execAsync(`CREATE TRIGGER IF NOT EXISTS immutable_hawala_entry
+    await createHawalaGuards(db);
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_065,
+      Date.now(),
+    );
+  });
+}
+
+async function createHawalaGuards(db: SQLite.SQLiteDatabase) {
+  await db.execAsync(`CREATE TRIGGER IF NOT EXISTS immutable_hawala_entry
       BEFORE UPDATE OF amount_afn,type,note,currency,created_at,deleted_at,is_deleted,relationship_id,
         receipt_method,transfer_id,transfer_side,hawala_id
       ON entries WHEN OLD.hawala_id IS NOT NULL
@@ -4213,9 +4225,42 @@ async function runMigration065(db: SQLite.SQLiteDatabase): Promise<void> {
         currency TEXT NOT NULL, amount_minor INTEGER NOT NULL, occurred_at_ms INTEGER NOT NULL,
         cash_in INTEGER NOT NULL, cash_out INTEGER NOT NULL,
         PRIMARY KEY(vault_id,id), UNIQUE(vault_id,revision));`);
+}
+
+async function runMigration066(db: SQLite.SQLiteDatabase): Promise<void> {
+  const { recoverHawalaTallies, recoveryKey } = await import("./hawala-recovery");
+  await db.withTransactionAsync(async () => {
+    const books = await db.getAllAsync<{ vault_id: string }>(
+      "SELECT DISTINCT vault_id FROM entries WHERE vault_id IS NOT NULL",
+    );
+    await db.execAsync("DROP TRIGGER IF EXISTS immutable_hawala_entry");
+    for (const { vault_id } of books) {
+      const records = await db.getAllAsync<{ event_id: string; payload_json: string }>(
+        `
+        SELECT l.event_id,l.payload_json FROM event_log l JOIN entries e
+          ON e.vault_id=l.vault_id AND e.id=l.target_id
+        WHERE l.vault_id=? AND l.event_type='entry_created' AND l.applied_at IS NOT NULL
+          AND l.rejected_at IS NULL AND l.server_acked_at IS NOT NULL
+          AND e.hawala_id IS NOT NULL AND json_valid(l.payload_json)
+          AND json_extract(l.payload_json,'$.hawala_id')=e.hawala_id
+          AND json_extract(l.payload_json,'$.entry_id')=e.id`,
+        vault_id,
+      );
+      await recoverHawalaTallies(
+        db,
+        vault_id,
+        records.map((r) => ({ event_id: r.event_id, payload: JSON.parse(r.payload_json) })),
+        true,
+      );
+      await db.runAsync(
+        "INSERT OR REPLACE INTO app_meta(key,value) VALUES(?,'pending')",
+        recoveryKey(vault_id),
+      );
+    }
+    await createHawalaGuards(db);
     await db.runAsync(
       "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
-      MIGRATION_065,
+      MIGRATION_066,
       Date.now(),
     );
   });

@@ -349,6 +349,7 @@ function pullFixture(f: ReturnType<typeof fixture>, response: Promise<any>) {
       "../db": f.dbModule,
       "../db-tx": f.dbTx,
       "../currency-sync": require("../currency-sync"),
+      "../hawala-recovery": { needsHawalaRecovery: async () => false },
       "../entry-currency-baselines": {
         needsEntryCurrencyBaselines: async () => false,
         applyEntryCurrencyBaselines: async () => 0,

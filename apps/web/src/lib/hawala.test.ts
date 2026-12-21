@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   filterHawalas,
+  hawalaCashDeltas,
+  hawalaChangePayloads,
+  hawalaDeltas,
+  hawalaHistoryRecord,
+  hawalaInputOf,
   hawalaNumber,
+  hawalaNumberTaken,
   hawalaLink,
   hawalaMessage,
   hawalaNativeLink,
@@ -31,6 +37,29 @@ const draft: HawalaDraft = {
 };
 const input = makeHawala(draft, ["AFN"]);
 const record = hawalaRecord({ ...input, revision: 1 });
+
+test("old slip numbers stay searchable and reserved in the original direction", () => {
+  const row = hawalaRecord({
+    ...record,
+    number: "2",
+    revision: 3,
+    previous_numbers: [
+      { direction: "sent", number: "2107" },
+      { direction: "received", number: "0029" },
+    ],
+  });
+  const different = { ...input, id: crypto.randomUUID() };
+  assert.deepEqual(filterHawalas([row], "۲۱۰۷", "", "all"), [row]);
+  assert.equal(hawalaNumberTaken([row], different), true);
+  assert.equal(hawalaNumberTaken([row], input), false);
+  assert.equal(hawalaNumberTaken([row], { ...different, direction: "received" }), false);
+  assert.equal(hawalaNumber([row], "sent"), "2108");
+  assert.equal(hawalaNumber([row], "received"), "0030");
+  assert.equal("previous_numbers" in hawalaInputOf(row), false);
+  assert.throws(() =>
+    hawalaRecord({ ...row, previous_numbers: [{ direction: "sent", number: "bad number" }] }),
+  );
+});
 
 test("a Dari hawala shares the saraf's exact two lines with neither contact's phone", () => {
   const message = "2107 حواله نمبر\nسیلاب برای قمرالله مبلغ 28030/افغانی خوست";
@@ -143,6 +172,102 @@ test("cash never creates a customer balance and each account has a single correc
     assert.equal(p.note, "حواله #2107");
   }
   assert.throws(() => makeHawala({ ...draft, sender, recipient: sender }, ["AFN"]));
+});
+
+test("amount corrections post the difference and cancellation reverses only the latest version", () => {
+  const rel = crypto.randomUUID();
+  const original = { ...record, sender: { ...record.sender, relationship_id: rel } };
+  const corrected = { ...hawalaInputOf(original), amount_minor: 2830000 };
+  const change = {
+    id: crypto.randomUUID(),
+    action: "edit" as const,
+    expected_revision: 1,
+    reason: "مبلغ اشتباه بود",
+  };
+  const uuid = () => crypto.randomUUID();
+  const [adjustment] = hawalaChangePayloads(original, corrected, change, uuid, Date.now());
+  assert.equal(adjustment.amount_afn, 270);
+  assert.equal(adjustment.type, "debt");
+  assert.equal(adjustment.hawala_change_id, change.id);
+  assert.equal(adjustment.hawala_change_count, 1);
+  assert.deepEqual(hawalaCashDeltas(original, corrected), [
+    { currency: "AFN", cash_in: 0, cash_out: 27000 },
+  ]);
+  const latest = { ...corrected, revision: 3 };
+  const cancellation = { ...change, id: uuid(), expected_revision: 3, action: "cancel" as const };
+  const [reversal] = hawalaChangePayloads(latest, corrected, cancellation, uuid, Date.now());
+  assert.equal(reversal.amount_afn, 28300);
+  assert.equal(reversal.type, "payment");
+  assert.deepEqual(hawalaCashDeltas(latest, null), [
+    { currency: "AFN", cash_in: 0, cash_out: -2830000 },
+  ]);
+  const cancelled = hawalaHistoryRecord({
+    ...latest,
+    revision: 4,
+    action: "cancel",
+    cancelled: true,
+    reason: "Duplicate",
+    actor: "Owner",
+    recorded_at_ms: Date.now(),
+  });
+  assert.deepEqual(hawalaTotals([cancelled]), []);
+  assert.throws(() => hawalaChangePayloads(cancelled, corrected, cancellation, uuid, Date.now()));
+  assert.throws(() => hawalaChangePayloads(latest, corrected, change, uuid, Date.now()));
+  assert.throws(() =>
+    hawalaChangePayloads(original, corrected, { ...change, reason: " " }, uuid, Date.now()),
+  );
+  assert.throws(() =>
+    hawalaChangePayloads(latest, { ...corrected, amount_minor: 1 }, cancellation, uuid, Date.now()),
+  );
+  assert.deepEqual(
+    hawalaChangePayloads(
+      original,
+      { ...corrected, amount_minor: original.amount_minor, district: "مرکز" },
+      change,
+      uuid,
+      Date.now(),
+    ),
+    [],
+  );
+});
+
+test("switching accounts or currencies groups every correction and preserves each denomination", () => {
+  const uuid = () => crypto.randomUUID();
+  const first = {
+    ...record,
+    sender: { ...record.sender, relationship_id: uuid() },
+    recipient: { ...record.recipient, relationship_id: uuid() },
+  };
+  const next = { ...hawalaInputOf(first), currency: "USD", amount_minor: 10000 };
+  const change = {
+    id: uuid(),
+    action: "edit" as const,
+    expected_revision: first.revision,
+    reason: "Currency correction",
+  };
+  const postings = hawalaChangePayloads(first, next, change, uuid, Date.now());
+  assert.equal(postings.length, 4);
+  for (const p of postings) {
+    assert.equal(p.hawala_change_count, 4);
+    assert.equal(p.hawala_change_id, change.id);
+    assert.equal(p.hawala_id, first.id);
+    assert.equal(p.transfer_id, undefined);
+    assert.equal(p.note, "اصلاح حواله #2107");
+  }
+  assert.deepEqual(
+    postings.map((p) => [p.currency, p.type, p.amount_afn]),
+    [
+      ["AFN", "payment", 28030],
+      ["AFN", "debt", 28030],
+      ["USD", "debt", 100],
+      ["USD", "payment", 100],
+    ],
+  );
+  const swapped = { ...first, sender: first.recipient, recipient: first.sender };
+  assert.deepEqual(
+    hawalaDeltas(first, swapped).map((p) => p.amount_minor),
+    [-5606000, 5606000],
+  );
 });
 
 test("routes include reverse journeys and totals stay separate by currency", () => {

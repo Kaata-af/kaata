@@ -118,12 +118,14 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 65) {
+function fixture(name: string, account: string | null = null, schemaVersion = 66) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
   const raw = new Database(dbPath);
   raw.exec(schema(schemaVersion));
+  if (schemaVersion < 66)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run("066_hawala_recovery");
   raw.exec(settingsSchema!);
   if (schemaVersion < 64)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(productPhotoMigration);

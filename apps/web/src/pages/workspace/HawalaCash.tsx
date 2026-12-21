@@ -1,0 +1,208 @@
+import { useMemo, useState } from "react";
+import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { useI18n } from "../../lib/i18n";
+import { hawalaCopy } from "../../lib/mobile-domain";
+import type { WebLedger } from "../../lib/web-ledger";
+import { localDateValue, money } from "./model";
+import { Empty, Notice } from "./WorkspaceUI";
+import { ReportLoading } from "./ReportControls";
+import { HawalaFilters } from "./HawalaFilters";
+import { useHawalaRows } from "./useHawalaRows";
+import { allHawalas, daybookHawalaCash, type JournalFilters } from "./hawala-journal-model";
+import { transactionsCopy } from "./transactions-copy";
+import "./HawalaJournal.css";
+
+const pageSize = 50;
+
+export function HawalaCash({
+  ledger,
+  online,
+  refreshVersion,
+  onDenied,
+  onOpen,
+}: {
+  ledger: WebLedger;
+  online: boolean;
+  refreshVersion: number;
+  onDenied: () => void;
+  onOpen?: (id: string) => void;
+}) {
+  const { lang } = useI18n();
+  const t = hawalaCopy[lang];
+  const dates = transactionsCopy[lang];
+  const today = localDateValue();
+  const { rows, error, reload } = useHawalaRows(ledger, online, refreshVersion, onDenied);
+  const [filters, setFilters] = useState(allHawalas);
+  const [limit, setLimit] = useState(pageSize);
+  const view = useMemo(() => daybookHawalaCash(rows ?? [], filters, today), [rows, filters, today]);
+  function update(changes: Partial<JournalFilters>) {
+    setFilters((old) => ({ ...old, ...changes }));
+    setLimit(pageSize);
+  }
+  if (error)
+    return (
+      <Notice error>
+        {t[error]}{" "}
+        <button type="button" className="workspace-button" disabled={!online} onClick={reload}>
+          {t.retry}
+        </button>
+      </Notice>
+    );
+  if (!rows) return online ? <ReportLoading label={t.loading} /> : null;
+  if (!view.currencies.length)
+    return (
+      <div className="report-list">
+        <Empty icon="transfer" title={dates.noHawalaCash} body={dates.hawalaHint} />
+      </div>
+    );
+  return (
+    <>
+      <HawalaFilters
+        filters={filters}
+        currencies={view.currencies}
+        today={today}
+        update={update}
+        reset={() => update(allHawalas)}
+      />
+      {view.invalid ? (
+        <Notice error>{dates.invalidRange}</Notice>
+      ) : !view.movements.length ? (
+        <div className="report-list">
+          <Empty icon="search" title={t.noMatches} body={dates.tryOther}>
+            <button type="button" className="workspace-button" onClick={() => update(allHawalas)}>
+              {dates.clear}
+            </button>
+          </Empty>
+        </div>
+      ) : (
+        <div className="report-list daybook-cash">
+          <HawalaCashRows view={view} limit={limit} onOpen={onOpen} />
+          {limit < view.movements.length && (
+            <button
+              type="button"
+              className="workspace-button report-more"
+              onClick={() => setLimit(limit + pageSize)}
+            >
+              {dates.more}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function HawalaCashRows({
+  view,
+  limit,
+  onOpen,
+}: {
+  view: ReturnType<typeof daybookHawalaCash>;
+  limit: number;
+  onOpen?: (id: string) => void;
+}) {
+  const { lang, isRTL } = useI18n();
+  const t = hawalaCopy[lang];
+  const dates = transactionsCopy[lang];
+  const arrow = isRTL ? " ← " : " → ";
+  return (
+    <>
+      <div className="daybook-cash-totals" aria-live="polite">
+        {view.totals.map(({ currency, cashIn, cashOut }) => (
+          <div key={currency}>
+            <strong dir="ltr">{currency}</strong>
+            <span className="hawala-received">
+              <ArrowDownLeft />
+              {t.cashIn} <bdi dir="ltr">{money(cashIn)}</bdi>
+            </span>
+            <span className="hawala-sent">
+              <ArrowUpRight />
+              {t.cashOut} <bdi dir="ltr">{money(cashOut)}</bdi>
+            </span>
+            <span>
+              {dates.net}{" "}
+              <bdi dir="ltr">
+                {cashIn < cashOut ? "−" : cashIn > cashOut ? "+" : ""}
+                {money(cashIn - cashOut)}
+              </bdi>
+            </span>
+          </div>
+        ))}
+      </div>
+      <table aria-label={dates.hawalaCash}>
+        <thead>
+          <tr>
+            <th>{t.number}</th>
+            <th>{t.route}</th>
+            <th>{t.cashIn}</th>
+            <th>{t.cashOut}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {view.movements.slice(0, limit).map(({ row, cashIn, cashOut }) => (
+            <tr key={row.id}>
+              <td>
+                {onOpen ? (
+                  <button
+                    type="button"
+                    className="hawala-ref"
+                    title={t.viewHawala}
+                    aria-label={t.viewHawala + " #" + row.number}
+                    onClick={() => onOpen(row.id)}
+                  >
+                    <bdi dir="ltr">#{row.number}</bdi>
+                  </button>
+                ) : (
+                  <bdi dir="ltr">#{row.number}</bdi>
+                )}
+                <small>
+                  <bdi dir="ltr">{localDateValue(row.occurred_at_ms)}</bdi> · {t[row.direction]}
+                </small>
+              </td>
+              <td>
+                <bdi>{row.sender.name}</bdi>
+                {arrow}
+                <bdi>{row.recipient.name}</bdi>
+                <small>
+                  {row.origin && (
+                    <>
+                      <bdi>{row.origin}</bdi>
+                      {arrow}
+                    </>
+                  )}
+                  <bdi>{row.destination}</bdi>
+                  {row.district && (
+                    <>
+                      {" "}
+                      · <bdi>{row.district}</bdi>
+                    </>
+                  )}
+                </small>
+              </td>
+              <td className="hawala-received">
+                <small>{t.cashIn}</small>
+                {cashIn ? (
+                  <bdi dir="ltr">
+                    {money(cashIn)} {row.currency}
+                  </bdi>
+                ) : (
+                  "—"
+                )}
+              </td>
+              <td className="hawala-sent">
+                <small>{t.cashOut}</small>
+                {cashOut ? (
+                  <bdi dir="ltr">
+                    {money(cashOut)} {row.currency}
+                  </bdi>
+                ) : (
+                  "—"
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}

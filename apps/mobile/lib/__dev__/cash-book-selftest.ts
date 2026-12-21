@@ -158,6 +158,17 @@ async function run() {
   assert.equal(drawer.day.expected, -2803000n);
   assert.equal(drawer.day.unclassified, 0);
   await assert.rejects(classify(drawer.rows[0], false));
+  const corrected = { ...mixed, revision: 3, amount_minor: 2830000 };
+  await store.receiveHawalaCash(session, vault, [corrected]);
+  await store.receiveHawalaCash(session, vault, [mixed]);
+  assert.equal((await read()).day.expected, -2830000n);
+  await store.receiveHawalaCash(session, vault, [{ ...corrected, revision: 4, cancelled: true }]);
+  await store.receiveHawalaCash(session, vault, [corrected]);
+  assert.equal((await read()).day.expected, 0n);
+  assert.equal((await read()).rows.length, 2);
+  await store.receiveHawalaCash(session, vault, [{ ...hawala, revision: 5, cancelled: true }]);
+  assert.equal((await read()).rows.length, 0);
+  assert.equal(await store.hawalaCursor(session, vault), 5);
   sql.exec("DELETE FROM book_hawala_cash");
   enabled = ["XAU"];
   historical = ["AGM"];

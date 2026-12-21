@@ -171,7 +171,41 @@ function classifyRoleGateRefusal(
 export async function applyAlreadyIngestedEvent(
   event: LedgerEvent,
   peer?: EntryCreatedEvent,
+  siblings: EntryCreatedEvent[] = [],
 ): Promise<ApplyAlreadyIngestedVerdict> {
+  // A correction can reverse two old accounts and post to two new ones.
+  // Authorize and project all its signed entries in the same SQLite transaction.
+  if (
+    siblings.length ||
+    (event.event_type === "entry_created" && event.payload?.hawala_change_id)
+  ) {
+    if (
+      peer ||
+      event.event_type !== "entry_created" ||
+      !event.payload.hawala_id ||
+      !event.payload.hawala_change_id ||
+      event.payload.transfer_id ||
+      event.server_acked_at == null ||
+      siblings.length > 3 ||
+      event.payload.hawala_change_count !== siblings.length + 1 ||
+      new Set([event, ...siblings].map((e) => e.target_id)).size !== siblings.length + 1 ||
+      siblings.some(
+        (e) =>
+          e.event_type !== "entry_created" ||
+          e.vault_id !== event.vault_id ||
+          e.device_id !== event.device_id ||
+          e.server_acked_at == null ||
+          e.rejected_at != null ||
+          e.payload.transfer_id ||
+          e.payload.hawala_id !== event.payload.hawala_id ||
+          e.payload.hawala_change_id !== event.payload.hawala_change_id ||
+          e.payload.hawala_change_count !== event.payload.hawala_change_count,
+      )
+    ) {
+      return { kind: "quarantined", reason: "missing_prereq" };
+    }
+  }
+  const related = peer ? [peer] : siblings;
   if (
     peer &&
     (event.event_type !== "entry_created" ||
@@ -249,16 +283,16 @@ export async function applyAlreadyIngestedEvent(
           verdict = { kind: "quarantined", reason: "missing_prereq" };
           return;
         }
-        if (peer) {
-          const peerGate = await checkRoleForEvent(db, peer);
+        for (const other of related) {
+          const peerGate = await checkRoleForEvent(db, other);
           if (!peerGate.ok) {
-            verdict = classifyRoleGateRefusal(peerGate, peer.event_type);
+            verdict = classifyRoleGateRefusal(peerGate, other.event_type);
             return;
           }
           if (
             await requiresCreditAdmission(
               db,
-              peer,
+              other,
               peerGate.current_role,
               peerGate.current_account_id,
             )
@@ -271,7 +305,8 @@ export async function applyAlreadyIngestedEvent(
         // 2. applier dispatch. Throws roll the sub-txn back; we classify
         // the throw outside the await so the verdict survives the rollback.
         try {
-          if (peer) await applier(db as SQLiteTx, peer, gate.current_account_id ?? null);
+          for (const other of related)
+            await applier(db as SQLiteTx, other, gate.current_account_id ?? null);
           await captureCreditMutationBaseline(db, event);
           await applier(db as SQLiteTx, event, gate.current_account_id ?? null);
         } catch (err) {
@@ -280,7 +315,7 @@ export async function applyAlreadyIngestedEvent(
           // projection. The verdict is captured already.
           throw new Error("__replay_rollback__");
         }
-        for (const member of peer ? [peer, event] : [event]) {
+        for (const member of [...related, event]) {
           const marked = await db.runAsync(
             `UPDATE event_log SET applied_at = ?, quarantine_reason = NULL, tombstone_reason = NULL
               WHERE event_id = ? AND applied_at IS NULL AND tombstone_reason IS NULL`,

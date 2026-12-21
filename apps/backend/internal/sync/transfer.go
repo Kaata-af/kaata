@@ -215,7 +215,8 @@ func linkedEntryGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []
 		var payload map[string]json.RawMessage
 		_ = json.Unmarshal(ev.Payload, &payload)
 		for key, value := range payload {
-			if strings.EqualFold(key, "transfer_id") || strings.EqualFold(key, "transfer_side") || strings.EqualFold(key, "hawala_id") {
+			if strings.EqualFold(key, "transfer_id") || strings.EqualFold(key, "transfer_side") || strings.EqualFold(key, "hawala_id") ||
+				strings.EqualFold(key, "hawala_change_id") || strings.EqualFold(key, "hawala_change_count") {
 				reasons[i] = rejectTransferRequired
 			}
 			if strings.EqualFold(key, "bill_balance") {

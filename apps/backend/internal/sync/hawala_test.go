@@ -99,6 +99,7 @@ func TestHawalaCashHTTPAndAccess(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
 		req.Header.Set("X-Kaata-Currencies", "1")
+		req.Header.Set("X-Kaata-Hawala", "2")
 		req.Header.Set("X-Kaata-Tab-Group", "1")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -258,6 +259,7 @@ func TestHawalaRefusalsAreAtomic(t *testing.T) {
 		{"amount_afn": "123.45"}, {"amount_afn": 123.46}, {"type": "debt"}, {"currency": "USD"},
 		{"recorded_at_ms": 1}, {"note": "other person"}, {"transfer_id": uuid.NewString()}, {"hawala_id": uuid.NewString()},
 		{"transfer_side": "from"}, {"receipt_method": "cash"}, {"backfill_synthetic": true}, {"father_name": "Ali"},
+		{"hawala_change_id": uuid.NewString()}, {"hawala_change_count": 2},
 	} {
 		bad = hawalaRequest(t, f, from, to)
 		changeTransfer(t, f, &bad.Events[1], fields)

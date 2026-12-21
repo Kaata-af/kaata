@@ -20,11 +20,23 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 
 This release deliberately excludes reminders, contact import, shared-account financial actions/history, member administration, combined credit-alert rule configuration, settlement actions and offline browser editing. People ever linked to a mutual tab are clearly labeled and their incomplete local balances are excluded from totals; their internal team notes and credit settings remain available. Use the phone app for the excluded features. Archived kaatas are view-only for their owner; archived people are hidden. Settled chapters remain visible and immutable.
 
+## Hawala corrections and mobile upgrades
+
+Open **Hawala** or follow **Open hawala** from a linked tally. People with access to transactions can read the journal and its history. Changes require permission to create entries, plus permission to edit or delete entries for corrections or cancellations respectively.
+
+Each change needs a reason. Review the account balances and cash movements before confirming. A correction posts the difference for each affected account and currency. Cancellation is final and reverses the latest amounts. The original entries and all revisions stay available. Old slip numbers remain searchable and reserved in their original direction. **Daybook → Hawala cash** shows the current cash movements by date and currency. Changing a record in Kaata does not move money or recall a message already sent.
+
+The backend needs migrations 133 and 134. Before a book can record or change hawalas, each signed-in phone with full ledger access must run the compatible app and sync. A new phone session must establish support again. An older app can still sync books without hawalas. For a book containing hawalas, its sync requests receive HTTP 426 with `hawala_upgrade_required`. A disconnected phone can still display its cached balances.
+
+Upgrade in place to preserve local work. Mobile migration 066 restores protected tallies from acknowledged creations. The next compatible pull also repairs older snapshot-only links. If an unauthorized local change was rejected, check the journal and enter any intended correction there. Do not clear app data to resolve an upgrade warning.
+
 ## Routes
 
 | Route                  | Page                                    |
 | ---------------------- | --------------------------------------- |
 | `/app`                 | Authenticated workspace                 |
+| `/app/hawala`          | Hawala journal and history              |
+| `/app/transactions`    | Daybook and hawala cash                 |
 | `/app/subscription`    | Optional Kaata Gold plans and payment status |
 | `/app/sign-in`         | Apple, Google and email options          |
 | `/app/sign-in/email`   | Email sign-in, creation and recovery     |

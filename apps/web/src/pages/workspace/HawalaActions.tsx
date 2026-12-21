@@ -13,7 +13,13 @@ import {
 import { localDateValue } from "./model";
 import { WhatsAppGlyph } from "./WhatsAppGlyph";
 
-export function HawalaActions({ row, compact = false }: { row: HawalaInput; compact?: boolean }) {
+export function HawalaActions({
+  row,
+  compact = false,
+}: {
+  row: HawalaInput & { cancelled?: boolean };
+  compact?: boolean;
+}) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
   const [status, setStatus] = useState("");
@@ -29,6 +35,7 @@ export function HawalaActions({ row, compact = false }: { row: HawalaInput; comp
     const timer = window.setTimeout(() => setStatus(""), 3500);
     return () => window.clearTimeout(timer);
   }, [status]);
+  if (row.cancelled) return null;
   async function copy() {
     try {
       await navigator.clipboard.writeText(hawalaMessage(row));

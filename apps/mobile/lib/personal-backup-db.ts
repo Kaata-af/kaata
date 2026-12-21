@@ -59,6 +59,7 @@ const TALLY_PDF_SCHEMA = "062_tally_pdf";
 const BILL_ATTACHMENTS_SCHEMA = "063_bill_attachments";
 const PRODUCT_PHOTOS_SCHEMA = "064_product_photos";
 const HAWALA_SCHEMA = "065_hawalas";
+const HAWALA_RECOVERY = "066_hawala_recovery";
 const HAWALA_TRIGGER = "immutable_hawala_entry";
 const TRANSACTION_SCHEMA = "057_book_transactions";
 const INVENTORY_SCHEMA = "058_book_inventory";
@@ -388,6 +389,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasBillAttachments = migrations.some((row) => row.name === BILL_ATTACHMENTS_SCHEMA);
   const hasProductPhotos = migrations.some((row) => row.name === PRODUCT_PHOTOS_SCHEMA);
   const hasHawalas = migrations.some((row) => row.name === HAWALA_SCHEMA);
+  const hasHawalaRecovery = migrations.some((row) => row.name === HAWALA_RECOVERY);
   const expectedMigrations =
     51 +
     [
@@ -405,6 +407,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasBillAttachments,
       hasProductPhotos,
       hasHawalas,
+      hasHawalaRecovery,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -422,6 +425,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasBillAttachments && !hasPdf) ||
     (hasProductPhotos && !hasBillAttachments) ||
     (hasHawalas && !hasProductPhotos) ||
+    (hasHawalaRecovery && !hasHawalas) ||
     names.has("book_hawala_cash") !== hasHawalas ||
     names.has("book_cashbook") !== hasCash ||
     names.has("book_inventory") !== hasInventory ||
@@ -513,7 +517,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasPdf || name !== TALLY_PDF_SCHEMA)
           .filter((name) => hasBillAttachments || name !== BILL_ATTACHMENTS_SCHEMA)
           .filter((name) => hasProductPhotos || name !== PRODUCT_PHOTOS_SCHEMA)
-          .filter((name) => hasHawalas || name !== HAWALA_SCHEMA),
+          .filter((name) => hasHawalas || name !== HAWALA_SCHEMA)
+          .filter((name) => hasHawalaRecovery || name !== HAWALA_RECOVERY),
       )
     )
       fail("unsupported");

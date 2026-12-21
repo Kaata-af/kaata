@@ -50,7 +50,74 @@
 .hawala-dialog .hawala-swap {
   height: 42px;
 }
+.hawala-management,
+.hawala-versions li > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.hawala-management {
+  margin-block-start: 18px;
+  padding-block-start: 14px;
+  border-top: 1px solid var(--workspace-line);
+}
+.hawala-cancelled-label,
+.hawala-cancelled td:last-child .hawala-ref {
+  display: inline-block;
+  padding: 4px 9px;
+  font-weight: 600;
+  border-radius: 6px;
+  background: #f5f5f5;
+  color: #525252;
+}
+.hawala-cancelled td:nth-child(3) > bdi {
+  text-decoration: line-through;
+  color: var(--workspace-muted);
+}
+.hawala-versions {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.hawala-versions li,
+.hawala-impact {
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.hawala-versions li > div:first-child {
+  justify-content: space-between;
+}
+.hawala-impact {
+  display: grid;
+  gap: 10px;
+  background: #fafafa;
+}
+.hawala-impact > div {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+}
+.hawala-impact small {
+  display: block;
+}
+.hawala-reason {
+  display: grid;
+  gap: 6px;
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 580px) {
+  .hawala-impact > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hawala-impact > div > bdi {
+    grid-column: 1 / -1;
+  }
   .hawala-dialog .hawala-places {
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   }
@@ -59,6 +126,10 @@
   }
 }
 @media print {
+  .hawala-versions,
+  .hawala-reason,
+  .hawala-management,
+  .hawala-impact,
   .hawala-contact-details,
   .hawala-contact-private,
   .hawala-contacts {

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useI18n } from "../../lib/i18n";
-import { hawalaCopy, type HawalaInput, type HawalaRecord } from "../../lib/mobile-domain";
-import { WebApiError } from "../../lib/web-auth";
-import { readWebHawalas, type WebLedger } from "../../lib/web-ledger";
+import { hawalaCopy } from "../../lib/mobile-domain";
+import { useHawalaRows } from "./useHawalaRows";
+import { type WebLedger } from "../../lib/web-ledger";
 import { localDateValue } from "./model";
 import { ReportLoading, ReportExport } from "./ReportControls";
 import { WorkspaceHeader } from "./WorkspaceHeader";
@@ -23,6 +23,7 @@ import "./HawalaJournal.css";
 
 type Props = {
   ledger: WebLedger;
+  initialID?: string;
   canCreate: boolean;
   online: boolean;
   canWrite: boolean;
@@ -33,6 +34,7 @@ type Props = {
 
 export function HawalaJournal({
   ledger,
+  initialID,
   canCreate,
   canWrite,
   online,
@@ -42,65 +44,19 @@ export function HawalaJournal({
 }: Props) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
-  const vault = ledger.vault_id;
-  const [rows, setRows] = useState<HawalaRecord[] | null>(null);
-  const [error, setError] = useState(false);
-  const requestRefresh = useRef<() => void>(() => {});
-  const [dialog, setDialog] = useState<"new" | HawalaInput | null>(null);
+  const [dialog, setDialog] = useState<string | null>(initialID ?? null);
+  const clearDialog = useCallback(() => setDialog(null), []);
+  const { rows, error, reload, mergeLatest } = useHawalaRows(
+    ledger,
+    online,
+    refreshVersion,
+    onDenied,
+    clearDialog,
+  );
+  const existing = dialog && dialog !== "new" ? rows?.find((row) => row.id === dialog) : null;
   const [filters, setFilters] = useState(allHawalas);
   const [route, setRoute] = useState("");
   const [limit, setLimit] = useState(50);
-  const after = useRef(0);
-
-  useEffect(() => {
-    if (!online) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    // A busy book can receive live updates faster than an initial paged
-    // download. Finish the current read before picking up the next change.
-    let running = false;
-    let again = false;
-    async function refresh() {
-      if (running) {
-        again = true;
-        return;
-      }
-      running = true;
-      try {
-        const next = await readWebHawalas(vault, after.current, signal);
-        if (signal.aborted) return;
-        if (next.length) after.current = next[next.length - 1].revision;
-        next.reverse();
-        setRows((old) => (next.length ? [...next, ...(old ?? [])] : (old ?? [])));
-        setError(false);
-      } catch (cause) {
-        if (signal.aborted) return;
-        if (cause instanceof WebApiError && [401, 403, 404, 410].includes(cause.status)) {
-          after.current = 0;
-          setDialog(null);
-          setRows(null);
-          if (ledger.role !== "owner") onDenied();
-        }
-        setError(true);
-      } finally {
-        running = false;
-        if (again && !signal.aborted) {
-          again = false;
-          void refresh();
-        }
-      }
-    }
-    requestRefresh.current = () => void refresh();
-    return () => {
-      requestRefresh.current = () => {};
-      controller.abort();
-    };
-  }, [online, vault, ledger.role, onDenied]);
-
-  useEffect(() => {
-    requestRefresh.current();
-  }, [online, vault, ledger.role, onDenied, refreshVersion]);
-
   const today = localDateValue();
   const currencies = useMemo(() => [...new Set(rows?.map((row) => row.currency))].sort(), [rows]);
   const view = useMemo(
@@ -116,8 +72,9 @@ export function HawalaJournal({
     setRoute(value);
     setLimit(50);
   }
+  const canExport = !error && view.visible.some((row) => !row.cancelled);
   function download() {
-    if (!view.visible.length || error) return;
+    if (!canExport) return;
     const url = URL.createObjectURL(
       new Blob([journalCSV(view.visible, lang)], { type: "text/csv;charset=utf-8" }),
     );
@@ -128,9 +85,11 @@ export function HawalaJournal({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   const writable = canWrite && canCreate && online && !!rows && !error;
-  function reload() {
-    requestRefresh.current();
-  }
+  const denied = useCallback(() => {
+    setDialog(null);
+    if (ledger.role !== "owner") onDenied();
+    reload();
+  }, [ledger.role, onDenied, reload]);
   const create = canCreate && (
     <button
       type="button"
@@ -159,7 +118,7 @@ export function HawalaJournal({
           {!!rows?.length && (
             <ReportExport
               label={workspaceCopy[lang].export}
-              disabled={!view.visible.length || error}
+              disabled={!canExport}
               onClick={download}
             />
           )}
@@ -168,9 +127,17 @@ export function HawalaJournal({
       </WorkspaceHeader>
       {error && (
         <Notice error>
-          {t.failed}{" "}
+          {t[error]}{" "}
           <button className="workspace-button" disabled={!online} onClick={reload}>
             {t.retry}
+          </button>
+        </Notice>
+      )}
+      {dialog && dialog !== "new" && rows && !existing && (
+        <Notice error>
+          {t.stale}{" "}
+          <button type="button" className="workspace-button" onClick={() => setDialog(null)}>
+            {t.close}
           </button>
         </Notice>
       )}
@@ -196,7 +163,7 @@ export function HawalaJournal({
               view={view}
               route={route}
               onRoute={selectRoute}
-              onOpen={setDialog}
+              onOpen={(row) => setDialog(row.id)}
               limit={limit}
               more={() => setLimit(limit + 50)}
               reset={() => {
@@ -207,19 +174,25 @@ export function HawalaJournal({
           )}
         </>
       )}
-      {dialog && rows && (
+      {(dialog === "new" || !!existing) && rows && (
         <HawalaDialog
           ledger={ledger}
           rows={rows}
-          existing={dialog === "new" ? null : dialog}
+          existing={existing ?? null}
           initialDirection={direction}
           initialRoute={dialog === "new" ? routeForDraft(rows, route, direction) : undefined}
           canWrite={writable}
           onClose={() => setDialog(null)}
-          onSettled={(saved) => {
-            onSettled(saved);
+          onSettled={(record) => {
+            if (record) {
+              mergeLatest(record);
+              setDialog(record.id);
+            }
+            onSettled(!!record);
             reload();
           }}
+          onDenied={denied}
+          onLatest={mergeLatest}
         />
       )}
     </section>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { WEB_ROUTES, type WorkspaceSection } from "../../lib/web-routes";
+import { WEB_ROUTES, WORKSPACE_PATHS, type WorkspaceSection } from "../../lib/web-routes";
 import { useToast } from "../../components/Toast";
 import { AppOpening } from "../../components/AppOpening";
 import { useI18n } from "../../lib/i18n";
@@ -9,7 +9,7 @@ import { createWebRefresh } from "../../lib/web-refresh";
 import { transactionAccess } from "../../lib/web-transactions";
 import { inventorySeatAccess } from "../../lib/web-inventory-access";
 import { canWebTransfer, isTransferAccount } from "../../lib/web-transfer";
-import { transferCopy } from "../../lib/mobile-domain";
+import { hawalaCopy, transferCopy } from "../../lib/mobile-domain";
 import {
   canActInWebBook,
   canCreateInWebBook,
@@ -49,6 +49,7 @@ import { WebVaultSettings } from "./WebVaultSettings";
 import { BalanceOverview } from "./BalanceOverview";
 import { Transactions } from "./Transactions";
 import { HawalaJournal } from "./HawalaJournal";
+import { OpenHawala } from "./EntryNote";
 import { TransferDialog } from "./TransferDialog";
 import { Inventory } from "./Inventory";
 import { InventoryBookSeat, InventoryTransactionAccess } from "./use-inventory";
@@ -127,6 +128,7 @@ export default function LedgerWorkspace({
     "groups" | "assign-group" | "vault-settings" | "credit" | "customer-transfer" | null
   >(null);
   const [personID, setPersonID] = useState<string | null>(null);
+  const [hawalaSource, setHawalaSource] = useState<{ scope: string; id: string } | null>(null);
   const personTrigger = useRef<HTMLButtonElement | null>(null);
   const paneFocus = useRef<"person" | "people" | null>(null);
   const [loading, setLoading] = useState(true);
@@ -187,6 +189,17 @@ export default function LedgerWorkspace({
   };
   const activeSection = availableSection(section, access);
   const showLedger = activeSection === "ledger";
+  const openHawala =
+    transactionAccessAllowed && online && !error
+      ? (id: string) => {
+          setHawalaSource({ scope: selectedScope, id });
+          navigate(WORKSPACE_PATHS.hawala);
+        }
+      : undefined;
+
+  useEffect(() => {
+    if (activeSection !== "hawala") setHawalaSource(null);
+  }, [activeSection]);
 
   const selectVault = useCallback((id: string, background = false) => {
     if (id === activeVault.current) return;
@@ -200,6 +213,7 @@ export default function LedgerWorkspace({
     setToolsDialog(null);
     setArchivedPeople(false);
     setGroupFilter("");
+    setHawalaSource(null);
     setPersonID(null);
     setVaultID(id);
   }, []);
@@ -531,7 +545,9 @@ export default function LedgerWorkspace({
       toast.push(
         cause instanceof WebStockError
           ? inventoryCopy[lang][cause.retryable ? "partial" : "failedLink"]
-          : mutationError(cause, c),
+          : cause instanceof WebApiError && cause.code === "hawala_upgrade_required"
+            ? hawalaCopy[lang].upgrade
+            : mutationError(cause, c),
         "error",
       );
     } finally {
@@ -725,20 +741,23 @@ export default function LedgerWorkspace({
           ) : activeSection === "hawala" ? (
             <HawalaJournal
               key={selectedScope}
+              initialID={hawalaSource?.scope === selectedScope ? hawalaSource.id : undefined}
               ledger={ledger}
               canCreate={allowNewEntry}
               canWrite={canWrite}
               online={online}
               onDenied={onTransactionDenied}
               refreshVersion={sharedRefreshVersion}
-              onSettled={(saved) => {
-                setPending(hasPendingWebWrite());
-                if (saved) void refreshCurrentLedger();
+              onSettled={() => {
+                const awaitingConfirmation = hasPendingWebWrite();
+                setPending(awaitingConfirmation);
+                if (!awaitingConfirmation) void refreshCurrentLedger();
               }}
             />
           ) : activeSection === "transactions" && selectedVault ? (
             <Transactions
               key={selectedScope}
+              onOpenHawala={openHawala}
               ledger={ledger}
               vault={selectedVault}
               onDenied={onTransactionDenied}
@@ -783,52 +802,54 @@ export default function LedgerWorkspace({
                   onSelect={selectPerson}
                 />
                 {person && (
-                  <PersonPane
-                    key={`${session.install_id}:${ledger.vault_id}:${person.relationship_id}`}
-                    ledger={ledger}
-                    person={person}
-                    balances={
-                      hideTotals
-                        ? []
-                        : personBalances(balances, person.relationship_id, defaultCurrency)
-                    }
-                    entries={visibleEntries}
-                    ready={online && !error && !pending}
-                    refreshing={loading || refreshing || retrying}
-                    canWrite={canWritePerson}
-                    canAmend={canAmendPerson}
-                    canDelete={canDeleteEntry}
-                    canEditPerson={canEditPeople && personWritable}
-                    canEditPeople={canEditPeople}
-                    canManageGroups={canManageGroups}
-                    canEditNote={canEditNote}
-                    canConfigure={canConfigure}
-                    canStartShared={canConfigure}
-                    sharedRefreshVersion={sharedRefreshVersion}
-                    onBack={returnToPeople}
-                    onEditPerson={() => setModal({ kind: "person", person })}
-                    onNewEntry={(direction) => setModal({ kind: "entry", person, direction })}
-                    onTransfer={
-                      allowTransfer && isTransferAccount(person)
-                        ? () => openTransfer(person)
-                        : undefined
-                    }
-                    onOpenPeer={selectPerson}
-                    onEditEntry={(entry) =>
-                      setModal({ kind: "entry", person, entry, direction: entry.type })
-                    }
-                    onDeleteEntry={(entry) => setModal({ kind: "delete", entry })}
-                    onExport={exportPerson}
-                    onAssignGroups={() => setToolsDialog("assign-group")}
-                    onPendingChange={setPending}
-                    onNoteSettled={() => setPending(hasPendingWebWrite())}
-                    onChanged={refreshCurrentLedger}
-                    onLifecycleChanged={async () => {
-                      await refreshCurrentLedger();
-                      if (person.archived_at != null && activeVault.current === ledger.vault_id)
-                        setArchivedPeople(false);
-                    }}
-                  />
+                  <OpenHawala.Provider value={openHawala}>
+                    <PersonPane
+                      key={`${session.install_id}:${ledger.vault_id}:${person.relationship_id}`}
+                      ledger={ledger}
+                      person={person}
+                      balances={
+                        hideTotals
+                          ? []
+                          : personBalances(balances, person.relationship_id, defaultCurrency)
+                      }
+                      entries={visibleEntries}
+                      ready={online && !error && !pending}
+                      refreshing={loading || refreshing || retrying}
+                      canWrite={canWritePerson}
+                      canAmend={canAmendPerson}
+                      canDelete={canDeleteEntry}
+                      canEditPerson={canEditPeople && personWritable}
+                      canEditPeople={canEditPeople}
+                      canManageGroups={canManageGroups}
+                      canEditNote={canEditNote}
+                      canConfigure={canConfigure}
+                      canStartShared={canConfigure}
+                      sharedRefreshVersion={sharedRefreshVersion}
+                      onBack={returnToPeople}
+                      onEditPerson={() => setModal({ kind: "person", person })}
+                      onNewEntry={(direction) => setModal({ kind: "entry", person, direction })}
+                      onTransfer={
+                        allowTransfer && isTransferAccount(person)
+                          ? () => openTransfer(person)
+                          : undefined
+                      }
+                      onOpenPeer={selectPerson}
+                      onEditEntry={(entry) =>
+                        setModal({ kind: "entry", person, entry, direction: entry.type })
+                      }
+                      onDeleteEntry={(entry) => setModal({ kind: "delete", entry })}
+                      onExport={exportPerson}
+                      onAssignGroups={() => setToolsDialog("assign-group")}
+                      onPendingChange={setPending}
+                      onNoteSettled={() => setPending(hasPendingWebWrite())}
+                      onChanged={refreshCurrentLedger}
+                      onLifecycleChanged={async () => {
+                        await refreshCurrentLedger();
+                        if (person.archived_at != null && activeVault.current === ledger.vault_id)
+                          setArchivedPeople(false);
+                      }}
+                    />
+                  </OpenHawala.Provider>
                 )}
               </div>
               {!limited && !ledger.people.length && (

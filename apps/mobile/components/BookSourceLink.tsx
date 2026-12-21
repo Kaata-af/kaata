@@ -13,23 +13,26 @@ import {
   onLimitedAccessChanged,
 } from "../lib/db-tx";
 import { useIsRTL, rowDir } from "../lib/direction";
+import { hawalaCopy } from "../lib/hawala-copy";
 import { getLocale } from "../lib/i18n";
 import { space, typography, TOUCH_MIN } from "../lib/tokens";
 import { onTransactionAccessChanged } from "../lib/transaction-access";
-import { readTransactions } from "../lib/transaction-store";
+import { readTransactions, transactionAccess } from "../lib/transaction-store";
 import { subscribeTransactions } from "../lib/transaction-sync";
 import { postedSale } from "../lib/transaction-view";
 
-// Only expanded ledger rows resolve a bill ID. A ledger reader without the
-// separate book grant should see the debt, never the underlying sale.
-export function BillBalanceLink({
+// Only expanded ledger rows resolve their source. A ledger reader without the
+// separate book grant should see the tally, never the underlying sale or hawala.
+export function BookSourceLink({
   vault,
   account,
   entry,
+  hawala,
 }: {
   vault: string;
   account: string | null;
   entry: string;
+  hawala?: string | null;
 }) {
   const [id, setId] = useState<string | null>(null);
   const current = useRef<string | null>(null);
@@ -56,6 +59,13 @@ export function BillBalanceLink({
         try {
           const session = await captureCurrentSession();
           if (!valid() || version !== run || session.accountId !== account) return;
+          if (hawala) {
+            if (!session.jwt || !account || !(await transactionAccess(session, vault))) return;
+            if (version !== run || !valid()) return;
+            current.current = hawala;
+            setId(hawala);
+            return;
+          }
           const result = await readTransactions(session, vault);
           if (version !== run || !valid() || !result.canAccessTransactions) return;
           const match = result.rows.find((row) => postedSale(row)?.bill?.entry_id === entry);
@@ -82,7 +92,7 @@ export function BillBalanceLink({
         identity();
         limited();
       };
-    }, [valid, vault, entry, account]),
+    }, [valid, vault, entry, account, hawala]),
   );
   if (!id || !valid()) return null;
   return (
@@ -90,12 +100,15 @@ export function BillBalanceLink({
       accessibilityRole="button"
       style={[styles.link, rowDir(rtl)]}
       onPress={() => {
-        if (current.current === id && valid())
-          router.push({ pathname: "/bill-book", params: { id } });
+        if (current.current !== id || !valid()) return;
+        if (hawala && account) router.push({ pathname: "/hawala", params: { id, vault, account } });
+        else if (!hawala) router.push({ pathname: "/bill-book", params: { id } });
       }}
     >
       <Ionicons name="receipt-outline" color={colors.textDefault} size={17} />
-      <Text style={styles.text}>{billBookCopy[getLocale()].bill}</Text>
+      <Text style={styles.text}>
+        {hawala ? hawalaCopy[getLocale()].viewHawala : billBookCopy[getLocale()].bill}
+      </Text>
       <Ionicons
         name={rtl ? "chevron-back" : "chevron-forward"}
         color={colors.textSubtle}

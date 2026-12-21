@@ -131,13 +131,17 @@ const migration = schema.slice(
   schema.indexOf("async function runMigration059"),
   schema.indexOf("async function getLocalSelfUserId("),
 );
-const { runMigration059, runMigration065 } = new Function(
+const recovery = require("../hawala-recovery") as typeof import("../hawala-recovery");
+const { runMigration059, runMigration065, runMigration066 } = new Function(
   "columnExists",
   "MIGRATION_059",
   "MIGRATION_065",
-  ts.transpile(migration, { target: ts.ScriptTarget.ES2022 }) +
-    "\nreturn { runMigration059, runMigration065 };",
-)(async () => false, "059_customer_transfers", "065_hawalas");
+  "MIGRATION_066",
+  "recovery",
+  ts.transpile(migration.replace('await import("./hawala-recovery")', "recovery"), {
+    target: ts.ScriptTarget.ES2022,
+  }) + "\nreturn { runMigration059, runMigration065, runMigration066 };",
+)(async () => false, "059_customer_transfers", "065_hawalas", "066_hawala_recovery", recovery);
 stub("expo-crypto", { randomUUID, getRandomBytes: randomBytes });
 stub("../db-tx", db);
 stub("../db", db);
@@ -341,7 +345,86 @@ async function run() {
       VALUES('one','entry_created','${vault}','single','{"hawala_id":"link"}',1,NULL),
         ('other','entry_created','other','ordinary','{"hawala_id":"wrong"}',1,NULL),
         ('failed','entry_created','${vault}','ordinary','{"hawala_id":"failed"}',1,1);`);
+  const legacy = {
+    entry_id: randomUUID(),
+    relationship_id: randomUUID(),
+    hawala_id: randomUUID(),
+    type: "debt",
+    amount_afn: 28030,
+    currency: "AFN",
+    note: "حواله #2107",
+    occurred_at_ms: 120,
+  };
+  const snapshot = { ...legacy, entry_id: randomUUID(), hawala_id: randomUUID() };
+  sql.exec(`ALTER TABLE entries ADD COLUMN original_currency TEXT;
+    CREATE TABLE book_cashbook(vault_id TEXT,kind TEXT,id TEXT);`);
+  const creationID = randomUUID();
+  sql
+    .prepare(
+      "INSERT INTO event_log(event_id,vault_id,target_id,event_type,server_acked_at,applied_at,payload_json) VALUES(?,?,?,'entry_created',1,1,?)",
+    )
+    .run(creationID, vault, legacy.entry_id, JSON.stringify(legacy));
+  for (const p of [legacy, snapshot]) {
+    sql
+      .prepare(
+        "INSERT INTO entries(id,vault_id,relationship_id,type,amount_afn,note,currency,is_deleted,deleted_at,receipt_method) VALUES(?,?,?,'payment',1,'wrong','USD',1,123,'cash')",
+      )
+      .run(p.entry_id, vault, p.relationship_id);
+    sql.prepare("INSERT INTO book_cashbook VALUES(?,'private',?)").run(vault, p.entry_id);
+    for (const type of ["entry_deleted", "entry_amended"]) {
+      sql
+        .prepare(
+          "INSERT INTO event_log(event_id,vault_id,target_id,event_type,applied_at,payload_json) VALUES(?,?,?,?,1,'{}')",
+        )
+        .run(randomUUID(), vault, p.entry_id, type);
+    }
+  }
   await runMigration065(tx);
+  await runMigration066(tx);
+  const verifyRecovery = (p: typeof legacy) => {
+    assert.deepEqual(
+      sql
+        .prepare(
+          "SELECT amount_afn,type,note,currency,hawala_id,is_deleted,deleted_at,receipt_method FROM entries WHERE id=?",
+        )
+        .get(p.entry_id),
+      {
+        amount_afn: 28030,
+        type: "debt",
+        note: p.note,
+        currency: "AFN",
+        hawala_id: p.hawala_id,
+        is_deleted: 0,
+        deleted_at: null,
+        receipt_method: null,
+      },
+    );
+    assert.equal(
+      sql
+        .prepare(
+          "SELECT COUNT(*) FROM event_log WHERE target_id=? AND rejected_at IS NOT NULL AND applied_at IS NULL",
+        )
+        .pluck()
+        .get(p.entry_id),
+      2,
+    );
+    assert.throws(
+      () => sql.prepare("UPDATE entries SET amount_afn=10 WHERE id=?").run(p.entry_id),
+      /read-only/,
+    );
+  };
+  verifyRecovery(legacy);
+  assert.ok(await recovery.needsHawalaRecovery(tx, vault));
+  assert.equal(
+    await recovery.recoverHawalaTallies(tx, vault, [
+      { event_id: randomUUID(), payload: snapshot },
+      { event_id: creationID, payload: legacy },
+    ]),
+    1,
+  );
+  assert.ok(!(await recovery.needsHawalaRecovery(tx, vault)));
+  verifyRecovery(snapshot);
+  assert.equal(count("book_cashbook"), 0);
   const posting = sql.prepare("SELECT hawala_id,receipt_method FROM entries WHERE id=?");
   assert.deepEqual(posting.get("single"), { hawala_id: "link", receipt_method: null });
   assert.deepEqual(posting.get("ordinary"), { hawala_id: null, receipt_method: "bank" });
@@ -363,6 +446,46 @@ async function run() {
     assert.deepEqual(posting.get(payload.entry_id), { hawala_id: "both", receipt_method: null });
     assert.throws(() => sql.exec(`UPDATE entries SET receipt_method='cash' WHERE id='posted-${i}'`), /read-only/);
   }
+  // A currency correction may yield four postings, split over several
+  // pages. Don't expose a partial balance if any one leg fails to project.
+  const group = randomUUID();
+  const insert = sql.prepare(`INSERT INTO event_log(event_id,event_type,vault_id,target_id,
+    relationship_id,payload_json,origin,device_id,hlc_physical_ms,hlc_logical,hlc_device_id,
+    appended_at,ingested_at,server_acked_at,payload_schema)
+    VALUES(?,'entry_created',?,?,?,?,'remote',?,100,?,?,100,100,1,1)`);
+  const before = count("entries");
+  for (let i = 0; i < 4; i++) {
+    const posting = {
+      ...legacy,
+      entry_id: randomUUID(),
+      relationship_id: i % 2 ? "rb" : "ra",
+      currency: i > 1 ? "AFN" : "USD",
+      type: i % 2 ? "payment" : "debt",
+      recorded_at_ms: 123,
+      hawala_change_id: group,
+      hawala_change_count: 4,
+    };
+    insert.run(
+      randomUUID(),
+      vault,
+      posting.entry_id,
+      posting.relationship_id,
+      JSON.stringify(posting),
+      device,
+      i,
+      device,
+    );
+    if (i === 3)
+      sql.exec(`CREATE TRIGGER fail_last BEFORE INSERT ON entries WHEN NEW.id='${posting.entry_id}'
+        BEGIN SELECT RAISE(ABORT,'interrupted correction'); END;`);
+    await sweepVaultNow(vault);
+    assert.equal(count("entries"), before);
+  }
+  sql.exec("DROP TRIGGER fail_last");
+  await sweepVaultNow(vault);
+  assert.equal(count("entries"), Number(before) + 4);
+  await sweepVaultNow(vault);
+  assert.equal(count("entries"), Number(before) + 4);
   console.log(
     "PASS transfer math, eligibility, stale review, atomic signing, paired admission, immutable history and interrupted replica replay",
   );

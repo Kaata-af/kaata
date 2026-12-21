@@ -14,7 +14,17 @@ import {
   setAppMetaInTx,
 } from "./db-tx";
 import { signEvent } from "./event-sig";
-import { hawalaPayloads, hawalaRecord, type HawalaInput, type HawalaRecord } from "./hawala-model";
+import {
+  hawalaChangePayloads,
+  hawalaDeltas,
+  hawalaHistoryRecord,
+  hawalaInputOf,
+  hawalaPayloads,
+  hawalaRecord,
+  type HawalaChange,
+  type HawalaInput,
+  type HawalaRecord,
+} from "./hawala-model";
 import { deserializeHLC, serializeHLC, tickLocal } from "./hlc";
 import { getDeviceSigner } from "./mesh/device-key";
 import { fromMinorUnits } from "./money";
@@ -25,7 +35,17 @@ import { readTransferAccounts } from "./transfers";
 
 export class HawalaError extends Error {
   constructor(
-    readonly code: "access" | "changed" | "credit" | "duplicate" | "invalid" | "storage",
+    readonly code:
+      | "access"
+      | "changed"
+      | "credit"
+      | "duplicate"
+      | "invalid"
+      | "storage"
+      | "stale"
+      | "upgrade"
+      | "reasonRequired"
+      | "noChanges",
   ) {
     super(code);
   }
@@ -35,6 +55,10 @@ function refused(reason?: string): never {
   switch (reason) {
     case "hawala_number_taken":
       throw new HawalaError("duplicate");
+    case "hawala_conflict":
+      throw new HawalaError("stale");
+    case "hawala_upgrade_required":
+      throw new HawalaError("upgrade");
     case "invalid_hawala":
       throw new HawalaError("invalid");
     case "credit_limit_exceeded":
@@ -66,6 +90,7 @@ async function request(session: SessionSnapshot, vault: string, path: string, bo
       method: body ? "POST" : "GET",
       headers: {
         ...headers,
+        "X-Kaata-Hawala": "2",
         Authorization: "Bearer " + session.jwt,
         "Cache-Control": "no-store",
         ...(body ? { "Content-Type": "application/json" } : {}),
@@ -84,7 +109,7 @@ async function request(session: SessionSnapshot, vault: string, path: string, bo
         );
       throw new HawalaError("access");
     }
-    if (!response.ok && [400, 409, 422].includes(response.status)) refused(data?.error_code);
+    if (!response.ok && [400, 409, 422, 426].includes(response.status)) refused(data?.error_code);
     if (!response.ok || !data) throw new HawalaError("storage");
     return data;
   } finally {
@@ -99,8 +124,7 @@ export async function listHawalas(
   vault: string,
   after = 0,
 ): Promise<HawalaRecord[]> {
-  const records: HawalaRecord[] = [];
-  const ids = new Set<string>();
+  const records = new Map<string, HawalaRecord>();
   let cursor = after;
   if (!Number.isSafeInteger(cursor) || cursor < 0) throw new HawalaError("invalid");
   for (;;) {
@@ -114,67 +138,139 @@ export async function listHawalas(
       throw new HawalaError("storage");
     for (const raw of page.records) {
       const record = hawalaRecord(raw);
-      if (record.revision <= cursor || ids.has(record.id)) throw new HawalaError("storage");
+      if (record.revision <= cursor) throw new HawalaError("storage");
       cursor = record.revision;
-      ids.add(record.id);
-      records.push(record);
+      // An edit between requests can move a head onto a later page.
+      // Keep the result in revision order for both consumers' cursors.
+      records.delete(record.id);
+      records.set(record.id, record);
     }
-    if (!page.has_more) return records;
+    if (!page.has_more) return [...records.values()];
   }
+}
+
+export async function hawalaHistory(session: SessionSnapshot, vault: string, id: string) {
+  if (!transactionUUID.test(id)) throw new HawalaError("invalid");
+  const page = await request(session, vault, "/v1/vaults/" + vault + "/hawalas/" + id + "/history");
+  if (!Array.isArray(page.records) || !page.records.length) throw new HawalaError("storage");
+  const history = [];
+  for (const raw of page.records) {
+    const row = hawalaHistoryRecord(raw);
+    const last = history.at(-1);
+    if (
+      row.id !== id ||
+      (last
+        ? last.cancelled || last.revision >= row.revision || row.action === "create"
+        : row.action !== "create")
+    )
+      throw new HawalaError("storage");
+    history.push(row);
+  }
+  return history;
 }
 
 export type HawalaAccount = Awaited<ReturnType<typeof readTransferAccounts>>["accounts"][number];
 export type HawalaReview = Awaited<ReturnType<typeof reviewHawala>>;
+type Correction = { previous: HawalaRecord; change: HawalaChange };
 
-export async function reviewHawala(session: SessionSnapshot, vault: string, input: HawalaInput) {
+function sameHawala(row: HawalaRecord, input: HawalaInput) {
+  return JSON.stringify(hawalaInputOf(row)) === JSON.stringify(hawalaInputOf(input));
+}
+
+export async function reviewHawala(
+  session: SessionSnapshot,
+  vault: string,
+  input: HawalaInput,
+  correction?: Correction,
+) {
+  const cancellation = correction?.change.action === "cancel";
+  if (correction) {
+    const { previous, change } = correction;
+    if (
+      previous.cancelled ||
+      previous.revision !== change.expected_revision ||
+      previous.id !== input.id
+    )
+      throw new HawalaError("stale");
+    if (!transactionUUID.test(change.id)) throw new HawalaError("invalid");
+    if (
+      !change.reason.trim() ||
+      Array.from(change.reason).length > 240 ||
+      /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069]/u.test(change.reason)
+    )
+      throw new HawalaError("reasonRequired");
+    const same = sameHawala(previous, input);
+    if (cancellation && !same) throw new HawalaError("invalid");
+    if (!cancellation && same) throw new HawalaError("noChanges");
+  }
+  const changes = hawalaDeltas(correction?.previous ?? null, cancellation ? null : input);
   const accounts =
-    input.sender.relationship_id || input.recipient.relationship_id
+    input.sender.relationship_id || input.recipient.relationship_id || changes.length
       ? (await readTransferAccounts(session, vault)).accounts
       : [];
   const parties = [];
-  let warning = false;
   for (const side of ["sender", "recipient"] as const) {
     const id = input[side].relationship_id;
-    if (!id) continue;
+    if (!id || cancellation) continue;
     const account = accounts.find((a) => a.relationshipId === id);
     if (!account || account.name.trim() !== input[side].name) throw new HawalaError("changed");
     const balance = account.balances[input.currency] ?? 0;
     parties.push({ side, name: account.name, phone: account.phone, balance });
-    const amount = fromMinorUnits(input.amount_minor);
-    const type = side === "sender" ? "debt" : "payment";
-    if (await creditWarning(account.id, type, amount, vault, input.currency)) warning = true;
   }
-  return { input, parties, warning };
+  let warning = false;
+  const deltas = [];
+  for (const delta of changes) {
+    if (Math.abs(delta.amount_minor) > 999_999_999_999) throw new HawalaError("invalid");
+    const account = accounts.find((a) => a.relationshipId === delta.relationship_id);
+    if (!account) throw new HawalaError("changed");
+    const balance = account.balances[delta.currency] ?? 0;
+    deltas.push({ ...delta, name: account.name, balance });
+    const amount = fromMinorUnits(Math.abs(delta.amount_minor));
+    const type = delta.amount_minor > 0 ? "debt" : "payment";
+    if (await creditWarning(account.id, type, amount, vault, delta.currency)) warning = true;
+  }
+  return { input, parties, warning, deltas, correction };
 }
 
 /** Reserve only clocks locally. The server admits the journal row and all
  * linked entries together. A normal pull then projects the signed entries.
  * Hold onto this exact serialized request across a lost response. */
 export async function prepareHawala(session: SessionSnapshot, vault: string, review: HawalaReview) {
-  const { input } = review;
-  const fresh = await reviewHawala(session, vault, input);
+  const { input, correction } = review;
+  const fresh = await reviewHawala(session, vault, input, correction);
   if (
     JSON.stringify(review.parties) !== JSON.stringify(fresh.parties) ||
+    JSON.stringify(review.deltas) !== JSON.stringify(fresh.deltas) ||
     (fresh.warning && !review.warning)
   )
     throw new HawalaError("changed");
   // A key repair needs SecureStore and its own SQLite writes. Take one
-  // signer before opening the transaction and use it for both account legs.
-  const signer = fresh.parties.length ? await getDeviceSigner({ interactive: true }) : null;
+  // signer before opening the transaction and use it for every affected account.
+  const signer = fresh.deltas.length ? await getDeviceSigner({ interactive: true }) : null;
   return withBookStore(session, vault, "write", async (db, access) => {
-    if (!session.jwt || !session.accountId || !access.canAccessTransactions || !access.canCreate)
+    const change = correction?.change;
+    if (
+      !session.jwt ||
+      !session.accountId ||
+      !access.canAccessTransactions ||
+      !access.canCreate ||
+      (change?.action === "edit" && !access.canEdit) ||
+      (change?.action === "cancel" && !access.canDelete)
+    )
       throw new HawalaError("access");
-    if (!(await getEnabledCurrencies(vault)).includes(input.currency))
+    if (
+      change?.action !== "cancel" &&
+      !(await getEnabledCurrencies(vault)).includes(input.currency)
+    )
       throw new HawalaError("changed");
     const device = getInstallIdSync();
     let recorded = Date.now();
-    for (const { relationship_id: id } of [input.sender, input.recipient]) {
-      if (!id) continue;
+    for (const { relationship_id: id, currency } of fresh.deltas) {
       const row = await db.getFirstAsync<{ floor: number | null }>(
         `SELECT MAX(ms) AS floor FROM (
           SELECT linked_at AS ms FROM tab_links WHERE vault_id=? AND relationship_id=?
           UNION ALL SELECT settled_at_ms FROM settlements s WHERE s.vault_id=? AND s.relationship_id=?
-            AND ${entryCurrencyMatchesSql("s", input.currency)}
+            AND ${entryCurrencyMatchesSql("s", currency)}
         )`,
         vault,
         id,
@@ -186,7 +282,10 @@ export async function prepareHawala(session: SessionSnapshot, vault: string, rev
     const last = await getAppMetaInTx(db, "hlc_last");
     let hlc = last ? deserializeHLC(last) : null;
     const events = [];
-    for (const payload of hawalaPayloads(input, randomUUID, recorded)) {
+    const payloads = correction
+      ? hawalaChangePayloads(correction.previous, input, correction.change, randomUUID, recorded)
+      : hawalaPayloads(input, randomUUID, recorded);
+    for (const payload of payloads) {
       if (!signer) throw new HawalaError("changed");
       hlc = tickLocal(hlc, recorded, device);
       const event = {
@@ -211,14 +310,25 @@ export async function prepareHawala(session: SessionSnapshot, vault: string, rev
       });
     }
     if (events.length && hlc) await setAppMetaInTx(db, "hlc_last", serializeHLC(hlc));
-    const body = JSON.stringify({ vault_id: vault, device_id: device, hawala: input, events });
-    return { session, vault, body, input, ids: events.map((e) => e.event_id) };
+    const body = JSON.stringify({
+      vault_id: vault,
+      device_id: device,
+      hawala: input,
+      events,
+      change,
+    });
+    return { session, vault, body, input, change, ids: events.map((e) => e.event_id) };
   });
 }
 
 export async function submitHawala(pending: Awaited<ReturnType<typeof prepareHawala>>) {
-  const { session, vault, body, input, ids } = pending;
-  const result = await request(session, vault, "/v1/sync/hawala", body);
+  const { session, vault, body, input, ids, change } = pending;
+  const result = await request(
+    session,
+    vault,
+    change ? "/v1/sync/hawala-change" : "/v1/sync/hawala",
+    body,
+  );
   if (result.rejected?.length) refused(result.rejected[0].reason);
   const accepted = new Set([
     ...(result.accepted ?? []).map((event: { event_id: string }) => event.event_id),
@@ -227,7 +337,9 @@ export async function submitHawala(pending: Awaited<ReturnType<typeof prepareHaw
   const record = hawalaRecord(result.hawala);
   if (
     ids.some((id) => !accepted.has(id)) ||
-    JSON.stringify(record) !== JSON.stringify(hawalaRecord({ ...input, revision: record.revision }))
+    record.revision <= (change?.expected_revision ?? 0) ||
+    !!record.cancelled !== (change?.action === "cancel") ||
+    !sameHawala(record, input)
   )
     throw new HawalaError("storage");
   return record;

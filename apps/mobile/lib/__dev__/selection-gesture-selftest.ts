@@ -79,7 +79,7 @@ function rowFixture(kind: "contact" | "tally") {
     "./Button": { Button: "Button" },
     "./EntryStock": { EntryStock: "EntryStock" },
     "./TransferPeerDetails": { TransferPeerDetails: "TransferPeerDetails" },
-    "./BillBalanceLink": { BillBalanceLink: "BillBalanceLink" },
+    "./BookSourceLink": { BookSourceLink: "BookSourceLink" },
     "./InitialAvatar": { InitialAvatar: "InitialAvatar" },
     "./SelectionMark": { SelectionMark: "SelectionMark" },
     "./PublicPersonAvatar": { PublicPersonAvatar: "PublicPersonAvatar" },

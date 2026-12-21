@@ -42,8 +42,13 @@ import {
 } from "./web-visibility";
 import {
   type BillLanguage,
+  hawalaChangePayloads,
+  hawalaHistoryRecord,
+  hawalaInputOf,
   hawalaPayloads,
   hawalaRecord,
+  type HawalaChange,
+  type HawalaHistoryRecord,
   type HawalaInput,
   type HawalaRecord,
   canonicalGroupIds,
@@ -223,6 +228,7 @@ type PushResult = {
 type Identity = { installID: string; publicKey: string; privateKey: CryptoKey };
 type PendingWrite = {
   hawala?: HawalaInput;
+  change?: HawalaChange;
   installID: string;
   accountID: string;
   vaultID: string;
@@ -523,18 +529,31 @@ async function pushEvents(
   vaultID: string,
   events: SignedPushEvent[],
   hawala?: HawalaInput,
-): Promise<void> {
+  change?: HawalaChange,
+): Promise<HawalaRecord | undefined> {
   assertSession(session);
   // Derive the atomic route from the signed payload on both send and replay.
   // Never submit a transfer as two independently accepted tallies.
   const transfer = events.some(
     ({ payload }) => payload && typeof payload === "object" && "transfer_id" in payload,
   );
-  const route = hawala ? "/v1/sync/hawala" : transfer ? "/v1/sync/transfer" : "/v1/sync/push";
+  const route = change
+    ? "/v1/sync/hawala-change"
+    : hawala
+      ? "/v1/sync/hawala"
+      : transfer
+        ? "/v1/sync/transfer"
+        : "/v1/sync/push";
   const result = await webRequest<PushResult>(route, {
     method: "POST",
     headers: WEB_SYNC_HEADERS,
-    body: JSON.stringify({ vault_id: vaultID, device_id: session.install_id, events, hawala }),
+    body: JSON.stringify({
+      vault_id: vaultID,
+      device_id: session.install_id,
+      events,
+      hawala,
+      change,
+    }),
   });
   assertSession(session);
   if (result.rejected.length) {
@@ -554,16 +573,21 @@ async function pushEvents(
     ...result.accepted.map((event) => event.event_id),
     ...result.duplicates,
   ]);
-  if (hawala) {
-    const { revision, ...confirmed } = hawalaRecord(result.hawala);
-    if (!revision || canonicalWebJSON(confirmed) !== canonicalWebJSON(hawala))
-      throw new WebLedgerError("Hawala confirmation missing.", "pending_write");
-  }
   if (events.some((event) => !accepted.has(event.event_id)))
     throw new WebLedgerError(
       "Saving could not be confirmed. Try the same action again.",
       "pending_write",
     );
+  if (hawala) {
+    const confirmed = hawalaRecord(result.hawala);
+    if (
+      confirmed.revision <= (change?.expected_revision ?? 0) ||
+      !!confirmed.cancelled !== (change?.action === "cancel") ||
+      canonicalWebJSON(hawalaInputOf(confirmed)) !== canonicalWebJSON(hawala)
+    )
+      throw new WebLedgerError("Hawala confirmation missing.", "pending_write");
+    return confirmed;
+  }
 }
 
 export class WebLedgerRejection extends WebLedgerError {
@@ -749,6 +773,7 @@ async function replayPending(
   session: WebSession,
   pending: PendingWrite,
   retry = false,
+  onHawala?: (record: HawalaRecord) => void,
 ): Promise<string> {
   assertSession(session);
   if (pending.installID !== session.install_id || pending.accountID !== session.account_id)
@@ -762,6 +787,7 @@ async function replayPending(
     assertObservedLifecycle(await getWebLedger(pending.vaultID));
     assertSession(session);
   }
+  let confirmedHawala: HawalaRecord | undefined;
   try {
     if (pending.create) {
       await webRequest("/v1/vaults", {
@@ -772,7 +798,13 @@ async function replayPending(
       assertSession(session);
     }
     if (pending.events.length || pending.hawala)
-      await pushEvents(session, pending.vaultID, pending.events, pending.hawala);
+      confirmedHawala = await pushEvents(
+        session,
+        pending.vaultID,
+        pending.events,
+        pending.hawala,
+        pending.change,
+      );
   } catch (error) {
     // Explicit rejection is final for this batch. Network failures leave the
     // exact signed IDs available for safe retry instead of minting duplicates.
@@ -813,6 +845,7 @@ async function replayPending(
     }
   }
   removePending(pending);
+  if (confirmedHawala) onHawala?.(confirmedHawala);
   return pending.result;
 }
 
@@ -912,8 +945,14 @@ async function write(
   ledger: WebLedger,
   operation: unknown,
   action: WebLedgerPermission,
-  build: (fresh: WebLedger) => { drafts: EventDraft[]; result: string; hawala?: HawalaInput },
+  build: (fresh: WebLedger) => {
+    drafts: EventDraft[];
+    result: string;
+    hawala?: HawalaInput;
+    change?: HawalaChange;
+  },
   stock?: TallyStock,
+  onHawala?: (record: HawalaRecord) => void,
 ): Promise<string> {
   const session = currentSession();
   return serialized(async () => {
@@ -926,7 +965,7 @@ async function write(
           "A previous save still needs confirmation. Retry that save before making another change.",
           "pending_write",
         );
-      return replayPending(session, pending, true);
+      return replayPending(session, pending, true, onHawala);
     }
     let fresh = await getWebLedger(ledger.vault_id);
     assertSession(session);
@@ -934,7 +973,7 @@ async function write(
     const identity = await getIdentity(session, fresh.device_registered);
     fresh = await admitDevice(session, identity, fresh);
     assertCanWrite(fresh, action);
-    const { drafts, result, hawala } = build(fresh);
+    const { drafts, result, hawala, change } = build(fresh);
     if (!drafts.length && !stock && !hawala) return result;
     const events = drafts.length
       ? await signDrafts(session, identity, fresh.vault_id, fresh.hlc_last, drafts)
@@ -947,11 +986,12 @@ async function write(
       events,
       result,
       ...(hawala ? { hawala } : {}),
+      ...(change ? { change } : {}),
       ...(stock ? { inventory: inventoryChange(stock, result, stock.base_revision) } : {}),
     };
     // Required before HTTP: storage failure must not risk an unrepeatable save.
     storePending(item);
-    return replayPending(session, item);
+    return replayPending(session, item, false, onHawala);
   });
 }
 
@@ -1423,47 +1463,136 @@ export async function readWebHawalas(vaultID: string, after: number, signal: Abo
   }
 }
 
-export function createWebHawala(ledger: WebLedger, input: HawalaInput) {
-  return write(ledger, { action: "hawala", input }, "entry.create", (fresh) => {
-    const stale = () => new WebLedgerError("Review the hawala again.", "stale_hawala");
-    if (limitedWebBook(fresh) || !fresh.enabled_currencies.includes(input.currency)) throw stale();
-    let recordedAt = Date.now();
-    const users = new Set<string>();
-    const posted = input.sender.relationship_id || input.recipient.relationship_id;
-    const before = posted && balanceMap(ledger.entries, ledger.people);
-    const current = posted && balanceMap(fresh.entries, fresh.people);
-    for (const party of [input.sender, input.recipient]) {
-      if (!party.relationship_id) continue;
-      const account = writablePerson(fresh, party.relationship_id);
-      const previous = ledger.people.find((p) => p.relationship_id === party.relationship_id);
-      if (
-        !isTransferAccount(account) ||
-        users.has(account.user_id) ||
-        account.name !== party.name ||
-        previous?.user_id !== account.user_id ||
-        previous.phone_e164 !== account.phone_e164
-      )
-        throw stale();
-      if (
-        before &&
-        current &&
-        (before.get(party.relationship_id)?.get(input.currency) ?? 0n) !==
-          (current.get(party.relationship_id)?.get(input.currency) ?? 0n)
-      )
-        throw stale();
-      users.add(account.user_id);
-      recordedAt = Math.max(recordedAt, (account.settled_through?.[input.currency] ?? 0) + 1);
-      for (const tab of account.shared?.tabs ?? [])
-        recordedAt = Math.max(recordedAt, (tab.linked_at_ms ?? 0) + 1, (tab.closed_at_ms ?? 0) + 1);
-    }
-    const drafts = hawalaPayloads(input, () => crypto.randomUUID(), recordedAt).map((payload) => ({
-      type: "entry_created",
-      target: payload.entry_id,
-      relationship: payload.relationship_id,
-      payload,
-    }));
-    return { drafts, result: input.id, hawala: input };
+export async function readWebHawalaHistory(
+  vaultID: string,
+  id: string,
+  signal: AbortSignal,
+): Promise<HawalaHistoryRecord[]> {
+  const session = currentSession();
+  const response = await webRequest<{ records: unknown[] }>(
+    `/v1/vaults/${encodeURIComponent(vaultID)}/hawalas/${encodeURIComponent(id)}/history`,
+    { signal, headers: WEB_SYNC_HEADERS },
+  );
+  assertSession(session);
+  if (!Array.isArray(response.records) || !response.records.length)
+    throw new Error("Invalid hawala history");
+  let after = 0;
+  return response.records.map((raw) => {
+    const row = hawalaHistoryRecord(raw);
+    if (row.id !== id || row.revision <= after) throw new Error("Invalid hawala revision");
+    after = row.revision;
+    return row;
   });
+}
+
+export function createWebHawala(
+  ledger: WebLedger,
+  input: HawalaInput,
+  onConfirmed?: (record: HawalaRecord) => void,
+) {
+  return saveHawala(ledger, input, undefined, onConfirmed);
+}
+
+export function changeWebHawala(
+  ledger: WebLedger,
+  previous: HawalaRecord,
+  input: HawalaInput,
+  change: HawalaChange,
+  onConfirmed?: (record: HawalaRecord) => void,
+) {
+  return saveHawala(ledger, input, { previous, change }, onConfirmed);
+}
+
+function saveHawala(
+  ledger: WebLedger,
+  input: HawalaInput,
+  correction?: { previous: HawalaRecord; change: HawalaChange },
+  onConfirmed?: (record: HawalaRecord) => void,
+) {
+  const change = correction?.change;
+  const operation = correction
+    ? { action: "hawala-change", input, change }
+    : { action: "hawala", input };
+  return write(
+    ledger,
+    operation,
+    "entry.create",
+    (fresh) => {
+      const stale = () => new WebLedgerError("Review the hawala again.", "stale_hawala");
+      if (
+        limitedWebBook(fresh) ||
+        (change?.action !== "cancel" && !fresh.enabled_currencies.includes(input.currency))
+      )
+        throw stale();
+      if (correction) {
+        const { previous, change } = correction;
+        assertCanWrite(fresh, change.action === "edit" ? "entry.amend" : "entry.delete");
+        if (
+          previous.cancelled ||
+          previous.id !== input.id ||
+          previous.revision !== change.expected_revision ||
+          !change.reason.trim() ||
+          Array.from(change.reason).length > 240 ||
+          (change.action === "cancel") !==
+            (canonicalWebJSON(hawalaInputOf(previous)) === canonicalWebJSON(input))
+        )
+          throw stale();
+      }
+      let recordedAt = Date.now();
+      // A correction may remove an account or move a posting to a new currency.
+      // Recheck both sides of the review before signing the net postings.
+      const records =
+        correction && change?.action !== "cancel" ? [correction.previous, input] : [input];
+      const posted = records.some((r) => r.sender.relationship_id || r.recipient.relationship_id);
+      const before = posted && balanceMap(ledger.entries, ledger.people);
+      const current = posted && balanceMap(fresh.entries, fresh.people);
+      for (const row of records) {
+        const users = new Set<string>();
+        for (const party of [row.sender, row.recipient]) {
+          if (!party.relationship_id) continue;
+          const account = writablePerson(fresh, party.relationship_id);
+          const previous = ledger.people.find((p) => p.relationship_id === party.relationship_id);
+          if (
+            !isTransferAccount(account) ||
+            users.has(account.user_id) ||
+            (row === input && change?.action !== "cancel" && account.name !== party.name) ||
+            previous?.user_id !== account.user_id ||
+            previous.name !== account.name ||
+            previous.phone_e164 !== account.phone_e164
+          )
+            throw stale();
+          if (
+            before &&
+            current &&
+            (before.get(party.relationship_id)?.get(row.currency) ?? 0n) !==
+              (current.get(party.relationship_id)?.get(row.currency) ?? 0n)
+          )
+            throw stale();
+          users.add(account.user_id);
+          recordedAt = Math.max(recordedAt, (account.settled_through?.[row.currency] ?? 0) + 1);
+          for (const tab of account.shared?.tabs ?? [])
+            recordedAt = Math.max(
+              recordedAt,
+              (tab.linked_at_ms ?? 0) + 1,
+              (tab.closed_at_ms ?? 0) + 1,
+            );
+        }
+      }
+      const uuid = () => crypto.randomUUID();
+      const postings = correction
+        ? hawalaChangePayloads(correction.previous, input, correction.change, uuid, recordedAt)
+        : hawalaPayloads(input, uuid, recordedAt);
+      const drafts = postings.map((payload) => ({
+        type: "entry_created",
+        target: payload.entry_id,
+        relationship: payload.relationship_id,
+        payload,
+      }));
+      return { drafts, result: input.id, hawala: input, change };
+    },
+    undefined,
+    onConfirmed,
+  );
 }
 
 export async function createWebTransfer(

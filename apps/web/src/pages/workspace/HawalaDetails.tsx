@@ -1,0 +1,204 @@
+import { useEffect, useState } from "react";
+import { useI18n } from "../../lib/i18n";
+import {
+  hawalaCopy,
+  hawalaRecord,
+  transferCopy,
+  type HawalaInput,
+  type HawalaHistoryRecord,
+  type HawalaRecord,
+} from "../../lib/mobile-domain";
+import { WebApiError } from "../../lib/web-auth";
+import { readWebHawalaHistory } from "../../lib/web-ledger";
+import { localDateValue, localTimeValue, money } from "./model";
+import type { HawalaReview } from "./hawala-review";
+
+export function HawalaSummary({ row, cancelled }: { row: HawalaInput; cancelled?: boolean }) {
+  const { lang } = useI18n();
+  const t = hawalaCopy[lang];
+  return (
+    <div className="hawala-summary">
+      <div>
+        <strong>
+          <bdi>#{row.number}</bdi> · {t[row.direction]}
+        </strong>
+        <bdi dir="ltr">{localDateValue(row.occurred_at_ms)}</bdi>
+      </div>
+      <div>
+        <bdi>{[row.origin, row.destination, row.district].filter(Boolean).join(" · ")}</bdi>
+        <strong dir="ltr">
+          {money(BigInt(row.amount_minor))} {row.currency}
+        </strong>
+      </div>
+      {(["sender", "recipient"] as const).map((side) => {
+        const party = row[side];
+        const id = party.relationship_id;
+        const effect =
+          side === "sender" ? (id ? t.debit : t.cashIn) : id ? t.creditEntry : t.cashOut;
+        return (
+          <div className="hawala-summary-party" key={side}>
+            <span>
+              <small>{t[side]}</small>
+              <bdi>{party.name}</bdi>
+              {party.father_name && (
+                <small className="hawala-contact-private">
+                  {t.fatherName} · <bdi>{party.father_name}</bdi>
+                </small>
+              )}
+              {party.phone && (
+                <bdi className="hawala-contact-private" dir="ltr">
+                  {party.phone}
+                </bdi>
+              )}
+            </span>
+            <span>
+              <small>{id ? t.account : t.cash}</small>
+              {!cancelled && effect}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function HawalaImpacts({ review }: { review: HawalaReview }) {
+  const { lang } = useI18n();
+  const t = hawalaCopy[lang];
+  const { accounts, cash } = review;
+  function balance(value: bigint, currency: string) {
+    return (
+      <>
+        {value > 0n ? t.debt : value < 0n ? t.payment : transferCopy[lang].settled}{" "}
+        <bdi dir="ltr">
+          {money(value)} {currency}
+        </bdi>
+      </>
+    );
+  }
+  return (
+    <div className="hawala-impact">
+      {!accounts.length && !cash.length && <strong>{t.noBalanceChange}</strong>}
+      {!!accounts.length && <strong>{t.accountChanges}</strong>}
+      {accounts.map(({ relationship_id, name, currency, before, after }) => (
+        <div key={relationship_id + currency}>
+          <bdi>{name}</bdi>
+          <span>
+            <small>{t.previous}</small>
+            {balance(before, currency)}
+          </span>
+          <span>
+            <small>{t.current}</small>
+            {balance(after, currency)}
+          </span>
+        </div>
+      ))}
+      {!!cash.length && <strong>{t.cashChanges}</strong>}
+      {cash.map(({ date, cash_in, cash_out, currency }) => (
+        <div key={date + currency}>
+          <bdi dir="ltr">{date}</bdi>
+          {[
+            { label: t.cashIn, amount: cash_in },
+            { label: t.cashOut, amount: cash_out },
+          ].map(({ label, amount }) => (
+            <span key={label}>
+              <small>{label}</small>
+              {amount ? (
+                <bdi dir="ltr">
+                  {amount > 0 ? "+" : "−"}
+                  {money(BigInt(amount))} {currency}
+                </bdi>
+              ) : (
+                "—"
+              )}
+            </span>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function HawalaVersions({
+  vault,
+  row,
+  onDenied,
+  onLatest,
+}: {
+  vault: string;
+  row: HawalaRecord;
+  onDenied?: () => void;
+  onLatest?: (row: HawalaRecord) => void;
+}) {
+  const { lang } = useI18n();
+  const t = hawalaCopy[lang];
+  const [attempt, setAttempt] = useState(0);
+  const [versions, setVersions] = useState<HawalaHistoryRecord[]>();
+  const [error, setError] = useState<"upgrade" | "failed" | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setError(null);
+    setVersions(undefined);
+    void readWebHawalaHistory(vault, row.id, controller.signal)
+      .then((records) => {
+        if (controller.signal.aborted) return;
+        const last = records[records.length - 1];
+        if (last.revision < row.revision) throw new Error("Stale history");
+        if (last.revision > row.revision) onLatest?.(hawalaRecord(last));
+        setVersions(records);
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        if (cause instanceof WebApiError && [401, 403, 404, 410].includes(cause.status))
+          onDenied?.();
+        setError(
+          cause instanceof WebApiError && cause.code === "hawala_upgrade_required"
+            ? "upgrade"
+            : "failed",
+        );
+      });
+    return () => controller.abort();
+  }, [vault, row.id, row.revision, attempt, onDenied, onLatest]);
+
+  if (error)
+    return (
+      <p role="alert">
+        {t[error]}{" "}
+        <button type="button" className="workspace-button" onClick={() => setAttempt(attempt + 1)}>
+          {t.retry}
+        </button>
+      </p>
+    );
+  if (!versions) return <p role="status">{t.loading}</p>;
+  return (
+    <ol className="hawala-versions">
+      {versions.map((version) => (
+        <li key={version.revision}>
+          <div>
+            <strong>
+              {version.action === "cancel"
+                ? t.cancelled
+                : version.action === "edit"
+                  ? t.edited
+                  : t.created}
+            </strong>
+            <bdi dir="ltr">
+              {localDateValue(version.recorded_at_ms)} · {localTimeValue(version.recorded_at_ms)}
+            </bdi>
+          </div>
+          {version.actor && (
+            <small>
+              {t.changedBy} · <bdi>{version.actor}</bdi>
+            </small>
+          )}
+          {version.reason && (
+            <p>
+              {t.reason} · <bdi>{version.reason}</bdi>
+            </p>
+          )}
+          <HawalaSummary row={version} cancelled={version.cancelled} />
+        </li>
+      ))}
+    </ol>
+  );
+}

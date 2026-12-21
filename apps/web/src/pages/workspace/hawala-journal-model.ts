@@ -1,7 +1,9 @@
 import type { Lang } from "../../lib/i18n";
 import {
   filterHawalas,
+  hawalaCashDeltas,
   hawalaCopy,
+  mergeHawalaHeads,
   normalizeHawalaText,
   hawalaTotals,
   type HawalaRecord,
@@ -26,6 +28,12 @@ export const allHawalas: JournalFilters = {
   to: "",
   order: "recent",
 };
+
+// Incoming pages may overlap an already confirmed local write or include a
+// second revision of a record fetched earlier in the same paged download.
+export function mergeJournalRows(previous: HawalaRecord[], incoming: HawalaRecord[]) {
+  return mergeHawalaHeads(previous, incoming).sort((a, b) => b.revision - a.revision);
+}
 
 // A route is a view over the original records. Keep both endpoint spellings
 // and each record's direction. A display label must never become an account ID.
@@ -86,6 +94,32 @@ export function journalView(
   return { invalid, routes, count, visible, totals: hawalaTotals(visible) };
 }
 
+// Cash is derived from each active journal head. Keep it separate from
+// transaction income and expense, including both legs of a cash-to-cash trip.
+export function daybookHawalaCash(rows: HawalaRecord[], filters: JournalFilters, today: string) {
+  const active = rows.filter(
+    (r) => !r.cancelled && (!r.sender.relationship_id || !r.recipient.relationship_id),
+  );
+  const { invalid, visible } = journalView(active, filters, "", today);
+  const totals = new Map<string, { currency: string; cashIn: bigint; cashOut: bigint }>();
+  const movements = visible.map((row) => {
+    const [cash] = hawalaCashDeltas(null, row);
+    const cashIn = BigInt(cash.cash_in);
+    const cashOut = BigInt(cash.cash_out);
+    const total = totals.get(row.currency) ?? { currency: row.currency, cashIn: 0n, cashOut: 0n };
+    total.cashIn += cashIn;
+    total.cashOut += cashOut;
+    totals.set(row.currency, total);
+    return { row, cashIn, cashOut };
+  });
+  return {
+    movements,
+    invalid,
+    totals: [...totals.values()].sort((a, b) => a.currency.localeCompare(b.currency)),
+    currencies: [...new Set(active.map((r) => r.currency))].sort(),
+  };
+}
+
 // Reuse a real trip in the requested direction, never an alphabetized label.
 // A destination-only record has no second endpoint to infer.
 export function routeForDraft(
@@ -96,6 +130,7 @@ export function routeForDraft(
   if (!key) return;
   let latest: HawalaRecord | undefined;
   for (const row of rows) {
+    if (row.cancelled) continue;
     if (routeKey(row) !== key) continue;
     latest ??= row;
     if (row.direction === direction) return { origin: row.origin, destination: row.destination };
@@ -125,6 +160,7 @@ export function journalCSV(rows: HawalaRecord[], lang: Lang) {
     ],
   ];
   for (const row of rows) {
+    if (row.cancelled) continue;
     data.push([
       row.number,
       localDateValue(row.occurred_at_ms),

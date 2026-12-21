@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { hawalaCopy } from "../hawala-copy";
-import { hawalaMessage, hawalaReceipt, type HawalaInput, type HawalaRecord } from "../hawala-model";
+import {
+  hawalaInputOf,
+  hawalaMessage,
+  hawalaReceipt,
+  type HawalaInput,
+  type HawalaRecord,
+} from "../hawala-model";
 import { compileUI, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const vault = randomUUID(),
@@ -45,16 +51,24 @@ const requests: { url: string; body?: string }[] = [];
 let respond: (body?: string) => unknown = () => null;
 let limited = false,
   granted = true,
+  canEdit = true,
+  canDelete = true,
   warning = false,
   revoked = false,
   status = 200;
+const creditChecks: [string, string, number, string, string][] = [];
 const client = compileUI(
   "../hawalas",
   {
     "expo-crypto": { randomUUID },
     "./api": { getBackendUrl: async () => "https://example.test" },
     "./auth": auth,
-    "./credit-limits": { creditWarning: async () => warning },
+    "./credit-limits": {
+      creditWarning: async (...args: (typeof creditChecks)[number]) => {
+        creditChecks.push(args);
+        return warning;
+      },
+    },
     "./currency": currency,
     "./currency-scope": { entryCurrencyMatchesSql: () => "1" },
     "./currency-sync": { currencyRequestHeaders: async () => ({ "X-Kaata-Currencies": "1" }) },
@@ -94,7 +108,7 @@ const client = compileUI(
         assert.equal(mode, "write");
         return work(
           { getFirstAsync: async () => null },
-          { canAccessTransactions: granted, canCreate: true },
+          { canAccessTransactions: granted, canCreate: true, canEdit, canDelete },
         );
       },
     },
@@ -102,6 +116,7 @@ const client = compileUI(
   },
   {
     fetch: async (url: string, init: RequestInit) => {
+      assert.equal((init.headers as Record<string, string>)["X-Kaata-Hawala"], "2");
       const body = init.body as string | undefined;
       requests.push({ url, body });
       return { ok: status === 200, status, json: async () => respond(body) };
@@ -116,6 +131,12 @@ async function protocol() {
     requests.length === 1 ? { records: [r], has_more: true } : { records: [next], has_more: false };
   assert.deepEqual(await client.listHawalas(session, vault), [r, next]);
   assert.ok(requests[1].url.endsWith("/hawalas?after=1"));
+  const updated = { ...r, revision: 3, destination: "غزنی" };
+  respond = () =>
+    requests.at(-1)?.url.endsWith("after=0")
+      ? { records: [r, next], has_more: true }
+      : { records: [updated], has_more: false };
+  assert.deepEqual(await client.listHawalas(session, vault), [next, updated]);
   respond = () => ({ records: [r], has_more: true });
   await assert.rejects(client.listHawalas(session, vault, 1), { code: "storage" });
   limited = true;
@@ -126,6 +147,10 @@ async function protocol() {
   assert.ok(revoked);
   status = 200;
   revoked = false;
+  status = 426;
+  respond = () => ({ error_code: "hawala_upgrade_required" });
+  await assert.rejects(client.listHawalas(session, vault), { code: "upgrade" });
+  status = 200;
   for (const input of [cash, { ...cash, sender: both.sender }, both]) {
     const review = await client.reviewHawala(session, vault, input);
     const pending = await client.prepareHawala(session, vault, review);
@@ -169,7 +194,119 @@ async function protocol() {
   granted = true;
 }
 
+async function corrections() {
+  const previous = { ...both, revision: 10 };
+  const change = {
+    id: randomUUID(),
+    action: "edit" as const,
+    expected_revision: 10,
+    reason: "Correct district",
+  };
+  const correction = { previous, change };
+  const metadata = { ...both, district: "تڼی" };
+  await assert.rejects(client.reviewHawala(session, vault, both, correction), {
+    code: "noChanges",
+  });
+  for (const reason of [" ", "x".repeat(241)]) {
+    await assert.rejects(
+      client.reviewHawala(session, vault, metadata, {
+        previous,
+        change: { ...change, reason },
+      }),
+      { code: "reasonRequired" },
+    );
+  }
+  await assert.rejects(
+    client.reviewHawala(session, vault, metadata, {
+      previous: { ...previous, revision: 11 },
+      change,
+    }),
+    { code: "stale" },
+  );
+  creditChecks.length = 0;
+  const info = await client.reviewHawala(session, vault, metadata, correction);
+  assert.equal(creditChecks.length, 0);
+  canEdit = false;
+  await assert.rejects(client.prepareHawala(session, vault, info), { code: "access" });
+  canEdit = true;
+  const pending = await client.prepareHawala(session, vault, info);
+  assert.deepEqual(JSON.parse(pending.body).change, change);
+  assert.equal(pending.ids.length, 0);
+  respond = () => ({ hawala: { ...metadata, revision: 11 } });
+  await client.submitHawala(pending);
+  assert.ok(requests.at(-1)?.url.endsWith("/v1/sync/hawala-change"));
+  status = 409;
+  respond = () => ({ error_code: "hawala_conflict" });
+  await assert.rejects(client.submitHawala(pending), { code: "stale" });
+  status = 200;
+  const corrected = { ...both, amount_minor: both.amount_minor - 1100 };
+  const reduced = await client.reviewHawala(session, vault, corrected, correction);
+  assert.deepEqual(creditChecks, [
+    [accounts[0].id, "payment", 11, vault, "AFN"],
+    [accounts[1].id, "debt", 11, vault, "AFN"],
+  ]);
+  const net = JSON.parse((await client.prepareHawala(session, vault, reduced)).body);
+  assert.deepEqual(
+    net.events.map((e: any) => [e.payload.type, e.payload.amount_afn]),
+    [
+      ["payment", 11],
+      ["debt", 11],
+    ],
+  );
+  assert.ok(net.events.every((e: any) => e.event_sig_b64 && !e.payload.transfer_id));
+  const swapped = await client.reviewHawala(
+    session,
+    vault,
+    { ...both, currency: "USD" },
+    correction,
+  );
+  const four = await client.prepareHawala(session, vault, swapped);
+  assert.equal(four.ids.length, 4);
+  const toCash = await client.reviewHawala(session, vault, cash, correction);
+  accounts[0].balances.AFN++;
+  await assert.rejects(client.prepareHawala(session, vault, toCash), { code: "changed" });
+  accounts[0].balances.AFN--;
+  const cancel = { previous, change: { ...change, action: "cancel" as const } };
+  await assert.rejects(client.reviewHawala(session, vault, corrected, cancel), { code: "invalid" });
+  const undo = await client.reviewHawala(session, vault, hawalaInputOf(previous), cancel);
+  canDelete = false;
+  await assert.rejects(client.prepareHawala(session, vault, undo), { code: "access" });
+  canDelete = true;
+  const reversal = await client.prepareHawala(session, vault, undo);
+  const body = JSON.parse(reversal.body);
+  assert.deepEqual(body.hawala, both);
+  assert.deepEqual(
+    body.events.map((e: any) => [e.payload.type, e.payload.amount_afn]),
+    [
+      ["payment", 28030],
+      ["debt", 28030],
+    ],
+  );
+  respond = () => ({ hawala: { ...both, revision: 12 }, duplicates: reversal.ids });
+  await assert.rejects(client.submitHawala(reversal), { code: "storage" });
+  const cancelled = { ...both, revision: 12, cancelled: true };
+  respond = () => ({ hawala: cancelled, duplicates: reversal.ids });
+  assert.deepEqual(await client.submitHawala(reversal), cancelled);
+  assert.equal(requests.at(-1)?.body, requests.at(-2)?.body);
+  const audit = { actor: "Ahmad", recorded_at_ms: Date.now() };
+  const first = { ...previous, ...audit, action: "create", reason: "" };
+  const last = { ...cancelled, ...audit, action: "cancel", reason: "Duplicate" };
+  respond = () => ({ records: [first, last] });
+  assert.deepEqual(await client.hawalaHistory(session, vault, previous.id), [first, last]);
+  assert.ok(requests.at(-1)?.url.endsWith("/hawalas/" + previous.id + "/history"));
+  for (const records of [
+    [last, first],
+    [first, first],
+    [first, { ...last, id: randomUUID() }],
+  ]) {
+    respond = () => ({ records });
+    await assert.rejects(client.hawalaHistory(session, vault, previous.id), { code: "storage" });
+  }
+}
+
 async function editor(lang: keyof typeof hawalaCopy) {
+  let ledgerRefreshes = 0;
+  const cashRefreshes: unknown[][] = [];
   const hooks = uiHooks(),
     c = hawalaCopy[lang];
   const { HawalaSheet } = compileUI("../../components/HawalaSheet", {
@@ -199,7 +336,7 @@ async function editor(lang: keyof typeof hawalaCopy) {
       useIsRTL: () => lang !== "en",
     },
     "../lib/entry-date": require("../entry-date"),
-    "../lib/format": { formatDate: String },
+    "../lib/format": { formatDate: String, formatTimestamp: String },
     "../lib/hawala-copy": { hawalaCopy },
     "../lib/hawala-model": require("../hawala-model"),
     "../lib/hawalas": client,
@@ -207,10 +344,18 @@ async function editor(lang: keyof typeof hawalaCopy) {
     "../lib/money": require("../money"),
     "../lib/receipt-method": require("../receipt-method"),
     "../lib/search": require("../search"),
-    "../lib/sync": { syncActiveVaultNow: async () => {} },
+    "../lib/sync": {
+      syncActiveVaultNow: async () => {
+        ledgerRefreshes++;
+      },
+    },
     "../lib/tokens": { space: {}, radius: {}, typography: {} },
     "../lib/transaction-copy": require("../transaction-copy"),
-    "../lib/transaction-sync": { syncTransactions: async () => {} },
+    "../lib/transaction-sync": {
+      syncTransactions: async (...args: unknown[]) => {
+        cashRefreshes.push(args);
+      },
+    },
     "../lib/transaction-view": { formatTransactionAmount: String },
     "../lib/transfer-copy": require("../transfer-copy"),
     "../lib/transfers": transfers,
@@ -237,6 +382,9 @@ async function editor(lang: keyof typeof hawalaCopy) {
     vault,
     entries: [{ ...cash, revision: 1 }],
     direction: "received",
+    canEdit: true,
+    canCancel: true,
+    onRefresh: () => {},
     current: () => true,
     onSaved: (item: HawalaRecord) => {
       props.initial = item;
@@ -372,10 +520,125 @@ async function editor(lang: keyof typeof hawalaCopy) {
     "A missing recipient must never silently target the sender",
   );
   assert.equal(phones("+93700123456", "0700123456").length, 2, "Hide duplicate destinations");
+  props.initial = saved;
+  props.canCancel = props.canEdit = false;
+  render();
+  const labels = () =>
+    nodes(hooks.tree)
+      .filter((n) => n.type === "Button")
+      .map((n) => n.props.label);
+  assert.ok(labels().includes(c.history));
+  assert.ok(!labels().includes(c.edit) && !labels().includes(c.cancelHawala));
+  props.canCancel = props.canEdit = true;
+  render();
+  const beginEdit = async () => {
+    button(c.edit).onPress();
+    render();
+    await settleUI();
+    render();
+  };
+  await beginEdit();
+  assert.equal(get("Field", c.number).value, saved.number);
+  assert.equal(get("Field", c.amount).value, "28030");
+  assert.equal(father("recipient").value, "نورمحمد");
+  await button(c.review).onPress();
+  render();
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.reasonRequired));
+  change(c.reason, "Different amount");
+  await button(c.review).onPress();
+  render();
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.noChanges));
+  change(c.amount, "28000");
+  await button(c.review).onPress();
+  render();
+  const summary = nodes(hooks.tree).find((n) => n.props.review?.correction)!;
+  assert.deepEqual(
+    summary.props.review.deltas.map((d: any) => d.amount_minor),
+    [-3000],
+  );
+  const changes = nodes(summary.type(summary.props)).map((n) => n.props.children);
+  assert.ok(changes.includes(c.accountChanges) && changes.includes(c.cashChanges));
+  respond = () => null;
+  await button(c.saveChanges).onPress();
+  render();
+  const edit = JSON.parse(requests.at(-1)!.body!);
+  assert.equal(edit.hawala.occurred_at_ms, saved.occurred_at_ms);
+  assert.equal(edit.change.reason, "Different amount");
+  assert.equal(edit.change.expected_revision, saved.revision);
+  assert.equal(edit.change.action, "edit");
+  assert.equal(edit.events[0].payload.amount_afn, 30);
+  assert.equal(edit.events[0].payload.type, "payment");
+  respond = () => ({
+    hawala: { ...edit.hawala, revision: 3 },
+    duplicates: [edit.events[0].event_id],
+  });
+  await button(c.retry).onPress();
+  render();
+  assert.equal(requests.at(-1)?.body, requests.at(-2)?.body);
+  const amended = props.initial;
+  assert.equal(amended.revision, 3);
+  await beginEdit();
+  props.initial = { ...amended, revision: 4 };
+  render();
+  assert.equal(get("Empty").title, c.stale);
+  get("Empty").action.props.onPress();
+  render();
+  button(c.cancelHawala).onPress();
+  render();
+  assert.ok(!labels().includes(c.confirmCancel));
+  const beforeCancel = requests.length;
+  change(c.reason, "Duplicate");
+  await button(c.review).onPress();
+  render();
+  assert.equal(requests.length, beforeCancel);
+  assert.equal(button(c.confirmCancel).variant, "danger");
+  respond = (value) => {
+    const body = JSON.parse(value!);
+    assert.equal(body.change.action, "cancel");
+    assert.equal(body.change.expected_revision, 4);
+    assert.deepEqual(body.hawala, edit.hawala);
+    return { hawala: { ...body.hawala, revision: 5, cancelled: true }, accepted: body.events };
+  };
+  await button(c.confirmCancel).onPress();
+  render();
+  assert.equal(props.initial.cancelled, true);
+  assert.equal(ledgerRefreshes, 3, "Refresh only after confirmed create, edit and cancellation");
+  assert.deepEqual(
+    cashRefreshes,
+    Array(3).fill([vault, true, false, { retryActiveFailure: true }]),
+  );
+  assert.equal(whatsapp().length, 0);
+  for (const hidden of [c.cancelHawala, c.edit, "Telegram", c.copy, c.print]) {
+    assert.ok(!labels().includes(hidden));
+  }
+  const audit = { actor: "Ahmad", recorded_at_ms: Date.now() };
+  respond = () => ({
+    records: [
+      { ...saved, ...audit, action: "create", reason: "" },
+      { ...amended, ...audit, action: "edit", reason: "Different amount" },
+      { ...(props.initial as HawalaRecord), ...audit, action: "cancel", reason: "Duplicate" },
+    ],
+  });
+  button(c.history).onPress();
+  render();
+  await settleUI();
+  await settleUI();
+  render();
+  const versions = nodes(hooks.tree).filter((n) => n.props.input);
+  assert.deepEqual(
+    versions.map((n) => n.props.input.revision),
+    [5, 3, 2],
+  );
+  assert.ok(
+    nodes(hooks.tree).some(
+      (n) => n.type === "Text" && n.props.children?.includes("Different amount"),
+    ),
+  );
+  assert.equal(whatsapp().length, 0);
   hooks.unmount();
 }
 
-async function journal() {
+async function journal(linked = false) {
   const hooks = uiHooks();
   const links: URL[] = [];
   let fallback = false;
@@ -445,13 +708,16 @@ async function journal() {
       canCreate: false,
       isCurrent: () => current,
     },
-    onEditorChange: () => {},
+    ...(linked ? { linked: { id: cash.id, close: () => {} } } : { onEditorChange: () => {} }),
     bottomClearance: 0,
   };
   const render = () =>
     hooks.render(() => {
       const page = HawalaPage(props);
-      assert.equal(page.key, JSON.stringify([session.accountId, vault]));
+      assert.equal(
+        page.key,
+        JSON.stringify([session.accountId, vault, ...(linked ? [cash.id] : [])]),
+      );
       return page.type(page.props);
     });
   respond = () => ({
@@ -465,10 +731,28 @@ async function journal() {
     ],
     has_more: false,
   });
+  if (linked) {
+    const audit = { actor: "Ahmad", recorded_at_ms: Date.now() };
+    respond = () => ({
+      records: [
+        { ...cash, ...audit, revision: 1, action: "create", reason: "" },
+        { ...cash, ...audit, revision: 2, action: "edit", destination: "غزنی", reason: "Place" },
+      ],
+    });
+  }
   render();
   await settleUI();
   await settleUI();
   render();
+  if (linked) {
+    assert.equal(hooks.tree.type, "Sheet");
+    assert.equal(hooks.tree.props.initial.destination, "غزنی");
+    assert.equal(hooks.tree.props.canEdit, false);
+    assert.equal(hooks.tree.props.canCancel, false);
+    assert.ok(requests.at(-1)?.url.endsWith("/hawalas/" + cash.id + "/history"));
+    hooks.unmount();
+    return;
+  }
   const list = nodes(hooks.tree).find((n) => n.type === "List")!.props;
   assert.equal(list.data.length, 1);
   assert.ok(!nodes(list.ListHeaderComponent).some((n) => n.props.label === c.new));
@@ -503,15 +787,120 @@ async function journal() {
   current = false;
   await action(c.whatsappTo)();
   assert.equal(links.length, 7, "A stale handler must not share on a different account");
+  current = true;
+  respond = () => ({
+    records: [{ ...list.data[0], revision: 2, cancelled: true }],
+    has_more: false,
+  });
+  await list.onRefresh();
+  render();
+  const refreshed = nodes(hooks.tree).find((n) => n.type === "List")!.props;
+  assert.equal(refreshed.data.length, 1);
+  const cancelledRow = refreshed.renderItem({ item: refreshed.data[0] });
+  assert.ok(nodes(cancelledRow).some((n) => n.props.children === c.cancelled));
+  assert.equal(nodes(cancelledRow).filter((n) => n.type === "Pressable").length, 1);
+  await action(c.whatsappTo)();
+  assert.equal(links.length, 7, "A superseded row cannot share a cancelled hawala");
   hooks.unmount();
+}
+
+async function sourceLink() {
+  const hooks = uiHooks();
+  const destinations: unknown[] = [];
+  let account = session.accountId;
+  let allowed = false;
+  let accessChanged: (id: string) => void = () => {};
+  const router = { push: (screen: unknown) => destinations.push(screen) };
+  const db = {
+    getAccountIdSync: () => account,
+    getActiveVaultIdSyncMaybe: () => vault,
+    isLimitedVault: () => false,
+    onAccountIdentityChanged: () => () => {},
+    onLimitedAccessChanged: () => () => {},
+  };
+  const common = {
+    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+    "../lib/colors": require("../colors"),
+    "../lib/db-tx": db,
+    "../lib/direction": { useIsRTL: () => false, rowDir: () => ({}) },
+    "../lib/hawala-copy": { hawalaCopy },
+    "../lib/i18n": { getLocale: () => "en" },
+  };
+  const { BookSourceLink } = compileUI("../../components/BookSourceLink", {
+    ...common,
+    react: hooks.react,
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "expo-router": {
+      useFocusEffect: (callback: () => void) => hooks.react.useEffect(callback, [callback]),
+      useRouter: () => router,
+    },
+    "react-native": { Pressable: "Link", Text: "Text", StyleSheet: { create: (s: unknown) => s } },
+    "../lib/auth": auth,
+    "../lib/bill-book-copy": {},
+    "../lib/tokens": { space: {}, typography: {} },
+    "../lib/transaction-access": {
+      onTransactionAccessChanged: (listener: typeof accessChanged) => {
+        accessChanged = listener;
+        return () => {};
+      },
+    },
+    "../lib/transaction-store": { transactionAccess: async () => allowed },
+    "../lib/transaction-sync": { subscribeTransactions: () => () => {} },
+    "../lib/transaction-view": {},
+  });
+  const params = { account, vault, id: both.id };
+  const render = () =>
+    hooks.render(() =>
+      BookSourceLink({ vault, account: params.account, entry: "posting", hawala: params.id }),
+    );
+  render();
+  await settleUI();
+  assert.equal(render(), null);
+  allowed = true;
+  accessChanged(vault);
+  await settleUI();
+  const link = render();
+  link.props.onPress();
+  assert.deepEqual(destinations, [{ pathname: "/hawala", params }]);
+  account = randomUUID();
+  link.props.onPress();
+  assert.equal(destinations.length, 1);
+  account = session.accountId;
+  allowed = false;
+  accessChanged(vault);
+  link.props.onPress();
+  assert.equal(destinations.length, 1);
+  await settleUI();
+  assert.equal(render(), null);
+  hooks.unmount();
+  const screen = compileUI("../../app/hawala", {
+    ...common,
+    "expo-router": { useRouter: () => router, useLocalSearchParams: () => params },
+    "react-native-safe-area-context": { SafeAreaView: "Safe" },
+    "../components/EmptyState": { EmptyState: "Empty" },
+    "../components/HawalaPage": { HawalaPage: "Journal" },
+    "../components/SettingsScreen": { ScreenHeader: "Header" },
+    "../lib/transaction-model": require("../transaction-model"),
+    "../lib/transactions": { useTransactions: () => ({ vaultId: vault }) },
+  }).default;
+  const selected = () => nodes(screen()).find((n) => n.type === "Journal")?.props.linked.id;
+  assert.equal(selected(), both.id);
+  account = randomUUID();
+  assert.equal(selected(), undefined);
+  account = session.accountId;
+  params.vault = randomUUID();
+  assert.equal(selected(), undefined);
 }
 
 async function run() {
   await protocol();
+  await corrections();
   for (const lang of ["en", "fa", "ps"] as const) await editor(lang);
   await journal();
+  await journal(true);
+  await sourceLink();
   console.log(
-    "PASS mobile hawala paging, account and credit checks, signed retries, review and directed WhatsApp sharing in EN/FA/PS",
+    "PASS mobile hawala create, correction, cancellation, history, source links, credit checks, signed retries and WhatsApp sharing in EN/FA/PS",
   );
 }
 void run().catch((error) => {

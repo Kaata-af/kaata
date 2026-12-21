@@ -205,6 +205,7 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
        FROM event_log
        WHERE vault_id = ?
          AND applied_at IS NULL
+         AND rejected_at IS NULL
          AND tombstone_reason IS NULL
        ORDER BY hlc_physical_ms ASC, hlc_logical ASC, hlc_device_id ASC`,
       vaultId,
@@ -218,6 +219,7 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
     let tombstoned = 0;
 
     const transfers = new Map<string, EntryCreatedEvent>();
+    const corrections = new Map<string, EntryCreatedEvent[]>();
     for (const row of rows) {
       const event = rowToLedgerEvent(row);
       if (event == null) {
@@ -234,6 +236,22 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
       // A transfer can arrive across different mesh batches. Never apply
       // the first entry alone or until the server confirms remote authorship.
       let peer: EntryCreatedEvent | undefined;
+      let siblings: EntryCreatedEvent[] = [];
+      if (event.event_type === "entry_created" && event.payload?.hawala_id) {
+        // An unconfirmed mesh copy is not proof that the journal was saved.
+        if (event.server_acked_at == null) continue;
+        const { hawala_change_id, hawala_change_count } = event.payload;
+        if (hawala_change_id) {
+          const key = JSON.stringify([event.device_id, event.payload.hawala_id, hawala_change_id]);
+          siblings = corrections.get(key) ?? [];
+          if (siblings.length + 1 !== hawala_change_count) {
+            siblings.push(event);
+            corrections.set(key, siblings);
+            continue;
+          }
+          corrections.delete(key);
+        }
+      }
       if (event.event_type === "entry_created" && event.payload?.transfer_id) {
         if (
           event.rejected_at != null ||
@@ -252,7 +270,7 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
       }
       let verdict: ApplyAlreadyIngestedVerdict;
       try {
-        verdict = await applyAlreadyIngestedEvent(event, peer);
+        verdict = await applyAlreadyIngestedEvent(event, peer, siblings);
       } catch (err) {
         // applyAlreadyIngestedEvent is supposed to catch and classify
         // internally; an escape here is itself a bug. Log loud and
@@ -260,8 +278,9 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
         console.error(`[sweep] applyAlreadyIngestedEvent threw for ${row.event_id}`, err);
         verdict = { kind: "quarantined", reason: "applier_throw" };
       }
-      if (verdict.kind === "applied") applied += peer ? 2 : 1;
+      if (verdict.kind === "applied") applied += peer ? 2 : siblings.length + 1;
       else {
+        for (const sibling of siblings) await applyFailureVerdict(sibling.event_id, verdict);
         if (peer) await applyFailureVerdict(peer.event_id, verdict);
         await applyFailureVerdict(row.event_id, verdict);
         if (verdict.kind === "tombstoned") tombstoned++;

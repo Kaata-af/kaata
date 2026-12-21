@@ -13,6 +13,7 @@
 
 import { getBackendUrl } from "../api";
 import { currencyRequestHeaders } from "../currency-sync";
+import { needsHawalaRecovery, recoverHawalaTallies } from "../hawala-recovery";
 import { syncPersonNotesHistory, syncTallyNotesHistory } from "../person-note-sync";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "../auth";
 import { healActiveVaultId } from "../db";
@@ -77,6 +78,7 @@ type PullResponse = {
   next_after_server_seq: number;
   server_time: string;
   entry_currency_baselines?: EntryCurrencyBaseline[];
+  hawala_baselines?: unknown;
 };
 
 export type PullResult = { pulled: number; pendingApply?: true };
@@ -148,6 +150,9 @@ export async function pullEvents(
   let requestCurrencyBaselines = await apply(() =>
     applyEventMutex.runExclusive(async () => needsEntryCurrencyBaselines(await getDb(), vaultId)),
   );
+  let requestHawalaBaselines = await apply(() =>
+    applyEventMutex.runExclusive(async () => needsHawalaRecovery(await getDb(), vaultId)),
+  );
 
   // Drain to has_more=false. The scheduler will catch SessionExpired /
   // transient errors and back off.
@@ -188,6 +193,21 @@ export async function pullEvents(
       }
     }
 
+    if (requestHawalaBaselines && batch.hawala_baselines !== undefined) {
+      const changed = await applyEventMutex.runExclusive(async () => {
+        const db = await getDb();
+        let count = 0;
+        await db.withTransactionAsync(async () => {
+          count = await recoverHawalaTallies(db, vaultId, batch.hawala_baselines);
+        });
+        return count;
+      });
+      requestHawalaBaselines = false;
+      if (changed) {
+        repairedAny = true;
+        emitLedgerApplied(vaultId, "remote");
+      }
+    }
     if (batch.next_after_server_seq > cursor) {
       cursor = batch.next_after_server_seq;
       await setLastPulledServerSeq(vaultId, cursor);
@@ -206,6 +226,7 @@ export async function pullEvents(
         session,
         requestCurrencyBaselines,
         !!options?.retryPending,
+        requestHawalaBaselines,
       );
       await apply(() => acceptPage(batch));
       if (!batch.has_more) break;
@@ -257,6 +278,7 @@ async function fetchOnePage(
   session: SessionSnapshot,
   requestCurrencyBaselines = false,
   bypassCache = false,
+  requestHawalaBaselines = false,
 ): Promise<PullResponse> {
   const currencyHeaders = await currencyRequestHeaders(await getDb(), vaultId);
   const controller = new AbortController();
@@ -267,7 +289,8 @@ async function fetchOnePage(
     `?vault_id=${encodeURIComponent(vaultId)}` +
     `&after_server_seq=${afterServerSeq}` +
     `&limit=${limit}` +
-    (requestCurrencyBaselines ? "&entry_currency_baselines=1" : "");
+    (requestCurrencyBaselines ? "&entry_currency_baselines=1" : "") +
+    (requestHawalaBaselines ? "&hawala_baselines=1" : "");
 
   let res: Response;
   let body: PullResponse | undefined;

@@ -76,7 +76,7 @@ const mocks: Record<string, any> = {
   "./Button": { Button: "Button" },
   "./EntryStock": { EntryStock: "EntryStock" },
   "./TransferPeerDetails": { TransferPeerDetails: "TransferPeerDetails" },
-  "./BillBalanceLink": { BillBalanceLink: "BillBalanceLink" },
+  "./BookSourceLink": { BookSourceLink: "BookSourceLink" },
   "./InitialAvatar": { InitialAvatar: "Avatar" },
   "./SelectionMark": { SelectionMark: "SelectionMark" },
   "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
@@ -264,7 +264,7 @@ for (const direction of [false, true]) {
   assert.equal(linked(opened({ ...bookRow, tab: { ...accepted, kind: "opening" } })), undefined);
   assert.equal(linked(opened({ ...bookRow, stockVaultId: null })), undefined);
   const unpaid = { ...bookRow, entry: { ...bookRow.entry, bill_balance: 1 } };
-  const receipt = (row: any) => nodes(row).find((node) => node.type === "BillBalanceLink")?.props;
+  const receipt = (row: any) => nodes(row).find((node) => node.type === "BookSourceLink")?.props;
   slots = [];
   assert.equal(receipt(render(unpaid)), undefined);
   assert.equal(receipt(opened(unpaid))?.entry, "1");
@@ -283,6 +283,7 @@ for (const direction of [false, true]) {
     assert.equal(linked(hawala), undefined, "Hawala postings cannot move stock");
     assert.equal(peer(hawala), undefined, "Hawalas do not show transfer reversal advice");
     assert.ok(words(hawala).includes("entry.hawalaLocked"));
+    assert.equal(receipt(hawala)?.hawala, "hawala", "Open the source for linked postings");
   }
   let requests = 0,
     approvals = 0;

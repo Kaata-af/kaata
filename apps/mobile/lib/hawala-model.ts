@@ -24,7 +24,24 @@ export type HawalaInput = {
   occurred_at_ms: number;
 };
 export type HawalaDraft = Omit<HawalaInput, "amount_minor"> & { amount: string };
-export type HawalaRecord = HawalaInput & { revision: number };
+type HawalaReference = Pick<HawalaInput, "number" | "direction">;
+export type HawalaRecord = HawalaInput & {
+  revision: number;
+  cancelled?: boolean;
+  previous_numbers?: HawalaReference[];
+};
+export type HawalaChange = {
+  id: string;
+  action: "edit" | "cancel";
+  expected_revision: number;
+  reason: string;
+};
+export type HawalaHistoryRecord = HawalaRecord & {
+  action: "create" | "edit" | "cancel";
+  actor: string;
+  recorded_at_ms: number;
+  reason: string;
+};
 
 function invalid(): never {
   throw new Error("invalid");
@@ -50,20 +67,28 @@ function party(value: HawalaParty): HawalaParty {
   };
 }
 
+function reference({ number: value, direction }: HawalaReference): HawalaReference {
+  const number = toAsciiDigits(clean(value, 32));
+  if (
+    !/^[\p{L}\p{N}][\p{L}\p{N}._/-]*$/u.test(number) ||
+    (direction !== "sent" && direction !== "received")
+  )
+    invalid();
+  return { number, direction };
+}
+
 export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): HawalaInput {
-  const number = toAsciiDigits(clean(draft.number, 32));
+  const { number, direction } = reference(draft);
   const amount = parseAmountInput(draft.amount);
-  const { id, direction, currency, occurred_at_ms } = draft;
+  const { id, currency, occurred_at_ms } = draft;
   const sender = party(draft.sender),
     recipient = party(draft.recipient);
   if (
     !transactionUUID.test(id) ||
-    !/^[\p{L}\p{N}][\p{L}\p{N}._/-]*$/u.test(number) ||
     !amount ||
     !enabled.includes(currency) ||
     isMetal(currency) ||
     !/^[A-Z]{3}$/.test(currency) ||
-    (direction !== "sent" && direction !== "received") ||
     !Number.isSafeInteger(occurred_at_ms) ||
     occurred_at_ms <= 0 ||
     occurred_at_ms > 8_640_000_000_000_000 ||
@@ -85,13 +110,73 @@ export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): Hawa
   };
 }
 
+export function hawalaInputOf(row: HawalaInput): HawalaInput {
+  return makeHawala({ ...row, amount: String(fromMinorUnits(row.amount_minor)) }, [row.currency]);
+}
+
 export function hawalaRecord(value: unknown): HawalaRecord {
   const row = value as HawalaRecord;
-  if (!row || !Number.isSafeInteger(row.revision) || row.revision < 1) invalid();
-  const input = makeHawala({ ...row, amount: String(fromMinorUnits(row.amount_minor)) }, [
-    row.currency,
-  ]);
-  return { ...input, revision: row.revision };
+  if (
+    !row ||
+    !Number.isSafeInteger(row.revision) ||
+    row.revision < 1 ||
+    (row.previous_numbers !== undefined && !Array.isArray(row.previous_numbers)) ||
+    (row.cancelled !== undefined && typeof row.cancelled !== "boolean")
+  )
+    invalid();
+  return {
+    ...hawalaInputOf(row),
+    revision: row.revision,
+    ...(row.cancelled ? { cancelled: true } : {}),
+    ...(row.previous_numbers?.length
+      ? { previous_numbers: row.previous_numbers.map(reference) }
+      : {}),
+  };
+}
+
+const sameReference = (a: HawalaReference, b: HawalaReference) =>
+  a.direction === b.direction && a.number === b.number;
+
+export function hawalaNumberTaken(rows: HawalaRecord[], input: HawalaInput) {
+  return rows.some(
+    (row) =>
+      row.id !== input.id &&
+      (sameReference(row, input) || row.previous_numbers?.some((old) => sameReference(old, input))),
+  );
+}
+
+// Confirmation and history responses carry a single version. Keep the old
+// slip searchable immediately, then take the full list from the next page.
+export function mergeHawalaHeads(previous: HawalaRecord[], incoming: HawalaRecord[]) {
+  const heads = new Map(previous.map((row) => [row.id, row]));
+  for (const row of incoming) {
+    const old = heads.get(row.id);
+    if (old && old.revision > row.revision) continue;
+    if (!old || row.previous_numbers) {
+      heads.set(row.id, row);
+    } else if (row.revision > old.revision) {
+      const refs = [...(old.previous_numbers ?? []), reference(old)].filter(
+        (r) => !sameReference(row, r),
+      );
+      heads.set(row.id, refs.length ? { ...row, previous_numbers: refs } : row);
+    }
+  }
+  return [...heads.values()];
+}
+
+export function hawalaHistoryRecord(value: unknown): HawalaHistoryRecord {
+  const row = hawalaRecord(value);
+  const { action, actor, recorded_at_ms, reason } = value as HawalaHistoryRecord;
+  if (
+    (action !== "create" && action !== "edit" && action !== "cancel") ||
+    (action === "cancel") !== !!row.cancelled ||
+    typeof actor !== "string" ||
+    !Number.isSafeInteger(recorded_at_ms) ||
+    recorded_at_ms <= 0 ||
+    recorded_at_ms > 8_640_000_000_000_000
+  )
+    invalid();
+  return { ...row, action, actor, recorded_at_ms, reason: clean(reason, 240, action === "create") };
 }
 
 // Only the reference belongs on customer statements. Names, phones and routing
@@ -100,6 +185,8 @@ type HawalaPosting = {
   entry_id: string;
   relationship_id: string;
   hawala_id: string;
+  hawala_change_id?: string;
+  hawala_change_count?: number;
   transfer_id?: string;
   transfer_side?: "from" | "to";
   type: "debt" | "payment";
@@ -134,6 +221,82 @@ export function hawalaPayloads(
         recorded_at_ms: recordedAt,
       },
     ];
+  });
+}
+
+// Keep original entries immutable. Calculate one net adjustment per account
+// and currency so a correction never temporarily doubles a customer's debt.
+export function hawalaDeltas(previous: HawalaRecord | null, next: HawalaInput | null) {
+  const changes = new Map<
+    string,
+    { relationship_id: string; currency: string; amount_minor: number }
+  >();
+  function apply(input: HawalaInput, factor: number) {
+    const { currency, amount_minor } = input;
+    for (const side of ["sender", "recipient"] as const) {
+      const relationship_id = input[side].relationship_id;
+      if (!relationship_id) continue;
+      const key = relationship_id + ":" + currency;
+      const delta = changes.get(key) ?? { relationship_id, currency, amount_minor: 0 };
+      delta.amount_minor += factor * (side === "sender" ? amount_minor : -amount_minor);
+      changes.set(key, delta);
+    }
+  }
+  if (previous && !previous.cancelled) apply(previous, -1);
+  if (next) apply(next, 1);
+  return [...changes.values()].filter((d) => d.amount_minor !== 0);
+}
+
+export function hawalaCashDeltas(previous: HawalaRecord | null, next: HawalaInput | null) {
+  const changes = new Map<string, { currency: string; cash_in: number; cash_out: number }>();
+  function apply(input: HawalaInput, factor: number) {
+    const { currency, amount_minor } = input;
+    const change = changes.get(currency) ?? { currency, cash_in: 0, cash_out: 0 };
+    if (!input.sender.relationship_id) change.cash_in += factor * amount_minor;
+    if (!input.recipient.relationship_id) change.cash_out += factor * amount_minor;
+    changes.set(currency, change);
+  }
+  if (previous && !previous.cancelled) apply(previous, -1);
+  if (next) apply(next, 1);
+  return [...changes.values()].filter((d) => d.cash_in !== 0 || d.cash_out !== 0);
+}
+
+export function hawalaChangePayloads(
+  previous: HawalaRecord,
+  input: HawalaInput,
+  change: HawalaChange,
+  uuid: () => string,
+  recordedAt: number,
+): HawalaPosting[] {
+  const cancel = change.action === "cancel";
+  const unchanged =
+    JSON.stringify(hawalaInputOf(previous)) === JSON.stringify(hawalaInputOf(input));
+  if (
+    previous.cancelled ||
+    previous.id !== input.id ||
+    previous.revision !== change.expected_revision ||
+    !transactionUUID.test(change.id) ||
+    (!cancel && change.action !== "edit") ||
+    clean(change.reason, 240) !== change.reason ||
+    unchanged !== cancel
+  )
+    invalid();
+  const deltas = hawalaDeltas(previous, cancel ? null : input);
+  return deltas.map(({ relationship_id, currency, amount_minor }) => {
+    if (Math.abs(amount_minor) > 999_999_999_999) invalid();
+    return {
+      entry_id: uuid(),
+      relationship_id,
+      hawala_id: input.id,
+      hawala_change_id: change.id,
+      hawala_change_count: deltas.length,
+      type: amount_minor > 0 ? "debt" : "payment",
+      amount_afn: fromMinorUnits(Math.abs(amount_minor)),
+      currency,
+      note: (cancel ? "لغو حواله #" : "اصلاح حواله #") + input.number,
+      occurred_at_ms: input.occurred_at_ms,
+      recorded_at_ms: recordedAt,
+    };
   });
 }
 
@@ -255,6 +418,7 @@ export function filterHawalas(
     const haystack = normalizeHawalaText(
       [
         r.number,
+        ...(r.previous_numbers ?? []).map((ref) => ref.number),
         r.sender.name,
         r.sender.father_name,
         r.sender.phone,
@@ -278,11 +442,13 @@ export function hawalaNumber(rows: HawalaRecord[], direction: HawalaInput["direc
   let max = 0n,
     width = 0;
   for (const row of rows) {
-    if (row.direction !== direction || !/^\d+$/.test(row.number)) continue;
-    const n = BigInt(row.number);
-    if (n >= max) {
-      max = n;
-      width = row.number.length;
+    for (const ref of [row, ...(row.previous_numbers ?? [])]) {
+      if (ref.direction !== direction || !/^\d+$/.test(ref.number)) continue;
+      const n = BigInt(ref.number);
+      if (n >= max) {
+        max = n;
+        width = ref.number.length;
+      }
     }
   }
   const next = String(max + 1n);
@@ -292,6 +458,7 @@ export function hawalaNumber(rows: HawalaRecord[], direction: HawalaInput["direc
 export function hawalaTotals(rows: HawalaRecord[]) {
   const totals = new Map<string, { currency: string; sent: bigint; received: bigint }>();
   for (const row of rows) {
+    if (row.cancelled) continue;
     const { currency } = row;
     const sum = totals.get(currency) ?? { currency, sent: 0n, received: 0n };
     sum[row.direction] += BigInt(row.amount_minor);

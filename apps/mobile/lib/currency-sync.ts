@@ -2,6 +2,7 @@
 // the server explicitly confirms it understands separate currency balances.
 const supported = new Map<string, number>();
 export const CURRENCY_SYNC_HEADERS = {
+  "X-Kaata-Hawala": "2",
   "X-Kaata-Currencies": "1",
   "X-Kaata-Entry-Currency-Edit": "1",
   "X-Kaata-Tab-Group": "1",

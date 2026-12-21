@@ -131,7 +131,11 @@ export function receiveHawalaCash(session: SessionSnapshot, vault: string, rows:
       await db.runAsync(
         `INSERT INTO book_hawala_cash
         (vault_id,id,revision,number,currency,amount_minor,occurred_at_ms,cash_in,cash_out)
-        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(vault_id,id) DO NOTHING`,
+        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(vault_id,id) DO UPDATE SET
+          revision=excluded.revision, number=excluded.number, currency=excluded.currency,
+          amount_minor=excluded.amount_minor, occurred_at_ms=excluded.occurred_at_ms,
+          cash_in=excluded.cash_in, cash_out=excluded.cash_out
+        WHERE excluded.revision>book_hawala_cash.revision`,
         vault,
         row.id,
         row.revision,
@@ -139,8 +143,8 @@ export function receiveHawalaCash(session: SessionSnapshot, vault: string, rows:
         row.currency,
         row.amount_minor,
         row.occurred_at_ms,
-        row.sender.relationship_id ? 0 : 1,
-        row.recipient.relationship_id ? 0 : 1,
+        row.cancelled || row.sender.relationship_id ? 0 : 1,
+        row.cancelled || row.recipient.relationship_id ? 0 : 1,
       );
     }
   });

@@ -3,8 +3,10 @@ import { test } from "node:test";
 import { hawalaRecord, type HawalaRecord } from "../../lib/mobile-domain";
 import {
   allHawalas,
+  daybookHawalaCash,
   journalCSV,
   journalView,
+  mergeJournalRows,
   routeForDraft,
   routeKey,
   routeTitle,
@@ -55,6 +57,62 @@ const route = routeKey(sent);
 function view(filters: Partial<JournalFilters> = {}, selected = "") {
   return journalView(rows, { ...allHawalas, ...filters }, selected, today);
 }
+
+test("daybook derives only active cash legs and keeps results separate by date and currency", () => {
+  const account = { ...sent.sender, relationship_id: crypto.randomUUID() };
+  const receipt = { ...sent, recipient: account };
+  const payout = { ...other, sender: account };
+  const privateOnly = {
+    ...sent,
+    id: crypto.randomUUID(),
+    sender: account,
+    recipient: { ...account, relationship_id: crypto.randomUUID() },
+  };
+  const cancelled = { ...sent, id: crypto.randomUUID(), cancelled: true };
+  const heads = [receipt, payout, privateOnly, cancelled, back];
+  const cash = daybookHawalaCash(heads, allHawalas, today);
+  assert.deepEqual(cash.totals, [
+    { currency: "AFN", cashIn: 2803000n, cashOut: 2803000n },
+    { currency: "USD", cashIn: 12345n, cashOut: 12345n },
+  ]);
+  assert.deepEqual(
+    cash.movements.map(({ row, cashIn, cashOut }) => [row.id, cashIn, cashOut]),
+    [
+      [receipt.id, 2803000n, 0n],
+      [back.id, 12345n, 12345n],
+      [payout.id, 0n, 2803000n],
+    ],
+  );
+  assert.deepEqual(
+    daybookHawalaCash(heads, { ...allHawalas, period: "today", query: "۰۱۰" }, today).totals,
+    [{ currency: "AFN", cashIn: 2803000n, cashOut: 0n }],
+  );
+  assert.deepEqual(daybookHawalaCash(heads, { ...allHawalas, currency: "USD" }, today).totals, [
+    cash.totals[1],
+  ]);
+  const adjusted = mergeJournalRows(heads, [
+    { ...back, revision: 6, cancelled: true },
+    { ...receipt, revision: 7, amount_minor: 31 },
+  ]);
+  assert.deepEqual(daybookHawalaCash(adjusted, allHawalas, today).totals, [
+    { currency: "AFN", cashIn: 31n, cashOut: 2803000n },
+  ]);
+});
+
+test("refresh merges edited heads by ID and keeps a cancellation visible but out of totals, exports, and defaults", () => {
+  const edit = { ...sent, revision: 4, number: "2121", amount_minor: 123 };
+  const cancel = { ...edit, revision: 5, cancelled: true };
+  const previous_numbers = [{ direction: sent.direction, number: sent.number }];
+  assert.deepEqual(mergeJournalRows(rows, [edit]), [{ ...edit, previous_numbers }, back, other]);
+  const heads = mergeJournalRows(rows, [edit, cancel, sent]);
+  assert.deepEqual(heads, [{ ...cancel, previous_numbers }, back, other]);
+  assert.deepEqual(mergeJournalRows(heads, [edit]), heads);
+  const result = journalView(heads, allHawalas, route, today);
+  assert.deepEqual(result.visible, [{ ...cancel, previous_numbers }, back]);
+  assert.deepEqual(result.totals, [{ currency: "USD", sent: 0n, received: 12345n }]);
+  assert.doesNotMatch(journalCSV(result.visible, "en"), /2121/);
+  assert.equal(routeForDraft([cancel], route, "sent"), undefined);
+});
 
 test("a route joins both directions while retaining the original trip, date order and currency totals", () => {
   const { visible, routes, totals, count } = view({}, route);
