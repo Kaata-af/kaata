@@ -241,8 +241,8 @@ async function editor(lang: keyof typeof hawalaCopy) {
     onSaved: (item: HawalaRecord) => {
       props.initial = item;
     },
-    share: (item: HawalaRecord, app: string) => {
-      shared.push(app);
+    share: (item: HawalaRecord, app: string, target?: string) => {
+      shared.push(target ?? app);
       assert.equal(item, props.initial);
     },
   };
@@ -274,6 +274,18 @@ async function editor(lang: keyof typeof hawalaCopy) {
   change(c.destination, "خوست");
   assert.equal(father("sender").label, c.fatherName);
   assert.ok(!father("recipient").required);
+  const recipientPhone = () =>
+    nodes(hooks.tree).find((n) => n.props.accessibilityLabel === c.recipient + " · " + c.phone)!
+      .props;
+  assert.equal(recipientPhone().hint, c.whatsappPhone);
+  recipientPhone().onChangeText("۰۷۹۱");
+  render();
+  assert.equal(recipientPhone().hint, c.whatsappPhone);
+  recipientPhone().onChangeText("۰۷۹۱۲۳۴۵۶۷");
+  render();
+  assert.equal(recipientPhone().hint, undefined);
+  recipientPhone().onChangeText("");
+  render();
   father("sender").onChangeText("Old cash party");
   render();
   pickSender(1);
@@ -321,14 +333,52 @@ async function editor(lang: keyof typeof hawalaCopy) {
   await button(c.retry).onPress();
   render();
   assert.equal(requests[0].body, requests[1].body);
-  for (const label of ["WhatsApp", "Telegram", c.copy, c.print]) button(label).onPress();
-  assert.deepEqual(shared, ["whatsapp", "telegram", "copy", "print"]);
+  const whatsapp = () =>
+    nodes(hooks.tree)
+      .filter((n) => n.type === "Button" && n.props.icon === "logo-whatsapp")
+      .map((n) => n.props);
+  assert.deepEqual(shared, [], "Saving must never open a chat automatically");
+  assert.equal(whatsapp().length, 1);
+  for (const label of [c.chooseChat, "Telegram", c.copy, c.print]) button(label).onPress();
+  assert.deepEqual(shared, ["choose", "telegram", "copy", "print"]);
+  const saved = props.initial as HawalaRecord;
+  const phones = (from: string, to: string) => {
+    props.initial = {
+      ...saved,
+      sender: { ...saved.sender, phone: from },
+      recipient: { ...saved.recipient, phone: to },
+    };
+    render();
+    return whatsapp();
+  };
+  const direct = phones("+93700123456", "۰۷۹۱۲۳۴۵۶۷");
+  assert.equal(direct.length, 3);
+  assert.equal(direct[0].variant, "primary");
+  assert.ok(
+    direct[0].label.includes(saved.recipient.name) && direct[0].label.includes("+93791234567"),
+  );
+  assert.ok(direct[1].label.includes(c.sender) && direct[1].label.includes("+93700123456"));
+  assert.equal(direct[2].label, c.chooseChat);
+  for (const action of direct) action.onPress();
+  assert.deepEqual(shared.slice(-3), ["recipient", "sender", "choose"]);
+  const missing = phones("+93700123456", "123");
+  assert.equal(missing[0].label, c.chooseChat);
+  assert.equal(missing[0].variant, "primary");
+  assert.ok(missing[1].label.includes(c.sender));
+  missing[0].onPress();
+  assert.equal(
+    shared.at(-1),
+    "choose",
+    "A missing recipient must never silently target the sender",
+  );
+  assert.equal(phones("+93700123456", "0700123456").length, 2, "Hide duplicate destinations");
   hooks.unmount();
 }
 
 async function journal() {
   const hooks = uiHooks();
   const links: URL[] = [];
+  let fallback = false;
   const c = hawalaCopy.fa;
   const keyAware = (type: unknown, props: Record<string, unknown>, key?: string) => ({
     ...jsx(type, props),
@@ -348,7 +398,8 @@ async function journal() {
         openURL: async (s: string) => {
           const url = new URL(s);
           links.push(url);
-          if (url.protocol === "tg:") throw new Error("No handler");
+          if (url.protocol === "tg:" || (url.protocol === "whatsapp:" && fallback))
+            throw new Error("No handler");
         },
       },
       FlatList: "List",
@@ -404,7 +455,14 @@ async function journal() {
       return page.type(page.props);
     });
   respond = () => ({
-    records: [{ ...cash, sender: { ...cash.sender, father_name: "احمدخان" }, revision: 1 }],
+    records: [
+      {
+        ...cash,
+        sender: { ...cash.sender, father_name: "احمدخان", phone: "+93700123456" },
+        recipient: { ...cash.recipient, phone: "0791234567" },
+        revision: 1,
+      },
+    ],
     has_more: false,
   });
   render();
@@ -420,18 +478,31 @@ async function journal() {
   search.onChangeText("احمدخان");
   render();
   assert.equal(nodes(hooks.tree).find((n) => n.type === "List")!.props.data.length, 1);
-  const action = (label: string) =>
-    nodes(row).find((n) => n.props.accessibilityLabel === label + " #2107")!.props.onPress;
-  await action("WhatsApp")();
+  const action = (label: string, source = row) =>
+    nodes(source).find((n) => n.props.accessibilityLabel?.includes(label))!.props.onPress;
+  await action(c.whatsappTo)();
+  assert.equal(links[0].searchParams.get("phone"), "93791234567");
+  fallback = true;
+  await action(c.whatsappTo)();
+  assert.equal(links[2].host, "wa.me");
+  assert.equal(links[2].pathname, "/93791234567");
   await action("Telegram")();
   assert.deepEqual(
     links.map((url) => url.protocol),
-    ["whatsapp:", "tg:", "https:"],
+    ["whatsapp:", "whatsapp:", "https:", "tg:", "https:"],
   );
+  const noRecipientPhone = list.renderItem({
+    item: { ...list.data[0], recipient: { ...cash.recipient, phone: "123" } },
+  });
+  await action(c.chooseChat, noRecipientPhone)();
+  assert.equal(links[5].protocol, "whatsapp:");
+  assert.ok(!links[5].searchParams.has("phone"));
+  assert.equal(links[6].host, "wa.me");
+  assert.equal(links[6].pathname, "/");
   for (const url of links) assert.equal(url.searchParams.get("text"), hawalaMessage(cash));
   current = false;
-  await action("WhatsApp")();
-  assert.equal(links.length, 3, "A stale handler must not share on a different account");
+  await action(c.whatsappTo)();
+  assert.equal(links.length, 7, "A stale handler must not share on a different account");
   hooks.unmount();
 }
 
@@ -440,7 +511,7 @@ async function run() {
   for (const lang of ["en", "fa", "ps"] as const) await editor(lang);
   await journal();
   console.log(
-    "PASS mobile hawala paging, account and credit checks, signed retries, review and sharing in EN/FA/PS",
+    "PASS mobile hawala paging, account and credit checks, signed retries, review and directed WhatsApp sharing in EN/FA/PS",
   );
 }
 void run().catch((error) => {

@@ -15,10 +15,12 @@ import { hawalaCopy } from "../lib/hawala-copy";
 import {
   hawalaMessage,
   hawalaNumber,
+  hawalaWhatsAppPhone,
   makeHawala,
   type HawalaDraft,
   type HawalaInput,
   type HawalaRecord,
+  type HawalaWhatsAppTarget,
 } from "../lib/hawala-model";
 import {
   HawalaError,
@@ -60,7 +62,11 @@ type Props = {
   initial: "new" | HawalaRecord;
   direction: HawalaInput["direction"];
   current: () => boolean;
-  share: (entry: HawalaRecord, app: "whatsapp" | "telegram" | "copy" | "print") => void;
+  share: (
+    entry: HawalaRecord,
+    app: "whatsapp" | "telegram" | "copy" | "print",
+    target?: HawalaWhatsAppTarget,
+  ) => void;
   onClose: () => void;
   onSaved: (record: HawalaRecord) => void;
 };
@@ -280,6 +286,12 @@ export function HawalaSheet({
         />
         <FormField
           label={c.phone}
+          accessibilityLabel={c[side] + " · " + c.phone}
+          hint={
+            (side === "recipient" || person.phone.trim()) && !hawalaWhatsAppPhone(person.phone)
+              ? c.whatsappPhone
+              : undefined
+          }
           placeholder={c.optional}
           style={LTR_INPUT}
           keyboardType="phone-pad"
@@ -291,6 +303,30 @@ export function HawalaSheet({
     );
   }
   const title = saved ? c.title : picking ? c.choose : review ? c.review : c.new;
+  const recipient = saved && hawalaWhatsAppPhone(saved.recipient.phone);
+  const sender = saved && hawalaWhatsAppPhone(saved.sender.phone);
+  function whatsappButton(target: HawalaWhatsAppTarget, number: string | null, primary = false) {
+    if (!saved) return null;
+    const label =
+      target === "choose" || !number
+        ? c.chooseChat
+        : c.whatsappTo +
+          " " +
+          bidiIsolate(saved[target].name) +
+          "\n" +
+          c[target] +
+          " · " +
+          ltrIsolate("+" + number);
+    return (
+      <Button
+        fullWidth
+        label={label}
+        icon="logo-whatsapp"
+        variant={primary ? "primary" : "secondary"}
+        onPress={() => share(saved, "whatsapp", target)}
+      />
+    );
+  }
   return (
     <ProtectedModal
       visible
@@ -305,16 +341,23 @@ export function HawalaSheet({
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
           {detail ? (
-            <SheetScrollView key="detail" contentContainerStyle={s.form}>
-              <HawalaDetails input={detail} review={review} />
+            <SheetScrollView key={saved ? "receipt" : "review"} contentContainerStyle={s.form}>
+              {!saved && <HawalaDetails input={detail} review={review} />}
+              <View style={s.message}>
+                <Text style={[s.hint, dir]}>{c.message}</Text>
+                <Text selectable style={[s.title, textDir(true)]}>
+                  {hawalaMessage(detail)}
+                </Text>
+              </View>
+              <Text style={[s.hint, dir]}>{c.private}</Text>
               {saved ? (
                 <>
-                  <Button
-                    fullWidth
-                    label="WhatsApp"
-                    icon="logo-whatsapp"
-                    onPress={() => share(saved, "whatsapp")}
-                  />
+                  <View style={s.whatsapp}>
+                    {whatsappButton(recipient ? "recipient" : "choose", recipient, true)}
+                    {sender && sender !== recipient && whatsappButton("sender", sender)}
+                    {recipient && whatsappButton("choose", null)}
+                    <Text style={[s.hint, dir]}>{c.whatsappHint}</Text>
+                  </View>
                   <Button
                     fullWidth
                     variant="secondary"
@@ -340,6 +383,7 @@ export function HawalaSheet({
                       />
                     </View>
                   </View>
+                  <HawalaDetails input={saved} review={review} />
                   <Button fullWidth label={c.close} variant="muted" onPress={onClose} />
                 </>
               ) : (
@@ -616,13 +660,6 @@ function HawalaDetails({ input, review }: { input: HawalaInput; review: HawalaRe
           );
         })}
       </View>
-      <View style={s.message}>
-        <Text style={[s.hint, dir]}>{c.message}</Text>
-        <Text selectable style={[s.title, textDir(true)]}>
-          {hawalaMessage(input)}
-        </Text>
-      </View>
-      <Text style={[s.hint, dir]}>{c.private}</Text>
     </>
   );
 }
@@ -632,6 +669,7 @@ const s = StyleSheet.create({
   grow: { flex: 1, minWidth: 0 },
   row: { alignItems: "center", gap: space.sm },
   form: { padding: space.lg, gap: space.lg },
+  whatsapp: { gap: space.sm },
   card: {
     gap: space.md,
     borderRadius: radius.lg,

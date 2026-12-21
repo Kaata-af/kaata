@@ -4,6 +4,9 @@
   align-items: end;
   gap: 8px;
 }
+.hawala-contact-details > small {
+  grid-column: 1 / -1;
+}
 .hawala-contact {
   position: relative;
 }

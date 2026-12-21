@@ -5,11 +5,13 @@ import {
   hawalaNumber,
   hawalaLink,
   hawalaMessage,
+  hawalaNativeLink,
   hawalaPayloads,
   hawalaReceipt,
   hawalaRecord,
   hawalaRoute,
   hawalaTotals,
+  hawalaWhatsAppPhone,
   makeHawala,
   type HawalaDraft,
 } from "./mobile-domain";
@@ -51,6 +53,73 @@ test("a Dari hawala shares the saraf's exact two lines with neither contact's ph
   });
   assert.doesNotMatch(printed, /<img|<script|000000/);
   assert.match(printed, /&lt;img src=x&gt;/);
+});
+
+test("WhatsApp recognizes local Afghan mobiles and explicit international numbers", () => {
+  for (const phone of [
+    "۰۷۹۱ ۲۳۴ ۵۶۷",
+    "٧٩١٢٣٤٥٦٧",
+    "93791234567",
+    "+93 (791) 234-567",
+    "0093 791.234.567",
+  ]) {
+    assert.equal(hawalaWhatsAppPhone(phone), "93791234567");
+  }
+  assert.equal(hawalaWhatsAppPhone("+44 7700 900123"), "447700900123");
+  assert.equal(hawalaWhatsAppPhone("۰۰۳۹ ۰۶ ۱۲۳۴۵۶۷۸"), "390612345678");
+  for (const phone of [
+    "",
+    "123",
+    "070123",
+    "07700900123",
+    "447700900123",
+    "+93 000000000",
+    "+93 0791234567",
+    "+93 79123",
+    "++93791234567",
+    "79+1234567",
+    "+1234567890123456",
+    "0791234567 ext 1",
+    "+93791234567&text=other",
+  ]) {
+    assert.equal(hawalaWhatsAppPhone(phone), null, phone);
+  }
+});
+
+test("WhatsApp opens the chosen chat with only the exact Dari slip in the composer", () => {
+  const row = {
+    ...input,
+    sender: { ...input.sender, name: "سیلاب & علی", father_name: "رحیم" },
+    recipient: { ...input.recipient, phone: "0791234567", father_name: "حبیب" },
+    district: "متون + مرکز",
+  };
+  const message = hawalaMessage(row);
+  for (const [target, phone] of [
+    [undefined, "93791234567"],
+    ["recipient", "93791234567"],
+    ["sender", "93700000000"],
+    ["choose", null],
+  ] as const) {
+    const web = new URL(hawalaLink(row, "whatsapp", target));
+    const native = new URL(hawalaNativeLink(row, "whatsapp", target));
+    assert.equal(web.origin, "https://wa.me");
+    assert.equal(web.pathname, "/" + (phone ?? ""));
+    assert.equal(native.protocol, "whatsapp:");
+    assert.equal(native.hostname, "send");
+    assert.equal(native.searchParams.get("phone"), phone);
+    for (const url of [web, native]) {
+      assert.deepEqual(url.searchParams.getAll("text"), [message]);
+      assert.doesNotMatch(decodeURIComponent(url.href), /رحیم|حبیب/);
+    }
+  }
+  assert.equal(new URL(hawalaLink(input, "whatsapp")).pathname, "/");
+  assert.ok(!new URL(hawalaNativeLink(input, "whatsapp")).searchParams.has("phone"));
+  for (const link of [hawalaLink, hawalaNativeLink]) {
+    const telegram = new URL(link(row, "telegram", "sender"));
+    assert.equal(telegram.searchParams.get("text"), message);
+    assert.doesNotMatch(telegram.href, /791234567|700000000/);
+  }
+  assert.doesNotMatch(hawalaReceipt(row), /رحیم|حبیب|791234567|700000000/);
 });
 
 test("cash never creates a customer balance and each account has a single correct side", () => {

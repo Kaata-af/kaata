@@ -1,9 +1,17 @@
 import { useState, useEffect } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { Copy, MessageCircle, Printer, Send } from "lucide-react";
+import { Copy, Printer, Send } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
-import { hawalaCopy, hawalaLink, hawalaMessage, type HawalaInput } from "../../lib/mobile-domain";
+import {
+  hawalaCopy,
+  hawalaLink,
+  hawalaMessage,
+  hawalaWhatsAppPhone,
+  type HawalaInput,
+  type HawalaWhatsAppTarget,
+} from "../../lib/mobile-domain";
 import { localDateValue } from "./model";
+import { WhatsAppGlyph } from "./WhatsAppGlyph";
 
 export function HawalaActions({ row, compact = false }: { row: HawalaInput; compact?: boolean }) {
   const { lang } = useI18n();
@@ -36,19 +44,54 @@ export function HawalaActions({ row, compact = false }: { row: HawalaInput; comp
     window.print();
   }
   const button = compact ? "workspace-icon-button" : "workspace-button";
-  return (
-    <div className="report-actions hawala-actions">
+  const recipient = hawalaWhatsAppPhone(row.recipient.phone);
+  const sender = compact ? null : hawalaWhatsAppPhone(row.sender.phone);
+  const primary = recipient ? "recipient" : "choose";
+  function whatsapp(target: HawalaWhatsAppTarget) {
+    const phone = target === "recipient" ? recipient : target === "sender" ? sender : null;
+    const name = target === "choose" ? null : row[target].name;
+    const label =
+      target === "choose"
+        ? t.chooseChat
+        : `${t.whatsappTo} \u2068${name}\u2069 · ${t[target]} · \u2066+${phone}\u2069`;
+    return (
       <a
-        className={button}
-        href={hawalaLink(row, "whatsapp")}
+        className={button + (!compact && target === primary ? " primary" : "")}
+        href={hawalaLink(row, "whatsapp", target)}
         target="_blank"
         rel="noopener noreferrer"
-        title="WhatsApp"
-        aria-label="WhatsApp"
+        title={label}
+        aria-label={label}
       >
-        <MessageCircle />
-        {!compact && "WhatsApp"}
+        <WhatsAppGlyph />
+        {!compact &&
+          (target === "choose" ? (
+            t.chooseChat
+          ) : (
+            <span>
+              {t.whatsappTo} <bdi>{name}</bdi>
+              <span>
+                {t[target]} · <bdi dir="ltr">+{phone}</bdi>
+              </span>
+            </span>
+          ))}
       </a>
+    );
+  }
+  return (
+    <div className="report-actions hawala-actions">
+      {compact ? (
+        whatsapp(primary)
+      ) : (
+        <>
+          <div className="hawala-chats">
+            {whatsapp(primary)}
+            {sender && sender !== recipient && whatsapp("sender")}
+          </div>
+          <small>{t.whatsappHint}</small>
+          {recipient && whatsapp("choose")}
+        </>
+      )}
       <a
         className={button}
         href={hawalaLink(row, "telegram")}

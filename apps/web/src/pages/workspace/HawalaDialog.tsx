@@ -6,6 +6,7 @@ import {
   hawalaCopy,
   hawalaMessage,
   hawalaNumber,
+  hawalaWhatsAppPhone,
   isMetal,
   makeHawala,
   normalizeHawalaText,
@@ -97,6 +98,8 @@ function Party({
   const nameInput = useRef<HTMLInputElement>(null);
   const [suggesting, setSuggesting] = useState(false);
   const cash = party.relationship_id === undefined;
+  const phoneHint =
+    (side === "recipient" || party.phone.trim()) && !hawalaWhatsAppPhone(party.phone);
   const contacts = useMemo(
     () => (cash && suggesting ? recentCashContacts(rows, party.name) : []),
     [rows, cash, suggesting, party.name],
@@ -255,6 +258,7 @@ function Party({
             {t.phone}
             <input
               type="tel"
+              aria-describedby={phoneHint ? "hawala-phone-" + side : undefined}
               dir="ltr"
               autoComplete="off"
               maxLength={32}
@@ -263,6 +267,7 @@ function Party({
               onChange={(e) => onChange({ ...party, phone: e.target.value })}
             />
           </label>
+          {phoneHint && <small id={"hawala-phone-" + side}>{t.whatsappPhone}</small>}
         </div>
       )}
     </fieldset>

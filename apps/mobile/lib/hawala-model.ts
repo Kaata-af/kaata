@@ -144,11 +144,49 @@ export function hawalaMessage(input: HawalaInput) {
   return `${input.number} حواله نمبر\n${input.sender.name} برای ${input.recipient.name} مبلغ ${amount}/${currency} ${place}`;
 }
 
-export function hawalaLink(input: HawalaInput, app: "whatsapp" | "telegram") {
+export type HawalaWhatsAppTarget = "recipient" | "sender" | "choose";
+
+// Only infer a country code for Afghan mobile numbers. Keep the stored
+// contact untouched and leave ambiguous numbers to WhatsApp's chat picker.
+export function hawalaWhatsAppPhone(phone: string): string | null {
+  const value = toAsciiDigits(phone.trim()).replace(/[ ().-]/g, "");
+  const mobile = /^(?:0|93)?(7\d{8})$/.exec(value);
+  if (mobile) return "93" + mobile[1];
+  const international = /^(?:\+|00)([1-9]\d{7,14})$/.exec(value)?.[1];
+  if (!international) return null;
+  if (international.startsWith("93") && !/^93[1-9]\d{8}$/.test(international)) return null;
+  return international;
+}
+
+function hawalaShareLink(
+  input: HawalaInput,
+  app: "whatsapp" | "telegram",
+  target: HawalaWhatsAppTarget,
+  native: boolean,
+) {
   const text = encodeURIComponent(hawalaMessage(input));
-  return app === "whatsapp"
-    ? "https://wa.me/?text=" + text
-    : "https://t.me/share/url?url=&text=" + text;
+  if (app === "telegram") {
+    return (native ? "tg://msg_url" : "https://t.me/share/url") + "?url=&text=" + text;
+  }
+  const phone = target === "choose" ? null : hawalaWhatsAppPhone(input[target].phone);
+  if (native) return "whatsapp://send?" + (phone ? "phone=" + phone + "&" : "") + "text=" + text;
+  return "https://wa.me/" + (phone ?? "") + "?text=" + text;
+}
+
+export function hawalaLink(
+  input: HawalaInput,
+  app: "whatsapp" | "telegram",
+  target: HawalaWhatsAppTarget = "recipient",
+) {
+  return hawalaShareLink(input, app, target, false);
+}
+
+export function hawalaNativeLink(
+  input: HawalaInput,
+  app: "whatsapp" | "telegram",
+  target: HawalaWhatsAppTarget = "recipient",
+) {
+  return hawalaShareLink(input, app, target, true);
 }
 
 // A standalone, printable slip with no remote dependencies or private contacts.

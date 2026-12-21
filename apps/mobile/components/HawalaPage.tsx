@@ -24,10 +24,13 @@ import {
   filterHawalas,
   hawalaLink,
   hawalaMessage,
+  hawalaNativeLink,
   hawalaReceipt,
   hawalaRoute,
   hawalaTotals,
+  hawalaWhatsAppPhone,
   type HawalaRecord,
+  type HawalaWhatsAppTarget,
 } from "../lib/hawala-model";
 import { HawalaError, listHawalas } from "../lib/hawalas";
 import { getLocale, t } from "../lib/i18n";
@@ -165,7 +168,11 @@ function Journal({
   }, [entries, query, route, direction, calendar, period]);
   const totals = useMemo(() => hawalaTotals(matches), [matches]);
 
-  async function share(entry: HawalaRecord, app: "whatsapp" | "telegram" | "copy" | "print") {
+  async function share(
+    entry: HawalaRecord,
+    app: "whatsapp" | "telegram" | "copy" | "print",
+    target: HawalaWhatsAppTarget = "recipient",
+  ) {
     if (!active || !book.isCurrent() || sharing.current) return;
     sharing.current = true;
     try {
@@ -177,15 +184,10 @@ function Journal({
       else {
         // Open the installed app directly. The public link is a fallback
         // for alternate clients and devices without the app scheme.
-        const message = encodeURIComponent(hawalaMessage(entry));
-        const native =
-          app === "whatsapp"
-            ? "whatsapp://send?text=" + message
-            : "tg://msg_url?url=&text=" + message;
         try {
-          await Linking.openURL(native);
+          await Linking.openURL(hawalaNativeLink(entry, app, target));
         } catch {
-          if (book.isCurrent()) await Linking.openURL(hawalaLink(entry, app));
+          if (book.isCurrent()) await Linking.openURL(hawalaLink(entry, app, target));
         }
       }
     } catch {
@@ -294,6 +296,14 @@ function Journal({
         }
         renderItem={({ item }) => {
           const sent = item.direction === "sent";
+          const phone = hawalaWhatsAppPhone(item.recipient.phone);
+          const whatsappLabel = phone
+            ? c.whatsappTo +
+              " " +
+              bidiIsolate(item.recipient.name) +
+              " · " +
+              ltrIsolate("+" + phone)
+            : c.chooseChat;
           return (
             <View style={[s.entry, row]}>
               <Pressable style={s.grow} accessibilityRole="button" onPress={() => open(item)}>
@@ -334,8 +344,9 @@ function Journal({
                     key={app}
                     accessibilityRole="button"
                     accessibilityLabel={
-                      (app === "whatsapp" ? "WhatsApp" : "Telegram") + " #" + item.number
+                      (app === "whatsapp" ? whatsappLabel : "Telegram") + " #" + item.number
                     }
+                    accessibilityHint={app === "whatsapp" ? c.whatsappHint : undefined}
                     style={({ pressed }) => [s.icon, pressed && s.selected]}
                     onPress={() => share(item, app)}
                   >

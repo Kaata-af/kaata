@@ -250,6 +250,7 @@
   display: none;
 }
 @media print {
+  .hawala-actions,
   .hawala-rows .hawala-history-party small,
   .hawala-route-list,
   .hawala-filters {
@@ -392,6 +393,36 @@
   justify-content: start;
   flex-wrap: wrap;
   gap: 8px;
+}
+.hawala-chats,
+.hawala-actions > small {
+  flex-basis: 100%;
+}
+.hawala-chats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 224px), 1fr));
+  gap: 8px;
+}
+.hawala-chats .workspace-button {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  gap: 10px;
+}
+.hawala-chats svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+.hawala-chats span span {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 2px;
+}
+.hawala-actions > small {
+  margin-block-end: 6px;
 }
 @container (min-width:861px) and (max-width:1010px) {
   .hawala-workspace {
