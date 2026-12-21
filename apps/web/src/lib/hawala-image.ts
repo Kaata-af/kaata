@@ -236,7 +236,7 @@ function paint(ctx: CanvasRenderingContext2D, s: Slip, logo: HTMLImageElement | 
     rule(y + 5);
     y += 28;
   }
-  const end = type("KAATA", L, y, 320, 27, 700, muted, true, true);
+  const end = type("kaata.af", L, y, 320, 27, 700, muted, true, true);
   return Math.ceil(Math.max(end, type("رسید حواله", R, y, 520, 28, 500, muted)) + 36);
 }
 
