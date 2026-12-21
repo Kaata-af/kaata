@@ -178,6 +178,7 @@ async function run() {
     "./vault-roles": require("../vault-roles"),
   });
   const cashStore = compileUI("../cash-book-store", {
+    "./hawala-model": require("../hawala-model"),
     "expo-crypto": { randomUUID },
     "./money": require("../money"),
     "./cash-book-model": require("../cash-book-model"),

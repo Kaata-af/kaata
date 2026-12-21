@@ -15,12 +15,14 @@ import {
 } from "./db-tx";
 import { signEvent } from "./event-sig";
 import {
+  HAWALA_JOURNAL_VERSION,
   hawalaChangePayloads,
   hawalaDeltas,
   hawalaHistoryRecord,
-  hawalaInputOf,
   hawalaPayloads,
   hawalaRecord,
+  hawalaSettlement,
+  sameHawalaInput,
   type HawalaChange,
   type HawalaInput,
   type HawalaRecord,
@@ -90,7 +92,7 @@ async function request(session: SessionSnapshot, vault: string, path: string, bo
       method: body ? "POST" : "GET",
       headers: {
         ...headers,
-        "X-Kaata-Hawala": "2",
+        "X-Kaata-Hawala": HAWALA_JOURNAL_VERSION,
         Authorization: "Bearer " + session.jwt,
         "Cache-Control": "no-store",
         ...(body ? { "Content-Type": "application/json" } : {}),
@@ -173,10 +175,6 @@ export type HawalaAccount = Awaited<ReturnType<typeof readTransferAccounts>>["ac
 export type HawalaReview = Awaited<ReturnType<typeof reviewHawala>>;
 type Correction = { previous: HawalaRecord; change: HawalaChange };
 
-function sameHawala(row: HawalaRecord, input: HawalaInput) {
-  return JSON.stringify(hawalaInputOf(row)) === JSON.stringify(hawalaInputOf(input));
-}
-
 export async function reviewHawala(
   session: SessionSnapshot,
   vault: string,
@@ -199,7 +197,7 @@ export async function reviewHawala(
       /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069]/u.test(change.reason)
     )
       throw new HawalaError("reasonRequired");
-    const same = sameHawala(previous, input);
+    const same = sameHawalaInput(previous, input);
     if (cancellation && !same) throw new HawalaError("invalid");
     if (!cancellation && same) throw new HawalaError("noChanges");
   }
@@ -214,7 +212,8 @@ export async function reviewHawala(
     if (!id || cancellation) continue;
     const account = accounts.find((a) => a.relationshipId === id);
     if (!account || account.name.trim() !== input[side].name) throw new HawalaError("changed");
-    const balance = account.balances[input.currency] ?? 0;
+    const balance =
+      hawalaSettlement(input[side]) === "ledger" ? (account.balances[input.currency] ?? 0) : null;
     parties.push({ side, name: account.name, phone: account.phone, balance });
   }
   let warning = false;
@@ -339,7 +338,7 @@ export async function submitHawala(pending: Awaited<ReturnType<typeof prepareHaw
     ids.some((id) => !accepted.has(id)) ||
     record.revision <= (change?.expected_revision ?? 0) ||
     !!record.cancelled !== (change?.action === "cancel") ||
-    !sameHawala(record, input)
+    !sameHawalaInput(record, input)
   )
     throw new HawalaError("storage");
   return record;

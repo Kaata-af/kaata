@@ -7,6 +7,33 @@
 .hawala-contact-details > small {
   grid-column: 1 / -1;
 }
+.hawala-settlement {
+  display: grid;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 500;
+}
+@media (min-width: 581px) {
+  .hawala-settlement > small {
+    min-block-size: 2lh;
+  }
+}
+.hawala-party .report-segments > button {
+  min-width: 0;
+  padding-inline: 6px;
+  white-space: normal;
+}
+.hawala-settlement button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.hawala-pick-back {
+  margin-block-start: 6px;
+}
+.hawala-matches button[aria-pressed="true"] {
+  background: #f5f5f5;
+  font-weight: 600;
+}
 .hawala-contact {
   position: relative;
 }

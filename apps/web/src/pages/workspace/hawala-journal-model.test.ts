@@ -58,6 +58,61 @@ function view(filters: Partial<JournalFilters> = {}, selected = "") {
   return journalView(rows, { ...allHawalas, ...filters }, selected, today);
 }
 
+test("filters and Daybook follow settlement on each side, independently of saved identities", () => {
+  const sender = { ...sent.sender, relationship_id: crypto.randomUUID() };
+  const recipient = { ...sent.recipient, relationship_id: crypto.randomUUID() };
+  const cash = {
+    ...sent,
+    sender: { ...sender, settlement: "cash" as const },
+    recipient: { ...recipient, settlement: "cash" as const },
+  };
+  const cashIn = {
+    ...cash,
+    id: crypto.randomUUID(),
+    revision: 3,
+    recipient: { ...recipient, settlement: "ledger" as const },
+  };
+  const cashOut = {
+    ...cash,
+    id: crypto.randomUUID(),
+    revision: 4,
+    sender: { ...sender, settlement: "ledger" as const },
+  };
+  const legacy = { ...sent, id: crypto.randomUUID(), revision: 5, sender, recipient };
+  const records = [cash, cashIn, cashOut, legacy];
+  const filtered = (method: JournalFilters["method"]) =>
+    journalView(records, { ...allHawalas, method }, route, today);
+  assert.deepEqual(filtered("ledger").visible, [legacy]);
+  assert.deepEqual(filtered("cash").visible, [cash]);
+  assert.deepEqual(filtered("mixed").visible, [cashOut, cashIn]);
+  assert.deepEqual(filtered("mixed").totals, [{ currency: "AFN", sent: 5606000n, received: 0n }]);
+  assert.equal(filtered("mixed").routes[0].count, 2);
+  const daybook = daybookHawalaCash(records, allHawalas, today);
+  assert.deepEqual(
+    daybook.movements.map(({ row, cashIn, cashOut }) => [row.id, cashIn, cashOut]),
+    [
+      [cashOut.id, 0n, 2803000n],
+      [cashIn.id, 2803000n, 0n],
+      [cash.id, 2803000n, 2803000n],
+    ],
+  );
+  assert.deepEqual(daybookHawalaCash(records, { ...allHawalas, method: "mixed" }, today).totals, [
+    { currency: "AFN", cashIn: 2803000n, cashOut: 2803000n },
+  ]);
+
+  const switched = mergeJournalRows(records, [
+    { ...cash, revision: 6, sender: cashOut.sender, recipient: cashIn.recipient },
+    { ...legacy, revision: 7, sender: cash.sender },
+    { ...cashOut, revision: 8, cancelled: true },
+  ]);
+  const updated = daybookHawalaCash(switched, allHawalas, today);
+  assert.deepEqual(updated.totals, [{ currency: "AFN", cashIn: 5606000n, cashOut: 0n }]);
+  assert.deepEqual(
+    updated.movements.map(({ row }) => row.id),
+    [legacy.id, cashIn.id],
+  );
+});
+
 test("daybook derives only active cash legs and keeps results separate by date and currency", () => {
   const account = { ...sent.sender, relationship_id: crypto.randomUUID() };
   const receipt = { ...sent, recipient: account };

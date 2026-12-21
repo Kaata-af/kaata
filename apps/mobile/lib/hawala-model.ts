@@ -4,12 +4,45 @@ import { fromMinorUnits, parseAmountInput, toMinorUnits } from "./money";
 import { isMetal } from "./receipt-method";
 import { transactionUUID } from "./transaction-model";
 
+// Journal reads and writes understand settlement independently of identity.
+// The signed ledger format stays compatible with pre-journal phones.
+export const HAWALA_JOURNAL_VERSION = "3";
+
 export type HawalaParty = {
   name: string;
   father_name?: string;
   phone: string;
   relationship_id?: string;
+  settlement?: "cash" | "ledger";
 };
+
+// Older slips used the presence of a linked account as the payment method.
+// Keep that interpretation only when the recorded method is absent.
+export function hawalaSettlement(party: HawalaParty): "cash" | "ledger" {
+  return party.settlement ?? (party.relationship_id ? "ledger" : "cash");
+}
+
+export function hawalaEffect(side: "sender" | "recipient", party: HawalaParty) {
+  if (hawalaSettlement(party) === "cash") return side === "sender" ? "cashIn" : "cashOut";
+  return side === "sender" ? "debit" : "creditEntry";
+}
+
+function ledgerAccount(party: HawalaParty) {
+  return hawalaSettlement(party) === "ledger" ? party.relationship_id : undefined;
+}
+
+export function hawalaMethod(row: HawalaInput) {
+  const sender = hawalaSettlement(row.sender);
+  return sender === hawalaSettlement(row.recipient) ? sender : "mixed";
+}
+
+export function hawalaCashSides(row: HawalaInput & { cancelled?: boolean }) {
+  return {
+    cash_in: !row.cancelled && hawalaSettlement(row.sender) === "cash" ? 1 : 0,
+    cash_out: !row.cancelled && hawalaSettlement(row.recipient) === "cash" ? 1 : 0,
+  };
+}
+
 export type HawalaInput = {
   id: string;
   number: string;
@@ -58,12 +91,20 @@ function party(value: HawalaParty): HawalaParty {
   const father = value.father_name === undefined ? "" : clean(value.father_name, 100, true);
   const phone = toAsciiDigits(clean(value.phone, 32, true));
   const id = value.relationship_id;
-  if (!/^[0-9 +().-]*$/.test(phone) || (id !== undefined && !transactionUUID.test(id))) invalid();
+  const { settlement } = value;
+  if (
+    !/^[0-9 +().-]*$/.test(phone) ||
+    (id !== undefined && (typeof id !== "string" || !transactionUUID.test(id))) ||
+    (settlement !== undefined && settlement !== "cash" && settlement !== "ledger") ||
+    (settlement === "ledger" && !id)
+  )
+    invalid();
   return {
     name,
     ...(father ? { father_name: father } : {}),
     phone,
     ...(id ? { relationship_id: id } : {}),
+    ...(settlement ? { settlement } : {}),
   };
 }
 
@@ -112,6 +153,16 @@ export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): Hawa
 
 export function hawalaInputOf(row: HawalaInput): HawalaInput {
   return makeHawala({ ...row, amount: String(fromMinorUnits(row.amount_minor)) }, [row.currency]);
+}
+
+export function sameHawalaInput(a: HawalaInput, b: HawalaInput) {
+  function canonical(row: HawalaInput) {
+    const input = hawalaInputOf(row);
+    input.sender.settlement = hawalaSettlement(input.sender);
+    input.recipient.settlement = hawalaSettlement(input.recipient);
+    return JSON.stringify(input);
+  }
+  return canonical(a) === canonical(b);
 }
 
 export function hawalaRecord(value: unknown): HawalaRecord {
@@ -205,9 +256,9 @@ export function hawalaPayloads(
   uuid: () => string,
   recordedAt: number,
 ): HawalaPosting[] {
-  const pair = input.sender.relationship_id && input.recipient.relationship_id;
+  const pair = ledgerAccount(input.sender) && ledgerAccount(input.recipient);
   return (["sender", "recipient"] as const).flatMap((side): HawalaPosting[] => {
-    const relationship_id = input[side].relationship_id;
+    const relationship_id = ledgerAccount(input[side]);
     if (!relationship_id) return [];
     return [
       {
@@ -238,7 +289,7 @@ export function hawalaDeltas(previous: HawalaRecord | null, next: HawalaInput | 
   function apply(input: HawalaInput, factor: number) {
     const { currency, amount_minor } = input;
     for (const side of ["sender", "recipient"] as const) {
-      const relationship_id = input[side].relationship_id;
+      const relationship_id = ledgerAccount(input[side]);
       if (!relationship_id) continue;
       const key = relationship_id + ":" + currency;
       const delta = changes.get(key) ?? { relationship_id, currency, amount_minor: 0 };
@@ -256,8 +307,9 @@ export function hawalaCashDeltas(previous: HawalaRecord | null, next: HawalaInpu
   function apply(input: HawalaInput, factor: number) {
     const { currency, amount_minor } = input;
     const change = changes.get(currency) ?? { currency, cash_in: 0, cash_out: 0 };
-    if (!input.sender.relationship_id) change.cash_in += factor * amount_minor;
-    if (!input.recipient.relationship_id) change.cash_out += factor * amount_minor;
+    const { cash_in, cash_out } = hawalaCashSides(input);
+    change.cash_in += cash_in * factor * amount_minor;
+    change.cash_out += cash_out * factor * amount_minor;
     changes.set(currency, change);
   }
   if (previous && !previous.cancelled) apply(previous, -1);
@@ -273,8 +325,7 @@ export function hawalaChangePayloads(
   recordedAt: number,
 ): HawalaPosting[] {
   const cancel = change.action === "cancel";
-  const unchanged =
-    JSON.stringify(hawalaInputOf(previous)) === JSON.stringify(hawalaInputOf(input));
+  const unchanged = sameHawalaInput(previous, input);
   if (
     previous.cancelled ||
     previous.id !== input.id ||

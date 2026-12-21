@@ -116,7 +116,7 @@ const client = compileUI(
   },
   {
     fetch: async (url: string, init: RequestInit) => {
-      assert.equal((init.headers as Record<string, string>)["X-Kaata-Hawala"], "2");
+      assert.equal((init.headers as Record<string, string>)["X-Kaata-Hawala"], "3");
       const body = init.body as string | undefined;
       requests.push({ url, body });
       return { ok: status === 200, status, json: async () => respond(body) };
@@ -179,6 +179,30 @@ async function protocol() {
     await assert.rejects(client.submitHawala(pending), { code: "duplicate" });
     status = 200;
   }
+  const paid = {
+    ...both,
+    sender: { ...both.sender, settlement: "cash" as const },
+    recipient: { ...both.recipient, settlement: "cash" as const },
+  };
+  creditChecks.length = 0;
+  const paidReview = await client.reviewHawala(session, vault, paid);
+  assert.equal(paidReview.parties.length, 2);
+  assert.equal(paidReview.deltas.length, 0);
+  accounts[0].balances.AFN++;
+  const payment = await client.prepareHawala(session, vault, paidReview);
+  accounts[0].balances.AFN--;
+  assert.equal(payment.ids.length, 0);
+  assert.deepEqual(JSON.parse(payment.body).hawala, paid);
+  assert.equal(creditChecks.length, 0);
+  respond = () => ({ hawala: { ...both, revision: 2 } });
+  await assert.rejects(client.submitHawala(payment), { code: "storage" });
+  const mixed = { ...paid, recipient: { ...paid.recipient, settlement: "ledger" as const } };
+  const mixedReview = await client.reviewHawala(session, vault, mixed);
+  assert.deepEqual(creditChecks, [[accounts[1].id, "payment", 28030, vault, "AFN"]]);
+  const mixedBody = JSON.parse((await client.prepareHawala(session, vault, mixedReview)).body);
+  assert.equal(mixedBody.events.length, 1);
+  assert.equal(mixedBody.events[0].relationship_id, both.recipient.relationship_id);
+  assert.equal(mixedBody.events[0].payload.bill_balance, true);
   const review = await client.reviewHawala(session, vault, both);
   await assert.rejects(
     client.reviewHawala(session, vault, { ...both, sender: { ...both.sender, name: "Changed" } }),
@@ -402,10 +426,27 @@ async function editor(lang: keyof typeof hawalaCopy) {
   const button = (label: string) => get("Button", label);
   const father = (side: "sender" | "recipient") =>
     nodes(hooks.tree).find((n) => n.props.testID === "hawala-" + side + "-father")!.props;
-  const pickSender = (index: number) => {
-    button(c.account).onPress();
+  const method = (side: "sender" | "recipient", key: "cash" | "ledger") =>
+    nodes(hooks.tree).find((n) => n.props.testID === "hawala-" + side + "-" + key)!.props;
+  const chooseMethod = (side: "sender" | "recipient", key: "cash" | "ledger") => {
+    const toggle = method(side, key);
+    assert.equal(toggle.disabled, false);
+    toggle.onPress();
     render();
-    get("List").renderItem({ item: accounts[index] }).props.onPress();
+    assert.ok(method(side, key).accessibilityState.checked);
+  };
+  const pickAccount = (side: "sender" | "recipient", index: number) => {
+    const choose = nodes(hooks.tree).find(
+      (n) =>
+        n.type === "Button" &&
+        [c.choose, c.changeAccount].includes(n.props.label) &&
+        n.props.accessibilityLabel === c[side] + " · " + n.props.label,
+    )!;
+    choose.props.onPress();
+    render();
+    const list = get("List");
+    assert.ok(list.data.includes(accounts[index]));
+    list.renderItem({ item: accounts[index] }).props.onPress();
     render();
   };
   const change = (label: string, value: string) => {
@@ -416,6 +457,10 @@ async function editor(lang: keyof typeof hawalaCopy) {
   await settleUI();
   render();
   assert.equal(get("Field", c.number).value, "1");
+  for (const side of ["sender", "recipient"] as const) {
+    assert.ok(method(side, "cash").accessibilityState.checked);
+    assert.ok(method(side, "ledger").disabled, "Ledger needs a linked account");
+  }
   button(c.sent).onPress();
   render();
   assert.equal(get("Field", c.number).value, "2108");
@@ -438,29 +483,76 @@ async function editor(lang: keyof typeof hawalaCopy) {
   render();
   father("sender").onChangeText("Old cash party");
   render();
-  pickSender(1);
+  pickAccount("sender", 1);
   assert.equal(father("sender").value, "");
+  assert.ok(method("sender", "cash").accessibilityState.checked);
+  chooseMethod("sender", "ledger");
   father("sender").onChangeText("Old account");
   render();
-  pickSender(0);
+  pickAccount("sender", 0);
+  assert.ok(method("sender", "cash").accessibilityState.checked, "A new identity starts on cash");
   assert.equal(father("sender").value, "");
+  button(c.clearAccount).onPress();
+  render();
+  assert.equal(get("Field", c.name).value, accounts[0].name);
+  assert.ok(method("sender", "ledger").disabled);
+  pickAccount("sender", 0);
   father("sender").onChangeText("احمدخان");
   render();
-  pickSender(0);
+  chooseMethod("sender", "ledger");
+  pickAccount("sender", 0);
   assert.equal(father("sender").value, "احمدخان");
+  assert.ok(
+    method("sender", "ledger").accessibilityState.checked,
+    "Re-selecting the same account keeps settlement",
+  );
+  chooseMethod("sender", "cash");
   change(c.name, "قمرالله");
+  pickAccount("recipient", 1);
   father("recipient").onChangeText("نورمحمد");
   render();
+  recipientPhone().onChangeText("123");
+  render();
+  chooseMethod("recipient", "ledger");
+  chooseMethod("recipient", "cash");
+  assert.equal(recipientPhone().value, "123");
+  assert.equal(father("recipient").value, "نورمحمد");
+  recipientPhone().onChangeText("");
+  render();
   requests.length = 0;
+  await button(c.review).onPress();
+  render();
+  const cashReview = nodes(hooks.tree).find((n) => n.props.input)!;
+  assert.equal(cashReview.props.input.sender.relationship_id, accounts[0].relationshipId);
+  assert.equal(cashReview.props.input.recipient.relationship_id, accounts[1].relationshipId);
+  assert.equal(cashReview.props.review.deltas.length, 0);
+  const cashLines = nodes(cashReview.type(cashReview.props)).filter((n) => n.type === "Text");
+  assert.equal(cashLines.filter((n) => n.props.children === c.cashHint).length, 2);
+  for (const cashLabel of [c.cashIn, c.cashOut]) {
+    assert.ok(cashLines.some((n) => n.props.children?.includes(cashLabel)));
+  }
+  assert.ok(
+    !cashLines.some(
+      (n) => n.props.children?.includes(c.debit) || n.props.children?.includes(c.creditEntry),
+    ),
+  );
+  button(c.back).onPress();
+  render();
+  chooseMethod("sender", "ledger");
   await button(c.review).onPress();
   render();
   assert.equal(requests.length, 0);
   const preview = nodes(hooks.tree).find((n) => n.props.input)?.props.input;
   assert.equal(preview.sender.relationship_id, accounts[0].relationshipId);
+  assert.equal(preview.sender.settlement, "ledger");
+  assert.equal(preview.recipient.relationship_id, accounts[1].relationshipId);
+  assert.equal(preview.recipient.settlement, "cash");
   assert.equal(preview.sender.father_name, "احمدخان");
   assert.equal(preview.recipient.father_name, "نورمحمد");
   const panel = nodes(hooks.tree).find((n) => n.props.input)!;
   const detail = nodes(panel.type(panel.props));
+  assert.equal(detail.filter((n) => n.props.children === c.cashHint).length, 1);
+  assert.ok(detail.some((n) => n.type === "Text" && n.props.children?.includes(c.debit)));
   for (const fatherName of ["احمدخان", "نورمحمد"]) {
     assert.ok(detail.some((n) => n.type === "Text" && n.props.children?.includes(fatherName)));
     assert.ok(!hawalaReceipt(preview).includes(fatherName));
@@ -475,6 +567,8 @@ async function editor(lang: keyof typeof hawalaCopy) {
   assert.equal(requests.length, 1);
   const request = JSON.parse(requests[0].body!);
   assert.equal(request.hawala.recipient.father_name, "نورمحمد");
+  assert.equal(request.events.length, 1, "Only the sender elected ledger settlement");
+  assert.equal(request.events[0].relationship_id, accounts[0].relationshipId);
   assert.doesNotMatch(JSON.stringify(request.events), /father_name|احمدخان|نورمحمد/);
   respond = (body) => {
     const { hawala, events } = JSON.parse(body!);
@@ -522,7 +616,8 @@ async function editor(lang: keyof typeof hawalaCopy) {
     "A missing recipient must never silently target the sender",
   );
   assert.equal(phones("+93700123456", "0700123456").length, 2, "Hide duplicate destinations");
-  props.initial = saved;
+  // The same ledger posting from a pre-settlement release has no method.
+  props.initial = { ...saved, sender: { ...saved.sender, settlement: undefined } };
   props.canCancel = props.canEdit = false;
   render();
   const labels = () =>
@@ -540,6 +635,8 @@ async function editor(lang: keyof typeof hawalaCopy) {
     render();
   };
   await beginEdit();
+  assert.ok(method("sender", "ledger").accessibilityState.checked);
+  assert.ok(method("recipient", "cash").accessibilityState.checked);
   assert.equal(get("Field", c.number).value, saved.number);
   assert.equal(get("Field", c.amount).value, "28030");
   assert.equal(father("recipient").value, "نورمحمد");
@@ -547,6 +644,21 @@ async function editor(lang: keyof typeof hawalaCopy) {
   render();
   assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.reasonRequired));
   change(c.reason, "Different amount");
+  chooseMethod("sender", "cash");
+  await button(c.review).onPress();
+  render();
+  const settlementChange = nodes(hooks.tree).find((n) => n.props.review?.correction)!;
+  assert.deepEqual(
+    settlementChange.props.review.deltas.map((d: any) => d.amount_minor),
+    [-2803000],
+  );
+  assert.equal(
+    settlementChange.props.review.input.sender.relationship_id,
+    accounts[0].relationshipId,
+  );
+  button(c.back).onPress();
+  render();
+  chooseMethod("sender", "ledger");
   await button(c.review).onPress();
   render();
   assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.noChanges));
@@ -803,6 +915,45 @@ async function journal(linked = false) {
   assert.equal(nodes(cancelledRow).filter((n) => n.type === "Pressable").length, 1);
   await action(c.whatsappTo)();
   assert.equal(links.length, 7, "A superseded row cannot share a cancelled hawala");
+  search.onChangeText("");
+  respond = () => ({
+    records: [
+      { ...both, id: randomUUID(), number: "2108", revision: 3 },
+      {
+        ...both,
+        id: randomUUID(),
+        number: "2109",
+        revision: 4,
+        recipient: { ...both.recipient, settlement: "cash" },
+      },
+    ],
+    has_more: false,
+  });
+  await refreshed.onRefresh();
+  render();
+  const visibleList = () => nodes(hooks.tree).find((n) => n.type === "List")!.props;
+  const selectMethod = (key: string) => {
+    const header = visibleList().ListHeaderComponent;
+    nodes(header)
+      .find((n) => n.props.icon === "options-outline")!
+      .props.onPress();
+    render();
+    const sheet = nodes(hooks.tree).find((n) => n.type === "Options" && n.props.visible)!;
+    assert.equal(sheet.props.title, c.settlement);
+    sheet.props.onSelect(key);
+    render();
+    return visibleList().data.map((r: HawalaRecord) => r.number);
+  };
+  assert.deepEqual(selectMethod("cash"), ["2107"]);
+  assert.deepEqual(selectMethod("ledger"), ["2108"]);
+  assert.deepEqual(selectMethod("mixed"), ["2109"]);
+  const mixed = visibleList().renderItem({ item: visibleList().data[0] });
+  assert.ok(
+    nodes(mixed).some(
+      (n) => n.type === "Text" && n.props.children?.includes(c.ledger + " ← " + c.cash),
+    ),
+  );
+  assert.equal(selectMethod("all").length, 3);
   hooks.unmount();
 }
 

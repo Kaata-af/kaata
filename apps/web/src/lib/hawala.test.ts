@@ -11,14 +11,17 @@ import {
   hawalaNumberTaken,
   hawalaLink,
   hawalaMessage,
+  hawalaMethod,
   hawalaNativeLink,
   hawalaPayloads,
   hawalaReceipt,
   hawalaRecord,
   hawalaRoute,
+  hawalaSettlement,
   hawalaTotals,
   hawalaWhatsAppPhone,
   makeHawala,
+  sameHawalaInput,
   type HawalaDraft,
 } from "./mobile-domain";
 
@@ -175,6 +178,100 @@ test("cash never creates a customer balance and each account has a single correc
     assert.equal(p.note, "حواله #2107");
   }
   assert.throws(() => makeHawala({ ...draft, sender, recipient: sender }, ["AFN"]));
+});
+
+test("settlement on each saved contact controls both books, including every method change", () => {
+  const uuid = () => crypto.randomUUID();
+  const sender = { ...draft.sender, relationship_id: uuid() };
+  const recipient = { ...draft.recipient, relationship_id: uuid() };
+  const methods = ["cash", "ledger"] as const;
+  const cases = methods.flatMap((s) =>
+    methods.map((r) => {
+      const row = makeHawala(
+        {
+          ...draft,
+          sender: { ...sender, settlement: s },
+          recipient: { ...recipient, settlement: r },
+        },
+        ["AFN"],
+      );
+      assert.equal(hawalaMethod(row), s === r ? s : "mixed");
+      assert.deepEqual(hawalaInputOf(hawalaRecord({ ...row, revision: 1 })), row);
+      assert.equal(hawalaMessage(row), hawalaMessage(input));
+      assert.equal(hawalaReceipt(row), hawalaReceipt(input));
+      return {
+        row,
+        balances: [s === "ledger" ? 2803000 : 0, r === "ledger" ? -2803000 : 0],
+        cash: [s === "cash" ? 2803000 : 0, r === "cash" ? 2803000 : 0],
+      };
+    }),
+  );
+  const ids: string[] = [sender.relationship_id, recipient.relationship_id];
+  const amount = (p: { type: string; amount_afn: number }) =>
+    p.type === "debt" ? p.amount_afn : -p.amount_afn;
+  for (const start of cases) {
+    const previous = { ...start.row, revision: 1 };
+    const initial = hawalaPayloads(start.row, uuid, Date.now());
+    assert.deepEqual(
+      initial.map((p) => [p.relationship_id, amount(p)]),
+      start.balances.flatMap((n, i) => (n ? [[ids[i], n / 100]] : [])),
+    );
+    for (const p of initial) {
+      assert.equal(p.transfer_id, initial.length === 2 ? start.row.id : undefined);
+      assert.equal(p.bill_balance, initial.length === 1 ? true : undefined);
+    }
+    for (const next of [...cases, null]) {
+      if (next === start) continue;
+      const postings = hawalaChangePayloads(
+        previous,
+        next?.row ?? start.row,
+        {
+          id: uuid(),
+          action: next ? "edit" : "cancel",
+          expected_revision: 1,
+          reason: "Payment method",
+        },
+        uuid,
+        Date.now(),
+      );
+      const tally = [...start.balances];
+      for (const p of postings) {
+        assert.ok(ids.includes(p.relationship_id));
+        assert.equal(p.bill_balance, true);
+        assert.equal(p.hawala_change_count, postings.length);
+        tally[ids.indexOf(p.relationship_id)] += amount(p) * 100;
+      }
+      assert.deepEqual(tally, next?.balances ?? [0, 0]);
+      const [drawer] = hawalaCashDeltas(previous, next?.row ?? null);
+      assert.deepEqual(
+        [start.cash[0] + (drawer?.cash_in ?? 0), start.cash[1] + (drawer?.cash_out ?? 0)],
+        next?.cash ?? [0, 0],
+      );
+    }
+  }
+});
+
+test("old slips preserve implicit settlement and invalid methods never post", () => {
+  const sender = { ...input.sender, relationship_id: crypto.randomUUID() };
+  const legacy = { ...input, sender };
+  assert.equal(hawalaSettlement(legacy.sender), "ledger");
+  assert.equal(hawalaSettlement(legacy.recipient), "cash");
+  const explicit = makeHawala(
+    {
+      ...draft,
+      sender: { ...sender, settlement: "ledger" },
+      recipient: { ...draft.recipient, settlement: "cash" },
+    },
+    ["AFN"],
+  );
+  assert.ok(sameHawalaInput(legacy, explicit));
+  assert.ok(!sameHawalaInput(legacy, { ...legacy, sender: { ...sender, settlement: "cash" } }));
+  assert.throws(() =>
+    makeHawala({ ...draft, sender: { ...draft.sender, settlement: "ledger" } }, ["AFN"]),
+  );
+  for (const settlement of ["", null, 3, "bank", "Cash"]) {
+    assert.throws(() => hawalaRecord({ ...record, sender: { ...sender, settlement } }));
+  }
 });
 
 test("amount corrections post the difference and cancellation reverses only the latest version", () => {

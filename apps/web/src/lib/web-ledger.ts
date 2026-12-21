@@ -42,11 +42,13 @@ import {
 } from "./web-visibility";
 import {
   type BillLanguage,
+  HAWALA_JOURNAL_VERSION,
   hawalaChangePayloads,
   hawalaHistoryRecord,
-  hawalaInputOf,
   hawalaPayloads,
   hawalaRecord,
+  hawalaSettlement,
+  sameHawalaInput,
   type HawalaChange,
   type HawalaHistoryRecord,
   type HawalaInput,
@@ -524,6 +526,8 @@ async function signDrafts(
   return events;
 }
 
+const journalHeaders = { ...WEB_SYNC_HEADERS, "X-Kaata-Hawala": HAWALA_JOURNAL_VERSION };
+
 async function pushEvents(
   session: WebSession,
   vaultID: string,
@@ -546,7 +550,7 @@ async function pushEvents(
         : "/v1/sync/push";
   const result = await webRequest<PushResult>(route, {
     method: "POST",
-    headers: WEB_SYNC_HEADERS,
+    headers: hawala ? journalHeaders : WEB_SYNC_HEADERS,
     body: JSON.stringify({
       vault_id: vaultID,
       device_id: session.install_id,
@@ -583,7 +587,7 @@ async function pushEvents(
     if (
       confirmed.revision <= (change?.expected_revision ?? 0) ||
       !!confirmed.cancelled !== (change?.action === "cancel") ||
-      canonicalWebJSON(hawalaInputOf(confirmed)) !== canonicalWebJSON(hawala)
+      !sameHawalaInput(confirmed, hawala)
     )
       throw new WebLedgerError("Hawala confirmation missing.", "pending_write");
     return confirmed;
@@ -1444,7 +1448,7 @@ export async function readWebHawalas(vaultID: string, after: number, signal: Abo
   for (;;) {
     const page = await webRequest<{ records: unknown[]; has_more: boolean }>(
       `/v1/vaults/${encodeURIComponent(vaultID)}/hawalas?after=${after}`,
-      { signal, headers: WEB_SYNC_HEADERS },
+      { signal, headers: journalHeaders },
     );
     assertSession(session);
     if (
@@ -1471,7 +1475,7 @@ export async function readWebHawalaHistory(
   const session = currentSession();
   const response = await webRequest<{ records: unknown[] }>(
     `/v1/vaults/${encodeURIComponent(vaultID)}/hawalas/${encodeURIComponent(id)}/history`,
-    { signal, headers: WEB_SYNC_HEADERS },
+    { signal, headers: journalHeaders },
   );
   assertSession(session);
   if (!Array.isArray(response.records) || !response.records.length)
@@ -1533,8 +1537,7 @@ function saveHawala(
           previous.revision !== change.expected_revision ||
           !change.reason.trim() ||
           Array.from(change.reason).length > 240 ||
-          (change.action === "cancel") !==
-            (canonicalWebJSON(hawalaInputOf(previous)) === canonicalWebJSON(input))
+          (change.action === "cancel") !== sameHawalaInput(previous, input)
         )
           throw stale();
       }
@@ -1543,7 +1546,9 @@ function saveHawala(
       // Recheck both sides of the review before signing the net postings.
       const records =
         correction && change?.action !== "cancel" ? [correction.previous, input] : [input];
-      const posted = records.some((r) => r.sender.relationship_id || r.recipient.relationship_id);
+      const posted = records.some((r) =>
+        [r.sender, r.recipient].some((p) => hawalaSettlement(p) === "ledger"),
+      );
       const before = posted && balanceMap(ledger.entries, ledger.people);
       const current = posted && balanceMap(fresh.entries, fresh.people);
       for (const row of records) {
@@ -1561,6 +1566,10 @@ function saveHawala(
             previous.phone_e164 !== account.phone_e164
           )
             throw stale();
+          users.add(account.user_id);
+          // A cash contact still has to match the reviewed identity. Their
+          // credit balance and settlement clock have no bearing on cash.
+          if (hawalaSettlement(party) === "cash") continue;
           if (
             before &&
             current &&
@@ -1568,7 +1577,6 @@ function saveHawala(
               (current.get(party.relationship_id)?.get(row.currency) ?? 0n)
           )
             throw stale();
-          users.add(account.user_id);
           recordedAt = Math.max(recordedAt, (account.settled_through?.[row.currency] ?? 0) + 1);
           for (const tab of account.shared?.tabs ?? [])
             recordedAt = Math.max(

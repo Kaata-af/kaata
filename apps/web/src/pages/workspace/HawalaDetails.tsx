@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
   hawalaCopy,
+  hawalaEffect,
   hawalaRecord,
+  hawalaSettlement,
   transferCopy,
   type HawalaInput,
   type HawalaHistoryRecord,
@@ -32,13 +34,14 @@ export function HawalaSummary({ row, cancelled }: { row: HawalaInput; cancelled?
       </div>
       {(["sender", "recipient"] as const).map((side) => {
         const party = row[side];
-        const id = party.relationship_id;
-        const effect =
-          side === "sender" ? (id ? t.debit : t.cashIn) : id ? t.creditEntry : t.cashOut;
+        const method = hawalaSettlement(party);
+        const effect = t[hawalaEffect(side, party)];
         return (
           <div className="hawala-summary-party" key={side}>
             <span>
-              <small>{t[side]}</small>
+              <small>
+                {t[side]} · {party.relationship_id ? t.savedAccount : t.walkIn}
+              </small>
               <bdi>{party.name}</bdi>
               {party.father_name && (
                 <small className="hawala-contact-private">
@@ -52,7 +55,7 @@ export function HawalaSummary({ row, cancelled }: { row: HawalaInput; cancelled?
               )}
             </span>
             <span>
-              <small>{id ? t.account : t.cash}</small>
+              <small>{t[method]}</small>
               {!cancelled && effect}
             </span>
           </div>
@@ -82,7 +85,15 @@ export function HawalaImpacts({ review }: { review: HawalaReview }) {
       {!!accounts.length && <strong>{t.accountChanges}</strong>}
       {accounts.map(({ relationship_id, name, currency, before, after }) => (
         <div key={relationship_id + currency}>
-          <bdi>{name}</bdi>
+          <span>
+            <bdi>{name}</bdi>
+            <small>
+              {after > before ? t.debitChange : t.creditChange}{" "}
+              <bdi dir="ltr">
+                {money(after - before)} {currency}
+              </bdi>
+            </small>
+          </span>
           <span>
             <small>{t.previous}</small>
             {balance(before, currency)}

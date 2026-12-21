@@ -21,7 +21,7 @@ import {
 } from "./cash-book-model";
 import { sameCountBasis } from "./cash-count";
 import { getEnabledCurrencies } from "./currency";
-import type { HawalaRecord } from "./hawala-model";
+import { hawalaCashSides, type HawalaRecord } from "./hawala-model";
 import { effectiveEntryCurrencySql } from "./currency-scope";
 import { listLedgerCurrencies } from "./db";
 import { getAppMetaInTx, setAppMetaInTx, type SQLiteTx } from "./db-tx";
@@ -128,6 +128,7 @@ export function receiveHawalaCash(session: SessionSnapshot, vault: string, rows:
   return withBookStore(session, vault, "sync", async (db, caps) => {
     if (!caps.canAccessTransactions) throw denied();
     for (const row of rows) {
+      const { cash_in, cash_out } = hawalaCashSides(row);
       await db.runAsync(
         `INSERT INTO book_hawala_cash
         (vault_id,id,revision,number,currency,amount_minor,occurred_at_ms,cash_in,cash_out)
@@ -143,8 +144,8 @@ export function receiveHawalaCash(session: SessionSnapshot, vault: string, rows:
         row.currency,
         row.amount_minor,
         row.occurred_at_ms,
-        row.cancelled || row.sender.relationship_id ? 0 : 1,
-        row.cancelled || row.recipient.relationship_id ? 0 : 1,
+        cash_in,
+        cash_out,
       );
     }
   });

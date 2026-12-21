@@ -20,15 +20,28 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 
 This release deliberately excludes reminders, contact import, shared-account financial actions/history, member administration, combined credit-alert rule configuration, settlement actions and offline browser editing. People ever linked to a mutual tab are clearly labeled and their incomplete local balances are excluded from totals; their internal team notes and credit settings remain available. Use the phone app for the excluded features. Archived kaatas are view-only for their owner; archived people are hidden. Settled chapters remain visible and immutable.
 
-## Hawala corrections and mobile upgrades
+## Hawala settlement and corrections
 
 Open **Hawala** or follow **Open hawala** from a linked tally. People with access to transactions can read the journal and its history. Changes require permission to create entries, plus permission to edit or delete entries for corrections or cancellations respectively.
+
+Choose the sender and recipient separately. A walk-in pays or receives cash. A saved private customer can use **Cash** or **Ledger**. Selecting a new account starts on Cash. Changing the method keeps the contact details. Check the preview before saving.
+
+| Sender | Recipient | Daybook (روزنامچه) | Kaata balances |
+| --- | --- | --- | --- |
+| Cash | Cash | One receipt and one payout, zero net change | Unchanged |
+| Cash | Ledger | Cash received | Credit the recipient |
+| Ledger | Cash | Cash paid out | Debit the sender |
+| Ledger | Ledger | No cash movement | Debit the sender and credit the recipient |
+
+For example, if the sender pays 28,030 AFN in cash and the recipient uses their ledger, the drawer gains 28,030 AFN. Changing the sender to Ledger removes that receipt and debits the sender by 28,030 AFN. The recipient keeps their existing credit. A cancellation then reverses both balances. Hawala cash is separate from income and expenses.
+
+Earlier slips keep their recorded treatment. A missing settlement method means Ledger for a saved account and Cash for a walk-in. Old browser tabs that encounter a cash payment linked to a saved customer prompt for a refresh. This applies only to the journal request on that client. Older phones can continue syncing their tallies.
 
 Each change needs a reason. Review the account balances and cash movements before confirming. A correction posts the difference for each affected account and currency. Cancellation is final and reverses the latest amounts. The original entries and all revisions stay available. Old slip numbers remain searchable and reserved in their original direction. **Daybook → Hawala cash** shows the current cash movements by date and currency. Changing a record in Kaata does not move money or recall a message already sent.
 
 Web users can record, correct and cancel hawalas while older phones are signed in or offline. Older phones keep syncing the ledger and can see the signed account postings. Use the web journal for history, corrections and hawala cash movements until the phone has the journal. Only the client opening or writing the journal or requesting recovery metadata needs journal support.
 
-On Android builds 107 and 111, standalone postings use the existing signed `bill_balance` lock. Two-account creations already have the transfer lock. This keeps the rows read-only and out of manual cash classification. The server and updated apps use `hawala_id` to identify the source and exclude these rows from sales. A historical posting signed before this compatibility change may still look editable on an old phone. The server rejects independent mutations to all linked entries.
+On Android builds 107 and 111, standalone postings use the existing signed `bill_balance` lock. Hawalas with two ledger sides already have the transfer lock on creation. This keeps the rows read-only and out of manual cash classification. The server and updated apps use `hawala_id` to identify the source and exclude these rows from sales. A historical posting signed before this compatibility change may still look editable on an old phone. The server rejects independent mutations to all linked entries.
 
 Mobile migration 066 restores protected tallies from acknowledged creations. The next compatible pull also repairs older snapshot-only links. If a local change was rejected, check the journal and enter any intended correction there. Keep local app data intact when upgrading.
 

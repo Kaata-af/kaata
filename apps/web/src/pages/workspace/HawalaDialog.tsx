@@ -4,14 +4,17 @@ import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import {
   hawalaCopy,
+  hawalaEffect,
   hawalaInputOf,
   hawalaMessage,
   hawalaNumber,
   hawalaNumberTaken,
+  hawalaSettlement,
   hawalaWhatsAppPhone,
   isMetal,
   makeHawala,
   normalizeHawalaText,
+  sameHawalaInput,
   transferCopy,
   type HawalaChange,
   type HawalaInput,
@@ -65,7 +68,7 @@ const formCopy = {
 // fathers or phone numbers, so keep those choices distinct.
 export function recentCashContacts(rows: readonly HawalaRecord[], query: string) {
   const needle = normalizeHawalaText(query);
-  const contacts: Omit<HawalaParty, "relationship_id">[] = [];
+  const contacts: Pick<HawalaParty, "name" | "father_name" | "phone">[] = [];
   if (!needle) return contacts;
   const seen = new Set<string>();
   for (const row of rows) {
@@ -88,17 +91,37 @@ export function recentCashContacts(rows: readonly HawalaRecord[], query: string)
   return contacts;
 }
 
-function Party({
+// Opening a picker leaves the existing draft intact. Selecting a different
+// customer never copies a prior person's private details or balance choice.
+export function chooseHawalaAccount(party: HawalaParty, account: WebPerson | null): HawalaParty {
+  if (!account) {
+    const { name, phone, father_name } = party;
+    return { name, phone, ...(father_name ? { father_name } : {}), settlement: "cash" };
+  }
+  if (party.relationship_id === account.relationship_id) return { ...party, name: account.name };
+  return {
+    name: account.name,
+    phone: account.phone_e164 ?? "",
+    relationship_id: account.relationship_id,
+    settlement: "cash",
+  };
+}
+
+export function HawalaPartyFields({
   side,
   party,
   accounts,
   rows,
+  choosing,
+  setChoosing,
   onChange,
 }: {
   side: Side;
   party: HawalaParty;
   accounts: WebPerson[];
   rows: HawalaRecord[];
+  choosing: boolean;
+  setChoosing: (open: boolean) => void;
   onChange: (party: HawalaParty) => void;
 }) {
   const { lang } = useI18n();
@@ -106,47 +129,49 @@ function Party({
   const [query, setQuery] = useState("");
   const nameInput = useRef<HTMLInputElement>(null);
   const [suggesting, setSuggesting] = useState(false);
-  const cash = party.relationship_id === undefined;
+  const linked = !!party.relationship_id;
+  const settlement = hawalaSettlement(party);
   const phoneHint =
     (side === "recipient" || party.phone.trim()) && !hawalaWhatsAppPhone(party.phone);
   const contacts = useMemo(
-    () => (cash && suggesting ? recentCashContacts(rows, party.name) : []),
-    [rows, cash, suggesting, party.name],
+    () => (!linked && !choosing && suggesting ? recentCashContacts(rows, party.name) : []),
+    [rows, linked, choosing, suggesting, party.name],
   );
   const matches = useMemo(
-    () =>
-      !cash && !party.relationship_id
-        ? peopleInView(accounts, new Map(), query, "all", lang).slice(0, 40)
-        : [],
-    [accounts, query, cash, party.relationship_id, lang],
+    () => (choosing ? peopleInView(accounts, new Map(), query, "all", lang).slice(0, 40) : []),
+    [accounts, query, choosing, lang],
   );
+  function pickAccount() {
+    setSuggesting(false);
+    setQuery(linked ? "" : party.name);
+    setChoosing(true);
+  }
   return (
     <fieldset className="hawala-party">
       <legend>{t[side]}</legend>
       <div role="group" aria-label={t[side]} className="report-segments">
         <button
           type="button"
-          aria-pressed={cash}
+          aria-pressed={!linked && !choosing}
+          title={linked ? t.clearAccount : undefined}
           onClick={() => {
-            if (!cash) onChange({ name: "", phone: "" });
+            if (linked) onChange(chooseHawalaAccount(party, null));
+            setChoosing(false);
           }}
         >
-          {t.cash}
+          {t.walkIn}
         </button>
         <button
           type="button"
-          aria-pressed={!cash}
+          aria-pressed={linked || choosing}
           onClick={() => {
-            if (cash) {
-              setQuery(party.name);
-              onChange({ name: "", phone: "", relationship_id: "" });
-            }
+            if (!choosing) pickAccount();
           }}
         >
-          {t.account}
+          {t.savedAccount}
         </button>
       </div>
-      {cash ? (
+      {!linked && !choosing ? (
         <div
           className="hawala-contact"
           onBlur={(e) => {
@@ -186,7 +211,7 @@ function Party({
                   onClick={() => {
                     nameInput.current?.focus();
                     setSuggesting(false);
-                    onChange(contact);
+                    onChange({ ...contact, settlement: "cash" });
                   }}
                 >
                   <bdi>{contact.name}</bdi>
@@ -201,16 +226,15 @@ function Party({
             </div>
           )}
         </div>
-      ) : party.relationship_id ? (
+      ) : !choosing ? (
         <label>
-          {t.account}
+          {t.name}
           <button
             type="button"
             className="workspace-button hawala-selected"
-            onClick={() => {
-              setQuery("");
-              onChange({ name: "", phone: "", relationship_id: "" });
-            }}
+            onClick={pickAccount}
+            title={t.changeAccount}
+            aria-label={t.changeAccount + " · " + party.name}
           >
             <bdi>{party.name}</bdi>
             <Icon name="edit" />
@@ -234,13 +258,11 @@ function Party({
               <button
                 type="button"
                 key={p.relationship_id}
-                onClick={() =>
-                  onChange({
-                    name: p.name,
-                    phone: p.phone_e164 ?? "",
-                    relationship_id: p.relationship_id,
-                  })
-                }
+                aria-pressed={p.relationship_id === party.relationship_id}
+                onClick={() => {
+                  onChange(chooseHawalaAccount(party, p));
+                  setChoosing(false);
+                }}
               >
                 <bdi>{p.name}</bdi>
                 <bdi dir="ltr">{p.phone_e164}</bdi>
@@ -248,36 +270,70 @@ function Party({
             ))}
             {!matches.length && <small>{accounts.length ? t.noMatches : t.noAccounts}</small>}
           </div>
+          <button
+            type="button"
+            className="workspace-button hawala-pick-back"
+            onClick={() => setChoosing(false)}
+          >
+            {t.back}
+          </button>
         </div>
       )}
-      {(cash || party.relationship_id) && (
-        <div className="hawala-contact-details">
-          <label>
-            {t.fatherName}
-            <input
-              dir="auto"
-              autoComplete="off"
-              maxLength={100}
-              placeholder={t.optional}
-              value={party.father_name ?? ""}
-              onChange={(e) => onChange({ ...party, father_name: e.target.value })}
-            />
-          </label>
-          <label>
-            {t.phone}
-            <input
-              type="tel"
-              aria-describedby={phoneHint ? "hawala-phone-" + side : undefined}
-              dir="ltr"
-              autoComplete="off"
-              maxLength={32}
-              placeholder={t.optional}
-              value={party.phone}
-              onChange={(e) => onChange({ ...party, phone: e.target.value })}
-            />
-          </label>
-          {phoneHint && <small id={"hawala-phone-" + side}>{t.whatsappPhone}</small>}
-        </div>
+      {!choosing && (
+        <>
+          <div className="hawala-settlement">
+            <span>{t.settlement}</span>
+            <div
+              role="group"
+              aria-label={t[side] + " · " + t.settlement}
+              aria-describedby={"hawala-settlement-" + side}
+              className="report-segments"
+            >
+              {(["cash", "ledger"] as const).map((method) => (
+                <button
+                  type="button"
+                  key={method}
+                  aria-pressed={settlement === method}
+                  disabled={method === "ledger" && !linked}
+                  onClick={() => onChange({ ...party, settlement: method })}
+                >
+                  {t[method]}
+                </button>
+              ))}
+            </div>
+            <small id={"hawala-settlement-" + side} aria-live="polite">
+              {t[hawalaEffect(side, party)]} ·{" "}
+              {!linked ? t.chooseAccountFirst : settlement === "cash" ? t.cashHint : t.ledgerHint}
+            </small>
+          </div>
+          <div className="hawala-contact-details">
+            <label>
+              {t.fatherName}
+              <input
+                dir="auto"
+                autoComplete="off"
+                maxLength={100}
+                placeholder={t.optional}
+                value={party.father_name ?? ""}
+                onChange={(e) => onChange({ ...party, father_name: e.target.value })}
+              />
+            </label>
+            <label>
+              {t.phone}
+              <input
+                type="tel"
+                aria-describedby={phoneHint ? "hawala-phone-" + side : undefined}
+                dir="ltr"
+                autoComplete="off"
+                maxLength={32}
+                placeholder={t.optional}
+                value={party.phone}
+                onChange={(e) => onChange({ ...party, phone: e.target.value })}
+              />
+            </label>
+            {phoneHint && <small id={"hawala-phone-" + side}>{t.whatsappPhone}</small>}
+          </div>
+        </>
       )}
     </fieldset>
   );
@@ -313,9 +369,10 @@ export function HawalaDialog({
     destination: initialRoute?.destination ?? "",
     district: "",
     amount: "",
-    sender: { name: "", phone: "" },
-    recipient: { name: "", phone: "" },
+    sender: { name: "", phone: "", settlement: "cash" },
+    recipient: { name: "", phone: "", settlement: "cash" },
   }));
+  const [picker, setPicker] = useState<Side | null>(null);
   const [date, setDate] = useState(() => localDateValue(draft.occurred_at_ms));
   const [review, setReview] = useState<{
     input: HawalaInput;
@@ -350,6 +407,7 @@ export function HawalaDialog({
   const canCancel = writable && canActInWebBook(ledger, "entry.delete");
   const disabled =
     busy ||
+    picker !== null ||
     !canWrite ||
     stale ||
     !(correction ? (cancelling ? canCancel : canEdit) : writable) ||
@@ -429,11 +487,7 @@ export function HawalaDialog({
                 currencies,
               );
         if (hawalaNumberTaken(rows, input)) return setError(t.duplicate);
-        if (
-          previous &&
-          !cancelling &&
-          JSON.stringify(hawalaInputOf(previous)) === JSON.stringify(input)
-        )
+        if (previous && !cancelling && sameHawalaInput(previous, input))
           return setError(t.noChanges);
         const change: HawalaChange | undefined =
           correction && previous
@@ -521,7 +575,8 @@ export function HawalaDialog({
       aria-labelledby="hawala-title"
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) onClose();
+        if (picker) setPicker(null);
+        else if (!busy) onClose();
       }}
     >
       <form onSubmit={submit}>
@@ -694,12 +749,16 @@ export function HawalaDialog({
             </div>
             <div className="hawala-pair">
               {sides.map((side) => (
-                <Party
+                <HawalaPartyFields
                   key={side}
                   side={side}
                   party={draft[side]}
                   accounts={accounts}
                   rows={rows}
+                  choosing={picker === side}
+                  setChoosing={(open) =>
+                    setPicker((current) => (open ? side : current === side ? null : current))
+                  }
                   onChange={(party) => change({ [side]: party })}
                 />
               ))}
@@ -784,6 +843,7 @@ export function HawalaDialog({
                 className="workspace-button"
                 disabled={busy}
                 onClick={() => {
+                  if (picker) return setPicker(null);
                   if (!review && !correction) return onClose();
                   if (!review || stale) setCorrection(null);
                   setError("");
@@ -791,7 +851,7 @@ export function HawalaDialog({
                   setCredit("ok");
                 }}
               >
-                {review || correction ? t.back : t.cancel}
+                {review || correction || picker ? t.back : t.cancel}
               </button>
               <button type="submit" className="workspace-button primary" disabled={disabled}>
                 {review

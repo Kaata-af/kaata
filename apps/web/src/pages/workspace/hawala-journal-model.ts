@@ -3,6 +3,7 @@ import {
   filterHawalas,
   hawalaCashDeltas,
   hawalaCopy,
+  hawalaMethod,
   mergeHawalaHeads,
   normalizeHawalaText,
   hawalaTotals,
@@ -13,6 +14,7 @@ import { csvCell, localDateValue, money } from "./model";
 export type JournalFilters = {
   query: string;
   direction: "all" | HawalaRecord["direction"];
+  method: "all" | ReturnType<typeof hawalaMethod>;
   currency: string;
   period: "all" | "today" | "month" | "custom";
   from: string;
@@ -22,6 +24,7 @@ export type JournalFilters = {
 export const allHawalas: JournalFilters = {
   query: "",
   direction: "all",
+  method: "all",
   currency: "",
   period: "all",
   from: "",
@@ -60,12 +63,13 @@ export function journalView(
   selected: string,
   today: string,
 ) {
-  const { query, direction, currency, period, from, to, order } = filters;
+  const { query, direction, method, currency, period, from, to, order } = filters;
   const invalid = period === "custom" && (!from || !to || from > to);
   const groups = new Map<string, RouteGroup>();
   const visible: HawalaRecord[] = [];
   let count = 0;
   for (const row of invalid ? [] : filterHawalas(rows, query, "", direction)) {
+    if (method !== "all" && hawalaMethod(row) !== method) continue;
     if (currency && currency !== row.currency) continue;
     if (period !== "all") {
       const date = localDateValue(row.occurred_at_ms);
@@ -97,9 +101,7 @@ export function journalView(
 // Cash is derived from each active journal head. Keep it separate from
 // transaction income and expense, including both legs of a cash-to-cash trip.
 export function daybookHawalaCash(rows: HawalaRecord[], filters: JournalFilters, today: string) {
-  const active = rows.filter(
-    (r) => !r.cancelled && (!r.sender.relationship_id || !r.recipient.relationship_id),
-  );
+  const active = rows.filter((r) => !r.cancelled && hawalaMethod(r) !== "ledger");
   const { invalid, visible } = journalView(active, filters, "", today);
   const totals = new Map<string, { currency: string; cashIn: bigint; cashOut: bigint }>();
   const movements = visible.map((row) => {

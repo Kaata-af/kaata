@@ -24,10 +24,12 @@ import {
   filterHawalas,
   hawalaLink,
   hawalaMessage,
+  hawalaMethod,
   hawalaNativeLink,
   hawalaReceipt,
   hawalaRecord,
   hawalaRoute,
+  hawalaSettlement,
   hawalaTotals,
   hawalaWhatsAppPhone,
   mergeHawalaHeads,
@@ -120,7 +122,14 @@ function Journal({
   const [direction, setDirection] = useState<"all" | HawalaRecord["direction"]>("all");
   const [period, setPeriod] = useState<TransactionPeriod>("all");
   const [route, setRoute] = useState("");
-  const [choosing, setChoosing] = useState(false);
+  const [choosing, setChoosing] = useState<"route" | "method" | null>(null);
+  const [method, setMethod] = useState<"all" | ReturnType<typeof hawalaMethod>>("all");
+  const methodLabels = {
+    all: c.allMethods,
+    cash: c.cashOnly,
+    ledger: c.ledgerOnly,
+    mixed: c.mixed,
+  };
   const [selection, setSelection] = useState<string | null>(null);
   const editor =
     selection === "new" ? "new" : entries?.find((e) => e.id === (linkedId ?? selection));
@@ -176,12 +185,13 @@ function Journal({
 
   const routes = useMemo(() => [...new Set(entries?.map(hawalaRoute))].sort(), [entries]);
   const matches = useMemo(() => {
-    const filtered = filterHawalas(entries ?? [], query, route, direction);
+    const rows = filterHawalas(entries ?? [], query, route, direction);
+    const filtered = method === "all" ? rows : rows.filter((item) => hawalaMethod(item) === method);
     if (period === "all") return filtered;
     const range =
       typeof period === "object" ? period : datePresetRange(period, Date.now(), calendar);
     return filtered.filter((r) => r.occurred_at_ms >= range.start && r.occurred_at_ms < range.end);
-  }, [entries, query, route, direction, calendar, period]);
+  }, [entries, query, route, direction, calendar, period, method]);
   const totals = useMemo(() => hawalaTotals(matches), [matches]);
 
   async function share(
@@ -307,13 +317,26 @@ function Journal({
                     </Pressable>
                   ))}
                 </View>
-                <Button
-                  label={route || c.routes}
-                  icon="location-outline"
-                  variant="secondary"
-                  fullWidth
-                  onPress={() => setChoosing(true)}
-                />
+                <View style={[s.line, row]}>
+                  <View style={s.grow}>
+                    <Button
+                      label={route || c.routes}
+                      icon="location-outline"
+                      variant="secondary"
+                      fullWidth
+                      onPress={() => setChoosing("route")}
+                    />
+                  </View>
+                  <View style={s.grow}>
+                    <Button
+                      label={methodLabels[method]}
+                      icon="options-outline"
+                      variant="secondary"
+                      fullWidth
+                      onPress={() => setChoosing("method")}
+                    />
+                  </View>
+                </View>
                 {!!totals.length && (
                   <View style={s.summary}>
                     <View style={[s.line, row]}>
@@ -345,6 +368,7 @@ function Journal({
         }
         renderItem={({ item }) => {
           const sent = item.direction === "sent";
+          const rowMethod = hawalaMethod(item);
           const phone = hawalaWhatsAppPhone(item.recipient.phone);
           const whatsappLabel = phone
             ? c.whatsappTo +
@@ -358,6 +382,12 @@ function Journal({
               <Pressable style={s.grow} accessibilityRole="button" onPress={() => open(item)}>
                 <Text style={[s.subtle, dir]}>
                   {bidiIsolate("#" + item.number)} · {formatDate(item.occurred_at_ms)}
+                  {" · "}
+                  {rowMethod === "mixed"
+                    ? c[hawalaSettlement(item.sender)] +
+                      (rtl ? " ← " : " → ") +
+                      c[hawalaSettlement(item.recipient)]
+                    : methodLabels[rowMethod]}
                 </Text>
                 <Text style={[s.label, dir]}>
                   {bidiIsolate(item.sender.name)}
@@ -416,16 +446,29 @@ function Journal({
         }}
       />
       <OptionSheet
-        visible={choosing}
+        visible={choosing === "route"}
         selected={route}
         title={c.route}
         isRTL={rtl}
         options={[{ key: "", label: c.routes }, ...routes.map((key) => ({ key, label: key }))]}
         onSelect={(key) => {
           setRoute(key);
-          setChoosing(false);
+          setChoosing(null);
         }}
-        onDismiss={() => setChoosing(false)}
+        onDismiss={() => setChoosing(null)}
+      />
+      <OptionSheet
+        visible={choosing === "method"}
+        selected={method}
+        title={c.settlement}
+        isRTL={rtl}
+        options={Object.entries(methodLabels).map(([key, label]) => ({ key, label }))}
+        onSelect={(key) => {
+          if (key === "cash" || key === "ledger" || key === "mixed" || key === "all")
+            setMethod(key);
+          setChoosing(null);
+        }}
+        onDismiss={() => setChoosing(null)}
       />
       {sheet}
     </>

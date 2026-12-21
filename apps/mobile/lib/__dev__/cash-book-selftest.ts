@@ -106,6 +106,7 @@ async function run() {
     historical = ["USD", "AUM"];
   const store = compileUI("../cash-book-store", {
     ...common,
+    "./hawala-model": require("../hawala-model"),
     "./transaction-store": tx,
     "./currency": { getEnabledCurrencies: async () => enabled },
     "./currency-scope": require("../currency-scope"),
@@ -169,6 +170,47 @@ async function run() {
   await store.receiveHawalaCash(session, vault, [{ ...hawala, revision: 5, cancelled: true }]);
   assert.equal((await read()).rows.length, 0);
   assert.equal(await store.hawalaCursor(session, vault), 5);
+  // Keep both contacts attached through a method switch, a new business
+  // day/currency, duplicate delivery and cancellation. Never count a tally
+  // reversal as cash in the drawer.
+  const linked = {
+    ...mixed,
+    id: randomUUID(),
+    revision: 6,
+    sender: { ...mixed.sender, settlement: "cash" as const },
+    recipient: { ...mixed.recipient, relationship_id: randomUUID(), settlement: "ledger" as const },
+  };
+  await store.receiveHawalaCash(session, vault, [linked, linked]);
+  const received = await read();
+  assert.equal(received.day.expected, 2803000n);
+  assert.equal(received.rows.length, 1);
+  assert.equal(received.rows[0].kind, "received");
+  const paid = {
+    ...linked,
+    revision: 7,
+    sender: { ...linked.sender, settlement: "ledger" as const },
+    recipient: { ...linked.recipient, settlement: "cash" as const },
+    currency: "USD",
+    amount_minor: 17005,
+    occurred_at_ms: end,
+  };
+  await store.receiveHawalaCash(session, vault, [paid, linked]);
+  const tomorrow = transactionDay(end);
+  assert.equal((await read()).rows.length, 0);
+  assert.equal((await read(date, "USD")).rows.length, 0);
+  assert.equal((await read(tomorrow, "USD")).day.expected, -17005n);
+  const allCash = { ...paid, revision: 8, sender: linked.sender };
+  await store.receiveHawalaCash(session, vault, [allCash]);
+  const neutral = await read(tomorrow, "USD");
+  assert.equal(neutral.day.received, 17005n);
+  assert.equal(neutral.day.lent, 17005n);
+  assert.equal(neutral.day.expected, 0n);
+  await store.receiveHawalaCash(session, vault, [
+    { ...allCash, revision: 9, cancelled: true },
+    paid,
+  ]);
+  assert.equal((await read(tomorrow, "USD")).rows.length, 0);
+  assert.equal(await store.hawalaCursor(session, vault), 9);
   sql.exec("DELETE FROM book_hawala_cash");
   enabled = ["XAU"];
   historical = ["AGM"];

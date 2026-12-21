@@ -1,7 +1,12 @@
 import { ArrowDownLeft, ArrowUpRight, Layers, Route } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
-import { hawalaCopy, type HawalaParty, type HawalaRecord } from "../../lib/mobile-domain";
+import {
+  hawalaCopy,
+  hawalaSettlement,
+  type HawalaParty,
+  type HawalaRecord,
+} from "../../lib/mobile-domain";
 import { HawalaActions } from "./HawalaActions";
 import { journalCopy } from "./HawalaFilters";
 import { routeTitle, type journalView } from "./hawala-journal-model";
@@ -56,12 +61,14 @@ function RouteList({ view, route, onRoute }: Pick<Props, "view" | "route" | "onR
 
 function PartyName({ party }: { party: HawalaParty }) {
   const { lang } = useI18n();
+  const t = hawalaCopy[lang];
   return (
     <span className="hawala-history-party">
       <bdi>{party.name}</bdi>
+      <small>{t[hawalaSettlement(party)]}</small>
       {party.father_name && (
         <small>
-          {hawalaCopy[lang].fatherName} · <bdi>{party.father_name}</bdi>
+          {t.fatherName} · <bdi>{party.father_name}</bdi>
         </small>
       )}
     </span>

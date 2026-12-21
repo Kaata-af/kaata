@@ -39,19 +39,27 @@ export const journalCopy = {
 
 type Props = {
   filters: JournalFilters;
+  cashbook?: boolean;
   currencies: string[];
   today: string;
   update: (values: Partial<JournalFilters>) => void;
   reset: () => void;
 };
 
-export function HawalaFilters({ filters, currencies, today, update, reset }: Props) {
+export function HawalaFilters({
+  filters,
+  currencies,
+  today,
+  update,
+  reset,
+  cashbook = false,
+}: Props) {
   const { lang, isRTL } = useI18n();
   const t = hawalaCopy[lang];
   const labels = journalCopy[lang];
   const dates = transactionsCopy[lang];
   const dir = isRTL ? "rtl" : "ltr";
-  const { query, direction, period, order, currency } = filters;
+  const { query, direction, method, period, order, currency } = filters;
   return (
     <div className="report-toolbar hawala-filters">
       <ReportSearch label={t.search} value={query} onChange={(query) => update({ query })} />
@@ -67,6 +75,18 @@ export function HawalaFilters({ filters, currencies, today, update, reset }: Pro
           </button>
         ))}
       </div>
+      <SelectField
+        aria-label={t.settlement}
+        dir={dir}
+        value={method}
+        onValueChange={(value) => update({ method: value as JournalFilters["method"] })}
+        options={[
+          { value: "all", label: t.allMethods },
+          { value: "cash", label: t.cashOnly },
+          ...(!cashbook ? [{ value: "ledger", label: t.ledgerOnly }] : []),
+          { value: "mixed", label: t.mixed },
+        ]}
+      />
       <SelectField
         aria-label={labels.sort}
         dir={dir}
@@ -106,7 +126,7 @@ export function HawalaFilters({ filters, currencies, today, update, reset }: Pro
           ]}
         />
       )}
-      {(direction !== "all" || period !== "all" || currency) && (
+      {(direction !== "all" || method !== "all" || period !== "all" || currency) && (
         <button
           type="button"
           className="workspace-icon-button hawala-reset"

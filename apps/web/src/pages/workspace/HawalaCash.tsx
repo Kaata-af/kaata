@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
-import { hawalaCopy } from "../../lib/mobile-domain";
+import { hawalaCopy, hawalaSettlement } from "../../lib/mobile-domain";
 import type { WebLedger } from "../../lib/web-ledger";
 import { localDateValue, money } from "./model";
 import { Empty, Notice } from "./WorkspaceUI";
@@ -58,6 +58,7 @@ export function HawalaCash({
   return (
     <>
       <HawalaFilters
+        cashbook
         filters={filters}
         currencies={view.currencies}
         today={today}
@@ -160,9 +161,9 @@ export function HawalaCashRows({
                 </small>
               </td>
               <td>
-                <bdi>{row.sender.name}</bdi>
+                <bdi>{row.sender.name}</bdi> · {t[hawalaSettlement(row.sender)]}
                 {arrow}
-                <bdi>{row.recipient.name}</bdi>
+                <bdi>{row.recipient.name}</bdi> · {t[hawalaSettlement(row.recipient)]}
                 <small>
                   {row.origin && (
                     <>

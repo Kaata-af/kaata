@@ -136,8 +136,12 @@ test("browser keeps its signing identity across reopen and safely retries a lost
             : null,
       });
     if (path.startsWith(`/v1/vaults/${vaultID}/hawalas/`) && path.endsWith("/history")) {
-      assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "2");
+      assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "3");
       return respond({ records: hawalaHistory });
+    }
+    if (path === `/v1/vaults/${vaultID}/hawalas`) {
+      assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "3");
+      return respond({ records: hawalaHistory.slice(-1), has_more: false });
     }
     if (
       path === "/v1/sync/push" ||
@@ -145,7 +149,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       path === "/v1/sync/hawala" ||
       path === "/v1/sync/hawala-change"
     ) {
-      if (body.hawala) assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "2");
+      if (body.hawala) assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "3");
       if (path === "/v1/sync/hawala-change") {
         assert.ok(body.change.id);
         changeAttempts.push(String(init?.body));
@@ -1238,6 +1242,48 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     await assert.rejects(client.readWebHawalaHistory(vaultID, cash.id, historySignal));
     hawalaHistory.reverse();
     await assert.rejects(client.readWebHawalaHistory(vaultID, pair.id, historySignal));
+
+    // Cash can identify a saved customer without a statement entry. Later
+    // changes sign only the sides moving into or out of the ledger.
+    const savedCash = {
+      ...pair,
+      id: crypto.randomUUID(),
+      number: "2110",
+      sender: { ...pair.sender, settlement: "cash" as const },
+      recipient: { ...pair.recipient, settlement: "cash" as const },
+    };
+    const count = ledger.entries.length;
+    await client.createWebHawala(ledger, savedCash);
+    assert.equal(ledger.entries.length, count);
+    assert.deepEqual(JSON.parse(hawalaAttempts.at(-1)!).events, []);
+    const onCredit = {
+      ...savedCash,
+      sender: { ...savedCash.sender, settlement: "ledger" as const },
+    };
+    await client.changeWebHawala(ledger, { ...savedCash, revision: 1 }, onCredit, {
+      ...correction,
+      id: crypto.randomUUID(),
+      reason: "Sender on credit",
+    });
+    assert.equal(ledger.entries.length, count + 1);
+    const signed = JSON.parse(changeAttempts.at(-1)!).events;
+    assert.equal(signed[0].payload.type, "debt");
+    assert.equal(signed[0].relationship_id, lifecycleID);
+    assert.equal(signed[0].payload.bill_balance, true);
+    assert.doesNotMatch(JSON.stringify(signed), /settlement|father_name/);
+    hawalaHistory = [
+      { ...onCredit, revision: 2, ...metadata, action: "edit", reason: "Sender on credit" },
+    ];
+    const [current] = await client.readWebHawalas(vaultID, 1, historySignal);
+    assert.deepEqual(current, { ...onCredit, revision: 2 });
+    await client.changeWebHawala(ledger, current, onCredit, {
+      ...cancellation,
+      id: crypto.randomUUID(),
+      expected_revision: 2,
+    });
+    assert.equal(ledger.entries.length, count + 2);
+    assert.equal(ledger.entries.at(-1)?.type, "payment");
+    assert.equal(ledger.entries.at(-1)?.relationship_id, lifecycleID);
 
     // Reuse the signed-event fixture to exercise first use of a newly
     // restricted seat, then revoke its create permission in the fresh read.

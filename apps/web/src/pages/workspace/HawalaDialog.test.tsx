@@ -2,14 +2,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "../../lib/i18n";
-import { hawalaCopy, hawalaMessage, type HawalaRecord } from "../../lib/mobile-domain";
-import type { WebEntry, WebLedger } from "../../lib/web-ledger";
+import {
+  hawalaCopy,
+  hawalaMessage,
+  sameHawalaInput,
+  type HawalaParty,
+  type HawalaRecord,
+} from "../../lib/mobile-domain";
+import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
 import { EntryNote, OpenHawala } from "./EntryNote";
 import { exceedsHawalaCredit, reviewHawala } from "./hawala-review";
 import { HawalaActions } from "./HawalaActions";
 import { HawalaCashRows } from "./HawalaCash";
 import { allHawalas, daybookHawalaCash } from "./hawala-journal-model";
-import { HawalaDialog, recentCashContacts } from "./HawalaDialog";
+import {
+  chooseHawalaAccount,
+  HawalaDialog,
+  HawalaPartyFields,
+  recentCashContacts,
+} from "./HawalaDialog";
+import { HawalaImpacts } from "./HawalaDetails";
 
 const row: HawalaRecord = {
   id: crypto.randomUUID(),
@@ -85,6 +97,123 @@ test("only authorized users can change a hawala, cancelled records retain histor
 });
 
 const relationship_id = row.sender.relationship_id!;
+const senderAccount: WebPerson = {
+  relationship_id,
+  user_id: crypto.randomUUID(),
+  name: row.sender.name,
+  phone_e164: "+93700100100",
+  default_entry_currency: null,
+  archived_at: null,
+  read_only: false,
+  read_only_reason: null,
+};
+const recipientAccount: WebPerson = {
+  ...senderAccount,
+  name: row.recipient.name,
+  relationship_id: crypto.randomUUID(),
+  user_id: crypto.randomUUID(),
+  phone_e164: "+93700200200",
+};
+
+test("identity and settlement have separate controls with a cash default, including a saved account", () => {
+  const fields = (party: HawalaParty, choosing = false) =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <HawalaPartyFields
+          side="sender"
+          party={party}
+          accounts={[senderAccount, recipientAccount]}
+          rows={[row]}
+          choosing={choosing}
+          setChoosing={() => {}}
+          onChange={() => {}}
+        />
+      </I18nProvider>,
+    );
+  const walkIn = fields(row.recipient);
+  assert.match(walkIn, /aria-pressed="true"[^>]*>Walk-in/);
+  assert.match(walkIn, /aria-pressed="true"[^>]*>Cash/);
+  assert.match(walkIn, /disabled=""[^>]*>Ledger/);
+  assert.ok(walkIn.includes(hawalaCopy.en.chooseAccountFirst));
+  const picker = fields(row.recipient, true);
+  assert.match(picker, /Choose a private account/);
+  assert.doesNotMatch(picker, /hawala-settlement|حبیب/);
+  const selected = chooseHawalaAccount(row.recipient, senderAccount);
+  assert.deepEqual(selected, {
+    name: senderAccount.name,
+    phone: senderAccount.phone_e164,
+    relationship_id,
+    settlement: "cash",
+  });
+  const saved = fields(selected);
+  assert.match(saved, /aria-pressed="true"[^>]*>Saved account/);
+  assert.match(saved, /aria-pressed="true"[^>]*>Cash/);
+  assert.doesNotMatch(saved, /disabled=""[^>]*>Ledger/);
+  assert.ok(saved.includes(hawalaCopy.en.cashHint));
+  assert.match(fields(row.sender), /aria-pressed="true"[^>]*>Ledger/);
+  const cash = { ...row.sender, settlement: "cash" as const };
+  const ledger = { ...cash, settlement: "ledger" as const };
+  for (const party of [cash, ledger]) {
+    const markup = fields(party);
+    assert.match(markup, /سیلاب/);
+    assert.match(markup, /value="رحیم"/);
+    assert.match(markup, /value="0700 100 100"/);
+    assert.ok(
+      markup.includes(
+        party.settlement === "cash" ? hawalaCopy.en.cashHint : hawalaCopy.en.ledgerHint,
+      ),
+    );
+    assert.deepEqual(chooseHawalaAccount(party, senderAccount), party);
+  }
+  assert.deepEqual(chooseHawalaAccount(ledger, null), {
+    name: ledger.name,
+    phone: ledger.phone,
+    father_name: ledger.father_name,
+    settlement: "cash",
+  });
+  assert.equal(sameHawalaInput(row, { ...row, sender: ledger }), true);
+  assert.equal(sameHawalaInput(row, { ...row, sender: cash }), false);
+});
+
+test("review and saved detail distinguish the same customer paying cash from posting to the ledger", () => {
+  const cash = { ...row, sender: { ...row.sender, settlement: "cash" as const } };
+  const linked = { ...book, people: [senderAccount, recipientAccount] };
+  const bothCash = { ...cash, recipient: chooseHawalaAccount(row.recipient, recipientAccount) };
+  const newCash = reviewHawala(linked, null, bothCash);
+  assert.deepEqual(newCash.accounts, []);
+  assert.equal(newCash.cash[0].cash_in, row.amount_minor);
+  assert.equal(newCash.cash[0].cash_out, row.amount_minor);
+  const html = render(bothCash);
+  assert.match(html, /Sender · Saved account/);
+  assert.match(html, /Recipient · Saved account/);
+  assert.match(html, /Cash in/);
+  assert.match(html, /Cash out/);
+  assert.doesNotMatch(html, /Debit sender account|Credit recipient account/);
+  assert.match(render(row), /Debit sender account/);
+  const newMixed = {
+    ...bothCash,
+    recipient: { ...bothCash.recipient, settlement: "ledger" as const },
+  };
+  assert.match(render(newMixed), /Credit recipient account/);
+  const switched = reviewHawala(linked, bothCash, newMixed);
+  assert.equal(switched.cash[0].cash_out, -row.amount_minor);
+  assert.equal(switched.cash[0].cash_in, 0);
+  assert.equal(switched.accounts.length, 1);
+  assert.equal(switched.accounts[0].relationship_id, recipientAccount.relationship_id);
+  assert.equal(switched.accounts[0].after, -2803000n);
+  const impact = renderToStaticMarkup(
+    <I18nProvider>
+      <HawalaImpacts review={switched} />
+    </I18nProvider>,
+  );
+  assert.match(impact, /Credit/);
+  assert.match(impact, /−28,030 AFN/);
+  assert.deepEqual(
+    reviewHawala(linked, row, cash).accounts.map((d) => d.after - d.before),
+    [-2803000n],
+  );
+  assert.equal(hawalaMessage(newMixed), hawalaMessage(bothCash));
+});
 const entry: WebEntry = {
   id: crypto.randomUUID(),
   relationship_id,
@@ -123,6 +252,8 @@ test("the Daybook cash report links to the source and never exposes private deta
     </I18nProvider>,
   );
   assert.match(html, /Open hawala #2107/);
+  assert.match(html, /سیلاب<\/bdi> · Ledger/);
+  assert.match(html, /قمرالله<\/bdi> · Cash/);
   assert.match(html, /28,030 AFN/);
   assert.match(html, /−28,030/);
   assert.doesNotMatch(html, /0700|رحیم|حبیب|Add transaction|Edit transaction|WhatsApp/);
@@ -133,18 +264,7 @@ test("review checks the net movement and resulting balance, and reverses the pri
   const ledger: WebLedger = {
     ...book,
     entries: [entry],
-    people: [
-      {
-        relationship_id,
-        user_id: crypto.randomUUID(),
-        name: row.sender.name,
-        phone_e164: null,
-        default_entry_currency: null,
-        archived_at: null,
-        read_only: false,
-        read_only_reason: null,
-      },
-    ],
+    people: [senderAccount],
   };
   const cap = {
     relationship_id,
@@ -197,6 +317,10 @@ test("cash lookup uses either party, folds Dari spellings and keeps distinct nam
     recipient: namesake,
   };
   const rows = [row, older];
+  assert.deepEqual(
+    recentCashContacts([{ ...row, sender: { ...row.sender, settlement: "ledger" } }], "سیلاب"),
+    [{ name: "سیلاب", father_name: "رحیم", phone: "0700 100 100" }],
+  );
   assert.deepEqual(recentCashContacts(rows, "  "), []);
   assert.deepEqual(recentCashContacts(rows, "سيل"), [
     { name: "سیلاب", father_name: "رحیم", phone: "0700 100 100" },
@@ -260,6 +384,10 @@ test("addressed WhatsApp links keep both fathers and phone numbers out of the me
       });
       const [detail, share] = render(row).split('class="hawala-message"');
       assert.ok(detail.includes(hawalaCopy[lang].fatherName));
+      assert.ok(detail.includes(hawalaCopy[lang].savedAccount));
+      assert.ok(detail.includes(hawalaCopy[lang].walkIn));
+      assert.ok(detail.includes(hawalaCopy[lang].ledger));
+      assert.ok(detail.includes(hawalaCopy[lang].cashOut));
       assert.match(detail, /رحیم/);
       assert.match(detail, /حبیب/);
       assert.match(detail, /0700 100 100/);

@@ -14,11 +14,13 @@ import { formatDate, formatTimestamp } from "../lib/format";
 import { hawalaCopy } from "../lib/hawala-copy";
 import {
   hawalaCashDeltas,
+  hawalaEffect,
   hawalaInputOf,
   hawalaMessage,
   hawalaNumber,
   hawalaNumberTaken,
   hawalaRecord,
+  hawalaSettlement,
   hawalaWhatsAppPhone,
   makeHawala,
   type HawalaChange,
@@ -113,8 +115,8 @@ export function HawalaSheet({
     district: "",
     currency: "",
     amount: "",
-    sender: { name: "", phone: "" },
-    recipient: { name: "", phone: "" },
+    sender: { name: "", phone: "", settlement: "cash" },
+    recipient: { name: "", phone: "", settlement: "cash" },
     occurred_at_ms: Date.now(),
   }));
   const [review, setReview] = useState<HawalaReview | null>(null);
@@ -346,31 +348,40 @@ export function HawalaSheet({
   function party(side: Side) {
     const person = draft[side];
     const account = accounts.find((a) => a.relationshipId === person.relationship_id);
+    const linked = !!person.relationship_id;
+    const method = hawalaSettlement(person);
     return (
       <View style={s.card}>
-        <Text style={[s.title, dir]}>{c[side]}</Text>
+        <View style={[row, s.row]}>
+          <Text style={[s.title, s.grow, dir]}>{c[side]}</Text>
+          <Text style={[s.hint, dir]}>{linked ? c.savedAccount : c.walkIn}</Text>
+        </View>
         <View style={[row, s.row]}>
           <View style={s.grow}>
             <Button
-              label={c.cash}
-              variant={person.relationship_id ? "secondary" : "primary"}
-              onPress={() => {
-                if (person.relationship_id)
-                  update({ [side]: { ...person, relationship_id: undefined } });
-              }}
-            />
-          </View>
-          <View style={s.grow}>
-            <Button
-              label={c.account}
-              variant={person.relationship_id ? "primary" : "secondary"}
+              label={linked ? c.changeAccount : c.choose}
+              accessibilityLabel={c[side] + " · " + (linked ? c.changeAccount : c.choose)}
+              icon="person-outline"
+              variant="secondary"
               onPress={() => {
                 Keyboard.dismiss();
-                setQuery(account ? "" : person.name);
+                setQuery(linked ? "" : person.name);
                 setPicking(side);
               }}
             />
           </View>
+          {linked && (
+            <View style={s.grow}>
+              <Button
+                label={c.clearAccount}
+                accessibilityLabel={c[side] + " · " + c.clearAccount}
+                variant="muted"
+                onPress={() =>
+                  update({ [side]: { ...person, relationship_id: undefined, settlement: "cash" } })
+                }
+              />
+            </View>
+          )}
         </View>
         {person.relationship_id && (!account || account.name.trim() !== person.name.trim()) ? (
           <Text style={[s.error, dir]}>
@@ -415,6 +426,44 @@ export function HawalaSheet({
           value={person.phone}
           onChangeText={(phone) => update({ [side]: { ...person, phone } })}
         />
+        <View style={s.settlement}>
+          <Text style={[s.label, dir]}>{c.settlement}</Text>
+          <View style={[row, s.row]} accessibilityRole="radiogroup">
+            {(["cash", "ledger"] as const).map((choice) => {
+              const checked = method === choice;
+              const disabled = choice === "ledger" && !linked;
+              return (
+                <Pressable
+                  key={choice}
+                  testID={"hawala-" + side + "-" + choice}
+                  accessibilityRole="radio"
+                  accessibilityLabel={c[side] + " · " + c[choice]}
+                  accessibilityState={{ checked, disabled }}
+                  disabled={disabled}
+                  style={[
+                    s.grow,
+                    s.method,
+                    checked && s.methodSelected,
+                    disabled && s.methodDisabled,
+                  ]}
+                  onPress={() => {
+                    if (!disabled && !checked)
+                      update({ [side]: { ...person, settlement: choice } });
+                  }}
+                >
+                  <Text style={s.label}>
+                    {checked ? "✓ " : ""}
+                    {c[choice]}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={[s.hint, dir]}>
+            {c[hawalaEffect(side, person)]} ·{" "}
+            {!linked ? c.chooseAccountFirst : method === "cash" ? c.cashHint : c.ledgerHint}
+          </Text>
+        </View>
       </View>
     );
   }
@@ -709,6 +758,7 @@ export function HawalaSheet({
                         update({
                           [picking]: {
                             relationship_id: item.relationshipId,
+                            settlement: "cash",
                             name: item.name,
                             phone: item.phone ?? "",
                           },
@@ -937,14 +987,12 @@ function HawalaDetails({ input, review }: { input: HawalaInput; review: HawalaRe
           const party = input[side],
             sender = side === "sender";
           const account = review?.parties.find((a) => a.side === side);
-          const before = account && BigInt(toMinorUnits(account.balance));
-          const flow = party.relationship_id
-            ? sender
-              ? c.debit
-              : c.creditEntry
-            : sender
-              ? c.cashIn
-              : c.cashOut;
+          const method = hawalaSettlement(party);
+          const ledger = method === "ledger";
+          const before =
+            ledger && account?.balance != null ? BigInt(toMinorUnits(account.balance)) : undefined;
+          const incoming = ledger ? !sender : sender;
+          const flow = c[hawalaEffect(side, party)];
           return (
             <View key={side} style={s.choice}>
               <Text style={[s.label, dir]}>
@@ -956,18 +1004,25 @@ function HawalaDetails({ input, review }: { input: HawalaInput; review: HawalaRe
                   {c.fatherName} · {bidiIsolate(party.father_name)}
                 </Text>
               )}
+              <Text style={[s.hint, dir]}>
+                {party.relationship_id
+                  ? c.savedAccount +
+                    " · " +
+                    customerReference({ id: party.relationship_id, phone: account?.phone })
+                  : c.walkIn}
+              </Text>
               <Text
-                style={[s.label, dir, { color: sender ? colors.collectStrong : colors.payStrong }]}
+                style={[
+                  s.label,
+                  dir,
+                  { color: incoming ? colors.collectStrong : colors.payStrong },
+                ]}
               >
-                {sender ? "↙ " : "↗ "}
+                {incoming ? "↙ " : "↗ "}
+                {ledger && c.ledger + " · "}
                 {flow} · {amount(input.amount_minor)}
               </Text>
-              {party.relationship_id && (
-                <Text style={[s.hint, dir]}>
-                  {c.account} · {account ? bidiIsolate(account.name) + " · " : ""}
-                  {customerReference({ id: party.relationship_id, phone: account?.phone })}
-                </Text>
-              )}
+              {party.relationship_id && !ledger && <Text style={[s.hint, dir]}>{c.cashHint}</Text>}
               {before !== undefined && (
                 <Text style={[s.hint, dir]}>
                   {tr.before} · {balance(before)}
@@ -988,6 +1043,18 @@ const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
   grow: { flex: 1, minWidth: 0 },
   row: { alignItems: "center", gap: space.sm },
+  settlement: { gap: space.sm },
+  method: {
+    minHeight: TOUCH_MIN,
+    paddingHorizontal: space.sm,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  methodSelected: { backgroundColor: colors.bgMuted, borderColor: colors.textDefault },
+  methodDisabled: { opacity: 0.5 },
   form: { padding: space.lg, gap: space.lg },
   whatsapp: { gap: space.sm },
   card: {
