@@ -205,6 +205,63 @@ func TestHawalaChangeHTTPAndPrivateHistory(t *testing.T) {
 	}
 }
 
+func TestHawalaAddressAndCalendar(t *testing.T) {
+	f := newM2Fixture(t)
+	_, call := hawalaTestAPI(t, f)
+	owner := f.ownerAcct
+	create := hawalaRequest(t, f, "", "")
+	create.hawala.Address = "خوست، ښار، دویم پلورنځی"
+	const createPath, changePath = "/v1/sync/hawala", "/v1/sync/hawala-change"
+	journal := "/v1/vaults/" + f.vaultID + "/hawalas"
+	for range 2 {
+		var res PushResponse
+		raw := call(owner, createPath, &create, "4", 200)
+		if err := json.Unmarshal(raw, &res); err != nil || res.Hawala == nil || res.Hawala.Revision != 1 || res.Hawala.Address != create.hawala.Address {
+			t.Fatalf("address missing from receipt: %s %v", raw, err)
+		}
+	}
+	create.hawala.Address += "2"
+	call(owner, createPath, &create, "4", 409)
+	next := *create.hawala
+	next.Address = ""
+	next.District = "اول"
+	for i, calendar := range []string{"shamsi", "miladi", ""} {
+		revision := int64(i + 1)
+		// A v2/v3 client can still sync, but its replacement omits either
+		// the original address or the new calendar choice.
+		stale := next
+		stale.Calendar = ""
+		stale.Origin = "هرات"
+		for _, version := range []string{"2", "3"} {
+			call(owner, journal, nil, version, 200)
+			change := hawalaCorrection(t, f, stale, revision, "edit")
+			call(owner, changePath, &change, version, 426)
+		}
+		next.Calendar = calendar
+		edit := hawalaCorrection(t, f, next, revision, "edit")
+		call(owner, changePath, &edit, "4", 200)
+		call(owner, changePath, &edit, "4", 200)
+		edit.hawala.Calendar = "shamsi"
+		if calendar == "shamsi" {
+			edit.hawala.Calendar = "miladi"
+		}
+		call(owner, changePath, &edit, "4", 409)
+	}
+	// Once both optional fields are removed, older writers work again.
+	cancel := hawalaCorrection(t, f, next, 4, "cancel")
+	call(owner, changePath, &cancel, "3", 200)
+	var audit struct {
+		Records []hawalaHistoryRecord `json:"records"`
+	}
+	raw := call(owner, journal+"/"+create.hawala.ID+"/history", nil, "4", 200)
+	if err := json.Unmarshal(raw, &audit); err != nil || len(audit.Records) != 5 ||
+		audit.Records[0].Address != "خوست، ښار، دویم پلورنځی" || audit.Records[1].Address != "" ||
+		audit.Records[1].Calendar != "shamsi" || audit.Records[2].Calendar != "miladi" ||
+		audit.Records[3].Calendar != "" || !audit.Records[4].Cancelled {
+		t.Fatalf("private slip history: %s %v", raw, err)
+	}
+}
+
 func TestHawalaSignedCorrectionsAndReversal(t *testing.T) {
 	f := newM2Fixture(t)
 	ctx := t.Context()

@@ -673,6 +673,9 @@ func main() {
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(cashbook, syncH.Cashbook)
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get("/v1/vaults/{vault_id}/hawalas", syncH.Hawalas)
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get("/v1/vaults/{vault_id}/hawalas/{hawala_id}/history", syncH.HawalaHistory)
+		const hawalaSettings = "/v1/vaults/{vault_id}/hawala-settings"
+		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(hawalaSettings, syncH.HawalaSettings)
+		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Put(hawalaSettings, syncH.HawalaSettings)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(cashbook+"/{kind}/{id}", syncH.Cashbook)
 		const inventory = "/v1/vaults/{vault_id}/inventory"
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(inventory, syncH.Inventory)

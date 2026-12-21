@@ -109,7 +109,7 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 	if err := generateSnapshotForVault(ctx, f.pool, snapshotCandidate{vaultID: f.vaultID}); err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []string{"", "2", "3", ""} {
+	for _, version := range []string{"", "2", "3", "4", ""} {
 		journal := version != ""
 		var snapshot SnapshotResponse
 		raw = call("snapshot?", nil, phone, version, 200)
@@ -135,13 +135,15 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 	}
 	revised := *post.hawala
 	revised.AmountMinor += 100
+	revised.Address, revised.Calendar = "Private destination", "shamsi"
 	correction := hawalaCorrection(t, f, revised, 2, "edit", testHawalaLeg{rel, "AFN", 100})
-	write(correction, 3, "3")
+	write(correction, 3, "4")
 	read()
 	cancel := hawalaCorrection(t, f, revised, 3, "cancel", testHawalaLeg{rel, "AFN", -revised.AmountMinor})
-	write(cancel, 4, "3")
+	write(cancel, 4, "4")
 	raw = read()
-	if err := json.Unmarshal(raw, &page); err != nil || len(page.Events) != 4 || bytes.Contains(raw, []byte(correction.hawalaChange.Reason)) {
+	if err := json.Unmarshal(raw, &page); err != nil || len(page.Events) != 4 || bytes.Contains(raw, []byte(correction.hawalaChange.Reason)) ||
+		bytes.Contains(raw, []byte(revised.Address)) || bytes.Contains(raw, []byte(revised.Calendar)) {
 		t.Fatalf("unexpected legacy pull %s %v", raw, err)
 	}
 	signed := []PushEvent{first, correction.Events[0], cancel.Events[0]}
@@ -181,7 +183,7 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 	}
 	// Only the opt-in recovery extension needs a journal-aware caller.
 	call("pull?after_server_seq=3&hawala_baselines=1&", nil, phone, "", 426)
-	for _, version := range []string{"2", "3"} {
+	for _, version := range []string{"2", "3", "4"} {
 		recovery := string(call("pull?after_server_seq=3&hawala_baselines=1&", nil, phone, version, 200))
 		if !strings.Contains(recovery, first.EventID) || strings.Contains(recovery, "Farid") || strings.Contains(recovery, "+93") {
 			t.Fatalf("unsafe recovery %s", recovery)

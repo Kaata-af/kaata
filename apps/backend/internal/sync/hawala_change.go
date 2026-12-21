@@ -174,7 +174,7 @@ func hawalaRetry(ctx context.Context, tx pgx.Tx, in PushInput, high int64) (*Pus
 	if err != nil {
 		return nil, err
 	}
-	if in.legacyHawala && row.hasLinkedCash() {
+	if in.hawalaVersion == "2" && row.hasLinkedCash() {
 		return nil, errHawalaSettlement
 	}
 	if !sameActor || row.withSettlementDefaults() != in.hawala.withSettlementDefaults() || stored != request ||

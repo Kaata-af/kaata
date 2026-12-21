@@ -252,12 +252,19 @@ func (s *Service) bookTransactions(ctx context.Context, vault, account, device, 
 	})
 }
 
-// Both streams share a single admission path so a grant cannot change
-// between the role check and a daily count or transaction write.
+type transactionWork func(pgx.Tx, []string) (any, bool, error)
+
 func (s *Service) withTransactionAccess(ctx context.Context, vault, account, device, required string,
-	work func(pgx.Tx, []string) (any, bool, error)) (any, error) {
+	work transactionWork) (any, error) {
+	return s.withBookAccess(ctx, vault, account, device, required != "", required, work)
+}
+
+// Lock grants for any write. Saving a reader's own receipt settings does
+// not require permission to change other people's ledger entries.
+func (s *Service) withBookAccess(ctx context.Context, vault, account, device string, write bool,
+	required string, work transactionWork) (any, error) {
 	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	if required != "" {
+	if write {
 		opts = pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
 	}
 	tx, err := s.pool.BeginTx(ctx, opts)
@@ -265,7 +272,7 @@ func (s *Service) withTransactionAccess(ctx context.Context, vault, account, dev
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	permissions, err := bookPermissions(ctx, tx, vault, account, device, required != "")
+	permissions, err := bookPermissions(ctx, tx, vault, account, device, write)
 	if err != nil {
 		return nil, err
 	}

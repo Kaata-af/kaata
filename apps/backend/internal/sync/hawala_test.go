@@ -54,6 +54,10 @@ func TestHawalaWire(t *testing.T) {
 	if bytes.Contains(data, []byte("father_name")) || !verify(string(data)) {
 		t.Fatal("legacy hawala without fathers' names did not round-trip")
 	}
+	if !verify(strings.Replace(string(data), `"district":""`, `"district":"","address":"`+strings.Repeat("ښ", 240)+`","calendar":"shamsi"`, 1)) ||
+		in.hawala.Calendar != "shamsi" || in.hawala.Address != strings.Repeat("ښ", 240) {
+		t.Fatal("address or calendar did not round-trip")
+	}
 	if !verify(strings.Replace(string(data), `"name":"B"`, `"name":"B","father_name":"`+strings.Repeat("ع", 100)+`"`, 1)) {
 		t.Fatal("valid 100-character father's name rejected")
 	}
@@ -63,6 +67,11 @@ func TestHawalaWire(t *testing.T) {
 		t.Fatal("linked cash customer rejected")
 	}
 	for _, replace := range [][2]string{
+		{`"district":""`, `"address":null`}, {`"district":""`, `"address":"a\nb"`},
+		{`"district":""`, `"address":"a\u2067b"`}, {`"district":""`, `"address":"` + strings.Repeat("ښ", 241) + `"`},
+		{`"district":""`, `"calendar":null`}, {`"district":""`, `"calendar":""`},
+		{`"district":""`, `"calendar":"other"`}, {`"district":""`, `"calendar":"shamsi","calendar":"miladi"`},
+		{`"district":""`, `"company":"Private office"`}, {`"district":""`, `"logo":""`},
 		{h.Number, "۰۱۲"}, {h.Number, strings.Repeat("1", 33)}, {h.Number, "#12"}, {h.Number, ""}, {h.Number, "1\u202e2"},
 		{h.Destination, "  "}, {h.Destination, "city\\nline"}, {h.Destination, "city\\u2028line"}, {h.Destination, "\\uFEFF"},
 		{`"name":"A"`, `"name":null`}, {`"phone":""`, `"phone":"invalid"`},
@@ -276,6 +285,7 @@ func TestHawalaRefusalsAreAtomic(t *testing.T) {
 		{"recorded_at_ms": 1}, {"note": "other person"}, {"transfer_id": uuid.NewString()}, {"hawala_id": uuid.NewString()},
 		{"transfer_side": "from"}, {"receipt_method": "cash"}, {"backfill_synthetic": true}, {"father_name": "Ali"},
 		{"hawala_change_id": uuid.NewString()}, {"hawala_change_count": 2}, {"settlement": "ledger"},
+		{"address": "Private address"}, {"calendar": "shamsi"},
 	} {
 		bad = hawalaRequest(t, f, from, to)
 		changeTransfer(t, f, &bad.Events[1], fields)

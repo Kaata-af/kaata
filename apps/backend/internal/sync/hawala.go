@@ -26,6 +26,7 @@ var (
 	errInvalidHawala    = errors.New("invalid hawala or account posting")
 	errHawalaWriter     = errors.New("refresh this client before posting linked hawala balances")
 	errHawalaSettlement = errors.New("Refresh or update Kaata to view or change a cash hawala linked to a customer.")
+	errHawalaSlip       = errors.New("Refresh or update Kaata before changing a hawala with an address or calendar.")
 	errHawalaConflict   = errors.New("hawala has already been recorded with different details")
 	errHawalaNumber     = errors.New("hawala number already used in this direction")
 	hawalaPhone         = regexp.MustCompile(`^[0-9 +().-]{0,32}$`)
@@ -59,6 +60,8 @@ type hawalaInput struct {
 	Origin      string      `json:"origin"`
 	Destination string      `json:"destination"`
 	District    string      `json:"district"`
+	Address     string      `json:"address,omitempty"`
+	Calendar    string      `json:"calendar,omitempty"`
 	Sender      hawalaParty `json:"sender"`
 	Recipient   hawalaParty `json:"recipient"`
 	AmountMinor int64       `json:"amount_minor"`
@@ -102,7 +105,7 @@ type hawalaPage struct {
 
 func supportsHawalaJournal(r *http.Request) bool {
 	version := r.Header.Get("X-Kaata-Hawala")
-	return version == "2" || version == "3"
+	return version == "2" || version == "3" || version == "4"
 }
 
 func requireHawalaJournalClient(w http.ResponseWriter, r *http.Request) bool {
@@ -171,6 +174,7 @@ func (h *Handler) Hawalas(w http.ResponseWriter, r *http.Request) {
 
 func parseHawala(raw []byte, h *hawalaInput) bool {
 	var sender, recipient json.RawMessage
+	var calendar *string
 	decodeParty := func(data []byte, p *hawalaParty) bool {
 		var settlement *string
 		if !decodeBookObject(data, map[string]any{
@@ -187,12 +191,22 @@ func parseHawala(raw []byte, h *hawalaInput) bool {
 		}
 		return true
 	}
-	return decodeBookObject(raw, map[string]any{
+	if !decodeBookObject(raw, map[string]any{
 		"id": &h.ID, "number": &h.Number, "direction": &h.Direction,
 		"origin": &h.Origin, "destination": &h.Destination, "district": &h.District,
+		"address": &h.Address, "calendar": &calendar,
 		"sender": &sender, "recipient": &recipient, "amount_minor": &h.AmountMinor,
 		"currency": &h.Currency, "occurred_at_ms": &h.OccurredAt,
-	}, "origin", "district") && decodeParty(sender, &h.Sender) && decodeParty(recipient, &h.Recipient)
+	}, "origin", "district", "address", "calendar") {
+		return false
+	}
+	if calendar != nil {
+		if !validHawalaCalendar(*calendar) {
+			return false
+		}
+		h.Calendar = *calendar
+	}
+	return decodeParty(sender, &h.Sender) && decodeParty(recipient, &h.Recipient)
 }
 
 // Use a distinct endpoint so an older server cannot post one side of a
@@ -218,7 +232,7 @@ func (h *Handler) pushHawala(w http.ResponseWriter, r *http.Request, changing bo
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 	var body, change json.RawMessage
 	in := PushInput{AccountID: claims.AccountID, Session: claims, hawala: new(hawalaInput)}
-	in.legacyHawala = r.Header.Get("X-Kaata-Hawala") == "2"
+	in.hawalaVersion = r.Header.Get("X-Kaata-Hawala")
 	fields := map[string]any{
 		"vault_id": &in.VaultID, "device_id": &in.DeviceID, "events": &in.Events, "hawala": &body,
 	}
@@ -240,7 +254,7 @@ func (h *Handler) pushHawala(w http.ResponseWriter, r *http.Request, changing bo
 
 func writeHawalaResponse(w http.ResponseWriter, result any, err error) {
 	switch {
-	case errors.Is(err, errHawalaWriter), errors.Is(err, errHawalaSettlement):
+	case errors.Is(err, errHawalaWriter), errors.Is(err, errHawalaSettlement), errors.Is(err, errHawalaSlip):
 		httpx.ErrorCode(w, http.StatusUpgradeRequired, "hawala_upgrade_required", err.Error())
 	case errors.Is(err, errInvalidHawala):
 		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_hawala", err.Error())
@@ -253,27 +267,33 @@ func writeHawalaResponse(w http.ResponseWriter, result any, err error) {
 	}
 }
 
+func validHawalaCalendar(calendar string) bool {
+	return calendar == "shamsi" || calendar == "miladi"
+}
+
+func hawalaText(value string, max int, required bool) bool {
+	return inventoryText(value, max, required) && strings.TrimSpace(value) == value &&
+		strings.Trim(value, "\uFEFF") == value && !hawalaUnsafe.MatchString(value)
+}
+
 // Require exactly one signed creation for each ledger side and none for cash.
 // Only the reference may appear in the customer-facing note. In particular
 // the counterparty's name and phone cannot leak into public statements.
 func validHawalaEnvelope(in PushInput) bool {
 	h := in.hawala
-	text := func(value string, max int, required bool) bool {
-		return inventoryText(value, max, required) && strings.TrimSpace(value) == value &&
-			strings.Trim(value, "\uFEFF") == value && !hawalaUnsafe.MatchString(value)
-	}
 	if in.Transfer || in.bill != nil || in.ReadmissionInviteID != "" || !ledgerUUID(in.VaultID) ||
 		!ledgerUUID(in.DeviceID) || !ledgerUUID(in.AccountID) || !ledgerUUID(h.ID) ||
 		!billNumberPattern.MatchString(h.Number) || strings.ContainsAny(h.Number, "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩") ||
 		(h.Direction != "sent" && h.Direction != "received") ||
-		!text(h.Origin, 80, false) || !text(h.Destination, 80, true) || !text(h.District, 80, false) ||
+		!hawalaText(h.Origin, 80, false) || !hawalaText(h.Destination, 80, true) || !hawalaText(h.District, 80, false) ||
+		!hawalaText(h.Address, 240, false) || (h.Calendar != "" && !validHawalaCalendar(h.Calendar)) ||
 		h.AmountMinor < 1 || h.AmountMinor > 999999999999 || !currencyCodePattern.MatchString(h.Currency) || gold.Metal(h.Currency) ||
 		h.OccurredAt <= 0 || h.OccurredAt > 8_640_000_000_000_000 {
 		return false
 	}
 
 	for _, p := range []hawalaParty{h.Sender, h.Recipient} {
-		if !text(p.Name, 100, true) || !text(p.FatherName, 100, false) || strings.TrimSpace(p.Phone) != p.Phone ||
+		if !hawalaText(p.Name, 100, true) || !hawalaText(p.FatherName, 100, false) || strings.TrimSpace(p.Phone) != p.Phone ||
 			!hawalaPhone.MatchString(p.Phone) || (p.Relationship != "" && !ledgerUUID(p.Relationship)) {
 			return false
 		}
@@ -287,7 +307,7 @@ func validHawalaEnvelope(in PushInput) bool {
 	note := "حواله #" + h.Number
 	if c := in.hawalaChange; c != nil {
 		if !ledgerUUID(c.ID) || c.ID == h.ID || c.ExpectedRevision <= 0 || c.ExpectedRevision > maxJavaScriptSafeInteger ||
-			!text(c.Reason, 240, true) || len(in.Events) > maxHawalaChangeLegs {
+			!hawalaText(c.Reason, 240, true) || len(in.Events) > maxHawalaChangeLegs {
 			return false
 		}
 		switch c.Action {
@@ -374,7 +394,7 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 	if !allowed || !slices.Contains(perms, rolepolicy.EntryCreate) || !slices.Contains(perms, required) {
 		return nil, errTransactionDenied
 	}
-	if in.legacyHawala && in.hawala.hasLinkedCash() {
+	if in.hawalaVersion == "2" && in.hawala.hasLinkedCash() {
 		return nil, errHawalaSettlement
 	}
 	if retry, err := hawalaRetry(ctx, tx, in, high); err != nil || retry != nil {
@@ -408,8 +428,13 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 		}
 		// A stale tab can still be editing the last ledger version of a
 		// customer who now settled in cash. It cannot safely reload the head.
-		if in.legacyHawala && head.hasLinkedCash() {
+		if in.hawalaVersion == "2" && head.hasLinkedCash() {
 			return nil, errHawalaSettlement
+		}
+		// Old clients can read the journal but their full replacements
+		// would discard slip details that they don't know about.
+		if (in.hawalaVersion == "2" || in.hawalaVersion == "3") && (head.Address != "" || head.Calendar != "") {
+			return nil, errHawalaSlip
 		}
 		if head.Revision != change.ExpectedRevision || head.Cancelled {
 			return nil, errHawalaConflict
