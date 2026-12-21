@@ -233,7 +233,9 @@
 .hawala-rows td:last-child {
   width: 180px;
 }
-.hawala-ref::after {
+/* Only journal rows are whole-row links. A reference in a tally or the
+   Daybook must never cover other rows, filters or actions. */
+.hawala-rows tbody .hawala-ref::after {
   content: "";
   position: absolute;
   inset: 0;

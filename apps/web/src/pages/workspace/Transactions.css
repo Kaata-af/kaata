@@ -57,10 +57,32 @@
 }
 
 .daybook-cash button.hawala-ref,
+.transaction-note button.hawala-ref,
 .workspace-detail button.hawala-ref {
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-color: #d4d4d4;
+}
+
+.transactions .balance-overview-card {
+  align-content: start;
+}
+.transaction-commission {
+  font-size: 0.78rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.transaction-commission bdi {
+  display: inline-block;
+  max-width: 100%;
+  font-weight: 600;
+}
+.transaction-note button.hawala-ref {
+  color: var(--workspace-ink);
+  text-align: start;
+  overflow-wrap: anywhere;
+  padding-block: 5px;
 }
 
 @container (max-width: 640px) {

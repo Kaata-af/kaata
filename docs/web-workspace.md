@@ -39,7 +39,13 @@ Enter the amount and an optional flat commission in the same currency. **Deduct 
 | Checked | 15,000 | 14,900 | 100 |
 | Unchecked | 15,100 | 15,000 | 100 |
 
-The slip and prefilled message show the recipient’s payout. The journal and its CSV keep the amount, commission and method. The Daybook shows actual cash movements. Its commission subtotal covers the displayed hawalas, including mixed settlements. A fee already included in either side never creates an extra cash entry. Editing or cancelling a hawala adjusts the affected postings and totals. Older phones can keep syncing account entries. Refresh an older browser tab if it encounters a commission it cannot display.
+The slip and prefilled message show the recipient’s payout. The journal and its CSV keep the amount, commission and method.
+
+**Daybook → Transactions** includes each active hawala’s commission once under **Other income**, on the hawala date and in the original currency. This applies to cash, ledger and mixed settlements. Both examples above add 100 AFN to income and net. The transfer amount stays out of income and expenses. Use the **Hawala commission** filter to see just these entries or export them as CSV.
+
+Open the linked hawala number to correct a commission. Changing the amount, currency or date updates the existing income. Waiving the commission or cancelling the hawala removes that income. The journal retains the history. Check for commissions you previously entered by hand to avoid counting them twice. Kaata leaves unlinked manual transactions untouched.
+
+**Daybook → Hawala cash** shows actual receipts and payouts. Its commission subtotal covers just the displayed hawalas, including mixed settlements. A fee already included in either side never creates an extra cash entry. Older phones can keep syncing account entries. Refresh an older browser tab if it encounters a commission it cannot display.
 
 ## Hawala settlement and corrections
 

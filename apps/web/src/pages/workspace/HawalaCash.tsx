@@ -13,7 +13,7 @@ import { localDateValue, money } from "./model";
 import { Empty, Notice } from "./WorkspaceUI";
 import { ReportLoading } from "./ReportControls";
 import { HawalaFilters } from "./HawalaFilters";
-import { useHawalaRows } from "./useHawalaRows";
+import type { useHawalaRows } from "./useHawalaRows";
 import { useHawalaSettings } from "./useHawalaSettings";
 import {
   allHawalas,
@@ -29,13 +29,13 @@ const pageSize = 50;
 export function HawalaCash({
   ledger,
   online,
-  refreshVersion,
+  journal,
   onDenied,
   onOpen,
 }: {
   ledger: WebLedger;
   online: boolean;
-  refreshVersion: number;
+  journal: Pick<ReturnType<typeof useHawalaRows>, "rows" | "error" | "reload">;
   onDenied: () => void;
   onOpen?: (id: string) => void;
 }) {
@@ -43,7 +43,7 @@ export function HawalaCash({
   const t = hawalaCopy[lang];
   const dates = transactionsCopy[lang];
   const today = localDateValue();
-  const { rows, error, reload } = useHawalaRows(ledger, online, refreshVersion, onDenied);
+  const { rows, error, reload } = journal;
   const { settings } = useHawalaSettings(ledger.vault_id, online, onDenied);
   const [filters, setFilters] = useState(allHawalas);
   const [limit, setLimit] = useState(pageSize);

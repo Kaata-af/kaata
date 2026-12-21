@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { metalUnitLabel } from "../../lib/mobile-domain";
 import { Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
@@ -108,11 +109,13 @@ export function BalanceCard({
   amount,
   currency,
   side,
+  detail,
 }: {
   label: string;
   amount: bigint;
   currency: string;
   side: "collect" | "pay" | "net";
+  detail?: ReactNode;
 }) {
   return (
     <div className="balance-overview-card" data-side={side}>
@@ -129,6 +132,7 @@ export function BalanceCard({
         </strong>{" "}
         <span>{metalUnitLabel(currency)}</span>
       </div>
+      {detail}
     </div>
   );
 }

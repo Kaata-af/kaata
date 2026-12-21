@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
-import { billNumber } from "../../lib/mobile-domain";
+import { billNumber, hawalaCopy } from "../../lib/mobile-domain";
 import { inventoryCopy } from "./inventory-copy";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger, WebVault } from "../../lib/web-ledger";
@@ -21,9 +21,11 @@ import { localDateValue, money } from "./model";
 import { useMediaHistory } from "./TallyMedia";
 import { TransactionDialog, type TransactionEditor } from "./TransactionDialog";
 import { HawalaCash } from "./HawalaCash";
+import { useHawalaRows } from "./useHawalaRows";
 import { transactionsCopy } from "./transactions-copy";
 import {
   allTransactions,
+  hawalaIncomeRows,
   incoming,
   transactionCSV,
   transactionsInView,
@@ -71,6 +73,14 @@ export function Transactions({
   const today = localDateValue();
   const access = transactionAccess(vault, permissions ?? []);
   const writable = canWrite && online && !error;
+  // One set of latest revisions serves both tabs. Keep the two independent
+  // cursors separate and never send a commission through the manual editor.
+  const journal = useHawalaRows(ledger, online && access.visible, refreshVersion, onDenied);
+  const complete = !!permissions && !error && !!journal.rows && !journal.error;
+  const daybook = useMemo(
+    () => [...records.values(), ...hawalaIncomeRows(journal.rows ?? [], lang)],
+    [records, journal.rows, lang],
+  );
 
   useEffect(() => {
     if (!online || !access.visible) return;
@@ -130,10 +140,10 @@ export function Transactions({
     const enabled = [...new Set([ledger.default_entry_currency, ...ledger.enabled_currencies])];
     const used = new Set<string>();
     const categories = new Set<string>();
-    for (const row of records.values()) {
+    for (const row of daybook) {
       if (row.deleted) continue;
       used.add(row.currency);
-      if (row.category) categories.add(row.category);
+      if (!("hawalaId" in row) && row.category) categories.add(row.category);
     }
     return {
       currencies: [...new Set([...enabled, ...used])],
@@ -141,13 +151,13 @@ export function Transactions({
       categories: [...categories].sort(),
       used,
     };
-  }, [records, ledger.default_entry_currency, ledger.enabled_currencies]);
+  }, [daybook, ledger.default_entry_currency, ledger.enabled_currencies]);
   const currency = currencies.includes(selected)
     ? selected
     : (currencies.find((code) => used.has(code)) ?? ledger.default_entry_currency);
   const view = useMemo(
-    () => transactionsInView(records.values(), currency, filters, today, lang),
-    [records, currency, filters, today, lang],
+    () => transactionsInView(daybook, currency, filters, today, lang),
+    [daybook, currency, filters, today, lang],
   );
   const hasActions = access.amend || access.delete;
   const filtered = !!(filters.query || filters.kind || filters.period !== "all");
@@ -158,7 +168,7 @@ export function Transactions({
     vaultID,
     "bill",
     access.visible && online && !cash
-      ? visibleRows.filter((row) => row.bill).map((row) => row.id)
+      ? visibleRows.filter((row) => !("hawalaId" in row) && row.bill).map((row) => row.id)
       : [],
     refreshVersion,
   );
@@ -182,7 +192,7 @@ export function Transactions({
     refresh();
   }
   function download() {
-    if (!view?.rows.length) return;
+    if (!complete || !view?.rows.length) return;
     const url = URL.createObjectURL(
       new Blob([transactionCSV(view.rows, lang)], { type: "text/csv;charset=utf-8" }),
     );
@@ -229,20 +239,39 @@ export function Transactions({
           </button>
         </Notice>
       )}
+      {!cash && journal.error && (
+        <Notice error>
+          {journal.error === "upgrade" ? hawalaCopy[lang].upgrade : t.commissionError}{" "}
+          <button
+            type="button"
+            className="workspace-button"
+            disabled={!online}
+            onClick={journal.reload}
+          >
+            {c.retry}
+          </button>
+        </Notice>
+      )}
       {cash ? (
         <HawalaCash
           ledger={ledger}
           online={online}
-          refreshVersion={refreshVersion}
+          journal={journal}
           onDenied={onDenied}
           onOpen={onOpenHawala}
         />
-      ) : !permissions ? (
+      ) : !permissions || (!journal.rows && !journal.error) ? (
         online && !error && <ReportLoading label={t.loading} />
       ) : !used.size ? (
-        <div className="report-list">
-          <Empty icon="transactions" title={t.empty} body={access.create ? t.emptyBody : t.hint} />
-        </div>
+        complete && (
+          <div className="report-list">
+            <Empty
+              icon="transactions"
+              title={t.empty}
+              body={access.create ? t.emptyBody : t.hint}
+            />
+          </div>
+        )
       ) : (
         <>
           <div className="report-toolbar">
@@ -292,6 +321,7 @@ export function Transactions({
                 options={[
                   { value: "", label: t.allKinds },
                   ...transactionKinds.map((value) => ({ value, label: t[value] })),
+                  { value: "commission", label: t.commission },
                 ]}
               />
             </div>
@@ -308,7 +338,7 @@ export function Transactions({
             )}
             <ReportExport
               label={c.export}
-              disabled={!view?.rows.length || error}
+              disabled={!view?.rows.length || !complete}
               onClick={download}
             />
             {filters.period === "custom" && (
@@ -333,21 +363,33 @@ export function Transactions({
             <Notice error>{t.invalidRange}</Notice>
           ) : (
             <>
-              <div className="balance-overview-grid">
-                <BalanceCard
-                  side="collect"
-                  label={t.moneyIn}
-                  amount={view.moneyIn}
-                  currency={currency}
-                />
-                <BalanceCard
-                  side="pay"
-                  label={t.moneyOut}
-                  amount={view.moneyOut}
-                  currency={currency}
-                />
-                <BalanceCard side="net" label={t.net} amount={view.net} currency={currency} />
-              </div>
+              {complete && (
+                <div className="balance-overview-grid">
+                  <BalanceCard
+                    side="collect"
+                    label={t.moneyIn}
+                    amount={view.moneyIn}
+                    currency={currency}
+                    detail={
+                      view.commission > 0n && (
+                        <small className="transaction-commission">
+                          {t.includesCommission}{" "}
+                          <bdi dir="ltr">
+                            {money(view.commission)} {currency}
+                          </bdi>
+                        </small>
+                      )
+                    }
+                  />
+                  <BalanceCard
+                    side="pay"
+                    label={t.moneyOut}
+                    amount={view.moneyOut}
+                    currency={currency}
+                  />
+                  <BalanceCard side="net" label={t.net} amount={view.net} currency={currency} />
+                </div>
+              )}
               <div className="report-list report-rows transaction-list">
                 {!view.rows.length ? (
                   <Empty icon="search" title={t.noResults} body={t.tryOther}>
@@ -382,6 +424,7 @@ export function Transactions({
                       </thead>
                       <tbody>
                         {visibleRows.map((row) => {
+                          const linked = "hawalaId" in row;
                           const signed = incoming(row.kind) ? "+" : "−";
                           const amount =
                             signed + money(BigInt(row.amount_minor)) + " " + row.currency;
@@ -395,51 +438,64 @@ export function Transactions({
                               </td>
                               <td className="transaction-entry">
                                 <strong>{t[row.kind]}</strong>
-                                {row.bill && <bdi>#{billNumber(row.id, row.bill)}</bdi>}
-                                {!!row.stock?.length && (
+                                {!linked && row.bill && <bdi>#{billNumber(row.id, row.bill)}</bdi>}
+                                {!linked && !!row.stock?.length && (
                                   <span className="workspace-group-label">
                                     {inventoryCopy[lang].title} · {row.stock.length}
                                   </span>
                                 )}
-                                {row.bill && media.button(row.id)}
+                                {!linked && row.bill && media.button(row.id)}
                               </td>
                               <td className="transaction-category">
                                 {row.category && <bdi>{row.category}</bdi>}
                               </td>
                               <td className="transaction-note">
-                                {row.note && <bdi>{row.note}</bdi>}
+                                {linked && onOpenHawala ? (
+                                  <button
+                                    type="button"
+                                    className="hawala-ref"
+                                    aria-label={hawalaCopy[lang].viewHawala + " · " + row.note}
+                                    onClick={() => onOpenHawala(row.hawalaId)}
+                                  >
+                                    <bdi>{row.note}</bdi>
+                                  </button>
+                                ) : (
+                                  row.note && <bdi>{row.note}</bdi>
+                                )}
                               </td>
                               <td className="report-number transaction-value">
                                 <bdi dir="ltr">{amount}</bdi>
                               </td>
                               {hasActions && (
                                 <td className="transaction-tools">
-                                  <div className="report-actions">
-                                    {access.amend && (
-                                      <button
-                                        type="button"
-                                        className="workspace-icon-button"
-                                        disabled={!writable}
-                                        title={c.edit}
-                                        aria-label={c.edit + " · " + label}
-                                        onClick={() => setEditor({ action: "amend", row })}
-                                      >
-                                        <Icon name="edit" />
-                                      </button>
-                                    )}
-                                    {access.delete && (
-                                      <button
-                                        type="button"
-                                        className="workspace-icon-button"
-                                        disabled={!writable}
-                                        title={c.delete}
-                                        aria-label={c.delete + " · " + label}
-                                        onClick={() => setEditor({ action: "delete", row })}
-                                      >
-                                        <Icon name="trash" />
-                                      </button>
-                                    )}
-                                  </div>
+                                  {!linked && (
+                                    <div className="report-actions">
+                                      {access.amend && (
+                                        <button
+                                          type="button"
+                                          className="workspace-icon-button"
+                                          disabled={!writable}
+                                          title={c.edit}
+                                          aria-label={c.edit + " · " + label}
+                                          onClick={() => setEditor({ action: "amend", row })}
+                                        >
+                                          <Icon name="edit" />
+                                        </button>
+                                      )}
+                                      {access.delete && (
+                                        <button
+                                          type="button"
+                                          className="workspace-icon-button"
+                                          disabled={!writable}
+                                          title={c.delete}
+                                          aria-label={c.delete + " · " + label}
+                                          onClick={() => setEditor({ action: "delete", row })}
+                                        >
+                                          <Icon name="trash" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
                                 </td>
                               )}
                             </tr>
