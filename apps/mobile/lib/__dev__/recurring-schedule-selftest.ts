@@ -102,22 +102,35 @@ assert.deepEqual(
 );
 
 const rent = { mode: "daily-accrual", amountMinor: 300_000, startDate: "2026-02-01" } as const;
-assert.equal(recurringAccrual(rent, "2025-12-31"), null);
-assert.equal(recurringAccrual(rent, "2026-01-01")?.accruedMinor, 0);
-assert.deepEqual(recurringAccrual(rent, "2026-01-11"), {
+assert.equal(recurringAccrual(rent, "2026-02-01", "2025-12-31"), null);
+assert.equal(recurringAccrual(rent, "2026-02-01", "2026-01-01")?.accruedMinor, 0);
+assert.deepEqual(recurringAccrual(rent, "2026-02-01", "2026-01-11"), {
   from: "2026-01-01",
   dueDate: "2026-02-01",
   elapsedDays: 10,
   totalDays: 31,
   accruedMinor: 96_774,
 });
-assert.equal(recurringAccrual(rent, "2026-02-01")?.accruedMinor, 300_000);
-assert.equal(recurringAccrual(rent, "2026-02-02")?.accruedMinor, 10_714);
-assert.equal(recurringAccrual(rent, "2026-04-08")?.accruedMinor, 70_000);
+assert.equal(recurringAccrual(rent, "2026-02-01", "2026-02-01")?.accruedMinor, 300_000);
+assert.equal(recurringAccrual(rent, "2026-03-01", "2026-02-02")?.accruedMinor, 10_714);
+assert.equal(recurringAccrual(rent, "2026-05-01", "2026-04-08")?.accruedMinor, 70_000);
+assert.equal(recurringAccrual(rent, "2026-05-02", "2026-04-08"), null);
+
+const decemberRent = { ...rent, startDate: "2026-12-21" };
+assert.deepEqual(
+  ["2026-11-22", "2026-11-23", "2026-11-24"].map(
+    (date) => recurringAccrual(decemberRent, decemberRent.startDate, date)?.accruedMinor,
+  ),
+  [10_000, 20_000, 30_000],
+);
+assert.equal(recurringAccrual(decemberRent, "2026-12-21", "2027-01-23")?.accruedMinor, 300_000);
+assert.equal(recurringAccrual(decemberRent, "2027-01-21", "2026-12-21")?.accruedMinor, 0);
+assert.equal(recurringAccrual(decemberRent, "2027-01-21", "2026-12-22")?.accruedMinor, 9_677);
 
 const monthEndRent = { ...rent, startDate: "2024-01-31", monthEnd: true };
-assert.equal(recurringAccrual(monthEndRent, "2024-02-29")?.from, "2024-01-31");
-assert.equal(recurringAccrual(monthEndRent, "2024-02-29")?.accruedMinor, 300_000);
+assert.equal(recurringAccrual(monthEndRent, "2024-02-29", "2024-02-29")?.from, "2024-01-31");
+assert.equal(recurringAccrual(monthEndRent, "2024-02-29", "2024-02-29")?.accruedMinor, 300_000);
+assert.equal(recurringAccrual(monthEndRent, "2024-03-31", "2024-02-29")?.accruedMinor, 0);
 assert.deepEqual(recurringOccurrences(monthEndRent, { through: "2024-03-31" }), {
   dates: ["2024-01-31", "2024-02-29", "2024-03-31"],
   hasMore: false,

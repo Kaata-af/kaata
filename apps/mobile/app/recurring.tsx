@@ -458,7 +458,7 @@ function PlanCard({
   const next = plan.dueDate;
   const accrual =
     !plan.paused && plan.schedule.mode === "daily-accrual" && next
-      ? recurringAccrual(plan.schedule, due ? next : plan.today)
+      ? recurringAccrual(plan.schedule, next, plan.today)
       : null;
   return (
     <View style={s.card}>

@@ -193,11 +193,11 @@ export function recurringOccurrences(
   return { dates, hasMore: false };
 }
 
-/** On a due date, return the cycle that just finished. Else count only civil
- * days that have finished by the start of asOf. Each due date uses the full
- * amount even when the daily allocation cannot divide evenly into cents. */
+/** Count completed civil days in the cycle ending at the unresolved due date.
+ * Keep overdue cycles at the full amount until the occurrence is resolved. */
 export function recurringAccrual(
   schedule: DailyAccrualSchedule,
+  dueDate: string,
   asOf: string,
 ): {
   from: string;
@@ -207,13 +207,13 @@ export function recurringAccrual(
   accruedMinor: number;
 } | null {
   const valid = parseRecurringSchedule(schedule);
-  if (valid?.mode !== "daily-accrual" || !isRecurringDate(asOf)) return null;
-  const dueDate = nextDate(valid, asOf);
-  if (!dueDate) return null;
+  if (valid?.mode !== "daily-accrual" || !isRecurringDate(dueDate) || !isRecurringDate(asOf))
+    return null;
+  if (nextDate(valid, dueDate) !== dueDate) return null;
   const from = monthDate(monthIndex(dueDate) - 1, anchorDay(valid.startDate), valid.monthEnd);
   if (!from || asOf < from) return null;
-  const elapsedDays = dayNumber(asOf) - dayNumber(from);
   const totalDays = dayNumber(dueDate) - dayNumber(from);
+  const elapsedDays = Math.min(dayNumber(asOf) - dayNumber(from), totalDays);
   const accruedMinor = Number(
     (BigInt(valid.amountMinor) * BigInt(elapsedDays)) / BigInt(totalDays),
   );

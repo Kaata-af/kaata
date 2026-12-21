@@ -33,11 +33,19 @@ function textVisible(tree: UINode, text: string) {
 function checkEditor() {
   const hooks = uiHooks();
   let value: RecurringDraft | null = null;
+  let defaultStartDate = "2026-06-30";
+  const today = new Date(2026, 5, 28, 12);
+  const yesterday = new Date(2026, 5, 27, 12);
   const { RecurringEditor, scheduleFromRecurringDraft, recurringDraftProblem } = compileUI(
     "../../components/RecurringEditor",
     {
       ...common,
       react: hooks.react,
+      "../lib/recurring-schedule": {
+        ...common["../lib/recurring-schedule"],
+        localRecurringDate: (date = today) =>
+          common["../lib/recurring-schedule"].localRecurringDate(date),
+      },
       "react-native": {
         Platform: { OS: "android" },
         Pressable: "Pressable",
@@ -57,7 +65,7 @@ function checkEditor() {
     hooks.render(() =>
       RecurringEditor({
         value,
-        defaultStartDate: "2026-06-30",
+        defaultStartDate,
         onChange: (next: RecurringDraft | null) => {
           value = next;
         },
@@ -104,6 +112,10 @@ function checkEditor() {
   find("Pressable", "accessibilityLabel", c.addDate)!.props.onPress();
   render();
   const calendar = find("Calendar", "calendar", "gregorian")!;
+  assert.equal(calendar.props.minimum, today.getTime());
+  calendar.props.onChange(yesterday.getTime());
+  render();
+  assert.equal(recurringDraftProblem(value), "customDatesRequired");
   calendar.props.onChange(new Date(2026, 7, 15, 12).getTime());
   render();
   assert.deepEqual(scheduleFromRecurringDraft(value, 29_500), {
@@ -116,6 +128,21 @@ function checkEditor() {
   render();
   assert.equal(value, null);
   assert.equal(find("OptionSheet", "title", c.notification), undefined);
+
+  defaultStartDate = "2026-06-27";
+  render();
+  toggler().props.onValueChange(true);
+  render();
+  assert.equal(scheduleFromRecurringDraft(value, 29_500)?.startDate, "2026-06-28");
+  find("Pressable", "accessibilityLabel", c.firstDue)!.props.onPress();
+  render();
+  const firstDuePicker = find("Calendar", "calendar", "gregorian")!;
+  firstDuePicker.props.onChange(yesterday.getTime());
+  render();
+  assert.equal(scheduleFromRecurringDraft(value, 29_500)?.startDate, "2026-06-28");
+  firstDuePicker.props.onChange(today.getTime());
+  render();
+  assert.equal(find("Calendar", "calendar", "gregorian"), undefined);
   hooks.unmount();
 }
 
@@ -233,10 +260,15 @@ async function checkReview() {
   const button = (label: string) =>
     renderedNodes().find((node) => node.type === "Button" && node.props.label === label);
   const open = () => renderedNodes().find((node) => node.type === "Modal");
+  const accruedAmount = () =>
+    renderedNodes()
+      .find((node) => node.type === "Text" && node.props.children?.[0] === c.accrued)
+      ?.props.children.at(-1);
 
   render();
   await settleUI();
   render();
+  assert.equal(accruedAmount(), "295 AFN", "Unposted rent accrues in full on the due date");
   assert.equal(calls.length, 0, "A due item must wait for explicit review and post");
   assert.equal(button(c.post), undefined);
   button(c.review)!.props.onPress();
@@ -271,6 +303,7 @@ async function checkReview() {
   assert.ok(textVisible(hooks.tree, c.posted));
   assert.equal(open(), undefined);
   assert.ok(calls.every(([id, date]) => id === plan.id && date === plan.dueDate));
+  assert.equal(accruedAmount(), "0 AFN", "Posting on the due date starts a fresh rental cycle");
   button(c.pause)!.props.onPress();
   await settleUI();
   render();

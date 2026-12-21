@@ -117,7 +117,9 @@ export function RecurringEditor({
   const c = recurringCopy[getLocale()];
   const [picker, setPicker] = useState<"frequency" | "notification" | null>(null);
   const [dateOpen, setDateOpen] = useState(false);
-  const defaultDay = isRecurringDate(defaultStartDate) ? defaultStartDate : localRecurringDate();
+  const today = localRecurringDate();
+  const defaultDay =
+    isRecurringDate(defaultStartDate) && defaultStartDate >= today ? defaultStartDate : today;
 
   function toggle(enabled: boolean) {
     if (disabled) return;
@@ -237,10 +239,11 @@ export function RecurringEditor({
               calendar="gregorian"
               isRTL={rtl}
               disabled={disabled}
-              minimum={new Date(1900, 0, 1).getTime()}
+              minimum={dateTime(today)}
               onChange={(ms) => {
                 const startDate = localRecurringDate(new Date(ms));
-                if (!isRecurringDate(startDate) || disabled) return;
+                if (!isRecurringDate(startDate) || startDate < localRecurringDate() || disabled)
+                  return;
                 setDateOpen(false);
                 if (custom) updateDates([...value.customDates, startDate]);
                 else
