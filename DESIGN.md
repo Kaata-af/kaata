@@ -50,55 +50,19 @@ components:
 
 # Kaata Home and Download
 
-## Overview
-
-**The bazaar**
-
-These guidelines apply only to Home (`/`) and Download (`/download`). Keep the styles inside `.marketing` and leave the workspace, sign-in and other pages independent.
-
-A black ink drawing of the bazaar frames the phone. The open sky gives the headline room. The street draws the eye to a real ledger at the counter.
-
-- Daylight white behind the words and street.
-- One upright phone on Home.
-- Official store badges on Download.
-
-## Colors
-
-Use black for actions and gray for supporting text. The red and green in the ledger show the direction of money alongside arrows and labels. The Kaata Gold plan alone uses the app’s warm black surface (`#1e1d1b`) and gold accents (`#ffdb89`).
-
-## Typography
-
-Use the display style for the English Home headline. Download has a slightly smaller heading. Inter carries body copy. In Dari and Pashto, use Vazirmatn throughout and let the script set its own spacing.
-
-## Layout
-
-Keep the skyline anchored to the bottom of the hero as translations wrap. Center the phone between the stalls at about 27% of desktop width. Below 768px, crop the two sides of the street independently to retain the shopkeeper and cyclist.
-
-Feature sections use two equal columns within 72rem. Stack them below 768px and switch from section to compact spacing. Collapse navigation below 1024px.
-
-## Elevation & Depth
-
-Use fine dividers between sections. Reserve soft shadows for the phone, QR code and open mobile menu. Respect reduced motion and make the header opaque when the reader prefers reduced transparency.
-
-## Shapes
-
-Round the ends of actions and role selectors. Keep the device corners proportional to its width. Give the QR code a white margin on every side.
-
-## Components
-
-- **Home** pairs a filled download link with a quieter video link. The role selector changes the explanation. The balance selector changes the displayed account list.
-- **AppScreen** frames native Android captures from `apps/web/src/assets/marketing/` with an iPhone-style status bar. Match the home, collect, pay or person view to the page language. Keep the clock on the left in all languages.
-- **Comparison** starts collapsed. Keep Kaata visible alongside all four alternatives on desktop. On narrow screens let readers select one app at a time.
-- **Download** shows both official store badges. On larger desktop screens, center the QR code over the street. On phones, show the app preview.
-
-## Do's and Don'ts
-
-### Do
-
-- **Do** keep the status bar and amounts readable inside the phone frame.
-- **Do** give keyboard focus a dark 2px outline with 4px clearance.
-
-### Don't
-
-- **Don't** mirror a screenshot to switch languages.
-- **Don't** tint the street, navigation or selected controls red or green.
+<!-- impeccable:design-map -->
+Name: Kaata Home and Download
+Colors: primary: action #0c0c0c; neutral: selected #171717; neutral: copy #525252; neutral: divider #e5e5e5; neutral: paper #ffffff
+Fonts: Rethink Sans (display); Vazirmatn (rtl-heading); Inter (body)
+Type sizes: display clamp(3rem, 5.15vw, 5.7rem), body 1.1rem
+Spacing: section 6rem, compact 3.5rem
+Radius: pill 999px, qr 1.45rem
+Don't:
+- Don't mirror a screenshot to switch languages.
+- Don't tint the street, navigation or selected controls red or green.
+Do:
+- Do keep the status bar and amounts readable inside the phone frame.
+- Do give keyboard focus a dark 2px outline with 4px clearance.
+Components (8): Home, AppScreen, Comparison, Download, Video guide, Role selector, Example account, Feature disclosure
+Map: apps/web/src/assets/marketing/
+Full: .impeccable/design-full.md (read a section when you need its detail)

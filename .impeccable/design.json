@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-20T18:50:54Z",
+  "generatedAt": "2026-12-21T06:58:27Z",
   "title": "Kaata Home and Download",
   "extensions": {
     "colorMeta": {
@@ -104,6 +104,11 @@
         "name": "qr",
         "value": "0 10px 30px -8px #0003, 0 0 0 1px #0001",
         "purpose": "Keep the white QR panel distinct from the illustration."
+      },
+      {
+        "name": "mobile-menu",
+        "value": "0 10px 18px -14px #0003",
+        "purpose": "Separate the open navigation from the page below."
       }
     ],
     "motion": [
@@ -116,6 +121,16 @@
         "name": "market-in",
         "value": "230ms ease-out",
         "purpose": "Reveal the selected role description."
+      },
+      {
+        "name": "market-action",
+        "value": "180ms",
+        "purpose": "Transition the background and text colors of the Home actions."
+      },
+      {
+        "name": "market-toggle",
+        "value": "150ms",
+        "purpose": "Transition the selection background on the role and balance controls."
       }
     ],
     "breakpoints": [
@@ -135,40 +150,40 @@
       "kind": "button",
       "refersTo": "download",
       "description": "Primary action on Home.",
-      "html": "<a class=\"ds-download\" href=\"/download\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3v13m-5-5 5 5 5-5M2.5 16v5h19v-5\"/></svg>Download for free</a>",
-      "css": ".ds-download{font:600 1rem Inter,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;cursor:pointer;text-decoration:none;box-sizing:border-box;background:#0c0c0c;color:white;padding:.58em 1.5em;border-radius:999px;}.ds-download:hover{background:#333}.ds-download:focus-visible{outline:2px solid #171717;outline-offset:4px}.ds-download:active{background:#333}"
+      "html": "<a class=\"ds-download\" href=\"/download\"><svg width=\"1.28em\" height=\"1.28em\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3v13m-5-5 5 5 5-5M2.5 16v5h19v-5\"/></svg>Download for free</a>",
+      "css": ".ds-download{font:600 clamp(1rem,1.32vw,1.375rem)/1.5 Inter,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;cursor:pointer;text-decoration:none;transition:background-color 180ms,color 180ms;box-sizing:border-box;background:#0c0c0c;color:white;padding:.58em 1.5em;border-radius:999px;}.ds-download:hover{background:#333}.ds-download:focus-visible{outline:2px solid #171717;outline-offset:4px}.ds-download:active{background:#333}@media(prefers-reduced-motion:reduce){.ds-download{transition:none}}"
     },
     {
       "name": "Video guide",
       "kind": "button",
       "refersTo": "guide",
       "description": "Secondary link alongside the download.",
-      "html": "<a class=\"ds-guide\" href=\"https://www.youtube.com/watch?v=_QmnfAnOM4s\"><svg width=\"26\" height=\"26\" viewBox=\"0 0 32 32\" fill=\"none\" aria-hidden=\"true\"><circle cx=\"16\" cy=\"16\" r=\"14\" stroke=\"currentColor\" stroke-width=\"2.2\"/><path d=\"M12.5 9.75 23 16l-10.5 6.25Z\" fill=\"currentColor\"/></svg>Watch the guide</a>",
-      "css": ".ds-guide{font:600 1rem Inter,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;cursor:pointer;text-decoration:none;color:#525252;}.ds-guide:hover{color:#111}.ds-guide:focus-visible{outline:2px solid #171717;outline-offset:4px}.ds-guide:active{color:#111}"
+      "html": "<a target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"Watch the guide · Watch on YouTube\" class=\"ds-guide\" href=\"https://www.youtube.com/watch?v=_QmnfAnOM4s\"><svg width=\"1.65em\" height=\"1.65em\" viewBox=\"0 0 32 32\" fill=\"none\" aria-hidden=\"true\"><circle cx=\"16\" cy=\"16\" r=\"14\" stroke=\"currentColor\" stroke-width=\"2.2\"/><path d=\"M12.5 9.75 23 16l-10.5 6.25Z\" fill=\"currentColor\"/></svg>Watch the guide</a>",
+      "css": ".ds-guide{font:600 clamp(1rem,1.32vw,1.375rem)/1.5 Inter,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;cursor:pointer;text-decoration:none;transition:background-color 180ms,color 180ms;color:#525252;}.ds-guide:hover{color:#111}.ds-guide:focus-visible{outline:2px solid #171717;outline-offset:4px}.ds-guide:active{color:#111}@media(prefers-reduced-motion:reduce){.ds-guide{transition:none}}"
     },
     {
       "name": "Role selector",
       "kind": "button",
       "refersTo": "toggle-selected",
       "description": "Show one role at a time.",
-      "html": "<div class=\"ds-roles\" role=\"group\" aria-label=\"Access Management\"><button class=\"ds-role\" aria-pressed=\"false\">Viewer</button><button class=\"ds-role\" aria-pressed=\"true\">Clerk</button><button class=\"ds-role\" aria-pressed=\"false\">Editor</button></div>",
-      "css": ".ds-role{font:600 1rem Inter,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;cursor:pointer;text-decoration:none;font-size:.925rem;font-weight:500;padding:.5rem .8rem;border:0;background:transparent;color:#525252;border-radius:999px;}.ds-role:hover{background:#e6e6e6}.ds-role:focus-visible{outline:2px solid #171717;outline-offset:4px}.ds-role:active{background:#e6e6e6}.ds-roles{display:inline-flex;border-radius:999px;padding:4px;background:#f1f1f1}.ds-role[aria-pressed=true]{background:#171717;color:white}"
+      "html": "<div class=\"ds-roles\" role=\"group\" aria-label=\"Access Management\"><button type=\"button\" class=\"ds-role\" aria-pressed=\"false\">Viewer</button><button type=\"button\" class=\"ds-role\" aria-pressed=\"true\">Clerk</button><button type=\"button\" class=\"ds-role\" aria-pressed=\"false\">Editor</button></div>",
+      "css": ".ds-role{font:500 .925rem/1.35 Inter,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;cursor:pointer;text-decoration:none;padding:.5rem clamp(.8rem,1.45vw,1.375rem);transition:background 150ms;border:0;background:transparent;color:#525252;border-radius:999px;}.ds-role:hover{background:#e6e6e6}.ds-role:focus-visible{outline:2px solid #171717;outline-offset:4px}.ds-role:active{background:#e6e6e6}.ds-roles{display:inline-flex;border-radius:999px;padding:4px;background:#f1f1f1}.ds-role[aria-pressed=true]{background:#171717;color:white}@media(prefers-reduced-motion:reduce){.ds-role{transition:none}}"
     },
     {
       "name": "Example account",
       "kind": "button",
       "refersTo": "account",
       "description": "Open a personal ledger in the example.",
-      "html": "<button class=\"ds-account\">See Farhad’s account<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" aria-hidden=\"true\"><path d=\"M4 12h16m-6-6 6 6-6 6\"/></svg></button>",
-      "css": ".ds-account{font:600 1rem Inter,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;cursor:pointer;text-decoration:none;font-size:.925rem;background:transparent;border:0;color:#101010;padding:0;}.ds-account:hover{text-decoration:underline;text-underline-offset:4px}.ds-account:focus-visible{outline:2px solid #171717;outline-offset:4px}.ds-account:active{text-decoration:underline}"
+      "html": "<button type=\"button\" class=\"ds-account\">See Farhad’s account<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" aria-hidden=\"true\"><path d=\"M4 12h16m-7 7 7-7-7-7\"/></svg></button>",
+      "css": ".ds-account{font:600 .925rem/1.5 Inter,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;cursor:pointer;text-decoration:none;background:transparent;border:0;color:#101010;padding:0;}.ds-account:hover{text-decoration:underline;text-underline-offset:4px}.ds-account:focus-visible{outline:2px solid #171717;outline-offset:4px}.ds-account:active{text-decoration:underline}.ds-account:dir(rtl) svg{transform:scaleX(-1)}"
     },
     {
       "name": "Feature disclosure",
       "kind": "custom",
       "refersTo": "disclosure",
       "description": "Expand a short explanation in place.",
-      "html": "<details class=\"ds-detail\"><summary class=\"ds-summary\">Offline entries</summary>Record a sale on your phone without an internet connection.</details>",
-      "css": ".ds-summary{font:600 1rem Inter,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;cursor:pointer;text-decoration:none;display:flex;justify-content:space-between;font-size:1.05rem;font-weight:500;list-style:none;color:#101010;padding:1.05rem 0;}.ds-summary:hover{color:#525252}.ds-summary:focus-visible{outline:2px solid #171717;outline-offset:4px}.ds-summary:active{color:#525252}.ds-summary::after{content:'+'}.ds-detail[open] .ds-summary::after{content:'−'}.ds-detail{font:1rem/1.68 Inter,system-ui,sans-serif;border-block:1px solid #e5e5e5;color:#525252}"
+      "html": "<details class=\"ds-detail\"><summary class=\"ds-summary\">Offline entries</summary><p>Start a personal ledger on your phone without signing up. Record a credit sale or a payment even when there’s no signal.</p></details>",
+      "css": ".ds-detail{font:1rem/1.68 Inter,system-ui,sans-serif;border-block:1px solid #e5e5e5;color:#525252}.ds-detail p{margin:0;padding-bottom:1.25rem}.ds-summary{font:500 1.05rem/1.5 Inter,system-ui,sans-serif;display:flex;align-items:center;justify-content:space-between;gap:1rem;cursor:pointer;list-style:none;color:#101010;padding:1.05rem 0}.ds-summary::-webkit-details-marker{display:none}.ds-summary:hover,.ds-summary:active{color:#525252}.ds-summary:focus-visible{outline:2px solid #171717;outline-offset:4px}.ds-summary::after{content:'';width:16px;height:16px;background:linear-gradient(#525252,#525252) center/100% 1.5px no-repeat,linear-gradient(#525252,#525252) center/1.5px 100% no-repeat}.ds-detail[open] .ds-summary::after{background-size:100% 1.5px,0 0}"
     }
   ],
   "narrative": {
