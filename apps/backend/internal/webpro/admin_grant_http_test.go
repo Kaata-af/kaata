@@ -68,9 +68,9 @@ func TestAdminGrantHTTP(t *testing.T) {
 		return res
 	}
 	grantID := uuid.NewString()
-	grantBody := `{"operation_id":"` + grantID + `","expires_at":"` + expiry.Format(time.RFC3339) + `","reason":"Courtesy"}`
+	grantBody := `{"operation_id":"` + grantID + `","expires_at":"` + expiry.Format(time.RFC3339) + `"}`
 	revokeURL := "/" + grantID + "/revoke"
-	revokeBody := `{"operation_id":"` + uuid.NewString() + `","reason":"Courtesy ended"}`
+	revokeBody := `{"operation_id":"` + uuid.NewString() + `"}`
 	for _, route := range []string{"", revokeURL} {
 		if res := request(route, "customer-token", "{}"); res.Code != 401 {
 			t.Fatalf("grant route accepted customer credentials: %d", res.Code)
@@ -83,11 +83,15 @@ func TestAdminGrantHTTP(t *testing.T) {
 	if res := request("", key, past); res.Code != 400 || !strings.Contains(res.Body.String(), "manual_grant_invalid") {
 		t.Fatalf("past expiry = %d %s", res.Code, res.Body.String())
 	}
-	if res := request("", key, grantBody); res.Code != 200 || res.Header().Get("Cache-Control") != "no-store" {
+	if res := request("", key, grantBody); res.Code != 200 || res.Header().Get("Cache-Control") != "no-store" || strings.Contains(res.Body.String(), "reason") {
 		t.Fatalf("grant request = %d %s", res.Code, res.Body.String())
 	}
+	var replay ManualGrantResult
+	if res := request("", key, grantBody); res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &replay) != nil || !replay.Duplicate || replay.Grant.ID != grantID {
+		t.Fatalf("grant retry = %d %s", res.Code, res.Body.String())
+	}
 	checkGold("active")
-	if res := request(revokeURL, key, revokeBody); res.Code != 200 {
+	if res := request(revokeURL, key, revokeBody); res.Code != 200 || strings.Contains(res.Body.String(), "reason") {
 		t.Fatalf("revoke request = %d %s", res.Code, res.Body.String())
 	}
 	checkGold("trial")

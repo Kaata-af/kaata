@@ -10,7 +10,6 @@ import {
   changeAdminProGrant,
   parseAdminProGrant,
   proGrantExpiry,
-  proGrantReason,
   type AdminProGrantAction,
 } from "./admin-pro-grants";
 import { AdminTokenContext, AuthError } from "./api";
@@ -22,19 +21,17 @@ const TOKEN = "test-operator-key";
 const GRANTED = "2026-11-07T09:30:00Z";
 const EXPIRES = "2026-12-07T19:29:59Z";
 const PAID = "2026-12-08T12:30:00Z";
-const grant = { id: GRANT, granted_at: GRANTED, expires_at: EXPIRES, reason: "Support trial" };
-const revoked = { ...grant, revoked_at: "2026-11-10T12:00:00Z", revoke_reason: "Trial ended" };
+const grant = { id: GRANT, granted_at: GRANTED, expires_at: EXPIRES };
+const revoked = { ...grant, revoked_at: "2026-11-10T12:00:00Z" };
 const grantAction: AdminProGrantAction = {
   kind: "grant",
   operation_id: GRANT,
   expires_at: EXPIRES,
-  reason: "Support trial",
 };
 const revokeAction: AdminProGrantAction = {
   kind: "revoke",
   operation_id: REVOKE,
   grant_id: GRANT,
-  reason: "Trial ended",
 };
 
 const originalFetch = globalThis.fetch;
@@ -49,10 +46,20 @@ test("complimentary access end dates are interpreted in Kabul and calendar rollo
   assert.equal(proGrantExpiry("2027-02-29", now), null);
   assert.equal(proGrantExpiry("2028-02-29", now), "2028-02-29T19:29:59.000Z");
   assert.equal(proGrantExpiry("2026-12-07", Date.parse(EXPIRES)), null);
-  assert.equal(proGrantReason("  Support trial  "), "Support trial");
-  assert.equal(proGrantReason(""), null);
-  assert.equal(proGrantReason("Support\ntrial"), null);
-  assert.equal(proGrantReason("ص".repeat(241)), null);
+});
+
+test("history accepts missing reasons and validates older notes when present", () => {
+  assert.deepEqual(parseAdminProGrant(grant), grant);
+  assert.deepEqual(parseAdminProGrant(revoked), revoked);
+  const legacy = { ...revoked, reason: "Support trial", revoke_reason: "Trial ended" };
+  assert.deepEqual(parseAdminProGrant(legacy), legacy);
+  assert.deepEqual(parseAdminProGrant({ ...revoked, reason: legacy.reason }), {
+    ...revoked,
+    reason: legacy.reason,
+  });
+  assert.throws(() => parseAdminProGrant({ ...grant, revoke_reason: "Trial ended" }));
+  assert.throws(() => parseAdminProGrant({ ...grant, reason: "Support\ntrial" }));
+  assert.throws(() => parseAdminProGrant({ ...revoked, revoke_reason: "ص".repeat(241) }));
 });
 
 test("a grant request can be retried with the same operation ID after a lost response", async () => {
@@ -83,33 +90,29 @@ test("a grant request can be retried with the same operation ID after a lost res
   assert.deepEqual(JSON.parse(writes[0]), {
     operation_id: GRANT,
     expires_at: EXPIRES,
-    reason: grant.reason,
   });
 });
 
-test("a revoke targets one grant and rejects another grant's confirmation", async () => {
+test("a revoke requires confirmation that the targeted grant was revoked", async () => {
   globalThis.fetch = async (input, init) => {
     assert.equal(
       new URL(String(input)).pathname,
       `/v1/admin/users/${ACCOUNT}/pro/grants/${GRANT}/revoke`,
     );
-    assert.deepEqual(JSON.parse(String(init?.body)), {
-      operation_id: REVOKE,
-      reason: "Trial ended",
-    });
+    assert.deepEqual(JSON.parse(String(init?.body)), { operation_id: REVOKE });
     return Response.json({ grant: revoked, duplicate: false });
   };
   assert.deepEqual(await changeAdminProGrant(TOKEN, ACCOUNT, revokeAction), {
     grant: revoked,
     duplicate: false,
   });
-  globalThis.fetch = async () =>
-    Response.json({ grant: { ...revoked, id: REVOKE }, duplicate: false });
-  await assert.rejects(
-    () => changeAdminProGrant(TOKEN, ACCOUNT, revokeAction),
-    (error: unknown) => error instanceof AdminProGrantError && error.kind === "unconfirmed",
-  );
-  assert.throws(() => parseAdminProGrant({ ...grant, revoked_at: revoked.revoked_at }));
+  for (const invalid of [grant, { ...revoked, id: REVOKE }, { ...grant, revoked_at: "bad" }]) {
+    globalThis.fetch = async () => Response.json({ grant: invalid, duplicate: false });
+    await assert.rejects(
+      () => changeAdminProGrant(TOKEN, ACCOUNT, revokeAction),
+      (error: unknown) => error instanceof AdminProGrantError && error.kind === "unconfirmed",
+    );
+  }
 });
 
 test("a grant retry after revocation cannot claim restored Gold, and a new grant can", async () => {
@@ -194,7 +197,14 @@ test("admin shows paid time separately and offers grant or revoke according to t
   assert.match(history, /Grant Gold/);
   assert.match(history, /No active grant/);
   assert.match(history, /Complimentary access history/);
-  assert.match(history, /Trial ended/);
+  assert.match(history, /Revoked Nov 10, 2026, 16:30 Kabul time/);
+  assert.doesNotMatch(history, /Kabul time ·/);
+  const legacy = render({
+    ...past,
+    grant_history: [{ ...revoked, reason: "Support trial", revoke_reason: "Trial ended" }],
+  });
+  assert.match(legacy, /Support trial/);
+  assert.match(legacy, /Trial ended/);
   assert.match(render(past, true), /Dec 8, 2026, 17:00 Kabul time/);
   assert.doesNotMatch(history, /Revoke manual grant/);
   client.clear();

@@ -4,15 +4,15 @@ import { AuthError } from "./api";
 export type AdminProGrant = {
   id: string;
   expires_at: string;
-  reason: string;
+  reason?: string;
   granted_at: string;
   revoked_at?: string;
   revoke_reason?: string;
 };
 
 export type AdminProGrantAction =
-  | { kind: "grant"; operation_id: string; expires_at: string; reason: string }
-  | { kind: "revoke"; operation_id: string; grant_id: string; reason: string };
+  | { kind: "grant"; operation_id: string; expires_at: string }
+  | { kind: "revoke"; operation_id: string; grant_id: string };
 
 export class AdminProGrantError extends Error {
   constructor(
@@ -24,14 +24,16 @@ export class AdminProGrantError extends Error {
   }
 }
 
-export const MAX_GRANT_REASON_LENGTH = 240;
 const UNCONFIRMED = "Kaata could not confirm the access change. Retry the same request.";
 
-export function proGrantReason(input: string): string | null {
-  const reason = input.trim();
-  return reason && Array.from(reason).length <= MAX_GRANT_REASON_LENGTH && !/\p{Cc}/u.test(reason)
-    ? reason
-    : null;
+function validHistoryReason(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.trim() === value &&
+    Array.from(value).length <= 240 &&
+    !/\p{Cc}/u.test(value)
+  );
 }
 
 export function proGrantExpiry(day: string, now = Date.now()): string | null {
@@ -55,24 +57,26 @@ export function parseAdminProGrant(input: unknown): AdminProGrant {
     !ADMIN_PRO_UUID.test(value.id) ||
     !adminProTimestamp(value.granted_at) ||
     !adminProTimestamp(value.expires_at) ||
-    typeof value.reason !== "string" ||
-    proGrantReason(value.reason) !== value.reason
+    (value.reason != null && !validHistoryReason(value.reason))
   )
     throw new Error("Invalid complimentary access response.");
   const grant = {
     id: value.id,
     granted_at: value.granted_at,
     expires_at: value.expires_at,
-    reason: value.reason,
+    ...(value.reason != null && { reason: value.reason }),
   };
   if (value.revoked_at == null && value.revoke_reason == null) return grant;
   if (
     !adminProTimestamp(value.revoked_at) ||
-    typeof value.revoke_reason !== "string" ||
-    proGrantReason(value.revoke_reason) !== value.revoke_reason
+    (value.revoke_reason != null && !validHistoryReason(value.revoke_reason))
   )
     throw new Error("Invalid complimentary access revocation.");
-  return { ...grant, revoked_at: value.revoked_at, revoke_reason: value.revoke_reason };
+  return {
+    ...grant,
+    revoked_at: value.revoked_at,
+    ...(value.revoke_reason != null && { revoke_reason: value.revoke_reason }),
+  };
 }
 
 export async function changeAdminProGrant(
@@ -80,18 +84,16 @@ export async function changeAdminProGrant(
   accountID: string,
   action: AdminProGrantAction,
 ): Promise<{ grant: AdminProGrant; duplicate: boolean }> {
-  const reason = proGrantReason(action.reason);
   if (
     !ADMIN_PRO_UUID.test(accountID) ||
     !ADMIN_PRO_UUID.test(action.operation_id) ||
-    !reason ||
     (action.kind === "grant"
       ? !adminProTimestamp(action.expires_at)
       : !ADMIN_PRO_UUID.test(action.grant_id))
   )
-    throw new AdminProGrantError("rejected", "Check the account, end date, and reason.");
+    throw new AdminProGrantError("rejected", "Check the account and grant details.");
 
-  const fields = { operation_id: action.operation_id, reason };
+  const fields = { operation_id: action.operation_id };
   const suffix = action.kind === "grant" ? "/grants" : `/grants/${action.grant_id}/revoke`;
   let response: Response;
   try {
@@ -119,7 +121,7 @@ export async function changeAdminProGrant(
     if ([400, 403, 422, 429].includes(response.status))
       throw new AdminProGrantError(
         "rejected",
-        `Kaata refused this access change (${response.status}). Check the end date and reason.`,
+        `Kaata refused this access change (${response.status}). Check the account and grant details.`,
       );
     throw new AdminProGrantError("unconfirmed", UNCONFIRMED);
   }
@@ -130,10 +132,8 @@ export async function changeAdminProGrant(
       typeof value.duplicate !== "boolean" ||
       (action.kind === "grant"
         ? grant.id.toLowerCase() !== action.operation_id.toLowerCase() ||
-          Date.parse(grant.expires_at) !== Date.parse(action.expires_at) ||
-          grant.reason !== reason
-        : grant.id.toLowerCase() !== action.grant_id.toLowerCase() ||
-          grant.revoke_reason !== reason)
+          Date.parse(grant.expires_at) !== Date.parse(action.expires_at)
+        : grant.id.toLowerCase() !== action.grant_id.toLowerCase() || !grant.revoked_at)
     )
       throw new Error("Mismatched complimentary access confirmation.");
     return { grant, duplicate: value.duplicate };

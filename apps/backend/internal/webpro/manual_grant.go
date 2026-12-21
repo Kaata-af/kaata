@@ -17,9 +17,9 @@ type ManualGrant struct {
 	ID           string     `json:"id"`
 	GrantedAt    time.Time  `json:"granted_at"`
 	ExpiresAt    time.Time  `json:"expires_at"`
-	Reason       string     `json:"reason"`
+	Reason       string     `json:"reason,omitempty"`
 	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
-	RevokeReason *string    `json:"revoke_reason,omitempty"`
+	RevokeReason string     `json:"revoke_reason,omitempty"`
 
 	revokeOperationID *string
 }
@@ -27,12 +27,12 @@ type ManualGrant struct {
 type ManualGrantInput struct {
 	OperationID string    `json:"operation_id"`
 	ExpiresAt   time.Time `json:"expires_at"`
-	Reason      string    `json:"reason"`
+	Reason      string    `json:"reason,omitempty"`
 }
 
 type RevokeManualGrantInput struct {
 	OperationID string `json:"operation_id"`
-	Reason      string `json:"reason"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 type ManualGrantResult struct {
@@ -40,7 +40,7 @@ type ManualGrantResult struct {
 	Duplicate bool        `json:"duplicate"`
 }
 
-const manualGrantColumns = `id::text, granted_at, expires_at, reason, revoked_at, revoke_reason, revoke_operation_id::text`
+const manualGrantColumns = `id::text, granted_at, expires_at, COALESCE(reason, ''), revoked_at, COALESCE(revoke_reason, ''), revoke_operation_id::text`
 
 func scanManualGrant(row pgx.Row) (ManualGrant, error) {
 	var grant ManualGrant
@@ -71,7 +71,7 @@ func effectiveProExpiry(paid, complimentary *time.Time) *time.Time {
 
 func grantReason(input string) (string, bool) {
 	reason := strings.TrimSpace(input)
-	return reason, reason != "" && utf8.ValidString(reason) && utf8.RuneCountInString(reason) <= 240 && strings.IndexFunc(reason, unicode.IsControl) < 0
+	return reason, utf8.ValidString(reason) && utf8.RuneCountInString(reason) <= 240 && strings.IndexFunc(reason, unicode.IsControl) < 0
 }
 
 // Serializes operator mutations for this account and rejects accounts that are
@@ -148,7 +148,7 @@ func (s *Service) GrantManualPro(ctx context.Context, accountID string, input Ma
 	// prevent an uncertain response from creating another grant on retry.
 	grant, err = scanManualGrant(tx.QueryRow(ctx, `
 		INSERT INTO web_pro_manual_grants(id, account_id, granted_at, expires_at, reason)
-		SELECT $1::uuid, $2::uuid, $3, $4, $5 WHERE NOT EXISTS (
+		SELECT $1::uuid, $2::uuid, $3, $4, NULLIF($5, '') WHERE NOT EXISTS (
 			SELECT 1 FROM web_pro_manual_grants WHERE account_id=$2::uuid AND revoked_at IS NULL AND expires_at>$3
 		) ON CONFLICT (id) DO NOTHING RETURNING `+manualGrantColumns,
 		op.String(), account.String(), now, expiresAt, reason))
@@ -189,7 +189,7 @@ func (s *Service) RevokeManualPro(ctx context.Context, accountID, grantID string
 		return ManualGrantResult{}, err
 	}
 	if grant.RevokedAt != nil {
-		if *grant.revokeOperationID == op.String() && *grant.RevokeReason == reason {
+		if *grant.revokeOperationID == op.String() && grant.RevokeReason == reason {
 			return ManualGrantResult{Grant: grant, Duplicate: true}, nil
 		}
 		return ManualGrantResult{}, ErrConflict
@@ -199,7 +199,7 @@ func (s *Service) RevokeManualPro(ctx context.Context, accountID, grantID string
 		return ManualGrantResult{}, ErrConflict
 	}
 	grant, err = scanManualGrant(tx.QueryRow(ctx, `UPDATE web_pro_manual_grants
-		SET revoked_at=$2, revoke_reason=$3, revoke_operation_id=$4::uuid WHERE id=$1::uuid
+		SET revoked_at=$2, revoke_reason=NULLIF($3, ''), revoke_operation_id=$4::uuid WHERE id=$1::uuid
 		RETURNING `+manualGrantColumns, grantUUID.String(), now, reason, op.String()))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "web_pro_manual_grants_revoke_operation_id_key" {

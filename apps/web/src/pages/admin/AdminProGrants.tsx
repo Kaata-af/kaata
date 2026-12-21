@@ -5,29 +5,29 @@ import { Input } from "../../components/ui/input";
 import { ReviewAccount, useGoldEditor, type GoldEditorProps } from "./AdminGoldEditor";
 import {
   changeAdminProGrant,
-  MAX_GRANT_REASON_LENGTH,
   proGrantExpiry,
-  proGrantReason,
   type AdminProGrant,
   type AdminProGrantAction,
 } from "./admin-pro-grants";
 import { fmtDateTime, reportingDay } from "./dates";
 
-type Draft = { reason: string } & (
-  | { kind: "grant"; day: string }
-  | { kind: "revoke"; grant: AdminProGrant }
-);
+type Draft =
+  | { kind: "grant"; day: string; review?: AdminProGrantAction }
+  | { kind: "revoke"; grant: AdminProGrant; review: AdminProGrantAction };
 
 function newDraft(active: AdminProGrant | null): Draft {
-  return active
-    ? { kind: "revoke", grant: active, reason: "" }
-    : { kind: "grant", day: "", reason: "" };
+  if (!active) return { kind: "grant", day: "" };
+  return {
+    kind: "revoke",
+    grant: active,
+    review: { kind: "revoke", operation_id: crypto.randomUUID(), grant_id: active.id },
+  };
 }
 
-function grantHeading(draft: Draft | null, reviewing: boolean) {
+function grantHeading(draft: Draft | null) {
   if (!draft) return "Complimentary access";
-  if (draft.kind === "revoke") return reviewing ? "Review revocation" : "Revoke complimentary Gold";
-  return reviewing ? "Review Gold grant" : "Grant complimentary Gold";
+  if (draft.kind === "revoke") return "Review revocation";
+  return draft.review ? "Review Gold grant" : "Grant complimentary Gold";
 }
 
 function grantHint(available: boolean, active: AdminProGrant | null, draft: Draft | null) {
@@ -53,10 +53,10 @@ export function AdminProGrants(props: GoldEditorProps) {
   const { status, disabled, openEditor } = props;
   const active = status.manual_grant;
   const id = useId();
-  const [draft, setDraft] = useState<Draft | null>(
+  const [draft, setDraft] = useState<Draft | null>(() =>
     openEditor && !disabled && status.grants_available ? newDraft(active) : null,
   );
-  const [review, setReview] = useState<AdminProGrantAction | null>(null);
+  const review = draft?.review ?? null;
   const [error, setError] = useState("");
   const { save, heading, busy, blocked, uncertain, conflict, confirm } = useGoldEditor(
     props,
@@ -64,10 +64,7 @@ export function AdminProGrants(props: GoldEditorProps) {
     changeAdminProGrant,
     !!draft,
     review,
-    () => {
-      setDraft(null);
-      setReview(null);
-    },
+    () => setDraft(null),
   );
 
   // A retry may confirm an older operation. Only describe the refreshed account.
@@ -82,6 +79,7 @@ export function AdminProGrants(props: GoldEditorProps) {
         ? !!active
         : draft?.kind === "revoke" && active?.id !== draft.grant.id));
   const revoke = draft?.kind === "revoke";
+  const canEdit = draft?.kind === "grant" && !!review && !stale && !conflict;
   const endDate =
     draft?.kind === "revoke"
       ? draft.grant.expires_at
@@ -92,30 +90,21 @@ export function AdminProGrants(props: GoldEditorProps) {
   function update(next: Draft | null) {
     if (!save.isIdle) save.reset();
     setError("");
-    setReview(null);
     setDraft(next);
   }
 
   function reviewGrant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft || review || blocked || stale) return;
-    const reason = proGrantReason(draft.reason);
-    if (!reason) {
-      setError(`Enter a reason of up to ${MAX_GRANT_REASON_LENGTH} characters.`);
+    if (draft?.kind !== "grant" || review || blocked || stale) return;
+    const expires_at = proGrantExpiry(draft.day);
+    if (!expires_at) {
+      setError("Choose a date that ends in the future in Kabul.");
       return;
     }
-    const operation_id = crypto.randomUUID();
-    if (draft.kind === "grant") {
-      const expires_at = proGrantExpiry(draft.day);
-      if (!expires_at) {
-        setError("Choose a date that ends in the future in Kabul.");
-        return;
-      }
-      setReview({ kind: "grant", operation_id, reason, expires_at });
-    } else {
-      setReview({ kind: "revoke", operation_id, reason, grant_id: draft.grant.id });
-    }
-    setError("");
+    update({
+      ...draft,
+      review: { kind: "grant", operation_id: crypto.randomUUID(), expires_at },
+    });
   }
 
   function confirmGrant() {
@@ -137,7 +126,7 @@ export function AdminProGrants(props: GoldEditorProps) {
             tabIndex={-1}
             className="text-base font-semibold tracking-tight outline-none"
           >
-            {grantHeading(draft, !!review)}
+            {grantHeading(draft)}
           </h3>
           {!review && (
             <p className="mt-1 text-brand-sub">
@@ -178,81 +167,51 @@ export function AdminProGrants(props: GoldEditorProps) {
               <dl className="grid gap-4 rounded-lg border border-brand-border p-4 sm:grid-cols-2">
                 <ReviewAccount {...props} />
                 <div className="min-w-0 [overflow-wrap:anywhere]">
-                  <dt className="text-brand-sub">
-                    {revoke ? "Reason for revoking" : "Grant reason"}
-                  </dt>
-                  <dd className="mt-1 font-medium">
-                    <bdi>{review.reason}</bdi>
-                  </dd>
-                  <dt className="mt-2 text-brand-sub">
-                    {revoke ? "Original end date" : "Through"}
-                  </dt>
-                  <dd>{fmtDateTime(endDate)} Kabul time</dd>
+                  <dt className="text-brand-sub">{revoke ? "Original end date" : "Through"}</dt>
+                  <dd className="mt-1 font-medium">{fmtDateTime(endDate)} Kabul time</dd>
                 </div>
               </dl>
               <p className="text-brand-sub">{grantEffect(review, status.paid_expires_at)}</p>
             </>
           ) : (
-            <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-              {draft.kind === "grant" && (
-                <div>
-                  <label htmlFor={`${id}-day`} className="mb-1.5 block font-medium">
-                    Last day of access
-                  </label>
-                  <Input
-                    type="date"
-                    id={`${id}-day`}
-                    required
-                    min={reportingDay(Date.now())}
-                    aria-describedby={`${id}-hint`}
-                    value={draft.day}
-                    className="min-w-0"
-                    disabled={busy || stale}
-                    onChange={(event) => update({ ...draft, day: event.target.value })}
-                  />
-                  <p className="mt-1.5 text-[13px] text-brand-sub" id={`${id}-hint`}>
-                    Access ends at 23:59 Kabul time.
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {[7, 30, 90].map((days) => (
-                      <Button
-                        key={days}
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy || stale}
-                        className="px-2.5 shadow-none"
-                        onClick={() =>
-                          update({ ...draft, day: reportingDay(Date.now() + days * 86_400_000) })
-                        }
-                      >
-                        +{days} days
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <div className={revoke ? "sm:col-span-2" : ""}>
-                <label htmlFor={`${id}-reason`} className="mb-1.5 block font-medium">
-                  {revoke ? "Reason for revoking" : "Grant reason"}
+            draft.kind === "grant" && (
+              <div className="min-w-0 max-w-sm">
+                <label htmlFor={`${id}-day`} className="mb-1.5 block font-medium">
+                  Last day of access
                 </label>
                 <Input
-                  id={`${id}-reason`}
+                  type="date"
+                  id={`${id}-day`}
                   required
-                  maxLength={MAX_GRANT_REASON_LENGTH}
-                  autoComplete="off"
-                  dir="auto"
-                  aria-describedby={`${id}-reason-hint`}
-                  placeholder={revoke ? "Trial ended early" : "Customer support extension"}
-                  value={draft.reason}
+                  min={reportingDay(Date.now())}
+                  aria-describedby={`${id}-hint`}
+                  value={draft.day}
+                  className="min-w-0"
                   disabled={busy || stale}
-                  onChange={(event) => update({ ...draft, reason: event.target.value })}
+                  onChange={(event) => update({ ...draft, day: event.target.value })}
                 />
-                <p id={`${id}-reason-hint`} className="mt-1.5 text-[13px] text-brand-sub">
-                  Appears in the access history.
+                <p className="mt-1.5 text-[13px] text-brand-sub" id={`${id}-hint`}>
+                  Access ends at 23:59 Kabul time.
                 </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {[7, 30, 90].map((days) => (
+                    <Button
+                      key={days}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || stale}
+                      className="px-2.5 shadow-none"
+                      onClick={() =>
+                        update({ ...draft, day: reportingDay(Date.now() + days * 86_400_000) })
+                      }
+                    >
+                      +{days} days
+                    </Button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )
           )}
           {stale && !conflict && (
             <p role="alert">
@@ -266,9 +225,9 @@ export function AdminProGrants(props: GoldEditorProps) {
                 type="button"
                 variant="outline"
                 disabled={busy}
-                onClick={() => update(review && !stale && !conflict ? draft : null)}
+                onClick={() => update(canEdit ? { kind: "grant", day: draft.day } : null)}
               >
-                {conflict || stale ? "Close" : review ? "Back to edit" : "Cancel"}
+                {conflict || stale ? "Close" : canEdit ? "Back to edit" : "Cancel"}
               </Button>
             )}
             {review ? (
@@ -283,7 +242,7 @@ export function AdminProGrants(props: GoldEditorProps) {
               </Button>
             ) : (
               <Button type="submit" disabled={blocked || stale}>
-                {revoke ? "Review revocation" : "Review grant"}
+                Review grant
               </Button>
             )}
           </div>
@@ -301,17 +260,24 @@ export function AdminProGrants(props: GoldEditorProps) {
                   {grant.revoked_at ? "Revoked" : active?.id === grant.id ? "Active" : "Expired"}
                 </span>
                 <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-                  <p>
-                    <bdi>{grant.reason}</bdi>
-                  </p>
+                  {grant.reason && (
+                    <p>
+                      <bdi>{grant.reason}</bdi>
+                    </p>
+                  )}
                   <p className="text-[13px] text-brand-sub">
                     Granted {fmtDateTime(grant.granted_at)} · Through{" "}
                     {fmtDateTime(grant.expires_at)} Kabul time
                   </p>
                   {grant.revoked_at && (
                     <p className="text-[13px] text-brand-sub">
-                      Revoked {fmtDateTime(grant.revoked_at)} Kabul time ·{" "}
-                      <bdi>{grant.revoke_reason}</bdi>
+                      Revoked {fmtDateTime(grant.revoked_at)} Kabul time
+                      {grant.revoke_reason && (
+                        <>
+                          {" "}
+                          · <bdi>{grant.revoke_reason}</bdi>
+                        </>
+                      )}
                     </p>
                   )}
                 </div>

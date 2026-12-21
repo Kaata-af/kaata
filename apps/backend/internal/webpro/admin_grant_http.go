@@ -58,7 +58,7 @@ func (h *Handler) AdminRevokeGrant(w http.ResponseWriter, r *http.Request) {
 func writeAdminGrantError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrInvalid):
-		httpx.ErrorCode(w, http.StatusBadRequest, "manual_grant_invalid", "Check the account, grant details and reason.")
+		httpx.ErrorCode(w, http.StatusBadRequest, "manual_grant_invalid", "Check the account and grant details.")
 	case errors.Is(err, ErrNotFound):
 		httpx.ErrorCode(w, http.StatusNotFound, "manual_grant_not_found", "This account or grant is unavailable.")
 	case errors.Is(err, ErrConflict):

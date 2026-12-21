@@ -82,11 +82,11 @@ test("stale data, no plans or an unavailable grants API cannot start new actions
   assert.doesNotMatch(render(AdminProGrants, { ...status, grants_available: false }), /<form/);
 });
 
-test("grant shortcut requires an end date and reason, revoke only requires a reason", () => {
+test("grant asks only for an end date and revoke opens confirmation directly", () => {
   const grant = render(AdminProGrants);
   assert.match(grant, /23:59 Kabul time/);
   assert.match(grant, /type="date"/);
-  assert.match(grant, /Grant reason/);
+  assert.doesNotMatch(grant, /reason/i);
   assert.match(grant, /Review grant/);
   const revoke = render(AdminProGrants, {
     ...status,
@@ -94,10 +94,12 @@ test("grant shortcut requires an end date and reason, revoke only requires a rea
       id: "00000000-0000-4000-8000-000000000002",
       expires_at: "2028-12-31T19:29:59Z",
       granted_at: "2026-10-10T00:00:00Z",
-      reason: "Support trial",
     },
   });
-  assert.match(revoke, /Reason for revoking/);
   assert.match(revoke, /Review revocation/);
-  assert.doesNotMatch(revoke, /type="date"/);
+  assert.match(revoke, /Original end date/);
+  assert.match(revoke, /returns to the free plan/);
+  assert.match(revoke, /Revoke manual grant/);
+  assert.match(revoke, /Cancel/);
+  assert.doesNotMatch(revoke, /<input|reason|Back to edit/i);
 });

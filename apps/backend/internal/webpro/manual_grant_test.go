@@ -72,7 +72,7 @@ func TestManualGrantKeepsPaidPeriodsSeparate(t *testing.T) {
 		t.Fatalf("revocation crossed accounts: %v", err)
 	}
 	revoked, err := svc.RevokeManualPro(ctx, account, grant.Grant.ID, revokeInput)
-	if err != nil || revoked.Duplicate || revoked.Grant.RevokedAt == nil || revoked.Grant.RevokeReason == nil || *revoked.Grant.RevokeReason != "Courtesy ended" {
+	if err != nil || revoked.Duplicate || revoked.Grant.RevokedAt == nil || revoked.Grant.RevokeReason != "Courtesy ended" {
 		t.Fatalf("revoke = %+v, %v", revoked, err)
 	}
 	view, err = svc.AdminSubscription(ctx, account)
