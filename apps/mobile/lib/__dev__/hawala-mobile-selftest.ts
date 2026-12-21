@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { hawalaCopy } from "../hawala-copy";
-import { hawalaMessage, type HawalaInput, type HawalaRecord } from "../hawala-model";
+import { hawalaMessage, hawalaReceipt, type HawalaInput, type HawalaRecord } from "../hawala-model";
 import { compileUI, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const vault = randomUUID(),
@@ -250,6 +250,14 @@ async function editor(lang: keyof typeof hawalaCopy) {
   const get = (type: string, label?: string) =>
     nodes(hooks.tree).find((n) => n.type === type && (!label || n.props.label === label))!.props;
   const button = (label: string) => get("Button", label);
+  const father = (side: "sender" | "recipient") =>
+    nodes(hooks.tree).find((n) => n.props.testID === "hawala-" + side + "-father")!.props;
+  const pickSender = (index: number) => {
+    button(c.account).onPress();
+    render();
+    get("List").renderItem({ item: accounts[index] }).props.onPress();
+    render();
+  };
   const change = (label: string, value: string) => {
     get("Field", label).onChangeText(value);
     render();
@@ -264,17 +272,37 @@ async function editor(lang: keyof typeof hawalaCopy) {
   assert.deepEqual(get("Field", c.amount).trailing.props.allowedCurrencies, ["AFN", "USD"]);
   change(c.amount, "۲۸۰۳۰");
   change(c.destination, "خوست");
-  button(c.account).onPress();
+  assert.equal(father("sender").label, c.fatherName);
+  assert.ok(!father("recipient").required);
+  father("sender").onChangeText("Old cash party");
   render();
-  get("List").renderItem({ item: accounts[0] }).props.onPress();
+  pickSender(1);
+  assert.equal(father("sender").value, "");
+  father("sender").onChangeText("Old account");
   render();
+  pickSender(0);
+  assert.equal(father("sender").value, "");
+  father("sender").onChangeText("احمدخان");
+  render();
+  pickSender(0);
+  assert.equal(father("sender").value, "احمدخان");
   change(c.name, "قمرالله");
+  father("recipient").onChangeText("نورمحمد");
+  render();
   requests.length = 0;
   await button(c.review).onPress();
   render();
   assert.equal(requests.length, 0);
   const preview = nodes(hooks.tree).find((n) => n.props.input)?.props.input;
   assert.equal(preview.sender.relationship_id, accounts[0].relationshipId);
+  assert.equal(preview.sender.father_name, "احمدخان");
+  assert.equal(preview.recipient.father_name, "نورمحمد");
+  const panel = nodes(hooks.tree).find((n) => n.props.input)!;
+  const detail = nodes(panel.type(panel.props));
+  for (const fatherName of ["احمدخان", "نورمحمد"]) {
+    assert.ok(detail.some((n) => n.type === "Text" && n.props.children?.includes(fatherName)));
+    assert.ok(!hawalaReceipt(preview).includes(fatherName));
+  }
   assert.equal(
     hawalaMessage(preview),
     "2108 حواله نمبر\nسیلاب برای قمرالله مبلغ 28030/افغانی خوست",
@@ -283,6 +311,9 @@ async function editor(lang: keyof typeof hawalaCopy) {
   await Promise.all([button(c.confirm).onPress(), button(c.confirm).onPress()]);
   render();
   assert.equal(requests.length, 1);
+  const request = JSON.parse(requests[0].body!);
+  assert.equal(request.hawala.recipient.father_name, "نورمحمد");
+  assert.doesNotMatch(JSON.stringify(request.events), /father_name|احمدخان|نورمحمد/);
   respond = (body) => {
     const { hawala, events } = JSON.parse(body!);
     return { hawala: { ...hawala, revision: 2 }, duplicates: [events[0].event_id] };
@@ -372,7 +403,10 @@ async function journal() {
       assert.equal(page.key, JSON.stringify([session.accountId, vault]));
       return page.type(page.props);
     });
-  respond = () => ({ records: [{ ...cash, revision: 1 }], has_more: false });
+  respond = () => ({
+    records: [{ ...cash, sender: { ...cash.sender, father_name: "احمدخان" }, revision: 1 }],
+    has_more: false,
+  });
   render();
   await settleUI();
   await settleUI();
@@ -381,6 +415,11 @@ async function journal() {
   assert.equal(list.data.length, 1);
   assert.ok(!nodes(list.ListHeaderComponent).some((n) => n.props.label === c.new));
   const row = list.renderItem({ item: list.data[0] });
+  assert.ok(nodes(row).some((n) => n.type === "Text" && n.props.children?.includes("احمدخان")));
+  const search = nodes(list.ListHeaderComponent).find((n) => n.type === "Field")!.props;
+  search.onChangeText("احمدخان");
+  render();
+  assert.equal(nodes(hooks.tree).find((n) => n.type === "List")!.props.data.length, 1);
   const action = (label: string) =>
     nodes(row).find((n) => n.props.accessibilityLabel === label + " #2107")!.props.onPress;
   await action("WhatsApp")();

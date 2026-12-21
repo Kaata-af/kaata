@@ -49,13 +49,20 @@ func TestHawalaWire(t *testing.T) {
 		in.hawala = new(hawalaInput)
 		return parseHawala([]byte(raw), in.hawala) && validHawalaEnvelope(in)
 	}
-	if !verify(string(data)) {
-		t.Fatal("valid hawala rejected")
+	if bytes.Contains(data, []byte("father_name")) || !verify(string(data)) {
+		t.Fatal("legacy hawala without fathers' names did not round-trip")
+	}
+	if !verify(strings.Replace(string(data), `"name":"B"`, `"name":"B","father_name":"`+strings.Repeat("ع", 100)+`"`, 1)) {
+		t.Fatal("valid 100-character father's name rejected")
 	}
 	for _, replace := range [][2]string{
 		{h.Number, "۰۱۲"}, {h.Number, strings.Repeat("1", 33)}, {h.Number, "#12"}, {h.Number, ""}, {h.Number, "1\u202e2"},
 		{h.Destination, "  "}, {h.Destination, "city\\nline"}, {h.Destination, "city\\u2028line"}, {h.Destination, "\\uFEFF"},
 		{`"name":"A"`, `"name":null`}, {`"phone":""`, `"phone":"invalid"`},
+		{`"name":"A"`, `"name":"A","father_name":null`},
+		{`"name":"A"`, `"name":"A","father_name":"` + strings.Repeat("ع", 101) + `"`},
+		{`"name":"B"`, `"name":"B","father_name":"Ali\nKhan"`},
+		{`"name":"B"`, `"name":"B","father_name":" Ali"`},
 		{"received", "invalid"}, {"USD", "XAU"}, {"USD", "usd"},
 		{`"amount_minor":1`, `"amount_minor":0`}, {`"amount_minor":1`, `"amount_minor":1,"amount_minor":2`},
 		{`"amount_minor":1`, `"amount_minor":1000000000000`}, {`"amount_minor":1`, `"amount_minor":1.5`},
@@ -126,7 +133,13 @@ func TestHawalaCashHTTPAndAccess(t *testing.T) {
 	in.hawala.ID = uuid.NewString()
 	call(owner, "post", 409, "hawala_number_taken")
 	in.hawala.Direction = "received"
+	in.hawala.Sender.FatherName = "عبدالله"
+	in.hawala.Recipient.FatherName = "محمد عمر"
+	call(owner, "post", 200, `"father_name":"عبدالله"`)
 	call(owner, "post", 200, `"revision":2`)
+	in.hawala.Recipient.FatherName = "احمد"
+	call(owner, "post", 409, "hawala_conflict")
+	in.hawala.Recipient.FatherName = "محمد عمر"
 	var page hawalaPage
 	if err := json.Unmarshal(call(owner, "?after=1", 200, `"has_more":false`), &page); err != nil || len(page.Records) != 1 ||
 		page.Records[0].hawalaInput != *in.hawala || page.Records[0].Revision != 2 {
@@ -160,6 +173,8 @@ func TestHawalaAccountPostings(t *testing.T) {
 	from, to := *people[0].RelationshipID, *people[1].RelationshipID
 	for index, pair := range [][2]string{{from, ""}, {"", to}, {from, to}} {
 		in := hawalaRequest(t, f, pair[0], pair[1])
+		in.hawala.Sender.FatherName = "عبدالله"
+		in.hawala.Recipient.FatherName = "محمد عمر"
 		in.hawala.Number = []string{"002107", "002108", "002109"}[index]
 		for i := range in.Events {
 			changeTransfer(t, f, &in.Events[i], map[string]any{"note": "حواله #" + in.hawala.Number})
@@ -184,6 +199,10 @@ func TestHawalaAccountPostings(t *testing.T) {
 	view, err := f.svc.WebLedger(ctx, f.ownerAcct, f.anchorDeviceID, f.vaultID)
 	if err != nil || len(view.Entries) != 4 {
 		t.Fatalf("web projection %+v %v", view, err)
+	}
+	ledger, err := json.Marshal(view.Entries)
+	if err != nil || bytes.Contains(ledger, []byte("father_name")) || bytes.Contains(ledger, []byte("عبدالله")) || bytes.Contains(ledger, []byte("محمد عمر")) {
+		t.Fatalf("private party details in account postings: %s %v", ledger, err)
 	}
 	tx, err := f.pool.Begin(ctx)
 	if err != nil {
@@ -238,7 +257,7 @@ func TestHawalaRefusalsAreAtomic(t *testing.T) {
 	for _, fields := range []map[string]any{
 		{"amount_afn": "123.45"}, {"amount_afn": 123.46}, {"type": "debt"}, {"currency": "USD"},
 		{"recorded_at_ms": 1}, {"note": "other person"}, {"transfer_id": uuid.NewString()}, {"hawala_id": uuid.NewString()},
-		{"transfer_side": "from"}, {"receipt_method": "cash"}, {"backfill_synthetic": true},
+		{"transfer_side": "from"}, {"receipt_method": "cash"}, {"backfill_synthetic": true}, {"father_name": "Ali"},
 	} {
 		bad = hawalaRequest(t, f, from, to)
 		changeTransfer(t, f, &bad.Events[1], fields)

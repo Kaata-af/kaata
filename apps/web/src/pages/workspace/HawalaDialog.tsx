@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ArrowLeftRight } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -7,6 +8,7 @@ import {
   hawalaNumber,
   isMetal,
   makeHawala,
+  normalizeHawalaText,
   transferCopy,
   type HawalaInput,
   type HawalaDraft,
@@ -28,6 +30,7 @@ import { creditCopy } from "./CreditPanel";
 import { entryTimestamp, localDateValue, money, peopleInView } from "./model";
 import { Icon } from "./WorkspaceUI";
 import { HawalaActions } from "./HawalaActions";
+import "./HawalaDialog.css";
 
 type Side = "sender" | "recipient";
 const sides = ["sender", "recipient"] as const;
@@ -36,26 +39,68 @@ type Props = {
   rows: HawalaRecord[];
   existing: HawalaInput | null;
   initialDirection: HawalaInput["direction"];
+  initialRoute?: { origin: string; destination: string };
   canWrite: boolean;
   onClose: () => void;
   onSettled: (saved: boolean) => void;
 };
 
+const formCopy = {
+  en: { recent: "Recent contacts", swap: "Swap origin and destination" },
+  fa: { recent: "مخاطبان اخیر", swap: "جابه‌جایی مبدأ و مقصد" },
+  ps: { recent: "وروستي کسان", swap: "د پیل او منزل ځایونه بدل کړئ" },
+};
+
+// Journal rows are newest first. Copy contact fields only, even when the
+// previous transaction posted to an account. Namesakes can have different
+// fathers or phone numbers, so keep those choices distinct.
+export function recentCashContacts(rows: readonly HawalaRecord[], query: string) {
+  const needle = normalizeHawalaText(query);
+  const contacts: Omit<HawalaParty, "relationship_id">[] = [];
+  if (!needle) return contacts;
+  const seen = new Set<string>();
+  for (const row of rows) {
+    for (const side of sides) {
+      const { name, father_name, phone } = row[side];
+      const key = normalizeHawalaText(name);
+      if (!key.includes(needle)) continue;
+      const identity = JSON.stringify([
+        key,
+        normalizeHawalaText(father_name ?? ""),
+        normalizeHawalaText(phone).replace(/[^0-9]/g, ""),
+      ]);
+      if (seen.has(identity)) continue;
+      seen.add(identity);
+      contacts.push({ name, ...(father_name ? { father_name } : {}), phone });
+      if (contacts.length === 4) return contacts;
+    }
+  }
+  return contacts;
+}
+
 function Party({
   side,
   party,
   accounts,
+  rows,
   onChange,
 }: {
   side: Side;
   party: HawalaParty;
   accounts: WebPerson[];
+  rows: HawalaRecord[];
   onChange: (party: HawalaParty) => void;
 }) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
   const [query, setQuery] = useState("");
+  const nameInput = useRef<HTMLInputElement>(null);
+  const [suggesting, setSuggesting] = useState(false);
   const cash = party.relationship_id === undefined;
+  const contacts = useMemo(
+    () => (cash && suggesting ? recentCashContacts(rows, party.name) : []),
+    [rows, cash, suggesting, party.name],
+  );
   const matches = useMemo(
     () =>
       !cash && !party.relationship_id
@@ -70,7 +115,9 @@ function Party({
         <button
           type="button"
           aria-pressed={cash}
-          onClick={() => onChange({ name: party.name, phone: party.phone })}
+          onClick={() => {
+            if (!cash) onChange({ name: "", phone: "" });
+          }}
         >
           {t.cash}
         </button>
@@ -88,16 +135,60 @@ function Party({
         </button>
       </div>
       {cash ? (
-        <label>
-          {t.name}
-          <input
-            required
-            dir="auto"
-            maxLength={100}
-            value={party.name}
-            onChange={(e) => onChange({ ...party, name: e.target.value })}
-          />
-        </label>
+        <div
+          className="hawala-contact"
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setSuggesting(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && contacts.length) {
+              e.preventDefault();
+              nameInput.current?.focus();
+              setSuggesting(false);
+            }
+          }}
+        >
+          <label>
+            {t.name}
+            <input
+              ref={nameInput}
+              required
+              dir="auto"
+              autoComplete="off"
+              maxLength={100}
+              value={party.name}
+              onChange={(e) => {
+                setSuggesting(true);
+                onChange({ ...party, name: e.target.value });
+              }}
+            />
+          </label>
+          {contacts.length > 0 && (
+            <div className="hawala-contacts" role="group" aria-label={formCopy[lang].recent}>
+              <small>{formCopy[lang].recent}</small>
+              {contacts.map((contact) => (
+                <button
+                  type="button"
+                  key={JSON.stringify(contact)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    nameInput.current?.focus();
+                    setSuggesting(false);
+                    onChange(contact);
+                  }}
+                >
+                  <bdi>{contact.name}</bdi>
+                  {contact.father_name && (
+                    <small>
+                      {t.fatherName} · <bdi>{contact.father_name}</bdi>
+                    </small>
+                  )}
+                  {contact.phone && <small dir="ltr">{contact.phone}</small>}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       ) : party.relationship_id ? (
         <label>
           {t.account}
@@ -147,17 +238,33 @@ function Party({
           </div>
         </div>
       )}
-      <label>
-        {t.phone}
-        <input
-          type="tel"
-          dir="ltr"
-          maxLength={32}
-          placeholder={t.optional}
-          value={party.phone}
-          onChange={(e) => onChange({ ...party, phone: e.target.value })}
-        />
-      </label>
+      {(cash || party.relationship_id) && (
+        <div className="hawala-contact-details">
+          <label>
+            {t.fatherName}
+            <input
+              dir="auto"
+              autoComplete="off"
+              maxLength={100}
+              placeholder={t.optional}
+              value={party.father_name ?? ""}
+              onChange={(e) => onChange({ ...party, father_name: e.target.value })}
+            />
+          </label>
+          <label>
+            {t.phone}
+            <input
+              type="tel"
+              dir="ltr"
+              autoComplete="off"
+              maxLength={32}
+              placeholder={t.optional}
+              value={party.phone}
+              onChange={(e) => onChange({ ...party, phone: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
     </fieldset>
   );
 }
@@ -167,6 +274,7 @@ export function HawalaDialog({
   rows,
   existing,
   initialDirection,
+  initialRoute,
   canWrite,
   onClose,
   onSettled,
@@ -185,8 +293,8 @@ export function HawalaDialog({
       ? ledger.default_entry_currency
       : (currencies[0] ?? ""),
     occurred_at_ms: Date.now(),
-    origin: "",
-    destination: "",
+    origin: initialRoute?.origin ?? "",
+    destination: initialRoute?.destination ?? "",
     district: "",
     amount: "",
     sender: { name: "", phone: "" },
@@ -366,7 +474,17 @@ export function HawalaDialog({
                   <div className="hawala-summary-party" key={side}>
                     <span>
                       <small>{t[side]}</small>
-                      <bdi>{party.name}</bdi> <bdi dir="ltr">{party.phone}</bdi>
+                      <bdi>{party.name}</bdi>
+                      {party.father_name && (
+                        <small className="hawala-contact-private">
+                          {t.fatherName} · <bdi>{party.father_name}</bdi>
+                        </small>
+                      )}
+                      {party.phone && (
+                        <bdi className="hawala-contact-private" dir="ltr">
+                          {party.phone}
+                        </bdi>
+                      )}
                     </span>
                     <span>
                       <small>{id ? t.account : t.cash}</small>
@@ -486,26 +604,43 @@ export function HawalaDialog({
                   side={side}
                   party={draft[side]}
                   accounts={accounts}
+                  rows={rows}
                   onChange={(party) => change({ [side]: party })}
                 />
               ))}
             </div>
             <div className="hawala-places">
-              {(["origin", "destination", "district"] as const).map((key) => (
-                <label key={key}>
-                  {t[key]}
-                  <input
-                    type="text"
-                    dir="auto"
-                    maxLength={80}
-                    required={key === "destination"}
-                    placeholder={key !== "destination" ? t.optional : ""}
-                    list={key === "district" ? undefined : "hawala-places"}
-                    value={draft[key]}
-                    onChange={(e) => change({ [key]: e.target.value })}
-                  />
-                </label>
-              ))}
+              {(["origin", "swap", "destination", "district"] as const).map((key) =>
+                key === "swap" ? (
+                  <button
+                    type="button"
+                    className="workspace-icon-button hawala-swap"
+                    key={key}
+                    title={formCopy[lang].swap}
+                    aria-label={formCopy[lang].swap}
+                    disabled={!draft.origin.trim() || !draft.destination.trim()}
+                    onClick={() =>
+                      change({ origin: draft.destination, destination: draft.origin, district: "" })
+                    }
+                  >
+                    <ArrowLeftRight aria-hidden="true" />
+                  </button>
+                ) : (
+                  <label key={key}>
+                    {t[key]}
+                    <input
+                      type="text"
+                      dir="auto"
+                      maxLength={80}
+                      required={key === "destination"}
+                      placeholder={key !== "destination" ? t.optional : ""}
+                      list={key === "district" ? undefined : "hawala-places"}
+                      value={draft[key]}
+                      onChange={(e) => change({ [key]: e.target.value })}
+                    />
+                  </label>
+                ),
+              )}
               <datalist id="hawala-places">
                 {places.map((place) => (
                   <option key={place} value={place} />

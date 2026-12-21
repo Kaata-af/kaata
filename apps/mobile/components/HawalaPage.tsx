@@ -301,8 +301,21 @@ function Journal({
                   {bidiIsolate("#" + item.number)} · {formatDate(item.occurred_at_ms)}
                 </Text>
                 <Text style={[s.label, dir]}>
-                  {bidiIsolate(item.sender.name)} {rtl ? "←" : "→"}{" "}
+                  {bidiIsolate(item.sender.name)}
+                  {!!item.sender.father_name && (
+                    <Text style={s.subtle}>
+                      {" "}
+                      ({c.fatherName} · {bidiIsolate(item.sender.father_name)})
+                    </Text>
+                  )}
+                  {rtl ? " ← " : " → "}
                   {bidiIsolate(item.recipient.name)}
+                  {!!item.recipient.father_name && (
+                    <Text style={s.subtle}>
+                      {" "}
+                      ({c.fatherName} · {bidiIsolate(item.recipient.father_name)})
+                    </Text>
+                  )}
                 </Text>
                 <Text style={[s.subtle, dir]}>
                   {[item.origin, item.destination, item.district]

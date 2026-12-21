@@ -4,7 +4,12 @@ import { fromMinorUnits, parseAmountInput, toMinorUnits } from "./money";
 import { isMetal } from "./receipt-method";
 import { transactionUUID } from "./transaction-model";
 
-export type HawalaParty = { name: string; phone: string; relationship_id?: string };
+export type HawalaParty = {
+  name: string;
+  father_name?: string;
+  phone: string;
+  relationship_id?: string;
+};
 export type HawalaInput = {
   id: string;
   number: string;
@@ -33,10 +38,16 @@ function clean(value: string, limit: number, optional = false) {
 }
 function party(value: HawalaParty): HawalaParty {
   const name = clean(value.name, 100);
+  const father = value.father_name === undefined ? "" : clean(value.father_name, 100, true);
   const phone = toAsciiDigits(clean(value.phone, 32, true));
   const id = value.relationship_id;
   if (!/^[0-9 +().-]*$/.test(phone) || (id !== undefined && !transactionUUID.test(id))) invalid();
-  return { name, phone, ...(id ? { relationship_id: id } : {}) };
+  return {
+    name,
+    ...(father ? { father_name: father } : {}),
+    phone,
+    ...(id ? { relationship_id: id } : {}),
+  };
 }
 
 export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): HawalaInput {
@@ -174,11 +185,12 @@ export function hawalaReceipt(row: HawalaInput) {
   );
 }
 
-function normalized(text: string) {
+export function normalizeHawalaText(text: string) {
   return toAsciiDigits(text)
     .toLowerCase()
     .replace(/[ىي]/g, "ی")
     .replace(/ك/g, "ک")
+    .replace(/٫/g, ".")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -186,7 +198,7 @@ function normalized(text: string) {
 // A Kabul–Mazar route includes both the outward and return journey. Keep
 // direction on each record and sort the endpoints only for grouping.
 export function hawalaRoute(row: HawalaInput) {
-  return [...new Set([row.origin, row.destination].filter(Boolean).map(normalized))]
+  return [...new Set([row.origin, row.destination].filter(Boolean).map(normalizeHawalaText))]
     .sort()
     .join(" ↔ ");
 }
@@ -197,18 +209,22 @@ export function filterHawalas(
   route: string,
   direction: HawalaInput["direction"] | "all",
 ) {
-  const words = normalized(query).split(" ").filter(Boolean);
+  const words = normalizeHawalaText(query).split(" ").filter(Boolean);
   return rows.filter((r) => {
     if ((direction !== "all" && r.direction !== direction) || (route && hawalaRoute(r) !== route))
       return false;
     if (!words.length) return true;
-    const haystack = normalized(
+    const haystack = normalizeHawalaText(
       [
         r.number,
         r.sender.name,
+        r.sender.father_name,
         r.sender.phone,
+        r.sender.phone.replace(/\D/g, ""),
         r.recipient.name,
+        r.recipient.father_name,
         r.recipient.phone,
+        r.recipient.phone.replace(/\D/g, ""),
         r.origin,
         r.destination,
         r.district,

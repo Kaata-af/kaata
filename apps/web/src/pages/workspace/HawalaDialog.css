@@ -1,0 +1,64 @@
+.hawala-contact-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 8px;
+}
+.hawala-contact {
+  position: relative;
+}
+.hawala-contacts {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + 4px);
+  z-index: 2;
+  display: grid;
+  max-height: min(220px, 40dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--workspace-line);
+  background: #fff;
+  box-shadow: 0 5px 18px #00000010;
+}
+.hawala-contacts > small {
+  padding: 5px 8px;
+}
+.hawala-contacts button {
+  display: grid;
+  gap: 2px;
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 500;
+}
+.hawala-contacts button:hover,
+.hawala-contacts button:focus-visible {
+  background: #f5f5f5;
+}
+.hawala-dialog .hawala-places {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: 8px;
+}
+.hawala-dialog .hawala-swap {
+  height: 42px;
+}
+@media (max-width: 580px) {
+  .hawala-dialog .hawala-places {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .hawala-places > label:last-of-type {
+    grid-column: 1 / -1;
+  }
+}
+@media print {
+  .hawala-contact-details,
+  .hawala-contact-private,
+  .hawala-contacts {
+    display: none;
+  }
+}

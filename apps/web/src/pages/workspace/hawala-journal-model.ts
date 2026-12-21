@@ -1,0 +1,142 @@
+import type { Lang } from "../../lib/i18n";
+import {
+  filterHawalas,
+  hawalaCopy,
+  normalizeHawalaText,
+  hawalaTotals,
+  type HawalaRecord,
+} from "../../lib/mobile-domain";
+import { csvCell, localDateValue, money } from "./model";
+
+export type JournalFilters = {
+  query: string;
+  direction: "all" | HawalaRecord["direction"];
+  currency: string;
+  period: "all" | "today" | "month" | "custom";
+  from: string;
+  to: string;
+  order: "recent" | "oldest" | "number";
+};
+export const allHawalas: JournalFilters = {
+  query: "",
+  direction: "all",
+  currency: "",
+  period: "all",
+  from: "",
+  to: "",
+  order: "recent",
+};
+
+// A route is a view over the original records. Keep both endpoint spellings
+// and each record's direction. A display label must never become an account ID.
+export function routeKey(row: HawalaRecord) {
+  const endpoints = [row.origin, row.destination].map(normalizeHawalaText);
+  return JSON.stringify(endpoints.sort());
+}
+
+export function routeTitle(row: HawalaRecord) {
+  if (!row.origin) return row.destination;
+  return row.direction === "received"
+    ? row.destination + " ↔ " + row.origin
+    : row.origin + " ↔ " + row.destination;
+}
+
+type RouteGroup = { key: string; latest: HawalaRecord; count: number };
+const byDate = (a: HawalaRecord, b: HawalaRecord) =>
+  b.occurred_at_ms - a.occurred_at_ms || b.revision - a.revision;
+const numberOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+export function journalView(
+  rows: HawalaRecord[],
+  filters: JournalFilters,
+  selected: string,
+  today: string,
+) {
+  const { query, direction, currency, period, from, to, order } = filters;
+  const invalid = period === "custom" && (!from || !to || from > to);
+  const groups = new Map<string, RouteGroup>();
+  const visible: HawalaRecord[] = [];
+  let count = 0;
+  for (const row of invalid ? [] : filterHawalas(rows, query, "", direction)) {
+    if (currency && currency !== row.currency) continue;
+    if (period !== "all") {
+      const date = localDateValue(row.occurred_at_ms);
+      if (period === "today" && date !== today) continue;
+      if (period === "month" && date.slice(0, 7) !== today.slice(0, 7)) continue;
+      if (period === "custom" && (date < from || date > to)) continue;
+    }
+    const key = routeKey(row);
+    const group = groups.get(key) ?? { key, latest: row, count: 0 };
+    if (byDate(row, group.latest) < 0) group.latest = row;
+    group.count++;
+    groups.set(key, group);
+    count++;
+    if (!selected || key === selected) visible.push(row);
+  }
+  // Keep a zero-result route selectable, so a search can be widened explicitly.
+  if (selected && !groups.has(selected)) {
+    const row = rows.find((candidate) => routeKey(candidate) === selected);
+    if (row) groups.set(selected, { key: selected, latest: row, count: 0 });
+  }
+  const routes = [...groups.values()].sort((a, b) => byDate(a.latest, b.latest));
+  visible.sort((a, b) => {
+    if (order === "number") return numberOrder.compare(b.number, a.number) || byDate(a, b);
+    return order === "oldest" ? byDate(b, a) : byDate(a, b);
+  });
+  return { invalid, routes, count, visible, totals: hawalaTotals(visible) };
+}
+
+// Reuse a real trip in the requested direction, never an alphabetized label.
+// A destination-only record has no second endpoint to infer.
+export function routeForDraft(
+  rows: HawalaRecord[],
+  key: string,
+  direction: HawalaRecord["direction"],
+) {
+  if (!key) return;
+  let latest: HawalaRecord | undefined;
+  for (const row of rows) {
+    if (routeKey(row) !== key) continue;
+    latest ??= row;
+    if (row.direction === direction) return { origin: row.origin, destination: row.destination };
+  }
+  if (!latest) return;
+  return latest.origin
+    ? { origin: latest.destination, destination: latest.origin }
+    : { origin: "", destination: latest.destination };
+}
+
+// Export only the visible transfer fields. Contacts, fathers' names and
+// private relationship references stay in the permission-scoped journal.
+export function journalCSV(rows: HawalaRecord[], lang: Lang) {
+  const t = hawalaCopy[lang];
+  const data = [
+    [
+      t.number,
+      t.date,
+      t.direction,
+      t.sender,
+      t.recipient,
+      t.origin,
+      t.destination,
+      t.district,
+      t.amount,
+      t.currency,
+    ],
+  ];
+  for (const row of rows) {
+    data.push([
+      row.number,
+      localDateValue(row.occurred_at_ms),
+      t[row.direction],
+      row.sender.name,
+      row.recipient.name,
+      row.origin,
+      row.destination,
+      row.district,
+      money(BigInt(row.amount_minor)).replaceAll(",", ""),
+      row.currency,
+    ]);
+  }
+  return "\ufeff" + data.map((row) => row.map(csvCell).join(",")).join("\r\n");
+}

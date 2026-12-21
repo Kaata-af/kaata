@@ -236,7 +236,10 @@ export function HawalaSheet({
             <Button
               label={c.cash}
               variant={account ? "secondary" : "primary"}
-              onPress={() => update({ [side]: { name: person.name, phone: person.phone } })}
+              onPress={() => {
+                if (person.relationship_id)
+                  update({ [side]: { ...person, relationship_id: undefined } });
+              }}
             />
           </View>
           <View style={s.grow}>
@@ -266,6 +269,16 @@ export function HawalaSheet({
           />
         )}
         <FormField
+          label={c.fatherName}
+          accessibilityLabel={c[side] + " · " + c.fatherName}
+          testID={"hawala-" + side + "-father"}
+          placeholder={c.optional}
+          value={person.father_name ?? ""}
+          maxLength={100}
+          autoCorrect={false}
+          onChangeText={(father_name) => update({ [side]: { ...person, father_name } })}
+        />
+        <FormField
           label={c.phone}
           placeholder={c.optional}
           style={LTR_INPUT}
@@ -293,7 +306,7 @@ export function HawalaSheet({
         >
           {detail ? (
             <SheetScrollView key="detail" contentContainerStyle={s.form}>
-              <Slip input={detail} review={review} />
+              <HawalaDetails input={detail} review={review} />
               {saved ? (
                 <>
                   <Button
@@ -391,13 +404,16 @@ export function HawalaSheet({
                     accessibilityRole="button"
                     onPress={() => {
                       Keyboard.dismiss();
-                      update({
-                        [picking]: {
-                          relationship_id: item.relationshipId,
-                          name: item.name,
-                          phone: item.phone ?? "",
-                        },
-                      });
+                      // Re-selecting keeps private details. A different account
+                      // must never inherit the previous person's father's name.
+                      if (draft[picking].relationship_id !== item.relationshipId)
+                        update({
+                          [picking]: {
+                            relationship_id: item.relationshipId,
+                            name: item.name,
+                            phone: item.phone ?? "",
+                          },
+                        });
                       setPicking(null);
                     }}
                   >
@@ -530,7 +546,7 @@ export function HawalaSheet({
   );
 }
 
-function Slip({ input, review }: { input: HawalaInput; review: HawalaReview | null }) {
+function HawalaDetails({ input, review }: { input: HawalaInput; review: HawalaReview | null }) {
   const c = hawalaCopy[getLocale()],
     tr = transferCopy[getLocale()];
   const dir = textDir(useIsRTL());
@@ -571,6 +587,11 @@ function Slip({ input, review }: { input: HawalaInput; review: HawalaReview | nu
                 {c[side]} · {bidiIsolate(party.name)}
                 {party.phone ? " · " + ltrIsolate(party.phone) : ""}
               </Text>
+              {!!party.father_name && (
+                <Text style={[s.hint, dir]}>
+                  {c.fatherName} · {bidiIsolate(party.father_name)}
+                </Text>
+              )}
               <Text
                 style={[s.label, dir, { color: sender ? colors.collectStrong : colors.payStrong }]}
               >

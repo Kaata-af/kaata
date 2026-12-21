@@ -33,6 +33,7 @@ var (
 // A missing relationship is a cash side and never creates a customer tally.
 type hawalaParty struct {
 	Name         string `json:"name"`
+	FatherName   string `json:"father_name,omitempty"`
 	Phone        string `json:"phone"`
 	Relationship string `json:"relationship_id,omitempty"`
 }
@@ -106,7 +107,9 @@ func (h *Handler) Hawalas(w http.ResponseWriter, r *http.Request) {
 func parseHawala(raw []byte, h *hawalaInput) bool {
 	var sender, recipient json.RawMessage
 	decodeParty := func(data []byte, p *hawalaParty) bool {
-		return decodeBookObject(data, map[string]any{"name": &p.Name, "phone": &p.Phone, "relationship_id": &p.Relationship}, "relationship_id")
+		return decodeBookObject(data, map[string]any{
+			"name": &p.Name, "father_name": &p.FatherName, "phone": &p.Phone, "relationship_id": &p.Relationship,
+		}, "father_name", "relationship_id")
 	}
 	return decodeBookObject(raw, map[string]any{
 		"id": &h.ID, "number": &h.Number, "direction": &h.Direction,
@@ -171,7 +174,8 @@ func validHawalaEnvelope(in PushInput) bool {
 
 	accounts := map[string]string{}
 	for kind, p := range map[string]hawalaParty{"debt": h.Sender, "payment": h.Recipient} {
-		if !text(p.Name, 100, true) || strings.TrimSpace(p.Phone) != p.Phone || !hawalaPhone.MatchString(p.Phone) {
+		if !text(p.Name, 100, true) || !text(p.FatherName, 100, false) ||
+			strings.TrimSpace(p.Phone) != p.Phone || !hawalaPhone.MatchString(p.Phone) {
 			return false
 		}
 		if p.Relationship != "" {

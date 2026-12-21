@@ -1,26 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
-import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
-import {
-  filterHawalas,
-  hawalaCopy,
-  hawalaRoute,
-  hawalaTotals,
-  type HawalaInput,
-  type HawalaRecord,
-} from "../../lib/mobile-domain";
+import { hawalaCopy, type HawalaInput, type HawalaRecord } from "../../lib/mobile-domain";
 import { WebApiError } from "../../lib/web-auth";
 import { readWebHawalas, type WebLedger } from "../../lib/web-ledger";
-import { localDateValue, money } from "./model";
-import { ReportLoading, ReportSearch } from "./ReportControls";
+import { localDateValue } from "./model";
+import { ReportLoading, ReportExport } from "./ReportControls";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
 import { HawalaDialog } from "./HawalaDialog";
-import { HawalaActions } from "./HawalaActions";
+import { HawalaFilters } from "./HawalaFilters";
+import { HawalaHistory } from "./HawalaHistory";
+import {
+  allHawalas,
+  journalCSV,
+  journalView,
+  routeForDraft,
+  type JournalFilters,
+} from "./hawala-journal-model";
+import { workspaceCopy } from "./copy";
+import { transactionsCopy } from "./transactions-copy";
 import "./HawalaJournal.css";
 
-type Direction = HawalaInput["direction"];
 type Props = {
   ledger: WebLedger;
   canCreate: boolean;
@@ -47,10 +47,8 @@ export function HawalaJournal({
   const [error, setError] = useState(false);
   const requestRefresh = useRef<() => void>(() => {});
   const [dialog, setDialog] = useState<"new" | HawalaInput | null>(null);
-  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState(allHawalas);
   const [route, setRoute] = useState("");
-  const [direction, setDirection] = useState<"all" | Direction>("all");
-  const [day, setDay] = useState("");
   const [limit, setLimit] = useState(50);
   const after = useRef(0);
 
@@ -103,12 +101,32 @@ export function HawalaJournal({
     requestRefresh.current();
   }, [online, vault, ledger.role, onDenied, refreshVersion]);
 
-  const routes = useMemo(() => [...new Set(rows?.map(hawalaRoute))], [rows]);
-  const filtered = useMemo(() => {
-    const matches = filterHawalas(rows ?? [], query, route, direction);
-    return day ? matches.filter((r) => localDateValue(r.occurred_at_ms) === day) : matches;
-  }, [rows, query, route, direction, day]);
-  const totals = useMemo(() => hawalaTotals(filtered), [filtered]);
+  const today = localDateValue();
+  const currencies = useMemo(() => [...new Set(rows?.map((row) => row.currency))].sort(), [rows]);
+  const view = useMemo(
+    () => journalView(rows ?? [], filters, route, today),
+    [rows, filters, route, today],
+  );
+  const direction = filters.direction === "received" ? "received" : "sent";
+  function update(values: Partial<JournalFilters>) {
+    setFilters((old) => ({ ...old, ...values }));
+    setLimit(50);
+  }
+  function selectRoute(value: string) {
+    setRoute(value);
+    setLimit(50);
+  }
+  function download() {
+    if (!view.visible.length || error) return;
+    const url = URL.createObjectURL(
+      new Blob([journalCSV(view.visible, lang)], { type: "text/csv;charset=utf-8" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `kaata-hawalas-${today}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   const writable = canWrite && canCreate && online && !!rows && !error;
   function reload() {
     requestRefresh.current();
@@ -138,6 +156,13 @@ export function HawalaJournal({
           >
             <Icon name="refresh" />
           </button>
+          {!!rows?.length && (
+            <ReportExport
+              label={workspaceCopy[lang].export}
+              disabled={!view.visible.length || error}
+              onClick={download}
+            />
+          )}
           {create}
         </div>
       </WorkspaceHeader>
@@ -157,146 +182,29 @@ export function HawalaJournal({
         </div>
       ) : (
         <>
-          <div className="report-toolbar">
-            <ReportSearch
-              label={t.search}
-              value={query}
-              onChange={(value) => {
-                setQuery(value);
-                setLimit(50);
+          <HawalaFilters
+            filters={filters}
+            currencies={currencies}
+            today={today}
+            update={update}
+            reset={() => update(allHawalas)}
+          />
+          {view.invalid ? (
+            <Notice error>{transactionsCopy[lang].invalidRange}</Notice>
+          ) : (
+            <HawalaHistory
+              view={view}
+              route={route}
+              onRoute={selectRoute}
+              onOpen={setDialog}
+              limit={limit}
+              more={() => setLimit(limit + 50)}
+              reset={() => {
+                update(allHawalas);
+                selectRoute("");
               }}
             />
-            <div className="report-segments" role="group" aria-label={t.direction}>
-              {(["all", "sent", "received"] as const).map((key) => (
-                <button
-                  type="button"
-                  key={key}
-                  aria-pressed={direction === key}
-                  onClick={() => {
-                    setDirection(key);
-                    setLimit(50);
-                  }}
-                >
-                  {t[key]}
-                </button>
-              ))}
-            </div>
-            <SelectField
-              aria-label={t.route}
-              dir={lang === "en" ? "ltr" : "rtl"}
-              value={route}
-              onValueChange={(value) => {
-                setRoute(value);
-                setLimit(50);
-              }}
-              options={[
-                { value: "", label: t.routes },
-                ...routes.map((value) => ({ value, label: value })),
-              ]}
-            />
-            <input
-              type="date"
-              dir="ltr"
-              aria-label={t.date}
-              title={t.date}
-              value={day}
-              onChange={(e) => {
-                setDay(e.target.value);
-                setLimit(50);
-              }}
-            />
-          </div>
-          {totals.length > 0 && (
-            <div className="hawala-totals">
-              {totals.map((total) => (
-                <div key={total.currency}>
-                  <span className="hawala-sent">
-                    <ArrowUpRight />
-                    {t.sent}{" "}
-                    <bdi dir="ltr">
-                      {money(total.sent)} {total.currency}
-                    </bdi>
-                  </span>
-                  <span className="hawala-received">
-                    <ArrowDownLeft />
-                    {t.received}{" "}
-                    <bdi dir="ltr">
-                      {money(total.received)} {total.currency}
-                    </bdi>
-                  </span>
-                </div>
-              ))}
-            </div>
           )}
-          <div className="report-list report-rows hawala-rows">
-            {!filtered.length ? (
-              <Empty icon="search" title={t.noMatches} body="" />
-            ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t.number}</th>
-                    <th>
-                      {t.sender} / {t.recipient}
-                    </th>
-                    <th>{t.route}</th>
-                    <th>{t.amount}</th>
-                    <th>
-                      <span className="sr-only">{t.message}</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.slice(0, limit).map((row) => (
-                    <tr key={row.id}>
-                      <td>
-                        <button className="hawala-ref" onClick={() => setDialog(row)}>
-                          <bdi>#{row.number}</bdi>
-                        </button>
-                        <small>
-                          <bdi dir="ltr">{localDateValue(row.occurred_at_ms)}</bdi>
-                        </small>
-                      </td>
-                      <td>
-                        <bdi>{row.sender.name}</bdi>
-                        <small>
-                          <bdi>{row.recipient.name}</bdi>
-                        </small>
-                      </td>
-                      <td>
-                        {row.origin && (
-                          <>
-                            <bdi>{row.origin}</bdi> {lang === "en" ? "→" : "←"}{" "}
-                          </>
-                        )}
-                        <bdi>{row.destination}</bdi>
-                        <small>
-                          <bdi>{row.district}</bdi>
-                        </small>
-                      </td>
-                      <td className={"hawala-" + row.direction}>
-                        <bdi dir="ltr">
-                          {money(BigInt(row.amount_minor))} {row.currency}
-                        </bdi>
-                        <small>
-                          {row.direction === "sent" ? <ArrowUpRight /> : <ArrowDownLeft />}
-                          {t[row.direction]}
-                        </small>
-                      </td>
-                      <td>
-                        <HawalaActions row={row} compact />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            {limit < filtered.length && (
-              <button className="workspace-button report-more" onClick={() => setLimit(limit + 50)}>
-                {t.more}
-              </button>
-            )}
-          </div>
         </>
       )}
       {dialog && rows && (
@@ -304,7 +212,8 @@ export function HawalaJournal({
           ledger={ledger}
           rows={rows}
           existing={dialog === "new" ? null : dialog}
-          initialDirection={direction === "all" ? "sent" : direction}
+          initialDirection={direction}
+          initialRoute={dialog === "new" ? routeForDraft(rows, route, direction) : undefined}
           canWrite={writable}
           onClose={() => setDialog(null)}
           onSettled={(saved) => {

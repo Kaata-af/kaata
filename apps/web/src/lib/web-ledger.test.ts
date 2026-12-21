@@ -1070,12 +1070,13 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       amount_minor: 2803000,
       currency: "AFN",
       occurred_at_ms: Date.now(),
-      sender: { name: "سیلاب", phone: "" },
-      recipient: { name: "قمرالله", phone: "" },
+      sender: { name: "سیلاب", father_name: "عبدالرحیم", phone: "" },
+      recipient: { name: "قمرالله", father_name: "حبیب", phone: "" },
     };
     await assert.rejects(client.createWebHawala(ledger, cash), /Cannot reach/);
     assert.equal(await client.retryPendingWebWrite(), vaultID);
     assert.equal(hawalaAttempts[0], hawalaAttempts[1]);
+    assert.deepEqual(JSON.parse(hawalaAttempts[1]).hawala, cash);
     assert.equal(ledger.entries.length, priorEntries + 2);
     const mixed = {
       ...cash,
@@ -1086,6 +1087,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.equal(await client.createWebHawala(ledger, mixed), mixed.id);
     const debit = ledger.entries.at(-1)!;
     assert.equal(debit.hawala_id, mixed.id);
+    assert.doesNotMatch(JSON.stringify(JSON.parse(hawalaAttempts[2]).events), /father_name|عبدالرحیم|حبیب/);
     assert.equal(debit.transfer_id, undefined);
     assert.equal(debit.type, "debt");
     await assert.rejects(client.deleteWebEntry(ledger, debit), { code: "entry_read_only" });
