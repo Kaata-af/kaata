@@ -1,3 +1,6 @@
+// Only the client making the journal request needs a newer version.
+const canRefreshPage = typeof globalThis.document?.location?.reload === "function";
+
 const en = {
   debit: "Debit sender account",
   creditEntry: "Credit recipient account",
@@ -65,7 +68,9 @@ const en = {
   viewHawala: "Open hawala",
   stale: "This hawala changed. Refresh and try again.",
   noChanges: "No changes to save.",
-  upgrade: "Update and sync Kaata on all phones signed in to this book before recording hawalas.",
+  upgrade: canRefreshPage
+    ? "Refresh this page to use the hawala journal."
+    : "Update Kaata on this device to use the hawala journal.",
   changedBy: "Changed by",
   previous: "Before",
   current: "After",
@@ -163,7 +168,9 @@ export const hawalaCopy: Record<"en" | "fa" | "ps", typeof en> = {
     viewHawala: "دیدن حواله",
     stale: "این حواله تغییر کرده است. صفحه را تازه کنید و دوباره کوشش کنید.",
     noChanges: "تغییری برای ذخیره کردن نیست.",
-    upgrade: "پیش از ثبت حواله، کاتا را در تمام موبایل‌های وصل به این دفتر به‌روز و همگام کنید.",
+    upgrade: canRefreshPage
+      ? "برای استفاده از روزنامچهٔ حواله، این صفحه را تازه کنید."
+      : "برای استفاده از روزنامچهٔ حواله، کاتا را در همین دستگاه به‌روز کنید.",
     changedBy: "تغییردهنده",
     previous: "قبل",
     current: "بعد",
@@ -258,8 +265,9 @@ export const hawalaCopy: Record<"en" | "fa" | "ps", typeof en> = {
     viewHawala: "حواله پرانیزئ",
     stale: "دا حواله بدله شوې ده. پاڼه تازه کړئ او بیا هڅه وکړئ.",
     noChanges: "د خوندي کولو لپاره کوم بدلون نشته.",
-    upgrade:
-      "د حوالې له ثبتولو مخکې، له دې دفتر سره په ټولو تړلو موبایلونو کې کاتا تازه او همغږې کړئ.",
+    upgrade: canRefreshPage
+      ? "د حوالو د ورځني دفتر کارولو لپاره دا پاڼه تازه کړئ."
+      : "د حوالو د ورځني دفتر کارولو لپاره په همدې وسیله کې کاتا تازه کړئ.",
     changedBy: "بدلون ورکوونکی",
     previous: "مخکې",
     current: "وروسته",

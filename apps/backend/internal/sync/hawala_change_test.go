@@ -41,7 +41,7 @@ func hawalaCorrection(t *testing.T, f *m2Fixture, h hawalaInput, rev int64, acti
 		ev := f.membershipEvent(EventEntryCreated, in.DeviceID, in.AccountID, id, map[string]any{
 			"entry_id": id, "relationship_id": leg.rel, "currency": leg.code, "amount_afn": float64(leg.minor) / 100,
 			"type": kind, "note": note, "occurred_at_ms": h.OccurredAt, "recorded_at_ms": stamp, "hawala_id": h.ID,
-			"hawala_change_id": change.ID, "hawala_change_count": len(legs),
+			"hawala_change_id": change.ID, "hawala_change_count": len(legs), "bill_balance": true,
 		})
 		ev.RelationshipID = &leg.rel
 		f.signEvent(t, &ev, f.anchorPriv)

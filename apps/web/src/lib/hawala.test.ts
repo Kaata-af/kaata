@@ -158,6 +158,8 @@ test("cash never creates a customer balance and each account has a single correc
     hawalaPayloads({ ...input, ...parties }, () => crypto.randomUUID(), Date.now());
   assert.deepEqual(payloads({}), []);
   assert.equal(payloads({ sender })[0].type, "debt");
+  assert.equal(payloads({ sender })[0].bill_balance, true);
+  assert.equal(payloads({ recipient })[0].bill_balance, true);
   assert.equal(payloads({ recipient })[0].type, "payment");
   assert.equal(payloads({ recipient })[0].transfer_id, undefined);
   const both = payloads({ sender, recipient });
@@ -168,6 +170,7 @@ test("cash never creates a customer balance and each account has a single correc
   for (const p of both) {
     assert.equal(p.hawala_id, input.id);
     assert.equal(p.transfer_id, input.id);
+    assert.equal(p.bill_balance, undefined);
     assert.equal(p.amount_afn, 28030);
     assert.equal(p.note, "حواله #2107");
   }
@@ -190,6 +193,7 @@ test("amount corrections post the difference and cancellation reverses only the 
   assert.equal(adjustment.type, "debt");
   assert.equal(adjustment.hawala_change_id, change.id);
   assert.equal(adjustment.hawala_change_count, 1);
+  assert.equal(adjustment.bill_balance, true);
   assert.deepEqual(hawalaCashDeltas(original, corrected), [
     { currency: "AFN", cash_in: 0, cash_out: 27000 },
   ]);
@@ -197,6 +201,7 @@ test("amount corrections post the difference and cancellation reverses only the 
   const cancellation = { ...change, id: uuid(), expected_revision: 3, action: "cancel" as const };
   const [reversal] = hawalaChangePayloads(latest, corrected, cancellation, uuid, Date.now());
   assert.equal(reversal.amount_afn, 28300);
+  assert.equal(reversal.bill_balance, true);
   assert.equal(reversal.type, "payment");
   assert.deepEqual(hawalaCashDeltas(latest, null), [
     { currency: "AFN", cash_in: 0, cash_out: -2830000 },

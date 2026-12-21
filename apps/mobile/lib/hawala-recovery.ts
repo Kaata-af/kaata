@@ -89,6 +89,7 @@ export async function recoverHawalaTallies(
       await db.runAsync(
         `UPDATE entries SET hawala_id=?, amount_afn=?, type=?, currency=?, note=?,
         created_at=?, receipt_method=NULL, original_currency=NULL, current_event_id=?,
+        field_hlcs=CASE WHEN json_valid(field_hlcs) THEN json_remove(field_hlcs,'$.bill_balance') ELSE field_hlcs END,
         deleted_at=NULL,is_deleted=0 WHERE vault_id=? AND id=?`,
         p.hawala_id,
         p.amount_afn,

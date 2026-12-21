@@ -24,6 +24,7 @@ import (
 
 var (
 	errInvalidHawala  = errors.New("invalid hawala or account posting")
+	errHawalaWriter   = errors.New("refresh this client before posting linked hawala balances")
 	errHawalaConflict = errors.New("hawala has already been recorded with different details")
 	errHawalaNumber   = errors.New("hawala number already used in this direction")
 	hawalaPhone       = regexp.MustCompile(`^[0-9 +().-]{0,32}$`)
@@ -190,7 +191,7 @@ func (h *Handler) pushHawala(w http.ResponseWriter, r *http.Request, changing bo
 	}
 	result, err := h.svc.PushEvents(r.Context(), in)
 	switch {
-	case errors.Is(err, errHawalaUpgrade):
+	case errors.Is(err, errHawalaWriter):
 		httpx.ErrorCode(w, http.StatusUpgradeRequired, "hawala_upgrade_required", err.Error())
 	case errors.Is(err, errInvalidHawala):
 		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_hawala", err.Error())
@@ -234,7 +235,7 @@ func validHawalaEnvelope(in PushInput) bool {
 	note := "حواله #" + h.Number
 	if c := in.hawalaChange; c != nil {
 		if !ledgerUUID(c.ID) || c.ID == h.ID || c.ExpectedRevision <= 0 || c.ExpectedRevision > maxJavaScriptSafeInteger ||
-			!text(c.Reason, 240, true) || len(in.Events) > 4 {
+			!text(c.Reason, 240, true) || len(in.Events) > maxHawalaChangeLegs {
 			return false
 		}
 		switch c.Action {
@@ -256,6 +257,7 @@ func validHawalaEnvelope(in PushInput) bool {
 			return false
 		}
 		var entry, rel, kind, currency, reference, id, transfer, side, changeID string
+		var legacyLock *bool
 		var changeCount int
 		var date, stamp int64
 		var amount json.RawMessage
@@ -264,13 +266,18 @@ func validHawalaEnvelope(in PushInput) bool {
 			"recorded_at_ms": &stamp, "hawala_id": &id}
 		if pair {
 			fields["transfer_id"], fields["transfer_side"] = &transfer, &side
+		} else {
+			// Store releases already protect balances linked to an external
+			// record. Sign that lock on standalone postings, never on pairs.
+			fields["bill_balance"] = &legacyLock
 		}
 		// Clients may receive a correction across multiple pull pages. Each
 		// signed leg must identify the complete group before it can be applied.
 		if in.hawalaChange != nil {
 			fields["hawala_change_id"], fields["hawala_change_count"] = &changeID, &changeCount
 		}
-		if !decodeBookObject(ev.Payload, fields) || !ledgerUUID(entry) || entry != derefStr(ev.TargetID) ||
+		if !decodeBookObject(ev.Payload, fields, "bill_balance") || (legacyLock != nil && !*legacyLock) ||
+			!ledgerUUID(entry) || entry != derefStr(ev.TargetID) ||
 			!ledgerUUID(rel) || rel != derefStr(ev.RelationshipID) || (kind != "debt" && kind != "payment") ||
 			!currencyCodePattern.MatchString(currency) || gold.Metal(currency) ||
 			id != h.ID || reference != note || date != h.OccurredAt || stamp <= 0 || stamp > 8_640_000_000_000_000 ||
@@ -318,8 +325,17 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 	if retry, err := hawalaRetry(ctx, tx, in, high); err != nil || retry != nil {
 		return retry, err
 	}
-	if err := requireCompatibleHawalaDevices(ctx, tx, in); err != nil {
-		return nil, err
+	// Pre-lock requests may retry an already committed mutation above. Only
+	// the writer of a new posting needs to know how to sign the lock. Other
+	// sessions and offline devices never determine the book's writability.
+	for _, ev := range in.Events {
+		var leg entryCreatedPayload
+		if json.Unmarshal(ev.Payload, &leg) != nil {
+			return nil, errInvalidHawala
+		}
+		if leg.TransferID == "" && !leg.BillBalance {
+			return nil, errHawalaWriter
+		}
 	}
 
 	h := in.hawala

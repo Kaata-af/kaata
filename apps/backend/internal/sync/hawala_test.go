@@ -31,6 +31,8 @@ func hawalaRequest(t *testing.T, f *m2Fixture, from, to string) PushInput {
 			"note": "حواله #" + h.Number, "occurred_at_ms": h.OccurredAt, "recorded_at_ms": stamp}
 		if from != "" && to != "" {
 			payload["transfer_id"], payload["transfer_side"] = h.ID, []string{"from", "to"}[i]
+		} else {
+			payload["bill_balance"] = true
 		}
 		ev := f.membershipEvent(EventEntryCreated, in.DeviceID, in.AccountID, id, payload)
 		ev.RelationshipID = &rel

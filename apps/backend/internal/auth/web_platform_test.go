@@ -16,7 +16,7 @@ func TestWebSignInLabelsBrowserWithoutRelabellingOrSigningOutPhone(t *testing.T)
 	svc := newEmailService(t, pool)
 	phoneID := uuid.NewString()
 	phone := signUp(t, svc, pool, "web-platform@shop.af", phoneID)
-	if _, err := pool.Exec(t.Context(), `UPDATE installs SET platform='android', app_version='1.0.0', hawala_v2=true WHERE install_id=$1`, phoneID); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE installs SET platform='android', app_version='1.0.0' WHERE install_id=$1`, phoneID); err != nil {
 		t.Fatal(err)
 	}
 	browserID := uuid.NewString()
@@ -48,17 +48,11 @@ func TestWebSignInLabelsBrowserWithoutRelabellingOrSigningOutPhone(t *testing.T)
 	if n := dbCount(t, pool, `SELECT COUNT(*) FROM auth_credentials WHERE install_id=$1`, phoneID); n != 1 {
 		t.Fatalf("web sign-out revoked phone: credential count=%d", n)
 	}
-	if dbCount(t, pool, `SELECT COUNT(*) FROM installs WHERE install_id=$1 AND hawala_v2`, phoneID) != 1 {
-		t.Fatal("browser sign-in reset a different phone's journal support")
-	}
 	// A forged analytics hint cannot relabel a known physical installation.
 	if _, err := svc.EmailSignIn(t.Context(), phoneID, "web-platform@shop.af", goodPassword, SwitchOptions{Platform: "web"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(t.Context(), `SELECT platform FROM installs WHERE install_id=$1`, phoneID).Scan(&platform); err != nil || platform != "android" {
 		t.Fatalf("known phone relabelled: platform=%q err=%v", platform, err)
-	}
-	if dbCount(t, pool, `SELECT COUNT(*) FROM installs WHERE install_id=$1 AND hawala_v2`, phoneID) != 0 {
-		t.Fatal("phone sign-in reused a previous session's journal support")
 	}
 }

@@ -56,7 +56,10 @@ export async function applyEntryCreated(tx: SQLiteTx, event: EntryCreatedEvent):
   }
   // The book PUT can acknowledge several revisions before ledger pull gets
   // the first one. Never replace a newer linked balance with its initial debt.
-  if (p.bill_balance && event.origin === "remote") {
+  // Older phones use the linked-balance lock for standalone hawala postings.
+  // The journal owns these entries, so never treat them as bill previews.
+  const billBalance = p.bill_balance && !p.hawala_id;
+  if (billBalance && event.origin === "remote") {
     const existing = await tx.getFirstAsync<{ field_hlcs: string }>(
       "SELECT field_hlcs FROM entries WHERE vault_id=? AND id=?",
       event.vault_id,
@@ -68,7 +71,7 @@ export async function applyEntryCreated(tx: SQLiteTx, event: EntryCreatedEvent):
   }
 
   const seed: FieldHLCMap = {
-    ...(p.bill_balance ? { bill_balance: event.hlc } : {}),
+    ...(billBalance ? { bill_balance: event.hlc } : {}),
     ...(p.receipt_method != null ? { receipt_method: event.hlc } : {}),
     amount_afn: event.hlc,
     note: event.hlc,

@@ -26,9 +26,11 @@ Open **Hawala** or follow **Open hawala** from a linked tally. People with acces
 
 Each change needs a reason. Review the account balances and cash movements before confirming. A correction posts the difference for each affected account and currency. Cancellation is final and reverses the latest amounts. The original entries and all revisions stay available. Old slip numbers remain searchable and reserved in their original direction. **Daybook → Hawala cash** shows the current cash movements by date and currency. Changing a record in Kaata does not move money or recall a message already sent.
 
-The backend needs migrations 133 and 134. Before a book can record or change hawalas, each signed-in phone with full ledger access must run the compatible app and sync. A new phone session must establish support again. An older app can still sync books without hawalas. For a book containing hawalas, its sync requests receive HTTP 426 with `hawala_upgrade_required`. A disconnected phone can still display its cached balances.
+Web users can record, correct and cancel hawalas while older phones are signed in or offline. Older phones keep syncing the ledger and can see the signed account postings. Use the web journal for history, corrections and hawala cash movements until the phone has the journal. Only the client opening or writing the journal or requesting recovery metadata needs journal support.
 
-Upgrade in place to preserve local work. Mobile migration 066 restores protected tallies from acknowledged creations. The next compatible pull also repairs older snapshot-only links. If an unauthorized local change was rejected, check the journal and enter any intended correction there. Do not clear app data to resolve an upgrade warning.
+On Android builds 107 and 111, standalone postings use the existing signed `bill_balance` lock. Two-account creations already have the transfer lock. This keeps the rows read-only and out of manual cash classification. The server and updated apps use `hawala_id` to identify the source and exclude these rows from sales. A historical posting signed before this compatibility change may still look editable on an old phone. The server rejects independent mutations to all linked entries.
+
+Mobile migration 066 restores protected tallies from acknowledged creations. The next compatible pull also repairs older snapshot-only links. If a local change was rejected, check the journal and enter any intended correction there. Keep local app data intact when upgrading.
 
 ## Routes
 

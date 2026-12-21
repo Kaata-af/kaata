@@ -371,6 +371,8 @@ async function run() {
       )
       .run(p.entry_id, vault, p.relationship_id);
     sql.prepare("INSERT INTO book_cashbook VALUES(?,'private',?)").run(vault, p.entry_id);
+    sql.prepare(`UPDATE entries SET field_hlcs='{"bill_balance":{"pms":100},"note":{"pms":99}}'
+      WHERE id=?`).run(p.entry_id);
     for (const type of ["entry_deleted", "entry_amended"]) {
       sql
         .prepare(
@@ -382,6 +384,10 @@ async function run() {
   await runMigration065(tx);
   await runMigration066(tx);
   const verifyRecovery = (p: typeof legacy) => {
+    assert.deepEqual(
+      JSON.parse(sql.prepare("SELECT field_hlcs FROM entries WHERE id=?").pluck().get(p.entry_id) as string),
+      { note: { pms: 99 } },
+    );
     assert.deepEqual(
       sql
         .prepare(
@@ -464,6 +470,7 @@ async function run() {
       recorded_at_ms: 123,
       hawala_change_id: group,
       hawala_change_count: 4,
+      bill_balance: true,
     };
     insert.run(
       randomUUID(),
@@ -484,6 +491,12 @@ async function run() {
   sql.exec("DROP TRIGGER fail_last");
   await sweepVaultNow(vault);
   assert.equal(count("entries"), Number(before) + 4);
+  assert.equal(
+    sql.prepare(`SELECT COUNT(*) FROM entries WHERE hawala_id=?
+      AND json_extract(field_hlcs,'$.bill_balance') IS NOT NULL`).pluck().get(legacy.hawala_id),
+    0,
+    "a current phone never treats legacy-locked journal entries as sales",
+  );
   await sweepVaultNow(vault);
   assert.equal(count("entries"), Number(before) + 4);
   console.log(

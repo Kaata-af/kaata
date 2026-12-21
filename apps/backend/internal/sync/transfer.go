@@ -22,25 +22,59 @@ const (
 	rejectTransferEdit     = "transfer_immutable"
 )
 
-// Transfers always occupy adjacent server sequences. Defer the pair to the
-// next page if only one row would fit. With a one-row page let the indivisible
-// pair through together so the cursor still makes progress.
+// Transfers and hawala corrections occupy adjacent sequences in one vault.
+// Defer a group spanning the boundary, or let the complete group through
+// when it starts the page so small limits still advance the cursor.
 func trimTransferPage(events []PulledEvent, limit int) []PulledEvent {
 	if len(events) <= limit {
 		return events
 	}
+	type posting struct {
+		TransferID string `json:"transfer_id"`
+		HawalaID   string `json:"hawala_id"`
+		ChangeID   string `json:"hawala_change_id"`
+		Count      int    `json:"hawala_change_count"`
+	}
 	a, b := events[limit-1], events[limit]
-	if a.EventType == EventEntryCreated && b.EventType == EventEntryCreated {
-		var left, right entryCreatedPayload
-		if json.Unmarshal(a.Payload, &left) == nil && left.TransferID != "" &&
-			json.Unmarshal(b.Payload, &right) == nil && left.TransferID == right.TransferID {
-			if limit == 1 {
-				return events[:2]
-			}
-			return events[:limit-1]
+	var left, right posting
+	if a.EventType != EventEntryCreated || b.EventType != EventEntryCreated ||
+		json.Unmarshal(a.Payload, &left) != nil || json.Unmarshal(b.Payload, &right) != nil {
+		return events[:limit]
+	}
+	if left.TransferID != "" && left.TransferID == right.TransferID {
+		if limit == 1 {
+			return events[:2]
+		}
+		return events[:limit-1]
+	}
+	if left != right || left.TransferID != "" || left.Count < 2 || left.Count > maxHawalaChangeLegs ||
+		!ledgerUUID(left.HawalaID) || !ledgerUUID(left.ChangeID) || left.HawalaID == left.ChangeID ||
+		a.DeviceID != b.DeviceID || b.ServerSeq != a.ServerSeq+1 {
+		return events[:limit]
+	}
+	matches := func(i int) bool {
+		ev := events[i]
+		var leg posting
+		return ev.EventType == EventEntryCreated && ev.DeviceID == a.DeviceID &&
+			ev.ServerSeq == a.ServerSeq+int64(i-limit+1) && json.Unmarshal(ev.Payload, &leg) == nil && leg == left
+	}
+	start := limit - 1
+	for start > 0 && limit-start < left.Count-1 && matches(start-1) {
+		start--
+	}
+	end := start + left.Count
+	if end > len(events) {
+		return events[:limit]
+	}
+	for i := limit + 1; i < end; i++ {
+		if !matches(i) {
+			return events[:limit]
 		}
 	}
-	return events[:limit]
+	if start == 0 {
+		return events[:end]
+	}
+	return events[:start]
 }
 
 // Validate both signed envelopes, including the numeric JSON representation
@@ -219,7 +253,9 @@ func linkedEntryGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []
 				strings.EqualFold(key, "hawala_change_id") || strings.EqualFold(key, "hawala_change_count") {
 				reasons[i] = rejectTransferRequired
 			}
-			if strings.EqualFold(key, "bill_balance") {
+			// The legacy lock on a hawala is not an independent bill.
+			// Give the journal guard precedence regardless of map order.
+			if strings.EqualFold(key, "bill_balance") && reasons[i] == "" {
 				reasons[i] = "bill_required"
 			}
 			if strings.EqualFold(key, "entry_id") {
@@ -240,7 +276,7 @@ func linkedEntryGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []
 	for id := range byID {
 		ids = append(ids, id)
 	}
-	rows, err := tx.Query(ctx, `SELECT payload->>'entry_id', payload ? 'bill_balance' FROM events
+	rows, err := tx.Query(ctx, `SELECT payload->>'entry_id', payload ? 'bill_balance' AND NOT (payload ? 'hawala_id') FROM events
 		WHERE vault_id=$1::uuid AND event_type='entry_created' AND redacted_at IS NULL
 		AND (payload ? 'transfer_id' OR payload ? 'hawala_id' OR payload ? 'bill_balance') AND payload->>'entry_id'=ANY($2::text[])`, vaultID, ids)
 	if err != nil {

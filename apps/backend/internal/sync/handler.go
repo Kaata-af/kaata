@@ -546,7 +546,7 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request) {
 		uncached.EntryCurrencyBaselines = &baselines
 		res = &uncached
 	}
-	if !allowHawalaEvents(w, r, res.Events) || !allowEntryCurrencyEvents(w, r, res.Events) {
+	if !allowEntryCurrencyEvents(w, r, res.Events) {
 		return
 	}
 	if q.Get("hawala_baselines") == "1" {
@@ -620,8 +620,18 @@ func (h *Handler) Snapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !allowHawalaSnapshot(w, r, resp) || !allowEntryCurrencySnapshot(w, r, resp) {
+	if !allowEntryCurrencySnapshot(w, r, resp) {
 		return
+	}
+	if r.Header.Get("X-Kaata-Hawala") != "2" {
+		// This is a freshly projected snapshot. Apply the legacy read-only
+		// hint to its rows only. Signed events always travel unchanged.
+		for i := range resp.Entries {
+			entry := &resp.Entries[i]
+			if entry.HawalaID != "" && entry.TransferID == "" {
+				entry.BillBalance = true
+			}
+		}
 	}
 	httpx.JSON(w, http.StatusOK, resp)
 }

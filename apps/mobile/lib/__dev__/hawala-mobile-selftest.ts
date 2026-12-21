@@ -161,6 +161,7 @@ async function protocol() {
       assert.equal(e.hlc.device_id, device);
       assert.equal(e.payload.note, "حواله #2107");
       assert.equal(e.payload.hawala_id, input.id);
+      assert.equal(e.payload.bill_balance, events.length === 1 ? true : undefined);
     }
     respond = () => ({ hawala: { ...input, revision: 2 }, duplicates: pending.ids });
     assert.deepEqual(await client.submitHawala(pending), { ...input, revision: 2 });
@@ -274,6 +275,7 @@ async function corrections() {
   canDelete = true;
   const reversal = await client.prepareHawala(session, vault, undo);
   const body = JSON.parse(reversal.body);
+  assert.ok(body.events.every((e: any) => e.payload.bill_balance === true));
   assert.deepEqual(body.hawala, both);
   assert.deepEqual(
     body.events.map((e: any) => [e.payload.type, e.payload.amount_afn]),

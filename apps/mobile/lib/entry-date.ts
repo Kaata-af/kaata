@@ -30,13 +30,13 @@ export function entryRecordedAt(entry: { created_at: number; recorded_at_ms?: nu
  * amount change made the row's general updated_at floor more recent. */
 export function restoredEntryDateHLCs(
   fallback: string,
-  entry: { created_at: number; recorded_at_ms?: number; occurred_at_hlc?: HLC; amount_hlc?: HLC; receipt_method_hlc?: HLC; bill_balance?: boolean },
+  entry: { created_at: number; recorded_at_ms?: number; occurred_at_hlc?: HLC; amount_hlc?: HLC; receipt_method_hlc?: HLC; bill_balance?: boolean; hawala_id?: string },
 ): string {
   const fields: Record<string, HLC> = JSON.parse(fallback);
   fields.recorded_at_ms = { pms: entry.recorded_at_ms ?? entry.created_at, l: 0, did: "" };
   if (entry.occurred_at_hlc) fields.occurred_at_ms = entry.occurred_at_hlc;
   if (entry.amount_hlc) fields.amount_afn = entry.amount_hlc;
   if (entry.receipt_method_hlc) fields.receipt_method = entry.receipt_method_hlc;
-  if (entry.bill_balance) fields.bill_balance = fields.amount_afn;
+  if (entry.bill_balance && !entry.hawala_id) fields.bill_balance = fields.amount_afn;
   return JSON.stringify(fields);
 }

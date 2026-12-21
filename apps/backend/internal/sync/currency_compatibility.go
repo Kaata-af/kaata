@@ -252,7 +252,6 @@ func (h *Handler) allowLedgerClient(w http.ResponseWriter, r *http.Request, vaul
 	var legacy string
 	var mixed bool
 	var corrected bool
-	var hasHawalas bool
 	var limited bool
 	err := h.svc.pool.QueryRow(r.Context(), `
 		SELECT v.legacy_currency,v.currency <> v.legacy_currency OR EXISTS(SELECT 1 FROM events e WHERE e.vault_id=v.vault_id
@@ -262,13 +261,12 @@ func (h *Handler) allowLedgerClient(w http.ResponseWriter, r *http.Request, vaul
 		 OR EXISTS(SELECT 1 FROM customer_credit_limits p
 		  WHERE p.vault_id=v.vault_id AND p.currency <> v.legacy_currency),
 		 EXISTS(SELECT 1 FROM events e WHERE e.vault_id=v.vault_id AND e.event_type='entry_amended'
-		   AND e.payload->'changes' ? 'currency'), vault_limited(v.vault_id,$2::uuid),
-         EXISTS(SELECT 1 FROM book_hawalas WHERE vault_id=v.vault_id)
+		   AND e.payload->'changes' ? 'currency'), vault_limited(v.vault_id,$2::uuid)
 		FROM vaults v WHERE v.vault_id=$1::uuid AND EXISTS(
 		  SELECT 1 FROM vault_members m JOIN accounts a ON a.id=m.account_id
 		  WHERE m.vault_id=v.vault_id AND m.account_id=$2::uuid
 		  AND m.revoked_at IS NULL AND m.accepted_at IS NOT NULL AND a.pending_delete_at IS NULL)
-	`, vaultID, accountID).Scan(&legacy, &mixed, &corrected, &limited, &hasHawalas)
+	`, vaultID, accountID).Scan(&legacy, &mixed, &corrected, &limited)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Leave missing/inactive membership to the normal service authority.
 		// Never reveal this vault's currency or migration state to outsiders.
@@ -285,9 +283,6 @@ func (h *Handler) allowLedgerClient(w http.ResponseWriter, r *http.Request, vaul
 		// A projection client never pulls this book's full log. Do not
 		// expose information about its currency edits or linked tabs.
 		return push
-	}
-	if !h.allowHawalaSync(w, r, hasHawalas) {
-		return false
 	}
 	if local := r.Header.Get("X-Kaata-Legacy-Currency"); local != "" && local != legacy {
 		httpx.ErrorCode(w, http.StatusConflict, "legacy_currency_mismatch",

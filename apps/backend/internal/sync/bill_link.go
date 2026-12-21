@@ -267,7 +267,7 @@ func checkBillChange(ctx context.Context, tx pgx.Tx, vault string, old bookTrans
 }
 
 func matchesBillEntry(entry *EntryProjection, sale transactionChange) bool {
-	if entry == nil || !entry.BillBalance || entry.IsDeleted || entry.IsSettled || entry.SettledAt != nil || entry.DisputedAt != nil || entry.Type != "debt" ||
+	if entry == nil || !entry.BillBalance || entry.HawalaID != "" || entry.IsDeleted || entry.IsSettled || entry.SettledAt != nil || entry.DisputedAt != nil || entry.Type != "debt" ||
 		entry.RelationshipID != sale.Bill.RelationshipID || entry.Currency != sale.Currency || entry.CreatedAt != billNoon(sale.Date) {
 		return false
 	}

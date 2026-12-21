@@ -187,6 +187,10 @@ type HawalaPosting = {
   hawala_id: string;
   hawala_change_id?: string;
   hawala_change_count?: number;
+  // Before the journal, phones used this signed bit for a balance controlled
+  // by another record. It locks standalone legs and excludes them from cash.
+  // A transfer pair already has both protections via transfer_id.
+  bill_balance?: true;
   transfer_id?: string;
   transfer_side?: "from" | "to";
   type: "debt" | "payment";
@@ -212,7 +216,7 @@ export function hawalaPayloads(
         hawala_id: input.id,
         ...(pair
           ? { transfer_id: input.id, transfer_side: side === "sender" ? "from" : "to" }
-          : {}),
+          : { bill_balance: true }),
         type: side === "sender" ? "debt" : "payment",
         amount_afn: fromMinorUnits(input.amount_minor),
         currency: input.currency,
@@ -290,6 +294,7 @@ export function hawalaChangePayloads(
       hawala_id: input.id,
       hawala_change_id: change.id,
       hawala_change_count: deltas.length,
+      bill_balance: true,
       type: amount_minor > 0 ? "debt" : "payment",
       amount_afn: fromMinorUnits(Math.abs(amount_minor)),
       currency,

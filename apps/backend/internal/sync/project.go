@@ -468,8 +468,10 @@ func applyEntryCreated(p *Projection, e *LedgerEvent) error {
 		return errInvalidReceiptMethod
 	}
 	entry := &EntryProjection{
-		HawalaID:         payload.HawalaID,
-		BillBalance:      payload.BillBalance,
+		HawalaID: payload.HawalaID,
+		// On pre-journal phones this flag also locks a standalone hawala leg.
+		// It never makes that leg a sale or a target for bill revisions.
+		BillBalance:      payload.BillBalance && payload.HawalaID == "",
 		ReceiptMethod:    payload.ReceiptMethod,
 		creatorAccountID: derefStr(e.ActorAccountID),
 		ID:               payload.EntryID,

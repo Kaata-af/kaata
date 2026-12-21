@@ -1382,6 +1382,9 @@ type PulledEvent struct {
 	ServerReceivedAt   string  `json:"server_received_at"`
 }
 
+// A currency correction can reverse two accounts and post two new amounts.
+const maxHawalaChangeLegs = 4
+
 // PullEvents serves GET /v1/sync/pull.
 func (s *Service) PullEvents(ctx context.Context, in PullInput) (*PullResult, error) {
 	if in.AccountID == "" {
@@ -1482,14 +1485,16 @@ func (s *Service) PullEvents(ctx context.Context, in PullInput) (*PullResult, er
 		LIMIT $3
 	`
 
-	// A single lookahead keeps both transfer legs on one pull page.
-	rows, err := s.pool.Query(ctx, pageSQL, in.VaultID, in.AfterServerSeq, in.Limit+1)
+	// Look ahead far enough to return a complete leading correction even
+	// when the client asks for just one event. The cache is scoped by vault.
+	window := in.Limit + maxHawalaChangeLegs - 1
+	rows, err := s.pool.Query(ctx, pageSQL, in.VaultID, in.AfterServerSeq, window)
 	if err != nil {
 		return nil, fmt.Errorf("pull events: query: %w", err)
 	}
 	defer rows.Close()
 
-	events := make([]PulledEvent, 0, in.Limit+1)
+	events := make([]PulledEvent, 0, window)
 	for rows.Next() {
 		var (
 			ev               PulledEvent
