@@ -6,7 +6,7 @@
 .people-pane-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 14px 12px;
+  gap: 12px 8px;
   align-items: center;
   margin-block-end: 14px;
 }
@@ -16,7 +16,7 @@
   gap: 9px;
 }
 .people-pane-heading h2 {
-  font-size: 1.375rem;
+  font-size: 1.25rem;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.025em;
@@ -27,7 +27,7 @@
 }
 .people-pane-count {
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: 999px;
   background: #f2f2f2;
   font-size: 0.75rem;
   color: #525252;
@@ -46,14 +46,16 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: 32px;
-  border-radius: 6px;
+  min-height: 36px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+  background: #fff;
   padding: 4px 8px;
   font-size: 0.8125rem;
   font-weight: 500;
   color: #525252;
 }
-.people-pane-tools button:hover {
+.people-pane .people-pane-tools > button:hover {
   background: #f5f5f5;
   color: var(--workspace-ink);
 }
@@ -66,12 +68,12 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  height: 38px;
+  height: 36px;
   padding-inline: 11px;
-  border: 1px solid #dedede;
-  border-radius: 9px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+  background: #fff;
   color: #666;
-  box-shadow: 0 1px 2px #00000006;
 }
 .people-pane-search:focus-within {
   border-color: #525252;
@@ -83,7 +85,8 @@
   height: 17px;
   flex: none;
 }
-.people-pane .people-pane-search > input {
+.people-pane .people-pane-search > input,
+.people-pane .people-pane-search > input:focus-visible {
   width: 100%;
   min-width: 0;
   background: transparent;
@@ -96,17 +99,18 @@
 }
 .people-pane-filters {
   display: flex;
-  gap: 3px;
-  padding: 3px;
-  border-radius: 9px;
-  background: #f3f3f3;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+  background: #fafafa;
 }
 .people-pane .people-pane-filters > button {
   flex: auto;
-  min-height: 32px;
+  min-height: 30px;
   border: 1px solid transparent;
-  border-radius: 7px;
-  padding: 4px 13px;
+  border-radius: 6px;
+  padding: 3px 10px;
   color: var(--workspace-muted);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -130,11 +134,11 @@
 .people-pane-selects [data-slot="select-trigger"] {
   flex: auto;
   width: auto;
-  min-height: 38px;
-  border-color: #dedede;
-  border-radius: 9px;
-  padding-inline: 12px 8px;
-  gap: 14px;
+  min-height: 36px;
+  border-color: var(--workspace-line);
+  border-radius: 8px;
+  padding-inline: 10px;
+  gap: 10px;
   color: #404040;
   font-size: 0.8125rem;
 }
@@ -142,10 +146,14 @@
   background: #fafafa;
 }
 .people-pane-results {
-  --row: 34px minmax(0, 1fr) minmax(0, 38%) 16px;
+  --balance-width: 38%;
+  --row: 34px minmax(0, 1fr) minmax(0, var(--balance-width)) 16px;
   border: 1px solid var(--workspace-line);
   border-radius: var(--workspace-pane-radius);
   overflow: hidden;
+}
+.people-pane[data-totals="false"] .people-pane-results {
+  --balance-width: 0px;
 }
 .people-pane-columns,
 .people-pane-row {
@@ -154,7 +162,7 @@
   width: 100%;
   align-items: center;
   gap: 12px;
-  padding: 11px 18px;
+  padding: 10px 16px;
   text-align: start;
 }
 .people-pane-columns {
@@ -188,7 +196,7 @@
   background: #fafafa;
 }
 .people-pane-row[aria-pressed="true"] {
-  background: #f1f1f1;
+  background: #f0f0f0;
 }
 .people-pane-row:focus-visible {
   outline-offset: -2px !important;
@@ -310,10 +318,10 @@
 }
 @container people (min-width: 42rem) {
   .people-pane-results {
-    --row: 34px minmax(0, 1fr) minmax(0, 31%) 16px;
+    --balance-width: 31%;
   }
   .people-pane[data-activity="true"] .people-pane-results {
-    --row: 34px minmax(0, 1fr) minmax(0, 20%) minmax(0, 31%) 16px;
+    --row: 34px minmax(0, 1fr) minmax(0, 20%) minmax(0, var(--balance-width)) 16px;
   }
   .people-pane-columns {
     display: grid;
@@ -347,10 +355,11 @@
 }
 @container people (min-width: 52rem) {
   .people-pane-results {
-    --row: 34px minmax(0, 1fr) 20% minmax(0, 30%) 16px;
+    --balance-width: 30%;
+    --row: 34px minmax(0, 1fr) 20% minmax(0, var(--balance-width)) 16px;
   }
   .people-pane[data-activity="true"] .people-pane-results {
-    --row: 34px minmax(0, 1fr) 19% 17% minmax(0, 30%) 16px;
+    --row: 34px minmax(0, 1fr) 19% 17% minmax(0, var(--balance-width)) 16px;
   }
   .people-phone {
     display: block;
@@ -408,15 +417,15 @@
     font-size: 1.125rem;
   }
   .people-pane-tools {
-    max-width: 160px;
-    gap: 2px;
+    gap: 4px;
   }
   .people-pane .people-pane-tools > button {
     font-size: 0.75rem;
-    padding-inline: 0;
+    padding-inline: 7px;
   }
   .people-pane-results {
-    --row: 32px minmax(0, 1fr) minmax(0, 40%) 14px;
+    --balance-width: 40%;
+    --row: 32px minmax(0, 1fr) minmax(0, var(--balance-width)) 14px;
   }
   .people-pane-row {
     padding: 11px;
@@ -431,6 +440,12 @@
     font-size: 0.6875rem;
   }
 }
+@container people (max-width: 28rem) {
+  .people-pane-tools {
+    grid-area: auto / 1 / auto / -1;
+    justify-content: start;
+  }
+}
 @media (max-width: 680px) {
   .people-pane .people-pane-search > input {
     font-size: 1rem;
@@ -441,9 +456,27 @@
 }
 @media (min-width: 941px) {
   .has-selection .people-pane {
+    border: 1px solid var(--workspace-line);
+    border-radius: var(--workspace-pane-radius);
+  }
+  .has-selection .people-pane-controls {
+    padding: 12px;
+    margin-block-end: 0;
+    border-block-end: 1px solid var(--workspace-line);
+    border-start-start-radius: var(--workspace-pane-radius);
+    border-start-end-radius: var(--workspace-pane-radius);
+    background: #fafafa;
+  }
+  .has-selection :is(.people-pane-results, .people-pane-empty) {
+    border: 0;
+    border-radius: 0 0 var(--workspace-pane-radius) var(--workspace-pane-radius);
+  }
+}
+@media (min-width: 941px) and (min-height: 500px) {
+  .has-selection .people-pane {
     position: sticky;
-    top: 18px;
-    max-height: calc(100dvh - 36px);
+    inset-block-start: var(--workspace-sticky-offset);
+    max-height: calc(100dvh - var(--workspace-sticky-offset) - 16px);
     display: flex;
     flex-direction: column;
   }

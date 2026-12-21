@@ -318,21 +318,28 @@ export function HawalaActions({
       {!compact && (
         <section className="hawala-share-preview" aria-label={t.preview}>
           {!fixedFormat && (
-            <div className="report-segments" role="group" aria-label={t.preview}>
-              {(["image", "text"] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={(format ?? settings.format) === mode}
-                  onClick={() => {
-                    setFormat(mode);
-                    setStatus("");
-                  }}
-                >
-                  {mode === "image" ? <ImageIcon /> : <Send />}
-                  {t[mode]}
-                </button>
-              ))}
+            <div className="hawala-preview-heading">
+              {!previewOnly && <h3>{t.preview}</h3>}
+              <div className="report-segments" role="group" aria-label={t.preview}>
+                {(["image", "text"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={(format ?? settings.format) === mode}
+                    onClick={() => {
+                      setFormat(mode);
+                      setStatus("");
+                    }}
+                  >
+                    {mode === "image" ? (
+                      <ImageIcon aria-hidden="true" />
+                    ) : (
+                      <Send aria-hidden="true" />
+                    )}
+                    {t[mode]}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
           {image ? (

@@ -31,7 +31,7 @@ const SelectTrigger = React.forwardRef<
     ref={ref}
     data-slot="select-trigger"
     className={cn(
-      "inline-flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-white px-3 py-2 text-start text-sm shadow-sm transition-colors data-[placeholder]:text-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800/50 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 [&>[data-slot=select-value]]:min-w-0 [&>[data-slot=select-value]]:truncate",
+      "inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-2.5 text-start text-[13px] font-medium text-neutral-900 shadow-[0_1px_2px_#00000008] transition-colors hover:enabled:border-neutral-300 hover:enabled:bg-neutral-50 data-[state=open]:border-neutral-300 data-[state=open]:bg-neutral-50 data-[placeholder]:text-neutral-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-700 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none [&>[data-slot=select-value]]:min-w-0 [&>[data-slot=select-value]]:flex-1 [&>[data-slot=select-value]]:truncate",
       className,
     )}
     {...props}
@@ -85,10 +85,11 @@ const SelectContent = React.forwardRef<
       ref={ref}
       data-slot="select-content"
       position={position}
-      sideOffset={5}
+      align="start"
+      sideOffset={6}
       collisionPadding={8}
       className={cn(
-        "relative z-[200] max-h-[min(20rem,var(--radix-select-content-available-height))] min-w-[8rem] max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl border border-neutral-200 bg-white text-neutral-900 shadow-[0_12px_36px_-8px_rgba(0,0,0,0.2)]",
+        "relative z-[200] max-h-[min(20rem,var(--radix-select-content-available-height))] min-w-[8rem] max-w-[min(calc(100vw-1rem),var(--radix-select-content-available-width))] overflow-hidden rounded-[10px] border border-neutral-200 bg-white text-neutral-900 shadow-[0_6px_20px_-4px_#00000024]",
         className,
       )}
       {...props}
@@ -128,12 +129,12 @@ const SelectItem = React.forwardRef<
     ref={ref}
     data-slot="select-item"
     className={cn(
-      "relative flex w-full cursor-default select-none items-center rounded-lg py-2 ps-8 pe-3 text-start text-sm !outline-none focus:bg-neutral-100 focus:text-neutral-900 data-[state=checked]:font-medium data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+      "relative flex min-h-8 w-full cursor-default select-none items-center rounded-md py-1.5 ps-2.5 pe-8 text-start text-[13px] [overflow-wrap:anywhere] !outline-none data-[highlighted]:bg-neutral-100 data-[state=checked]:font-semibold data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
       className,
     )}
     {...props}
   >
-    <span className="absolute start-2 flex h-4 w-4 items-center justify-center text-neutral-800">
+    <span className="absolute end-2 flex h-4 w-4 items-center justify-center text-neutral-800">
       <SelectPrimitive.ItemIndicator>
         <svg
           aria-hidden="true"

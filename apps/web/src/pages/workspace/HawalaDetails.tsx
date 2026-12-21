@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ArrowDownLeft, ArrowRight, ArrowUpRight } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import {
   hawalaAmounts,
@@ -34,36 +35,65 @@ export function HawalaSummary({
   const amounts = hawalaAmounts(row);
   return (
     <div className="hawala-summary">
-      <div>
-        <strong>
-          <bdi>#{row.number}</bdi> · {t[row.direction]}
-        </strong>
-        <bdi>
-          {hawalaDate(row, lang, calendar)} ·{" "}
-          {t[row.calendar ?? calendar ?? (lang === "en" ? "miladi" : "shamsi")]}
+      <div className="hawala-summary-head">
+        <div>
+          <strong className={`hawala-summary-direction ${row.direction}`}>
+            {row.direction === "sent" ? (
+              <ArrowUpRight aria-hidden="true" />
+            ) : (
+              <ArrowDownLeft aria-hidden="true" />
+            )}
+            {t[row.direction]} <bdi>#{row.number}</bdi>
+          </strong>
+          <small>
+            <bdi>{hawalaDate(row, lang, calendar)}</bdi> ·{" "}
+            {t[row.calendar ?? calendar ?? (lang === "en" ? "miladi" : "shamsi")]}
+          </small>
+        </div>
+        <bdi className="hawala-summary-amount" dir="ltr">
+          {money(BigInt(row.amount_minor))} {row.currency}
         </bdi>
       </div>
-      <div>
-        <bdi>{[row.origin, row.destination, row.district].filter(Boolean).join(" · ")}</bdi>
-        <strong dir="ltr">
-          {money(BigInt(row.amount_minor))} {row.currency}
-        </strong>
-      </div>
-      {row.commission_payer && (
+      <dl className="hawala-summary-data">
         <div>
-          <span>
-            {fee.commission} · {row.commission_payer === "recipient" ? fee.deducted : fee.separate}
-          </span>
-          <bdi dir="ltr">
-            {money(BigInt(amounts.commission))} {row.currency}
-          </bdi>
+          <dt>{t.route}</dt>
+          <dd className="hawala-summary-route">
+            {row.origin && (
+              <>
+                <bdi>{row.origin}</bdi>
+                <ArrowRight aria-hidden="true" />
+              </>
+            )}
+            <bdi>{row.destination}</bdi>
+            {row.district && (
+              <small>
+                · <bdi>{row.district}</bdi>
+              </small>
+            )}
+          </dd>
         </div>
-      )}
-      {row.address && (
-        <div>
-          <small>{t.address}</small> <bdi>{row.address}</bdi>
-        </div>
-      )}
+        {row.address && (
+          <div>
+            <dt>{t.address}</dt>
+            <dd>
+              <bdi>{row.address}</bdi>
+            </dd>
+          </div>
+        )}
+        {row.commission_payer && (
+          <div>
+            <dt>
+              {fee.commission} ·{" "}
+              {row.commission_payer === "recipient" ? fee.deducted : fee.separate}
+            </dt>
+            <dd dir="ltr">
+              <bdi>
+                {money(BigInt(amounts.commission))} {row.currency}
+              </bdi>
+            </dd>
+          </div>
+        )}
+      </dl>
       {(["sender", "recipient"] as const).map((side) => {
         const party = row[side];
         const method = hawalaSettlement(party);

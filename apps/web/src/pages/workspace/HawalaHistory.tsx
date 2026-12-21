@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, Layers, Route } from "lucide-react";
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, Layers, Route } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -31,13 +31,7 @@ type Props = {
   reset: () => void;
 };
 
-function RouteList({
-  view,
-  route,
-  onRoute,
-  calendar,
-  settings,
-}: Pick<Props, "view" | "route" | "onRoute" | "calendar" | "settings">) {
+function RouteList({ view, route, onRoute }: Pick<Props, "view" | "route" | "onRoute">) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
   const label = journalCopy[lang].routes;
@@ -47,33 +41,15 @@ function RouteList({
       <button type="button" aria-pressed={!route} onClick={() => onRoute("")}>
         <Layers />
         <span>{t.routes}</span>
-        <small>{view.count}</small>
+        <small className="hawala-count">{view.count}</small>
       </button>
       {view.routes.map(({ key, latest, count }) => (
         <button key={key} type="button" aria-pressed={route === key} onClick={() => onRoute(key)}>
           <Route />
           <span>
             <bdi>{routeTitle(latest)}</bdi>
-            {count > 0 && (
-              <span className="hawala-last">
-                <span>
-                  <bdi dir="ltr">#{latest.number}</bdi> ·{" "}
-                </span>
-                <bdi>
-                  {hawalaDate(
-                    {
-                      occurred_at_ms: latest.occurred_at_ms,
-                      calendar: calendar ?? latest.calendar,
-                    },
-                    lang,
-                    settings?.calendar,
-                  )}
-                </bdi>
-                {latest.cancelled && <> · {t.cancelled}</>}
-              </span>
-            )}
           </span>
-          <small>{count}</small>
+          <small className="hawala-count">{count}</small>
         </button>
       ))}
     </nav>
@@ -112,7 +88,7 @@ function Trip({ row }: { row: HawalaRecord }) {
     <>
       <div className="hawala-names">
         {partyName("sender")}
-        <span aria-hidden="true">{arrow}</span>
+        <ArrowRight aria-hidden="true" />
         {partyName("recipient")}
       </div>
       <small>
@@ -156,154 +132,174 @@ export function HawalaHistory({
   const { lang, isRTL } = useI18n();
   const t = hawalaCopy[lang];
   const fee = hawalaCommissionCopy[lang];
-  const showCommission = view.totals.some((total) => total.commission > 0n);
   const labels = journalCopy[lang];
+  const showCommission = view.totals.some((total) => total.commission > 0n);
   const arrow = isRTL ? "←" : "→";
   const selected = view.routes.find((group) => group.key === route);
   return (
     <div className="hawala-workspace">
-      <RouteList
-        view={view}
-        route={route}
-        onRoute={onRoute}
-        calendar={calendar}
-        settings={settings}
-      />
+      <RouteList view={view} route={route} onRoute={onRoute} />
       <div className="hawala-history">
-        <div className="hawala-history-heading">
-          <h2>
-            <bdi>{selected ? routeTitle(selected.latest) : t.routes}</bdi>
-          </h2>
-          <SelectField
-            className="hawala-choose-route"
-            aria-label={t.route}
-            dir={isRTL ? "rtl" : "ltr"}
-            value={route}
-            onValueChange={onRoute}
-            options={[
-              { value: "", label: t.routes + " · " + view.count },
-              ...view.routes.map(({ key, latest, count }) => ({
-                value: key,
-                label: (
-                  <>
-                    <bdi>{routeTitle(latest)}</bdi> · {count}
-                  </>
-                ),
-              })),
-            ]}
-          />
+        <SelectField
+          className="hawala-choose-route"
+          leadingIcon={<Route />}
+          aria-label={t.route}
+          dir={isRTL ? "rtl" : "ltr"}
+          value={route}
+          onValueChange={onRoute}
+          options={[
+            { value: "", label: t.routes + " · " + view.count },
+            ...view.routes.map(({ key, latest, count }) => ({
+              value: key,
+              label: (
+                <>
+                  <bdi>{routeTitle(latest)}</bdi> · {count}
+                </>
+              ),
+            })),
+          ]}
+        />
+        {!!view.totals.length && (
           <div className="hawala-totals" aria-live="polite">
             {view.totals.map((total) => (
-              <div key={total.currency}>
-                <span className="hawala-sent">
-                  <ArrowUpRight />
-                  {t.sent}{" "}
-                  <bdi dir="ltr">
-                    {money(total.sent)} {total.currency}
-                  </bdi>
-                </span>
-                <span className="hawala-received">
-                  <ArrowDownLeft />
-                  {t.received}{" "}
-                  <bdi dir="ltr">
-                    {money(total.received)} {total.currency}
-                  </bdi>
-                </span>
-                {showCommission && (
-                  <span className="hawala-commission-total">
-                    {fee.commission}{" "}
+              <dl key={total.currency}>
+                <div>
+                  <dt>
+                    <ArrowUpRight className="hawala-sent" />
+                    {t.sent}
+                  </dt>
+                  <dd className="hawala-sent">
                     <bdi dir="ltr">
-                      {money(total.commission)} {total.currency}
+                      {money(total.sent)} {total.currency}
                     </bdi>
-                  </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>
+                    <ArrowDownLeft className="hawala-received" />
+                    {t.received}
+                  </dt>
+                  <dd className="hawala-received">
+                    <bdi dir="ltr">
+                      {money(total.received)} {total.currency}
+                    </bdi>
+                  </dd>
+                </div>
+                {showCommission && (
+                  <div className="hawala-commission-total">
+                    <dt>{fee.commission}</dt>
+                    <dd>
+                      <bdi dir="ltr">
+                        {money(total.commission)} {total.currency}
+                      </bdi>
+                    </dd>
+                  </div>
                 )}
-              </div>
+              </dl>
             ))}
           </div>
-        </div>
-        {!view.visible.length ? (
-          <div className="hawala-no-results">
-            <Empty icon="search" title={t.noMatches} body="" />
-            <button type="button" className="workspace-button" onClick={reset}>
-              {transactionsCopy[lang].clear}
-            </button>
-          </div>
-        ) : (
-          <div className="report-list report-rows hawala-rows">
-            <table aria-label={t.journal}>
-              <thead>
-                <tr>
-                  <th>{lang === "en" ? "Number" : t.number}</th>
-                  <th>
-                    {t.sender} {arrow} {t.recipient}
-                  </th>
-                  <th>{t.amount}</th>
-                  <th>
-                    <span className="sr-only">{labels.actions}</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {view.visible.slice(0, limit).map((row) => (
-                  <tr key={row.id} className={row.cancelled ? "hawala-cancelled" : undefined}>
-                    <td>
-                      <button type="button" className="hawala-ref" onClick={() => onOpen(row)}>
-                        <bdi dir="ltr">#{row.number}</bdi>
-                      </button>
-                      <small>
-                        <bdi>
-                          {hawalaDate(
-                            {
-                              occurred_at_ms: row.occurred_at_ms,
-                              calendar: calendar ?? row.calendar,
-                            },
-                            lang,
-                            settings?.calendar,
-                          )}
-                        </bdi>
-                      </small>
-                    </td>
-                    <td>
-                      <Trip row={row} />
-                    </td>
-                    <td className={row.cancelled ? undefined : "hawala-" + row.direction}>
-                      <bdi dir="ltr">
-                        {money(BigInt(row.amount_minor))} {row.currency}
-                      </bdi>
-                      <small>
-                        {row.direction === "sent" ? <ArrowUpRight /> : <ArrowDownLeft />}
-                        {t[row.direction]}
-                      </small>
-                    </td>
-                    <td>
-                      {row.cancelled ? (
-                        <button type="button" className="hawala-ref" onClick={() => onOpen(row)}>
-                          {t.cancelled}
-                        </button>
-                      ) : settings ? (
-                        <HawalaActions
-                          row={row}
-                          settings={settings}
-                          compact
-                          onPreview={() => onOpen(row)}
-                        />
-                      ) : (
-                        <button type="button" className="hawala-ref" onClick={() => onOpen(row)}>
-                          {t.viewHawala}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {limit < view.visible.length && (
-              <button type="button" className="workspace-button report-more" onClick={more}>
-                {t.more}
-              </button>
-            )}
-          </div>
         )}
+        <div className="report-list hawala-rows">
+          <div className="hawala-history-heading">
+            <h2>
+              <bdi>{selected ? routeTitle(selected.latest) : labels.transfers}</bdi>
+            </h2>
+            <span className="hawala-count">{view.visible.length}</span>
+          </div>
+          {!view.visible.length ? (
+            <div className="hawala-no-results">
+              <Empty icon="search" title={t.noMatches} body="" />
+              <button type="button" className="workspace-button" onClick={reset}>
+                {transactionsCopy[lang].clear}
+              </button>
+            </div>
+          ) : (
+            <>
+              <table aria-label={t.journal} role="table">
+                <thead>
+                  <tr>
+                    <th scope="col">{labels.reference}</th>
+                    <th scope="col">
+                      {t.sender} {arrow} {t.recipient}
+                    </th>
+                    <th scope="col">{t.amount}</th>
+                    <th scope="col">
+                      <span className="sr-only">{labels.actions}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.visible.slice(0, limit).map((row) => (
+                    <tr key={row.id} className={row.cancelled ? "hawala-cancelled" : undefined}>
+                      <td>
+                        <button type="button" className="hawala-ref" onClick={() => onOpen(row)}>
+                          <bdi dir="ltr">#{row.number}</bdi>
+                        </button>
+                        <small>
+                          <bdi>
+                            {hawalaDate(
+                              {
+                                occurred_at_ms: row.occurred_at_ms,
+                                calendar: calendar ?? row.calendar,
+                              },
+                              lang,
+                              settings?.calendar,
+                            )}
+                          </bdi>
+                        </small>
+                      </td>
+                      <td>
+                        <Trip row={row} />
+                      </td>
+                      <td className="hawala-row-amount">
+                        <bdi dir="ltr">
+                          {money(BigInt(row.amount_minor))} {row.currency}
+                        </bdi>
+                        <small className={row.cancelled ? undefined : "hawala-" + row.direction}>
+                          {row.direction === "sent" ? <ArrowUpRight /> : <ArrowDownLeft />}
+                          {t[row.direction]}
+                        </small>
+                      </td>
+                      <td>
+                        {row.cancelled ? (
+                          <button
+                            type="button"
+                            className="hawala-cancelled-label workspace-button"
+                            onClick={() => onOpen(row)}
+                          >
+                            {t.cancelled}
+                          </button>
+                        ) : settings ? (
+                          <HawalaActions
+                            row={row}
+                            settings={settings}
+                            compact
+                            onPreview={() => onOpen(row)}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            className="workspace-button"
+                            onClick={() => onOpen(row)}
+                          >
+                            {t.viewHawala}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {limit < view.visible.length && (
+                <div className="hawala-pagination">
+                  <button type="button" className="workspace-button report-more" onClick={more}>
+                    {t.more}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

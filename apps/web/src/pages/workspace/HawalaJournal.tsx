@@ -126,7 +126,8 @@ export function HawalaJournal({
       <WorkspaceHeader id="hawala-heading" title={t.journal}>
         <div className="hawala-toolbar">
           <button
-            className="workspace-icon-button"
+            type="button"
+            className="workspace-button hawala-refresh"
             title={t.refresh}
             aria-label={t.refresh}
             disabled={!online}
@@ -155,10 +156,10 @@ export function HawalaJournal({
               onClick={download}
             />
           )}
-          {create}
+          {rows?.length !== 0 && create}
         </div>
       </WorkspaceHeader>
-      {savedSettings && <div role="status">{t.settingsSaved}</div>}
+      {savedSettings && <Notice>{t.settingsSaved}</Notice>}
       {preferences.error && (
         <Notice error>
           {t[preferences.error]}{" "}
@@ -192,12 +193,15 @@ export function HawalaJournal({
         !error && online && <ReportLoading label={t.loading} />
       ) : !rows.length ? (
         <div className="report-list">
-          <Empty icon="transfer" title={t.empty} body={t.intro} />
+          <Empty icon="transfer" title={t.empty} body={t.intro}>
+            {create}
+          </Empty>
         </div>
       ) : (
         <>
           <HawalaFilters
             filters={effective}
+            calendarChanged={effective.calendar !== preferences.settings.calendar}
             currencies={currencies}
             today={today}
             update={update}

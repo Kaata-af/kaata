@@ -1,5 +1,5 @@
-import { WorkspaceHeader } from "./WorkspaceHeader";
 import { useEffect, useMemo, useState } from "react";
+import { CalendarDays } from "lucide-react";
 import { Link } from "react-router-dom";
 import { SelectField } from "../../components/ui/select-field";
 import { formatBillDate } from "../../lib/customer-dates";
@@ -19,6 +19,7 @@ import {
   type DashboardBook,
 } from "./dashboard-model";
 import { localDateValue, money } from "./model";
+import { WorkspaceHeader } from "./WorkspaceHeader";
 import { Icon, Notice } from "./WorkspaceUI";
 import "./Dashboard.css";
 
@@ -104,7 +105,7 @@ export function Dashboard({ ledger, vaults, online, gold }: Props) {
   const unit = metalUnitLabel(currency);
   const { collect, pay, days, rows } = dashboardTotals(reports ?? [], currency, today);
   const maximum = days.flatMap((d) => [d.gave, d.received]).reduce((a, b) => (a > b ? a : b));
-  const step = tickSize(maximum);
+  const step = maximum > 0n ? tickSize(maximum) : 0n;
   const peak = rows.flatMap((row) => [row.collect, row.pay]).reduce((a, b) => (a > b ? a : b), 0n);
   const format = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
   const short = new Intl.DateTimeFormat("en", { weekday: "short" });
@@ -181,37 +182,33 @@ export function Dashboard({ ledger, vaults, online, gold }: Props) {
           {reports.some((book) => book.incomplete) && <Notice>{c.sharedNotice}</Notice>}
           <BalanceOverview totals={[{ currency, collect, pay }]} copy={c} />
           <section className="dashboard-week" aria-labelledby="dashboard-week-heading">
-            <div className="dashboard-week-heading">
-              <div>
-                <h3 id="dashboard-week-heading">{labels.week}</h3>
-                <p>{maximum ? labels.help : labels.noActivity}</p>
-              </div>
-              {maximum > 0n && (
-                <div className="dashboard-reading" aria-live="polite" aria-atomic="true">
-                  <time dateTime={days[day].date}>{dates[day].label}</time>
-                  <span data-side="pay">
-                    <Icon name="up" />
-                    {c.gave} {amount(days[day].gave)}
-                  </span>
-                  <span data-side="collect">
-                    <Icon name="down" />
-                    {c.received} {amount(days[day].received)}
-                  </span>
-                </div>
-              )}
-            </div>
-            {maximum > 0n && (
-              <div className="dashboard-chart">
-                <div className="dashboard-scale" aria-hidden="true">
-                  {[4n, 3n, 2n, 1n, 0n].map((index) => (
-                    <span key={String(index)}>
-                      <bdi dir="ltr">{money(index * step)}</bdi>
-                    </span>
-                  ))}
-                </div>
-                <div className="dashboard-days">
-                  {days.map(({ date, gave, received }, i) => {
-                    return (
+            <header className="dashboard-week-heading">
+              <h2 id="dashboard-week-heading">{labels.week}</h2>
+              {maximum > 0n && <p>{labels.help}</p>}
+            </header>
+            {maximum > 0n ? (
+              <>
+                <div className="dashboard-chart">
+                  <div className="dashboard-scale" aria-hidden="true">
+                    {[4n, 3n, 2n, 1n, 0n].map((index) => (
+                      <span key={String(index)}>
+                        <bdi dir="ltr">{money(index * step)}</bdi>
+                      </span>
+                    ))}
+                  </div>
+                  <div
+                    className="dashboard-days"
+                    role="group"
+                    aria-labelledby="dashboard-week-heading"
+                  >
+                    <div className="dashboard-guides" aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                      <span />
+                      <span />
+                    </div>
+                    {days.map(({ date, gave, received }, i) => (
                       <button
                         key={date}
                         type="button"
@@ -228,22 +225,55 @@ export function Dashboard({ ledger, vaults, online, gold }: Props) {
                         </span>
                         <span className="dashboard-day">{dates[i].day}</span>
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
                 </div>
+                <div className="dashboard-reading" aria-live="polite" aria-atomic="true">
+                  <time dateTime={days[day].date}>
+                    <CalendarDays aria-hidden="true" />
+                    {dates[day].label}
+                  </time>
+                  <dl>
+                    <div data-side="pay">
+                      <dt>
+                        <Icon name="up" />
+                        {c.gave}
+                      </dt>
+                      <dd>{amount(days[day].gave)}</dd>
+                    </div>
+                    <div data-side="collect">
+                      <dt>
+                        <Icon name="down" />
+                        {c.received}
+                      </dt>
+                      <dd>{amount(days[day].received)}</dd>
+                    </div>
+                  </dl>
+                </div>
+              </>
+            ) : (
+              <div className="dashboard-no-activity">
+                <span>
+                  <Icon name="dashboard" />
+                </span>
+                <p>{labels.noActivity}</p>
               </div>
             )}
           </section>
           {combined && (
             <section className="dashboard-books" aria-labelledby="dashboard-books-heading">
-              <h3 id="dashboard-books-heading">{labels.byBook}</h3>
+              <h2 id="dashboard-books-heading">{labels.byBook}</h2>
               <div className="report-list">
                 <table>
                   <thead>
                     <tr>
                       <th scope="col">{c.kaatas}</th>
-                      <th scope="col">{c.collect}</th>
-                      <th scope="col">{c.pay}</th>
+                      <th scope="col" className="report-number">
+                        {c.collect}
+                      </th>
+                      <th scope="col" className="report-number">
+                        {c.pay}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -253,7 +283,7 @@ export function Dashboard({ ledger, vaults, online, gold }: Props) {
                           <bdi>{row.name}</bdi>
                         </td>
                         {(["collect", "pay"] as const).map((side) => (
-                          <td key={side} data-side={side}>
+                          <td key={side} className="report-number" data-side={side}>
                             {amount(row[side])}
                             <div className="dashboard-comparison" aria-hidden="true">
                               <span style={{ width: percentage(row[side], peak) }} />

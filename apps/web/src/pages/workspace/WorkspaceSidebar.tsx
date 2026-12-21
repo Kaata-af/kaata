@@ -171,7 +171,7 @@ function Brand() {
   const { t } = useI18n();
   return (
     <div className="nav-brand">
-      <BrandLogo className="h-7 w-7" />
+      <BrandLogo className="h-6 w-6" />
       {t("brand.wordmark")}
     </div>
   );
@@ -207,7 +207,9 @@ function MobileSidebar({ picker, ...navigation }: SidebarProps) {
       >
         <Menu />
       </button>
-      <BookPicker {...picker} />
+      <div className="nav-mobile-book">
+        <BookPicker {...picker} />
+      </div>
       <AccountMenu {...navigation.account} />
       <dialog
         id="workspace-drawer"
@@ -294,7 +296,9 @@ export function WorkspaceSidebar(props: SidebarProps) {
             </button>
           </Hint>
         </div>
-        <BookPicker {...props.picker} />
+        <div className="nav-book-slot">
+          <BookPicker {...props.picker} />
+        </div>
         <Navigation {...props} compact={compact} />
         <div className="nav-footer">
           <AccountMenu {...props.account} />

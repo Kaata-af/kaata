@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ImagePlus } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -13,6 +13,7 @@ import { WebApiError } from "../../lib/web-auth";
 import { HawalaCalendarChoice } from "./HawalaDateField";
 import { HawalaActions } from "./HawalaActions";
 import { Icon } from "./WorkspaceUI";
+import "./HawalaDialog.css";
 
 const fields = [
   ["company", 100],
@@ -23,6 +24,8 @@ const fields = [
 
 const amountEntry = {
   en: {
+    journal: "Recording defaults",
+    slip: "Shared slip",
     label: "How to enter amounts",
     commission: "Amount + commission",
     sides: "Sender + recipient amounts",
@@ -32,6 +35,8 @@ const amountEntry = {
       "Kaata calculates the difference as commission. If the sender pays 15,100 and the recipient gets 15,000, the commission is 100.",
   },
   fa: {
+    journal: "پیش‌فرض‌های ثبت حواله",
+    slip: "رسید اشتراکی",
     label: "روش وارد کردن مبلغ",
     commission: "مبلغ + کمیشن",
     sides: "مبلغ فرستنده و گیرنده",
@@ -40,6 +45,8 @@ const amountEntry = {
       "کاتا تفاوت دو مبلغ را کمیشن حساب می‌کند. اگر فرستنده ۱۵٬۱۰۰ بدهد و گیرنده ۱۵٬۰۰۰ بگیرد، کمیشن ۱۰۰ است.",
   },
   ps: {
+    journal: "د حوالې د ثبت اصلي امستنې",
+    slip: "شریکېدونکی رسید",
     label: "د مبلغ لیکلو طریقه",
     commission: "مبلغ + کمېشن",
     sides: "د لېږونکي او اخیستونکي مبلغونه",
@@ -81,7 +88,7 @@ export function HawalaSettingsDialog({
       return null;
     }
   }, [draft]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
     return () => {
@@ -145,7 +152,7 @@ export function HawalaSettingsDialog({
       }}
     >
       <form onSubmit={save}>
-        <div className="workspace-dialog-heading">
+        <div className="workspace-dialog-heading hawala-panel-heading">
           <h2 id="hawala-settings-heading">{t.settings}</h2>
           <button
             type="button"
@@ -157,134 +164,142 @@ export function HawalaSettingsDialog({
             <Icon name="close" />
           </button>
         </div>
-        <div className="hawala-profile">
+        <div className="hawala-panel-content hawala-profile">
           <fieldset disabled={busy}>
-            <div className="hawala-amount-choice">
-              <span>{entry.label}</span>
-              <div
-                className="report-segments"
-                role="group"
-                aria-label={entry.label}
-                aria-describedby="hawala-amount-hint"
-              >
-                {(["commission", "sides"] as const).map((amount_mode) => (
-                  <button
-                    type="button"
-                    key={amount_mode}
-                    aria-pressed={mode === amount_mode}
-                    onClick={() => change({ amount_mode })}
-                  >
-                    {entry[amount_mode]}
-                  </button>
-                ))}
+            <section className="hawala-form-section" aria-labelledby="hawala-settings-entry">
+              <h3 id="hawala-settings-entry">{entry.journal}</h3>
+              <div className="hawala-amount-choice">
+                <span>{entry.label}</span>
+                <div
+                  className="report-segments"
+                  role="group"
+                  aria-label={entry.label}
+                  aria-describedby="hawala-amount-hint"
+                >
+                  {(["commission", "sides"] as const).map((amount_mode) => (
+                    <button
+                      type="button"
+                      key={amount_mode}
+                      aria-pressed={mode === amount_mode}
+                      onClick={() => change({ amount_mode })}
+                    >
+                      {entry[amount_mode]}
+                    </button>
+                  ))}
+                </div>
+                <small id="hawala-amount-hint" aria-live="polite">
+                  {mode === "sides" ? entry.sidesHint : entry.commissionHint}
+                </small>
               </div>
-              <small id="hawala-amount-hint" aria-live="polite">
-                {mode === "sides" ? entry.sidesHint : entry.commissionHint}
-              </small>
-            </div>
-            <div className="hawala-calendar-choice">
-              <span>{t.format}</span>
-              <div className="report-segments" role="group" aria-label={t.format}>
-                {(["image", "text"] as const).map((format) => (
-                  <button
-                    type="button"
-                    key={format}
-                    aria-pressed={draft.format === format}
-                    onClick={() => change({ format })}
-                  >
-                    {t[format]}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <HawalaCalendarChoice
-              value={draft.calendar}
-              onChange={(calendar) => change({ calendar })}
-            />
-            <div className="hawala-logo">
-              {draft.logo ? (
-                <img src={draft.logo} alt={t.logo} />
-              ) : (
-                <ImagePlus aria-hidden="true" />
-              )}
-              <input
-                type="file"
-                hidden
-                ref={logoInput}
-                accept="image/png,image/jpeg"
-                aria-label={t.logo}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (file) void upload(file);
-                }}
+              <HawalaCalendarChoice
+                value={draft.calendar}
+                onChange={(calendar) => change({ calendar })}
               />
-              <button
-                type="button"
-                className="workspace-button"
-                onClick={() => logoInput.current?.click()}
-              >
-                {t.chooseLogo}
-              </button>
-              {draft.logo && (
+            </section>
+            <section className="hawala-form-section" aria-labelledby="hawala-settings-slip">
+              <h3 id="hawala-settings-slip">{entry.slip}</h3>
+              <div className="hawala-calendar-choice">
+                <span>{t.format}</span>
+                <div className="report-segments" role="group" aria-label={t.format}>
+                  {(["image", "text"] as const).map((format) => (
+                    <button
+                      type="button"
+                      key={format}
+                      aria-pressed={draft.format === format}
+                      onClick={() => change({ format })}
+                    >
+                      {t[format]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="hawala-logo" role="group" aria-label={t.logo}>
+                {draft.logo ? (
+                  <img src={draft.logo} alt={t.logo} />
+                ) : (
+                  <ImagePlus aria-hidden="true" />
+                )}
+                <input
+                  type="file"
+                  hidden
+                  ref={logoInput}
+                  accept="image/png,image/jpeg"
+                  aria-label={t.logo}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void upload(file);
+                  }}
+                />
                 <button
                   type="button"
                   className="workspace-button"
-                  onClick={() => change({ logo: "" })}
+                  onClick={() => logoInput.current?.click()}
                 >
-                  {t.removeLogo}
+                  {t.chooseLogo}
                 </button>
-              )}
-            </div>
-            {fields.map(([key, limit]) => (
-              <label key={key}>
-                {t[key]}
+                {draft.logo && (
+                  <button
+                    type="button"
+                    className="workspace-button"
+                    onClick={() => change({ logo: "" })}
+                  >
+                    {t.removeLogo}
+                  </button>
+                )}
+              </div>
+              {fields.map(([key, limit]) => (
+                <label key={key}>
+                  {t[key]}
+                  <input
+                    type="text"
+                    dir={key === "phones" ? "ltr" : "auto"}
+                    maxLength={limit}
+                    autoComplete="off"
+                    value={draft[key]}
+                    placeholder={t.optional}
+                    onChange={(e) => change({ [key]: e.target.value })}
+                  />
+                </label>
+              ))}
+              <label className="hawala-inclusion">
                 <input
-                  type="text"
-                  dir={key === "phones" ? "ltr" : "auto"}
-                  maxLength={limit}
-                  autoComplete="off"
-                  value={draft[key]}
-                  placeholder={t.optional}
-                  onChange={(e) => change({ [key]: e.target.value })}
+                  type="checkbox"
+                  checked={draft.include_contacts}
+                  onChange={(e) => change({ include_contacts: e.target.checked })}
                 />
+                <span>
+                  {t.includeContacts}
+                  <small>{t.contactsHint}</small>
+                </span>
               </label>
-            ))}
-            <label className="hawala-inclusion">
-              <input
-                type="checkbox"
-                checked={draft.include_contacts}
-                onChange={(e) => change({ include_contacts: e.target.checked })}
-              />
-              <span>
-                {t.includeContacts}
-                <small>{t.contactsHint}</small>
-              </span>
-            </label>
+            </section>
           </fieldset>
           <div className="hawala-sample">
-            <strong>{t.preview}</strong>
+            <h3>{t.preview}</h3>
             {preview && (
               <HawalaActions row={hawalaSample} settings={preview} fixedFormat previewOnly />
             )}
           </div>
         </div>
-        {(error || !preview) && (
-          <p className="workspace-form-error" role="alert">
-            {error || t.settingsFailed}
-          </p>
-        )}
-        <div className="workspace-dialog-footer">
-          <button type="button" className="workspace-button" disabled={busy} onClick={onClose}>
-            {t.cancel}
-          </button>
-          <button
-            type="submit"
-            className="workspace-button primary"
-            disabled={busy || !preview || !online}
-          >
-            {t.save}
-          </button>
+        <div className="hawala-panel-end">
+          {(error || !preview) && (
+            <p className="workspace-form-error" role="alert">
+              {error || t.settingsFailed}
+            </p>
+          )}
+          <div className="workspace-dialog-footer hawala-panel-footer">
+            <button type="button" className="workspace-button" disabled={busy} onClick={onClose}>
+              {t.cancel}
+            </button>
+            <button
+              type="submit"
+              className="workspace-button primary"
+              disabled={busy || !preview || !online}
+            >
+              {t.save}
+            </button>
+          </div>
         </div>
       </form>
     </dialog>

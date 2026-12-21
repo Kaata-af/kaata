@@ -1,6 +1,7 @@
 .balance-overview {
   margin-block-end: 26px;
   min-width: 0;
+  container-type: inline-size;
 }
 
 .balance-overview-grid {
@@ -19,27 +20,36 @@
   align-content: center;
   gap: 10px;
   min-width: 0;
-  padding: 20px 24px;
+  padding: 18px 22px;
 }
 .balance-overview-grid > * + * {
   border-inline-start: 1px solid var(--workspace-line);
 }
 .balance-overview-card[data-side="collect"] {
   --balance-ink: #09604a;
-  --balance-base: #f3faf7;
-  --balance-glow: #bfe8d8;
+  --balance-icon: #edf6f1;
 }
 .balance-overview-card[data-side="pay"] {
   --balance-ink: #8e253b;
-  --balance-base: #fdf6f7;
-  --balance-glow: #fad4db;
+  --balance-icon: #f9edf0;
 }
-.balance-overview-card:not([data-side="net"]) {
-  color: var(--balance-ink);
+.balance-overview-grid > .balance-overview-net[data-side="collect"] {
+  --balance-glow: #d2ebde;
+  --balance-base: #f4f9f6;
+}
+.balance-overview-grid > .balance-overview-net[data-side="pay"] {
+  --balance-glow: #f5dce2;
+  --balance-base: #fdf7f8;
+}
+.balance-overview-grid > .balance-overview-net {
   background:
-    radial-gradient(ellipse at 95% 120%, var(--balance-glow), transparent 72%),
-    linear-gradient(125deg, white, var(--balance-base));
-  box-shadow: inset 0 1px white;
+    radial-gradient(ellipse at 100% 115%, var(--balance-glow, #ededed), transparent 75%),
+    var(--balance-base, #fafafa);
+}
+.balance-overview-grid > .balance-overview-net:dir(rtl) {
+  background:
+    radial-gradient(ellipse at 0% 115%, var(--balance-glow, #ededed), transparent 75%),
+    var(--balance-base, #fafafa);
 }
 .balance-overview-heading,
 .balance-overview-grid > .balance-overview-net {
@@ -51,28 +61,30 @@
 .balance-overview-heading {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+  color: var(--workspace-muted);
 }
 .balance-overview-arrow,
 .balance-overview-grid > .balance-overview-net > svg {
-  width: 19px;
-  height: 19px;
+  width: 24px;
+  height: 24px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  background: #00000009;
+  border-radius: 6px;
+  color: var(--balance-ink, currentColor);
+  background: var(--balance-icon, #00000008);
 }
 .balance-overview-arrow > svg {
   width: 14px;
   height: 14px;
 }
 .balance-overview-grid > .balance-overview-net > svg {
-  padding: 2px;
+  padding: 5px;
 }
 .balance-overview-grid > .balance-overview-net {
   grid-template-columns: auto 1fr;
-  column-gap: 7px;
+  column-gap: 8px;
   align-items: center;
 }
 .balance-overview-grid > .balance-overview-net > bdi,
@@ -97,8 +109,12 @@
   line-height: 1.2;
   letter-spacing: -0.025em;
 }
+.balance-overview-value,
 .balance-overview-grid > .balance-overview-net bdi {
   color: var(--workspace-ink);
+}
+.balance-overview-value span {
+  color: var(--workspace-muted);
 }
 .balance-overview-currencies .balance-overview-net {
   display: flex;
@@ -202,6 +218,9 @@
   .balance-overview {
     margin-block-end: 18px;
   }
+}
+
+@container (max-width: 600px) {
   .balance-overview-grid {
     grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -210,7 +229,7 @@
     padding: 14px 12px;
     gap: 6px;
   }
-  .balance-overview-grid > :nth-child(3) {
+  .balance-overview-grid > :is(.balance-overview-net, [data-side="net"]) {
     grid-column: 1/-1;
     display: flex;
     align-items: center;
@@ -220,7 +239,7 @@
     border-inline-start: 0;
     border-block-start: 1px solid var(--workspace-line);
   }
-  .balance-overview-grid > :nth-child(3) > :last-child {
+  .balance-overview-grid > :is(.balance-overview-net, [data-side="net"]) > :last-child {
     margin-inline-start: auto;
     font-size: 0.75rem;
   }
@@ -235,7 +254,7 @@
   .balance-overview-value strong {
     font-size: 1.25rem;
   }
-  .balance-overview-grid > :nth-child(3) strong {
+  .balance-overview-grid > :is(.balance-overview-net, [data-side="net"]) strong {
     font-size: 0.9375rem;
   }
   .balance-overview-currencies th,
@@ -244,8 +263,8 @@
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .balance-overview-card:not([data-side="net"]) {
-    background: var(--balance-base);
-    box-shadow: none;
+  .balance-overview-grid > .balance-overview-net,
+  .balance-overview-grid > .balance-overview-net:dir(rtl) {
+    background: var(--balance-base, #fafafa);
   }
 }

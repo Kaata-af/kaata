@@ -10,6 +10,7 @@ type SelectFieldProps = Omit<
   onValueChange: (value: string) => void;
   options: readonly SelectFieldOption[];
   placeholder?: React.ReactNode;
+  leadingIcon?: React.ReactNode;
   dir?: "ltr" | "rtl";
   name?: string;
   required?: boolean;
@@ -24,6 +25,7 @@ export const SelectField = React.forwardRef<HTMLButtonElement, SelectFieldProps>
       onValueChange,
       options,
       placeholder,
+      leadingIcon,
       dir = "ltr",
       name,
       required,
@@ -55,6 +57,11 @@ export const SelectField = React.forwardRef<HTMLButtonElement, SelectFieldProps>
         required={required}
       >
         <SelectTrigger ref={triggerRef} dir={dir} disabled={disabled} {...triggerProps}>
+          {leadingIcon && (
+            <span aria-hidden="true" className="shrink-0 text-neutral-500 [&>svg]:size-4">
+              {leadingIcon}
+            </span>
+          )}
           <SelectValue data-slot="select-value" placeholder={placeholder}>
             {selected?.label}
           </SelectValue>

@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import {
   AFGHAN_MONTHS,
@@ -104,42 +105,50 @@ export function HawalaDateField({
     <div role="group" className="hawala-date-field" aria-label={label}>
       <span>{label}</span>
       <div className="hawala-date-parts" dir="ltr">
-        <select
-          aria-label={label + " · " + parts[0]}
-          value={jy}
-          onChange={(e) => update(Number(e.target.value), jm)}
-        >
-          {Array.from({ length: end.jy - start.jy + 1 }, (_, i) => end.jy - i).map((y) => (
-            <option key={y}>{y}</option>
-          ))}
-        </select>
-        <select
-          aria-label={label + " · " + parts[1]}
-          value={jm}
-          dir={lang === "en" ? "ltr" : "rtl"}
-          onChange={(e) => update(jy, Number(e.target.value))}
-        >
-          {months.map((name, i) => (
-            <option
-              key={name}
-              value={i + 1}
-              disabled={i + 1 < firstMonth(jy) || i + 1 > lastMonth(jy)}
-            >
-              {name}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label={label + " · " + parts[2]}
-          value={jd}
-          onChange={(e) => onChange(days[Number(e.target.value) - 1])}
-        >
-          {days.map((date, i) => (
-            <option key={date} value={i + 1} disabled={date < min || date > today}>
-              {i + 1}
-            </option>
-          ))}
-        </select>
+        <div className="hawala-date-part">
+          <select
+            aria-label={label + " · " + parts[0]}
+            value={jy}
+            onChange={(e) => update(Number(e.target.value), jm)}
+          >
+            {Array.from({ length: end.jy - start.jy + 1 }, (_, i) => end.jy - i).map((y) => (
+              <option key={y}>{y}</option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden="true" />
+        </div>
+        <div className="hawala-date-part" dir={lang === "en" ? "ltr" : "rtl"}>
+          <select
+            aria-label={label + " · " + parts[1]}
+            value={jm}
+            onChange={(e) => update(jy, Number(e.target.value))}
+          >
+            {months.map((name, i) => (
+              <option
+                key={name}
+                value={i + 1}
+                disabled={i + 1 < firstMonth(jy) || i + 1 > lastMonth(jy)}
+              >
+                {name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden="true" />
+        </div>
+        <div className="hawala-date-part">
+          <select
+            aria-label={label + " · " + parts[2]}
+            value={jd}
+            onChange={(e) => onChange(days[Number(e.target.value) - 1])}
+          >
+            {days.map((date, i) => (
+              <option key={date} value={i + 1} disabled={date < min || date > today}>
+                {i + 1}
+              </option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden="true" />
+        </div>
       </div>
     </div>
   );

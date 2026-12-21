@@ -1,3 +1,4 @@
+import { Archive, ArchiveRestore, UsersRound } from "lucide-react";
 import { formatBillDate } from "../../lib/customer-dates";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
@@ -95,6 +96,7 @@ export function PeoplePane({
       className="people-pane"
       aria-labelledby="people-pane-title"
       data-activity={showActivity}
+      data-totals={!hideTotals}
     >
       <div className="people-pane-controls">
         <div className="people-pane-heading">
@@ -103,6 +105,22 @@ export function PeoplePane({
             {people.length}
           </span>
         </div>
+        {(showManageGroups || showArchivedToggle) && (
+          <div className="people-pane-tools">
+            {showManageGroups && (
+              <button type="button" onClick={onManageGroups}>
+                <UsersRound aria-hidden="true" />
+                {groups.manage}
+              </button>
+            )}
+            {showArchivedToggle && (
+              <button type="button" onClick={onToggleArchived}>
+                {archived ? <ArchiveRestore aria-hidden="true" /> : <Archive aria-hidden="true" />}
+                {archived ? groups.active : `${groups.archived} (${archivedCount})`}
+              </button>
+            )}
+          </div>
+        )}
         {hasPeople && (
           <label className="people-pane-search" htmlFor="workspace-search">
             <Icon name="search" />
@@ -158,21 +176,6 @@ export function PeoplePane({
               )}
             </div>
           </>
-        )}
-        {(showManageGroups || showArchivedToggle) && (
-          <div className="people-pane-tools">
-            {showManageGroups && (
-              <button type="button" onClick={onManageGroups}>
-                <Icon name="people" />
-                {groups.manage}
-              </button>
-            )}
-            {showArchivedToggle && (
-              <button type="button" onClick={onToggleArchived}>
-                {archived ? groups.active : `${groups.archived} (${archivedCount})`}
-              </button>
-            )}
-          </div>
         )}
       </div>
 

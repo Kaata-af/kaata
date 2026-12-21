@@ -48,8 +48,9 @@ function stepThrough(event: KeyboardEvent<HTMLDivElement>) {
   );
   if (!options.length) return;
   event.preventDefault();
-  const position = options.indexOf(event.target as HTMLElement);
   const offset = event.key === "ArrowDown" ? 1 : -1;
+  const focused = options.indexOf(event.target as HTMLElement);
+  const position = focused < 0 ? (offset === 1 ? -1 : 0) : focused;
   options[(position + offset + options.length) % options.length].focus();
 }
 
@@ -68,7 +69,7 @@ export function BookName({ book }: { book: WebVault }) {
   const { lang } = useI18n();
   return (
     <>
-      <span className="nav-shop">
+      <span className="nav-shop" aria-hidden="true">
         <Store />
       </span>
       <span className="nav-identity">
@@ -125,13 +126,13 @@ export function BookPicker({
           <BookName book={current} />
         ) : (
           <>
-            <span className="nav-shop">
+            <span className="nav-shop" aria-hidden="true">
               <Store />
             </span>
             <span className="nav-identity">{c.kaatas}</span>
           </>
         )}
-        <ChevronsUpDown className="nav-toggle-icon" />
+        <ChevronsUpDown className="nav-toggle-icon" aria-hidden="true" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
@@ -240,7 +241,7 @@ export function AccountMenu({
       <Popover.Trigger
         ref={panel.button}
         className="nav-account"
-        aria-label={c.account}
+        aria-label={name === c.account ? name : `${c.account} · ${name}`}
         title={c.account}
         data-nav-account=""
       >
@@ -249,13 +250,9 @@ export function AccountMenu({
           <strong>
             <bdi>{name}</bdi>
           </strong>
-          {contact && (
-            <small>
-              <bdi>{contact}</bdi>
-            </small>
-          )}
+          <small>{c.account}</small>
         </span>
-        <ChevronsUpDown className="nav-toggle-icon" />
+        <ChevronsUpDown className="nav-toggle-icon" aria-hidden="true" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
