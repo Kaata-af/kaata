@@ -4,7 +4,7 @@ import { WEB_ROUTES, type WorkspaceSection } from "../../lib/web-routes";
 import { useToast } from "../../components/Toast";
 import { AppOpening } from "../../components/AppOpening";
 import { useI18n } from "../../lib/i18n";
-import { createWebLive, type WebLiveState } from "../../lib/web-live";
+import { createWebLive } from "../../lib/web-live";
 import { createWebRefresh } from "../../lib/web-refresh";
 import { transactionAccess } from "../../lib/web-transactions";
 import { inventorySeatAccess } from "../../lib/web-inventory-access";
@@ -41,7 +41,7 @@ import {
 import { workspaceCopy, type WorkspaceCopy } from "./copy";
 import { CreditPanel } from "./CreditPanel";
 import { CurrencySettings } from "./CurrencySettings";
-import { refreshWebProDisplays, useWebProStatus, WebProAccess } from "./WebPro";
+import { useWebProStatus, WebProAccess } from "./WebPro";
 import { WebProfilePanel, useProfileFlow } from "./WebProfile";
 import { SharedInvitation } from "./SharedInvitation";
 import { CustomerGroupsDialog } from "./CustomerGroups";
@@ -55,7 +55,7 @@ import { Dashboard } from "./Dashboard";
 import { inventoryCopy } from "./inventory-copy";
 import { PeoplePane } from "./PeoplePane";
 import { PersonPane } from "./PersonPane";
-import { WorkspaceHeader, WorkspaceStatus } from "./WorkspaceHeader";
+import { WorkspaceBookName, WorkspaceHeader } from "./WorkspaceHeader";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import {
   availableSection,
@@ -130,19 +130,9 @@ export default function LedgerWorkspace({
   const paneFocus = useRef<"person" | "people" | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [showRefresh, setShowRefresh] = useState(false);
-  useEffect(() => {
-    if (!refreshing) {
-      setShowRefresh(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setShowRefresh(true), 700);
-    return () => window.clearTimeout(timer);
-  }, [refreshing]);
   const [error, setError] = useState(false);
   const [errorCode, setErrorCode] = useState("");
   const [online, setOnline] = useState(navigator.onLine);
-  const [liveState, setLiveState] = useState<WebLiveState>("connecting");
   const [modal, setModal] = useState<Modal | null>(null);
   const [currencySettings, setCurrencySettings] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -375,13 +365,7 @@ export default function LedgerWorkspace({
     };
     automaticRefresh.current = updates;
     updates.deferFor(Math.max(0, retryAfterUntil.current - Date.now()));
-    const live = createWebLive({
-      session,
-      onChange: check,
-      onState: (state) => {
-        if (!stopped) setLiveState(state);
-      },
-    });
+    const live = createWebLive({ session, onChange: check });
     const timer = window.setInterval(check, 30_000);
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);
@@ -632,35 +616,7 @@ export default function LedgerWorkspace({
         }
       />
 
-      <WorkspaceStatus.Provider
-        value={{
-          book: ledger?.name || selectedVault?.name || "",
-          message: !online
-            ? c.offline.split(".")[0]
-            : showRefresh && refreshing
-              ? c.refreshing
-              : error
-                ? c.loadError.split(".")[0]
-                : liveState === "live"
-                  ? c.liveUpdates
-                  : liveState === "connecting"
-                    ? c.connectingUpdates
-                    : liveState === "reconnecting"
-                      ? c.reconnectingUpdates
-                      : c.periodicUpdates,
-          online,
-          refreshing,
-          showRefresh,
-          onRefresh() {
-            refreshWebProDisplays();
-            if (vaultID) {
-              if (Date.now() >= retryAfterUntil.current) setShowRefresh(true);
-              void loadVaults(undefined, true);
-              void refresh(vaultID);
-            } else void loadVaults();
-          },
-        }}
-      >
+      <WorkspaceBookName.Provider value={ledger?.name || selectedVault?.name || ""}>
         <main
           className={`workspace-main ${person && showLedger ? "showing-person" : ""}`}
           id="workspace-main"
@@ -866,7 +822,7 @@ export default function LedgerWorkspace({
             </>
           )}
         </main>
-      </WorkspaceStatus.Provider>
+      </WorkspaceBookName.Provider>
       {invitationOpen && ledger && !limited && (
         <SharedInvitation
           key={`${session.install_id}:${ledger.vault_id}`}
