@@ -623,7 +623,7 @@ func (h *Handler) Snapshot(w http.ResponseWriter, r *http.Request) {
 	if !allowEntryCurrencySnapshot(w, r, resp) {
 		return
 	}
-	if r.Header.Get("X-Kaata-Hawala") != "2" {
+	if !supportsHawalaJournal(r) {
 		// This is a freshly projected snapshot. Apply the legacy read-only
 		// hint to its rows only. Signed events always travel unchanged.
 		for i := range resp.Entries {

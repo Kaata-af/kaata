@@ -69,12 +69,15 @@ func (h *Handler) HawalaHistory(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(&v.Revision, &v.hawalaInput, &v.Action, &v.Reason, &v.Actor, &v.RecordedAt); err != nil {
 				return nil, false, err
 			}
+			if r.Header.Get("X-Kaata-Hawala") == "2" && v.hasLinkedCash() {
+				return nil, false, errHawalaSettlement
+			}
 			v.Cancelled = v.Action == "cancel"
 			records = append(records, v)
 		}
 		return map[string]any{"records": records}, false, rows.Err()
 	})
-	writeTransactionResponse(w, result, err)
+	writeHawalaResponse(w, result, err)
 }
 
 type hawalaAccount struct{ relationship, currency string }
@@ -87,12 +90,19 @@ func hawalaAccounts(next, old *hawalaInput) map[hawalaAccount]int64 {
 		if h == nil {
 			return
 		}
-		if rel := h.Sender.Relationship; rel != "" {
-			amounts[hawalaAccount{rel, h.Currency}] += sign * h.AmountMinor
+		addParty := func(p hawalaParty, amount int64) {
+			if p.Relationship == "" {
+				return
+			}
+			if p.method() == "cash" {
+				amount = 0
+			}
+			// Keep cash links eligible for the same privacy and ownership
+			// checks, without erasing a prior revision's ledger reversal.
+			amounts[hawalaAccount{p.Relationship, h.Currency}] += amount
 		}
-		if rel := h.Recipient.Relationship; rel != "" {
-			amounts[hawalaAccount{rel, h.Currency}] -= sign * h.AmountMinor
-		}
+		addParty(h.Sender, sign*h.AmountMinor)
+		addParty(h.Recipient, -sign*h.AmountMinor)
 	}
 	add(next, 1)
 	add(old, -1)
@@ -164,7 +174,10 @@ func hawalaRetry(ctx context.Context, tx pgx.Tx, in PushInput, high int64) (*Pus
 	if err != nil {
 		return nil, err
 	}
-	if !sameActor || row.hawalaInput != *in.hawala || stored != request ||
+	if in.legacyHawala && row.hasLinkedCash() {
+		return nil, errHawalaSettlement
+	}
+	if !sameActor || row.withSettlementDefaults() != in.hawala.withSettlementDefaults() || stored != request ||
 		(in.hawalaChange != nil && !slices.Equal(ids, hawalaEventIDs(in.Events))) {
 		return nil, errHawalaConflict
 	}

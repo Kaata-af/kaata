@@ -57,10 +57,24 @@ func TestHawalaWire(t *testing.T) {
 	if !verify(strings.Replace(string(data), `"name":"B"`, `"name":"B","father_name":"`+strings.Repeat("ع", 100)+`"`, 1)) {
 		t.Fatal("valid 100-character father's name rejected")
 	}
+	link := uuid.NewString()
+	if !verify(strings.Replace(string(data), `"name":"A"`, `"name":"A","settlement":"cash","relationship_id":"`+link+`"`, 1)) ||
+		in.hawala.Sender.Relationship != link || !in.hawala.hasLinkedCash() {
+		t.Fatal("linked cash customer rejected")
+	}
 	for _, replace := range [][2]string{
 		{h.Number, "۰۱۲"}, {h.Number, strings.Repeat("1", 33)}, {h.Number, "#12"}, {h.Number, ""}, {h.Number, "1\u202e2"},
 		{h.Destination, "  "}, {h.Destination, "city\\nline"}, {h.Destination, "city\\u2028line"}, {h.Destination, "\\uFEFF"},
 		{`"name":"A"`, `"name":null`}, {`"phone":""`, `"phone":"invalid"`},
+		{`"name":"B"`, `"name":"B","settlement":null`},
+		{`"name":"A"`, `"name":"A","settlement":""`},
+		{`"name":"A"`, `"name":"A","settlement":true`},
+		{`"name":"B"`, `"name":"B","settlement":"credit"`},
+		{`"name":"A"`, `"name":"A","settlement":"ledger"`},
+		{`"name":"B"`, `"name":"B","settlement":"cash","settlement":"ledger"`},
+		{`"name":"A"`, `"name":"A","relationship_id":"` + link + `"`},
+		{`"name":"B"`, `"name":"B","settlement":"ledger","relationship_id":"` + link + `"`},
+		{`"name":"B"`, `"name":"B","settlement":"cash","relationship_id":"missing"`},
 		{`"name":"A"`, `"name":"A","father_name":null`},
 		{`"name":"A"`, `"name":"A","father_name":"` + strings.Repeat("ع", 101) + `"`},
 		{`"name":"B"`, `"name":"B","father_name":"Ali\nKhan"`},
@@ -261,7 +275,7 @@ func TestHawalaRefusalsAreAtomic(t *testing.T) {
 		{"amount_afn": "123.45"}, {"amount_afn": 123.46}, {"type": "debt"}, {"currency": "USD"},
 		{"recorded_at_ms": 1}, {"note": "other person"}, {"transfer_id": uuid.NewString()}, {"hawala_id": uuid.NewString()},
 		{"transfer_side": "from"}, {"receipt_method": "cash"}, {"backfill_synthetic": true}, {"father_name": "Ali"},
-		{"hawala_change_id": uuid.NewString()}, {"hawala_change_count": 2},
+		{"hawala_change_id": uuid.NewString()}, {"hawala_change_count": 2}, {"settlement": "ledger"},
 	} {
 		bad = hawalaRequest(t, f, from, to)
 		changeTransfer(t, f, &bad.Events[1], fields)

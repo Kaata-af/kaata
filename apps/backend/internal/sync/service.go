@@ -225,6 +225,8 @@ type PushInput struct {
 	// four distinct account and currency combinations.
 	hawala       *hawalaInput
 	hawalaChange *hawalaChange
+	// Version 2 journal clients interpret any linked party as a ledger side.
+	legacyHawala bool
 }
 
 // PushEvents validates membership, then inserts events one-by-one inside a

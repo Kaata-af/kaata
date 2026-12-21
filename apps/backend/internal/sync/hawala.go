@@ -23,21 +23,33 @@ import (
 )
 
 var (
-	errInvalidHawala  = errors.New("invalid hawala or account posting")
-	errHawalaWriter   = errors.New("refresh this client before posting linked hawala balances")
-	errHawalaConflict = errors.New("hawala has already been recorded with different details")
-	errHawalaNumber   = errors.New("hawala number already used in this direction")
-	hawalaPhone       = regexp.MustCompile(`^[0-9 +().-]{0,32}$`)
-	hawalaUnsafe      = regexp.MustCompile("[\\p{Cc}\u2028-\u202e\u2066-\u2069]")
+	errInvalidHawala    = errors.New("invalid hawala or account posting")
+	errHawalaWriter     = errors.New("refresh this client before posting linked hawala balances")
+	errHawalaSettlement = errors.New("Refresh or update Kaata to view or change a cash hawala linked to a customer.")
+	errHawalaConflict   = errors.New("hawala has already been recorded with different details")
+	errHawalaNumber     = errors.New("hawala number already used in this direction")
+	hawalaPhone         = regexp.MustCompile(`^[0-9 +().-]{0,32}$`)
+	hawalaUnsafe        = regexp.MustCompile("[\\p{Cc}\u2028-\u202e\u2066-\u2069]")
 )
 
 // Keep a snapshot of the message details even if a contact is later renamed.
-// A missing relationship is a cash side and never creates a customer tally.
+// A linked customer can settle in cash without creating a customer tally.
 type hawalaParty struct {
 	Name         string `json:"name"`
 	FatherName   string `json:"father_name,omitempty"`
 	Phone        string `json:"phone"`
 	Relationship string `json:"relationship_id,omitempty"`
+	Settlement   string `json:"settlement,omitempty"`
+}
+
+func (p hawalaParty) method() string {
+	if p.Settlement != "" {
+		return p.Settlement
+	}
+	if p.Relationship != "" {
+		return "ledger"
+	}
+	return "cash"
 }
 
 type hawalaInput struct {
@@ -60,6 +72,19 @@ type hawalaRecord struct {
 	Cancelled bool  `json:"cancelled,omitempty"`
 }
 
+// Preserve the actual wire shape in history, but compare the meaning when
+// a newer client retries, edits or cancels a pre-settlement record.
+func (h hawalaInput) withSettlementDefaults() hawalaInput {
+	h.Sender.Settlement = h.Sender.method()
+	h.Recipient.Settlement = h.Recipient.method()
+	return h
+}
+
+func (h hawalaInput) hasLinkedCash() bool {
+	return (h.Sender.Relationship != "" && h.Sender.Settlement == "cash") ||
+		(h.Recipient.Relationship != "" && h.Recipient.Settlement == "cash")
+}
+
 type hawalaNumber struct {
 	Direction string `json:"direction"`
 	Number    string `json:"number"`
@@ -75,8 +100,13 @@ type hawalaPage struct {
 	HasMore bool               `json:"has_more"`
 }
 
+func supportsHawalaJournal(r *http.Request) bool {
+	version := r.Header.Get("X-Kaata-Hawala")
+	return version == "2" || version == "3"
+}
+
 func requireHawalaJournalClient(w http.ResponseWriter, r *http.Request) bool {
-	if r.Header.Get("X-Kaata-Hawala") == "2" {
+	if supportsHawalaJournal(r) {
 		return true
 	}
 	httpx.ErrorCode(w, http.StatusUpgradeRequired, "hawala_upgrade_required", "Update Kaata to view or record hawalas.")
@@ -129,19 +159,33 @@ func (h *Handler) Hawalas(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(&record.Revision, &record.hawalaInput, &record.Cancelled, &record.PreviousNumbers); err != nil {
 				return nil, false, err
 			}
+			if r.Header.Get("X-Kaata-Hawala") == "2" && record.hasLinkedCash() {
+				return nil, false, errHawalaSettlement
+			}
 			page.Records = append(page.Records, record)
 		}
 		return page, false, rows.Err()
 	})
-	writeTransactionResponse(w, result, err)
+	writeHawalaResponse(w, result, err)
 }
 
 func parseHawala(raw []byte, h *hawalaInput) bool {
 	var sender, recipient json.RawMessage
 	decodeParty := func(data []byte, p *hawalaParty) bool {
-		return decodeBookObject(data, map[string]any{
+		var settlement *string
+		if !decodeBookObject(data, map[string]any{
 			"name": &p.Name, "father_name": &p.FatherName, "phone": &p.Phone, "relationship_id": &p.Relationship,
-		}, "father_name", "relationship_id")
+			"settlement": &settlement,
+		}, "father_name", "relationship_id", "settlement") {
+			return false
+		}
+		if settlement != nil {
+			if *settlement == "" {
+				return false
+			}
+			p.Settlement = *settlement
+		}
+		return true
 	}
 	return decodeBookObject(raw, map[string]any{
 		"id": &h.ID, "number": &h.Number, "direction": &h.Direction,
@@ -174,6 +218,7 @@ func (h *Handler) pushHawala(w http.ResponseWriter, r *http.Request, changing bo
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 	var body, change json.RawMessage
 	in := PushInput{AccountID: claims.AccountID, Session: claims, hawala: new(hawalaInput)}
+	in.legacyHawala = r.Header.Get("X-Kaata-Hawala") == "2"
 	fields := map[string]any{
 		"vault_id": &in.VaultID, "device_id": &in.DeviceID, "events": &in.Events, "hawala": &body,
 	}
@@ -190,8 +235,12 @@ func (h *Handler) pushHawala(w http.ResponseWriter, r *http.Request, changing bo
 		return
 	}
 	result, err := h.svc.PushEvents(r.Context(), in)
+	writeHawalaResponse(w, result, err)
+}
+
+func writeHawalaResponse(w http.ResponseWriter, result any, err error) {
 	switch {
-	case errors.Is(err, errHawalaWriter):
+	case errors.Is(err, errHawalaWriter), errors.Is(err, errHawalaSettlement):
 		httpx.ErrorCode(w, http.StatusUpgradeRequired, "hawala_upgrade_required", err.Error())
 	case errors.Is(err, errInvalidHawala):
 		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_hawala", err.Error())
@@ -204,7 +253,7 @@ func (h *Handler) pushHawala(w http.ResponseWriter, r *http.Request, changing bo
 	}
 }
 
-// Require exactly one signed creation for each account and none for cash.
+// Require exactly one signed creation for each ledger side and none for cash.
 // Only the reference may appear in the customer-facing note. In particular
 // the counterparty's name and phone cannot leak into public statements.
 func validHawalaEnvelope(in PushInput) bool {
@@ -226,6 +275,9 @@ func validHawalaEnvelope(in PushInput) bool {
 	for _, p := range []hawalaParty{h.Sender, h.Recipient} {
 		if !text(p.Name, 100, true) || !text(p.FatherName, 100, false) || strings.TrimSpace(p.Phone) != p.Phone ||
 			!hawalaPhone.MatchString(p.Phone) || (p.Relationship != "" && !ledgerUUID(p.Relationship)) {
+			return false
+		}
+		if p.Settlement != "" && p.Settlement != "cash" && (p.Settlement != "ledger" || p.Relationship == "") {
 			return false
 		}
 	}
@@ -322,6 +374,9 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 	if !allowed || !slices.Contains(perms, rolepolicy.EntryCreate) || !slices.Contains(perms, required) {
 		return nil, errTransactionDenied
 	}
+	if in.legacyHawala && in.hawala.hasLinkedCash() {
+		return nil, errHawalaSettlement
+	}
 	if retry, err := hawalaRetry(ctx, tx, in, high); err != nil || retry != nil {
 		return retry, err
 	}
@@ -341,17 +396,26 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 	h := in.hawala
 	var old *hawalaInput
 	if change := in.hawalaChange; change != nil {
-		old = new(hawalaInput)
-		err = tx.QueryRow(ctx, `SELECT data FROM book_hawalas
-			WHERE vault_id=$1::uuid AND id=$2::uuid AND revision=$3 AND NOT cancelled`,
-			in.VaultID, h.ID, change.ExpectedRevision).Scan(old)
+		var head hawalaRecord
+		err = tx.QueryRow(ctx, `SELECT data,revision,cancelled FROM book_hawalas
+			WHERE vault_id=$1::uuid AND id=$2::uuid`, in.VaultID, h.ID).
+			Scan(&head.hawalaInput, &head.Revision, &head.Cancelled)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, errHawalaConflict
 		}
 		if err != nil {
 			return nil, err
 		}
-		if (change.Action == "cancel") != (*old == *h) || !validHawalaDeltas(in, old) {
+		// A stale tab can still be editing the last ledger version of a
+		// customer who now settled in cash. It cannot safely reload the head.
+		if in.legacyHawala && head.hasLinkedCash() {
+			return nil, errHawalaSettlement
+		}
+		if head.Revision != change.ExpectedRevision || head.Cancelled {
+			return nil, errHawalaConflict
+		}
+		old = &head.hawalaInput
+		if (change.Action == "cancel") != (old.withSettlementDefaults() == h.withSettlementDefaults()) || !validHawalaDeltas(in, old) {
 			return nil, errInvalidHawala
 		}
 	}

@@ -60,10 +60,8 @@ func saveTestHawala(t *testing.T, f *m2Fixture, in PushInput, revision int64) *h
 	return res.Hawala
 }
 
-func TestHawalaChangeHTTPAndPrivateHistory(t *testing.T) {
-	f := newM2Fixture(t)
-	creation := hawalaRequest(t, f, "", "")
-	original := saveTestHawala(t, f, creation, 1)
+func hawalaTestAPI(t *testing.T, f *m2Fixture) (http.Handler, func(string, string, *PushInput, string, int) []byte) {
+	t.Helper()
 	h := NewHandler(f.svc)
 	router := chi.NewRouter()
 	router.Use(auth.RequireSession(testJWTSecret))
@@ -71,9 +69,6 @@ func TestHawalaChangeHTTPAndPrivateHistory(t *testing.T) {
 	router.Get("/v1/vaults/{vault_id}/hawalas/{hawala_id}/history", h.HawalaHistory)
 	router.Post("/v1/sync/hawala", h.PushHawala)
 	router.Post("/v1/sync/hawala-change", h.PushHawalaChange)
-	journal := "/v1/vaults/" + f.vaultID + "/hawalas"
-	history := journal + "/" + original.ID + "/history"
-	const changePath = "/v1/sync/hawala-change"
 	call := func(actor, path string, in *PushInput, cap string, want int) []byte {
 		t.Helper()
 		var data []byte
@@ -103,6 +98,17 @@ func TestHawalaChangeHTTPAndPrivateHistory(t *testing.T) {
 		}
 		return rec.Body.Bytes()
 	}
+	return router, call
+}
+
+func TestHawalaChangeHTTPAndPrivateHistory(t *testing.T) {
+	f := newM2Fixture(t)
+	creation := hawalaRequest(t, f, "", "")
+	original := saveTestHawala(t, f, creation, 1)
+	router, call := hawalaTestAPI(t, f)
+	journal := "/v1/vaults/" + f.vaultID + "/hawalas"
+	history := journal + "/" + original.ID + "/history"
+	const changePath = "/v1/sync/hawala-change"
 	owner := f.ownerAcct
 	call(owner, journal, nil, "", 426)
 	if raw := call(owner, journal, nil, "2", 200); bytes.Contains(raw, []byte("previous_numbers")) {

@@ -38,7 +38,7 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 	router.Post("/v1/sync/push", h.Push)
 	router.Post("/v1/sync/hawala", h.PushHawala)
 	router.Post("/v1/sync/hawala-change", h.PushHawalaChange)
-	call := func(path string, body map[string]any, device string, journal bool, status int) []byte {
+	call := func(path string, body map[string]any, device, journalVersion string, status int) []byte {
 		t.Helper()
 		token, err := auth.SignSession(testJWTSecret, f.ownerAcct, device, "google", "test-"+device)
 		if err != nil {
@@ -61,8 +61,8 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 		req.Header.Set("X-Kaata-Currencies", "1")
 		req.Header.Set("X-Kaata-Entry-Currency-Edit", "1")
 		req.Header.Set("X-Kaata-Tab-Group", "1")
-		if journal {
-			req.Header.Set("X-Kaata-Hawala", "2")
+		if journalVersion != "" {
+			req.Header.Set("X-Kaata-Hawala", journalVersion)
 		}
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -71,7 +71,7 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 		}
 		return w.Body.Bytes()
 	}
-	write := func(in PushInput, revision int64) {
+	write := func(in PushInput, revision int64, journalVersion string) {
 		t.Helper()
 		body := map[string]any{"hawala": in.hawala, "events": in.Events}
 		path := "hawala"
@@ -80,23 +80,28 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 			body["change"] = in.hawalaChange
 		}
 		var res PushResponse
-		raw := call(path, body, f.anchorDeviceID, true, 200)
+		raw := call(path, body, f.anchorDeviceID, journalVersion, 200)
 		if err := json.Unmarshal(raw, &res); err != nil || res.Hawala == nil || res.Hawala.Revision != revision || len(res.Accepted) != len(in.Events) {
 			t.Fatalf("web write %s %v", raw, err)
 		}
 	}
 	cash := hawalaRequest(t, f, "", "")
 	cash.hawala.Number = "1001"
-	write(cash, 1)
+	write(cash, 1, "2")
 	// No private cash-only journal data belongs in ordinary ledger sync.
 	var page PullResult
-	if err := json.Unmarshal(call("pull?", nil, phone, false, 200), &page); err != nil || len(page.Events) != 2 {
+	if err := json.Unmarshal(call("pull?", nil, phone, "", 200), &page); err != nil || len(page.Events) != 2 {
 		t.Fatalf("cash changed ledger %+v %v", page, err)
 	}
 	rel := *people[0].RelationshipID
 	post := hawalaRequest(t, f, rel, "")
-	write(post, 2)
-	read := func() []byte { return call("pull?after_server_seq=2&", nil, phone, false, 200) }
+	// Both customers are saved. Only the sender uses their ledger, so the
+	// old phone must see exactly one protected posting even after recovery.
+	post.hawala.Sender.Settlement = "ledger"
+	post.hawala.Recipient.Settlement = "cash"
+	post.hawala.Recipient.Relationship = *people[1].RelationshipID
+	write(post, 2, "3")
+	read := func() []byte { return call("pull?after_server_seq=2&", nil, phone, "", 200) }
 	raw := read()
 	if !bytes.Contains(raw, []byte(post.Events[0].EventID)) || bytes.Contains(raw, []byte("Farid")) || bytes.Contains(raw, []byte("+93")) {
 		t.Fatalf("unsafe ledger response %s", raw)
@@ -104,9 +109,10 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 	if err := generateSnapshotForVault(ctx, f.pool, snapshotCandidate{vaultID: f.vaultID}); err != nil {
 		t.Fatal(err)
 	}
-	for _, journal := range []bool{false, true, false} {
+	for _, version := range []string{"", "2", "3", ""} {
+		journal := version != ""
 		var snapshot SnapshotResponse
-		raw = call("snapshot?", nil, phone, journal, 200)
+		raw = call("snapshot?", nil, phone, version, 200)
 		if err := json.Unmarshal(raw, &snapshot); err != nil || len(snapshot.Entries) != 1 || snapshot.Entries[0].HawalaID != post.hawala.ID ||
 			snapshot.Entries[0].BillBalance == journal {
 			t.Fatalf("wrong snapshot lock %s %v", raw, err)
@@ -121,7 +127,7 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 	regular := transferContacts(t, f, f.ownerAcct)[0]
 	regular.HLC.DeviceID = phone
 	f.signEvent(t, &regular, f.anchorPriv)
-	raw = call("push", map[string]any{"events": []PushEvent{edit, regular}}, phone, false, 200)
+	raw = call("push", map[string]any{"events": []PushEvent{edit, regular}}, phone, "", 200)
 	var pushed PushResponse
 	if err := json.Unmarshal(raw, &pushed); err != nil || len(pushed.Accepted) != 1 || pushed.Accepted[0].EventID != regular.EventID ||
 		len(pushed.Rejected) != 1 || pushed.Rejected[0].EventID != edit.EventID || pushed.Rejected[0].Reason != rejectTransferEdit {
@@ -130,10 +136,10 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 	revised := *post.hawala
 	revised.AmountMinor += 100
 	correction := hawalaCorrection(t, f, revised, 2, "edit", testHawalaLeg{rel, "AFN", 100})
-	write(correction, 3)
+	write(correction, 3, "3")
 	read()
 	cancel := hawalaCorrection(t, f, revised, 3, "cancel", testHawalaLeg{rel, "AFN", -revised.AmountMinor})
-	write(cancel, 4)
+	write(cancel, 4, "3")
 	raw = read()
 	if err := json.Unmarshal(raw, &page); err != nil || len(page.Events) != 4 || bytes.Contains(raw, []byte(correction.hawalaChange.Reason)) {
 		t.Fatalf("unexpected legacy pull %s %v", raw, err)
@@ -174,12 +180,14 @@ func TestHawalaLegacyPhoneAndWeb(t *testing.T) {
 		}
 	}
 	// Only the opt-in recovery extension needs a journal-aware caller.
-	call("pull?after_server_seq=3&hawala_baselines=1&", nil, phone, false, 426)
-	recovery := string(call("pull?after_server_seq=3&hawala_baselines=1&", nil, phone, true, 200))
-	if !strings.Contains(recovery, first.EventID) || strings.Contains(recovery, "Farid") || strings.Contains(recovery, "+93") {
-		t.Fatalf("unsafe recovery %s", recovery)
+	call("pull?after_server_seq=3&hawala_baselines=1&", nil, phone, "", 426)
+	for _, version := range []string{"2", "3"} {
+		recovery := string(call("pull?after_server_seq=3&hawala_baselines=1&", nil, phone, version, 200))
+		if !strings.Contains(recovery, first.EventID) || strings.Contains(recovery, "Farid") || strings.Contains(recovery, "+93") {
+			t.Fatalf("unsafe recovery %s", recovery)
+		}
 	}
-	if bytes.Contains(call("pull?after_server_seq=3&", nil, phone, false, 200), []byte("hawala_baselines")) {
+	if bytes.Contains(call("pull?after_server_seq=3&", nil, phone, "", 200), []byte("hawala_baselines")) {
 		t.Fatal("recovery leaked into cached response")
 	}
 }
