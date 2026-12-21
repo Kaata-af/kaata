@@ -57,6 +57,21 @@ func TestHawalaSettingsWire(t *testing.T) {
 	if err != nil || !parseHawalaSettings(data, &got) || got != want {
 		t.Fatalf("settings round-trip: %+v %v", got, err)
 	}
+	for _, mode := range []string{"sides", "commission", ""} {
+		s := want
+		s.AmountMode = mode
+		raw, _ := json.Marshal(s)
+		if !parseHawalaSettings(raw, &got) || got != s {
+			t.Fatalf("amount mode %q round-trip: %+v", mode, got)
+		}
+	}
+	for _, field := range []string{`"amount_mode":null`, `"amount_mode":true`, `"amount_mode":""`,
+		`"amount_mode":"fee"`, `"amount_mode":"sides "`, `"amount_mode":"sides","amount_mode":"commission"`} {
+		raw := strings.Replace(string(data), "{", "{"+field+",", 1)
+		if parseHawalaSettings([]byte(raw), &got) {
+			t.Errorf("accepted %s", field)
+		}
+	}
 	for key, value := range map[string]any{
 		"revision": -1, "format": "video", "calendar": "unknown",
 		"company": want.Company + "x", "phones": want.Phones + "x", "office": want.Office + "x", "note": want.Note + "x",
@@ -161,6 +176,7 @@ func TestHawalaSettingsAccessAndRevision(t *testing.T) {
 	call(vault, owner, &notYet, 409)
 	first := call(vault, owner, &s, 200)
 	call(vault, owner, &s, 409)
+	s.AmountMode = "commission"
 	if first.Revision != 1 || first.hawalaPreferences != s.hawalaPreferences || call(vault, owner, nil, 200) != first {
 		t.Fatalf("first preference save: %+v", first)
 	}
@@ -170,10 +186,24 @@ func TestHawalaSettingsAccessAndRevision(t *testing.T) {
 	if call(second, owner, nil, 200).Revision != 0 || call(vault, viewer, nil, 200).Revision != 0 {
 		t.Fatal("settings leaked between accounts or vaults")
 	}
-	s.Company, s.Logo, s.Format, s.IncludeContacts = "Viewer", "", "text", false
+	s.Company, s.Logo, s.Format, s.IncludeContacts, s.AmountMode = "Viewer", "", "text", false, "sides"
 	own := call(vault, viewer, &s, 200)
 	if own.Revision != 1 || own.hawalaPreferences != s.hawalaPreferences || call(vault, owner, nil, 200) != first {
 		t.Fatal("viewer changed the owner's preferences")
+	}
+	// A legacy phone changes the receipt format without sending amount_mode.
+	// Both the immediate response and a subsequent GET must retain the mode.
+	legacy := own
+	legacy.AmountMode, legacy.Format = "", "image"
+	saved := call(vault, viewer, &legacy, 200)
+	if saved.Revision != 2 || saved.AmountMode != "sides" || saved.Format != "image" || call(vault, viewer, nil, 200) != saved {
+		t.Fatal("legacy write reset amount mode or returned stale preferences")
+	}
+	saved.AmountMode = "commission"
+	reset := call(vault, viewer, &saved, 200)
+	call(vault, viewer, &legacy, 409)
+	if reset.Revision != 3 || reset.AmountMode != "commission" || call(vault, viewer, nil, 200) != reset {
+		t.Fatal("explicit commission mode failed to replace sides")
 	}
 	// Concurrent editors of one account can only consume the revision once.
 	results := make(chan int, 2)
