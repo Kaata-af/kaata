@@ -1,0 +1,318 @@
+.ar-overview,
+.ar-details section {
+  border: 1px solid var(--ai-border);
+  border-radius: 12px;
+}
+.ar-totals,
+.ar-details {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+}
+.ar-totals {
+  border-bottom: 1px solid var(--ai-border);
+}
+.ar-totals > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 20px clamp(15px, 1.75vw, 28px);
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.ar-totals > div + div {
+  border-left: 1px solid var(--ai-border);
+}
+.ar-totals h2 {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: #525252;
+}
+.ar-totals strong {
+  font-size: clamp(21px, 2vw, 28px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+.ar-totals > div > span,
+.ar-controls p,
+.ar-source,
+.ar-details li span:nth-child(2) {
+  font-size: 13px;
+  color: var(--ai-muted);
+}
+.ar-totals > div > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 5px;
+}
+.ar-totals b {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-weight: 550;
+}
+.ar-controls,
+.ar-source,
+.ar-source a,
+.ar-data summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ar-controls p {
+  margin-top: 4px;
+}
+.ar-graph {
+  padding: 24px clamp(15px, 1.75vw, 28px) 17px;
+  min-width: 0;
+}
+.ar-chart {
+  padding: 34px 4px 20px 48px;
+  color: var(--ai-muted);
+  font-size: 12px;
+}
+.ar-plot {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  height: clamp(190px, 26vh, 292px);
+}
+.ar-line {
+  height: 1px;
+  background: #ededed;
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+.ar-line span {
+  position: absolute;
+  right: calc(100% + 11px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+.ar-plot button {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: transparent;
+  border-radius: 4px;
+  touch-action: manipulation;
+}
+.ar-plot button i {
+  width: 73%;
+  max-width: 58px;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: #333;
+}
+.ar-plot button[data-active="true"] {
+  background: #00000009;
+}
+.ar-plot button[data-active="true"] i {
+  background: #111;
+}
+.ar-plot:has([data-active="true"]) button[data-active="false"] i {
+  background: #8c8c8c;
+}
+.ar-tip {
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: min(180px, 60%);
+  padding: 10px 14px;
+  background: #171717;
+  color: #e5e5e5;
+  border-radius: 9px;
+  transform: translateX(-50%);
+  box-shadow: 0 4px 12px #0002;
+  overflow-wrap: anywhere;
+}
+.ar-tip strong {
+  font-size: 14px;
+  color: #fff;
+  font-weight: 550;
+}
+.ar-tip[data-edge="first"] {
+  transform: none;
+}
+.ar-tip[data-edge="last"] {
+  transform: translateX(-100%);
+}
+.ar-x {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+.ar-data summary {
+  list-style: none;
+  justify-content: flex-start;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  color: #525252;
+  width: fit-content;
+  min-height: 30px;
+}
+.ar-data summary::-webkit-details-marker {
+  display: none;
+}
+.ar-data[open] summary svg {
+  transform: rotate(180deg);
+}
+.ar-data table {
+  width: 100%;
+  margin-top: 12px;
+  font-size: 13px;
+  table-layout: fixed;
+}
+.ar-data :is(td, th) {
+  text-align: right;
+  padding: 9px 3px;
+  border-top: 1px solid var(--ai-border);
+  overflow-wrap: anywhere;
+}
+.ar-data tr th:first-child {
+  text-align: left;
+  width: 40%;
+}
+.ar-data th {
+  font-weight: 500;
+}
+.ar-data tbody th {
+  font-weight: 400;
+  color: var(--ai-muted);
+}
+.ar-details {
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+.ar-details section {
+  padding: 20px clamp(15px, 1.75vw, 28px);
+}
+.ar-details li {
+  margin-top: 19px;
+}
+.ar-details li > div:first-child {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(26%, auto);
+  align-items: baseline;
+}
+.ar-details li strong {
+  font-weight: 550;
+  text-align: right;
+}
+.ar-track {
+  background: #f1f1f1;
+  margin-top: 7px;
+  border-radius: 2px;
+  height: 5px;
+  overflow: hidden;
+}
+.ar-track i {
+  height: 100%;
+  display: block;
+  border-radius: 2px;
+  background: #555;
+}
+.ar-source {
+  line-height: 1.6;
+}
+.ar-source p {
+  max-width: 82ch;
+}
+.ar-source a {
+  font-weight: 500;
+  color: #262626;
+  gap: 4px;
+}
+.ar-source a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 1160px) {
+  .ar-details li > div:first-child {
+    font-size: 13px;
+    gap: 6px;
+  }
+  .ar-totals > div > span {
+    font-size: 12px;
+  }
+}
+@media (max-width: 760px) {
+  .ar-details {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .ar-totals {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ar-totals > div {
+    padding: 14px;
+    gap: 2px;
+    justify-content: flex-start;
+  }
+  .ar-totals > div:first-child {
+    grid-column: 1/-1;
+    border-bottom: 1px solid var(--ai-border);
+  }
+  .ar-totals > div:first-child strong {
+    font-size: 26px;
+  }
+  .ar-totals > div:nth-child(2) {
+    border-left: 0;
+  }
+  .ar-totals > div:nth-child(n + 2) strong {
+    font-size: 19px;
+  }
+  .ar-totals h2,
+  .ar-controls p,
+  .ar-details li span:nth-child(2) {
+    font-size: 12px;
+  }
+  .ar-graph {
+    padding: 16px 14px 10px;
+  }
+  .ar-chart {
+    padding: 26px 0 12px 39px;
+    font-size: 11px;
+  }
+  .ar-tip {
+    padding: 9px;
+  }
+  .ar-plot button i {
+    border-radius: 2px 2px 0 0;
+  }
+  .ar-line span {
+    right: calc(100% + 6px);
+  }
+  .ar-data summary {
+    min-height: 40px;
+  }
+  .ar-data table {
+    font-size: 12px;
+  }
+  .ar-data tr th:first-child {
+    width: 35%;
+  }
+  .ar-details li > div:first-child {
+    grid-template-columns: 1fr auto;
+    align-items: start;
+  }
+  .ar-details li span:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+}

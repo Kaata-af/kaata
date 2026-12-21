@@ -47,6 +47,8 @@ export function useGoldEditor<Request, Result>(
       await Promise.all([
         client.invalidateQueries({ queryKey: key }),
         client.invalidateQueries({ queryKey: ["admin", "billing-index"] }),
+        operation === "record-payment" &&
+          client.invalidateQueries({ queryKey: ["admin", "revenue", token] }),
       ]);
     },
   });

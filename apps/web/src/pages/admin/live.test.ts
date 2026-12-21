@@ -547,3 +547,31 @@ test("hidden tabs defer live reads until focus and leave unused warm reports alo
     client.clear();
   }
 });
+
+test("activity traffic reuses recent revenue and network aggregates", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60000 } } });
+  const calls: string[] = [];
+  const watch = (kind: string, age = 0) =>
+    new QueryObserver(client, {
+      queryKey: ["admin", kind, "test"],
+      initialData: 1,
+      initialDataUpdatedAt: Date.now() - age,
+      queryFn: async () => {
+        calls.push(kind);
+        return 2;
+      },
+    }).subscribe(() => {});
+  const stopNetworks = watch("big-networks");
+  const stopRevenue = watch("revenue");
+  assert.ok(liveRefreshDelay(client) > 25000);
+  const stopActivity = watch("activity");
+  await refreshAdminQueries(client, () => true);
+  assert.deepEqual(calls, ["activity"]);
+  client.setQueryData(["admin", "big-networks", "test"], 1, { updatedAt: Date.now() - 31000 });
+  await refreshAdminQueries(client, () => true);
+  assert.deepEqual(calls, ["activity", "big-networks", "activity"]);
+  stopNetworks();
+  stopRevenue();
+  stopActivity();
+  client.clear();
+});

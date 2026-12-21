@@ -1,6 +1,6 @@
 import { languageLabel } from "./outreach-model";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
 import { postExclusion, useAdminToken, useUsers, type OutreachExclusionBody } from "./api";
@@ -9,7 +9,8 @@ import { ErrorCard, SkeletonCard, fmtDateTime, fmtInt, lastSeenInfo } from "./ui
 import { AccountDetail, InstallDetail } from "./UsersDetails";
 import { AdminAccountAds } from "./AdminAccountAds";
 import { Button } from "../../components/ui/button";
-import { CreditCard, ArrowUpRight, ChartNoAxesColumn, ChevronDown } from "lucide-react";
+import { AdminNavigation } from "./admin-navigation";
+import { CreditCard, ArrowLeft, ArrowUpRight, ChartNoAxesColumn, ChevronDown } from "lucide-react";
 import { DeviceEstimateCard } from "./DeviceEstimateCard";
 import { platformFacets, platformLabel, platformsLabel } from "./platforms";
 import {
@@ -181,6 +182,57 @@ function PlatformsSummary({ row }: { row: UserListRow }) {
 }
 
 export function Users() {
+  const nav = useContext(AdminNavigation);
+  const params = new URLSearchParams(nav?.hash.split("?")[1]);
+  const accountID = params.get("account");
+  return accountID ? (
+    <NetworkUser id={accountID} accounts={params.get("from") === "accounts"} />
+  ) : (
+    <UserDirectory />
+  );
+}
+
+function NetworkUser({ id, accounts }: { id: string; accounts: boolean }) {
+  const users = useUsers();
+  const account = users.data?.users.find((u) => u.account_id === id);
+  return (
+    <div>
+      <a
+        className="ka-admin-back"
+        href={accounts ? "#big-networks?view=accounts" : "#big-networks?view=kaatas"}
+      >
+        <ArrowLeft size={15} aria-hidden />
+        Big networks
+      </a>
+      {users.isPending ? (
+        <SkeletonCard lines={7} />
+      ) : users.isError ? (
+        <ErrorCard
+          message="Account details couldn’t be loaded."
+          onRetry={() => void users.refetch()}
+        />
+      ) : !account ? (
+        <p role="status">This account is no longer in the directory.</p>
+      ) : (
+        <>
+          <h1>
+            <bdi>
+              {account.ledger_name || account.name || account.shop_name || "Unnamed account"}
+            </bdi>
+          </h1>
+          <p className="mt-2 text-sm text-neutral-600 [overflow-wrap:anywhere]">
+            <bdi>{account.email}</bdi>
+          </p>
+          <section className="mt-6 rounded-xl border p-4 sm:p-6" aria-label="Account details">
+            <AccountDetail u={account} />
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+function UserDirectory() {
   const users = useUsers();
   const token = useAdminToken();
   const client = useQueryClient();

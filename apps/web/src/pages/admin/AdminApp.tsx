@@ -30,6 +30,8 @@ import { msUntilReportingMidnight, reportingDay } from "./dates";
 import { Freshness } from "./Freshness";
 import {
   Activity,
+  ChartColumn,
+  Network,
   ChartNoAxesCombined,
   CreditCard,
   Eye,
@@ -68,6 +70,8 @@ const Users = lazy(() => import("./Users").then((m) => ({ default: m.Users })));
 const Outreach = lazy(() => import("./Outreach").then((m) => ({ default: m.Outreach })));
 const GoldSales = lazy(() => import("./GoldSales").then((m) => ({ default: m.GoldSales })));
 
+const BigNetworks = lazy(() => import("./BigNetworks"));
+const Revenue = lazy(() => import("./Revenue"));
 const Billing = lazy(() => import("./Billing"));
 
 const SECTIONS = [
@@ -92,6 +96,14 @@ const SECTIONS = [
     icon: MessagesSquare,
     group: "Workspace",
     component: Outreach,
+  },
+  { id: "revenue", label: "Revenue", icon: ChartColumn, group: "Insights", component: Revenue },
+  {
+    id: "big-networks",
+    label: "Big networks",
+    icon: Network,
+    group: "Insights",
+    component: BigNetworks,
   },
   {
     id: "acquisition",

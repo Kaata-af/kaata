@@ -42,12 +42,18 @@ function activityData() {
   };
 }
 
-test("Overview opens on Daily without mounting any other report", () => {
+test("Overview opens on Daily with revenue and network highlights only", () => {
   const { html, keys } = render();
   assert.match(html, /App activity &amp; device history/);
   assert.match(html, /aria-pressed="true"[^>]*>Daily<\/button>/);
   assert.doesNotMatch(html, /Latest app setups|Weekly activity|Loading feature usage/);
-  assert.deepEqual(keys, [["admin", "activity", "test", 30, "day"]]);
+  assert.match(html, /href="#revenue"/);
+  assert.match(html, /href="#big-networks"/);
+  assert.deepEqual(keys, [
+    ["admin", "revenue", "test", 30],
+    ["admin", "big-networks", "test"],
+    ["admin", "activity", "test", 30, "day"],
+  ]);
   assert.equal(overviewReport(""), "activity");
   assert.equal(overviewReport("#overview?report=unknown"), "activity");
   assert.equal(overviewReport("#users?report=features"), "activity");

@@ -1,4 +1,4 @@
-import { focusManager, type QueryClient } from "@tanstack/react-query";
+import { focusManager, type Query, type QueryClient } from "@tanstack/react-query";
 
 // Notifications only accelerate the existing HTTP queries. Counts and user
 // data always come from the authenticated admin endpoints, never this socket.
@@ -38,6 +38,10 @@ export type AdminLiveOptions = {
   dependencies?: Partial<AdminLiveDependencies>;
 };
 
+function isInsight(kind: unknown) {
+  return kind === "revenue" || kind === "big-networks";
+}
+
 export async function refreshAdminQueries(client: QueryClient, isActive: () => boolean) {
   if (!isActive()) return;
   // Match polling: don't keep re-reading reports in a background tab.
@@ -47,8 +51,19 @@ export async function refreshAdminQueries(client: QueryClient, isActive: () => b
     await client.invalidateQueries({ ...filters, refetchType: "none" });
     return;
   }
-  const inFlight = new Set(client.getQueryCache().findAll({ ...filters, fetchStatus: "fetching" }));
-  await client.invalidateQueries(filters, { cancelRefetch: false });
+  // Overview also shows these aggregates. A burst of app check-ins refreshes
+  // the activity chart every five seconds, but doesn't need to rescan every
+  // membership and payment each time. Polling, midnight and edits bypass this.
+  const now = Date.now();
+  const predicate = ({ queryKey, state }: Query) =>
+    !isInsight(queryKey[1]) ||
+    state.status !== "success" ||
+    state.isInvalidated ||
+    now - state.dataUpdatedAt >= 30_000;
+  const inFlight = new Set(
+    client.getQueryCache().findAll({ ...filters, predicate, fetchStatus: "fetching" }),
+  );
+  await client.invalidateQueries({ ...filters, predicate }, { cancelRefetch: false });
   // Only a read started before the signal can return an older snapshot.
   // A pending comparison must not trigger a second read of Daily, or vice versa.
   if (isActive() && inFlight.size && focusManager.isFocused()) {
@@ -75,7 +90,12 @@ export function liveRefreshDelay(client: QueryClient, now = Date.now()) {
   let delay = 30_000;
   for (const { queryKey, state } of reports) {
     const kind = queryKey[1];
-    const reuse = kind === "users" ? 30_000 : kind === "stats" || kind === "growth" ? 15_000 : 0;
+    const reuse =
+      kind === "users" || isInsight(kind)
+        ? 30_000
+        : kind === "stats" || kind === "growth"
+          ? 15_000
+          : 0;
     if (!reuse || state.status !== "success" || state.isInvalidated) return COALESCE_DELAY;
     delay = Math.min(delay, reuse - Math.max(0, now - state.dataUpdatedAt));
   }

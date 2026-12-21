@@ -15,6 +15,7 @@ import {
   type Stats,
 } from "./api";
 import { C, Card, ErrorCard, SkeletonCard, fmtInt, fmtPct } from "./ui";
+import { DashboardHighlights } from "./DashboardHighlights";
 import { WeeklyGrowthCard } from "./WeeklyGrowthCard";
 import { ActivityInsights, RecentInstalls, type ActivityView } from "./ActivityInsights";
 import { DeviceEstimateCard } from "./DeviceEstimateCard";
@@ -78,6 +79,7 @@ export function Overview() {
           </a>
         ))}
       </nav>
+      {report === "activity" && <DashboardHighlights />}
       <OverviewReport report={report} />
     </div>
   );
