@@ -4,7 +4,12 @@ import { defineConfig } from "vite";
 
 export default defineConfig(({ isSsrBuild }) => ({
   plugins: [react()],
-  build: { copyPublicDir: !isSsrBuild },
+  build: {
+    copyPublicDir: !isSsrBuild,
+    // Caddy allows same-origin fonts only. Keep even small language subsets
+    // as files so a production page never falls back to a blocked data URL.
+    assetsInlineLimit: (path) => (/\.woff2?$/i.test(path) ? false : undefined),
+  },
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),

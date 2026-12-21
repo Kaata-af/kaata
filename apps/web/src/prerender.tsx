@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StaticRouter } from "react-router-dom";
+import { AppOpening } from "./components/AppOpening";
 import { I18nProvider, TABLES } from "./lib/i18n";
 import { Download } from "./pages/Download";
 import { Home } from "./pages/Home";
@@ -12,6 +13,18 @@ import { Terms } from "./pages/Terms";
 const root = '<div id="root"></div>';
 const shell = readFileSync("dist/index.html", "utf8");
 if (!shell.includes(root)) throw new Error("The built HTML is missing the Kaata root element");
+
+// No account data goes into the private document. The same mark stays in
+// place while React starts, redirects, checks the profile and opens the book.
+const opening = renderToStaticMarkup(
+  <I18nProvider>
+    <AppOpening />
+  </I18nProvider>,
+);
+writeFileSync(
+  "dist/_workspace.html",
+  shell.replace(root, () => `<div id="root">${opening}</div>`),
+);
 
 mkdirSync("dist/_public", { recursive: true });
 for (const { location, file, Page, title } of [

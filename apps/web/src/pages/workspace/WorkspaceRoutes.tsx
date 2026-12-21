@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
+import { AppOpening } from "../../components/AppOpening";
 import { useI18n } from "../../lib/i18n";
 import {
   consumeWebAppleCallback,
@@ -20,7 +21,8 @@ import {
 } from "../../lib/web-routes";
 
 const Auth = lazy(() => import("./Auth").then((module) => ({ default: module.WorkspaceAuth })));
-const Ledger = lazy(() => import("./Workspace"));
+const loadLedger = () => import("./Workspace");
+const Ledger = lazy(loadLedger);
 const Subscription = lazy(() =>
   import("./WebPro").then((module) => ({ default: module.WebProPage })),
 );
@@ -32,7 +34,6 @@ const titles = {
     subscription: "Kaata Gold",
     signin: "Sign in",
     missing: "Page not found",
-    loading: "Opening Kaata…",
     missingBody: "This page could not be found.",
     back: "Back to your kaatas",
   },
@@ -41,7 +42,6 @@ const titles = {
     subscription: "کاتا گولد",
     signin: "ورود",
     missing: "صفحه پیدا نشد",
-    loading: "کاتا باز می‌شود…",
     missingBody: "این صفحه پیدا نشد.",
     back: "بازگشت به کاتاهای شما",
   },
@@ -50,11 +50,19 @@ const titles = {
     subscription: "کاټه ګولډ",
     signin: "ننوتل",
     missing: "پاڼه ونه موندل شوه",
-    loading: "کاتا پرانیستل کېږي…",
     missingBody: "دا پاڼه ونه موندل شوه.",
     back: "بېرته خپلو کاتاګانو ته",
   },
 };
+
+function Redirect({ to }: { to: string }) {
+  return (
+    <>
+      <AppOpening />
+      <Navigate replace to={to} />
+    </>
+  );
+}
 
 export default function WorkspaceRoutes() {
   const location = useLocation();
@@ -93,6 +101,12 @@ export default function WorkspaceRoutes() {
   const subscription = pathname === WEB_ROUTES.subscription;
   const authReturn = getWebAuthReturn(location.search);
 
+  // Download the UI in parallel with the profile request. Only the admitted
+  // workspace mounts the ledger and starts reading customer data.
+  useEffect(() => {
+    if (session && (workspace || subscription)) void loadLedger().catch(() => {});
+  }, [session, workspace, subscription]);
+
   useEffect(() => {
     const previous = document.title;
     const brand = { en: "Kaata", fa: "کاتا", ps: "کاتا" }[lang];
@@ -105,8 +119,7 @@ export default function WorkspaceRoutes() {
   // Retain old bookmarks without retaining separate registration or recovery.
   if (retiredAuth)
     return (
-      <Navigate
-        replace
+      <Redirect
         to={
           session
             ? (authReturn ?? WEB_ROUTES.workspace)
@@ -117,8 +130,7 @@ export default function WorkspaceRoutes() {
 
   if (location.pathname !== pathname && (workspace || subscription || signin))
     return (
-      <Navigate
-        replace
+      <Redirect
         to={
           signin
             ? webAuthPath(
@@ -153,21 +165,12 @@ export default function WorkspaceRoutes() {
       : appleReturn.status !== "none"
         ? appleReturn.returnTo
         : undefined;
-    return <Navigate replace to={webAuthPath(WEB_ROUTES.signin, returnTo)} />;
+    return <Redirect to={webAuthPath(WEB_ROUTES.signin, returnTo)} />;
   }
-  if (session && signin) return <Navigate replace to={authReturn ?? WEB_ROUTES.workspace} />;
+  if (session && signin) return <Redirect to={authReturn ?? WEB_ROUTES.workspace} />;
 
   return (
-    <Suspense
-      fallback={
-        <div
-          className="flex min-h-dvh items-center justify-center bg-neutral-50 text-sm text-neutral-500"
-          role="status"
-        >
-          {copy.loading}
-        </div>
-      }
-    >
+    <Suspense fallback={<AppOpening />}>
       {session ? (
         <WebProfileGate session={session}>
           {/* Billing is a route modal so visiting it does not discard ledger drafts. */}

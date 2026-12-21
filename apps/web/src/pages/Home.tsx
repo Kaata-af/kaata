@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Hero } from "../components/Hero";
+import { AppOpening } from "../components/AppOpening";
 import { ShopFeatures, TeamAccess } from "../components/ShopFeatures";
 import { DownloadLink } from "../components/Marketing";
 import { Pricing } from "../components/Pricing";
@@ -34,19 +35,7 @@ export function Home() {
     window.location.replace(WEB_ROUTES.workspace);
   }, [signedIn]);
 
-  if (signedIn)
-    return (
-      <main
-        className="flex min-h-dvh items-center justify-center bg-neutral-50 text-sm text-neutral-500"
-        role="status"
-      >
-        {lang === "fa"
-          ? "کاتا باز می‌شود…"
-          : lang === "ps"
-            ? "کاتا پرانیستل کېږي…"
-            : "Opening Kaata…"}
-      </main>
-    );
+  if (signedIn) return <AppOpening />;
 
   return (
     <div className="marketing" lang={lang} dir={isRTL ? "rtl" : "ltr"}>

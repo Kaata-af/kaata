@@ -1,3 +1,4 @@
+import { formatBillDate } from "../../lib/customer-dates";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
@@ -17,9 +18,15 @@ import "./PeoplePane.css";
 
 const FILTERS: readonly BalanceFilter[] = ["all", "collect", "pay", "settled"];
 const SORTS: readonly PeopleSort[] = ["recent", "name_asc", "name_desc", "oldest"];
+const columns = {
+  en: { phone: "Phone", last: "Last entry", status: "Status", clear: "Clear filters" },
+  fa: { phone: "تلفون", last: "آخرین ثبت", status: "وضعیت", clear: "پاک کردن فیلترها" },
+  ps: { phone: "ټیلیفون", last: "وروستی ثبت", status: "حالت", clear: "فلټرونه پاک کړئ" },
+};
 
 type PeoplePaneProps = {
   people: readonly WebPerson[];
+  showActivity: boolean;
   hideTotals: boolean;
   balances: PersonBalanceMap;
   defaultCurrency: string;
@@ -33,6 +40,7 @@ type PeoplePaneProps = {
   hasPeople: boolean;
   selectedId: string | null;
   canManageGroups: boolean;
+  onAdd?: () => void;
   onQueryChange: (query: string) => void;
   onFilterChange: (filter: BalanceFilter) => void;
   onSortChange: (sort: PeopleSort) => void;
@@ -44,6 +52,7 @@ type PeoplePaneProps = {
 
 export function PeoplePane({
   people,
+  showActivity,
   hideTotals,
   balances,
   defaultCurrency,
@@ -57,6 +66,7 @@ export function PeoplePane({
   hasPeople,
   selectedId,
   canManageGroups,
+  onAdd,
   onQueryChange,
   onFilterChange,
   onSortChange,
@@ -71,35 +81,42 @@ export function PeoplePane({
   const dir = isRTL ? "rtl" : "ltr";
   const showArchivedToggle = archived || archivedCount > 0;
   const showManageGroups = !archived && canManageGroups && customerGroups !== undefined;
-  function subtitle(person: WebPerson) {
-    const badge = sharingBadge(person);
-    if (badge) return <small>{c[badge]}</small>;
-    return person.phone_e164 ? (
-      <small>
-        <bdi>{person.phone_e164}</bdi>
-      </small>
-    ) : null;
+  const labels = columns[lang];
+
+  function resetFilters() {
+    onFilterChange("all");
+    onGroupChange("");
+    onQueryChange("");
+    document.getElementById("workspace-search")?.focus();
   }
 
   return (
-    <section className="people-pane" aria-labelledby="people-pane-title">
+    <section
+      className="people-pane"
+      aria-labelledby="people-pane-title"
+      data-activity={showActivity}
+    >
       <div className="people-pane-controls">
         <div className="people-pane-heading">
           <h2 id="people-pane-title">{archived ? groups.archived : c.people}</h2>
-          <span className="people-pane-count">{people.length}</span>
+          <span className="people-pane-count" aria-live="polite">
+            {people.length}
+          </span>
         </div>
-        <label className="people-pane-search" htmlFor="workspace-search">
-          <Icon name="search" />
-          <span className="sr-only">{c.search}</span>
-          <input
-            id="workspace-search"
-            type="search"
-            placeholder={c.search}
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-          />
-        </label>
-        {!archived && (
+        {hasPeople && (
+          <label className="people-pane-search" htmlFor="workspace-search">
+            <Icon name="search" />
+            <span className="sr-only">{c.search}</span>
+            <input
+              id="workspace-search"
+              type="search"
+              placeholder={c.search}
+              value={query}
+              onChange={(event) => onQueryChange(event.target.value)}
+            />
+          </label>
+        )}
+        {hasPeople && !archived && (
           <>
             {!hideTotals && (
               <div className="people-pane-filters" role="group" aria-label={c.balance}>
@@ -146,6 +163,7 @@ export function PeoplePane({
           <div className="people-pane-tools">
             {showManageGroups && (
               <button type="button" onClick={onManageGroups}>
+                <Icon name="people" />
                 {groups.manage}
               </button>
             )}
@@ -159,52 +177,103 @@ export function PeoplePane({
       </div>
 
       {people.length > 0 ? (
-        <ul className="people-pane-list" role="list">
-          {people.map((person) => (
-            <li key={person.relationship_id}>
-              <button
-                type="button"
-                className="people-pane-row"
-                aria-pressed={selectedId === person.relationship_id}
-                onClick={(event) => onSelect(person.relationship_id, event.currentTarget)}
-              >
-                <span className="people-pane-avatar" aria-hidden="true">
-                  {Array.from(person.name.trim())[0]?.toLocaleUpperCase(lang)}
-                </span>
-                <span className="people-pane-identity">
-                  <strong>
-                    <bdi>{person.name}</bdi>
-                  </strong>
-                  {subtitle(person)}
-                </span>
-                {hideTotals ||
-                (person.read_only_reason === "shared_tab" && !person.shared) ? null : (
-                  <span className="people-pane-balances">
-                    {personBalances(balances, person.relationship_id, defaultCurrency).map(
-                      ({ currency, balance }) => {
-                        const tone = balance > 0n ? "collect" : balance < 0n ? "pay" : "settled";
-                        return (
-                          <span className="people-pane-balance" data-tone={tone} key={currency}>
-                            <strong>
-                              <bdi dir="ltr">
-                                {money(balance)} <small>{metalUnitLabel(currency)}</small>
-                              </bdi>
-                            </strong>
-                            <span>{c[tone]}</span>
-                          </span>
-                        );
-                      },
+        <div className="people-pane-results">
+          <div className="people-pane-columns" aria-hidden="true">
+            <span>{c.name}</span>
+            <span className="people-phone">{labels.phone}</span>
+            {showActivity && <span>{labels.last}</span>}
+            {!hideTotals && (
+              <span className="people-pane-balance-heading">
+                <span>{labels.status}</span>
+                {c.balance}
+              </span>
+            )}
+          </div>
+          <ul className="people-pane-list" role="list">
+            {people.map((person) => {
+              const badge = sharingBadge(person);
+              return (
+                <li key={person.relationship_id}>
+                  <button
+                    type="button"
+                    className="people-pane-row"
+                    aria-pressed={selectedId === person.relationship_id}
+                    onClick={(event) => onSelect(person.relationship_id, event.currentTarget)}
+                  >
+                    <span className="people-pane-avatar" aria-hidden="true">
+                      {Array.from(person.name.trim())[0]?.toLocaleUpperCase(lang)}
+                    </span>
+                    <span className="people-pane-identity">
+                      <strong>
+                        <bdi>{person.name}</bdi>
+                      </strong>
+                      {badge && <small>{c[badge]}</small>}
+                      {!badge && person.phone_e164 && (
+                        <small className="people-inline-phone">
+                          <bdi dir="ltr">{person.phone_e164}</bdi>
+                        </small>
+                      )}
+                    </span>
+                    <span className="people-phone">
+                      <span className="sr-only">{labels.phone} </span>
+                      <bdi dir="ltr">{person.phone_e164 || "—"}</bdi>
+                    </span>
+                    {showActivity && (
+                      <span className="people-date">
+                        <span className="sr-only">{labels.last} </span>
+                        {person.last_entry_at
+                          ? formatBillDate(person.last_entry_at, lang, "gregorian")
+                          : "—"}
+                      </span>
                     )}
-                  </span>
-                )}
-              </button>
-            </li>
-          ))}
-        </ul>
+                    {hideTotals ||
+                    (person.read_only_reason === "shared_tab" && !person.shared) ? null : (
+                      <span className="people-pane-balances">
+                        {personBalances(balances, person.relationship_id, defaultCurrency).map(
+                          ({ currency, balance }) => {
+                            const tone =
+                              balance > 0n ? "collect" : balance < 0n ? "pay" : "settled";
+                            return (
+                              <span className="people-pane-balance" data-tone={tone} key={currency}>
+                                <strong>
+                                  <bdi dir="ltr">
+                                    {money(balance)} <small>{metalUnitLabel(currency)}</small>
+                                  </bdi>
+                                </strong>
+                                <span>
+                                  {tone !== "settled" && (
+                                    <Icon name={tone === "collect" ? "down" : "up"} />
+                                  )}
+                                  {c[tone]}
+                                </span>
+                              </span>
+                            );
+                          },
+                        )}
+                      </span>
+                    )}
+                    <Icon name="chevron" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       ) : (
         <div className="people-pane-empty">
+          <Icon name={hasPeople ? "search" : "people"} />
           <p>{hasPeople ? c.noResults : archived ? groups.emptyArchived : c.noPeople}</p>
           {(!archived || hasPeople) && <span>{hasPeople ? c.noResultsText : c.noPeopleText}</span>}
+          {hasPeople && (
+            <button className="workspace-button" type="button" onClick={resetFilters}>
+              {labels.clear}
+            </button>
+          )}
+          {!hasPeople && !archived && onAdd && (
+            <button className="workspace-button primary" type="button" onClick={onAdd}>
+              <Icon name="plus" /> {c.newPerson}
+            </button>
+          )}
         </div>
       )}
     </section>

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { getWebSession, WebApiError } from "../../lib/web-auth";
 import { useI18n } from "../../lib/i18n";
 import { limitedWebBook } from "../../lib/web-visibility";
@@ -99,12 +99,19 @@ export function WorkspaceModal({
     setAmount,
     disabled: busy || !!confirmedID,
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     element?.showModal();
     element?.querySelector<HTMLInputElement>("input")?.focus();
     return () => element?.close();
   }, []);
+  useLayoutEffect(() => {
+    if (!busy && (error || confirmedID)) {
+      dialog.current
+        ?.querySelector(".workspace-form-error, .workspace-dialog-description[role=status]")
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [busy, error, confirmedID]);
   const title =
     modal.kind === "vault"
       ? c.createKaata
@@ -208,6 +215,7 @@ export function WorkspaceModal({
     <dialog
       ref={dialog}
       className="workspace-dialog"
+      data-editor={modal.kind}
       aria-labelledby="workspace-modal-title"
       onCancel={(event) => {
         event.preventDefault();
@@ -216,7 +224,14 @@ export function WorkspaceModal({
     >
       <form onSubmit={(event) => void submit(event)}>
         <div className="workspace-dialog-heading">
-          <h2 id="workspace-modal-title">{title}</h2>
+          <div>
+            <h2 id="workspace-modal-title">{title}</h2>
+            {modal.kind === "entry" && (
+              <p className="workspace-dialog-person">
+                <bdi dir="auto">{modal.person.name}</bdi>
+              </p>
+            )}
+          </div>
           <button
             type="button"
             className="workspace-icon-button"
@@ -261,7 +276,6 @@ export function WorkspaceModal({
             )}
             {modal.kind === "entry" && (
               <>
-                <p className="workspace-dialog-person">{modal.person.name}</p>
                 <div className="workspace-direction-toggle">
                   <button
                     type="button"
@@ -270,7 +284,7 @@ export function WorkspaceModal({
                     className={direction === "payment" ? "received" : ""}
                     onClick={() => setDirection("payment")}
                   >
-                    {c.received}
+                    <Icon name="down" /> {c.received}
                   </button>
                   <button
                     type="button"
@@ -279,15 +293,16 @@ export function WorkspaceModal({
                     className={direction === "debt" ? "gave" : ""}
                     onClick={() => setDirection("debt")}
                   >
-                    {c.gave}
+                    <Icon name="up" /> {c.gave}
                   </button>
                 </div>
-                <label>
+                <label className="workspace-entry-amount">
                   <AmountLabel currency={!chooseCurrency ? metalUnitLabel(code) : undefined}>
                     {c.amount}
                     {chooseCurrency && isFineMetal(code) && (
                       <>
-                        {" "}· <bdi dir="ltr">{metalUnitLabel(code)}</bdi>
+                        {" "}
+                        · <bdi dir="ltr">{metalUnitLabel(code)}</bdi>
                       </>
                     )}
                   </AmountLabel>
@@ -363,35 +378,37 @@ export function WorkspaceModal({
                     />
                   )}
                 {stock.picker}
-                <label>
-                  {c.date}
-                  <input
-                    type="date"
-                    value={date}
-                    disabled={stock.checkingLink}
-                    onChange={(event) => setDate(event.target.value)}
-                    min="1970-01-01"
-                    max={localDateValue()}
-                    required
-                  />
-                  <small>{c.dateHint}</small>
-                </label>
-                <label>
-                  {c.time}
-                  <input
-                    type="time"
-                    value={time}
-                    onChange={(event) => setTime(event.target.value)}
-                    required
-                    dir="ltr"
-                  />
-                </label>
+                <div className="workspace-entry-date">
+                  <label>
+                    {c.date}
+                    <input
+                      type="date"
+                      value={date}
+                      disabled={stock.checkingLink}
+                      onChange={(event) => setDate(event.target.value)}
+                      min="1970-01-01"
+                      max={localDateValue()}
+                      required
+                    />
+                    <small>{c.dateHint}</small>
+                  </label>
+                  <label>
+                    {c.time}
+                    <input
+                      type="time"
+                      value={time}
+                      onChange={(event) => setTime(event.target.value)}
+                      required
+                      dir="ltr"
+                    />
+                  </label>
+                </div>
                 <label>
                   {c.note}
                   <textarea
                     value={note}
                     onChange={(event) => setNote(event.target.value)}
-                    rows={3}
+                    rows={2}
                     maxLength={500}
                   />
                 </label>

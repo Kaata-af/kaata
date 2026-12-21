@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
 import { Button } from "../../components/ui/button";
-import { Card } from "../../components/ui/card";
+import { AppOpening } from "../../components/AppOpening";
+import { emailAuthCopy } from "./email-auth-copy";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
 import { useI18n, type Lang } from "../../lib/i18n";
@@ -27,14 +28,11 @@ import "./EmailAuth.css";
 
 const en = {
   pitch: "Your ledger, on a bigger screen.",
-  pitchBody:
-    "See your customers, balances, and tally history together. Changes sync with Kaata on your phone.",
-  preview: "Example ledger",
-  collect: "To collect",
-  pay: "To pay",
+  pitchBody: "Check balances and record payments here. Your changes sync with Kaata on your phone.",
   language: "Language",
+  newHere: "New to Kaata?",
+  or: "or",
   heading: "Sign in to Kaata",
-  subtitle: "Open your kaatas in your browser.",
   apple: "Continue with Apple",
   email: "Sign in with email",
   recoveryProviders: "If you joined with one of these, use it to sign in.",
@@ -45,7 +43,7 @@ const en = {
   appleError: "Apple sign-in could not finish. Please try again.",
   appleStorage: "Allow this site to use browser storage, then try Apple sign-in again.",
   googleError: "Google sign-in could not load. Please try again.",
-  providerHelp: "Already use Kaata on your phone? Use the same sign-in method and account.",
+  providerHelp: "Use the same account and sign-in method you use on your phone.",
   privacy: "Privacy",
   terms: "Terms",
   session: "On a shared computer? Sign out when you’re done.",
@@ -63,12 +61,10 @@ const fa: Copy = {
   pitch: "کاتای شما، در صفحۀ بزرگ‌تر.",
   pitchBody:
     "مشتری‌ها، بیلانس‌ها و تاریخچۀ ثبت‌ها را یک‌جا ببینید. تغییرات با کاتا در تلفون‌تان همگام می‌شود.",
-  preview: "نمونۀ کاتا",
-  collect: "طلب شما",
-  pay: "قرض شما",
   language: "زبان",
+  newHere: "در کاتا تازه هستید؟",
+  or: "یا",
   heading: "ورود به کاتا",
-  subtitle: "کاتاهای خود را در مرورگر باز کنید.",
   apple: "ادامه با اپل",
   email: "ورود با ایمیل",
   recoveryProviders: "اگر با یکی از این روش‌ها حساب ساخته‌اید، با همان روش وارد شوید.",
@@ -95,12 +91,10 @@ const ps: Copy = {
   pitch: "ستاسو کاتا، پر لویه پرده.",
   pitchBody:
     "پېرودونکي، بیلانسونه او پخواني ثبتونه په یو ځای کې وګورئ. بدلونونه مو د ټیلیفون له کاتا سره همغږي کېږي.",
-  preview: "د کاتا بېلګه",
-  collect: "ستاسو طلب",
-  pay: "ستاسو پور",
   language: "ژبه",
+  newHere: "کاتا ته نوي یاست؟",
+  or: "یا",
   heading: "کاتا ته ننوتل",
-  subtitle: "خپلې کاتاګانې په براوزر کې پرانیزئ.",
   apple: "له اپل سره دوام ورکړئ",
   email: "له برېښنالیک سره ننوتل",
   recoveryProviders: "که مو له دغو لارو په یوې حساب جوړ کړی وي، په هماغې لارې ننوځئ.",
@@ -270,6 +264,15 @@ export function WorkspaceAuth({
     dismissWebAppleCallback();
   }
 
+  if (appleReturn.status === "ready") return <AppOpening />;
+
+  function openEmail(signup = false) {
+    if (pendingRef.current) return;
+    cancelPendingWebSignIn();
+    dismissWebAppleCallback();
+    navigate(webAuthPath(WEB_ROUTES.emailSignin, getWebAuthReturn(search)), { state: { signup } });
+  }
+
   const providerOptions = (
     <ProviderOptions
       lang={lang}
@@ -282,15 +285,10 @@ export function WorkspaceAuth({
       {!emailMode && (
         <Button
           type="button"
-          variant="outline"
+          variant="brand"
           className="web-auth-provider-button web-auth-email w-full rounded-full"
           disabled={busy}
-          onClick={() => {
-            if (pendingRef.current) return;
-            cancelPendingWebSignIn();
-            dismissWebAppleCallback();
-            navigate(webAuthPath(WEB_ROUTES.emailSignin, getWebAuthReturn(search)));
-          }}
+          onClick={() => openEmail()}
         >
           <svg
             viewBox="0 0 24 24"
@@ -334,12 +332,7 @@ export function WorkspaceAuth({
       </header>
       <main className="web-auth-main">
         <div className="web-auth-content">
-          <Card
-            className="web-auth-card"
-            role="region"
-            aria-labelledby="web-auth-heading"
-            aria-busy={busy}
-          >
+          <section className="web-auth-form" aria-labelledby="web-auth-heading" aria-busy={busy}>
             {emailMode ? (
               <EmailAuth
                 onSignedIn={completeSignIn}
@@ -356,8 +349,14 @@ export function WorkspaceAuth({
                 <h1 ref={heading} tabIndex={-1} id="web-auth-heading">
                   {copy.heading}
                 </h1>
-                <p className="web-auth-subtitle">{copy.subtitle}</p>
+                <p className="web-auth-subtitle">{copy.providerHelp}</p>
                 {providerOptions}
+                <p className="web-auth-signup">
+                  {copy.newHere}{" "}
+                  <button type="button" disabled={busy} onClick={() => openEmail(true)}>
+                    {emailAuthCopy[lang].noAccount}
+                  </button>
+                </p>
               </>
             )}
             {pending === "provider" && (
@@ -371,21 +370,25 @@ export function WorkspaceAuth({
                 {error}
               </p>
             )}
-            <p className="web-auth-provider-help">
-              <AuthSymbol kind="screens" />
-              {copy.providerHelp}
-            </p>
-            <details className="web-auth-account-help">
-              <summary>{copy.accountHelp}</summary>
-              <p className="mt-3">{copy.session}</p>
-              <p className="mt-2">{copy.deletionHint}</p>
-            </details>
-          </Card>
+          </section>
           {!emailMode && <MobileAppPrompt />}
         </div>
-        <AuthPreview copy={copy} lang={lang} />
       </main>
+      <aside className="web-auth-story" aria-labelledby="web-auth-pitch">
+        <div>
+          <h2 id="web-auth-pitch">{copy.pitch}</h2>
+          <p>{copy.pitchBody}</p>
+        </div>
+      </aside>
       <footer className="web-auth-footer">
+        <details className="web-auth-account-help">
+          <summary>
+            {copy.accountHelp}
+            <AuthSymbol kind="chevron" />
+          </summary>
+          <p>{copy.session}</p>
+          <p>{copy.deletionHint}</p>
+        </details>
         <nav aria-label={copy.accountHelp}>
           <Link to="/privacy" onClick={leaveSignIn} className="hover:underline">
             {copy.privacy}
@@ -396,37 +399,6 @@ export function WorkspaceAuth({
         </nav>
       </footer>
     </div>
-  );
-}
-
-function AuthPreview({ copy, lang }: { copy: Copy; lang: Lang }) {
-  const number = new Intl.NumberFormat(lang === "en" ? "en" : `${lang}-AF`);
-  const balances = [
-    ["collect", "in", 12450],
-    ["pay", "out", 3200],
-  ] as const;
-
-  return (
-    <aside className="web-auth-story" aria-labelledby="web-auth-pitch">
-      <h2 id="web-auth-pitch">{copy.pitch}</h2>
-      <p className="web-auth-story-body">{copy.pitchBody}</p>
-      <div className="web-auth-preview" aria-hidden="true">
-        <p className="web-auth-preview-title">{copy.preview}</p>
-        <div className="web-auth-preview-balances">
-          {balances.map(([direction, icon, amount]) => (
-            <div key={direction} className={`web-auth-preview-${direction}`}>
-              <span>
-                <AuthSymbol kind={icon} />
-                {copy[direction]}
-              </span>
-              <strong>
-                <bdi>{number.format(amount)}</bdi> <small>AFN</small>
-              </strong>
-            </div>
-          ))}
-        </div>
-      </div>
-    </aside>
   );
 }
 
@@ -526,6 +498,7 @@ function ProviderOptions({
           <div
             ref={googleContainer}
             className={`web-auth-google-control ${busy ? "is-busy" : ""}`}
+            hidden={googleError}
             inert={busy}
           />
           {googleError && (
@@ -533,11 +506,14 @@ function ProviderOptions({
               <p>{copy.googleError}</p>
               <Button
                 type="button"
-                variant="glass"
+                variant="outline"
                 size="sm"
                 disabled={busy}
                 className="mt-2 rounded-full"
-                onClick={() => setGoogleAttempt((value) => value + 1)}
+                onClick={() => {
+                  setGoogleError(false);
+                  setGoogleAttempt((value) => value + 1);
+                }}
               >
                 {copy.retry}
               </Button>
@@ -550,6 +526,7 @@ function ProviderOptions({
           type="button"
           onClick={() => onAppleSignIn(apple.start_url)}
           disabled={busy}
+          variant="outline"
           className="web-auth-provider-button web-auth-apple w-full rounded-full"
         >
           <svg
@@ -563,17 +540,18 @@ function ProviderOptions({
           {copy.apple}
         </Button>
       )}
+      {!recovery && (apple || providers?.google || (!providersError && !providers)) && (
+        <span className="web-auth-or">{copy.or}</span>
+      )}
       {children}
     </div>
   );
 }
 
-function AuthSymbol({ kind }: { kind: "screens" | "globe" | "in" | "out" }) {
+function AuthSymbol({ kind }: { kind: "globe" | "chevron" }) {
   const paths = {
-    screens: "M3 4h13v10H3z M7 18h5 M9 14v4 M18 8h3v13h-7v-5",
+    chevron: "m6 9 6 6 6-6",
     globe: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M3 12h18 M12 3a18 18 0 0 1 0 18 18 18 0 0 1 0-18",
-    in: "M7 5v12h12 M7 17 19 5",
-    out: "M5 7h12v12 M17 7 5 19",
   };
   return (
     <svg

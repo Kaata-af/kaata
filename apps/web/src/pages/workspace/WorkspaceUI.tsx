@@ -48,6 +48,10 @@ export function Empty({
 
 type IconName =
   | "plus"
+  | "download"
+  | "trash"
+  | "menu"
+  | "user"
   | "people"
   | "logout"
   | "refresh"
@@ -70,6 +74,15 @@ type IconName =
 export function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
     plus: <path d="M12 5v14M5 12h14" />,
+    menu: <path d="M3 6h18M3 12h18M3 18h18" />,
+    user: (
+      <>
+        <circle cx="12" cy="8" r="4" />
+        <path d="M4 21a8 7 0 0 1 16 0" />
+      </>
+    ),
+    download: <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />,
+    trash: <path d="M3 6h18M9 6V3h6v3M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7" />,
     people: (
       <>
         <circle cx="9" cy="8" r="3" />

@@ -13,6 +13,8 @@ import {
   transactionKinds,
   type Transaction,
 } from "../../lib/web-transactions";
+import { BalanceCard } from "./BalanceOverview";
+import { ReportHeading, ReportLoading, ReportSearch, ReportExport } from "./ReportControls";
 import { workspaceCopy } from "./copy";
 import { localDateValue, money } from "./model";
 import { useMediaHistory } from "./TallyMedia";
@@ -142,6 +144,8 @@ export function Transactions({
     () => transactionsInView(records.values(), currency, filters, today, lang),
     [records, currency, filters, today, lang],
   );
+  const hasActions = access.amend || access.delete;
+  const filtered = !!(filters.query || filters.kind || filters.period !== "all");
   // Itemized sales have their own permissions and files, independent of any
   // linked debt. Never look up a bill using the customer's tally ID.
   const visibleRows = view?.rows.slice(0, limit) ?? [];
@@ -184,12 +188,8 @@ export function Transactions({
 
   if (!access.visible) return null;
   return (
-    <section className="transactions" aria-labelledby="transactions-heading">
-      <div className="transactions-heading">
-        <div>
-          <h2 id="transactions-heading">{t.title}</h2>
-          <p>{t.hint}</p>
-        </div>
+    <section className="workspace-report transactions" aria-labelledby="transactions-heading">
+      <ReportHeading id="transactions-heading" title={t.title} hint={t.hint}>
         {access.create && (
           <button
             type="button"
@@ -201,7 +201,7 @@ export function Transactions({
             {t.add}
           </button>
         )}
-      </div>
+      </ReportHeading>
       {error && (
         <Notice error>
           {t.loadError}{" "}
@@ -211,18 +211,23 @@ export function Transactions({
         </Notice>
       )}
       {!permissions ? (
-        online && !error && <p role="status">{t.loading}</p>
+        online && !error && <ReportLoading label={t.loading} />
       ) : !used.size ? (
-        <div className="transaction-list">
+        <div className="report-list">
           <Empty icon="transactions" title={t.empty} body={access.create ? t.emptyBody : t.hint} />
         </div>
       ) : (
         <>
-          <div className="transaction-filters">
-            {currencies.length > 1 && (
-              <label>
-                {c.currency}
+          <div className="report-toolbar">
+            <ReportSearch
+              label={t.search}
+              value={filters.query}
+              onChange={(query) => updateFilters({ query })}
+            />
+            <div className="transaction-filters">
+              {currencies.length > 1 && (
                 <SelectField
+                  aria-label={c.currency}
                   value={currency}
                   dir="ltr"
                   onValueChange={(value) => {
@@ -231,11 +236,9 @@ export function Transactions({
                   }}
                   options={currencies.map((value) => ({ value, label: value }))}
                 />
-              </label>
-            )}
-            <label>
-              {t.period}
+              )}
               <SelectField
+                aria-label={t.period}
                 value={filters.period}
                 dir={dir}
                 onValueChange={(period) =>
@@ -252,10 +255,8 @@ export function Transactions({
                   { value: "custom", label: t.custom },
                 ]}
               />
-            </label>
-            <label>
-              {t.type}
               <SelectField
+                aria-label={t.type}
                 value={filters.kind}
                 dir={dir}
                 onValueChange={(kind) =>
@@ -266,144 +267,166 @@ export function Transactions({
                   ...transactionKinds.map((value) => ({ value, label: t[value] })),
                 ]}
               />
-            </label>
-            <label className="transaction-search">
-              {t.search}
-              <input
-                type="search"
-                dir="auto"
-                value={filters.query}
-                onChange={(event) => updateFilters({ query: event.target.value })}
-              />
-            </label>
-            {filters.period === "custom" &&
-              (["from", "to"] as const).map((key) => (
-                <label key={key}>
-                  {t[key]}
-                  <input
-                    dir="ltr"
-                    type="date"
-                    min="1900-01-01"
-                    max="9999-12-31"
-                    value={filters[key]}
-                    onChange={(event) => updateFilters({ [key]: event.target.value })}
-                  />
-                </label>
-              ))}
-            {(filters.period !== "all" || filters.kind || filters.query) && (
+            </div>
+            {filtered && (
               <button
                 type="button"
-                className="workspace-button"
+                className="workspace-icon-button"
+                aria-label={t.clear}
+                title={t.clear}
                 onClick={() => updateFilters(allTransactions)}
               >
-                {t.clear}
+                <Icon name="close" />
               </button>
+            )}
+            <ReportExport
+              label={c.export}
+              disabled={!view?.rows.length || error}
+              onClick={download}
+            />
+            {filters.period === "custom" && (
+              <div className="transaction-range">
+                {(["from", "to"] as const).map((key) => (
+                  <label key={key}>
+                    {t[key]}
+                    <input
+                      dir="ltr"
+                      type="date"
+                      min="1900-01-01"
+                      max="9999-12-31"
+                      value={filters[key]}
+                      onChange={(event) => updateFilters({ [key]: event.target.value })}
+                    />
+                  </label>
+                ))}
+              </div>
             )}
           </div>
           {!view ? (
             <Notice error>{t.invalidRange}</Notice>
           ) : (
             <>
-              <div className="transaction-totals">
-                {(["moneyIn", "moneyOut", "net"] as const).map((key) => (
-                  <div
-                    key={key}
-                    className="balance-overview-card"
-                    data-side={key === "moneyIn" ? "collect" : key === "moneyOut" ? "pay" : "net"}
-                  >
-                    <div className="balance-overview-heading">
-                      <span className="balance-overview-arrow">
-                        <Icon
-                          name={
-                            key === "moneyIn" ? "down" : key === "moneyOut" ? "up" : "transactions"
-                          }
-                        />
-                      </span>
-                      {t[key]}
-                    </div>
-                    <div className="balance-overview-value" dir="ltr">
-                      <strong>
-                        {view[key] < 0n ? "−" : ""}
-                        {money(view[key])}
-                      </strong>
-                      <span>{currency}</span>
-                    </div>
-                  </div>
-                ))}
+              <div className="balance-overview-grid">
+                <BalanceCard
+                  side="collect"
+                  label={t.moneyIn}
+                  amount={view.moneyIn}
+                  currency={currency}
+                />
+                <BalanceCard
+                  side="pay"
+                  label={t.moneyOut}
+                  amount={view.moneyOut}
+                  currency={currency}
+                />
+                <BalanceCard side="net" label={t.net} amount={view.net} currency={currency} />
               </div>
-              <div className="transaction-list">
+              <div className="report-list report-rows transaction-list">
                 {!view.rows.length ? (
-                  <Empty icon="search" title={t.noResults} body={t.tryOther} />
-                ) : (
-                  <>
-                    <div className="transaction-list-heading">
-                      <span>
-                        {view.rows.length} {c.entryCount}
-                      </span>
+                  <Empty icon="search" title={t.noResults} body={t.tryOther}>
+                    {filtered && (
                       <button
                         type="button"
                         className="workspace-button"
-                        onClick={download}
-                        disabled={error}
+                        onClick={() => updateFilters(allTransactions)}
                       >
-                        {c.export}
+                        {t.clear}
                       </button>
-                    </div>
-                    <ol>
-                      {visibleRows.map((row) => (
-                        <li key={row.id} data-incoming={incoming(row.kind)}>
-                          <div className="transaction-entry">
-                            <strong>{t[row.kind]}</strong>{" "}
-                            {row.bill && <bdi>#{billNumber(row.id, row.bill)}</bdi>}
-                            {row.category && (
-                              <bdi className="workspace-group-label">{row.category}</bdi>
-                            )}
-                            {!!row.stock?.length && (
-                              <span className="workspace-group-label">
-                                {inventoryCopy[lang].title} · {row.stock.length}
-                              </span>
-                            )}
-                            <time dateTime={row.date} dir="ltr">
-                              {row.date}
-                            </time>
-                            {row.bill && media.button(row.id)}
-                            {row.note && <p dir="auto">{row.note}</p>}
-                          </div>
-                          <bdi dir="ltr" className="transaction-value">
-                            {incoming(row.kind) ? "+" : "−"}
-                            {money(BigInt(row.amount_minor))} {row.currency}
-                          </bdi>
-                          {(access.amend || access.delete) && (
-                            <div className="transaction-actions">
-                              {access.amend && (
-                                <button
-                                  type="button"
-                                  className="workspace-button"
-                                  disabled={!writable}
-                                  onClick={() => setEditor({ action: "amend", row })}
-                                >
-                                  {c.edit}
-                                </button>
-                              )}
-                              {access.delete && (
-                                <button
-                                  type="button"
-                                  className="workspace-button"
-                                  disabled={!writable}
-                                  onClick={() => setEditor({ action: "delete", row })}
-                                >
-                                  {c.delete}
-                                </button>
-                              )}
-                            </div>
+                    )}
+                  </Empty>
+                ) : (
+                  <>
+                    <table aria-labelledby="transactions-heading">
+                      <thead>
+                        <tr>
+                          <th scope="col">{c.date}</th>
+                          <th scope="col">{t.type}</th>
+                          <th scope="col">{t.category}</th>
+                          <th scope="col">{t.notes}</th>
+                          <th scope="col" className="report-number">
+                            {c.amount}
+                          </th>
+                          {hasActions && (
+                            <th scope="col">
+                              <span className="sr-only">{t.actions}</span>
+                            </th>
                           )}
-                        </li>
-                      ))}
-                    </ol>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleRows.map((row) => {
+                          const signed = incoming(row.kind) ? "+" : "−";
+                          const amount =
+                            signed + money(BigInt(row.amount_minor)) + " " + row.currency;
+                          const label = [t[row.kind], row.date, amount].join(" · ");
+                          return (
+                            <tr key={row.id} data-incoming={incoming(row.kind)}>
+                              <td className="transaction-date">
+                                <time dateTime={row.date} dir="ltr">
+                                  {row.date}
+                                </time>
+                              </td>
+                              <td className="transaction-entry">
+                                <strong>{t[row.kind]}</strong>
+                                {row.bill && <bdi>#{billNumber(row.id, row.bill)}</bdi>}
+                                {!!row.stock?.length && (
+                                  <span className="workspace-group-label">
+                                    {inventoryCopy[lang].title} · {row.stock.length}
+                                  </span>
+                                )}
+                                {row.bill && media.button(row.id)}
+                              </td>
+                              <td className="transaction-category">
+                                {row.category && <bdi>{row.category}</bdi>}
+                              </td>
+                              <td className="transaction-note">
+                                {row.note && <bdi>{row.note}</bdi>}
+                              </td>
+                              <td className="report-number transaction-value">
+                                <bdi dir="ltr">{amount}</bdi>
+                              </td>
+                              {hasActions && (
+                                <td className="transaction-tools">
+                                  <div className="report-actions">
+                                    {access.amend && (
+                                      <button
+                                        type="button"
+                                        className="workspace-icon-button"
+                                        disabled={!writable}
+                                        title={c.edit}
+                                        aria-label={c.edit + " · " + label}
+                                        onClick={() => setEditor({ action: "amend", row })}
+                                      >
+                                        <Icon name="edit" />
+                                      </button>
+                                    )}
+                                    {access.delete && (
+                                      <button
+                                        type="button"
+                                        className="workspace-icon-button"
+                                        disabled={!writable}
+                                        title={c.delete}
+                                        aria-label={c.delete + " · " + label}
+                                        onClick={() => setEditor({ action: "delete", row })}
+                                      >
+                                        <Icon name="trash" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    <div className="transaction-count">
+                      {view.rows.length} {c.entryCount}
+                    </div>
                     {limit < view.rows.length && (
                       <button
                         type="button"
-                        className="workspace-button transactions-more"
+                        className="workspace-button report-more"
                         onClick={() => setLimit((n) => n + pageSize)}
                       >
                         {t.more}

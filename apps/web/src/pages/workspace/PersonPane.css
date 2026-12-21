@@ -1,4 +1,3 @@
-.person-overview,
 .person-details,
 .workspace-detail > .shared-tallies {
   min-width: 0;
@@ -7,14 +6,34 @@
   background: var(--workspace-card);
 }
 
-.person-overview,
 .workspace-detail > .shared-tallies {
   margin: 0;
   padding: clamp(15px, 2.2vw, 24px);
 }
 
-.workspace-back {
-  display: none;
+.person-overview {
+  min-width: 0;
+  padding-block-end: 8px;
+}
+.person-overview .workspace-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  margin-block: -3px 14px;
+  color: var(--workspace-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.workspace-back:hover {
+  color: var(--workspace-ink);
+}
+.workspace-back svg {
+  width: 16px;
+  height: 16px;
+}
+.workspace[dir="rtl"] .workspace-back svg {
+  transform: scaleX(-1);
 }
 
 .person-overview-header {
@@ -29,9 +48,9 @@
 }
 
 .person-overview-header h2 {
-  font-size: clamp(20px, 2vw, 25px);
+  font-size: 1.375rem;
   line-height: 1.25;
-  font-weight: 650;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -78,13 +97,13 @@
 
 .person-balance.collect {
   color: #0a5a46;
-  background: #f0f0f0;
-  border-color: #dedede;
+  background: #f2faf6;
+  border-color: #d6ebe1;
 }
 
 .person-balance.pay {
   color: #7e1b30;
-  background: #f9eef0;
+  background: #fff6f7;
   border-color: #efdee2;
 }
 
@@ -106,7 +125,7 @@
   width: fit-content;
   max-width: 100%;
   overflow-wrap: anywhere;
-  font-size: clamp(20px, 2vw, 27px);
+  font-size: 1.5rem;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
@@ -130,8 +149,8 @@
 
 .person-entry-actions .workspace-button {
   min-height: 44px;
-  font-size: 13px !important;
-  font-weight: 650 !important;
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 .person-share-actions {
@@ -143,6 +162,12 @@
 
 .person-overview > .person-share-actions:not(:empty) {
   margin-block-start: 12px;
+}
+.person-share-actions > .balance-check {
+  margin: 0;
+}
+.person-share-actions > .balance-check:has(.balance-check-body) {
+  width: 100%;
 }
 
 .person-details > summary {
@@ -198,24 +223,11 @@
 }
 
 @media (max-width: 940px) {
-  .workspace-back {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    min-height: 34px;
-    padding-inline-end: 9px;
-    margin-block: -5px 8px;
-    color: var(--workspace-muted);
-    font-weight: 550 !important;
-    font-size: 12px !important;
+  .person-overview .workspace-back {
+    margin-block: 0 10px;
+    min-height: 40px;
   }
-
-  .workspace-back svg {
-    width: 15px;
-    height: 15px;
-  }
-
-  .workspace[dir="rtl"] .workspace-back svg {
-    transform: scaleX(-1);
+  .person-overview {
+    padding-top: 0;
   }
 }

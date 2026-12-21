@@ -32,9 +32,9 @@ function withPending(purpose: "signup" | "reset", check: (storage: Map<string, s
   }
 }
 
-function renderEmailAuth(providerPending = false) {
+function renderEmailAuth(providerPending = false, signup = false) {
   return renderToStaticMarkup(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[{ pathname: "/app/sign-in/email", state: { signup } }]}>
       <I18nProvider>
         <EmailAuth
           onSignedIn={() => {}}
@@ -47,6 +47,13 @@ function renderEmailAuth(providerPending = false) {
     </MemoryRouter>,
   );
 }
+
+test("the create account shortcut respects an email verification already in progress", () => {
+  assert.match(renderEmailAuth(), /Sign in with email/);
+  assert.match(renderEmailAuth(false, true), /Create a Kaata account/);
+  withPending("signup", () => assert.match(renderEmailAuth(false, true), /Check your email/));
+  withPending("reset", () => assert.match(renderEmailAuth(false, true), /Choose a new password/));
+});
 
 test("resumed password reset puts provider sign-in before the form and keeps its generic response", () => {
   withPending("reset", () => {

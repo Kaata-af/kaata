@@ -177,7 +177,7 @@ test("workspace documents have private headers and Google permissions do not exp
   const publicRoutes = config.slice(publicStart, publicEnd);
   assert.match(workspace, /@workspace \{\s+path \/app \/app\/\*\s+not host admin\.kaata\.af\s+\}/);
   assert.match(workspace, /handle @workspace \{/);
-  assert.match(workspace, /try_files \{path\} \/index\.html/);
+  assert.match(workspace, /try_files \{path\} \/_workspace\.html/);
   assert.match(workspace, /Cache-Control "no-store"/);
   assert.match(workspace, /X-Robots-Tag "noindex, nofollow"/);
   assert.match(workspace, /Referrer-Policy "no-referrer"/);

@@ -1,24 +1,14 @@
-.web-profile-card {
-  margin-bottom: 20px;
-  padding: 22px;
-  border-color: #dedede;
-  border-radius: 16px;
-  background: #fafafa;
-  backdrop-filter: blur(18px);
-}
 .web-profile-setup {
   min-height: 100dvh;
   color: #262626;
-  background: #fafafa;
+  background: #fff;
 }
 .web-profile-setup-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  max-width: 1216px;
-  margin-inline: auto;
-  padding: 28px;
+  padding: 28px clamp(24px, 3.5vw, 64px);
 }
 .web-profile-setup-brand,
 .web-profile-setup-tools {
@@ -28,47 +18,33 @@
 }
 .web-profile-setup-brand > span:last-child {
   font-size: 26px;
-  font-weight: 750;
-  letter-spacing: -1.4px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
 }
 .web-profile-setup-tools [data-slot="select-trigger"] {
   width: 108px;
-  background: #ffffff85;
-  backdrop-filter: blur(14px);
+  box-shadow: none;
 }
 .web-profile-setup-main {
-  width: min(100%, 620px);
+  width: min(100%, 494px);
   margin-inline: auto;
   padding: clamp(28px, 7vh, 80px) 24px 64px;
 }
-.web-profile-setup-intro {
-  margin-bottom: 30px;
+.web-profile-heading h1 {
+  font-size: 1.875rem;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.3;
 }
-.web-profile-setup-eyebrow {
-  margin-bottom: 12px;
-  color: #646464;
-  font-size: 12px;
-  font-weight: 600;
-}
-.web-profile-setup-intro h1 {
-  font-size: clamp(28px, 4vw, 38px);
-  font-weight: 650;
-  line-height: 1.35;
-  letter-spacing: -0.8px;
-}
-.web-profile-setup-intro > p:last-child {
-  margin-top: 14px;
-  font-size: 14px;
-  line-height: 1.9;
-  color: #646464;
+.web-profile-setup:dir(rtl) :is(h1, .web-profile-setup-brand > span) {
+  letter-spacing: normal;
 }
 .web-profile-setup-card {
-  margin-bottom: 20px;
-  padding: 28px;
-  border-color: #ffffffed;
-  box-shadow:
-    0 20px 70px -36px #2626264d,
-    inset 0 1px 0 #fff;
+  margin-bottom: 22px;
+}
+.web-profile-setup-card .web-profile-intro {
+  font-size: 0.9rem;
+  line-height: 1.6;
 }
 .web-profile-setup-note {
   font-size: 12px;
@@ -82,6 +58,7 @@
 .web-profile-setup-card .web-profile-actions > button {
   width: 100%;
   min-height: 44px;
+  border-radius: 9px;
 }
 .web-profile-heading {
   display: flex;
@@ -117,17 +94,19 @@
 .web-profile-fields label {
   display: block;
   margin-bottom: 8px;
-  font-size: 12px;
+  font-size: 14px;
+  font-weight: 500;
   color: #262626;
 }
 .web-profile-fields input {
-  min-height: 42px;
+  min-height: 44px;
+  font-size: 16px;
   background: #fff;
   border-radius: 10px;
 }
 .web-profile-hint {
   margin-top: 8px;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.8;
   color: #646464;
 }
@@ -233,9 +212,6 @@
   }
   .web-profile-setup-main {
     padding: 28px 16px 48px;
-  }
-  .web-profile-card {
-    padding: 18px;
   }
   .web-profile-fields {
     grid-template-columns: minmax(0, 1fr);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../../components/Toast";
+import { AppOpening } from "../../components/AppOpening";
 import { useI18n } from "../../lib/i18n";
 import { createWebLive, type WebLiveState } from "../../lib/web-live";
 import { createWebRefresh } from "../../lib/web-refresh";
@@ -118,6 +119,15 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
   const paneFocus = useRef<"person" | "people" | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [showRefresh, setShowRefresh] = useState(false);
+  useEffect(() => {
+    if (!refreshing) {
+      setShowRefresh(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowRefresh(true), 700);
+    return () => window.clearTimeout(timer);
+  }, [refreshing]);
   const [error, setError] = useState(false);
   const [errorCode, setErrorCode] = useState("");
   const [online, setOnline] = useState(navigator.onLine);
@@ -393,6 +403,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     [ledger, balances, query, filter, lang, archivedPeople, group, sort, hideTotals],
   );
   const removedPeopleCount = ledger?.people.filter((row) => row.archived_at != null).length ?? 0;
+  const hasPeople = !!ledger && ledger.people.length > removedPeopleCount;
   const person = ledger?.people.find((row) => row.relationship_id === personID) ?? null;
   const canWrite =
     !!ledger &&
@@ -469,7 +480,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
 
   function selectPerson(id: string, trigger: HTMLButtonElement) {
     personTrigger.current = trigger;
-    if (window.matchMedia("(max-width: 940px)").matches) paneFocus.current = "person";
+    paneFocus.current = "person";
     setPersonID(id);
   }
 
@@ -525,10 +536,21 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  // A later book switch, retry or live catch-up must leave the shell in place.
+  const opened = useRef(false);
+  const opening = loading && !ledger && !error && online && !pending;
+  useLayoutEffect(() => {
+    if (!opening) opened.current = true;
+  }, [opening]);
+  if (opening && !opened.current) return <AppOpening />;
+
   const workspace = (
     <div className="workspace" dir={lang === "en" ? "ltr" : "rtl"}>
       <WorkspaceSidebar
-        onLedger={() => setSection("ledger")}
+        onLedger={() => {
+          setSection("ledger");
+          if (showLedger) setPersonID(null);
+        }}
         dashboard={
           fullBook ? { active: showDashboard, onOpen: () => setSection("dashboard") } : undefined
         }
@@ -571,6 +593,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
             onClick={() => setProfileOpen(true)}
             disabled={!!modal || currencySettings}
           >
+            <Icon name="user" />
             {webProfileCopy[lang].title}
           </button>
         }
@@ -614,10 +637,13 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
       <main
         className={`workspace-main ${person && showLedger ? "showing-person" : ""}`}
         id="workspace-main"
+        tabIndex={-1}
       >
         <header className="workspace-header">
           <div>
-            <h1 dir="auto">{ledger?.name || selectedVault?.name || c.kaatas}</h1>
+            <h1>
+              <bdi dir="auto">{ledger?.name || selectedVault?.name || c.kaatas}</bdi>
+            </h1>
             <span
               className={`workspace-status ${!online || error ? "is-offline" : liveState !== "live" ? "is-waiting" : ""}`}
               role="status"
@@ -625,7 +651,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               <i />
               {!online
                 ? c.offline.split(".")[0]
-                : refreshing
+                : showRefresh && refreshing
                   ? c.refreshing
                   : error
                     ? c.loadError.split(".")[0]
@@ -643,23 +669,25 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               className="workspace-button"
               type="button"
               aria-label={c.refresh}
+              title={c.refresh}
+              aria-busy={showRefresh && refreshing}
               disabled={refreshing || !online}
               onClick={() => {
                 refreshWebProDisplays();
                 if (vaultID) {
+                  setShowRefresh(true);
                   void loadVaults(undefined, true);
                   void refresh(vaultID);
                 } else void loadVaults();
               }}
             >
               <Icon name="refresh" />
-              <span>{c.refresh}</span>
             </button>
-            {ledger && showLedger && (!limited || allowNewPerson) && (
+            {showLedger && hasPeople && allowNewPerson && !archivedPeople && (
               <button
                 type="button"
                 className="workspace-button primary"
-                disabled={!canWrite || !allowNewPerson || archivedPeople}
+                disabled={!canWrite}
                 onClick={() => setModal({ kind: "person" })}
               >
                 <Icon name="plus" />
@@ -761,10 +789,11 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
           />
         ) : (
           <>
-            {summary && <BalanceOverview totals={summary} copy={c} />}
+            {summary && hasPeople && <BalanceOverview totals={summary} copy={c} />}
             <div className={`workspace-ledger ${person ? "has-selection" : ""}`}>
               <PeoplePane
                 people={people}
+                showActivity={!limited}
                 hideTotals={hideTotals}
                 balances={balances}
                 defaultCurrency={defaultCurrency}
@@ -775,9 +804,8 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                 sort={sort}
                 archived={archivedPeople}
                 archivedCount={removedPeopleCount}
-                hasPeople={ledger.people.some(
-                  (row) => (row.archived_at != null) === archivedPeople,
-                )}
+                hasPeople={archivedPeople ? removedPeopleCount > 0 : hasPeople}
+                onAdd={canWrite && allowNewPerson ? () => setModal({ kind: "person" }) : undefined}
                 selectedId={personID}
                 canManageGroups={canManageGroups}
                 onQueryChange={setQuery}
@@ -792,7 +820,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                 }}
                 onSelect={selectPerson}
               />
-              {person ? (
+              {person && (
                 <PersonPane
                   key={`${session.install_id}:${ledger.vault_id}:${person.relationship_id}`}
                   ledger={ledger}
@@ -839,10 +867,6 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
                       setArchivedPeople(false);
                   }}
                 />
-              ) : (
-                <div className="workspace-detail workspace-detail-empty">
-                  <Empty icon="book" title={c.selectPerson} body={c.selectPersonText} />
-                </div>
               )}
             </div>
             {!limited && !ledger.people.length && (
@@ -1076,7 +1100,7 @@ export default function LedgerWorkspace({ session }: { session: WebSession }) {
               await refresh(vaultID);
               if (result.personID && activeVault.current === vaultID) {
                 personTrigger.current = null;
-                if (window.matchMedia("(max-width: 940px)").matches) paneFocus.current = "person";
+                paneFocus.current = "person";
                 setPersonID(result.personID);
               }
             }
@@ -1108,7 +1132,7 @@ function SignOutDialog({
   onConfirm: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     element?.showModal();
     return () => element?.close();

@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useId,
   useRef,
   useState,
@@ -10,8 +11,8 @@ import {
   type ReactNode,
 } from "react";
 import { BrandLogo } from "../../components/BrandLogo";
+import { AppOpening } from "../../components/AppOpening";
 import { Button } from "../../components/ui/button";
-import { Card } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
@@ -74,7 +75,7 @@ export function WebProfileGate({
 
 function ProfileAdmission({ children }: { children: ReactNode }) {
   const { admitted, profile, loading, failed, flow } = useProfileFlow();
-  const { lang, setLang } = useI18n();
+  const { lang, setLang, t } = useI18n();
   const c = webProfileCopy[lang];
   const toast = useToast();
   const [online, setOnline] = useState(() => navigator.onLine);
@@ -90,16 +91,7 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
     };
   }, []);
   if (admitted) return children;
-  if (!profile && loading && online) {
-    return (
-      <div
-        className="flex min-h-dvh items-center justify-center bg-neutral-50 text-sm text-neutral-500"
-        role="status"
-      >
-        {c.loading}
-      </div>
-    );
-  }
+  if (!profile && loading && online) return <AppOpening />;
   async function save(values: { name: string; phone: string }) {
     setSaving(true);
     try {
@@ -114,7 +106,7 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
       <header className="web-profile-setup-header">
         <div className="web-profile-setup-brand">
           <BrandLogo className="h-9 w-9" />
-          <span>{lang === "en" ? "kaata." : "کاتا."}</span>
+          <span>{t("brand.wordmark")}</span>
         </div>
         <div className="web-profile-setup-tools">
           <SelectField
@@ -148,20 +140,13 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main className="web-profile-setup-main">
-        {profile && (
-          <div className="web-profile-setup-intro">
-            <p className="web-profile-setup-eyebrow">{c.web}</p>
-            <h1>{c.welcome}</h1>
-            <p>{c.setupBody}</p>
-          </div>
-        )}
-        <Card className="web-profile-card web-profile-setup-card">
+        <div className="web-profile-setup-card">
           {profile ? (
             <ProfileForm profile={profile} online={online} onSave={save} setup />
           ) : (
             <ProfileLoad loading={loading} failed={failed} online={online} onRetry={flow.load} />
           )}
-        </Card>
+        </div>
         {profile && <p className="web-profile-setup-note">{c.existingDetails}</p>}
       </main>
     </div>
@@ -270,7 +255,7 @@ function ProfileDialog({
   const { lang } = useI18n();
   const c = webProfileCopy[lang];
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => (dialog.current ? openWebRouteDialog(dialog.current) : undefined), []);
+  useLayoutEffect(() => (dialog.current ? openWebRouteDialog(dialog.current) : undefined), []);
   return (
     <dialog
       ref={dialog}
@@ -358,7 +343,7 @@ function ProfileForm({
       aria-labelledby={`${id}-heading`}
     >
       <div className="web-profile-heading">
-        <h2 id={`${id}-heading`}>{onClose ? c.title : c.setup}</h2>
+        {setup ? <h1 id={`${id}-heading`}>{c.setup}</h1> : <h2 id={`${id}-heading`}>{c.title}</h2>}
         {onClose && (
           <Button
             type="button"
@@ -372,7 +357,7 @@ function ProfileForm({
           </Button>
         )}
       </div>
-      <p className="web-profile-intro">{c.body}</p>
+      <p className="web-profile-intro">{setup ? c.setupBody : c.body}</p>
       <div className="web-profile-fields">
         <div>
           <label htmlFor={`${id}-name`}>{c.name}</label>

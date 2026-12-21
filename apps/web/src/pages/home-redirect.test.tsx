@@ -79,6 +79,10 @@ function fixture(raw: string | null) {
   const block = ({ children }: { children?: React.ReactNode }) =>
     React.createElement("div", null, children);
   const home = evaluateModule("./Home.tsx", browser, {
+    "../components/AppOpening": evaluateModule("../components/AppOpening.tsx", browser, {
+      "../lib/i18n": { useI18n: () => ({ lang: "en" }) },
+      "./BrandLogo": { BrandLogo: block },
+    }),
     react: {
       ...React,
       useRef: () => redirected,

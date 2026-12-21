@@ -78,6 +78,37 @@ html {
   scroll-behavior: smooth;
 }
 
+.app-opening {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: white;
+}
+
+/* Anchor the animation to the persistent root. Swapping one loading boundary
+   for another doesn't restart the delay or reset the bar. */
+#root:has(.app-opening)::after {
+  content: "";
+  position: fixed;
+  top: calc(50% + 40px);
+  left: calc(50% - 36px);
+  width: 72px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(#404040 0 0) left / 36% 100% no-repeat #e5e5e5;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #root:has(.app-opening)::after {
+    animation: opening-progress 950ms ease-in-out 250ms infinite alternate;
+  }
+  @keyframes opening-progress {
+    to {
+      background-position: right;
+    }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

@@ -4,6 +4,7 @@ import { useToast } from "../../components/Toast";
 import { formatQuantity, type InventoryRecord, type Product } from "../../lib/mobile-domain";
 import type { WebLedger } from "../../lib/web-ledger";
 import { limitedWebBook } from "../../lib/web-visibility";
+import { ReportHeading, ReportLoading, ReportSearch, ReportExport } from "./ReportControls";
 import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
@@ -81,18 +82,20 @@ export function Inventory({
   }
   if (!allowed || !inventory.access.read) return null;
   return (
-    <section className="inventory" aria-labelledby="inventory-heading">
-      <header className="inventory-heading">
-        <div>
-          <h2 id="inventory-heading">{t.title}</h2>
-          <p>
-            {inventory.manageRequiresGold
-              ? t.goldReadOnly
-              : inventory.canManage
-                ? t.hint
-                : t.readOnly}
-          </p>
-        </div>
+    <section className="workspace-report inventory" aria-labelledby="inventory-heading">
+      <ReportHeading
+        id="inventory-heading"
+        title={t.title}
+        hint={
+          inventory.manageRequiresGold
+            ? t.goldReadOnly
+            : inventory.canManage
+              ? t.hint
+              : inventory.view || inventory.failed
+                ? t.readOnly
+                : undefined
+        }
+      >
         {inventory.canManage && (
           <button
             type="button"
@@ -104,7 +107,7 @@ export function Inventory({
             {t.add}
           </button>
         )}
-      </header>
+      </ReportHeading>
       {inventory.failed && (
         <Notice error>
           {inventory.accessDenied ? t.accessDenied : t.error}{" "}
@@ -114,145 +117,165 @@ export function Inventory({
         </Notice>
       )}
       {!inventory.view ? (
-        online && !inventory.failed && <p role="status">{t.loading}</p>
+        online && !inventory.failed && <ReportLoading label={t.loading} />
       ) : !products.length ? (
-        <Empty title={t.empty} body={canManage ? t.emptyHint : t.readOnly} icon="inventory">
-          {inventory.manageRequiresGold && <GoldLink />}
-        </Empty>
+        <div className="report-list">
+          <Empty title={t.empty} body={canManage ? t.emptyHint : t.readOnly} icon="inventory">
+            {inventory.manageRequiresGold && <GoldLink />}
+          </Empty>
+        </div>
       ) : (
         <>
-          <div className="inventory-summary" role="group" aria-label={t.title}>
-            {(["active", "low", "out", "archived"] as const).map((key) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={filter === key}
-                data-filter={key}
-                onClick={() => {
-                  setFilter(key);
-                  setLimit(50);
-                }}
-              >
-                <span>{t[key]}</span>
-                <strong>{filterStock(products, "", key).length}</strong>
-              </button>
-            ))}
-          </div>
-          <div className="inventory-heading">
-            <input
-              aria-label={t.search}
-              className="inventory-search"
-              type="search"
-              dir="auto"
-              placeholder={t.search}
+          <div className="report-toolbar">
+            <ReportSearch
+              label={t.search}
               value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
+              onChange={(value) => {
+                setQuery(value);
                 setLimit(50);
               }}
             />
-            <button
-              type="button"
+            <div className="report-segments inventory-summary" role="group" aria-label={t.title}>
+              {(["active", "low", "out", "archived"] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={filter === key}
+                  data-filter={key}
+                  onClick={() => {
+                    setFilter(key);
+                    setLimit(50);
+                  }}
+                >
+                  <span>{t[key]}</span>
+                  <strong>{filterStock(products, "", key).length}</strong>
+                </button>
+              ))}
+            </div>
+
+            <ReportExport
               onClick={download}
-              className="workspace-button"
               disabled={!visible.length || inventory.failed}
-            >
-              {c.export}
-            </button>
+              label={c.export}
+            />
           </div>
-          {!visible.length ? (
-            <Empty title={t.noResults} body="" icon="search">
-              <button
-                type="button"
-                className="workspace-button"
-                onClick={() => {
-                  setQuery("");
-                  setFilter("active");
-                }}
-              >
-                {transactions.clear}
-              </button>
-            </Empty>
-          ) : (
-            <ul className="inventory-list">
-              {displayed.map((p) => {
-                const state = stockState(p);
-                return (
-                  <li key={p.id}>
-                    <div className="inventory-item">
-                      {inventory.session && (
-                        <ProductPhoto
-                          thumbnail
-                          vaultID={ledger.vault_id}
-                          session={inventory.session}
-                          item={photos.rows?.get(p.id)?.items[0]}
-                        />
-                      )}
-                      <div className="inventory-identity">
-                        <strong dir="auto">{p.name}</strong>
-                        <span>
-                          {p.sku && <bdi>{p.sku}</bdi>} {p.category && <bdi>{p.category}</bdi>}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="inventory-balance" data-state={state}>
-                      <strong>
-                        <bdi dir="ltr">{formatQuantity(p.on_hand_milli)}</bdi> <bdi>{p.unit}</bdi>
-                      </strong>
-                      <span>{t[state]}</span>
-                    </div>
-                    <div className="inventory-prices">
-                      <span>
-                        {t.price}{" "}
-                        <bdi dir="ltr">
-                          {money(BigInt(p.price_minor))} {p.currency}
-                        </bdi>
-                      </span>
-                      <span>
-                        {t.cost}{" "}
-                        <bdi dir="ltr">
-                          {money(BigInt(p.cost_minor))} {p.currency}
-                        </bdi>
-                      </span>
-                    </div>
-                    <div className="inventory-actions">
-                      <button
-                        type="button"
-                        className="workspace-button"
-                        onClick={() => open("history", p)}
-                      >
-                        {t.history}
-                      </button>
-                      {inventory.canManage && !p.archived && (
-                        <button
-                          type="button"
-                          className="workspace-button"
-                          disabled={!canManage}
-                          onClick={() => open("adjust", p)}
-                        >
-                          {t.adjust}
-                        </button>
-                      )}
-                      {inventory.canManage && (
-                        <button
-                          type="button"
-                          className="workspace-icon-button"
-                          aria-label={c.edit + " · " + p.name}
-                          disabled={!canManage}
-                          onClick={() => open("edit", p)}
-                        >
-                          <Icon name="edit" />
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          <div className="report-list report-rows inventory-list">
+            {!visible.length ? (
+              <Empty title={t.noResults} body="" icon="search">
+                <button
+                  type="button"
+                  className="workspace-button"
+                  onClick={() => {
+                    setQuery("");
+                    setFilter("active");
+                  }}
+                >
+                  {transactions.clear}
+                </button>
+              </Empty>
+            ) : (
+              <table aria-labelledby="inventory-heading">
+                <thead>
+                  <tr>
+                    <th scope="col">{t.product}</th>
+                    <th scope="col">{t.balance}</th>
+                    <th scope="col" className="report-number">
+                      {t.price}
+                    </th>
+                    <th scope="col" className="report-number">
+                      {t.cost}
+                    </th>
+                    <th scope="col">
+                      <span className="sr-only">{transactions.actions}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {displayed.map((p) => {
+                    const state = stockState(p);
+                    return (
+                      <tr key={p.id}>
+                        <td className="inventory-name">
+                          <div className="inventory-item">
+                            {inventory.session && (
+                              <ProductPhoto
+                                thumbnail
+                                vaultID={ledger.vault_id}
+                                session={inventory.session}
+                                item={photos.rows?.get(p.id)?.items[0]}
+                              />
+                            )}
+                            <div className="inventory-identity">
+                              <strong dir="auto">{p.name}</strong>
+                              <span>
+                                {p.sku && <bdi>{p.sku}</bdi>}
+                                {p.sku && p.category ? " · " : ""}
+                                {p.category && <bdi>{p.category}</bdi>}
+                              </span>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="inventory-balance" data-state={state}>
+                          <strong>
+                            <bdi dir="ltr">{formatQuantity(p.on_hand_milli)}</bdi>{" "}
+                            <bdi>{p.unit}</bdi>
+                          </strong>
+                          <span>{t[state]}</span>
+                        </td>
+                        {(["price", "cost"] as const).map((key) => (
+                          <td key={key} className={`report-number inventory-${key}`}>
+                            <span>{t[key]}</span>
+                            <bdi dir="ltr">
+                              {money(BigInt(key === "price" ? p.price_minor : p.cost_minor))}{" "}
+                              {p.currency}
+                            </bdi>
+                          </td>
+                        ))}
+                        <td className="inventory-tools">
+                          <div className="report-actions">
+                            <button
+                              type="button"
+                              className="inventory-history-link"
+                              aria-label={t.history + " · " + p.name}
+                              onClick={() => open("history", p)}
+                            >
+                              {t.history}
+                            </button>
+                            {inventory.canManage && !p.archived && (
+                              <button
+                                type="button"
+                                className="workspace-button"
+                                disabled={!canManage}
+                                aria-label={t.adjust + " · " + p.name}
+                                onClick={() => open("adjust", p)}
+                              >
+                                {t.adjust}
+                              </button>
+                            )}
+                            {inventory.canManage && (
+                              <button
+                                type="button"
+                                className="workspace-icon-button"
+                                aria-label={c.edit + " · " + p.name}
+                                title={c.edit}
+                                disabled={!canManage}
+                                onClick={() => open("edit", p)}
+                              >
+                                <Icon name="edit" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
           {visible.length > limit && (
             <button
-              className="workspace-button inventory-more"
+              className="workspace-button report-more"
               type="button"
               onClick={() => setLimit((n) => n + 50)}
             >

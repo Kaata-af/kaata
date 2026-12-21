@@ -61,9 +61,13 @@ const copy = {
 };
 
 const action =
-  "mt-7 flex min-h-14 w-full items-center justify-center rounded-2xl bg-black px-4 py-3 font-semibold text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4";
+  "mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-[9px] bg-neutral-900 px-4 py-3 text-sm font-medium text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4";
 const webSubscription = "https://kaata.af" + WEB_ROUTES.subscription;
-const secondaryAction = "block py-2 underline";
+const secondaryAction =
+  "block py-3 text-sm font-medium text-neutral-700 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
+const summary =
+  "mt-6 flex min-h-20 items-center justify-between gap-3 border-y border-neutral-200 py-4 text-start font-medium";
+const description = "mt-5 text-sm leading-6 text-neutral-600";
 
 export function CheckoutRecovery({
   lang,
@@ -101,11 +105,13 @@ export function VerifiedCheckout({ payment, checkout }: { payment: Handoff; chec
   });
   return (
     <>
-      <p className="mt-5 flex items-center justify-between gap-3 rounded-xl bg-neutral-50 p-4 font-semibold">
+      <p className={summary}>
         <span>{c[checkout.period]}</span>
-        <bdi dir="ltr">{amount} AFN</bdi>
+        <bdi className="text-xl font-semibold tabular-nums" dir="ltr">
+          {amount} AFN
+        </bdi>
       </p>
-      <p className="mt-3 leading-7 text-neutral-600">{c.review}</p>
+      <p className={description}>{c.review}</p>
       <a
         className={action}
         href={checkout.url}
@@ -113,6 +119,19 @@ export function VerifiedCheckout({ payment, checkout }: { payment: Handoff; chec
         onClick={() => rememberCheckout(window, payment.order, payment.lang)}
       >
         {c.proceed}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 20 20"
+          width="16"
+          height="16"
+          fill="none"
+          className="shrink-0"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeWidth="1.5"
+        >
+          <path d="M5 15 15 5M6 5h9v9" />
+        </svg>
       </a>
     </>
   );
@@ -143,14 +162,24 @@ function ReviewOrder({ payment }: { payment: Handoff }) {
 
   if (result === "loading")
     return (
-      <p className="mt-5 text-neutral-600" role="status">
-        {c.loading}
-      </p>
+      <>
+        <div className={summary} aria-hidden="true">
+          <span className="h-5 w-1/4 rounded bg-neutral-100" />
+          <span className="h-6 w-1/3 rounded bg-neutral-100" />
+        </div>
+        <p className={description}>{c.review}</p>
+        <p
+          className="mt-6 flex min-h-12 items-center justify-center rounded-[9px] bg-neutral-100 px-4 py-3 text-sm text-neutral-700"
+          role="status"
+        >
+          {c.loading}
+        </p>
+      </>
     );
   if (result === "failed")
     return (
       <>
-        <p className="mt-3 leading-7 text-neutral-600" role="alert">
+        <p className={description} role="alert">
           {c.failed}
         </p>
         <CheckoutRecovery
@@ -168,17 +197,17 @@ function ReviewOrder({ payment }: { payment: Handoff }) {
 export function MobileHesabPay({ payment }: { payment: MobilePayment }) {
   const c = copy[payment.lang];
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-neutral-50 px-5 py-10 text-center">
-      <section className="w-full max-w-sm rounded-3xl border border-neutral-200 bg-white p-7 shadow-sm">
-        <BrandLogo className="h-12 w-12" />
-        <h1 className="mt-5 text-2xl font-bold">{c[payment.page]}</h1>
+    <main className="min-h-dvh bg-white px-6 pb-10 pt-[18dvh] text-center text-neutral-900">
+      <section className="mx-auto w-full max-w-sm">
+        <BrandLogo className="h-11 w-11" />
+        <h1 className="mt-5 text-balance text-2xl font-semibold ltr:tracking-tight">
+          {c[payment.page]}
+        </h1>
         {payment.page === "checkout" ? (
           <ReviewOrder payment={payment} />
         ) : (
           <>
-            <p className="mt-3 leading-7 text-neutral-600">
-              {payment.page === "return" ? c.status : c.retry}
-            </p>
+            <p className={description}>{payment.page === "return" ? c.status : c.retry}</p>
             {payment.page === "invalid" ? (
               <CheckoutRecovery lang={payment.lang} />
             ) : (

@@ -41,14 +41,14 @@
 	# client ID is configured. Keep that capability scoped to /app documents;
 	# links into the workspace must make a full document navigation to receive it.
 	# A dedicated handle keeps these headers in force after try_files rewrites
-	# nested client-side routes to index.html.
+	# nested client-side routes to the prerendered app opening screen.
 	@workspace {
 		path /app /app/*
 		not host admin.kaata.af
 	}
 	handle @workspace {
 		root * /srv
-		try_files {path} /index.html
+		try_files {path} /_workspace.html
 		file_server
 		header {
 			Cache-Control "no-store"

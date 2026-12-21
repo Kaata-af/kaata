@@ -29,11 +29,12 @@ export function BalanceOverview({
           currency={primary.currency}
           side="pay"
         />
+        <NetBalance total={primary} copy={copy} />
       </div>
-      <NetBalance total={primary} copy={copy} />
       {others.length > 0 && (
         <details className="balance-overview-currencies">
           <summary>
+            <Icon name="chevron" />
             {copy.moreCurrencies} <span>({others.length})</span>
           </summary>
           <div
@@ -102,7 +103,7 @@ function NetBalance({
   );
 }
 
-function BalanceCard({
+export function BalanceCard({
   label,
   amount,
   currency,
@@ -111,18 +112,22 @@ function BalanceCard({
   label: string;
   amount: bigint;
   currency: string;
-  side: "collect" | "pay";
+  side: "collect" | "pay" | "net";
 }) {
   return (
     <div className="balance-overview-card" data-side={side}>
       <div className="balance-overview-heading">
         <span className="balance-overview-arrow" aria-hidden="true">
-          <Icon name={side === "collect" ? "down" : "up"} />
+          <Icon name={side === "net" ? "transactions" : side === "collect" ? "down" : "up"} />
         </span>
         <span>{label}</span>
       </div>
       <div className="balance-overview-value" dir="ltr">
-        <strong>{money(amount)}</strong> <span>{metalUnitLabel(currency)}</span>
+        <strong>
+          {side === "net" && amount < 0n ? "−" : ""}
+          {money(amount)}
+        </strong>{" "}
+        <span>{metalUnitLabel(currency)}</span>
       </div>
     </div>
   );

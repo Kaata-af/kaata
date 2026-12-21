@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { ToastProvider } from "./components/Toast";
+import { AppOpening } from "./components/AppOpening";
 import { fireVisitOnce } from "./lib/analytics";
 import { dismissWebAppleCallback } from "./lib/web-apple";
 import { cancelPendingWebSignIn, getWebSession } from "./lib/web-auth";
@@ -61,13 +62,7 @@ export function App() {
           <Route
             path="/app/*"
             element={
-              <Suspense
-                fallback={
-                  <div className="p-8 text-sm text-neutral-500" role="status">
-                    Kaata…
-                  </div>
-                }
-              >
+              <Suspense fallback={<AppOpening />}>
                 <WorkspaceRoutes />
               </Suspense>
             }

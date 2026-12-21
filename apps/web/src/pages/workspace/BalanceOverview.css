@@ -1,158 +1,142 @@
 .balance-overview {
+  margin-block-end: 26px;
   min-width: 0;
-  margin-block-end: 22px;
 }
 
 .balance-overview-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border: 1px solid var(--workspace-line);
+  border-radius: var(--workspace-pane-radius);
+  overflow: hidden;
+  background: white;
 }
 
-.balance-overview-card {
-  --balance-ink: #0a5a46;
-  --balance-chip: #ecf6f0;
-  --balance-line: #d2e5d9;
-  --balance-glow: #cceadb;
-  --balance-base: #f7fbf9;
-  min-width: 0;
+.balance-overview-card,
+.balance-overview-grid > .balance-overview-net {
   display: grid;
   align-content: center;
   gap: 10px;
-  min-height: 112px;
-  padding: 14px 19px;
-  border: 1px solid var(--balance-line);
-  border-radius: 16px;
-  background: radial-gradient(ellipse at 18% 104%, var(--balance-glow), transparent 70%),
-    linear-gradient(145deg, #fff 25%, var(--balance-base));
-  box-shadow:
-    inset 0 1px 0 #fff,
-    0 6px 25px -18px var(--balance-line);
-  color: var(--balance-ink);
+  min-width: 0;
+  padding: 20px 24px;
 }
-
+.balance-overview-grid > * + * {
+  border-inline-start: 1px solid var(--workspace-line);
+}
+.balance-overview-card[data-side="collect"] {
+  --balance-ink: #09604a;
+  --balance-base: #f3faf7;
+  --balance-glow: #bfe8d8;
+}
 .balance-overview-card[data-side="pay"] {
-  --balance-ink: #7e1b30;
-  --balance-chip: #f9eef0;
-  --balance-line: #efdbe0;
-  --balance-glow: #f7dce2;
-  --balance-base: #fff8f9;
+  --balance-ink: #8e253b;
+  --balance-base: #fdf6f7;
+  --balance-glow: #fad4db;
 }
-
-.balance-overview-heading {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 12px;
-  font-weight: 650;
+.balance-overview-card:not([data-side="net"]) {
+  color: var(--balance-ink);
+  background:
+    radial-gradient(ellipse at 95% 120%, var(--balance-glow), transparent 72%),
+    linear-gradient(125deg, white, var(--balance-base));
+  box-shadow: inset 0 1px white;
+}
+.balance-overview-heading,
+.balance-overview-grid > .balance-overview-net {
+  font-size: 0.8125rem;
+  font-weight: 500;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-
-.balance-overview-arrow {
-  display: grid;
-  width: 26px;
-  height: 26px;
-  flex: none;
-  place-items: center;
-  border: 1px solid var(--balance-line);
-  border-radius: 8px;
-  background: var(--balance-chip);
-}
-
-.balance-overview-arrow > svg {
-  width: 16px;
-  height: 16px;
-}
-
-.balance-overview-value {
+.balance-overview-heading {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 1px 8px;
+  align-items: center;
+  gap: 7px;
+}
+.balance-overview-arrow,
+.balance-overview-grid > .balance-overview-net > svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #00000009;
+}
+.balance-overview-arrow > svg {
+  width: 14px;
+  height: 14px;
+}
+.balance-overview-grid > .balance-overview-net > svg {
+  padding: 2px;
+}
+.balance-overview-grid > .balance-overview-net {
+  grid-template-columns: auto 1fr;
+  column-gap: 7px;
+  align-items: center;
+}
+.balance-overview-grid > .balance-overview-net > bdi,
+.balance-overview-grid > .balance-overview-net[data-side="even"] span {
+  grid-column: 1/-1;
+}
+.balance-overview-value,
+.balance-overview-grid > .balance-overview-net > bdi {
   justify-self: start;
-  font-variant-numeric: tabular-nums;
-}
-
-.balance-overview-value > strong {
   min-width: 0;
-  font-size: clamp(21px, 3.4vw, 32px);
-  font-weight: 650;
-  line-height: 1.15;
+  max-width: 100%;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+  word-spacing: 2px;
 }
-
-.balance-overview-value > span {
-  font-size: 11px;
-  font-weight: 650;
+.balance-overview-value strong,
+.balance-overview-grid > .balance-overview-net strong {
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
 }
-
-.balance-overview-net {
+.balance-overview-grid > .balance-overview-net bdi {
+  color: var(--workspace-ink);
+}
+.balance-overview-currencies .balance-overview-net {
   display: flex;
   align-items: center;
   gap: 4px;
-  color: #525252;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
-
-.balance-overview-net > svg {
-  flex: none;
+.balance-overview-currencies .balance-overview-net svg {
   width: 15px;
   height: 15px;
 }
-
-.balance-overview > .balance-overview-net {
-  justify-content: center;
-  flex-wrap: wrap;
-  margin-block-start: 12px;
-  font-size: 13px;
-}
-
-.balance-overview > .balance-overview-net::before,
-.balance-overview > .balance-overview-net::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  margin-inline: 6px;
-  background: #e5e5e5;
-}
-
-.balance-overview > .balance-overview-net > bdi {
-  margin-inline: 4px;
-  font-size: 11px;
-}
-
-.balance-overview > .balance-overview-net strong {
-  font-size: 16px;
-}
-
 .balance-overview-currencies {
-  margin-block-start: 8px;
+  margin-block-start: 6px;
 }
-
 .balance-overview-currencies > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   width: fit-content;
-  padding: 5px 1px;
-  border-radius: 3px;
-  color: #525252;
-  font-size: 12px;
-  font-weight: 600;
+  min-height: 32px;
+  color: var(--workspace-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
   cursor: pointer;
+  list-style: none;
 }
-
+.balance-overview-currencies > summary::-webkit-details-marker {
+  display: none;
+}
+.balance-overview-currencies summary svg {
+  width: 15px;
+  height: 15px;
+}
+.balance-overview-currencies[open] summary svg {
+  transform: rotate(180deg);
+}
 .balance-overview-currencies > summary:hover {
-  color: #171717;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: var(--workspace-ink);
 }
-
-.balance-overview-currencies > summary:focus-visible {
-  outline: 2px solid #525252;
-  outline-offset: 2px;
-}
-
 .balance-overview-scroll {
   margin-block-start: 6px;
   overflow-x: auto;
@@ -172,7 +156,7 @@
   border-spacing: 0;
   background: #fff;
   color: #262626;
-  font-size: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -182,8 +166,7 @@
   text-align: start;
 }
 
-.balance-overview-currencies bdi,
-.balance-overview-net bdi {
+.balance-overview-currencies bdi {
   white-space: nowrap;
 }
 
@@ -205,45 +188,63 @@
   color: #7e1b30;
 }
 
-@media (max-width: 540px) {
-  .balance-overview-grid {
-    gap: 8px;
+@media (max-width: 1120px) {
+  .balance-overview-card,
+  .balance-overview-grid > .balance-overview-net {
+    padding: 16px;
   }
-
-  .balance-overview-card {
-    padding: 11px 10px;
-    min-height: 95px;
-    gap: 7px;
-  }
-
-  .balance-overview-heading {
-    gap: 5px;
-    font-size: 11px;
-  }
-
-  .balance-overview-arrow {
-    width: 20px;
-    height: 20px;
-    border-radius: 6px;
-  }
-
-  .balance-overview-arrow > svg {
-    width: 13px;
-    height: 13px;
-  }
-
-  .balance-overview-value {
-    gap: 0 4px;
-  }
-
-  .balance-overview-currencies th,
-  .balance-overview-currencies td {
-    padding-inline: 5px;
+  .balance-overview-value strong,
+  .balance-overview-grid > .balance-overview-net strong {
+    font-size: 1.5rem;
   }
 }
-
-@media (prefers-reduced-transparency: reduce) {
+@media (max-width: 680px) {
+  .balance-overview {
+    margin-block-end: 18px;
+  }
+  .balance-overview-grid {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .balance-overview-card {
+    padding: 14px 12px;
+    gap: 6px;
+  }
+  .balance-overview-grid > :nth-child(3) {
+    grid-column: 1/-1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 12px;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--workspace-line);
+  }
+  .balance-overview-grid > :nth-child(3) > :last-child {
+    margin-inline-start: auto;
+    font-size: 0.75rem;
+  }
+  .balance-overview-heading,
+  .balance-overview-grid > .balance-overview-net {
+    gap: 5px;
+    font-size: 0.75rem;
+  }
+  .balance-overview-value {
+    font-size: 0.6875rem;
+  }
+  .balance-overview-value strong {
+    font-size: 1.25rem;
+  }
+  .balance-overview-grid > :nth-child(3) strong {
+    font-size: 0.9375rem;
+  }
+  .balance-overview-currencies th,
+  .balance-overview-currencies td {
+    padding-inline: 6px;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .balance-overview-card:not([data-side="net"]) {
     background: var(--balance-base);
     box-shadow: none;
   }

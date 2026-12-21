@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
 import { SelectField } from "../../components/ui/select-field";
@@ -73,13 +73,63 @@ export function WorkspaceSidebar({
   const label = labels[lang];
   const dir = lang === "en" ? "ltr" : "rtl";
   const ledgerActive = !transactions?.active && !inventory?.active && !dashboard?.active;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const account = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    function closeOutside(event: PointerEvent) {
+      const target = event.target as Node;
+      if (!sidebar.current?.contains(target)) setMenuOpen(false);
+      if (
+        account.current?.open &&
+        !account.current.contains(target) &&
+        !(target instanceof Element && target.closest('[role="listbox"]'))
+      ) {
+        account.current.open = false;
+      }
+    }
+    function escape(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        document.querySelector("dialog[open], [role=listbox]")
+      )
+        return;
+      if (account.current?.open) {
+        account.current.open = false;
+        account.current.querySelector("summary")?.focus();
+      } else if (menuOpen) {
+        setMenuOpen(false);
+        menu.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [menuOpen]);
 
   return (
-    <aside className="workspace-sidebar" aria-label={c.web}>
-      <Link reloadDocument to="/" className="workspace-brand" aria-label="Kaata">
+    <aside ref={sidebar} className="workspace-sidebar" aria-label={c.web}>
+      <button
+        type="button"
+        className="workspace-menu-toggle"
+        ref={menu}
+        aria-expanded={menuOpen}
+        aria-controls="workspace-nav"
+        aria-label={t("nav.menu")}
+        onClick={() => setMenuOpen(!menuOpen)}
+      >
+        <Icon name={menuOpen ? "close" : "menu"} />
+      </button>
+      <a href="#workspace-main" onClick={onLedger} className="workspace-brand" aria-label="Kaata">
         <BrandLogo className="h-8 w-8" />
         <span>{t("brand.wordmark")}</span>
-      </Link>
+      </a>
       <div className="workspace-book-switch">
         <label className="workspace-book-label" htmlFor="workspace-vault">
           {c.kaatas}
@@ -109,7 +159,15 @@ export function WorkspaceSidebar({
           <span>{c.newKaata}</span>
         </button>
       </div>
-      <nav className="workspace-nav" aria-label={c.web}>
+      <nav
+        className="workspace-nav"
+        id="workspace-nav"
+        data-open={menuOpen}
+        aria-label={c.web}
+        onClick={(event) => {
+          if ((event.target as Element).closest("a")) setMenuOpen(false);
+        }}
+      >
         <a
           href="#workspace-main"
           className={ledgerActive ? "workspace-nav-current" : undefined}
@@ -178,7 +236,13 @@ export function WorkspaceSidebar({
             <span>{label.compact}</span>
           </Link>
         )}
-        <details className="workspace-sidebar-disclosure workspace-sidebar-account">
+        <details
+          ref={account}
+          className="workspace-sidebar-disclosure workspace-sidebar-account"
+          onToggle={(event) => {
+            if (event.currentTarget.open) setMenuOpen(false);
+          }}
+        >
           <summary aria-label={c.account}>
             <span className="workspace-avatar" aria-hidden="true">
               {(user.name || user.email || "K").slice(0, 1).toLocaleUpperCase()}
@@ -222,7 +286,10 @@ export function WorkspaceSidebar({
                 { value: "ps", label: "پښتو" },
               ]}
             />
-            <Link to="/download">{c.getApp}</Link>
+            <Link to="/download">
+              <Icon name="download" />
+              {c.getApp}
+            </Link>
             <button type="button" onClick={onSignOut} disabled={signOutDisabled}>
               <Icon name="logout" />
               {c.signOut}

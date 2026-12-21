@@ -192,9 +192,28 @@ test("free dashboard shows working single-Kaata charts and only links to Gold fo
   assert.doesNotMatch(free, /Market|Income &amp; expenses/);
   assert.match(free, /aria-label="Currency"/);
   const single = render(false, ["AFN"]);
-  assert.match(single, /123\.45 AFN/);
+  assert.match(single.replace(/<[^>]*>/g, ""), /123\.45 AFN/);
   assert.doesNotMatch(single, /aria-label="Currency"/);
   const active = render(true);
   assert.match(active, /All my Kaatas/);
   assert.doesNotMatch(active, /href="\/app\/subscription"/);
+});
+
+test("the weekly chart exposes exact daily totals and omits the axis when there is no activity", () => {
+  function render(entries: WebEntry[]) {
+    return renderToStaticMarkup(
+      <MemoryRouter>
+        <I18nProvider>
+          <Dashboard ledger={{ ...ledger, entries }} vaults={vaults} gold online />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+  }
+  const active = render([entry("a", "123.45", { created_at: Date.now() })]);
+  assert.match(active, /aria-label="[^"]*I gave 123\.45 AFN · I received 0 AFN"/);
+  assert.equal(active.match(/aria-label="[^"]*I gave/g)?.length, 7);
+  assert.match(active, /class="dashboard-scale"/);
+  const empty = render([]);
+  assert.match(empty, /No private tallies in this currency/);
+  assert.doesNotMatch(empty, /class="dashboard-scale"/);
 });

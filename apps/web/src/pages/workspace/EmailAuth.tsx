@@ -4,7 +4,6 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useI18n } from "../../lib/i18n";
 import {
-  cancelPendingWebSignIn,
   signInWithEmail,
   startWebEmailSignup,
   verifyWebEmailSignup,
@@ -71,7 +70,7 @@ export function EmailAuth({
 }) {
   const { lang } = useI18n();
   const c = emailAuthCopy[lang];
-  const { search } = useLocation();
+  const { search, state } = useLocation();
   const providerSignIn = webAuthPath(WEB_ROUTES.signin, getWebAuthReturn(search));
   const navigate = useNavigate();
   const [initial] = useState(readPending);
@@ -80,7 +79,9 @@ export function EmailAuth({
       ? ["signup", "code"]
       : initial?.purpose === "reset"
         ? ["signin", "forgot", "reset"]
-        : ["signin"],
+        : state?.signup === true
+          ? ["signup"]
+          : ["signin"],
   );
   const step = history[history.length - 1];
   const [identifier, setIdentifier] = useState("");
@@ -155,12 +156,6 @@ export function EmailAuth({
     setVisiblePassword(false);
     if (history.length > 1) setHistory((value) => value.slice(0, -1));
     else navigate(providerSignIn);
-  }
-  function providers() {
-    if (isSignInBusy()) return;
-    clearWebEmailAuthPending();
-    cancelPendingWebSignIn();
-    navigate(providerSignIn);
   }
   function signInInstead() {
     if (isSignInBusy()) return;
@@ -346,8 +341,18 @@ export function EmailAuth({
         onClick={back}
         disabled={disabled}
       >
-        <span aria-hidden="true">{lang === "en" ? "←" : "→"}</span>
-        {c.back}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M16 10H4m5-5-5 5 5 5" />
+        </svg>
+        {history.length === 1 ? c.providers : c.back}
       </Button>
       <h1 id="web-auth-heading" ref={heading} tabIndex={-1}>
         {title}
@@ -427,9 +432,16 @@ export function EmailAuth({
           )}
           {passwordStep && (
             <div className="web-email-field">
-              <label htmlFor="web-email-password">
-                {step === "signin" ? c.password : c.newPassword}
-              </label>
+              <div className="web-email-password-label">
+                <label htmlFor="web-email-password">
+                  {step === "signin" ? c.password : c.newPassword}
+                </label>
+                {step === "signin" && (
+                  <button type="button" disabled={disabled} onClick={() => go("forgot")}>
+                    {c.forgotPassword}
+                  </button>
+                )}
+              </div>
               <div className="web-email-password" dir="ltr">
                 <Input
                   id="web-email-password"
@@ -451,8 +463,27 @@ export function EmailAuth({
                   size="sm"
                   onClick={() => setVisiblePassword((value) => !value)}
                   aria-pressed={visiblePassword}
+                  aria-label={visiblePassword ? c.hidePassword : c.showPassword}
+                  title={visiblePassword ? c.hidePassword : c.showPassword}
                 >
-                  {visiblePassword ? c.hidePassword : c.showPassword}
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    {visiblePassword ? (
+                      <path d="M3 3l18 18M9.5 5.2a11 11 0 0 1 12.5 6.8 16 16 0 0 1-3 4.2M6 6.5A14 14 0 0 0 2 12c4 8 11 8.5 15 6M9.8 9.8a3.1 3.1 0 0 0 4.4 4.4" />
+                    ) : (
+                      <>
+                        <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z" />
+                        <circle cx="12" cy="12" r="3" />
+                      </>
+                    )}
+                  </svg>
                 </Button>
               </div>
               {settingPassword &&
@@ -487,7 +518,7 @@ export function EmailAuth({
           <Button
             type="submit"
             variant="brand"
-            className="h-11 w-full rounded-full"
+            className="h-11 w-full rounded-lg"
             disabled={blocked}
           >
             {busy
@@ -504,14 +535,9 @@ export function EmailAuth({
       </form>
       <div className="web-email-actions">
         {step === "signin" && (
-          <>
-            <Button type="button" variant="link" disabled={disabled} onClick={() => go("forgot")}>
-              {c.forgotPassword}
-            </Button>
-            <Button type="button" variant="link" disabled={disabled} onClick={() => go("signup")}>
-              {c.noAccount}
-            </Button>
-          </>
+          <Button type="button" variant="link" disabled={disabled} onClick={() => go("signup")}>
+            {c.noAccount}
+          </Button>
         )}
         {step === "signup" && (
           <Button type="button" variant="link" disabled={disabled} onClick={signInInstead}>
@@ -537,17 +563,6 @@ export function EmailAuth({
               </Button>
             )}
           </>
-        )}
-        {!recoveryStep && (
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={disabled}
-            className="w-full rounded-full"
-            onClick={providers}
-          >
-            {c.providers}
-          </Button>
         )}
       </div>
     </div>

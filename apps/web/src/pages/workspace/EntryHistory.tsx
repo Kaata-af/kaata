@@ -4,6 +4,8 @@ import { useI18n, type Lang } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebEntry } from "../../lib/web-ledger";
 import { EntryNote, type TransferPeers } from "./EntryNote";
+import { formatBillDate } from "../../lib/customer-dates";
+import { Icon } from "./WorkspaceUI";
 import {
   EMPTY_HISTORY_FILTERS,
   filterEntryHistory,
@@ -176,16 +178,6 @@ export function EntryHistory({
   const matches = useMemo(() => filterEntryHistory(entries, filters), [entries, filters]);
   const current = matches.filter((entry) => entry.settled_at == null);
   const settled = matches.filter((entry) => entry.settled_at != null);
-  const formatter = useMemo(
-    () =>
-      new Intl.DateTimeFormat(lang === "en" ? "en-GB" : lang === "fa" ? "fa-AF" : "ps-AF", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        calendar: "gregory",
-      }),
-    [lang],
-  );
   const countFormatter = useMemo(() => new Intl.NumberFormat(lang), [lang]);
   const count = (value: number) =>
     (value === 1 ? c.entry : c.entries).replace("{count}", countFormatter.format(value));
@@ -197,7 +189,7 @@ export function EntryHistory({
 
   const rows = (values: readonly WebEntry[]) =>
     values.map((entry) => {
-      const date = formatter.format(entry.created_at);
+      const date = formatBillDate(entry.created_at, lang, "gregorian");
       const amount = money(minorUnits(String(entry.amount_afn)));
       const amountLabel = `${amount} ${metalUnitLabel(entry.currency)}`;
       const given = entry.type === "debt";
@@ -208,7 +200,7 @@ export function EntryHistory({
             className={`entry-history-direction ${given ? "is-given" : "is-received"}`}
             aria-hidden="true"
           >
-            {given ? "↑" : "↓"}
+            <Icon name={given ? "up" : "down"} />
           </span>
           <div className="entry-history-description">
             <strong>{given ? c.given : c.received}</strong>
@@ -235,15 +227,7 @@ export function EntryHistory({
                     title={c.edit}
                     onClick={() => onEdit(entry)}
                   >
-                    <svg
-                      viewBox="0 0 20 20"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.4"
-                      aria-hidden="true"
-                    >
-                      <path d="m13 3 4 4M3 17l4-1L17 6a2.8 2.8 0 0 0-4-4L3 12v5Z" />
-                    </svg>
+                    <Icon name="edit" />
                   </button>
                 )}
                 {canDelete && (
@@ -253,15 +237,7 @@ export function EntryHistory({
                     title={c.remove}
                     onClick={() => onDelete(entry)}
                   >
-                    <svg
-                      viewBox="0 0 20 20"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.4"
-                      aria-hidden="true"
-                    >
-                      <path d="M3 5h14M7 5V3h6v2M5 5l1 12h8l1-12M8 8v6m4-6v6" />
-                    </svg>
+                    <Icon name="trash" />
                   </button>
                 )}
               </div>
@@ -285,13 +261,16 @@ export function EntryHistory({
             disabled={!whole.length}
             onClick={onExport}
           >
-            {c.export}
+            <Icon name="download" /> {c.export}
           </button>
         )}
       </header>
       {!!summary.length && (
         <details className="entry-history-summary">
-          <summary>{c.whole}</summary>
+          <summary>
+            {c.whole}
+            <Icon name="chevron" />
+          </summary>
           <div>
             <table>
               <thead>

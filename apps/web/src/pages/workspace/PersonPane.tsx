@@ -138,12 +138,12 @@ export function PersonPane({
             {person.name.slice(0, 1)}
           </div>
           <div className="person-overview-identity">
-            <h2 ref={heading} id={headingId} data-workspace-person-heading tabIndex={-1} dir="auto">
-              {person.name}
+            <h2 ref={heading} id={headingId} data-workspace-person-heading tabIndex={-1}>
+              <bdi dir="auto">{person.name}</bdi>
             </h2>
             {(person.phone_e164 || badge) && (
               <div className="person-overview-meta">
-                {person.phone_e164 && <bdi>{person.phone_e164}</bdi>}
+                {person.phone_e164 && <bdi dir="ltr">{person.phone_e164}</bdi>}
                 {badge && <span className="workspace-group-label">{c[badge]}</span>}
               </div>
             )}
@@ -204,10 +204,10 @@ export function PersonPane({
           <div className="person-share-actions">
             <WhatsAppReminder ledger={ledger} person={person} balances={balances} ready={ready} />
             <WebBillShare ledger={ledger} person={person} online={ready} />
+            {entries.length > 0 && (
+              <BalanceCheck ledger={ledger} person={person} ready={ready && !refreshing} />
+            )}
           </div>
-        )}
-        {!limited && !isShared && entries.length > 0 && (
-          <BalanceCheck ledger={ledger} person={person} ready={ready && !refreshing} />
         )}
       </div>
       {!limited && (
