@@ -5,11 +5,21 @@ import { Input } from "../../components/ui/input";
 import { ReviewAccount, useGoldEditor, type GoldEditorProps } from "./AdminGoldEditor";
 import {
   changeAdminProGrant,
+  proGrantEndDay,
   proGrantExpiry,
   type AdminProGrant,
   type AdminProGrantAction,
 } from "./admin-pro-grants";
 import { fmtDateTime, reportingDay } from "./dates";
+
+const grantDurations = [
+  { label: "+7 days", days: 7 },
+  { label: "+30 days", days: 30 },
+  { label: "+90 days", days: 90 },
+  { label: "+1 year", years: 1 },
+  { label: "+2 years", years: 2 },
+  { label: "+5 years", years: 5 },
+] as const;
 
 type Draft =
   | { kind: "grant"; day: string; review?: AdminProGrantAction }
@@ -194,19 +204,17 @@ export function AdminProGrants(props: GoldEditorProps) {
                   Access ends at 23:59 Kabul time.
                 </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  {[7, 30, 90].map((days) => (
+                  {grantDurations.map((duration) => (
                     <Button
-                      key={days}
+                      key={duration.label}
                       type="button"
                       variant="outline"
                       size="sm"
                       disabled={busy || stale}
                       className="px-2.5 shadow-none"
-                      onClick={() =>
-                        update({ ...draft, day: reportingDay(Date.now() + days * 86_400_000) })
-                      }
+                      onClick={() => update({ ...draft, day: proGrantEndDay(duration) })}
                     >
-                      +{days} days
+                      {duration.label}
                     </Button>
                   ))}
                 </div>

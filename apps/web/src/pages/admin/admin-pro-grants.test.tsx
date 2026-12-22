@@ -9,6 +9,7 @@ import {
   AdminProGrantError,
   changeAdminProGrant,
   parseAdminProGrant,
+  proGrantEndDay,
   proGrantExpiry,
   type AdminProGrantAction,
 } from "./admin-pro-grants";
@@ -46,6 +47,19 @@ test("complimentary access end dates are interpreted in Kabul and calendar rollo
   assert.equal(proGrantExpiry("2027-02-29", now), null);
   assert.equal(proGrantExpiry("2028-02-29", now), "2028-02-29T19:29:59.000Z");
   assert.equal(proGrantExpiry("2026-12-07", Date.parse(EXPIRES)), null);
+});
+
+test("year shortcuts use Kabul anniversaries and clamp February 29 in non-leap years", () => {
+  const newYear = Date.parse("2027-12-31T19:30:00Z");
+  assert.equal(proGrantEndDay({ days: 7 }, newYear), "2028-01-08");
+  assert.equal(proGrantEndDay({ years: 1 }, newYear), "2029-01-01");
+  assert.equal(proGrantEndDay({ years: 2 }, newYear), "2030-01-01");
+  assert.equal(proGrantEndDay({ years: 5 }, newYear), "2033-01-01");
+
+  const leapDay = Date.parse("2028-02-28T19:30:00Z");
+  const endDay = proGrantEndDay({ years: 5 }, leapDay);
+  assert.equal(endDay, "2033-02-28");
+  assert.equal(proGrantExpiry(endDay, leapDay), "2033-02-28T19:29:59.000Z");
 });
 
 test("history accepts missing reasons and validates older notes when present", () => {

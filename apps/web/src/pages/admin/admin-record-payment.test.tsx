@@ -86,6 +86,9 @@ test("grant asks only for an end date and revoke opens confirmation directly", (
   const grant = render(AdminProGrants);
   assert.match(grant, /23:59 Kabul time/);
   assert.match(grant, /type="date"/);
+  for (const label of ["+7 days", "+30 days", "+90 days", "+1 year", "+2 years", "+5 years"]) {
+    assert.ok(grant.includes(`>${label}</button>`), `Missing ${label} shortcut`);
+  }
   assert.doesNotMatch(grant, /reason/i);
   assert.match(grant, /Review grant/);
   const revoke = render(AdminProGrants, {
