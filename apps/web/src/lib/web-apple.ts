@@ -173,8 +173,8 @@ export function createWebAppleFlow(environment: AppleEnvironment) {
     )
       return invalid();
     if (!validAge(pending.createdAt, environment.now())) return invalid("apple_callback_expired");
-    // The provider returns to /app. Restore billing only from the same tab's
-    // validated pending attempt, never from the callback's URL.
+    // The provider returns to /app. Restore the destination only from the
+    // same tab's validated pending attempt, never from the callback's URL.
     const returnTo = normalizeWebAuthReturn(pending.returnTo);
     const destination = returnTo ? { returnTo } : {};
     if (params.has("error")) {

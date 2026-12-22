@@ -16,6 +16,7 @@ import {
   navigationItems,
   readBookChoice,
   rememberBookChoice,
+  shouldRedirectToLedger,
   type SectionAccess,
 } from "./workspace-navigation";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -137,6 +138,15 @@ test("free transaction readers can open the hawala journal without an upgrade", 
   assert.match(html, /<a [^>]*aria-current="page"[^>]*href="\/app\/hawala"/);
   assert.match(html, /Hawala/);
   assert.equal(availableSection("hawala", { ...full, transactions: false }), "ledger");
+});
+
+test("Hawala waits for a first book, then respects its transaction grant", () => {
+  const unavailable = availableSection("hawala", { ...full, transactions: false });
+  assert.equal(unavailable, "ledger");
+  assert.equal(shouldRedirectToLedger("hawala", unavailable, false), false);
+  assert.equal(shouldRedirectToLedger("hawala", unavailable, true), true);
+  assert.equal(shouldRedirectToLedger("hawala", availableSection("hawala", full), true), false);
+  assert.equal(shouldRedirectToLedger("inventory", "ledger", false), true);
 });
 
 test("a free seat with inventory visibility opens the real section", () => {

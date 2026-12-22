@@ -97,6 +97,17 @@ export function availableSection(
   return allowed ? request : "ledger";
 }
 
+export function shouldRedirectToLedger(
+  requested: WorkspaceSection,
+  active: WorkspaceSection,
+  hasBook: boolean,
+) {
+  // Keep the journal URL while a new account creates its first Kaata.
+  // Once a book exists, its grants decide whether the journal can open.
+  if (requested === "hawala" && !hasBook) return false;
+  return requested !== "ledger" && active === "ledger";
+}
+
 const icons: Record<WorkspaceSection | BookTool, LucideIcon> = {
   ledger: BookOpen,
   dashboard: ChartColumn,

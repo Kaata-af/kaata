@@ -53,6 +53,16 @@
 .marketing .site-nav a:hover {
   color: #737373;
 }
+.marketing .site-nav a[aria-current="page"] {
+  text-decoration: underline;
+  text-underline-offset: 0.42em;
+}
+@media (min-width: 1024px) and (max-width: 1150px) {
+  .marketing .site-nav {
+    font-size: 0.875rem;
+    gap: 1.25rem;
+  }
+}
 .marketing .site-actions {
   gap: 1.2vw;
   font-size: clamp(0.875rem, 1.08vw, 1.1rem);

@@ -122,15 +122,36 @@
         right: 0;
         transform: scaleX(-1);
       }
+      .hawala .home-only,
+      .home .hawala-only {
+        display: none;
+      }
+      main.hawala {
+        padding-top: 0;
+        gap: 24px;
+      }
+      .hawala::before {
+        top: 0;
+      }
+      .hawala .brand {
+        position: static;
+      }
+      .hawala h1 {
+        font-size: 80px;
+        line-height: 1.34;
+      }
+      .hawala .question {
+        justify-content: center;
+      }
     </style>
   </head>
   <body>
-    <main>
+    <main class="{{PREVIEW}}">
       <div class="brand" dir="ltr" lang="en">
         <img src="{{LOGO}}" alt="" />
         <span>kaata.</span>
       </div>
-      <h1>
+      <h1 class="home-only">
         <span class="question gave">
           <svg viewBox="0 0 24 24"><path d="M12 20V4 M4 12l8-8 8 8" /></svg>
           چند دادید؟
@@ -140,11 +161,19 @@
           چند گرفتید؟
         </span>
       </h1>
-      <div class="action">
+      <div class="action home-only">
         دانلود رایگان کاتا
         <svg viewBox="0 0 24 24">
           <path d="M12 3v12 M6 9l6 6 6-6 M4 16v3q0 2 2 2h12q2 0 2-2v-3" />
         </svg>
+      </div>
+      <h1 class="hawala-only">
+        <span class="question">همهٔ حواله‌ها</span>
+        <span class="question">در یک دفتر</span>
+      </h1>
+      <div class="action hawala-only">
+        رایگان امتحان کنید
+        <svg viewBox="0 0 24 24"><path d="M20 12H4 M12 4l-8 8 8 8" /></svg>
       </div>
     </main>
   </body>

@@ -10,4 +10,6 @@ Each language (`en`, `fa`, `ps`) has four screens. The home view shows Bahar Mar
 
 ImageGen produced the [bazaar](kaata-bazaar.webp) and [shop team](shop-team.webp) illustrations. The [bazaar prompt](kaata-bazaar.webp.json) and [team prompt](shop-team.webp.json) document their creation. Both are decorative.
 
+The [Hawala counter](hawala-counter.webp) is an ImageGen panorama based on the bazaar drawing. Its [prompt](hawala-counter.webp.json) places the two offices at opposite ends of the street to frame the interactive example.
+
 The Latin 700 weight of Rethink Sans comes from Fontsource under the [SIL Open Font License](rethink-sans-OFL.txt).

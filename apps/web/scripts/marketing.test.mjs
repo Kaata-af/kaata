@@ -25,6 +25,8 @@ test("marketing pages render through Vite with localized app captures", async (t
   });
   t.after(() => vite.close());
   const { Home } = await vite.ssrLoadModule("/src/pages/Home.tsx");
+  const { Hawala } = await vite.ssrLoadModule("/src/pages/Hawala.tsx");
+  const { counterCopy } = await vite.ssrLoadModule("/src/pages/hawala-copy.ts");
   const { Download } = await vite.ssrLoadModule("/src/pages/Download.tsx");
   const { AppScreen } = await vite.ssrLoadModule("/src/components/Marketing.tsx");
   const { I18nProvider, TABLES } = await vite.ssrLoadModule("/src/lib/i18n.tsx");
@@ -48,7 +50,7 @@ test("marketing pages render through Vite with localized app captures", async (t
       el(
         StaticRouter,
         { location: location.pathname + location.search },
-        el(I18nProvider, null, content),
+        el(I18nProvider, { pathname: location.pathname }, content),
       ),
     );
   }
@@ -59,6 +61,8 @@ test("marketing pages render through Vite with localized app captures", async (t
       t.mock.getter(globalThis, "navigator", () => ({ languages: [lang], userAgent: "Desktop" }));
       const html = render(el(Home));
       assert.ok(html.includes(TABLES[lang]["hero.title"]));
+      const hawalaLink = html.match(/<a\b[^>]*href="\/hawala"[^>]*>([\s\S]*?)<\/a>/);
+      assert.ok(hawalaLink?.[1].includes(TABLES[lang]["nav.hawala"]));
       assert.ok(html.includes(`dir="${lang === "en" ? "ltr" : "rtl"}"`));
       assert.ok(html.includes('href="/download?s=bill_share"'));
       assert.ok(html.includes(`src="/src/assets/marketing/home-${lang}.webp"`));
@@ -87,6 +91,31 @@ test("marketing pages render through Vite with localized app captures", async (t
     const rows = comparison.match(/<tbody>([\s\S]*?)<\/tbody>/)[1].match(/<tr\b/g);
     assert.equal(rows.length, COMPARISON_ROWS.length);
   });
+
+  location.pathname = "/hawala";
+  for (const lang of ["en", "fa", "ps"]) {
+    await t.test(`Hawala offers a local demo and links to the web journal in ${lang}`, (t) => {
+      t.mock.getter(globalThis, "navigator", () => ({
+        languages: [lang],
+        userAgent: "Android Mobile",
+      }));
+      const html = render(el(Hawala));
+      assert.ok(html.includes(`lang="${lang}" dir="${lang === "en" ? "ltr" : "rtl"}"`));
+      // On phones the Hawala header should still open the journal instead of a store.
+      const header = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/)[1];
+      assert.ok(header.includes('href="/app/hawala"'));
+      const main = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)[1];
+      assert.ok(main.includes(counterCopy[lang].title));
+      assert.match(main, /<a\b[^>]*href="\/app\/hawala"/);
+      const demo = main.match(/id="hawala-demo"[^>]*>([\s\S]*?)<\/section>/)[1];
+      assert.ok(demo.includes(counterCopy[lang].sample));
+      assert.doesNotMatch(demo, /(?:href|action)="(?:https?:|whatsapp:|tg:)/i);
+      assert.match(demo, /<input\b[^>]*value="15,?000"/);
+      assert.match(demo, /<input\b[^>]*value="14,?900"/);
+      const commission = demo.match(/<output\b[^>]*>([\s\S]*?)<\/output>/)[1];
+      assert.equal(commission.replace(/<[^>]+>/g, "").trim(), "100 AFN");
+    });
+  }
 
   location.pathname = "/download";
   for (const [userAgent, appleFirst, showQR] of [

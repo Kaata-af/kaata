@@ -11,11 +11,18 @@ import {
 import { campaignDownloadPath, campaignStoreHref, fireStoreClick } from "../lib/analytics";
 import { useI18n, type Lang } from "../lib/i18n";
 import { currentPhonePlatform } from "../lib/web-phone";
+import { WEB_ROUTES, WORKSPACE_PATHS } from "../lib/web-routes";
 import { BrandLogo } from "./BrandLogo";
 import { Button } from "./ui/button";
 import { SelectField } from "./ui/select-field";
 
-export function SiteHeader({ marketing = false }: { marketing?: boolean }) {
+export function SiteHeader({
+  marketing = false,
+  hawala = false,
+}: {
+  marketing?: boolean;
+  hawala?: boolean;
+}) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const firstLink = useRef<HTMLAnchorElement>(null);
@@ -24,7 +31,8 @@ export function SiteHeader({ marketing = false }: { marketing?: boolean }) {
   }, [menuOpen]);
   const scrolled = useScrolled(8);
   const { t, lang, setLang } = useI18n();
-  const [phone] = useState(currentPhonePlatform);
+  const [device] = useState(currentPhonePlatform);
+  const phone = hawala ? null : device;
   const store = phone === "ios" ? "appstore" : phone === "android" ? "play" : null;
 
   return (
@@ -71,8 +79,9 @@ export function SiteHeader({ marketing = false }: { marketing?: boolean }) {
         >
           {(
             [
-              ["/#product", t("nav.product")],
-              ["/#how", t("nav.how")],
+              [hawala ? "/hawala#journal" : "/#product", t("nav.product")],
+              ["/hawala", t("nav.hawala")],
+              [hawala ? "/hawala#hawala-demo" : "/#how", t("nav.how")],
               ["/#pricing", t("nav.pricing")],
               [campaignDownloadPath(), t("nav.download")],
             ] as const
@@ -81,6 +90,7 @@ export function SiteHeader({ marketing = false }: { marketing?: boolean }) {
               ref={index === 0 ? firstLink : undefined}
               key={to}
               to={to}
+              aria-current={hawala && to === "/hawala" ? "page" : undefined}
               className="text-neutral-600 hover:text-neutral-900 font-medium transition-colors"
             >
               {label}
@@ -138,7 +148,16 @@ export function SiteHeader({ marketing = false }: { marketing?: boolean }) {
                 {t(marketing ? "nav.getApp" : "nav.downloadApp")}
               </a>
             ) : (
-              <Link reloadDocument={!phone} to={phone ? campaignDownloadPath() : "/app"}>
+              <Link
+                reloadDocument={!phone}
+                to={
+                  hawala
+                    ? WORKSPACE_PATHS.hawala
+                    : phone
+                      ? campaignDownloadPath()
+                      : WEB_ROUTES.workspace
+                }
+              >
                 {t(phone ? (marketing ? "nav.getApp" : "nav.downloadApp") : "nav.web")}
                 {marketing && !phone && (
                   <svg
@@ -246,6 +265,11 @@ export function SiteFooter() {
             {t("footer.product")}
           </h3>
           <ul className="mt-4 space-y-2.5 text-sm text-neutral-500">
+            <li>
+              <Link to="/hawala" className="hover:text-neutral-900 transition-colors">
+                {t("nav.hawala")}
+              </Link>
+            </li>
             <li>
               <Link to="/#pricing" className="hover:text-neutral-900 transition-colors">
                 {t("nav.pricing")}

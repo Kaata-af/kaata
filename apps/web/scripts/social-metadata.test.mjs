@@ -7,14 +7,17 @@ const require = createRequire(import.meta.url);
 const ts = require("typescript");
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const image = "https://kaata.af/og/kaata-fa-v5.png?v=5";
-const tags = [...html.matchAll(/<meta\b[\s\S]*?>/g)].map(([tag]) =>
-  Object.fromEntries(
-    [...tag.matchAll(/([\w:.-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value]),
-  ),
-);
-const metadata = () =>
+function readTags(document) {
+  return [...document.matchAll(/<meta\b[\s\S]*?>/g)].map(([tag]) =>
+    Object.fromEntries(
+      [...tag.matchAll(/([\w:.-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value]),
+    ),
+  );
+}
+const tags = readTags(html);
+const metadata = (items = tags) =>
   new Map(
-    tags
+    items
       .filter((tag) => tag.property || tag.name)
       .map((tag) => [tag.property ?? tag.name, tag.content]),
   );
@@ -85,15 +88,97 @@ function evaluate(file, dependencies, globals = {}) {
   return exports;
 }
 
+test("the public Hawala URL serves its own searchable document and Dari share preview", () => {
+  const documents = new Map();
+  const i18n = evaluate("../src/lib/i18n.tsx", {
+    "./language": evaluate("../src/lib/language.ts", {}),
+    "react/jsx-runtime": require("react/jsx-runtime"),
+    react: require("react"),
+  });
+  // Exercise the prerender step in memory. The marketing tests cover the page body.
+  evaluate("../src/prerender.tsx", {
+    "node:fs": {
+      readFileSync: () => html,
+      mkdirSync() {},
+      writeFileSync: (file, content) => documents.set(file, content),
+    },
+    "react/jsx-runtime": { jsx: () => null },
+    "react-dom/server": { renderToStaticMarkup: () => "" },
+    "react-router-dom": {},
+    "./lib/i18n": i18n,
+    "./components/AppOpening": {},
+    ...Object.fromEntries(
+      ["Home", "Download", "Hawala", "Privacy", "Terms"].map((name) => [
+        "./pages/" + name,
+        { [name]: name },
+      ]),
+    ),
+  });
+
+  const { en, fa } = i18n.TABLES;
+  const hawala = documents.get("dist/_public/hawala.html");
+  const hawalaTags = readTags(hawala);
+  const preview = "https://kaata.af/og/kaata-hawala-fa-v1.png?v=1";
+  const alt = "kaata. همهٔ حواله‌ها در یک دفتر. رایگان امتحان کنید";
+  assert.ok(hawala.includes(`<title>${en["hawala.title"]}</title>`));
+  assert.ok(hawala.includes('rel="canonical" href="https://kaata.af/hawala"'));
+  for (const [key, value] of Object.entries({
+    description: en["hawala.sub"],
+    "og:url": "https://kaata.af/hawala",
+    "og:title": fa["hawala.title"],
+    "og:description": fa["hawala.sub"],
+    "og:image": preview,
+    "og:image:secure_url": preview,
+    "og:image:alt": alt,
+    "og:image:width": "960",
+    "og:image:height": "504",
+    "og:image:type": "image/png",
+    "twitter:title": fa["hawala.title"],
+    "twitter:description": fa["hawala.sub"],
+    "twitter:image": preview,
+    "twitter:image:alt": alt,
+  })) {
+    const values = hawalaTags
+      .filter((tag) => (tag.property ?? tag.name) === key)
+      .map((tag) => tag.content);
+    assert.deepEqual(values, [value], key);
+  }
+  checkPreviewPng(metadata(hawalaTags));
+  assert.equal(documents.get("dist/_public/home.html"), html);
+  assert.ok(documents.get("dist/_public/download.html").includes(en["download.sub"]));
+  for (const file of ["home", "download", "privacy", "terms"]) {
+    const other = metadata(readTags(documents.get(`dist/_public/${file}.html`)));
+    assert.equal(other.get("og:image"), image);
+    assert.equal(other.get("twitter:image"), image);
+  }
+  const config = readFileSync(new URL("../Caddyfile", import.meta.url), "utf8");
+  assert.match(
+    config,
+    /@public_hawala \{\s+host kaata\.af www\.kaata\.af\s+path \/hawala \/hawala\/\s+\}/,
+  );
+  assert.match(config, /rewrite @public_hawala \/_public\/hawala\.html/);
+  assert.match(config, /@html path .*\/hawala \/hawala\//);
+  const sitemap = readFileSync(new URL("../public/sitemap.xml", import.meta.url), "utf8");
+  assert.ok(sitemap.includes("<loc>https://kaata.af/hawala</loc>"));
+});
+
 test("UI language changes update document language/search copy while Persian social metadata stays fixed", () => {
   const meta = metadata();
   const social = () =>
     [...meta].filter(([key]) => key.startsWith("og:") || key.startsWith("twitter:"));
   const initialSocial = social();
+  let canonical;
   const document = {
     documentElement: { lang: "en", dir: "ltr" },
     title: /<title>(.*?)<\/title>/.exec(html)[1],
     querySelector(selector) {
+      if (selector === 'link[rel="canonical"]')
+        return {
+          setAttribute(name, value) {
+            assert.equal(name, "href");
+            canonical = value;
+          },
+        };
       const match = /^meta\[(?:name|property)="([^"]+)"\]$/.exec(selector);
       if (!match || !meta.has(match[1])) return null;
       return {
@@ -140,8 +225,8 @@ test("UI language changes update document language/search copy while Persian soc
     },
     { document, window, navigator: { languages: ["en-US"] } },
   );
-  const render = (download = false) => {
-    const tree = app.I18nProvider({ children: null, download });
+  const render = () => {
+    const tree = app.I18nProvider({ children: null, pathname: window.location.pathname });
     const pending = effects;
     effects = [];
     pending.forEach((effect) => effect());
@@ -158,13 +243,20 @@ test("UI language changes update document language/search copy while Persian soc
     assert.equal(storage.get("kaata_lang"), lang);
     assert.equal(meta.get("description"), app.TABLES[lang]["hero.sub"]);
     assert.ok(document.title.startsWith({ en: "Kaata", fa: "کاتا", ps: "کاټه" }[lang]));
+    window.location.pathname = "/hawala/";
+    render();
+    assert.equal(document.title, app.TABLES[lang]["hawala.title"]);
+    assert.equal(meta.get("description"), app.TABLES[lang]["hawala.sub"]);
+    assert.equal(canonical, "https://kaata.af/hawala");
     window.location.pathname = "/download";
-    render(true);
+    render();
     assert.equal(document.title, app.TABLES[lang]["download.title"]);
     assert.equal(meta.get("description"), app.TABLES[lang]["download.sub"]);
+    assert.equal(canonical, "https://kaata.af/download");
     window.location.pathname = "/";
     render();
     assert.equal(meta.get("description"), app.TABLES[lang]["hero.sub"]);
+    assert.equal(canonical, "https://kaata.af/");
     assert.deepEqual(
       social(),
       initialSocial,
@@ -206,8 +298,7 @@ test("public social-image route keeps PNG MIME/cache headers and avoids SPA fall
   assert.ok(config.includes("script-src 'self';"));
 });
 
-test("the advertised social PNG is compact and matches its metadata", () => {
-  const meta = metadata();
+function checkPreviewPng(meta) {
   const path = new URL(meta.get("og:image")).pathname;
   const png = readFileSync(new URL("../public" + path, import.meta.url));
   assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
@@ -216,6 +307,10 @@ test("the advertised social PNG is compact and matches its metadata", () => {
   assert.equal(png.readUInt32BE(20), Number(meta.get("og:image:height")));
   assert.equal(png.subarray(-8, -4).toString(), "IEND");
   assert.ok(png.length < 24 * 1024, "Keep the WhatsApp preview under 24 KiB");
+}
+
+test("the advertised social PNG is compact and matches its metadata", () => {
+  checkPreviewPng(metadata());
 });
 
 test("previously shared previews stay available at their original dimensions", () => {

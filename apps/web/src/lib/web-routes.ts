@@ -55,11 +55,11 @@ export function workspaceSection(path: string): WorkspaceSection | undefined {
   );
 }
 
-export type WebAuthReturn = typeof WEB_ROUTES.subscription;
+export type WebAuthReturn = typeof WEB_ROUTES.subscription | typeof WORKSPACE_PATHS.hawala;
 type WebAuthPath = typeof WEB_ROUTES.signin | typeof WEB_ROUTES.emailSignin;
 
 export function normalizeWebAuthReturn(value: unknown): WebAuthReturn | undefined {
-  return value === WEB_ROUTES.subscription ? value : undefined;
+  return value === WEB_ROUTES.subscription || value === WORKSPACE_PATHS.hawala ? value : undefined;
 }
 
 export function getWebAuthReturn(search: string): WebAuthReturn | undefined {

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BACKEND_URL } from "../env";
 import { createWebAppleFlow } from "./web-apple";
 import { createWebAuthNonce, type WebSession, WebApiError } from "./web-auth";
-import { WEB_ROUTES, webAuthPath } from "./web-routes";
+import { WEB_ROUTES, WORKSPACE_PATHS, webAuthPath } from "./web-routes";
 
 const START = `${BACKEND_URL}/v1/auth/apple/browser/start`;
 const PENDING = "kaata_web_apple_pending_v1";
@@ -115,19 +115,21 @@ test("Apple requests the initiating www origin and consumes its same-tab pending
   assert.equal(f.calls.length, 1);
 });
 
-test("Apple resumes Gold after a full-page callback using the validated pending attempt", async () => {
-  const f = fixture();
-  f.setURL(`https://kaata.af${webAuthPath(WEB_ROUTES.emailSignin, WEB_ROUTES.subscription)}`);
-  f.flow.start(START);
-  assert.equal(JSON.parse(f.storage.get(PENDING)!).returnTo, WEB_ROUTES.subscription);
-  assert.equal(new URL(f.navigations[0]).searchParams.has("next"), false);
-  f.reload();
-  f.callback();
-  const result = f.flow.consume();
-  if (result.status !== "ready") return assert.fail("return should be ready");
-  assert.equal(result.returnTo, WEB_ROUTES.subscription);
-  assert.equal(f.storage.has(PENDING), false);
-  assert.strictEqual(await result.complete(), account);
+test("Apple resumes Gold or Hawala after a full-page callback using the validated pending attempt", async () => {
+  for (const destination of [WEB_ROUTES.subscription, WORKSPACE_PATHS.hawala] as const) {
+    const f = fixture();
+    f.setURL(`https://kaata.af${webAuthPath(WEB_ROUTES.emailSignin, destination)}`);
+    f.flow.start(START);
+    assert.equal(JSON.parse(f.storage.get(PENDING)!).returnTo, destination);
+    assert.equal(new URL(f.navigations[0]).searchParams.has("next"), false);
+    f.reload();
+    f.callback();
+    const result = f.flow.consume();
+    if (result.status !== "ready") return assert.fail("return should be ready");
+    assert.equal(result.returnTo, destination);
+    assert.equal(f.storage.has(PENDING), false);
+    assert.strictEqual(await result.complete(), account);
+  }
 });
 
 test("Apple keeps the Gold choice on cancellation and discards any unapproved stored destination", () => {

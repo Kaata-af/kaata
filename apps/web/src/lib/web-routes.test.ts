@@ -4,6 +4,7 @@ import {
   ACCOUNT_SETTINGS_PATHS,
   BOOK_SETTINGS_PATHS,
   getWebAuthReturn,
+  normalizeWebAuthReturn,
   WEB_ROUTES,
   webAuthPath,
   workspaceSection,
@@ -49,22 +50,34 @@ test("workspace paths resolve exactly and preserve scroll only across billing or
     assert.equal(workspaceSection(path), undefined);
 });
 
-test("the Gold destination survives moving between the provider and email routes", () => {
-  for (const path of [WEB_ROUTES.signin, WEB_ROUTES.emailSignin] as const) {
-    const signIn = new URL(webAuthPath(path, WEB_ROUTES.subscription), "https://kaata.af");
-    assert.equal(signIn.pathname, path);
-    assert.equal(getWebAuthReturn(signIn.search), WEB_ROUTES.subscription);
-    assert.equal(webAuthPath(path), path);
+test("Gold and Hawala deep links survive provider and email sign-in", () => {
+  for (const destination of [WEB_ROUTES.subscription, WORKSPACE_PATHS.hawala]) {
+    let next = normalizeWebAuthReturn(destination);
+    for (const path of [WEB_ROUTES.signin, WEB_ROUTES.emailSignin, WEB_ROUTES.signin] as const) {
+      const signIn = new URL(webAuthPath(path, next), "https://kaata.af");
+      assert.equal(signIn.pathname, path);
+      next = getWebAuthReturn(signIn.search);
+      assert.equal(next, destination);
+      assert.equal(webAuthPath(path), path);
+    }
   }
 });
 
-test("sign-in accepts only one canonical Gold destination", () => {
+test("sign-in accepts only one canonical Gold or Hawala destination", () => {
   for (const value of [
     "https://example.invalid/app/subscription",
     "//example.invalid/app/subscription",
     "https://kaata.af/app/subscription",
     "/app",
     "/app/sign-in",
+    "/app/inventory",
+    "/app/settings/hawala",
+    "https://kaata.af/app/hawala",
+    "//example.invalid/app/hawala",
+    "/app/hawala?other=1",
+    "/app/hawala#result",
+    "/app/hawala/",
+    "/app/../app/hawala",
     "/app/subscription?other=1",
     "/app/subscription#result",
     "/app/subscription/",
@@ -74,4 +87,5 @@ test("sign-in accepts only one canonical Gold destination", () => {
   }
   assert.equal(getWebAuthReturn("?next=/app/subscription&next=/app/subscription"), undefined);
   assert.equal(getWebAuthReturn("?next=/app/subscription&next=/app"), undefined);
+  assert.equal(getWebAuthReturn("?next=/app/hawala&next=/app/subscription"), undefined);
 });

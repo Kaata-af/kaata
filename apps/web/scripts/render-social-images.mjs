@@ -3,6 +3,7 @@
 // Install Playwright and sharp together for this generator only. Set
 // PLAYWRIGHT_MODULE_PATH to Playwright's entry file for an external install.
 // CHROME_PATH optionally selects an existing Chromium executable.
+// Pass --hawala to generate only the Hawala journal preview.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -11,12 +12,19 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../public/", import.meta.url));
-const filename = "kaata-fa-v5.png";
+const args = process.argv.slice(2);
+assert.ok(
+  args.length === 0 || (args.length === 1 && args[0] === "--hawala"),
+  "Usage: node scripts/render-social-images.mjs [--hawala]",
+);
+const hawala = args[0] === "--hawala";
+const filename = hawala ? "kaata-hawala-fa-v1.png" : "kaata-fa-v5.png";
 const viewport = { width: 960, height: 504 };
 const dataURL = async (file, mime) =>
   `data:${mime};base64,${(await readFile(path.join(root, file))).toString("base64")}`;
 const template = await readFile(new URL("./social-preview.html", import.meta.url), "utf8");
 const html = template
+  .replace("{{PREVIEW}}", hawala ? "hawala" : "home")
   .replace("{{FONT}}", await dataURL("fonts/vazirmatn-arabic-700-normal.woff2", "font/woff2"))
   .replace("{{LATIN_FONT}}", await dataURL("fonts/vazirmatn-latin-700-normal.woff2", "font/woff2"))
   .replace("{{LOGO}}", await dataURL("logo.png", "image/png"));
@@ -54,26 +62,31 @@ try {
       wordmark: document.querySelector(".brand").textContent.trim(),
       width: document.documentElement.scrollWidth,
       height: document.documentElement.scrollHeight,
-      blocks: [...document.querySelectorAll(".brand, .question, .action")].map((el) =>
-        el.getBoundingClientRect().toJSON(),
-      ),
+      blocks: [...document.querySelectorAll(".brand, .question, .action")]
+        .filter((el) => el.getClientRects().length)
+        .map((el) => el.getBoundingClientRect().toJSON()),
     };
   });
   assert.ok(layout.fontReady, "The bundled Dari and English fonts must load");
   assert.equal(layout.wordmark, "kaata.");
   assert.equal(layout.width, viewport.width);
   assert.equal(layout.height, viewport.height);
-  // Compact centre thumbnails should keep the questions and download button
-  // intact, with no fragment of the top-left wordmark at the crop edge.
+  // On the homepage the wordmark stays entirely outside a square thumbnail.
+  // On Hawala the wordmark and message both fit inside that crop.
   const cropLeft = (viewport.width - viewport.height) / 2;
   const side = cropLeft + 16;
   assert.equal(layout.blocks.length, 4);
   const [brand, ...message] = layout.blocks;
-  assert.ok(
-    brand.left >= 20 && brand.right <= cropLeft && brand.top >= 20 && brand.bottom < message[0].top,
-    `Keep the full brand in the top-left margin: ${JSON.stringify(brand)}`,
-  );
-  for (const block of message) {
+  if (!hawala) {
+    assert.ok(
+      brand.left >= 20 &&
+        brand.right <= cropLeft &&
+        brand.top >= 20 &&
+        brand.bottom < message[0].top,
+      `Keep the full brand in the top-left margin: ${JSON.stringify(brand)}`,
+    );
+  }
+  for (const block of hawala ? layout.blocks : message) {
     assert.ok(
       block.left >= side &&
         block.right <= viewport.width - side &&

@@ -34,7 +34,12 @@ const en = {
   "nav.getApp": "Get the app",
   "nav.downloadApp": "Download the app",
   "nav.web": "Kaata Web",
+  "nav.hawala": "Hawala",
   "nav.pricing": "Pricing",
+
+  "hawala.title": "Kaata — Free Hawala journal",
+  "hawala.sub":
+    "Record hawalas in cash or on account, track commission and share a slip with your customer. Kaata keeps the records and does not send money.",
 
   // Hero
   "hero.title": "One ledger for your whole shop.",
@@ -294,7 +299,12 @@ const fa: Record<keyof typeof en, string> = {
   "nav.getApp": "دریافت اپ",
   "nav.downloadApp": "دانلود اپ",
   "nav.web": "کاتای وب",
+  "nav.hawala": "حواله",
   "nav.pricing": "قیمت‌ها",
+
+  "hawala.title": "کاتا — روزنامچهٔ رایگان حواله",
+  "hawala.sub":
+    "حواله‌ها را نقدی یا در حساب ثبت کنید، کمیشن را حساب کنید و رسید را برای مشتری بفرستید. کاتا پول نمی‌فرستد.",
 
   // Hero
   "hero.title": "یک دفتر حساب برای تمام دکان",
@@ -556,7 +566,13 @@ const ps: Record<keyof typeof en, string> = {
   "nav.getApp": "اپ ترلاسه کړئ",
   "nav.downloadApp": "اپ ښکته کړئ",
   "nav.web": "کاتا وېب",
+  "nav.hawala": "حواله",
   "nav.pricing": "بیې",
+
+  "hawala.title": "کاټه — د حوالو وړیا ورځنی دفتر",
+  "hawala.sub":
+    "حوالې په نغدو یا په حساب کې ثبت کړئ، کمېشن حساب کړئ او رسید له پېرودونکي سره شریک کړئ. کاټه پیسې نه لېږي.",
+
   "hero.title": "ستاسو د ټول دوکان لپاره یو حساب کتاب",
   "hero.screen": "په کاټه کې د بهار مارکېټ د بېلګې پېرودونکو پاتې حسابونه",
   "hero.sub":
@@ -829,10 +845,10 @@ const I18nContext = createContext<I18nValue | null>(null);
 
 export function I18nProvider({
   children,
-  download = false,
+  pathname = "/",
 }: {
   children: ReactNode;
-  download?: boolean;
+  pathname?: string;
 }) {
   const [lang, setLangState] = useState<Lang>(detectInitialLang);
 
@@ -843,21 +859,23 @@ export function I18nProvider({
     document.documentElement.dir = isRtlLanguage(lang) ? "rtl" : "ltr";
     // Workspace routes own their page-specific titles, including on language
     // changes. A parent language effect must not overwrite the auth page title.
-    const path = window.location?.pathname ?? "";
+    const path = pathname.toLowerCase().replace(/\/$/, "") || "/";
+    const page = path === "/download" ? "download" : path === "/hawala" ? "hawala" : null;
+    const copy = TABLES[lang];
     if (!/^\/app(?:\/|$)/.test(path)) {
-      document.title = download ? TABLES[lang]["download.title"] : PAGE_TITLES[lang];
+      document.title = page ? copy[`${page}.title`] : PAGE_TITLES[lang];
     }
-    if (/^\/(?:download\/?|privacy\/?|terms\/?)?$/.test(path)) {
+    if (page || path === "/" || path === "/privacy" || path === "/terms") {
       document
         .querySelector('link[rel="canonical"]')
-        ?.setAttribute("href", `https://kaata.af${path.replace(/\/$/, "") || "/"}`);
+        ?.setAttribute("href", `https://kaata.af${path}`);
     }
-    // Social previews intentionally keep the Persian copy/image in index.html.
+    // Social previews keep the Dari copy from the prerendered document.
     // Page title and search description still follow the visitor's UI language.
     document
       .querySelector('meta[name="description"]')
-      ?.setAttribute("content", TABLES[lang][download ? "download.sub" : "hero.sub"]);
-  }, [lang, download]);
+      ?.setAttribute("content", page ? copy[`${page}.sub`] : copy["hero.sub"]);
+  }, [lang, pathname]);
 
   const setLang = useCallback((next: Lang) => {
     try {

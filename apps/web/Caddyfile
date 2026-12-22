@@ -87,6 +87,10 @@
 			host kaata.af www.kaata.af
 			path /
 		}
+		@public_hawala {
+			host kaata.af www.kaata.af
+			path /hawala /hawala/
+		}
 		@public_download {
 			host kaata.af www.kaata.af
 			path /download /download/
@@ -100,6 +104,7 @@
 			path /terms /terms/
 		}
 		rewrite @public_home /_public/home.html
+		rewrite @public_hawala /_public/hawala.html
 		rewrite @public_download /_public/download.html
 		rewrite @public_privacy /_public/privacy.html
 		rewrite @public_terms /_public/terms.html
@@ -116,7 +121,7 @@
 		# HTML must always be revalidated: a heuristically-cached stale page
 		# would reference hashed chunks a later deploy has deleted and
 		# white-screen until a hard refresh. Hashed assets stay immutable below.
-		@html path / /index.html /download /download/ /privacy /privacy/ /terms /terms/ /_public/*
+		@html path / /index.html /hawala /hawala/ /download /download/ /privacy /privacy/ /terms /terms/ /_public/*
 		header @html Cache-Control "no-cache"
 
 		# Aggressive cache for hashed asset files (Vite emits content-hashed names).

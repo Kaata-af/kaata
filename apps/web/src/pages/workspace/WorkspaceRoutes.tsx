@@ -20,6 +20,7 @@ import {
   getWebAuthReturn,
   isRetiredWebAuthPath,
   isWebAuthPath,
+  normalizeWebAuthReturn,
   webAuthPath,
 } from "../../lib/web-routes";
 
@@ -171,11 +172,9 @@ export default function WorkspaceRoutes() {
     );
 
   if (!session && (workspace || subscription)) {
-    const returnTo = subscription
-      ? WEB_ROUTES.subscription
-      : appleReturn.status !== "none"
-        ? appleReturn.returnTo
-        : undefined;
+    const returnTo =
+      normalizeWebAuthReturn(pathname) ??
+      (appleReturn.status !== "none" ? appleReturn.returnTo : undefined);
     return <Redirect to={webAuthPath(WEB_ROUTES.signin, returnTo)} />;
   }
   if (session && signin) return <Redirect to={authReturn ?? WEB_ROUTES.workspace} />;
