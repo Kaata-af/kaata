@@ -29,6 +29,7 @@ const copy = {
     voided: "Voided on",
     started: "Start date",
     through: "Access through",
+    afterPayment: "Set after payment",
     plan: "Subscription",
     monthly: "Monthly",
     yearly: "Yearly",
@@ -71,6 +72,7 @@ const copy = {
     voided: "تاریخ لغو",
     started: "تاریخ شروع",
     through: "اعتبار تا",
+    afterPayment: "پس از پرداخت تعیین می‌شود",
     plan: "اشتراک",
     monthly: "ماهانه",
     yearly: "سالانه",
@@ -113,6 +115,7 @@ const copy = {
     voided: "د لغوه کېدو نېټه",
     started: "د پیل نېټه",
     through: "د لاسرسي وروستۍ نېټه",
+    afterPayment: "له تادیې وروسته ټاکل کېږي",
     plan: "ګډون",
     monthly: "میاشتنی",
     yearly: "کلنی",
@@ -214,10 +217,12 @@ export function goldSlip(
   const plan = line.plan_id === "web_pro_monthly" ? "monthly" : "yearly";
   const status = invoice?.status ?? "paid";
   const paidAt = invoice?.paid_at ?? payment?.recorded_at;
-  const details: Detail[] = [
-    { label: t.plan, value: t[plan] },
-    { label: t.issued, value: date(doc.issued_at) },
-  ];
+  // The original paid term stays on reprints, even after another renewal.
+  const through = line.subscription_expires_at ?? paidExpiresAt;
+  const details: Detail[] = [{ label: t.plan, value: t[plan] }];
+  if (status === "paid" && through) details.push({ label: t.through, value: date(through) });
+  if (status === "unpaid") details.push({ label: t.through, value: t.afterPayment });
+  details.push({ label: t.issued, value: date(doc.issued_at) });
   if (invoice?.due_on) details.push({ label: t.due, value: date(invoice.due_on) });
   if (paidAt) details.push({ label: t.paidOn, value: date(paidAt) });
   if (payment) details.push({ label: t.method, value: t.methods[payment.method] });
@@ -228,7 +233,7 @@ export function goldSlip(
     details.push({ label: t.voided, value: date(invoice.voided_at) });
   }
 
-  const expires = paidExpiresAt === undefined ? payment?.subscription_expires_at : paidExpiresAt;
+  const expires = paidExpiresAt === undefined ? line.subscription_expires_at : paidExpiresAt;
   const end = expires ? Date.parse(expires) : 0;
   const active = status === "paid" && end > now;
   let message: string;

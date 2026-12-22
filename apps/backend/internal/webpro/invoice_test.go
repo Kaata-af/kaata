@@ -37,7 +37,8 @@ func TestInvoiceAndReceiptLifecycle(t *testing.T) {
 	input := IssueInvoiceInput{uuid.NewString(), "web_pro_monthly", &due}
 	invoice, err := svc.IssueInvoice(ctx, accountID, input)
 	if err != nil || invoice.Status != "unpaid" || !billingNumberMatchesID(invoice.Number, "KPRO-I-", invoice.ID) || invoice.AmountMinor != 20000 || invoice.Currency != "AFN" ||
-		invoice.DueOn == nil || *invoice.DueOn != due || invoice.PaidAt != nil || invoice.BillToName != "Synthetic Billing Account" || invoice.BillToEmail != accountID+"@example.test" {
+		invoice.DueOn == nil || *invoice.DueOn != due || invoice.PaidAt != nil || invoice.SubscriptionExpiresAt != nil ||
+		invoice.BillToName != "Synthetic Billing Account" || invoice.BillToEmail != accountID+"@example.test" {
 		t.Fatalf("new invoice = %+v, %v", invoice, err)
 	}
 	status, err := svc.Status(ctx, accountID)
@@ -83,7 +84,8 @@ func TestInvoiceAndReceiptLifecycle(t *testing.T) {
 	}
 	paid, err := svc.ApplyInvoicePayment(ctx, accountID, invoice.ID, cash)
 	if err != nil || paid.Status != "paid" || paid.PaymentID == nil || *paid.PaymentID != cash.ID || paid.PaymentSource == nil || *paid.PaymentSource != "manual" ||
-		paid.PaidAt == nil || !paid.PaidAt.Equal(offline.Payment.RecordedAt) {
+		paid.PaidAt == nil || !paid.PaidAt.Equal(offline.Payment.RecordedAt) ||
+		paid.SubscriptionExpiresAt == nil || !paid.SubscriptionExpiresAt.Equal(offline.SubscriptionExpiresAt) {
 		t.Fatalf("applied cash payment = %+v, %v", paid, err)
 	}
 	if replay, err := svc.ApplyInvoicePayment(ctx, accountID, invoice.ID, cash); err != nil || !reflect.DeepEqual(replay, paid) {
@@ -112,16 +114,20 @@ func TestInvoiceAndReceiptLifecycle(t *testing.T) {
 	if err := svc.fulfill(ctx, paymentFor(order, now, "synthetic-invoice-renewal")); err != nil {
 		t.Fatal(err)
 	}
+	providerExpiry := offline.SubscriptionExpiresAt.AddDate(1, 0, 0)
 	providerPaid, err := svc.ApplyInvoicePayment(ctx, accountID, yearlyInvoice.ID, provider)
-	if err != nil || providerPaid.Status != "paid" || providerPaid.PaymentSource == nil || *providerPaid.PaymentSource != "hesabpay" {
+	if err != nil || providerPaid.Status != "paid" || providerPaid.PaymentSource == nil || *providerPaid.PaymentSource != "hesabpay" ||
+		providerPaid.SubscriptionExpiresAt == nil || !providerPaid.SubscriptionExpiresAt.Equal(providerExpiry) {
 		t.Fatalf("applied HesabPay payment = %+v, %v", providerPaid, err)
 	}
 	providerReceipt, err := svc.IssueReceipt(ctx, accountID, provider)
-	if err != nil || !billingNumberMatchesID(providerReceipt.Number, "KPRO-R-", providerReceipt.ID) || providerReceipt.Payment.Method != "hesabpay" || providerReceipt.Payment.Reference != nil {
+	if err != nil || !billingNumberMatchesID(providerReceipt.Number, "KPRO-R-", providerReceipt.ID) || providerReceipt.Payment.Method != "hesabpay" || providerReceipt.Payment.Reference != nil ||
+		providerReceipt.Payment.SubscriptionExpiresAt == nil || !providerReceipt.Payment.SubscriptionExpiresAt.Equal(providerExpiry) {
 		t.Fatalf("HesabPay receipt = %+v, %v", providerReceipt, err)
 	}
 	cashReceipt, err := svc.IssueReceipt(ctx, accountID, cash)
-	if err != nil || !billingNumberMatchesID(cashReceipt.Number, "KPRO-R-", cashReceipt.ID) || cashReceipt.Number == providerReceipt.Number || cashReceipt.BillToName != "New account name" || cashReceipt.Payment.PaymentID != cash.ID {
+	if err != nil || !billingNumberMatchesID(cashReceipt.Number, "KPRO-R-", cashReceipt.ID) || cashReceipt.Number == providerReceipt.Number || cashReceipt.BillToName != "New account name" || cashReceipt.Payment.PaymentID != cash.ID ||
+		cashReceipt.Payment.SubscriptionExpiresAt == nil || !cashReceipt.Payment.SubscriptionExpiresAt.Equal(offline.SubscriptionExpiresAt) {
 		t.Fatalf("offline receipt = %+v, %v", cashReceipt, err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE accounts SET display_name='Renamed again' WHERE id=$1::uuid`, accountID); err != nil {
@@ -135,19 +141,65 @@ func TestInvoiceAndReceiptLifecycle(t *testing.T) {
 		t.Fatalf("linked payment history = %+v, %v", payments, err)
 	}
 	for _, payment := range payments.Payments {
-		wantNumber := paid.Number
+		wantNumber, wantExpiry := paid.Number, offline.SubscriptionExpiresAt
 		if payment.Method == "hesabpay" {
-			wantNumber = providerPaid.Number
+			wantNumber, wantExpiry = providerPaid.Number, providerExpiry
 		}
-		if payment.LinkedInvoiceNumber == nil || *payment.LinkedInvoiceNumber != wantNumber {
-			t.Fatalf("confirmed payment missing matching invoice: %+v", payment)
+		if payment.LinkedInvoiceNumber == nil || *payment.LinkedInvoiceNumber != wantNumber ||
+			payment.SubscriptionExpiresAt == nil || !payment.SubscriptionExpiresAt.Equal(wantExpiry) {
+			t.Fatalf("confirmed payment missing matching invoice or expiry: %+v", payment)
 		}
+	}
+	if _, err := svc.RecordManualPayment(ctx, accountID, ManualPaymentInput{"web_pro_monthly", "cash", "Invoice/RENEW"}); err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := svc.IssueInvoice(ctx, accountID, input); err != nil || !reflect.DeepEqual(replay, paid) {
+		t.Fatalf("invoice retry after renewals = %+v, %v", replay, err)
+	}
+	if replay, err := svc.IssueReceipt(ctx, accountID, provider); err != nil || !reflect.DeepEqual(replay, providerReceipt) {
+		t.Fatalf("HesabPay receipt after renewal = %+v, %v", replay, err)
+	}
+	listed, err := svc.ListInvoices(ctx, accountID, 0)
+	if err != nil || !reflect.DeepEqual(listed.Invoices, []AdminInvoice{providerPaid, paid}) {
+		t.Fatalf("invoice history changed after renewals: %+v, %v", listed, err)
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id=$1::uuid`, accountID); err != nil {
 		t.Fatalf("document references blocked account deletion: %v", err)
 	}
 	if _, err := svc.ListInvoices(ctx, accountID, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleted account invoice listing returned: %v", err)
+	}
+}
+
+func TestInvoiceForLegacyProviderPaymentHasNoInferredExpiry(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	accountID := seedAccount(t, pool)
+	svc := NewService(pool, testConfig())
+	svc.gateway = &fakeGateway{now: svc.now()}
+	order, err := svc.Checkout(ctx, accountID, "web_pro_monthly", uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A verified checkout from before per-order expiry snapshots.
+	if _, err := pool.Exec(ctx, `UPDATE web_pro_orders SET status='paid', paid_at=NOW() WHERE id=$1::uuid`, order.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RecordManualPayment(ctx, accountID, ManualPaymentInput{"web_pro_yearly", "cash", "New-Term"}); err != nil {
+		t.Fatal(err)
+	}
+	invoice, err := svc.IssueInvoice(ctx, accountID, IssueInvoiceInput{uuid.NewString(), "web_pro_monthly", nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := BillingPaymentInput{order.ID, "hesabpay"}
+	paid, err := svc.ApplyInvoicePayment(ctx, accountID, invoice.ID, provider)
+	if err != nil || paid.Status != "paid" || paid.SubscriptionExpiresAt != nil {
+		t.Fatalf("legacy provider invoice = %+v, %v", paid, err)
+	}
+	receipt, err := svc.IssueReceipt(ctx, accountID, provider)
+	if err != nil || receipt.Payment.SubscriptionExpiresAt != nil {
+		t.Fatalf("legacy provider receipt = %+v, %v", receipt, err)
 	}
 }
 

@@ -29,12 +29,14 @@ function DocumentPaper({ slip, title }: { slip: GoldSlip; title: string }) {
       dir={slip.dir}
       aria-label={slip.number ? `${title} ${slip.number}` : slip.title}
     >
-      <header>
-        <strong dir="ltr">
+      <header dir="ltr">
+        <strong lang="en">
           <BrandLogo className="size-7" />
           kaata.
         </strong>
-        <span className="kaata-pro-document-state">{slip.status}</span>
+        <span className="kaata-pro-document-state" dir={slip.dir}>
+          {slip.status}
+        </span>
       </header>
       <h2>{slip.title}</h2>
       {slip.number && (

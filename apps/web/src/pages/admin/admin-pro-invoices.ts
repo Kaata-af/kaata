@@ -25,6 +25,7 @@ export type AdminInvoice = {
   payment_id: string | null;
   payment_source: PaymentSource | null;
   paid_at: string | null;
+  subscription_expires_at?: string | null;
   voided_at: string | null;
   void_reason: string | null;
 };
@@ -100,21 +101,18 @@ export function paymentSource(payment: AdminProPayment): PaymentSource {
   return payment.method === "hesabpay" ? "hesabpay" : "manual";
 }
 
-// The account may have renewed on a different plan. Only use its current
-// paid term for the latest confirmed payment, matching both source and ID.
+// Only announce activation for the most recent matching payment. The account's
+// overall expiry can include a separate app store purchase.
 export function documentPaidThrough(
   data: BillingDocument,
-  status?: Pick<AdminProStatus, "payments" | "paid_expires_at">,
+  status?: Pick<AdminProStatus, "payments">,
 ) {
   const latest = status?.payments[0];
-  if (!status || !latest) return null;
-  const matches =
-    data.kind === "invoice"
-      ? data.invoice.payment_id === latest.payment_id &&
-        data.invoice.payment_source === paymentSource(latest)
-      : data.receipt.payment.payment_id === latest.payment_id &&
-        paymentSource(data.receipt.payment) === paymentSource(latest);
-  return matches ? (latest.subscription_expires_at ?? status.paid_expires_at) : null;
+  if (!latest) return null;
+  const line = data.kind === "invoice" ? data.invoice : data.receipt.payment;
+  const source = "payment_source" in line ? line.payment_source : paymentSource(line);
+  if (line.payment_id !== latest.payment_id || source !== paymentSource(latest)) return null;
+  return line.subscription_expires_at ?? latest.subscription_expires_at ?? null;
 }
 
 function billingIdentity(value: Record<string, unknown>) {
@@ -137,7 +135,9 @@ function parseInvoice(input: unknown): AdminInvoice {
     !Number.isSafeInteger(value.amount_minor) ||
     value.amount_minor <= 0 ||
     value.currency !== "AFN" ||
-    (value.due_on !== null && !billingDate(value.due_on))
+    (value.due_on !== null && !billingDate(value.due_on)) ||
+    (value.subscription_expires_at != null &&
+      (value.status !== "paid" || !adminProTimestamp(value.subscription_expires_at)))
   )
     throw new Error("Invalid invoice details.");
   const linked =

@@ -31,6 +31,7 @@ const RECEIPT_CODE = "KPRO-R-FE0DB1AC2B3E4D5A6789";
 const KEY = "test-operator-key";
 const ISSUED = "2026-11-07T21:00:00Z";
 const PAID = "2026-11-10T12:00:00Z";
+const THROUGH = "2026-12-10T19:30:00Z"; // Dec 11 in Kabul.
 const DUE = "2026-11-14";
 const plan = {
   id: "web_pro_monthly",
@@ -61,6 +62,7 @@ const paid: AdminInvoice = {
   payment_id: PAYMENT,
   payment_source: "manual",
   paid_at: PAID,
+  subscription_expires_at: THROUGH,
 };
 const voided: AdminInvoice = {
   ...open,
@@ -76,6 +78,7 @@ const manualPayment: AdminProPayment = {
   method: "cash",
   reference: "CASH-1042",
   recorded_at: PAID,
+  subscription_expires_at: THROUGH,
 };
 const providerPayment: AdminProPayment = {
   payment_id: PAYMENT,
@@ -189,6 +192,13 @@ test("invoice lists preserve pagination and reject inconsistent status or dates"
   globalThis.fetch = async () =>
     Response.json({ invoices: [{ ...paid, payment_id: null }], next_offset: null });
   await assert.rejects(() => listInvoices(KEY, ACCOUNT, 20, signal), /Invalid invoice status/);
+  for (const invoice of [
+    { ...paid, subscription_expires_at: "not a timestamp" },
+    { ...open, subscription_expires_at: THROUGH },
+  ]) {
+    globalThis.fetch = async () => Response.json({ invoices: [invoice], next_offset: null });
+    await assert.rejects(() => listInvoices(KEY, ACCOUNT, 20, signal), /Invalid invoice details/);
+  }
   globalThis.fetch = async () => Response.json({ invoices: [open], next_offset: 20 });
   await assert.rejects(() => listInvoices(KEY, ACCOUNT, 20, signal), /Invalid billing list/);
   assert.equal(billingDate("2027-02-29"), false);
@@ -359,6 +369,8 @@ test("invoice previews distinguish an unpaid amount, a paid amount, and a void i
   assert.match(unpaidHTML, /<dialog[^>]*aria-labelledby=/);
   assert.match(unpaidHTML, /Invoice preview/);
   assert.match(unpaidHTML, /Kaata Gold invoice/);
+  assert.match(unpaidHTML, /<header dir="ltr"><strong lang="en">/);
+  assert.match(unpaidHTML, /<dt>Access through<\/dt><dd>Set after payment<\/dd>/);
   assert.ok(unpaidHTML.includes(`aria-label="Invoice ${INVOICE_CODE}"`));
   assert.match(unpaidHTML, /Unpaid/);
   assert.match(unpaidHTML, /Amount due\s*<strong>200 AFN/);
@@ -370,6 +382,7 @@ test("invoice previews distinguish an unpaid amount, a paid amount, and a void i
 
   const paidHTML = preview({ kind: "invoice", invoice: paid });
   assert.match(paidHTML, /Amount paid\s*<strong>200 AFN/);
+  assert.match(paidHTML, /<dt>Access through<\/dt><dd>Dec 11, 2026<\/dd>/);
   assert.match(paidHTML, /<dt>Payment date<\/dt><dd>Nov 10, 2026/);
   assert.doesNotMatch(paidHTML, /Amount due/);
 
@@ -377,7 +390,7 @@ test("invoice previews distinguish an unpaid amount, a paid amount, and a void i
   assert.match(voidHTML, />Void</);
   assert.match(voidHTML, /Amount due\s*<strong>0 AFN/);
   assert.match(voidHTML, /<dt>Voided on<\/dt><dd>Nov 10, 2026/);
-  assert.doesNotMatch(voidHTML, /Amount paid/);
+  assert.doesNotMatch(voidHTML, /Amount paid|Access through/);
 });
 
 test("receipt previews show evidence of money received without an amount due", () => {
@@ -388,15 +401,13 @@ test("receipt previews show evidence of money received without an amount due", (
   assert.match(html, /<dt>Payment method<\/dt><dd>Cash/);
   assert.match(html, /<dt>Payment reference<\/dt><dd><bdi>CASH-1042/);
   assert.match(html, /Amount paid\s*<strong>200 AFN/);
+  assert.match(html, /<dt>Access through<\/dt><dd>Dec 11, 2026<\/dd>/);
   assert.doesNotMatch(html, /Amount due|Due date/);
 });
 
 test("a new Gold term cannot make an older invoice or another provider's receipt look newly activated", () => {
-  const current = { payments: [manualPayment], paid_expires_at: "2026-12-10T12:00:00Z" };
-  assert.equal(
-    documentPaidThrough({ kind: "invoice", invoice: paid }, current),
-    current.paid_expires_at,
-  );
+  const current = { payments: [manualPayment], paid_expires_at: "2028-12-10T12:00:00Z" };
+  assert.equal(documentPaidThrough({ kind: "invoice", invoice: paid }, current), THROUGH);
   assert.equal(
     documentPaidThrough({ kind: "invoice", invoice: { ...paid, payment_id: REQUEST } }, current),
     null,
@@ -410,6 +421,36 @@ test("a new Gold term cannot make an older invoice or another provider's receipt
   );
 });
 
+test("Gold slips show the original payment's end date in every language, even on reprints", () => {
+  const now = Date.parse(PAID);
+  for (const [lang, label, pending] of [
+    ["en", "Access through", "Set after payment"],
+    ["fa", "اعتبار تا", "پس از پرداخت تعیین می‌شود"],
+    ["ps", "د لاسرسي وروستۍ نېټه", "له تادیې وروسته ټاکل کېږي"],
+  ] as const) {
+    const unpaid = goldSlip({ kind: "invoice", invoice: open }, lang, THROUGH, now);
+    assert.deepEqual(unpaid.details[1], { label, value: pending });
+    const cancelled = goldSlip({ kind: "invoice", invoice: voided }, lang, THROUGH, now);
+    assert.ok(!cancelled.details.some((row) => row.label === label));
+    for (const data of [
+      { kind: "invoice", invoice: paid },
+      { kind: "receipt", receipt },
+    ] as const) {
+      const reprint = goldSlip(data, lang, null, now);
+      assert.deepEqual(reprint.details[1], { label, value: billingDateLabel(THROUGH, lang) });
+      assert.equal(reprint.messageExpiresAt, undefined);
+    }
+  }
+});
+
+test("older HesabPay receipts without a saved term never use an unrelated account expiry", () => {
+  const data = { kind: "receipt", receipt: { ...receipt, payment: providerPayment } } as const;
+  const account = { payments: [providerPayment], paid_expires_at: THROUGH };
+  const term = documentPaidThrough(data, account);
+  assert.equal(term, null);
+  assert.ok(!goldSlip(data, "en", term).details.some(({ label }) => label === "Access through"));
+});
+
 test("Gold dates use Kabul days and full local Gregorian month names", () => {
   const instant = "2026-03-31T19:30:00Z";
   assert.equal(billingDateLabel(instant, "ps"), "۱ اپرېل ۲۰۲۶");
@@ -419,7 +460,7 @@ test("Gold dates use Kabul days and full local Gregorian month names", () => {
 
 test("slips and WhatsApp messages use the chosen language, actual plan and payment state", () => {
   const now = Date.parse(PAID);
-  const expires = "2026-12-10T12:00:00Z";
+  const expires = THROUGH;
   for (const [lang, monthly, yearly] of [
     ["en", "monthly", "yearly"],
     ["fa", "ماهانه", "سالانه"],

@@ -16,33 +16,43 @@ import (
 const (
 	billingPageSize             = 20
 	providerAdminPaymentColumns = `id::text, plan_id, amount_minor, currency, 'hesabpay' AS method, NULL AS reference,
-	  COALESCE(paid_at, updated_at) AS recorded_at, NULL AS subscription_expires_at`
+	  COALESCE(paid_at, updated_at) AS recorded_at, subscription_expires_at`
+	// Reprints use the term saved with this payment, even after a renewal.
 	invoiceColumns = `id::text, number, plan_id, amount_minor, currency,
 	  CASE WHEN paid_at IS NOT NULL THEN 'paid' WHEN voided_at IS NOT NULL THEN 'void' ELSE 'unpaid' END,
 	  bill_to_name, bill_to_email, issued_at, to_char(due_on, 'YYYY-MM-DD'),
 	  COALESCE(manual_payment_id, provider_order_id)::text,
 	  CASE WHEN manual_payment_id IS NOT NULL THEN 'manual' WHEN provider_order_id IS NOT NULL THEN 'hesabpay' END,
-	  paid_at, voided_at, void_reason`
+	  paid_at, voided_at, void_reason,
+	  CASE
+	    WHEN manual_payment_id IS NOT NULL THEN
+	      (SELECT p.subscription_expires_at FROM web_pro_manual_payments p
+	       WHERE p.account_id=web_pro_invoices.account_id AND p.id=web_pro_invoices.manual_payment_id)
+	    WHEN provider_order_id IS NOT NULL THEN
+	      (SELECT o.subscription_expires_at FROM web_pro_orders o
+	       WHERE o.account_id=web_pro_invoices.account_id AND o.id=web_pro_invoices.provider_order_id)
+	  END`
 )
 
 var billingKabul = time.FixedZone("Asia/Kabul", 4*60*60+30*60)
 
 type AdminInvoice struct {
-	ID            string     `json:"invoice_id"`
-	Number        string     `json:"invoice_number"`
-	PlanID        string     `json:"plan_id"`
-	AmountMinor   int64      `json:"amount_minor"`
-	Currency      string     `json:"currency"`
-	Status        string     `json:"status"`
-	BillToName    string     `json:"bill_to_name"`
-	BillToEmail   string     `json:"bill_to_email"`
-	IssuedAt      time.Time  `json:"issued_at"`
-	DueOn         *string    `json:"due_on"`
-	PaymentID     *string    `json:"payment_id"`
-	PaymentSource *string    `json:"payment_source"`
-	PaidAt        *time.Time `json:"paid_at"`
-	VoidedAt      *time.Time `json:"voided_at"`
-	VoidReason    *string    `json:"void_reason"`
+	ID                    string     `json:"invoice_id"`
+	Number                string     `json:"invoice_number"`
+	PlanID                string     `json:"plan_id"`
+	AmountMinor           int64      `json:"amount_minor"`
+	Currency              string     `json:"currency"`
+	Status                string     `json:"status"`
+	BillToName            string     `json:"bill_to_name"`
+	BillToEmail           string     `json:"bill_to_email"`
+	IssuedAt              time.Time  `json:"issued_at"`
+	DueOn                 *string    `json:"due_on"`
+	PaymentID             *string    `json:"payment_id"`
+	PaymentSource         *string    `json:"payment_source"`
+	PaidAt                *time.Time `json:"paid_at"`
+	VoidedAt              *time.Time `json:"voided_at"`
+	VoidReason            *string    `json:"void_reason"`
+	SubscriptionExpiresAt *time.Time `json:"subscription_expires_at,omitempty"`
 }
 
 type AdminInvoicePage struct {
@@ -90,7 +100,8 @@ func scanInvoice(row pgx.Row) (AdminInvoice, error) {
 	var invoice AdminInvoice
 	err := row.Scan(&invoice.ID, &invoice.Number, &invoice.PlanID, &invoice.AmountMinor, &invoice.Currency, &invoice.Status,
 		&invoice.BillToName, &invoice.BillToEmail, &invoice.IssuedAt, &invoice.DueOn, &invoice.PaymentID,
-		&invoice.PaymentSource, &invoice.PaidAt, &invoice.VoidedAt, &invoice.VoidReason)
+		&invoice.PaymentSource, &invoice.PaidAt, &invoice.VoidedAt, &invoice.VoidReason, &invoice.SubscriptionExpiresAt)
+	invoice.SubscriptionExpiresAt = utcTime(invoice.SubscriptionExpiresAt)
 	return invoice, err
 }
 
@@ -137,8 +148,8 @@ func (s *Service) ListInvoices(ctx context.Context, accountID string, offset int
 		return AdminInvoicePage{}, err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT `+invoiceColumns+` FROM web_pro_invoices i WHERE i.account_id=$1::uuid
-		ORDER BY i.issued_at DESC, i.id DESC LIMIT $2 OFFSET $3`, account.ID, billingPageSize+1, offset)
+	rows, err := tx.Query(ctx, `SELECT `+invoiceColumns+` FROM web_pro_invoices WHERE account_id=$1::uuid
+		ORDER BY issued_at DESC, id DESC LIMIT $2 OFFSET $3`, account.ID, billingPageSize+1, offset)
 	if err != nil {
 		return AdminInvoicePage{}, err
 	}

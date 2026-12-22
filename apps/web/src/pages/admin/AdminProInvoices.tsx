@@ -196,7 +196,7 @@ export function AdminProInvoices({
   accountID: string;
   accountName: string;
   accountPhone?: string;
-  billingStatus?: Pick<AdminProStatus, "payments" | "paid_expires_at">;
+  billingStatus?: Pick<AdminProStatus, "payments">;
   plans: WebProPlan[];
   view?: "invoices" | "payments";
   disabled?: boolean;

@@ -78,7 +78,8 @@ func TestManualPaymentLifecycle(t *testing.T) {
 		t.Fatalf("combined billing history = %+v, %v", final, err)
 	}
 	for _, payment := range final.Payments {
-		if payment.Method == "hesabpay" && (payment.Reference != nil || payment.SubscriptionExpiresAt != nil || payment.PaymentID != order.ID || payment.AmountMinor != 200000) {
+		if payment.Method == "hesabpay" && (payment.Reference != nil || payment.SubscriptionExpiresAt == nil ||
+			!payment.SubscriptionExpiresAt.Equal(currentExpiry) || payment.PaymentID != order.ID || payment.AmountMinor != 200000) {
 			t.Fatalf("unexpected provider history fields: %+v", payment)
 		}
 	}

@@ -14,8 +14,10 @@ const mono = '"JetBrains Mono", monospace';
 
 function paint(ctx: CanvasRenderingContext2D, slip: GoldSlip, logo: HTMLImageElement | null) {
   const rtl = slip.dir === "rtl";
-  const start = rtl ? 1056 : 64;
-  const end = rtl ? 64 : 1056;
+  const left = 64;
+  const right = 1056;
+  const start = rtl ? right : left;
+  const end = rtl ? left : right;
   const step = rtl ? -1 : 1;
   const alignStart = rtl ? "right" : "left";
   const alignEnd = rtl ? "left" : "right";
@@ -26,12 +28,18 @@ function paint(ctx: CanvasRenderingContext2D, slip: GoldSlip, logo: HTMLImageEle
     baseline: number,
     size: number,
     weight: number,
-    options: { width?: number; color?: string; end?: boolean; code?: boolean; ltr?: boolean } = {},
+    options: {
+      width?: number;
+      color?: string;
+      align?: CanvasTextAlign;
+      code?: boolean;
+      ltr?: boolean;
+    } = {},
   ) {
     ctx.font = `${weight} ${size}px ${options.code ? mono : font}`;
     ctx.fillStyle = options.color ?? ink;
     ctx.direction = options.code || options.ltr ? "ltr" : slip.dir;
-    ctx.textAlign = options.end ? alignEnd : alignStart;
+    ctx.textAlign = options.align ?? alignStart;
     ctx.fillText(value, x, baseline, options.width ?? 992);
   }
 
@@ -40,8 +48,8 @@ function paint(ctx: CanvasRenderingContext2D, slip: GoldSlip, logo: HTMLImageEle
     ctx.lineWidth = 2;
     ctx.setLineDash(dashed ? [10, 10] : []);
     ctx.beginPath();
-    ctx.moveTo(64, y);
-    ctx.lineTo(1056, y);
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
     ctx.stroke();
   }
 
@@ -60,7 +68,7 @@ function paint(ctx: CanvasRenderingContext2D, slip: GoldSlip, logo: HTMLImageEle
       text(line, code ? end : start, y, size, weight, {
         width,
         code,
-        end: code,
+        align: code ? alignEnd : alignStart,
         ltr: email,
         color: email ? muted : ink,
       });
@@ -72,24 +80,24 @@ function paint(ctx: CanvasRenderingContext2D, slip: GoldSlip, logo: HTMLImageEle
 
   ctx.fillStyle = ink;
   ctx.fillRect(0, 0, 1120, 12);
-  const logoX = rtl ? 980 : 64;
+  // Keep the English brand on the left and the localized status on the right.
   if (logo) {
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(logoX, 62, 76, 76, 17);
+    ctx.roundRect(left, 62, 76, 76, 17);
     ctx.clip();
-    ctx.drawImage(logo, logoX, 62, 76, 76);
+    ctx.drawImage(logo, left, 62, 76, 76);
     ctx.restore();
   }
-  text("kaata.", start + (logo ? 95 * step : 0), 119, 58, 700, { ltr: true });
+  text("kaata.", left + (logo ? 95 : 0), 119, 58, 700, { ltr: true, align: "left" });
 
   ctx.font = `600 31px ${font}`;
   const badgeWidth = Math.ceil(ctx.measureText(slip.status).width) + 57;
   ctx.fillStyle = "#f1f1f1";
   ctx.beginPath();
-  ctx.roundRect(rtl ? end : end - badgeWidth, 66, badgeWidth, 68, 34);
+  ctx.roundRect(right - badgeWidth, 66, badgeWidth, 68, 34);
   ctx.fill();
-  text(slip.status, end - step * 28, 111, 31, 600, { end: true });
+  text(slip.status, right - 28, 111, 31, 600, { align: "right" });
   text(slip.title, start, 224, 52, 700);
   if (slip.number) text(slip.number, start, 278, 30, 500, { color: muted, code: true });
   const band = slip.number ? 326 : 274;
@@ -106,12 +114,12 @@ function paint(ctx: CanvasRenderingContext2D, slip: GoldSlip, logo: HTMLImageEle
     y += 63;
     text(row.label, start, y, 32, 500, { color: muted, width: 362 });
     if (row.code) y = wrapped(row.value, y, 31, 500, true);
-    else text(row.value, end, y, 35, 600, { width: 609, end: true });
+    else text(row.value, end, y, 35, 600, { width: 609, align: alignEnd });
     y += 41;
   }
   rule(y, true);
   text("kaata.af", start, y + 77, 32, 700, { ltr: true });
-  text("hello@kaata.af", end, y + 77, 30, 500, { end: true, ltr: true, color: muted });
+  text("hello@kaata.af", end, y + 77, 30, 500, { align: alignEnd, ltr: true, color: muted });
   return y + 135;
 }
 

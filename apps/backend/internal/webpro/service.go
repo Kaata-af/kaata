@@ -311,7 +311,9 @@ func (s *Service) fulfill(ctx context.Context, payment webhookPayment) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE web_pro_orders SET status='paid',provider_transaction_id=$2,paid_at=NOW(),updated_at=NOW() WHERE id=$1::uuid`, order.ID, payment.TransactionID)
+	_, err = tx.Exec(ctx, `UPDATE web_pro_orders
+		SET status='paid',provider_transaction_id=$2,paid_at=NOW(),updated_at=NOW(),subscription_expires_at=$3
+		WHERE id=$1::uuid`, order.ID, payment.TransactionID, next)
 	if err != nil {
 		return err
 	}

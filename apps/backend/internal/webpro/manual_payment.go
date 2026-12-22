@@ -108,7 +108,7 @@ func (s *Service) AdminSubscription(ctx context.Context, accountID string) (Admi
 	rows, err := tx.Query(ctx, `
 		SELECT `+adminPaymentColumns+` FROM web_pro_manual_payments WHERE account_id=$1::uuid
 		UNION ALL
-		SELECT id::text, plan_id, amount_minor, currency, 'hesabpay', NULL, COALESCE(paid_at,updated_at), NULL
+		SELECT `+providerAdminPaymentColumns+`
 		FROM web_pro_orders WHERE account_id=$1::uuid AND status='paid'
 		ORDER BY recorded_at DESC, id DESC LIMIT 20
 	`, out.AccountID)
