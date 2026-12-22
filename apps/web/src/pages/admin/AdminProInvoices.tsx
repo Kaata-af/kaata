@@ -6,23 +6,19 @@ import {
   type UseInfiniteQueryResult,
 } from "@tanstack/react-query";
 import { Ban, CheckCircle2, CircleDashed, FileText, Plus, ReceiptText } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import type { WebProPlan } from "../../lib/web-pro";
 import { useAdminToken } from "./api";
 import { fmtDateTime, reportingDay } from "./dates";
-import {
-  AdminProDocument,
-  billingAmount,
-  billingDateLabel,
-  billingMethod,
-  billingPlan,
-} from "./AdminProDocument";
-import { adminProKey } from "./admin-pro";
+import { AdminProDocument } from "./AdminProDocument";
+import { billingAmount, billingDateLabel, billingMethod, billingPlan } from "./gold-slip";
+import { adminProKey, type AdminProStatus } from "./admin-pro";
 import {
   BillingWriteError,
   billingDate,
+  documentPaidThrough,
   listBillingPayments,
   listInvoices,
   matchesInvoice,
@@ -188,6 +184,8 @@ function History({
 export function AdminProInvoices({
   accountID,
   accountName,
+  accountPhone,
+  billingStatus,
   plans,
   view = "invoices",
   disabled = false,
@@ -197,6 +195,8 @@ export function AdminProInvoices({
 }: {
   accountID: string;
   accountName: string;
+  accountPhone?: string;
+  billingStatus?: Pick<AdminProStatus, "payments" | "paid_expires_at">;
   plans: WebProPlan[];
   view?: "invoices" | "payments";
   disabled?: boolean;
@@ -250,7 +250,7 @@ export function AdminProInvoices({
       setUncertain(false);
       setAttempt(null);
       setEditor(null);
-      if (result.kind === "receipt" || operation.kind === "issue") setPreview(result);
+      if (operation.kind !== "void") setPreview(result);
       if (result.kind === "invoice") {
         setFilter("all");
         const label = result.invoice.invoice_number;
@@ -289,6 +289,17 @@ export function AdminProInvoices({
   }, [save.error]);
 
   const allInvoices = uniqueRows(invoices.data?.pages, (invoice) => invoice.invoice_id);
+  // A refresh can settle or void an invoice while its preview is open.
+  const latest =
+    preview?.kind === "invoice" && preview.invoice.status === "unpaid"
+      ? allInvoices.find(
+          (item) => item.invoice_id === preview.invoice.invoice_id && item.status !== "unpaid",
+        )
+      : undefined;
+  const previewDocument = useMemo<BillingDocument | null>(
+    () => (latest ? { kind: "invoice", invoice: latest } : preview),
+    [latest, preview],
+  );
   const visible = allInvoices.filter((invoice) => filter === "all" || invoice.status === filter);
   const confirmed = uniqueRows(payments.data?.pages, paymentKey);
   const available =
@@ -417,7 +428,7 @@ export function AdminProInvoices({
                     variant="outline"
                     size="sm"
                     disabled={blocked || payments.isError}
-                    aria-label={`Receipt for ${payment.reference || payment.payment_id}`}
+                    aria-label={`View & share receipt for ${payment.reference || payment.payment_id}`}
                     onClick={() => run({ kind: "receipt", payment })}
                   >
                     <ReceiptText aria-hidden />
@@ -425,7 +436,7 @@ export function AdminProInvoices({
                     attempt?.kind === "receipt" &&
                     paymentKey(attempt.payment) === paymentKey(payment)
                       ? "Opening…"
-                      : "Receipt"}
+                      : "View & share receipt"}
                   </Button>
                 </li>
               ))}
@@ -716,11 +727,11 @@ export function AdminProInvoices({
                           variant="outline"
                           size="sm"
                           className="px-2.5"
-                          aria-label={`View invoice ${invoice.invoice_number}`}
-                          disabled={blocked}
+                          aria-label={`View & share invoice ${invoice.invoice_number}`}
+                          disabled={blocked || invoices.isError}
                           onClick={() => setPreview({ kind: "invoice", invoice })}
                         >
-                          <FileText aria-hidden /> View
+                          <FileText aria-hidden /> View &amp; share
                         </Button>
                         {invoice.status === "unpaid" && (
                           <>
@@ -755,7 +766,15 @@ export function AdminProInvoices({
           )}
         </>
       )}
-      {preview && <AdminProDocument data={preview} onClose={() => setPreview(null)} />}
+      {previewDocument && !disabled && (
+        <AdminProDocument
+          key={accountPhone}
+          data={previewDocument}
+          accountPhone={accountPhone}
+          paidExpiresAt={documentPaidThrough(previewDocument, billingStatus)}
+          onClose={() => setPreview(null)}
+        />
+      )}
     </section>
   );
 }

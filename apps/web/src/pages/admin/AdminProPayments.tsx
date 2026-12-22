@@ -22,6 +22,7 @@ export function AdminProPayments({
   accountID,
   accountName,
   accountContact,
+  accountPhone,
   shopName,
   initialAction,
   initialSection = "payments",
@@ -31,6 +32,7 @@ export function AdminProPayments({
   accountID: string;
   accountName: string;
   accountContact?: string;
+  accountPhone?: string;
   shopName?: string;
   initialAction?: BillingAction;
   initialSection?: Section;
@@ -135,6 +137,7 @@ export function AdminProPayments({
             {section === "grants" ? (
               <AdminProGrants
                 {...account}
+                accountPhone={accountPhone}
                 status={status}
                 disabled={stale}
                 openEditor={shortcut === "grant" && !status.manual_grant}
@@ -157,6 +160,8 @@ export function AdminProPayments({
                     key={accountID}
                     accountID={accountID}
                     accountName={accountName}
+                    accountPhone={accountPhone}
+                    billingStatus={status}
                     plans={status.plans}
                     view={section}
                     onBusyChange={setDocumentBusy}

@@ -1,6 +1,11 @@
 import type { WebProPlan } from "../../lib/web-pro";
 import { AuthError } from "./api";
-import { isAdminProPlanID, parseAdminProPayment, type AdminProPayment } from "./admin-pro";
+import {
+  isAdminProPlanID,
+  parseAdminProPayment,
+  type AdminProPayment,
+  type AdminProStatus,
+} from "./admin-pro";
 import { ADMIN_PRO_UUID, adminProRequest, adminProTimestamp } from "./admin-pro-request";
 
 export type PaymentSource = "manual" | "hesabpay";
@@ -93,6 +98,23 @@ export function matchesInvoice(invoice: AdminInvoice, payment: BillingPayment) {
 
 export function paymentSource(payment: AdminProPayment): PaymentSource {
   return payment.method === "hesabpay" ? "hesabpay" : "manual";
+}
+
+// The account may have renewed on a different plan. Only use its current
+// paid term for the latest confirmed payment, matching both source and ID.
+export function documentPaidThrough(
+  data: BillingDocument,
+  status?: Pick<AdminProStatus, "payments" | "paid_expires_at">,
+) {
+  const latest = status?.payments[0];
+  if (!status || !latest) return null;
+  const matches =
+    data.kind === "invoice"
+      ? data.invoice.payment_id === latest.payment_id &&
+        data.invoice.payment_source === paymentSource(latest)
+      : data.receipt.payment.payment_id === latest.payment_id &&
+        paymentSource(data.receipt.payment) === paymentSource(latest);
+  return matches ? (latest.subscription_expires_at ?? status.paid_expires_at) : null;
 }
 
 function billingIdentity(value: Record<string, unknown>) {

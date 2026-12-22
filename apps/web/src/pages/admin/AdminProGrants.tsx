@@ -1,8 +1,10 @@
 import { CircleMinus, Plus } from "lucide-react";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useMemo, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { ReviewAccount, useGoldEditor, type GoldEditorProps } from "./AdminGoldEditor";
+import { AdminProDocument } from "./AdminProDocument";
+import { WhatsAppGlyph } from "../workspace/WhatsAppGlyph";
 import {
   changeAdminProGrant,
   proGrantEndDay,
@@ -59,9 +61,22 @@ export function grantEffect(review: AdminProGrantAction, paid: string | null, no
     : "The grant starts immediately and leaves any paid time unchanged.";
 }
 
-export function AdminProGrants(props: GoldEditorProps) {
+export function AdminProGrants(props: GoldEditorProps & { accountPhone?: string }) {
   const { status, disabled, openEditor } = props;
   const active = status.manual_grant;
+  const [sharing, setSharing] = useState<string>();
+  const grantSlip = useMemo(
+    () =>
+      active && sharing === active.id
+        ? {
+            kind: "grant" as const,
+            name: props.accountName,
+            grantedAt: active.granted_at,
+            expiresAt: active.expires_at,
+          }
+        : null,
+    [active, sharing, props.accountName],
+  );
   const id = useId();
   const [draft, setDraft] = useState<Draft | null>(() =>
     openEditor && !disabled && status.grants_available ? newDraft(active) : null,
@@ -144,6 +159,15 @@ export function AdminProGrants(props: GoldEditorProps) {
             </p>
           )}
         </div>
+        {!draft && active && status.grants_available && (
+          <Button
+            type="button"
+            disabled={blocked || Date.parse(active.expires_at) <= Date.now()}
+            onClick={() => setSharing(active.id)}
+          >
+            <WhatsAppGlyph /> Share access
+          </Button>
+        )}
         {!draft && status.grants_available && (
           <Button
             type="button"
@@ -165,6 +189,14 @@ export function AdminProGrants(props: GoldEditorProps) {
           </Button>
         )}
       </div>
+      {grantSlip && !disabled && Date.parse(grantSlip.expiresAt) > Date.now() && (
+        <AdminProDocument
+          key={props.accountPhone}
+          data={grantSlip}
+          accountPhone={props.accountPhone}
+          onClose={() => setSharing(undefined)}
+        />
+      )}
       {notice && (
         <p role="status" className="rounded-lg bg-neutral-100 p-3">
           {notice}

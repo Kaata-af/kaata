@@ -121,6 +121,7 @@ export default function Billing() {
         accountID={id}
         accountName={row.name}
         accountContact={[row.email, row.phone].filter(Boolean).join(" · ")}
+        accountPhone={row.phone}
         shopName={row.shop}
         initialAction={shortcut?.account === id ? shortcut.action : undefined}
         summary={row.summary}

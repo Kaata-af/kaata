@@ -1,21 +1,13 @@
 import { hawalaSlip, type HawalaInput, type HawalaSettings } from "./mobile-domain";
-
-function drawing(width: number, height: number) {
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas unavailable");
-  return ctx;
-}
-
-async function decodeImage(src: string) {
-  const image = new Image();
-  image.src = src;
-  await image.decode();
-  if (!image.naturalWidth || !image.naturalHeight) throw new Error("Empty image");
-  return image;
-}
+import { downloadSlipImage } from "./whatsapp-image";
+import {
+  amountBand,
+  decodeImage,
+  drawing,
+  drawWrappedText,
+  loadSlipFonts,
+  slipPNG,
+} from "./slip-canvas";
 
 // Re-encode locally to strip file metadata. Raster inputs only. A transparent
 // logo stays transparent unless it needs the smaller JPEG representation.
@@ -102,24 +94,7 @@ function paint(ctx: CanvasRenderingContext2D, s: Slip, logo: HTMLImageElement | 
       draw(text);
       return y;
     }
-    let current = "";
-    for (const word of text.split(/\s+/u)) {
-      const next = current ? current + " " + word : word;
-      if (ctx.measureText(next).width <= width) {
-        current = next;
-        continue;
-      }
-      if (current) draw(current);
-      current = "";
-      for (const char of word) {
-        if (current && ctx.measureText(current + char).width > width && !/\p{M}/u.test(char)) {
-          draw(current);
-          current = "";
-        }
-        current += char;
-      }
-    }
-    if (current) draw(current);
+    drawWrappedText(ctx, text, width, draw);
     return y;
   }
   const header = 60;
@@ -151,20 +126,7 @@ function paint(ctx: CanvasRenderingContext2D, s: Slip, logo: HTMLImageElement | 
   y = Math.max(date, origin) + 24;
   const band = y;
   const size = s.displayAmount.length > 12 ? 65 : 88;
-  ctx.save();
-  ctx.fillStyle = "#191919";
-  ctx.beginPath();
-  ctx.roundRect(L, y, W - 2 * L, 193, 26);
-  ctx.fill();
-  ctx.clip();
-  // Fine overlapping arcs distinguish the amount band even in grayscale.
-  ctx.strokeStyle = "#373737";
-  ctx.lineWidth = 1.3;
-  for (let i = 0; i < 24; i++) {
-    ctx.beginPath();
-    ctx.ellipse(L + 240 + i * 4, y + 235, 247 + i * 4, 151 + i * 3, -0.65, 0, Math.PI * 2);
-    ctx.stroke();
-  }
+  amountBand(ctx, y, true);
   type("مبلغ حواله", R - 40, y + 18, 570, 31, 500, "#d5d5d5");
   // Keep the entire amount visible even at the upper transaction limit.
   type(
@@ -192,7 +154,6 @@ function paint(ctx: CanvasRenderingContext2D, s: Slip, logo: HTMLImageElement | 
     false,
     true,
   );
-  ctx.restore();
   y = band + 229;
   function party(label: string, p: Slip["sender"]) {
     const width = p.phone ? 551 : R - L;
@@ -242,37 +203,12 @@ function paint(ctx: CanvasRenderingContext2D, s: Slip, logo: HTMLImageElement | 
 
 export async function renderHawalaImage(row: HawalaInput, settings: HawalaSettings): Promise<File> {
   const slip = hawalaSlip(row, settings);
-  const [logo] = await Promise.all([
-    slip.logo ? decodeImage(slip.logo) : null,
-    ...[400, 500, 600, 700].flatMap((w) => [
-      document.fonts.load(w + ' 40px "Vazirmatn"', "حواله ۱۲۳"),
-      document.fonts.load(w + ' 40px "Inter"', "123"),
-    ]),
-  ]);
-  const height = paint(drawing(1, 1), slip, logo);
-  const scale = Math.min(1, 4096 / height);
-  const ctx = drawing(Math.ceil(W * scale), Math.ceil(height * scale));
-  ctx.scale(scale, scale);
-  ctx.fillStyle = "white";
-  ctx.fillRect(0, 0, W, height);
-  paint(ctx, slip, logo);
-  const blob = await new Promise<Blob>((resolve, reject) =>
-    ctx.canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG unavailable"))), "image/png"),
-  );
+  const [logo] = await Promise.all([slip.logo ? decodeImage(slip.logo) : null, loadSlipFonts()]);
   const number = slip.number.replace(/[^\p{L}\p{N}._-]/gu, "-");
-  return new File([blob], "hawala-" + number + ".png", { type: "image/png" });
+  return slipPNG("hawala-" + number, (ctx) => paint(ctx, slip, logo));
 }
 
-export function downloadHawalaImage(file: File) {
-  const url = URL.createObjectURL(file);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = file.name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
-}
+export { downloadSlipImage as downloadHawalaImage };
 
 // Call from the click handler with the already prepared file. Many browsers
 // drop transient activation while a canvas or font is loading.
@@ -286,6 +222,6 @@ export async function shareHawalaImage(file: File): Promise<"shared" | "download
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") return "cancelled";
   }
-  downloadHawalaImage(file);
+  downloadSlipImage(file);
   return "downloaded";
 }

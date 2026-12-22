@@ -1,134 +1,147 @@
-import { Printer, X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Download, Printer, X } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { BrandLogo } from "../../components/BrandLogo";
 import { Button } from "../../components/ui/button";
-import type { WebProPlan } from "../../lib/web-pro";
-import type { AdminProPayment } from "./admin-pro";
-import type { BillingDocument } from "./admin-pro-invoices";
-import { fmtDateTimeParts } from "./dates";
+import { Input } from "../../components/ui/input";
+import type { Lang } from "../../lib/language";
+import { hawalaWhatsAppPhone } from "../../lib/web-hawala";
+import {
+  copyImageToWhatsApp,
+  downloadSlipImage,
+  whatsappImageLink,
+  type ImageChatResult,
+} from "../../lib/whatsapp-image";
+import { WhatsAppGlyph } from "../workspace/WhatsAppGlyph";
+import { goldSlip, type GoldDocument, type GoldSlip } from "./gold-slip";
+import { renderGoldSlip } from "./gold-slip-image";
 import "./AdminProDocument.css";
 
-const amountFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const languages = { en: "English", fa: "دری", ps: "پښتو" };
+const titles = { invoice: "Invoice", receipt: "Receipt", grant: "Gold access" };
 
-export function billingDateLabel(date: string) {
-  return fmtDateTimeParts(date).date;
-}
-
-export function billingAmount(amount: number) {
-  return `${amountFormat.format(amount / 100)} AFN`;
-}
-
-export function billingPlan(id: WebProPlan["id"]) {
-  return id === "web_pro_monthly" ? "Monthly" : "Yearly";
-}
-
-export const billingMethod: Record<AdminProPayment["method"], string> = {
-  cash: "Cash",
-  bank_transfer: "Bank transfer",
-  other: "Other",
-  hesabpay: "HesabPay",
-};
-
-function DocumentField({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
-  );
-}
-
-function DocumentPaper({ data }: { data: BillingDocument }) {
-  const invoice = data.kind === "invoice" ? data.invoice : null;
-  const doc = data.kind === "invoice" ? data.invoice : data.receipt;
-  const payment = data.kind === "receipt" ? data.receipt.payment : null;
-  const number =
-    data.kind === "invoice" ? data.invoice.invoice_number : data.receipt.receipt_number;
-  const status =
-    invoice?.status === "void" ? "Void" : invoice?.status === "unpaid" ? "Unpaid" : "Paid";
-  const line = data.kind === "invoice" ? data.invoice : data.receipt.payment;
-  const paidDate = invoice?.paid_at ?? payment?.recorded_at;
+// Text stays selectable in print/PDF and available to assistive technology.
+function DocumentPaper({ slip, title }: { slip: GoldSlip; title: string }) {
   return (
     <article
       className="kaata-pro-document"
-      aria-label={`${invoice ? "Invoice" : "Receipt"} ${number}`}
+      lang={slip.lang}
+      dir={slip.dir}
+      aria-label={slip.number ? `${title} ${slip.number}` : slip.title}
     >
       <header>
-        <strong>
+        <strong dir="ltr">
           <BrandLogo className="size-7" />
           kaata.
         </strong>
-        <span className="kaata-pro-document-state">{status}</span>
+        <span className="kaata-pro-document-state">{slip.status}</span>
       </header>
-      <h2>{invoice ? "Kaata Gold invoice" : "Kaata Gold payment receipt"}</h2>
-      <p className="kaata-pro-document-number">{number}</p>
-      <dl>
-        <DocumentField label={invoice ? "Bill to" : "Received from"}>
-          <bdi>{doc.bill_to_name}</bdi>
-          {doc.bill_to_email && (
-            <>
-              <br />
-              <bdi>{doc.bill_to_email}</bdi>
-            </>
-          )}
-        </DocumentField>
-        <DocumentField label="Issued">{billingDateLabel(doc.issued_at)}</DocumentField>
-        {invoice?.due_on && (
-          <DocumentField label="Due date">{billingDateLabel(invoice.due_on)}</DocumentField>
-        )}
-        {paidDate && (
-          <DocumentField label="Payment date">{billingDateLabel(paidDate)}</DocumentField>
-        )}
-        {payment && (
-          <DocumentField label="Payment method">{billingMethod[payment.method]}</DocumentField>
-        )}
-        {payment?.reference && (
-          <DocumentField label="Payment reference">
-            <bdi>{payment.reference}</bdi>
-          </DocumentField>
-        )}
-        {invoice?.voided_at && (
-          <DocumentField label="Voided on">{billingDateLabel(invoice.voided_at)}</DocumentField>
-        )}
-      </dl>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Description</th>
-            <th scope="col">Amount</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Kaata Gold · {billingPlan(line.plan_id)}</td>
-            <td>{billingAmount(line.amount_minor)}</td>
-          </tr>
-        </tbody>
-      </table>
+      <h2>{slip.title}</h2>
+      {slip.number && (
+        <p className="kaata-pro-document-number">
+          <bdi dir="ltr">{slip.number}</bdi>
+        </p>
+      )}
       <p className="kaata-pro-document-total">
-        {status === "Paid" ? "Amount paid" : "Amount due"}{" "}
-        <strong>{billingAmount(status === "Void" ? 0 : line.amount_minor)}</strong>
+        {slip.totalLabel} <strong>{slip.total}</strong>
       </p>
-      <footer>kaata.af · hello@kaata.af</footer>
+      <dl>
+        <div>
+          <dt>{slip.customerLabel}</dt>
+          <dd>
+            <bdi>{slip.name || "—"}</bdi>
+          </dd>
+          {slip.email && (
+            <dd>
+              <bdi dir="ltr">{slip.email}</bdi>
+            </dd>
+          )}
+        </div>
+        {slip.details.map(({ label, value, code }) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{code ? <bdi>{value}</bdi> : value}</dd>
+          </div>
+        ))}
+      </dl>
+      <footer>
+        <bdi>kaata.af</bdi>
+        <bdi>hello@kaata.af</bdi>
+      </footer>
     </article>
   );
 }
 
+type PreviewImage = { slip: GoldSlip; file: File; url: string } | { slip: GoldSlip; failed: true };
+
+// Prepare the exact file before the click, while this language and document are open.
+function useSlipImage(slip: GoldSlip) {
+  const [preview, setPreview] = useState<PreviewImage>();
+  useEffect(() => {
+    let active = true;
+    const reader = new FileReader();
+    function failed() {
+      if (active) setPreview({ slip, failed: true });
+    }
+    void renderGoldSlip(slip)
+      .then((file) => {
+        if (!active) return;
+        reader.onerror = failed;
+        reader.onload = () => {
+          if (active && typeof reader.result === "string")
+            setPreview({ slip, file, url: reader.result });
+        };
+        // The admin host allows data images, while blob URLs are restricted.
+        reader.readAsDataURL(file);
+      })
+      .catch(failed);
+    return () => {
+      active = false;
+      reader.abort();
+    };
+  }, [slip]);
+  return preview?.slip === slip ? preview : undefined;
+}
+
 export function AdminProDocument({
   data,
+  accountPhone = "",
+  paidExpiresAt,
   onClose,
 }: {
-  data: BillingDocument;
+  data: GoldDocument;
+  accountPhone?: string;
+  paidExpiresAt?: string | null;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
+  const hint = useId();
+  const title = titles[data.kind];
+  const [lang, setLang] = useState<Lang>("en");
+  const [number, setNumber] = useState(() => {
+    const phone = hawalaWhatsAppPhone(accountPhone);
+    return phone ? "+" + phone : "";
+  });
+  const phone = hawalaWhatsAppPhone(number);
+  const invalid = !!number.trim() && !phone;
+  const [asOf, setAsOf] = useState(Date.now);
+  const slip = useMemo(
+    () => goldSlip(data, lang, paidExpiresAt, asOf),
+    [data, lang, paidExpiresAt, asOf],
+  );
+  const { messageExpiresAt } = slip;
+  const preview = useSlipImage(slip);
+  const image = preview && "file" in preview ? preview : undefined;
+  const failed = preview && "failed" in preview;
+  const [feedback, setFeedback] = useState<ImageChatResult | { status: "pending" }>();
+  const pending = useRef<AbortController | null>(null);
+  const copying = feedback?.status === "pending";
+  const link = invalid ? null : whatsappImageLink(phone, slip.message);
   const [printing, setPrinting] = useState(false);
   const beforePrint = useCallback(() => flushSync(() => setPrinting(true)), []);
   useEffect(() => {
     dialog.current?.showModal();
-    // Cover the browser's Print command too. Only the document belongs on paper.
     const afterPrint = () => setPrinting(false);
     window.addEventListener("beforeprint", beforePrint);
     window.addEventListener("afterprint", afterPrint);
@@ -138,6 +151,48 @@ export function AdminProDocument({
     };
   }, [beforePrint]);
 
+  // A preview can outlive the subscription. Keep paid documents available
+  // with a payment acknowledgment, and retire expired access announcements.
+  useEffect(() => {
+    if (!messageExpiresAt) return;
+    let timer: number;
+    const checkExpiry = () => {
+      const remaining = messageExpiresAt - Date.now();
+      if (remaining > 0) timer = window.setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647));
+      else if (data.kind === "grant") dialog.current?.close();
+      else setAsOf(Date.now());
+    };
+    checkExpiry();
+    return () => window.clearTimeout(timer);
+  }, [data.kind, messageExpiresAt]);
+
+  useLayoutEffect(() => {
+    setFeedback(undefined);
+    return () => {
+      pending.current?.abort();
+      pending.current = null;
+    };
+  }, [slip, number]);
+
+  async function openChat() {
+    if (!image || invalid || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setFeedback({ status: "pending" });
+    const result = await copyImageToWhatsApp(
+      image.file,
+      phone,
+      slip.message,
+      controller.signal,
+      () => !!dialog.current?.open && (!messageExpiresAt || Date.now() < messageExpiresAt),
+    );
+    if (controller.signal.aborted) return;
+    pending.current = null;
+    setFeedback(result.status === "stale" ? undefined : result);
+  }
+
+  const copied = feedback?.status === "copied";
+  const denied = feedback?.status === "unavailable" || feedback?.status === "failed";
   return (
     <>
       <dialog
@@ -147,18 +202,30 @@ export function AdminProDocument({
         className="kaata-document-preview"
       >
         <div className="kaata-document-toolbar">
-          <h4 className="mr-auto text-sm font-semibold" id={heading}>
-            {data.kind === "invoice" ? "Invoice preview" : "Receipt preview"}
-          </h4>
+          <h4 id={heading}>{title} preview</h4>
           <Button
             type="button"
-            className="px-3 text-[13px]"
+            variant="outline"
+            size="sm"
+            disabled={!image}
+            onClick={() => image && downloadSlipImage(image.file)}
+            aria-label="Download PNG"
+            title="Download PNG"
+          >
+            <Download aria-hidden /> <span>Download PNG</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label="Print / save PDF"
+            title="Print / save PDF"
             onClick={() => {
               beforePrint();
               window.print();
             }}
           >
-            <Printer aria-hidden /> Print / save PDF
+            <Printer aria-hidden /> <span>Print / save PDF</span>
           </Button>
           <Button
             type="button"
@@ -170,12 +237,94 @@ export function AdminProDocument({
             <X aria-hidden />
           </Button>
         </div>
-        <DocumentPaper data={data} />
+        <div className="kaata-document-layout">
+          <div
+            className="kaata-document-language"
+            role="group"
+            aria-label="Document and message language"
+          >
+            {(Object.keys(languages) as Lang[]).map((code) => (
+              <button
+                key={code}
+                type="button"
+                lang={code}
+                aria-pressed={lang === code}
+                disabled={copying}
+                onClick={() => setLang(code)}
+              >
+                {languages[code]}
+              </button>
+            ))}
+          </div>
+          <div className="kaata-document-stage">
+            <div className="kaata-document-sheet">
+              {image && <img src={image.url} alt="" />}
+              <div className={image ? "sr-only" : undefined}>
+                <DocumentPaper slip={slip} title={title} />
+              </div>
+            </div>
+          </div>
+          <div className="kaata-document-share">
+            <label>
+              WhatsApp number
+              <Input
+                type="tel"
+                autoComplete="off"
+                dir="ltr"
+                value={number}
+                placeholder="Choose in WhatsApp"
+                disabled={copying}
+                aria-invalid={invalid}
+                aria-describedby={hint}
+                onChange={(event) => setNumber(event.target.value)}
+              />
+            </label>
+            <div>
+              <h5>Message</h5>
+              <p className="kaata-document-message" lang={lang} dir={slip.dir}>
+                {slip.message}
+              </p>
+            </div>
+            <div>
+              <Button
+                type="button"
+                className="w-full h-auto min-h-10 whitespace-normal px-2"
+                onClick={() => void openChat()}
+                disabled={!image || invalid || copying}
+                aria-describedby={hint}
+              >
+                <WhatsAppGlyph />
+                {copying ? "Copying image…" : "Copy image & open WhatsApp"}
+              </Button>
+              <p className="kaata-document-hint" id={hint} role="status">
+                {invalid
+                  ? "Enter a valid number with country code, or clear it to choose a contact."
+                  : failed
+                    ? "Couldn’t create an image. Save the PDF and attach it in WhatsApp."
+                    : denied
+                      ? "Couldn’t copy the image. Download the PNG and attach it in WhatsApp."
+                      : copied
+                        ? "Image copied. Paste it in the chat, check the message and send."
+                        : feedback?.status === "busy"
+                          ? "Another image is being copied. Try again in a moment."
+                          : "Paste the image in WhatsApp, review the message and send."}
+                {link && (copied || denied || failed) && (
+                  <>
+                    {" "}
+                    <a href={link} target="_blank" rel="noopener noreferrer">
+                      Open WhatsApp
+                    </a>
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+        </div>
       </dialog>
       {printing &&
         createPortal(
-          <div className="kaata-pro-print" dir="ltr" lang="en">
-            <DocumentPaper data={data} />
+          <div className="kaata-pro-print" dir={slip.dir} lang={slip.lang}>
+            <DocumentPaper slip={slip} title={title} />
           </div>,
           document.body,
         )}

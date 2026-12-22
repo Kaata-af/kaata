@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hawalaSample } from "./mobile-domain";
 import { copyHawalaImageToChat } from "./hawala-whatsapp-image";
+import { copyImageToWhatsApp, whatsappImageLink } from "./whatsapp-image";
 
 const row = {
   ...hawalaSample,
@@ -65,6 +66,7 @@ test("the exact preview PNG is copied before opening the selected WhatsApp chat 
     assert.equal(written[0].data["image/png"], image);
     assert.equal(opened.length, 0);
     assert.deepEqual(await copyHawalaImageToChat(row, image, "sender", signal), { status: "busy" });
+    assert.deepEqual(await copyImageToWhatsApp(image, null, "Gold", signal), { status: "busy" });
     finish();
     const recipient = "https://wa.me/93700200200";
     assert.deepEqual(await result, { status: "copied", href: recipient });
@@ -84,6 +86,34 @@ test("the exact preview PNG is copied before opening the selected WhatsApp chat 
       href: sender,
     });
   });
+});
+
+test("a billing PNG goes on the clipboard and only the localized message goes into the link", async () => {
+  await withBrowser(async ({ clipboard, opened }) => {
+    const { signal } = new AbortController();
+    const message = "اشتراک کاتا گولد شما فعال شد ✅\n💛🙏 & # +";
+    const invoice = new File(["Private details"], "invoice.png", { type: "image/png" });
+    const writes: FakeItem[][] = [];
+    clipboard.write = async (items) => {
+      writes.push(items);
+    };
+    for (const phone of ["93700200200", null]) {
+      const result = await copyImageToWhatsApp(invoice, phone, message, signal);
+      const href = `https://wa.me/${phone ?? ""}?text=${encodeURIComponent(message)}`;
+      assert.deepEqual(result, { status: "copied", href });
+      assert.deepEqual(opened.at(-1), [href, "_blank", "noopener,noreferrer"]);
+      assert.deepEqual(writes.at(-1)?.[0].data, { "image/png": invoice });
+    }
+    assert.equal(writes.length, 2);
+    assert.equal(opened.length, 2);
+  });
+});
+
+test("a contact picker needs a message and malformed numbers never become links", () => {
+  assert.equal(whatsappImageLink(null, "   "), null);
+  for (const phone of ["", "123", "0712345678", "+93700200200", "93700200200?text=other"]) {
+    assert.equal(whatsappImageLink(phone, "Invoice"), null);
+  }
 });
 
 test("unsupported clipboard access, denial, missing phones and invalid files never open a chat", async () => {

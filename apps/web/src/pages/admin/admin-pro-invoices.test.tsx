@@ -8,6 +8,7 @@ import { adminProKey, type AdminProPayment } from "./admin-pro";
 import {
   BillingWriteError,
   billingDate,
+  documentPaidThrough,
   listBillingPayments,
   listInvoices,
   matchesInvoice,
@@ -18,6 +19,7 @@ import {
   type BillingOperation,
 } from "./admin-pro-invoices";
 import { AdminTokenContext, AuthError } from "./api";
+import { billingDateLabel, goldSlip } from "./gold-slip";
 
 const ACCOUNT = "00000000-0000-4000-8000-000000000001";
 const REQUEST = "00000000-0000-4000-8000-000000000002";
@@ -324,9 +326,9 @@ test("invoice history shows outstanding actions only for unpaid invoices", () =>
   assert.match(html, /Filter invoices by status/);
   assert.match(html, /Due Nov 14, 2026/);
   assert.equal(html.match(/Link payment/g)?.length, 1);
-  assert.equal(html.match(/View invoice KPRO-I-/g)?.length, 2);
+  assert.equal(html.match(/View &amp; share invoice KPRO-I-/g)?.length, 2);
   assert.match(html, /Load older invoices/);
-  assert.doesNotMatch(html, /<details|CASH-1042|Receipt for/);
+  assert.doesNotMatch(html, /<details|CASH-1042|share receipt for/);
   assert.match(
     history("invoices", { disabled: true }),
     /<button[^>]+disabled=""[^>]*>Link payment/,
@@ -339,7 +341,7 @@ test("the create shortcut opens a blank invoice editor with price, recipient and
   assert.match(html, /200 AFN/);
   assert.match(html, /type="date"[^>]*min="\d{4}-\d\d-\d\d"/);
   assert.match(html, /type="submit"[^>]*disabled=""[^>]*>Issue invoice/);
-  assert.doesNotMatch(html, /checked=""|View invoice|Link payment/);
+  assert.doesNotMatch(html, /checked=""|share invoice|Link payment/);
 });
 
 test("payment history distinguishes providers with the same ID and shows their receipt actions", () => {
@@ -348,7 +350,7 @@ test("payment history distinguishes providers with the same ID and shows their r
   assert.match(html, /HesabPay/);
   assert.match(html, /CASH-1042/);
   assert.match(html, /Linked to KPRO-I-/);
-  assert.equal(html.match(/Receipt for/g)?.length, 2);
+  assert.equal(html.match(/View &amp; share receipt for/g)?.length, 2);
   assert.doesNotMatch(html, /Create invoice|Link payment|Record payment/);
 });
 
@@ -387,4 +389,83 @@ test("receipt previews show evidence of money received without an amount due", (
   assert.match(html, /<dt>Payment reference<\/dt><dd><bdi>CASH-1042/);
   assert.match(html, /Amount paid\s*<strong>200 AFN/);
   assert.doesNotMatch(html, /Amount due|Due date/);
+});
+
+test("a new Gold term cannot make an older invoice or another provider's receipt look newly activated", () => {
+  const current = { payments: [manualPayment], paid_expires_at: "2026-12-10T12:00:00Z" };
+  assert.equal(
+    documentPaidThrough({ kind: "invoice", invoice: paid }, current),
+    current.paid_expires_at,
+  );
+  assert.equal(
+    documentPaidThrough({ kind: "invoice", invoice: { ...paid, payment_id: REQUEST } }, current),
+    null,
+  );
+  assert.equal(
+    documentPaidThrough(
+      { kind: "receipt", receipt: { ...receipt, payment: providerPayment } },
+      current,
+    ),
+    null,
+  );
+});
+
+test("Gold dates use Kabul days and full local Gregorian month names", () => {
+  const instant = "2026-03-31T19:30:00Z";
+  assert.equal(billingDateLabel(instant, "ps"), "۱ اپرېل ۲۰۲۶");
+  assert.equal(billingDateLabel(instant, "fa"), "۱ اپریل ۲۰۲۶");
+  assert.equal(billingDateLabel("2026-12-25", "ps"), "۲۵ دسمبر ۲۰۲۶");
+});
+
+test("slips and WhatsApp messages use the chosen language, actual plan and payment state", () => {
+  const now = Date.parse(PAID);
+  const expires = "2026-12-10T12:00:00Z";
+  for (const [lang, monthly, yearly] of [
+    ["en", "monthly", "yearly"],
+    ["fa", "ماهانه", "سالانه"],
+    ["ps", "میاشتنی", "کلنی"],
+  ] as const) {
+    const bill = goldSlip({ kind: "invoice", invoice: paid }, lang, expires, now);
+    assert.equal(bill.dir, lang === "en" ? "ltr" : "rtl");
+    assert.equal(bill.number, INVOICE_CODE);
+    assert.equal(bill.messageExpiresAt, Date.parse(expires));
+    assert.ok(bill.message.includes(monthly));
+    assert.match(bill.message, /✅[\s\S]*💛🙏/);
+    assert.ok(!bill.message.includes(open.bill_to_email));
+    const payment = { ...manualPayment, plan_id: "web_pro_yearly" } as const;
+    const proof = goldSlip(
+      { kind: "receipt", receipt: { ...receipt, payment } },
+      lang,
+      expires,
+      now,
+    );
+    assert.ok(proof.message.includes(yearly));
+    assert.equal(proof.details.at(-1)?.value, "CASH-1042");
+    assert.doesNotMatch(proof.message, /CASH-1042/);
+    const unpaid = goldSlip({ kind: "invoice", invoice: open }, lang, expires, now);
+    const cancelled = goldSlip({ kind: "invoice", invoice: voided }, lang, expires, now);
+    assert.notEqual(cancelled.message, unpaid.message);
+    assert.doesNotMatch(JSON.stringify(cancelled), /Duplicate billing request|✅/);
+    assert.doesNotMatch(unpaid.message, /✅/);
+    assert.equal(unpaid.messageExpiresAt, undefined);
+    const expired = goldSlip(
+      { kind: "invoice", invoice: paid },
+      lang,
+      expires,
+      Date.parse(expires),
+    );
+    assert.doesNotMatch(expired.message, /is active|فعال/);
+    assert.equal(expired.messageExpiresAt, undefined);
+  }
+});
+
+test("a complimentary slip shows the Kabul expiry without a price or invoice number", () => {
+  const slip = goldSlip(
+    { kind: "grant", name: "Customer", grantedAt: ISSUED, expiresAt: "2028-01-01T19:29:59Z" },
+    "en",
+  );
+  assert.equal(slip.number, "");
+  assert.equal(slip.total, "Jan 1, 2028");
+  assert.match(slip.message, /complimentary Kaata Gold access is active through Jan 1, 2028/);
+  assert.doesNotMatch(JSON.stringify(slip), /AFN|Amount paid/);
 });
