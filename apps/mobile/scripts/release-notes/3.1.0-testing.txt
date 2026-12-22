@@ -1,0 +1,1 @@
+During setup, choose Personal use, Hawala or Inventory. Switch layouts in Profile under Bottom tabs, then reopen Kaata and check that your choice and balances are unchanged. In a test kaata, sign in to Hawala and preview a slip with sample details. With Gold, try an Inventory credit sale and check both stock and the customer's balance.
