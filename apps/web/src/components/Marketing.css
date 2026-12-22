@@ -87,6 +87,7 @@
 }
 .marketing #site-language {
   font-size: inherit;
+  line-height: 1.5;
   width: auto;
   border: none;
   box-shadow: none;
