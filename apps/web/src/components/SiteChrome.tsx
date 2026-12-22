@@ -24,10 +24,26 @@ export function SiteHeader({
   product?: "hawala" | "inventory";
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const header = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const firstLink = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
-    if (menuOpen) firstLink.current?.focus();
+    if (!menuOpen) return;
+    firstLink.current?.focus({ preventScroll: true });
+
+    // A tap can blur a link with no relatedTarget before the click reaches
+    // the next link or the close button. Only dismiss on a known outside target.
+    function dismissOutside(event: Event) {
+      if (event.target instanceof Node && !header.current?.contains(event.target)) {
+        setMenuOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", dismissOutside, true);
+    document.addEventListener("focusin", dismissOutside, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside, true);
+      document.removeEventListener("focusin", dismissOutside, true);
+    };
   }, [menuOpen]);
   const scrolled = useScrolled(8);
   const { t, lang, setLang } = useI18n();
@@ -37,6 +53,7 @@ export function SiteHeader({
 
   return (
     <header
+      ref={header}
       onClick={(event) => {
         if (event.target instanceof Element && event.target.closest("a")) setMenuOpen(false);
       }}
@@ -45,9 +62,6 @@ export function SiteHeader({
           setMenuOpen(false);
           menuButton.current?.focus();
         }
-      }}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
       }}
       className={`sticky top-0 z-50 transition-[background-color,border-color,backdrop-filter] duration-200 border-b ${
         scrolled || menuOpen

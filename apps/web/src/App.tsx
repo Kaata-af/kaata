@@ -113,7 +113,9 @@ function AuthNavigation() {
 // Hash present → smooth-scroll to the matching element (accounting for the
 // sticky header via `scroll-mt-*` on the targets). No hash → top.
 function ScrollManager() {
-  const { hash, pathname } = useLocation();
+  const { hash, pathname, key } = useLocation();
+  // A second tap on the current menu destination should scroll there again.
+  const landingKey = ["/", "/hawala", "/inventory", "/download"].includes(pathname) ? key : null;
   const previousPath = useRef<string | undefined>(undefined);
 
   useEffect(() => {
@@ -129,7 +131,7 @@ function ScrollManager() {
       }
     }
     window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
-  }, [hash, pathname]);
+  }, [hash, pathname, landingKey]);
 
   return null;
 }
