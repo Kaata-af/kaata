@@ -81,6 +81,26 @@ func TestMultiCurrencyBillValidation(t *testing.T) {
 	}
 }
 
+func TestBillDescriptionValidation(t *testing.T) {
+	for _, p := range []sharePayload{multiBill(t), historyBill(t)} {
+		entry := &p.Currencies[0].Entries[0]
+		if p.V == 3 {
+			entry = &p.Currencies[0].History[0].Entries[0]
+		}
+		long := strings.Repeat("ش", 340)
+		entry.Description = long
+		if err := validateSharePayload(p); err != nil {
+			t.Fatalf("v%d rejected a full-length Unicode description: %v", p.V, err)
+		}
+		for _, invalid := range []string{long + "ش", "a\nb", "a\u0085b", "a\u2028b", "a\u2029b", "a\u202eb", "a\u2066b", "a\u061cb"} {
+			entry.Description = invalid
+			if err := validateSharePayload(p); err == nil {
+				t.Fatalf("v%d accepted invalid description %q", p.V, invalid)
+			}
+		}
+	}
+}
+
 func TestMultiCurrencyBillCurrencyCount(t *testing.T) {
 	for _, count := range []int{155, maxSharedCurrencies, maxSharedCurrencies + 1} {
 		balance := 0.0
@@ -375,13 +395,18 @@ async function run(payload){
  return {ids,groups:payload.v>=2?ids.entries.children.filter(child=>child.className==='rows'):[ids.entries],histories:ids.entries.children.filter(child=>child.className==='rows historical-rows'),print:()=>{ids.dlbtn.listeners.click();return printed;}};
 }
 (async()=>{const payload=` + multiBillFixture + `;
+ payload.currencies[0].entries[0].description='از طرف <احمد> برای محمود';
  const bill=await run(payload);assert.equal(bill.groups.length,3);
+ const description='<div class="rdescription" dir="auto">از طرف &lt;احمد&gt; برای محمود</div>';
+ const shown=bill.groups[0].innerHTML;
+ assert.ok(shown.includes(description)&&shown.indexOf(description)<shown.indexOf('afn current'),'escape the description above the original note');
  const rows=group=>(group.innerHTML.match(/class="row"/g)||[]).length;
  assert.deepEqual(bill.groups.map(rows),[1,1,0],'each currency uses only its own cutoff and balance');
  assert.match(bill.groups[0].innerHTML,/<span class="rcur">AFN<\/span>/);assert.match(bill.groups[1].innerHTML,/<span class="rcur">USD<\/span>/);assert.equal(bill.ids.txCount.textContent,'2');
  bill.groups[0].querySelector('.histbtn').listeners.click();assert.deepEqual(bill.groups.map(rows),[3,1,0],'expanding AFN leaves USD and AUD unchanged');
  bill.groups[0].querySelector('.histbtn').listeners.click();assert.deepEqual(bill.groups.map(rows),[1,1,0]);
  const printed=bill.print();assert.deepEqual(bill.groups.map(rows),[3,3,2]);assert.equal((printed.match(/class="chline"/g)||[]).length,3,'duplicate same-currency boundaries collapse');
+ assert.ok(printed.includes(description)&&printed.includes('afn current'),'printing preserves both fields');
  assert.match(printed,/<span class="rcur">AUD<\/span>/);assert.ok(!printed.includes('NaN'));
  const old=await run({...payload,...payload.currencies[0],v:1});assert.equal(rows(old.groups[0]),1);old.print();assert.equal(rows(old.groups[0]),3,'v1 print still includes all settled rows');
  const backdated={...payload,...payload.currencies[0],v:1,balance:0,entries:[

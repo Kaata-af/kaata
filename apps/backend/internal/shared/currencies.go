@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/matee/kaata-backend/internal/locale"
 )
@@ -12,6 +14,7 @@ type shareEntry struct {
 	ID           string          `json:"id,omitempty"`
 	Type         string          `json:"type"`
 	Amount       float64         `json:"amount"`
+	Description  string          `json:"description,omitempty"`
 	Note         *string         `json:"note"`
 	Date         int64           `json:"date"`
 	RecordedAtMS *int64          `json:"recorded_at_ms,omitempty"`
@@ -84,6 +87,11 @@ func validateSharePayload(p sharePayload) error {
 		}
 		if entry.RecordedAtMS != nil && (*entry.RecordedAtMS < 0 || *entry.RecordedAtMS > 8640000000000000) {
 			return errors.New("invalid entry recording date")
+		}
+		if utf8.RuneCountInString(entry.Description) > 340 || strings.IndexFunc(entry.Description, func(r rune) bool {
+			return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\u2028' || r == '\u2029'
+		}) >= 0 {
+			return errors.New("invalid entry description")
 		}
 		if p.V == 3 {
 			if strings.TrimSpace(entry.ID) == "" || entryIDs[entry.ID] {

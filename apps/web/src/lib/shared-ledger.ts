@@ -40,6 +40,7 @@ export type SharedEntry = {
   attachments?: SharedAttachment[];
   type: "debt" | "payment";
   amount: number;
+  description?: string;
   note: string | null;
   date: number;
   /** Immutable recording time; the separate date remains the displayed business day. */
@@ -104,6 +105,17 @@ export function sharedEntryRecordedAt(entry: SharedEntry): number {
   return validDate(entry.recorded_at_ms) ? entry.recorded_at_ms : entry.date;
 }
 
+/** The customer bill stores the localized line, separate from the original note. */
+export function isSharedDescription(value: unknown): value is string {
+  const limit = 340;
+  return (
+    typeof value === "string" &&
+    value.length <= limit * 2 &&
+    !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(value) &&
+    Array.from(value).length <= limit
+  );
+}
+
 /** Legacy snapshots retain their interpretation; historical V3 money stays separate. */
 export function parseSharedLedger(raw: unknown): SharedLedger | null {
   if (!raw || typeof raw !== "object") return null;
@@ -137,6 +149,7 @@ export function parseSharedLedger(raw: unknown): SharedLedger | null {
       !validDate(entry.date) ||
       !validAttachments(entry.attachments) ||
       (entry.recorded_at_ms != null && !validDate(entry.recorded_at_ms)) ||
+      (entry.description !== undefined && !isSharedDescription(entry.description)) ||
       (entry.note != null && typeof entry.note !== "string")
     )
       return false;

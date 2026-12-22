@@ -147,6 +147,7 @@ a{color:inherit;text-decoration:none;}
 .rcur{font-size:11px;font-weight:500;color:var(--mut);}
 .rmeta{display:flex;align-items:baseline;white-space:nowrap;flex:0 0 auto;}
 .rwhen{font-size:12px;color:var(--mut);}
+.rdescription{margin-top:5px;font-size:13px;line-height:1.55;overflow-wrap:anywhere;}
 .rnoterow{display:flex;align-items:baseline;gap:6px;min-width:0;margin-top:5px;}
 .rnote{flex:1;min-width:0;font-size:13px;line-height:18px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .rmore{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--ink);cursor:pointer;}
@@ -427,7 +428,7 @@ a{color:inherit;text-decoration:none;}
     dialog.showModal();
     close.focus();
   }
-  function rowHtml(e, cur){
+  function rowHtml(e, cur, sectioned){
     var gave = e.type !== 'payment'; // debt → "I gave" (up); payment → "I received" (down)
     var row = '<div class="row">'
       + '<div class="ic '+(gave?'gave':'recv')+'" role="img" aria-label="'+esc(gave?L.debt:L.payment)+'">'+(gave?UP:DOWN)+'</div>'
@@ -436,6 +437,7 @@ a{color:inherit;text-decoration:none;}
       +     '<div class="ramtrow"><span class="ramt">'+fmtAmt(e.amount)+'</span><span class="rcur">'+esc(cur)+'</span></div>'
       +     '<div class="rmeta"><span class="rwhen">'+esc(fmtDate(e.date))+'</span></div>'
       +   '</div>'
+      +   (sectioned && typeof e.description === 'string' && e.description ? '<div class="rdescription" dir="auto">'+esc(e.description)+'</div>' : '')
       +   (e.note ? '<div class="rnoterow"><div class="rnote">'+esc(e.note)+'</div></div>' : '')
       + '</div>'
     + '</div>';
@@ -554,11 +556,11 @@ a{color:inherit;text-decoration:none;}
               if(!lastWasMarker){ html += markerHtml(bounds[bi]); lastWasMarker = true; }
               bi++;
             }
-            html += rowHtml(list[k], cur);
+            html += rowHtml(list[k], cur, sectioned);
             lastWasMarker = false;
           }
         }
-        else { for(var k2=0;k2<list.length;k2++){ html += rowHtml(list[k2], cur); } }
+        else { for(var k2=0;k2<list.length;k2++){ html += rowHtml(list[k2], cur, sectioned); } }
         if(settled.length){
           html += '<button type="button" class="histbtn" style="display:block'
             + (list.length ? '' : ';border-top:0') + '">'
@@ -582,7 +584,7 @@ a{color:inherit;text-decoration:none;}
         var running = 0;
         group.entries.forEach(function(entry){
           running += entry.type === 'payment' ? -moneyMinor(entry.amount) : moneyMinor(entry.amount);
-          historyHtml += rowHtml(entry, cur);
+          historyHtml += rowHtml(entry, cur, sectioned);
           historyHtml += '<div class="rmeta" style="padding:0 16px 10px">' + esc(historyCopy.balance) + ': <bdi dir="ltr">'
             + (running < 0 ? '−' : '') + fmtAmt(running / 100) + ' ' + esc(cur) + '</bdi></div>';
           if(markers.has(entry.id)) historyHtml += markerHtml(markers.get(entry.id));

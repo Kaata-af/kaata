@@ -12,6 +12,7 @@ import {
   type HawalaParty,
   type HawalaRecord,
 } from "../../lib/mobile-domain";
+import { hawalaDescription } from "../../lib/web-hawala-description";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
 import { EntryNote, OpenHawala } from "./EntryNote";
 import { exceedsHawalaCredit, reviewHawala } from "./hawala-review";
@@ -292,18 +293,57 @@ const entry: WebEntry = {
   settled_at: null,
 };
 
-test("a linked tally offers the journal only when the current book grants access", () => {
-  const renderNote = (authorized: boolean) =>
+const accountRoute = {
+  sender: "Ahmad",
+  recipient: "Mahmoud",
+  sender_account: true,
+  recipient_account: true,
+};
+
+test("a linked tally shows the route above its original reference only with journal access", () => {
+  const renderNote = (authorized: boolean, posting = entry) =>
     renderToStaticMarkup(
       <I18nProvider>
         <OpenHawala.Provider value={authorized ? () => {} : undefined}>
-          <EntryNote entry={entry} />
+          <EntryNote entry={posting} />
         </OpenHawala.Provider>
       </I18nProvider>,
     );
   assert.match(renderNote(true), /Open hawala/);
   assert.doesNotMatch(renderNote(false), /button|Open hawala/);
   assert.match(renderNote(false), /#2107/);
+  const described = { ...entry, hawala_description: { ...accountRoute, destination: "Herat" } };
+  assert.match(
+    renderNote(true, described),
+    /<p dir="auto">From Ahmad’s account to Mahmoud’s account · Herat<\/p>.*<button.*#2107.*Open hawala/,
+  );
+  for (const html of [
+    renderNote(false, described),
+    renderNote(true, { ...described, is_deleted: true }),
+    renderNote(true, { ...described, hawala_id: null }),
+  ]) {
+    assert.doesNotMatch(html, /Ahmad|Mahmoud|Herat|button/);
+    assert.match(html, /#2107/);
+  }
+});
+
+test("hawala descriptions distinguish cash and ledger sides independently of posting direction", () => {
+  const localized = { ...accountRoute, sender: "احمد", recipient: "محمود", destination: "هرات" };
+  const posting: WebEntry = { ...entry, type: "payment", hawala_description: localized };
+  assert.equal(hawalaDescription(posting, "fa"), "از حساب احمد به حساب محمود · هرات");
+  assert.equal(hawalaDescription(posting, "ps"), "د احمد له حسابه د محمود حساب ته · هرات");
+  const describe = (changes: Partial<typeof accountRoute>) =>
+    hawalaDescription({ ...posting, hawala_description: { ...accountRoute, ...changes } }, "en");
+  assert.equal(describe({ sender_account: false }), "Cash from Ahmad to Mahmoud’s account");
+  assert.equal(describe({ recipient_account: false }), "From Ahmad’s account to Mahmoud in cash");
+  assert.equal(
+    describe({ sender: "\u061cAhmad\u200e", recipient: "Mahmoud\u200f" }),
+    "From Ahmad’s account to Mahmoud’s account",
+  );
+  assert.equal(describe({ sender: "\u061c" }), null);
+  assert.equal(describe({ sender: " " }), null);
+  assert.equal(describe({ recipient: "Mahmoud\n#123" }), null);
+  assert.equal(hawalaDescription(entry, "en"), null);
 });
 
 test("the Daybook cash report links to the source and never exposes private details or a second posting action", () => {

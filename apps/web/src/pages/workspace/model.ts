@@ -5,6 +5,8 @@ import {
   type WebPerson,
 } from "../../lib/web-ledger";
 import { minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
+import { hawalaDescription } from "../../lib/web-hawala-description";
+import type { Lang } from "../../lib/i18n";
 export { balanceMap, minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
 
 export type BalanceFilter = "all" | "collect" | "pay" | "settled";
@@ -286,12 +288,18 @@ const statementCopy = {
   },
 };
 
+export function statementEntryNote(entry: WebEntry, locale: Lang, includeHawalaDetails: boolean) {
+  const description = includeHawalaDetails ? hawalaDescription(entry, locale) : null;
+  return description ? [description, entry.note].filter(Boolean).join("\n") : entry.note;
+}
+
 /** Full private history retains disputed rows, explicitly marked so they
  * cannot be mistaken for amounts included in the current balance. */
 export function statementCSV(
   person: WebPerson,
   entries: WebEntry[],
-  locale: "en" | "fa" | "ps" = "en",
+  locale: Lang = "en",
+  includeHawalaDetails = false,
 ): string {
   if (person.read_only_reason === "shared_tab" && !onlyUnusedInvitations(person))
     throw new Error("Shared statements are available in the mobile app");
@@ -306,7 +314,7 @@ export function statementCSV(
       entry.type === "debt" ? copy.gave : copy.received,
       entry.amount_afn,
       entry.currency,
-      entry.note,
+      statementEntryNote(entry, locale, includeHawalaDetails),
       entry.disputed_at != null
         ? copy.disputed
         : entry.settled_at != null

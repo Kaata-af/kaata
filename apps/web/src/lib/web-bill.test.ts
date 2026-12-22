@@ -332,6 +332,47 @@ test("publication requires a fresh authorized read of the exact preview and hono
   assert.deepEqual(requests, ["/v1/shared/capabilities", "/v1/sync/ledger"]);
 });
 
+test("reviewed hawala descriptions travel with the bill and require access at publication", async (t) => {
+  const { session, token, link, signal } = signedIn(t);
+  const linked = entry("hawala-row", {
+    note: "حواله #35",
+    hawala_id: "private-hawala-id",
+    hawala_description: {
+      sender: "احمد",
+      recipient: "محمود",
+      sender_account: true,
+      recipient_account: true,
+      destination: "هرات",
+    },
+  });
+  const book = ledger([linked]);
+  const reviewed = buildWebBill(book, customer.relationship_id, "fa", 50, false, true);
+  assert.equal(reviewed.currencies[0].entries[0].description, "از حساب احمد به حساب محمود · هرات");
+  assert.equal(reviewed.currencies[0].entries[0].note, "حواله #35");
+  assert.equal(
+    buildWebBill(book, customer.relationship_id, "fa").currencies[0].entries[0].description,
+    undefined,
+  );
+  let published = 0;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/v1/shared/capabilities") return Response.json({ bill_versions: [2] });
+    if (path === "/v1/sync/ledger") return Response.json(book);
+    assert.equal(path, "/v1/shared");
+    const body = String(init?.body);
+    assert.doesNotMatch(body, /private-hawala-id|sender_account|recipient_account/);
+    assert.deepEqual(JSON.parse(body), reviewed);
+    published++;
+    return Response.json({ token, url: link, bill_version: 2 });
+  }) as typeof fetch;
+  const publish = () =>
+    createWebBillLink(session, book.vault_id, customer.relationship_id, "fa", reviewed, signal);
+  assert.equal(await publish(), link);
+  delete linked.hawala_description;
+  await assert.rejects(publish(), { message: "stale" });
+  assert.equal(published, 1);
+});
+
 test("bill files require the reviewed authenticated customer, rows, media, and complete response", async (t) => {
   const { session, token, link, signal } = signedIn(t);
   const row = crypto.randomUUID();

@@ -6,8 +6,9 @@ import type {
   WebTabSettlement,
 } from "../../lib/web-tabs";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
+import type { Lang } from "../../lib/i18n";
 import { readWebBrowserValue, writeWebBrowserValue } from "../../lib/web-browser-storage";
-import { csvCell, localDateValue, localTimeValue, minorUnits } from "./model";
+import { csvCell, localDateValue, localTimeValue, minorUnits, statementEntryNote } from "./model";
 import type { SharedTalliesCopy } from "./shared-tallies-copy";
 
 export function sharedContactActive(
@@ -162,6 +163,7 @@ export function sharedHistoryCSV(
   periods: readonly WebTabResponse[],
   privateEntries: readonly WebEntry[],
   copy: SharedTalliesCopy,
+  includeHawalaDetailsIn?: Lang,
 ) {
   const rows: unknown[][] = [copy.exportColumns];
   const status = {
@@ -234,7 +236,7 @@ export function sharedHistoryCSV(
       new Date(entry.created_at).toISOString(),
       entry.type === "debt" ? copy.gave : copy.received,
       String(entry.amount_afn),
-      entry.note,
+      statementEntryNote(entry, includeHawalaDetailsIn ?? "en", !!includeHawalaDetailsIn),
       entry.disputed_at != null
         ? copy.disputed
         : entry.settled_at != null

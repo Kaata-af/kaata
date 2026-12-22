@@ -10,6 +10,7 @@ import {
 } from "./web-auth";
 import { sameBillSettings, webBillSettings, type WebBillSettings } from "./web-bill-settings";
 import { getWebLedger, onlyUnusedInvitations, type WebLedger, type WebPerson } from "./web-ledger";
+import { hawalaDescription } from "./web-hawala-description";
 import { webAmountMinor } from "./web-ledger-protocol";
 import { fetchTallyMedia, type MediaItem } from "./web-tally-media";
 
@@ -91,6 +92,7 @@ export function buildWebBill(
   locale: Lang,
   generatedAt = Date.now(),
   includeEntryIDs = false,
+  includeHawalaDetails = false,
 ): MultiCurrencyBill {
   const { person, entries } = billRows(ledger, personID);
 
@@ -111,12 +113,14 @@ export function buildWebBill(
       throw new WebBillError("invalid");
     }
     section.balance += entry.type === "debt" ? minor : -minor;
+    const description = includeHawalaDetails ? hawalaDescription(entry, locale) : null;
     section.entries.push({
       ...(includeEntryIDs ? { id: entry.id } : {}),
       currency: entry.currency,
       type: entry.type,
       amount: majorUnits(minor),
       note: entry.note,
+      ...(description ? { description } : {}),
       date: entry.created_at,
       recorded_at_ms: entry.recorded_at_ms ?? entry.created_at,
     });
@@ -229,7 +233,17 @@ export async function createWebBillLink(
   if (expectedPhone !== undefined && recipient?.phone_e164 !== expectedPhone) {
     throw new WebBillError("stale");
   }
-  const snapshot = buildWebBill(ledger, personID, locale, reviewed.generated_at);
+  const includeHawalaDetails = reviewed.currencies.some((section) =>
+    section.entries.some((entry) => !!entry.description),
+  );
+  const snapshot = buildWebBill(
+    ledger,
+    personID,
+    locale,
+    reviewed.generated_at,
+    false,
+    includeHawalaDetails,
+  );
   const body = JSON.stringify(snapshot);
   if (body !== JSON.stringify(reviewed)) throw new WebBillError("stale");
   if (new TextEncoder().encode(body).length > 4 * 1024 * 1024) throw new WebBillError("invalid");
@@ -241,7 +255,14 @@ export async function createWebBillLink(
     if (JSON.stringify(media) !== JSON.stringify(current)) throw new WebBillError("stale");
     // Only the authenticated endpoint receives the binding IDs. The server
     // takes immutable copies of exactly these files, without browser uploads.
-    const bill = buildWebBill(ledger, personID, locale, reviewed.generated_at, true);
+    const bill = buildWebBill(
+      ledger,
+      personID,
+      locale,
+      reviewed.generated_at,
+      true,
+      includeHawalaDetails,
+    );
     const attachments = current.files.map(({ id, entry_id, scope }) => ({ id, entry_id, scope }));
     const result = await webRequest<{ attachment_count?: number }>(`/v1/vaults/${vaultID}/shared`, {
       method: "POST",

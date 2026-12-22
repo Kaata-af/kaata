@@ -1,4 +1,11 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { flushSync } from "react-dom";
 import { Link, useParams } from "react-router-dom";
 import { BACKEND_URL } from "../env";
@@ -9,6 +16,7 @@ import { BillAttachments, BillToken } from "./BillAttachments";
 import {
   billCurrencyLabel,
   isMultiCurrencyBill,
+  isSharedDescription,
   parseSharedLedger,
   sharedEntryRecordedAt,
   type SharedEntry,
@@ -306,6 +314,15 @@ function EntryRow({
               {historicalBalance < 0 ? "-" : ""}
               {fmtAmount(historicalBalance, lang)} {currency}
             </span>
+          </p>
+        ) : null}
+        {isSharedDescription(e.description) && e.description.trim() ? (
+          <p
+            dir="auto"
+            className="mt-[5px] text-[13px] leading-[18px]"
+            style={{ color: C.ink, overflowWrap: "anywhere" }}
+          >
+            {e.description}
           </p>
         ) : null}
         {e.note ? (

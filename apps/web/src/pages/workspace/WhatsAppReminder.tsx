@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { getWebSession, isSameWebSession, WebApiError, type WebSession } from "../../lib/web-auth";
 import {
@@ -10,8 +10,10 @@ import {
 import { onlyUnusedInvitations, type WebLedger, type WebPerson } from "../../lib/web-ledger";
 import { resolveBillLanguage, webBillSettings } from "../../lib/web-bill-settings";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
+import { hawalaDescription } from "../../lib/web-hawala-description";
 import { BillLanguageDialog } from "./BillLanguageDialog";
 import { useBillMediaChoice } from "./BillMediaChoice";
+import { OpenHawala } from "./EntryNote";
 import { WhatsAppGlyph } from "./WhatsAppGlyph";
 import { workspaceCopy } from "./copy";
 import type { CurrencyBalance } from "./model";
@@ -30,6 +32,7 @@ const copy = {
     preparing: "Preparing reminder…",
     withBill:
       "Includes a permanent bill link. Anyone with the link can see the bill and its entry notes.",
+    withHawalaDetails: "The bill also shows names and destinations from hawala descriptions.",
     unavailable: "Reconnect and refresh your Kaata before sending this reminder.",
     changed: "This customer or bill changed. Refresh your Kaata and try again.",
     open: "Open WhatsApp",
@@ -44,6 +47,7 @@ const copy = {
     preparing: "یادآوری آماده می‌شود…",
     withBill:
       "لینک دایمی بیل ضمیمه می‌شود. هر کسی که لینک را داشته باشد می‌تواند بیل و یادداشت‌های ثبت را ببیند.",
+    withHawalaDetails: "نام‌ها و مقصدهای شرح حواله‌ها نیز در بیل نمایش داده می‌شوند.",
     unavailable: "برای فرستادن یادآوری، به انترنت وصل شوید و کاتا را تازه کنید.",
     changed: "جزئیات مشتری یا بیل تغییر کرده است. کاتا را تازه کنید و دوباره کوشش کنید.",
     open: "باز کردن واتساپ",
@@ -57,6 +61,7 @@ const copy = {
     button: "په واټساپ کې یادونه",
     preparing: "یادونه چمتو کېږي…",
     withBill: "د بل دایمي لینک ورسره شته. هر څوک چې لینک ولري، بل او د ثبت یادښتونه لیدلی شي.",
+    withHawalaDetails: "په بل کې د حوالو نومونه او منزلونه هم ښکاري.",
     unavailable: "د یادونې لېږلو لپاره انټرنېټ سره ونښلئ او کاتا تازه کړئ.",
     changed: "د پېرودونکي یا بل معلومات بدل شوي دي. کاتا تازه کړئ او بیا هڅه وکړئ.",
     open: "واټساپ پرانیزئ",
@@ -77,6 +82,7 @@ type Props = {
 
 export function WhatsAppReminder(props: Props) {
   const { lang } = useI18n();
+  const includeHawalaDetails = !!useContext(OpenHawala);
   const { ledger, person, balances, ready } = props;
   if (
     (person.read_only_reason === "shared_tab" && !onlyUnusedInvitations(person)) ||
@@ -109,10 +115,18 @@ export function WhatsAppReminder(props: Props) {
     balances.map(({ currency, balance }) => [currency, balance.toString()]),
     webBillSettings(ledger, person),
     canPreviewWebBill(person),
+    includeHawalaDetails,
     lang,
     ready,
   ]);
-  return <ReminderControl key={scope} {...props} lang={lang} />;
+  return (
+    <ReminderControl
+      key={scope}
+      {...props}
+      lang={lang}
+      includeHawalaDetails={includeHawalaDetails}
+    />
+  );
 }
 
 type Attempt = { controller: AbortController; tab: Window | null };
@@ -125,7 +139,14 @@ type Editor = {
   body: string;
 };
 
-function ReminderControl({ ledger, person, balances, ready, lang }: Props & { lang: Lang }) {
+function ReminderControl({
+  ledger,
+  person,
+  balances,
+  ready,
+  lang,
+  includeHawalaDetails,
+}: Props & { lang: Lang; includeHawalaDetails: boolean }) {
   const c = copy[lang];
   const hintId = useId();
   const headingId = useId();
@@ -141,6 +162,18 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
   const [copyStatus, setCopyStatus] = useState<"copied" | "manual" | "">("");
   const linksEnabled = ledger.bill_links_enabled === true;
   const canAttach = linksEnabled && canPreviewWebBill(person);
+  const showsHawalaDetails =
+    canAttach &&
+    includeHawalaDetails &&
+    editor &&
+    [editor.ledger.entries, editor.ledger.shared_private_entries ?? []].some((entries) =>
+      entries.some(
+        (entry) =>
+          entry.relationship_id === person.relationship_id &&
+          entry.disputed_at == null &&
+          !!hawalaDescription(entry, editor.language),
+      ),
+    );
   const attachments = useBillMediaChoice(
     editor?.session,
     editor?.ledger,
@@ -228,7 +261,14 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
       if (canAttach) {
         // Revalidate exactly the statement that was current when editing
         // began, including any notes which changed without moving a balance.
-        const reviewed = buildWebBill(editor.ledger, person.relationship_id, language);
+        const reviewed = buildWebBill(
+          editor.ledger,
+          person.relationship_id,
+          language,
+          Date.now(),
+          false,
+          includeHawalaDetails,
+        );
         const url = await createWebBillLink(
           session,
           ledger.vault_id,
@@ -370,6 +410,7 @@ function ReminderControl({ ledger, person, balances, ready, lang }: Props & { la
               : whatsAppReminderFooter(editor.language, {
                   status: linksEnabled ? "unavailable" : "disabled",
                 })}
+            {showsHawalaDetails ? " " + c.withHawalaDetails : null}
           </p>
           {attachments.control}
           {mediaFailed && (

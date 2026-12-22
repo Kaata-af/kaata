@@ -377,6 +377,30 @@ test("CSV identifies current, settled and disputed history across currencies and
   assert.throws(() => statementCSV(person("shared", { read_only_reason: "shared_tab" }), []));
 });
 
+test("authorized CSV shows the hawala description on the line above its reference", () => {
+  const contact = person("ahmad");
+  const rows = [
+    entry("linked", "ahmad", "3500", {
+      note: "حواله #35",
+      hawala_id: "hawala",
+      hawala_description: {
+        sender: "احمد",
+        recipient: "محمود",
+        sender_account: true,
+        recipient_account: true,
+        destination: "هرات",
+      },
+    }),
+    entry("older", "ahmad", "120", { note: "حواله #16", hawala_id: "older-hawala" }),
+  ];
+  const full = statementCSV(contact, rows, "fa", true);
+  assert.match(full, /"از حساب احمد به حساب محمود · هرات\nحواله #35"/);
+  assert.match(full, /"حواله #16"/);
+  const withoutDetails = statementCSV(contact, rows, "fa");
+  assert.match(withoutDetails, /"حواله #35"/);
+  assert.doesNotMatch(withoutDetails, /محمود|هرات/);
+});
+
 test("entry dates reject rollover and future dates while preserving local calendar days", () => {
   assert.equal(entryDate("2026-02-30"), null);
   assert.equal(entryDate("9999-01-01"), null);

@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import { useI18n } from "../../lib/i18n";
 import { hawalaCopy, transferCopy, transferNote } from "../../lib/mobile-domain";
+import { hawalaDescription } from "../../lib/web-hawala-description";
 import type { WebEntry, WebPerson } from "../../lib/web-ledger";
 
 export type TransferPeers = {
@@ -16,12 +17,17 @@ export function EntryNote({ entry, peers }: { entry: WebEntry; peers?: TransferP
   const { lang } = useI18n();
   const open = useContext(OpenHawala);
   const id = entry.hawala_id;
-  if (id && open && !entry.is_deleted)
+  if (id && open && !entry.is_deleted) {
+    const description = hawalaDescription(entry, lang);
     return (
-      <button className="hawala-ref" type="button" onClick={() => open(id)}>
-        <bdi>{entry.note}</bdi> · {hawalaCopy[lang].viewHawala}
-      </button>
+      <>
+        {description && <p dir="auto">{description}</p>}
+        <button className="hawala-ref" type="button" onClick={() => open(id)}>
+          <bdi>{entry.note}</bdi> · {hawalaCopy[lang].viewHawala}
+        </button>
+      </>
     );
+  }
   if (entry.hawala_id || !entry.transfer_id) return entry.note && <p dir="auto">{entry.note}</p>;
   const side = entry.transfer_side ?? (entry.type === "debt" ? "from" : "to");
   const peer = peers?.linked.get(entry.transfer_id);

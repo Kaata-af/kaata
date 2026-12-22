@@ -27,7 +27,7 @@ import { useStockPicker } from "./StockPicker";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { workspaceCopy } from "./copy";
 import { AmountLabel, Icon } from "./WorkspaceUI";
-import { EntryNote, type TransferPeers } from "./EntryNote";
+import { EntryNote, OpenHawala, type TransferPeers } from "./EntryNote";
 import {
   CURRENCIES,
   canClassifyReceipt,
@@ -145,6 +145,7 @@ export function SharedTallies({
   onPendingChange,
 }: Props) {
   const { lang } = useI18n();
+  const openHawala = useContext(OpenHawala);
   const gold = useContext(WebProAccess) === "active";
   const c = sharedTalliesCopy[lang];
   const labels = useWebEntryLabels(lang, c);
@@ -373,7 +374,13 @@ export function SharedTallies({
   );
   function exportHistory() {
     if (loading || readError || !current()) return;
-    const content = sharedHistoryCSV(person, periods, ledger.shared_private_entries ?? [], c);
+    const content = sharedHistoryCSV(
+      person,
+      periods,
+      ledger.shared_private_entries ?? [],
+      c,
+      openHawala ? lang : undefined,
+    );
     const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = url;

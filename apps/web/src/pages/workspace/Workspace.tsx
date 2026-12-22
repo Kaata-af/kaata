@@ -682,7 +682,9 @@ export default function LedgerWorkspace({
   function exportPerson() {
     if (!person || !ledger || limited) return;
     const url = URL.createObjectURL(
-      new Blob([statementCSV(person, visibleEntries, lang)], { type: "text/csv;charset=utf-8" }),
+      new Blob([statementCSV(person, visibleEntries, lang, !!openHawala)], {
+        type: "text/csv;charset=utf-8",
+      }),
     );
     const anchor = document.createElement("a");
     anchor.href = url;

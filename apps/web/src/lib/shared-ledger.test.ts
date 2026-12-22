@@ -253,6 +253,11 @@ test("old single-currency bills retain their symbols, dates, and original shape"
   );
   assert.ok(!html.includes("AFN"));
   assert.equal(JSON.stringify(legacy), before);
+  const unknown = {
+    ...legacy,
+    entries: [{ ...legacy.entries[0], description: { text: "ignored" } }],
+  };
+  assert.equal(render(parseSharedLedger(unknown)), html);
 });
 
 const historyDay = (offset: number) => new Date(2026, 0, 1 + offset, 12).getTime();
@@ -301,6 +306,36 @@ const historyFixture = (): MultiCurrencyBill => ({
       ],
     },
   ],
+});
+
+test("current and historical bill descriptions wrap as escaped text above the unchanged note", () => {
+  for (const bill of [fixture(), historyFixture()]) {
+    const section = bill.currencies[0];
+    const posting = section.history?.[0].entries[0] ?? section.entries[0];
+    posting.description = "از حساب <احمد> به حساب محمود · هرات";
+    posting.note = "حواله #2107";
+    const html = render(parseSharedLedger(bill));
+    assert.match(
+      html,
+      /<p dir="auto"[^>]*overflow-wrap:anywhere[^>]*>از حساب &lt;احمد&gt; به حساب محمود · هرات<\/p>.*حواله #2107/,
+    );
+    assert.doesNotMatch(html, /<احمد>/);
+    posting.description = "𐐀".repeat(340);
+    assert.equal(parseSharedLedger(bill), bill);
+    for (const description of [
+      "𐐀".repeat(341),
+      "a\nb",
+      "a\u2028b",
+      "a\u202eb",
+      "a\u200fb",
+      "a\0b",
+      123,
+      {},
+    ]) {
+      Object.assign(posting, { description });
+      assert.equal(parseSharedLedger(bill), null);
+    }
+  }
 });
 
 test("public bill files use only the current token and appear on the right current and historical rows", () => {

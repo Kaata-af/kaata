@@ -149,6 +149,9 @@ type WebLedgerEntry struct {
 	ReadOnly       bool    `json:"read_only"`
 	SettledAt      *int64  `json:"settled_at"`
 	DisputedAt     *int64  `json:"disputed_at"`
+
+	// Private web-only display data. Note is the original signed, shareable reference.
+	HawalaDescription *WebHawalaDescription `json:"hawala_description,omitempty"`
 }
 
 // Ledger — GET /v1/sync/ledger?vault_id=<uuid> (PROTECTED).
@@ -310,6 +313,9 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 			return nil, err
 		}
 		if err := populateWebSharedLedger(ctx, tx, view, &projection); err != nil {
+			return nil, err
+		}
+		if err := populateWebHawalaDescriptions(ctx, tx, view, accountID, events); err != nil {
 			return nil, err
 		}
 	}

@@ -163,6 +163,13 @@ export type WebEntry = {
   disputed_at?: number | null;
   transfer_id?: string | null;
   hawala_id?: string | null;
+  hawala_description?: {
+    sender: string;
+    recipient: string;
+    sender_account: boolean;
+    recipient_account: boolean;
+    destination?: string;
+  };
   transfer_side?: "from" | "to" | null;
 };
 export type WebLedger = {

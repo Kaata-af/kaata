@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useI18n, type Lang } from "../../lib/i18n";
 import type { MultiCurrencyBill } from "../../lib/shared-ledger";
@@ -15,6 +15,7 @@ import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { Ledger } from "../CustomerView";
 import { BillLanguageDialog } from "./BillLanguageDialog";
 import { useBillMediaChoice } from "./BillMediaChoice";
+import { OpenHawala } from "./EntryNote";
 import { whatsAppBillURL } from "./whatsapp-message";
 import "./WebBillShare.css";
 
@@ -27,6 +28,7 @@ const copy = {
     publishing: "Creating link…",
     privacy:
       "Anyone with the link can see this bill, including the customer’s name, entries, and entry notes. The link is permanent and cannot be revoked.",
+    hawalaPrivacy: "The link also shows the names and destinations in these hawala descriptions.",
     disabled: "Bill links are turned off for this Kaata.",
     stale:
       "The bill changed while you were reviewing it. Close this preview and reopen it after the Kaata refreshes.",
@@ -49,6 +51,7 @@ const copy = {
     publishing: "در حال ساخت لینک…",
     privacy:
       "هر کسی که لینک را داشته باشد می‌تواند بیل، نام مشتری، ثبت‌ها و یادداشت‌های ثبت را ببیند. این لینک دایمی است و لغو نمی‌شود.",
+    hawalaPrivacy: "نام‌ها و مقصدهایی که در شرح حواله‌ها می‌بینید نیز در لینک نمایش داده می‌شوند.",
     disabled: "لینک بیل برای این کاتا خاموش است.",
     stale:
       "بیل در جریان بررسی تغییر کرد. پیش‌نمایش را ببندید و پس از تازه‌سازی کاتا دوباره باز کنید.",
@@ -71,6 +74,7 @@ const copy = {
     publishing: "لینک جوړېږي…",
     privacy:
       "هر څوک چې لینک ولري، بل، د پېرودونکي نوم، ثبتونه او د ثبت یادښتونه لیدلی شي. لینک دایمي دی او لغوه کېدای نشي.",
+    hawalaPrivacy: "لینک د حوالو په تشریح کې ښودل شوي نومونه او منزلونه هم ښکاره کوي.",
     disabled: "د دې کاټا د بل لینکونه بند دي.",
     stale: "بل د کتنې پر مهال بدل شو. مخکتنه وتړئ او د کاټا تر تازه کېدو وروسته یې بیا پرانیزئ.",
     unavailable: "دا بل نشته. کاټا تازه کړئ او بیا هڅه وکړئ.",
@@ -90,17 +94,24 @@ type BillShareProps = { ledger: WebLedger; person: WebPerson; online: boolean };
 
 export function WebBillShare(props: BillShareProps) {
   const { ledger, person } = props;
+  const includeHawalaDetails = !!useContext(OpenHawala);
   if (!canPreviewWebBill(person)) return null;
   const scope = JSON.stringify([
     ledger.vault_id,
     person.relationship_id,
     person.user_id,
     webBillSettings(ledger, person),
+    includeHawalaDetails,
   ]);
-  return <BillShareControl key={scope} {...props} />;
+  return <BillShareControl key={scope} {...props} includeHawalaDetails={includeHawalaDetails} />;
 }
 
-function BillShareControl({ ledger, person, online }: BillShareProps) {
+function BillShareControl({
+  ledger,
+  person,
+  online,
+  includeHawalaDetails,
+}: BillShareProps & { includeHawalaDetails: boolean }) {
   const { lang } = useI18n();
   const c = copy[lang];
   const heading = useId();
@@ -122,6 +133,9 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
   const open = review !== null || error !== null;
   const reviewInvalid = error !== null && error !== "publish_failed";
   const linksEnabled = ledger.bill_links_enabled === true;
+  const hasHawalaDetails = review?.bill.currencies.some((section) =>
+    section.entries.some((entry) => !!entry.description),
+  );
   const attachments = useBillMediaChoice(
     review?.session,
     review?.ledger,
@@ -150,7 +164,14 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
     if (!online || !session) return;
     try {
       setReview({
-        bill: buildWebBill(ledger, person.relationship_id, language),
+        bill: buildWebBill(
+          ledger,
+          person.relationship_id,
+          language,
+          Date.now(),
+          false,
+          includeHawalaDetails,
+        ),
         ledger,
         session,
         language,
@@ -299,6 +320,7 @@ function BillShareControl({ ledger, person, online }: BillShareProps) {
                 <>
                   <p className="workspace-dialog-description">
                     {linksEnabled ? c.privacy : c.disabled}
+                    {linksEnabled && hasHawalaDetails ? " " + c.hawalaPrivacy : null}
                   </p>
                   {linksEnabled && <fieldset disabled={busy}>{attachments.control}</fieldset>}
                 </>
