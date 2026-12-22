@@ -932,7 +932,8 @@ export default function LedgerWorkspace({
           {settingsRoute ? (
             <WorkspaceSettings
               route={settingsRoute}
-              bookName={selectedVault?.name}
+              book={settingsBook}
+              bookLogo={settingsBook ? bookLogos.get(settingsBook.vault_id) : undefined}
               bookSections={bookSettingsSections}
             >
               {bookSettingsContent && (

@@ -84,11 +84,26 @@
   font-weight: 600;
 }
 
-.settings-book-name {
-  padding-inline: 9px;
-  color: #525252;
-  font-size: 0.8125rem;
-  overflow-wrap: anywhere;
+.settings-current-book {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+}
+
+.settings-current-book-label {
+  color: var(--workspace-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.settings-current-book-identity {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
 }
 
 .settings-scope {
@@ -313,7 +328,7 @@
     align-items: center;
   }
 
-  .settings-book-name {
+  .settings-current-book {
     grid-column: 1 / -1;
   }
 

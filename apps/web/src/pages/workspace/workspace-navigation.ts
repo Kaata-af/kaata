@@ -24,6 +24,7 @@ export const navigationCopy = {
   en: {
     tools: "Book tools",
     settings: "Kaata settings",
+    currentKaata: "Current Kaata",
     accountSettings: "Account settings",
     currencies: "Currencies",
     credit: "Credit limits",
@@ -41,6 +42,7 @@ export const navigationCopy = {
   fa: {
     tools: "ابزارهای کاتا",
     settings: "تنظیمات کاتا",
+    currentKaata: "کاتای فعلی",
     accountSettings: "تنظیمات حساب",
     currencies: "واحدهای پول",
     credit: "حد اعتبار",
@@ -58,6 +60,7 @@ export const navigationCopy = {
   ps: {
     tools: "د کاتا وسایل",
     settings: "د کاتا امستنې",
+    currentKaata: "اوسنۍ کاټه",
     accountSettings: "د حساب امستنې",
     currencies: "د پیسو واحدونه",
     credit: "د پور حدونه",

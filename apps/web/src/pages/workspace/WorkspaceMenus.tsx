@@ -2,6 +2,7 @@ import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowUpRight,
   Check,
+  ChevronRight,
   ChevronsUpDown,
   CircleUserRound,
   CreditCard,
@@ -94,10 +95,12 @@ function BookIcon({ book, logo }: { book?: WebVault; logo?: string }) {
 export function BookName({
   book,
   logo,
+  detail,
   showIcon = true,
 }: {
   book: WebVault;
   logo?: string;
+  detail?: string;
   showIcon?: boolean;
 }) {
   const { lang } = useI18n();
@@ -109,7 +112,8 @@ export function BookName({
           <bdi>{book.name}</bdi>
         </strong>
         <small>
-          {book.archived_at_ms ? navigationCopy[lang].archived : roleLabel(lang, book.role)}
+          {detail ??
+            (book.archived_at_ms ? navigationCopy[lang].archived : roleLabel(lang, book.role))}
         </small>
       </span>
     </>
@@ -268,8 +272,14 @@ export function AccountMenu({
   onSignOut,
   accountPath,
   accountActive = false,
+  workspace,
   dock = false,
-}: AccountProps & { accountPath?: string; accountActive?: boolean; dock?: boolean }) {
+}: AccountProps & {
+  accountPath?: string;
+  accountActive?: boolean;
+  workspace?: { book: WebVault; logo?: string; path: string; active?: boolean };
+  dock?: boolean;
+}) {
   const { lang, isRTL, setLang, t } = useI18n();
   const c = workspaceCopy[lang];
   const text = navigationCopy[lang];
@@ -289,7 +299,7 @@ export function AccountMenu({
         aria-label={name === c.account ? name : `${c.account} · ${name}`}
         title={c.account}
         data-nav-account=""
-        data-current={accountActive || undefined}
+        data-current={accountActive || workspace?.active || undefined}
       >
         {avatar}
         <span className="nav-identity">
@@ -327,6 +337,23 @@ export function AccountMenu({
             </div>
           </div>
           <div className="nav-menu-separator" />
+          {workspace && (
+            <>
+              <h2>{text.currentKaata}</h2>
+              <Link
+                className="nav-menu-row nav-account-workspace"
+                to={workspace.path}
+                aria-label={`${text.settings} · ${workspace.book.name}`}
+                aria-current={workspace.active ? "page" : undefined}
+                data-nav-workspace-settings=""
+                onClick={panel.dismiss}
+              >
+                <BookName book={workspace.book} logo={workspace.logo} detail={text.settings} />
+                <ChevronRight className="nav-end" />
+              </Link>
+              <div className="nav-menu-separator" />
+            </>
+          )}
           <h2>{text.accountSettings}</h2>
           {accountPath && !profileDisabled ? (
             <Link

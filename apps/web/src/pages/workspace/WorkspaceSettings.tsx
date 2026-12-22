@@ -15,6 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
+import type { WebVault } from "../../lib/web-ledger";
 import {
   ACCOUNT_SETTINGS_PATHS,
   BOOK_SETTINGS_PATHS,
@@ -23,6 +24,8 @@ import {
   type BookSettingsSection,
   type SettingsRoute,
 } from "../../lib/web-routes";
+import { BookName } from "./WorkspaceMenus";
+import { navigationCopy } from "./workspace-navigation";
 import "./WorkspaceSettings.css";
 
 const copy = {
@@ -105,17 +108,20 @@ const accountSections = Object.keys(ACCOUNT_SETTINGS_PATHS) as AccountSettingsSe
 
 export function WorkspaceSettings({
   route,
-  bookName,
+  book,
+  bookLogo,
   bookSections,
   children,
 }: {
   route: SettingsRoute;
-  bookName?: string;
+  book?: WebVault;
+  bookLogo?: string;
   bookSections: readonly BookSettingsSection[];
   children: ReactNode;
 }) {
   const { lang } = useI18n();
   const c = copy[lang];
+  const currentBook = navigationCopy[lang].currentKaata;
   const heading = useRef<HTMLHeadingElement>(null);
   const active = route.section;
   const previous = useRef(active);
@@ -146,7 +152,16 @@ export function WorkspaceSettings({
               </Link>
             </div>
           )}
-          {!account && bookName && <bdi className="settings-book-name">{bookName}</bdi>}
+          {!account && book && (
+            <div className="settings-current-book" role="group" aria-label={currentBook}>
+              <span className="settings-current-book-label" aria-hidden="true">
+                {currentBook}
+              </span>
+              <div className="settings-current-book-identity" title={book.name}>
+                <BookName book={book} logo={bookLogo} />
+              </div>
+            </div>
+          )}
         </div>
         <nav className="settings-navigation" aria-label={account ? c.account : c.book}>
           {pages.map(({ id, to }) => {

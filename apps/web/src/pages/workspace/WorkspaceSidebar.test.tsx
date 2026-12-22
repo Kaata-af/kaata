@@ -59,7 +59,7 @@ function render(
   );
 }
 
-test("settings mode uses the selected Kaata logo in the compact book switcher and marks only settings as current", () => {
+test("settings mode keeps the selected Kaata in the compact switcher and marks the account menu as current", () => {
   const settingsPath = "/app/settings";
   const logo = "data:image/png;base64,abc";
   const html = render("ledger", full, undefined, {
@@ -89,9 +89,8 @@ test("settings mode uses the selected Kaata logo in the compact book switcher an
   assert.match(html, /data-compact="true"/);
   assert.match(html, /data-nav-books=""[^>]*>.*data:image\/png;base64,abc/);
   assert.doesNotMatch(html, /nav-collapse/);
-  const current = html.match(/<a [^>]*aria-current="page"[^>]*>/g);
-  assert.equal(current?.length, 1);
-  assert.ok(current[0].includes(`href="${settingsPath}"`));
+  assert.match(html, /data-nav-account="" data-current="true"/);
+  assert.doesNotMatch(html, /<a [^>]*aria-current="page"[^>]*>/);
 });
 
 test("all sections have distinct, reloadable destinations and just one current link", () => {

@@ -1,5 +1,5 @@
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ChevronsLeft, Gem, Menu, PanelLeft, Settings2, X } from "lucide-react";
+import { ChevronsLeft, Gem, Menu, PanelLeft, X } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -142,20 +142,6 @@ function Navigation({
               </Link>
             </Hint>
           ))}
-          {settingsPath && (
-            <Hint label={copy.settings} show={compact}>
-              <Link
-                to={settingsPath}
-                aria-current={settingsActive ? "page" : undefined}
-                className="nav-item nav-settings-link"
-                data-nav-id="settings"
-                onClick={(event) => follow(event)}
-              >
-                <Settings2 />
-                <span className="nav-label">{copy.settings}</span>
-              </Link>
-            </Hint>
-          )}
         </nav>
         {tools.length > 0 && (
           <section className="nav-tools" aria-label={copy.tools}>
@@ -245,6 +231,16 @@ function MobileSidebar({ picker, logos, ...navigation }: SidebarProps) {
         {...navigation.account}
         accountPath={navigation.accountPath}
         accountActive={navigation.accountActive}
+        workspace={
+          current && navigation.settingsPath
+            ? {
+                book: current,
+                logo: logos?.get(current.vault_id),
+                path: navigation.settingsPath,
+                active: navigation.settingsActive,
+              }
+            : undefined
+        }
       />
       <dialog
         id="workspace-drawer"
@@ -336,6 +332,16 @@ export function WorkspaceSidebar(props: SidebarProps) {
               {...props.account}
               accountPath={props.accountPath}
               accountActive={props.accountActive}
+              workspace={
+                book && props.settingsPath
+                  ? {
+                      book,
+                      logo: props.logos?.get(book.vault_id),
+                      path: props.settingsPath,
+                      active: props.settingsActive,
+                    }
+                  : undefined
+              }
               dock
             />
           </div>
