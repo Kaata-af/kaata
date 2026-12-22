@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import { colors } from "../colors";
 import { CURRENCIES } from "../currency-catalog";
+import type { KaataUse } from "../kaata-use";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
+const uses = ["personal", "hawala", "inventory"] as const;
 const phone = compileUI("../phone", {
   "./db": { getAppMeta: async () => null },
   "./digits": require("../digits"),
@@ -341,6 +343,7 @@ function kaataFixture(
     "../../components/Onboarding": ui,
     "../../components/FormField": { FormField: "FormField" },
     "../../components/EnabledCurrenciesSheet": { EnabledCurrenciesSheet: "EnabledCurrenciesSheet" },
+    "../../lib/kaata-use": { KAATA_USES: uses },
     "../../lib/colors": { colors },
     "../../lib/direction": { ...direction, bidiIsolate: (value: string) => `\u2068${value}\u2069` },
     "../../lib/i18n": i18n,
@@ -395,11 +398,11 @@ function kaataFixture(
     },
   }).default;
   const render = () => hooks.render(Screen);
-  const businessChoice = (value: boolean) =>
+  const useChoice = (value: KaataUse) =>
     nodes(hooks.tree).find(
       (node) =>
         node.props.accessibilityRole === "radio" &&
-        node.props.accessibilityLabel === (value ? "onboardingKaata.yes" : "onboardingKaata.no"),
+        node.props.accessibilityLabel === `kaataUse.${value}`,
     )!;
   render();
   return {
@@ -410,9 +413,9 @@ function kaataFixture(
     meta,
     handlers,
     render,
-    businessChoice,
-    chooseBusiness: (value: boolean) => {
-      businessChoice(value).props.onPress();
+    useChoice,
+    chooseUseCase: (value: KaataUse) => {
+      useChoice(value).props.onPress();
       render();
     },
     back: () => nodes(hooks.tree).find((node) => node.props.accessibilityLabel === "Back")!,
@@ -554,7 +557,7 @@ async function main() {
       pending: "keep-invitation",
       preview: Promise.resolve({ tab: { currency: "AFN" } }),
     });
-    invalid.chooseBusiness(false);
+    invalid.chooseUseCase("personal");
     await invalid.create().props.onPress();
     assert.deepEqual(
       invalid.creations,
@@ -599,12 +602,12 @@ async function main() {
       [],
       "a valid saved international identity is ready to finish",
     );
-    valid.chooseBusiness(true);
+    valid.chooseUseCase("inventory");
     valid.field().props.onChangeText("Resumed shop");
     valid.render();
     await valid.create().props.onPress();
     assert.deepEqual(valid.creations, [
-      ["Ahmad", "Resumed shop", validPhone, "AFN", ["AFN"]],
+      ["Ahmad", "Resumed shop", validPhone, "AFN", ["AFN"], "inventory"],
     ]);
     assert.deepEqual(valid.accountPhones, [validPhone]);
     assert.equal(valid.meta.get("onboarding_step"), "done");
@@ -618,13 +621,13 @@ async function main() {
     const personal = kaataFixture({ fullName });
     personal.meta.set("onboarding_pending_name", "Old provider name");
     await personal.flush();
-    personal.chooseBusiness(false);
+    personal.chooseUseCase("personal");
     assert.equal(personal.field(), undefined);
     await personal.create().props.onPress();
     assert.deepEqual(
       personal.creations,
-      [[fullName, fullName, "+93700000001", "AFN", ["AFN"]]],
-      "No uses the confirmed profile verbatim, including a single name",
+      [[fullName, fullName, "+93700000001", "AFN", ["AFN"], "personal"]],
+      "Personal uses the confirmed profile verbatim, including a single name",
     );
     personal.hooks.unmount();
   }
@@ -642,16 +645,30 @@ async function main() {
       (node) => node.props.accessibilityRole === "radiogroup",
     )!;
     assert.equal(group.props.accessibilityLabel, "onboardingKaata.title");
-    assert.equal(flattenStyle(group.props.style).flexDirection, rtl ? "row-reverse" : "row");
-    assert.equal(personal.businessChoice(true).props.accessibilityState.checked, false);
-    assert.equal(personal.businessChoice(false).props.accessibilityState.checked, false);
-    assert.equal(personal.field(), undefined, "the business name waits for Yes");
+    assert.deepEqual(
+      nodes(group)
+        .filter((node) => node.props.accessibilityRole === "radio")
+        .map((node) => node.props.accessibilityLabel),
+      uses.map((value) => `kaataUse.${value}`),
+    );
+    for (const value of uses) {
+      const choice = personal.useChoice(value);
+      const style = flattenStyle(choice.props.style({ pressed: false }));
+      assert.equal(style.flexDirection, rtl ? "row-reverse" : "row");
+      assert.ok(style.minHeight >= 44);
+      assert.equal(choice.props.accessibilityState.checked, false);
+      assert.equal(choice.props.accessibilityHint, `kaataUse.${value}.hint`);
+      assert.ok(
+        nodes(choice).some((node) => node.props.children === choice.props.accessibilityHint),
+      );
+    }
+    assert.equal(personal.field(), undefined, "the business name waits for a business choice");
     assert.equal(personal.create().props.disabled, true);
     await personal.create().props.onPress();
     assert.deepEqual(personal.creations, [], "an answer is required");
 
-    personal.chooseBusiness(true);
-    assert.equal(personal.businessChoice(true).props.accessibilityState.checked, true);
+    personal.chooseUseCase("inventory");
+    assert.equal(personal.useChoice("inventory").props.accessibilityState.checked, true);
     assert.equal(personal.field().props.required, true);
     personal.field().props.onChangeText("   ");
     personal.render();
@@ -662,12 +679,12 @@ async function main() {
     personal.field().props.onChangeText("Shop draft");
     personal.render();
     const staleBusinessSubmit = personal.create().props.onPress;
-    personal.chooseBusiness(false);
+    personal.chooseUseCase("personal");
     await staleBusinessSubmit();
     assert.deepEqual(personal.creations, [], "a stale Create tap cannot save a hidden shop name");
-    assert.equal(personal.businessChoice(false).props.accessibilityState.checked, true);
-    assert.equal(personal.businessChoice(true).props.accessibilityState.checked, false);
-    assert.equal(personal.field(), undefined, "No hides the business field");
+    assert.equal(personal.useChoice("personal").props.accessibilityState.checked, true);
+    assert.equal(personal.useChoice("inventory").props.accessibilityState.checked, false);
+    assert.equal(personal.field(), undefined, "Personal hides the business field");
     assert.ok(
       nodes(personal.hooks.tree).some((node) => node.props.children === `\u2068${fullName}\u2069`),
       "the full personal name appears as a read-only preview",
@@ -677,7 +694,7 @@ async function main() {
     await personal.create().props.onPress();
     assert.deepEqual(
       personal.creations,
-      [[fullName, fullName, "+93700000001", "USD", ["USD", "AFN"]]],
+      [[fullName, fullName, "+93700000001", "USD", ["USD", "AFN"], "personal"]],
       "the saved name replaces any hidden draft and keeps the invitation currencies",
     );
     assert.deepEqual(personal.routes, [
@@ -691,7 +708,7 @@ async function main() {
   for (const rtl of [false, true]) {
     const draft = kaataFixture({ rtl });
     await draft.flush();
-    draft.chooseBusiness(true);
+    draft.chooseUseCase("inventory");
     draft.field().props.onChangeText("Shop");
     draft.render();
     assert.equal(
@@ -807,11 +824,21 @@ async function main() {
   await groupPreset.flush();
   assert.equal(groupPreset.currencySheet().props.defaultCurrency, "USD");
   assert.deepEqual(groupPreset.currencySheet().props.selected, ["USD", "AFN"]);
-  groupPreset.chooseBusiness(true);
+  groupPreset.chooseUseCase("inventory");
   groupPreset.field().props.onChangeText("Shared shop");
   groupPreset.render();
+  const staleCreate = groupPreset.create().props.onPress;
+  groupPreset.chooseUseCase("hawala");
+  await staleCreate();
+  assert.deepEqual(groupPreset.creations, [], "a queued tap cannot save the old tab layout");
+  assert.equal(groupPreset.useChoice("hawala").props.accessibilityState.checked, true);
+  assert.equal(groupPreset.useChoice("inventory").props.accessibilityState.checked, false);
+  assert.equal(groupPreset.field().props.required, true);
+  assert.equal(groupPreset.field().props.value, "Shared shop");
   await groupPreset.create().props.onPress();
-  assert.deepEqual(groupPreset.creations[0].slice(3), ["USD", ["USD", "AFN"]]);
+  assert.deepEqual(groupPreset.creations, [
+    ["Ahmad", "Shared shop", "+93700000001", "USD", ["USD", "AFN"], "hawala"],
+  ]);
   groupPreset.hooks.unmount();
   {
     const codes = CURRENCIES.slice(0, 69).map(({ code }) => code);
@@ -859,7 +886,7 @@ async function main() {
 
   const saved = kaataFixture();
   await saved.flush();
-  saved.chooseBusiness(true);
+  saved.chooseUseCase("inventory");
   saved.field().props.onChangeText("  Family kaata  ");
   saved.render();
   saved.currencyField().props.onPress();
@@ -885,9 +912,9 @@ async function main() {
   sheet.onSetDefault("EUR");
   sheet.onSave();
   staleCurrencyField.props.onPress();
-  saved.chooseBusiness(false);
-  assert.equal(saved.businessChoice(true).props.accessibilityState.checked, true);
-  assert.equal(saved.businessChoice(false).props.disabled, true);
+  saved.chooseUseCase("personal");
+  assert.equal(saved.useChoice("inventory").props.accessibilityState.checked, true);
+  for (const value of uses) assert.equal(saved.useChoice(value).props.disabled, true);
   staleNameChange("Changed while saving");
   saved.render();
   assert.equal(saved.currencySheet().props.visible, false);
@@ -895,7 +922,7 @@ async function main() {
   assert.equal(saved.field().props.value, "  Family kaata  ");
   assert.deepEqual(
     saved.creations,
-    [["Ahmad", "Family kaata", "+93700000001", "USD", ["AFN", "USD", "IRT"]]],
+    [["Ahmad", "Family kaata", "+93700000001", "USD", ["AFN", "USD", "IRT"], "inventory"]],
     "Create immediately after Save keeps all selected currencies and the starred default",
   );
   assert.deepEqual(
@@ -913,7 +940,7 @@ async function main() {
   const pendingSubmission = deferred<{ tab: { currency: string } }>();
   const submittedPreset = kaataFixture({ pending: "shared", preview: pendingSubmission.promise });
   await submittedPreset.flush();
-  submittedPreset.chooseBusiness(false);
+  submittedPreset.chooseUseCase("personal");
   const submission = deferred<void>();
   submittedPreset.gate(submission.promise);
   const pendingCreation = submittedPreset.create().props.onPress();
@@ -924,7 +951,7 @@ async function main() {
     "AFN",
     "a late preset cannot change a submitted form",
   );
-  assert.deepEqual(submittedPreset.creations[0].slice(3), ["AFN", ["AFN"]]);
+  assert.deepEqual(submittedPreset.creations[0].slice(3), ["AFN", ["AFN"], "personal"]);
   const afterUnmountCreate = submittedPreset.create().props.onPress;
   const afterUnmountSheet = submittedPreset.currencySheet().props;
   submittedPreset.hooks.unmount();
@@ -944,7 +971,7 @@ async function main() {
 
   const retryBack = kaataFixture();
   await retryBack.flush();
-  retryBack.chooseBusiness(false);
+  retryBack.chooseUseCase("personal");
   retryBack.failBack(true);
   await retryBack.back().props.onPress();
   retryBack.render();
@@ -956,7 +983,7 @@ async function main() {
   assert.deepEqual(retryBack.routes, ["/onboarding/profile"]);
   assert.equal(retryBack.meta.get("onboarding_self_name"), "Ahmad");
   console.log(
-    "PASS onboarding Back in both scripts, personal and business names, accessible actions, stable loading, multi-currency drafts and creation, visible success and single-use shared-ledger handoff",
+    "PASS onboarding in both scripts, personal, hawala and inventory choices, accessible actions, stable loading, multi-currency drafts and creation, visible success and single-use shared-ledger handoff",
   );
 }
 

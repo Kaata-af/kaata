@@ -280,12 +280,14 @@ function settingsVisibilityWiring() {
     "../lib/fonts": { fonts: {} },
     "../constants/env": { SOLO_STORE_MODE: true },
     "../lib/i18n": { t: (key: string) => key },
+    "../lib/kaata-use": require("../kaata-use"),
     "../lib/use-vault-summary": {
       useMembersCount: (...args: unknown[]) => {
         reads.push(args);
         return 1;
       },
     },
+    "./OptionSheet": { OptionSheet: "OptionSheet" },
     "./ProfileIdentity": {
       ProfileIdentity: "Identity",
       profileStyles: { content: { paddingBottom: 24 } },
@@ -301,6 +303,8 @@ function settingsVisibilityWiring() {
     visible: false,
     focused: true,
     bottomClearance: 96,
+    useCase: "inventory",
+    onChangeUseCase: () => {},
     activeVaultId: "vault-a",
     vaults: [],
     signedInUser: null,

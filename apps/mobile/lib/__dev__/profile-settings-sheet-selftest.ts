@@ -97,6 +97,8 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
     shopModeEnabled: false,
     onDismiss: () => actions.push("close"),
     onOpenAccount: () => actions.push("account"),
+    useCase: "personal",
+    onChangeUseCase: (next: string) => actions.push(next),
     onSignOut: () => actions.push("sign-out"),
     onSelectVault: (id: string) => actions.push(id),
     onAddVault: () => actions.push("add"),
@@ -139,7 +141,9 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
       "../lib/fonts": { fonts: {} },
       "../constants/env": { SOLO_STORE_MODE: solo },
       "../lib/i18n": { t: (key: string) => key },
+      "../lib/kaata-use": require("../kaata-use"),
       "../lib/use-vault-summary": { useMembersCount: () => 2 },
+      "./OptionSheet": { OptionSheet: "OptionSheet" },
       "./ProfileIdentity": identity,
       "./SettingsScreen": {
         ScreenHeader: "ScreenHeader",
@@ -166,6 +170,7 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
     shortcut,
     render,
     row,
+    picker: () => nodes(hooks.tree).find((node) => node.type === "OptionSheet")!.props,
     get goldRefreshes() {
       return goldRefreshes;
     },
@@ -250,7 +255,12 @@ for (const rtl of [false, true])
             node.props.children.includes(notification),
         )!;
         const backups = form.row("backups.title");
-        assert.deepEqual(group.props.children, [notification, backups]);
+        const usage = form.row("kaataUse.setting");
+        assert.deepEqual(group.props.children, [usage, notification, backups]);
+        assert.equal(usage.props.trailing, "kaataUse.personal");
+        assert.equal(usage.props.isRTL, rtl);
+        assert.equal(usage.props.accessibilityLabel, "kaataUse.setting, kaataUse.personal");
+        assert.equal(usage.props.accessibilityHint, "kaataUse.description");
         assert.equal(notification.props.isLast, undefined);
         assert.equal(backups.props.isLast, true);
         assert.ok(flattenStyle(group.props.style).borderRadius >= 12);
@@ -281,6 +291,79 @@ for (const rtl of [false, true])
         assert.equal(rowStyle.marginTop, undefined, "Equal spacing is supplied by the card group");
         form.hooks.unmount();
       }
+
+for (const signedIn of [true, false]) {
+  const form = fixture({ signedIn, rtl: !signedIn, manageable: signedIn });
+  const open = () => {
+    form.row("kaataUse.setting").props.onPress();
+    form.render();
+    const sheet = form.picker();
+    assert.equal(sheet.visible, true);
+    assert.equal(sheet.isRTL, !signedIn);
+    assert.equal(sheet.selected, form.props.useCase);
+    return sheet;
+  };
+  assert.equal(form.picker().visible, false);
+  const first = open();
+  assert.equal(first.title, "kaataUse.setting");
+  assert.equal(first.description, "kaataUse.description");
+  assert.deepEqual(
+    first.options,
+    ["personal", "hawala", "inventory"].map((key) => ({
+      key,
+      label: `kaataUse.${key}`,
+      hint: `kaataUse.${key}.hint`,
+    })),
+  );
+  first.onSelect("unknown");
+  form.render();
+  assert.equal(form.picker().visible, true);
+  first.onDismiss();
+  form.render();
+  assert.equal(form.picker().visible, false);
+  const second = open();
+  first.onSelect("inventory");
+  form.row("notificationSettings.title").props.onPress();
+  assert.deepEqual(form.actions, [], "Dismissed options and covered rows stay inactive");
+  second.onSelect("hawala");
+  second.onSelect("inventory");
+  form.render();
+  assert.equal(form.picker().visible, false);
+  assert.deepEqual(form.actions, ["hawala"], "One tap changes the layout once, even offline");
+  assert.equal(form.picker().selected, "personal", "Home confirms the persisted choice");
+  form.props.useCase = "hawala";
+  form.render();
+  assert.equal(form.row("kaataUse.setting").props.trailing, "kaataUse.hawala");
+  open().onSelect("hawala");
+  form.render();
+  assert.equal(form.picker().visible, false, "Reselecting closes the sheet without a write");
+  open().onSelect("inventory");
+  form.render();
+  form.row("notificationSettings.title").props.onPress();
+  assert.deepEqual(form.actions, ["hawala", "inventory", "/notification-settings"]);
+  form.hooks.unmount();
+}
+
+for (const invalidation of ["account", "vault", "live", "blur", "unmount"] as const) {
+  const form = fixture();
+  form.row("kaataUse.setting").props.onPress();
+  form.render();
+  const picker = form.picker();
+  if (invalidation === "account") form.setScope("account-b", "vault-a");
+  if (invalidation === "vault") form.setScope("account-a", "vault-b");
+  if (invalidation === "live") form.changeLiveScope();
+  if (invalidation === "blur") form.props.focused = false;
+  if (invalidation === "unmount") form.hooks.unmount();
+  else {
+    form.render();
+    if (invalidation !== "live") assert.equal(form.picker().visible, false);
+  }
+  picker.onSelect("hawala");
+  picker.onDismiss();
+  assert.deepEqual(form.actions, [], "Stale layout choice after " + invalidation);
+  assert.equal(form.hooks.lateWrites, 0);
+  if (invalidation !== "unmount") form.hooks.unmount();
+}
 
 for (const [label, expected] of [
   ["menu.account.settings", "account"],
@@ -516,5 +599,5 @@ for (const rtl of [false, true]) {
 }
 
 console.log(
-  "PASS profile: embedded dock clearance, grouped settings in LTR/RTL, child navigation and return, identity fallbacks, deep links and stale-action protection",
+  "PASS profile: embedded dock clearance, grouped settings in LTR/RTL, bottom tab choices, child navigation and return, identity fallbacks, deep links and stale-action protection",
 );

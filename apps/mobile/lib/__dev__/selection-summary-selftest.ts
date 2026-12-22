@@ -44,6 +44,7 @@ const { summarizeSelectionEntries, summarizeSelectedPeople } = compileUI("../sel
 // Unrelated native/write dependencies are unavailable, so a selection that
 // regresses to opening storage or starting asynchronous work fails this test.
 const { listAllPeopleForSearch, getPerson } = compileUI("../db", {
+  "./kaata-use": require("../kaata-use"),
   "expo-crypto": {},
   "expo-sqlite": {},
   "./db-tx": {

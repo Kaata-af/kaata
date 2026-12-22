@@ -59,6 +59,7 @@ type Props = {
   book: ReturnType<typeof useTransactions>;
   bottomClearance: number;
   dockScroll?: DockScroll;
+  standalone?: boolean;
   onEditorChange?: (open: boolean) => void;
   linked?: { id: string; close: () => void };
 };
@@ -105,6 +106,7 @@ function Journal({
   vault,
   bottomClearance,
   dockScroll,
+  standalone,
   onEditorChange,
   linked,
 }: Props & { vault: string }) {
@@ -126,7 +128,7 @@ function Journal({
   currentSettings.current = settings;
   const calendar = settings.calendar === "shamsi" ? "jalali" : "gregorian";
   const toast = useToast();
-  const active = useIsFocused() && (!!onEditorChange || !!linked);
+  const active = useIsFocused() && (!!standalone || !!onEditorChange || !!linked);
   const linkedId = linked?.id;
   const [entries, setEntries] = useState<HawalaRecord[] | null>(null);
   const heads = useRef(entries);

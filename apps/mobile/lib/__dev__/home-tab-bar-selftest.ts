@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { SHEET_BLUR_METHOD } from "../blur";
 import { colors } from "../colors";
+import type { KaataUse } from "../kaata-use";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 
 const { tIn } = compileUI("../i18n", {
@@ -8,7 +9,7 @@ const { tIn } = compileUI("../i18n", {
   "./db": {},
 });
 const tabs = ["home", "transactions", "inventory", "dashboard", "profile"] as const;
-type Tab = (typeof tabs)[number];
+type Tab = (typeof tabs)[number] | "hawala";
 const labels = {
   en: ["Home", "Daybook", "Inventory · Kaata Gold", "Dashboard", "Profile"],
   fa: ["خانه", "روزنامچه", "موجودی · کاتا گولد", "داشبورد", "پروفایل"],
@@ -52,7 +53,7 @@ const goldIcons = compileUI("../../components/GoldTabIcon", {
   "react-native-svg": svg,
   "./KaataBookIcon": bookIcon,
 });
-for (const tab of tabs) {
+for (const tab of [...tabs, "hawala"]) {
   for (const color of [colors.textInverted, colors.textEmphasis]) {
     const path = goldIcons.GoldTabIcon({ tab, color }).props.children;
     assert.equal(path.type, "Path");
@@ -173,6 +174,7 @@ function fixture({
         useIsRTL: () => rtl,
       },
       "../lib/i18n": { getLocale: () => locale, tIn },
+      "../lib/hawala-copy": require("../hawala-copy"),
       "../lib/inventory-copy": require("../inventory-copy"),
       "../lib/pro-copy": compileUI("../pro-copy", { "./i18n": { getLocale: () => locale } }),
       "../lib/tokens": compileUI("../tokens", {
@@ -186,6 +188,7 @@ function fixture({
   const props = {
     motion: undefined as ReturnType<typeof useHomeTabMotion>,
     active: "home" as Tab,
+    useCase: "inventory" as KaataUse,
     scope: 1,
     onSelect: (tab: Tab) => {
       selected.push(tab);
@@ -670,6 +673,50 @@ for (const os of ["ios", "android"])
     f.unmount();
   }
 
+// Changing the use case replaces the middle slot even on a rail of equal width.
+for (const locale of ["en", "fa", "ps"] as const) {
+  const f = fixture({ locale });
+  const rail = f.layout(320);
+  const order = () => f.items().map((n) => n.props.testID.slice("home-tab-".length));
+  const middle = () => f.items()[2].props;
+  const stale = middle().onPress;
+  const pan = f.pan();
+  pan.onBegin();
+  pan.onDeactivate({ x: rail / 2, y: 25, canceled: false });
+  f.props.useCase = "hawala";
+  f.render();
+  stale();
+  f.flush();
+  assert.deepEqual(
+    f.selected,
+    [],
+    "A previous Inventory gesture cannot switch tabs after a change",
+  );
+  assert.deepEqual(order(), ["home", "transactions", "hawala", "dashboard", "profile"]);
+  assert.equal(middle().accessibilityLabel, locale === "en" ? "Hawala" : "حواله");
+  assert.equal(middle().children.props.name, "swap-horizontal-outline");
+  middle().onPress();
+  f.render();
+  assert.deepEqual(f.selected, ["hawala"]);
+  assert.equal(middle().children.props.name, "swap-horizontal");
+  assert.equal(f.position(), (rail / 5) * 2);
+  f.props.profileGold = true;
+  f.render();
+  assert.equal(middle().children.type, goldIcons.GoldTabIcon);
+  assert.equal(middle().children.props.tab, "hawala");
+  f.items().at(-1)!.props.onPress();
+  f.props.useCase = "personal";
+  f.render();
+  assert.deepEqual(order(), ["home", "transactions", "dashboard", "profile"]);
+  assert.equal(f.position(), locale === "en" ? (rail / 4) * 3 : 0);
+  for (const useCase of ["personal", "hawala", "inventory"] as const) {
+    Object.assign(f.props, { useCase, showDashboard: false, showTransactions: false });
+    f.render();
+    assert.deepEqual(order(), ["home", "profile"], "Limited books retain their existing tabs");
+  }
+  f.unmount();
+}
+
 // A drag previews physical positions. Only the final slot reaches the screen.
 for (const locale of ["en", "fa", "ps"] as const) {
   for (const [showDashboard, showTransactions, width] of [
@@ -709,44 +756,58 @@ for (const locale of ["en", "fa", "ps"] as const) {
   }
 }
 for (const locale of ["en", "fa"] as const) {
-  const f = fixture({ locale });
-  const rail = f.layout(390);
-  const cell = rail / tabs.length;
-  const initialPosition = f.position();
-  const toTransactions = { x: cell * (locale === "en" ? 1.5 : 3.5), y: 25, canceled: false };
-  const book = () => f.items()[1];
-  const oldPress = book().props.onPress;
-  const slide = () => {
-    const pan = f.pan();
-    pan.onBegin();
-    pan.onActivate(toTransactions);
-    pan.onDeactivate(toTransactions);
-    pan.onFinalize();
-  };
-  slide();
-  Object.assign(f.props, { showTransactions: false, transactionsPending: true });
-  assert.equal(f.layout(390), rail);
-  assert.equal(f.items().length, tabs.length, "A pending access check reserves the Cash Book slot");
-  assert.equal(book().props.testID, "home-tab-transactions");
-  assert.equal(book().props.disabled, true);
-  assert.equal(book().props.accessibilityState.disabled, true);
-  oldPress();
-  book().props.onPress();
-  f.flush();
-  slide();
-  f.flush();
-  assert.equal(f.position(), initialPosition);
-  assert.deepEqual(f.selected, [], "Taps and slides cannot select Cash Book during a recheck");
-  Object.assign(f.props, { showTransactions: true, transactionsPending: false });
-  f.render();
-  assert.equal(book().props.disabled, false);
-  slide();
-  f.flush();
-  assert.deepEqual(f.selected, ["transactions"]);
-  Object.assign(f.props, { active: "home", showTransactions: false });
-  f.layout(390);
-  assert.ok(!f.items().some((n) => n.props.testID === "home-tab-transactions"));
-  f.unmount();
+  for (const target of ["transactions", "hawala"] as const) {
+    const f = fixture({ locale });
+    if (target === "hawala") f.props.useCase = "hawala";
+    const rail = f.layout(390);
+    const cell = rail / tabs.length;
+    const initialPosition = f.position();
+    const index = target === "transactions" ? 1 : 2;
+    const slot = locale === "en" ? index : tabs.length - 1 - index;
+    const point = { x: cell * (slot + 0.5), y: 25, canceled: false };
+    const book = () => f.items()[index];
+    const oldPress = book().props.onPress;
+    const slide = () => {
+      const pan = f.pan();
+      pan.onBegin();
+      pan.onActivate(point);
+      pan.onDeactivate(point);
+      pan.onFinalize();
+    };
+    slide();
+    Object.assign(f.props, { showTransactions: false, transactionsPending: true });
+    assert.equal(f.layout(390), rail);
+    assert.equal(
+      f.items().length,
+      tabs.length,
+      "A pending access check reserves all previous slots",
+    );
+    assert.equal(book().props.testID, "home-tab-" + target);
+    assert.equal(book().props.disabled, true);
+    assert.equal(book().props.accessibilityState.disabled, true);
+    oldPress();
+    book().props.onPress();
+    f.flush();
+    slide();
+    f.flush();
+    assert.equal(f.position(), initialPosition);
+    assert.deepEqual(
+      f.selected,
+      [],
+      "Taps and slides cannot select " + target + " during a recheck",
+    );
+    Object.assign(f.props, { showTransactions: true, transactionsPending: false });
+    f.render();
+    assert.equal(book().props.disabled, false);
+    slide();
+    f.flush();
+    assert.deepEqual(f.selected, [target]);
+    Object.assign(f.props, { active: "home", showTransactions: false });
+    f.layout(390);
+    assert.ok(!f.items().some((n) => n.props.testID === "home-tab-transactions"));
+    assert.ok(!f.items().some((n) => n.props.testID === "home-tab-hawala"));
+    f.unmount();
+  }
 }
 {
   const f = fixture({ os: "android" });

@@ -56,7 +56,7 @@ import {
   type HomeTab,
 } from "../components/HomeTabBar";
 import { DashboardPage } from "./summary";
-import { BooksPage } from "../components/BooksPage";
+import { BooksPage, HawalaTab } from "../components/BooksPage";
 import { FloatingAddButton, FLOATING_ADD_CLEARANCE } from "../components/NewBillButton";
 import { AllKaataResults, SearchScope } from "../components/AllKaataResults";
 import type { AllKaataSearchResult } from "../lib/all-kaata-search";
@@ -176,6 +176,7 @@ import { syncActiveVaultNow } from "../lib/sync";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
+import { KAATA_USE_KEY, parseKaataUse, type KaataUse } from "../lib/kaata-use";
 import { useTransactionAccess } from "../lib/transactions";
 import { hasGold, refreshPro, usePro } from "../lib/pro";
 import { gravatarUrl } from "../lib/profile-photo";
@@ -245,6 +246,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const router = useRouter();
   const focused = useIsFocused();
   const [selectedTab, setTab] = useState<HomeTabView>("home");
+  const [useCase, setUseCase] = useState<KaataUse>(() => parseKaataUse(null));
+  const useCaseVersion = useRef(0);
+  const savingUseCase = useRef(false);
   const tab = searchPage && selectedTab !== "notifications" ? "search" : selectedTab;
   const inboxReturn = useRef<HomeTab>("home");
   const tabRef = useRef(tab);
@@ -403,6 +407,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const canManageGroups = caps.resolved && caps.canManageGroups && currentVaultScope;
   const fullBook = currentVaultScope && !isLimitedVault(activeVaultId);
   const showTransactions = fullBook && canAccessTransactions === true;
+  const transactionTab = tab === "transactions" || tab === "hawala";
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -438,12 +443,14 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     // Switching currency can render before the new book has finished loading.
     // Keep the old data hidden until both the identity and access check match.
     if (!currentVaultScope) return;
-    if (
-      ((tab === "dashboard" || tab === "inventory") && !fullBook) ||
-      (tab === "transactions" && (!fullBook || canAccessTransactions === false))
-    )
-      setTab("home");
-  }, [tab, currentVaultScope, fullBook, canAccessTransactions]);
+    const unavailable = (view: HomeView) =>
+      ((view === "inventory" || view === "hawala") && view !== useCase) ||
+      ((view === "dashboard" || view === "inventory") && !fullBook) ||
+      ((view === "transactions" || view === "hawala") &&
+        (!fullBook || canAccessTransactions === false));
+    if (unavailable(tab)) setTab("home");
+    if (unavailable(inboxReturn.current)) inboxReturn.current = "home";
+  }, [tab, currentVaultScope, fullBook, canAccessTransactions, useCase]);
   // D-ARCHIVED-VAULT-FILTER: the picker and settings sheet consume only
   // non-archived vaults; the archived sub-section (toggle-revealed) reads
   // `archivedVaults`. Two arrays > one array + per-render filter — the
@@ -511,6 +518,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
     const prefVersion = preferenceVersion.current;
+    const requestedUseVersion = useCaseVersion.current;
     const requestedPinVersion = pinVersion.current;
     const requestedVault = getActiveVaultIdSyncMaybe();
     const requestedAccount = getAccountIdSync();
@@ -537,7 +545,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       const peopleRead = listAllPeopleForSearch(requestedVault, requestedCurrency, {
         allCurrencies: true,
       });
-      const [s, searchList, balances, user, vaultId, shopRaw, enabledCurrencies, binding] =
+      const [s, searchList, balances, user, vaultId, shopRaw, enabledCurrencies, binding, useRaw] =
         await Promise.all([
           getLocalSelf(),
           peopleRead,
@@ -547,6 +555,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           getAppMeta("shop_mode_enabled"),
           requestedVault ? getEnabledCurrencies(requestedVault) : Promise.resolve([]),
           requestedAccount ?? getAppMeta("account_id"),
+          getAppMeta(KAATA_USE_KEY).catch(() => undefined),
         ]);
       const [groupState, prefRaw, legacySearchRaw, pinsRaw, creditPolicies] = await Promise.all([
         vaultId
@@ -576,6 +585,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           : Promise.resolve<Record<string, Record<string, CreditPolicy>>>({}),
       ]);
       if (!current() || requestedVault !== vaultId) return;
+      if (useRaw !== undefined && requestedUseVersion === useCaseVersion.current) {
+        setUseCase(parseKaataUse(useRaw));
+      }
       setSelf(s);
       // One directory feeds Home and contact lookup. A first or last tally
       // changes Home membership without archiving or recreating the contact.
@@ -941,6 +953,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     selectedCurrency === getCurrentCurrencyCode();
   // Re-check permissions when a deferred action resumes after a role change.
   const availableActions = {
+    useCase,
     canCreate,
     canManageGroups,
     canAccessTransactions,
@@ -2302,6 +2315,21 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   };
 
   const profileProps: ProfileSettingsProps = {
+    useCase,
+    onChangeUseCase: async (next) => {
+      if (!currentProfile() || savingUseCase.current) return;
+      savingUseCase.current = true;
+      try {
+        await setAppMeta(KAATA_USE_KEY, next);
+        // Reject an older read from a ledger refresh that started before the save.
+        useCaseVersion.current++;
+        if (mounted.current && activeAccountId === getAccountIdSync()) setUseCase(next);
+      } catch {
+        if (currentProfile()) toast.push(t("entry.saveFailed"), "error");
+      } finally {
+        savingUseCase.current = false;
+      }
+    },
     visible: tab === "profile",
     focused: profileFocused,
     bottomClearance,
@@ -2516,7 +2544,8 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       ((next === "profile" || next === "notifications" || next === "search") &&
         headerInteraction.current.disabled) ||
       ((next === "dashboard" || next === "inventory") && !actions.current.fullBook) ||
-      (next === "transactions" &&
+      ((next === "inventory" || next === "hawala") && next !== actions.current.useCase) ||
+      ((next === "transactions" || next === "hawala") &&
         (!actions.current.fullBook || !actions.current.canAccessTransactions))
     )
       return;
@@ -2800,8 +2829,8 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                 </>
               ) : !ready ||
                 tab === "notifications" ||
-                (tab === "transactions" && canAccessTransactions === null) ? (
-                <LoadingSkeleton variant={tab === "transactions" ? "books" : "list"} />
+                (transactionTab && canAccessTransactions === null) ? (
+                <LoadingSkeleton variant={transactionTab ? "books" : "list"} />
               ) : tab === "profile" ? (
                 <ProfileSettingsSheet
                   {...profileProps}
@@ -2811,13 +2840,21 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
               ) : tab === "transactions" ? (
                 showTransactions ? (
                   <BooksPage
+                    hawalaPinned={useCase === "hawala"}
                     dockScroll={tabMotion.dockScroll}
                     header={pageHeading(t("books.title"))}
-                    key={`books:${summaryScopeKey}`}
+                    key={`books:${useCase}:${summaryScopeKey}`}
                     bottomClearance={bottomClearance}
                   />
                 ) : null
-              ) : tab === "inventory" && fullBook ? (
+              ) : tab === "hawala" && useCase === "hawala" && showTransactions ? (
+                <HawalaTab
+                  dockScroll={tabMotion.dockScroll}
+                  key={`hawala:${summaryScopeKey}`}
+                  header={pageHeading(labels.hawala)}
+                  bottomClearance={bottomClearance}
+                />
+              ) : tab === "inventory" && useCase === "inventory" && fullBook ? (
                 <InventoryPage
                   dockScroll={tabMotion.dockScroll}
                   key={`inventory:${summaryScopeKey}`}
@@ -3301,6 +3338,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
               style={[styles.tabDock, { left: insets.left, right: insets.right }]}
             >
               <HomeTabBar
+                useCase={useCase}
                 motion={tabMotion}
                 active={selectedTab}
                 scope={homeRequest}

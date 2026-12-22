@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Keyboard,
   Pressable,
@@ -28,7 +28,23 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
 
 const books = ["cash", "bills", "transactions", "hawala"] as const;
 type Book = (typeof books)[number];
-const reversed = [...books].reverse();
+
+type TabProps = {
+  header: ReactNode;
+  bottomClearance: number;
+  dockScroll?: DockScroll;
+};
+
+/** The same journal and transaction access as Daybook, without its pager. */
+export function HawalaTab({ header, ...props }: TabProps) {
+  const book = useTransactions();
+  return (
+    <View style={s.page}>
+      {header}
+      <HawalaPage book={book} standalone {...props} />
+    </View>
+  );
+}
 
 // One set of permissions and ledger rows for all views. The wallet
 // remounts with the account and Kaata so drafts never follow a book switch.
@@ -36,17 +52,17 @@ export function BooksPage({
   header,
   bottomClearance,
   dockScroll,
-}: {
-  header: ReactNode;
-  bottomClearance: number;
-  dockScroll?: DockScroll;
-}) {
+  hawalaPinned = false,
+}: TabProps & { hawalaPinned?: boolean }) {
   const book = useTransactions();
   const primary = usePrimary();
   const reduced = useSheetMotionPreference();
   const rtl = useIsRTL();
   const locale = getLocale();
-  const pages = rtl ? reversed : books;
+  const pages = useMemo<readonly Book[]>(() => {
+    const visible = hawalaPinned ? books.filter((key) => key !== "hawala") : books;
+    return rtl ? [...visible].reverse() : visible;
+  }, [hawalaPinned, rtl]);
   const labels = {
     cash: cashCopy[locale].title,
     bills: billBookCopy[locale].title,

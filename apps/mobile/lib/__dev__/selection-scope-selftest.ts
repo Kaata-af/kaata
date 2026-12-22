@@ -127,6 +127,7 @@ const append = compile("../event-log", {
   },
 });
 const db = compile("../db", {
+  "./kaata-use": require("../kaata-use"),
   "./customer-note": require("../customer-note"),
   "./receipt-method": require("../receipt-method"),
   "expo-crypto": {},

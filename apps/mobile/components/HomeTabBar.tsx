@@ -25,8 +25,10 @@ import { SHEET_BLUR_METHOD } from "../lib/blur";
 import { colors } from "../lib/colors";
 import { rowDir, useIsRTL } from "../lib/direction";
 import { fonts, monoLineHeight } from "../lib/fonts";
+import { hawalaCopy } from "../lib/hawala-copy";
 import { getLocale, tIn } from "../lib/i18n";
 import { inventoryHomeCopy } from "../lib/inventory-copy";
+import type { KaataUse } from "../lib/kaata-use";
 import { usePrimary } from "../lib/primary-theme";
 import { proCopy } from "../lib/pro-copy";
 import { TOUCH_MIN } from "../lib/tokens";
@@ -35,14 +37,14 @@ import { HomeProfileButton } from "./HomeProfileButton";
 import { KaataBookIcon } from "./KaataBookIcon";
 import { useSheetMotionPreference, useSheetTransparencyPreference } from "./SheetBackdrop";
 
-const tabs = ["home", "transactions", "inventory", "dashboard", "profile"] as const;
-export type HomeTab = (typeof tabs)[number];
+export type HomeTab = "home" | "transactions" | "inventory" | "hawala" | "dashboard" | "profile";
 
 export const homeTabCopy = {
   en: {
     home: "Home",
     search: "Search",
     transactions: tIn("en", "books.title"),
+    hawala: hawalaCopy.en.title,
     inventory: inventoryHomeCopy.en.title,
     dashboard: "Dashboard",
     profile: "Profile",
@@ -52,6 +54,7 @@ export const homeTabCopy = {
     home: "خانه",
     search: "جستجو",
     transactions: tIn("fa", "books.title"),
+    hawala: hawalaCopy.fa.title,
     inventory: inventoryHomeCopy.fa.title,
     dashboard: "داشبورد",
     profile: "پروفایل",
@@ -61,6 +64,7 @@ export const homeTabCopy = {
     home: "کور",
     search: "لټون",
     transactions: tIn("ps", "books.title"),
+    hawala: hawalaCopy.ps.title,
     inventory: inventoryHomeCopy.ps.title,
     dashboard: "ډشبورډ",
     profile: "پروفایل",
@@ -70,6 +74,7 @@ export const homeTabCopy = {
 
 const glyphs = {
   transactions: ["wallet-outline", "wallet"],
+  hawala: ["swap-horizontal-outline", "swap-horizontal"],
   inventory: ["cube-outline", "cube"],
   dashboard: ["stats-chart-outline", "stats-chart"],
 } as const;
@@ -130,11 +135,12 @@ export function useHomeTabMotion() {
 
 type Props = {
   active: HomeTab;
+  useCase: KaataUse;
   scope: number;
   onSelect: (tab: HomeTab) => void;
   showDashboard: boolean;
   showTransactions: boolean;
-  /** Keep the previously granted tab in place while its access is rechecked. */
+  /** Keep previously granted tabs in place while transaction access is rechecked. */
   transactionsPending?: boolean;
   picture?: string | null;
   gravatar?: string | null;
@@ -238,6 +244,7 @@ function TabMaterial({ blurTarget, profileGold }: Pick<Props, "blurTarget" | "pr
 /** Keep the layout footprint stable while the floating pill changes size. */
 export function HomeTabBar({
   active,
+  useCase,
   scope,
   onSelect,
   showDashboard,
@@ -256,11 +263,18 @@ export function HomeTabBar({
   const labels = homeTabCopy[getLocale()];
   const reducedMotion = useSheetMotionPreference();
   const transactionsVisible = showTransactions || transactionsPending;
-  const visible = tabs.filter(
-    (tab) =>
-      (showDashboard || (tab !== "dashboard" && tab !== "inventory")) &&
-      (transactionsVisible || tab !== "transactions"),
-  );
+  const visible = useMemo(() => {
+    const tabs: HomeTab[] = ["home"];
+    if (transactionsVisible) tabs.push("transactions");
+    if (showDashboard) {
+      if (useCase === "inventory" || (useCase === "hawala" && transactionsVisible)) {
+        tabs.push(useCase);
+      }
+      tabs.push("dashboard");
+    }
+    tabs.push("profile");
+    return tabs;
+  }, [useCase, showDashboard, transactionsVisible]);
   // On narrow screens, inset the highlight to preserve the 44pt tap targets.
   const compact = width < TOUCH_MIN * visible.length + 2 * (gutter + inset);
   const highlightInset = compact ? 3 : 0;
@@ -274,28 +288,22 @@ export function HomeTabBar({
     const scale = minimized.value ? smallScale : 1;
     return { transform: [{ scale: reducedMotion ? scale : withSpring(scale, spring) }] };
   });
-  useLayoutEffect(expand, [expand, active, scope, transactionsVisible, showDashboard]);
+  useLayoutEffect(expand, [expand, active, scope, visible]);
   const lastSlot = visible.length - 1;
-  const transactionIndex = visible.indexOf("transactions");
-  const pendingSlot =
-    showTransactions || transactionIndex < 0
-      ? -1
-      : rtl
-        ? lastSlot - transactionIndex
-        : transactionIndex;
+  const isPending = (tab: HomeTab) => {
+    "worklet";
+    return !showTransactions && (tab === "transactions" || tab === "hawala");
+  };
+  const tabAt = (slot: number) => {
+    "worklet";
+    const tab = visible[rtl ? lastSlot - slot : slot];
+    return isPending(tab) ? undefined : tab;
+  };
   const position = useSharedValue(index);
   const tracking = useSharedValue(false);
   const layout = useMemo(
-    () => ({
-      scope,
-      rtl,
-      showDashboard,
-      transactionsVisible,
-      pendingSlot,
-      railWidth,
-      reducedMotion,
-    }),
-    [scope, rtl, showDashboard, transactionsVisible, pendingSlot, railWidth, reducedMotion],
+    () => ({ scope, rtl, visible, showTransactions, railWidth, reducedMotion }),
+    [scope, rtl, visible, showTransactions, railWidth, reducedMotion],
   );
   const selection = useMemo(() => ({ layout, active }), [layout, active]);
   const live = useRef<typeof selection | null>(null);
@@ -317,8 +325,8 @@ export function HomeTabBar({
   );
 
   const commit = (slot: number) => {
-    if (live.current !== selection || slot === pendingSlot) return;
-    const tab = visible[rtl ? lastSlot - slot : slot];
+    if (live.current !== selection) return;
+    const tab = tabAt(slot);
     if (tab && tab !== active) onSelect(tab);
     // The screen may decline a switch. Settle on its actual controlled tab.
     setRelease((n) => n + 1);
@@ -359,7 +367,7 @@ export function HomeTabBar({
       if (!tracking.value) return;
       tracking.value = false;
       const slot = canceled ? -1 : slotAt(x, y);
-      const destination = slot < 0 || slot === pendingSlot ? index : slot;
+      const destination = slot < 0 || !tabAt(slot) ? index : slot;
       position.value = reducedMotion ? destination : withSpring(destination, spring);
       if (destination !== index) scheduleOnRN(commit, destination);
     },
@@ -442,7 +450,7 @@ export function HomeTabBar({
             )}
             {visible.map((tab) => {
               const selected = tab === active;
-              const disabled = tab === "transactions" && !showTransactions;
+              const disabled = isPending(tab);
               const button = {
                 testID: "home-tab-" + tab,
                 accessibilityRole: "tab" as const,

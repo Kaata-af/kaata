@@ -677,6 +677,7 @@ async function main() {
   const source = fixture("ninja-source");
   source.seed();
   source.metadata("share_lang_pref", "ps");
+  source.metadata("kaata_use", "hawala");
   const billSettings = {
     bill_language: "fa",
     bill_message_en: "",
@@ -835,6 +836,9 @@ async function main() {
     [{ value: "ps" }],
     "books without a language override retain the legacy preference",
   );
+  assert.deepEqual(target.rows("SELECT value FROM app_meta WHERE key='kaata_use'"), [
+    { value: "hawala" },
+  ]);
   assert.deepEqual(target.rows("SELECT receipt_method FROM entries"), [{ receipt_method: "bank" }]);
   assert.deepEqual(target.rows("SELECT receipt_method FROM tab_entries"), [
     { receipt_method: "cash" },

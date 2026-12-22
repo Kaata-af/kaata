@@ -347,6 +347,7 @@ const mocks: Record<string, any> = {
         home: "Home",
         search: "Search",
         transactions: "Daybook",
+        hawala: "Hawala",
         inventory: "Inventory",
         notifications: "Notifications",
         dashboard: "Dashboard",
@@ -363,7 +364,8 @@ const mocks: Record<string, any> = {
   },
   "../components/DeviceContactResults": { DeviceContactResults: "DeviceContactResults" },
   "../components/InventoryPage": { InventoryPage: "InventoryPage" },
-  "../components/BooksPage": { BooksPage: "BooksPage" },
+  "../components/BooksPage": { BooksPage: "BooksPage", HawalaTab: "HawalaTab" },
+  "../lib/kaata-use": require("../kaata-use"),
   "../components/NewBillButton": {
     FloatingAddButton: "FloatingAddButton",
     FLOATING_ADD_CLEARANCE: 64,
@@ -783,7 +785,9 @@ const bell = (page: UINode = tree) =>
 const modeBack = () => homeNodes().find((node) => node.props.testID === "home-mode-back")!;
 const searchGestureEnabled = () =>
   homeNodes().find((node) => node.type === "StackScreen")?.props.options.gestureEnabled;
-const showTab = (name: "home" | "dashboard" | "inventory" | "transactions" | "profile") => {
+const showTab = (
+  name: "home" | "dashboard" | "inventory" | "hawala" | "transactions" | "profile",
+) => {
   if (rawInput()) {
     assert.equal(bar(), undefined, "Search has no bottom tabs");
     modeBack().props.onPress();
@@ -3350,6 +3354,80 @@ async function main() {
   assert.equal(toolbar(), undefined);
   for (const row of nodes(tree).filter((node) => node.type === "PersonRow"))
     assert.ok(!row.props.selecting, "Homepage rows have no selection checkboxes");
+  assert.equal(bar()?.props.useCase, "inventory", "Existing installs keep the same dock");
+  {
+    const profile = () => homeNodes().find((node) => node.type === "ProfileSettingsSheet")!;
+    const choose = async (next: string) => {
+      showTab("profile");
+      await profile().props.onChangeUseCase(next);
+      render();
+      assert.equal(bar()?.props.active, "profile");
+      assert.equal(bar()?.props.useCase, next);
+      assert.equal(profile().props.useCase, next);
+      assert.equal(metadata.get("kaata_use"), next);
+    };
+    const oldBar = bar()!;
+    const staleRead = blockNextListRead();
+    const refresh = reload();
+    await choose("personal");
+    staleRead.resolve(storedPeople);
+    await refresh;
+    render();
+    assert.equal(bar()?.props.useCase, "personal", "A late refresh cannot revert a saved choice");
+    oldBar.props.onSelect("inventory");
+    render();
+    assert.equal(bar()?.props.active, "profile", "A stale Inventory tap cannot open a hidden tab");
+    const db = mocks["../lib/db"];
+    const save = db.setAppMeta;
+    db.setAppMeta = async () => {
+      throw new Error("Write failed");
+    };
+    try {
+      await profile().props.onChangeUseCase("hawala");
+      render();
+      assert.equal(bar()?.props.useCase, "personal", "A failed save preserves the old tabs");
+      assert.equal(toasts.pop()?.kind, "error");
+    } finally {
+      db.setAppMeta = save;
+    }
+    showTab("transactions");
+    assert.equal(homeNodes().find((node) => node.type === "BooksPage")!.props.hawalaPinned, false);
+    await choose("hawala");
+    await reload();
+    render();
+    assert.equal(bar()?.props.useCase, "hawala");
+    showTab("transactions");
+    assert.equal(homeNodes().find((node) => node.type === "BooksPage")!.props.hawalaPinned, true);
+    showTab("hawala");
+    const journal = () => homeNodes().find((node) => node.type === "HawalaTab");
+    assert.ok(journal());
+    assert.ok(bell(journal()!.props.header), "The journal keeps shared notifications");
+    transactionAccess = null;
+    render();
+    assert.equal(bar()?.props.transactionsPending, true);
+    assert.equal(journal(), undefined, "A recheck hides the journal");
+    transactionAccess = true;
+    render();
+    assert.ok(journal());
+    transactionAccess = false;
+    render();
+    assert.equal(bar()?.props.active, "home");
+    bar()!.props.onSelect("hawala");
+    render();
+    assert.equal(journal(), undefined, "A layout cannot grant transaction access");
+    transactionAccess = true;
+    render();
+    await choose("inventory");
+    showTab("home");
+    metadata.set("kaata_use", "personal");
+    await reload();
+    render();
+    assert.equal(bar()?.props.useCase, "personal", "Home picks up a restored preference");
+    metadata.delete("kaata_use");
+    await reload();
+    render();
+    assert.equal(bar()?.props.useCase, "inventory");
+  }
   const retainedTab = bar()!.props.onSelect;
   const retainedProfile = () => retainedTab("profile");
   await enterSearch();

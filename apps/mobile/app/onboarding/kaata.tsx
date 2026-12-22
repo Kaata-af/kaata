@@ -31,6 +31,7 @@ import { createSelfProfile, getAppMeta, setAppMeta } from "../../lib/db";
 import { bidiIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { EventSigningUnavailableError } from "../../lib/event-log";
 import { t } from "../../lib/i18n";
+import { KAATA_USES, type KaataUse } from "../../lib/kaata-use";
 import { normalizeOnboardingPhone } from "../../lib/phone";
 import { fetchSharedInvitation } from "../../lib/tabs/link";
 import { icon, typography } from "../../lib/tokens";
@@ -59,9 +60,9 @@ export default function OnboardingKaataScreen() {
   const router = useRouter();
   const isRTL = useIsRTL();
 
-  const [runsBusiness, setRunsBusiness] = useState<boolean | null>(null);
+  const [useCase, setUseCase] = useState<KaataUse | null>(null);
   // A Create tap can arrive before a change of answer renders.
-  const latestChoice = useRef<boolean | null>(null);
+  const latestChoice = useRef<KaataUse | null>(null);
   const [shopName, setShopName] = useState("");
   const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
@@ -72,7 +73,7 @@ export default function OnboardingKaataScreen() {
   const [selfName, setSelfName] = useState<string | null>(null);
   const [selfPhone, setSelfPhone] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const kaataName = runsBusiness === null ? null : runsBusiness ? shopName.trim() : selfName;
+  const kaataName = useCase === null ? null : useCase === "personal" ? selfName : shopName.trim();
 
   const shopRef = useRef<TextInputInstance>(null);
   const { scrollProps, focusInput, blurInput } = useOnboardingKeyboardScroll();
@@ -159,18 +160,18 @@ export default function OnboardingKaataScreen() {
     }
   }, [loaded, selfName, selfPhone, router]);
 
-  function chooseBusiness(value: boolean) {
+  function chooseUseCase(value: KaataUse) {
     if (!canEdit() || latestChoice.current === value) return;
     latestChoice.current = value;
-    if (!value) Keyboard.dismiss();
-    setRunsBusiness(value);
+    if (value === "personal") Keyboard.dismiss();
+    setUseCase(value);
     setNameError(null);
     setSubmitError(null);
   }
 
   async function onCreate() {
-    if (!canEdit() || !selfName || !selfPhone || runsBusiness === null) return;
-    if (runsBusiness !== latestChoice.current) return;
+    if (!canEdit() || !selfName || !selfPhone || useCase === null) return;
+    if (useCase !== latestChoice.current) return;
     if (!kaataName) {
       setNameError(t("onboardingKaata.name.required"));
       shopRef.current?.focus();
@@ -193,6 +194,7 @@ export default function OnboardingKaataScreen() {
         selfPhone,
         selection.currency,
         selection.enabledCurrencies,
+        useCase,
       );
       if (!mounted.current) return;
       // Best-effort: back the phone up to the account so it survives a
@@ -297,19 +299,22 @@ export default function OnboardingKaataScreen() {
           <View
             accessibilityRole="radiogroup"
             accessibilityLabel={t("onboardingKaata.title")}
-            style={[styles.choices, rowDir(isRTL)]}
+            style={styles.choices}
           >
-            {[true, false].map((value) => {
-              const checked = runsBusiness === value;
-              const label = t(value ? "onboardingKaata.yes" : "onboardingKaata.no");
+            {KAATA_USES.map((value) => {
+              const checked = useCase === value;
+              const label = t(`kaataUse.${value}`);
+              const hint = t(`kaataUse.${value}.hint`);
               return (
                 <Pressable
-                  key={String(value)}
+                  key={value}
+                  testID={`onboarding-use-${value}`}
                   accessibilityRole="radio"
                   accessibilityLabel={label}
+                  accessibilityHint={hint}
                   accessibilityState={{ checked, disabled: busy }}
                   disabled={busy}
-                  onPress={() => chooseBusiness(value)}
+                  onPress={() => chooseUseCase(value)}
                   style={({ pressed }) => [
                     styles.choice,
                     rowDir(isRTL),
@@ -319,18 +324,21 @@ export default function OnboardingKaataScreen() {
                     busy && styles.disabled,
                   ]}
                 >
+                  <View style={styles.choiceText}>
+                    <Text style={[styles.choiceLabel, textDir(isRTL)]}>{label}</Text>
+                    <Text style={[styles.choiceHint, textDir(isRTL)]}>{hint}</Text>
+                  </View>
                   <Ionicons
                     name={checked ? "radio-button-on" : "radio-button-off"}
-                    size={20}
+                    size={22}
                     color={checked ? primary.color : colors.textSubtle}
                   />
-                  <Text style={[styles.choiceLabel, textDir(isRTL)]}>{label}</Text>
                 </Pressable>
               );
             })}
           </View>
 
-          {runsBusiness ? (
+          {useCase && useCase !== "personal" ? (
             <FormField
               ref={shopRef}
               onFocus={() => focusInput(shopRef.current)}
@@ -341,16 +349,20 @@ export default function OnboardingKaataScreen() {
               editable={!busy}
               maxLength={NAME_MAX}
               autoCapitalize="words"
-              placeholder={t("onboardingKaata.name.placeholder")}
+              placeholder={t(
+                useCase === "hawala"
+                  ? "onboardingKaata.name.exchange"
+                  : "onboardingKaata.name.placeholder",
+              )}
               style={styles.input}
               onChangeText={(s) => {
-                if (!canEdit() || !latestChoice.current) return;
+                if (!canEdit() || latestChoice.current !== useCase) return;
                 setShopName(s);
                 if (nameError) setNameError(null);
               }}
               error={nameError}
             />
-          ) : runsBusiness === false && selfName ? (
+          ) : useCase === "personal" && selfName ? (
             <View accessible accessibilityLiveRegion="polite" style={styles.personalPreview}>
               <Text style={[styles.fieldLabel, textDir(isRTL)]}>
                 {t("onboardingSuccess.ledgerLabel")}
@@ -421,20 +433,21 @@ export default function OnboardingKaataScreen() {
 
 const styles = StyleSheet.create({
   form: { flex: 1 },
-  choices: { gap: 12, marginBottom: 20 },
+  choices: { gap: 8, marginBottom: 20 },
   choice: {
-    flex: 1,
-    minHeight: 52,
+    minHeight: 64,
     borderWidth: 1,
     borderColor: colors.borderDefault,
     borderRadius: 12,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 10,
     alignItems: "center",
     gap: 10,
   },
   choiceChecked: { backgroundColor: colors.bgMuted },
-  choiceLabel: { ...typography.label, color: colors.textEmphasis, flexShrink: 1 },
+  choiceText: { flex: 1, minWidth: 0, gap: 2 },
+  choiceLabel: { ...typography.labelBold, color: colors.textEmphasis },
+  choiceHint: { ...typography.bodySm, color: colors.textSubtle },
   personalPreview: { marginBottom: 20 },
   personalName: { ...typography.body, color: colors.textEmphasis },
   input: { minHeight: 52, borderRadius: 12 },

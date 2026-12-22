@@ -30,7 +30,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
       props.ref.current = { scrollTo: (target: (typeof scrolls)[number]) => scrolls.push(target) };
     return jsx(type, props);
   };
-  const { BooksPage } = compileUI("../../components/BooksPage", {
+  const { BooksPage, HawalaTab } = compileUI("../../components/BooksPage", {
     react: { ...hooks.react, useLayoutEffect: hooks.react.useEffect },
     "react/jsx-runtime": { jsx: mount, jsxs: mount },
     "react-native": {
@@ -191,6 +191,19 @@ for (const locale of ["en", "fa", "ps"] as const) {
   pager().onMomentumScrollEnd(event(offset("cash")));
   render();
   check("cash");
+  hooks.render(() => BooksPage({ header, bottomClearance, hawalaPinned: true }));
+  assert.deepEqual(
+    tabs().map((item) => item.props.testID),
+    order.filter((key) => key !== "hawala").map((key) => "books-tab-" + key),
+    "A pinned journal has a single entry in navigation",
+  );
+  const standalone = nodes(HawalaTab({ header, bottomClearance: 88 }));
+  const journal = standalone.find((node) => node.type === "hawala")!;
+  assert.ok(standalone.includes(header));
+  assert.equal(journal.props.standalone, true);
+  assert.equal(journal.props.book, book);
+  assert.equal(journal.props.bottomClearance, 88);
+  assert.ok(!standalone.some((node) => node.props.testID === "books-pager"));
   hooks.unmount();
 }
 

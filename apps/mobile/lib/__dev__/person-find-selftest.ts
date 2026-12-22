@@ -727,6 +727,7 @@ const libMocks: Record<string, any> = {
   "pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
   "transfer-copy": require("../transfer-copy"),
   "app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
+  "kaata-use": require("../kaata-use"),
   "background-cycle": compile("../background-cycle", { "react-native": native }),
   "sponsor-placement": {
     useSponsorPlacement: (_locale: string, context: typeof sponsorContext) => {
@@ -822,7 +823,7 @@ const componentMocks: Record<string, any> = {
     FullNotificationInbox: "FullInbox",
     useNotificationInbox: () => ({ count: 5 }),
   },
-  BooksPage: { BooksPage: "BooksPage" },
+  BooksPage: { BooksPage: "BooksPage", HawalaTab: "HawalaTab" },
   NewBillButton: {
     NEW_BILL_CLEARANCE: 64,
     FLOATING_ADD_CLEARANCE: 64,

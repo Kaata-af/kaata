@@ -811,7 +811,9 @@ async function editor(lang: keyof typeof hawalaCopy) {
   hooks.unmount();
 }
 
-async function journal(linked = false) {
+async function journal(source: "daybook" | "tab" | "link") {
+  const linked = source === "link";
+  settingsRespond = () => ({ revision: 0 });
   const hooks = uiHooks();
   const links: URL[] = [];
   const copies: string[] = [],
@@ -890,7 +892,11 @@ async function journal(linked = false) {
       canCreate: false,
       isCurrent: () => current,
     },
-    ...(linked ? { linked: { id: cash.id, close: () => {} } } : { onEditorChange: () => {} }),
+    ...(linked
+      ? { linked: { id: cash.id, close: () => {} } }
+      : source === "tab"
+        ? { standalone: true }
+        : { onEditorChange: () => {} }),
     bottomClearance: 0,
   };
   const render = () =>
@@ -1381,8 +1387,9 @@ async function run() {
   for (const lang of ["en", "fa", "ps"] as const) await editor(lang);
   await slipSettings();
   await sharePng();
-  await journal();
-  await journal(true);
+  await journal("daybook");
+  await journal("tab");
+  await journal("link");
   await sourceLink();
   console.log(
     "PASS mobile hawala create, correction, cancellation, history, source links, credit checks, signed retries, calendars, settings, PNG and text sharing in EN/FA/PS",

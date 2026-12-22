@@ -1,7 +1,7 @@
 import { refreshPro, usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useMemo, useRef, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import type { SessionUser } from "../lib/auth";
 import { colors } from "../lib/colors";
@@ -17,8 +17,10 @@ import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { SOLO_STORE_MODE } from "../constants/env";
 import { t } from "../lib/i18n";
+import { KAATA_USES, type KaataUse } from "../lib/kaata-use";
 import { useMembersCount } from "../lib/use-vault-summary";
 import type { DockScroll } from "./HomeTabBar";
+import { OptionSheet } from "./OptionSheet";
 import { ProfileIdentity, profileStyles } from "./ProfileIdentity";
 import { NavRow, SectionHeader } from "./SettingsScreen";
 
@@ -72,6 +74,8 @@ export type ProfileSettingsProps = {
 
   // Account security, personal preferences and privacy.
   onOpenAccount: () => void;
+  useCase: KaataUse;
+  onChangeUseCase: (next: KaataUse) => void;
 
   // Sync
   onToggleShopMode: (next: boolean) => void;
@@ -104,6 +108,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
   const latest = useRef(props);
   const mounted = useRef(true);
   const presentation = useRef(0);
+  const [pickerPresentation, setPickerPresentation] = useState<number | null>(null);
   if (
     latest.current.visible !== props.visible ||
     latest.current.focused !== props.focused ||
@@ -114,6 +119,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
   }
   latest.current = props;
   const currentPresentation = presentation.current;
+  const choosingUse = active && pickerPresentation === currentPresentation;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -128,9 +134,10 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
     }
   }, [active, props.activeAccountId, props.activeVaultId]);
 
-  function current() {
+  function current(inPicker = false) {
     return (
       mounted.current &&
+      choosingUse === inPicker &&
       !actionQueued.current &&
       latest.current.visible &&
       latest.current.focused &&
@@ -138,6 +145,20 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
       getAccountIdSync() === props.activeAccountId &&
       getActiveVaultIdSyncMaybe() === props.activeVaultId
     );
+  }
+
+  // Give each opening its own presentation so a late tap from a closing
+  // sheet cannot select twice or change a new account's tabs.
+  function openUsePicker() {
+    if (!current()) return;
+    setPickerPresentation(++presentation.current);
+  }
+
+  function closeUsePicker(next?: KaataUse) {
+    if (!current(true)) return;
+    presentation.current++;
+    setPickerPresentation(null);
+    if (next && next !== latest.current.useCase) latest.current.onChangeUseCase(next);
   }
 
   // Ignore repeat taps until the tab regains focus or changes scope.
@@ -165,6 +186,8 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
     : props.localName?.trim() || t("menu.account");
   const membership = proCopy();
   const gold = !!user && pro.active && pro.account === props.activeAccountId;
+  const useTitle = t("kaataUse.setting");
+  const useLabel = t(`kaataUse.${props.useCase}`);
 
   function shortcut(
     icon: ComponentProps<typeof Ionicons>["name"],
@@ -254,6 +277,17 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
       </View>
 
       <View style={profileStyles.group}>
+        <NavRow
+          icon="grid-outline"
+          label={useTitle}
+          labelLines={2}
+          trailing={useLabel}
+          accessibilityLabel={`${useTitle}, ${useLabel}`}
+          accessibilityHint={t("kaataUse.description")}
+          disabled={!active || choosingUse}
+          onPress={openUsePicker}
+          isRTL={isRTL}
+        />
         <NavRow
           icon="notifications-outline"
           label={t("notificationSettings.title")}
@@ -423,10 +457,27 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
       pointerEvents={active ? "auto" : "none"}
       accessibilityElementsHidden={!active}
       importantForAccessibility={active ? "auto" : "no-hide-descendants"}
-      onAccessibilityEscape={chained(props.onDismiss)}
+      onAccessibilityEscape={choosingUse ? () => closeUsePicker() : chained(props.onDismiss)}
     >
       {props.header}
       {content}
+      <OptionSheet
+        visible={choosingUse}
+        title={useTitle}
+        description={t("kaataUse.description")}
+        options={KAATA_USES.map((key) => ({
+          key,
+          label: t(`kaataUse.${key}`),
+          hint: t(`kaataUse.${key}.hint`),
+        }))}
+        selected={props.useCase}
+        onSelect={(key) => {
+          const next = KAATA_USES.find((value) => value === key);
+          if (next) closeUsePicker(next);
+        }}
+        onDismiss={() => closeUsePicker()}
+        isRTL={isRTL}
+      />
     </View>
   );
 }

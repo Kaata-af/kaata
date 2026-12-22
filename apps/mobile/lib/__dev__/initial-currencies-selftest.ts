@@ -207,6 +207,7 @@ function fixture() {
     "./trust/account-id": { buildLocalAccountId },
   }) as typeof import("../vault-initial-currencies");
   const eventLog = compileUI("../event-log", {
+    "./transaction-model": require("../transaction-model"),
     "./customer-note": require("../customer-note"),
     "expo-crypto": crypto,
     "./db-tx": dbTx,
@@ -259,6 +260,7 @@ function fixture() {
   const profile: any = {};
   const bindings = {
     ...helper,
+    KAATA_USE_KEY: require("../kaata-use").KAATA_USE_KEY,
     Crypto: crypto,
     getDb: async () => tx,
     getAccountIdSync: dbTx.getAccountIdSync,
@@ -386,7 +388,9 @@ async function main() {
     }
     assert.equal(f.counts().signerReads, 0, "invalid draft fails before key preparation");
     assert.equal(f.counts().transactions, 0);
-    await f.create("Owner", "Shop", null, "AFN", ["USD", "AFN", "AUD"]);
+    await f.create("Owner", "Shop", null, "AFN", ["USD", "AFN", "AUD"], "hawala");
+    const layout = f.sql.prepare("SELECT value FROM app_meta WHERE key='kaata_use'");
+    assert.equal((layout.get() as { value: string }).value, "hawala");
     assert.equal(f.counts().transactions, 1);
     assert.equal(f.counts().notifications, 1);
     assert.equal(f.count("vaults"), 1);
@@ -453,6 +457,7 @@ async function main() {
     );
     const before = f.values();
     await f.create("Renamed Owner", "Ignored Shop", null, "USD", ["USD"]);
+    assert.equal((layout.get() as { value: string }).value, "hawala");
     assert.equal(f.count("vaults"), 1);
     assert.deepEqual(
       f.values(),
@@ -511,7 +516,9 @@ async function main() {
       );
     if (failure === "signer") f.failSigner();
     if (failure === "account") f.afterSigner(() => f.account("different-account"));
-    await assert.rejects(f.create("Owner", "Failing Shop", null, "AFN", ["AFN", "USD"]));
+    await assert.rejects(
+      f.create("Owner", "Failing Shop", null, "AFN", ["AFN", "USD"], "personal"),
+    );
     for (const table of [
       "users",
       "vaults",

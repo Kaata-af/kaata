@@ -123,6 +123,7 @@ const KEEP_META = new Set([
   "app_locale",
   "locale_pref",
   "calendar_pref",
+  "kaata_use",
   "qamari_offset",
   "default_currency",
   "share_lang_pref",

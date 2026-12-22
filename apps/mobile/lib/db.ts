@@ -1,5 +1,6 @@
 import * as Crypto from "expo-crypto";
 import * as SQLite from "expo-sqlite";
+import { KAATA_USE_KEY, type KaataUse } from "./kaata-use";
 import { migrateSharedTabBindings } from "./shared-tab-bindings-migration";
 import {
   _resetAccountIdCacheForReset,
@@ -4528,6 +4529,7 @@ export async function createSelfProfile(
   phone?: string | null,
   currency?: string | null,
   enabledCurrencies?: readonly string[],
+  useCase?: KaataUse,
 ): Promise<void> {
   // Creates the local-self user and, when a kaata name is supplied, mints the
   // shopkeeper's first vault in the SAME transaction. The onboarding kaata
@@ -4612,6 +4614,8 @@ export async function createSelfProfile(
   const writeProfile = async () => {
     if (shouldMintVault && (await getAppMetaInTx(db, "active_vault_id")))
       throw new Error("An active Kaata was created before this save");
+    // Save with the self row. Recovery and pairing don't choose a new layout.
+    if (useCase) await setAppMetaInTx(db, KAATA_USE_KEY, useCase);
     // Idempotent self: a prior flow may have already created the local-self row —
     // notably a cloud restore that minted it (lib/recovery.ts ensureLocalSelfForRestore)
     // before the user backed out via "Start fresh". Reuse + update that row rather
