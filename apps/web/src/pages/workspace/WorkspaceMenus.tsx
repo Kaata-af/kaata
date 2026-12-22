@@ -104,7 +104,7 @@ export function BookPicker({
   const label = current ? c.kaatas + " · " + current.name : c.kaatas;
   function select(id: string) {
     panel.dismiss();
-    if (id !== selected) onSelect(id);
+    onSelect(id);
   }
   return (
     <Popover.Root

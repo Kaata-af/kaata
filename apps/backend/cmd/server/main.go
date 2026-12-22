@@ -665,6 +665,7 @@ func main() {
 		// Vault management (Phase 4). All routes share the same protected
 		// group; the lawful-at-HLC ACL gates the sync push path separately.
 		pr.Get("/v1/vaults", vaultsH.List)
+		pr.With(httpx.RateLimitPerAccount(120, time.Minute)).Put("/v1/vaults/last-web", vaultsH.SetLastWebVault)
 		const transactions = "/v1/vaults/{vault_id}/transactions"
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(transactions, syncH.BookTransactions)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(transactions+"/{id}", syncH.BookTransactions)

@@ -33,6 +33,7 @@ import {
   WebStockError,
   retryPendingWebWrite,
   listWebVaults,
+  saveLastWebVault,
   renameWebVault,
   updateWebBillSettings,
   type WebLedger,
@@ -113,6 +114,7 @@ export default function LedgerWorkspace({
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const toast = useToast();
+  const { push } = toast;
   const { access: proAccess } = useWebProStatus(session);
   const gold = proAccess === "active";
   const [vaults, setVaults] = useState<WebVaultSettingsBook[]>([]);
@@ -149,6 +151,8 @@ export default function LedgerWorkspace({
   activeVault.current = vaultID;
   const requestVersion = useRef(0);
   const booksVersion = useRef(0);
+  const supportsSyncedBook = useRef(false);
+  const bookChoiceSave = useRef(Promise.resolve());
   const foregroundBookLoads = useRef(0);
   const automaticRefresh = useRef<ReturnType<typeof createWebRefresh> | null>(null);
   const retryAfterUntil = useRef(0);
@@ -225,32 +229,73 @@ export default function LedgerWorkspace({
     [],
   );
 
+  const saveBookChoice = useCallback(
+    (id: string, ifUnset = false) => {
+      rememberBookChoice(session.account_id, id);
+      if (!supportsSyncedBook.current) return;
+      const expected = getWebSession();
+      if (expected?.account_id !== session.account_id || expected.install_id !== session.install_id)
+        return;
+
+      // Finish an in-flight save before publishing the latest selection.
+      const write: Promise<void> = bookChoiceSave.current
+        .then(async () => {
+          if (bookChoiceSave.current === write) await saveLastWebVault(expected, id, ifUnset);
+        })
+        .catch(() => {
+          if (
+            !ifUnset &&
+            bookChoiceSave.current === write &&
+            isSameWebSession(getWebSession(), expected)
+          )
+            push(c.bookChoiceSyncError, "error");
+        });
+      bookChoiceSave.current = write;
+    },
+    [c.bookChoiceSyncError, push, session.account_id, session.install_id],
+  );
+
   const loadVaults = useCallback(
     async (preferred?: string, background = false) => {
       // A live hint must not replace an explicit new-book selection in flight.
       if (background && foregroundBookLoads.current) return;
       const version = ++booksVersion.current;
+      const opening = activeVault.current;
       if (!background) {
         foregroundBookLoads.current++;
         setLoading(true);
       }
       try {
-        const books = await listWebVaults();
+        const { vaults: books, last_web_vault_id: saved } = await listWebVaults();
         if (version !== booksVersion.current) return;
+        supportsSyncedBook.current = saved !== undefined;
         setVaults(books);
         setGrantsFresh(navigator.onLine);
         const current = activeVault.current;
-        const target =
-          preferred || current || readBookChoice(session.account_id, session.install_id);
+        const findBook = (id?: string | null) => books.find((book) => book.vault_id === id);
+        const requested = current === opening ? findBook(preferred) : undefined;
+        const active = requested ?? findBook(current);
+        const synced = active ? undefined : findBook(saved);
+        const local =
+          active || synced
+            ? undefined
+            : findBook(readBookChoice(session.account_id, session.install_id));
         const next =
-          books.find((book) => book.vault_id === target) ??
-          books.find((book) => book.vault_id === session.default_vault_id) ??
+          active ??
+          synced ??
+          local ??
+          findBook(session.default_vault_id) ??
           books.find((book) => !book.archived_at_ms) ??
           books[0];
-        // A live refresh of an open book should leave the user's newer
-        // choice in another tab alone.
-        if (next && (!current || preferred === next.vault_id))
-          rememberBookChoice(session.account_id, next.vault_id);
+        if (requested && requested.vault_id !== current) saveBookChoice(requested.vault_id);
+        else if (!current && next) {
+          // Seed from a known browser choice only when the account has no
+          // accessible preference. Startup and live refreshes leave newer
+          // choices made in another browser alone.
+          if (local && saved !== undefined) saveBookChoice(local.vault_id, true);
+          else if (synced || saved === undefined)
+            rememberBookChoice(session.account_id, next.vault_id);
+        }
         const changed = next?.vault_id !== current;
         selectVault(next?.vault_id ?? "", background);
         if (!next) {
@@ -269,7 +314,7 @@ export default function LedgerWorkspace({
         if (!background) foregroundBookLoads.current--;
       }
     },
-    [session.account_id, session.default_vault_id, session.install_id, selectVault],
+    [session.account_id, session.default_vault_id, session.install_id, selectVault, saveBookChoice],
   );
 
   const refresh = useCallback(async (id: string, initial = false) => {
@@ -528,6 +573,7 @@ export default function LedgerWorkspace({
   async function loggedOut() {
     setSigningOut(true);
     try {
+      await bookChoiceSave.current;
       await signOut();
     } catch {
       toast.push(c.unknown, "error");
@@ -589,10 +635,10 @@ export default function LedgerWorkspace({
         picker={{
           books: vaults,
           selected: vaultID,
-          switchDisabled: (!!modal && modal.kind !== "vault") || currencySettings,
+          switchDisabled: signingOut || (!!modal && modal.kind !== "vault") || currencySettings,
           createDisabled: !online || !supported || loading || pending,
           onSelect: (id) => {
-            rememberBookChoice(session.account_id, id);
+            saveBookChoice(id);
             selectVault(id);
           },
           onCreate: () => setModal({ kind: "vault" }),
@@ -1012,7 +1058,7 @@ export default function LedgerWorkspace({
             try {
               if (!current())
                 throw new WebApiError("The selected kaata changed.", 409, "vault_name_changed");
-              const latest = (await listWebVaults()).find(
+              const latest = (await listWebVaults()).vaults.find(
                 (book) => book.vault_id === ledger.vault_id,
               );
               if (!current() || !latest || !canRenameWebVault(latest))

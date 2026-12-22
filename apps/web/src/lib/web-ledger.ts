@@ -394,13 +394,27 @@ async function getIdentity(session: WebSession, mustExist = false): Promise<Iden
   return identityPromise;
 }
 
-export async function listWebVaults(): Promise<WebVault[]> {
+type WebVaultList = {
+  vaults: WebVault[];
+  last_web_vault_id?: string | null;
+};
+
+export async function listWebVaults(): Promise<WebVaultList> {
   const session = currentSession();
-  const result = await webRequest<{ vaults: WebVault[] }>("/v1/vaults", {
-    headers: WEB_SYNC_HEADERS,
-  });
+  const result = await webRequest<WebVaultList>("/v1/vaults", { headers: WEB_SYNC_HEADERS });
   assertSession(session);
-  return result.vaults;
+  return result;
+}
+
+export async function saveLastWebVault(session: WebSession, vaultID: string, ifUnset: boolean) {
+  assertSession(session);
+  await webRequest("/v1/vaults/last-web", {
+    method: "PUT",
+    headers: WEB_SYNC_HEADERS,
+    body: JSON.stringify({ vault_id: vaultID, if_unset: ifUnset }),
+    keepalive: true,
+    signal: AbortSignal.timeout?.(5_000),
+  });
 }
 
 export async function getWebLedger(vaultID: string, signal?: AbortSignal): Promise<WebLedger> {

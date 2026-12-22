@@ -813,6 +813,20 @@ func TestResolveDefaultVault(t *testing.T) {
 		t.Fatal("no second membership")
 	}
 
+	// Opening a different book on the web must not change the canonical
+	// vault that an existing or newly signed-in phone adopts.
+	web := seedVaultOwnedBy(t, pool, acct)
+	if _, err := pool.Exec(ctx, `UPDATE vaults SET created_at=NOW()-INTERVAL '1 day' WHERE vault_id=$1`, pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO account_web_vaults(account_id, membership_id)
+		SELECT account_id, id FROM vault_members WHERE account_id=$1 AND vault_id=$2`, acct, web); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := run(acct, nil); err != nil || id == nil || *id != pending {
+		t.Fatalf("web preference changed the phone default: %v %v", id, err)
+	}
+
 	fresh := seedGoogleAccount(t, pool, "vault.fresh@gmail.com", "g-vf")
 	theirs := seedVaultOwnedBy(t, pool, seedGoogleAccount(t, pool, "vault.other@gmail.com", "g-vo"))
 	for _, c := range []struct {

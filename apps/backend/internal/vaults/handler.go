@@ -231,7 +231,14 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusInternalServerError, "failed to list vaults")
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"vaults": vaults})
+	var lastWeb *string
+	for i := range vaults {
+		if vaults[i].lastWeb {
+			lastWeb = &vaults[i].VaultID
+			break
+		}
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"vaults": vaults, "last_web_vault_id": lastWeb})
 }
 
 type updateRequest struct {

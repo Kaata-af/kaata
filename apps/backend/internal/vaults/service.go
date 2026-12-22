@@ -295,6 +295,7 @@ const (
 
 // VaultListing is the shape returned by GET /v1/vaults.
 type VaultListing struct {
+	lastWeb               bool                       // Caller-only flag projected onto the list response.
 	CanAccessTransactions bool                       `json:"can_access_transactions"`
 	InventoryAccess       rolepolicy.InventoryAccess `json:"inventory_access"`
 	Visibility            rolepolicy.Visibility      `json:"visibility"`
@@ -379,10 +380,12 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 		         ON roles.id=COALESCE(other.custom_role_id,other.invite_custom_role_id)
 		         WHERE other.vault_id=v.vault_id AND other.revoked_at IS NULL
 		         AND (other.accepted_at IS NOT NULL OR other.invite_expires_at>NOW())
-		         AND (roles.own_entries_only OR roles.hide_totals OR roles.hide_members))
+		         AND (roles.own_entries_only OR roles.hide_totals OR roles.hide_members)),
+		       web.membership_id IS NOT NULL
 		  FROM vaults v
 		  JOIN vault_members vm ON vm.vault_id = v.vault_id
 		  LEFT JOIN vault_custom_roles cr ON cr.id=vm.custom_role_id
+		  LEFT JOIN account_web_vaults web ON web.account_id=vm.account_id AND web.membership_id=vm.id
 		 WHERE vm.account_id = $1::uuid
 		   AND vm.revoked_at IS NULL
 		   AND vm.accepted_at IS NOT NULL
@@ -406,6 +409,7 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 			&vl.MembersCount, &createdAt, &archivedAt, &vl.VaultEpoch,
 			&trustAnchorRaw, &vl.JoinedByInvite, &vl.AdminInviteEventID,
 			&vl.Visibility.OwnEntriesOnly, &vl.Visibility.HideTotals, &vl.Visibility.HideMembers, &vl.LimitedAccessActive,
+			&vl.lastWeb,
 		); err != nil {
 			return nil, fmt.Errorf("scan vault row: %w", err)
 		}
