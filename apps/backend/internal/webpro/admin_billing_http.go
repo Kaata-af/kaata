@@ -52,20 +52,23 @@ func (h *Handler) AdminIssueInvoice(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) AdminPayInvoice(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Method            string          `json:"method"`
-		Reference         string          `json:"reference"`
+		Reference         json.RawMessage `json:"reference"`
 		ActivationGrantID json.RawMessage `json:"activation_grant_id"`
 	}
 	if !readAdminBilling(w, r, &input) {
 		return
 	}
-	grantID, err := parseActivationGrantID(input.ActivationGrantID)
-	if err != nil {
-		writeAdminBillingError(w, err)
+	reference, referenceErr := optionalPaymentString(input.Reference)
+	grantID, grantErr := optionalPaymentString(input.ActivationGrantID)
+	if referenceErr != nil || grantErr != nil {
+		writeAdminBillingError(w, ErrInvalid)
 		return
 	}
-	invoice, err := h.svc.PayInvoice(r.Context(), chi.URLParam(r, "account_id"), chi.URLParam(r, "invoice_id"), ManualPaymentDetails{
-		Method: input.Method, Reference: input.Reference, ActivationGrantID: grantID,
-	})
+	details := ManualPaymentDetails{Method: input.Method, ActivationGrantID: grantID}
+	if reference != nil {
+		details.Reference = *reference
+	}
+	invoice, err := h.svc.PayInvoice(r.Context(), chi.URLParam(r, "account_id"), chi.URLParam(r, "invoice_id"), details)
 	writeAdminBilling(w, invoice, err)
 }
 

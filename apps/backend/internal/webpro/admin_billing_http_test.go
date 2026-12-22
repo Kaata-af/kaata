@@ -83,12 +83,57 @@ func TestAdminBillingHTTPProtectsEveryRoute(t *testing.T) {
 		`{"method":"cash","reference":"Paid-1","activation_grant_id":null}`,
 		`{"method":"cash","reference":"Paid-1","activation_grant_id":"invalid"}`,
 		`{"method":"hesabpay","reference":"Paid-1"}`,
-		`{"method":"cash","reference":" "}`,
+		`{"method":"cash","reference":null}`,
+		`{"method":"cash","reference":123}`,
+		`{"method":"cash","reference":"12"}`,
+		`{"method":"cash","reference":"bad reference"}`,
 	} {
 		got := adminBillingRequest(r, http.MethodPost, prefix+invoice+"/pay", key, body)
 		if got.Code != http.StatusBadRequest || got.Header().Get("Cache-Control") != "no-store" || !strings.Contains(got.Body.String(), "pro_billing_invalid") {
 			t.Fatalf("invalid invoice payment was not privately rejected: %d %s", got.Code, got.Body.String())
 		}
+	}
+}
+
+func TestAdminPayInvoiceDefaultsToInvoiceNumberExactlyOnce(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	account := seedAccount(t, pool)
+	s := NewService(pool, Config{})
+	now := time.Date(2028, 4, 8, 10, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	invoice, err := s.IssueInvoice(ctx, account, IssueInvoiceInput{uuid.NewString(), "web_pro_monthly", nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "synthetic-operator-key"
+	r := adminBillingTestRouter(s, key)
+	url := "/v1/admin/users/" + account + "/pro/invoices/" + invoice.ID + "/pay"
+	start, results := make(chan struct{}), make(chan *httptest.ResponseRecorder, 2)
+	for _, body := range []string{`{"method":"cash"}`, `{"method":"cash","reference":""}`} {
+		go func() {
+			<-start
+			results <- adminBillingRequest(r, http.MethodPost, url, key, body)
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	var paid AdminInvoice
+	if first.Code != 200 || second.Code != 200 || first.Body.String() != second.Body.String() ||
+		json.Unmarshal(first.Body.Bytes(), &paid) != nil || paid.Status != "paid" || paid.PaymentID == nil {
+		t.Fatalf("concurrent payments: %d %s, %d %s", first.Code, first.Body.String(), second.Code, second.Body.String())
+	}
+	if retry := adminBillingRequest(r, http.MethodPost, url, key, `{"method":"cash","reference":"  "}`); retry.Code != 200 || retry.Body.String() != first.Body.String() {
+		t.Fatalf("blank-reference replay: %d %s", retry.Code, retry.Body.String())
+	}
+	status, err := s.AdminSubscription(ctx, account)
+	if err != nil || len(status.Payments) != 1 || status.Payments[0].Reference == nil || *status.Payments[0].Reference != invoice.Number ||
+		status.PaidExpiresAt == nil || !status.PaidExpiresAt.Equal(now.AddDate(0, 1, 0)) {
+		t.Fatalf("automatic payment reference or term: %+v, %v", status, err)
+	}
+	receipt, err := s.IssueReceipt(ctx, account, BillingPaymentInput{*paid.PaymentID, "manual"})
+	if err != nil || receipt.LinkedInvoiceNumber == nil || *receipt.LinkedInvoiceNumber != invoice.Number || !billingNumberMatchesID(receipt.Number, "KPRO-R-", receipt.ID) {
+		t.Fatalf("automatic payment receipt: %+v, %v", receipt, err)
 	}
 }
 
@@ -221,11 +266,18 @@ func TestAdminBillingHTTPIssuesAndListsDocuments(t *testing.T) {
 	paymentRequest := `{"payment_id":"` + payment.Payment.PaymentID + `","payment_source":"manual"}`
 	response = adminBillingRequest(r, http.MethodPost, prefix+"/receipts", key, paymentRequest)
 	var receipt AdminReceipt
-	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &receipt) != nil || !billingNumberMatchesID(receipt.Number, "KPRO-R-", receipt.ID) || receipt.Payment.PaymentID != payment.Payment.PaymentID {
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &receipt) != nil || !billingNumberMatchesID(receipt.Number, "KPRO-R-", receipt.ID) ||
+		receipt.Payment.PaymentID != payment.Payment.PaymentID || strings.Contains(response.Body.String(), "linked_invoice_number") {
 		t.Fatalf("issue receipt response: %d %s", response.Code, response.Body.String())
 	}
 	response = adminBillingRequest(r, http.MethodPost, prefix+"/invoices/"+invoice.ID+"/apply-payment", key, paymentRequest)
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &invoice) != nil || invoice.Status != "paid" {
 		t.Fatalf("apply payment response: %d %s", response.Code, response.Body.String())
+	}
+	response = adminBillingRequest(r, http.MethodPost, prefix+"/receipts", key, paymentRequest)
+	var reprint AdminReceipt
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &reprint) != nil ||
+		reprint.Number != receipt.Number || reprint.ID != receipt.ID || reprint.LinkedInvoiceNumber == nil || *reprint.LinkedInvoiceNumber != invoice.Number {
+		t.Fatalf("reprint after linking: %d %s", response.Code, response.Body.String())
 	}
 }

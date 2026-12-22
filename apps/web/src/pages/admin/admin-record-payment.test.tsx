@@ -3,14 +3,15 @@ import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AdminRecordPayment } from "./AdminRecordPayment";
-import {
-  activationChanged,
-  initialActivation,
-  paymentForPlan,
-  paymentReference,
-} from "./AdminPaymentFields";
+import { activationChanged, initialActivation, paymentForPlan } from "./AdminPaymentFields";
 import { AdminProGrants } from "./AdminProGrants";
-import { manualProReference, type AdminProStatus } from "./admin-pro";
+import {
+  isKaataPaymentReference,
+  MANUAL_PAYMENT_METHODS,
+  manualProReference,
+  newPaymentReference,
+  type AdminProStatus,
+} from "./admin-pro";
 import { AdminTokenContext } from "./api";
 import { activationEnd, defaultActivation, eligibleActivation } from "./gold-activation";
 
@@ -54,18 +55,29 @@ function render(
   return html;
 }
 
-test("only cash can generate a missing receipt and editing preserves an existing code", () => {
-  const generated = paymentReference("cash", " ");
-  assert.ok(generated);
+test("every payment method supports no typing, with a separate optional transaction ID", () => {
+  const plan = status.plans[0];
+  for (const method of MANUAL_PAYMENT_METHODS) {
+    const draft = { method, reference: "" };
+    const automatic = paymentForPlan(plan, draft);
+    assert.ok(automatic);
+    assert.equal(automatic.reference, undefined);
+    assert.equal(
+      paymentForPlan(plan, { ...draft, reference: " Bank/099 " })?.reference,
+      "Bank/099",
+    );
+    for (const bad of ["bad ref", "KPRO-I-0123456789ABCDEF0123", newPaymentReference()]) {
+      assert.equal(paymentForPlan(plan, { ...draft, reference: bad }), null);
+    }
+  }
+});
+
+test("standalone references are unique, valid and recognizable as internal Kaata numbers", () => {
+  const generated = newPaymentReference();
+  assert.ok(isKaataPaymentReference(generated));
   assert.equal(manualProReference(generated), generated);
-  assert.notEqual(paymentReference("cash", ""), generated);
-  assert.equal(paymentReference("cash", generated), generated);
-  assert.equal(paymentReference("cash", "bad ref"), null);
-  assert.equal(paymentReference("bank_transfer", ""), null);
-  assert.equal(paymentReference("hesabpay_transfer", ""), null);
-  assert.equal(paymentReference("atoma_pay", ""), null);
-  assert.equal(paymentReference("other", " "), null);
-  assert.equal(paymentReference("bank_transfer", " Bank/099 "), "Bank/099");
+  assert.notEqual(newPaymentReference(), generated);
+  assert.ok(!isKaataPaymentReference("Bank/099"));
 });
 
 test("payment shortcut shows server prices, verified method choices and any pending checkout", () => {
@@ -79,6 +91,8 @@ test("payment shortcut shows server prices, verified method choices and any pend
   assert.match(html, /Other/);
   assert.match(html, /A HesabPay payment is still unconfirmed/);
   assert.match(html, /Review payment/);
+  assert.match(html, /Add transaction ID \(optional\)/);
+  assert.doesNotMatch(html, /Receipt reference|id="[^"]+-reference"/);
   assert.doesNotMatch(html, /checked=""/);
   assert.doesNotMatch(render(AdminRecordPayment, status, false), /Review payment/);
 });
@@ -184,7 +198,9 @@ test("invoice and standalone payments keep the chosen grant and reject a stale a
     reference: "AT-983",
     activation_grant_id: grant.id,
   });
-  assert.equal(paymentForPlan(plan, { ...draft, reference: " " }), null);
+  const automatic = paymentForPlan(plan, { ...draft, reference: " " });
+  assert.equal(automatic?.activation_grant_id, grant.id);
+  assert.equal(automatic?.reference, undefined);
   assert.equal(paymentForPlan(plan, { ...draft, method: "" }), null);
   assert.equal(activationChanged(current, plan, activation), false);
   assert.equal(activationChanged(current, plan, activation, Date.parse(grant.expires_at)), true);

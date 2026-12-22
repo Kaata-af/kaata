@@ -66,15 +66,6 @@ function DocumentPaper({ slip, title }: { slip: GoldSlip; title: string }) {
           </div>
         ))}
       </dl>
-      {slip.transfer && (
-        <div className="kaata-document-transfer">
-          <strong>{slip.transfer.methods}</strong>
-          <div>
-            <bdi dir="ltr">{slip.transfer.name}</bdi>
-            <bdi dir="ltr">{slip.transfer.phone}</bdi>
-          </div>
-        </div>
-      )}
       <footer>
         <bdi>kaata.af</bdi>
         <bdi>hello@kaata.af</bdi>

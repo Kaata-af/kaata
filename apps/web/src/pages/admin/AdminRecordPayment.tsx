@@ -3,7 +3,7 @@ import { useId, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/button";
 import type { WebProPlan } from "../../lib/web-pro";
 import { ReviewAccount, useGoldEditor, type GoldEditorProps } from "./AdminGoldEditor";
-import { recordAdminProPayment, type ManualProPayment } from "./admin-pro";
+import { newPaymentReference, recordAdminProPayment, type ManualProPayment } from "./admin-pro";
 import { fmtDateTime } from "./dates";
 import { activationEnd } from "./gold-activation";
 import {
@@ -21,7 +21,7 @@ const AMOUNT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const CHOICE =
   "flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg border border-brand-border bg-white px-3 py-2.5 hover:border-neutral-400 has-[:checked]:border-black has-[:checked]:bg-neutral-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-black has-[:focus-visible]:ring-offset-2";
 
-type Draft = PaymentDraft & { planID: string };
+type Draft = PaymentDraft & { planID: string; automaticReference: string };
 type Review = { plan: WebProPlan; payment: ManualProPayment };
 
 function planName(plan: WebProPlan) {
@@ -43,7 +43,13 @@ export function AdminRecordPayment(props: GoldEditorProps) {
   }
 
   function newDraft(): Draft {
-    return { ...selectPlan(plans.length === 1 ? plans[0].id : ""), method: "", reference: "" };
+    return {
+      ...selectPlan(plans.length === 1 ? plans[0].id : ""),
+      method: "",
+      reference: "",
+      // Keep the same fallback when going back to edit or retrying a lost confirmation.
+      automaticReference: newPaymentReference(),
+    };
   }
 
   const [draft, setDraft] = useState<Draft | null>(() =>
@@ -99,10 +105,11 @@ export function AdminRecordPayment(props: GoldEditorProps) {
       setError(REFERENCE_ERROR);
       return;
     }
-    // Keep the generated cash reference if the operator goes back to edit.
-    update({ reference: payment.reference });
     setVerified(false);
-    setReview({ plan, payment });
+    setReview({
+      plan,
+      payment: { ...payment, reference: payment.reference ?? draft.automaticReference },
+    });
   }
 
   function confirmPayment() {
@@ -162,7 +169,7 @@ export function AdminRecordPayment(props: GoldEditorProps) {
       {save.isSuccess && (
         <p role="status" className="flex items-start gap-2 rounded-lg bg-neutral-100 p-3">
           <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
-          {save.data.duplicate ? "This receipt was already recorded." : "Payment recorded."} Paid
+          {save.data.duplicate ? "This payment was already recorded." : "Payment recorded."} Paid
           web term through{" "}
           {fmtDateTime(
             save.data.payment.subscription_expires_at ?? save.data.subscription_expires_at,
@@ -188,7 +195,9 @@ export function AdminRecordPayment(props: GoldEditorProps) {
                 <dd>{billingMethod[review.payment.method]}</dd>
               </div>
               <div className="flex flex-wrap justify-between gap-x-3">
-                <dt className="text-brand-sub">Receipt</dt>
+                <dt className="text-brand-sub">
+                  {draft?.reference.trim() ? "Transaction ID" : "Kaata reference"}
+                </dt>
                 <dd className="break-all">{review.payment.reference}</dd>
               </div>
               {activation && (
@@ -239,7 +248,7 @@ export function AdminRecordPayment(props: GoldEditorProps) {
               </Button>
             )}
             <Button type="button" disabled={!canConfirm} onClick={confirmPayment}>
-              {busy ? "Recording…" : uncertain ? "Retry same receipt" : "Record payment"}
+              {busy ? "Recording…" : uncertain ? "Retry same payment" : "Record payment"}
             </Button>
           </div>
         </div>

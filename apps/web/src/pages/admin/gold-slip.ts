@@ -1,7 +1,7 @@
 import { isRtlLanguage, type Lang } from "../../lib/language";
 import { formatBillDate } from "../../lib/customer-dates";
 import type { WebProPlan } from "../../lib/web-pro";
-import type { AdminProStatus } from "./admin-pro";
+import { isKaataPaymentReference, type AdminProStatus } from "./admin-pro";
 import type { BillingDocument } from "./admin-pro-invoices";
 import { fmtDateTimeParts, reportingDay } from "./dates";
 import { activationEnd } from "./gold-activation";
@@ -38,6 +38,7 @@ const copy = {
     monthly: "Monthly",
     yearly: "Yearly",
     method: "Payment method",
+    invoiceNumber: "Invoice number",
     reference: "Payment reference",
     methods: {
       cash: "Cash",
@@ -63,7 +64,6 @@ const copy = {
     period: (start: string, end: string) => `Your plan runs from ${start} to ${end}.`,
     activation: "Activated on",
     termEnd: "Plan ends",
-    payWith: "HesabPay or Atoma Pay",
     instructions: "Please send the payment via HesabPay or Atoma Pay to",
     followUp:
       "Check the recipient’s name before confirming, then send your receipt here. Thank you! 💛",
@@ -96,6 +96,7 @@ const copy = {
     monthly: "ماهانه",
     yearly: "سالانه",
     method: "روش پرداخت",
+    invoiceNumber: "شمارهٔ بل",
     reference: "شمارهٔ پیگیری",
     methods: {
       cash: "نقدی",
@@ -121,7 +122,6 @@ const copy = {
     period: (start: string, end: string) => `دورهٔ اشتراک شما از ${start} تا ${end} است.`,
     activation: "تاریخ فعال‌سازی",
     termEnd: "پایان دورهٔ اشتراک",
-    payWith: "حساب‌پی یا اتوما پی",
     instructions: "لطفاً مبلغ بل را از طریق حساب‌پی یا اتوما پی به این شماره بفرستید.",
     followUp:
       "پیش از تأیید، نام گیرنده را بررسی کنید و پس از پرداخت، رسید را همین‌جا بفرستید. تشکر 💛",
@@ -154,6 +154,7 @@ const copy = {
     monthly: "میاشتنی",
     yearly: "کلنی",
     method: "د تادیې طریقه",
+    invoiceNumber: "د بېل شمېره",
     reference: "د تادیې شمېره",
     methods: {
       cash: "نغدي",
@@ -179,7 +180,6 @@ const copy = {
     period: (start: string, end: string) => `ستاسو د ګډون موده له ${start} څخه تر ${end} پورې ده.`,
     activation: "د فعالېدو نېټه",
     termEnd: "د ګډون پای",
-    payWith: "حساب‌پي یا اټوما پي",
     instructions: "مهرباني وکړئ د بېل پیسې د حساب‌پي یا اټوما پي له لارې دې شمېرې ته راولېږئ.",
     followUp:
       "له تایید مخکې د ترلاسه کوونکي نوم وګورئ او له تادیې وروسته رسید همدلته راولېږئ. مننه 💛",
@@ -226,7 +226,6 @@ export type GoldSlip = {
   name: string;
   email: string;
   details: Detail[];
-  transfer?: Recipient & { methods: string };
   message: string;
   messageExpiresAt?: number;
 };
@@ -289,10 +288,6 @@ export function goldSlip(
     planEnd && activatedAt && Date.parse(planEnd) > now
       ? { start: date(activatedAt), end: date(planEnd) }
       : null;
-  const transfer =
-    status === "unpaid" && recipient
-      ? { methods: t.payWith, name: recipient.name, phone: recipient.phone }
-      : undefined;
   const due = invoice?.due_on ? date(invoice.due_on) : null;
   const total = billingAmount(status === "void" ? 0 : line.amount_minor, lang);
   const details: Detail[] = [{ label: t.plan, value: t[plan] }];
@@ -307,7 +302,13 @@ export function goldSlip(
   if (due) details.push({ label: t.due, value: due });
   if (paidAt) details.push({ label: t.paidOn, value: date(paidAt) });
   if (payment) details.push({ label: t.method, value: t.methods[payment.method] });
-  if (payment?.reference)
+  const linkedInvoice = data.kind === "receipt" ? data.receipt.linked_invoice_number : undefined;
+  if (linkedInvoice) details.push({ label: t.invoiceNumber, value: linkedInvoice, code: true });
+  if (
+    payment?.reference &&
+    payment.reference !== linkedInvoice &&
+    !isKaataPaymentReference(payment.reference)
+  )
     details.push({ label: t.reference, value: payment.reference, code: true });
   if (invoice?.voided_at) {
     details.push({ label: t.original, value: billingAmount(line.amount_minor, lang) });
@@ -327,12 +328,12 @@ export function goldSlip(
         ? [t.live, t.period(period.start, period.end)].join("\n")
         : currentAccess && t.access(currentAccess),
       summary,
-      transfer
-        ? [t.instructions, (dir === "rtl" ? "\u200e" : "") + transfer.phone, transfer.name].join(
+      recipient
+        ? [t.instructions, (dir === "rtl" ? "\u200e" : "") + recipient.phone, recipient.name].join(
             "\n",
           )
         : t.contact,
-      transfer && t.followUp,
+      recipient && t.followUp,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -355,7 +356,6 @@ export function goldSlip(
     name: doc.bill_to_name,
     email: doc.bill_to_email,
     details,
-    transfer,
     message,
     messageExpiresAt:
       period && planEnd

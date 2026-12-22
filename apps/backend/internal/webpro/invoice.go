@@ -71,12 +71,13 @@ type AdminBillingPayment struct {
 }
 
 type AdminReceipt struct {
-	ID          string       `json:"receipt_id"`
-	Number      string       `json:"receipt_number"`
-	BillToName  string       `json:"bill_to_name"`
-	BillToEmail string       `json:"bill_to_email"`
-	IssuedAt    time.Time    `json:"issued_at"`
-	Payment     AdminPayment `json:"payment"`
+	ID                  string       `json:"receipt_id"`
+	Number              string       `json:"receipt_number"`
+	BillToName          string       `json:"bill_to_name"`
+	BillToEmail         string       `json:"bill_to_email"`
+	IssuedAt            time.Time    `json:"issued_at"`
+	Payment             AdminPayment `json:"payment"`
+	LinkedInvoiceNumber *string      `json:"linked_invoice_number,omitempty"`
 }
 
 type IssueInvoiceInput struct {
@@ -295,6 +296,10 @@ func (s *Service) PayInvoice(ctx context.Context, accountID, invoiceID string, d
 		return AdminInvoice{}, ErrInvalid
 	}
 	return s.settleInvoice(ctx, accountID, invoiceID, "manual", func(tx pgx.Tx, account string, invoice AdminInvoice) (AdminPayment, error) {
+		automatic := details.Reference == ""
+		if automatic {
+			details.Reference = invoice.Number
+		}
 		if invoice.Status == "paid" {
 			// A retry can only read the original payment. Never create a new
 			// one on an already settled invoice, even after a price change.
@@ -304,11 +309,19 @@ func (s *Service) PayInvoice(ctx context.Context, accountID, invoiceID string, d
 			}
 			return payment, err
 		}
+		if !automatic && strings.HasPrefix(strings.ToUpper(details.Reference), "KPRO-I-") {
+			return AdminPayment{}, ErrInvalid
+		}
 		plan, ok := planByID(invoice.PlanID)
 		if !ok || invoice.AmountMinor != plan.AmountMinor || invoice.Currency != plan.Currency {
 			return AdminPayment{}, ErrConflict
 		}
 		result, err := s.recordManualPaymentTx(ctx, tx, account, plan, details)
+		// An automatic reference is only a retry if this invoice was already
+		// settled above. Never claim a standalone payment with a copied number.
+		if automatic && result.Duplicate {
+			return AdminPayment{}, ErrConflict
+		}
 		return result.Payment, err
 	})
 }
@@ -417,8 +430,12 @@ func (s *Service) IssueReceipt(ctx context.Context, accountID string, input Bill
 		return AdminReceipt{}, err
 	}
 	receipt := AdminReceipt{Payment: payment}
-	const columns = `id::text, number, bill_to_name, bill_to_email, issued_at`
-	fields := []any{&receipt.ID, &receipt.Number, &receipt.BillToName, &receipt.BillToEmail, &receipt.IssuedAt}
+	// A receipt can predate its invoice link. Read the current link by
+	// account and payment source without changing the original receipt.
+	const columns = `id::text, number, bill_to_name, bill_to_email, issued_at,
+		(SELECT i.number FROM web_pro_invoices i WHERE i.account_id=web_pro_receipts.account_id AND
+			(i.manual_payment_id=web_pro_receipts.manual_payment_id OR i.provider_order_id=web_pro_receipts.provider_order_id))`
+	fields := []any{&receipt.ID, &receipt.Number, &receipt.BillToName, &receipt.BillToEmail, &receipt.IssuedAt, &receipt.LinkedInvoiceNumber}
 	err = tx.QueryRow(ctx, `SELECT `+columns+` FROM web_pro_receipts
 		WHERE account_id=$1::uuid AND (manual_payment_id=$2::uuid OR provider_order_id=$3::uuid)`, account.ID, ref.manual, ref.provider).Scan(fields...)
 	if errors.Is(err, pgx.ErrNoRows) {

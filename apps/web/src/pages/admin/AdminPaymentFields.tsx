@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { Plus } from "lucide-react";
+import { useId, useState } from "react";
 import { Input } from "../../components/ui/input";
 import type { WebProPlan } from "../../lib/web-pro";
 import {
@@ -6,10 +7,10 @@ import {
   manualProReference,
   type AdminProStatus,
   type ManualPaymentMethod,
-  type ManualProPayment,
+  type ManualPaymentDetails,
 } from "./admin-pro";
 import type { AdminProGrant } from "./admin-pro-grants";
-import { fmtDateTimeParts, reportingDay } from "./dates";
+import { fmtDateTimeParts } from "./dates";
 import { activationEnd, defaultActivation, eligibleActivation } from "./gold-activation";
 import { billingMethod } from "./gold-slip";
 
@@ -44,24 +45,17 @@ export function activationChanged(
   );
 }
 
-export function paymentReference(method: ManualPaymentMethod, input: string) {
-  if (method === "cash" && !input.trim()) {
-    const id = crypto.randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase();
-    return `CASH-${reportingDay(Date.now())}-${id}`;
-  }
-  return manualProReference(input);
-}
-
 export const REFERENCE_ERROR =
-  "Use 3 to 64 letters, numbers, periods, underscores, slashes or hyphens.";
+  "Use the transaction ID from the payment provider or leave this blank. IDs can contain 3 to 64 letters, numbers, periods, underscores, slashes or hyphens.";
 
-export function paymentForPlan(plan: WebProPlan, draft: PaymentDraft): ManualProPayment | null {
+export function paymentForPlan(plan: WebProPlan, draft: PaymentDraft): ManualPaymentDetails | null {
   if (!draft.method) return null;
-  const reference = paymentReference(draft.method, draft.reference);
-  if (!reference) return null;
+  const reference = draft.reference.trim();
+  if (reference && (!manualProReference(reference) || /^KPRO-[IPR]-[0-9A-F]{20}$/i.test(reference)))
+    return null;
   return {
     method: draft.method,
-    reference,
+    reference: reference || undefined,
     plan_id: plan.id,
     activation_grant_id: draft.activation?.grant.id,
   };
@@ -106,6 +100,7 @@ export function PaymentFields({
   update: (patch: Partial<PaymentDraft>) => void;
 }) {
   const id = useId();
+  const [addingID, setAddingID] = useState(!!draft.reference);
   const candidate = plan && eligibleActivation(status, plan);
   const activation = draft.activation;
   const stale = activationChanged(status, plan, activation);
@@ -193,37 +188,56 @@ export function PaymentFields({
           ))}
         </div>
       </fieldset>
-      <div>
-        <label className="mb-1.5 block font-medium" htmlFor={`${id}-reference`}>
-          Receipt reference{" "}
-          {draft.method === "cash" && (
-            <span className="font-normal text-brand-sub">(optional)</span>
-          )}
-        </label>
-        <Input
-          id={`${id}-reference`}
-          value={draft.reference}
-          maxLength={64}
-          required={draft.method !== "cash"}
-          autoComplete="off"
-          spellCheck={false}
+      {addingID || draft.reference ? (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label className="font-medium" htmlFor={`${id}-reference`}>
+              Transaction ID <span className="font-normal text-brand-sub">(optional)</span>
+            </label>
+            <button
+              type="button"
+              className="text-[13px] text-brand-sub hover:underline"
+              disabled={busy}
+              onClick={() => {
+                update({ reference: "" });
+                setAddingID(false);
+              }}
+            >
+              Remove
+            </button>
+          </div>
+          <Input
+            id={`${id}-reference`}
+            value={draft.reference}
+            autoFocus
+            maxLength={64}
+            autoComplete="off"
+            spellCheck={false}
+            disabled={busy}
+            aria-invalid={!!error}
+            aria-describedby={`${id}-hint`}
+            onChange={(event) => update({ reference: event.target.value })}
+          />
+          <p id={`${id}-hint`} className="mt-1.5 text-[13px] text-brand-sub">
+            {error ? (
+              <span role="alert" className="font-medium text-brand-ink">
+                {error}
+              </span>
+            ) : (
+              "The provider’s transaction ID helps identify the same transfer across invoices."
+            )}
+          </p>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand-sub hover:text-brand-ink"
           disabled={busy}
-          aria-invalid={!!error}
-          aria-describedby={`${id}-hint`}
-          onChange={(event) => update({ reference: event.target.value })}
-        />
-        <p id={`${id}-hint`} className="mt-1.5 text-[13px] text-brand-sub">
-          {error ? (
-            <span role="alert" className="font-medium text-brand-ink">
-              {error}
-            </span>
-          ) : draft.method === "cash" ? (
-            "Leave blank to generate a unique cash reference."
-          ) : (
-            "Enter the unique number or code from the receipt."
-          )}
-        </p>
-      </div>
+          onClick={() => setAddingID(true)}
+        >
+          <Plus aria-hidden size={15} /> Add transaction ID (optional)
+        </button>
+      )}
     </>
   );
 }

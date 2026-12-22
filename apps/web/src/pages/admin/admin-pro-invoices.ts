@@ -7,7 +7,7 @@ import {
   parseAdminProPayment,
   type AdminProPayment,
   type AdminProStatus,
-  type ManualProPayment,
+  type ManualPaymentDetails,
 } from "./admin-pro";
 import { ADMIN_PRO_UUID, adminProRequest, adminProTimestamp } from "./admin-pro-request";
 
@@ -36,6 +36,7 @@ export type AdminInvoice = {
 export type AdminReceipt = {
   receipt_id: string;
   receipt_number: string;
+  linked_invoice_number?: string;
   bill_to_name: string;
   bill_to_email: string;
   issued_at: string;
@@ -44,7 +45,7 @@ export type AdminReceipt = {
 
 export type BillingOperation =
   | { kind: "issue"; requestID: string; plan: WebProPlan; dueOn: string }
-  | { kind: "pay"; invoice: AdminInvoice; payment: ManualProPayment }
+  | { kind: "pay"; invoice: AdminInvoice; payment: ManualPaymentDetails }
   | { kind: "apply"; invoice: AdminInvoice; payment: AdminProPayment }
   | { kind: "void"; invoice: AdminInvoice; reason: string }
   | { kind: "receipt"; payment: AdminProPayment };
@@ -172,6 +173,9 @@ function parseReceipt(input: unknown): AdminReceipt {
     !billingIdentity(value) ||
     !id(value.receipt_id) ||
     typeof value.receipt_number !== "string" ||
+    (value.linked_invoice_number != null &&
+      (typeof value.linked_invoice_number !== "string" ||
+        !invoiceNumber.test(value.linked_invoice_number))) ||
     !receiptNumber.test(value.receipt_number)
   )
     throw new Error("Invalid receipt details.");
@@ -257,22 +261,25 @@ function operationRequest(operation: BillingOperation) {
     case "pay": {
       const { invoice, payment } = operation;
       const reference =
-        typeof payment.reference === "string" && manualProReference(payment.reference);
+        payment.reference === undefined
+          ? undefined
+          : typeof payment.reference === "string"
+            ? manualProReference(payment.reference)
+            : null;
       if (
         !id(invoice.invoice_id) ||
         invoice.status !== "unpaid" ||
         !isAdminProPlanID(payment.plan_id) ||
         payment.plan_id !== invoice.plan_id ||
         !MANUAL_PAYMENT_METHODS.includes(payment.method) ||
-        !reference ||
+        reference === null ||
         (payment.activation_grant_id !== undefined && !id(payment.activation_grant_id))
       )
         throw new BillingWriteError(
           "rejected",
-          "Check the unpaid invoice, payment method, activation and receipt reference.",
+          "Check the unpaid invoice, payment method, activation and any transaction ID.",
         );
-      // The server uses the invoice's plan and price. Keep the same receipt
-      // reference on retry, even when the original response was lost.
+      // With no wallet ID the server uses the stored invoice number, including on retries.
       return {
         path: `/invoices/${invoice.invoice_id}/pay`,
         body: {

@@ -40,12 +40,15 @@ export type AdminProStatus = {
   pending_checkout: boolean;
   payments: AdminProPayment[];
 };
-export type ManualProPayment = {
+export type ManualPaymentDetails = {
   plan_id: WebProPlan["id"];
   method: ManualPaymentMethod;
-  reference: string;
+  reference?: string;
   activation_grant_id?: string;
 };
+// Only the standalone endpoint needs a client-generated reference. For
+// invoice payments the server can use the invoice's own unique number.
+export type ManualProPayment = ManualPaymentDetails & { reference: string };
 export type AdminProReceipt = {
   payment: AdminProPayment;
   subscription_expires_at: string;
@@ -63,11 +66,19 @@ export class AdminProPaymentError extends Error {
 }
 
 const RECEIPT = /^[A-Za-z0-9._/-]{3,64}$/;
-const UNCONFIRMED = "Kaata could not confirm the payment. Retry with the same receipt reference.";
+const UNCONFIRMED = "Kaata could not confirm the payment. Retry this same payment.";
 
 export function manualProReference(input: string): string | null {
   const reference = input.trim();
   return RECEIPT.test(reference) ? reference : null;
+}
+
+export function newPaymentReference() {
+  return "KPRO-P-" + crypto.randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase();
+}
+
+export function isKaataPaymentReference(reference: string) {
+  return /^KPRO-P-[0-9A-F]{20}$/.test(reference);
 }
 
 export function adminProKey(token: string, accountID: string) {
@@ -237,7 +248,7 @@ export async function recordAdminProPayment(
   )
     throw new AdminProPaymentError(
       "rejected",
-      "Check the account, plan, payment method, and receipt reference.",
+      "Check the account, plan, payment method and payment reference.",
     );
   let response: Response;
   try {
@@ -261,8 +272,8 @@ export async function recordAdminProPayment(
         throw new AdminProPaymentError(
           "conflict",
           input.activation_grant_id
-            ? "This activation or receipt is no longer available. Check the latest Gold access and payment history."
-            : "This receipt reference belongs to a different payment. Check the receipt before continuing.",
+            ? "This activation or payment reference is no longer available. Check the latest Gold access and payment history."
+            : "This reference belongs to a different payment. Check the payment history before continuing.",
         );
     }
     if ([400, 403, 404, 409, 422, 429].includes(response.status))

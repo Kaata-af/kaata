@@ -218,6 +218,29 @@ test("marking an invoice paid retries the same transfer and activation in one in
   });
 });
 
+test("mark as paid leaves the reference to the invoice on the first attempt and retry", async () => {
+  const writes: unknown[] = [];
+  globalThis.fetch = async (_input, init) => {
+    writes.push(JSON.parse(String(init?.body)));
+    if (writes.length === 1) throw new TypeError("Lost response");
+    return Response.json(paid);
+  };
+  const operation = {
+    ...pay,
+    payment: { plan_id: plan.id, method: "atoma_pay", activation_grant_id: REQUEST },
+  } as const;
+  await assert.rejects(
+    () => runBillingOperation(KEY, ACCOUNT, operation),
+    (error: unknown) => error instanceof BillingWriteError && error.unconfirmed,
+  );
+  assert.deepEqual(await runBillingOperation(KEY, ACCOUNT, operation), {
+    kind: "invoice",
+    invoice: paid,
+  });
+  const expected = { method: "atoma_pay", activation_grant_id: REQUEST };
+  assert.deepEqual(writes, [expected, expected]);
+});
+
 test("mark as paid rejects invalid input before writing and distinguishes conflicts", async () => {
   let requests = 0;
   globalThis.fetch = async () => {
@@ -525,6 +548,52 @@ test("receipt previews show evidence of money received without an amount due", (
   assert.doesNotMatch(html, /Amount due|Due date/);
 });
 
+test("a receipt shows its linked invoice once in all languages and keeps the Kaata receipt number", async () => {
+  const linked = {
+    ...receipt,
+    linked_invoice_number: INVOICE_CODE,
+    payment: { ...manualPayment, reference: INVOICE_CODE },
+  };
+  globalThis.fetch = async () => Response.json(linked);
+  const data = await runBillingOperation(KEY, ACCOUNT, {
+    kind: "receipt",
+    payment: linked.payment,
+  });
+  for (const [lang, label] of [
+    ["en", "Invoice number"],
+    ["fa", "شمارهٔ بل"],
+    ["ps", "د بېل شمېره"],
+  ] as const) {
+    const slip = goldSlip(data, lang);
+    assert.equal(slip.number, RECEIPT_CODE);
+    assert.deepEqual(
+      slip.details.filter((d) => d.value === INVOICE_CODE),
+      [{ label, value: INVOICE_CODE, code: true }],
+    );
+  }
+  const transaction = goldSlip(
+    { kind: "receipt", receipt: { ...linked, payment: manualPayment } },
+    "en",
+  );
+  assert.ok(transaction.details.some((d) => d.value === manualPayment.reference));
+  assert.ok(transaction.details.some((d) => d.value === INVOICE_CODE));
+  const internal = "KPRO-P-1234567890ABCDEF1234";
+  const standalone = goldSlip(
+    {
+      kind: "receipt",
+      receipt: { ...receipt, payment: { ...manualPayment, reference: internal } },
+    },
+    "en",
+  );
+  assert.equal(standalone.number, RECEIPT_CODE);
+  assert.ok(!JSON.stringify(standalone).includes(internal));
+  globalThis.fetch = async () => Response.json({ ...linked, linked_invoice_number: "bad" });
+  await assert.rejects(
+    () => runBillingOperation(KEY, ACCOUNT, { kind: "receipt", payment: linked.payment }),
+    (error: unknown) => error instanceof BillingWriteError && error.unconfirmed,
+  );
+});
+
 test("an open invoice shows existing Gold access separately from the money still due", () => {
   const html = renderToStaticMarkup(
     <AdminProDocument
@@ -539,8 +608,10 @@ test("an open invoice shows existing Gold access separately from the money still
   assert.match(html, /<dt>Gold active until<\/dt><dd>Jan 1, 2099<\/dd>/);
   assert.match(html, /<dt>Due date<\/dt><dd>Nov 14, 2026<\/dd>/);
   assert.match(html, /Gold is active on your account until Jan 1, 2099/);
-  assert.match(html, /<bdi dir="ltr">Sample Recipient<\/bdi>/);
-  assert.match(html, /<bdi dir="ltr">\+93700000001<\/bdi>/);
+  const paper = html.match(/<article\b[\s\S]*?<\/article>/)?.[0];
+  assert.ok(paper);
+  assert.doesNotMatch(paper, /Sample Recipient|\+93700000001|HesabPay|Atoma Pay/);
+  assert.match(html, /\+93700000001\nSample Recipient/);
   assert.doesNotMatch(html, /Set after payment|Amount paid|Payment received/);
 });
 
@@ -565,12 +636,11 @@ test("unpaid WhatsApp drafts include the plan, amount, deadline and how to pay w
     assert.ok(slip.message.includes(method));
     assert.ok(slip.message.includes(otherMethod));
     assert.ok(slip.message.includes(receiptWord));
-    assert.ok(slip.message.includes(recipient.phone) && slip.message.includes(recipient.name));
-    assert.equal(slip.transfer?.name, recipient.name);
-    assert.equal(slip.transfer?.phone, recipient.phone);
-    assert.ok(
-      slip.transfer?.methods.includes(method) && slip.transfer.methods.includes(otherMethod),
-    );
+    const phone = (lang === "en" ? "" : "\u200e") + recipient.phone;
+    assert.ok(slip.message.includes(`\n${phone}\n${recipient.name}`));
+    // The wallet changes only the WhatsApp draft, never the invoice sent as a file.
+    const withoutRecipient = goldSlip(data, lang, { currentAccessUntil, now });
+    assert.deepEqual({ ...slip, message: withoutRecipient.message }, withoutRecipient);
     assert.doesNotMatch(slip.message, /https?:/);
     assert.ok(!slip.message.includes(open.bill_to_email));
     assert.ok(!slip.message.includes(invoice.invoice_number));
@@ -629,7 +699,6 @@ test("only an unpaid invoice can request a transfer", () => {
     { kind: "grant", name: "Fixture", grantedAt: ISSUED, expiresAt: THROUGH },
   ] as const) {
     const slip = goldSlip(data, "en", context);
-    assert.equal(slip.transfer, undefined);
     assert.ok(!JSON.stringify(slip).includes(recipient.phone));
     assert.ok(!slip.message.includes(recipient.name));
   }

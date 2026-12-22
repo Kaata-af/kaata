@@ -155,7 +155,7 @@ func (s *Service) RecordManualPayment(ctx context.Context, accountID string, inp
 }
 
 func (d ManualPaymentDetails) valid() bool {
-	if !manualReference.MatchString(d.Reference) {
+	if d.Reference != "" && !manualReference.MatchString(d.Reference) {
 		return false
 	}
 	if d.ActivationGrantID != nil {
@@ -176,7 +176,7 @@ func (s *Service) recordManualPayment(ctx context.Context, accountID string, inp
 	plan, ok := planByID(input.PlanID)
 	details := ManualPaymentDetails{Method: input.Method, Reference: strings.TrimSpace(input.Reference), ActivationGrantID: activationGrantID}
 	id, err := uuid.Parse(accountID)
-	if err != nil || id == uuid.Nil || !ok || !details.valid() {
+	if err != nil || id == uuid.Nil || !ok || details.Reference == "" || !details.valid() {
 		return ManualPaymentResult{}, ErrInvalid
 	}
 

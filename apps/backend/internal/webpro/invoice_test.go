@@ -122,11 +122,13 @@ func TestInvoiceAndReceiptLifecycle(t *testing.T) {
 	}
 	providerReceipt, err := svc.IssueReceipt(ctx, accountID, provider)
 	if err != nil || !billingNumberMatchesID(providerReceipt.Number, "KPRO-R-", providerReceipt.ID) || providerReceipt.Payment.Method != "hesabpay" || providerReceipt.Payment.Reference != nil ||
+		providerReceipt.LinkedInvoiceNumber == nil || *providerReceipt.LinkedInvoiceNumber != providerPaid.Number ||
 		providerReceipt.Payment.SubscriptionExpiresAt == nil || !providerReceipt.Payment.SubscriptionExpiresAt.Equal(providerExpiry) {
 		t.Fatalf("HesabPay receipt = %+v, %v", providerReceipt, err)
 	}
 	cashReceipt, err := svc.IssueReceipt(ctx, accountID, cash)
 	if err != nil || !billingNumberMatchesID(cashReceipt.Number, "KPRO-R-", cashReceipt.ID) || cashReceipt.Number == providerReceipt.Number || cashReceipt.BillToName != "New account name" || cashReceipt.Payment.PaymentID != cash.ID ||
+		cashReceipt.LinkedInvoiceNumber == nil || *cashReceipt.LinkedInvoiceNumber != paid.Number ||
 		cashReceipt.Payment.SubscriptionExpiresAt == nil || !cashReceipt.Payment.SubscriptionExpiresAt.Equal(offline.SubscriptionExpiresAt) {
 		t.Fatalf("offline receipt = %+v, %v", cashReceipt, err)
 	}
@@ -253,6 +255,41 @@ func TestPayInvoiceReusesMatchingPaymentAndRejectsConflicts(t *testing.T) {
 	status, err := s.AdminSubscription(ctx, account)
 	if err != nil || len(status.Payments) != 1 || status.PaidExpiresAt == nil || !status.PaidExpiresAt.Equal(payment.SubscriptionExpiresAt) {
 		t.Fatalf("linking existing payment changed subscription: %+v, %v", status, err)
+	}
+}
+
+func TestPayInvoiceCannotClaimAnUnlinkedInvoiceNumberReference(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	account := seedAccount(t, pool)
+	s := NewService(pool, Config{})
+	invoice, err := s.IssueInvoice(ctx, account, IssueInvoiceInput{uuid.NewString(), "web_pro_monthly", nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := strings.ToLower(invoice.Number)
+	payment, err := s.RecordManualPayment(ctx, account, ManualPaymentInput{invoice.PlanID, "cash", copied})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PayInvoice(ctx, account, invoice.ID, ManualPaymentDetails{Method: "cash"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("automatic reference took a standalone payment: %v", err)
+	}
+	explicit := ManualPaymentDetails{Method: "cash", Reference: copied}
+	if _, err := s.PayInvoice(ctx, account, invoice.ID, explicit); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("accepted explicit invoice number: %v", err)
+	}
+	source := BillingPaymentInput{payment.Payment.PaymentID, "manual"}
+	receipt, err := s.IssueReceipt(ctx, account, source)
+	if err != nil || receipt.LinkedInvoiceNumber != nil {
+		t.Fatalf("receipt inferred link from reference: %+v, %v", receipt, err)
+	}
+	paid, err := s.ApplyInvoicePayment(ctx, account, invoice.ID, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry, err := s.PayInvoice(ctx, account, invoice.ID, explicit); err != nil || !reflect.DeepEqual(retry, paid) {
+		t.Fatalf("previously linked reference did not replay: %+v, %v", retry, err)
 	}
 }
 

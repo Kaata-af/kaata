@@ -74,12 +74,14 @@ function PaymentInfo({ payment }: { payment: BillingPayment }) {
       <p className={META}>
         {billingPlan(payment.plan_id)} · {fmtDateTime(payment.recorded_at)}
       </p>
-      <p className={META}>
-        {payment.reference ? "Ref" : "Payment ID"}{" "}
-        <bdi className="font-mono text-xs text-neutral-800">
-          {payment.reference || payment.payment_id}
-        </bdi>
-      </p>
+      {(!payment.linked_invoice_number || payment.reference !== payment.linked_invoice_number) && (
+        <p className={META}>
+          {payment.reference ? "Ref" : "Payment ID"}{" "}
+          <bdi className="font-mono text-xs text-neutral-800">
+            {payment.reference || payment.payment_id}
+          </bdi>
+        </p>
+      )}
       {payment.linked_invoice_number && (
         <p className={META}>Linked to {payment.linked_invoice_number}</p>
       )}
@@ -429,8 +431,6 @@ export function AdminProInvoices({
           setFormError(REFERENCE_ERROR);
           return;
         }
-        // Freeze generated cash references too, including when the response is lost.
-        setEditor({ ...editor, draft: { ...editor.draft, reference: payment.reference } });
         run({ kind: "pay", invoice: editor.invoice, payment });
         break;
       }
@@ -636,9 +636,11 @@ export function AdminProInvoices({
                     {billingAmount(editor.invoice.amount_minor)} ·{" "}
                     {billingMethod[attempt.payment.method]}
                   </p>
-                  <p className={META}>
-                    Receipt reference <bdi className="font-mono">{attempt.payment.reference}</bdi>
-                  </p>
+                  {attempt.payment.reference && (
+                    <p className={META}>
+                      Transaction ID <bdi className="font-mono">{attempt.payment.reference}</bdi>
+                    </p>
+                  )}
                   <p className={META}>{editor.invoice.invoice_number}</p>
                 </div>
               ) : (
@@ -695,8 +697,9 @@ export function AdminProInvoices({
                             />
                           )}
                           <p className={META}>
-                            Confirm you received {billingAmount(editor.invoice.amount_minor)}. This
-                            records the payment and updates Gold without charging the customer.
+                            Confirm you received {billingAmount(editor.invoice.amount_minor)}.{" "}
+                            {!editor.draft.reference.trim() &&
+                              "Kaata will use the invoice number as the payment reference."}
                           </p>
                         </>
                       ) : (

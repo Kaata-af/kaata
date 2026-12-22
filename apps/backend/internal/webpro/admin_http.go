@@ -44,7 +44,7 @@ func (h *Handler) AdminRecordPayment(w http.ResponseWriter, r *http.Request) {
 		writeAdminProError(w, ErrInvalid)
 		return
 	}
-	grantID, err := parseActivationGrantID(input.ActivationGrantID)
+	grantID, err := optionalPaymentString(input.ActivationGrantID)
 	if err != nil {
 		writeAdminProError(w, err)
 		return
@@ -57,14 +57,14 @@ func (h *Handler) AdminRecordPayment(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, payment)
 }
 
-// Only omission requests a fresh term. A malformed selection, including
-// explicit null, must not silently start a new period on the payment date.
-func parseActivationGrantID(raw json.RawMessage) (*string, error) {
-	var grantID *string
-	if raw != nil && (json.Unmarshal(raw, &grantID) != nil || grantID == nil) {
+// A malformed activation or payment reference, including explicit null,
+// must not silently select the default behavior for an omitted field.
+func optionalPaymentString(raw json.RawMessage) (*string, error) {
+	var value *string
+	if raw != nil && (json.Unmarshal(raw, &value) != nil || value == nil) {
 		return nil, ErrInvalid
 	}
-	return grantID, nil
+	return value, nil
 }
 
 func writeAdminProError(w http.ResponseWriter, err error) {
