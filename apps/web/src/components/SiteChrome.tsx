@@ -18,10 +18,10 @@ import { SelectField } from "./ui/select-field";
 
 export function SiteHeader({
   marketing = false,
-  hawala = false,
+  product,
 }: {
   marketing?: boolean;
-  hawala?: boolean;
+  product?: "hawala" | "inventory";
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -32,7 +32,7 @@ export function SiteHeader({
   const scrolled = useScrolled(8);
   const { t, lang, setLang } = useI18n();
   const [device] = useState(currentPhonePlatform);
-  const phone = hawala ? null : device;
+  const phone = product ? null : device;
   const store = phone === "ios" ? "appstore" : phone === "android" ? "play" : null;
 
   return (
@@ -79,9 +79,10 @@ export function SiteHeader({
         >
           {(
             [
-              [hawala ? "/hawala#journal" : "/#product", t("nav.product")],
+              [product ? `/${product}#journal` : "/#product", t("nav.product")],
               ["/hawala", t("nav.hawala")],
-              [hawala ? "/hawala#hawala-demo" : "/#how", t("nav.how")],
+              ["/inventory", t("nav.inventory")],
+              [product ? `/${product}#${product}-demo` : "/#how", t("nav.how")],
               ["/#pricing", t("nav.pricing")],
               [campaignDownloadPath(), t("nav.download")],
             ] as const
@@ -90,7 +91,7 @@ export function SiteHeader({
               ref={index === 0 ? firstLink : undefined}
               key={to}
               to={to}
-              aria-current={hawala && to === "/hawala" ? "page" : undefined}
+              aria-current={product && to === `/${product}` ? "page" : undefined}
               className="text-neutral-600 hover:text-neutral-900 font-medium transition-colors"
             >
               {label}
@@ -151,10 +152,10 @@ export function SiteHeader({
               <Link
                 reloadDocument={!phone}
                 to={
-                  hawala
-                    ? WORKSPACE_PATHS.hawala
-                    : phone
-                      ? campaignDownloadPath()
+                  phone
+                    ? campaignDownloadPath()
+                    : product
+                      ? WORKSPACE_PATHS[product]
                       : WEB_ROUTES.workspace
                 }
               >
@@ -268,6 +269,11 @@ export function SiteFooter() {
             <li>
               <Link to="/hawala" className="hover:text-neutral-900 transition-colors">
                 {t("nav.hawala")}
+              </Link>
+            </li>
+            <li>
+              <Link to="/inventory" className="hover:text-neutral-900 transition-colors">
+                {t("nav.inventory")}
               </Link>
             </li>
             <li>

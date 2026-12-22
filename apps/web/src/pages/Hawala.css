@@ -1,107 +1,6 @@
-.counter-scene {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  padding-bottom: clamp(2rem, 3.5vw, 4rem);
-  border-bottom: 1px solid #e5e5e5;
+.hawala-landing .counter-street {
+  background-image: url("../assets/marketing/hawala-counter.webp");
 }
-
-.counter-scene .market-intro {
-  text-align: center;
-}
-.counter-scene .market-intro p {
-  max-width: min(62vw, 37em);
-  margin-top: 0.65em;
-}
-
-/* The two offices frame a single sheet. Leave the skyline below the headline
-   even on short, wide screens and fade the upper edge of the tree canopy. */
-.counter-street {
-  position: absolute;
-  z-index: -1;
-  width: min(100%, 128rem);
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  aspect-ratio: 1902 / 827;
-  max-height: 100%;
-  background: url("../assets/marketing/hawala-counter.webp") bottom center / 100% auto no-repeat;
-  mask-image: linear-gradient(transparent, black 16%);
-  pointer-events: none;
-}
-
-.counter,
-.counter-guide {
-  --rule: #e5e5e5;
-  --ink: #171717;
-  --quiet: #525252;
-  color: var(--ink);
-}
-.counter {
-  position: relative;
-  background: white;
-  width: min(calc(100% - 2rem), 30rem);
-  margin: clamp(1.75rem, 2.65vw, 3rem) auto 0;
-  padding: 1.25rem 1.75rem 1.375rem;
-  border-radius: 1rem;
-  box-shadow:
-    0 2px 6px #00000012,
-    0 16px 48px -10px #0003;
-  font-size: 0.9375rem;
-  font-variant-numeric: tabular-nums;
-  accent-color: var(--ink);
-}
-.counter ::selection {
-  background: #dfdfdf;
-  color: #101010;
-}
-.counter input:focus-visible,
-.counter textarea:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 4px;
-}
-.counter-pair {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-.counter-heading h2 {
-  font: 700 1.5rem/1.35 var(--heading);
-  letter-spacing: var(--tracking);
-  outline: none;
-}
-.counter-light,
-.counter-secondary,
-.counter-route button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  font-weight: 500;
-  min-height: 2.75rem;
-  transition:
-    background-color 160ms,
-    color 160ms;
-}
-.counter-light {
-  color: var(--quiet);
-  font-size: 0.875rem;
-  padding-inline: 0.5rem;
-  margin-inline-end: -0.5rem;
-  border-radius: 0.5rem;
-  flex-shrink: 0;
-}
-.counter-light svg {
-  width: 1rem;
-}
-.counter-light:hover,
-.counter-secondary:hover,
-.counter-route button:hover {
-  color: #101010;
-  background: #f5f5f5;
-}
-
 .counter-route {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -216,21 +115,6 @@
   color: var(--ink);
   min-height: 2.5rem;
 }
-.counter .market-download {
-  width: 100%;
-  min-height: 3rem;
-  padding-inline: 1rem;
-  font-size: 1rem;
-}
-.counter-note {
-  font-size: 0.8rem;
-  line-height: 1.55;
-  color: var(--quiet);
-  margin-top: 0.875rem;
-  text-align: center;
-  text-wrap: pretty;
-}
-
 .counter-slip {
   color: #171717;
   font-family: "Vazirmatn", sans-serif;
@@ -302,108 +186,17 @@
   height: 11rem;
 }
 
-.counter-guide {
-  margin: auto;
-  max-width: 72rem;
-  padding: 6rem 1.5rem;
-  display: grid;
-  grid-template-columns: 4fr 5fr;
-  gap: 8%;
-}
-.counter-guide p {
-  font-size: 1.05rem;
-  color: var(--quiet);
-  line-height: 1.65;
-  margin: 1rem 0 1.5rem;
-}
-.counter-guide details {
-  border-block-end: 1px solid var(--rule);
-}
-.counter-guide details:first-child {
-  border-block-start: 1px solid var(--rule);
-}
-.counter-guide summary {
-  list-style: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  font-weight: 600;
-  font-size: 1.075rem;
-  padding-block: 1.25rem;
-}
-.counter-guide summary::-webkit-details-marker {
-  display: none;
-}
-.counter-guide summary:hover {
-  color: var(--quiet);
-}
-.counter-guide summary svg {
-  flex-shrink: 0;
-  width: 1.15rem;
-}
-.counter-guide details[open] svg {
-  transform: rotate(180deg);
-}
-.counter-guide details p {
-  margin-top: 0;
-}
 @media (min-width: 768px) and (max-width: 900px) {
-  .counter {
-    width: 54vw;
-    padding-inline: 1.25rem;
-  }
   .counter-actions {
     flex-direction: column-reverse;
   }
 }
-@media (max-width: 900px) {
-  .counter-scene .market-intro p {
-    max-width: 36rem;
-  }
-  .counter-guide {
-    gap: 4%;
-  }
-}
-@media (max-width: 767px) {
-  .counter-scene {
-    padding-bottom: 2rem;
-  }
-  .counter-scene .market-intro {
-    padding-top: 1.25rem;
-  }
-  .counter-scene .market-intro p {
-    margin-top: 0.5rem;
-  }
-  .counter-street {
-    position: relative;
-    margin: 0 auto;
-    max-width: 32rem;
-    left: auto;
-    transform: none;
-  }
-  .counter {
-    margin-top: -1.5rem;
-  }
-  .counter-guide {
-    grid-template-columns: 1fr;
-    padding-block: 3.5rem;
-    gap: 2rem;
-  }
-}
 @media (max-width: 510px) {
-  .counter {
-    padding: 0.75rem 1.125rem 1rem;
-  }
   .counter-route {
     margin: 0.25rem 0 0.5rem;
   }
   .counter-fields {
     gap: 0.875rem 0.75rem;
-  }
-  .counter-heading h2 {
-    font-size: 1.3rem;
   }
   .counter-total {
     flex-wrap: wrap;
@@ -415,10 +208,6 @@
   }
 }
 @media (max-width: 360px) {
-  .counter {
-    padding-inline: 0.875rem;
-    width: calc(100% - 1.25rem);
-  }
   .counter-fields input {
     padding-inline: 0.5rem;
   }
@@ -426,8 +215,5 @@
 @media (prefers-reduced-motion: reduce) {
   .counter-preview {
     animation: none;
-  }
-  .counter button {
-    transition: none;
   }
 }

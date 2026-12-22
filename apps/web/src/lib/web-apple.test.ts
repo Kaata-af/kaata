@@ -115,8 +115,12 @@ test("Apple requests the initiating www origin and consumes its same-tab pending
   assert.equal(f.calls.length, 1);
 });
 
-test("Apple resumes Gold or Hawala after a full-page callback using the validated pending attempt", async () => {
-  for (const destination of [WEB_ROUTES.subscription, WORKSPACE_PATHS.hawala] as const) {
+test("Apple resumes Gold, Hawala or Inventory from the validated pending attempt", async () => {
+  for (const destination of [
+    WEB_ROUTES.subscription,
+    WORKSPACE_PATHS.hawala,
+    WORKSPACE_PATHS.inventory,
+  ] as const) {
     const f = fixture();
     f.setURL(`https://kaata.af${webAuthPath(WEB_ROUTES.emailSignin, destination)}`);
     f.flow.start(START);

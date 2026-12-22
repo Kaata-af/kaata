@@ -28,6 +28,11 @@
   height: var(--bar);
   padding-inline: 5.25%;
 }
+@media (min-width: 1024px) {
+  .marketing .site-row {
+    column-gap: 1.5rem;
+  }
+}
 .marketing .site-brand {
   font: 700 clamp(1.5rem, 2vw, 2rem)/1 var(--heading);
   letter-spacing: var(--tracking);
@@ -43,7 +48,7 @@
 .marketing .site-nav {
   display: flex;
   align-items: center;
-  gap: clamp(1.5rem, 2.75vw, 3rem);
+  gap: clamp(1.25rem, 2vw, 2.5rem);
   font-size: clamp(0.95rem, 1.14vw, 1.2rem);
 }
 .marketing .site-nav a {
@@ -57,10 +62,13 @@
   text-decoration: underline;
   text-underline-offset: 0.42em;
 }
-@media (min-width: 1024px) and (max-width: 1150px) {
+@media (min-width: 1024px) and (max-width: 1199px) {
+  .marketing .site-row {
+    padding-inline: 2.5%;
+  }
   .marketing .site-nav {
     font-size: 0.875rem;
-    gap: 1.25rem;
+    gap: 1rem;
   }
 }
 .marketing .site-actions {

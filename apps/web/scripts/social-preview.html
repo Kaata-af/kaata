@@ -122,25 +122,28 @@
         right: 0;
         transform: scaleX(-1);
       }
-      .hawala .home-only,
-      .home .hawala-only {
+      .product .home-only,
+      .home .product-only {
         display: none;
       }
-      main.hawala {
+      main.product {
         padding-top: 0;
         gap: 24px;
       }
-      .hawala::before {
+      .product::before {
         top: 0;
       }
-      .hawala .brand {
+      .product .brand {
         position: static;
       }
-      .hawala h1 {
+      .product h1 {
         font-size: 80px;
         line-height: 1.34;
       }
-      .hawala .question {
+      .inventory h1 {
+        font-size: 72px;
+      }
+      .product .question {
         justify-content: center;
       }
     </style>
@@ -167,12 +170,12 @@
           <path d="M12 3v12 M6 9l6 6 6-6 M4 16v3q0 2 2 2h12q2 0 2-2v-3" />
         </svg>
       </div>
-      <h1 class="hawala-only">
-        <span class="question">همهٔ حواله‌ها</span>
+      <h1 class="product-only">
+        <span class="question">{{HEADLINE}}</span>
         <span class="question">در یک دفتر</span>
       </h1>
-      <div class="action hawala-only">
-        رایگان امتحان کنید
+      <div class="action product-only">
+        {{ACTION}}
         <svg viewBox="0 0 24 24"><path d="M20 12H4 M12 4l-8 8 8 8" /></svg>
       </div>
     </main>

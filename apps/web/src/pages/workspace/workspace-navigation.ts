@@ -97,15 +97,16 @@ export function availableSection(
   return allowed ? request : "ledger";
 }
 
-export function shouldRedirectToLedger(
+export function sectionRedirect(
   requested: WorkspaceSection,
-  active: WorkspaceSection,
+  access: SectionAccess,
   hasBook: boolean,
 ) {
-  // Keep the journal URL while a new account creates its first Kaata.
-  // Once a book exists, its grants decide whether the journal can open.
-  if (requested === "hawala" && !hasBook) return false;
-  return requested !== "ledger" && active === "ledger";
+  // Keep the requested tool while a new account creates its first Kaata.
+  if (!hasBook && (requested === "hawala" || requested === "inventory")) return;
+  if (requested === availableSection(requested, access)) return;
+  if (requested === "inventory" && access.inventory === "upgrade") return WEB_ROUTES.subscription;
+  return WEB_ROUTES.workspace;
 }
 
 const icons: Record<WorkspaceSection | BookTool, LucideIcon> = {

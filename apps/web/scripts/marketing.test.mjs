@@ -27,6 +27,8 @@ test("marketing pages render through Vite with localized app captures", async (t
   const { Home } = await vite.ssrLoadModule("/src/pages/Home.tsx");
   const { Hawala } = await vite.ssrLoadModule("/src/pages/Hawala.tsx");
   const { counterCopy } = await vite.ssrLoadModule("/src/pages/hawala-copy.ts");
+  const { Inventory } = await vite.ssrLoadModule("/src/pages/Inventory.tsx");
+  const { stockCopy } = await vite.ssrLoadModule("/src/pages/inventory-demo-copy.ts");
   const { Download } = await vite.ssrLoadModule("/src/pages/Download.tsx");
   const { AppScreen } = await vite.ssrLoadModule("/src/components/Marketing.tsx");
   const { I18nProvider, TABLES } = await vite.ssrLoadModule("/src/lib/i18n.tsx");
@@ -63,6 +65,8 @@ test("marketing pages render through Vite with localized app captures", async (t
       assert.ok(html.includes(TABLES[lang]["hero.title"]));
       const hawalaLink = html.match(/<a\b[^>]*href="\/hawala"[^>]*>([\s\S]*?)<\/a>/);
       assert.ok(hawalaLink?.[1].includes(TABLES[lang]["nav.hawala"]));
+      const inventoryLink = html.match(/<a\b[^>]*href="\/inventory"[^>]*>([\s\S]*?)<\/a>/);
+      assert.ok(inventoryLink?.[1].includes(TABLES[lang]["nav.inventory"]));
       assert.ok(html.includes(`dir="${lang === "en" ? "ltr" : "rtl"}"`));
       assert.ok(html.includes('href="/download?s=bill_share"'));
       assert.ok(html.includes(`src="/src/assets/marketing/home-${lang}.webp"`));
@@ -92,21 +96,27 @@ test("marketing pages render through Vite with localized app captures", async (t
     assert.equal(rows.length, COMPARISON_ROWS.length);
   });
 
-  location.pathname = "/hawala";
+  function renderProduct(t, lang, product, Page) {
+    location.pathname = "/" + product;
+    t.mock.getter(globalThis, "navigator", () => ({
+      languages: [lang],
+      userAgent: "Android Mobile",
+    }));
+    const html = render(el(Page));
+    assert.ok(html.includes(`lang="${lang}" dir="${lang === "en" ? "ltr" : "rtl"}"`));
+    // On phones each product should still open its own web tool instead of a store.
+    const header = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/)[1];
+    const main = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)[1];
+    assert.ok(header.includes(`href="/${product}#${product}-demo"`));
+    assert.ok(header.includes(`href="/app/${product}"`));
+    assert.ok(main.includes(`href="/app/${product}"`));
+    return main;
+  }
+
   for (const lang of ["en", "fa", "ps"]) {
     await t.test(`Hawala offers a local demo and links to the web journal in ${lang}`, (t) => {
-      t.mock.getter(globalThis, "navigator", () => ({
-        languages: [lang],
-        userAgent: "Android Mobile",
-      }));
-      const html = render(el(Hawala));
-      assert.ok(html.includes(`lang="${lang}" dir="${lang === "en" ? "ltr" : "rtl"}"`));
-      // On phones the Hawala header should still open the journal instead of a store.
-      const header = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/)[1];
-      assert.ok(header.includes('href="/app/hawala"'));
-      const main = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)[1];
+      const main = renderProduct(t, lang, "hawala", Hawala);
       assert.ok(main.includes(counterCopy[lang].title));
-      assert.match(main, /<a\b[^>]*href="\/app\/hawala"/);
       const demo = main.match(/id="hawala-demo"[^>]*>([\s\S]*?)<\/section>/)[1];
       assert.ok(demo.includes(counterCopy[lang].sample));
       assert.doesNotMatch(demo, /(?:href|action)="(?:https?:|whatsapp:|tg:)/i);
@@ -114,6 +124,23 @@ test("marketing pages render through Vite with localized app captures", async (t
       assert.match(demo, /<input\b[^>]*value="14,?900"/);
       const commission = demo.match(/<output\b[^>]*>([\s\S]*?)<\/output>/)[1];
       assert.equal(commission.replace(/<[^>]+>/g, "").trim(), "100 AFN");
+    });
+
+    await t.test(`Inventory opens with a sample credit sale in ${lang}`, (t) => {
+      const main = renderProduct(t, lang, "inventory", Inventory);
+      const copy = stockCopy[lang];
+      assert.ok(main.includes(copy.title));
+      const demo = main.match(/id="inventory-demo"[^>]*>([\s\S]*?)<\/section>/)[1];
+      assert.ok(demo.includes(copy.note));
+      for (const item of Object.values(copy.items)) assert.ok(demo.includes(item.name), item.name);
+      const text = demo.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      const rice = copy.items.rice;
+      assert.ok(text.includes(`1,650 AFN / ${rice.unit}`));
+      assert.ok(text.includes(`2 ${rice.plural}`));
+      assert.ok(text.includes(`${copy.left} 18 ${rice.plural}`));
+      assert.ok(text.includes(`${rice.account} 0 AFN`));
+      assert.ok(text.includes(`${copy.cash} 0 AFN`));
+      assert.ok(text.includes(`${copy.sell} · 3,300 AFN`));
     });
   }
 

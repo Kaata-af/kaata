@@ -3,7 +3,7 @@
 // Install Playwright and sharp together for this generator only. Set
 // PLAYWRIGHT_MODULE_PATH to Playwright's entry file for an external install.
 // CHROME_PATH optionally selects an existing Chromium executable.
-// Pass --hawala to generate only the Hawala journal preview.
+// Pass --hawala or --inventory to generate only that product's preview.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -13,18 +13,32 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../public/", import.meta.url));
 const args = process.argv.slice(2);
+const products = {
+  "--hawala": {
+    filename: "kaata-hawala-fa-v1.png",
+    headline: "همهٔ حواله‌ها",
+    action: "رایگان امتحان کنید",
+  },
+  "--inventory": {
+    filename: "kaata-inventory-fa-v1.png",
+    headline: "موجودی و قرض",
+    action: "نمونه را امتحان کنید",
+  },
+};
 assert.ok(
-  args.length === 0 || (args.length === 1 && args[0] === "--hawala"),
-  "Usage: node scripts/render-social-images.mjs [--hawala]",
+  args.length === 0 || (args.length === 1 && Object.hasOwn(products, args[0])),
+  "Usage: node scripts/render-social-images.mjs [--hawala | --inventory]",
 );
-const hawala = args[0] === "--hawala";
-const filename = hawala ? "kaata-hawala-fa-v1.png" : "kaata-fa-v5.png";
+const product = products[args[0]];
+const filename = product?.filename ?? "kaata-fa-v5.png";
 const viewport = { width: 960, height: 504 };
 const dataURL = async (file, mime) =>
   `data:${mime};base64,${(await readFile(path.join(root, file))).toString("base64")}`;
 const template = await readFile(new URL("./social-preview.html", import.meta.url), "utf8");
 const html = template
-  .replace("{{PREVIEW}}", hawala ? "hawala" : "home")
+  .replace("{{PREVIEW}}", product ? "product " + args[0].slice(2) : "home")
+  .replace("{{HEADLINE}}", product?.headline ?? "")
+  .replace("{{ACTION}}", product?.action ?? "")
   .replace("{{FONT}}", await dataURL("fonts/vazirmatn-arabic-700-normal.woff2", "font/woff2"))
   .replace("{{LATIN_FONT}}", await dataURL("fonts/vazirmatn-latin-700-normal.woff2", "font/woff2"))
   .replace("{{LOGO}}", await dataURL("logo.png", "image/png"));
@@ -72,12 +86,12 @@ try {
   assert.equal(layout.width, viewport.width);
   assert.equal(layout.height, viewport.height);
   // On the homepage the wordmark stays entirely outside a square thumbnail.
-  // On Hawala the wordmark and message both fit inside that crop.
+  // On product pages the wordmark and message both fit inside that crop.
   const cropLeft = (viewport.width - viewport.height) / 2;
   const side = cropLeft + 16;
   assert.equal(layout.blocks.length, 4);
   const [brand, ...message] = layout.blocks;
-  if (!hawala) {
+  if (!product) {
     assert.ok(
       brand.left >= 20 &&
         brand.right <= cropLeft &&
@@ -86,7 +100,7 @@ try {
       `Keep the full brand in the top-left margin: ${JSON.stringify(brand)}`,
     );
   }
-  for (const block of hawala ? layout.blocks : message) {
+  for (const block of product ? layout.blocks : message) {
     assert.ok(
       block.left >= side &&
         block.right <= viewport.width - side &&

@@ -109,7 +109,11 @@ export default function WorkspaceRoutes() {
   // mounted until dismissal. A direct checkout visit starts over the ledger.
   const [background, setBackground] = useState(workspace ? pathname : WEB_ROUTES.workspace);
   if (workspace && pathname !== background) setBackground(pathname);
-  const activeSection = section ?? workspaceSection(background) ?? "ledger";
+  // Closing a locked Inventory deep link must not reopen the Gold dialog.
+  const activeSection =
+    subscription && location.state?.inventoryUpgrade === true
+      ? "ledger"
+      : (section ?? workspaceSection(background) ?? "ledger");
   const activeSettings = subscription ? workspaceSettings(background) : settings;
   const authReturn = getWebAuthReturn(location.search);
 

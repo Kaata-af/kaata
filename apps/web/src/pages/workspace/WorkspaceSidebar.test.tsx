@@ -16,7 +16,7 @@ import {
   navigationItems,
   readBookChoice,
   rememberBookChoice,
-  shouldRedirectToLedger,
+  sectionRedirect,
   type SectionAccess,
 } from "./workspace-navigation";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -141,12 +141,22 @@ test("free transaction readers can open the hawala journal without an upgrade", 
 });
 
 test("Hawala waits for a first book, then respects its transaction grant", () => {
-  const unavailable = availableSection("hawala", { ...full, transactions: false });
-  assert.equal(unavailable, "ledger");
-  assert.equal(shouldRedirectToLedger("hawala", unavailable, false), false);
-  assert.equal(shouldRedirectToLedger("hawala", unavailable, true), true);
-  assert.equal(shouldRedirectToLedger("hawala", availableSection("hawala", full), true), false);
-  assert.equal(shouldRedirectToLedger("inventory", "ledger", false), true);
+  const unavailable = { ...full, transactions: false };
+  assert.equal(availableSection("hawala", unavailable), "ledger");
+  assert.equal(sectionRedirect("hawala", unavailable, false), undefined);
+  assert.equal(sectionRedirect("hawala", unavailable, true), WEB_ROUTES.workspace);
+  assert.equal(sectionRedirect("hawala", full, true), undefined);
+});
+
+test("Inventory waits for a first book, then follows the sidebar's catalog or Gold access", () => {
+  const hidden: SectionAccess = { ...full, inventory: "hidden" };
+  const upgrade: SectionAccess = { ...full, inventory: "upgrade" };
+  assert.equal(sectionRedirect("inventory", hidden, false), undefined);
+  assert.equal(sectionRedirect("inventory", hidden, true), WEB_ROUTES.workspace);
+  assert.equal(sectionRedirect("inventory", full, true), undefined);
+  assert.equal(availableSection("inventory", upgrade), "ledger");
+  assert.equal(sectionRedirect("inventory", upgrade, true), WEB_ROUTES.subscription);
+  assert.equal(sectionRedirect("ledger", upgrade, true), undefined);
 });
 
 test("a free seat with inventory visibility opens the real section", () => {

@@ -5,15 +5,13 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   Check,
-  ChevronDown,
   Copy,
   ReceiptText,
   RotateCcw,
 } from "lucide-react";
-import { SiteFooter, SiteHeader } from "../components/SiteChrome";
+import { OpenProduct, ProductLanding } from "../components/ProductLanding";
 import { SelectField } from "../components/ui/select-field";
 import { useI18n } from "../lib/i18n";
-import { WORKSPACE_PATHS } from "../lib/web-routes";
 import {
   calculateExample,
   exampleCurrencies,
@@ -23,17 +21,7 @@ import {
   type Example,
 } from "../lib/hawala-example";
 import { counterCopy } from "./hawala-copy";
-import "../components/Marketing.css";
 import "./Hawala.css";
-
-function OpenJournal() {
-  const { lang } = useI18n();
-  return (
-    <a className="market-download" href={WORKSPACE_PATHS.hawala}>
-      {counterCopy[lang].start} <ArrowUpRight className="rtl:-scale-x-100" aria-hidden />
-    </a>
-  );
-}
 
 function defaults(english: boolean) {
   return english ? initialHawala : { ...initialHawala, sender: "احمد", recipient: "فرید" };
@@ -94,7 +82,7 @@ function SampleSlip({ slip, message }: ReturnType<typeof exampleSlip>) {
           {status === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
           {status === "copied" ? copy.copied : copy.copy}
         </button>
-        <OpenJournal />
+        <OpenProduct product="hawala">{copy.start}</OpenProduct>
       </div>
       {status === "failed" && (
         <label role="status" className="counter-copy">
@@ -237,40 +225,10 @@ function Counter() {
 }
 
 export function Hawala() {
-  const { lang, isRTL } = useI18n();
-  const copy = counterCopy[lang];
+  const { lang } = useI18n();
   return (
-    <div className="marketing hawala-landing" lang={lang} dir={isRTL ? "rtl" : "ltr"}>
-      <SiteHeader marketing hawala />
-      <main>
-        <section className="counter-scene">
-          <div className="market-intro">
-            <h1>{copy.title}</h1>
-            <p>{copy.intro}</p>
-          </div>
-          <div className="counter-street" aria-hidden />
-          <Counter />
-        </section>
-        <section className="counter-guide" id="journal">
-          <div>
-            <h2 className="market-title">{copy.heading}</h2>
-            <p>{copy.about}</p>
-            <OpenJournal />
-          </div>
-          <div>
-            {copy.questions.map(([question, answer], index) => (
-              <details key={index}>
-                <summary>
-                  {question}
-                  <ChevronDown aria-hidden />
-                </summary>
-                <p>{answer}</p>
-              </details>
-            ))}
-          </div>
-        </section>
-      </main>
-      <SiteFooter />
-    </div>
+    <ProductLanding product="hawala" copy={counterCopy[lang]}>
+      <Counter />
+    </ProductLanding>
   );
 }

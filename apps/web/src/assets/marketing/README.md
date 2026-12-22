@@ -12,4 +12,6 @@ ImageGen produced the [bazaar](kaata-bazaar.webp) and [shop team](shop-team.webp
 
 The [Hawala counter](hawala-counter.webp) is an ImageGen panorama based on the bazaar drawing. Its [prompt](hawala-counter.webp.json) places the two offices at opposite ends of the street to frame the interactive example.
 
+The [Inventory counter](inventory-counter.webp) frames a credit sale between a grocer and a customer. The [product sheet](inventory-goods.webp) supplies the three illustrated choices, each with a visible text label. See the ImageGen prompts for the [panorama](inventory-counter.webp.json) and [goods](inventory-goods.webp.json).
+
 The Latin 700 weight of Rethink Sans comes from Fontsource under the [SIL Open Font License](rethink-sans-OFL.txt).

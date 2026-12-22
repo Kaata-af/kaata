@@ -88,7 +88,7 @@ function evaluate(file, dependencies, globals = {}) {
   return exports;
 }
 
-test("the public Hawala URL serves its own searchable document and Dari share preview", () => {
+test("Hawala and Inventory each serve a searchable document and dedicated Dari preview", () => {
   const documents = new Map();
   const i18n = evaluate("../src/lib/i18n.tsx", {
     "./language": evaluate("../src/lib/language.ts", {}),
@@ -108,7 +108,7 @@ test("the public Hawala URL serves its own searchable document and Dari share pr
     "./lib/i18n": i18n,
     "./components/AppOpening": {},
     ...Object.fromEntries(
-      ["Home", "Download", "Hawala", "Privacy", "Terms"].map((name) => [
+      ["Home", "Download", "Hawala", "Inventory", "Privacy", "Terms"].map((name) => [
         "./pages/" + name,
         { [name]: name },
       ]),
@@ -116,34 +116,50 @@ test("the public Hawala URL serves its own searchable document and Dari share pr
   });
 
   const { en, fa } = i18n.TABLES;
-  const hawala = documents.get("dist/_public/hawala.html");
-  const hawalaTags = readTags(hawala);
-  const preview = "https://kaata.af/og/kaata-hawala-fa-v1.png?v=1";
-  const alt = "kaata. همهٔ حواله‌ها در یک دفتر. رایگان امتحان کنید";
-  assert.ok(hawala.includes(`<title>${en["hawala.title"]}</title>`));
-  assert.ok(hawala.includes('rel="canonical" href="https://kaata.af/hawala"'));
-  for (const [key, value] of Object.entries({
-    description: en["hawala.sub"],
-    "og:url": "https://kaata.af/hawala",
-    "og:title": fa["hawala.title"],
-    "og:description": fa["hawala.sub"],
-    "og:image": preview,
-    "og:image:secure_url": preview,
-    "og:image:alt": alt,
-    "og:image:width": "960",
-    "og:image:height": "504",
-    "og:image:type": "image/png",
-    "twitter:title": fa["hawala.title"],
-    "twitter:description": fa["hawala.sub"],
-    "twitter:image": preview,
-    "twitter:image:alt": alt,
+  const sitemap = readFileSync(new URL("../public/sitemap.xml", import.meta.url), "utf8");
+  const config = readFileSync(new URL("../Caddyfile", import.meta.url), "utf8");
+  const htmlPaths = /@html path (.+)/.exec(config)[1];
+  for (const [slug, alt] of Object.entries({
+    hawala: "kaata. همهٔ حواله‌ها در یک دفتر. رایگان امتحان کنید",
+    inventory: "kaata. موجودی و قرض در یک دفتر. نمونه را امتحان کنید",
   })) {
-    const values = hawalaTags
-      .filter((tag) => (tag.property ?? tag.name) === key)
-      .map((tag) => tag.content);
-    assert.deepEqual(values, [value], key);
+    const page = documents.get(`dist/_public/${slug}.html`);
+    const pageTags = readTags(page);
+    const preview = `https://kaata.af/og/kaata-${slug}-fa-v1.png?v=1`;
+    const url = `https://kaata.af/${slug}`;
+    assert.ok(page.includes(`<title>${en[`${slug}.title`]}</title>`));
+    assert.ok(page.includes(`rel="canonical" href="${url}"`));
+    for (const [key, value] of Object.entries({
+      description: en[`${slug}.sub`],
+      "og:url": url,
+      "og:title": fa[`${slug}.title`],
+      "og:description": fa[`${slug}.sub`],
+      "og:image": preview,
+      "og:image:secure_url": preview,
+      "og:image:alt": alt,
+      "og:image:width": "960",
+      "og:image:height": "504",
+      "og:image:type": "image/png",
+      "twitter:title": fa[`${slug}.title`],
+      "twitter:description": fa[`${slug}.sub`],
+      "twitter:image": preview,
+      "twitter:image:alt": alt,
+    })) {
+      const values = pageTags
+        .filter((tag) => (tag.property ?? tag.name) === key)
+        .map((tag) => tag.content);
+      assert.deepEqual(values, [value], `${slug} ${key}`);
+    }
+    checkPreviewPng(metadata(pageTags));
+    assert.ok(
+      config
+        .replace(/\s+/g, " ")
+        .includes(`@public_${slug} { host kaata.af www.kaata.af path /${slug} /${slug}/ }`),
+    );
+    assert.ok(config.includes(`rewrite @public_${slug} /_public/${slug}.html`));
+    assert.ok(htmlPaths.includes(`/${slug} /${slug}/`));
+    assert.ok(sitemap.includes(`<loc>${url}</loc>`));
   }
-  checkPreviewPng(metadata(hawalaTags));
   assert.equal(documents.get("dist/_public/home.html"), html);
   assert.ok(documents.get("dist/_public/download.html").includes(en["download.sub"]));
   for (const file of ["home", "download", "privacy", "terms"]) {
@@ -151,15 +167,6 @@ test("the public Hawala URL serves its own searchable document and Dari share pr
     assert.equal(other.get("og:image"), image);
     assert.equal(other.get("twitter:image"), image);
   }
-  const config = readFileSync(new URL("../Caddyfile", import.meta.url), "utf8");
-  assert.match(
-    config,
-    /@public_hawala \{\s+host kaata\.af www\.kaata\.af\s+path \/hawala \/hawala\/\s+\}/,
-  );
-  assert.match(config, /rewrite @public_hawala \/_public\/hawala\.html/);
-  assert.match(config, /@html path .*\/hawala \/hawala\//);
-  const sitemap = readFileSync(new URL("../public/sitemap.xml", import.meta.url), "utf8");
-  assert.ok(sitemap.includes("<loc>https://kaata.af/hawala</loc>"));
 });
 
 test("UI language changes update document language/search copy while Persian social metadata stays fixed", () => {
@@ -243,16 +250,13 @@ test("UI language changes update document language/search copy while Persian soc
     assert.equal(storage.get("kaata_lang"), lang);
     assert.equal(meta.get("description"), app.TABLES[lang]["hero.sub"]);
     assert.ok(document.title.startsWith({ en: "Kaata", fa: "کاتا", ps: "کاټه" }[lang]));
-    window.location.pathname = "/hawala/";
-    render();
-    assert.equal(document.title, app.TABLES[lang]["hawala.title"]);
-    assert.equal(meta.get("description"), app.TABLES[lang]["hawala.sub"]);
-    assert.equal(canonical, "https://kaata.af/hawala");
-    window.location.pathname = "/download";
-    render();
-    assert.equal(document.title, app.TABLES[lang]["download.title"]);
-    assert.equal(meta.get("description"), app.TABLES[lang]["download.sub"]);
-    assert.equal(canonical, "https://kaata.af/download");
+    for (const slug of ["hawala", "inventory", "download"]) {
+      window.location.pathname = `/${slug}/`;
+      render();
+      assert.equal(document.title, app.TABLES[lang][`${slug}.title`]);
+      assert.equal(meta.get("description"), app.TABLES[lang][`${slug}.sub`]);
+      assert.equal(canonical, `https://kaata.af/${slug}`);
+    }
     window.location.pathname = "/";
     render();
     assert.equal(meta.get("description"), app.TABLES[lang]["hero.sub"]);

@@ -50,8 +50,12 @@ test("workspace paths resolve exactly and preserve scroll only across billing or
     assert.equal(workspaceSection(path), undefined);
 });
 
-test("Gold and Hawala deep links survive provider and email sign-in", () => {
-  for (const destination of [WEB_ROUTES.subscription, WORKSPACE_PATHS.hawala]) {
+test("Gold, Hawala and Inventory deep links survive provider and email sign-in", () => {
+  for (const destination of [
+    WEB_ROUTES.subscription,
+    WORKSPACE_PATHS.hawala,
+    WORKSPACE_PATHS.inventory,
+  ]) {
     let next = normalizeWebAuthReturn(destination);
     for (const path of [WEB_ROUTES.signin, WEB_ROUTES.emailSignin, WEB_ROUTES.signin] as const) {
       const signIn = new URL(webAuthPath(path, next), "https://kaata.af");
@@ -63,14 +67,21 @@ test("Gold and Hawala deep links survive provider and email sign-in", () => {
   }
 });
 
-test("sign-in accepts only one canonical Gold or Hawala destination", () => {
+test("sign-in accepts only one canonical Gold, Hawala or Inventory destination", () => {
   for (const value of [
     "https://example.invalid/app/subscription",
     "//example.invalid/app/subscription",
     "https://kaata.af/app/subscription",
     "/app",
     "/app/sign-in",
-    "/app/inventory",
+    "/app/dashboard",
+    "/app/transactions",
+    "https://kaata.af/app/inventory",
+    "//example.invalid/app/inventory",
+    "/app/inventory?other=1",
+    "/app/inventory#result",
+    "/app/inventory/",
+    "/app/../app/inventory",
     "/app/settings/hawala",
     "https://kaata.af/app/hawala",
     "//example.invalid/app/hawala",
@@ -88,4 +99,5 @@ test("sign-in accepts only one canonical Gold or Hawala destination", () => {
   assert.equal(getWebAuthReturn("?next=/app/subscription&next=/app/subscription"), undefined);
   assert.equal(getWebAuthReturn("?next=/app/subscription&next=/app"), undefined);
   assert.equal(getWebAuthReturn("?next=/app/hawala&next=/app/subscription"), undefined);
+  assert.equal(getWebAuthReturn("?next=/app/inventory&next=/app/hawala"), undefined);
 });

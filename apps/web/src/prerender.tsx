@@ -6,6 +6,7 @@ import { I18nProvider, TABLES } from "./lib/i18n";
 import { Download } from "./pages/Download";
 import { Hawala } from "./pages/Hawala";
 import { Home } from "./pages/Home";
+import { Inventory } from "./pages/Inventory";
 import { Privacy } from "./pages/Privacy";
 import { Terms } from "./pages/Terms";
 
@@ -44,6 +45,12 @@ mkdirSync("dist/_public", { recursive: true });
 for (const { location, file, Page, title } of [
   { location: "/", file: "home", Page: Home },
   { location: "/hawala", file: "hawala", Page: Hawala, title: TABLES.en["hawala.title"] },
+  {
+    location: "/inventory",
+    file: "inventory",
+    Page: Inventory,
+    title: TABLES.en["inventory.title"],
+  },
   { location: "/download", file: "download", Page: Download, title: TABLES.en["download.title"] },
   { location: "/privacy", file: "privacy", Page: Privacy, title: "Kaata Privacy Policy" },
   { location: "/terms", file: "terms", Page: Terms, title: "Kaata Terms of Service" },
@@ -65,22 +72,25 @@ for (const { location, file, Page, title } of [
     : shell;
   if (Page === Download) {
     document = withMetadata(document, { description: TABLES.en["download.sub"] });
-  } else if (Page === Hawala) {
-    const image = "https://kaata.af/og/kaata-hawala-fa-v1.png?v=1";
-    const alt = "kaata. همهٔ حواله‌ها در یک دفتر. رایگان امتحان کنید";
+  } else if (file === "hawala" || file === "inventory") {
+    const { version, alt } = {
+      hawala: { version: 1, alt: "kaata. همهٔ حواله‌ها در یک دفتر. رایگان امتحان کنید" },
+      inventory: { version: 1, alt: "kaata. موجودی و قرض در یک دفتر. نمونه را امتحان کنید" },
+    }[file];
+    const image = `https://kaata.af/og/kaata-${file}-fa-v${version}.png?v=${version}`;
     document = withMetadata(document, {
-      description: TABLES.en["hawala.sub"],
+      description: TABLES.en[`${file}.sub`],
       "og:url": `https://kaata.af${location}`,
-      "og:title": TABLES.fa["hawala.title"],
-      "og:description": TABLES.fa["hawala.sub"],
+      "og:title": TABLES.fa[`${file}.title`],
+      "og:description": TABLES.fa[`${file}.sub`],
       "og:image": image,
       "og:image:secure_url": image,
       "og:image:alt": alt,
       "og:image:width": "960",
       "og:image:height": "504",
       "og:image:type": "image/png",
-      "twitter:title": TABLES.fa["hawala.title"],
-      "twitter:description": TABLES.fa["hawala.sub"],
+      "twitter:title": TABLES.fa[`${file}.title`],
+      "twitter:description": TABLES.fa[`${file}.sub`],
       "twitter:image": image,
       "twitter:image:alt": alt,
     });

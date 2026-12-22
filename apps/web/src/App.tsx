@@ -11,6 +11,7 @@ import { DeleteAccount } from "./pages/DeleteAccount";
 import { Download } from "./pages/Download";
 import { Hawala } from "./pages/Hawala";
 import { Home } from "./pages/Home";
+import { Inventory } from "./pages/Inventory";
 import { Invite } from "./pages/Invite";
 import { NotFound } from "./pages/NotFound";
 import { Privacy } from "./pages/Privacy";
@@ -60,6 +61,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/hawala" element={<Hawala />} />
+          <Route path="/inventory" element={<Inventory />} />
           <Route path="/download" element={<Download />} />
           <Route
             path="/app/*"

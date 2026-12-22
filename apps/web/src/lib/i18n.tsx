@@ -35,11 +35,16 @@ const en = {
   "nav.downloadApp": "Download the app",
   "nav.web": "Kaata Web",
   "nav.hawala": "Hawala",
+  "nav.inventory": "Inventory",
   "nav.pricing": "Pricing",
 
   "hawala.title": "Kaata — Free Hawala journal",
   "hawala.sub":
     "Record hawalas in cash or on account, track commission and share a slip with your customer. Kaata keeps the records and does not send money.",
+
+  "inventory.title": "Kaata Gold — Inventory and credit sales",
+  "inventory.sub":
+    "Try a free demo. Record one credit sale to update stock and the customer’s balance together. Managing your own inventory requires Kaata Gold.",
 
   // Hero
   "hero.title": "One ledger for your whole shop.",
@@ -300,11 +305,16 @@ const fa: Record<keyof typeof en, string> = {
   "nav.downloadApp": "دانلود اپ",
   "nav.web": "کاتای وب",
   "nav.hawala": "حواله",
+  "nav.inventory": "موجودی",
   "nav.pricing": "قیمت‌ها",
 
   "hawala.title": "کاتا — روزنامچهٔ رایگان حواله",
   "hawala.sub":
     "حواله‌ها را نقدی یا در حساب ثبت کنید، کمیشن را حساب کنید و رسید را برای مشتری بفرستید. کاتا پول نمی‌فرستد.",
+
+  "inventory.title": "کاتا گولد — موجودی و فروش قرضی",
+  "inventory.sub":
+    "در نمونهٔ رایگان ببینید چطور با یک بار ثبت فروش قرضی، موجودی جنس و حساب مشتری تغییر می‌کند. برای مدیریت موجودی به کاتا گولد نیاز دارید.",
 
   // Hero
   "hero.title": "یک دفتر حساب برای تمام دکان",
@@ -567,11 +577,16 @@ const ps: Record<keyof typeof en, string> = {
   "nav.downloadApp": "اپ ښکته کړئ",
   "nav.web": "کاتا وېب",
   "nav.hawala": "حواله",
+  "nav.inventory": "توکي",
   "nav.pricing": "بیې",
 
   "hawala.title": "کاټه — د حوالو وړیا ورځنی دفتر",
   "hawala.sub":
     "حوالې په نغدو یا په حساب کې ثبت کړئ، کمېشن حساب کړئ او رسید له پېرودونکي سره شریک کړئ. کاټه پیسې نه لېږي.",
+
+  "inventory.title": "کاټه ګولډ — د توکو موجودي او په پور پلور",
+  "inventory.sub":
+    "په وړیا بېلګه کې وګورئ چې د پور پلور په یو ځل ثبت سره د توکو موجودي او د پېرودونکي حساب څنګه بدلېږي. د موجودۍ د مدیریت لپاره کاټه ګولډ ته اړتیا لرئ.",
 
   "hero.title": "ستاسو د ټول دوکان لپاره یو حساب کتاب",
   "hero.screen": "په کاټه کې د بهار مارکېټ د بېلګې پېرودونکو پاتې حسابونه",
@@ -860,7 +875,7 @@ export function I18nProvider({
     // Workspace routes own their page-specific titles, including on language
     // changes. A parent language effect must not overwrite the auth page title.
     const path = pathname.toLowerCase().replace(/\/$/, "") || "/";
-    const page = path === "/download" ? "download" : path === "/hawala" ? "hawala" : null;
+    const page = (["download", "hawala", "inventory"] as const).find((slug) => path === "/" + slug);
     const copy = TABLES[lang];
     if (!/^\/app(?:\/|$)/.test(path)) {
       document.title = page ? copy[`${page}.title`] : PAGE_TITLES[lang];

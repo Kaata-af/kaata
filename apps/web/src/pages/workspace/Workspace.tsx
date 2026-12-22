@@ -75,7 +75,7 @@ import {
   availableSection,
   readBookChoice,
   rememberBookChoice,
-  shouldRedirectToLedger,
+  sectionRedirect,
   type SectionAccess,
 } from "./workspace-navigation";
 import { mutationError, WorkspaceModal, type Modal } from "./WorkspaceModal";
@@ -511,7 +511,7 @@ export default function LedgerWorkspace({
   // any legacy inventory entitlement have loaded. Never redirect an overlay.
   const awaitingInventory =
     section === "inventory" && inventorySeat === "legacy" && proAccess === "loading";
-  const redirectToLedger = shouldRedirectToLedger(section, activeSection, !!vaultID);
+  const redirect = sectionRedirect(section, access, !!vaultID);
   useEffect(() => {
     if (
       settingsRoute ||
@@ -521,8 +521,12 @@ export default function LedgerWorkspace({
       awaitingInventory
     )
       return;
-    if (redirectToLedger) navigate(WEB_ROUTES.workspace, { replace: true });
-  }, [settingsRoute, pathname, redirectToLedger, loading, error, awaitingInventory, navigate]);
+    if (redirect)
+      navigate(redirect, {
+        replace: true,
+        state: redirect === WEB_ROUTES.subscription ? { inventoryUpgrade: true } : null,
+      });
+  }, [settingsRoute, pathname, redirect, loading, error, awaitingInventory, navigate]);
   const personWritable =
     canWrite &&
     !!person &&
