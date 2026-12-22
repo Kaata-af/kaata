@@ -146,7 +146,6 @@ export default function LedgerWorkspace({
   const [sharedRefreshVersion, setSharedRefreshVersion] = useState(0);
   const [invitationOpen, setInvitationOpen] = useState(() => !!pendingSharedInvitation());
   const activeVault = useRef(vaultID);
-  const bookChoiceKey = `kaata_web_book:${session.account_id}:${session.install_id}`;
   activeVault.current = vaultID;
   const requestVersion = useRef(0);
   const booksVersion = useRef(0);
@@ -240,15 +239,19 @@ export default function LedgerWorkspace({
         if (version !== booksVersion.current) return;
         setVaults(books);
         setGrantsFresh(navigator.onLine);
-        const target = preferred || activeVault.current || readBookChoice(bookChoiceKey);
+        const current = activeVault.current;
+        const target =
+          preferred || current || readBookChoice(session.account_id, session.install_id);
         const next =
           books.find((book) => book.vault_id === target) ??
           books.find((book) => book.vault_id === session.default_vault_id) ??
           books.find((book) => !book.archived_at_ms) ??
           books[0];
-        if (target && target !== next?.vault_id) rememberBookChoice(bookChoiceKey);
-        else if (preferred) rememberBookChoice(bookChoiceKey, preferred);
-        const changed = next?.vault_id !== activeVault.current;
+        // A live refresh of an open book should leave the user's newer
+        // choice in another tab alone.
+        if (next && (!current || preferred === next.vault_id))
+          rememberBookChoice(session.account_id, next.vault_id);
+        const changed = next?.vault_id !== current;
         selectVault(next?.vault_id ?? "", background);
         if (!next) {
           setLedger(null);
@@ -266,7 +269,7 @@ export default function LedgerWorkspace({
         if (!background) foregroundBookLoads.current--;
       }
     },
-    [session.default_vault_id, selectVault, bookChoiceKey],
+    [session.account_id, session.default_vault_id, session.install_id, selectVault],
   );
 
   const refresh = useCallback(async (id: string, initial = false) => {
@@ -526,7 +529,6 @@ export default function LedgerWorkspace({
     setSigningOut(true);
     try {
       await signOut();
-      rememberBookChoice(bookChoiceKey);
     } catch {
       toast.push(c.unknown, "error");
     } finally {
@@ -590,7 +592,7 @@ export default function LedgerWorkspace({
           switchDisabled: (!!modal && modal.kind !== "vault") || currencySettings,
           createDisabled: !online || !supported || loading || pending,
           onSelect: (id) => {
-            rememberBookChoice(bookChoiceKey, id);
+            rememberBookChoice(session.account_id, id);
             selectVault(id);
           },
           onCreate: () => setModal({ kind: "vault" }),

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { Lang } from "../../lib/i18n";
 import { hawalaCopy } from "../../lib/mobile-domain";
+import { readWebBrowserValue, writeWebBrowserValue } from "../../lib/web-browser-storage";
 import type { WebRole } from "../../lib/web-ledger";
 import { WORKSPACE_PATHS, WEB_ROUTES, type WorkspaceSection } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
@@ -148,19 +149,24 @@ export function initials(name: string) {
   return (first + last).toLocaleUpperCase();
 }
 
-// Store only an opaque ID within the current tab. Loading a section always
-// checks the live membership list before using a saved choice.
-export function readBookChoice(key: string) {
+function bookChoiceKey(accountID: string) {
+  return `kaata_web_book:${accountID}`;
+}
+
+// The workspace checks membership before opening or saving a choice.
+// An existing tab can still restore the choice saved by the previous version.
+export function readBookChoice(accountID: string, installID: string) {
   try {
-    return sessionStorage.getItem(key);
+    const key = bookChoiceKey(accountID);
+    return readWebBrowserValue(key) ?? window.sessionStorage.getItem(`${key}:${installID}`);
   } catch {
     return null;
   }
 }
-export function rememberBookChoice(key: string, id?: string) {
+
+export function rememberBookChoice(accountID: string, id: string) {
   try {
-    if (id) sessionStorage.setItem(key, id);
-    else sessionStorage.removeItem(key);
+    writeWebBrowserValue(bookChoiceKey(accountID), id);
   } catch {
     /* Book selection also works with browser storage disabled. */
   }

@@ -13,6 +13,8 @@ import {
   availableSection,
   initials,
   navigationItems,
+  readBookChoice,
+  rememberBookChoice,
   type SectionAccess,
 } from "./workspace-navigation";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -150,4 +152,41 @@ test("avatars use the first and last names in the user's own script", () => {
   assert.equal(initials("  nasir ali rahimi "), "NR");
   assert.equal(initials("نصیر رحیمی"), "نر");
   assert.equal(initials("سحر"), "س");
+});
+
+test("the last Kaata survives a new tab and sign-in and is scoped to the account", () => {
+  function storage() {
+    const values = new Map<string, string>();
+    return {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    };
+  }
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const localStorage = storage();
+  function openTab() {
+    const sessionStorage = storage();
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { localStorage, sessionStorage },
+    });
+    return sessionStorage;
+  }
+
+  try {
+    const oldTab = openTab();
+    oldTab.setItem("kaata_web_book:account-one:old-install", "old-book");
+    assert.equal(readBookChoice("account-one", "old-install"), "old-book");
+    assert.equal(readBookChoice("account-one", "new-install"), null);
+    rememberBookChoice("account-one", "last-book");
+    assert.equal(readBookChoice("account-one", "old-install"), "last-book");
+
+    openTab();
+    assert.equal(readBookChoice("account-one", "new-install"), "last-book");
+    assert.equal(readBookChoice("account-two", "new-install"), null);
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
 });
