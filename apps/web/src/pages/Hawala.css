@@ -58,7 +58,7 @@
 .counter input:focus-visible,
 .counter textarea:focus-visible {
   outline: 2px solid var(--ink);
-  outline-offset: 3px;
+  outline-offset: 4px;
 }
 .counter-pair {
   display: flex;
