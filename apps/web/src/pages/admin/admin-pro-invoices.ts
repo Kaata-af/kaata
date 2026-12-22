@@ -1,10 +1,13 @@
 import type { WebProPlan } from "../../lib/web-pro";
 import { AuthError } from "./api";
 import {
+  MANUAL_PAYMENT_METHODS,
   isAdminProPlanID,
+  manualProReference,
   parseAdminProPayment,
   type AdminProPayment,
   type AdminProStatus,
+  type ManualProPayment,
 } from "./admin-pro";
 import { ADMIN_PRO_UUID, adminProRequest, adminProTimestamp } from "./admin-pro-request";
 
@@ -41,6 +44,7 @@ export type AdminReceipt = {
 
 export type BillingOperation =
   | { kind: "issue"; requestID: string; plan: WebProPlan; dueOn: string }
+  | { kind: "pay"; invoice: AdminInvoice; payment: ManualProPayment }
   | { kind: "apply"; invoice: AdminInvoice; payment: AdminProPayment }
   | { kind: "void"; invoice: AdminInvoice; reason: string }
   | { kind: "receipt"; payment: AdminProPayment };
@@ -250,6 +254,34 @@ function operationRequest(operation: BillingOperation) {
         path: `/invoices/${operation.invoice.invoice_id}/void`,
         body: { reason: operation.reason },
       };
+    case "pay": {
+      const { invoice, payment } = operation;
+      const reference =
+        typeof payment.reference === "string" && manualProReference(payment.reference);
+      if (
+        !id(invoice.invoice_id) ||
+        invoice.status !== "unpaid" ||
+        !isAdminProPlanID(payment.plan_id) ||
+        payment.plan_id !== invoice.plan_id ||
+        !MANUAL_PAYMENT_METHODS.includes(payment.method) ||
+        !reference ||
+        (payment.activation_grant_id !== undefined && !id(payment.activation_grant_id))
+      )
+        throw new BillingWriteError(
+          "rejected",
+          "Check the unpaid invoice, payment method, activation and receipt reference.",
+        );
+      // The server uses the invoice's plan and price. Keep the same receipt
+      // reference on retry, even when the original response was lost.
+      return {
+        path: `/invoices/${invoice.invoice_id}/pay`,
+        body: {
+          method: payment.method,
+          reference,
+          activation_grant_id: payment.activation_grant_id,
+        },
+      };
+    }
     case "apply":
       return {
         path: `/invoices/${operation.invoice.invoice_id}/apply-payment`,
@@ -274,6 +306,7 @@ export async function runBillingOperation(
   accountID: string,
   operation: BillingOperation,
 ): Promise<BillingDocument> {
+  if (!id(accountID)) throw new BillingWriteError("rejected", "Check the billing account.");
   const { path, body } = operationRequest(operation);
   let response: Response;
   try {
@@ -290,7 +323,9 @@ export async function runBillingOperation(
   if (response.status === 409)
     throw new BillingWriteError(
       "conflict",
-      "The billing record changed or this payment was already applied. Review the latest details.",
+      operation.kind === "pay"
+        ? "The invoice, receipt or activation may have changed. Check the latest payments before trying again."
+        : "The billing record changed or this payment was already applied. Review the latest details.",
     );
   if ([400, 403, 404, 422, 429].includes(response.status))
     throw new BillingWriteError(
@@ -316,6 +351,17 @@ export async function runBillingOperation(
         : invoice.invoice_id !== operation.invoice.invoice_id
     )
       throw new Error("Mismatched invoice.");
+    if (
+      operation.kind === "pay" &&
+      (invoice.status !== "paid" ||
+        invoice.payment_source !== "manual" ||
+        !invoice.subscription_expires_at ||
+        invoice.invoice_number !== operation.invoice.invoice_number ||
+        invoice.plan_id !== operation.invoice.plan_id ||
+        invoice.amount_minor !== operation.invoice.amount_minor ||
+        invoice.currency !== operation.invoice.currency)
+    )
+      throw new Error("Mismatched paid invoice.");
     if (
       operation.kind === "apply" &&
       (invoice.status !== "paid" ||

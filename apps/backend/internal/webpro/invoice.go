@@ -287,14 +287,48 @@ func (ref billingPaymentRef) confirmed(ctx context.Context, tx pgx.Tx, accountID
 	return payment, billingMissing(err)
 }
 
-func (s *Service) ApplyInvoicePayment(ctx context.Context, accountID, invoiceID string, input BillingPaymentInput) (AdminInvoice, error) {
-	id, err := uuid.Parse(invoiceID)
-	if err != nil || id == uuid.Nil {
+// PayInvoice records a manual payment and links it in one transaction. An
+// existing matching payment can settle the invoice without extending Gold again.
+func (s *Service) PayInvoice(ctx context.Context, accountID, invoiceID string, details ManualPaymentDetails) (AdminInvoice, error) {
+	details.Reference = strings.TrimSpace(details.Reference)
+	if !details.valid() {
 		return AdminInvoice{}, ErrInvalid
 	}
+	return s.settleInvoice(ctx, accountID, invoiceID, "manual", func(tx pgx.Tx, account string, invoice AdminInvoice) (AdminPayment, error) {
+		if invoice.Status == "paid" {
+			// A retry can only read the original payment. Never create a new
+			// one on an already settled invoice, even after a price change.
+			payment, err := details.existing(ctx, tx, account, invoice.PlanID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return AdminPayment{}, ErrConflict
+			}
+			return payment, err
+		}
+		plan, ok := planByID(invoice.PlanID)
+		if !ok || invoice.AmountMinor != plan.AmountMinor || invoice.Currency != plan.Currency {
+			return AdminPayment{}, ErrConflict
+		}
+		result, err := s.recordManualPaymentTx(ctx, tx, account, plan, details)
+		return result.Payment, err
+	})
+}
+
+func (s *Service) ApplyInvoicePayment(ctx context.Context, accountID, invoiceID string, input BillingPaymentInput) (AdminInvoice, error) {
 	ref, err := parseBillingPayment(input)
 	if err != nil {
 		return AdminInvoice{}, err
+	}
+	return s.settleInvoice(ctx, accountID, invoiceID, input.Source, func(tx pgx.Tx, account string, _ AdminInvoice) (AdminPayment, error) {
+		return ref.confirmed(ctx, tx, account)
+	})
+}
+
+func (s *Service) settleInvoice(ctx context.Context, accountID, invoiceID, source string,
+	resolve func(pgx.Tx, string, AdminInvoice) (AdminPayment, error),
+) (AdminInvoice, error) {
+	id, err := uuid.Parse(invoiceID)
+	if err != nil || id == uuid.Nil {
+		return AdminInvoice{}, ErrInvalid
 	}
 	tx, account, err := s.beginBilling(ctx, accountID, true)
 	if err != nil {
@@ -305,27 +339,32 @@ func (s *Service) ApplyInvoicePayment(ctx context.Context, accountID, invoiceID 
 	if err != nil {
 		return AdminInvoice{}, billingMissing(err)
 	}
-	if invoice.Status == "void" {
+	if invoice.Status == "void" || (invoice.Status == "paid" && *invoice.PaymentSource != source) {
 		return AdminInvoice{}, ErrConflict
 	}
-	payment, err := ref.confirmed(ctx, tx, account.ID)
+	payment, err := resolve(tx, account.ID, invoice)
 	if err != nil {
 		return AdminInvoice{}, err
-	}
-	if invoice.Status == "paid" {
-		if *invoice.PaymentID != payment.PaymentID || *invoice.PaymentSource != input.Source {
-			return AdminInvoice{}, ErrConflict
-		}
-		return invoice, tx.Commit(ctx)
 	}
 	if invoice.PlanID != payment.PlanID || invoice.AmountMinor != payment.AmountMinor || invoice.Currency != payment.Currency {
 		return AdminInvoice{}, ErrConflict
 	}
+	if invoice.Status == "paid" {
+		if *invoice.PaymentID != payment.PaymentID {
+			return AdminInvoice{}, ErrConflict
+		}
+		return invoice, tx.Commit(ctx)
+	}
+	ref, err := parseBillingPayment(BillingPaymentInput{ID: payment.PaymentID, Source: source})
+	if err != nil {
+		return AdminInvoice{}, err
+	}
 	invoice, err = scanInvoice(tx.QueryRow(ctx, `UPDATE web_pro_invoices
 		SET manual_payment_id=$3::uuid, provider_order_id=$4::uuid, paid_at=$5 WHERE account_id=$1::uuid AND id=$2::uuid
+		AND paid_at IS NULL AND voided_at IS NULL
 		RETURNING `+invoiceColumns, account.ID, id.String(), ref.manual, ref.provider, payment.RecordedAt))
 	var constraint *pgconn.PgError
-	if errors.As(err, &constraint) && constraint.Code == "23505" {
+	if errors.Is(err, pgx.ErrNoRows) || (errors.As(err, &constraint) && constraint.Code == "23505") {
 		return AdminInvoice{}, ErrConflict
 	}
 	if err != nil {

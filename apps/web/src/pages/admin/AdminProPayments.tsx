@@ -58,7 +58,6 @@ export function AdminProPayments({
           : initialSection,
   );
   const [shortcut, setShortcut] = useState(initialAction);
-  const [invoicePlan, setInvoicePlan] = useState<string>();
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [grantBusy, setGrantBusy] = useState(false);
   const [documentBusy, setDocumentBusy] = useState(false);
@@ -152,7 +151,6 @@ export function AdminProPayments({
                     status={status}
                     disabled={stale || documentBusy}
                     openEditor={shortcut === "payment"}
-                    initialPlan={invoicePlan}
                     onBusyChange={setPaymentBusy}
                   />
                 )}
@@ -163,17 +161,10 @@ export function AdminProPayments({
                     accountName={accountName}
                     accountPhone={accountPhone}
                     billingStatus={status}
-                    plans={status.plans}
                     view={section}
                     onBusyChange={setDocumentBusy}
                     disabled={stale || paymentBusy}
                     openEditor={shortcut === "invoice"}
-                    onRecordPayment={(planID) => {
-                      setDocumentBusy(false);
-                      setShortcut("payment");
-                      setInvoicePlan(planID);
-                      setSection("payments");
-                    }}
                   />
                 ) : section === "payments" ? (
                   <RecentPayments payments={status.payments} />

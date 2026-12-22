@@ -44,11 +44,9 @@ func (h *Handler) AdminRecordPayment(w http.ResponseWriter, r *http.Request) {
 		writeAdminProError(w, ErrInvalid)
 		return
 	}
-	// A malformed selection, including explicit null, must not silently start
-	// a new period on the payment date. Only omission requests that behavior.
-	var grantID *string
-	if input.ActivationGrantID != nil && (json.Unmarshal(input.ActivationGrantID, &grantID) != nil || grantID == nil) {
-		writeAdminProError(w, ErrInvalid)
+	grantID, err := parseActivationGrantID(input.ActivationGrantID)
+	if err != nil {
+		writeAdminProError(w, err)
 		return
 	}
 	payment, err := h.svc.recordManualPayment(r.Context(), id.String(), input.ManualPaymentInput, grantID)
@@ -57,6 +55,16 @@ func (h *Handler) AdminRecordPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, payment)
+}
+
+// Only omission requests a fresh term. A malformed selection, including
+// explicit null, must not silently start a new period on the payment date.
+func parseActivationGrantID(raw json.RawMessage) (*string, error) {
+	var grantID *string
+	if raw != nil && (json.Unmarshal(raw, &grantID) != nil || grantID == nil) {
+		return nil, ErrInvalid
+	}
+	return grantID, nil
 }
 
 func writeAdminProError(w http.ResponseWriter, err error) {

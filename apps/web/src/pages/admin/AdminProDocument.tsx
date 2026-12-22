@@ -1,4 +1,4 @@
-import { Download, Printer, X } from "lucide-react";
+import { CheckCircle2, Download, Printer, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { BrandLogo } from "../../components/BrandLogo";
@@ -121,10 +121,12 @@ export function AdminProDocument({
   currentAccessUntil,
   activatedAt,
   recipient,
+  onMarkPaid,
   onClose,
 }: Omit<SlipContext, "now"> & {
   data: GoldDocument;
   accountPhone?: string;
+  onMarkPaid?: () => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -223,6 +225,18 @@ export function AdminProDocument({
       >
         <div className="kaata-document-toolbar">
           <h4 id={heading}>{title} preview</h4>
+          {data.kind === "invoice" && data.invoice.status === "unpaid" && onMarkPaid && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={onMarkPaid}
+              disabled={copying}
+              aria-label="Mark as paid"
+              title="Mark as paid"
+            >
+              <CheckCircle2 aria-hidden /> <span>Mark as paid</span>
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"

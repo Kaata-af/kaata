@@ -49,6 +49,26 @@ func (h *Handler) AdminIssueInvoice(w http.ResponseWriter, r *http.Request) {
 	writeAdminBilling(w, invoice, err)
 }
 
+func (h *Handler) AdminPayInvoice(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Method            string          `json:"method"`
+		Reference         string          `json:"reference"`
+		ActivationGrantID json.RawMessage `json:"activation_grant_id"`
+	}
+	if !readAdminBilling(w, r, &input) {
+		return
+	}
+	grantID, err := parseActivationGrantID(input.ActivationGrantID)
+	if err != nil {
+		writeAdminBillingError(w, err)
+		return
+	}
+	invoice, err := h.svc.PayInvoice(r.Context(), chi.URLParam(r, "account_id"), chi.URLParam(r, "invoice_id"), ManualPaymentDetails{
+		Method: input.Method, Reference: input.Reference, ActivationGrantID: grantID,
+	})
+	writeAdminBilling(w, invoice, err)
+}
+
 func (h *Handler) AdminApplyInvoicePayment(w http.ResponseWriter, r *http.Request) {
 	var input BillingPaymentInput
 	if !readAdminBilling(w, r, &input) {

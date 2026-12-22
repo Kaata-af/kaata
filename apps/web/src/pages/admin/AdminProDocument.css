@@ -317,7 +317,7 @@
   }
 }
 
-@media screen and (max-width: 34rem) {
+@media screen and (max-width: 41rem) {
   .kaata-document-toolbar button span {
     display: none;
   }

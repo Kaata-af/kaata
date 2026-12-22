@@ -98,6 +98,8 @@ const receipt: AdminReceipt = {
   payment: manualPayment,
 };
 const issue: BillingOperation = { kind: "issue", requestID: REQUEST, plan, dueOn: DUE };
+const transfer = { plan_id: plan.id, method: "hesabpay_transfer", reference: "HP-1042" } as const;
+const pay = { kind: "pay", invoice: open, payment: transfer } as const;
 const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -176,6 +178,94 @@ test("linking an offline payment targets the invoice action and verifies the lin
     () => runBillingOperation(KEY, ACCOUNT, apply),
     (error: unknown) => error instanceof BillingWriteError && error.unconfirmed,
   );
+});
+
+test("marking an invoice paid retries the same transfer and activation in one invoice request", async () => {
+  const writes: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.pathname, `/v1/admin/users/${ACCOUNT}/pro/invoices/${INVOICE}/pay`);
+    assert.equal(url.search, "");
+    assert.equal(init?.method, "POST");
+    assert.equal(new Headers(init?.headers).get("Authorization"), `Bearer ${KEY}`);
+    writes.push(String(init?.body));
+    if (writes.length === 1) throw new TypeError("Response lost after recording");
+    return Response.json(paid);
+  };
+  const operation = {
+    ...pay,
+    payment: { ...transfer, reference: " HP-1042 ", activation_grant_id: REQUEST },
+  };
+  await assert.rejects(
+    () => runBillingOperation(KEY, ACCOUNT, operation),
+    (error: unknown) => error instanceof BillingWriteError && error.unconfirmed,
+  );
+  assert.deepEqual(await runBillingOperation(KEY, ACCOUNT, operation), {
+    kind: "invoice",
+    invoice: paid,
+  });
+  assert.equal(writes.length, 2);
+  assert.equal(writes[0], writes[1]);
+  assert.deepEqual(JSON.parse(writes[0]), {
+    method: transfer.method,
+    reference: transfer.reference,
+    activation_grant_id: REQUEST,
+  });
+  await runBillingOperation(KEY, ACCOUNT, pay);
+  assert.deepEqual(JSON.parse(writes[2]), {
+    method: transfer.method,
+    reference: transfer.reference,
+  });
+});
+
+test("mark as paid rejects invalid input before writing and distinguishes conflicts", async () => {
+  let requests = 0;
+  globalThis.fetch = async () => {
+    requests++;
+    return Response.json({}, { status: 409 });
+  };
+  await assert.rejects(
+    () => runBillingOperation(KEY, "../invalid", pay),
+    (error: unknown) => error instanceof BillingWriteError && error.kind === "rejected",
+  );
+  for (const change of [
+    { invoice: paid },
+    { invoice: voided },
+    { invoice: { ...open, invoice_id: "../invalid" } },
+    { payment: { ...transfer, plan_id: "web_pro_yearly" } },
+    { payment: { ...transfer, reference: "bad ref" } },
+    { payment: { ...transfer, activation_grant_id: "bad-id" } },
+  ] as const) {
+    await assert.rejects(
+      () => runBillingOperation(KEY, ACCOUNT, { ...pay, ...change }),
+      (error: unknown) => error instanceof BillingWriteError && error.kind === "rejected",
+    );
+  }
+  assert.equal(requests, 0);
+  await assert.rejects(
+    () => runBillingOperation(KEY, ACCOUNT, pay),
+    (error: unknown) => error instanceof BillingWriteError && error.kind === "conflict",
+  );
+  assert.equal(requests, 1);
+});
+
+test("mark as paid needs a matching paid manual invoice and confirmed subscription end", async () => {
+  for (const result of [
+    open,
+    voided,
+    { ...paid, payment_source: "hesabpay" },
+    { ...paid, invoice_id: RECEIPT },
+    { ...paid, invoice_number: "KPRO-I-2D2A060B34567890FEAB" },
+    { ...paid, plan_id: "web_pro_yearly" },
+    { ...paid, amount_minor: paid.amount_minor + 1 },
+    { ...paid, subscription_expires_at: null },
+  ]) {
+    globalThis.fetch = async () => Response.json(result);
+    await assert.rejects(
+      () => runBillingOperation(KEY, ACCOUNT, pay),
+      (error: unknown) => error instanceof BillingWriteError && error.unconfirmed,
+    );
+  }
 });
 
 test("invoice lists preserve pagination and reject inconsistent status or dates", async () => {
@@ -322,7 +412,19 @@ function history(
         <AdminProInvoices
           accountID={ACCOUNT}
           accountName={open.bill_to_name}
-          plans={[plan]}
+          billingStatus={{
+            account_id: ACCOUNT,
+            plans: [plan],
+            status: "trial",
+            subscription_expires_at: null,
+            paid_expires_at: null,
+            manual_grant: null,
+            grant_history: [],
+            grants_available: true,
+            billing_documents_available: true,
+            pending_checkout: false,
+            payments: [manualPayment, providerPayment],
+          }}
           view={view}
           {...options}
         />
@@ -336,13 +438,13 @@ test("invoice history shows outstanding actions only for unpaid invoices", () =>
   assert.match(html, /Create invoice/);
   assert.match(html, /Filter invoices by status/);
   assert.match(html, /Due Nov 14, 2026/);
-  assert.equal(html.match(/Link payment/g)?.length, 1);
+  assert.equal(html.match(/Mark as paid/g)?.length, 1);
   assert.equal(html.match(/View &amp; share invoice KPRO-I-/g)?.length, 2);
   assert.match(html, /Load older invoices/);
-  assert.doesNotMatch(html, /<details|CASH-1042|share receipt for/);
+  assert.doesNotMatch(html, /<details|CASH-1042|share receipt for|Link payment/);
   assert.match(
     history("invoices", { disabled: true }),
-    /<button[^>]+disabled=""[^>]*>Link payment/,
+    /<button[^>]+disabled=""[^>]*>Mark as paid/,
   );
 });
 
@@ -354,7 +456,7 @@ test("the create shortcut opens a blank invoice editor with price, recipient and
   assert.match(html, /Tomorrow/);
   assert.match(html, /In 2 days/);
   assert.match(html, /type="submit"[^>]*disabled=""[^>]*>Issue invoice/);
-  assert.doesNotMatch(html, /checked=""|share invoice|Link payment/);
+  assert.doesNotMatch(html, /checked=""|share invoice|Link payment|Mark as paid/);
 });
 
 test("payment history distinguishes providers with the same ID and shows their receipt actions", () => {
@@ -364,7 +466,22 @@ test("payment history distinguishes providers with the same ID and shows their r
   assert.match(html, /CASH-1042/);
   assert.match(html, /Linked to KPRO-I-/);
   assert.equal(html.match(/View &amp; share receipt for/g)?.length, 2);
-  assert.doesNotMatch(html, /Create invoice|Link payment|Record payment/);
+  assert.doesNotMatch(html, /Create invoice|Link payment|Mark as paid|Record payment/);
+});
+
+test("only an open invoice offers Mark as paid in the operator toolbar, outside the slip", () => {
+  for (const invoice of [open, paid, voided]) {
+    const html = renderToStaticMarkup(
+      <AdminProDocument
+        data={{ kind: "invoice", invoice }}
+        onMarkPaid={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    const [toolbar, contents] = html.split('class="kaata-document-layout"');
+    assert.equal(toolbar.includes("Mark as paid"), invoice.status === "unpaid");
+    assert.doesNotMatch(contents, /Mark as paid/);
+  }
 });
 
 test("invoice previews distinguish an unpaid amount, a paid amount, and a void invoice", () => {

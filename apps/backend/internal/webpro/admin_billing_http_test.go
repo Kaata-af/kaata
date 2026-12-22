@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -22,6 +23,7 @@ func adminBillingTestRouter(s *Service, key string) chi.Router {
 		r.Get("/invoices", h.AdminListInvoices)
 		r.Get("/payments", h.AdminListBillingPayments)
 		r.Post("/invoices", h.AdminIssueInvoice)
+		r.Post("/invoices/{invoice_id}/pay", h.AdminPayInvoice)
 		r.Post("/invoices/{invoice_id}/apply-payment", h.AdminApplyInvoicePayment)
 		r.Post("/invoices/{invoice_id}/void", h.AdminVoidInvoice)
 		r.Post("/receipts", h.AdminIssueReceipt)
@@ -54,7 +56,8 @@ func TestAdminBillingHTTPProtectsEveryRoute(t *testing.T) {
 	}
 	for _, route := range []struct{ method, suffix string }{
 		{http.MethodGet, "/invoices"}, {http.MethodGet, "/payments"}, {http.MethodPost, "/invoices"},
-		{http.MethodPost, invoice + "/apply-payment"}, {http.MethodPost, invoice + "/void"}, {http.MethodPost, "/receipts"},
+		{http.MethodPost, invoice + "/pay"}, {http.MethodPost, invoice + "/apply-payment"},
+		{http.MethodPost, invoice + "/void"}, {http.MethodPost, "/receipts"},
 	} {
 		for _, token := range []string{"", "regular-user-token"} {
 			if got := adminBillingRequest(r, route.method, prefix+route.suffix, token, "{}"); got.Code != http.StatusUnauthorized {
@@ -73,6 +76,81 @@ func TestAdminBillingHTTPProtectsEveryRoute(t *testing.T) {
 		if got.Code != http.StatusBadRequest || got.Header().Get("Cache-Control") != "no-store" || !strings.Contains(got.Body.String(), "pro_billing_invalid") {
 			t.Fatalf("invalid invoice request was not privately rejected: %d %s", got.Code, got.Body.String())
 		}
+	}
+	for _, body := range []string{
+		`{"method":"cash","reference":"Paid-1","amount_minor":1}`,
+		`{"method":"cash","reference":"Paid-1","plan_id":"web_pro_yearly"}`,
+		`{"method":"cash","reference":"Paid-1","activation_grant_id":null}`,
+		`{"method":"cash","reference":"Paid-1","activation_grant_id":"invalid"}`,
+		`{"method":"hesabpay","reference":"Paid-1"}`,
+		`{"method":"cash","reference":" "}`,
+	} {
+		got := adminBillingRequest(r, http.MethodPost, prefix+invoice+"/pay", key, body)
+		if got.Code != http.StatusBadRequest || got.Header().Get("Cache-Control") != "no-store" || !strings.Contains(got.Body.String(), "pro_billing_invalid") {
+			t.Fatalf("invalid invoice payment was not privately rejected: %d %s", got.Code, got.Body.String())
+		}
+	}
+}
+
+func TestAdminPayInvoiceUsesSelectedActivationAndRetriesAfterRenewal(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	accountID := seedAccount(t, pool)
+	s := NewService(pool, Config{})
+	now := time.Date(2027, 1, 30, 20, 0, 0, 0, time.UTC) // January 31 in Kabul.
+	s.now = func() time.Time { return now }
+	grant := ManualGrantInput{OperationID: uuid.NewString(), ExpiresAt: now.AddDate(0, 0, 7)}
+	if _, err := s.GrantManualPro(ctx, accountID, grant); err != nil {
+		t.Fatal(err)
+	}
+	invoice, err := s.IssueInvoice(ctx, accountID, IssueInvoiceInput{uuid.NewString(), "web_pro_monthly", nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.AddDate(0, 0, 3)
+	key := "synthetic-operator-key"
+	r := adminBillingTestRouter(s, key)
+	url := "/v1/admin/users/" + accountID + "/pro/invoices/" + invoice.ID + "/pay"
+	body := `{"method":"atoma_pay","reference":"Atoma-123","activation_grant_id":"` + grant.OperationID + `"}`
+	res := adminBillingRequest(r, http.MethodPost, url, key, body)
+	var paid AdminInvoice
+	want := time.Date(2027, 2, 27, 20, 0, 0, 0, time.UTC)
+	if res.Code != 200 || res.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(res.Body.Bytes(), &paid) != nil ||
+		paid.ID != invoice.ID || paid.Status != "paid" || paid.PaymentID == nil || paid.PaymentSource == nil || *paid.PaymentSource != "manual" ||
+		paid.PaidAt == nil || !paid.PaidAt.Equal(now) || paid.SubscriptionExpiresAt == nil || !paid.SubscriptionExpiresAt.Equal(want) {
+		t.Fatalf("mark paid: %d %s", res.Code, res.Body.String())
+	}
+	history, err := s.ListBillingPayments(ctx, accountID, 0)
+	if err != nil || len(history.Payments) != 1 {
+		t.Fatalf("payment history: %+v, %v", history, err)
+	}
+	payment := history.Payments[0]
+	if payment.PaymentID != *paid.PaymentID || payment.Method != "atoma_pay" || payment.AmountMinor != invoice.AmountMinor ||
+		payment.ActivationGrantID == nil || *payment.ActivationGrantID != grant.OperationID ||
+		payment.LinkedInvoiceNumber == nil || *payment.LinkedInvoiceNumber != invoice.Number {
+		t.Fatalf("unlinked invoice or wrong payment: %+v", payment)
+	}
+	renewal, err := s.RecordManualPayment(ctx, accountID, ManualPaymentInput{"web_pro_yearly", "cash", "Later-123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry := adminBillingRequest(r, http.MethodPost, url, key, strings.ToLower(body))
+	if retry.Code != 200 || retry.Body.String() != res.Body.String() {
+		t.Fatalf("retry changed the paid invoice: %d %s", retry.Code, retry.Body.String())
+	}
+	for _, changed := range []string{
+		`{"method":"atoma_pay","reference":"Atoma-123"}`,
+		strings.Replace(body, "atoma_pay", "cash", 1),
+		strings.Replace(body, "Atoma-123", "Another-Ref", 1),
+	} {
+		res := adminBillingRequest(r, http.MethodPost, url, key, changed)
+		if res.Code != 409 || !strings.Contains(res.Body.String(), "pro_billing_conflict") {
+			t.Fatalf("payment changed on retry: %d %s", res.Code, res.Body.String())
+		}
+	}
+	status, err := s.AdminSubscription(ctx, accountID)
+	if err != nil || len(status.Payments) != 2 || status.PaidExpiresAt == nil || !status.PaidExpiresAt.Equal(renewal.SubscriptionExpiresAt) {
+		t.Fatalf("invoice retry extended subscription again: %+v, %v", status, err)
 	}
 }
 

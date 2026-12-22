@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AdminRecordPayment, paymentReference } from "./AdminRecordPayment";
+import { AdminRecordPayment } from "./AdminRecordPayment";
+import {
+  activationChanged,
+  initialActivation,
+  paymentForPlan,
+  paymentReference,
+} from "./AdminPaymentFields";
 import { AdminProGrants } from "./AdminProGrants";
 import { manualProReference, type AdminProStatus } from "./admin-pro";
 import { AdminTokenContext } from "./api";
@@ -154,6 +160,36 @@ test("a current activation is visible on the recording form and can be kept sepa
   assert.match(html, /Paid period/);
   assert.match(html, /name="[^"]+-period" checked=""[^>]*>.*From activation/);
   assert.match(html, /Keep the grant separate/);
+});
+
+test("invoice and standalone payments keep the chosen grant and reject a stale activation", () => {
+  const grant = {
+    id: "00000000-0000-4000-8000-000000000002",
+    granted_at: new Date(Date.now() - 86_400_000).toISOString(),
+    expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+  };
+  const current: AdminProStatus = {
+    ...status,
+    status: "active",
+    manual_grant: grant,
+    grant_history: [grant],
+    subscription_expires_at: grant.expires_at,
+  };
+  const plan = current.plans[0];
+  const activation = initialActivation(current, plan);
+  const draft = { method: "atoma_pay", reference: " AT-983 ", activation } as const;
+  assert.deepEqual(paymentForPlan(plan, draft), {
+    plan_id: plan.id,
+    method: "atoma_pay",
+    reference: "AT-983",
+    activation_grant_id: grant.id,
+  });
+  assert.equal(paymentForPlan(plan, { ...draft, reference: " " }), null);
+  assert.equal(paymentForPlan(plan, { ...draft, method: "" }), null);
+  assert.equal(activationChanged(current, plan, activation), false);
+  assert.equal(activationChanged(current, plan, activation, Date.parse(grant.expires_at)), true);
+  assert.equal(activationChanged(status, plan, activation), true);
+  assert.equal(activationChanged(current, plan, undefined), false);
 });
 
 test("stale data, no plans or an unavailable grants API cannot start new actions", () => {

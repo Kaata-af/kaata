@@ -9,9 +9,17 @@ import { Ban, CheckCircle2, CircleDashed, FileText, Plus, ReceiptText } from "lu
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
-import type { WebProPlan } from "../../lib/web-pro";
 import { useAdminToken } from "./api";
 import { fmtDateTime, reportingDay } from "./dates";
+import {
+  activationChanged,
+  initialActivation,
+  paymentForPlan,
+  PaymentFields,
+  PendingCheckoutCheck,
+  REFERENCE_ERROR,
+  type PaymentDraft,
+} from "./AdminPaymentFields";
 import { AdminProDocument } from "./AdminProDocument";
 import { billingAmount, billingDateLabel, billingMethod, billingPlan } from "./gold-slip";
 import { activationEnd, defaultActivation } from "./gold-activation";
@@ -33,13 +41,19 @@ import {
 
 type Editor =
   | { kind: "issue"; planID: string; dueOn: string }
+  | { kind: "pay"; invoice: AdminInvoice; draft: PaymentDraft; verified: boolean }
   | { kind: "apply"; invoice: AdminInvoice; paymentKey: string }
   | { kind: "void"; invoice: AdminInvoice; reason: string };
 
 const NEW_INVOICE: Editor = { kind: "issue", planID: "", dueOn: "" };
 const STATE_LABELS = { all: "All", unpaid: "Unpaid", paid: "Paid", void: "Voided" } as const;
 const STATE_ICONS = { unpaid: CircleDashed, paid: CheckCircle2, void: Ban };
-const SUBMIT = { issue: "Issue invoice", apply: "Link payment", void: "Void invoice" };
+const SUBMIT = {
+  issue: "Issue invoice",
+  pay: "Mark as paid",
+  apply: "Link payment",
+  void: "Void invoice",
+};
 const LABEL = "block text-sm font-medium text-neutral-900";
 const ROW = "flex flex-wrap items-center justify-between gap-x-4 gap-y-3 py-4";
 const META = "text-[13px] leading-5 text-neutral-600";
@@ -187,24 +201,21 @@ export function AdminProInvoices({
   accountName,
   accountPhone,
   billingStatus,
-  plans,
   view = "invoices",
   disabled = false,
   onBusyChange,
-  onRecordPayment,
   openEditor = false,
 }: {
   accountID: string;
   accountName: string;
   accountPhone?: string;
-  billingStatus?: AdminProStatus;
-  plans: WebProPlan[];
+  billingStatus: AdminProStatus;
   view?: "invoices" | "payments";
   disabled?: boolean;
-  onRecordPayment?: (planID: string) => void;
   onBusyChange?: (busy: boolean) => void;
   openEditor?: boolean;
 }) {
+  const { plans } = billingStatus;
   const token = useAdminToken();
   const client = useQueryClient();
   const rootKey = [...adminProKey(token, accountID), "documents"];
@@ -239,7 +250,7 @@ export function AdminProInvoices({
     queryFn: ({ pageParam, signal }) => listBillingPayments(token, accountID, pageParam, signal),
     initialPageParam: 0,
     getNextPageParam: (page) => page.next,
-    enabled: !!token && (view === "payments" || editorKind === "apply"),
+    enabled: !!token && (view === "payments" || editorKind === "apply" || editorKind === "pay"),
     retry: false,
   });
   const busy = useIsMutating({ mutationKey, exact: true }) > 0;
@@ -256,11 +267,13 @@ export function AdminProInvoices({
         setFilter("all");
         const label = result.invoice.invoice_number;
         setNotice(
-          operation.kind === "apply"
-            ? `Payment linked to ${label}.`
-            : operation.kind === "void"
-              ? `${label} was voided.`
-              : `${label} was issued.`,
+          operation.kind === "pay"
+            ? `${label} marked as paid.`
+            : operation.kind === "apply"
+              ? `Payment linked to ${label}.`
+              : operation.kind === "void"
+                ? `${label} was voided.`
+                : `${label} was issued.`,
         );
       }
     },
@@ -274,13 +287,18 @@ export function AdminProInvoices({
     onSettled: async (_, __, operation) => {
       if (operation.kind === "receipt") return;
       await Promise.all([
-        client.invalidateQueries({ queryKey: rootKey }),
+        client.invalidateQueries({
+          queryKey: operation.kind === "pay" ? adminProKey(token, accountID) : rootKey,
+        }),
+        operation.kind === "pay" &&
+          client.invalidateQueries({ queryKey: ["admin", "revenue", token] }),
         client.invalidateQueries({ queryKey: ["admin", "billing-index"] }),
       ]);
     },
   });
   const locked = busy || uncertain;
-  const blocked = disabled || locked;
+  const blocked =
+    disabled || locked || billingStatus.account_id.toLowerCase() !== accountID.toLowerCase();
   const editing = !!editor || locked;
   useEffect(() => {
     onBusyChange?.(editing);
@@ -305,13 +323,20 @@ export function AdminProInvoices({
     previewDocument?.kind === "invoice" && previewDocument.invoice.status === "unpaid"
       ? previewDocument.invoice
       : null;
-  const billedPlan = unpaid && plans.find((plan) => plan.id === unpaid.plan_id);
-  const activation =
-    billedPlan && billingStatus ? defaultActivation(billingStatus, billedPlan) : null;
+  function invoicePlan(invoice: AdminInvoice) {
+    return plans.find(
+      (plan) =>
+        plan.id === invoice.plan_id &&
+        plan.amount_minor === invoice.amount_minor &&
+        plan.currency === invoice.currency,
+    );
+  }
+  const billedPlan = unpaid && invoicePlan(unpaid);
+  const activation = billedPlan ? defaultActivation(billingStatus, billedPlan) : null;
   const visible = allInvoices.filter((invoice) => filter === "all" || invoice.status === filter);
   const confirmed = uniqueRows(payments.data?.pages, paymentKey);
   const available =
-    editor?.kind === "apply"
+    editor?.kind === "apply" || editor?.kind === "pay"
       ? confirmed.filter((item) => matchesInvoice(editor.invoice, item))
       : [];
   const selectedPayment =
@@ -320,13 +345,19 @@ export function AdminProInvoices({
       : undefined;
   const selectedPlan =
     editor?.kind === "issue" ? plans.find((plan) => plan.id === editor.planID) : undefined;
-  const sale =
-    selectedPlan && billingStatus ? defaultActivation(billingStatus, selectedPlan) : null;
+  const sale = selectedPlan ? defaultActivation(billingStatus, selectedPlan) : null;
   const outstanding =
     selectedPlan &&
     allInvoices.some(
       (invoice) => invoice.plan_id === selectedPlan.id && invoice.status === "unpaid",
     );
+  const paymentPlan = editor?.kind === "pay" ? invoicePlan(editor.invoice) : undefined;
+  const paymentBlocked =
+    editor?.kind === "pay" &&
+    (!paymentPlan ||
+      !editor.draft.method ||
+      (billingStatus.pending_checkout && !editor.verified) ||
+      activationChanged(billingStatus, paymentPlan, editor.draft.activation));
   const stale =
     editor &&
     editor.kind !== "issue" &&
@@ -341,6 +372,21 @@ export function AdminProInvoices({
     setNotice("");
     setFormError("");
     if (!next) editorHeading.current?.focus();
+  }
+
+  function startPayment(invoice: AdminInvoice) {
+    if (blocked || invoices.isError || invoice.status !== "unpaid") return;
+    setPreview(null);
+    start({
+      kind: "pay",
+      invoice,
+      verified: false,
+      draft: {
+        method: "",
+        reference: "",
+        activation: initialActivation(billingStatus, invoicePlan(invoice)),
+      },
+    });
   }
 
   function run(operation: BillingOperation) {
@@ -370,6 +416,22 @@ export function AdminProInvoices({
           plan: selectedPlan,
           dueOn: editor.dueOn,
         });
+        break;
+      }
+      case "pay": {
+        if (paymentBlocked || !paymentPlan) return;
+        if (activationChanged(billingStatus, paymentPlan, editor.draft.activation)) {
+          setEditor({ ...editor });
+          return;
+        }
+        const payment = paymentForPlan(paymentPlan, editor.draft);
+        if (!payment) {
+          setFormError(REFERENCE_ERROR);
+          return;
+        }
+        // Freeze generated cash references too, including when the response is lost.
+        setEditor({ ...editor, draft: { ...editor.draft, reference: payment.reference } });
+        run({ kind: "pay", invoice: editor.invoice, payment });
         break;
       }
       case "apply": {
@@ -554,7 +616,7 @@ export function AdminProInvoices({
                     This creates an unpaid invoice
                     {selectedPlan ? ` for ${billingAmount(selectedPlan.amount_minor)}` : ""}.{" "}
                     {sale && selectedPlan
-                      ? `Gold is active. The invoice covers ${billingDateLabel(sale.granted_at)} to ${billingDateLabel(activationEnd(sale.granted_at, selectedPlan.duration_months))}. Use “From activation” when recording this payment.`
+                      ? `Gold is active. The invoice covers ${billingDateLabel(sale.granted_at)} to ${billingDateLabel(activationEnd(sale.granted_at, selectedPlan.duration_months))}. Choose “Mark as paid” when the transfer arrives.`
                       : "Gold access stays the same."}
                   </p>
                   {invoices.isPending && (
@@ -568,10 +630,83 @@ export function AdminProInvoices({
                     </p>
                   )}
                 </>
+              ) : editor.kind === "pay" && locked && attempt?.kind === "pay" ? (
+                <div className="space-y-1 rounded-lg border border-neutral-200 p-4">
+                  <p className="font-medium">
+                    {billingAmount(editor.invoice.amount_minor)} ·{" "}
+                    {billingMethod[attempt.payment.method]}
+                  </p>
+                  <p className={META}>
+                    Receipt reference <bdi className="font-mono">{attempt.payment.reference}</bdi>
+                  </p>
+                  <p className={META}>{editor.invoice.invoice_number}</p>
+                </div>
               ) : (
                 <>
                   <InvoiceInfo invoice={editor.invoice} />
-                  {editor.kind === "apply" ? (
+                  {editor.kind === "pay" ? (
+                    <>
+                      {(available.length > 0 ||
+                        payments.hasNextPage ||
+                        payments.isError ||
+                        !paymentPlan) && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2">
+                          <p className={META}>
+                            {available.length
+                              ? "A recorded payment matches this plan and amount."
+                              : "Already recorded this payment?"}
+                          </p>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={blocked}
+                            onClick={() =>
+                              start({ kind: "apply", invoice: editor.invoice, paymentKey: "" })
+                            }
+                          >
+                            Link payment
+                          </Button>
+                        </div>
+                      )}
+                      {paymentPlan ? (
+                        <>
+                          <PaymentFields
+                            draft={editor.draft}
+                            plan={paymentPlan}
+                            status={billingStatus}
+                            busy={blocked}
+                            error={formError}
+                            update={(patch) => {
+                              if (save.error) save.reset();
+                              setEditor({
+                                ...editor,
+                                verified: false,
+                                draft: { ...editor.draft, ...patch },
+                              });
+                              setFormError("");
+                            }}
+                          />
+                          {billingStatus.pending_checkout && (
+                            <PendingCheckoutCheck
+                              busy={blocked}
+                              verified={editor.verified}
+                              setVerified={(verified) => setEditor({ ...editor, verified })}
+                            />
+                          )}
+                          <p className={META}>
+                            Confirm you received {billingAmount(editor.invoice.amount_minor)}. This
+                            records the payment and updates Gold without charging the customer.
+                          </p>
+                        </>
+                      ) : (
+                        <p role="alert">
+                          This invoice no longer matches a current Gold plan and price. Link an
+                          existing payment or issue a new invoice.
+                        </p>
+                      )}
+                    </>
+                  ) : editor.kind === "apply" ? (
                     <>
                       <fieldset disabled={blocked} className="min-w-0 space-y-2">
                         <legend className={LABEL}>Matching payments</legend>
@@ -607,35 +742,6 @@ export function AdminProInvoices({
                           </div>
                         </History>
                       </fieldset>
-                      {onRecordPayment &&
-                        !available.length &&
-                        !payments.hasNextPage &&
-                        payments.isSuccess &&
-                        !payments.isFetching &&
-                        !stale &&
-                        plans.some(
-                          (plan) =>
-                            plan.id === editor.invoice.plan_id &&
-                            plan.amount_minor === editor.invoice.amount_minor &&
-                            plan.currency === editor.invoice.currency,
-                        ) && (
-                          <div className="flex flex-wrap items-center gap-3">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              disabled={blocked}
-                              onClick={() => {
-                                start(null);
-                                onRecordPayment(editor.invoice.plan_id);
-                              }}
-                            >
-                              Record payment
-                            </Button>
-                            <span className={META}>
-                              After recording, return here to link the payment.
-                            </span>
-                          </div>
-                        )}
                       <p className={META}>
                         Linking a recorded payment marks this invoice paid. It won’t charge the
                         customer or extend Gold again.
@@ -683,7 +789,7 @@ export function AdminProInvoices({
                   This invoice is no longer unpaid. Cancel to see the latest details.
                 </p>
               )}
-              {formError && <p role="alert">{formError}</p>}
+              {editor.kind !== "pay" && formError && <p role="alert">{formError}</p>}
               {saveError}
               {!uncertain && (
                 <div className="flex flex-wrap justify-end gap-2">
@@ -702,6 +808,7 @@ export function AdminProInvoices({
                       !!stale ||
                       !invoices.data ||
                       invoices.isError ||
+                      paymentBlocked ||
                       (editor.kind === "issue" && !selectedPlan) ||
                       (editor.kind === "apply" && (!selectedPayment || payments.isError)) ||
                       (editor.kind === "void" && !editor.reason.trim())
@@ -769,13 +876,12 @@ export function AdminProInvoices({
                           <>
                             <Button
                               type="button"
-                              variant="outline"
                               size="sm"
                               className="px-2.5"
                               disabled={blocked || invoices.isError}
-                              onClick={() => start({ kind: "apply", invoice, paymentKey: "" })}
+                              onClick={() => startPayment(invoice)}
                             >
-                              Link payment
+                              Mark as paid
                             </Button>
                             <Button
                               type="button"
@@ -805,12 +911,15 @@ export function AdminProInvoices({
           accountPhone={accountPhone}
           paidExpiresAt={documentPaidThrough(previewDocument, billingStatus)}
           currentAccessUntil={
-            unpaid && billingStatus?.status === "active"
+            unpaid && billingStatus.status === "active"
               ? billingStatus.subscription_expires_at
               : null
           }
           activatedAt={activation?.granted_at}
-          recipient={unpaid ? billingStatus?.gold_transfer_recipient : undefined}
+          recipient={unpaid ? billingStatus.gold_transfer_recipient : undefined}
+          onMarkPaid={
+            unpaid && !blocked && !invoices.isError ? () => startPayment(unpaid) : undefined
+          }
           onClose={() => setPreview(null)}
         />
       )}

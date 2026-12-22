@@ -580,6 +580,7 @@ func main() {
 		pr.Group(func(billing chi.Router) {
 			billing.Use(httpx.RateLimitPerIP(30, time.Minute))
 			billing.Post("/v1/admin/users/{account_id}/pro/invoices", webProH.AdminIssueInvoice)
+			billing.Post("/v1/admin/users/{account_id}/pro/invoices/{invoice_id}/pay", webProH.AdminPayInvoice)
 			billing.Post("/v1/admin/users/{account_id}/pro/invoices/{invoice_id}/apply-payment", webProH.AdminApplyInvoicePayment)
 			billing.Post("/v1/admin/users/{account_id}/pro/invoices/{invoice_id}/void", webProH.AdminVoidInvoice)
 			billing.Post("/v1/admin/users/{account_id}/pro/receipts", webProH.AdminIssueReceipt)

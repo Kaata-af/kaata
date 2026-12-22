@@ -203,6 +203,106 @@ func TestInvoiceForLegacyProviderPaymentHasNoInferredExpiry(t *testing.T) {
 	}
 }
 
+func TestPayInvoiceReusesMatchingPaymentAndRejectsConflicts(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	account, other := seedAccount(t, pool), seedAccount(t, pool)
+	s := NewService(pool, Config{})
+	issue := func(plan string) string {
+		t.Helper()
+		invoice, err := s.IssueInvoice(ctx, account, IssueInvoiceInput{uuid.NewString(), plan, nil})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return invoice.ID
+	}
+	monthly, yearly := issue("web_pro_monthly"), issue("web_pro_yearly")
+	void, repriced := issue("web_pro_monthly"), issue("web_pro_monthly")
+	if _, err := s.VoidInvoice(ctx, account, void, "Duplicate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE web_pro_invoices SET amount_minor=amount_minor+1 WHERE id=$1::uuid`, repriced); err != nil {
+		t.Fatal(err)
+	}
+	payment, err := s.RecordManualPayment(ctx, account, ManualPaymentInput{"web_pro_monthly", "hesabpay_transfer", "TR-123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	details := ManualPaymentDetails{Method: "hesabpay_transfer", Reference: " tr-123 "}
+	for _, tc := range []struct {
+		account, invoice string
+		want             error
+	}{
+		{other, monthly, ErrNotFound},
+		{account, uuid.NewString(), ErrNotFound},
+		{account, void, ErrConflict},
+		{account, repriced, ErrConflict},
+		{account, yearly, ErrConflict},
+	} {
+		if _, err := s.PayInvoice(ctx, tc.account, tc.invoice, details); !errors.Is(err, tc.want) {
+			t.Fatalf("invoice payment %s returned %v, want %v", tc.invoice, err, tc.want)
+		}
+	}
+	paid, err := s.PayInvoice(ctx, account, monthly, details)
+	if err != nil || paid.PaymentID == nil || *paid.PaymentID != payment.Payment.PaymentID {
+		t.Fatalf("existing payment was not linked: %+v, %v", paid, err)
+	}
+	if _, err := s.PayInvoice(ctx, account, issue("web_pro_monthly"), details); !errors.Is(err, ErrConflict) {
+		t.Fatalf("payment linked to a second invoice: %v", err)
+	}
+	status, err := s.AdminSubscription(ctx, account)
+	if err != nil || len(status.Payments) != 1 || status.PaidExpiresAt == nil || !status.PaidExpiresAt.Equal(payment.SubscriptionExpiresAt) {
+		t.Fatalf("linking existing payment changed subscription: %+v, %v", status, err)
+	}
+}
+
+func TestPayInvoiceIsAtomicAndSerializesCompetingPayments(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	account := seedAccount(t, pool)
+	s := NewService(pool, Config{})
+	now := time.Date(2027, 3, 10, 7, 30, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	invoice, err := s.IssueInvoice(ctx, account, IssueInvoiceInput{uuid.NewString(), "web_pro_yearly", nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Force the final link to fail after the payment and entitlement writes.
+	if _, err := pool.Exec(ctx, `ALTER TABLE web_pro_invoices ADD CONSTRAINT test_unpaid CHECK (paid_at IS NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PayInvoice(ctx, account, invoice.ID, ManualPaymentDetails{Method: "cash", Reference: "Cash-1"}); err == nil {
+		t.Fatal("settled despite a blocked invoice write")
+	}
+	status, err := s.AdminSubscription(ctx, account)
+	if err != nil || len(status.Payments) != 0 || status.PaidExpiresAt != nil {
+		t.Fatalf("failed settlement left payment or access: %+v, %v", status, err)
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE web_pro_invoices DROP CONSTRAINT test_unpaid`); err != nil {
+		t.Fatal(err)
+	}
+	start, results := make(chan struct{}), make(chan error, 2)
+	for _, reference := range []string{"Cash-1", "Cash-2"} {
+		go func() {
+			<-start
+			_, err := s.PayInvoice(ctx, account, invoice.ID, ManualPaymentDetails{Method: "cash", Reference: reference})
+			results <- err
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, ErrConflict) {
+		t.Fatalf("competing invoice payments: %v, %v", first, second)
+	}
+	status, err = s.AdminSubscription(ctx, account)
+	if err != nil || len(status.Payments) != 1 || status.PaidExpiresAt == nil || !status.PaidExpiresAt.Equal(now.AddDate(1, 0, 0)) {
+		t.Fatalf("competing payments changed the term: %+v, %v", status, err)
+	}
+}
+
 func TestOnePaymentCanSettleOneInvoiceUnderConcurrentRequests(t *testing.T) {
 	pool := testutil.ConnectTestDB(t)
 	ctx := t.Context()

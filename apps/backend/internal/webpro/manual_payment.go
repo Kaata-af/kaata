@@ -48,6 +48,13 @@ type ManualPaymentInput struct {
 	Reference string `json:"reference"`
 }
 
+// Invoice payments derive their plan and price from the stored invoice.
+type ManualPaymentDetails struct {
+	Method            string
+	Reference         string
+	ActivationGrantID *string
+}
+
 type ManualPaymentResult struct {
 	Payment               AdminPayment `json:"payment"`
 	SubscriptionExpiresAt time.Time    `json:"subscription_expires_at"`
@@ -147,22 +154,29 @@ func (s *Service) RecordManualPayment(ctx context.Context, accountID string, inp
 	return s.recordManualPayment(ctx, accountID, input, nil)
 }
 
-func (s *Service) recordManualPayment(ctx context.Context, accountID string, input ManualPaymentInput, activationGrantID *string) (ManualPaymentResult, error) {
-	plan, ok := planByID(input.PlanID)
-	reference := strings.TrimSpace(input.Reference)
-	id, err := uuid.Parse(accountID)
-	if err != nil || id == uuid.Nil || !ok || !manualReference.MatchString(reference) {
-		return ManualPaymentResult{}, ErrInvalid
+func (d ManualPaymentDetails) valid() bool {
+	if !manualReference.MatchString(d.Reference) {
+		return false
 	}
-	if activationGrantID != nil {
-		grant, err := uuid.Parse(*activationGrantID)
-		if err != nil || grant == uuid.Nil || !strings.EqualFold(grant.String(), *activationGrantID) {
-			return ManualPaymentResult{}, ErrInvalid
+	if d.ActivationGrantID != nil {
+		grant, err := uuid.Parse(*d.ActivationGrantID)
+		if err != nil || grant == uuid.Nil || !strings.EqualFold(grant.String(), *d.ActivationGrantID) {
+			return false
 		}
 	}
-	switch input.Method {
+	switch d.Method {
 	case "cash", "bank_transfer", "hesabpay_transfer", "atoma_pay", "other":
+		return true
 	default:
+		return false
+	}
+}
+
+func (s *Service) recordManualPayment(ctx context.Context, accountID string, input ManualPaymentInput, activationGrantID *string) (ManualPaymentResult, error) {
+	plan, ok := planByID(input.PlanID)
+	details := ManualPaymentDetails{Method: input.Method, Reference: strings.TrimSpace(input.Reference), ActivationGrantID: activationGrantID}
+	id, err := uuid.Parse(accountID)
+	if err != nil || id == uuid.Nil || !ok || !details.valid() {
 		return ManualPaymentResult{}, ErrInvalid
 	}
 
@@ -175,30 +189,44 @@ func (s *Service) recordManualPayment(ctx context.Context, accountID string, inp
 	if err := lockActiveAdminAccount(ctx, tx, accountID); err != nil {
 		return ManualPaymentResult{}, err
 	}
+	result, err := s.recordManualPaymentTx(ctx, tx, accountID, plan, details)
+	if err != nil {
+		return ManualPaymentResult{}, err
+	}
+	return result, tx.Commit(ctx)
+}
+
+func (d ManualPaymentDetails) existing(ctx context.Context, tx pgx.Tx, accountID, planID string) (AdminPayment, error) {
+	return scanAdminPayment(tx.QueryRow(ctx, `SELECT `+adminPaymentColumns+`
+		FROM web_pro_manual_payments
+		WHERE LOWER(reference)=$1 AND account_id=$2::uuid AND plan_id=$3 AND method=$4
+		  AND activation_grant_id IS NOT DISTINCT FROM $5::uuid
+	`, strings.ToLower(d.Reference), accountID, planID, d.Method, d.ActivationGrantID))
+}
+
+// The caller owns the transaction and holds the live account lock. When
+// settling an invoice the payment and entitlement commit with its link.
+func (s *Service) recordManualPaymentTx(ctx context.Context, tx pgx.Tx, accountID string, plan Plan, details ManualPaymentDetails) (ManualPaymentResult, error) {
 	until, err := lockSubscription(ctx, tx, accountID)
 	if err != nil {
 		return ManualPaymentResult{}, err
 	}
 	// Check for a retry under the account lock before testing eligibility.
 	// A later renewal or a newer grant cannot invalidate an earlier receipt.
-	payment, err := scanAdminPayment(tx.QueryRow(ctx, `SELECT `+adminPaymentColumns+`
-		FROM web_pro_manual_payments
-		WHERE LOWER(reference)=$1 AND account_id=$2::uuid AND plan_id=$3 AND method=$4
-		  AND activation_grant_id IS NOT DISTINCT FROM $5::uuid
-	`, strings.ToLower(reference), accountID, plan.ID, input.Method, activationGrantID))
+	payment, err := details.existing(ctx, tx, accountID, plan.ID)
 	if err == nil {
 		if until == nil {
 			return ManualPaymentResult{}, errors.New("recorded manual payment has no subscription expiry")
 		}
-		return ManualPaymentResult{Payment: payment, SubscriptionExpiresAt: until.UTC(), Duplicate: true}, tx.Commit(ctx)
+		return ManualPaymentResult{Payment: payment, SubscriptionExpiresAt: until.UTC(), Duplicate: true}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return ManualPaymentResult{}, err
 	}
 	now := s.now().UTC().Truncate(time.Microsecond)
 	var next time.Time
-	if activationGrantID != nil {
-		next, err = activationExpiry(ctx, tx, accountID, *activationGrantID, now, until, plan.DurationMonths)
+	if details.ActivationGrantID != nil {
+		next, err = activationExpiry(ctx, tx, accountID, *details.ActivationGrantID, now, until, plan.DurationMonths)
 		if err != nil {
 			return ManualPaymentResult{}, err
 		}
@@ -210,7 +238,8 @@ func (s *Service) recordManualPayment(ctx context.Context, accountID string, inp
 		  method,reference,recorded_at,previous_subscription_expires_at,subscription_expires_at,activation_grant_id)
 		VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::uuid)
 		ON CONFLICT DO NOTHING RETURNING `+adminPaymentColumns,
-		uuid.NewString(), accountID, plan.ID, plan.AmountMinor, plan.Currency, plan.DurationMonths, input.Method, reference, now, until, next, activationGrantID))
+		uuid.NewString(), accountID, plan.ID, plan.AmountMinor, plan.Currency, plan.DurationMonths,
+		details.Method, details.Reference, now, until, next, details.ActivationGrantID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ManualPaymentResult{}, ErrConflict
 	}
@@ -219,9 +248,6 @@ func (s *Service) recordManualPayment(ctx context.Context, accountID string, inp
 	}
 	_, err = tx.Exec(ctx, `UPDATE web_pro_subscriptions SET valid_until=$2,updated_at=NOW() WHERE account_id=$1::uuid`, accountID, next)
 	if err != nil {
-		return ManualPaymentResult{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return ManualPaymentResult{}, err
 	}
 	return ManualPaymentResult{Payment: payment, SubscriptionExpiresAt: next}, nil
