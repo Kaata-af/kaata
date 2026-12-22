@@ -1,0 +1,26 @@
+{
+  "name": "kaata-whatsapp-support-demo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "start": "node server.mjs --demo",
+    "demo": "node demo.mjs",
+    "inbox": "node server.mjs --demo --panel-only"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "messaging-mcp": "0.1.0",
+    "unified-message": "0.1.0",
+    "zod": "4.6.7"
+  },
+  "overrides": {
+    "messaging-mcp": {
+      "zod": "$zod"
+    }
+  }
+}

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kaata · WhatsApp support demo</title>
+    <link rel="stylesheet" href="/panel.css" />
+    <script type="module" src="/panel.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <strong class="brand">kaata.</strong>
+      <span class="channel">WhatsApp support</span>
+      <span class="tag">Fictional demo</span>
+      <button id="check" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20 10a8 8 0 0 0-14-3L4 10m0-6v6h6M4 14a8 8 0 0 0 14 3l2-3m0 6v-6h-6" />
+        </svg>
+        Check inbox
+      </button>
+    </header>
+    <main>
+      <aside aria-label="Inbox">
+        <div class="row">
+          <h1>Inbox <span id="count"></span></h1>
+          <select id="filter" aria-label="Filter by status">
+            <option value="">All statuses</option>
+            <option value="new">New</option>
+            <option value="draft">Drafts</option>
+            <option value="review">Human review</option>
+            <option value="answered">Answered</option>
+          </select>
+        </div>
+        <label class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10" cy="10" r="7" />
+            <path d="m15 15 6 6" />
+          </svg>
+          <input
+            type="search"
+            id="search"
+            placeholder="Search customers or messages"
+            aria-label="Search customers or messages"
+          />
+        </label>
+        <nav id="chats" aria-label="Conversations"></nav>
+      </aside>
+      <section id="thread" aria-label="Conversation" hidden>
+        <header class="row">
+          <button id="back" aria-label="Back to inbox">←</button>
+          <div class="person">
+            <h2 id="name" dir="auto"></h2>
+            <span id="plan"></span>
+          </div>
+          <button id="flag">Flag for Matee</button>
+        </header>
+        <div id="messages"></div>
+        <div class="actions">
+          <div id="notice"></div>
+          <div id="composer" hidden>
+            <label for="draft">Suggested reply</label>
+            <textarea id="draft" dir="auto" maxlength="1000" rows="4"></textarea>
+          </div>
+          <div class="row">
+            <button id="add">+ Customer message</button>
+            <button id="save" hidden>Save changes</button>
+            <button id="reply" class="primary" hidden>Simulate reply</button>
+          </div>
+        </div>
+      </section>
+      <div id="empty">Loading fictional conversations…</div>
+    </main>
+    <footer class="row">
+      <span>No messages leave this demo</span>
+      <span id="quota"></span>
+    </footer>
+    <div id="feedback" role="status"></div>
+    <dialog aria-labelledby="newTitle">
+      <form method="dialog">
+        <h2 id="newTitle">Simulate a customer message</h2>
+        <label for="incoming">Write a fictional message from <bdi id="sender"></bdi>.</label>
+        <textarea
+          id="incoming"
+          dir="auto"
+          required
+          maxlength="500"
+          rows="4"
+          placeholder="How much is Kaata Gold?"
+        ></textarea>
+        <p></p>
+        <div class="row">
+          <button type="button" id="cancel">Cancel</button>
+          <button class="primary" id="submit">Add message</button>
+        </div>
+        <div id="formError" role="alert"></div>
+      </form>
+    </dialog>
+  </body>
+</html>

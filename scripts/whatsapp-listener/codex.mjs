@@ -122,6 +122,19 @@ export async function draftReply(messages) {
   ) {
     throw new Error("Expected a nonempty list of redacted message previews.");
   }
+  return runDraft(instructions + "\n" + JSON.stringify(messages));
+}
+
+// The support demo passes a fixed FAQ answer only, never a thread or account details.
+export function refineFAQ(answer) {
+  return runDraft(
+    "Make this public Kaata FAQ answer sound natural for WhatsApp. Keep the same language, " +
+      "facts, prices and steps. Add no claims or links. Return only the revised reply. No tools.\n" +
+      JSON.stringify(answer),
+  );
+}
+
+async function runDraft(prompt) {
   await checkAccount();
   const cwd = mkdtempSync(join(tmpdir(), "kaata-draft-"));
   try {
@@ -149,7 +162,7 @@ export async function draftReply(messages) {
         else resolve(stdout.trim());
       });
       child.stdin.on("error", () => child.kill());
-      child.stdin.end(instructions + "\n" + JSON.stringify(messages));
+      child.stdin.end(prompt);
     });
   } finally {
     rmdirSync(cwd);
